@@ -70,6 +70,22 @@ projection with the independent importer, including the two submodules.
 The comparison is important because the builder preserves token spans
 without constructing a full Rust syntax tree. Regenerate and compare
 again when changing native spelling, input discovery or either pin.
+
+The native builder stores copyable token marks and reads spellings from
+UTF-8 spans. Discard the first scan if moving a field changes the source.
+A type immediately followed by a comment can form a new token boundary.
+Run `python3 tools/contracts.py compiler.native_builder --stage 2` for
+keyword, delimiter, raw name, byte position and edit checks.
+
+On x86-64 Linux, compare `2eddee54` with this change using the same
+compiler to emit `tools/native/*.rv` and `rustc -Copt-level=2` for both
+builders. Run `valgrind --tool=callgrind build/rustv-native
+stdlib/lantern/src/native/engine.rv > build/engine.rs` in each checkout
+with Lantern at `a5d359f6`. Compare the outputs with `cmp`. The sample
+fell from 57,398,887 to 27,165,506 instructions. Median user plus
+system time across seven interleaved runs fell from 73 ms to 36 ms.
+This measures one translation and excludes backend compilation.
+
 The game helper in `tools/native_project.rv` sends ordinary helpers through
 the adjacent compiler's synchronous emitter. It rejects links, duplicate
 destinations, existing output trees and modules larger than 16 MiB.

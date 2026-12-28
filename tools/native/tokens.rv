@@ -4,19 +4,89 @@
 // without recursion, including opaque attributes and macro argument lists.
 use std text as utf8;
 
-eq enum Kind { Word, Lifetime, Literal, Symbol, Open, Close, Boundary }
-struct Token(int start, int end, Kind kind, text word, int next);
+copy enum Kind { Word, Lifetime, Literal, Symbol, Open, Close, Boundary }
 
+// Only syntax that changes a later pass needs a distinct mark. Spelling
+// and comments live in the source. Moving a token never copies a string.
+copy enum Mark {
+    Paren, Bracket, Brace, Less, Greater, Hash, Semi, Bang,
+    Comma, Colon, Path, Bar, Star, Amp, Equal, Arrow,
+    FatArrow, Dot, Operator, Receiver, Pub, Crate, In, Super,
+    Mut, Where, Struct, Union, Enum, Fn, Move, Async,
+    Break, Return, Yield, Let, As, Use, Const, Static,
+    Type, Impl, If, While, Match, Else, MacroRules,
+    Other
+}
+copy struct Token(int start, int end, Kind kind, Mark mark, int next);
+
+// Classify whole tokens so prefixes and raw names cannot act as keywords.
+fn native_mark(text word) -> Mark {
+    match word {
+        "(" { Mark::Paren }
+        "[" { Mark::Bracket }
+        "{" { Mark::Brace }
+        "<" { Mark::Less }
+        ">" { Mark::Greater }
+        "#" { Mark::Hash }
+        ";" { Mark::Semi }
+        "!" { Mark::Bang }
+        "," { Mark::Comma }
+        ":" { Mark::Colon }
+        "::" { Mark::Path }
+        "|" { Mark::Bar }
+        "*" { Mark::Star }
+        "&" { Mark::Amp }
+        "=" { Mark::Equal }
+        "->" { Mark::Arrow }
+        "=>" { Mark::FatArrow }
+        "." { Mark::Dot }
+        "+" | "-" | "/" | "%" | "^" | ".." { Mark::Operator }
+        "self" { Mark::Receiver }
+        "pub" { Mark::Pub }
+        "crate" { Mark::Crate }
+        "in" { Mark::In }
+        "super" { Mark::Super }
+        "mut" { Mark::Mut }
+        "where" { Mark::Where }
+        "struct" { Mark::Struct }
+        "union" { Mark::Union }
+        "enum" { Mark::Enum }
+        "fn" { Mark::Fn }
+        "move" { Mark::Move }
+        "async" { Mark::Async }
+        "break" { Mark::Break }
+        "return" { Mark::Return }
+        "yield" { Mark::Yield }
+        "let" { Mark::Let }
+        "as" { Mark::As }
+        "use" { Mark::Use }
+        "const" { Mark::Const }
+        "static" { Mark::Static }
+        "type" { Mark::Type }
+        "impl" { Mark::Impl }
+        "if" { Mark::If }
+        "while" { Mark::While }
+        "match" { Mark::Match }
+        "else" { Mark::Else }
+        "macro_rules" { Mark::MacroRules }
+        _ { Mark::Other }
+    }
+}
+
+// The source is valid UTF-8. Treat every byte of a non-ASCII name as
+// part of that identifier, and keep the end sentinel (256) separate.
 fn word_start(int c) -> bool {
     c==95 || c>=65 && c<=90 || c>=97 && c<=122 || c>=128 && c<256
 }
 
+// Allow ASCII digits after the first byte of an identifier.
 fn word_part(int c) -> bool {
     word_start(c) || c>=48 && c<=57
 }
 
-fn closes(text opener, int c) -> bool {
-    opener=="(" && c==41 || opener=="[" && c==93 || opener=="{" && c==125
+// Compare the current byte with the innermost pending opening mark.
+fn closes(Mark opener, int c) -> bool {
+    opener==Mark::Paren && c==41 || opener==Mark::Bracket && c==93 || opener==Mark::Brace && c==125
 }
 
 // Preserve comments and literals as written. Rust block comments nest,
@@ -26,7 +96,7 @@ fn tokenize(text source, int offset) -> result<list<Token>> {
     let mut tokens = list<Token>();
     let mut groups = list<int>();
     for index in 0..2 {
-        push(tokens,Token(offset,offset,Kind::Boundary,"",index+1));
+        push(tokens,Token(offset,offset,Kind::Boundary,Mark::Other,index+1));
     }
     let mut i = offset;
     while i<limit {
@@ -104,18 +174,19 @@ fn tokenize(text source, int offset) -> result<list<Token>> {
         } else if c==41 || c==93 || c==125 {
             let some(open) = list_pop(groups) else { return err("unexpected closer"); };
             let token = tokens[open];
-            if !closes(token.word,c) { return err("mismatched delimiter"); }
-            tokens[open] = Token(token.start,token.end,token.kind,token.word,index+1);
+            if !closes(token.mark,c) { return err("mismatched delimiter"); }
+            tokens[open] = Token(token.start,token.end,token.kind,token.mark,index+1);
             kind = Kind::Close;
         } else if c==58 && d==58 || (c==45 || c==61) && d==62 || c==46 && d==46 {
             i += 1;
         }
-        let word = if kind==Kind::Literal { "" } else { source[start..i] };
-        push(tokens,Token(start,i,kind,word,index+1));
+        let mark = if kind==Kind::Literal || kind==Kind::Close { Mark::Other }
+            else { native_mark(source[start..i]) };
+        push(tokens,Token(start,i,kind,mark,index+1));
     }
     if list_len(groups)!=0 { return err("unterminated delimiter"); }
     for index in 0..3 {
-        push(tokens,Token(limit,limit,Kind::Boundary,"",list_len(tokens)+1));
+        push(tokens,Token(limit,limit,Kind::Boundary,Mark::Other,list_len(tokens)+1));
     }
     ok(tokens)
 }
@@ -126,8 +197,8 @@ fn opaque(list<Token> tokens, int pos) -> bool {
     if tokens[pos].kind!=Kind::Open { return false; }
     let prev = tokens[pos-1];
     let prior = tokens[pos-2];
-    let invocation = prior.kind==Kind::Word && prior.word!="if" && prior.word!="while"
-        && prior.word!="return" && prior.word!="match" && prior.word!="else";
-    prev.word=="#" || prev.word=="!" && (prior.word=="#" || invocation)
-        || prior.word=="!" && prev.kind==Kind::Word && pos>2 && tokens[pos-3].word=="macro_rules"
+    let invocation = prior.kind==Kind::Word && prior.mark!=Mark::If && prior.mark!=Mark::While
+        && prior.mark!=Mark::Return && prior.mark!=Mark::Match && prior.mark!=Mark::Else;
+    prev.mark==Mark::Hash || prev.mark==Mark::Bang && (prior.mark==Mark::Hash || invocation)
+        || prior.mark==Mark::Bang && prev.kind==Kind::Word && pos>2 && tokens[pos-3].mark==Mark::MacroRules
 }

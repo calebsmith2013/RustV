@@ -8,10 +8,16 @@ writes the translated bytes to standard output.
 
 | Source | Responsibility |
 | --- | --- |
-| [tokens.rv](tokens.rv) | Preserve byte positions and group boundaries, including nested comments, raw literals and lifetimes |
+| [tokens.rv](tokens.rv) | Classify syntax marks, preserve byte positions and balance groups around comments, raw literals and lifetimes |
 | [headers.rv](headers.rv) | Lower parameters, named struct and union fields and named enum payloads while preserving comments |
 | [calls.rv](calls.rv) | Identify type positions, unqualified variants, methods and explicit raw names |
 | [lower.rv](lower.rv) | Check the native marker and combine ordered edits without changing unrelated bytes |
+
+A token carries byte offsets and a small syntax mark. The translator
+reads the spelling from the original UTF-8 only when it needs to copy
+or replace it. Declarations already in output order keep the first
+scan's delimiter links. Moving a name can change how neighboring
+characters combine, so changed declarations still get a fresh scan.
 
 [Named variants](../../docs/native-projects.md#native-profile) may
 mix type-first fields and existing `name: type` fields. The header pass

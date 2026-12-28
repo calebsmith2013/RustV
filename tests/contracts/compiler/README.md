@@ -7,8 +7,9 @@ and compare the recorded diagnostic with the relevant input location.
 
 The [native builder tests](native_builder.rv) run the RustV source
 translator in [tools/native](../../../tools/native/README.md) on strings.
-They check token spans and compare the emitted bytes without compiling
-the generated examples.
+They distinguish keywords from raw and longer names, check byte spans
+and compare the emitted bytes. Include both unchanged declaration order
+and moved names. A moved name can change adjacent comment boundaries.
 
 Run `python3 tools/contracts.py compiler --stage 2` after building stage 2.
 Use [the coverage guide](../../../docs/contract-tests.md) for decisions

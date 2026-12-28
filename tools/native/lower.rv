@@ -13,18 +13,21 @@ fn expressions(text source, list<Token> tokens) -> result<text> {
         if ranges[i]>through { through = ranges[i]; }
         if opaque(tokens,i) { i = t.next; continue; }
         let pos = i;
-        let prev = tokens[pos-1].word;
+        let prev = tokens[pos-1].mark;
         i += 1;
-        if t.kind!=Kind::Word || prev=="::" || prev=="." || prev=="fn" { continue; }
-        let raw = text_byte_at(t.word,0)==114 && text_byte_at(t.word,1)==35;
-        let name = if raw { t.word[2..] } else { t.word };
-        let next = tokens[i].word;
+        if t.kind!=Kind::Word || prev==Mark::Path || prev==Mark::Dot || prev==Mark::Fn { continue; }
+        let next = tokens[i].mark;
+        // Only calls, list macros and names in type positions can change.
+        if pos>=through && next!=Mark::Paren && next!=Mark::Bang { continue; }
+        let raw = text_byte_at(source,t.start)==114 && text_byte_at(source,t.start+1)==35;
+        let start = if raw { t.start+2 } else { t.start };
+        let name = source[start..t.end];
         let replace = replacement(name,raw,next,pos<through);
         if replace!="" {
             push(edits,(t.start,t.end,replace));
             continue;
         }
-        if raw || next!="(" { continue; }
+        if raw || next!=Mark::Paren { continue; }
         let begin = i+1;
         let stop = tokens[i].next-1;
         if name=="none" && stop==begin {
@@ -50,6 +53,7 @@ fn expressions(text source, list<Token> tokens) -> result<text> {
             push(edits,(end,after,close+"."+name+"("));
         }
     }
+    if list_len(edits)==0 { return ok(source); }
     list_sort(edits);
     let mut offset = 0;
     let mut out = "";
@@ -80,6 +84,10 @@ fn translate(text input) -> result<text> {
         && text_byte_at(source,offset+2)!=91 {
         while text_byte_at(source,offset)!=256 && text_byte_at(source,offset)!=10 { offset += 1; }
     }
-    let code = declarations(source,tokenize(source,offset)?);
+    let tokens = tokenize(source,offset)?;
+    let code = declarations(source,tokens);
+    // A moved name can join two formerly separate lexical boundaries.
+    // Reuse group links only when every byte is in its original place.
+    if code==source { return expressions(source,tokens); }
     expressions(code,tokenize(code,offset)?)
 }

@@ -27,7 +27,7 @@ fn test_builder_token_bounds() -> result<unit> {
             left += open;
             right = close + right;
             for (_,other) in pairs {
-                test.equal(closes(open,text_byte_at(other,0)),close==other);
+                test.equal(closes(native_mark(open),text_byte_at(other,0)),close==other);
             }
         }
         let prefix = utf8.repeat("雪",n%5);
@@ -40,7 +40,7 @@ fn test_builder_token_bounds() -> result<unit> {
         for i in 0..list_len(tokens) {
             let t = tokens[i];
             test.expect(t.start<=t.end && t.end<=utf8.byte_len(source),"token byte bounds");
-            test.equal(t.word,source[t.start..t.end]);
+            test.equal(t.mark,native_mark(source[t.start..t.end]));
             if i<2 || i>=limit {
                 test.equal(t.kind,Kind::Boundary);
                 test.equal(t.start,if i<2 { offset } else { utf8.byte_len(source) });
@@ -51,7 +51,7 @@ fn test_builder_token_bounds() -> result<unit> {
                 continue;
             } else if i==depth+2 {
                 test.equal(t.kind,Kind::Word);
-                test.equal(t.word,id);
+                test.equal(source[t.start..t.end],id);
                 test.equal(t.start,offset+depth);
             } else { test.equal(t.kind,Kind::Close); }
             test.equal(t.next,i+1);
@@ -110,9 +110,9 @@ fn test_builder_declarations() -> result<unit> {
         let end = list_len(tokens)-3;
         let group = after_generics(tokens,4,end);
         test.equal(group,7);
-        test.equal(tokens[group].word,"{");
+        test.equal(tokens[group].mark,Mark::Brace);
         let mut comma = group+1;
-        while comma<end && tokens[comma].word!="," { comma += 1; }
+        while comma<end && tokens[comma].mark!=Mark::Comma { comma += 1; }
         test.expect(comma<end,"field terminator");
         let at = typed_start(tokens,group+1,comma,true);
         test.expect(at<comma,"type position after attributes");
@@ -158,7 +158,7 @@ fn test_builder_record_body() -> result<unit> {
                 let input = header+ending;
                 let tokens = tokenize(input,0)?;
                 let limit = list_len(tokens)-3;
-                test.equal(tokens[start].word,"where");
+                test.equal(tokens[start].mark,Mark::Where);
                 test.equal(record_body(tokens,start,limit),group);
                 let cut = start+draw(n,1)%(group-start+1);
                 test.equal(record_body(tokens,start,cut),cut);
@@ -224,10 +224,10 @@ fn test_builder_type_sites() -> result<unit> {
         let (ty,spelling) = names[n%list_len(names)];
         let expected = if spelling=="" { ty } else { spelling };
         test.equal(bare_type(ty),spelling);
-        test.equal(replacement(ty,false,",",true),spelling);
-        test.equal(replacement(ty,false,",",false),"");
-        test.equal(replacement(ty,true,",",true),if spelling=="" { "" } else { ty });
-        for next in [":","::","("] { test.equal(replacement(ty,false,next,true),""); }
+        test.equal(replacement(ty,false,Mark::Comma,true),spelling);
+        test.equal(replacement(ty,false,Mark::Comma,false),"");
+        test.equal(replacement(ty,true,Mark::Comma,true),if spelling=="" { "" } else { ty });
+        for next in [":","::","("] { test.equal(replacement(ty,false,native_mark(next),true),""); }
         let binding = "let mut x: "+ty+" = "+ty+";";
         let tokens = tokenize(binding,0)?;
         let limit = list_len(tokens)-3;
@@ -295,12 +295,46 @@ fn test_builder_edit_bounds() -> result<unit> {
     trials(|n| {
         let source = "some(a) ok("+int_text(n)+")";
         let mut tokens = tokenize(source,0)?;
-        let other = tokens[6];
-        test.equal(other.word,"ok");
+        test.equal(source[tokens[6].start..tokens[6].end],"ok");
         test.equal(expressions(source,tokens)?,"Some(a) Ok("+int_text(n)+")");
-        let start = n%tokens[2].end;
-        tokens[6] = Token(start,other.end,other.kind,other.word,other.next);
+        tokens[6] = tokens[2];
         test.equal(expressions(source,tokens),err("overlapping native source changes"));
         ok(())
+    })
+}
+
+// A keyword needs the entire identifier. Punctuation must stop at the
+// same boundaries as the native lexer, including right next to a raw name.
+fn test_builder_marks() -> result<unit> {
+    trials(|n| {
+        let prefix = utf8.repeat("雪",n%7);
+        let keywords = [("fn",Mark::Fn),("struct",Mark::Struct),("union",Mark::Union),
+                    ("enum",Mark::Enum),("where",Mark::Where),("mut",Mark::Mut),
+                    ("type",Mark::Type),("impl",Mark::Impl),("match",Mark::Match),
+                    ("pub",Mark::Pub),("crate",Mark::Crate),("in",Mark::In),
+                    ("self",Mark::Receiver),("super",Mark::Super),("macro_rules",Mark::MacroRules),
+                    ("move",Mark::Move),("async",Mark::Async),("let",Mark::Let),
+                    ("const",Mark::Const),("return",Mark::Return),("if",Mark::If),
+                    ("else",Mark::Else),("while",Mark::While),("as",Mark::As),
+                    ("static",Mark::Static),("break",Mark::Break),("yield",Mark::Yield),
+                    ("use",Mark::Use)];
+        let (word,expected) = keywords[n%list_len(keywords)];
+        test.equal(native_mark(word),expected);
+        let name = word+"_"+int_text(n);
+        let buffer = prefix+word+"::r#"+word+".."+name+"=>x->y";
+        let tokens = tokenize(buffer,utf8.byte_len(prefix))?;
+        let tags = [expected,Mark::Path,Mark::Other,Mark::Operator,Mark::Other,
+                    Mark::FatArrow,Mark::Other,Mark::Arrow,Mark::Other];
+        test.equal(list_len(tokens),list_len(tags)+5);
+        for i,tag in tags {
+            test.equal(tokens[i+2].mark,tag);
+            test.equal(tokens[i+2].next,i+3);
+        }
+        test.equal(buffer[tokens[4].start..tokens[4].end],"r#"+word);
+        test.equal(buffer[tokens[6].start..tokens[6].end],name);
+        let source = "fn "+name+"(x: int) -> option<text> { some(\"雪\") }";
+        let target = "fn "+name+"(x: u64) -> Option<String> { Some(\"雪\") }";
+        builder_projection(source,target)?;
+        builder_projection(target,target)
     })
 }

@@ -2,13 +2,13 @@
 // Generic brackets can contain nested types, function pointers and const
 // blocks. Delimited token groups have already been balanced by the scanner.
 fn after_generics(list<Token> tokens, int start, int limit) -> int {
-    if tokens[start].word!="<" { return start; }
+    if tokens[start].mark!=Mark::Less { return start; }
     let mut depth = 1;
     let mut i = start+1;
     while i<limit {
         let t = tokens[i];
-        if t.word=="<" { depth += 1; }
-        if t.word==">" {
+        if t.mark==Mark::Less { depth += 1; }
+        if t.mark==Mark::Greater {
             depth -= 1;
             if depth==0 { return i+1; }
         }
@@ -21,17 +21,17 @@ fn after_generics(list<Token> tokens, int start, int limit) -> int {
 // ahead of the name. Existing Rust arguments and receivers stay in place.
 fn typed_start(list<Token> tokens, int start, int stop, bool field) -> int {
     let mut i = start;
-    while i<stop && tokens[i].word=="#" && tokens[i+1].word=="[" {
+    while i<stop && tokens[i].mark==Mark::Hash && tokens[i+1].mark==Mark::Bracket {
         i = tokens[i+1].next;
     }
-    if field && i<stop && tokens[i].word=="pub" {
+    if field && i<stop && tokens[i].mark==Mark::Pub {
         i += 1;
-        if tokens[i].word=="(" && (tokens[i+1].word=="crate" || tokens[i+1].word=="in"
-            || tokens[i+1].word=="super" || tokens[i+1].word=="self") {
+        if tokens[i].mark==Mark::Paren && (tokens[i+1].mark==Mark::Crate || tokens[i+1].mark==Mark::In
+            || tokens[i+1].mark==Mark::Super || tokens[i+1].mark==Mark::Receiver) {
             i = tokens[i].next;
         }
-    } else if !field && i<stop && tokens[i].word=="mut" { i += 1; }
-    if i+1>=stop || tokens[stop-1].kind!=Kind::Word || tokens[stop-1].word=="self" {
+    } else if !field && i<stop && tokens[i].mark==Mark::Mut { i += 1; }
+    if i+1>=stop || tokens[stop-1].kind!=Kind::Word || tokens[stop-1].mark==Mark::Receiver {
         return stop;
     }
     i
@@ -41,12 +41,12 @@ fn typed_start(list<Token> tokens, int start, int stop, bool field) -> int {
 // its fields before the where clause. Skip generic const expressions and
 // brace-delimited macro arguments while looking for the enclosing body.
 fn record_body(list<Token> tokens, int start, int limit) -> int {
-    if tokens[start].word!="where" { return start; }
+    if tokens[start].mark!=Mark::Where { return start; }
     let mut i = start+1;
     while i<limit {
-        let s = tokens[i].word;
-        if s==";" || s=="{" && tokens[i-1].word!="!" { return i; }
-        if s=="<" { i = after_generics(tokens,i,limit); }
+        let s = tokens[i].mark;
+        if s==Mark::Semi || s==Mark::Brace && tokens[i-1].mark!=Mark::Bang { return i; }
+        if s==Mark::Less { i = after_generics(tokens,i,limit); }
         else { i = tokens[i].next; }
     }
     limit
@@ -59,14 +59,14 @@ fn variant_payloads(list<Token> tokens, int body) -> list<int> {
     let mut i = body+1;
     let stop = tokens[body].next-1;
     while i<stop {
-        while i<stop && tokens[i].word=="#" && tokens[i+1].word=="[" {
+        while i<stop && tokens[i].mark==Mark::Hash && tokens[i+1].mark==Mark::Bracket {
             i = tokens[i+1].next;
         }
         if i<stop && tokens[i].kind==Kind::Word &&
-            (tokens[i+1].word=="{" || tokens[i+1].word=="(") {
+            (tokens[i+1].mark==Mark::Brace || tokens[i+1].mark==Mark::Paren) {
             push(found,i+1);
         }
-        while i<stop && tokens[i].word!="," { i = tokens[i].next; }
+        while i<stop && tokens[i].mark!=Mark::Comma { i = tokens[i].next; }
         i += 1;
     }
     found
@@ -87,28 +87,28 @@ fn declarations(text source, list<Token> tokens) -> text {
         if opaque(tokens,i) { i = token.next; continue; }
         let size = list_len(pending);
         let payload = size>0 && pending[size-1]==i;
-        let field = payload || token.word=="struct" || token.word=="union" || token.word=="enum";
+        let field = payload || token.mark==Mark::Struct || token.mark==Mark::Union || token.mark==Mark::Enum;
         let mut group = i;
         if payload {
             list_pop(pending);
         } else {
-            if (!field && token.word!="fn") || tokens[i+1].kind!=Kind::Word {
+            if (!field && token.mark!=Mark::Fn) || tokens[i+1].kind!=Kind::Word {
                 i += 1;
                 continue;
             }
             group = after_generics(tokens,i+2,limit);
             if field { group = record_body(tokens,group,limit); }
-            if tokens[group].word!=if field { "{" } else { "(" } {
+            if tokens[group].mark!=if field { Mark::Brace } else { Mark::Paren } {
                 i += 1;
                 continue;
             }
-            if token.word=="enum" {
+            if token.mark==Mark::Enum {
                 let parts = variant_payloads(tokens,group);
                 let mut remaining = list_len(parts);
                 while remaining>0 {
                     remaining -= 1;
                     let part = parts[remaining];
-                    if tokens[part].word=="{" { push(pending,part); }
+                    if tokens[part].mark==Mark::Brace { push(pending,part); }
                 }
                 i = group+1;
                 continue;
@@ -119,9 +119,9 @@ fn declarations(text source, list<Token> tokens) -> text {
         while i<end {
             let start = i;
             let mut named = false;
-            while i<end && tokens[i].word!="," {
-                if tokens[i].word==":" { named = true; }
-                if tokens[i].word=="<" { i = after_generics(tokens,i,end); }
+            while i<end && tokens[i].mark!=Mark::Comma {
+                if tokens[i].mark==Mark::Colon { named = true; }
+                if tokens[i].mark==Mark::Less { i = after_generics(tokens,i,end); }
                 else { i = tokens[i].next; }
             }
             if !named {
@@ -131,7 +131,7 @@ fn declarations(text source, list<Token> tokens) -> text {
                     let ty = tokens[at].start;
                     let last = tokens[i-2].end;
                     text_append(out,source[offset..ty]);
-                    text_append(out,name.word);
+                    text_append(out,source[name.start..name.end]);
                     text_append(out,":");
                     text_append(out,source[last..name.start]);
                     text_append(out,source[ty..last]);

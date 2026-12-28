@@ -21,33 +21,32 @@ fn arguments(list<Token> tokens, int begin, int stop) -> (int,int,bool) {
     let mut closure = false;
     while i<stop {
         let t = tokens[i];
-        let word = t.word;
-        if word=="," && !closure {
+        let word = t.mark;
+        if word==Mark::Comma && !closure {
             if count==1 { comma = i; }
             first = true;
             i += 1;
             continue;
         }
         if first { count += 1; }
-        let prev = tokens[i-1].word;
-        if word=="<" && (prev=="::" || first && tokens[i+1].kind==Kind::Word) {
+        let prev = tokens[i-1].mark;
+        if word==Mark::Less && (prev==Mark::Path || first && tokens[i+1].kind==Kind::Word) {
             i = after_generics(tokens,i,stop);
             first = false;
             continue;
         }
-        if word=="|" && (first || closure || prev=="move" || prev=="async") {
+        if word==Mark::Bar && (first || closure || prev==Mark::Move || prev==Mark::Async) {
             closure = !closure;
         }
         if count==1 {
-            if first && (word=="break" || word=="return" || word=="yield" || word=="let") {
+            if first && (word==Mark::Break || word==Mark::Return || word==Mark::Yield || word==Mark::Let) {
                 group = true;
             }
-            if word=="!" && prev!="::" && (first || tokens[i-1].kind!=Kind::Word) {
+            if word==Mark::Bang && prev!=Mark::Path && (first || tokens[i-1].kind!=Kind::Word) {
                 group = true;
             }
-            if word=="+" || word=="-" || word=="*" || word=="/" || word=="%"
-                || word=="&" || word=="|" || word=="^" || word=="=" || word=="as"
-                || word==".." || word==">" || word=="<" {
+            if word==Mark::Operator || word==Mark::Star || word==Mark::Amp || word==Mark::Bar
+                || word==Mark::Equal || word==Mark::As || word==Mark::Greater || word==Mark::Less {
                 group = true;
             }
         }
@@ -57,6 +56,7 @@ fn arguments(list<Token> tokens, int begin, int stop) -> (int,int,bool) {
     (count,comma,group)
 }
 
+// Only a bare name at a type site may acquire a backend spelling.
 fn bare_type(text name) -> text {
     match name {
         "int" { "u64" }
@@ -77,9 +77,9 @@ fn type_end(list<Token> tokens, int start, int limit) -> int {
     let mut i = start;
     while i<limit {
         let t = tokens[i];
-        let s = t.word;
-        if s==";" || s=="," || s=="=" || s=="{" || s=="where" || t.kind==Kind::Close { break; }
-        if s=="<" { i = after_generics(tokens,i,limit); }
+        let s = t.mark;
+        if s==Mark::Semi || s==Mark::Comma || s==Mark::Equal || s==Mark::Brace || s==Mark::Where || t.kind==Kind::Close { break; }
+        if s==Mark::Less { i = after_generics(tokens,i,limit); }
         else { i = t.next; }
     }
     i
@@ -95,71 +95,71 @@ fn typed_ranges(list<Token> tokens) -> list<int> {
     while i<limit {
         let t = tokens[i];
         if opaque(tokens,i) { i = t.next; continue; }
-        let s = t.word;
+        let s = t.mark;
         let next = tokens[i+1];
-        if s=="use" && next.word!="<" {
-            while i<limit && tokens[i].word!=";" { i = tokens[i].next; }
+        if s==Mark::Use && next.mark!=Mark::Less {
+            while i<limit && tokens[i].mark!=Mark::Semi { i = tokens[i].next; }
             i += 1;
             continue;
         }
-        if s=="fn" || s=="struct" || s=="enum" || s=="union" {
+        if s==Mark::Fn || s==Mark::Struct || s==Mark::Enum || s==Mark::Union {
             let mut at = i+1;
             if next.kind==Kind::Word { at += 1; }
             let params = at;
             at = after_generics(tokens,at,limit);
             if at>params { ranges[params] = at; }
-            if s!="fn" { at = record_body(tokens,at,limit); }
-            if s=="enum" && at<limit && tokens[at].word=="{" {
+            if s!=Mark::Fn { at = record_body(tokens,at,limit); }
+            if s==Mark::Enum && at<limit && tokens[at].mark==Mark::Brace {
                 for payload in variant_payloads(tokens,at) {
                     ranges[payload] = tokens[payload].next;
                 }
-            } else if at<limit && (tokens[at].word=="(" || s!="fn" && tokens[at].word=="{") {
+            } else if at<limit && (tokens[at].mark==Mark::Paren || s!=Mark::Fn && tokens[at].mark==Mark::Brace) {
                 ranges[at] = tokens[at].next;
             }
-        } else if s=="let" || s=="const" || s=="static" || s=="type" {
+        } else if s==Mark::Let || s==Mark::Const || s==Mark::Static || s==Mark::Type {
             let mut at = i+1;
-            if s=="static" && next.word=="mut" { at += 1; }
-            if s=="let" && next.word=="mut" { at += 1; }
-            if tokens[at].kind==Kind::Word && s=="type" { at = after_generics(tokens,at+1,limit); }
+            if s==Mark::Static && next.mark==Mark::Mut { at += 1; }
+            if s==Mark::Let && next.mark==Mark::Mut { at += 1; }
+            if tokens[at].kind==Kind::Word && s==Mark::Type { at = after_generics(tokens,at+1,limit); }
             else { at = tokens[at].next; }
-            if at<limit && (s=="type" && tokens[at].word=="=" || tokens[at].word==":") {
+            if at<limit && (s==Mark::Type && tokens[at].mark==Mark::Equal || tokens[at].mark==Mark::Colon) {
                 ranges[at] = type_end(tokens,at+1,limit);
             }
-        } else if s=="->" || s=="impl" {
+        } else if s==Mark::Arrow || s==Mark::Impl {
             ranges[i] = type_end(tokens,i+1,limit);
-        } else if s=="as" && i+1<limit {
+        } else if s==Mark::As && i+1<limit {
             let mut at = i+1;
-            while at<limit && (tokens[at].word=="*" || tokens[at].word=="const"
-                || tokens[at].word=="mut" || tokens[at].word=="&" || tokens[at].kind==Kind::Lifetime) {
+            while at<limit && (tokens[at].mark==Mark::Star || tokens[at].mark==Mark::Const
+                || tokens[at].mark==Mark::Mut || tokens[at].mark==Mark::Amp || tokens[at].kind==Kind::Lifetime) {
                 at += 1;
             }
             // A comparison after a cast can begin with <=. It does not
             // introduce a generic type or extend the cast into the block.
             if at<limit {
                 ranges[i] = at+1;
-                if tokens[at+1].word=="<" && tokens[at+2].word!="=" {
+                if tokens[at+1].mark==Mark::Less && tokens[at+2].mark!=Mark::Equal {
                     ranges[i] = after_generics(tokens,at+1,limit);
                 }
             }
-        } else if s=="where" {
+        } else if s==Mark::Where {
             ranges[i] = record_body(tokens,i,limit);
-        } else if s=="|" && next.word!="|" {
-            let prev = tokens[i-1].word;
-            if prev=="=" || prev=="(" || prev=="," || prev==":" || prev=="move" || prev=="=>" || prev=="return" {
+        } else if s==Mark::Bar && next.mark!=Mark::Bar {
+            let prev = tokens[i-1].mark;
+            if prev==Mark::Equal || prev==Mark::Paren || prev==Mark::Comma || prev==Mark::Colon || prev==Mark::Move || prev==Mark::FatArrow || prev==Mark::Return {
                 let mut at = i+1;
-                while at<limit && tokens[at].word!="|" && tokens[at].word!=";" && tokens[at].word!="{" {
+                while at<limit && tokens[at].mark!=Mark::Bar && tokens[at].mark!=Mark::Semi && tokens[at].mark!=Mark::Brace {
                     at = tokens[at].next;
                 }
-                if tokens[at].word=="|" {
+                if tokens[at].mark==Mark::Bar {
                     let mut arg = i+1;
                     while arg<at {
-                        if tokens[arg].word==":" { ranges[arg] = type_end(tokens,arg+1,at); }
+                        if tokens[arg].mark==Mark::Colon { ranges[arg] = type_end(tokens,arg+1,at); }
                         arg = tokens[arg].next;
                     }
                 }
             }
-        } else if s=="<" && (tokens[i-1].word=="::" || i+5<limit && tokens[i+2].word=="as" &&
-            tokens[i+4].word==">" && tokens[i+5].word=="::") {
+        } else if s==Mark::Less && (tokens[i-1].mark==Mark::Path || i+5<limit && tokens[i+2].mark==Mark::As &&
+            tokens[i+4].mark==Mark::Greater && tokens[i+5].mark==Mark::Path) {
             ranges[i] = after_generics(tokens,i,limit);
         }
         i += 1;
@@ -169,15 +169,15 @@ fn typed_ranges(list<Token> tokens) -> list<int> {
 
 // Return a word substitution or the empty string. A raw identifier requests
 // the original spelling of a name that otherwise has a RustV meaning.
-fn replacement(text name, bool raw, text next, bool type_site) -> text {
-    if next=="!" && name=="list" { return if raw { name } else { "vec" }; }
-    if next=="(" {
+fn replacement(text name, bool raw, Mark next, bool type_site) -> text {
+    if next==Mark::Bang && name=="list" { return if raw { name } else { "vec" }; }
+    if next==Mark::Paren {
         if raw && (name=="none" || arity(name)!=0) { return name; }
         if name=="some" { return if raw { name } else { "Some" }; }
         if name=="ok" { return if raw { name } else { "Ok" }; }
         if name=="err" { return if raw { name } else { "Err" }; }
     }
     let spelling = bare_type(name);
-    if spelling!="" && type_site && next!=":" && next!="::" && next!="(" { return if raw { name } else { spelling }; }
+    if spelling!="" && type_site && next!=Mark::Colon && next!=Mark::Path && next!=Mark::Paren { return if raw { name } else { spelling }; }
     ""
 }
