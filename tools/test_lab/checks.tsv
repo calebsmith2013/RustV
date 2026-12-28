@@ -2251,3 +2251,6 @@ Integrity	compiler.project_tree	test_tree_output	compiler.tree_output	Keep packa
 Input	compiler.lock_command	test_lock_options	compiler.lock_options	Preserve path operands and distinguish workspace verification from unsupported lock switches
 Integrity	compiler.lock_command	test_lock_verify	compiler.lock_verify	Check missing and changed dependency locks before or after reading digests
 Integrity	compiler.lock_command	test_lock_execute	compiler.lock_execute	Verify without writing and stage all locks before publication, stopping on any failure
+Input	compiler.module_access	test_module_alias_conflict	compiler.module_alias_conflict	Reject reserved aliases and conflicting imports without treating module names as aliases
+Limits	compiler.module_access	test_restricted_item	compiler.restricted_item	Check target messages and the synchronous subset after native statistics restrictions
+Integrity	compiler.module_access	test_module_value	compiler.module_value	Qualify module symbols after allocation and playground checks with lazy hints

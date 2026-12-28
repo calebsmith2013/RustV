@@ -908,25 +908,34 @@ impl Parser {
             | "for" | "in" | "while" | "break" | "continue" | "true" | "false" | "unit")
     }
 
+    fn module_alias_conflict(&self, name: &str, alias: bool) -> Result<()> {
+        let taken = self.aliases.contains_key(name)
+            || (alias && (self.standard.contains(name) || self.external.contains(name)));
+        #[cfg(rv_scanner)]
+        return super::scanner::rv_module_alias_conflict(name.to_owned(), alias, taken);
+        #[cfg(not(rv_scanner))]
+        if alias && (taken || Self::reserved_name(name)) {
+            Err(format!("duplicate or reserved module alias {name}"))
+        } else if taken {
+            Err(format!("module {name} conflicts with an earlier alias"))
+        } else {
+            Ok(())
+        }
+    }
+
     // Keep canonical module identities for SDK selection, ABI checks and
     // callbacks. Only a name to the left of a module dot has a short form.
     pub(super) fn import_name(&mut self, module: String) -> Result<()> {
-        if self.aliases.contains_key(&module) {
-            return Err(format!("module {module} conflicts with an earlier alias"));
-        }
+        self.module_alias_conflict(&module, false)?;
         if self.at("as") {
             self.discard()?;
             let alias = self.name()?;
-            if Self::reserved_name(&alias)
-                || self.standard.contains(&alias) || self.external.contains(&alias)
-                || self.aliases.contains_key(&alias)
-            {
-                return Err(format!("duplicate or reserved module alias {alias}"));
-            }
+            self.module_alias_conflict(&alias, true)?;
             self.aliases.insert(alias, module);
         }
         Ok(())
     }
+
     fn module_name(&self, name: String) -> String {
         if self.at(".") {
             if let Some(module) = self.aliases.get(&name) {
@@ -950,6 +959,15 @@ impl Parser {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn restricted_item(&self, module: &str, item: &str) -> Option<String> {
+        super::scanner::rv_restricted_item(
+            module.to_owned(), item.to_owned(), self.synchronous, self.compiled_web,
+            self.target.is_some(), |name| self.target.and_then(|target| target.check("call", &name)),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     fn restricted_item(&self, module: &str, item: &str) -> Option<String> {
         if (self.synchronous || self.compiled_web) && module == "stats" && operations::native_statistics(item) {
             return Some(format!("stats.{item} requires the native table runtime\n  = Use `rustv build` with a native SDK."));
@@ -980,27 +998,49 @@ impl Parser {
 
     // Use the selected manual's actual worker operations. Resolve first
     // so a module alias or named callback gets exactly the same check.
-    fn module_item(&mut self, module: &str) -> Result<String> {
+    fn module_value(&mut self, module: &str) -> Result<String> {
         self.expect(".")?;
         let item = self.name()?;
         if let Some(message) = self.restricted_item(module, &item) {
             return Err(message);
         }
+        #[cfg(rv_scanner)]
+        {
+            let choices = self.playground.as_ref().and_then(|calls| calls.modules.get(module));
+            let offered = self.playground.as_ref().map(|_| {
+                choices.is_some_and(|names| names.contains(&item))
+            });
+            super::scanner::rv_module_value(
+                module.to_owned(), item.clone(), self.freestanding, offered,
+                || super::spelling::closest(&item, choices.into_iter().flatten().map(String::as_str))
+                    .map(str::to_owned),
+            )
+        }
+        #[cfg(not(rv_scanner))]
+        self.seed_module_value(module, &item)
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn seed_module_value(&self, module: &str, item: &str) -> Result<String> {
         if self.freestanding && module == "math" && item == "fixed64" {
             return Err("math.fixed64 requires text allocation. Format the number in the host application.".into());
         }
         if let Some(calls) = &self.playground {
             let choices = calls.modules.get(module);
-            if !choices.is_some_and(|names| names.contains(&item)) {
+            if !choices.is_some_and(|names| names.contains(item)) {
                 let mut message = format!("{module}.{item} is unavailable in the playground");
-                if let Some(best) = super::spelling::closest(&item,
+                if let Some(best) = super::spelling::closest(item,
                     choices.into_iter().flatten().map(String::as_str)) {
                     message.push_str(&format!("\n  = did you mean `{module}.{best}`?"));
                 }
                 return Err(message);
             }
         }
-        Ok(item)
+        match module {
+            "audio" | "parquet" => Ok(format!("rustv_{module}::rv_{item}")),
+            "lantern" => Ok(format!("lantern::rv_{item}")),
+            _ => Ok(format!("rustv_modules::{module}::rv_{item}")),
+        }
     }
 
     fn qualified(&mut self, first: String) -> Result<String> {
@@ -1013,15 +1053,8 @@ impl Parser {
                 path.push_str(&self.name()?);
             }
             Ok(path)
-        } else if self.standard.contains(&first) && self.at(".") {
-            let item = self.module_item(&first)?;
-            if matches!(first.as_str(), "audio" | "parquet") {
-                Ok(format!("rustv_{first}::rv_{item}"))
-            } else {
-                Ok(format!("rustv_modules::{first}::rv_{item}"))
-            }
-        } else if first == "lantern" && self.at(".") {
-            Ok(format!("lantern::rv_{}", self.module_item(&first)?))
+        } else if (self.standard.contains(&first) || first == "lantern") && self.at(".") {
+            self.module_value(&first)
         } else if self.at(".") {
             Err(self.unknown_module("value", &first))
         } else {

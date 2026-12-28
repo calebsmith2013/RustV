@@ -1,0 +1,71 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Check the original name before parsing an optional alias. Only the
+// alias must avoid reserved words and previously imported modules.
+fn module_alias_conflict(text name, bool alias, bool taken) -> result<unit> {
+    if alias {
+        if taken || reserved_name(name) { return err("duplicate or reserved module alias "+name); }
+    } else if taken {
+        return err("module "+name+" conflicts with an earlier alias");
+    }
+    ok(())
+}
+
+// Both a type path and a value path use the canonical module name.
+// The selected target can give a more specific diagnostic than the
+// synchronous subset. Native table operations always report first.
+fn restricted_item(text module, text item, bool synchronous, bool web, bool targeted,
+                   mut fn(text) -> option<text> check) -> option<text> {
+    if (synchronous || web) && module=="stats" && native_statistics(item) {
+        return some("stats."+item+" requires the native table runtime\n  = Use `rustv build` with a native SDK.");
+    }
+    if targeted {
+        if let some(message) = check(module+"."+item) { return some(message); }
+    }
+    if !synchronous { return none(); }
+    match module {
+        "encoding" {
+            match item {
+                "open_aes256_gcm" | "sha1" | "sha1_bucket" | "sha1_parts" |
+                "sha256" | "sha256_parts" | "Sha1" | "Sha256" {
+                    some("encoding."+item+" is unavailable in synchronous modules\n  = only encoding conversions can be embedded")
+                }
+                _ { none() }
+            }
+        }
+        "url" {
+            match item {
+                "ip" | "Ip" | "network" | "Network" | "contains_ip" | "contains_network" |
+                "segment" | "decode_segment" { none() }
+                _ { some("url."+item+" is unavailable in synchronous modules\n  = only IP addresses, CIDR networks and URL segment conversions can be embedded") }
+            }
+        }
+        "unicode" {
+            match item {
+                "utf16" | "from_utf16" | "utf16_len" | "utf16_offset" | "utf16_index" { none() }
+                _ { some("unicode."+item+" is unavailable in synchronous modules\n  = only UTF-16 conversions can be embedded") }
+            }
+        }
+        _ { none() }
+    }
+}
+
+// A playground build supplies its worker's actual operation set.
+// Ask for a spelling suggestion only if that worker lacks the item.
+fn module_value(text module, text item, bool freestanding, option<bool> offered,
+                mut fn() -> option<text> suggestion) -> result<text> {
+    if freestanding && module=="math" && item=="fixed64" {
+        return err("math.fixed64 requires text allocation. Format the number in the host application.");
+    }
+    if offered==some(false) {
+        let mut message = module+"."+item+" is unavailable in the playground";
+        if let some(best) = suggestion() {
+            message += "\n  = did you mean `"+module+"."+best+"`?";
+        }
+        return err(message);
+    }
+    match module {
+        "audio" | "parquet" { ok("rustv_"+module+"::rv_"+item) }
+        "lantern" { ok("lantern::rv_"+item) }
+        _ { ok("rustv_modules::"+module+"::rv_"+item) }
+    }
+}

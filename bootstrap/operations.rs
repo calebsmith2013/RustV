@@ -73,11 +73,6 @@ fn library_name(target: &str) -> Option<(&str, &str)> {
     target.strip_prefix("rustv_modules::")?.split_once("::rv_")
 }
 
-#[cfg(rv_scanner)]
-pub(super) fn native_statistics(item: &str) -> bool {
-    super::super::scanner::rv_native_statistics(item.to_owned())
-}
-
 #[cfg(not(rv_scanner))]
 pub(super) fn native_statistics(item: &str) -> bool {
     matches!(item, "table" | "accumulate" | "merge" | "describe" | "histograms" | "ranked"

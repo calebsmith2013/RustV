@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_module_alias_conflict() -> result<unit> {
+    trials(|n| {
+        let id = "math"+int_text(n);
+        test.equal(module_alias_conflict(id,false,false),ok(()));
+        test.equal(module_alias_conflict(id,false,true),err("module "+id+" conflicts with an earlier alias"));
+        test.equal(module_alias_conflict(id,true,true),err("duplicate or reserved module alias "+id));
+        test.equal(module_alias_conflict(id,true,false),ok(()));
+        for word in ["lantern","fn","unit","_","use"] {
+            test.equal(module_alias_conflict(word,true,false),err("duplicate or reserved module alias "+word));
+            test.equal(module_alias_conflict(word,false,false),ok(()));
+        }
+        ok(())
+    })
+}
+
+fn test_restricted_item() -> result<unit> {
+    trials(|n| {
+        let native = "stats.table requires the native table runtime\n  = Use `rustv build` with a native SDK.";
+        let mut queries = list<text>();
+        for web in [false,true] {
+            test.equal(restricted_item("stats","table",!web,web,true,|key| {
+                push(queries,key); some("target")
+            }),some(native));
+        }
+        test.equal(restricted_item("stats","table",false,false,false,|key| {
+            push(queries,key); some("target")
+        }),none());
+        test.equal(queries,list<text>());
+        let context = "target "+int_text(n);
+        test.equal(restricted_item("url","parse",true,false,true,|key| {
+            push(queries,key); some(context)
+        }),some(context));
+        test.equal(queries,["url.parse"]);
+        test.equal(restricted_item("stats","mean",true,false,true,|key| none()),none());
+        test.equal(restricted_item("url","parse",false,true,true,|key| none()),none());
+        for item in ["sha1","sha1_parts","Sha1","sha1_bucket","sha256","sha256_parts","Sha256","open_aes256_gcm"] {
+            test.equal(restricted_item("encoding",item,true,false,false,|key| none()),
+                       some("encoding."+item+" is unavailable in synchronous modules\n  = only encoding conversions can be embedded"));
+        }
+        test.equal(restricted_item("encoding","bytes",true,false,false,|key| none()),none());
+        for item in ["ip","Ip","network","Network","contains_ip","contains_network","segment","decode_segment"] {
+            test.equal(restricted_item("url",item,true,false,false,|key| none()),none());
+        }
+        test.equal(restricted_item("url","parse",true,false,true,|key| none()),
+                   some("url.parse is unavailable in synchronous modules\n  = only IP addresses, CIDR networks and URL segment conversions can be embedded"));
+        for item in ["utf16","from_utf16","utf16_len","utf16_offset","utf16_index"] {
+            test.equal(restricted_item("unicode",item,true,false,false,|key| none()),none());
+        }
+        test.equal(restricted_item("unicode","width",true,false,false,|key| none()),
+                   some("unicode.width is unavailable in synchronous modules\n  = only UTF-16 conversions can be embedded"));
+        ok(())
+    })
+}
+
+fn test_module_value() -> result<unit> {
+    trials(|n| {
+        let item = "f"+int_text(n);
+        let mut hints = 0;
+        test.equal(module_value("math","fixed64",true,some(false),|| {
+            hints+=1; none()
+        }),err("math.fixed64 requires text allocation. Format the number in the host application."));
+        test.equal(module_value("math","fixed64",false,none(),|| none()),ok("rustv_modules::math::rv_fixed64"));
+        test.equal(module_value("math",item,true,some(true),|| { hints+=1; none() }),
+                   ok("rustv_modules::math::rv_"+item));
+        test.equal(module_value("lantern",item,true,none(),|| none()),ok("lantern::rv_"+item));
+        for module in ["audio","parquet"] {
+            test.equal(module_value(module,item,false,none(),|| none()),ok("rustv_"+module+"::rv_"+item));
+        }
+        test.equal(hints,0);
+        let unavailable = "text."+item+" is unavailable in the playground";
+        test.equal(module_value("text",item,false,some(false),|| { hints+=1; none() }),err(unavailable));
+        test.equal(module_value("text",item,false,some(false),|| { hints+=1; some("find") }),
+                   err(unavailable+"\n  = did you mean `text.find`?"));
+        test.equal(hints,2);
+        ok(())
+    })
+}

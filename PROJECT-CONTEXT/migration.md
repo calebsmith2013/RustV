@@ -1050,6 +1050,14 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/module_access.rv` checks import conflicts before aliases and
+applies target limits to canonical names. Native statistics take precedence
+over target messages, then the synchronous subset. Type and value paths
+share this check. For values the parser supplies worker availability and
+a lazy spelling lookup. Keep the independent seed in `bootstrap/parser.rs`.
+Run `python3 tools/contracts.py compiler.module_access` and
+`python3 tests/compiler/aliases.py`.
+
 `compiler/lock_command.rv` selects lock checks and stages all workspace
 locks before publishing in order. An absent lock short-circuits digest
 collection during verification. `bootstrap/lockfile.rs` owns temporary
