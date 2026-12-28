@@ -104,7 +104,22 @@ fn test_url_records() -> result<unit> {
                 "https://a%E2%80%8Db", "http://aא", "file://user@host/path", "test://:42"] {
         test.expect(is_err(url.parse(bad)), "accepted " + bad);
     }
-    ok(())
+    trials(|n| {
+        let port = [0,1,443,65534,65535,n%65536][n%6];
+        let domain = "h"+int_text(draw(n,0)%9999)+".example";
+        let suffix = if port==443 { "" } else { ":"+int_text(port) };
+        let origin = "https://"+domain+suffix;
+        let input = "HtTpS://"+domain+":0"+int_text(port)+"/top/dir/../雪?q=one two#";
+        let parsed = url.parse(input)?;
+        test.equal(url.host(parsed),some(domain));
+        test.equal(url.text(parsed),origin+"/top/%E9%9B%AA?q=one%20two#");
+        let page = url.resolve(parsed,"../"+int_text(n)+"?#")?;
+        test.equal(url.text(page),origin+"/"+int_text(n)+"?#");
+        test.equal(url.parse(url.text(page))?,page);
+        test.expect(is_err(url.parse("https://"+domain+":"+int_text(65536+draw(n,1)%4096))),
+            "port larger than 65535");
+        ok(())
+    })
 }
 
 fn test_url_origins() -> result<unit> {
@@ -119,6 +134,9 @@ fn test_url_origins() -> result<unit> {
     }
     trials(|n| {
         let octet = int_text(n & 255);
+        let leaf = "child-"+int_text(n);
+        test.equal(url.scoped(root,page,leaf)?, "https://xn--bcher-kva.example/a/"+leaf);
+        test.expect(is_err(url.scoped(root,page,"../"+leaf)),"sibling path");
         let base = url.parse("http://127.0.0." + octet + ":80/a/b")?;
         let child = url.resolve(base, "../c/" + octet + "?q#")?;
         let expected = "http://127.0.0." + octet + "/c/" + octet + "?q#";

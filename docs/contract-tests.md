@@ -3091,6 +3091,13 @@ once.
 
 ## Check URL normalization and transport fields
 
+Run `python3 tools/contracts.py stdlib.color stdlib.text stdlib.url --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+The [URL tests](../tests/contracts/stdlib/url.rv) vary ports from 0
+through 65,535 and reject values above the limit. They check the output
+after removing dot segments and encoding spaces, then resolve a relative
+reference that ends with `?#`. Both empty markers must survive a second
+parse.
+
 ```sh
 python3 tools/contracts.py stdlib.url stdlib.url_inputs stdlib.url_policy --stage 2 --seed 763981 --cases 512 --sdk-coverage
 python3 tools/contracts.py stdlib.url_inputs stdlib.url_policy --replay 0

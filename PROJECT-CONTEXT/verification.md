@@ -2373,6 +2373,14 @@ checks every read against the logical end, including when the backing
 list still contains additional code units. `make check-standard` runs
 `tests/programs/storage/native_paths.rv` against the host adapter.
 
+Run `python3 tools/contracts.py stdlib.color stdlib.text stdlib.url --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Keep `measure_text` in the generated cases to call the RustV length
+functions even when direct calls lower to intrinsics. In the palette
+tests compare exact RGB endpoints and compute the distance between
+the two fixed colors independently of the reported minimum. The
+optimizer may outlast the blocking worker's idle interval. If traces
+differ, inspect `Driver.drop` separately from the palette calls.
+
 The `stdlib.palette` fixture uses individual
 deterministic proposals because the complete optimizer draws host entropy
 and runs 300,000 rounds. Keep the SDK test of the full optimizer as well.

@@ -19,6 +19,11 @@ fn test_color_representation() -> result<unit> {
     trials(|n| {
         // High bits in the input cannot leak into the opaque alpha byte.
         let opaque = c.from_rgb(n);
+        let ink = c.gray(if n%2==0 { 1f64 } else { 0f64 });
+        test.equal(c.packed(c.text_color(ink)),if n%2==0 { 0 } else { 0xffffff });
+        test.equal(c.complement(c.complement(opaque)),opaque);
+        test.equal(c.composite(ink,opaque),opaque);
+        test.equal(c.mix(opaque,ink,1f64,"rgb")?,ink);
         test.equal(c.packed(opaque),n & 0xffffff);
         test.equal(c.packed_rgba(opaque),((n & 0xffffff) << 8) | 255);
         let rgba = n & 0xffffffff;
@@ -76,7 +81,31 @@ fn test_color_palette_and_rendering() -> result<unit> {
     test.expect(text.starts_with(c.ansi(red,true), "\u{1b}["), "terminal prefix");
     test.equal(c.paint("hello",some(red),some(blue),"off",true,true,true)?, "hello");
     test.expect(is_err(c.paint("text",none(),none(),"invalid",false,false,false)), "invalid mode");
-    ok(())
+    trials(|n| {
+        let all = c.named();
+        let found = all[n%list_len(all)];
+        test.equal(c.parse(found.name)?,found.value);
+        let limit = draw(n,0)%13;
+        let top = c.nearest(found.value,limit);
+        test.equal(list_len(top),limit);
+        if limit>0 { test.equal(c.packed(top[0].value),c.packed(found.value)); }
+        let left = c.from_rgb(n&0xffffff);
+        let right = c.from_rgb((n&0xffffff)^0xffffff);
+        let pair = c.distinct(2,"cie76",[left,right],true)?;
+        test.equal(pair.colors,[left,right]);
+        test.equal(pair.minimum,c.distance(left,right,"cie76")?);
+        test.expect(is_err(c.distinct(257+limit,"cie76",[left],false)),"overlong palette");
+        let ramp = c.gradient(pair.colors,"rgb")?;
+        test.equal(c.sample(ramp,0f64)?,left);
+        test.equal(c.sample(ramp,1f64)?,right);
+        test.equal(c.simulate(left,"deuter")?,c.simulate(left,"deuteranopia")?);
+        let result_color = c.random("rgb")?;
+        test.equal(c.parse(c.hex(result_color))?,result_color);
+        let literal = "雪 "+int_text(n);
+        test.expect(text.starts_with(c.ansi(left,true),"\u{1b}["),"escape prefix");
+        test.equal(c.paint(literal,some(left),some(right),"off",n&1!=0,n&2!=0,n&4!=0)?,literal);
+        ok(())
+    })
 }
 
 fn test_color_spaces() -> result<unit> {
@@ -95,6 +124,10 @@ fn test_color_spaces() -> result<unit> {
     test.equal(c.mix(right,left,0.5f64,"hsl")?, red);
     trials(|n| {
         let input = c.from_rgba(n & 0xffffffff);
+        let raw = c.from_rgb(n&0xffffff);
+        test.equal(c.parse(c.hex(raw))?,raw);
+        let gray = c.gray(math.real(n%256)/255f64);
+        test.equal(c.packed(gray),(n%256)*0x010101);
         let r = n >> 16 & 255;
         let g = n >> 8 & 255;
         let blue = n & 255;

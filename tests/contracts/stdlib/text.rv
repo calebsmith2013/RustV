@@ -21,6 +21,14 @@ fn test_text_carets() -> result<unit> {
         let points = t.codepoints(value);
         let size = list_len(points);
         test.equal(t.char_count(value), size);
+        test.equal(measure_text(value,t.char_count),size);
+        let digits = int_text(n);
+        let suffix = "雪🌙";
+        let bytes = measure_text(digits,t.byte_len);
+        test.equal(t.truncate_utf8(digits+suffix,bytes+draw(n,3)%3),digits);
+        test.equal(t.ellipsize(digits+suffix,bytes+1,"…"),digits+"…");
+        test.equal(t.char_windows(suffix+digits,2,2),["雪🌙","🌙"+digits[..1]]);
+        test.expect(t.contains_any(digits+suffix,[0x110000,0x96ea]),"no valid member");
         test.equal(t.from_codepoints(points), some(value));
         let i = n % (size + 1);
         let some(at) = t.char_offset(value, i) else { return err("missing caret"); };
@@ -77,7 +85,45 @@ fn test_text_search_and_cleanup() -> result<unit> {
     test.equal(t.alnum_count("α🌱9"), 2);
     test.equal(t.alphanumeric("α🌱9"), "α9");
     test.expect(t.portable_name("α.1") && !t.portable_name(".."), "filename");
-    ok(())
+    trials(|n| {
+        let digits = int_text(n);
+        let word = "雪"+digits;
+        let length = measure_text(digits,t.byte_len);
+        let line = word+":"+digits+":"+word;
+        test.equal(t.find(line,":"),some(3+length));
+        test.equal(t.rfind(line,":"),some(4+2*length));
+        test.equal(t.first_segment(line,":"),word);
+        test.equal(t.last_segment(line,":"),word);
+        test.equal(t.split_once(line,":")?,[word,digits+":"+word]);
+        let some(last) = t.rsplit_once(line,":") else { return err("missing last separator"); };
+        test.equal((last.first,last.second),(word+":"+digits,word));
+        test.equal(t.strip_prefix(line,word+":"),some(digits+":"+word));
+        test.equal(t.strip_suffix(line,":"+word),some(word+":"+digits));
+        test.equal(t.strip_edges(line,word+":",":"+word)?,digits);
+        test.expect(is_err(t.strip_edges(word,word,word)),"overlapping strips");
+        test.equal(t.strip_extension(word+".rv"),word);
+        test.equal(t.trim_end_slashes(word+"///"),word);
+        test.equal(t.trim_ascii_identifier("--"+word+"!!","雪"),word);
+        test.equal(t.trim_start("　"+word+" "),word+" ");
+        test.equal(t.trim_end(" "+word+"\t")," "+word);
+        test.equal(t.trim("\u{85}"+word+"　"),word);
+        test.equal(t.lines(word+"\r\n"+digits+"\n"),[word,digits]);
+        test.equal(t.dedent("  "+word+"\n    "+digits),word+"\n  "+digits);
+        let padding = t.repeat(" ",2+n%7);
+        test.equal(t.clean_lines(" "+word+"\r\n\n"+padding+digits,0),word+"\n"+padding+digits);
+        test.equal(t.split_delimiters(line,":"),[word,":",digits,":",word]);
+        test.equal(t.wrap(word+" "+word,1+length)?,[word,word]);
+        test.expect(is_err(t.wrap(word,0)),"zero columns");
+        test.equal(t.escape_html("<"+word+"&>"),"&lt;"+word+"&amp;&gt;");
+        test.expect(t.has_control(word+"\n") && !t.has_control_except(word+"\n","\n"),"line break");
+        test.expect(t.is_whitespace(0x3000) && !t.is_whitespace(48+n%10),"digit treated as space");
+        test.equal(t.ascii_lower("Z"+word),"z"+word);
+        test.equal(t.nonspace_count(" "+word+"　"),1+length);
+        test.equal(t.alnum_count(word+"!"),1+length);
+        test.equal(t.alphanumeric(word+"!"),word);
+        test.expect(t.portable_name(word+".rv") && !t.portable_name(word+"/x"),"invalid component");
+        ok(())
+    })
 }
 
 fn test_text_radices() -> result<unit> {
@@ -89,6 +135,8 @@ fn test_text_radices() -> result<unit> {
     test.expect(is_err(t.radix(0, 2, 4097, false)), "padding limit");
     trials(|n| {
         let base = 2 + n % 35;
+        test.expect(t.ascii_digits(int_text(n)) && !t.ascii_digits(int_text(n)+"９"),"digit width");
+        test.expect(t.ascii_hex(int_text(n)+"F") && !t.ascii_hex(int_text(n)+"g"),"hex digit");
         let digits = t.radix(n, base, n % 65, n % 2 == 0)?;
         test.equal(t.parse_radix(digits, base), some(n));
         test.equal(t.parse_u64(int_text(n)), some(n));
@@ -110,7 +158,9 @@ fn test_text_generated_classification() -> result<unit> {
         let mut control = false;
         let mut nonspace = 0;
         let mut lowered = "";
-        for c in t.codepoints(value) {
+        let scalars = t.codepoints(value);
+        test.equal(t.from_codepoints(scalars),some(value));
+        for c in scalars {
             let dec = c >= 48 && c <= 57;
             digits = digits && dec;
             hexes = hexes && (dec || (c >= 65 && c <= 70) || (c >= 97 && c <= 102));
@@ -143,7 +193,7 @@ fn test_text_generated_classification() -> result<unit> {
         test.equal(t.contains_any(value,[MAX_INT,0xd800,90]),text_contains(value,"Z"));
         test.expect(!t.portable_name(value+"/") && t.portable_name("v_"+int_text(n)), "portable name");
         let escaped = t.escape_html("<" + value + ">");
-        test.expect(!t.contains_any(escaped,[34,39,60,62]) && t.byte_len(escaped) <= 8 + 6*t.byte_len(value),
+        test.expect(!t.contains_any(escaped,[34,39,60,62]) && t.byte_len(escaped) <= 8 + 6*measure_text(value,t.byte_len),
                     "escaped HTML extent");
         ok(())
     })
@@ -154,7 +204,7 @@ fn test_text_generated_segments() -> result<unit> {
         let value = sample_text(n);
         let suffix = int_text(n);
         let joined = value + "::" + suffix;
-        let offset = t.byte_len(value);
+        let offset = measure_text(value,t.byte_len);
         test.equal(t.find(joined,"::"),some(offset));
         test.equal(t.rfind(joined,"::"),some(offset));
         test.equal(t.first_segment(joined,"::"),value);
@@ -177,7 +227,8 @@ fn test_text_generated_segments() -> result<unit> {
         let width = 1 + n%7;
         for part in t.wrap(value,width)? { test.expect(t.char_count(part) <= width, "wrap width"); }
         let bytes = t.truncate_utf8(value,n);
-        test.expect(t.starts_with(value,bytes) && t.byte_len(bytes) <= n, "UTF-8 truncation");
+        let starts: fn(text,text) -> bool = t.starts_with;
+        test.expect(starts(value,bytes) && t.byte_len(bytes) <= n, "UTF-8 truncation");
         test.expect(t.char_count(t.ellipsize(value,n,"…")) <= n, "ellipsis extent");
         let windows = t.char_windows(value,width,n);
         let count = t.char_count(value);
@@ -206,7 +257,9 @@ fn test_text_scalar_case_expansion() -> result<unit> {
         let source = "ß\0ﬃ" + value + sample_text(n);
         let mut upper = "";
         for c in t.iter_uppercase(source) { text_push_codepoint(upper, c); }
-        test.expect(t.starts_with(upper, "SS\0FFI"), "lost expansion or embedded NUL");
+        let starts: fn(text,text) -> bool = t.starts_with;
+        test.expect(starts(upper, "SS\0FFI"), "lost expansion or embedded NUL");
+        test.equal(measure_text(upper,t.char_count),list_len(t.codepoints(upper)));
         test.equal(upper, t.upper(source));
         test.expect(t.char_count(upper) <= 3 * t.char_count(source), "uppercase extent");
         ok(())
@@ -249,6 +302,7 @@ fn test_text_case_mapping() -> result<unit> {
         test.expect(!t.is_alphanumeric(invalid), "invalid code point or punctuation");
     }
     trials(|n| {
+        test.equal(t.upper("ß"+int_text(n)+"ς"),"SS"+int_text(n)+"Σ");
         // Both contexts of capital sigma can contain ignored scalars.
         // Only the whole-string operation may emit a final sigma.
         let marks = ["\u{301}","\u{307}","'","\u{200d}","\u{ad}"];
@@ -363,7 +417,7 @@ fn test_text_decimal_output() -> result<unit> {
             let copy = option_ok_or(t.parse_f64(t.decimal(value)), "missing round trip")?;
             test.equal(math.bits64(copy), bits);
             let full = t.scientific(value, 17)?;
-            test.expect(t.byte_len(full) <= 25, "scientific field width");
+            test.expect(measure_text(full,t.byte_len) <= 25, "scientific field width");
             test.equal(math.bits64(option_ok_or(t.parse_f64(full), "scientific notation")?), bits);
         }
         let integer = 1000 + bits % 9000;
@@ -399,6 +453,10 @@ fn test_text_lazy_segments() -> result<unit> {
         test.equal([for line in lines { line }], ["", part, "", "\r"]);
         test.equal([for item in words { item }], [part, "β"]);
         test.equal([for item in trimmed { item }], [part + "   雪", "β"]);
+        let lower_iter = t.iter_lowercase("İ"+part);
+        let upper_iter = t.iter_uppercase("ß"+part);
+        test.equal([for code in lower_iter { code }],t.codepoints("i\u{307}a"+int_text(n)+"é雪🦔"));
+        test.equal([for code in upper_iter { code }],t.codepoints("SSA"+int_text(n)+"É雪🦔"));
         let points = t.iter_codepoints(part);
         test.equal([for point in points { point }], t.codepoints(part));
         ok(())
@@ -432,6 +490,9 @@ fn test_text_byte_edges() -> result<unit> {
     trials(|n| {
         let count = n % 29;
         let value = t.repeat("雪β🦔", count);
+        test.equal(t.debug_literal(value+"\n"),"\""+value+"\\n\"");
+        test.equal(t.get_range(value+"雪",9*count,none(),false),some("雪"));
+        test.equal(t.get_range(value+"雪",9*count+1,none(),false),none::<text>());
         test.equal(value, text_join([for i in 0..count { "雪β🦔" }], ""));
         test.equal(t.starts_with(value + "A", value), true);
         test.equal(t.ends_with("A" + value, value), true);
@@ -449,7 +510,9 @@ fn test_text_shared_carets() -> result<unit> {
     trials(|n| {
         let pad = t.repeat("z", n % 19);
         let original = t.view(pad + "abcé雪🌱z");
-        let first = t.byte_len(pad);
+        let first = measure_text(pad,t.byte_len);
+        test.equal(t.view_len(t.view(pad+"雪")),first+3);
+        test.equal(t.view_scalar(t.view(pad+"雪"),first),some(38634u32));
         let some(middle) = t.subview(original, first, first+12) else { return err("middle"); };
         let some(scalars) = t.subview(middle, 3, 12) else { return err("scalars"); };
         test.equal(t.view_text(scalars), "é雪🌱");
@@ -484,7 +547,7 @@ fn test_text_builder_snapshots() -> result<unit> {
     }
     trials(|n| {
         let value = int_text(n) + "é雪";
-        let size = t.byte_len(value);
+        let size = measure_text(value,t.byte_len);
         let mut data = t.builder_reserve(t.builder(), n % 64)?;
         data = t.builder_append(data, value);
         data = t.builder_append(data, "");
@@ -545,7 +608,7 @@ fn test_text_literal_and_slice_model() -> result<unit> {
             push(cuts, size);
         }
         let value = text_join(source, "");
-        test.equal(t.byte_len(value), size);
+        test.equal(measure_text(value,t.byte_len), size);
         test.equal(t.debug_literal(value), escaped + "\"");
         let tokens = t.iter_split(value, "");
         test.equal([for token in tokens { token }], ["", ..source, ""]);
@@ -640,6 +703,7 @@ fn test_text_whitespace_boundaries() -> result<unit> {
     trials(|n| {
         let at = n % 25;
         let point = points[at];
+        test.equal(t.codepoints(t.take_chars(spaces,at+1)),points[..at+1]);
         for value in [n, draw(n, 0) % 0x110000, point - 1, point, point + 1] {
             test.equal(t.is_whitespace(value), list_contains(points, value));
         }
@@ -650,7 +714,7 @@ fn test_text_whitespace_boundaries() -> result<unit> {
         test.equal(t.trim_start(padded), keep + right);
         test.equal(t.trim_end(padded), left + keep);
         test.equal(t.trim(padded), keep);
-        test.equal(t.nonspace_count(padded), 2 + t.byte_len(int_text(n)));
+        test.equal(t.nonspace_count(padded), 2 + measure_text(int_text(n),t.byte_len));
         ok(())
     })
 }
@@ -780,7 +844,7 @@ fn test_text_builder_byte_budget() -> result<unit> {
         let prefix = int_text(n);
         let mut state = t.builder_append(t.builder(),prefix);
         let mut expected = prefix;
-        let mut used = t.byte_len(prefix);
+        let mut used = measure_text(prefix,t.byte_len);
         test.equal(t.builder_len(state),used);
         for (point,part,width) in [(0,"\0",1),(0xe9,"é",2),(0x96ea,"雪",3),(0x1f331,"🌱",4)] {
             let before = t.builder_view(state);
@@ -816,7 +880,7 @@ fn test_text_window_limits() -> result<unit> {
     trials(|n| {
         let count = n%17;
         let part = t.repeat("雪",count);
-        test.equal(t.byte_len(part),3*count);
+        test.equal(measure_text(part,t.byte_len),3*count);
         test.equal(t.repeat("",n),"");
         let sep = if n%2==0 { "é" } else { "🌱" };
         let body = part+sep+sep+part+sep;
