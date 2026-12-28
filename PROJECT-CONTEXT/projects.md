@@ -314,8 +314,12 @@ with the project.
 ### Offline library ZIPs
 
 `bootstrap/library.rs` stages one `package/` and one `dep-NNNN/` per
-canonical dependency, ordered by dependency route. Each manifest lists
-its sources, resources and sibling edges explicitly. The lock is generated
+canonical dependency, ordered by dependency route. `compiler/library_plan.rv`
+checks versions, recognizes license names, assigns folders, writes the manifest
+text and checks the selected files against the checksum inventory. Keep the
+seed and self-hosted manifests byte-identical. Check
+`python3 tools/contracts.py compiler.library_plan` and
+`python3 tests/library/library_archive.py`. The lock is generated
 in the staged layout. The `rustv-import` helper in
 `tools/rust-import/src/archive.rv` handles file access, manifest parsing
 and TOML edits. `core/compression/library_archive.rv` validates paths, enforces limits

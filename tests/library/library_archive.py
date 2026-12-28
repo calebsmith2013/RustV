@@ -97,6 +97,12 @@ pub fn value() -> int { parse(count.read()) }
             "dep-0002/NOTICE", "dep-0002/count.rv"} <= entries.keys(), entries.keys()
     assert all(b"unselected" not in value and str(builder).encode() not in value for value in entries.values())
     assert not any(name.endswith("_test.rv") for name in entries)
+    expected = (
+        '[package]\nname = "weather"\nversion = "1.2.0"\nentry = "src/lib.rv"\n'
+        'sources = ["src/other.rv"]\nassets = ["display.bin", "src/station.txt"]\n'
+        'licenses = ["LICENSE-MIT", "legal.txt"]\n\n[dependencies]\n"cal" = "../dep-0001"\n'
+    )
+    assert entries["package/RustV.toml"] == expected.encode(), entries["package/RustV.toml"]
     (lib / "RustV.toml").write_text(config.replace('version = "1.2.0"', 'version = "../2"'))
     run("library", "export", lib, "-o", root / "invalid.zip", error="package.version")
     (lib / "RustV.toml").write_text(config.replace("display.bin", "../outside"))

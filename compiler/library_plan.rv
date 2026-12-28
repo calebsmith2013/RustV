@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Sharing a library rewrites its local graph into sibling directories.
+// Preserve the original order of sources and the sorted metadata rows.
+use std text as utf8;
+
+// The same three-component grammar as a crate selector, with the library
+// format's byte cap and prohibition on zero-padded release components.
+fn library_version(text version) -> bool {
+    if utf8.byte_len(version)>80 || !_crate_version(version) { return false; }
+    let mut start = true;
+    for i in 0..utf8.byte_len(version) {
+        let c = text_byte_at(version,i);
+        if c==43 || c==45 { break; }
+        if start && c==48 && i+1<utf8.byte_len(version) {
+            let next = text_byte_at(version,i+1);
+            if next>=48 && next<=57 { return false; }
+        }
+        start = c==46;
+    }
+    true
+}
+
+// Automatically include regular notice files at the package root.
+fn library_notice(text name) -> bool {
+    let lower = utf8.ascii_lower(name);
+    let stem = text_split(text_split(lower,".")[0],"-")[0];
+    list_contains(["copying","license","licence","notice","unlicense","copyright"],stem)
+}
+
+// Number dependency directories in first-route order, starting at one.
+fn library_folder(int number) -> text {
+    let digits = int_text(number);
+    let width = utf8.byte_len(digits);
+    if width>=4 { return "dep-"+digits; }
+    "dep-"+utf8.repeat("0",4-width)+digits
+}
+
+struct LibraryPlan(text name, option<text> version, text entry, list<text> sources,
+                   list<text> assets, list<text> licenses, list<(text,text)> edges);
+
+// The compiler supplies the same string quoting used in the seed manifest.
+fn _library_list(list<text> names, fn(text) -> text quote) -> text {
+    "["+text_join([for item in names { quote(item) }],", ")+"]"
+}
+
+// Every source and resource is explicit so a relocated archive never picks
+// up an unrelated sibling. Edges point only to assigned directory labels.
+fn library_manifest(LibraryPlan plan, fn(text) -> text quote) -> text {
+    let mut out = "[package]\nname = "+quote(plan.name)+"\n";
+    if let some(version) = plan.version {
+        text_append(out,"version = "+quote(version)+"\n");
+    }
+    text_append(out,"entry = "+quote(plan.entry)+"\n");
+    text_append(out,"sources = "+_library_list(plan.sources,quote)+"\n");
+    text_append(out,"assets = "+_library_list(plan.assets,quote)+"\n");
+    text_append(out,"licenses = "+_library_list(plan.licenses,quote)+"\n");
+    if list_len(plan.edges)>0 {
+        text_append(out,"\n[dependencies]\n");
+        for (key,folder) in plan.edges {
+            text_append(out,quote(key)+" = "+quote("../"+folder)+"\n");
+        }
+    }
+    out
+}
+
+// The archive reader has validated the checksum records. Check that the
+// payload contains exactly the files selected by the staged project.
+fn library_inventory(text sums, list<text> expected) -> bool {
+    let mut i = 0;
+    for line in utf8.lines(sums) {
+        let ok(fields) = utf8.split_once(line,"  ") else { continue; };
+        if i>=list_len(expected) || fields[1]!=expected[i] { return false; }
+        i += 1;
+    }
+    i==list_len(expected)
+}

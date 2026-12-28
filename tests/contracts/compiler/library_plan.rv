@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn archive_string(text value) -> text { "\""+value+"\"" }
+
+fn test_library_versions() -> result<unit> {
+    for value in ["0.0.0","1.20.300-alpha.01+release.3","1.0.1--","1.2.3+"+utf8.repeat("b",74)] {
+        test.expect(library_version(value),value);
+    }
+    for value in ["","1.0","001.2.3","1.002.3","1.2.03","1.2.3.4","2.0.0-","1.2.3+",
+                  "a.b.c","1.2.3+x+y","1.2.3-beta..1","1.2.3-🛠","1.2.3+"+utf8.repeat("b",75)] {
+        test.expect(!library_version(value),value);
+    }
+    trials(|n| {
+        let base = int_text(n)+".2.1";
+        test.expect(library_version(base+"-preview."+int_text(n)),base);
+        test.expect(!library_version("0"+base),base);
+        ok(())
+    })
+}
+
+fn test_library_layout() -> result<unit> {
+    for name in ["COPYING","lIcEnCe.md","license-MIT","Unlicense","NOTICE.txt","Copyright-X.pdf"] {
+        test.expect(library_notice(name),name);
+    }
+    for name in ["","legal.txt","COPYINGS","-license","a.NOTICE","COPYRIGHT_2026"," license"] {
+        test.expect(!library_notice(name),name);
+    }
+    test.equal(library_folder(1),"dep-0001");
+    test.equal(library_folder(10000),"dep-10000");
+    test.equal(_library_list(["one","雪"],archive_string),"[\"one\", \"雪\"]");
+    let empty = LibraryPlan("name",none(),"file.rv",[],[],[],[]);
+    test.equal(library_manifest(empty,archive_string),"[package]\nname = \"name\"\nentry = \"file.rv\"\n"+
+               "sources = []\nassets = []\nlicenses = []\n");
+    trials(|n| {
+        let index = n%9999+1;
+        let folder = library_folder(index);
+        test.equal(utf8.byte_len(folder),8);
+        test.expect(utf8.ends_with(folder,int_text(index)),folder);
+        let plan = LibraryPlan("lib",some("1.0.3"),"lib.rv",["a.rv","b.rv"],["é.txt"],["COPYING"],[("dep",folder)]);
+        test.equal(library_manifest(plan,archive_string),"[package]\nname = \"lib\"\nversion = \"1.0.3\"\n"+
+            "entry = \"lib.rv\"\nsources = [\"a.rv\", \"b.rv\"]\nassets = [\"é.txt\"]\n"+
+            "licenses = [\"COPYING\"]\n\n[dependencies]\n\"dep\" = \"../"+folder+"\"\n");
+        ok(())
+    })
+}
+
+fn test_library_selected_files() -> result<unit> {
+    test.expect(library_inventory("",[]),"empty");
+    trials(|n| {
+        let first = "dep-0001/a "+int_text(n);
+        let last = "package/a  b";
+        let sums = "first  "+first+"\nlast  "+last+"\n";
+        test.expect(library_inventory(sums,[first,last]),"selected");
+        test.expect(!library_inventory(sums,[last,first]),"wrong order");
+        test.expect(!library_inventory(sums,[first,last,"other"]),"missing");
+        test.expect(!library_inventory(sums,[first]),"extra");
+        ok(())
+    })
+}

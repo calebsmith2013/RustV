@@ -41,6 +41,20 @@ fn helper(args: &[&OsStr]) -> Result<String> {
 
 fn version(unit: &Unit) -> Result<&str> {
     let text = unit.resources.version.as_deref().unwrap_or("");
+    #[cfg(rv_scanner)]
+    let valid = super::scanner::rv_library_version(text.into());
+    #[cfg(not(rv_scanner))]
+    let valid = seed_version(text);
+    if !valid {
+        return Err(
+            "set a package.version such as \"1.2.3\" in RustV.toml before sharing a library".into(),
+        );
+    }
+    Ok(text)
+}
+
+#[cfg(not(rv_scanner))]
+fn seed_version(text: &str) -> bool {
     let numeric = |n: &str| {
         !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && (n == "0" || !n.starts_with('0'))
     };
@@ -54,17 +68,11 @@ fn version(unit: &Unit) -> Result<&str> {
     let (core, pre) = release
         .split_once('-')
         .map_or((release, None), |(r, p)| (r, Some(p)));
-    if text.len() > 80
-        || core.split('.').count() != 3
-        || !core.split('.').all(numeric)
-        || !pre.is_none_or(label)
-        || !build.is_none_or(label)
-    {
-        return Err(
-            "set a package.version such as \"1.2.3\" in RustV.toml before sharing a library".into(),
-        );
-    }
-    Ok(text)
+    text.len() <= 80
+        && core.split('.').count() == 3
+        && core.split('.').all(numeric)
+        && pre.is_none_or(label)
+        && build.is_none_or(label)
 }
 
 fn portable(path: &Path) -> Result<String> {
@@ -93,12 +101,14 @@ pub(super) fn notices(unit: &Unit) -> Result<BTreeSet<PathBuf>> {
     for file in fs::read_dir(&unit.root).map_err(error)? {
         let file = file.map_err(error)?;
         let name = file.file_name();
-        let upper = name.to_string_lossy().to_ascii_uppercase();
-        if matches!(
-            upper.split(['.', '-']).next(),
+        #[cfg(rv_scanner)]
+        let notice = super::scanner::rv_library_notice(name.to_string_lossy().into_owned());
+        #[cfg(not(rv_scanner))]
+        let notice = matches!(
+            name.to_string_lossy().to_ascii_uppercase().split(['.', '-']).next(),
             Some("COPYING" | "LICENSE" | "LICENCE" | "NOTICE" | "UNLICENSE" | "COPYRIGHT")
-        ) && file.file_type().map_err(error)?.is_file()
-        {
+        );
+        if notice && file.file_type().map_err(error)?.is_file() {
             files.insert(name.into());
         }
     }
@@ -124,6 +134,13 @@ fn resources(unit: &Unit, files: &[PathBuf]) -> Result<BTreeSet<PathBuf>> {
     Ok(names)
 }
 
+#[cfg(rv_scanner)]
+fn names<'a>(values: impl IntoIterator<Item = &'a PathBuf>) -> Result<super::scanner::RvList<String>> {
+    let items = values.into_iter().map(|p| portable(p)).collect::<Result<_>>()?;
+    Ok(super::scanner::RvList::new(items))
+}
+
+#[cfg(not(rv_scanner))]
 fn names<'a>(values: impl IntoIterator<Item = &'a PathBuf>) -> Result<String> {
     let items = values
         .into_iter()
@@ -143,7 +160,11 @@ fn stage(project: &Project, payload: &Path) -> Result<()> {
     ordered.sort_by_key(|(_, u)| project.packages.owner(&u.files[0]));
     let mut labels = BTreeMap::from([(root, "package".to_owned())]);
     for (i, (id, _)) in ordered.into_iter().enumerate() {
-        labels.insert(id.clone(), format!("dep-{:04}", i + 1));
+        #[cfg(rv_scanner)]
+        let folder = super::scanner::rv_library_folder((i + 1) as u64);
+        #[cfg(not(rv_scanner))]
+        let folder = format!("dep-{:04}", i + 1);
+        labels.insert(id.clone(), folder);
     }
     let mut remaining = 128u64 << 20;
     for (id, unit) in &project.units {
@@ -158,23 +179,38 @@ fn stage(project: &Project, payload: &Path) -> Result<()> {
                 unit.name
             );
         }
-        let mut manifest = format!("[package]\nname = {}\n", quote(&unit.name));
-        if let Some(v) = &unit.resources.version {
-            manifest.push_str(&format!("version = {}\n", quote(v)));
-        }
-        manifest.push_str(&format!(
-            "entry = {}\nsources = {}\nassets = {}\nlicenses = {}\n",
-            quote(&portable(&files[0])?),
-            names(&files[1..])?,
-            names(&assets)?,
-            names(&licenses)?
-        ));
-        if let Some(edges) = project.edges.get(id) {
-            manifest.push_str("\n[dependencies]\n");
-            for (key, target) in edges {
-                manifest.push_str(&format!("{} = \"../{}\"\n", quote(key), labels[target]));
+        #[cfg(rv_scanner)]
+        let manifest = {
+            use super::scanner::{rv_library_manifest, rv_LibraryPlan, RvList};
+            let edges = project.edges.get(id).into_iter().flatten()
+                .map(|(name, target)| (name.clone(), labels[target].clone())).collect();
+            let plan = rv_LibraryPlan(
+                unit.name.clone(), unit.resources.version.clone(), portable(&files[0])?,
+                names(&files[1..])?, names(&assets)?, names(&licenses)?, RvList::new(edges),
+            );
+            rv_library_manifest(plan, |s| quote(&s))
+        };
+        #[cfg(not(rv_scanner))]
+        let manifest = {
+            let mut manifest = format!("[package]\nname = {}\n", quote(&unit.name));
+            if let Some(v) = &unit.resources.version {
+                manifest.push_str(&format!("version = {}\n", quote(v)));
             }
-        }
+            manifest.push_str(&format!(
+                "entry = {}\nsources = {}\nassets = {}\nlicenses = {}\n",
+                quote(&portable(&files[0])?),
+                names(&files[1..])?,
+                names(&assets)?,
+                names(&licenses)?
+            ));
+            if let Some(edges) = project.edges.get(id) {
+                manifest.push_str("\n[dependencies]\n");
+                for (key, target) in edges {
+                    manifest.push_str(&format!("{} = \"../{}\"\n", quote(key), labels[target]));
+                }
+            }
+            manifest
+        };
         fs::write(dir.join(MANIFEST), manifest).map_err(error)?;
         let selected = files
             .iter()
@@ -276,11 +312,16 @@ fn verified(input: &Path, payload: &Path, pin: Option<&OsStr>) -> Result<(String
         }
     }
     let sums = fs::read_to_string(payload.join("SHA256SUMS")).map_err(error)?;
-    if !sums
+    #[cfg(rv_scanner)]
+    let selected = super::scanner::rv_library_inventory(
+        sums, super::scanner::RvList::new(expected.into_iter().collect()),
+    );
+    #[cfg(not(rv_scanner))]
+    let selected = sums
         .lines()
         .filter_map(|line| line.split_once("  ").map(|(_, name)| name))
-        .eq(expected.iter().map(String::as_str))
-    {
+        .eq(expected.iter().map(String::as_str));
+    if !selected {
         return Err("library contents differ from selected package files".into());
     }
     lockfile::verify(&project)?;
