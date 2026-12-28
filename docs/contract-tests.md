@@ -678,7 +678,11 @@ The compiler group includes the [native adapter generator](../tools/native/READM
 Run `python3 tools/contracts.py compiler.native_builder --stage 2 --cases 256`
 to focus on its source transformations. The tests check byte offsets around
 multibyte names, nested delimiters, truncated literals, declaration order,
-type ranges and receiver precedence. They compare exact output bytes and
+type ranges and receiver precedence. Replay input 3 to put three
+attributes before each named variant. Compare the exact byte ranges
+of the named fields and tuple arguments. A block used to calculate a
+variant value must stay outside those ranges, even if it declares a
+second enum. The tests compare exact output bytes and
 check that overlapping edits return an error. The generated text stays
 in memory. Use `make check-native-builder` to compare the generated
 builder across compiler stages.

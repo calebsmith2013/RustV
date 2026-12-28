@@ -139,6 +139,84 @@ fn test_builder_declarations() -> result<unit> {
     })
 }
 
+fn test_builder_record_body() -> result<unit> {
+    trials(|n| {
+        let name = "field_"+int_text(n);
+        let gap = [" "," /* λ */ ","\n    "][n%3];
+        let slot = "int"+gap+name;
+        let depth = 1+draw(n,0)%5;
+        let bound = "T: Check<"+utf8.repeat("Tag<",depth)+"{ "+int_text(n)+" }"+
+                    utf8.repeat(">",depth+1);
+        let condition = "where "+bound+", T: validate!{ K, V } ";
+        // Count tokens before appending a body. An inner const or macro
+        // block cannot end the clause, even with a shorter caller limit.
+        let start = 7;
+        for kind in ["struct","union"] {
+            let header = kind+" R<T> "+condition;
+            let group = list_len(tokenize(header,0)?)-3;
+            for ending in ["",";","{ "+slot+", keep: T }"] {
+                let input = header+ending;
+                let tokens = tokenize(input,0)?;
+                let limit = list_len(tokens)-3;
+                test.equal(tokens[start].word,"where");
+                test.equal(record_body(tokens,start,limit),group);
+                let cut = start+draw(n,1)%(group-start+1);
+                test.equal(record_body(tokens,start,cut),cut);
+                if ending!="" {
+                    test.equal(tokens[group].start,utf8.byte_len(header));
+                    test.equal(record_body(tokens,group,limit),group);
+                    test.equal(typed_ranges(tokens)[start],group);
+                }
+            }
+            let source = header+"{ "+slot+", keep: T }";
+            let ordered = header+"{ "+name+":"+gap+"int, keep: T }";
+            test.equal(declarations(source,tokenize(source,0)?),ordered);
+            builder_projection(source,header+"{ "+name+":"+gap+"u64, keep: T }")?;
+        }
+        let tuple = "struct S<T>(int, T) where T: Copy;";
+        builder_projection(tuple,"struct S<T>(u64, T) where T: Copy;")?;
+        ok(())
+    })
+}
+
+fn test_builder_variant_payloads() -> result<unit> {
+    trials(|n| {
+        let tag = "N"+int_text(n);
+        let attributes = utf8.repeat("#[cfg(any(x, y))] ",n%4);
+        let gap = [" "," /* φ */ ","\n"][draw(n,0)%3];
+        let first = "enum E { Unit, "+attributes+tag+gap;
+        let named = "{ int code, rest: T }";
+        let middle = ", A = Point { int: 3 }.int, B = f(2,3), Pair";
+        let tuple = "(text, list<int>)";
+        let last = ", C = { enum Local { Inner { int x } } 4 }, "+attributes+"Tail";
+        let tail = "{ text label }";
+        let finish = if n%2==0 { " }" } else { ", }" };
+        let source = first+named+middle+tuple+last+tail+finish;
+        let tokens = tokenize(source,0)?;
+        let parts = variant_payloads(tokens,4);
+        test.equal(list_len(parts),3);
+        let ranges = typed_ranges(tokens);
+        let lengths = [utf8.byte_len(first),utf8.byte_len(first+named+middle),
+                       utf8.byte_len(first+named+middle+tuple+last)];
+        for i,group in parts {
+            test.equal(tokens[group].start,lengths[i]);
+            let end = tokens[group].next;
+            test.expect(end>group && end<tokens[4].next,"payload outside enum");
+            test.equal(ranges[group],end);
+            test.equal(source[tokens[group].start..tokens[end-1].end],[named,tuple,tail][i]);
+        }
+        builder_projection(source,first+"{ code: u64, rest: T }"+middle+
+            "(String, Vec<u64>), C = { enum Local { Inner { x: u64 } } 4 }, "+
+            attributes+"Tail{ label: String }"+finish)?;
+        // A trailing attribute or a value without a variant name cannot
+        // turn the following group into a field list.
+        for empty in ["{}","{ Flag }","{ #[cfg(x)] }","{ 7(int), = { int x }, # }"] {
+            test.equal(variant_payloads(tokenize(empty,0)?,2),list<int>());
+        }
+        ok(())
+    })
+}
+
 fn test_builder_type_sites() -> result<unit> {
     trials(|n| {
         let names = [("int","u64"),("text","String"),("list","Vec"),("map","BTreeMap"),

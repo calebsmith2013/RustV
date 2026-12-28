@@ -636,6 +636,8 @@ Limits	compiler.module_names	test_module_owner_spans	compiler.module_span compil
 Limits	compiler.native_builder	test_builder_token_bounds	compiler.word_start compiler.word_part compiler.closes compiler.tokenize	Check byte classes through EOF and balanced group destinations around multibyte names
 Input	compiler.native_builder	test_builder_opaque_text	compiler.opaque compiler.translate	Keep comments, raw strings, directives and macro bodies unchanged and reject truncated tokens
 Integrity	compiler.native_builder	test_builder_declarations	compiler.after_generics compiler.typed_start compiler.declarations	Preserve visibility, attributes, receiver syntax and intervening comments when moving field and parameter names
+Limits	compiler.native_builder	test_builder_record_body	compiler.record_body compiler.typed_ranges compiler.declarations compiler.translate	Stop at the outer record body, semicolon or caller limit after generic and macro bounds
+Integrity	compiler.native_builder	test_builder_variant_payloads	compiler.variant_payloads compiler.typed_ranges compiler.translate	Match the byte ranges of tuple and named variants while leaving discriminant values outside the payload list
 Limits	compiler.native_builder	test_builder_type_sites	compiler.bare_type compiler.replacement compiler.type_end compiler.typed_ranges	Confine type substitutions to their token ranges and preserve raw and value spellings
 Input	compiler.native_builder	test_builder_call_forms	compiler.arity compiler.arguments compiler.expressions	Group receivers, skip nested commas and leave qualified and wrong-arity calls alone
 Integrity	compiler.native_builder	test_builder_edit_bounds	compiler.expressions	Reject overlapping edit ranges before returning any translated source

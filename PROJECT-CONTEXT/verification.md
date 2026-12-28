@@ -1907,7 +1907,12 @@ the compiler test batch. Use the same paths for discovery, compilation,
 LCOV attribution and the source inventory. The native builder operates
 on UTF-8 byte offsets. In `tests/contracts/compiler/native_builder.rv`,
 check each end offset before slicing. A malformed type next to a block
-comment exercises re-tokenization after declaration edits. Run
+comment exercises re-tokenization after declaration edits. Use the
+token count of the unfinished header as the independent body index in
+`test_builder_record_body`. In `test_builder_variant_payloads`, compare
+the three groups with their original byte slices. The nested enum in
+a discriminant needs its own field rewrite but contributes no payload
+to the outer enum. Run
 `python3 tools/contracts.py compiler.native_builder --stage 2 --cases 256 --seed 1643137 --measure-stdlib`
 and `build/contracts/test-lab --verify-catalog`.
 
