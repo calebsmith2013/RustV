@@ -187,6 +187,12 @@ alias handling and failures before publication.
 - `bootstrap/testing.rs` discovers functions through the shared token scanner. The compiler accepts a generated entry point only through the internal `run_args` call. The harness runs one child per case at the package root. Keep ordinary build caches separate from test executables. Run `python3 tests/compiler/test_runner.py build/rustv1` for examples, process isolation, dependency selection and benchmarks. The installed SDK check also exercises the library starter.
 - Only test executables receive assertion locations. `bootstrap/parser.rs` records the original token before resolving an alias. `bootstrap/source_sites.rs` converts token offsets to Unicode columns per file for test assertions and explicit error sites. The installed panic hook in `bootstrap/test_assertions.rs` looks up the current assertion only while its future is polled. Keep the default panic report for other failures and `RUSTV_RAW_ERRORS=1`. Check `tests/compiler/test_runner.py` and `tests/compiler/lesson_checks.py` for cross-file assertions and downloaded exercises.
 
+The core, Gitbox and portable SDKs all generate the compiler's TOML
+reader as `manifest.rs`. Keep the core output list in
+`tests/compiler/generated_sources.py` aligned with
+`tools/build_portable_sdk.py`. Run `python3 tests/compiler/generated_sources.py`
+to compare the generated source sets for each profile.
+
 ### Native importer bootstrap
 
 The [RustV importer](../tools/rust-import/README.md) uses Cargo for its
