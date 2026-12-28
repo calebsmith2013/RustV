@@ -3793,6 +3793,13 @@ They also test the last legal pixel count, reject a scratch buffer one
 byte too short and check malformed chunks with valid checksums.
 Run `python3 tools/contracts.py kernel.png kernel.png_chunks kernel.png_deflate --stage 2 --seed 1300137 --cases 384`.
 
+Use `--from-input 0 --cases 32` with `kernel.png_deflate` to move the
+sample through 32 buffer offsets. A single grayscale row uses literal
+codes from one to 15 bits. The test checks all 64 pixels, the reported
+scratch size and rejection of a 255-byte output buffer. A second case checks an empty dynamic
+block with just one end marker. Flipping that bit must reject the block
+before any pixel is written. Restoring it yields the following stored row.
+
 The [JPEG and WebP kernel checks](../tests/contracts/kernel/photo.rv)
 compare libjpeg scan variants, transparent palette colors, a separate
 alpha plane and an offset first frame. The three-group WebP sample needs
@@ -4284,6 +4291,12 @@ Replay `0`, `1` and `2` in `test_kernel_zstd_invalid_tables` to check
 zero runs that use all the remaining symbols or skip beyond the end.
 In both cases the distribution is missing states.
 
+Run `python3 tools/contracts.py kernel.zstandard --stage 2 --from-input 0 --cases 65`
+to check payloads of zero through 64 bytes. Each input splits an ascending
+byte sequence into two raw blocks. The test compares a complete frame
+with one missing the last byte of its checksum and checks the guards
+around the output.
+
 Run `python3 tools/contracts.py kernel.zstandard --from-input 0 --cases 48`
 to move the start of a 1 KiB window through eight positions.
 `test_kernel_zstd_history` checks the decoded bytes after three successive
@@ -4632,6 +4645,11 @@ vary the stride, luma and chroma. The decoder must preserve padding
 between rows and leave the entire output untouched when the source or
 destination is one byte short. P010 samples use the upper ten bits
 of each word. Changes to the low six bits must leave the colors intact.
+
+Run `python3 tools/contracts.py kernel.video --stage 2 --from-input 0 --cases 3`
+to encode red, green and blue squares as NV12. Each trial compares the
+luma and both chroma values in five color spaces. With either buffer one
+byte short, the conversion must fail and leave the output untouched.
 
 Replay `0` in `kernel.video` to patch a crop starting at (1, 1) in
 all eight layouts. The reference updates each pixel and the chroma

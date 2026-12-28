@@ -443,3 +443,49 @@ export fn test_kernel_video_crops(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+// NV12 stores four luma samples followed by one U,V pair for a 2x2 block.
+// The triples below are Y,U,V for solid red, green and blue in each space,
+// calculated with integer coefficients scaled by 10,000. Negative chroma
+// is truncated toward zero after adding one half, before the 128 bias.
+export fn test_kernel_video_primary_encode(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let samples = hex"4c56ff962d161dff6c515bf091372329f06f3664ffb61f0e12ff753f67f0ad2b1b20f077435dffad250c0fff77";
+    let primary = n%3;
+    let color = 0xff000000 | (255 << (16-8*primary));
+    let start = 16+_draw(n,0)%16;
+    let source = native.region(work,4*(_draw(n,1)%16),16);
+    native.fill_u32(source,0,4,color);
+    let pixels = native.view(source);
+    let from = SdlPlane(2,2,8);
+    let to = SdlPlane(2,2,0);
+    let format = sdl_video_format(b"nv12");
+    if format!=0x3231564e || sdl_pixel_bytes(b"nv12",2,2)!=6 {
+        return violation(report,b"two-row NV12 layout");
+    }
+    for mode in 0..5 {
+        let space = match mode {
+            0 { sdl_video_space(b"bt601_full") }
+            1 { sdl_video_space(b"bt601") }
+            2 { sdl_video_space(b"bt709_full") }
+            3 { sdl_video_space(b"bt709") }
+            _ { sdl_video_space(b"bt2020_full") }
+        };
+        native.fill_u8(out,start,6,0xa5);
+        let target = native.region(out,start,6);
+        if sdl_video_encode(native.slice(pixels,0,15),from,format,space,target,to) ||
+           sdl_video_encode(pixels,from,format,space,native.region(target,0,5),to) ||
+           !guard(target,0) || !sdl_video_encode(pixels,from,format,space,target,to) ||
+           !guard(native.region(out,start-16,16),0) || !guard(native.region(out,start+6,16),0) {
+            return violation(report,b"NV12 source and destination bounds");
+        }
+        let at = mode*9+primary*3;
+        for i in 0..6 {
+            let index = if i<4 { 0 } else { i-3 };
+            if native.u8(native.view(target),i)!=native.u8(samples,at+index) {
+                return violation(report,b"primary luma or chroma code");
+            }
+        }
+    }
+    return 0;
+}

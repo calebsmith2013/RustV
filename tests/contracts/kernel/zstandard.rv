@@ -650,3 +650,31 @@ export fn test_kernel_zstd_match_limits(int n, native.View data, native.Buffer a
     }
     0
 }
+
+// Four trailer bytes for each prefix of 00 01 ... 3f, starting with
+// the empty prefix. These come from zstd --check, independent of RustV.
+// Vary the block split without changing the bytes in the logical frame.
+export fn test_kernel_zstd_tail_lengths(int n, native.View data, native.Buffer arena,
+    native.Buffer work, native.Buffer report) -> int {
+    let checks = hex"99e9d851682705dbd67c5ba8dd65bc331ecc53440c03266e230495bfd2720c638d1bb8145b8cc7a787195432ca5a3695a5dc081fa8239777451dfcbb2dacabf6f76941b8b6997552946c2ca6ae27eb8dacd8986708869d878be5454a8161a5bd9bbe322666e6baacb08138322bcb3f65ff64f1e9e442e96e67c836a0e18e4d9bb432ff16ad8efbca40c6f02483badccb5cf0aee3c9245ceeca3591c459a87916e94117b1f03f2371c8bd6c62f70d823d92b22bdbdfab09643585d573b8fb7b3e6469a02d0ffc97a892a96135a75493c6fdea0e913aff8cdb3ad14e8039a84e9918b9f20f0eede0bad76bb88c7daac5dbc545f2c6d05e45248ccac1c84f8e5fa9f01367db";
+    let count = n%65;
+    for i in 0..count { native.put_u8(work,i,i); }
+    let plain = native.slice(native.view(work),0,count);
+    let packet = native.region(arena,1040000,80);
+    native.copy(packet,0,hex"28b52ffd0438",0,6);
+    let cut = _draw(n,0)%(count+1);
+    fixture_put32(packet,6,cut<<3);
+    native.copy(packet,9,plain,0,cut);
+    fixture_put32(packet,9+cut,((count-cut)<<3)|1);
+    native.copy(packet,12+cut,plain,cut,count-cut);
+    native.copy(packet,12+count,checks,4*count,4);
+    let frame = native.slice(native.view(packet),0,16+count);
+    if _zs_decode(frame,arena,plain,true)!=0 || !_zs_guards(arena) {
+        return violation(report,b"two-block checksum tail");
+    }
+    if _zs_decode(native.slice(frame,0,15+count),arena,plain,true)!=9 ||
+       !_zs_guards(arena) || !guard(native.region(arena,1040000+16+count,16),0) {
+        return violation(report,b"short checksum trailer or output bounds");
+    }
+    return 0;
+}

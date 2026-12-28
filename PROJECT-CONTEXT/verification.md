@@ -3621,6 +3621,19 @@ weights in sixteenths. At 190×, the fixed-point step is 344, so
 to check row copies, and run `python3 tests/sdk/kernel_byte_order.py kernel.scale --stage 2 --seed 1627137 --cases 512`
 to check the same byte sequences on PowerPC64.
 
+Run `python3 tools/contracts.py kernel.png_deflate kernel.zstandard kernel.video --stage 2 --from-input 0 --cases 65 --sdk-coverage --timeout 1500`.
+`test_kernel_png_long_codes` uses a dynamic DEFLATE tree with a literal
+at every width through 15. Check the raw row independently with zlib.
+`test_kernel_png_end_code` flips bit 91 of the raw stream, the sole
+one-bit end marker. Keep the following stored block and the grayscale
+row identical and recompute the PNG chunk CRC in both cases.
+`test_kernel_zstd_tail_lengths` uses the final four bytes of frames made
+with `zstd --check` for ascending sequences of zero to 64 bytes. The
+checksum covers the payload across the split, including an empty block.
+`test_kernel_video_primary_encode` uses fixed Y, U and V values for
+solid red, green and blue. Keep these independent of the conversion
+functions so changes to coefficients or rounding are visible.
+
 Run `python3 tools/contracts.py kernel.video kernel.packed --stage 2 --cases 512 --seed 1468137 --from-draw 0 --sdk-coverage --timeout 1200`.
 In `test_kernel_video_crops`, mark samples by visiting each pixel so
 the reference handles shared chroma independently of the row spans

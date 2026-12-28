@@ -81,3 +81,71 @@ export fn test_kernel_png_deflate(int n, native.View data, native.Buffer out,
     }
     0
 }
+
+// The literal codes for byte values 0..14 have widths 1..15. The
+// remaining 15-bit code ends the block. These codes cross the nine-bit
+// lookup table threshold, including the final legal Huffman width.
+// Independent zlib decoding gives filter 0 and four full ramps plus 0..3.
+export fn test_kernel_png_long_codes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let stream = hex"780105e00182244992244902128b9a4756cfdeff9f7b40bbf7fdfefefdf7bffffb7fffdfff4fbbf7fdfefefdf7bffffb7fffdfff4fbbf7fdfefefdf7bffffb7fffdfff4fbbf7fdfefefdf7bffffb7fffdfff4fbbff3f348501ab";
+    let pos = 16+n%32;
+    let file = native.region(work,pos,192);
+    let start = 256+_draw(n,0)%32;
+    let pixels = native.region(work,start,256);
+    let length = native.length(stream);
+    native.copy(file,41,stream,0,length);
+    let image = deflate_file(file,length);
+    let some(info) = native.png_layout(image) else { return violation(report,b"long code layout"); };
+    if info.width!=64 || info.height!=1 || info.pixels!=256 || info.scratch!=4481 {
+        return violation(report,b"long code dimensions");
+    }
+    let scratch = native.region(out,pos,info.scratch);
+    if native.png_decode(image,false,native.region(pixels,0,255),scratch) ||
+       !guard(pixels,0) || !native.png_decode(image,false,pixels,scratch) ||
+       !guard(native.region(work,start-16,16),0) || !guard(native.region(work,start+256,16),0) ||
+       !guard(native.region(out,pos-16,16),0) || !guard(native.region(out,pos+info.scratch,16),0) {
+        return violation(report,b"long code output bounds");
+    }
+    for i in 0..64 {
+        let sample = i%15;
+        if native.read_uint(native.view(pixels),4*i,4,true)!=some(0xff000000+sample*0x010101) {
+            return violation(report,b"long code grayscale ramp");
+        }
+    }
+    return 0;
+}
+
+// A single one-bit code ends an empty dynamic block. The next block
+// stores the filter byte and 64 black samples. Only the end bit changes.
+export fn test_kernel_png_end_code(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let pos = 16+n%32;
+    let file = native.region(work,pos,192);
+    let start = 256+_draw(n,0)%32;
+    let pixels = native.region(work,start,256);
+    native.copy(file,41,hex"780104c0810800000000207feb134100beff",0,18);
+    native.fill_u8(file,59,65,0);
+    native.copy(file,124,hex"00410001",0,4);
+    // At bit 91 of the raw stream, one is unassigned and zero is EOB.
+    native.put_u8(file,54,0x1b);
+    let bad = deflate_file(file,87);
+    let some(info) = native.png_layout(bad) else { return violation(report,b"end code layout"); };
+    let scratch = native.region(out,pos,info.scratch);
+    if native.png_decode(bad,false,pixels,scratch) || !guard(pixels,0) {
+        return violation(report,b"unassigned end code");
+    }
+    native.put_u8(file,54,0x13);
+    let good = deflate_file(file,87);
+    if !native.png_decode(good,false,pixels,scratch) ||
+       !guard(native.region(work,start-16,16),0) || !guard(native.region(work,start+256,16),0) ||
+       !guard(native.region(out,pos-16,16),0) || !guard(native.region(out,pos+info.scratch,16),0) {
+        return violation(report,b"single end code");
+    }
+    for i in 0..64 {
+        if native.read_uint(native.view(pixels),4*i,4,true)!=some(0xff000000) {
+            return violation(report,b"stored row after empty block");
+        }
+    }
+    return 0;
+}
