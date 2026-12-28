@@ -2057,3 +2057,5 @@ Integrity	compiler.library_plan	test_library_selected_files	compiler.library_inv
 Limits	compiler.library_plan	test_library_inventory_limits	compiler.library_inventory	Match every complete prefix and reject missing, extra, changed and duplicated payload paths
 Integrity	compiler.library_plan	test_library_reuse	compiler.library_reusable	Reject a changed or unexpected library entry and propagate directory or file comparison errors
 Integrity	compiler.library_plan	test_library_directory_order	compiler.library_labels	Assign the package directory once and order dependencies by first route, including identical routes
+Input	compiler.launch_plan	test_launch_arguments	compiler.launch_value compiler._launch_take	Keep option operands in their original positions and report duplicate flags or missing values
+Integrity	compiler.launch_plan	test_launch_selection	compiler.launch_plan	Keep ordered program sources, select the frame and forward all words after the separator

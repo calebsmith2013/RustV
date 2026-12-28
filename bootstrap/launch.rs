@@ -248,6 +248,16 @@ fn flag(args: &mut Vec<OsString>, key: &str) -> Result<bool> {
     }
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn option(args: &mut Vec<OsString>, key: &str) -> Result<Option<OsString>> {
+    let at = super::scanner::rv_launch_value(args.len() as u64, key.into(), |i| args[i as usize] == key)?;
+    Ok(at.map(|index| {
+        args.remove(index as usize);
+        args.remove(index as usize)
+    }))
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn option(args: &mut Vec<OsString>, key: &str) -> Result<Option<OsString>> {
     if let Some(index) = args.iter().position(|arg| arg == key) {
         if index + 1 == args.len() {
@@ -264,7 +274,46 @@ pub(super) fn option(args: &mut Vec<OsString>, key: &str) -> Result<Option<OsStr
     }
 }
 
-pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
+struct RunOptions {
+    preview: bool,
+    optimize: bool,
+    selection: Vec<OsString>,
+    program_args: Vec<OsString>,
+    snapshot: Option<PathBuf>,
+    replay: Option<PathBuf>,
+    record: Option<PathBuf>,
+    capture: Option<(PathBuf, Option<u64>)>,
+}
+
+#[cfg(rv_scanner)]
+fn run_options(mut args: Vec<OsString>) -> Result<RunOptions> {
+    use super::scanner::{rv_launch_plan, RvList};
+    // An opaque word cannot be a flag or a frame number. Keep the original
+    // value for filesystem access, error displays and command forwarding.
+    let words = args.iter().map(|arg| arg.to_str().unwrap_or("").to_owned()).collect();
+    let path = |i: u64| Path::new(&args[i as usize]);
+    let plan = rv_launch_plan(
+        RvList::new(words), USAGE.into(),
+        |i| path(i).symlink_metadata().is_ok(),
+        |i| path(i).is_file(),
+        |i, j| path(i) == path(j),
+        |i| path(i).display().to_string(),
+    )?;
+    let file = |i| path(i).to_owned();
+    Ok(RunOptions {
+        preview: plan.p_preview,
+        optimize: plan.p_optimize,
+        selection: plan.p_selection.into_vec().into_iter().map(|i| args[i as usize].clone()).collect(),
+        snapshot: plan.p_tasks.map(file),
+        replay: plan.p_replay.map(file),
+        record: plan.p_record.map(file),
+        capture: plan.p_output.map(|i| (file(i), plan.p_frame)),
+        program_args: args.split_off(plan.p_tail as usize),
+    })
+}
+
+#[cfg(not(rv_scanner))]
+fn run_options(mut args: Vec<OsString>) -> Result<RunOptions> {
     let preview = args.remove(0) == "preview";
     let program_args = if let Some(i) = args.iter().position(|arg| arg == "--") {
         let tail = args.split_off(i + 1);
@@ -321,9 +370,15 @@ pub(super) fn run(mut args: Vec<OsString>) -> Result<()> {
     if args.iter().any(|s| s == "-o" || s == "--frame") {
         return Err(USAGE.into());
     }
+    Ok(RunOptions { preview, optimize, selection: args, program_args, snapshot, replay, record, capture })
+}
+
+pub(super) fn run(args: Vec<OsString>) -> Result<()> {
+    let RunOptions { preview, optimize, selection, program_args, snapshot, replay, record, capture } =
+        run_options(args)?;
     // Send the original project selection to the compiler. A flattened
     // source list loses package ownership and the --locked verification.
-    let selection = args.clone();
+    let mut args = selection.clone();
     super::workspace::expand(&mut args, capture.as_ref().map(|(file, _)| file.as_path()))?;
     let driver = super::driver_path()?;
     if (preview || record.is_some() || replay.is_some())

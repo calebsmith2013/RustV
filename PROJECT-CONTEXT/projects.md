@@ -783,6 +783,14 @@ Run `python3 tests/sdk/sdk_commands.py build/rustv1`. To check actual installati
 
 ## Watching and playing
 
+`compiler/launch_plan.rv` selects the project, child arguments and artifacts for
+`run` and `preview`. Apply `--tasks`, `--replay` and `--record` in that order.
+A flag consumes the next word even if it looks like another flag. Forward the
+tail after `--` untouched. Keep the original OS strings in `bootstrap/launch.rs`
+for path comparisons, diagnostics and execution. Compare the independent seed
+with `python3 tests/stages/launch_plan.py` and run
+`python3 tools/contracts.py compiler.launch_plan --stage 2`.
+
 `bootstrap/watch.rs` watches the resolved project graph and literal embedded asset paths. Recompute the graph on changes, retaining the last watch list if a manifest is invalid. Use file contents for RustV sources, manifests, locks and small assets. Larger assets use metadata to limit polling cost. Keep `--locked` on the child command so an invalidated project can still observe repairs. `watch test --filter` passes a test name through. `watch --incremental-dir` forwards a flag to `check` and sets `RUSTV_INCREMENTAL_DIR` for builds, tests and runs. Metadata checks use only an explicitly selected cache. Avoid creating directories in a project during editor checks. `tests/sdk/launch.py` verifies the contents of the project before and after both kinds of check. `tests/library/watch.py` swaps a large source atomically with the timestamp preserved, then checks lock recovery. `tests/sdk/installers.py` runs an incremental library check on each portable host.
 
 `bootstrap/play.rs` serves a loopback preview with fixed routes. The preview shell in `web/preview.html` reloads the last successful player on a new build and samples frame presentation intervals. Keep networking out of exported HTML. Preview failures must leave the last good page intact.

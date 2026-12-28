@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn sample_launch(list<text> words) -> result<LaunchPlan> {
+    launch_plan(words,"usage",|i| words[i]=="taken",|i| words[i]=="ready",
+                |i,j| words[i]==words[j],|i| "<"+words[i]+">")
+}
+
+fn bad_launch(list<text> words, text expected) -> result<unit> {
+    let err(issue) = sample_launch(words) else { return err("accepted invalid run"); };
+    test.equal(issue,expected);
+    ok(())
+}
+
+fn test_launch_arguments() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%37;
+        let at = n%count;
+        test.equal(launch_value(count,"-k",|i| false),ok(none()));
+        if at==count-1 {
+            test.equal(launch_value(count,"-k",|i| i==at),err("expected a value after -k"));
+        } else {
+            test.equal(launch_value(count,"-k",|i| i==at || i==at+1),ok(some(at)));
+            if at+2<count {
+                test.equal(launch_value(count,"-k",|i| i>=at),err("duplicate -k"));
+            }
+        }
+        let indices = [for i in 0..count { count-1-i }];
+        let words = [for i in 0..count { if i==at { "-k" } else { int_text(i) } }];
+        let pair = _launch_take(words,indices,"-k");
+        if at==0 { test.equal(pair,err("expected a value after -k")); }
+        else {
+            let expected = [for i in indices if i!=at && i!=at-1 { i }];
+            test.equal(pair,ok((expected,some(at-1))));
+        }
+        ok(())
+    })
+}
+
+fn test_launch_selection() -> result<unit> {
+    trials(|n| {
+        let opt = ["--optimize","-O","--locked"][n%3];
+        let input = "source "+int_text(n);
+        let mut words = ["run",opt,input,"--tasks","snap","--record","tape",input,"--"];
+        list_extend(words,["--tasks","taken","--","--frame","-o"]);
+        let plan = launch_plan(words,"usage",|i| false,|i| false,|i,j| false,|i| "")?;
+        test.equal((plan.preview,plan.optimize,plan.tail),(false,n%3!=2,9));
+        test.equal(plan.selection,if n%3==2 { [1,2,7] } else { [2,7] });
+        test.equal((plan.tasks,plan.record,plan.replay),(some(4),some(6),none()));
+        test.equal((plan.output,plan.frame),(none(),none()));
+        let frame = if n%3==0 { ~0 } else { n };
+        let p = sample_launch(["preview",input,"--frame","+00"+int_text(frame),
+                               "-o","output","--replay","ready"])?;
+        test.equal((p.preview,p.optimize,p.tail),(true,false,8));
+        test.equal((p.frame,p.output,p.replay),(some(frame),some(5),some(7)));
+        test.equal(p.selection,[1]);
+        let bare = sample_launch(["run","--",opt])?;
+        test.equal((bare.optimize,bare.tail,list_len(bare.selection)),(false,2,0));
+        ok(())
+    })
+}
+
+fn test_launch_diagnostics() -> result<unit> {
+    bad_launch([],"usage")?;
+    bad_launch(["preview","--tasks","new","--frame","-1"],"use run --tasks with a new snapshot file")?;
+    bad_launch(["run","--tasks","taken","--record"],"use run --tasks with a new snapshot file")?;
+    bad_launch(["run","--tasks","a","--record","a"],"choose separate task and recording files")?;
+    bad_launch(["run","--replay","missing","--record","taken"],"use --record with run and live input")?;
+    bad_launch(["run","--record","taken"],"choose a new recording file. <taken> already exists")?;
+    bad_launch(["preview","--record","live"],"use --record with run and live input")?;
+    bad_launch(["run","--replay","oops"],"cannot read replay <oops>")?;
+    bad_launch(["run","-o","file"],"usage")?;
+    bad_launch(["preview","--frame","-1"],"usage")?;
+    trials(|n| {
+        let flag = ["--tasks","--replay","--record","--frame","-o"][n%5];
+        let mut words = if n%5==3 { ["preview","-o","img"] }
+                         else if n%5==4 { ["preview"] } else { ["run"] };
+        push(words,flag);
+        bad_launch(words,"expected a value after "+flag)?;
+        list_extend(words,["value",flag]);
+        bad_launch(words,"duplicate "+flag)?;
+        let invalid = ["","-1","+","18446744073709551616","1_2"," 1",int_text(n)+"x"][n%7];
+        bad_launch(["preview","--frame",invalid,"-o","img"],"expected a non-negative frame number")?;
+        ok(())
+    })
+}

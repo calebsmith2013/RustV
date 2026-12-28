@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Command flags, paths and the tail after -- refer to original OS strings.
+use std text as utf8;
+
+struct LaunchPlan(bool preview, bool optimize, list<int> selection, int tail,
+                  option<int> tasks, option<int> replay, option<int> record,
+                  option<int> output, option<int> frame);
+
+// The token after a flag is its operand even when it looks like a flag.
+// Check duplicates only after consuming that pair.
+fn launch_value(int count, text key, fn(int) -> bool matches) -> result<option<int>> {
+    let mut found = none::<int>();
+    let mut at = 0;
+    while at<count {
+        if !matches(at) { at += 1; continue; }
+        if is_some(found) { return err("duplicate "+key); }
+        if at+1==count { return err("expected a value after "+key); }
+        found = some(at);
+        at += 2;
+    }
+    ok(found)
+}
+
+// Remove a pair by position without changing the surviving project order.
+fn _launch_take(list<text> words, list<int> indices, text key) -> result<(list<int>,option<int>)> {
+    let pos = launch_value(list_len(indices),key,|i| words[indices[i]]==key)?;
+    let some(at) = pos else { return ok((indices,none())); };
+    let rest = [for i in 0..list_len(indices) if i<at || i>at+1 { indices[i] }];
+    ok((rest,some(indices[at+1])))
+}
+
+// Preserve the original validation order. In particular a task or recording
+// path error takes precedence over an invalid preview frame.
+fn launch_plan(list<text> words, text usage,
+               fn(int) -> bool exists, fn(int) -> bool regular,
+               fn(int,int) -> bool same, fn(int) -> text display) -> result<LaunchPlan> {
+    let count = list_len(words);
+    if count==0 { return err(usage); }
+    let preview = words[0]=="preview";
+    let mut end = count;
+    for i in 1..count {
+        if words[i]=="--" { end = i; break; }
+    }
+    let tail = if end<count { end+1 } else { count };
+    let optimize = end>1 && (words[1]=="-O" || words[1]=="--optimize");
+    let start = if optimize { 2 } else { 1 };
+    let all = [for i in start..end { i }];
+    let (after_tasks,tasks) = _launch_take(words,all,"--tasks")?;
+    if let some(index) = tasks {
+        if preview || exists(index) { return err("use run --tasks with a new snapshot file"); }
+    }
+    let (after_replay,replay) = _launch_take(words,after_tasks,"--replay")?;
+    let (sources,record) = _launch_take(words,after_replay,"--record")?;
+    if let some(index) = record {
+        if let some(snapshot) = tasks {
+            if same(snapshot,index) { return err("choose separate task and recording files"); }
+        }
+        if preview || is_some(replay) { return err("use --record with run and live input"); }
+        if exists(index) { return err("choose a new recording file. "+display(index)+" already exists"); }
+    }
+    if let some(index) = replay {
+        if !regular(index) { return err("cannot read replay "+display(index)); }
+    }
+    let mut output = none::<int>();
+    let mut frame = none::<int>();
+    let mut selection = sources;
+    if preview {
+        let (remaining,file) = _launch_take(words,sources,"-o")?;
+        if is_none(file) { return err(usage); }
+        output = file;
+        let (inputs,number) = _launch_take(words,remaining,"--frame")?;
+        if let some(index) = number {
+            frame = utf8.parse_u64(words[index]);
+            if is_none(frame) { return err("expected a non-negative frame number"); }
+        }
+        selection = inputs;
+    }
+    for i in selection {
+        if words[i]=="-o" || words[i]=="--frame" { return err(usage); }
+    }
+    ok(LaunchPlan(preview,optimize,selection,tail,tasks,replay,record,output,frame))
+}
