@@ -2435,7 +2435,12 @@ body-only edit could be credited to an old compiler.
 Run `python3 tools/contracts.py kernel --stage 2 --sdk-coverage --cases 256 --seed 1295137 --timeout 1200 --report build/contracts/kernel-review.json`
 and `build/contracts/test-lab --verify-checks kernel build/contracts/kernel-review.json`.
 Run `python3 tools/contracts.py kernel.png kernel.png_chunks kernel.png_deflate --stage 2 --seed 1300137 --cases 384 --sdk-coverage --timeout 1200`
-to check the shared PNG code. In `tests/contracts/kernel/png_chunks.rv`,
+to check the shared PNG code. The PNG reader uses the window-aware
+decoder directly. In `tests/contracts/kernel/png_deflate.rv` also exercise
+the native prelude's full and prefix entry points. A short stored block
+can supply a prefix even when a full decode must report truncation.
+Use `--from-input 0 --cases 66` to cover every row length.
+In `tests/contracts/kernel/png_chunks.rv`,
 classify each pixel by coordinate independently of the decoder's pass
 strides. Update the CRC after changing chunk content so parsing reaches
 the intended check. Query the 64 Mi pixel limit with a header and small
