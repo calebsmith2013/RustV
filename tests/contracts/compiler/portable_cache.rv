@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std text;
 
 fn test_cache_mode_selection() -> result<unit> {
     trials(|n| {
@@ -62,6 +63,28 @@ fn test_cache_pack_dependencies() -> result<unit> {
                               else { list<text>() });
         test.equal(sdk_cache_pack(target,"prebuilt-runtime",http).linker,true);
         test.equal(sdk_cache_pack(target," prebuilt-runtime\n",http).linker,false);
+        ok(())
+    })
+}
+
+fn test_cache_name_limits() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        // Only a complete prefix can disable reuse. Each shorter name
+        // has an independent meaning, including the exact key LIB.
+        for prefix in ["LD_","DYLD_","LLD_","LLVM_","RUSTC_","LIBRARY_PATH","COMPILER_PATH","GCC_EXEC_PREFIX"] {
+            for size in 0..text.byte_len(prefix) {
+                let shorter = prefix[..size];
+                test.equal(sdk_cache_variable(shorter),some(shorter=="LIB"));
+            }
+            test.equal(sdk_cache_variable(prefix+suffix),none());
+        }
+        let ext = ["rlib","rmeta","so","a","dylib","lib","dll"][n%7];
+        test.equal(sdk_cache_library(ext),true);
+        for tail in [" ","\0","\n","."+suffix] {
+            test.equal(sdk_cache_library(ext+tail),false);
+            test.equal(sdk_cache_variable("PATH"+tail),some(false));
+        }
         ok(())
     })
 }

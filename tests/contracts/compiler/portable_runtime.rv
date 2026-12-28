@@ -70,3 +70,67 @@ fn test_runtime_arguments() -> result<unit> {
         ok(())
     })
 }
+
+fn test_runtime_manifest_limits() -> result<unit> {
+    trials(|n| {
+        let ready = n%2 == 0;
+        let host = n/2%2 == 0;
+        let http = n/4%2 == 0;
+        let darwin = n/8%2 == 0;
+        let marker = if ready { "prebuilt-runtime" } else { "prebuilt-runtime\0" };
+        let tool = if host { "host-toolchain" } else { "host-toolchain " };
+        let separator = if n/16%2==0 { "\r\n" } else { "\n" };
+        let source = text_join(["target-std ","portable",tool,marker],separator);
+        let manifest = sdk_export_manifest(source);
+        test.equal(manifest,"target-std \ntarget-std\nportable\n"+tool+"\n"+marker+"\n");
+        test.equal(sdk_export_manifest(manifest),manifest);
+        let raw = sdk_runtime(source);
+        let exported = sdk_runtime(manifest);
+        test.equal((raw.prebuilt,raw.host,raw.local,raw.exportable),(ready,host,false,ready && !host));
+        test.equal((exported.prebuilt,exported.host,exported.local,exported.exportable),
+                   (ready,host,true,ready && !host));
+        let target = if darwin { "aarch64-apple-darwin" } else { "x86_64-unknown-linux-gnu" };
+        let pack = sdk_cache_pack(target,manifest,http);
+        test.equal(pack.linker,ready);
+        let expected = if ready && !darwin { ["runtime","VERSION","stdlib-deps"] }
+                       else { ["VERSION","stdlib-deps"] };
+        test.equal(pack.before,expected);
+        test.equal(list_len(pack.after),if http { 2 } else { 0 });
+        let link = sdk_runtime_link(target,|| !darwin)?;
+        test.equal(link.search,!darwin);
+        test.equal(list_len(link.files),if darwin { 0 } else { 3 });
+        ok(())
+    })
+}
+
+fn test_runtime_inventory_limits() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%17;
+        let fail = draw(n,0)%count;
+        let mut expected = list<(text,text)>();
+        let mut rows = ["prefix","ignored  other/file"];
+        for i in 0..count {
+            let name = "file "+int_text(i);
+            let stamp = "stamp-"+int_text(MAX_INT-i);
+            push(rows,stamp+"  runtime/"+name);
+            push(expected,(name,stamp));
+        }
+        let stop = "failed at "+int_text(fail);
+        let mut visits = list<(text,text)>();
+        let manifest = text_join(rows,"\r\n");
+        let result = sdk_runtime_inventory("target",manifest,|name| name!="",|name,stamp| {
+            push(visits,(name,stamp));
+            if list_len(visits)==fail+1 { err(stop) } else { ok(()) }
+        });
+        test.equal(result,err(stop));
+        test.equal(visits,expected[..fail+1]);
+        visits = [];
+        let final = manifest+"\nnext  runtime/";
+        test.equal(sdk_runtime_inventory("target",final,|name| name!="",|name,stamp| {
+            push(visits,(name,stamp));
+            ok(())
+        }),err("invalid runtime file name "));
+        test.equal(visits,expected);
+        ok(())
+    })
+}

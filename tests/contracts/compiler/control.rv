@@ -415,3 +415,85 @@ fn test_compiler_propagation() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_cleanup_limits() -> result<unit> {
+    trials(|n| {
+        let base = MAX_INT - 16 - n%256;
+        let active = [0,base,base+3,base+16];
+        // Offsets are sparse. A boundary on an action includes that action.
+        for (cut,expected) in [(0,[base+16,base+3,base,0]),(base,[base+16,base+3,base]),
+                (base+1,[base+16,base+3]),(base+3,[base+16,base+3]),
+                (base+4,[base+16]),(base+16,[base+16])] {
+            for keep in [true,false] {
+                for plan in [cleanup_plan(ExitKind::Tail,active,cut,0,MAX_INT,keep),
+                             cleanup_plan(ExitKind::Break,active,MAX_INT,cut,0,keep),
+                             cleanup_plan(ExitKind::Continue,active,MAX_INT,cut,0,keep),
+                             cleanup_plan(ExitKind::Propagate,active,0,MAX_INT,cut,keep)] {
+                    test.equal(plan.actions,expected);
+                    test.equal(plan.preserve,keep);
+                }
+            }
+        }
+        let after = cleanup_plan(ExitKind::Propagate,active[..3],0,0,base+4,true);
+        test.equal(after.actions,list<int>());
+        test.equal(after.preserve,false);
+        let empty = cleanup_plan(ExitKind::Return,[],MAX_INT,MAX_INT,MAX_INT,true);
+        test.equal(empty.actions,list<int>());
+        test.equal(empty.preserve,false);
+        ok(())
+    })
+}
+
+fn test_compiler_nested_target_limits() -> result<unit> {
+    trials(|n| {
+        // The same source position can label distinct kinds of exits.
+        let target = MAX_INT - n;
+        let id = int_text(target);
+        let label = "'__rv_loop_" + id;
+        let attempt = "'__rv_try_" + id;
+        let start = int_text(n) + "u64";
+        let finish = int_text(MAX_INT) + "u64";
+        let loop_head = label + ": ";
+        test.equal(loop_label(some(target)),loop_head);
+        test.equal(while_header(some(target),"true"),(loop_head+"loop ",false));
+        for inclusive in [false,true] {
+            let method = if inclusive { "rv_range_inclusive" } else { "rv_range" };
+            let span = some((finish,inclusive));
+            test.equal(iteration_header(some(target),"x",none(),start,span,false,false,true),
+                (loop_head+"for x in RvInteger::"+method+"("+start+", "+finish+") ",""));
+        }
+        let jump = loop_jump(some(target),"break",some("{ "+start+" }"));
+        test.equal(jump,"break "+label+" ({ "+start+" });\n");
+        test.equal(attempt_header(target,"option"),"("+attempt+": { Option::Some(");
+        let read = "get("+start+")";
+        let expected = "(match RvPropagate::branch("+read+") { Ok(next) => next, Err(exit) => { break "+attempt+" exit } })";
+        test.equal(propagation_code(read,some(target),n%2==0,some(("",""))),expected);
+        ok(())
+    })
+}
+
+fn test_compiler_scalar_forwarding_limits() -> result<unit> {
+    trials(|n| {
+        let count = [0,1,2,15,16,127,128,255,256,257][n%10];
+        let mut names = list<text>();
+        let mut entries = list<text>();
+        let mut args = list<text>();
+        let mut declarations = list<text>();
+        for i in 0..count {
+            let name = "n" + int_text(MAX_INT-i);
+            let parameter = "p_" + name;
+            let declared = parameter + ": u64";
+            let prefix = if i == 0 || i+1 == count { "mut " } else { "" };
+            push(names,name);
+            push(entries,prefix+declared);
+            push(args,parameter);
+            push(declarations,declared);
+        }
+        let signature = "rv_last(" + text_join(entries,",") + ")";
+        let result = scalar_wrapper("pub async fn",signature,"u64","rv_last","",names);
+        let expected = "pub async fn rv_last(" + text_join(declarations,",") +
+            ") -> u64 { __scalar_rv_last(" + text_join(args,",") + ") }\n";
+        test.equal(result,expected);
+        ok(())
+    })
+}

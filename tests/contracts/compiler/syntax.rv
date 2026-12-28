@@ -395,3 +395,137 @@ fn test_compiler_field_projections() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_collection_limits() -> result<unit> {
+    trials(|n| {
+        let depth = 1 + n % 9;
+        let mut words = [for i in 0..n%5 { ";" }];
+        let pos = list_len(words);
+        list_extend(words,["list","<"]);
+        for i in 0..depth { list_extend(words,["map","<","text",","]); }
+        push(words,"int");
+        for i in 0..depth+1 { push(words,">"); }
+        let end = list_len(words);
+        list_extend(words,["(",")"]);
+        // A shadowed constructor needs a complete type and an empty call.
+        // Without a binding, the opening angle alone starts the type.
+        for limit in pos..end+3 {
+            let prefix = words[..limit];
+            let complete = limit == end+2;
+            test.equal(collection_at(prefix,pos+1,true),complete);
+            test.equal(collection_at(prefix,pos+1,false),limit > pos+1);
+            let parsed = parse_primary(prefix,pos,true,false,false);
+            test.expect(parsed.next <= limit,"constructor consumed past the end");
+            if let Primary::Collection(name) = parsed.form {
+                test.equal(name,"list");
+                test.expect(complete,"premature collection");
+                test.equal(parsed.next,pos+1);
+            } else { test.expect(!complete,"constructor lost to comparison"); }
+        }
+        words[end] = "[";
+        test.equal(collection_at(words[..end+1],pos+1,true),true);
+        words[end-1] = ",";
+        test.equal(collection_at(words,pos+1,true),false);
+        test.equal(collection_at(words,MAX_INT,true),false);
+        ok(())
+    })
+}
+
+fn test_compiler_record_layout_limits() -> result<unit> {
+    trials(|n| {
+        let mut words = ["struct","Row","<","T",">","("];
+        let mut offsets = list<int>();
+        let count = n % 9;
+        for i in 0..count {
+            if i != 0 { push(words,","); }
+            if i % 2 == 0 {
+                list_extend(words,["map","<","text",",","list","<","T",">",">"]);
+            } else {
+                list_extend(words,["fn","(","int",",","T",")","-",">","bool"]);
+            }
+            push(offsets,list_len(words));
+            push(words,"field" + int_text(i));
+        }
+        if count != 0 && n % 2 != 0 { push(words,","); }
+        list_extend(words,[")",";"]);
+        test.equal(record_layout(words),some(offsets));
+        for limit in 0..list_len(words) {
+            test.expect(is_none(record_layout(words[..limit])),"truncated record");
+        }
+        push(words,";");
+        test.expect(is_none(record_layout(words)),"tokens after semicolon");
+        // The byte count separates the record name from the decimal slot.
+        let id = "R_" + int_text(n);
+        let slot = MAX_INT - n;
+        let name = "__rv_default_" + int_text(2 + text.byte_len(int_text(n))) + "_" + id + "_" + int_text(slot);
+        let (helper,code) = field_default(id,slot,"Vec<u64>","vec![]",true);
+        test.equal(helper,name);
+        test.equal(code,"fn " + name + "() -> Option<Vec<u64>> { Some(vec![]) }\n");
+        ok(())
+    })
+}
+
+fn test_compiler_modifier_limits() -> result<unit> {
+    trials(|n| {
+        let order = [["copy","ord","hash"],["ord","hash","copy"],["hash","copy","ord"],
+                     ["hash","ord","copy"],["ord","copy","hash"],["copy","hash","ord"]][n%6];
+        let form = if n%2 == 0 { "struct" } else { "enum" };
+        let mut words = order;
+        push(words,form);
+        let all = data_modifiers(|i| words[i]);
+        test.equal(all.consumed,3);
+        test.equal(all.failure,"");
+        test.equal(data_traits(all.copied,all.equal,all.ordered,all.hashed),
+            "Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash");
+        for end in 1..4 {
+            let mut tokens = order[..end];
+            push(tokens,"");
+            let eof = data_modifiers(|i| tokens[i]);
+            test.equal(eof.consumed,end);
+            test.equal(eof.failure,order[end-1]+" requires a struct or enum declaration");
+            // A duplicate ends the scan without requesting one more word.
+            let repeated = order[draw(n,end)%end];
+            tokens[end] = repeated;
+            let bad = data_modifiers(|i| tokens[i]);
+            test.equal(bad.consumed,end+1);
+            test.equal(bad.failure,"duplicate "+repeated+" modifier");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_member_limits() -> result<unit> {
+    trials(|n| {
+        let mut words = [for i in 0..n%8 { "a" }];
+        let pos = list_len(words);
+        let value = 4294967295 + n%3;
+        let index = int_text(value);
+        list_extend(words,[".",index,":",":","<"]);
+        for end in pos..pos+6 {
+            let part = words[..end];
+            test.equal(explicit_type_arguments(part,pos),end == pos+5);
+            test.equal(explicit_type_arguments(part,pos+2),end == pos+5);
+        }
+        test.equal(field_projection(words[..pos+1],pos+1),err((pos+1,"unexpected end of file")));
+        let parsed = field_projection(words,pos+1);
+        if value == 4294967295 {
+            test.equal(parsed,ok((pos+2,index)));
+        } else {
+            test.equal(parsed,err((pos+2,f"invalid tuple index {index}. Use decimal digits without leading zeros")));
+        }
+        let token = "\"" + index + "\"";
+        let owned = "String::from(" + token + ")";
+        let equal = if n%2 == 0 { "==" } else { "!=" };
+        let comparison = ["if",token,equal,token,"{"];
+        test.equal(literal_code(comparison,1,token,equal,false),token);
+        test.equal(literal_code(comparison,3,token,"{",false),token);
+        for after in [".","[","+", ""] {
+            test.equal(literal_code(comparison,3,token,after,false),owned);
+        }
+        for cursor in [0,list_len(comparison)+1,MAX_INT] {
+            test.equal(literal_code(comparison,cursor,token,equal,false),owned);
+        }
+        test.equal(literal_code(comparison,1,token,equal,true),owned);
+        ok(())
+    })
+}

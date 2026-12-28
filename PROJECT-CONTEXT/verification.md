@@ -1337,6 +1337,13 @@ step in the option trials so the same comparisons reach the loop in
 argument index of `MAX_INT`. The displayed argument number needs one
 more than the largest representable index.
 
+Run `python3 tools/contracts.py compiler.syntax compiler.control compiler.operators --stage 2 --from-input 0 --cases 257 --timeout 1800`.
+Use unsuffixed RustV integer tokens for full-width unsigned input in
+`test_compiler_literal_slice_limits`. The `u64` suffix belongs to
+emitted Rust. For `test_compiler_reduction_limits`, compare the final
+site index as well as the folded value. An extra live operation would
+change the generated coverage even for an equal result.
+
 Run `python3 tools/contracts.py compiler.operators --stage 2 --cases 2048 --seed 1389137 --timeout 2400`.
 In `test_compiler_folded_product_limits`, use division to find the last
 factor that fits. Check the result and width before trying the next
@@ -2443,6 +2450,13 @@ Keep `test_compiler_standalone_host` linked to `compiler.standalone_host`
 in `tools/test_lab/checks.tsv`. Its first four inputs cover test mode
 and output presence. Reject incomplete native and SDL commands while
 leaving the alternate Lantern form for its own parser.
+
+Run `python3 tools/contracts.py compiler.portable_cache compiler.portable_export compiler.portable_runtime --stage 2 --from-input 0 --cases 256 --measure-stdlib --timeout 1800`.
+Use all eight bits in `test_cache_mode_selection`. Keep a final marker
+without a newline in `test_runtime_manifest_limits` so the cache planner
+and linker must agree after export. Check the exact callback prefix in
+`test_runtime_inventory_limits`, including the failed file. The tests
+use synthetic manifests and do not require the selected target toolchains.
 
 Keep `test_program_final_field` and `test_program_job_limits` in
 `tests/contracts/compiler/portable_packs.rv` alongside the generated

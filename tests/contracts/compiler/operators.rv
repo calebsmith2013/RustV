@@ -532,3 +532,96 @@ fn test_compiler_reduction_plan() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_shift_byte_limits() -> result<unit> {
+    trials(|n| {
+        let byte = n % 256;
+        // 256 is the missing-byte marker. No actual byte can act as it.
+        for (angle,op,ch) in [("<",Opcode::ShiftLeft,60),(">",Opcode::ShiftRight,62)] {
+            let token = operator_chars(angle);
+            let pair = operator_chars(angle+angle);
+            let triple = operator_chars(angle+angle+"=");
+            test.equal(token,(ch,256,256));
+            test.equal(pair,(ch,ch,256));
+            test.equal(triple,(ch,ch,61));
+            test.equal(operator_chars(angle+angle+"=\0"),(256,256,256));
+            test.equal(binary_width(token,token),2);
+            test.expect(read_operator(token,token)==some((op,2)),"split shift");
+            test.expect(decode_operator(pair)==some((op,false)),"complete shift");
+            let third = (byte,256,256);
+            let suffix = (ch,ch,byte);
+            if byte == 61 {
+                test.expect(decode_operator(suffix)==some((op,true)),"update operator");
+                test.expect(bit_update(token,token,third)==some((op,3)),"split update");
+            } else {
+                test.expect(is_none(decode_operator(suffix)),"shift suffix byte");
+                test.expect(is_none(bit_update(token,token,third)),"trailing update byte");
+            }
+            test.expect(is_none(read_operator(suffix,token)),"update consumed as a shift");
+            test.equal(binary_width(token,(ch,byte,256)),1);
+            test.expect(is_none(binary_binding(op,8)),"shift above its precedence");
+            test.equal(binary_binding(op,7),some((7,false,false)));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_literal_slice_limits() -> result<unit> {
+    trials(|n| {
+        let depth = 1+n%12;
+        let mut tokens = [for i in 0..depth { "(" }];
+        let value = MAX_INT-n;
+        // RustV spells a full-width unsigned word without a suffix.
+        push(tokens,int_text(value));
+        for i in 0..depth { push(tokens,")"); }
+        let count = list_len(tokens);
+        for first in 0..depth+1 {
+            let end = count-first;
+            test.equal(operand_literal(tokens,first,end,none()),some((64,value)));
+            test.equal(operand_literal(tokens,first,end-1,none()),none());
+            test.equal(operand_literal(tokens,first,end+1,none()),none());
+            test.equal(operand_literal(tokens,end,first,none()),none());
+        }
+        test.equal(operand_literal(tokens,MAX_INT,MAX_INT,none()),none());
+        test.equal(operand_literal(tokens,0,MAX_INT,none()),none());
+        tokens[depth] = int_text(value)+"u64";
+        test.equal(operand_literal(tokens,0,count,none()),none());
+        tokens[depth] = "18446744073709551616";
+        test.equal(operand_literal(tokens,0,count,none()),none());
+        ok(())
+    })
+}
+
+fn test_compiler_reduction_limits() -> result<unit> {
+    trials(|n| {
+        // A left-associated sum reaches the width limit on its last
+        // term. Increasing the first term leaves only the last add live.
+        let terms = 3+n%31;
+        let one = some((8,1));
+        let unknown = none::<(int,int)>();
+        test.equal(fold_operands(Opcode::Add,some((8,254)),one),some((8,255)));
+        test.equal(fold_operands(Opcode::Add,some((8,255)),one),unknown);
+        let levels = [for i in 1..terms { 8 }];
+        let mut values = [for i in 0..terms { "1u8" }];
+        let mut constants = [for i in 0..terms { one }];
+        for extra in [0,1] {
+            let initial = 255-(terms-1)+extra;
+            values[0] = int_text(initial)+"u8";
+            constants[0] = some((8,initial));
+            let mut seen = list<(int,int)>();
+            let mut sites = list<int>();
+            let result = reduce_binary(values,levels,constants,
+                |a,i| { push(seen,(a,i)); Opcode::Add },
+                |i| { push(sites,i); i+1 });
+            test.equal(seen,[for i in 0..terms-1 { (0,i) }]);
+            if extra == 0 {
+                test.equal(result,("255u8",some((8,255))));
+                test.equal(sites,list<int>());
+            } else {
+                test.equal(result,(binary_pair("255u8",Opcode::Add,"1u8",terms-1),unknown));
+                test.equal(sites,[terms-2]);
+            }
+        }
+        ok(())
+    })
+}

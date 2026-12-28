@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std text;
 
 fn test_export_selection() -> result<unit> {
     trials(|n| {
@@ -55,6 +56,57 @@ fn test_export_manifest_bytes() -> result<unit> {
         test.equal(sdk_export_manifest(once),once);
         let prior = "target-std"+separator+source;
         test.equal(sdk_export_manifest(prior),prior);
+        ok(())
+    })
+}
+
+fn test_export_target_limits() -> result<unit> {
+    trials(|n| {
+        let count = n%17;
+        let target = "target-" + int_text(n);
+        let mut requested = [for i in 0..count { target }];
+        let mut reads = 0;
+        let mut visits = 0;
+        test.equal(sdk_export_targets(requested,false,|name| {
+            visits += 1;
+            false
+        },|| { reads += 1; ok(target) }),ok(()));
+        test.equal(reads,if count == 0 { 0 } else { 1 });
+        test.equal(visits,0);
+        let missing = target + "-end";
+        push(requested,missing);
+        let expected = "target not installed: " + missing;
+        test.equal(sdk_export_targets(requested,true,|name| {
+            visits += 1;
+            name == target
+        },|| err("unexpected manifest")),err(expected));
+        test.equal(visits,count+1);
+        test.equal(sdk_export_targets(requested,false,|name| false,|| ok(target)),err(expected));
+        ok(())
+    })
+}
+
+fn test_export_entry_limits() -> result<unit> {
+    trials(|n| {
+        let stem = int_text(n);
+        let entry = "librustv_" + stem + ".rlib";
+        let standard = "libstd-" + stem + ".rlib";
+        for i in 0..text.byte_len(entry)+1 {
+            test.equal(sdk_export_entry(entry[..i]),i==text.byte_len(entry));
+        }
+        for i in 0..text.byte_len(standard)+1 {
+            test.equal(sdk_export_standard(standard[..i]),i==text.byte_len(standard));
+        }
+        for tail in [" ","\0",".bak","\r\n"] {
+            test.expect(!sdk_export_entry(entry+tail),"extra library suffix");
+            test.expect(!sdk_export_standard(standard+tail),"extra standard suffix");
+        }
+        let mut names = sdk_export_notices();
+        let slot = n%9;
+        let original = names[slot];
+        names[slot] = "";
+        test.equal(list_len(names),9);
+        test.equal(sdk_export_notices()[slot],original);
         ok(())
     })
 }

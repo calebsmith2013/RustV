@@ -5387,6 +5387,14 @@ and hosted code, including empty literals and incomplete hex pairs.
 
 ## Check comparisons and compiler limits
 
+Run `python3 tools/contracts.py compiler.syntax compiler.control compiler.operators --stage 2 --from-input 0 --cases 257`.
+This visits every possible last byte of a shift operator and the
+separate end marker. The tests also compare complete and truncated
+record declarations, check cleanup order at exact scope boundaries,
+and verify forwarding through 257 arguments. In a folded sum, changing
+one input by one must leave exactly the final overflowing addition
+for runtime evaluation.
+
 ```sh
 python3 tools/contracts.py compiler.operators compiler.headers compiler.inference compiler.match_coverage \
     --stage 2 --cases 96 --seed 1393137 --from-draw 0
@@ -5725,6 +5733,15 @@ python3 tools/contracts.py compiler.portable_options compiler.portable_packs \
     --report build/contracts/portable-build.json
 build/contracts/test-lab --verify-suites compiler.portable_options compiler.portable_packs build/contracts/portable-build.json
 ```
+
+To exercise all 256 cache flag combinations, run
+`python3 tools/contracts.py compiler.portable_cache compiler.portable_export compiler.portable_runtime --stage 2 --from-input 0 --cases 256`.
+The [export tests](../tests/contracts/compiler/portable_export.rv) stop
+at the first missing target and check which files travel with the kit.
+The [runtime tests](../tests/contracts/compiler/portable_runtime.rv)
+follow the same manifest through export, cache selection and linking.
+They compare the order and number of file checks, including an error
+partway through the inventory and an empty filename at the end.
 
 Run `python3 tools/contracts.py compiler.entrypoints compiler.dispatch --stage 2 --from-input 0 --cases 256`
 to exercise all eight selection bits. The tests check the list of SDK
