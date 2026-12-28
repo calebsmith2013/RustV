@@ -2,8 +2,10 @@
 //! Normalize where clauses before discovering declarations. Preserve the
 //! original source locations on the bound names for diagnostics and fixes.
 use super::constants::{Failure, Source};
+#[cfg(not(rv_scanner))]
 use std::collections::BTreeMap;
 
+#[cfg(not(rv_scanner))]
 pub(super) struct Bound {
     pub insert: usize,
     pub append: bool,
@@ -11,12 +13,14 @@ pub(super) struct Bound {
     pub end: usize,
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) struct Clause {
     pub keyword: usize,
     pub end: usize,
     pub bounds: Vec<Bound>,
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) type Plan = std::result::Result<Vec<Clause>, (usize, String)>;
 
 #[cfg(not(rv_scanner))]
@@ -120,9 +124,8 @@ fn parse(words: &mut Vec<String>) -> Plan {
     Ok(clauses)
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn lower(file: usize, source: &mut Source) -> std::result::Result<(), Failure> {
-    #[cfg(rv_scanner)]
-    use super::scanner::where_clauses as parse;
     let clauses = parse(&mut source.words).map_err(|(pos, reason)| (file, pos, reason))?;
     if clauses.is_empty() {
         return Ok(());
@@ -153,6 +156,33 @@ pub(super) fn lower(file: usize, source: &mut Source) -> std::result::Result<(),
         out.words.push(std::mem::take(&mut source.words[pos]));
         out.starts.push(source.starts[pos]);
         pos += 1;
+    }
+    *source = out;
+    Ok(())
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn lower(file: usize, source: &mut Source) -> std::result::Result<(), Failure> {
+    use super::scanner::{rv_where_clauses, rv_where_layout, with_words};
+    let size = source.words.len();
+    let slices = with_words(&mut source.words, |words| {
+        rv_where_layout(size as u64, rv_where_clauses(words))
+    }).map_err(|(pos, reason)| (file, pos as usize, reason))?.into_vec();
+    if slices.is_empty() { return Ok(()); }
+    // Each retained token occurs once. Move its string and reuse its
+    // original byte offset even if the declaration order changed.
+    let mut out = Source::default();
+    out.words.reserve(size);
+    out.starts.reserve(size);
+    for part in slices {
+        let start = part.p_start as usize;
+        let end = part.p_end as usize;
+        if !part.p_marker.is_empty() {
+            out.words.push(part.p_marker);
+            out.starts.push(source.starts[start - 1]);
+        }
+        out.words.extend(source.words[start..end].iter_mut().map(std::mem::take));
+        out.starts.extend_from_slice(&source.starts[start..end]);
     }
     *source = out;
     Ok(())

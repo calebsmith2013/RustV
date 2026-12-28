@@ -2274,20 +2274,6 @@ mod scanner {
         answer
     }
 
-    pub(super) fn where_clauses(words: &mut Vec<String>) -> super::clauses::Plan {
-        use super::clauses::{Bound, Clause};
-        let clauses = with_words(words, rv_where_clauses);
-        clauses.into_vec().into_iter().map(|clause| {
-            let end = clause.p_end as usize;
-            if !clause.p_error.is_empty() { return Err((end, clause.p_error)); }
-            let bounds = clause.p_bounds.0.iter().map(|b| Bound {
-                insert: b.p_insert as usize, append: b.p_append,
-                start: b.p_start as usize, end: b.p_end as usize,
-            }).collect();
-            Ok(Clause { keyword: clause.p_keyword as usize, end, bounds })
-        }).collect()
-    }
-
     pub(super) fn closure_input(name: &str, known: String, fields: Vec<String>, synchronous: bool) -> String {
         rv_closure_input(name.to_owned(), known, RvList::new(fields), synchronous)
     }

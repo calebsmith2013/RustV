@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A segment either forwards untouched tokens or prefixes a predicate's
+// bound with a colon or plus. The marker takes the original colon's span.
+eq struct WhereSlice(int start, int end, text marker);
+
+// Put bounds back in parameter order. The original ordinal breaks ties
+// so repeated predicates on the same parameter retain their order.
+// Keep intervals instead of copying the token and source offset tables.
+fn where_layout(int size, list<WhereClause> clauses) -> result<list<WhereSlice>,(int,text)> {
+    let mut slices = list<WhereSlice>();
+    if list_len(clauses)==0 { return ok(slices); }
+    let mut cursor = 0;
+    for clause in clauses {
+        if clause.error!="" { return err((clause.end,clause.error)); }
+        let mut order = [for i in 0..list_len(clause.bounds) { (clause.bounds[i].insert,i) }];
+        list_sort(order);
+        for (position,index) in order {
+            if position>=clause.keyword { continue; }
+            let bound = clause.bounds[index];
+            if cursor<position {
+                push(slices,WhereSlice(cursor,position,""));
+                cursor=position;
+            }
+            let marker = if bound.append { "+" } else { ":" };
+            push(slices,WhereSlice(bound.start,bound.end,marker));
+        }
+        if cursor<clause.keyword { push(slices,WhereSlice(cursor,clause.keyword,"")); }
+        cursor=clause.end;
+    }
+    if cursor<size { push(slices,WhereSlice(cursor,size,"")); }
+    ok(slices)
+}

@@ -2281,3 +2281,4 @@ Integrity	compiler.adapter_values	test_adapter_values	compiler.adapter_values	Ad
 Integrity	compiler.adapter_values	test_adapter_aliases	compiler.adapter_aliases	Group public SDK aliases in catalog order and forward parameter names without bounds.
 Integrity	compiler.unit_features	test_unit_module	compiler.unit_module	Read the initial module name before resolving project ownership.
 Integrity	compiler.unit_features	test_unit_features	compiler.unit_features	Select fixed-length and predicate passes and report exported traits from programs and interfaces.
+Integrity	compiler.where_layout	test_where_layout	compiler.where_layout	Move reordered and repeated predicates to the original parameters and preserve malformed clause offsets.

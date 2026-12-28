@@ -1053,6 +1053,11 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/where_layout.rv` orders predicates by insertion point and
+original ordinal. The staged `bootstrap/clauses.rs` moves each retained
+token once, keeping the bound's original colon offset on the inserted
+delimiter. Validate diagnostics with `python3 tests/stages/where_clauses.py`.
+
 `compiler/unit_features.rv` reads the unqualified module name, selects
 the fixed-length and predicate passes and visits exported traits. Use
 `scanner::with_words` to share and restore the token vector. Keep the
