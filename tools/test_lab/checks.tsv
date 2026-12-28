@@ -69,6 +69,20 @@ Integrity	stdlib.ui_canvas	test_canvas_input_sequence	ui.canvas_step ui.projecti
 Limits	stdlib.ui_canvas	test_canvas_zoom_rounding	ui.canvas_zoom ui.canvas_hit ui.projection	Anchor outside clicks at the midpoint, round to a visible source pixel and reject invalid scale components
 Limits	stdlib.ui_canvas	test_split_input_sequence	ui.split ui.split_parts ui.split_step ui.split_resize	Preserve both pane minimums and the requested ratio across keyboard input, canceled drags and undersized frames
 Limits	stdlib.ui_canvas	test_canvas_size_limits	ui.canvas ui.canvas_resize ui.fit_canvas ui.canvas_center	Check canvas and viewport sizes, center at the last pixel and reject coordinates past either edge
+Limits	stdlib.ui	test_ui_focus_and_commit	ui.focus ui.step ui.typing ui.action ui.model	Commit up to twelve multibyte characters, reject an empty required field and clear the one-step action
+Integrity	stdlib.ui	test_ui_pointer_and_choices	ui.pointer ui.step ui.captured ui.action ui.hovered ui.hit	Release inside and outside a captured button and compare hover with the half-open hit rectangle
+Integrity	stdlib.ui	test_ui_selection	ui.typing ui.pointer ui.step ui.selection	Replace a multibyte selection in both drag directions while keeping adjacent scalars and the original model
+Limits	stdlib.ui	test_ui_nested_clip_and_capture	ui.view_target ui.view_step ui.view_panel ui.view_captured ui.view_hit	Translate clipped slider coordinates and deliver the end of a drag outside its viewport
+Integrity	stdlib.ui	test_ui_pane_navigation	ui.view_focus ui.view_step ui.focused	Tab forward and back through nested controls and reject an unknown focus target
+Limits	stdlib.ui	test_ui_pane_wheel_and_drag	ui.view_step ui.view_captured ui.viewport	Clamp vertical thumb motion at both ends and release capture outside the track
+Limits	stdlib.ui	test_ui_pane_full_integer_extent	ui.view_hit ui.view_step ui.action ui.view_captured	Test every side of a clipped button near the maximum screen coordinate
+Integrity	stdlib.ui	test_ui_dialog_focus_and_close	ui.push_dialog ui.dispatch ui.closed ui.front ui.layers	Read a closed dialog after escape or explicit dismissal while leaving the parent value intact
+Integrity	stdlib.ui	test_ui_menu_keyboard	ui.open_menu ui.dispatch ui.key ui.chosen ui.popup	Wrap menu navigation in both directions while skipping disabled commands
+Integrity	stdlib.ui	test_ui_menu_capture	ui.dispatch ui.pointer ui.chosen ui.cancel	Complete and cancel the same command press and ignore the later release after cancellation
+Integrity	stdlib.ui	test_ui_choice_menu	ui.open_choices ui.dispatch ui.chosen	Commit the first or last choice and keep the original value on cancellation
+Limits	stdlib.ui	test_ui_menu_edges	ui.desktop_resize ui.open_menu ui.popup	Keep menu bounds inside a desktop aligned to the largest coordinate and reject an overflowing anchor
+Limits	stdlib.ui	test_ui_desktop_limits	ui.push_dialog ui.layers ui.front ui.close_dialog ui.closed	Reopen the sixteenth dialog, reject a duplicate or excess layer and restore its predecessor
+Limits	stdlib.ui	test_ui_desktop_slider_and_cancel	ui.dispatch_inset ui.pointer ui.captured ui.cancel	Check slider endpoints at each valid inset and suppress release after cancellation
 Input	stdlib.ui	test_ui_pane_reject_invalid_trees	ui.view	Reject malformed view trees
 Limits	stdlib.ui	test_ui_menu_input_limits	ui.open_menu ui.open_choices	Check menu bounds, selection and item limits
 Limits	stdlib.ui	test_ui_replacement_and_cursor_bounds	ui.replace ui.selection	Constrain cursor movement and text replacement
@@ -1242,6 +1256,12 @@ Limits	stdlib.plot	test_plot_output_limits	plot.crossings plot.project	Check pro
 Limits	stdlib.plot	test_plot_scale_limits	plot.fit plot.linear plot.logarithmic plot.summarize plot.value_at	Check extreme finite ranges, midpoint values and bounded root mean square
 Limits	stdlib.plot	test_plot_trace_capacity	plot.length plot.sample plot.trace	Read the last accepted sample and reject one past capacity
 Integrity	stdlib.plot	test_plot_close_samples	plot.crossings plot.summarize	Check mean and root mean square at neighboring values and crossing endpoints
+Integrity	stdlib.strokes	test_stroke_time_and_distance	strokes.stroke strokes.at_distance strokes.at_time strokes.length strokes.duration	Keep a stationary pause in elapsed time and choose the last point at a positive distance tie
+Integrity	stdlib.strokes	test_stroke_pressure	strokes.stroke strokes.points strokes.resample strokes.at_time strokes.simplify	Compare every tick of a stationary pressure ramp and preserve the peak when pressure matters
+Integrity	stdlib.strokes	test_stroke_smoothing_and_fit	strokes.points strokes.smooth strokes.fit	Halve a central impulse per smoothing pass and center a triangular stroke without changing ticks
+Limits	stdlib.strokes	test_stroke_diagonal	strokes.nearest	Project a corner onto a diagonal and round a half tick to the later sample
+Integrity	stdlib.strokes	test_stroke_clip	strokes.points strokes.clip	Clip a line in either direction and preserve pressure, time and endpoint order on a second clip
+Input	stdlib.strokes	test_stroke_errors	strokes.append strokes.resample strokes.points	Keep the stroke unchanged after rejecting out-of-range coordinates, pressure, tick order or sample counts
 Integrity	stdlib.strokes	test_stroke_generated	strokes.clip strokes.nearest strokes.points strokes.resample strokes.simplify strokes.stroke	Check resampled endpoints and distances to original, clipped and simplified points
 Integrity	stdlib.strokes	test_stroke_tick_precision	strokes.at_distance strokes.at_time strokes.clip strokes.nearest strokes.points	Compare tick interpolation at large timestamps across queries and clipping
 Limits	stdlib.strokes	test_stroke_small_tick_fractions	strokes.at_distance	Check fractional distances through the last representable tick

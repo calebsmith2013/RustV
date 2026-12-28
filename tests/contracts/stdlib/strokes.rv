@@ -33,7 +33,24 @@ fn test_stroke_time_and_distance() -> result<unit> {
     test.equal(s.at_time(whole,~0-1),some(pen(10,0,~0-1)));
     let same = s.stroke([pen(2,3,9),pen(5,4,9),pen(5,8,10)])?;
     test.equal(s.at_time(same,9),some(pen(5,4,9)));
-    ok(())
+    trials(|n| {
+        let first = if n%2==0 { MAX_INT-32 } else { n>>1 };
+        let x = draw(n,0)%1024;
+        let pause = 1+draw(n,1)%7;
+        let pts = [pen(x,0,first),pen(x+8,0,first+8),
+                   pen(x+8,0,first+8+pause),pen(x+8,8,first+16+pause)];
+        let line = s.stroke(pts)?;
+        test.equal(s.at_distance(line,8f64),some(pts[2]));
+        let dt = draw(n,2)%(17+pause);
+        let at = if dt<8 { pen(x+dt,0,first+dt) }
+            else if dt<=8+pause { pen(x+8,0,first+dt) }
+            else { pen(x+8,dt-8-pause,first+dt) };
+        test.equal(s.at_time(line,first+dt),some(at));
+        test.equal(s.duration(line),16+pause);
+        test.equal(s.length(line),16f64);
+        test.equal(s.at_time(line,first+17+pause),none::<s.Point>());
+        ok(())
+    })
 }
 
 fn test_stroke_pressure() -> result<unit> {
@@ -59,7 +76,25 @@ fn test_stroke_pressure() -> result<unit> {
     test.equal(hit.fraction,0f64);
     test.equal(hit.distance,0f64);
     test.equal(hit.gap,5f64);
-    ok(())
+    trials(|n| {
+        let tick = n>>1;
+        let scale = math.real(1+draw(n,1)%16)/16f64;
+        let start = s.Point(2f64,7f64,0f64,tick);
+        let peak = s.Point(2f64,7f64,scale,tick+8);
+        let end = s.Point(2f64,7f64,0f64,tick+16);
+        let held = s.stroke([start,peak,end])?;
+        let table = s.points(s.resample(held,17)?);
+        test.equal(list_len(table),17);
+        for i,point in table {
+            let weight = if i<=8 { i } else { 16-i };
+            let expected = s.Point(2f64,7f64,scale*math.real(weight)/8f64,tick+i);
+            test.equal(point,expected);
+            test.equal(s.at_time(held,tick+i),some(expected));
+        }
+        test.equal(s.points(s.simplify(held,scale/2f64,0f64)?),[start,end]);
+        test.equal(s.points(s.simplify(held,scale/2f64,1f64)?),[start,peak,end]);
+        ok(())
+    })
 }
 
 fn test_stroke_smoothing_and_fit() -> result<unit> {
@@ -80,7 +115,23 @@ fn test_stroke_smoothing_and_fit() -> result<unit> {
     test.equal(hit.distance,25f64);
     test.equal(hit.gap,3f64);
     test.equal(s.nearest(segment,10f64,10f64)?.segment,0);
-    ok(())
+    trials(|n| {
+        let height = 1+draw(n,0)%32;
+        let passes = n%9;
+        let start = pen(0,0,0);
+        let end = pen(64,0,2);
+        let source = s.stroke([start,pen(32,height,1),end])?;
+        let result = s.smooth(source,passes)?;
+        let midpoint = s.Point(32f64,math.real(height)/math.real(1<<passes),0.5f64,1);
+        test.equal(s.points(result),[start,midpoint,end]);
+        let left = draw(n,1)%100;
+        let top = draw(n,2)%100;
+        let frame = s.Bounds(math.real(left),math.real(top),math.real(left+128),math.real(top+128));
+        let y = top+64-height;
+        test.equal(s.points(s.fit(source,frame)?),
+                   [pen(left,y,0),pen(left+64,y+2*height,1),pen(left+128,y,2)]);
+        ok(())
+    })
 }
 
 fn test_stroke_diagonal() -> result<unit> {
@@ -93,7 +144,19 @@ fn test_stroke_diagonal() -> result<unit> {
         test.equal(hit.gap,0f64);
         test.equal(hit.point,s.Point(mid,mid,0.5f64,13));
     }
-    ok(())
+    trials(|n| {
+        let width = 1+n%512;
+        let offset = draw(n,0)%1024;
+        let tick = n>>1;
+        let line = s.stroke([pen(offset,0,tick),pen(offset+2*width,2*width,tick+7)])?;
+        let near = s.nearest(line,math.real(offset+2*width),0f64)?;
+        test.close64(near.fraction,0.5f64,1e-14f64);
+        test.close64(near.gap*near.gap,math.real(2*width*width),1e-8f64);
+        test.close64(near.point.x,math.real(offset+width),1e-10f64);
+        test.close64(near.point.y,math.real(width),1e-10f64);
+        test.equal(near.point.tick,tick+4);
+        ok(())
+    })
 }
 
 fn test_stroke_clip() -> result<unit> {
@@ -117,7 +180,25 @@ fn test_stroke_clip() -> result<unit> {
     test.equal(s.points(runs[1]),[pen(20,10,3)]);
     let pressure = s.stroke([s.Point(0f64,15f64,0f64,0),s.Point(40f64,15f64,1f64,40)])?;
     test.equal(s.points(s.clip(pressure,box)?[0])[0].pressure,0.25f64);
-    ok(())
+    trials(|n| {
+        let left = draw(n,1)%256;
+        let y = 1+draw(n,2)%128;
+        let tick = n>>1;
+        let forward = n%2==0;
+        let from = if forward { left } else { left+64 };
+        let to = if forward { left+64 } else { left };
+        let region = s.Bounds(math.real(left+16),0f64,math.real(left+48),math.real(y+1));
+        let first = s.Point(math.real(from),math.real(y),0f64,tick);
+        let last = s.Point(math.real(to),math.real(y),1f64,tick+64);
+        let parts = s.clip(s.stroke([first,last])?,region)?;
+        test.equal(list_len(parts),1);
+        let a = if forward { left+16 } else { left+48 };
+        let b = if forward { left+48 } else { left+16 };
+        test.equal(s.points(parts[0]),[s.Point(math.real(a),math.real(y),0.25f64,tick+16),
+                                      s.Point(math.real(b),math.real(y),0.75f64,tick+48)]);
+        test.equal(s.clip(parts[0],region)?,parts);
+        ok(())
+    })
 }
 
 fn test_stroke_generated() -> result<unit> {
@@ -171,7 +252,21 @@ fn test_stroke_errors() -> result<unit> {
         !is_some(s.at_distance(dot,-1f64)),"invalid operation");
     let full = s.stroke([for _ in 0..65536 { a }])?;
     test.expect(is_err(s.append(full,a)),"point budget");
-    ok(())
+    trials(|n| {
+        let limit = 1000000000000f64;
+        let edge = if n%2==0 { limit } else { -limit };
+        let tick = 1+(n>>1);
+        let point = s.Point(edge,-edge,math.real(draw(n,0)%17)/16f64,tick);
+        let valid = s.stroke([point])?;
+        let extra = math.real(1+draw(n,1)%4096);
+        for bad in [s.Point(limit+extra,0f64,0f64,tick),s.Point(0f64,-limit-extra,0f64,tick),
+                    s.Point(edge,0f64,1f64,tick-1),s.Point(0f64,0f64,-1f64/extra,tick)] {
+            test.expect(is_err(s.append(valid,bad)),"append past coordinate, pressure or time bound");
+        }
+        test.expect(is_err(s.resample(valid,65537+draw(n,2)%1000)),"resample above point limit");
+        test.equal(s.points(valid),[point]);
+        ok(())
+    })
 }
 
 // Divide the span first. Even the last tick of a 64-bit clock can be

@@ -67,7 +67,20 @@ fn test_ui_focus_and_commit() -> result<unit> {
         is_ok(ui.panel(f.create(list<f.Field>())?, [ui.control("ghost", l.Rect(0, 0, 1, 1))])) {
         return err("schema mismatch");
     }
-    ok(())
+    trials(|n| {
+        let size = n%15;
+        let input = ui_copies("雪",size);
+        let field = ui.focus(start,some("name"))?;
+        let edited = ui.step(field,ui.typing(input))?;
+        let sent = ui.step(edited,enter)?;
+        let kept = if size>12 { 12 } else { size };
+        test.equal(f.value(ui.model(sent),"name")?,ui_copies("雪",kept));
+        test.equal(is_some(f.message(ui.model(sent),"name")),size==0);
+        test.equal(ui.action(sent),if size==0 { none::<text>() } else { some("ok") });
+        test.equal(ui.action(ui.step(sent,tab)?),none::<text>());
+        test.equal(f.value(ui.model(start),"name")?,"");
+        ok(())
+    })
 }
 
 fn test_ui_pointer_and_choices() -> result<unit> {
@@ -138,7 +151,21 @@ fn test_ui_pointer_and_choices() -> result<unit> {
             return err("slider precision");
         }
     }
-    ok(())
+    trials(|n| {
+        let start = ui_fixture()?;
+        let x = 10+draw(n,0)%30;
+        let y = 140+draw(n,1)%20;
+        let pressed = ui.step(start,ui.pointer(x,y,true,true,false))?;
+        test.equal(ui.captured(pressed),some("help"));
+        let dx = [9,10,39,40,x,MAX_INT][n%6];
+        let dy = [139,140,159,160,y][draw(n,2)%5];
+        let inside = dx>=10 && dx<40 && dy>=140 && dy<160;
+        let released = ui.step(pressed,ui.pointer(dx,dy,false,false,true))?;
+        test.equal(ui.captured(released),none::<text>());
+        test.equal(ui.action(released),if inside { some("help") } else { none::<text>() });
+        test.equal(ui.hovered(released),ui.hit(start,dx,dy));
+        ok(())
+    })
 }
 
 fn test_ui_selection() -> result<unit> {
@@ -197,7 +224,27 @@ fn test_ui_selection() -> result<unit> {
         is_ok(ui.lines(p, "level", 1, 1)) {
         return err("invalid view");
     }
-    ok(())
+    trials(|n| {
+        let before = ui_copies("🌱",n%4);
+        let mid = ui_copies("é",1+draw(n,0)%5);
+        let after = ui_copies("雪",draw(n,1)%4);
+        let field = ui.focus(ui_fixture()?,some("name"))?;
+        let full = ui.step(field,ui.typing(before+mid+after))?;
+        let lo = n%4;
+        let hi = lo+1+draw(n,0)%5;
+        let reverse = draw(n,2)%2==1;
+        let mut press = ui.pointer(24,18,true,true,false);
+        let mut lift = ui.pointer(25,18,false,false,true);
+        press.caret = some(if reverse { hi } else { lo });
+        lift.caret = some(if reverse { lo } else { hi });
+        let marked = ui.step(ui.step(full,press)?,lift)?;
+        let range = option_ok_or(ui.selection(marked),"selection missing")?;
+        test.equal(editing.selected(range),mid);
+        let replaced = ui.step(marked,ui.typing("λ"))?;
+        test.equal(f.value(ui.model(replaced),"name")?,before+"λ"+after);
+        test.equal(f.value(ui.model(full),"name")?,before+mid+after);
+        ok(())
+    })
 }
 
 fn test_ui_replacement_and_cursor_bounds() -> result<unit> {
@@ -676,7 +723,22 @@ fn test_ui_nested_clip_and_capture() -> result<unit> {
     let hold = ui.view_step(start, ui.pointer(31, 42, true, true, false))?;
     let miss = ui.view_step(hold, ui.pointer(31, 70, false, false, true))?;
     test.equal(ui.action(ui.view_panel(miss)), none());
-    ok(())
+    trials(|n| {
+        let x = draw(n,0)%81;
+        let y = draw(n,1)%20;
+        let event = ui.pointer(34+x,50+y,true,true,false);
+        let local = option_ok_or(ui.view_target(view,event),"cropped slider")?;
+        test.equal((local.x,local.y),(40+x,10+y));
+        let grabbed = ui.view_step(view,event)?;
+        test.equal(f.number(ui.model(ui.view_panel(grabbed)),"mix")?,40+x);
+        let end = if n%2==0 { 0 } else { MAX_INT };
+        let done = ui.view_step(grabbed,ui.pointer(end,MAX_INT,false,false,true))?;
+        test.equal(ui.view_captured(done),false);
+        // The cropped slider starts six units left of screen zero.
+        test.equal(f.number(ui.model(ui.view_panel(done)),"mix")?,if end==0 { 6 } else { 120 });
+        test.equal(ui.view_hit(view,115,50+y),none::<text>());
+        ok(())
+    })
 }
 
 fn test_ui_pane_navigation() -> result<unit> {
@@ -714,7 +776,21 @@ fn test_ui_pane_navigation() -> result<unit> {
     let next = ui.view_step(together, tab)?;
     test.equal(ui.focused(ui.view_panel(next)), some("top"));
     test.equal(ui.view_hit(next, 30, 40), some("top"));
-    ok(())
+    trials(|n| {
+        let names = ["site","mix","lamp","top","go"];
+        let from = n%5;
+        let key = names[from];
+        let current = ui.view_focus(start,some(key))?;
+        let mut previous = ui.key(ui.Key::Tab);
+        previous.shift = true;
+        let before = ui.view_step(current,previous)?;
+        test.equal(ui.focused(ui.view_panel(before)),some(names[(from+4)%5]));
+        let restored = ui.view_step(before,tab)?;
+        test.equal(ui.focused(ui.view_panel(restored)),some(key));
+        test.expect(is_err(ui.view_focus(restored,some("absent"+int_text(n)))),"unknown focus target");
+        test.equal(ui.focused(ui.view_panel(start)),none::<text>());
+        ok(())
+    })
 }
 
 fn test_ui_pane_wheel_and_drag() -> result<unit> {
@@ -747,7 +823,20 @@ fn test_ui_pane_wheel_and_drag() -> result<unit> {
     let left = ui.view_step(v, ui.pointer(46, 160, true, true, false))?;
     let right = ui.view_step(left, ui.pointer(~0, 160, false, false, true))?;
     test.equal(ui_region(right, "deck")?.window.x, 140);
-    ok(())
+    trials(|n| {
+        let mouse = 40+draw(n,0)%44;
+        let grabbed = ui.view_step(v,ui.pointer(175,mouse,true,true,false))?;
+        test.expect(ui.view_captured(grabbed),"vertical thumb press");
+        let target = if n%2==0 { MAX_INT } else { 0 };
+        let moved = ui.view_step(grabbed,ui.pointer(n,target,false,true,false))?;
+        let end = if n%2==0 { 210 } else { 0 };
+        test.equal(ui_region(moved,"deck")?.window.y,end);
+        let done = ui.view_step(moved,ui.pointer(n,target,false,false,true))?;
+        test.equal(ui.view_captured(done),false);
+        test.equal(ui_region(done,"deck")?.window.y,end);
+        test.equal(ui_region(v,"deck")?.window.y,0);
+        ok(())
+    })
 }
 
 fn test_ui_pane_reject_invalid_trees() -> result<unit> {
@@ -835,7 +924,18 @@ fn test_ui_pane_full_integer_extent() -> result<unit> {
     let down = ui.view_step(v, ui.pointer(~0 - 2, ~0 - 18, true, true, false))?;
     let low = ui.view_step(down, ui.pointer(0, 0, false, false, true))?;
     test.equal(ui_region(low, "area")?.window.y, 0);
-    ok(())
+    trials(|n| {
+        let dx = n%32;
+        let dy = draw(n,1)%36;
+        let x = MAX_INT-dx;
+        let y = MAX_INT-dy;
+        let inside = dx>12 && dx<=29 && dy>12 && dy<=32;
+        test.equal(ui.view_hit(v,x,y),if inside { some("end") } else { none::<text>() });
+        let clicked = ui.view_step(v,ui.pointer(x,y,true,false,true))?;
+        test.equal(ui.action(ui.view_panel(clicked)),if inside { some("end") } else { none::<text>() });
+        test.equal(ui.view_captured(clicked),false);
+        ok(())
+    })
 }
 
 fn test_ui_pane_local_projection() -> result<unit> {
@@ -1086,7 +1186,20 @@ fn test_ui_dialog_focus_and_close() -> result<unit> {
     test.equal(f.value(ui.model(ui_window(d)),"name")?,"!");
     test.equal(is_none(ui.closed(d)),true);
     test.equal(is_err(ui.close_dialog(d)),true);
-    ok(())
+    trials(|n| {
+        let label = "doc"+int_text(n);
+        let value = ui_copies("λ",1+draw(n,1)%12);
+        let opened = ui.push_dialog(d,label,v)?;
+        let changed = ui.dispatch(opened,ui.typing(value),n)?;
+        let dismissed = if n%2==0 { ui.dispatch(changed,escape,n)? } else { ui.close_dialog(changed)? };
+        let ended = option_ok_or(ui.closed(dismissed),"missing closed layer")?;
+        test.equal(ended.name,label);
+        test.equal(f.value(ui.model(ui.view_panel(ended.view)),"name")?,value);
+        test.equal(f.value(ui.model(ui_window(dismissed)),"name")?,"!");
+        test.equal(list_len(ui.layers(dismissed)),1);
+        test.equal(ui.front(changed).name,label);
+        ok(())
+    })
 }
 
 fn test_ui_menu_keyboard() -> result<unit> {
@@ -1128,7 +1241,24 @@ fn test_ui_menu_keyboard() -> result<unit> {
     test.equal(is_none(ui.popup(m)),true);
     m = ui.dispatch(m,ui.key(ui.Key::Idle),12)?;
     test.equal(is_none(ui.chosen(m)),true);
-    ok(())
+    trials(|n| {
+        let indices = [0,2,3,4];
+        let commands = ui_commands();
+        let pos = n%4;
+        let current = commands[indices[pos]];
+        let opened = ui.open_menu(d,l.Rect(5,10,50,18),100,commands,some(current.name))?;
+        let reverse = draw(n,0)%2==0;
+        let move = if reverse { ui.Key::Up } else { ui.Key::Down };
+        let step = if reverse { 3 } else { 1 };
+        let next = commands[indices[(pos+step)%4]];
+        let moved = ui.dispatch(opened,ui.key(move),n)?;
+        test.equal(ui_active(moved)?,next.name);
+        let chosen = ui.dispatch(moved,ui.key(ui.Key::Enter),n)?;
+        test.equal(ui.chosen(chosen),some(next));
+        test.equal(is_some(ui.popup(chosen)),false);
+        test.equal(ui_active(opened)?,current.name);
+        ok(())
+    })
 }
 
 fn test_ui_menu_capture() -> result<unit> {
@@ -1156,7 +1286,20 @@ fn test_ui_menu_capture() -> result<unit> {
     let tab = ui.dispatch(over,ui.key(ui.Key::Tab),7)?;
     test.equal(ui.focused(ui_window(tab)),some("cancel"));
     test.equal(is_none(ui.popup(tab)),true);
-    ok(())
+    trials(|n| {
+        let index = [0,2,3,4][n%4];
+        let px = 9+draw(n,0)%90;
+        let py = 10+index*20+draw(n,1)%20;
+        let held = ui.dispatch(m,ui.pointer(px,py,true,true,false),n)?;
+        test.equal(ui.chosen(held),none::<ui.Command>());
+        let release = ui.pointer(px,py,false,false,true);
+        let complete = ui.dispatch(held,release,n)?;
+        test.equal(ui.chosen(complete),some(ui_commands()[index]));
+        let cancelled = ui.dispatch(ui.cancel(held),release,n)?;
+        test.equal(ui.chosen(cancelled),none::<ui.Command>());
+        test.equal(ui.action(ui_window(cancelled)),none::<text>());
+        ok(())
+    })
 }
 
 fn test_ui_choice_menu() -> result<unit> {
@@ -1191,7 +1334,21 @@ fn test_ui_choice_menu() -> result<unit> {
     let disabled = f.enable(ui.model(p),"mode",false)?;
     let v = ui.view_replace(ui.front(d).view,disabled,ui.controls(p),list<ui.Pane>())?;
     test.equal(is_err(ui.open_choices(ui.set_front(d,v),"mode",100)),true);
-    ok(())
+    trials(|n| {
+        let width = 1+draw(n,0)%500;
+        let opened = ui.open_choices(d,"mode",width)?;
+        let bounds = ui_popup(opened)?.bounds;
+        test.expect(bounds.width>=1 && bounds.width<=160 && bounds.x<=160-bounds.width,"choice width");
+        let k = if n%2==0 { ui.Key::Home } else { ui.Key::End };
+        let moved = ui.dispatch(opened,ui.key(k),n)?;
+        let saved = ui.dispatch(moved,ui.key(ui.Key::Enter),n)?;
+        let expected = if n%2==0 { "a" } else { "b" };
+        test.equal(f.value(ui.model(ui_window(saved)),"mode")?,expected);
+        let cancelled = ui.dispatch(moved,ui.key(ui.Key::Escape),n)?;
+        test.equal(f.value(ui.model(ui_window(cancelled)),"mode")?,"");
+        test.equal(is_some(ui.chosen(cancelled)),false);
+        ok(())
+    })
 }
 
 fn test_ui_menu_edges() -> result<unit> {
@@ -1231,7 +1388,21 @@ fn test_ui_menu_edges() -> result<unit> {
     test.equal(ui_active(ui.dispatch(unavailable,ui.key(ui.Key::Down),0)?)?,"");
     let last = ui.dispatch(unavailable,ui.key(ui.Key::Space),1)?;
     test.equal(is_some(ui.popup(last)) && is_none(ui.chosen(last)),true);
-    ok(())
+    trials(|n| {
+        let width = 2+draw(n,0)%96;
+        let height = 20+draw(n,1)%96;
+        let left = MAX_INT-width;
+        let top = MAX_INT-height;
+        let viewport = ui.desktop_resize(d,l.Rect(left,top,width,height),10)?;
+        let anchor = l.Rect(MAX_INT-1,MAX_INT-1,1,1);
+        let drop = ui.open_menu(viewport,anchor,width+1,ui_commands(),none())?;
+        let frame = ui_popup(drop)?.bounds;
+        test.equal((frame.x,frame.width),(left,width));
+        test.expect(frame.y>=top && frame.height<=height && frame.y<=MAX_INT-frame.height,"menu below desktop");
+        test.expect(is_err(ui.open_menu(viewport,l.Rect(MAX_INT-1,top,2,1),width,ui_commands(),none())),
+                    "anchor beyond coordinate limit");
+        ok(())
+    })
 }
 
 fn test_ui_desktop_limits() -> result<unit> {
@@ -1254,7 +1425,19 @@ fn test_ui_desktop_limits() -> result<unit> {
     let pop = ui.close_dialog(stack)?;
     test.equal(is_err(ui.push_dialog(pop,"dialog-0",v)),true);
     test.equal(list_len(ui.layers(pop)),16);
-    ok(())
+    trials(|n| {
+        let id = draw(n,0)%15;
+        test.expect(is_err(ui.push_dialog(pop,"dialog-"+int_text(id),v)),"duplicate dialog in stack");
+        let label = "last"+int_text(n);
+        let maximum = ui.push_dialog(pop,label,v)?;
+        test.equal(list_len(ui.layers(maximum)),17);
+        test.equal(ui.front(maximum).name,label);
+        test.expect(is_err(ui.push_dialog(maximum,label+"x",v)),"seventeenth dialog");
+        let back = ui.close_dialog(maximum)?;
+        test.equal(ui.front(back).name,"dialog-14");
+        test.equal(option_ok_or(ui.closed(back),"missing dialog")?.name,label);
+        ok(())
+    })
 }
 
 fn test_ui_menu_position_and_routing() -> result<unit> {
@@ -1317,7 +1500,21 @@ fn test_ui_desktop_slider_and_cancel() -> result<unit> {
     let aborted = ui.cancel(opened);
     test.equal(is_none(ui.popup(aborted)) && is_none(ui.chosen(aborted)),true);
     test.equal(ui.focused(ui_window(aborted)),some("level"));
-    ok(())
+    trials(|n| {
+        let gap = n%50;
+        let y = 50+draw(n,1)%20;
+        let pressed = ui.pointer(10+gap,y,true,true,false);
+        let active = ui.dispatch_inset(d,pressed,n,gap)?;
+        test.equal(f.number(ui.model(ui_window(active)),"level")?,0);
+        let lift = ui.pointer(110-gap,y,false,false,true);
+        let released = ui.dispatch_inset(active,lift,n,gap)?;
+        let aborted_drag = ui.dispatch_inset(ui.cancel(active),lift,n,gap)?;
+        test.equal(f.number(ui.model(ui_window(released)),"level")?,100);
+        test.equal(f.number(ui.model(ui_window(aborted_drag)),"level")?,0);
+        test.equal(ui.captured(ui_window(released)),none::<text>());
+        test.expect(is_err(ui.dispatch_inset(d,pressed,n,50+draw(n,2)%100)),"slider inset consumes track");
+        ok(())
+    })
 }
 
 fn test_ui_modal_stack() -> result<unit> {

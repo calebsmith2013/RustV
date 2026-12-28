@@ -3760,6 +3760,13 @@ must fail at the first short block without allocating the full result.
 python3 tools/contracts.py stdlib.ui stdlib.ui_input stdlib.ui_view --stage 2 --seed 637468 --cases 256 --sdk-coverage --timeout 1200
 ```
 
+Run `python3 tools/contracts.py stdlib.ui stdlib.strokes --stage 2 --cases 256 --seed 1643137`
+to check selection in both drag directions, pointer capture beyond a
+clipped slider, release after cancellation and opening a sixteenth
+dialog. The stroke trials follow a stationary pressure ramp tick by
+tick and compare clipped points with their expected pressure and time,
+including when the pen moves from right to left.
+
 The [panel trials](../tests/contracts/stdlib/ui.rv) drive keyboard and
 pointer events without a display. They check that disabled controls
 block clicks, lost capture cancels an action, and a selection still

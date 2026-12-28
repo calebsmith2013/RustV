@@ -1234,6 +1234,11 @@ for wheel transfer, page movement, capture and clipping. Keep `ui_view`
 mapped to `ui`. Replay `255` for a slider that extends left of the
 screen. A captured pointer at screen zero can still be inside the
 original track. Calculate its local pixel before applying insets.
+Run `python3 tools/contracts.py stdlib.ui stdlib.strokes --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_ui_nested_clip_and_capture` the cropped slider begins six
+units left of the screen. Releasing at screen zero gives value six.
+Keep the diagonal stroke’s odd tick span to check half-tick rounding.
+
 Run `python3 tools/contracts.py stdlib.ui --stage 2 --from-input 0 --cases 342 --sdk-coverage --timeout 1200`
 for `test_ui_menu_tab_order`. There are 171 anchor heights and the
 second pass reverses the direction of Tab at each height. At y=90
