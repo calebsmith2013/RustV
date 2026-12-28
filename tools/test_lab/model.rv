@@ -282,7 +282,9 @@ fn valid_functions(Coverage cov, int count, CoverageArea area) -> bool {
             if !core_file(item.source) ||
                item.name == "" || text.starts_with(item.name,"compiler.") ||
                text.starts_with(item.name,"kernel.") || item.lines == 0 { return false; }
-        } else if !text.starts_with(item.name,"compiler.") || !text.starts_with(item.source,"compiler/") {
+        } else if !text.starts_with(item.name,"compiler.") ||
+                  (!text.starts_with(item.source,"compiler/") &&
+                   !(text.starts_with(item.source,"tools/native/") && manifest_path(item.source))) {
             return false;
         }
         if set_contains(names,item.name) || !text.ends_with(item.source,".rv") ||

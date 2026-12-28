@@ -1646,6 +1646,15 @@ even when setup and fixed examples cover all reported locations. Run
 to compare fixed and generated coverage, then `python3 tests/test_lab.py --browser`
 for both report formats.
 
+`compiler_sources` in `tools/contracts.py` includes `tools/native/*.rv` in
+the compiler test batch. Use the same paths for discovery, compilation,
+LCOV attribution and the source inventory. The native builder operates
+on UTF-8 byte offsets. In `tests/contracts/compiler/native_builder.rv`,
+check each end offset before slicing. A malformed type next to a block
+comment exercises re-tokenization after declaration edits. Run
+`python3 tools/contracts.py compiler.native_builder --stage 2 --cases 256 --seed 1643137 --measure-stdlib`
+and `build/contracts/test-lab --verify-catalog`.
+
 The runner snapshots the RustV tests and all RustV files under `core`,
 `compiler` and `stdlib` before discovery. A port can add tests while an
 instrumented SDK is compiling. `standard_functions` in `tools/contract_coverage.py`

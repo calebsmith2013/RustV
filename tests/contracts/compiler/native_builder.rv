@@ -1,0 +1,228 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the bootstrap adapter translator directly, without invoking
+// rustc or interpreting the source strings produced by a trial.
+use std test;
+use std text as utf8;
+
+fn builder_projection(text source, text expected) -> result<unit> {
+    let lowered = translate("use rust native;\n"+source)?;
+    test.equal(utf8.byte_len(lowered),utf8.byte_len(expected));
+    test.equal(lowered,expected);
+    ok(())
+}
+
+fn test_builder_token_bounds() -> result<unit> {
+    trials(|n| {
+        for c in [n,n%257,47,48,57,58,64,65,90,91,95,96,97,122,123,127,128,255,256] {
+            let letter = c==95 || (c>=65 && c<=90) || (c>=97 && c<=122) || (c>=128 && c<=255);
+            test.equal(word_start(c),letter);
+            test.equal(word_part(c),letter || (c>=48 && c<=57));
+        }
+        let pairs = [("(",")"),("[","]"),("{","}")];
+        let depth = 1 + draw(n,0)%16;
+        let mut left = "";
+        let mut right = "";
+        for i in 0..depth {
+            let (open,close) = pairs[draw(n,i+1)%3];
+            left += open;
+            right = close + right;
+            for (_,other) in pairs {
+                test.equal(closes(open,text_byte_at(other,0)),close==other);
+            }
+        }
+        let prefix = utf8.repeat("雪",n%5);
+        let offset = utf8.byte_len(prefix);
+        let id = "é_"+int_text(n);
+        let source = prefix+left+id+right;
+        let tokens = tokenize(source,offset)?;
+        let limit = 2*depth+3;
+        test.equal(list_len(tokens),limit+3);
+        for i in 0..list_len(tokens) {
+            let t = tokens[i];
+            test.expect(t.start<=t.end && t.end<=utf8.byte_len(source),"token byte bounds");
+            test.equal(t.word,source[t.start..t.end]);
+            if i<2 || i>=limit {
+                test.equal(t.kind,Kind::Boundary);
+                test.equal(t.start,if i<2 { offset } else { utf8.byte_len(source) });
+            } else if i<depth+2 {
+                test.equal(t.kind,Kind::Open);
+                test.equal(t.next,limit-(i-2));
+                test.equal(tokens[t.next-1].kind,Kind::Close);
+                continue;
+            } else if i==depth+2 {
+                test.equal(t.kind,Kind::Word);
+                test.equal(t.word,id);
+                test.equal(t.start,offset+depth);
+            } else { test.equal(t.kind,Kind::Close); }
+            test.equal(t.next,i+1);
+        }
+        let (open,close) = pairs[n%3];
+        let (_,other) = pairs[(n%3+1)%3];
+        for (bad,message) in [(close,"unexpected closer"),(open+other,"mismatched delimiter"),
+                              (left+id+right[..depth-1],"unterminated delimiter")] {
+            test.equal(translate("use rust native;\n"+bad),err(message));
+        }
+        ok(())
+    })
+}
+
+fn test_builder_opaque_text() -> result<unit> {
+    trials(|n| {
+        let count = 1+draw(n,0)%7;
+        let hashes = utf8.repeat("#",count);
+        let prefix = ["r","br","cr"][n%3];
+        let almost = prefix+hashes+"\"some(é)\""+hashes[1..];
+        let raw = almost+"push(a,b)\""+hashes;
+        let comment = "/*"+utf8.repeat("/*α*/",n%5)+" len(x) */";
+        let code = "#![doc = \"len(x)\"]\n#[field(int x)]\nmacro_rules! m { () => { push(a,b) } }\n";
+        let literals = raw+", 'a', b'\\n', b\"x\", c\"ok\", \"\\\"\", 0x01_u8";
+        let kept = code+comment+"// none()\nlet x = ("+literals+"); m!(push(x,some(y))); ";
+        builder_projection(kept+"list![some(x)]; some(x)",kept+"vec![some(x)]; Some(x)")?;
+        let macro = tokenize("m!["+raw+"]",0)?;
+        test.expect(opaque(macro,4) && !opaque(macro,2),"macro body and name");
+        test.equal(macro[5].kind,Kind::Literal);
+        test.equal(macro[5].end-macro[5].start,utf8.byte_len(raw));
+        let header = "use rust native;\n";
+        for (bad,issue) in [(almost,"unterminated raw string"),("/*"+comment,"unterminated block comment"),
+                             ("\"x\\","unterminated string or character"),("b'","unterminated string or character")] {
+            test.equal(translate(header+bad),err(issue));
+        }
+        let directive = if n%2==0 { "\u{feff}#!some(x)\n" } else { "#!len(x)\n" };
+        builder_projection(directive+"none()",directive+"None")?;
+        builder_projection("#!x","#!x")?;
+        test.equal(translate(header[..n%utf8.byte_len(header)]),err("expected 'use rust native;'"));
+        ok(())
+    })
+}
+
+fn test_builder_declarations() -> result<unit> {
+    trials(|n| {
+        let width = 1+draw(n,0)%6;
+        let ty = utf8.repeat("Box<",width)+"int"+utf8.repeat(">",width);
+        let rust = utf8.repeat("Box<",width)+"u64"+utf8.repeat(">",width);
+        let name = "f_"+int_text(n);
+        let visibility = ["","pub ","pub(crate) ","pub(super) ","pub(in a) ","pub(self) "][n%6];
+        let gap = [" "," /*field*/ ","\n  "][draw(n,1)%3];
+        let fields = "struct Record<T> { #[cfg(x)] "+visibility;
+        let decl = fields+ty+gap+name+", keep: T }";
+        let ordered = fields+name+":"+gap+ty+", keep: T }";
+        let tokens = tokenize(decl,0)?;
+        let end = list_len(tokens)-3;
+        let group = after_generics(tokens,4,end);
+        test.equal(group,7);
+        test.equal(tokens[group].word,"{");
+        let mut comma = group+1;
+        while comma<end && tokens[comma].word!="," { comma += 1; }
+        test.expect(comma<end,"field terminator");
+        let at = typed_start(tokens,group+1,comma,true);
+        test.expect(at<comma,"type position after attributes");
+        test.equal(decl[tokens[at].start..tokens[comma-2].end],ty);
+        test.equal(declarations(decl,tokens),ordered);
+        builder_projection(decl,fields+name+":"+gap+rust+", keep: T }")?;
+        let method = "fn "+name+"<'a,T: Fn(int) -> text>(&self, mut &'a [int] xs, y: text) -> option<int>";
+        let out = "fn "+name+"<'a,T: Fn(u64) -> String>(&self, mut xs: &'a [u64], y: String) -> Option<u64>";
+        builder_projection(method+" { none() }",out+" { None }")?;
+        // Moving the name after a malformed type can form a line
+        // comment where the type and a following block comment meet.
+        // The second token pass must reject the lost closing delimiter.
+        let invalid = "fn "+name+"(/ x/*note*/)";
+        test.equal(translate("use rust native;\n"+invalid),err("unterminated delimiter"));
+        for fragment in ["struct Marker;","x as *const","let f = |x;"] {
+            builder_projection(fragment,fragment)?;
+        }
+        let unfinished = tokenize("<"+ty,0)?;
+        let stop = list_len(unfinished)-3;
+        test.equal(after_generics(unfinished,2,stop),stop);
+        test.equal(after_generics(unfinished,3,stop),3);
+        builder_projection("struct "+name+"(int, text);","struct "+name+"(u64, String);")?;
+        ok(())
+    })
+}
+
+fn test_builder_type_sites() -> result<unit> {
+    trials(|n| {
+        let names = [("int","u64"),("text","String"),("list","Vec"),("map","BTreeMap"),
+                     ("set","BTreeSet"),("option","Option"),("result","Result"),("other","")];
+        let (ty,spelling) = names[n%list_len(names)];
+        let expected = if spelling=="" { ty } else { spelling };
+        test.equal(bare_type(ty),spelling);
+        test.equal(replacement(ty,false,",",true),spelling);
+        test.equal(replacement(ty,false,",",false),"");
+        test.equal(replacement(ty,true,",",true),if spelling=="" { "" } else { ty });
+        for next in [":","::","("] { test.equal(replacement(ty,false,next,true),""); }
+        let binding = "let mut x: "+ty+" = "+ty+";";
+        let tokens = tokenize(binding,0)?;
+        let limit = list_len(tokens)-3;
+        let ranges = typed_ranges(tokens);
+        test.equal(list_len(ranges),limit);
+        test.equal(type_end(tokens,6,limit),7);
+        test.equal(ranges[5],7);
+        for i in 0..limit {
+            test.expect(ranges[i]==0 || (ranges[i]>i && ranges[i]<=limit),"type span");
+        }
+        builder_projection(binding,"let mut x: "+expected+" = "+ty+";")?;
+        builder_projection("type Pair<T> = map<text, list<T>>; static mut A: int = 1;",
+            "type Pair<T> = BTreeMap<String, Vec<T>>; static mut A: u64 = 1;")?;
+        builder_projection("enum E { A(text), B } union U { n: int } const N: int = 1;",
+            "enum E { A(String), B } union U { n: u64 } const N: u64 = 1;")?;
+        builder_projection("use std::text as text; impl T where T: Convert<int> { type X = text; }",
+            "use std::text as text; impl T where T: Convert<u64> { type X = String; }")?;
+        builder_projection("let cb = move |x: int, y: text| x as int <= y; type F = fn(int) -> text;",
+            "let cb = move |x: u64, y: String| x as u64 <= y; type F = fn(u64) -> String;")?;
+        builder_projection("x as *const int; x as & 'a mut list<int>; make::<text>(); <int as Trait>::f();",
+            "x as *const u64; x as & 'a mut Vec<u64>; make::<String>(); <u64 as Trait>::f();")?;
+        builder_projection("let y: r#text = text; let text = text::new();",
+            "let y: text = text; let text = text::new();")?;
+        ok(())
+    })
+}
+
+fn test_builder_call_forms() -> result<unit> {
+    trials(|n| {
+        let unary = ["len","is_empty","pop","is_some","is_none","is_ok","is_err","clear","await_rust"];
+        let binary = ["push","unwrap_or","ok_or"];
+        let one = unary[n%list_len(unary)];
+        let two = binary[draw(n,0)%3];
+        test.equal(arity(one),1);
+        test.equal(arity(two),2);
+        test.equal(arity(one+int_text(n)),0);
+        let id = "a"+int_text(n);
+        let source = two+"("+id+", move |a,b| (a,b))";
+        let tokens = tokenize(source,0)?;
+        let stop = list_len(tokens)-4;
+        test.equal(arguments(tokens,4,stop),(2,5,false));
+        test.equal(expressions(source,tokens)?,id+"."+two+"(move |a,b| (a,b))");
+        let suffix = if one=="await_rust" { ".await" } else { "."+one+"()" };
+        let ops = ["+","-","*","/","%","&","|","^","=","as","..",">","<"];
+        let value = id+" "+ops[draw(n,1)%list_len(ops)]+" x";
+        builder_projection(one+"("+value+")","("+value+")"+suffix)?;
+        builder_projection(one+"("+id+",)",id+suffix)?;
+        for extra in [one+"()",one+"(a,b)",two+"(a)",two+"(a,b,c)","self.len(a)","m::push(a,b)"] {
+            builder_projection(extra,extra)?;
+        }
+        builder_projection("push(xs, some(unwrap_or(pop(ys), 0)));","xs.push(Some(ys.pop().unwrap_or(0)));")?;
+        builder_projection("ok(await_rust(!done)); err(none()); len(return v);",
+            "Ok((!done).await); Err(None); (return v).len();")?;
+        builder_projection("len(f::<A,B>()); len(<T as X>::get());",
+            "f::<A,B>().len(); <T as X>::get().len();")?;
+        builder_projection("r#list![x]; r#some(x); r#ok(x); r#err(x); r#none(); r#len(x);",
+            "list![x]; some(x); ok(x); err(x); none(); len(x);")?;
+        ok(())
+    })
+}
+
+// A declaration and its following expression must use disjoint byte
+// positions. Duplicate a range in a private token list to check the guard.
+fn test_builder_edit_bounds() -> result<unit> {
+    trials(|n| {
+        let source = "some(a) ok("+int_text(n)+")";
+        let mut tokens = tokenize(source,0)?;
+        let other = tokens[6];
+        test.equal(other.word,"ok");
+        test.equal(expressions(source,tokens)?,"Some(a) Ok("+int_text(n)+")");
+        let start = n%tokens[2].end;
+        tokens[6] = Token(start,other.end,other.kind,other.word,other.next);
+        test.equal(expressions(source,tokens),err("overlapping native source changes"));
+        ok(())
+    })
+}

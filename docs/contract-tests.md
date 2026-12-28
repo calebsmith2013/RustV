@@ -578,6 +578,15 @@ outcomes. It lists functions with gaps even if fixed examples reached
 those paths. Open the same report in Test Lab and choose **Review trial
 gaps** in the compiler section to see the missed locations.
 
+The compiler group includes the [native adapter generator](../tools/native/README.md).
+Run `python3 tools/contracts.py compiler.native_builder --stage 2 --cases 256`
+to focus on its source transformations. The tests check byte offsets around
+multibyte names, nested delimiters, truncated literals, declaration order,
+type ranges and receiver precedence. They compare exact output bytes and
+check that overlapping edits return an error. The generated text stays
+in memory. Use `make check-native-builder` to compare the generated
+builder across compiler stages.
+
 ### Check the standalone Win64 client
 
 Windows and Android clients share a source kit. A full check

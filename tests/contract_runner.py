@@ -174,6 +174,8 @@ for suite_name, required in {
     "stdlib.compression": {"core/compression/compression.rv", "stdlib/modules/compression/adapter.rv",
                            "stdlib/modules/compression/gzip_memory.rv"},
     "compiler.operations": {"compiler/operations.rv"},
+    "compiler.native_builder": {"tools/native/calls.rv", "tools/native/headers.rv",
+                                "tools/native/lower.rv", "tools/native/tokens.rv"},
     "stdlib.net_tls": {"tests/contracts/tls_peer.rv"},
     "stdlib.codec_streams": {"tests/contracts/codec_fixture.rv", "core/io/io_send.rv",
                              "core/io/io_prefix.rv", "core/compression/zstd_frame.rv",

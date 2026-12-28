@@ -496,6 +496,12 @@ Integrity	compiler.module_names	test_local_symbols	compiler.module_display compi
 Input	compiler.module_names	test_local_names	compiler.module_name compiler.module_uses	Distinguish legal module names and actual import uses from other occurrences
 Limits	compiler.module_names	test_module_import_bounds	compiler.module_uses	Scan only through the supplied token limit and ignore later imports
 Limits	compiler.module_names	test_module_owner_spans	compiler.module_span compiler.module_interface compiler.module_symbol compiler.module_display compiler.module_standard	Recover the exact byte range of a module name and reject incomplete interface names
+Limits	compiler.native_builder	test_builder_token_bounds	compiler.word_start compiler.word_part compiler.closes compiler.tokenize	Check byte classes through EOF and balanced group destinations around multibyte names
+Input	compiler.native_builder	test_builder_opaque_text	compiler.opaque compiler.translate	Keep comments, raw strings, directives and macro bodies unchanged and reject truncated tokens
+Integrity	compiler.native_builder	test_builder_declarations	compiler.after_generics compiler.typed_start compiler.declarations	Preserve visibility, attributes, receiver syntax and intervening comments when moving field and parameter names
+Limits	compiler.native_builder	test_builder_type_sites	compiler.bare_type compiler.replacement compiler.type_end compiler.typed_ranges	Confine type substitutions to their token ranges and preserve raw and value spellings
+Input	compiler.native_builder	test_builder_call_forms	compiler.arity compiler.arguments compiler.expressions	Group receivers, skip nested commas and leave qualified and wrong-arity calls alone
+Integrity	compiler.native_builder	test_builder_edit_bounds	compiler.expressions	Reject overlapping edit ranges before returning any translated source
 Input	compiler.operations	test_core_call_forms	compiler.core_operation	Distinguish array length arguments, scalar constants and operations allowed as stored values
 Input	compiler.operations	test_operation_lookup	compiler.library_operation compiler.operation_diagnostic	Check lookup counts, calling convention and exact suggestions for unknown operations
 Integrity	compiler.operations	test_standard_leaf_calls	compiler.library_operation compiler.native_statistics	Match the direct call decision for individual standard functions and statistics operations

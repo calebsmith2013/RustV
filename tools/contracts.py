@@ -372,6 +372,7 @@ def source_files(root):
     # even when it has not yet been added to a build or a probe list.
     for folder in ("core", "compiler", "native/system"):
         yield from (root / folder).rglob("*.rv")
+    yield from (root / "tools/native").glob("*.rv")
     # A recursive checkout adds two entire upstream repositories. Their
     # examples and source copies are absent from RustV source archives.
     # Keep the Lantern modules in core/ and the compiled slices in stdlib/sdl/src.
@@ -393,7 +394,6 @@ def snapshot_files(root):
     # The native adapter generator runs inside the frozen Make build.
     # Edits to its transform must invalidate reports made with older code.
     yield root / "bootstrap/native_builder.rs"
-    yield from (root / "tools/native").glob("*.rv")
     yield from (root / "tests/contracts").rglob("*.rv")
     yield root / "stdlib/modules/bindings.list"
     yield root / "tests/contracts/kernel_host.rs"
@@ -496,8 +496,14 @@ def function_spans(paths):
     return spans
 
 
+def compiler_sources(root):
+    # Test the adapter translator with the other bootstrap components.
+    # Name collisions in this shared test unit must fail discovery.
+    return [*sorted((root / "compiler").glob("*.rv")), *sorted((root / "tools/native").glob("*.rv"))]
+
+
 def compiler_functions(root=ROOT):
-    return function_spans(sorted((root / "compiler").glob("*.rv")))
+    return function_spans(compiler_sources(root))
 
 
 @lru_cache(maxsize=1)
@@ -735,7 +741,8 @@ def function_coverage(functions, owners, sampled, traces, contents, compiler):
     rows = {}
     for name, (path, start, _) in functions.items():
         key = coverage_name(path, name, compiler)
-        source = "compiler/" + path.name if compiler else core_label(path)
+        directory = "tools/native/" if path.parent.name == "native" else "compiler/"
+        source = directory + path.name if compiler else core_label(path)
         rows[key] = dict(name=key, source=source, start=start, lines=0, hit=0,
                          branches=0, taken=0, uncovered=[], unobserved=[])
         if sampled is not None:
@@ -1296,7 +1303,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         command.append("--virtual-time")
     compiler = suites[0]["name"].startswith("compiler.")
     if compiler:
-        command.extend(sorted((root / "compiler").glob("*.rv")))
+        command.extend(compiler_sources(root))
     if any(suite["name"] == "language.packed" for suite in suites):
         command.extend([tests / "packed_fixture.rv", tests / "packed_reference.rv"])
     command.extend(root / suite["source"] for suite in suites)
@@ -1502,7 +1509,7 @@ def source_coverage(root, suites, measurement):
     origins = measurement.origins.copy()
     prefix = contract_kernels.source_prefixes(root)
     prefix.update(dict.fromkeys(docs_api.lantern_sources(root), "lantern."))
-    prefix.update(dict.fromkeys((root / "compiler").glob("*.rv"), "compiler."))
+    prefix.update(dict.fromkeys(compiler_sources(root), "compiler."))
     direct = {core_source(stem, root) for group in TARGET_SOURCES.values() for stem in group}
     web = {source for suite in contract_adapters.BROWSER for source in contract_adapters.SOURCES[suite].values()}
     pcm = set(contract_adapters.SOURCES[contract_adapters.PCM].values())

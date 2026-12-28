@@ -827,7 +827,17 @@ fn check_compiler_paths(Report catalog, Report partial, text rules) -> result<un
     let mut second = first;
     second.name = "compiler.b";
     second.start = 9;
+    second.source = "tools/native/lower.rv";
     let mut coverage = Coverage(4,4,4,4,[],some([first,second]),some(4),some(4));
+    test.expect(valid_functions(coverage,2,CoverageArea::Compiler),"adapter source");
+    for path in ["tools/test_lab/model.rv","tools/native/sub/lower.rv","tools/native/../lower.rv",
+                 "tools/native/lower.rs","bootstrap/native_builder.rs"] {
+        let mut invalid = second;
+        invalid.source = path;
+        let mut bad = coverage;
+        bad.functions = some([first,invalid]);
+        test.expect(!valid_functions(bad,2,CoverageArea::Compiler),"unrelated compiler source");
+    }
     let mut run = partial;
     run.coverage = some(coverage);
     test.expect(is_err(verify_compiler(catalog,run,rules)),"missing compiler suite");
