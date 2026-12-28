@@ -109,7 +109,17 @@ fn test_compiler_type_references() -> result<unit> {
         test.equal(type_reference(name, 0, 2, true, |i| 60), TypeUse::AppliedParameter);
         test.equal(type_reference(name, 0, 2, false, |i| 60), TypeUse::Named);
         test.equal(type_reference(name, 0, 1, false, |i| 0), TypeUse::Named);
-        for skip in ["_", "fn", "int", "(", "list", "array", "box", "result"] {
+        // Qualifiers and projections are classified before the local
+        // spelling test. A primitive cannot introduce a named dependency.
+        for scalar in ["int","i8","i16","i32","i64","u8","u16","u32","f32","f64","unit",
+                       "text","path","bytes","bool","Mount","Space","image","model"] {
+            test.expect(shape_scalar(scalar),"primitive type");
+            test.equal(type_reference(scalar,0,1,false,|i| 0),TypeUse::Skip);
+            test.equal(type_reference(scalar,0,3,false,|i| uses[i]),TypeUse::Qualified);
+            test.equal(type_reference(scalar,6,7,false,|i| uses[i]),TypeUse::Projection);
+        }
+        for skip in ["_", "fn", "int", "(", "list", "array", "box", "result",
+                     "", "0"+name, "."+name, name+"?", name+"雪", "->"] {
             test.equal(type_reference(skip, 0, 2, false, |i| 60), TypeUse::Skip);
             test.expect(!ordered_key(skip), "no key bound");
         }

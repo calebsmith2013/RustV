@@ -128,6 +128,12 @@ fn test_compiler_comparison_literals() -> result<unit> {
         let before = ["(","{","if","while","return","=","&&","||",","][n%9];
         let after = [";",",",")","]","{","}","&&","||"][n%8];
         let op = if draw(n,1)%2 == 0 { "==" } else { "!=" };
+        // A missing neighbor never supplies a comparison boundary.
+        for external in [true,false] {
+            test.equal(primary_kind(parse_primary([word,op],0,false,external,false)),("code "+owned_code,1));
+            test.equal(primary_kind(parse_primary([..prefix,op,word],pos,false,external,false)),
+                ("code "+owned_code,pos+1));
+        }
         for (left,right,direct) in [(before,op,true),(op,after,true),("+",op,false),
                                     (op,".",false),(op,"[",false),(before,"<",false)] {
             let input = [..prefix,left,word,right];

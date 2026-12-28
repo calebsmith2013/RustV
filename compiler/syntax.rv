@@ -164,16 +164,19 @@ fn collection_at(list<text> tokens, int start, bool bound) -> bool {
 // is this literal. A field, subscript or a larger expression needs owned text.
 fn literal_code(list<text> tokens, int pos, text word, text after, bool external) -> text {
     if !external && pos > 0 && pos <= list_len(tokens) {
-        let before = tokens[pos - 1];
+        let before = pos - 1;
         let left = (after == "==" || after == "!=") &&
-            (before == "(" || before == "{" || before == "if" || before == "while" ||
-             before == "return" || before == "=" || before == "&&" || before == "||" || before == ",");
-        let right = (before == "==" || before == "!=") &&
+            (tokens[before] == "(" || tokens[before] == "{" || tokens[before] == "if" || tokens[before] == "while" ||
+             tokens[before] == "return" || tokens[before] == "=" || tokens[before] == "&&" || tokens[before] == "||" || tokens[before] == ",");
+        let right = (tokens[before] == "==" || tokens[before] == "!=") &&
             (after == ";" || after == "," || after == ")" || after == "]" || after == "{" ||
              after == "}" || after == "&&" || after == "||");
         if left || right { return word; }
     }
-    return "String::from(" + word + ")";
+    let mut out = "String::from(";
+    text_append(out, word);
+    text_append(out, ")");
+    return out;
 }
 
 // Preserve the spelling of UTF-8 escapes. Hex literals must contain one
@@ -253,7 +256,12 @@ fn parse_primary(list<text> tokens, int pos, bool bound, bool external, bool syn
         return wrap_primary("(-", ")", true, next);
     }
     if first == 34 {
-        let code = literal_code(tokens, pos, tokens[pos], type_token(tokens, next), external);
+        // The next word is only needed for a comparison. Most literals
+        // occur in arguments and record fields.
+        let comparison = !external && pos > 0 && next < end &&
+            (tokens[pos - 1] == "==" || tokens[pos - 1] == "!=" || tokens[next] == "==" || tokens[next] == "!=");
+        let after = if comparison { tokens[next] } else { "" };
+        let code = literal_code(tokens, pos, tokens[pos], after, external);
         return ParsedPrimary(Primary::Code(code), next);
     }
     if (tokens[pos] == "b" || tokens[pos] == "hex") && next < end && text_byte_at(tokens[next], 0) == 34 {

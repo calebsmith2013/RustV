@@ -12,7 +12,9 @@ fn type_reference(text name, int site, int end, bool parameter, fn(int) -> int p
         if end - site > 2 { return TypeUse::Qualified; }
         return TypeUse::Skip;
     }
-    if name == "_" || name == "fn" || !identifier_spelling(name) || shape_scalar(name) {
+    // Keep projection and module checks first. Delimiters and primitives
+    // need no full identifier scan or constructor lookup.
+    if name == "_" || name == "fn" || !letter(text_byte_at(name,0)) || shape_scalar(name) || !identifier_spelling(name) {
         return TypeUse::Skip;
     }
     let applied = site < end && end - site > 1 && punctuation(site + 1) == 60;

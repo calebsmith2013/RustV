@@ -28,11 +28,11 @@ fn shape_length(text word) -> bool {
 }
 
 fn shape_scalar(text name) -> bool {
-    match name {
-        "f32" | "f64" | "bool" | "unit" | "text" | "bytes" | "path" | "Mount" |
-        "Space" | "image" | "model" { true }
-        _ { integer_type(name) }
+    if name=="f32" || name=="f64" || name=="bool" || name=="unit" || name=="text" ||
+       name=="bytes" || name=="path" || name=="Mount" || name=="Space" || name=="image" || name=="model" {
+        return true;
     }
+    return integer_type(name);
 }
 
 // A source record named Future is distinct from the SDK's async return.

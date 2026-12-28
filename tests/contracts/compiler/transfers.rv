@@ -234,6 +234,12 @@ fn test_compiler_match_input() -> result<unit> {
                 test.equal(final_match([..start,after,..arms,..ends],first),0);
             }
         }
+        // Preserve the subject across partial tuple bindings. Incomplete
+        // editor input can end just after the mut marker or a trailing comma.
+        for prefix in [["let"],["let","mut"],["let","("],["let","mut","("],
+                       ["let","(","x",","],["let","mut","(","x",",",")"]] {
+            test.equal(final_match([..pad,..prefix],first),0);
+        }
         for size in [381,382,383,384] {
             let body = ["match",name,"{","}",..[";";size],"}"];
             test.equal(final_match(body,0),if size == 381 { 1 } else { 0 });

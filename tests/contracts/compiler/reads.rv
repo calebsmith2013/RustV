@@ -83,6 +83,10 @@ fn test_compiler_joins_and_comparisons() -> result<unit> {
         list_extend(words, ["]", ",", "\"-\""]);
         let join = read_join(binding_tokens(words));
         test.equal(is_some(join), count > 0 && count <= 64);
+        // A nested or unfinished literal cannot be treated as a flat
+        // array of text, even when the separator itself is valid.
+        test.expect(is_none(read_join(binding_tokens(["[",..words,"]",",","\"|\""]))),"nested list");
+        test.expect(is_none(read_join(binding_tokens(["[",..words]))),"missing outer close");
         if let some(code) = join {
             test.equal(code, "[" + text_join([for i in 0..count { "\"x\"" }], ",") + "].join(\"-\")");
         }
@@ -640,6 +644,15 @@ fn test_compiler_literal_byte_offsets() -> result<unit> {
         let index = int_text(draw(n,0));
         let argument = index+"u64";
         let want = "RvRead::rv_text_byte_at("+literal+","+argument+")";
+        // Byte and scalar views borrow the same receiver while calling
+        // distinct readers. A literal is valid for text but cannot stand
+        // in for a view that must have an address.
+        for kind in ["byte","scalar"] {
+            let target = "rustv_modules::text::rv_view_"+kind;
+            let call = "rustv_modules::text::View::read_"+kind+"(&p_s,"+argument+")";
+            test.equal(read_pair(true,target,binding_tokens(["s",",",index]),argument),some(call));
+            test.equal(read_pair(true,target,binding_tokens([literal,",",index]),argument),none());
+        }
         for words in [[literal,",",index],[literal,",",index,","]] {
             test.equal(read_pair(true,"rv_text_byte_at",binding_tokens(words),argument),some(want));
         }

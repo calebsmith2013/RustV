@@ -16,7 +16,14 @@ fn test_match_checked_fields() -> result<unit> {
         let prefix = "rv_Item { p_" + label + ", p_name: ";
         let pattern = prefix + "pattern_text_0" + suffix;
         let check = "String::as_str(&pattern_text_0) == " + literal;
-        test.equal(match_piece(nodes,2,|at| "_"),prefix + "_" + suffix);
+        test.equal(match_piece("",nodes,2,false,|at| "_"),prefix + "_" + suffix);
+        test.equal(match_piece("start ",nodes,1,true,|at| "_"),"start " + literal);
+        let captured = [MatchPart::Quoted(literal),MatchPart::Capture(label,0),
+            MatchPart::Payload("Either",[1,0]),MatchPart::Named("Empty",[],tail)];
+        test.equal(match_piece("in ",captured,2,true,|at| "_"),
+            "in Either(p_"+label+" @ _, _)");
+        test.equal(match_checks(MatchTree(captured,3)),
+            (if tail { "Empty { .. }" } else { "Empty {  }" },[]));
         test.equal(match_checks(tree),(pattern,[check]));
         let tuple = "(p_" + label + ",)";
         test.equal(match_bindings([label]),tuple);

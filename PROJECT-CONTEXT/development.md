@@ -28,6 +28,19 @@ On one fixed logical CPU, median translation times in milliseconds were
 load varied between runs. The `--startup` and `--embedded` totals changed
 by less than one percent in that run.
 
+For the next pass, use the compiler sources from `7993a616` as a fixed
+corpus for both drivers. `transfers.rv` and `reads.rv` bound lookahead
+before reading tokens in place. `match_arms.rv` appends nested fields to
+one buffer, keeping named-field shorthand and quote handling at the root.
+Callgrind with the flags above counted 414,363,250 → 403,846,607
+instructions and 699,927 → 653,142 calls to `__rustc::__rust_alloc`.
+Compare emitted files with `cmp`. With `--repetitions 65` the sum of
+median times fell 0.50% elapsed and 1.22% CPU. Linked variables improved
+from 108.3 to 101.4 ms, while compiler translation took 725.6 and
+727.6 ms. Timing varies with host load. Recheck
+`tests/contracts/compiler/{primaries,reads,shapes,transfers,match_arms}.rv`
+and run the pattern coverage test after changing buffer ownership.
+
 ### Embedded compilation measurements
 
 With the same library sources and optimized stage-one builds on shared

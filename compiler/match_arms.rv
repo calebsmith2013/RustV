@@ -24,57 +24,88 @@ enum MatchProjection {
 struct MatchTree(list<MatchPart> nodes, int root);
 struct MatchArm(list<MatchTree> choices, list<text> names, option<text> guard, text body);
 
-// Render one shape. Text and list tests need the caller to supply a
-// temporary or wildcard. Visit fields left to right to keep slots stable.
-fn match_piece(list<MatchPart> nodes, int at, mut fn(MatchProjection) -> text special) -> text {
+// Render into one buffer in field order. Only a top-level string in a
+// direct comparison already has a borrowed subject. Nested strings and
+// slices still ask their caller for a temporary or wildcard.
+fn match_piece(mut text out, list<MatchPart> nodes, int at, bool direct,
+               mut fn(MatchProjection) -> text special) -> text {
     match nodes[at] {
-        MatchPart::Any { "_" }
-        MatchPart::Local(name) { "p_" + name }
+        MatchPart::Any { text_append(out,"_"); }
+        MatchPart::Local(name) {
+            text_append(out,"p_");
+            text_append(out,name);
+        }
         MatchPart::Capture(name,inner) {
-            "p_" + name + " @ " + match_piece(nodes,inner,special)
+            text_append(out,"p_");
+            text_append(out,name);
+            text_append(out," @ ");
+            out = match_piece(out,nodes,inner,false,special);
         }
-        MatchPart::Quoted(value) { special(MatchProjection::Quoted(value)) }
+        MatchPart::Quoted(value) {
+            if direct { text_append(out,value); }
+            else { text_append(out,special(MatchProjection::Quoted(value))); }
+        }
         MatchPart::Slice(leading,middle,trailing) {
-            special(MatchProjection::Slice(leading,middle,trailing))
+            text_append(out,special(MatchProjection::Slice(leading,middle,trailing)));
         }
-        MatchPart::Truth(value) { if value { "true" } else { "false" } }
+        MatchPart::Truth(value) {
+            if value { text_append(out,"true"); } else { text_append(out,"false"); }
+        }
         MatchPart::Range(first,last,width) {
-            if first == last { first + width }
-            else { first + width + "..=" + last + width }
-        }
-        MatchPart::Tag(tag) { tag }
-        MatchPart::Tuple(items) {
-            let mut tuple = "(";
-            for item in items {
-                text_append(tuple,match_piece(nodes,item,special));
-                text_append(tuple,",");
+            text_append(out,first);
+            text_append(out,width);
+            if first != last {
+                text_append(out,"..=");
+                text_append(out,last);
+                text_append(out,width);
             }
-            tuple + ")"
+        }
+        MatchPart::Tag(tag) { text_append(out,tag); }
+        MatchPart::Tuple(items) {
+            text_append(out,"(");
+            for item in items {
+                out = match_piece(out,nodes,item,false,special);
+                text_append(out,",");
+            }
+            text_append(out,")");
         }
         MatchPart::Payload(tag,items) {
-            let mut fields = list<text>();
-            for item in items { push(fields,match_piece(nodes,item,special)); }
-            tag + "(" + text_join(fields,", ") + ")"
+            text_append(out,tag);
+            text_append(out,"(");
+            for i, item in items {
+                if i > 0 { text_append(out,", "); }
+                out = match_piece(out,nodes,item,false,special);
+            }
+            text_append(out,")");
         }
         MatchPart::Named(tag,items,rest) {
-            let mut fields = list<text>();
-            for item in items {
+            text_append(out,tag);
+            text_append(out," { ");
+            for i, item in items {
+                if i > 0 { text_append(out,", "); }
                 let field = "p_" + item.0;
-                let code = match_piece(nodes,item.1,special);
-                push(fields,if field == code { field } else { field + ": " + code });
+                let code = match_piece("",nodes,item.1,false,special);
+                text_append(out,field);
+                if field != code {
+                    text_append(out,": ");
+                    text_append(out,code);
+                }
             }
-            if rest { push(fields,".."); }
-            tag + " { " + text_join(fields,", ") + " }"
+            if rest {
+                if list_len(items) > 0 { text_append(out,", "); }
+                text_append(out,"..");
+            }
+            text_append(out," }");
         }
     }
+    return out;
 }
 
 // A string at the root already has a borrowed subject. Check nested
 // strings against their own fields before evaluating an explicit guard.
 fn match_checks(MatchTree tree) -> (text,list<text>) {
-    if let MatchPart::Quoted(literal) = tree.nodes[tree.root] { return (literal,[]); }
     let mut checks = list<text>();
-    let shape = match_piece(tree.nodes,tree.root,|projection| {
+    let shape = match_piece("",tree.nodes,tree.root,true,|projection| {
         match projection {
             MatchProjection::Quoted(value) {
                 let name = "pattern_text_" + int_text(list_len(checks));
@@ -104,11 +135,11 @@ fn match_bindings(list<text> names) -> text {
 fn match_slice(list<MatchPart> nodes, list<int> leading, option<text> middle, list<int> trailing,
                mut fn(MatchProjection) -> text capture) -> text {
     let mut items = list<text>();
-    for item in leading { push(items,match_piece(nodes,item,capture)); }
+    for item in leading { push(items,match_piece("",nodes,item,false,capture)); }
     if let some(name) = middle {
         push(items,if name == "_" { ".." } else { "p_" + name + " @ .." });
     }
-    for item in trailing { push(items,match_piece(nodes,item,capture)); }
+    for item in trailing { push(items,match_piece("",nodes,item,false,capture)); }
     "[" + text_join(items,",") + "]"
 }
 
@@ -117,7 +148,7 @@ fn match_slice(list<MatchPart> nodes, list<int> leading, option<text> middle, li
 fn match_extract(MatchTree tree, list<text> names, text subject) -> text {
     let mut pending = list<MatchProjection>();
     let mut rest = set<text>();
-    let shape = match_piece(tree.nodes,tree.root,|part| {
+    let shape = match_piece("",tree.nodes,tree.root,false,|part| {
         let name = "part_" + int_text(list_len(pending));
         push(pending,part);
         name
@@ -196,7 +227,9 @@ fn match_direct(text value, list<MatchArm> arms) -> text {
         if list_len(arms[i].choices) != 1 { single = false; break; }
     }
     if single {
-        let mut code = "match " + value + " {\n";
+        let mut code = "match ";
+        text_append(code,value);
+        text_append(code," {\n");
         for at in 0..list_len(arms) {
             let (pattern,checks) = match_checks(arms[at].choices[0]);
             text_append(code,pattern);
@@ -225,7 +258,7 @@ fn match_direct(text value, list<MatchArm> arms) -> text {
                 let name = "test_" + int_text(list_len(tests));
                 let guard = text_join(checks," && ");
                 push(tests,name + ": matches!(&pattern_value, " + shape + " if " + guard + ")");
-                let hidden = match_piece(tree.nodes,tree.root,|projection| "_");
+                let hidden = match_piece("",tree.nodes,tree.root,false,|projection| "_");
                 push(shapes,(hidden,some(name)));
             } else {
                 push(shapes,(shape,none::<text>()));

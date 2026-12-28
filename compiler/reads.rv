@@ -92,9 +92,8 @@ fn read_join(list<ReadToken> tokens) -> option<text> {
     let mut depth = 1;
     let mut pos = 1;
     while pos < n && depth > 0 {
-        let word = tokens[pos].word;
-        if word == "[" { depth += 1; }
-        else if word == "]" { depth -= 1; }
+        if tokens[pos].word == "[" { depth += 1; }
+        else if tokens[pos].word == "]" { depth -= 1; }
         pos += 1;
     }
     if pos >= n || tokens[pos].word != "," { return none(); }
@@ -157,11 +156,10 @@ fn read_pair(bool index, text target, list<ReadToken> tokens, text argument) -> 
     let start = comma + 1;
     let end = read_end(tokens, start, count);
     if start >= end { return none(); }
-    let word = tokens[start].word;
     let second = if index {
         if !read_offset(tokens, start, end) { return none(); }
         argument
-    } else if end == start + 1 && read_literal(word) {
+    } else if end == start + 1 && read_literal(tokens[start].word) {
         "&" + argument
     } else { read_reference(tokens, start, end)? };
     let reader = match target {
