@@ -303,7 +303,6 @@ unsafe extern "C" {
     // Release the entry and its string storage.
     pub fn git_config_entry_free(*mut git_config_entry entry);
     // Open one configuration file without loading other levels.
-    pub fn git_config_open_ondisk(*mut *mut git_config out, *const c_char path) -> c_int;
     // Ask the engine for an SSH agent credential.
     pub fn git_cred_ssh_key_from_agent(*mut *mut git_cred out, *const c_char username) -> c_int;
     // Ask the engine for an SSH file credential.

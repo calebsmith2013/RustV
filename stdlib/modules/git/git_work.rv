@@ -24,6 +24,34 @@ fn stored_git_path(Arc<[u8]> link) -> option<PathBuf> {
     some(PathBuf::from(name))
 }
 
+// Read a standalone config without requiring an open repository.
+// Exclude devices and pipes. Include directives can name symlinks.
+pub(super) fn config_bytes(PathBuf file) -> result<option<Arc<[u8]>>, text> {
+    match file.metadata() {
+        err(e) if e.kind() == std::io::ErrorKind::NotFound => return ok(none()),
+        err(e) => return err(e.to_string()),
+        ok(info) if !info.is_file() => return err("expected a Git configuration file".into()),
+        ok(_) => (),
+    }
+    match std::fs::read(file) {
+        ok(raw) => ok(some(Arc::from(raw))),
+        err(e) if e.kind() == std::io::ErrorKind::NotFound => ok(none()),
+        err(e) => err(e.to_string()),
+    }
+}
+
+// Keep names as native paths. Relative includes start at the containing
+// file's directory. RustV identifies the home prefix before conversion.
+pub(super) fn config_include(PathBuf file, Arc<[u8]> raw, bool home) -> result<PathBuf, text> {
+    let path = stored_git_path(raw).ok_or("invalid Git config include path")?;
+    if home {
+        let dir = std::env::var_os("HOME").filter(|name| !name.is_empty())
+            .map(PathBuf::from).or_else(std::env::home_dir).ok_or("missing home directory")?;
+        return ok(dir.join(path));
+    }
+    ok(file.parent().ok_or("missing Git configuration directory")?.join(path))
+}
+
 // Resolve the checkout pointer relative to its registration.
 fn worktree_parent(PathBuf dir, Arc<[u8]> link) -> option<PathBuf> {
     dir.join(stored_git_path(link)?).parent().map(Path::to_path_buf)

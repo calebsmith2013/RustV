@@ -1,162 +1,192 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Read bounded, self-contained Git configuration files. Includes,
-// continued lines and unfamiliar syntax need the full config provider.
+// Read a single setting before the repository can be opened. The file
+// may refer to other files and need not use UTF-8 for unrelated values.
 use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
-// Keep the syntax ASCII while allowing arbitrary Unicode in values.
-fn _config_letter(int c) -> bool {
-    (c>=65 && c<=90) || (c>=97 && c<=122)
+// The section and variable alphabets are ASCII. A dot is special to
+// sections and belongs outside the common key check.
+fn _config_keychar(int c) -> bool {
+    c==45 || (c>=48 && c<=57) || (c>=65 && c<=90) || (c>=97 && c<=122)
 }
 
-// Do not fold other Unicode whitespace into Git's separators.
-fn _config_space(text row, mut int at) -> int {
-    while at<utf8.byte_len(row) {
-        let c = text_byte_at(row,at);
-        if c!=32 && c!=9 { break; }
+// Keep byte offsets throughout. Unicode whitespace is significant.
+fn _config_space(bytes data, mut int at, int end) -> int {
+    while at<end {
+        let c = byte_at(data,at);
+        if c!=32 && (c<9 || c>13) { break; }
         at+=1;
     }
     at
 }
 
-// A comment starts outside a quoted value. The ordinary section parser
-// uses the same rule after its closing bracket.
-fn _config_end(text row, int at) -> bool {
-    if at==utf8.byte_len(row) { return true; }
-    let c = text_byte_at(row,at);
-    c==35 || c==59
-}
-
-// Quoted subsections preserve case. Fold the old dotted syntax just
-// like the base section. Never guess which included files apply.
-fn _config_section(text row, int begin) -> option<text> {
-    let size = utf8.byte_len(row);
-    let mut pos = begin+1;
-    let start = pos;
-    while pos<size {
-        let c = text_byte_at(row,pos);
-        if !_config_letter(c) && (c<48 || c>57) && c!=45 && c!=46 { break; }
-        pos+=1;
-    }
-    if pos==start || pos==size { return none(); }
-    let mut name = utf8.ascii_lower(row[start..pos]);
-    let base = text_split(name,".")[0];
-    if base=="include" || base=="includeif" { return none(); }
-    if text_byte_at(row,pos)!=93 {
-        pos=_config_space(row,pos);
-        if pos==size || text_byte_at(row,pos)!=34 { return none(); }
-        pos+=1;
-        let mut field = pos;
-        let mut pieces = list<text>();
-        while pos<size && text_byte_at(row,pos)!=34 {
-            if text_byte_at(row,pos)==92 {
-                push(pieces,row[field..pos]);
-                pos+=1;
-                if pos==size { return none(); }
-                let escape = text_byte_at(row,pos);
-                if escape!=34 && escape!=92 { return none(); }
-                field=pos;
-            }
-            pos+=1;
+// Return the canonical section and the start of any same-line setting.
+// Dotted subsections fold to lower case. Quoted ones preserve spelling.
+fn _config_section(bytes data, int begin) -> result<(text,int)> {
+    let size = buf.len(data);
+    let mut at = begin+1;
+    while at<size && (_config_keychar(byte_at(data,at)) || byte_at(data,at)==46) { at+=1; }
+    if at==begin+1 || at==size { return err("invalid Git config section"); }
+    let name = utf8.ascii_lower(encoding.text(data[begin+1..at])?);
+    if byte_at(data,at)==93 { return ok((name,at+1)); }
+    let end = option_unwrap_or(buf.find_byte(data,at,10),size);
+    at=_config_space(data,at,end);
+    if at==end || byte_at(data,at)!=34 { return err("expected quoted Git config subsection"); }
+    at+=1;
+    let mut parts = list<bytes>();
+    let mut start = at;
+    while at<end {
+        let c = byte_at(data,at);
+        if c==0 { break; }
+        if c==34 {
+            if at+1>=end || byte_at(data,at+1)!=93 { break; }
+            push(parts,data[start..at]);
+            return ok((name+"."+buf.utf8_lossy(buf.join(parts,b"")),at+2));
         }
-        if pos==size { return none(); }
-        push(pieces,row[field..pos]);
-        name+="."+text_join(pieces,"");
-        pos+=1;
-        if pos==size || text_byte_at(row,pos)!=93 { return none(); }
+        if c==92 {
+            push(parts,data[start..at]);
+            at+=1;
+            if at==end || byte_at(data,at)==0 { break; }
+            start=at;
+        }
+        at+=1;
     }
-    if !_config_end(row,_config_space(row,pos+1)) { return none(); }
-    some(name)
+    err("invalid quoted Git config subsection")
 }
 
-// Keep spaces inside quotes and between value fragments, dropping only
-// the final unquoted padding and comment. Preserve an explicit empty value.
-fn _config_value(text row, int begin) -> option<text> {
-    let size = utf8.byte_len(row);
-    let mut pos = begin;
-    let mut start = pos;
-    let mut end = pos;
-    let mut quoted = false;
-    let mut pieces = list<text>();
-    while pos<size {
-        let c = text_byte_at(row,pos);
-        if c==11 || c==12 { return none(); }
-        if !quoted && (c==35 || c==59) { break; }
+// Remove comments before unescaping. Continuations inherit quote state
+// and keep indentation. A complete comment still advances to the next row.
+fn _config_line(bytes data, int begin, mut bool quoted) -> (int,int,bool) {
+    let stop = option_unwrap_or(buf.find_byte(data,begin,10),buf.len(data));
+    let next = if stop==buf.len(data) { stop } else { stop+1 };
+    let mut at = begin;
+    let mut end = begin;
+    let mut slashes = 0;
+    while at<stop {
+        let c = byte_at(data,at);
+        if c==0 || (!quoted && slashes%2==0 && (c==35 || c==59)) { break; }
+        if c==34 && slashes==0 { quoted=!quoted; }
+        if c==92 { slashes+=1; } else { slashes=0; }
+        at+=1;
+        if c!=32 && (c<9 || c>13) { end=at; }
+    }
+    (end,next,quoted)
+}
+
+// Return the decoded bytes and whether a final backslash joins another
+// physical line. Copy ordinary values in one slice, even for binary paths.
+fn _config_value(bytes data, int begin, int end) -> result<(bytes,bool)> {
+    let mut parts = list<bytes>();
+    let mut at = begin;
+    let mut start = begin;
+    while at<end {
+        let c = byte_at(data,at);
         if c==34 || c==92 {
-            push(pieces,row[start..pos]);
-            if c==34 {
-                // Some providers keep a following comment when a quoted
-                // value ends with an escaped backslash. Defer this case.
-                if pos>begin && text_byte_at(row,pos-1)==92 { return none(); }
-                quoted=!quoted;
-            } else {
-                pos+=1;
-                if pos==size { return none(); }
-                let escaped = match text_byte_at(row,pos) {
-                    34 { "\"" }
-                    92 { "\\" }
-                    110 { "\n" }
-                    116 { "\t" }
-                    98 { utf8.from_codepoint(8)? }
-                    _ { return none(); }
+            if at!=start { push(parts,data[start..at]); }
+            if c==92 {
+                at+=1;
+                if at==end { return ok((buf.join(parts,b""),true)); }
+                let value = match byte_at(data,at) {
+                    34 { b"\"" }
+                    92 { b"\\" }
+                    98 { hex"08" }
+                    110 { b"\n" }
+                    116 { b"\t" }
+                    _ { return err("invalid escape in Git configuration"); }
                 };
-                push(pieces,escaped);
+                push(parts,value);
             }
-            start=pos+1;
-            end=start;
-        } else if quoted || (c!=32 && c!=9) {
-            end=pos+1;
+            start=at+1;
         }
-        pos+=1;
+        at+=1;
     }
-    if quoted { return none(); }
-    push(pieces,row[start..end]);
-    some(text_join(pieces,""))
+    if start==begin { return ok((data[begin..end],false)); }
+    if start!=end { push(parts,data[start..end]); }
+    ok((buf.join(parts,b""),false))
 }
 
-// A bare boolean key has the empty string representation when read as
-// text. Reject any other text between the key and the equals sign.
-fn _config_pair(text row, int start) -> option<(text,text)> {
-    if !_config_letter(text_byte_at(row,start)) { return none(); }
-    let size = utf8.byte_len(row);
-    let mut pos = start+1;
-    while pos<size {
-        let c = text_byte_at(row,pos);
-        if !_config_letter(c) && (c<48 || c>57) && c!=45 { break; }
-        pos+=1;
+// A bare key has no value. An explicit empty setting still takes
+// precedence over values in earlier sections or included files.
+fn _config_pair(bytes data, int begin) -> result<(text,option<bytes>,int)> {
+    let (end,after,open) = _config_line(data,begin,false);
+    let mut at = begin;
+    while at<end && _config_keychar(byte_at(data,at)) { at+=1; }
+    if at==begin { return err("invalid Git configuration key"); }
+    let name = utf8.ascii_lower(encoding.text(data[begin..at])?);
+    at=_config_space(data,at,end);
+    if at==end { return ok((name,none(),after)); }
+    if byte_at(data,at)!=61 { return err("invalid Git configuration key"); }
+    let (first,more) = _config_value(data,_config_space(data,at+1,end),end)?;
+    if !more { return ok((name,some(first),after)); }
+    let mut parts = [first];
+    let mut quoted = open;
+    let mut next = after;
+    while next<buf.len(data) {
+        let start = next;
+        let (last,following,state) = _config_line(data,start,quoted);
+        next=following;
+        quoted=state;
+        if last==start { continue; }
+        let (piece,again) = _config_value(data,start,last)?;
+        push(parts,piece);
+        if !again { break; }
     }
-    let key = utf8.ascii_lower(row[start..pos]);
-    let at = _config_space(row,pos);
-    if _config_end(row,at) { return some((key,"")); }
-    if text_byte_at(row,at)!=61 { return none(); }
-    some((key,_config_value(row,_config_space(row,at+1))?))
+    ok((name,some(buf.join(parts,b"")),next))
 }
 
-// Match a canonical setting in file order. Validate later rows too so
-// a malformed tail cannot turn an incomplete answer into a success.
-fn _file_setting(bytes image, text wanted) -> result<option<text>> {
-    if buf.len(image)>1048576 { return err("large Git configuration"); }
-    let source = encoding.text(option_unwrap_or(buf.strip_prefix(image,hex"efbbbf"),image))?;
-    if text_contains(source,"\0") { return err("binary Git configuration"); }
-    let mut section = "";
-    let mut value = none::<text>();
-    for line in utf8.iter_lines(source) {
-        if utf8.byte_len(line)>65536 || text_contains(line,"\r") { return err("unsupported config line"); }
-        let start = _config_space(line,0);
-        if _config_end(line,start) { continue; }
-        if text_byte_at(line,start)==91 {
-            let some(name) = _config_section(line,start) else { return err("unsupported config section"); };
-            section=name;
-            continue;
+// Read a standalone config in file order. An include inherits neither
+// its parent's section nor a repository for evaluating includeIf. Save
+// the parent's cursor and resume it when the included file is exhausted.
+// The provider's ten levels count the root and ignore absent includes.
+fn _file_setting(path root, text wanted, fn(path) -> result<option<bytes>> read,
+                 fn(path,bytes,bool) -> result<path> resolve) -> result<option<text>> {
+    let mut pending = [(root,b"",0,"")];
+    let mut answer = none::<bytes>();
+    while let some((file,stored,offset,prior)) = list_pop(pending) {
+        let mut data = stored;
+        let mut at = offset;
+        let mut section = prior;
+        if at==0 {
+            let some(image) = read(file)? else { continue; };
+            if list_len(pending)>=10 { return err("maximum config include depth reached; class=Config (7)"); }
+            if buf.len(image)==0 || byte_at(image,0)==0 { continue; }
+            data=image;
+            if buf.starts_with(data,hex"efbbbf") { at=3; }
         }
-        if section=="" { return err("missing config section"); }
-        let some((key,item)) = _config_pair(line,start) else { return err("unsupported config value"); };
-        if section+"."+key==wanted { value=some(item); }
+        let size = buf.len(data);
+        while at<size {
+            at=_config_space(data,at,size);
+            if at==size { break; }
+            let c = byte_at(data,at);
+            if c==35 || c==59 || c==0 {
+                let some(stop) = buf.find_byte(data,at,10) else { break; };
+                at=stop+1;
+                continue;
+            }
+            if c==91 {
+                let (name,next) = _config_section(data,at)?;
+                section=name;
+                at=next;
+                continue;
+            }
+            let (key,value,next) = _config_pair(data,at)?;
+            at=next;
+            if section+"."+key==wanted { answer=some(option_unwrap_or(value,b"")); }
+            if section!="include" || key!="path" { continue; }
+            let some(link) = value else { continue; };
+            if buf.len(link)==0 { continue; }
+            let home = buf.starts_with(link,b"~/");
+            let child = resolve(file,if home { link[2..] } else { link },home)?;
+            push(pending,(file,data,at,section));
+            push(pending,(child,b"",0,""));
+            break;
+        }
     }
-    ok(value)
+    let some(raw) = answer else { return ok(none()); };
+    let ok(value) = encoding.text(raw) else { return ok(none()); };
+    ok(some(value))
 }
-
 // A numeric Git boolean accepts a signed decimal, leading-zero octal or
 // hexadecimal value. Apply the binary suffix in a 64-bit word before the
 // signed 32-bit check. A malformed value leaves case folding disabled.

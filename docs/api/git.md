@@ -38,7 +38,7 @@ Try to resolve a repository root directly to its current commit ID. Failure to o
 
 ### `git.sha256_checkout`
 
-Check whether the checkout’s `.git/config` selects the SHA-256 object format. Missing configuration gives false. A file that exists but cannot be opened can return an error.
+Check whether the checkout’s `.git/config` selects the SHA-256 object format. Missing configuration gives false. The check follows ordinary includes in file order, including paths relative to the containing file and paths beginning with `~/`. The last value wins. This standalone check has no repository context for `includeIf`. Unreadable files, invalid configuration and chains deeper than ten files can return an error.
 
 ## Inspect a committed file without checking it out
 

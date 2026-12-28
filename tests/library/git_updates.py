@@ -31,7 +31,7 @@ def exercise(app, work):
         return git(folder, "rev-parse", "HEAD")
 
     # Probe config before opening the repository. The installed engine
-    # may only support SHA-1. Include files still use its config reader.
+    # may only support SHA-1. Resolve file includes without opening a repo.
     alternate = work / "repo format"
     config = alternate / ".git/config"
     config.parent.mkdir(parents=True)
@@ -39,6 +39,7 @@ def exercise(app, work):
         return subprocess.check_output([app, "format"], cwd=alternate, text=True,
                                        env=env, timeout=30).strip()
 
+    assert not (alternate / ".git/HEAD").exists()
     assert storage_format() == "classic"
     config.write_bytes(b'[core]\r\n\tbare = false\r\n[remote "origin"]\r\n\turl = "a;#b"\r\n'
                        b'[Extensions]\r\n\tobjectFormat = "SHA256" ; object IDs\r\n')
@@ -48,6 +49,22 @@ def exercise(app, work):
     (config.parent / "fmt").write_text("[extensions]\nobjectFormat = sha256\n", encoding="utf-8")
     config.write_text("[include]\npath = fmt\n", encoding="utf-8")
     assert storage_format() == "sha256"
+    extra = config.parent / "settings"
+    extra.mkdir()
+    (extra / "first").write_bytes(b"[include]\npath=../fmt\n")
+    config.write_bytes(b'[include]\npath="settings/first"\npath=absent\n')
+    assert storage_format() == "sha256"
+    config.write_bytes(config.read_bytes() + b"[extensions]\nobjectFormat=sha1\n")
+    assert storage_format() == "classic"
+    (work / "my config").write_bytes(b"[extensions]\r\nobjectFormat=sha\\\r\n256\r\n")
+    config.write_bytes(b'[include]\npath = "~/my config"\n')
+    assert storage_format() == "sha256"
+    config.write_bytes(b'[includeIf "gitdir:**"]\npath=fmt\n')
+    assert storage_format() == "classic"
+    config.write_bytes(b'[include]\npath = config\n')
+    cycle = subprocess.run([app, "format"], cwd=alternate, env=env, capture_output=True, timeout=30)
+    assert cycle.returncode != 0 and b"maximum config include depth" in cycle.stderr
+    config.write_bytes(b"[extensions]\nobjectFormat=sha1\n")
 
     # Resolve linked checkouts from both the primary and a linked root.
     # A stale sibling must never hide the remaining valid registrations.
