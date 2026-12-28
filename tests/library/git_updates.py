@@ -108,6 +108,18 @@ def exercise(app, work):
 
     reverse.write_bytes(original)
 
+    # A symbolic worktree HEAD displays the final local branch, even
+    # when that branch is packed. A tag keeps its own object ID.
+    git(group, "tag", "-a", "-m", "worktree", "attached-tag", tip)
+    tag_id = git(group, "rev-parse", "attached-tag")
+    git(group, "pack-refs", "--all")
+    git(group, "symbolic-ref", "refs/heads/via", "refs/heads/main")
+    for target, label in (("refs/heads/via", "main"), ("refs/tags/attached-tag", tag_id[:12])):
+        head_file.write_bytes(f"ref: {target}\n".encode())
+        listing = subprocess.check_output([app, "worktrees", "-"], cwd=attached, env=env, text=True, timeout=30)
+        assert listing.splitlines()[0].split("\t")[1:] == [label, label]
+    head_file.write_bytes(b"ref: refs/heads/main\n")
+
     assert branch_line(attached) == "## other"
     assert branch_line(detached) == "## HEAD (no branch)"
     # Linked worktrees have a local HEAD and shared branch references.

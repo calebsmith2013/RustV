@@ -634,13 +634,17 @@ pub fn rv_worktrees(PathBuf root) -> TaskFuture<result<RvList<WorktreeInfo>, tex
             |candidate| candidate.canonicalize().ok(),
             |worktree| {
                 let repo = open_repository(&worktree).ok()?;
-                let head = repo.head().ok();
-                let (name, detached) = match head.as_ref() {
-                    some(reference) if reference.is_branch() => {
-                        (reference.shorthand().ok().map(str::to_owned), none())
+                let (name, detached) = if let ok(some((name, target))) = repo.file_reference(&repo.odb(), "HEAD".into()) {
+                    rustv::rv__worktree_tip(name, target)
+                } else {
+                    let head = repo.head().ok();
+                    match head.as_ref() {
+                        some(reference) if reference.is_branch() => {
+                            (reference.shorthand().ok().map(str::to_owned), none())
+                        }
+                        some(reference) => (none(), reference.target().map(|oid| rustv::rv_commit(Arc::from(oid.as_bytes())))),
+                        none() => (none(), none()),
                     }
-                    some(reference) => (none(), reference.target().map(|oid| rustv::rv_commit(Arc::from(oid.as_bytes())))),
-                    none() => (none(), none()),
                 };
                 some(rustv::rv_worktrees(
                     name,

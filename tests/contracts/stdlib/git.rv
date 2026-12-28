@@ -2689,9 +2689,9 @@ fn test_git_packed_references() -> result<unit> {
         let original = encoding.unhex(first)?;
         let other = encoding.unhex(second)?;
         test.equal(_ref_oid(first),ok(original));
-        test.equal(map_get(refs,label),some(original));
-        test.equal(map_get(refs,"refs/heads/main"),some(other));
-        test.equal(map_get(refs,"missing"),none::<bytes>());
+        test.equal(map_get(refs,label),some(_RefTarget(original,some(other))));
+        test.equal(map_get(refs,"refs/heads/main"),some(_RefTarget(other,none())));
+        test.equal(map_get(refs,"missing"),none::<_RefTarget>());
         for bad in ["^"+first+"\n",row+"^"+first+"\n^"+second+"\n",row+row,row+"^1",
                     first+" HEAD\n",first+" refs/a..b\n","nonsense",first+"1 "+label] {
             if let ok(table) = _packed_refs(encoding.bytes(bad)) { return err("accepted "+bad); }
@@ -2704,20 +2704,21 @@ fn test_git_reference_chains() -> result<unit> {
     trials(|n| {
         let label = "refs/heads/a"+int_text(n);
         let id = encoding.bytes(text.repeat("b",20));
+        let raw = _RefTarget(id,none());
         let mut calls = list<(text,bool)>();
         let found = _resolve_ref("HEAD",|name,local| {
             push(calls,(name,local));
             if name=="HEAD" { return ok(some(b"ref: refs/worktree/now\r\n")); }
             if name=="refs/worktree/now" { return ok(some(encoding.bytes("ref: "+label+"\n"))); }
             ok(none())
-        },|name| ok(some(id)));
-        test.equal(found,ok(some(id)));
+        },|name| ok(some(raw)));
+        test.equal(found,ok(some((label,raw))));
         test.equal(calls,[("HEAD",true),("refs/worktree/now",true),(label,false)]);
         let loose = encoding.bytes(encoding.hex(id)+"\n");
-        test.equal(_resolve_ref(label,|name,own| ok(some(loose)),|name| err("shadowed")),ok(some(id)));
-        test.equal(_resolve_ref(label,|name,own| ok(none()),|name| ok(none())),ok(none::<bytes>()));
+        test.equal(_resolve_ref(label,|name,own| ok(some(loose)),|name| err("shadowed")),ok(some((label,raw))));
+        test.equal(_resolve_ref(label,|name,own| ok(none()),|name| ok(none())),ok(none::<(text,_RefTarget)>()));
         for bad in [b"ref: HEAD",b"ref: ../outside",b"123",hex"ff"] {
-            let issue = _resolve_ref("HEAD",|name,own| ok(some(bad)),|name| ok(some(id)));
+            let issue = _resolve_ref("HEAD",|name,own| ok(some(bad)),|name| ok(some(raw)));
             if let ok(accepted) = issue { return err("accepted invalid loose reference"); }
         }
         let mut count = 0;
@@ -3188,6 +3189,35 @@ fn test_git_follow_reference() -> result<unit> {
                 test.equal(answer,err("cannot resolve reference (>5 levels deep)"));
             }
         }
+        ok(())
+    })
+}
+
+fn test_git_worktree_tip() -> result<unit> {
+    trials(|n| {
+        let name = "réf/"+int_text(n);
+        let label = "refs/heads/"+name;
+        let hexid = text.repeat("ab",20);
+        let tag = encoding.unhex(hexid)?;
+        let commit = encoding.unhex(text.repeat("cd",20))?;
+        let ids = _RefTarget(tag,some(commit));
+        let raw = _RefTarget(commit,none());
+        test.equal(_worktree_tip(label,raw),(some(name),none::<text>()));
+        for refname in ["HEAD","refs/tags/"+name,"refs/remotes/origin/"+name] {
+            test.equal(_worktree_tip(refname,ids),(none::<text>(),some(hexid)));
+        }
+        let tag_ref = "refs/tags/"+name;
+        let head = encoding.bytes("ref: "+tag_ref+"\n");
+        let data = encoding.bytes(hexid+" "+tag_ref+"\n^"+encoding.hex(commit)+"\n");
+        let table = _packed_refs(data)?;
+        let packed = |key| { ok(map_get(table,key)) };
+        let result = _resolve_ref("HEAD",|key,local| {
+            if local { return ok(some(head)); }
+            ok(none())
+        },packed);
+        test.equal(result,ok(some((tag_ref,ids))));
+        let loose = encoding.bytes(encoding.hex(commit));
+        test.equal(_resolve_ref(tag_ref,|key,local| ok(some(loose)),packed),ok(some((tag_ref,raw))));
         ok(())
     })
 }

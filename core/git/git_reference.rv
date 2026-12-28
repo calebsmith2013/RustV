@@ -33,20 +33,24 @@ fn _ref_oid(text value) -> result<bytes> {
     encoding.unhex(value)
 }
 
+// A packed tag can include a second object ID. Its original target
+// remains authoritative for revision names and detached displays.
+eq struct _RefTarget(bytes id, option<bytes> peeled);
+
 // Accept the ordinary packed-refs format, including the peeled tag rows.
 // Bound storage separately from file size and reject duplicate names.
-fn _packed_refs(bytes data) -> result<map<text,bytes>> {
+fn _packed_refs(bytes data) -> result<map<text,_RefTarget>> {
     if buf.len(data)>2097152 { return err("large packed reference table"); }
     let source = encoding.text(data)?;
-    let mut ids = map<text,bytes>();
-    let mut peel = false;
+    let mut ids = map<text,_RefTarget>();
+    let mut previous = none::<(text,bytes)>();
     let mut count = 0;
     for row in utf8.iter_lines(source) {
-        if utf8.starts_with(row,"#") { peel=false; continue; }
+        if utf8.starts_with(row,"#") { previous=none(); continue; }
         if let some(extra) = utf8.strip_prefix(row,"^") {
-            if !peel { return err("unexpected peeled ID"); }
-            _ref_oid(extra)?;
-            peel=false;
+            let some((name,original)) = previous else { return err("unexpected peeled ID"); };
+            put(ids,name,_RefTarget(original,some(_ref_oid(extra)?)));
+            previous=none();
             continue;
         }
         let ok(pair) = utf8.split_once(row," ") else { return err("invalid packed reference"); };
@@ -54,9 +58,10 @@ fn _packed_refs(bytes data) -> result<map<text,bytes>> {
         if name=="HEAD" || !_ref_name(name) || is_some(map_get(ids,name)) || count>=32768 {
             return err("unsupported packed reference");
         }
-        put(ids,name,_ref_oid(pair[0])?);
+        let id = _ref_oid(pair[0])?;
+        put(ids,name,_RefTarget(id,none()));
         count+=1;
-        peel=true;
+        previous=some((name,id));
     }
     ok(ids)
 }
@@ -97,16 +102,19 @@ fn _head_detached(option<bytes> data, fn() -> result<option<bytes>> fallback,
 // loose file is malformed. Follow at most five symbolic links. Recheck
 // which directory owns each target when crossing a worktree boundary.
 fn _resolve_ref(mut text name, mut fn(text,bool) -> result<option<bytes>> loose,
-                fn(text) -> result<option<bytes>> packed) -> result<option<bytes>> {
+                fn(text) -> result<option<_RefTarget>> packed) -> result<option<(text,_RefTarget)>> {
     let mut seen = set<text>();
     for depth in 0..6 {
         if !_ref_name(name) || !set_insert(seen,name) { return err("unsupported reference"); }
         let local = name=="HEAD" || utf8.starts_with(name,"refs/bisect/") ||
                     utf8.starts_with(name,"refs/worktree/") || utf8.starts_with(name,"refs/rewritten/");
-        let some(data) = loose(name,local)? else { return packed(name); };
+        let some(data) = loose(name,local)? else {
+            let some(target) = packed(name)? else { return ok(none()); };
+            return ok(some((name,target)));
+        };
         match _ref_record(data)? {
             _RefRecord::Symbolic(target) { name=target; }
-            _RefRecord::Direct(id) { return ok(some(id)); }
+            _RefRecord::Direct(id) { return ok(some((name,_RefTarget(id,none())))); }
         }
     }
     err("too many symbolic references")
@@ -181,4 +189,13 @@ fn _follow_reference(mut bytes target, mut fn(bytes) -> option<bytes> lookup) ->
         target=next;
     }
     err("cannot resolve reference (>5 levels deep)")
+}
+
+// A worktree label names the final local branch. A direct HEAD or
+// a tag uses the original ID, even if a packed tag also has a peel.
+fn _worktree_tip(text name, _RefTarget target) -> (option<text>,option<text>) {
+    if let some(branch) = utf8.strip_prefix(name,"refs/heads/") {
+        return (some(branch),none());
+    }
+    (none(),some(encoding.hex(target.id)))
 }

@@ -35,7 +35,7 @@ pub(super) struct Database<'r> {
     std::cell::OnceCell<result<Handle<'r, ffi::git_odb>, Error>> provider,
     PathBuf objects,
     std::cell::OnceCell<PackFiles> packs,
-    std::cell::OnceCell<result<rustv::RvMap<text, Arc<[u8]>>, text>> references,
+    std::cell::OnceCell<result<rustv::RvMap<text, rustv::rv__RefTarget>, text>> references,
 }
 
 pub(super) enum Stored<'r> {
@@ -69,7 +69,8 @@ pub(super) fn ref_file(mut PathBuf path, &str name, int limit) -> result<option<
 
 impl Repository {
     // Load the packed table at most once for the current database.
-    fn file_reference(&self, &Database<'_> odb, text name) -> result<option<Arc<[u8]>>, text> {
+    pub(super) fn file_reference(&self, &Database<'_> odb, text name)
+            -> result<option<(text, rustv::rv__RefTarget)>, text> {
         rustv::rv__resolve_ref(name, |key, local| {
             let root = if local { self.path() } else { self.commondir() };
             ref_file(root, &key, 8192)
@@ -86,9 +87,11 @@ impl Repository {
     // A missing or unreadable direct HEAD must retain the original
     // repository error, including the unborn branch distinction.
     pub(super) fn head_snapshot(&self, &Database<'_> odb) -> result<(Oid, Arc<[u8]>), text> {
-        if let ok(some(key)) = self.file_reference(odb, "HEAD".into()) {
-            if let ok(id) = Oid::from_bytes(&key) {
-                if let ok(snapshot) = odb.revision(id, true) { return ok(snapshot); }
+        if let ok(some((_, target))) = self.file_reference(odb, "HEAD".into()) {
+            for key in std::iter::once(target.p_id).chain(target.p_peeled) {
+                if let ok(id) = Oid::from_bytes(&key) {
+                    if let ok(snapshot) = odb.revision(id, true) { return ok(snapshot); }
+                }
             }
         }
         self.head().map_err(|e| e.to_string())?.snapshot(odb)
@@ -116,7 +119,8 @@ impl Repository {
     pub(super) fn revision_root(&self, &Database<'_> odb, &str name, bool commit) -> option<Arc<[u8]>> {
         let read = std::cell::OnceCell::new();
         rustv::rv__revision_root(name.to_owned(), commit,
-            |key| self.file_reference(odb, key.clone()).or_else(|_| self.reference_id(key)),
+            |key| self.file_reference(odb, key.clone()).map(|found| found.map(|(_, tip)| tip.p_id))
+                .or_else(|_| self.reference_id(key)),
             |dir, low, high| odb.abbreviation(dir, low, high),
             |bytes, require| {
                 let id = Oid::from_bytes(&bytes).ok()?;
