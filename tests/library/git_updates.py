@@ -59,6 +59,24 @@ def exercise(app, work):
 
     assert branch_line(group) == "## No commits yet on main"
     tip = commit(group, "start")
+    # HEAD has already been read. Its target may be followed through
+    # another five symbolic references, but never a sixth.
+    head_file = group / ".git/HEAD"
+    target = "refs/heads/main"
+    for index in range(6):
+        link = f"refs/heads/chain-{index}"
+        (group / ".git" / link).write_bytes(f"ref: {target}\n".encode())
+        head_file.write_bytes(f"ref: {link}\n".encode())
+        target = link
+        if index < 5:
+            assert branch_line(group) == "## main"
+    excessive = subprocess.run([app, "report", "1"], cwd=group, env=env, timeout=30, capture_output=True)
+    assert excessive.returncode and b"cannot resolve reference (>5 levels deep)" in excessive.stderr
+    (group / ".git" / target).write_bytes(b"ref: refs/heads/missing\n")
+    assert branch_line(group) == "## No commits yet on chain-5"
+    head_file.write_bytes(b"ref: refs/heads/main\n")
+    for index in range(6):
+        (group / ".git/refs/heads" / f"chain-{index}").unlink()
     attached, detached, stale = (work / name for name in ("linked repo", "snapshot", "stale"))
     git(group, "worktree", "add", "-q", "-b", "other", str(attached))
     git(group, "worktree", "add", "-q", "--detach", str(detached))

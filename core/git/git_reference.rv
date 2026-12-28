@@ -171,3 +171,14 @@ fn _tracking_ref(text branch, fn(text) -> result<option<bytes>> read,
     if remote==b"." { return ok(some(name)); }
     ok(_refspec_target(name,specs(remote)?))
 }
+
+// The caller has already read the original symbolic reference. Inspect
+// its target and follow up to five further links, preserving raw names.
+// The adapter keeps the final handle or lookup error for the caller.
+fn _follow_reference(mut bytes target, mut fn(bytes) -> option<bytes> lookup) -> result<unit> {
+    for depth in 0..6 {
+        let some(next) = lookup(target) else { return ok(()); };
+        target=next;
+    }
+    err("cannot resolve reference (>5 levels deep)")
+}

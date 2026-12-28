@@ -106,7 +106,7 @@ impl Repository {
         };
         let id = match reference.target() {
             some(id) => id,
-            none() => reference.resolve().map_err(|e| e.to_string())?.target()
+            none() => self.resolve(&reference).map_err(|e| e.to_string())?.target()
                 .ok_or("missing Git reference target")?,
         };
         ok(some(Arc::from(id.as_bytes())))
@@ -160,12 +160,12 @@ impl<'r> Database<'r> {
 impl Reference<'_> {
     // Resolve symbolic targets once. A packed ref can already carry the
     // final ID, even when a loose copy of the tag is unavailable.
-    fn revision(&self) -> result<Oid, Error> {
+    fn revision(&self, &Repository repo) -> result<Oid, Error> {
         let resolved;
         let reference = if self.target().is_some() {
             self
         } else {
-            resolved = self.resolve()?;
+            resolved = repo.resolve(self)?;
             &resolved
         };
         let packed = unsafe { ffi::git_reference_target_peel(reference.raw) };
@@ -180,7 +180,7 @@ impl Reference<'_> {
 
     // A direct commit needs one read, including its root field.
     pub(super) fn snapshot(&self, &Database<'_> odb) -> result<(Oid, Arc<[u8]>), text> {
-        odb.revision(self.revision().map_err(|e| e.to_string())?, true)
+        odb.revision(self.revision(odb.repository).map_err(|e| e.to_string())?, true)
     }
 }
 

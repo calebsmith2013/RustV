@@ -3165,3 +3165,29 @@ fn test_revision_directories() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_follow_reference() -> result<unit> {
+    trials(|n| {
+        let label = encoding.bytes("refs/heads/é"+int_text(n));
+        let raw = hex"726566732f68656164732fff";
+        for links in 0..7 {
+            let mut seen = list<bytes>();
+            let answer = _follow_reference(label,|name| {
+                push(seen,name);
+                if list_len(seen)>links { return none(); }
+                if name==label { some(raw) } else { some(label) }
+            });
+            let last = if links<6 { links+1 } else { 6 };
+            test.equal(list_len(seen),last);
+            for i in 0..last {
+                test.equal(seen[i],if i%2==0 { label } else { raw });
+            }
+            if links<6 {
+                test.equal(answer,ok(()));
+            } else {
+                test.equal(answer,err("cannot resolve reference (>5 levels deep)"));
+            }
+        }
+        ok(())
+    })
+}

@@ -607,7 +607,7 @@ fn mirror_refs(&driver::Repository repo, &str destination) -> result<(), Error> 
         let reference = reference?;
         let name = reference.name()?.to_owned();
         if rustv::rv__mirror_ref(name.clone()) {
-            reference.resolve()?;
+            repo.resolve(&reference)?;
             push(local, name);
         }
     }

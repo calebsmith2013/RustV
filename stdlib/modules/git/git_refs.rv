@@ -30,7 +30,7 @@ impl Repository {
     pub(super) fn head(&self) -> result<Reference<'_>, Error> {
         let head = self.find_reference("HEAD")?;
         if is_some(head.target()) { return ok(head); }
-        head.resolve().map_err(|mut issue| {
+        self.resolve(&head).map_err(|mut issue| {
             if issue.missing() { issue.code = ffi::GIT_EUNBORNBRANCH as c_int; }
             issue
         })
@@ -40,6 +40,22 @@ impl Repository {
     pub(super) fn find_reference(&self, impl AsRef<[u8]> key) -> result<Reference<'_>, Error> {
         let key = string(key)?;
         unsafe { owned(ffi::git_reference_free, |out| ffi::git_reference_lookup(out, self.raw, key.as_ptr())) }
+    }
+
+    // Refresh a direct reference by its exact name. For symbolic names
+    // RustV decides which reference to read next and when to stop.
+    pub(super) fn resolve(&self, &Reference<'_> reference) -> result<Reference<'_>, Error> {
+        let some(target) = reference.symbolic_bytes() else {
+            return self.find_reference(reference.name_bytes());
+        };
+        let mut last = none();
+        rustv::rv__follow_reference(Arc::from(target), |key| {
+            let item = self.find_reference(key);
+            let next = item.as_ref().ok().and_then(|entry| entry.symbolic_bytes()).map(Arc::from);
+            last = some(item);
+            next
+        }).map_err(|detail| Error { code: -1, domain: 4, detail })?;
+        last.expect("at least one reference lookup")
     }
 
     // Iterate every name, including namespaces that prevent export cleanup.
@@ -194,21 +210,21 @@ impl<'r> Reference<'r> {
         std::str::from_utf8(&self.name_bytes()[offset..]).map_err(|e| Error::new(e.to_string()))
     }
 
-    // Direct references do not have a symbolic target.
-    pub(super) fn symbolic_target(&self) -> result<option<&str>, Error> {
+    // Borrow a target without requiring its file name to be UTF-8.
+    fn symbolic_bytes(&self) -> option<&[u8]> {
         let p = unsafe { ffi::git_reference_symbolic_target(self.raw) };
-        (!p.is_null()).then(|| unsafe { name(p) }).transpose()
+        (!p.is_null()).then(|| unsafe { CStr::from_ptr(p).to_bytes() })
+    }
+
+    // Decode the name only when a caller needs a display label.
+    pub(super) fn symbolic_target(&self) -> result<option<&str>, Error> {
+        self.symbolic_bytes().map(std::str::from_utf8).transpose().map_err(|e| Error::new(e.to_string()))
     }
 
     // Read a direct target without following a changed symbolic reference.
     pub(super) fn target(&self) -> option<Oid> {
         let p = unsafe { ffi::git_reference_target(self.raw) };
         (!p.is_null()).then(|| unsafe { Oid::copy(p) })
-    }
-
-    // Follow a symbolic target before a mirror update or object read.
-    pub(super) fn resolve(&self) -> result<Reference<'r>, Error> {
-        unsafe { owned(ffi::git_reference_free, |out| ffi::git_reference_resolve(out, self.raw)) }
     }
 }
 

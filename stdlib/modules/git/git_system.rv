@@ -362,8 +362,6 @@ unsafe extern "C" {
     pub fn git_reference_name(*const git_reference reference) -> *const c_char;
     // Advance the iterator and return a new reference handle.
     pub fn git_reference_next(*mut *mut git_reference out, *mut git_reference_iterator iter) -> c_int;
-    // Return a direct reference by following symbolic targets.
-    pub fn git_reference_resolve(*mut *mut git_reference out, *const git_reference reference) -> c_int;
     // Borrow the target name of a symbolic reference.
     pub fn git_reference_symbolic_target(*const git_reference reference) -> *const c_char;
     // Borrow the object ID of a direct reference.
