@@ -257,6 +257,11 @@ and pointer capture. Below 240 by 168 logical pixels the same `@fields`
 pane owns the buttons. This makes all actions reachable at 200% without
 shrinking their hit areas. The motion flag affects decorative timing only.
 
+Build a fresh form on each generated display in `test_ui_display_reflow`
+and `test_ui_display_pages`. Check the layout of an untouched resized
+form against a fresh one before exercising edited state. Constructing
+only the fixed examples left `ui.display_form` outside input trials.
+
 Run `python3 tools/contracts.py stdlib.ui_input --stage 2` for boundary,
 selection and page changes. `make check-lantern-standalone` exercises
 `tests/programs/lantern/lantern.rv` against the engine. Its display

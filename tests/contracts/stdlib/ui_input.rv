@@ -420,6 +420,13 @@ fn test_ui_display_reflow() -> result<unit> {
     test.equal(u.action(u.view_panel(u.view_step(moved,u.pointer(10,10,false,false,true))?)),none());
     trials(|n| {
         let d = u.display(layout.Rect(3,5,240+n%500,168+n%220),u.Theme::Light,100+n%101,false)?;
+        // A fresh form and an untouched form resized to the same display
+        // should agree even when the buttons move into the scrolling pane.
+        let fresh = u.display_form(plan,d)?;
+        let reflow = u.resize_form(start,d)?;
+        test.equal(u.placements(fresh),u.placements(reflow));
+        test.equal(u.viewport(fresh,"@fields"),u.viewport(reflow,"@fields"));
+        test.equal(u.model(u.view_panel(fresh)),forms.instantiate(plan));
         let changed = u.resize_form(zoomed,d)?;
         let active = u.view_panel(changed);
         test.equal(u.model(active),u.model(p));
@@ -449,6 +456,12 @@ fn test_ui_display_pages() -> result<unit> {
     test.equal(u.action(u.view_panel(reset)),some("@reset"));
     trials(|n| {
         let d = u.display(layout.Rect(10,20,330+n%260,170+n%220),u.Theme::Light,100+n%101,false)?;
+        // Exercise creation on a generated display before following the
+        // edited second page through a round trip to the compact window.
+        let fresh = u.display_form(plan,d)?;
+        test.equal(u.form_position(u.view_panel(fresh)),(0,2));
+        test.equal(u.placements(fresh),u.placements(u.resize_form(view,d)?));
+        test.equal(forms.value(u.model(u.view_panel(fresh)),"room")?,"B");
         let editing = u.view_focus(view,some("room"))?;
         let typed = u.view_step(u.view_step(editing,u.key(u.Key::All))?,u.typing(int_text(n)))?;
         let go = u.view_focus(typed,some("@next"))?;
