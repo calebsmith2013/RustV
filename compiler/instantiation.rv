@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Parameter references use the caller's graph IDs. Keep common argument
+// lists inline, including the three positions of a reducer function.
+eq enum InstanceParts { Empty, One(int), Pair(int,int), Triple(int,int,int), Many(list<int>) }
+enum InstanceSource {
+    Unknown, Atom, Fresh, Parameter(int), Associated(int), Fields(int), Alias(int,int,option<int>)
+}
+eq enum InstanceStep {
+    Atom, Fresh, Project(int), Resolve(int), Substitute(int,InstanceParts),
+    Construct(InstanceParts), Expand
+}
+
+// Resolve each field exactly once in source order. Sibling nodes may
+// themselves add arguments to the graph, so construct their parent last.
+fn instance_parts(int count, mut fn(int) -> int resolve) -> InstanceParts {
+    if count==0 { return InstanceParts::Empty; }
+    if count==1 { return InstanceParts::One(resolve(0)); }
+    if count==2 { return InstanceParts::Pair(resolve(0),resolve(1)); }
+    if count==3 { return InstanceParts::Triple(resolve(0),resolve(1),resolve(2)); }
+    InstanceParts::Many([for i in 0..count { resolve(i) }])
+}
+
+// An iterator mapper maps the item to its result. A reducer returns the
+// same accumulator that it receives in the first position.
+fn iterator_signature(bool reduce, int count, fn(int) -> int part) -> option<InstanceParts> {
+    if count!=2 { return none(); }
+    let first = part(0);
+    let second = part(1);
+    if reduce { return some(InstanceParts::Triple(first,second,first)); }
+    some(InstanceParts::Pair(first,second))
+}
+
+// A direct substitution may only visit scalar and parameter leaves.
+// Composite arguments, shared bodies and malformed aliases go through
+// the budgeted expansion stack before any graph IDs are allocated.
+fn direct_instance(int arity, int actual, option<int> fields,
+                   fn(bool,int) -> bool simple) -> option<int> {
+    let count = fields?;
+    if count>=32 || arity!=actual { return none(); }
+    for i in 0..actual { if !simple(false,i) { return none(); } }
+    for i in 0..count { if !simple(true,i) { return none(); } }
+    some(count)
+}
+
+// An out-of-scope slot remains unknown, even through a projection.
+fn instance_parameter(int slot, int count, fn(int) -> int read) -> int {
+    if slot>=count { return 0; }
+    read(slot)
+}
+
+// Specialize a signature with one environment per alias application.
+// Repeated slots in the body share the IDs of their original arguments.
+fn instantiate_type(InstanceSource source, int slots, fn(int) -> int read,
+                    fn(bool,int) -> bool simple, mut fn(InstanceStep) -> int graph) -> int {
+    match source {
+        InstanceSource::Unknown { 0 }
+        InstanceSource::Atom { graph(InstanceStep::Atom) }
+        InstanceSource::Fresh { graph(InstanceStep::Fresh) }
+        InstanceSource::Parameter(slot) { instance_parameter(slot,slots,read) }
+        InstanceSource::Associated(slot) {
+            let owner = instance_parameter(slot,slots,read);
+            graph(InstanceStep::Project(owner))
+        }
+        InstanceSource::Fields(count) {
+            let parts = instance_parts(count,|i| graph(InstanceStep::Resolve(i)));
+            graph(InstanceStep::Construct(parts))
+        }
+        InstanceSource::Alias(arity,actual,fields) {
+            let some(count) = direct_instance(arity,actual,fields,simple)
+                else { return graph(InstanceStep::Expand); };
+            let values = instance_parts(actual,|i| graph(InstanceStep::Resolve(i)));
+            let parts = instance_parts(count,|i| graph(InstanceStep::Substitute(i,values)));
+            graph(InstanceStep::Construct(parts))
+        }
+    }
+}

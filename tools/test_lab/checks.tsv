@@ -2607,3 +2607,6 @@ Integrity	compiler.generics	test_declaration_layout	compiler.declaration_close c
 Integrity	compiler.declaration_index	test_declaration_imports	compiler.declaration_imports	Keep import aliases, SDK visibility and Lantern engine names local to one source file.
 Integrity	compiler.declaration_index	test_record_and_variant_headers	compiler.record_constructor compiler.variant_header	Read record, tuple, named and unit constructor labels with their original type slices.
 Integrity	compiler.declaration_index	test_constructor_diagnostics	compiler.construction_problem compiler.pattern_problem compiler.constructor_problem	Check private fields at construction and use while excluding local names from suggestions.
+Integrity	compiler.instantiation	test_instance_parts	compiler.instance_parts compiler.iterator_signature	Build graph arguments in order and preserve the accumulator slot for iterator reducers.
+Integrity	compiler.instantiation	test_direct_instance	compiler.direct_instance	Inline only small leaf substitutions of the correct arity.
+Integrity	compiler.instantiation	test_instantiate_type	compiler.instance_parameter compiler.instantiate_type	Instantiate declarations, projections and aliases with the correct parameter bindings.

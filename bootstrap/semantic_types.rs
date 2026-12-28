@@ -50,6 +50,7 @@ enum Shape {
 
 // Resolve children first because each may append its own type arguments.
 // Keep the common list, pair, result and array cases on the stack.
+#[cfg(not(rv_scanner))]
 enum Arguments {
     Empty,
     One(Id),
@@ -57,6 +58,7 @@ enum Arguments {
     Many(Vec<Id>),
 }
 
+#[cfg(not(rv_scanner))]
 impl std::ops::Deref for Arguments {
     type Target = [Id];
 
@@ -66,6 +68,21 @@ impl std::ops::Deref for Arguments {
             Self::One(id) => std::slice::from_ref(id),
             Self::Pair(ids) => ids,
             Self::Many(ids) => ids,
+        }
+    }
+}
+
+// Expose a borrowed argument slice to the graph without allocating a
+// vector for the common unary, binary and ternary signatures.
+#[cfg(rv_scanner)]
+impl super::scanner::rv_InstanceParts {
+    fn with_ids(&self, f: impl FnOnce(&[Id]) -> Id) -> Id {
+        match self {
+            Self::v_Empty => f(&[]),
+            Self::v_One(a) => f(&[*a]),
+            Self::v_Pair(a, b) => f(&[*a, *b]),
+            Self::v_Triple(a, b, c) => f(&[*a, *b, *c]),
+            Self::v_Many(ids) => f(ids.as_slice()),
         }
     }
 }
@@ -243,6 +260,16 @@ impl Shape {
         })
     }
 
+    #[cfg(rv_scanner)]
+    fn composite(graph: &mut Graph, name: &'static str, parts: &[Id]) -> Id {
+        if !matches!(name, "iter.Mapper" | "iter.Reducer") {
+            return graph.term(name, parts);
+        }
+        super::scanner::rv_iterator_signature(name == "iter.Reducer", parts.len() as u64,
+            |i| parts[i as usize]).map_or(UNKNOWN, |args| args.with_ids(|ids| graph.term("fn", ids)))
+    }
+
+    #[cfg(not(rv_scanner))]
     fn composite(graph: &mut Graph, name: &'static str, parts: &[Id]) -> Id {
         match (name, parts) {
             ("iter.Mapper", [_, _]) => graph.term("fn", parts),
@@ -252,6 +279,7 @@ impl Shape {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     fn arguments(fields: &[Shape], mut resolve: impl FnMut(&Shape) -> Id) -> Arguments {
         match fields {
             [] => Arguments::Empty,
@@ -261,6 +289,59 @@ impl Shape {
         }
     }
 
+    // Hand RustV the outer shape and keep child references borrowed.
+    // Only the graph callback can allocate a type ID or visit a child.
+    #[cfg(rv_scanner)]
+    fn instance(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {
+        use super::scanner::{rv_instantiate_type, rv_InstanceSource as Source, rv_InstanceStep as Step};
+        let mut fields: &[Self] = &[];
+        let mut body: Option<(&'static str, &[Self])> = None;
+        let source = match self {
+            Self::Opaque => Source::v_Unknown,
+            Self::Scalar(_) | Self::Length(_) => Source::v_Atom,
+            Self::Inferred => Source::v_Fresh,
+            Self::Parameter(i) => Source::v_Parameter(*i as u64),
+            Self::Associated(i, _) => Source::v_Associated(*i as u64),
+            Self::Composite(_, args) => {
+                fields = args;
+                Source::v_Fields(args.len() as u64)
+            }
+            Self::Named(name, args) => {
+                fields = args;
+                if let Some((arity, template)) = model.aliases.get(name) {
+                    if let Self::Composite(kind, parts) = template { body = Some((kind, parts)); }
+                    Source::v_Alias(*arity as u64, args.len() as u64, body.map(|(_, p)| p.len() as u64))
+                } else if model.records.contains_key(name) || model.enums.contains(name) {
+                    Source::v_Fields(args.len() as u64)
+                } else {
+                    Source::v_Unknown
+                }
+            }
+        };
+        rv_instantiate_type(source, parameters.len() as u64, |i| parameters[i as usize],
+            |template, i| (if template { body.unwrap().1 } else { fields })[i as usize].simple(),
+            |step| match step {
+                Step::v_Atom => self.leaf(graph, &[]).unwrap(),
+                Step::v_Fresh => graph.fresh(),
+                Step::v_Project(source) => {
+                    let Self::Associated(_, name) = self else { unreachable!() };
+                    model.associated_type(graph, graph.projection_site, source, name)
+                }
+                Step::v_Resolve(i) => fields[i as usize].instance(graph, model, parameters),
+                Step::v_Substitute(i, values) => values.with_ids(|ids| {
+                    body.unwrap().1[i as usize].leaf(graph, ids).unwrap()
+                }),
+                Step::v_Construct(args) => args.with_ids(|ids| match (body, self) {
+                    (Some((kind, _)), _) => Self::composite(graph, kind, ids),
+                    (_, Self::Composite(kind, _)) => Self::composite(graph, kind, ids),
+                    (_, Self::Named(name, _)) => graph.record(name, ids),
+                    _ => unreachable!(),
+                }),
+                Step::v_Expand => self.expand(graph, model, parameters),
+            })
+    }
+
+    #[cfg(not(rv_scanner))]
     // Syntax trees are limited to 96 levels. Only alias substitution can
     // exceed that depth, so plain signatures need no expansion stack.
     fn instance(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {

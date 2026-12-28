@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_instance_parts() -> result<unit> {
+    trials(|n| {
+        let a = n%1024;
+        let get = |i| a+i;
+        test.equal(instance_parts(0,get),InstanceParts::Empty);
+        test.equal(instance_parts(1,get),InstanceParts::One(a));
+        test.equal(instance_parts(2,get),InstanceParts::Pair(a,a+1));
+        test.equal(instance_parts(3,get),InstanceParts::Triple(a,a+1,a+2));
+        let size = 4+n%21;
+        let mut seen = list<int>();
+        let parts = instance_parts(size,|i| { push(seen,i); a+i });
+        test.equal(seen,[for i in 0..size { i }]);
+        test.equal(parts,InstanceParts::Many([for i in 0..size { a+i }]));
+        test.equal(iterator_signature(false,2,get),some(InstanceParts::Pair(a,a+1)));
+        test.equal(iterator_signature(true,2,get),some(InstanceParts::Triple(a,a+1,a)));
+        test.equal(iterator_signature(false,size,get),none::<InstanceParts>());
+        test.equal(iterator_signature(true,1,get),none::<InstanceParts>());
+        ok(())
+    })
+}
+
+fn test_direct_instance() -> result<unit> {
+    trials(|n| {
+        let count = n%31+1;
+        let leaf = |body,i| true;
+        test.equal(direct_instance(count,count,some(count),leaf),some(count));
+        test.equal(direct_instance(count,count,none(),leaf),none::<int>());
+        test.equal(direct_instance(count,count,some(32),leaf),none::<int>());
+        test.equal(direct_instance(count+1,count,some(1),leaf),none::<int>());
+        test.equal(direct_instance(count,count,some(0),|body,i| i+1!=count),none::<int>());
+        test.equal(direct_instance(1,1,some(count),|body,i| !body || i+1!=count),none::<int>());
+        test.equal(direct_instance(0,0,some(0),leaf),some(0));
+        ok(())
+    })
+}
+
+fn test_instantiate_type() -> result<unit> {
+    trials(|n| {
+        let a = n%1000+1;
+        let read = |i| a+i;
+        let leaf = |body,i| true;
+        test.equal(instance_parameter(1,2,read),a+1);
+        test.equal(instance_parameter(n,0,read),0);
+        let nodes = [InstanceSource::Unknown,InstanceSource::Atom,InstanceSource::Fresh,
+                     InstanceSource::Parameter(1),InstanceSource::Associated(0),
+                     InstanceSource::Associated(2),InstanceSource::Fields(2),
+                     InstanceSource::Alias(2,1,some(1)),InstanceSource::Alias(1,1,some(2))];
+        let mut steps = list<InstanceStep>();
+        let mut results = list<int>();
+        for source in nodes {
+            let id = instantiate_type(source,2,read,leaf,|action| {
+                push(steps,action);
+                match action {
+                    InstanceStep::Atom { 10 }
+                    InstanceStep::Fresh { 20 }
+                    InstanceStep::Project(value) { value+30 }
+                    InstanceStep::Resolve(i) { a+i }
+                    InstanceStep::Substitute(i,args) { a+2-i }
+                    InstanceStep::Construct(args) { 40 }
+                    InstanceStep::Expand { 50 }
+                }
+            });
+            push(results,id);
+        }
+        test.equal(results,[0,10,20,a+1,a+30,30,40,50,40]);
+        test.equal(steps,[InstanceStep::Atom,InstanceStep::Fresh,InstanceStep::Project(a),
+            InstanceStep::Project(0),InstanceStep::Resolve(0),InstanceStep::Resolve(1),
+            InstanceStep::Construct(InstanceParts::Pair(a,a+1)),InstanceStep::Expand,
+            InstanceStep::Resolve(0),InstanceStep::Substitute(0,InstanceParts::One(a)),
+            InstanceStep::Substitute(1,InstanceParts::One(a)),
+            InstanceStep::Construct(InstanceParts::Pair(a+2,a+1))]);
+        ok(())
+    })
+}
