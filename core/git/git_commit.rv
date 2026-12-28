@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read only the ancestry headers. Names can be in a legacy encoding and
+// the remainder can contain large signatures, arbitrary messages or NULs.
+use std bytes as buf;
+
+// A complete stored object name has forty hexadecimal digits. Reject
+// abbreviated IDs here even though the public blob lookup accepts them.
+fn _commit_oid(int start, int size, fn(int) -> int read) -> option<bytes> {
+    if start>size || size-start<40 { return none(); }
+    let mut out = list<int>();
+    let mut high = 0;
+    for i in 0..40 {
+        let c = read(start+i);
+        let value = if c>=48 && c<=57 { c-48 }
+            else if c>=65 && c<=70 { c-55 }
+            else if c>=97 && c<=102 { c-87 }
+            else { return none(); };
+        if i%2==0 { high = value<<4; } else { push(out,high|value); }
+    }
+    buf.from_octets(out)
+}
+
+// Compare an ASCII header name and its following space in the borrowed object.
+fn _commit_word(int start, int size, bytes word, fn(int) -> int read) -> bool {
+    if start>size || size-start<buf.len(word) { return false; }
+    for i in 0..buf.len(word) {
+        if read(start+i)!=byte_at(word,i) { return false; }
+    }
+    true
+}
+
+// Check the signed timestamp prefix. The provider allows a missing time
+// and ignores malformed timezone suffixes but rejects an overflowing value.
+fn _commit_seconds(mut int start, int end, fn(int) -> int read) -> bool {
+    while start<end {
+        let c = read(start);
+        if c!=32 && (c<9 || c>13) { break; }
+        start+=1;
+    }
+    if start==end { return false; }
+    let first = read(start);
+    let last = if first==45 { 56 } else { 55 };
+    if first==43 || first==45 { start+=1; }
+    let mut value = 0;
+    for i in start..end {
+        let c = read(i);
+        if c<48 || c>57 { return i>start; }
+        if value>922337203685477580 || (value==922337203685477580 && c>last) { return false; }
+        value = value*10+(c-48);
+    }
+    start<end
+}
+
+// Locate the last pair of email brackets, as names can also contain
+// brackets. Do not interpret or copy the author and committer strings.
+fn _commit_ident(int start, int size, bytes word, fn(int) -> int read) -> result<int> {
+    let mut end = start;
+    let mut left = none::<int>();
+    let mut right = none::<int>();
+    while end<size {
+        let c = read(end);
+        if c==10 { break; }
+        if c==60 { left = some(end); }
+        if c==62 { right = some(end); }
+        end+=1;
+    }
+    let prefix = "failed to parse signature - ";
+    if end==size { return err(_git_report(3,-1i64,prefix+"no newline given")); }
+    if end-start<=buf.len(word) || !_commit_word(start,end,word,read) {
+        return err(_git_report(3,-1i64,prefix+"expected prefix doesn't match actual"));
+    }
+    let close = option_unwrap_or(right,start);
+    if close<=option_unwrap_or(left,end) {
+        return err(_git_report(3,-1i64,prefix+"malformed e-mail"));
+    }
+    if end-close>2 && !_commit_seconds(close+2,end,read) {
+        return err(_git_report(3,-1i64,prefix+"invalid Unix timestamp"));
+    }
+    ok(end+1)
+}
+
+// Read the mandatory tree, parent list, one or more authors and committer.
+// A replacement hides parents only after the stored commit passes validation.
+fn _commit_headers(bool commit, int size, fn(int) -> int read, option<list<bytes>> replacement)
+        -> result<(bytes,list<bytes>)> {
+    _expect_kind(commit)?;
+    if size<46 || !_commit_word(0,size,b"tree ",read) || read(45)!=10 {
+        return err(_git_report(11,-1i64,"failed to parse bad commit object"));
+    }
+    let some(root) = _commit_oid(5,size,read) else {
+        return err(_git_report(11,-1i64,"failed to parse bad commit object"));
+    };
+    let mut at = 46;
+    let mut parents = list<bytes>();
+    while size-at>=48 && _commit_word(at,size,b"parent ",read) && read(at+47)==10 {
+        let some(id) = _commit_oid(at+7,size,read) else { break; };
+        if is_none(replacement) {
+            _parent_count(list_len(parents)+1)?;
+            push(parents,id);
+        }
+        at+=48;
+    }
+    at = _commit_ident(at,size,b"author ",read)?;
+    while _commit_word(at,size,b"author ",read) {
+        at = _commit_ident(at,size,b"author ",read)?;
+    }
+    _commit_ident(at,size,b"committer ",read)?;
+    if let some(ids) = replacement {
+        _parent_count(list_len(ids))?;
+        return ok((root,ids));
+    }
+    ok((root,parents))
+}
+
+// Shallow roots are empty parent lists. An explicit info/grafts entry
+// takes precedence, and later entries for a given commit replace earlier ones.
+fn _commit_grafts(bytes shallow, bytes grafts) -> result<map<bytes,list<bytes>>> {
+    let mut overrides = map<bytes,list<bytes>>();
+    for file in [shallow,grafts] {
+        let size = buf.len(file);
+        let mut at = 0;
+        let mut line = 1;
+        while at<size {
+            let some(id) = _commit_oid(at,size,|i| byte_at(file,i)) else {
+                return err(f"invalid graft OID at line {line}");
+            };
+            at+=40;
+            let mut parents = list<bytes>();
+            while at<size && byte_at(file,at)!=10 {
+                if byte_at(file,at)!=32 { return err(f"invalid parent OID at line {line}"); }
+                let some(parent) = _commit_oid(at+1,size,|i| byte_at(file,i)) else {
+                    return err(f"invalid parent OID at line {line}");
+                };
+                _parent_count(list_len(parents)+1)?;
+                push(parents,parent);
+                at+=41;
+            }
+            put(overrides,id,parents);
+            if at<size { at+=1; }
+            line+=1;
+        }
+    }
+    ok(overrides)
+}

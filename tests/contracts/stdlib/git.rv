@@ -1768,3 +1768,80 @@ fn test_git_status_flags() -> result<unit> {
         ok(())
     })
 }
+
+fn test_commit_header_reader() -> result<unit> {
+    let tree = "023456789aBcdeFF0123456789abcdef01234567";
+    let id = encoding.unhex(tree)?;
+    let base = "tree "+tree+"\n";
+    let who = "author A <x> -1 +0000\n";
+    let end = "committer B <b> 22 -0300\n";
+    let valid = encoding.bytes(base+who+end);
+    test.equal(_commit_oid(0,39,|i| 65),none::<bytes>());
+    test.equal(_commit_oid(2,1,|i| 65),none::<bytes>());
+    test.expect(!_commit_word(3,2,b"X",|i| 88),"inverted range");
+    test.expect(is_err(_commit_headers(false,bytes.len(valid),|i| byte_at(valid,i),none())),"wrong object kind");
+    let err(missing) = _commit_headers(true,0,|i| 0,none()) else { return err("accepted empty commit"); };
+    test.equal(missing,"failed to parse bad commit object; class=Object (11)");
+    let overflow = encoding.bytes(base+who+"committer B <a> -9223372036854775809\n");
+    let err(issue) = _commit_headers(true,bytes.len(overflow),|i| byte_at(overflow,i),none()) else {
+        return err("accepted overflowing negative timestamp");
+    };
+    test.equal(issue,"failed to parse signature - invalid Unix timestamp; class=Invalid (3)");
+    for cut in 0..bytes.len(valid) {
+        test.expect(is_err(_commit_headers(true,cut,|i| {
+            test.expect(i<cut,"read beyond truncated header");
+            byte_at(valid,i)
+        },none())),"accepted truncated commit");
+    }
+    for broken in [base+"parent "+tree[..39]+"\n"+who+end,
+                   base+"parent z"+tree[1..]+"\n"+who+end,
+                   base+"author no email\n"+end,
+                   base+"author y >x<\n"+end,
+                   base+"author N <a> 9223372036854775808 +0000\n"+end,
+                   base+who+"committer B <b> xxx\n"] {
+        let data = encoding.bytes(broken);
+        test.expect(is_err(_commit_headers(true,bytes.len(data),|i| byte_at(data,i),some([]))),"graft hid invalid commit");
+    }
+    trials(|n| {
+        let seconds = if n%3==0 { "+9223372036854775807" }
+            else if n%3==1 { "-9223372036854775808" } else { "-"+int_text(n) };
+        test.expect(_commit_seconds(0,text.byte_len(seconds),|i| text_byte_at(seconds,i)),"valid timestamp");
+        let hash = text.repeat("0",40-text.byte_len(int_text(n)))+int_text(n);
+        let other = encoding.unhex(hash)?;
+        let author = "author A <b> <x> "+seconds+" +0200\n";
+        let data = encoding.bytes(base+"parent "+hash+"\nparent "+tree+"\n"+author+who+end);
+        let size = bytes.len(data);
+        let read = |i| {
+            test.expect(i<size,"read a signature or message body");
+            byte_at(data,i)
+        };
+        test.equal(_commit_oid(5,size,read),some(id));
+        test.expect(_commit_word(0,size,b"tree ",read),"stored tree field");
+        test.equal(_commit_ident(142,size,b"author ",read)?,142+text.byte_len(author));
+        test.equal(_commit_headers(true,size+4096,read,none())?,(id,[other,id]));
+        test.equal(_commit_headers(true,size,read,some([other]))?,(id,[other]));
+        ok(())
+    })
+}
+
+fn test_commit_grafts() -> result<unit> {
+    let head = text.repeat("0",40);
+    let key = encoding.unhex(head)?;
+    test.equal(_commit_grafts(b"x",b""),err("invalid graft OID at line 1"));
+    test.equal(_commit_grafts(b"",encoding.bytes(head+"\n"+head+" x\n")),err("invalid parent OID at line 2"));
+    test.equal(_commit_grafts(b"",encoding.bytes(head+"\t"+head)),err("invalid parent OID at line 1"));
+    trials(|n| {
+        let digit = int_text(n%9+1);
+        let parent = text.repeat(digit,40);
+        let shallow = encoding.bytes(head+"\n"+parent+"\n");
+        let roots = _commit_grafts(shallow,b"")?;
+        test.equal(map_get(roots,key),some(list<bytes>()));
+        let suffix = if n%2==0 { "" } else { "\n" };
+        let data = encoding.bytes(head+"\n"+head+" "+parent+" "+parent+suffix);
+        let grafts = _commit_grafts(shallow,data)?;
+        let oid = encoding.unhex(parent)?;
+        test.equal(map_get(grafts,key),some([oid,oid]));
+        test.equal(map_get(grafts,oid),some(list<bytes>()));
+        ok(())
+    })
+}

@@ -55,28 +55,35 @@ impl Repository {
         String::from_utf8(value).map_err(|e| Error::new(e.utf8_error().to_string()))
     }
 
-    // Copy the effective parent IDs before releasing this commit. Let
-    // the repository select the parents of shallow commits.
-    pub(super) fn parents(&self, &[u8] key) -> result<rustv::RvList<Arc<[u8]>>, text> {
-        let id = Oid::from_bytes(key).map_err(|e| e.to_string())?;
-        let commit = unsafe {
-            owned(ffi::git_commit_free, |out| ffi::git_commit_lookup(out, self.raw, &id.raw()))
-        }.map_err(|e| e.to_string())?;
-        let count = unsafe { ffi::git_commit_parentcount(commit.raw) };
-        rustv::rv__parent_count(count as int)?;
-        let mut parents = Vec::with_capacity(count as usize);
-        for i in 0..count {
-            let parent = unsafe { ffi::git_commit_parent_id(commit.raw, i).as_ref() }
-                .ok_or_else(|| "missing Git parent ID".to_owned())?;
-            parents.push(Arc::from(parent.id.as_slice()));
-        }
-        ok(rustv::RvList::from_vec(parents))
+    // Snapshot the two override tables once per graph traversal. As in the
+    // object provider, grafts belong to the common repository and shallow
+    // roots to its active Git directory. Reopen after a fetch.
+    pub(super) fn parent_reader(&self)
+            -> result<impl Fn(Arc<[u8]>) -> result<rustv::RvList<Arc<[u8]>>, text> + '_, Error> {
+        let table = |path: PathBuf| match std::fs::read(path) {
+            ok(data) => ok(Arc::from(data)),
+            err(e) if e.kind() == std::io::ErrorKind::NotFound => ok(Arc::from([])),
+            err(e) => err(Error::new(e.to_string())),
+        };
+        let grafts = rustv::rv__commit_grafts(table(self.path().join("shallow"))?,
+            table(self.commondir().join("info").join("grafts"))?).map_err(Error::new)?;
+        let database = self.odb()?;
+        ok(move |key: Arc<[u8]>| {
+            let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
+            let object = database.read_object(id).map_err(|e| e.to_string())?;
+            let kind = unsafe { ffi::git_odb_object_type(object.raw) };
+            let data = object.data()?;
+            let replacement = rustv::rv_map_get(grafts.clone(), key);
+            let (_, parents) = rustv::rv__commit_headers(kind == ffi::GIT_OBJECT_COMMIT,
+                len(data) as int, |i| data[i as usize] as int, replacement)?;
+            ok(parents)
+        })
     }
 
     // One RustV traversal serves status reporting and update decisions.
     pub(super) fn graph_ahead_behind(&self, Oid local, Oid upstream) -> result<(int, int), Error> {
         rustv::rv__commit_distance(Arc::from(local.as_bytes()), Arc::from(upstream.as_bytes()),
-            |key| self.parents(&key)).map_err(Error::new)
+            self.parent_reader()?).map_err(Error::new)
     }
 
     // Obtain the repository's effective configuration for status reporting.
@@ -93,11 +100,13 @@ impl Repository {
     // holds the reference locks and commits the new branch only on success.
     pub(super) fn checkout(&self, Oid target) -> result<(), Error> {
         unsafe {
-            let commit = owned(ffi::git_commit_free, |out| ffi::git_commit_lookup(out, self.raw, &target.raw()))?;
+            let commit = owned(ffi::git_object_free, |out| {
+                ffi::git_object_lookup(out, self.raw, &target.raw(), ffi::GIT_OBJECT_COMMIT)
+            })?;
             let mut opts = std::mem::zeroed();
             check(ffi::git_checkout_init_options(&mut opts, ffi::GIT_CHECKOUT_OPTIONS_VERSION))?;
             checkout_modes(&mut opts);
-            check(ffi::git_checkout_tree(self.raw, commit.raw.cast(), &opts))?;
+            check(ffi::git_checkout_tree(self.raw, commit.raw, &opts))?;
         }
         ok(())
     }

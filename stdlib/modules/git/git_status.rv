@@ -121,7 +121,7 @@ fn local_history(&Repository repo) -> result<bool, Error> {
         )))?.id;
         tips.push((std::sync::Arc::from(tip.as_bytes()), remote));
     }
-    rustv::rv__has_unpublished(rustv::RvList::from_vec(tips), |id| repo.parents(&id))
+    rustv::rv__has_unpublished(rustv::RvList::from_vec(tips), repo.parent_reader()?)
         .map_err(Error::new)
 }
 

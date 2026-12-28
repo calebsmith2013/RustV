@@ -155,6 +155,19 @@ def exercise(app, work):
     (graph / ".git/shallow").write_text(commits[3] + "\n", encoding="ascii")
     compare_distance(5, 2)
     compare_distance(5, 3)
+    (graph / ".git/shallow").unlink()
+    # The local replacement makes two unrelated histories share an ancestor.
+    # Check both directions and ensure packed and loose objects agree.
+    git(graph, "config", "advice.graftFileDeprecated", "false")
+    grafts = graph / ".git/info/grafts"
+    grafts.write_bytes(f"{commits[9]} {commits[1]}\n".encode("ascii"))
+    compare_distance(10, 2)
+    compare_distance(1, 10)
+    git(graph, "repack", "-a", "-d")
+    compare_distance(10, 2)
+    compare_distance(1, 10)
+    grafts.unlink()
+    compare_distance(10, 2)
 
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
