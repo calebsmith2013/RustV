@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A pass can relocate an original range or emit one new word with a
+// source position. Empty plans leave the original word vector in place.
+eq enum SourcePart { Original(int,int), Token(int,text) }
+
+// Fold in dependency order, then produce files in source order. Keep the
+// name token and locate the literal at the beginning of the expression.
+fn constant_layout(list<list<text>> files)
+        -> result<(map<text,Constant>,list<list<SourcePart>>),(int,int,text)> {
+    let mut values = map<text,Constant>();
+    let mut plan = list<list<SourcePart>>();
+    match fold_constants(files) {
+        ConstantResult::Failed(file,at,reason) { return err((file,at,reason)); }
+        ConstantResult::Values(entries) {
+            if list_len(entries)==0 { return ok((values,plan)); }
+            let mut order = list<(int,int,int)>();
+            for i,entry in entries {
+                push(order,(entry.source.file,entry.source.start,i));
+                put(values,entry.name,entry.value);
+            }
+            list_sort(order);
+            let mut next = 0;
+            for file,words in files {
+                let mut parts = list<SourcePart>();
+                let mut cursor = 0;
+                while next<list_len(order) {
+                    let (owner,start,index) = order[next];
+                    if owner!=file { break; }
+                    let entry = entries[index];
+                    if cursor<start { push(parts,SourcePart::Original(cursor,start)); }
+                    push(parts,SourcePart::Token(start,"@constant"));
+                    push(parts,SourcePart::Original(start+1,start+2));
+                    push(parts,SourcePart::Token(entry.source.expr,constant_literal(entry.value)));
+                    cursor=entry.source.end+1;
+                    next+=1;
+                }
+                if cursor!=0 && cursor<list_len(words) {
+                    push(parts,SourcePart::Original(cursor,list_len(words)));
+                }
+                push(plan,parts);
+            }
+        }
+    }
+    ok((values,plan))
+}
+
+// Dimensions arrive in token order. An enclosing dimension has already
+// consumed any edits inside it. Keep the first token's location.
+fn length_layout(int size, list<(int,int,text)> edits) -> list<SourcePart> {
+    let mut parts = list<SourcePart>();
+    let mut cursor = 0;
+    for (start,stop,value) in edits {
+        if start<cursor { continue; }
+        if cursor<start { push(parts,SourcePart::Original(cursor,start)); }
+        push(parts,SourcePart::Token(start,value));
+        cursor=stop;
+    }
+    if cursor!=0 && cursor<size { push(parts,SourcePart::Original(cursor,size)); }
+    parts
+}

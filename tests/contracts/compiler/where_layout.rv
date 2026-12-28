@@ -9,20 +9,23 @@ fn test_where_layout() -> result<unit> {
         let predicates = ["where","B",":","Ord",",","A",":","Eq",",","A",":","Hash"];
         let source = [..prefix,..head,..predicates,"{","}"];
         let slices = where_layout(list_len(source),where_clauses(source));
-        test.equal(slices,ok([WhereSlice(0,p+4,""),WhereSlice(p+18,p+19,":"),
-            WhereSlice(p+22,p+23,"+"),WhereSlice(p+4,p+8,""),WhereSlice(p+14,p+15,"+"),
-            WhereSlice(p+8,p+11,""),WhereSlice(p+23,p+25,"")]));
+        test.equal(slices,ok([SourcePart::Original(0,p+4),
+            SourcePart::Token(p+17,":"),SourcePart::Original(p+18,p+19),
+            SourcePart::Token(p+21,"+"),SourcePart::Original(p+22,p+23),SourcePart::Original(p+4,p+8),
+            SourcePart::Token(p+13,"+"),SourcePart::Original(p+14,p+15),
+            SourcePart::Original(p+8,p+11),SourcePart::Original(p+23,p+25)]));
         let bad = [..prefix,..head,"where","C",":","Eq"];
         test.equal(where_layout(list_len(bad),where_clauses(bad)),
             err((p+12,"unknown type parameter C in where clause")));
-        let empty = list<WhereSlice>();
+        let empty = list<SourcePart>();
         test.equal(where_layout(p,[]),ok(empty));
         let tail = WhereClause(p+3,p+7,[WhereBound(p+1,false,p+6,p+7)],"");
         let first = WhereClause(p,p+1,[WhereBound(p,false,p,p+1)],"");
-        let mut expected = list<WhereSlice>();
-        if p!=0 { push(expected,WhereSlice(0,p,"")); }
-        push(expected,WhereSlice(p+6,p+7,":"));
-        push(expected,WhereSlice(p+1,p+3,""));
+        let mut expected = list<SourcePart>();
+        if p!=0 { push(expected,SourcePart::Original(0,p)); }
+        push(expected,SourcePart::Token(p+5,":"));
+        push(expected,SourcePart::Original(p+6,p+7));
+        push(expected,SourcePart::Original(p+1,p+3));
         test.equal(where_layout(p+7,[first,tail]),ok(expected));
         test.equal(where_layout(1,[WhereClause(0,1,[],"")]),ok(empty));
         ok(())

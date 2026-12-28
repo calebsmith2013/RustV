@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_constant_layout() -> result<unit> {
+    trials(|n| {
+        let k = n%1000;
+        let prefix = [for i in 0..k%7 { ";" }];
+        let p = list_len(prefix);
+        let head = [..prefix,"const","Z",":","int","=","A","+","1",";","fn","f","(",")","{","}"];
+        let rest = ["const","A","=",int_text(k),";","const","B","=","false",";"];
+        let ok((values,plan)) = constant_layout([head,[";"],rest]) else { return err("missing plan"); };
+        test.equal(map_len(values),3);
+        let some(Constant::Integer(kind,value)) = map_get(values,"Z") else { return err("missing Z"); };
+        test.equal((kind,value),("int",k+1));
+        let mut first = list<SourcePart>();
+        if p>0 { push(first,SourcePart::Original(0,p)); }
+        push(first,SourcePart::Token(p,"@constant"));
+        push(first,SourcePart::Original(p+1,p+2));
+        push(first,SourcePart::Token(p+5,int_text(k+1)));
+        push(first,SourcePart::Original(p+9,p+15));
+        let last = [SourcePart::Token(0,"@constant"),SourcePart::Original(1,2),
+                    SourcePart::Token(3,int_text(k)),SourcePart::Token(5,"@constant"),
+                    SourcePart::Original(6,7),SourcePart::Token(8,"false")];
+        test.equal(plan,[first,[],last]);
+        let ok((empty,unchanged)) = constant_layout([prefix]) else { return err("empty input"); };
+        test.equal(map_len(empty),0);
+        test.equal(list_len(unchanged),0);
+        let err(issue) = constant_layout([rest,["const","A","=","0",";"]]) else {
+            return err("duplicate accepted");
+        };
+        test.equal(issue,(1,1,"duplicate constant A"));
+        ok(())
+    })
+}
+
+fn test_length_layout() -> result<unit> {
+    trials(|n| {
+        let k = int_text(n);
+        test.equal(length_layout(5,[(1,4,k),(2,3,"inner")]),[SourcePart::Original(0,1),
+            SourcePart::Token(1,k),SourcePart::Original(4,5)]);
+        test.equal(length_layout(3,[(0,1,k),(1,3,"0")]),
+            [SourcePart::Token(0,k),SourcePart::Token(1,"0")]);
+        test.equal(length_layout(n,[]),list<SourcePart>());
+        ok(())
+    })
+}

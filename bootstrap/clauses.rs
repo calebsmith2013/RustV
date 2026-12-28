@@ -167,23 +167,7 @@ pub(super) fn lower(file: usize, source: &mut Source) -> std::result::Result<(),
     let size = source.words.len();
     let slices = with_words(&mut source.words, |words| {
         rv_where_layout(size as u64, rv_where_clauses(words))
-    }).map_err(|(pos, reason)| (file, pos as usize, reason))?.into_vec();
-    if slices.is_empty() { return Ok(()); }
-    // Each retained token occurs once. Move its string and reuse its
-    // original byte offset even if the declaration order changed.
-    let mut out = Source::default();
-    out.words.reserve(size);
-    out.starts.reserve(size);
-    for part in slices {
-        let start = part.p_start as usize;
-        let end = part.p_end as usize;
-        if !part.p_marker.is_empty() {
-            out.words.push(part.p_marker);
-            out.starts.push(source.starts[start - 1]);
-        }
-        out.words.extend(source.words[start..end].iter_mut().map(std::mem::take));
-        out.starts.extend_from_slice(&source.starts[start..end]);
-    }
-    *source = out;
+    }).map_err(|(pos, reason)| (file, pos as usize, reason))?;
+    source.apply_layout(slices);
     Ok(())
 }

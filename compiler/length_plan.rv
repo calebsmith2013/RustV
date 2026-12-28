@@ -75,7 +75,7 @@ fn length_edits(list<text> words, list<LengthParameter> scopes,
 // Index every declaration first. Calls and type aliases can mention a
 // record whose length slot is declared in a later file.
 fn length_plan(list<list<text>> files, fn(text) -> option<Constant> lookup)
-        -> result<list<list<(int,int,text)>>,(int,int,text)> {
+        -> result<list<list<SourcePart>>,(int,int,text)> {
     let mut scopes = list<list<LengthParameter>>();
     let mut types = map<text,int>();
     for file,words in files {
@@ -91,7 +91,7 @@ fn length_plan(list<list<text>> files, fn(text) -> option<Constant> lookup)
         }
         push(scopes,params);
     }
-    let mut files_edits = list<list<(int,int,text)>>();
+    let mut files_edits = list<list<SourcePart>>();
     for file,words in files {
         let mut slots = list<(int,int)>();
         if map_len(types)>0 {
@@ -99,7 +99,7 @@ fn length_plan(list<list<text>> files, fn(text) -> option<Constant> lookup)
         }
         match length_edits(words,scopes[file],slots,array_lengths(words),lookup) {
             err((at,issue)) { return err((file,at,issue)); }
-            ok(edits) { push(files_edits,edits); }
+            ok(edits) { push(files_edits,length_layout(list_len(words),edits)); }
         }
     }
     ok(files_edits)

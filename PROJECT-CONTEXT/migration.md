@@ -1062,6 +1062,13 @@ and pattern bounds. Only the seed needs the Rust `Value` enum and
 including the minimum `i64`. Exercise with `python3 tests/stages/folding.py`
 and `python3 tests/stages/pattern_coverage.py`.
 
+`compiler/source_parts.rv` describes the words kept and inserted by
+constant folding, array dimensions and `where` clauses. An empty layout
+leaves the file alone. `Source::apply_layout` in `bootstrap/constant_bridge.rs`
+moves each retained token only once and takes inserted positions from
+the old offset table. Test with `python3 tests/compiler/constants.py`
+and `python3 tests/stages/where_clauses.py`.
+
 `compiler/length_plan.rv` indexes const parameters across all files,
 folds declared slots before array lengths and shares the 32-bit size
 limit with repetitions. `bootstrap/constant_bridge.rs` lends token vectors,

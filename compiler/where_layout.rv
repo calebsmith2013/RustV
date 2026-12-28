@@ -1,13 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A segment either forwards untouched tokens or prefixes a predicate's
-// bound with a colon or plus. The marker takes the original colon's span.
-eq struct WhereSlice(int start, int end, text marker);
-
 // Put bounds back in parameter order. The original ordinal breaks ties
 // so repeated predicates on the same parameter retain their order.
 // Keep intervals instead of copying the token and source offset tables.
-fn where_layout(int size, list<WhereClause> clauses) -> result<list<WhereSlice>,(int,text)> {
-    let mut slices = list<WhereSlice>();
+fn where_layout(int size, list<WhereClause> clauses) -> result<list<SourcePart>,(int,text)> {
+    let mut slices = list<SourcePart>();
     if list_len(clauses)==0 { return ok(slices); }
     let mut cursor = 0;
     for clause in clauses {
@@ -18,15 +14,16 @@ fn where_layout(int size, list<WhereClause> clauses) -> result<list<WhereSlice>,
             if position>=clause.keyword { continue; }
             let bound = clause.bounds[index];
             if cursor<position {
-                push(slices,WhereSlice(cursor,position,""));
+                push(slices,SourcePart::Original(cursor,position));
                 cursor=position;
             }
             let marker = if bound.append { "+" } else { ":" };
-            push(slices,WhereSlice(bound.start,bound.end,marker));
+            push(slices,SourcePart::Token(bound.start-1,marker));
+            push(slices,SourcePart::Original(bound.start,bound.end));
         }
-        if cursor<clause.keyword { push(slices,WhereSlice(cursor,clause.keyword,"")); }
+        if cursor<clause.keyword { push(slices,SourcePart::Original(cursor,clause.keyword)); }
         cursor=clause.end;
     }
-    if cursor<size { push(slices,WhereSlice(cursor,size,"")); }
+    if cursor<size { push(slices,SourcePart::Original(cursor,size)); }
     ok(slices)
 }

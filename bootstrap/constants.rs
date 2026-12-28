@@ -13,9 +13,7 @@ use {super::{parser, spelling}, std::collections::BTreeSet};
 #[path = "constant_bridge.rs"]
 mod bridge;
 #[cfg(rv_scanner)]
-pub(super) use bridge::{array_length, fold_arrays, scalar};
-#[cfg(rv_scanner)]
-use bridge::resolve;
+pub(super) use bridge::{array_length, fold, fold_arrays, scalar};
 #[cfg(rv_scanner)]
 pub(super) use super::scanner::rv_Constant as Value;
 #[cfg(not(rv_scanner))]
@@ -214,6 +212,7 @@ pub(super) type Values = BTreeMap<String, Value>;
 pub(super) type Failure = (usize, usize, String);
 type Checked<T> = std::result::Result<T, Failure>;
 
+#[cfg(not(rv_scanner))]
 type Edits = Vec<BTreeMap<usize, (usize, usize, String)>>;
 
 #[cfg(not(rv_scanner))]
@@ -455,6 +454,7 @@ fn resolve(sources: &mut [Source]) -> Checked<(Values, Edits)> {
 // Replace each declaration with a compact marker, name and canonical literal.
 // The interpreter can then read forward references and pattern bounds without
 // evaluating a second implementation of this expression language.
+#[cfg(not(rv_scanner))]
 pub(super) fn fold(sources: &mut [Source]) -> Checked<Values> {
     let (values, folded) = resolve(sources)?;
     for (source, mut changes) in sources.iter_mut().zip(folded) {

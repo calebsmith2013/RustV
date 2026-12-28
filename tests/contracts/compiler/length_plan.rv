@@ -65,8 +65,11 @@ fn test_length_plan() -> result<unit> {
         let generic = ["fn","run","<","const","K",">","(","Row","<","int",",","K",">","x",")","{","}"];
         let plain = ["array","<","int",",",k,">"];
         test.equal(length_plan([use_row,row,generic],lookup),
-                   ok([[(4,5,"@#"+k)],[(13,14,"@#N")],[(11,12,"@#K")]]));
-        test.equal(length_plan([plain],lookup),ok([[(4,5,k)]]));
+                   ok([[SourcePart::Original(0,4),SourcePart::Token(4,"@#"+k),SourcePart::Original(5,6)],
+                       [SourcePart::Original(0,13),SourcePart::Token(13,"@#N"),SourcePart::Original(14,18)],
+                       [SourcePart::Original(0,11),SourcePart::Token(11,"@#K"),SourcePart::Original(12,17)]]));
+        test.equal(length_plan([plain],lookup),
+                   ok([[SourcePart::Original(0,4),SourcePart::Token(4,k),SourcePart::Original(5,6)]]));
         let bad = ["array","<","int",",","true",">"];
         test.equal(length_plan([plain,bad],lookup),err((1,4,"an array length must be a constant int")));
         let broken = ["fn","f","<","const","A",",","const","B",">","(",")","{","}"];

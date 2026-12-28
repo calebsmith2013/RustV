@@ -2409,3 +2409,5 @@ Integrity	compiler.constant_output	test_constant_declaration	compiler.constant_d
 Integrity	compiler.constant_output	test_constant_expression	compiler.constant_expression	Materialize only text values as owned expressions.
 Integrity	compiler.constant_output	test_constant_index	compiler.constant_index	Accept only nonnegative folded integers for bounds checking.
 Integrity	compiler.constant_output	test_constant_pattern	compiler.constant_pattern	Order named pattern bounds from each integer type's minimum.
+Integrity	compiler.source_parts	test_constant_layout	compiler.constant_layout	Reorder folded definitions into their original files and keep expression sites across forward references.
+Integrity	compiler.source_parts	test_length_layout	compiler.length_layout	Keep untouched word ranges and the location of each enclosing array dimension.

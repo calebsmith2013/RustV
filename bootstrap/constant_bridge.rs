@@ -3,10 +3,10 @@
 //! cross file boundaries. Keep the folded RustV values through emission.
 use super::super::scanner::{
     rv_constant_declaration, rv_constant_expression, rv_constant_literal, rv_constant_type,
-    rv_ConstantResult, rv_fold_constants, rv_length_number, rv_length_plan, rv_scalar_constant,
+    rv_constant_layout, rv_length_number, rv_length_plan, rv_scalar_constant, rv_SourcePart,
     RvList, RvMap,
 };
-use super::{BTreeMap, Checked, Edits, Result, Source, Value, Values};
+use super::{BTreeMap, Checked, Result, Source, Value, Values};
 
 impl Value {
     pub(in super::super) fn ty(&self) -> String {
@@ -40,29 +40,42 @@ fn with_files<T>(sources: &mut [Source], read: impl FnOnce(RvList<RvList<String>
     result
 }
 
-pub(super) fn resolve(sources: &mut [Source]) -> Checked<(Values, Edits)> {
-    let result = with_files(sources, rv_fold_constants);
-    let entries = match result {
-        rv_ConstantResult::v_Values(entries) => entries.into_vec(),
-        rv_ConstantResult::v_Failed(file, at, issue) => {
-            return Err((file as usize, at as usize, issue))
+impl Source {
+    // All three passes move a retained token at most once. RustV selects
+    // each range and the original position of every replacement.
+    pub(in super::super) fn apply_layout(&mut self, parts: RvList<rv_SourcePart>) {
+        let parts = parts.into_vec();
+        if parts.is_empty() { return; }
+        let Source { mut words, starts } = std::mem::take(self);
+        self.words.reserve(words.len());
+        self.starts.reserve(starts.len());
+        for part in parts {
+            match part {
+                rv_SourcePart::v_Original(start, stop) => {
+                    let span = start as usize..stop as usize;
+                    self.words.extend(words[span.clone()].iter_mut().map(std::mem::take));
+                    self.starts.extend_from_slice(&starts[span]);
+                }
+                rv_SourcePart::v_Token(at, word) => {
+                    self.words.push(word);
+                    self.starts.push(starts[at as usize]);
+                }
+            }
         }
-    };
-    let mut values = Values::new();
-    if entries.is_empty() {
-        return Ok((values, Vec::new()));
     }
-    let mut edits = vec![BTreeMap::new(); sources.len()];
-    for item in entries {
-        let def = item.p_source;
-        let value = item.p_value;
-        edits[def.p_file as usize].insert(
-            def.p_start as usize,
-            (def.p_expr as usize, def.p_end as usize, value.literal()),
-        );
-        values.insert(item.p_name, value);
+}
+
+fn apply(sources: &mut [Source], plans: RvList<RvList<rv_SourcePart>>) {
+    for (source, parts) in sources.iter_mut().zip(plans.into_vec()) {
+        source.apply_layout(parts);
     }
-    Ok((values, edits))
+}
+
+pub(in super::super) fn fold(sources: &mut [Source]) -> Checked<Values> {
+    let (values, plan) = with_files(sources, rv_constant_layout)
+        .map_err(|(file, at, issue)| (file as usize, at as usize, issue))?;
+    apply(sources, plan);
+    Ok(values.into_map())
 }
 
 pub(in super::super) fn scalar(words: &[String], values: &Values) -> Result<Value> {
@@ -77,32 +90,11 @@ pub(in super::super) fn array_length(words: &[String], values: &Values) -> Resul
     rv_length_number(scalar(words, values)).map(|n| n as usize)
 }
 
-// Move untouched tokens once. Replacements retain the first source
-// position of the expression. A nested edit consumed by an outer range
-// has already been applied as part of that expression.
 pub(in super::super) fn fold_arrays(sources: &mut [Source]) -> Checked<Values> {
-    let values = super::fold(sources)?;
+    let values = fold(sources)?;
     let plan = with_files(sources, |files| {
         rv_length_plan(files, |name| values.get(&name).cloned())
     }).map_err(|(file, at, issue)| (file as usize, at as usize, issue))?;
-    for (source, edits) in sources.iter_mut().zip(plan.into_vec()) {
-        let edits = edits.into_vec();
-        if edits.is_empty() { continue; }
-        let Source { mut words, starts } = std::mem::take(source);
-        source.words.reserve(words.len());
-        source.starts.reserve(starts.len());
-        let mut cursor = 0;
-        for (start, stop, replacement) in edits {
-            let start = start as usize;
-            if start < cursor { continue; }
-            source.words.extend(words[cursor..start].iter_mut().map(std::mem::take));
-            source.starts.extend_from_slice(&starts[cursor..start]);
-            source.words.push(replacement);
-            source.starts.push(starts[start]);
-            cursor = stop as usize;
-        }
-        source.words.extend(words.into_iter().skip(cursor));
-        source.starts.extend_from_slice(&starts[cursor..]);
-    }
+    apply(sources, plan);
     Ok(values)
 }
