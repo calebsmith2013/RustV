@@ -2195,6 +2195,13 @@ for deadline and message ordering. A late signal stays pending after a
 timeout. The 64-slot test gets 5,160 bytes plus a checked 16-byte tail
 from `tests/contracts/kernel_host.rv`, even at the maximum clock tick.
 
+Run `python3 tools/contracts.py stdlib.initrd stdlib.elf stdlib.pe stdlib.uefi --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_uefi_paged_entry`, the flat boot record starts at 0x4010 and
+the paged record at 0x5000. With 3,921 through 3,936 resource bytes
+they end on the same page. Keep the image base relocation alongside
+the entry self-reference in `test_uefi_symbol_addresses`. The trials
+inspect in-memory files without executing their contents.
+
 Keep this scan independent of Make and the public registry. The two
 functions in `core/music/notes.rv` have distinct music and kernel probes but
 each has only one source identity. The same applies to `core/initrd/cpio.rv`

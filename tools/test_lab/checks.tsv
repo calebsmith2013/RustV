@@ -186,6 +186,11 @@ Input	compiler.dispatch	test_command_capabilities	compiler.command_access compil
 Integrity	compiler.dispatch	test_compiler_embedded_imports	compiler.embedded_imports	Resolve overlapping imports and cycles once per reachable module.
 Integrity	compiler.dispatch	test_native_host_libraries	compiler.native_artifact compiler.host_libraries	Validate complete artifact names and each explicit native record profile before linking
 Input	stdlib.bytes	test_mutated_utf8	bytes.valid_utf8 bytes.plain_utf8 bytes.utf8_lossy	Check scalar boundaries, invalid prefixes and the exact number of replacements after byte mutations
+Integrity	stdlib.initrd	test_initrd_roundtrip	initrd.file initrd.build initrd.parse initrd.stat initrd.read_range	Compute archive alignment from header, path and data sizes and reassemble the file at a random split
+Input	stdlib.initrd	test_initrd_invalid_inputs	initrd.file initrd.directory initrd.build	Reject ASCII controls in path components, invalid separators, directory data and excess metadata
+Integrity	stdlib.initrd	test_initrd_reject_corruption	initrd.build initrd.file initrd.parse initrd.read	Distinguish checked and unchecked payload changes and reject nonzero archive padding
+Input	stdlib.initrd	test_initrd_conflicts	initrd.file initrd.directory initrd.build initrd.parse initrd.entries initrd.read	Reject files used as parents in either input order and keep similarly named siblings distinct
+Limits	stdlib.initrd	test_initrd_limits	initrd.file initrd.build initrd.parse initrd.read	Measure multibyte 255-byte components and count implicit directories at the 64-component limit
 Integrity	stdlib.initrd	test_initrd_external_records	initrd.parse initrd.entries initrd.read initrd.stat	Read independent cpio records and reject malformed headers, paths and padding
 Limits	stdlib.initrd	test_initrd_archive_budget	initrd.build initrd.parse initrd.read_range	Count alignment and the trailer inside 32 MiB and keep reads out of the trailer
 Integrity	kernel.initrd	test_kernel_initrd_headers	kernel.native.initrd_count kernel.native.initrd_entry kernel.native.initrd_find kernel.native.initrd_name kernel.native.initrd_data	Verify mixed-case records, normalized names, borrowed payloads and guard bytes
@@ -1084,6 +1089,10 @@ Integrity	stdlib.disk	test_disk_generated_extents	disk.build disk.content disk.h
 Limits	stdlib.disk	test_disk_mbr_boundaries	disk.mbr disk.parse disk.sectors	Reject overlapping entries, unsupported sectors and reads past the last sector
 Input	stdlib.disk	test_disk_guid_and_label_limits	disk.build disk.decode_guid disk.efi_type disk.encode_guid	Check mixed-endian GUID bytes and the exact UTF-16 partition label budget
 Integrity	stdlib.disk	test_disk_copy_selection	disk.build disk.content disk.efi_disk disk.efi_type disk.header disk.parse disk.partitions	Check conflicting table copies and the aligned EFI partition contents
+Integrity	stdlib.elf	test_elf_round_trip_both_byte_orders	elf.relocatable64 elf.parse elf.sections elf.find elf.header elf.contents	Verify alignment and separate file-backed data from reserved storage in both byte orders
+Limits	stdlib.elf	test_elf32_sections_and_rel	elf.parse elf.relocations elf.symbols	Decode all eight bits of a relocation type independently of the ELF32 symbol index
+Limits	stdlib.elf	test_elf_static_load_plan	elf.executable64 elf.parse elf.plan elf.segments	Charge all three mappings and their zero-filled bytes to the load budget while skipping address gaps
+Input	stdlib.elf	test_elf_archive_names	elf.archive	Distinguish odd member padding from the next archive member and reject a partial final header or body
 Integrity	stdlib.elf	test_elf_generated_mappings	elf.executable64 elf.header elf.parse elf.plan elf.segments	Compare the loader plan with segment sizes, file offsets and entry addresses in both byte orders
 Integrity	stdlib.elf	test_elf_generated_symbols	elf.archive elf.contents elf.find elf.parse elf.relocatable64 elf.relocations elf.sections elf.symbols	Resolve section names, symbol locations and relocations against the original object
 Input	stdlib.elf	test_elf_generated_long_names	elf.archive	Read archive names from the string table and reject invalid offsets
@@ -1103,6 +1112,10 @@ Integrity	stdlib.firmware	test_firmware_generated_memory	firmware.changed_pages 
 Limits	stdlib.firmware	test_firmware_hex_windows	firmware.ihex firmware.read_ihex firmware.regions	Compare Intel HEX address windows with the original regions and reject malformed lines
 Integrity	stdlib.firmware	test_firmware_page_edits	firmware.changed_pages firmware.pages firmware.read	Preserve untouched bytes in sparse pages and omit unchanged pages
 Integrity	stdlib.initrd	test_initrd_generated_paths_and_ranges	initrd.build initrd.directory initrd.entries initrd.file initrd.parse initrd.read initrd.read_range initrd.stat	Compare archive entries and file data in both construction orders and reject path conflicts and oversized reads
+Limits	stdlib.pe	test_pe_sections_and_relocations	pe.offset	Map headers and stored bytes exactly and reject ranges extending into file padding or virtual storage
+Integrity	stdlib.pe	test_pe32_highlow	pe.parse pe.offset pe.relocations	Fit a four-byte field at the end of a 32-bit section and reject a wider relocation type
+Limits	stdlib.pe	test_pe_reject_invalid_layout	pe.efi_x64 pe.parse pe.header pe.relocations	Check the final entry byte and adjacent, overlapping or incomplete pointer fields
+Input	stdlib.pe	test_pe_reject_truncated_directories	pe.parse pe.relocations	Reject partial file extents and overlapping fixups and sort reversed independent locations
 Integrity	stdlib.pe	test_pe_generated_sections	pe.efi_x64 pe.header pe.offset pe.parse pe.relocations pe.sections	Compare PE sections, mapped addresses and relocations with the input image and reject short relocation blocks
 Integrity	stdlib.storage	test_storage_disk_backup	storage.backup storage.backup_keys storage.backup_value storage.backup_versioned storage.pack_versioned storage.replace_versioned	Read an isolated disk snapshot and reject stale restores and duplicate on-disk slots
 Integrity	stdlib.storage_session	test_storage_backups	storage.backup storage.backup_keys storage.backup_value storage.backup_versioned storage.pack_versioned	Keep JSON spelling, slot isolation and live values intact when inspecting a player download
@@ -1113,6 +1126,11 @@ Integrity	stdlib.storage	test_storage_contract	storage.best storage.keys storage
 Limits	stdlib.storage_session	test_storage_names_and_scores	storage.best storage.keys storage.load storage.persistent storage.remove storage.save	Check session isolation, score ordering and key validation across namespaces
 Integrity	stdlib.storage_session	test_storage_envelopes	storage.load storage.load_versioned storage.remove storage.save storage.save_versioned	Preserve JSON bytes and versions and reject malformed envelopes
 Limits	stdlib.storage_session	test_storage_session_snapshot_names	storage.pack_versioned storage.backup storage.backup_keys storage.backup_value	Accept 64-byte names, reject a 65th byte and check for duplicate decoded names in sibling namespaces
+Integrity	stdlib.uefi	test_uefi_symbol_addresses	uefi.link uefi.link_io uefi.summary uefi.application	Check self-references and the relocated image base when a larger loader moves the entry
+Input	stdlib.uefi	test_uefi_compatible_runtime_and_archive	uefi.link	Link the same runtime references from an object and a library and reject a truncated member
+Limits	stdlib.uefi	test_uefi_memory_settings	uefi.application	Reserve aligned workspace, stack and map pages through their inclusive limits without growing the file
+Limits	stdlib.uefi	test_uefi_paged_entry	uefi.application	Account for different record alignment where the two boot layouts cross a page boundary
+Integrity	stdlib.uefi	test_uefi_symbols	uefi.with_symbols uefi.functions uefi.application	Check declaration order independence and source lines in the function table and reject separated duplicates
 Integrity	stdlib.uefi	test_uefi_generated_handoff	uefi.application uefi.defaults uefi.link uefi.summary	Check the default memory budgets, compiled boot record, resource bytes and relocation addresses
 Integrity	stdlib.uefi	test_uefi_generated_table_entry	uefi.application uefi.link_acpi uefi.link_events uefi.link_io uefi.link_keyboard uefi.link_mouse uefi.link_paged uefi.link_virtio uefi.with_ata uefi.with_pci uefi.with_serial uefi.with_timer	Check device setup and callback combinations and reject incompatible polling options
 Integrity	stdlib.uefi	test_uefi_generated_paged_relocations	uefi.application uefi.link_paged	Resolve page setup calls and relocations against the emitted code

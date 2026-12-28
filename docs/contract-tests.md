@@ -1625,6 +1625,14 @@ alignment. To exercise both readers, run
 python3 tools/contracts.py stdlib.initrd kernel.initrd --stage 2 --seed 1167137 --cases 384 --sdk-coverage --timeout 1200
 ```
 
+Run `python3 tools/contracts.py stdlib.initrd stdlib.elf stdlib.pe stdlib.uefi --stage 2 --from-input 0 --cases 256 --timeout 1800`
+to check 255-byte path components, four-byte archive alignment, all
+eight bits of an ELF32 relocation type and the last complete 32-bit
+pointer in a PE section. The [UEFI tests](../tests/contracts/stdlib/uefi.rv)
+also check source line records and memory reservations. Inputs 0 to
+19 place the end of a boot resource on both sides of the page boundaries
+for the flat and paged layouts.
+
 The [board tests](../tests/contracts/stdlib/arduino.rv) decode generated
 register writes to check SPI and I²C speeds and EEPROM addresses. They also
 decode the upper limit of each array and EEPROM comparison. The tests

@@ -41,7 +41,29 @@ fn test_elf_round_trip_both_byte_orders() -> result<unit> {
             return err("ELF symbol and relocation bounds");
         }
     }
-    ok(())
+    trials(|n| {
+        let align = 1<<(n%13);
+        let size = 1+draw(n,0)%47;
+        let payload = sample_bytes(n,size);
+        let reserve = 1+draw(n,1)%4096;
+        let sections = [elf.Part(".data",3,align,payload,0),
+                        elf.Part(".bss",3,align,b"",reserve)];
+        for little in [false,true] {
+            let raw = elf.relocatable64(62,little,sections,list<elf.Symbol>(),list<elf.Relocation>())?;
+            let image = elf.parse(raw)?;
+            let info = elf.sections(image);
+            test.equal(elf.header(image).little,little);
+            test.equal(elf.find(image,".data"),some(1));
+            test.equal(elf.find(image,".bss"),some(2));
+            test.equal((info[1].alignment,info[2].alignment),(align,align));
+            test.equal(info[1].offset%align,0);
+            test.equal((info[1].size,info[2].size),(size,reserve));
+            test.equal(elf.contents(image,1)?,payload);
+            test.equal(elf.contents(image,2)?,b"");
+            test.expect(is_err(elf.contents(image,list_len(info))),"section at exclusive end");
+        }
+        ok(())
+    })
 }
 
 fn test_elf32_sections_and_rel() -> result<unit> {
@@ -64,7 +86,19 @@ fn test_elf32_sections_and_rel() -> result<unit> {
     }
     let broken = b.patch(file, [b.uint(96, 0x202, 4, true)?])?;
     if is_ok(elf.relocations(elf.parse(broken)?, 4)) { return err("REL symbol index"); }
-    ok(())
+    trials(|n| {
+        let kind = n%256;
+        let at = draw(n,0)%4;
+        let record = b.patch(file,[b.uint(92,at,4,true)?,b.uint(96,256+kind,4,true)?])?;
+        let parsed = elf.parse(record)?;
+        let expected = elf.Relocation(1,at,1,kind,none());
+        test.equal(elf.relocations(parsed,4)?,[expected]);
+        test.equal(elf.symbols(parsed,3)?[1].name,"fn");
+        let index = 2+draw(n,1)%0xfffffe;
+        let bad = b.patch(record,[b.uint(96,256*index+kind,4,true)?])?;
+        test.expect(is_err(elf.relocations(elf.parse(bad)?,4)),"ELF32 symbol beyond table");
+        ok(())
+    })
 }
 
 fn test_elf_static_load_plan() -> result<unit> {
@@ -95,7 +129,25 @@ fn test_elf_static_load_plan() -> result<unit> {
         is_ok(elf.executable64(62, true, 4097, [elf.Mapping(4096, 5, b"x", 1024)])) {
         return err("invalid executable layout");
     }
-    ok(())
+    trials(|n| {
+        let gap = 4096*(1+n%32);
+        let count = 1+draw(n,0)%97;
+        let bytes = sample_bytes(n,count);
+        let start = 8192+gap;
+        let last = elf.Mapping(start,6,bytes,4096-count);
+        let little = n%2==0;
+        let file = elf.executable64(62,little,4096,[last,code,data])?;
+        let image = elf.parse(file)?;
+        // Unmapped pages between segments consume no load budget.
+        let plan = elf.plan(image,0,8193)?;
+        test.equal(plan.mappings,[code,data,last]);
+        test.equal(plan.size,8193);
+        test.expect(is_err(elf.plan(image,0,8192)),"load budget omitted a byte");
+        let segments = elf.segments(image);
+        test.equal(list_len(segments),3);
+        test.equal(segments[2].file_size,count);
+        ok(())
+    })
 }
 
 fn elf_header(bytes name, bytes length) -> result<bytes> {
@@ -117,7 +169,22 @@ fn test_elf_archive_names() -> result<unit> {
         elf_header(b"foo", b"1")?, elf_header(b"x", b"a")?, elf_header(b"huge", b"9999999999")?] {
         if is_ok(elf.archive(buf.concat(prefix, header))) { return err("malformed archive"); }
     }
-    ok(())
+    trials(|n| {
+        let name = "u"+int_text(n%1000000)+".o";
+        let size = draw(n,0)%65;
+        let body = sample_bytes(n,size);
+        let plain = elf_header(encoding.bytes(name+"/"),encoding.bytes(int_text(size)))?;
+        let padding = if size%2==0 { b"" } else { b"\n" };
+        let next = elf_header(b"tail/",b"2")?;
+        let stream = buf.join([prefix,plain,body,padding,next,b"ok"],b"");
+        let members = elf.archive(stream)?;
+        test.equal(list_len(members),2);
+        test.equal((members[0].name,members[0].data),(name,body));
+        test.equal((members[1].name,members[1].data),("tail",b"ok"));
+        let cut = 1+draw(n,1)%61;
+        test.expect(is_err(elf.archive(stream[..buf.len(stream)-cut])),"partial second member");
+        ok(())
+    })
 }
 
 fn test_elf_reject_corrupt_headers() -> result<unit> {

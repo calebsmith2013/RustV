@@ -37,7 +37,31 @@ fn test_initrd_roundtrip() -> result<unit> {
     }
     let blank = initrd.parse(initrd.build(list<initrd.Source>(), false)?)?;
     if list_len(initrd.entries(blank)) != 0 { return err("unexpected root entry"); }
-    ok(())
+    trials(|n| {
+        // Align the name and data independently, then account for the
+        // 124-byte trailer before rounding the archive up to 512 bytes.
+        let name = "v"+text.repeat("雪",draw(n,0)%4);
+        let start = 4*((110+text.byte_len(name)+1+3)/4);
+        let room = 512-start-124;
+        let size = if n<5 { room-2+n } else { draw(n,1)%600 };
+        let body = sample_bytes(n,size);
+        let checked = n%2==1;
+        let raw = initrd.build([initrd.file(name,body)],checked)?;
+        let end = start+4*((size+3)/4);
+        let required = end+124;
+        test.equal(buf.len(raw),512*((required+511)/512));
+        test.equal(raw[start..start+size],body);
+        test.equal(raw[end+110..end+121],b"TRAILER!!!\0");
+        let archive = initrd.parse(raw[..required])?;
+        let some(found) = initrd.stat(archive,name) else { return err("missing single file"); };
+        test.equal((found.size,found.checked,found.inode),(size,checked,1));
+        let split = draw(n,2)%(size+1);
+        let first = initrd.read_range(archive,name,0,split)?;
+        let last = initrd.read_range(archive,name,split,size-split)?;
+        test.equal(buf.concat(first,last),body);
+        test.expect(is_err(initrd.parse(raw[..required-1])),"partial trailer alignment");
+        ok(())
+    })
 }
 
 fn test_initrd_invalid_inputs() -> result<unit> {
@@ -60,7 +84,28 @@ fn test_initrd_invalid_inputs() -> result<unit> {
     let long = text_join(parts, "");
     if is_ok(initrd.build([initrd.directory(deep)], false)) ||
         is_ok(initrd.build([initrd.file(long, b"")], false)) { return err("path limits"); }
-    ok(())
+    trials(|n| {
+        let parent = "v"+int_text(n);
+        let control = if n%33==32 { 127 } else { n%33 };
+        let mark = option_ok_or(text.from_codepoint(control),"control character")?;
+        let good = parent+"/leaf";
+        let checked = n%2==0;
+        for part in ["",".","..","x"+mark+"y","x:y","x\\y"] {
+            let path = parent+"/"+part+"/leaf";
+            test.expect(is_err(initrd.build([initrd.file(path,b"v")],checked)),"invalid file path");
+            test.expect(is_err(initrd.build([initrd.directory(path)],checked)),"invalid directory path");
+        }
+        let mode = n&511;
+        let time = draw(n,0)&0xffffffff;
+        let full = initrd.Source(good,false,511,0xffffffff,b"");
+        test.expect(is_ok(initrd.build([full],checked)),"maximum file metadata");
+        for invalid in [initrd.Source(good,false,512+mode,time,b""),
+                        initrd.Source(good,false,mode,0x100000000+time,b""),
+                        initrd.Source(good,true,mode,time,b"x")] {
+            test.expect(is_err(initrd.build([invalid],checked)),"out-of-range boot metadata");
+        }
+        ok(())
+    })
 }
 
 fn test_initrd_reject_corruption() -> result<unit> {
@@ -81,7 +126,32 @@ fn test_initrd_reject_corruption() -> result<unit> {
         b.Patch(230, b"x"), b.Patch(243, hex"01"), b.Patch(511, hex"01")] {
         if is_ok(initrd.parse(b.patch(raw, [bad])?)) { return err(f"bad field at {bad.offset}"); }
     }
-    ok(())
+    trials(|n| {
+        let size = 1+n%64;
+        let body = sample_bytes(n,size);
+        let target = initrd.file("x",body);
+        let index = draw(n,0)%size;
+        let mask = 1<<(draw(n,1)%8);
+        let mut changed = body;
+        changed[index] ^= mask;
+        for checked in [true,false] {
+            let clean = initrd.build([target],checked)?;
+            let mut altered = clean;
+            altered[112+index] ^= mask;
+            if checked {
+                test.expect(is_err(initrd.parse(altered)),"single-bit checksum mismatch");
+            } else {
+                test.equal(initrd.read(initrd.parse(altered)?,"x")?,changed);
+            }
+            test.equal(initrd.read(initrd.parse(clean)?,"x")?,body);
+            let trailer = 112+4*((size+3)/4);
+            let mut tail = clean;
+            let first = trailer+124;
+            tail[first+draw(n,2)%(buf.len(tail)-first)] = mask;
+            test.expect(is_err(initrd.parse(tail)),"nonzero archive padding");
+        }
+        ok(())
+    })
 }
 
 fn test_initrd_conflicts() -> result<unit> {
@@ -105,7 +175,29 @@ fn test_initrd_conflicts() -> result<unit> {
     if initrd.read(similar, "AA")? != b"first" || initrd.read(similar, "B ")? != b"second" {
         return err("path identity");
     }
-    ok(())
+    trials(|n| {
+        let prefix = "boot"+int_text(n);
+        let branch = prefix+"/etc";
+        let sibling = prefix+"0";
+        let data = sample_bytes(n,1+n%16);
+        let leaf = initrd.file(branch+"/config",data);
+        let other = initrd.file(sibling,b"plain");
+        let checked = n%2==0;
+        for path in [prefix,branch] {
+            let bad = initrd.file(path,b"");
+            test.expect(is_err(initrd.build([bad,other,leaf],checked)),"parent file first");
+            test.expect(is_err(initrd.build([leaf,other,bad],checked)),"parent file last");
+            let explicit = initrd.directory(path);
+            let image = initrd.build([leaf,explicit,other],checked)?;
+            test.equal(image,initrd.build([other,leaf],checked)?);
+            let parsed = initrd.parse(image)?;
+            test.equal(list_len(initrd.entries(parsed)),4);
+            test.equal(initrd.read(parsed,leaf.name)?,data);
+            test.equal(initrd.read(parsed,sibling)?,b"plain");
+            test.expect(is_err(initrd.read(parsed,path)),"directory read as a file");
+        }
+        ok(())
+    })
 }
 
 fn test_initrd_limits() -> result<unit> {
@@ -131,7 +223,26 @@ fn test_initrd_limits() -> result<unit> {
         is_ok(initrd.build([initrd.file(name + "x", b"")], false)) {
         return err("archive path limits");
     }
-    ok(())
+    trials(|n| {
+        let scalar = ["x","é","雪","🌱"][n%4];
+        let width = text.byte_len(scalar);
+        let count = 1+draw(n,0)%(255/width);
+        let component = text.repeat("v",255-width*count)+text.repeat(scalar,count);
+        test.equal(text.byte_len(component),255);
+        let checked = n%2==0;
+        let leaf = "etc/"+component;
+        let image = initrd.build([initrd.file(leaf,b"ok")],checked)?;
+        let parsed = initrd.parse(image)?;
+        test.equal(initrd.read(parsed,leaf)?,b"ok");
+        test.expect(is_err(initrd.build([initrd.file(leaf+"x",b"ok")],checked)),"256-byte component");
+        if n==0 {
+            let deep = text.repeat("d/",63)+"leaf";
+            let exact = initrd.build([initrd.file(deep,b"")],checked)?;
+            test.equal(list_len(initrd.entries(initrd.parse(exact)?)),64);
+            test.expect(is_err(initrd.build([initrd.file("d/"+deep,b"")],checked)),"65 components");
+        }
+        ok(())
+    })
 }
 
 fn test_initrd_generated_paths_and_ranges() -> result<unit> {
