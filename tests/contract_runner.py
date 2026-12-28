@@ -1196,6 +1196,15 @@ def verify_sdk_coverage():
         before = coverage.report()
         assert before["missed"] == ["sample.choose"] and before["lines"] == before["branches"] == 2
         assert before["hit"] == before["taken"] == 0
+        # Sharing a body does not double its lines and decisions or
+        # attribute all its trial data to whichever alias came last.
+        shared = contract_sites.SdkCoverage([path])
+        shared.register(code + "\n" + code)
+        aliases = {**names, "other.choose": path + "/choose"}
+        shared.index(work, contract_coverage.declaration_lines, aliases)
+        combined = shared.report()
+        assert combined["missed"] == [path + "/choose"]
+        assert combined["lines"] == combined["branches"] == 2
         log = b"""RustV SDK site 1 core/demo.rv:2
 RustV SDK site 1 core/demo.rv:2:5:if:0
 RustV trial 7
@@ -1236,6 +1245,46 @@ RustV SDK site 2 core/demo.rv:3
 
 
 verify_sdk_coverage()
+
+def verify_shared_database_probes():
+    # Simulate two compiled copies in reverse declaration order. The same
+    # source must supply independent function hits in each module.
+    source = "core/database/db_text_protocol.rv"
+    drivers = ("postgres", "mysql")
+    functions = ("connect_mtls", "query_mtls", "transaction_mtls")
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        sdk = root / "sdk"
+        sdk.mkdir()
+        (root / "build").mkdir()
+        (root / "build/lantern.rs").touch()
+        path = root / source
+        path.parent.mkdir(parents=True)
+        path.write_bytes((ROOT / source).read_bytes())
+        code = "".join(f"pub fn rv_{symbol}() {{}}\n" for _, symbol in contract_coverage.sdk_symbols(path))
+        pairs = []
+        for driver in drivers:
+            output = root / "build" / (driver + ".rs")
+            output.write_text(code)
+            pairs.append((output, [source]))
+        measurement = contract_coverage.Measurement(sdk)
+        measurement.root = root
+        measurement.lantern = {}
+        measurement.public = {f"{module}.{name}" for module in drivers for name in functions}
+        with patch.object(contract_coverage, "inputs", return_value=pairs), \
+                patch.object(contract_coverage, "emit_modules"):
+            measurement.generate()
+        for module, other in zip(drivers, reversed(drivers)):
+            code = (sdk / (module + ".rs")).read_text()
+            for name in functions:
+                key = module + "." + name
+                assert measurement.origins[key] == source + "/" + name
+                assert code.count("RustV measured " + key) == 1
+            assert "RustV measured " + other + "." not in code
+
+
+verify_shared_database_probes()
+
 
 # Only probe the current output, including specialized scalar code. For
 # boxed async functions the body runs when polled, after construction.

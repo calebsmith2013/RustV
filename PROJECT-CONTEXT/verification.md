@@ -4255,6 +4255,12 @@ eight-byte header. The close tests drain the payload before checking
 peer EOF and both copies of the handle.
 `test_mysql_result_markers` queues replies on loopback, checks each
 command and requires EOF after invalid metadata or row terminators.
+Both `mysql.rs` and `postgres.rs` compile `core/database/db_text_protocol.rv`.
+Use the output module to label shared public functions in `tools/contract_coverage.py`.
+Retain a single source origin for line counts. Check both client certificate
+paths with `python3 tools/contracts.py stdlib.https --stage 2 --sdk-coverage`
+and `python3 tests/contract_runner.py`.
+
 For `core/database/mysql/mysql_rows.rv` run
 `python3 tools/contracts.py stdlib.mysql --stage 2 --seed 1190137 --cases 512 --sdk-coverage --timeout 1200`.
 The generator advances one bit at a time from bit two. Keep its cursor

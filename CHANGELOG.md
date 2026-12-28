@@ -477,6 +477,8 @@
 
 ### Fixed
 
+- SDK coverage records MySQL and PostgreSQL client certificate calls separately, even when the drivers share a RustV source file.
+
 - TOML diagnostics point to an unescaped control character inside a quoted key or value, including dotted keys, inline tables and multiline strings. Columns count Unicode characters.
 
 - Portable SDK builds collect target libraries from a separate `CARGO_BUILD_BUILD_DIR` as well as the final output directory.

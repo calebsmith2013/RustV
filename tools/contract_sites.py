@@ -32,7 +32,11 @@ class SdkCoverage:
     def index(self, root, definitions, origins):
         """Resolve methods and private helpers using the frozen input files."""
         self.rows = {}
-        names = {origin: key for key, origin in origins.items()}
+        # Public exports have separate entry probes. The generated site
+        # table identifies the source body, regardless of its module.
+        names = {}
+        for key, origin in origins.items():
+            names[origin] = origin if origin in names else key
         bounds = {}
         for source in sorted(self.files):
             declarations = list(definitions(root / source))
@@ -46,8 +50,8 @@ class SdkCoverage:
                 keys.append(key)
                 self.rows[key] = dict(name=key, source=source, start=first)
             bounds[source] = starts, keys
-        if self.rows.keys() != origins.keys():
-            diff = self.rows.keys() ^ origins.keys()
+        if self.rows.keys() != set(names.values()):
+            diff = self.rows.keys() ^ set(names.values())
             raise ValueError("SDK coverage inventory differs from function probes: " + ", ".join(sorted(diff)))
         self.sites = []
         blocks = {}

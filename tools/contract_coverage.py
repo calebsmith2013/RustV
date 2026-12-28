@@ -526,19 +526,25 @@ class Measurement:
         return dict(totals, functions=rows, missed=[row["name"] for row in rows if not row["hit"]])
 
     def generate(self):
-        public_sources = {path.relative_to(ROOT).as_posix(): module
-                          for module, path in docs_api.rustv_sources()}
-        public_sources.update((path.relative_to(self.root).as_posix(), name)
-                              for name, path in package_sources(self.root))
+        # A shared source can export the same function in several outputs.
+        # Keep each public spelling, with one origin for source coverage.
+        public_sources = {}
+        for module, path in docs_api.rustv_sources():
+            public_sources.setdefault(path.relative_to(ROOT).as_posix(), set()).add(module)
+        for name, path in package_sources(self.root):
+            public_sources.setdefault(path.relative_to(self.root).as_posix(), set()).add(name)
         entries = set()
 
-        def symbols(sources):
+        def symbols(sources, target):
             names = {}
             for source in sources:
+                owners = public_sources.get(source, set())
+                if len(owners) > 1 and target not in owners:
+                    raise ValueError(f"Ambiguous SDK module for {source} in {target}")
+                module = target if target in owners else next(iter(owners), "")
                 for name, symbol in sdk_symbols(self.root / source):
                     # Report a re-export by its public spelling. Keep the
                     # source symbol for probe insertion and line coverage.
-                    module = public_sources.get(source, "")
                     key = module + "." + docs_api.rustv_name(module, name)
                     if key not in self.public:
                         key = source + "/" + name
@@ -555,7 +561,7 @@ class Measurement:
         lantern = self.root / "build/lantern.rs"
         # stdlib/modules/text/values.rv calls the text module embedded in
         # unicode_text.rs. It also includes the shared decimal helpers.
-        inputs_text = [path for path, mod in public_sources.items() if mod == "text"]
+        inputs_text = [path for path, owners in public_sources.items() if "text" in owners]
         inputs_text.extend(["core/bytes/byte_search.rv", "core/text/decimal_parse.rv", "core/text/decimal_shortest.rv"])
         if self.detailed:
             files = {path for output, sources in modules if output.name not in STANDALONE_OUTPUTS
@@ -570,7 +576,7 @@ class Measurement:
             # Generate the recorder from the same snapshot as its callers.
             # An entry mark inside the recorder itself would recurse.
             skip = output.name in STANDALONE_OUTPUTS or output.name == "runtime_contract_probes.rs"
-            names = {} if skip else symbols(sources)
+            names = {} if skip else symbols(sources, output.stem)
             dest = self.sdk / output.name
             if names:
                 raw = output.read_text(encoding="utf-8")
@@ -578,9 +584,9 @@ class Measurement:
                         else instrument(raw, names))
                 if output.name == "unicode_text.rs":
                     # wrap and _word have namesakes in the outer Unicode module.
-                    adapters = [(path.name, path.read_text(encoding="utf-8"), symbols(parts))
+                    adapters = [(path.name, path.read_text(encoding="utf-8"), symbols(parts, path.stem))
                                 for path, parts in modules if path.name in ("text_storage.rs", "text_types.rs")]
-                    code = instrument_text(code, symbols(inputs_text), len(inputs_text), adapters)
+                    code = instrument_text(code, symbols(inputs_text, "text"), len(inputs_text), adapters)
                 if self.sites is not None:
                     self.sites.register(code)
                 dest.write_text(code, encoding="utf-8")
