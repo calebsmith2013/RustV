@@ -30,10 +30,7 @@ pub fn rv_snapshot_text(
                     object.member(&key.as_bytes()[i as usize..j as usize])
                 })
             },
-            || {
-                let id = repo.index().ok()?.path_id(path)?;
-                some(Arc::from(id.as_bytes()))
-            },
+            || repo.staged_id(path),
             |key| {
                 let id = Oid::from_bytes(&key).ok()?;
                 let (size, kind) = odb.read_header(id).ok()?;

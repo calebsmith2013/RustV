@@ -95,6 +95,32 @@ def exercise(app, work):
         assert read(revision, "dir/é 7", 4) == b"-"
     assert read("-", "plain", 3) == "=�A\0".encode()
     assert read("-", "plain", 2) == b"-"
+    # The staged version can differ from HEAD and from the on-disk file.
+    # Use extended flags, a long version-four strip count and both case modes.
+    long_name = "a" * 160
+    (objects / long_name).write_bytes(b"long")
+    git(objects, "add", long_name)
+    git(objects, "config", "core.ignorecase", "false")
+    for version in (2, 3, 4):
+        if version == 3:
+            git(objects, "update-index", "--skip-worktree", "plain")
+        git(objects, "update-index", "--index-version", str(version))
+        index = objects / ".git/index"
+        before = index.read_bytes()
+        assert int.from_bytes(before[4:8], "big") == version
+        assert read("-", "plain", 3) == "=�A\0".encode()
+        assert read("-", "dir/é 7") == b"=plain"
+        assert read("-", long_name) == b"=long"
+        assert read("-", "PLAIN") == b"-"
+        assert index.read_bytes() == before
+        index.write_bytes(before[:-20] + bytes(20))
+        assert read("-", "plain", 3) == "=�A\0".encode()
+        index.write_bytes(before[:-1] + bytes([before[-1] ^ 1]))
+        assert read("-", "plain", 3) == b"-"
+        index.write_bytes(before)
+    git(objects, "config", "core.ignorecase", "true")
+    assert read("-", "PLAIN", 3) == "=�A\0".encode()
+    git(objects, "update-index", "--no-skip-worktree", "plain")
     assert read("HEAD", "plain") == b"=plain"
     assert read("HEAD", "link") == b"=plain"
     assert read("HEAD:bin", "runner") == b"=plain"

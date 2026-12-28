@@ -1,0 +1,197 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The repository format uses a 20-byte object ID and a 20-byte checksum.
+// Offsets passed to the visitor borrow that same immutable index image.
+use std bytes as buf;
+use std encoding;
+
+// Preserve the diagnostic class used for a damaged index.
+fn _index_error(text reason) -> text {
+    _git_report(10,-1i64,"invalid data in index - "+reason)
+}
+
+// Version 4 stores the number of bytes to strip from the previous name.
+// Each further group starts one past the preceding representable range.
+fn _index_strip(bytes data, mut int at, int end, int previous) -> option<(int,int)> {
+    let mut value = 0;
+    while at<end {
+        let octet = byte_at(data,at);
+        at+=1;
+        value+=octet&127;
+        if value>previous { return none(); }
+        if octet<128 { return some((previous-value,at)); }
+        if previous<128 || value>=previous/128 { return none(); }
+        value = (value+1)*128;
+    }
+    none()
+}
+
+// Return the full raw name, the stage and the offset of the next entry.
+// An extended flag word moves the path but never the object ID.
+fn _index_entry(bytes data, int at, int end, bool compressed, bytes previous)
+        -> option<(bytes,int,int)> {
+    if at>end || end-at<63 { return none(); }
+    let flags = encoding.read_uint_be(data,at+60,2)?;
+    let start = if (flags&16384)!=0 { at+64 } else { at+62 };
+    if start>=end { return none(); }
+    let stage = (flags>>12)&3;
+    if compressed {
+        let (keep,from) = _index_strip(data,start,end,buf.len(previous))?;
+        let nul = buf.find_byte(data,from,0)?;
+        if nul>=end || keep+nul-from>=4096 { return none(); }
+        let suffix = data[from..nul];
+        let name = if keep==0 { suffix } else { buf.concat(previous[..keep],suffix) };
+        return some((name,stage,nul+1));
+    }
+    let count = flags&4095;
+    let nul = if count==4095 { buf.find_byte(data,start,0)? } else { start+count };
+    if nul>=end || byte_at(data,nul)!=0 { return none(); }
+    let next = at+((nul-at)/8+1)*8;
+    if next>end { return none(); }
+    let name = data[start..nul];
+    if is_some(buf.find_byte(name,0,0)) { return none(); }
+    some((name,stage,next))
+}
+
+// Read one delimited field of a cache or resolve-undo record. Do not
+// interpret paths as UTF-8, even for conflict names and cache directories.
+fn _index_field(bytes data, mut int at, int end, int radix, int separator, int limit)
+        -> option<(int,int)> {
+    let start = at;
+    let mut value = 0;
+    while at<end {
+        let c = byte_at(data,at);
+        if c==separator && at>start { return some((value,at+1)); }
+        if c<48 || c>=48+radix { return none(); }
+        value = value*radix+(c-48);
+        if value>limit { return none(); }
+        at+=1;
+    }
+    none()
+}
+
+// A cached tree is serialized in preorder. A pending count validates
+// deeply nested directories without allocating nodes or recursing.
+fn _index_tree(bytes data, mut int at, int end) -> bool {
+    let mut pending = 1;
+    while pending>0 {
+        let some(nul) = buf.find_byte(data,at,0) else { return false; };
+        if nul>=end { return false; }
+        at = nul+1;
+        let invalidated = at<end && byte_at(data,at)==45;
+        if invalidated { at+=1; }
+        let limit = if invalidated { 2147483648 } else { 2147483647 };
+        let some((count,first)) = _index_field(data,at,end,10,32,limit) else { return false; };
+        let some((children,after)) = _index_field(data,first,end,10,10,2147483647) else { return false; };
+        at = after;
+        if !invalidated || count==0 {
+            if end-at<20 { return false; }
+            at+=20;
+        }
+        pending = pending-1+children;
+        if pending>(end-at)/5 { return false; }
+    }
+    at==end
+}
+
+// NAME has three paths per record. REUC has one path, three octal
+// modes and one object ID per nonzero mode.
+fn _index_undo(bytes data, mut int at, int end, bool names) -> bool {
+    while at<end {
+        let paths = if names { 3 } else { 1 };
+        for i in 0..paths {
+            let some(nul) = buf.find_byte(data,at,0) else { return false; };
+            if nul>=end { return false; }
+            at = nul+1;
+        }
+        if !names {
+            let mut size = 0;
+            for i in 0..3 {
+                let some((mode,after)) = _index_field(data,at,end,8,0,4294967295) else { return false; };
+                if mode!=0 { size+=20; }
+                at = after;
+            }
+            if size>end-at { return false; }
+            at+=size;
+        }
+    }
+    true
+}
+
+// Readers must understand lower-case extensions. In particular a split
+// index cannot be treated as the complete staged tree.
+fn _index_extensions(bytes data, mut int at, int end) -> result<unit> {
+    while at<end {
+        if end-at<8 { return err(_index_error("extension is truncated")); }
+        let label = data[at..at+4];
+        let length = option_unwrap_or(encoding.read_uint_be(data,at+4,4),0);
+        at+=8;
+        if length>end-at { return err(_index_error("extension is truncated")); }
+        let next = at+length;
+        let first = byte_at(label,0);
+        if first<65 || first>90 {
+            return err(_git_report(10,-1i64,"unsupported mandatory extension: '"+buf.utf8_lossy(label)+"'"));
+        }
+        if label==b"TREE" && !_index_tree(data,at,next) {
+            return err(_git_report(10,-1i64,"corrupted TREE extension in index"));
+        }
+        if (label==b"NAME" || label==b"REUC") && !_index_undo(data,at,next,label==b"NAME") {
+            return err(_index_error("invalid conflict data"));
+        }
+        at = next;
+    }
+    ok(())
+}
+
+// All effects of visit remain local until the extension and checksum
+// checks have passed. A zero checksum records an explicit skipHash write.
+fn _index_entries(bytes data, fn(int) -> text digest, mut fn(bytes,int,int) -> unit visit)
+        -> result<unit> {
+    let size = buf.len(data);
+    if size<32 { return err(_index_error("insufficient buffer space")); }
+    if data[..4]!=b"DIRC" { return err(_index_error("incorrect header signature")); }
+    let version = option_unwrap_or(encoding.read_uint_be(data,4,4),0);
+    if version<2 || version>4 { return err(_index_error("incorrect header version")); }
+    let count = option_unwrap_or(encoding.read_uint_be(data,8,4),0);
+    let end = size-20;
+    let mut at = 12;
+    let mut last = b"";
+    for i in 0..count {
+        let some((path,stage,next)) = _index_entry(data,at,end,version==4,last) else {
+            return err(_index_error("invalid entry"));
+        };
+        visit(path,stage,at+40);
+        if version==4 { last = path; }
+        at = next;
+    }
+    _index_extensions(data,at,end)?;
+    let footer = data[end..];
+    if is_some(buf.find_not(footer,0,0)) && encoding.hex(footer)!=digest(end) {
+        return err(_index_error("calculated checksum does not match expected"));
+    }
+    ok(())
+}
+
+// Match the index's ASCII case policy without folding arbitrary path bytes.
+fn _index_match(bytes path, bytes wanted, bool fold) -> bool {
+    if path==wanted { return true; }
+    if !fold || buf.len(path)!=buf.len(wanted) { return false; }
+    for i in 0..buf.len(path) {
+        let a = byte_at(path,i);
+        let b = byte_at(wanted,i);
+        let x = if a>=65 && a<=90 { a+32 } else { a };
+        let y = if b>=65 && b<=90 { b+32 } else { b };
+        if x!=y { return false; }
+    }
+    true
+}
+
+// Stage zero is the merged file. No conflict stage can stand in for it.
+fn _index_lookup(bytes data, bytes wanted, bool fold, fn(int) -> text digest)
+        -> result<option<bytes>> {
+    let mut found = none::<int>();
+    _index_entries(data,digest,|path,stage,at| {
+        if stage==0 && _index_match(path,wanted,fold) { found = some(at); }
+    })?;
+    if let some(at) = found { return ok(some(data[at..at+20])); }
+    ok(none())
+}

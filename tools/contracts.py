@@ -235,7 +235,7 @@ COMPANIONS = {
         "regex_filter", "regex_runs", "regex_api", "regex_rewrite",
     ),
     "stdlib.lfs": ("lfs_checkout",),
-    "stdlib.git": ("git_records", "git_tree", "git_transport", "git_status", "git_update", "git_ancestry", "git_commit", "git_history"),
+    "stdlib.git": ("git_records", "git_tree", "git_transport", "git_status", "git_update", "git_ancestry", "git_commit", "git_index", "git_history"),
     "stdlib.hash": ("hash_files",),
     "stdlib.postgres_bytes": ("postgres_auth",),
     "stdlib.process": ("process_io",),
@@ -1181,6 +1181,21 @@ def git_fixture(root):
         '[core]\n\tbare = false\n[remote "origin"]\n\turl = ../history.git\n', encoding="ascii")
     (checkout / "untracked").write_bytes(b"local\n")
 
+    # Keep the index, HEAD and worktree versions of z different. Stage
+    # three sides of d/a with identical names to exercise an empty suffix.
+    staged = root.parent / "staged-checkout"
+    merged = store("blob", b"index\n")
+    shutil.copytree(root, staged / ".git")
+    (staged / ".git/config").write_bytes(b"[core]\n\tbare = false\n\tignorecase = false\n")
+    (staged / "z").write_bytes(b"local\n")
+    image = b"DIRC" + (4).to_bytes(4, "big") + (4).to_bytes(4, "big")
+    stat = bytes(24) + (0o100644).to_bytes(4, "big") + bytes(12)
+    for stage, oid in ((1, blob), (2, merged), (3, blob)):
+        suffix = b"d/a" if stage == 1 else b""
+        image += stat + oid + (stage << 12 | 3).to_bytes(2, "big") + b"\0" + suffix + b"\0"
+    image += stat + merged + b"\0\x01\x03z\0"
+    (staged / ".git/index").write_bytes(image + hashlib.sha1(image, usedforsecurity=False).digest())
+
     # Keep the two-entry HEAD and the checkout histories unchanged. Return
     # a separate commit for the snapshot reader, with raw bytes as stored.
     samples = [
@@ -1391,6 +1406,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
         if any(suite["name"] == "stdlib.git" for suite in suites):
             env["RUSTV_CONTRACT_GIT_TEXT"] = git_fixture(work / "history.git")
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
+            env["RUSTV_CONTRACT_STAGED"] = str(work / "staged-checkout")
             env["RUSTV_CONTRACT_CHECKOUT"] = str(work / "dirty-checkout")
             env["RUSTV_CONTRACT_FORWARD"] = str(work / "forward-checkout")
             env["RUSTV_CONTRACT_ORIGIN"] = (work / "history.git").resolve().as_uri()

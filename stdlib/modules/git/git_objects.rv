@@ -118,14 +118,39 @@ pub(super) fn tree_path(&Path path) -> result<CString, Error> {
     path_string(path)
 }
 
-impl Index<'_> {
-    // Stage zero is the merged file. Other stages describe a conflict.
-    pub(super) fn path_id(&self, &Path path) -> option<Oid> {
-        let path = tree_path(path).ok()?;
-        let entry = unsafe { ffi::git_index_get_bypath(self.raw, path.as_ptr(), 0).as_ref() }?;
-        some(Oid { bytes: entry.id.id })
+// Feed the existing RustV SHA-1 implementation directly from the index
+// prefix without allocating another copy of the entire file.
+fn index_digest(&[u8] data, int end) -> text {
+    use crate::encoding::digests::rustv as digest;
+    digest::rv__sha1_hex(digest::rv__sha1_feed(digest::rv__sha1_start(), end,
+        |i| data[i as usize] as int))
+}
+
+impl Repository {
+    // The index belongs to this worktree, including for a linked checkout.
+    fn index_bytes(&self) -> result<option<Arc<[u8]>>, Error> {
+        match std::fs::read(self.path().join("index")) {
+            ok(data) => ok(some(Arc::from(data))),
+            err(e) if e.kind() == std::io::ErrorKind::NotFound => ok(none()),
+            err(e) => err(Error::new(e.to_string())),
+        }
     }
 
+    // Only stage zero can answer a staged snapshot request.
+    pub(super) fn staged_id(&self, &Path path) -> option<Arc<[u8]>> {
+        let data = self.index_bytes().ok()??;
+        let path = tree_path(path).ok()?;
+        let config = self.config().ok()?;
+        let key = string("core.ignorecase").ok()?;
+        let mut flag = 0;
+        let code = unsafe { ffi::git_config_get_bool(&mut flag, config.raw, key.as_ptr()) };
+        let insensitive = code == 0 && flag != 0;
+        rustv::rv__index_lookup(data.clone(), Arc::from(path.as_bytes()), insensitive,
+            |end| index_digest(&data, end)).ok()?
+    }
+}
+
+impl Index<'_> {
     // Read raw index paths in order without copying entry metadata.
     pub(super) fn paths(&self) -> impl Iterator<Item=&[u8]> {
         let count = unsafe { ffi::git_index_entrycount(self.raw) };

@@ -1939,3 +1939,117 @@ fn test_commit_grafts() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_index_entries() -> result<unit> {
+    let zero = encoding.bytes(text.repeat("\0",20));
+    let id = hex"0123456789abcdef00112233445566778899aabb";
+    let header = b"DIRC\0\0\0\x02\0\0\0\x01";
+    let empty = bytes.concat(b"DIRC\0\0\0\x02\0\0\0\0",zero);
+    test.equal(_index_lookup(empty,b"x",false,|end| "")?,none::<bytes>());
+    test.expect(is_err(_index_entries(b"",|end| "",|name,stage,at| {})),"short index");
+    test.expect(!_index_match(hex"ff41",hex"df61",true),"non-ASCII case conversion");
+    test.expect(_index_match(hex"ff41",hex"ff61",true),"ASCII case conversion");
+    test.expect(is_none(_index_entry(b"",1,0,false,b"")),"invalid index bounds");
+    trials(|n| {
+        let name = encoding.bytes("A"+int_text(n));
+        let width = bytes.len(name);
+        let extended = (n%2)==1;
+        let flags = if extended { 16384+width } else { width };
+        let extra = if extended { hex"4000" } else { b"" };
+        let pad = 8-((62+bytes.len(extra)+width)%8);
+        let entry = bytes.join([zero,zero,id,encoding.uint_be(flags,2)?,extra,name,zero[..pad]],b"");
+        let data = bytes.join([header,entry,zero],b"");
+        let size = bytes.len(data)-20;
+        test.equal(_index_entry(data,12,size,false,b""),some((name,0,size)));
+        let mut seen = 0;
+        _index_entries(data,|end| {
+            test.expect(false,"recomputed a skipped checksum");
+            ""
+        },|path,stage,at| {
+            test.equal((path,stage,at),(name,0,52));
+            seen+=1;
+        })?;
+        test.equal(seen,1);
+        let other = encoding.bytes("a"+int_text(n));
+        test.expect(!_index_match(name,other,false),"folded a case-sensitive path");
+        test.equal(_index_lookup(data,other,true,|end| "")?,some(id));
+        test.equal(_index_lookup(data,other,false,|end| "")?,none::<bytes>());
+        let signed = bytes.concat(data[..size],id);
+        test.equal(_index_lookup(signed,name,false,|end| {
+            test.equal(end,size);
+            encoding.hex(id)
+        })?,some(id));
+        test.equal(_index_lookup(signed,name,false,|end| ""),
+            err(_index_error("calculated checksum does not match expected")));
+        let stage = 1+n%3;
+        let unmerged = bytes.join([data[..72],encoding.uint_be(flags+(stage<<12),2)?,data[74..]],b"");
+        test.equal(_index_entry(unmerged,12,size,false,b""),some((name,stage,size)));
+        test.equal(_index_lookup(unmerged,name,false,|end| "")?,none::<bytes>());
+        let cut = n%bytes.len(data);
+        test.expect(is_err(_index_lookup(data[..cut],name,false,|end| "")),"accepted short index");
+        ok(())
+    })
+}
+
+fn test_git_index_compression() -> result<unit> {
+    let zero = encoding.bytes(text.repeat("\0",20));
+    test.equal(_index_strip(hex"8000",0,2,128),some((0,2)));
+    test.equal(_index_strip(hex"807f",0,2,254),none::<(int,int)>());
+    test.equal(_index_strip(hex"ff",0,1,4095),none::<(int,int)>());
+    test.expect(is_none(_index_entry(zero,0,20,true,b"")),"missing compressed name");
+    trials(|n| {
+        let strip = 128+n%3960;
+        let encoded = bytes.concat(encoding.uint_be(127+strip/128,1)?,encoding.uint_be(strip%128,1)?);
+        test.equal(_index_strip(encoded,0,2,strip+3),some((3,2)));
+        let former = encoding.bytes("xy/"+text.repeat("f",strip));
+        let next = bytes.join([zero,zero,zero,hex"0005",encoded,b"ab\0"],b"");
+        test.equal(_index_entry(next,0,67,true,former),some((b"xy/ab",0,67)));
+        test.equal(_index_entry(next,0,67,true,b"abc"),none::<(bytes,int,int)>());
+        let first = bytes.join([zero,zero,zero,encoding.uint_be(bytes.len(former),2)?,b"\0",former,b"\0"],b"");
+        let image = bytes.join([hex"444952430000000400000002",first,next,zero],b"");
+        test.equal(_index_lookup(image,b"xy/ab",false,|end| "")?,some(zero));
+        ok(())
+    })
+}
+
+fn test_git_index_extensions() -> result<unit> {
+    let zero = encoding.bytes(text.repeat("\0",20));
+    let names = b"base\0\0new\0";
+    let undo = bytes.join([b"file\0",b"100644\0",b"0\0",b"100755\0",zero,zero],b"");
+    let tree = bytes.concat(b"\0-1 1\nsub\0",bytes.concat(b"1 0\n",zero));
+    test.expect(_index_tree(tree,0,bytes.len(tree)),"cached tree");
+    test.expect(!_index_tree(tree,0,bytes.len(tree)-1),"short cached ID");
+    test.expect(_index_undo(names,0,bytes.len(names),true),"conflict names");
+    test.expect(_index_undo(undo,0,bytes.len(undo),false),"resolve undo");
+    test.expect(!_index_undo(undo,0,bytes.len(undo)-1,false),"truncated undo ID");
+    test.expect(!_index_undo(names,0,bytes.len(names)-1,true),"truncated name");
+    test.expect(is_err(_index_extensions(hex"6c696e6b00000000",0,8)),"ignored mandatory link");
+    test.equal(_index_field(b"8\0",0,2,8,0,100),none::<(int,int)>());
+    test.equal(_index_field(b"99\0",0,3,10,0,98),none::<(int,int)>());
+    trials(|n| {
+        let number = n%100000;
+        let field = encoding.bytes(int_text(number)+" ");
+        let size = bytes.len(field);
+        test.equal(_index_field(field,0,size,10,32,number),some((number,size)));
+        let kind = [b"TREE",b"REUC",b"NAME",b"ZZZZ"][n%4];
+        let data = [tree,undo,names,field][n%4];
+        let block = bytes.join([kind,encoding.uint_be(bytes.len(data),4)?,data],b"");
+        _index_extensions(block,0,bytes.len(block))?;
+        test.expect(is_err(_index_extensions(block,0,bytes.len(block)-1)),"truncated extension");
+        ok(())
+    })
+}
+
+fn test_git_staged_contents() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_STAGED") else { return err("missing staged checkout"); };
+    trials(|n| {
+        let limit = [5,6,MAX_INT,n][n%4];
+        let staged = if limit<6 { none() } else { some("index\n") };
+        test.equal(git.snapshot_text(root,none(),"z",limit),staged);
+        test.equal(git.snapshot_text(root,some("HEAD"),"z",6),some("hello\n"));
+        test.equal(git.snapshot_text(root,none(),"d/a",MAX_INT),none::<text>());
+        test.equal(git.snapshot_text(root,none(),"Z",MAX_INT),none::<text>());
+        test.equal(fs.read_text_bounded(fs.join(root,"z"),6)?,"local\n");
+        ok(())
+    })
+}
