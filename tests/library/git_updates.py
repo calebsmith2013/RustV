@@ -326,6 +326,26 @@ def exercise(app, work):
     (status_dir / "BEFORE").write_bytes(b"changed")
     flagged_status(b" M before\0")
 
+    # Updating permits ignored files while rejecting other untracked paths.
+    git(status_dir, "config", "core.ignorecase", "false")
+    (status_dir / "BEFORE").rename(status_dir / "before")
+    git(status_dir, "reset", "-q", "--hard", "HEAD")
+    git(status_dir, "remote", "add", "origin", "source")
+    (status_dir / ".gitignore").write_bytes(b"*.log\n")
+    git(status_dir, "add", ".gitignore")
+    git(status_dir, "commit", "-qm", "excludes")
+    (status_dir / "trace.log").write_bytes(b"ignored")
+
+    def preflight_status():
+        return subprocess.check_output([app, "status", "source"], cwd=status_dir, env=env, timeout=30).strip()
+
+    assert preflight_status() == b"ready"
+    (status_dir / "z").write_bytes(b"extra")
+    assert preflight_status() == b"dirty"
+    (status_dir / "z").unlink()
+    (status_dir / "edit").write_bytes(b"modification")
+    assert preflight_status() == b"dirty"
+
     # Check the same tree as loose and packed objects, including the mode,
     # path and ID of a submodule, symlink and executable without a checkout.
     objects = work / "objects"

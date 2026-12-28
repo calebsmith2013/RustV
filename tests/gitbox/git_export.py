@@ -2,6 +2,7 @@
 """Exercise the read-only export checks with real local references and worktrees."""
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -48,6 +49,20 @@ def check(driver, work):
         file.touch()
         expect("modified, untracked, or ignored")
         file.unlink()
+    # An empty untracked directory is harmless. An ignored directory,
+    # even if empty, and a nested Git repository must be retained.
+    empty = repo / "empty"
+    empty.mkdir()
+    expect("eligible")
+    empty.rmdir()
+    ignored = repo / "ignored"
+    ignored.mkdir()
+    expect("modified, untracked, or ignored")
+    ignored.rmdir()
+    nested = repo / "nested"
+    git("init", "-q", "-b", "nested", str(nested))
+    expect("modified, untracked, or ignored")
+    shutil.rmtree(nested)
     tracked = repo / ".gitignore"
     tracked.write_text("edited\n", encoding="utf-8")
     expect("modified, untracked, or ignored")

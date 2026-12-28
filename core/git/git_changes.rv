@@ -262,6 +262,28 @@ fn _untracked_paths(set<bytes> tracked, _CheckoutNames visible, map<bytes,int> f
     set_values(extra)
 }
 
+// Read the worktree spelling but keep the index path for reports.
+fn _checkout_file(mut _StatusFile file, _CheckoutNames visible) -> _StatusFile {
+    if let some(spelling) = map_get(visible.spelling,file.path) { file.path=spelling; }
+    file
+}
+
+// Preflight checks have no display budget. Stop on the first discrepancy.
+// Update checks permit ignored files. Cleanup must also account for
+// ignored entries and unregistered nested repositories. A failed probe
+// or a suppressed worktree check requires the complete status reader.
+fn _checkout_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames visible,
+                   bool cleanup, fn(_StatusFile) -> option<int> change) -> option<bool> {
+    if map_len(stage.flags)!=0 { return some(false); }
+    if cleanup && visible.hidden { return some(false); }
+    if list_len(visible.paths)!=set_len(stage.tracked) { return some(false); }
+    for file in files {
+        if file.assume || file.skip { return none(); }
+        if change(_checkout_file(file,visible))?!=0 { return some(false); }
+    }
+    some(true)
+}
+
 // Changes precede untracked paths. Map and set keys are already in byte
 // order. Reuse the same record budget for staged and worktree reports.
 fn _checkout_status(text branch, int limit, _StageChanges stage, list<_StatusFile> files,
@@ -269,10 +291,7 @@ fn _checkout_status(text branch, int limit, _StageChanges stage, list<_StatusFil
     let mut flags = stage.flags;
     for file in files {
         if file.stage!=0 || file.assume { continue; }
-        // Read the worktree spelling but keep the index path for both columns.
-        let mut actual = file;
-        if let some(spelling) = map_get(visible.spelling,file.path) { actual.path=spelling; }
-        let work = change(actual)?;
+        let work = change(_checkout_file(file,visible))?;
         if work!=0 {
             let index = option_unwrap_or(map_get(flags,file.path),0);
             put(flags,file.path,index | work);

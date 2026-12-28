@@ -148,7 +148,7 @@ pub fn verify_export(
     let address = origin.url().map_err(message)?;
     let inspect = |step| -> result<bool, Error> {
         match step {
-            Check::v_Changed => ok(!repo.statuses(Scan::Export)?.empty()),
+            Check::v_Changed => ok(!repo.unchanged(true)?),
             Check::v_Busy => ok(!repo.idle()?),
             Check::v_Detached => repo.head_detached(),
             Check::v_Linked => repo.linked(),

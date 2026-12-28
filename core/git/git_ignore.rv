@@ -133,7 +133,7 @@ fn _working_names(list<bytes> names) -> list<text> {
 // Record actual checkout names only when they differ from the index.
 // A case-sensitive volume can hold multiple aliases. A report needs an
 // unambiguous mapping, while working_files only needs the visible names.
-struct _CheckoutNames(list<bytes> paths, map<bytes,bytes> spelling, bool fold);
+struct _CheckoutNames(list<bytes> paths, map<bytes,bytes> spelling, bool fold, bool hidden);
 
 // Keep tracked files even after deletion. When a normal file becomes
 // a directory, also list any untracked files now beneath it. A tracked
@@ -151,6 +151,7 @@ fn _visible_files(mut set<bytes> names, set<bytes> links, bool fold, bool status
     }
     let mut known = map<bytes,bytes>();
     let mut spelling = map<bytes,bytes>();
+    let mut hidden = false;
     // An ignored subtree containing indexed paths still gets visited.
     // Its own rules can restore an untracked sibling of a tracked path.
     let mut parents = set<bytes>();
@@ -188,6 +189,7 @@ fn _visible_files(mut set<bytes> names, set<bytes> links, bool fold, bool status
                 let path = folder[..buf.len(folder)-1];
                 if !set_contains(parents,if fold { _fold_path(path) } else { path }) {
                     group=some(folder);
+                    hidden=true;
                 }
                 break;
             }
@@ -211,8 +213,13 @@ fn _visible_files(mut set<bytes> names, set<bytes> links, bool fold, bool status
             if dir {
                 if !ignored || set_contains(parents,path) {
                     push(work,(buf.concat(key,b"/"),list_len(scopes),ignored,group));
+                } else {
+                    // Even an empty ignored directory blocks cleanup.
+                    hidden=true;
                 }
-            } else if !ignored {
+            } else if ignored {
+                hidden=true;
+            } else {
                 if let some(folder) = group {
                     set_insert(names,folder);
                     break;
@@ -221,5 +228,5 @@ fn _visible_files(mut set<bytes> names, set<bytes> links, bool fold, bool status
             }
         }
     }
-    some(_CheckoutNames(set_values(names),spelling,fold))
+    some(_CheckoutNames(set_values(names),spelling,fold,hidden))
 }

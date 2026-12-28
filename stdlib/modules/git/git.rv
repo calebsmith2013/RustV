@@ -329,7 +329,7 @@ fn update_preflight(
         match step {
             Inspect::v_Origin => ok(some(repo.find_remote("origin")?.url()?) == expected),
             Inspect::v_Idle => repo.idle(),
-            Inspect::v_Unchanged => ok(repo.statuses(Scan::Update)?.empty()),
+            Inspect::v_Unchanged => repo.unchanged(false),
             Inspect::v_Detached => repo.head_detached(),
         }
     };

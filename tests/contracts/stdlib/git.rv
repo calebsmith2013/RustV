@@ -4467,7 +4467,7 @@ fn test_git_checkout_status() -> result<unit> {
         let files = [_StatusFile(b"b","changed",0o100644,b"",0,false,false),_StatusFile(b"c","a",0o100644,b"",0,false,false),
                      _StatusFile(b"d/t","t",0o100644,b"",0,false,false)];
         let some(stage) = _staged_changes(head,files,true) else { return err("stage"); };
-        let paths = _CheckoutNames([b"b",b"c",b"d/s/y",b"d/s/z",b"d/t",b"d/u",b"i/j",b"x",encoding.bytes("é")],map<bytes,bytes>(),false);
+        let paths = _CheckoutNames([b"b",b"c",b"d/s/y",b"d/s/z",b"d/t",b"d/u",b"i/j",b"x",encoding.bytes("é")],map<bytes,bytes>(),false,false);
         test.equal(_untracked_paths(stage.tracked,paths,stage.flags),[b"d/s/",b"d/u",b"i/",encoding.bytes("é")]);
         let work = |file| if file.path==b"b" { some(512) } else if file.path==b"c" { some(256) } else { some(0) };
         let some(report) = _checkout_status(branch,1000,stage,files,paths,work) else { return err("report"); };
@@ -4502,7 +4502,7 @@ fn test_git_unmerged_index() -> result<unit> {
             let some(stage) = _staged_changes(base,files,true) else { return err("stages"); };
             test.equal(map_get(stage.stages,name),some(bits));
             let some(report) = _checkout_status("main",1000,stage,files,
-                _CheckoutNames([name,b"other"],map<bytes,bytes>(),false),|file| none())
+                _CheckoutNames([name,b"other"],map<bytes,bytes>(),false,false),|file| none())
                 else { return err("no worktree query for unmerged entries"); };
             test.equal(list_len(report.changes),1);
             test.equal(report.changes[0].path,some(encoding.text(name)?));
@@ -4550,7 +4550,7 @@ fn test_git_raw_paths() -> result<unit> {
         let file = _StatusFile(b"new",encoding.hex(id),0o100644,b"",0,false,false);
         let some(stage) = _staged_changes([entries[1]],[file],true) else { return err("raw rename"); };
         let some(report) = _checkout_status("main",1000,stage,[file],
-            _CheckoutNames([raw],map<bytes,bytes>(),false),|entry| some(0))
+            _CheckoutNames([raw],map<bytes,bytes>(),false,false),|entry| some(0))
             else { return err("raw report"); };
         test.equal(report.changes[0].code,"R ");
         test.equal(report.changes[0].previous,none::<text>());
@@ -4558,7 +4558,7 @@ fn test_git_raw_paths() -> result<unit> {
         test.equal(report.changes[1].path,none::<text>());
         let limit = 8+7+bytes.len(key);
         let some(short) = _checkout_status("main",limit,stage,[file],
-            _CheckoutNames([raw],map<bytes,bytes>(),false),|entry| some(0))
+            _CheckoutNames([raw],map<bytes,bytes>(),false,false),|entry| some(0))
             else { return err("raw budget"); };
         test.equal(list_len(short.changes),0);
         test.equal(short.truncated,true);
@@ -4627,6 +4627,42 @@ fn test_git_status_spelling() -> result<unit> {
                     "ambiguous index");
         test.expect(is_none(_visible_files(stage.tracked,set<bytes>(),true,true,b"",b"",|dir|
             some((b"",[(b"X",false,false),(b"x",false,false)])))),"ambiguous checkout");
+        ok(())
+    })
+}
+
+fn test_git_clean_preflight() -> result<unit> {
+    trials(|n| {
+        let path = encoding.bytes("file"+int_text(n));
+        let actual = encoding.bytes("File"+int_text(n));
+        let files = [_StatusFile(path,"x",0o100644,b"",0,false,false)];
+        let head = [_StatusEntry(path,"x",0o100644)];
+        let some(stage) = _staged_changes(head,files,false) else { return err("known names"); };
+        let some(added) = _staged_changes([],files,false) else { return err("addition"); };
+        let mut listing = _CheckoutNames([path],map<bytes,bytes>(),true,false);
+        test.equal(_checkout_file(files[0],listing).path,path);
+        put(listing.spelling,path,actual);
+        test.equal(_checkout_file(files[0],listing).path,actual);
+        let clean = |file| if file.path==actual { some(0) } else { none::<int>() };
+        test.equal(_checkout_clean(stage,files,listing,false,clean),some(true));
+        test.equal(_checkout_clean(stage,files,listing,true,|file| some(256)),some(false));
+        test.equal(_checkout_clean(stage,files,listing,true,|file| none()),none::<bool>());
+        test.equal(_checkout_clean(added,files,listing,true,|file| none()),some(false));
+        for flag in [true,false] {
+            let masked = [_StatusFile(path,"x",0o100644,b"",0,flag,!flag)];
+            test.equal(_checkout_clean(stage,masked,listing,true,clean),none::<bool>());
+        }
+        listing.hidden=true;
+        test.equal(_checkout_clean(stage,files,listing,false,clean),some(true));
+        test.equal(_checkout_clean(stage,files,listing,true,clean),some(false));
+        push(listing.paths,b"more");
+        test.equal(_checkout_clean(stage,files,listing,false,clean),some(false));
+        for folder in [false,true] {
+            let some(ignored) = _visible_files(stage.tracked,set<bytes>(),false,true,b"*.log",b"",|prefix|
+                some((b"",[(b"test.log",folder,false)]))) else { return err("ignored name"); };
+            test.equal(ignored.hidden,true);
+            test.equal(_checkout_clean(stage,files,ignored,true,|file| some(0)),some(false));
+        }
         ok(())
     })
 }

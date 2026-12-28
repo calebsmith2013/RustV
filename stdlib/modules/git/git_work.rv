@@ -322,11 +322,11 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
 }
 
 impl Repository {
-    // Assemble only a complete comparison. The provider handles filters,
-    // submodules and non-exact rename detection.
-    pub(super) fn checkout_report(&self, text branch, int limit, bool rename, (bool,bool,bool) policy)
-            -> option<rustv::rv_StatusReport> {
-        let root = self.workdir()?;
+    // Share validated index and checkout data. The caller decides
+    // whether to render a report or check every file without a limit.
+    fn checkout_inputs(&self, &Database<'_> odb, bool rename)
+            -> option<(rustv::RvList<rustv::rv__StatusFile>, rustv::rv__StageChanges,
+                       rustv::rv__CheckoutNames, option<(int,int)>)> {
         #[cfg(unix)]
         let stamp = self.path().join("index").metadata().ok().map(|data| {
             use std::os::unix::fs::MetadataExt;
@@ -337,8 +337,7 @@ impl Repository {
         let index = self.index_bytes().ok()?;
         let files = rustv::rv__status_index(index.clone(),
             |end| object_digest(index.as_deref().unwrap_or(&[]), end))?;
-        let odb = self.odb();
-        let head = match self.head_snapshot(&odb) {
+        let head = match self.head_snapshot(odb) {
             ok((_, root)) => rustv::rv__checkout_tree_entries(root, |oid| {
                 let tree = odb.read_object(Oid::from_bytes(&oid).ok()?).ok()?;
                 if tree.kind != ffi::GIT_OBJECT_TREE { return none(); }
@@ -349,8 +348,37 @@ impl Repository {
         };
         let staged = rustv::rv__staged_changes(head, files.clone(), rename)?;
         let visible = self.visible_files(staged.p_tracked.clone(), rustv::RvSet::new(), true)?;
+        some((files, staged, visible, stamp))
+    }
+
+    // Assemble only a complete comparison. The provider handles filters,
+    // submodules and non-exact rename detection.
+    pub(super) fn checkout_report(&self, text branch, int limit, bool rename, (bool,bool,bool) policy)
+            -> option<rustv::rv_StatusReport> {
+        let root = self.workdir()?;
+        let odb = self.odb();
+        let (files, staged, visible, stamp) = self.checkout_inputs(&odb, rename)?;
         rustv::rv__checkout_status(branch, limit, staged, files, visible,
             |file| checkout_change(&root, file, &odb, policy, stamp))
+    }
+
+    // Cleanup checks content even on a matching cached timestamp.
+    // Neither preflight may treat an incomplete scan as a clean checkout.
+    fn clean_files(&self, bool cleanup) -> option<bool> {
+        let policy = rustv::rv__status_policy(self.config().ok()?)?;
+        let root = self.workdir()?;
+        let odb = self.odb();
+        let (files, staged, visible, stamp) = self.checkout_inputs(&odb, false)?;
+        let cache = if cleanup { none() } else { stamp };
+        rustv::rv__checkout_clean(staged, files, visible, cleanup,
+            |file| checkout_change(&root, file, &odb, policy, cache))
+    }
+
+    // Fall back for attributes, submodules or a failed filesystem read.
+    pub(super) fn unchanged(&self, bool cleanup) -> result<bool, Error> {
+        if let some(clean) = self.clean_files(cleanup) { return ok(clean); }
+        let scan = if cleanup { Scan::Export } else { Scan::Update };
+        ok(self.statuses(scan)?.empty())
     }
 }
 
