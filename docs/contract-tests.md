@@ -1708,6 +1708,13 @@ python3 tools/contracts.py stdlib.stats stdlib.stats_inputs stdlib.stats_series 
 python3 tests/stages/stats_numeric.py
 ```
 
+Run `python3 tools/contracts.py stdlib.tensor stdlib.autodiff --stage 2 --from-input 0 --cases 32`
+to check the last valid tensor coordinates, the first class outside a
+table and draws on exact sampling boundaries. The [gradient
+checks](../tests/contracts/stdlib/autodiff.rv) also compare the sum of
+repeated row contributions and verify that a rejected seed shape leaves
+the recorded values usable for another backward pass.
+
 The [autodiff tests](../tests/contracts/stdlib/autodiff.rv) compare
 derivatives with finite differences and exact dot-product gradients.
 They check clipping and restore Adam checkpoints from lossless files.

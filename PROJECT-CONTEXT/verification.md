@@ -410,6 +410,12 @@ batched products, attention and padded filters. Empty tensor data lets
 the shape test distinguish the 16,777,216-element limit from one row
 over it without materializing either shape. The attention test places
 a nonfinite product above the diagonal to check masking before evaluation.
+Run `python3 tools/contracts.py stdlib.tensor stdlib.autodiff --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Keep power-of-two class counts in `test_tensor_nucleus_sampling` so the
+boundary draws are exact. In `test_autodiff_dropout` use the same seed
+on zeros and ones. A backward pass through zeros must reveal the mask
+seen in the forward pass through ones.
+
 Run `python3 tools/contracts.py stdlib.tensor stdlib.transformer --stage 2 --cases 256 --seed 1073139 --sdk-coverage --timeout 1200`.
 In `test_tensor_probability_limits`, the mean of two losses fits even
 when one difference overflows. The one-row control must reject the same

@@ -52,7 +52,35 @@ fn test_tensor_shape_and_selection() -> result<unit> {
             }
         }
     }
-    ok(())
+    trials(|n| {
+        let rows = 1+n%5;
+        let cols = 2+draw(n,0)%8;
+        let split = 1+draw(n,1)%(cols-1);
+        let source = [for i in 0..rows { tensor_samples(n,2+i*cols,cols) }];
+        let grid = t.from_rows(source)?;
+        let flat = t.reshape(grid,[rows*cols])?;
+        test.equal((t.rank(grid),t.size(flat)),(2,rows*cols));
+        let left = t.slice(grid,1,0,split)?;
+        let right = t.slice(grid,1,split,cols)?;
+        test.equal(t.concat([left,right],1)?,grid);
+        let reordered = t.gather(grid,1,[cols-1,split-1,0])?;
+        let transposed = t.permute(grid,[1,0])?;
+        test.equal(t.shape(transposed),[cols,rows]);
+        for i,row in source {
+            test.equal(t.at(flat,[i*cols+split]),some(row[split]));
+            test.equal(t.at(transposed,[split,i]),some(row[split]));
+            test.equal(t.at(reordered,[i,1]),some(row[split-1]));
+        }
+        let corner = [rows-1,cols-1];
+        let edited = t.with_value(grid,corner,99f64)?;
+        test.equal(t.at(edited,corner),some(99f64));
+        test.equal(t.at(grid,corner),some(source[rows-1][cols-1]));
+        for index in [[rows,cols-1],[rows-1,cols],[rows-1],[MAX_INT,0]] {
+            test.expect(t.at(grid,index)==none(),"read beyond tensor");
+            test.expect(is_err(t.with_value(grid,index,1f64)),"write beyond tensor");
+        }
+        ok(())
+    })
 }
 
 fn test_tensor_broadcast_and_reductions() -> result<unit> {
@@ -81,7 +109,32 @@ fn test_tensor_broadcast_and_reductions() -> result<unit> {
         !tensor_near(t.layer_norm(t.filled([2], 1e300f64)?, 1e-8f64)?, [0f64, 0f64]) {
         return err("stable normalization");
     }
-    ok(())
+    trials(|n| {
+        // Each row is constant but the rows increase strictly.
+        let rows = 1+n%7;
+        let cols = 1+draw(n,0)%7;
+        let column = t.create([rows,1],[for i in 0..rows { math.real(i+1) }])?;
+        let factors = t.filled([cols],2f64)?;
+        let table = t.multiply(column,factors)?;
+        test.equal(t.shape(table),[rows,cols]);
+        test.equal(t.divide(table,factors)?,t.broadcast(column,[rows,cols])?);
+        test.equal(t.subtract(t.add(column,factors)?,column)?,t.broadcast(factors,[rows,cols])?);
+        test.equal(t.map_values(table,|v| v/2f64)?,t.broadcast(column,[rows,cols])?);
+        test.equal(t.sum(table,0)?,t.filled([cols],math.real(rows*(rows+1)))?);
+        test.equal(t.mean(table,0)?,t.filled([cols],math.real(rows+1))?);
+        test.equal(t.maximum(table,0)?,t.filled([cols],math.real(2*rows))?);
+        test.equal(t.argmax(table,0)?,[rows-1;cols]);
+        test.equal(t.argmax(table,1)?,[0;rows]);
+        let norm = t.layer_norm(table,1e-8f64)?;
+        test.equal(norm,t.filled([rows,cols],0f64)?);
+        let probabilities = t.sum(t.softmax(table,1)?,1)?;
+        for v in t.data(probabilities) { test.close64(v,1f64,1e-13f64); }
+        for v in t.data(t.log_softmax(table,1)?) {
+            test.close64(v,-math.ln64(math.real(cols)),1e-13f64);
+        }
+        test.expect(is_err(t.mean(table,2)),"absent reduction axis");
+        ok(())
+    })
 }
 
 fn test_tensor_projection() -> result<unit> {
@@ -122,7 +175,29 @@ fn test_tensor_projection() -> result<unit> {
     if !tensor_near(t.attention(scores, keys, values, false)?, [0.25f64, 0.75f64]) {
         return err("cross attention");
     }
-    ok(())
+    trials(|n| {
+        // A permutation matrix reverses feature order for every row.
+        let rows = 1+n%6;
+        let width = 1+draw(n,0)%7;
+        let data = tensor_samples(n,1,rows*width);
+        let input = t.create([rows,width],data)?;
+        let reverse = t.create([width,width],[for i in 0..width*width {
+            if i/width+i%width==width-1 { 1f64 } else { 0f64 }
+        }])?;
+        let projected = t.matmul(input,reverse)?;
+        test.equal(t.shape(projected),[rows,width]);
+        for i in 0..rows {
+            for j in 0..width {
+                test.equal(t.at(projected,[i,j]),some(data[(i+1)*width-1-j]));
+            }
+        }
+        let zero = t.filled([rows,1],0f64)?;
+        let before = t.attention(zero,zero,input,true)?;
+        let after = t.attention(zero,zero,projected,true)?;
+        test.equal(t.matmul(before,reverse)?,after);
+        test.expect(is_err(t.matmul(input,t.filled([width+1,1],1f64)?)),"wrong contraction width");
+        ok(())
+    })
 }
 
 fn test_tensor_images() -> result<unit> {
@@ -139,7 +214,29 @@ fn test_tensor_images() -> result<unit> {
         !tensor_near(t.conv2d(patch, filter, 2, 1)?, [4f64, 6f64, 6f64, 4f64]) {
         return err("padding or stride");
     }
-    ok(())
+    trials(|n| {
+        let side = 2+n%6;
+        let pixels = t.create([1,side,side,2],[for i in 0..side*side*2 {
+            if i%2==0 { math.real(i/2) } else { -math.real(i/2) }
+        }])?;
+        let channels = t.conv2d(pixels,kernel,1,0)?;
+        test.equal(t.shape(channels),[1,side,side,2]);
+        for i,value in t.data(channels) {
+            test.equal(value,if i%2==0 { 0f64 } else { -math.real(i-1) });
+        }
+        let window = 1+draw(n,0)%side;
+        let pooled = t.max_pool2d(pixels,window,1)?;
+        let width = side-window+1;
+        test.equal(t.shape(pooled),[1,width,width,2]);
+        for i,value in t.data(pooled) {
+            let start = i/2/width*side+i/2%width;
+            let last = start+(window-1)*(side+1);
+            test.equal(value,if i%2==0 { math.real(last) } else { -math.real(start) });
+        }
+        let bad = t.reshape(pixels,[1,side,side*2,1])?;
+        test.expect(is_err(t.conv2d(bad,kernel,1,0)),"input channel mismatch");
+        ok(())
+    })
 }
 
 fn test_tensor_invalid_inputs() -> result<unit> {
@@ -582,7 +679,27 @@ fn test_tensor_token_ids() -> result<unit> {
     test.equal(t.data(t.sparse_cross_entropy(extremes,t.indices([2],[1,0])?)?),[high]);
     test.equal(t.data(t.sparse_cross_entropy(t.create([2],[high,-high])?,t.indices([],[0])?)?),[0f64]);
     test.expect(is_err(t.sparse_cross_entropy(t.create([2],[high,-high])?,scalar)),"loss overflows");
-    ok(())
+    trials(|n| {
+        let count = 1+n%11;
+        let pick = draw(n,0)%count;
+        let classes = 2+draw(n,1)%9;
+        let ids_list = [for i in 0..count { draw(n,i+2)%classes }];
+        let hits = t.indices([count],ids_list)?;
+        let scores = t.filled([count,classes],math.real(n%97))?;
+        let objective = t.sparse_cross_entropy(scores,hits)?;
+        test.equal(t.rank(objective),0);
+        test.close64(t.data(objective)[0],math.ln64(math.real(classes)),1e-12f64);
+        let rows = t.from_rows([for i in 0..classes { [math.real(i)] }])?;
+        let words = t.embedding(rows,hits)?;
+        test.equal(t.shape(words),[count,1]);
+        test.equal(t.data(words),t.data(hits));
+        let mut past = ids_list;
+        past[pick] = classes;
+        let invalid = t.indices([count],past)?;
+        test.expect(is_err(t.embedding(rows,invalid)),"first invalid row");
+        test.expect(is_err(t.sparse_cross_entropy(scores,invalid)),"first invalid class");
+        ok(())
+    })
 }
 
 fn test_tensor_nucleus_sampling() -> result<unit> {
@@ -616,7 +733,24 @@ fn test_tensor_nucleus_sampling() -> result<unit> {
         is_ok(t.sample(x,1,1f64,-1f64,[0f64,0f64])) || is_ok(t.sample(pair,2,1f64,bad,[0f64])) {
         return err("invalid temperature or shape");
     }
-    ok(())
+    trials(|n| {
+        // Equal weights and powers of two make every CDF boundary exact.
+        let width = 2<<(n%5);
+        let keep = width/2;
+        let row = t.create([width],[0f64;width])?;
+        test.equal(t.top_k(row,width)?,[for j in 0..width { j }]);
+        let edge = draw(n,0)%keep;
+        let u = math.real(edge)/math.real(keep);
+        test.equal(t.sample(row,width,0.5f64,1f64,[u])?,[edge]);
+        if edge>0 {
+            let before = u-1f64/(math.real(keep)*8f64);
+            test.equal(t.sample(row,width,0.5f64,1f64,[before])?,[edge-1]);
+        }
+        test.equal(t.sample(row,width,0.5f64,1f64,[math.from_bits64(0x3fefffffffffffff)])?,[keep-1]);
+        test.expect(is_err(t.sample(row,width,0.5f64,1f64,[1f64])),"draw at excluded endpoint");
+        test.expect(is_err(t.top_k(row,width+1)),"too many candidates");
+        ok(())
+    })
 }
 
 fn test_tensor_ranked_distributions() -> result<unit> {
