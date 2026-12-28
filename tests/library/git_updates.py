@@ -295,6 +295,22 @@ def exercise(app, work):
     git(objects, "worktree", "remove", str(sibling))
     git(objects, "branch", "-D", "logged")
 
+    # Numeric date selectors share the branch log. Use deliberately
+    # unordered timestamps so sorting by date produces the wrong answer.
+    git(objects, "branch", "timeline", seed)
+    history = objects / ".git/logs/refs/heads/timeline"
+    history.parent.mkdir(parents=True, exist_ok=True)
+    history.write_bytes("".join(
+        f"{before} {after} Fixture <f@example.test> {when} +0130\tmove\n"
+        for before, after, when in [(tip, seed, 1600000000), (seed, tip, 1500000000),
+                                     (tip, seed, 1700000000)]
+    ).encode("ascii"))
+    for when, contents in [(1400000000, b"-"), (1500000000, b"=plain"),
+                           (1600000000, b"=plain"), (1700000000, b"-")]:
+        assert read(f"timeline@{{{when}}}", "dir/é 7") == contents
+    assert read("timeline@{1500000000}~", "dir/é 7") == b"-"
+    git(objects, "branch", "-D", "timeline")
+
     # Message selectors use the provider's parser. Check the resulting
     # commit, root tree, nested directory and non-directory blob by ID.
     assert read("HEAD^{/objects}", "dir/é 7") == b"=plain"

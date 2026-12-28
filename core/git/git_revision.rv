@@ -120,8 +120,8 @@ fn _revision_refs(text name) -> list<text> {
 }
 
 // Split the last complete row before end, returning its start, new
-// object ID and the tab before the message (or the final newline).
-fn _reflog_row(bytes data, int end) -> option<(int,bytes,int)> {
+// object ID, end of identity and signed timestamp in Unix seconds.
+fn _reflog_row(bytes data, int end) -> option<(int,bytes,int,bool,int)> {
     if end==0 || end>buf.len(data) || byte_at(data,end-1)!=10 { return none(); }
     let mut start = end-1;
     while start!=0 && byte_at(data,start-1)!=10 { start-=1; }
@@ -134,24 +134,28 @@ fn _reflog_row(bytes data, int end) -> option<(int,bytes,int)> {
     let mut last = start+82;
     while last<end-1 && byte_at(data,last)!=9 { last+=1; }
     let identity = _commit_ident(start+81,last+1,b" ",|i| if i==last { 10 } else { byte_at(data,i) });
-    if is_err(identity) { return none(); }
-    some((start,id,last))
+    let ok((next,negative,seconds)) = identity else { return none(); };
+    some((start,id,last,negative,seconds))
 }
 
-// Read recent entries from the end of a complete log. Validate every
-// intervening identity before counting its row. If the provider could
-// skip a malformed entry, leave the entire lookup to that provider.
+// Numeric values above 100,000,000 select a time in the repository
+// reader. Walk in log order even when timestamps decrease. A date
+// before the entire history selects the oldest available new ID.
 fn _reflog_at(bytes data, int position) -> option<bytes> {
     let mut end = buf.len(data);
-    if end>2097152 || position>4096 || buf.contains(data,0) { return none(); }
-    for index in 0..position+1 {
-        let (start,id,last) = _reflog_row(data,end)?;
-        if index==position { return some(id); }
+    if end>2097152 || position>2147483647 || buf.contains(data,0) { return none(); }
+    let by_time = position>100000000;
+    let mut index = 0;
+    while end>0 {
+        let (start,id,last,negative,seconds) = _reflog_row(data,end)?;
+        if by_time {
+            if negative || seconds<=position || start==0 { return some(id); }
+        } else if index==position { return some(id); }
         end=start;
+        index+=1;
     }
     none()
 }
-
 
 // Previous checkouts count only moves in the checkout's HEAD log.
 // Keep the source branch name so later changes to its tip are visible.
@@ -162,7 +166,7 @@ fn _checkout_from(bytes data, int position) -> option<text> {
     let mut count = 0;
     let marker = "checkout: moving from ";
     for i in 0..4096 {
-        let (start,id,last) = _reflog_row(data,end)?;
+        let (start,id,last,_,_) = _reflog_row(data,end)?;
         let stop = end-1;
         end=start;
         if last==stop { continue; }
@@ -208,7 +212,7 @@ fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarge
     }
     let upstream = kind=="u" || kind=="upstream";
     let position = if upstream { 0 } else { utf8.parse_u64(kind)? };
-    if position>4096 { return none(); }
+    if position>2147483647 { return none(); }
     let keys = if name=="" { ["HEAD"] } else { _revision_refs(name) };
     for key in keys {
         let ok(value) = read(key) else { return none(); };

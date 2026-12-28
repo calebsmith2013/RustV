@@ -29,31 +29,34 @@ fn _commit_word(int start, int size, bytes word, fn(int) -> int read) -> bool {
     true
 }
 
-// Check the signed timestamp prefix. The provider allows a missing time
-// and ignores malformed timezone suffixes but rejects an overflowing value.
-fn _commit_seconds(mut int start, int end, fn(int) -> int read) -> bool {
+// Parse a signed Unix timestamp prefix without losing the magnitude
+// of -2^63. The timezone does not change the stored Unix seconds.
+fn _commit_seconds(mut int start, int end, fn(int) -> int read) -> option<(bool,int)> {
     while start<end {
         let c = read(start);
         if c!=32 && (c<9 || c>13) { break; }
         start+=1;
     }
-    if start==end { return false; }
+    if start==end { return none(); }
     let first = read(start);
     let last = if first==45 { 56 } else { 55 };
     if first==43 || first==45 { start+=1; }
     let mut value = 0;
-    for i in start..end {
-        let c = read(i);
-        if c<48 || c>57 { return i>start; }
-        if value>922337203685477580 || (value==922337203685477580 && c>last) { return false; }
-        value = value*10+(c-48);
+    let mut at = start;
+    while at<end {
+        let c = read(at);
+        if c<48 || c>57 { break; }
+        if value>922337203685477580 || (value==922337203685477580 && c>last) { return none(); }
+        value=value*10+(c-48);
+        at+=1;
     }
-    start<end
+    if at==start { return none(); }
+    some((first==45,value))
 }
 
 // Locate the last pair of email brackets, as names can also contain
 // brackets. Do not interpret or copy the author and committer strings.
-fn _commit_ident(int start, int size, bytes word, fn(int) -> int read) -> result<int> {
+fn _commit_ident(int start, int size, bytes word, fn(int) -> int read) -> result<(int,bool,int)> {
     let mut end = start;
     let mut left = none::<int>();
     let mut right = none::<int>();
@@ -73,10 +76,11 @@ fn _commit_ident(int start, int size, bytes word, fn(int) -> int read) -> result
     if close<=option_unwrap_or(left,end) {
         return err(_git_report(3,-1i64,prefix+"malformed e-mail"));
     }
-    if end-close>2 && !_commit_seconds(close+2,end,read) {
+    if end-close<=2 { return ok((end+1,false,0)); }
+    let some((negative,seconds)) = _commit_seconds(close+2,end,read) else {
         return err(_git_report(3,-1i64,prefix+"invalid Unix timestamp"));
-    }
-    ok(end+1)
+    };
+    ok((end+1,negative,seconds))
 }
 
 // Read the root once a typed revision lookup has already checked a
@@ -107,9 +111,10 @@ fn _commit_fields(bool commit, int size, fn(int) -> int read, bool collect)
         }
         at+=48;
     }
-    at = _commit_ident(at,size,b"author ",read)?;
-    while _commit_word(at,size,b"author ",read) {
-        at = _commit_ident(at,size,b"author ",read)?;
+    loop {
+        let (next,_,_) = _commit_ident(at,size,b"author ",read)?;
+        at=next;
+        if !_commit_word(at,size,b"author ",read) { break; }
     }
     _commit_ident(at,size,b"committer ",read)?;
     ok((root,parents))

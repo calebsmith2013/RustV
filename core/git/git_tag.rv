@@ -32,7 +32,8 @@ fn _tag_target(int size, fn(int) -> int read) -> result<(int,bytes)> {
     if at==size { return err(_tag_error("object too short")); }
     at+=1;
     if at<size && read(at)!=10 {
-        at = _commit_ident(at,size,b"tagger ",read)?;
+        let (next,_,_) = _commit_ident(at,size,b"tagger ",read)?;
+        at=next;
         if at<size && read(at)!=10 {
             while at<size-1 && (read(at)!=10 || read(at+1)!=10) { at+=1; }
             if at>=size-1 { return err(_tag_error("tag contains no message")); }

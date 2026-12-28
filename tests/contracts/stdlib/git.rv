@@ -2096,18 +2096,18 @@ fn test_commit_header_reader() -> result<unit> {
         for (sign,bound) in [("",limit-1),("+",limit-1),("-",limit)] {
             let raw = sign+int_text(n);
             let size = text.byte_len(raw);
-            test.equal(_commit_seconds(0,size,|i| {
+            test.equal(is_some(_commit_seconds(0,size,|i| {
                 test.expect(i<size,"read past the timestamp");
                 text_byte_at(raw,i)
-            }),n<=bound);
+            })),n<=bound);
             for value in [bound-1,bound,bound+1] {
                 let digits = sign+int_text(value);
-                test.equal(_commit_seconds(0,text.byte_len(digits),|i| text_byte_at(digits,i)),value<=bound);
+                test.equal(is_some(_commit_seconds(0,text.byte_len(digits),|i| text_byte_at(digits,i))),value<=bound);
             }
         }
         let seconds = if n%3==0 { "+9223372036854775807" }
             else if n%3==1 { "-9223372036854775808" } else { "-"+int_text(n%limit) };
-        test.expect(_commit_seconds(0,text.byte_len(seconds),|i| text_byte_at(seconds,i)),"valid timestamp");
+        test.expect(is_some(_commit_seconds(0,text.byte_len(seconds),|i| text_byte_at(seconds,i))),"valid timestamp");
         let hash = text.repeat("0",40-text.byte_len(int_text(n)))+int_text(n);
         let other = encoding.unhex(hash)?;
         let author = "author A <b> <x> "+seconds+" +0200\n";
@@ -2119,7 +2119,8 @@ fn test_commit_header_reader() -> result<unit> {
         };
         test.equal(_commit_oid(5,size,read),some(id));
         test.expect(_commit_word(0,size,b"tree ",read),"stored tree field");
-        test.equal(_commit_ident(142,size,b"author ",read)?,142+text.byte_len(author));
+        let (after,_,_) = _commit_ident(142,size,b"author ",read)?;
+        test.equal(after,142+text.byte_len(author));
         test.equal(_commit_root(true,size,|i| {
             test.expect(i<46,"typed revision read past the tree field");
             byte_at(data,i)
@@ -3991,6 +3992,45 @@ fn test_git_described_id() -> result<unit> {
     })
 }
 
+fn test_git_timestamp_selection() -> result<unit> {
+    trials(|n| {
+        let a = text.repeat("1a",20);
+        let b = text.repeat("2b",20);
+        let c = text.repeat("3c",20);
+        let ida = encoding.unhex(a)?;
+        let idb = encoding.unhex(b)?;
+        let idc = encoding.unhex(c)?;
+        let tick = 1400000000+n%100000;
+        let row = |before,after,when| before+" "+after+" A > B <a@b> "+when+" -0315\tentry\n";
+        let entry = row(a,b,int_text(tick));
+        let log = encoding.bytes(row(c,a,int_text(tick+9))+entry+row(b,c,int_text(tick+2)));
+        test.equal(_reflog_at(log,tick),some(idb));
+        test.equal(_reflog_at(log,tick+2),some(idc));
+        test.equal(_reflog_at(log,tick+1),some(idb));
+        test.equal(_reflog_at(log,tick-1),some(ida));
+        test.equal(_reflog_at(log,100000000),none::<bytes>());
+        test.equal(_reflog_at(log,100000001),some(ida));
+        test.equal(_reflog_at(log,2147483647),some(idc));
+        test.equal(_reflog_at(log,2147483648),none::<bytes>());
+        test.equal(_reflog_at(b"",tick),none::<bytes>());
+        let negative = encoding.bytes(entry+row(b,c,"-9223372036854775808"));
+        test.equal(_reflog_at(negative,tick),some(idc));
+        let mask = encoding.bytes(entry+row(b,c,"+9223372036854775807"));
+        test.equal(_reflog_at(mask,tick),some(idb));
+        let missing = encoding.bytes(entry+b+" "+c+" A <a@b>\n");
+        test.equal(_reflog_at(missing,tick),some(idc));
+        test.equal(_reflog_at(encoding.bytes(entry+row(b,c,"+")),tick),none::<bytes>());
+        let current = |key| ok(some(("refs/heads/main",_RefTarget(idc,none()))));
+        let history = |key| some(if key=="HEAD" { negative } else { log });
+        let selector = "@{"+int_text(tick)+"}^";
+        test.equal(_revision_selector("HEAD"+selector,current,|s| none(),history),some(c+"^"));
+        test.equal(_revision_selector(selector,current,|s| none(),history),some(b+"^"));
+        test.equal(_revision_selector("main"+selector,current,|s| none(),history),some(b+"^"));
+        test.equal(_revision_selector("main@{2147483648}",current,|s| none(),history),none::<text>());
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
@@ -4299,10 +4339,11 @@ fn test_git_checkout_from() -> result<unit> {
         let move = |name| line+"\tcheckout: moving from "+name+" to main\n";
         let extra = line+"\n"+line+"\tcommit: unrelated\n";
         let log = encoding.bytes(move(a)+extra+move(branch)+extra);
-        let some((at,id,last)) = _reflog_row(log,bytes.len(log)) else { return err("valid row"); };
+        let some((at,id,last,negative,timestamp)) = _reflog_row(log,bytes.len(log)) else { return err("valid row"); };
         test.equal(id,idb);
         test.equal(log[at..last],encoding.bytes(line));
-        test.equal(_reflog_row(log,bytes.len(log)+1),none::<(int,bytes,int)>());
+        test.equal((negative,timestamp),(false,n%9223372036854775808));
+        test.equal(_reflog_row(log,bytes.len(log)+1),none::<(int,bytes,int,bool,int)>());
         test.equal(_checkout_from(log,0),none::<text>());
         test.equal(_checkout_from(log,1),some(branch));
         test.equal(_checkout_from(log,2),some(a));
