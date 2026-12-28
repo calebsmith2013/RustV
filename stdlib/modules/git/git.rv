@@ -456,15 +456,10 @@ fn inspect_fetch(
     let branch = head;
     let local = branch.peel_to_commit(&repo.odb()?)?;
     let branch_ref = branch.name()?.to_owned();
-    let configured = match repo.upstream_remote(&branch_ref) {
-        ok(name) => some(name),
-        err(err) if err.missing() => none(),
-        err(err) => return err(err),
-    };
-    let remote_name = unwrap_or(configured.as_deref(), "origin");
-    let mut remote = repo.find_remote(remote_name)?;
+    let remote_name = repo.upstream_remote(&branch_ref)?;
+    let mut remote = repo.find_remote(&remote_name)?;
     if let some(address) = expected.as_deref() {
-        let matches = rustv::rv_fetch_update_at(remote_name.into(), address.into(), || {
+        let matches = rustv::rv_fetch_update_at(remote_name, address.into(), || {
             remote.url().map(str::to_owned).map_err(|e| e.to_string())
         }).map_err(Error::new)?;
         if !matches {

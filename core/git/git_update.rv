@@ -27,6 +27,24 @@ fn update_status(bool pinned, mut fn(_Inspect) -> result<bool> inspect) -> resul
     ok("ready")
 }
 
+// Config subsections keep the spelling of the local branch, including
+// case, dots and slashes. Never shorten a remote-tracking name here.
+fn _branch_key(text branch, text setting) -> result<text> {
+    let some(name) = utf8.strip_prefix(branch,"refs/heads/") else { return err("expected a local branch"); };
+    if name=="" { return err("missing local branch name"); }
+    ok("branch."+name+"."+setting)
+}
+
+// An absent or empty setting selects the ordinary origin. An error
+// reading the configuration must stop the fetch, even without a pin.
+fn _fetch_remote(text branch, fn(text) -> result<option<text>> read) -> result<text> {
+    let key = _branch_key(branch,"remote")?;
+    if let some(value) = read(key)? {
+        if value!="" { return ok(value); }
+    }
+    ok("origin")
+}
+
 // A branch can be configured to fetch from another remote. A pinned
 // update only fetches from origin, even if the other URL happens to match.
 fn fetch_update_at(text remote, text expected, fn() -> result<text> address) -> result<bool> {

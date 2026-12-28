@@ -48,11 +48,7 @@ fn branch_line(&Repository repo) -> result<text, Error> {
 fn worktree_report(&Repository repo, int limit) -> result<StatusReport, Error> {
     let branch = branch_line(repo)?;
     let config = repo.config()?;
-    let configured = config
-        .get_string("status.renames")
-        .or_else(|_| config.get_string("diff.renames"))
-        .ok();
-    let rename = rustv::rv__detect_renames(configured);
+    let rename = rustv::rv__status_renames(|key| config.get_string(&key).ok());
     let status = repo.statuses(Scan::Report(rename))?;
     // Budget original bytes, including paths that cannot be converted to text.
     let count = status.count() as int;

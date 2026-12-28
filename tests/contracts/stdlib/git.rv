@@ -2963,3 +2963,48 @@ fn test_git_pack_abbreviation() -> result<unit> {
         ok(())
     })
 }
+
+
+fn test_git_fetch_remote() -> result<unit> {
+    trials(|n| {
+        let part = "Build."+int_text(n)+"/年";
+        let branch = "refs/heads/"+part;
+        test.equal(_branch_key(branch,"merge"),ok("branch."+part+".merge"));
+        for invalid in ["HEAD","refs/heads/","refs/remotes/origin/"+part] {
+            test.expect(is_err(_branch_key(invalid,"remote")),"accepted nonlocal branch");
+            test.expect(is_err(_fetch_remote(invalid,|key| ok(none()))),"fetched from a nonlocal branch");
+        }
+        for value in [".","origin","fork","Mirror-"+int_text(n)] {
+            test.equal(_fetch_remote(branch,|key| {
+                test.equal(key,"branch."+part+".remote");
+                ok(some(value))
+            }),ok(value));
+        }
+        test.equal(_fetch_remote(branch,|key| ok(none())),ok("origin"));
+        test.equal(_fetch_remote(branch,|key| ok(some(""))),ok("origin"));
+        test.equal(_fetch_remote(branch,|key| err("denied")),err("denied"));
+        ok(())
+    })
+}
+
+fn test_git_rename_settings() -> result<unit> {
+    trials(|n| {
+        let active = n%2==0;
+        let setting = if active { "copies" } else { "OFF" };
+        let mut keys = list<text>();
+        let first = _status_renames(|key| {
+            push(keys,key);
+            some(setting)
+        });
+        test.equal((first,keys),(active,["status.renames"]));
+        let mut seen = list<text>();
+        let second = _status_renames(|key| {
+            push(seen,key);
+            if key=="diff.renames" { return some(setting); }
+            none()
+        });
+        test.equal((second,seen),(active,["status.renames","diff.renames"]));
+        test.expect(_status_renames(|key| none()),"default rename detection disabled");
+        ok(())
+    })
+}

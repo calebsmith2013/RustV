@@ -59,11 +59,16 @@ impl Repository {
         self.find_reference(self.upstream_name(branch)?)
     }
 
-    // Fetch from the exact configured remote or report a missing upstream.
+    // Query the merged repository configuration on each new fetch.
     pub(super) fn upstream_remote(&self, &str branch) -> result<text, Error> {
-        let branch = string(branch)?;
-        let value = read_buffer(|out| unsafe { ffi::git_branch_upstream_remote(out, self.raw, branch.as_ptr()) })?;
-        String::from_utf8(value).map_err(|e| Error::new(e.utf8_error().to_string()))
+        let config = self.config()?;
+        rustv::rv__fetch_remote(branch.to_owned(), |key| {
+            match config.get_string(&key) {
+                ok(value) => ok(some(value)),
+                err(issue) if issue.missing() => ok(none()),
+                err(issue) => err(issue.to_string()),
+            }
+        }).map_err(Error::new)
     }
 
     // Snapshot the two override tables once per graph traversal. As in the

@@ -285,9 +285,6 @@ const _: () = {
 unsafe extern "C" {
     // Write the full upstream reference name to a buffer.
     pub fn git_branch_upstream_name(*mut git_buf out, *mut git_repository repo, *const c_char refname) -> c_int;
-    // Write the configured upstream remote to a buffer.
-    pub fn git_branch_upstream_remote(*mut git_buf buf, *mut git_repository repo,
-        *const c_char refname) -> c_int;
     // Release an engine-allocated buffer and reset its fields.
     pub fn git_buf_dispose(*mut git_buf buffer);
     // Initialize a complete checkout configuration for the requested version.

@@ -39,6 +39,13 @@ fn _tracking_line(text branch, option<bytes> upstream,
     ok(_branch_line(branch,name,distance(name)?))
 }
 
+// A status-specific rule takes precedence over the diff setting.
+// Query the fallback only when no usable override was returned.
+fn _status_renames(mut fn(text) -> option<text> read) -> bool {
+    if let some(value) = read("status.renames") { return _detect_renames(some(value)); }
+    _detect_renames(read("diff.renames"))
+}
+
 // Interpret the rename detection setting, defaulting to enabled.
 fn _detect_renames(option<text> configured) -> bool {
     let some(setting) = configured else { return true; };
