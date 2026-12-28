@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile-time integer dimensions do not add an obligation to the
+// enclosing record when sending a value to another task.
+fn dimension_bounds() -> list<text> { ["send","ord","hash","integer"] }
+
+// Keep declared constraints in source order. Dimensions always have
+// the built-in integer constraints regardless of their declaration site.
+fn parameter_bounds(int index, list<int> lengths, list<(int,text)> bounds) -> list<text> {
+    if list_contains(lengths,index) { return dimension_bounds(); }
+    let mut result_bounds = list<text>();
+    for (slot,name) in bounds {
+        if slot==index { push(result_bounds,name); }
+    }
+    result_bounds
+}

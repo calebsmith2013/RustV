@@ -11,7 +11,7 @@ with TemporaryDirectory(prefix="RustV symbol scan ") as temp:
     work = Path(temp)
     source = work / "symbols.rv"
     indexer = "\n".join((ROOT / "compiler" / name).read_text(encoding="utf-8")
-                        for name in ("generics.rv", "symbols.rv"))
+                        for name in ("generics.rv", "parameter_bounds.rv", "symbols.rv"))
     source.write_text(indexer + """
 fn main() -> result<unit> {
     let words = [

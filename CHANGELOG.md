@@ -523,6 +523,8 @@
 
 ### Fixed
 
+- The [standalone symbol scan](tests/stages/symbols.py) builds with the shared generic parameter checks on all three compiler stages.
+
 - The [standalone Lantern and developer SDKs](docs/toolchain.md#combine-lantern-and-the-linux-developer-sdk) build again after the native translator switched to token offsets. The project importer recognizes top-level `use native` and `export fn` declarations across comments and Unicode text.
 
 - The [GLB tests](tests/contracts/stdlib/glb.rv) now compile in a batch with the hash reader. The language and compiler tests check when a local callback needs parentheses to distinguish it from a declared function.
