@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_tree_options() -> result<unit> {
+    trials(|n| {
+        let name = "sample"+int_text(n);
+        test.equal(tree_options([name,"--json","--locked"]),ok((false,true,[0,2])));
+        test.equal(tree_options([]),ok((false,false,list<int>())));
+        test.equal(tree_options(["--package",name,"--workspace"]),ok((true,false,[0,1,2])));
+        test.equal(tree_options(["--json","--workspace","--locked"]),ok((true,true,[1,2])));
+        for flags in [["--"],["--json","--json"],[name,"-bad"],["--package",name]] {
+            test.equal(tree_options(flags),err(TREE_USAGE));
+        }
+        ok(())
+    })
+}
+
+fn test_tree_paths() -> result<unit> {
+    trials(|n| {
+        let leaf = "lib "+int_text(n);
+        let location = |i| ok([".",leaf,"../shared"][i]);
+        let children = |i| {
+            if i==0 { return [("a",1),("last",2)]; }
+            if i==1 { return [("b",2)]; }
+            list<(text,int)>()
+        };
+        let view = project_tree("demo",false,location,children,|s| s)?;
+        test.equal(view,"demo (.)\n  a ("+leaf+")\n    b (../shared)\n  last (../shared) (*)");
+        let quote = |s| "\""+s+"\"";
+        let machine = project_tree("demo",true,location,children,quote)?;
+        let want = "{\"name\":\"demo\",\"path\":\".\",\"edges\":["+
+            "{\"from\":\".\",\"alias\":\"a\",\"path\":"+quote(leaf)+"},"+
+            "{\"from\":"+quote(leaf)+",\"alias\":\"b\",\"path\":\"../shared\"},"+
+            "{\"from\":\".\",\"alias\":\"last\",\"path\":\"../shared\"}]}";
+        test.equal(machine,want);
+        test.equal(project_tree(leaf,false,|i| ok("."),|i| list<(text,int)>(),quote),ok(leaf+" (.)"));
+        test.equal(project_tree(leaf,true,|i| err("root"),children,quote),err("root"));
+        test.equal(project_tree(leaf,false,|i| {
+            if i==2 { return err("leaf"); }
+            ok(".")
+        },children,quote),err("leaf"));
+        ok(())
+    })
+}
+
+fn test_tree_output() -> result<unit> {
+    trials(|n| {
+        let row = int_text(n);
+        test.equal(tree_output([row,row],false),row+"\n"+row);
+        test.equal(tree_output([row,row],true),"{\"packages\":["+row+","+row+"]}");
+        test.equal(tree_output([],true),"{\"packages\":[]}");
+        ok(())
+    })
+}

@@ -1014,6 +1014,12 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/project_tree.rv` formats the dependency tree using canonical
+unit indices. The host supplies each ordered edge group and converts
+native paths relative to the project or workspace root on demand.
+Revisiting a target emits the alias but never repeats its descendants.
+Check text, JSON and relocation with `tests/compiler/workspaces.py`.
+
 `compiler/project_inputs.rv` selects explicit files or a single project
 after removing a trailing build output pair. Preserve native operands by
 index. The host resolves paths and verifies the selected lock. It also

@@ -81,6 +81,12 @@ with TemporaryDirectory(prefix="RustV workspace ") as tmp:
         assert tree == {"packages": [{"name": "editor", "path": "app", "edges": expected}]}, tree
         tree = run("tree", app, driver=driver).stdout
         assert tree.startswith("editor (.)\n") and "    math (../lib/math tools) (*)\n" in tree, tree
+        run("tree", "--json", "--json", app, error="usage: rustv tree", driver=driver)
+        run("tree", "--unknown", app, error="usage: rustv tree", driver=driver)
+        report = run("tree", "--json", "--workspace", driver=driver).stdout
+        packages = json.loads(report)["packages"]
+        assert [package["name"] for package in packages] == ["math", "editor", "model"]
+        assert packages[1]["edges"] == expected
         run("lock", "--workspace", driver=driver)
         run("lock", "--check", "--workspace", driver=driver)
         assert not (root / "RustV.lock").exists()

@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+const TREE_USAGE: text = "usage: rustv tree [--json] [--locked] [--workspace [--package NAME]] [PROJECT]";
+
+// The workspace parser owns its switches and package operands. For a
+// single project only a lock switch can remain after consuming --json.
+fn tree_options(list<text> flags) -> result<(bool,bool,list<int>)> {
+    let all = [for i in 0..list_len(flags) { i }];
+    let (paths,json) = _check_switch(flags,all,"--json");
+    for i in paths {
+        if flags[i]=="--workspace" { return ok((true,json,paths)); }
+    }
+    for i in paths {
+        if flags[i]!="--locked" && utf8.starts_with(flags[i],"-") { return err(TREE_USAGE); }
+    }
+    ok((false,json,paths))
+}
+
+// Traverse the ordered edges depth first. A shared dependency is listed
+// for every alias but its children appear only on the first visit. Node
+// indices preserve native identity independently of the displayed path.
+fn project_tree(text name, bool json, fn(int) -> result<text> path,
+                fn(int) -> list<(text,int)> children, fn(text) -> text quote) -> result<text> {
+    let root = path(0)?;
+    let mut rows = list<text>();
+    if !json { push(rows,name+" ("+root+")"); }
+    let mut seen = set<int>();
+    let mut stack = [(children(0),root,0,1)];
+    while let some((edges,origin,at,depth)) = list_pop(stack) {
+        if at==list_len(edges) { continue; }
+        let (alias,target) = edges[at];
+        let label = path(target)?;
+        let first = set_insert(seen,target);
+        if json {
+            push(rows,"{\"from\":"+quote(origin)+",\"alias\":"+quote(alias)+",\"path\":"+quote(label)+"}");
+        } else {
+            let suffix = if first { "" } else { " (*)" };
+            push(rows,utf8.repeat("  ",depth)+alias+" ("+label+")"+suffix);
+        }
+        push(stack,(edges,origin,at+1,depth));
+        if first {
+            push(stack,(children(target),label,0,depth+1));
+        }
+    }
+    if !json { return ok(text_join(rows,"\n")); }
+    ok("{\"name\":"+quote(name)+",\"path\":"+quote(root)+",\"edges\":["+text_join(rows,",")+"]}")
+}
+
+// Keep workspace order in both machine-readable and terminal output.
+fn tree_output(list<text> entries, bool json) -> text {
+    if json { return "{\"packages\":["+text_join(entries,",")+"]}"; }
+    text_join(entries,"\n")
+}
