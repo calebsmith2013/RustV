@@ -172,6 +172,69 @@ fn test_lab_provenance() -> result<unit> {
     ok(())
 }
 
+// The domain count comes from the reviewed finite loops. A trial hit on
+// another function, even in the same suite, must never verify a domain.
+fn test_lab_finite_domains() -> result<unit> {
+    let domains = finite_domains();
+    let mut names = list<text>();
+    let mut cases = list<text>();
+    let mut reviews = list<Rule>();
+    let mut sites = map<text,list<CaseSite>>();
+    let mut results = map<text,Check>();
+    for domain in domains {
+        push(cases,domain.check);
+        for target in domain.targets { push(names,target); }
+        let links = [for target in domain.targets { CaseSite(target,1,none()) }];
+        put(sites,domain.check,links);
+        push(reviews,Rule("Input","stdlib.finite",domain.check,domain.targets,domain.label));
+        put(results,domain.check,Check(true,none(),"",some(domain.targets),some(3),some(domain.targets),none()));
+    }
+    let file = "tests/contracts/stdlib/finite.rv";
+    let plan = Suite("stdlib.finite",file,cases,names,none(),none(),none(),some(cases),some(sites),none());
+    let mut catalog = json.decode::<Report>("{\"suites\":[],\"stdlib\":7,\"compiler\":0,\"missing\":[],\"stage\":2,\"seed\":\"42\",\"trials\":1}")?;
+    catalog.source_id = some(text.repeat("a",64));
+    catalog.file_ids = some(map[file => text.repeat("b",64)]);
+    catalog.boundary_inputs = some(["0","1"]);
+    catalog.suites = [plan];
+    let mut run = plan;
+    run.passed = some(true);
+    run.results = some(results);
+    let mut shown = catalog;
+    shown.suites = [run];
+    shown.seconds = some(1.0f64);
+    test.equal(verify_domains(catalog,shown,reviews),ok(163984));
+    test.expect(is_err(verify_domains(catalog,catalog,reviews)),"empty catalog");
+    test.expect(is_err(verify_domains(catalog,shown,reviews[1..])),"missing review");
+    let mut altered = reviews;
+    altered[0] = Rule("Input","stdlib.finite",cases[0],[names[0]],"incomplete");
+    test.expect(is_err(verify_domains(catalog,shown,altered)),"dropped target");
+    let mut older = shown;
+    older.source_id = some(text.repeat("c",64));
+    test.expect(is_err(verify_domains(catalog,older,reviews)),"changed source");
+    older = shown;
+    older.file_ids = none();
+    test.expect(is_err(verify_domains(catalog,older,reviews)),"unknown source files");
+    older = shown;
+    older.suites = [run,run];
+    test.expect(is_err(verify_domains(catalog,older,reviews)),"duplicate results");
+    let targets = domains[0].targets;
+    for invalid in [
+        Check(false,none(),"bad pair",some(targets),some(3),some(targets),none()),
+        Check(true,none(),"",some(targets),some(2),some(targets),none()),
+        Check(true,none(),"",some(targets),some(3),none(),none()),
+        Check(true,none(),"",some(targets),some(3),some(domains[1].targets),none())
+    ] {
+        let mut missed = results;
+        put(missed,cases[0],invalid);
+        let mut damaged = run;
+        damaged.results = some(missed);
+        older = shown;
+        older.suites = [damaged];
+        test.expect(is_err(verify_domains(catalog,older,reviews)),"unsound domain credit");
+    }
+    ok(())
+}
+
 // A second property covers both functions. A hit there cannot satisfy
 // the first property, even when every test has passed.
 fn test_lab_check_verification() -> result<unit> {

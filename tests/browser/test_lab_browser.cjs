@@ -581,8 +581,12 @@ async function testCoverage(page) {
     await page.setViewportSize({width: 320, height: 740});
     await page.goto(pathToFileURL("sampled.html").href);
     await inspect(page, "bytes.len");
-    assert.equal(await page.locator("#function-suites li").count(), 1);
-    assert.equal(await page.textContent("#function-suites .trial"), "Failed · Input trials");
+    const bytes = page.locator("#function-suites section").filter({has: page.locator(".visit", {hasText: "stdlib.bytes"})});
+    const finite = page.locator("#function-suites section").filter({has: page.locator(".visit", {hasText: "stdlib.finite"})});
+    assert.equal(await bytes.locator("li").count(), 1);
+    assert.equal(await bytes.locator(".trial").textContent(), "Failed · Input trials");
+    assert.equal(await finite.locator(".unmeasured").textContent(), "Source only");
+    assert.match(await finite.locator("li").textContent(), /test_finite_exception_pairs/);
     await page.click("#function-tests form button");
     await inspect(page, sampleHelper);
     assert.equal(await page.textContent("#function-suites .outside"), "Failed · Outside trials");
@@ -709,10 +713,16 @@ async function testCoverage(page) {
     assert.equal(await missed.count(), 0);
     await page.goto(pathToFileURL("linked.html").href);
     await inspect(page, "bytes.len");
-    assert.match(await page.textContent("#function-summary"), /2 tests reference it · 1 matched during trials/);
-    assert.equal(await page.textContent("#function-suites .unmeasured"), "Source only");
-    assert.equal(await page.textContent("#function-suites .trial"), "Failed · Input trials");
-    assert.deepEqual(await page.locator("#function-suites .site-location").allTextContents(),
+    // The bytes fixture names two sites. Other source suites can register
+    // references independently of the selected report.
+    const references = await page.locator("#function-suites .site-location").count();
+    assert.ok(references >= 3);
+    assert.ok((await page.textContent("#function-summary")).includes(
+        references + " tests reference it · 1 matched during trials"));
+    assert.equal(await bytes.locator(".unmeasured").textContent(), "Source only");
+    assert.equal(await bytes.locator(".trial").textContent(), "Failed · Input trials");
+    assert.equal(await finite.locator(".unmeasured").textContent(), "Source only");
+    assert.deepEqual(await bytes.locator(".site-location").allTextContents(),
                      ["tests/contracts/stdlib/bytes.rv:18", "tests/contracts/stdlib/bytes.rv:56 · via helper<'&>"]);
     for (const width of [1280, 390, 320]) {
         await page.setViewportSize({width, height: 640});
@@ -978,6 +988,10 @@ async function testPaths(page) {
     await page.click(".path-row:visible .lookup");
     assert.equal(await page.textContent("#function-name"), "bytes.len");
     assert.match(await page.textContent("#function-suites .path-info"), /core\/bytes\.rv:8/);
+    // The SDK fixture measures one function. Cross-check the file actions
+    // against its suite list, including callers outside the bytes suite.
+    const byteSuites = (await page.locator("#function-suites .visit").allTextContents()).sort();
+    assert.ok(byteSuites.includes("stdlib.bytes") && byteSuites.includes("stdlib.finite"));
     await page.keyboard.press("Escape");
     await page.click(".copy:visible");
     assert.match(await page.evaluate(() => window.copied), / --sdk-coverage /);
@@ -986,21 +1000,25 @@ async function testPaths(page) {
     await page.click("#sdk-path-coverage .visit-file");
     assert.equal(await page.textContent("#path-count"), "0 of 1");
     assert.equal(await page.inputValue("#sdk-path-search"), "");
-    assert.equal(await page.textContent("#sdk-path-coverage .file-links"), "1 related suite");
+    assert.equal(await page.textContent("#sdk-path-coverage .file-links"), byteSuites.length + " related suites");
     await page.fill("#sdk-path-search", "missing");
     assert.ok(await page.isHidden("#sdk-path-file-copy"));
     assert.ok(await page.isVisible("#sdk-path-coverage .clear-file"));
     assert.ok(await page.isHidden("#path-file-copy"));
     await page.fill("#sdk-path-search", "bytes.len");
-    assert.equal(await page.textContent("#sdk-path-coverage .file-links"), "1 related suite for filtered functions");
+    assert.equal(await page.textContent("#sdk-path-coverage .file-links"),
+                 byteSuites.length + " related suites for filtered functions");
     await page.evaluate(() => { window.copied = ""; });
     await page.click("#sdk-path-file-copy");
     const fileCommand = await page.evaluate(() => window.copied);
-    assert.match(fileCommand, /^python3 tools\/contracts\.py stdlib\.bytes --/);
+    const selected = fileCommand.match(/^python3 tools\/contracts\.py (.+?) --/);
+    assert.deepEqual(selected[1].split(" ").sort(), byteSuites);
     assert.match(fileCommand, / --sdk-coverage /);
     assert.ok(await page.isHidden("#deselect"));
     await page.click("#sdk-path-file-add");
-    assert.equal(await page.textContent("#start span"), "Run selected (1)");
+    assert.equal(await page.textContent("#start span"), "Run selected (" + byteSuites.length + ")");
+    assert.deepEqual(await page.locator("tr[data-name] input:checked").evaluateAll(boxes =>
+        boxes.map(box => box.closest("tr").dataset.name).sort()), byteSuites);
     await page.click("#deselect");
 
     await page.goto(pathToFileURL("direct.html").href);
@@ -1220,10 +1238,22 @@ async function testLive(page, errors, browser) {
     assert.match(await page.textContent("#function-suites"), /Archived/);
     await page.keyboard.press("Escape");
     await inspect(page, "bytes.len");
-    assert.equal(await page.textContent("#function-count"), "1 runnable suite");
+    const related = await page.locator("#function-suites .visit").evaluateAll(buttons => {
+        const live = new Set(Array.from(document.querySelectorAll("tr[data-name] input"),
+            box => box.closest("tr").dataset.name));
+        return buttons.map(button => button.textContent).filter(name => live.has(name)).sort();
+    });
+    assert.ok(related.includes("stdlib.replacement") && related.includes("stdlib.finite"));
+    assert.equal(await page.textContent("#function-count"), related.length + " runnable suites");
     await page.click("#select-related");
-    assert.equal(await page.textContent("#start span"), "Run selected (1)");
-    assert.ok(await page.isChecked('tr[data-name="stdlib.replacement"] input'));
+    assert.equal(await page.textContent("#start span"), "Run selected (" + related.length + ")");
+    assert.deepEqual(await page.locator("tr[data-name] input:checked").evaluateAll(boxes =>
+        boxes.map(box => box.closest("tr").dataset.name).sort()), related);
+    // Pin the selection used by the refresh test independently of the
+    // number of other suites that use bytes.len in the current tree.
+    await page.click("#deselect");
+    await page.fill("#search-box", "stdlib.replacement");
+    await page.check('tr[data-name="stdlib.replacement"] input');
 
     // Change discovery while an archived run and a non-default comparison
     // are open. Only one of the two selected suites remains available.

@@ -118,6 +118,7 @@ fn verify_catalog(Report catalog, text manifest) -> result<text> {
     let rules = checked_rules(manifest)?;
     let planned = map[for suite in catalog.suites { (suite.name, suite) }];
     if map_len(planned) != list_len(catalog.suites) { return err("Duplicate suite name."); }
+    if let some(plan) = map_get(planned,"stdlib.finite") { domain_rules(plan,rules)?; }
     let mut required = set<text>();
     for scope in ["stdlib", "compiler", "kernel", "lantern"] {
         let (area, prefix, names) = check_inventory(scope, catalog, catalog)?;
@@ -551,6 +552,12 @@ fn verify_full(Report catalog, Report report, text manifest) -> result<(text,lis
     for count in counts { inputs += count; }
     let summary = f"Stage {report.stage}  {total} tests passed, {inputs} property inputs";
     let mut lines = [summary,checked];
+    for suite in catalog.suites {
+        if suite.name == "stdlib.finite" {
+            let combinations = verify_domains(catalog,report,checked_rules(manifest)?)?;
+            push(lines,f"stdlib.finite  {combinations} combinations passed");
+        }
+    }
     for item in [report.winhttp,report.android_http] {
         let some(kit) = item else { continue; };
         if let some(run) = kit.proof {

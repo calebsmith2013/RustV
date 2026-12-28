@@ -960,6 +960,55 @@ fn requirement_actions(Report report, FullCheck check) -> text {
     "<div class='review-actions'>" + text_join(actions,"") + "</div>"
 }
 
+// Show bounds alongside results so the reader can tell which inputs
+// were enumerated and which properties were exercised by generated trials.
+fn domain_panel(Report catalog, Report shown, list<Rule> rules) -> text {
+    let known = [for item in catalog.suites if item.name == "stdlib.finite" { item }];
+    if list_len(known) == 0 { return ""; }
+    let mut label = "Awaiting a measured run";
+    let guidance = "Run stdlib.finite with “Measure standard library and Lantern execution” enabled.";
+    let mut detail = guidance;
+    let mut tone = "pending";
+    if is_some(shown.seconds) {
+        match verify_domains(catalog,shown,rules) {
+            ok(count) {
+                tone = "passed";
+                label = f"{count} combinations passed";
+                detail = "The current suite completed every loop. Separate input trials reached every listed function.";
+            }
+            err(reason) {
+                label = "Unverified";
+                detail = reason;
+                if evidence_source(catalog,shown) != "current" {
+                    detail = "The report must match the current sources. " + guidance;
+                } else if text_contains(reason,"no trial measurements") || !is_some(shown.library) {
+                    detail = "This run has no measurement for one or more checks. " + guidance;
+                }
+                for suite in shown.suites {
+                    if suite.name == "stdlib.finite" && suite.passed == some(false) &&
+                       evidence_source(catalog,shown) == "current" {
+                        tone = "failed";
+                        label = "Suite failed";
+                        detail = "Open stdlib.finite to inspect the failing case.";
+                    }
+                }
+            }
+        }
+    }
+    let mut out = ["<details id='finite-domains'><summary>Exhaustive checks" +
+        f"<span class='{tone}'>{label}</span></summary>",
+        "<p>" + escape(detail) + "</p><ul>"];
+    for domain in finite_domains() {
+        push(out,f"<li><header><strong>{escape(domain.label)}</strong><b>{domain.size}</b></header>" +
+            "<p>" + escape(domain.extent) + "</p><div class='chips'>");
+        for name in domain.targets { push(out,function_chip(name,false)); }
+        push(out,"</div></li>");
+    }
+    push(out,"</ul><footer><button class='batch-suite' data-suite='stdlib.finite'>Open stdlib.finite</button>" +
+        "<span>Counts cover these finite inputs only. Generated trials are reported separately.</span></footer></details>");
+    text_join(out,"")
+}
+
 fn render(Report catalog, list<Report> history, int index, option<Report> baseline, option<int> session,
           ApiSources api, list<Rule> rules) -> text {
     let shown = option_unwrap_or(list_get(history,index),catalog);
@@ -1002,6 +1051,7 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
     push(out,directory_data(directory_view));
     push(out,"</div>" + source_notice(catalog,shown,reports) + metrics(catalog,shown,directory_view));
     push(out,area_progress(directory_view));
+    push(out,domain_panel(catalog,shown,rules));
     push(out,preview_inputs(catalog,shown));
     push(out,batch_times(shown));
     if let some(check) = shown.full_check {

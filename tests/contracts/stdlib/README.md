@@ -4,6 +4,10 @@ Look up the import in [the API index](../../../docs/api/README.md)
 and find its suite with `python3 tools/contracts.py --list`. A large
 module can have several suites for distinct protocols or input types.
 
+Run [finite.rv](finite.rv) to check every input within four declared
+domains, including all ordered pairs of bytes. The [verification guide](../../../docs/contract-tests.md#verify-exhaustive-checks)
+explains how to record measurements separately from the loop counts.
+
 Use `python3 tools/contracts.py stdlib.replay_dispatch --stage 2` to run
 [standalone timer and scheduler checks](replay_dispatch.rv) with generated
 queue lengths and deadlines, including waits spanning days of virtual time.

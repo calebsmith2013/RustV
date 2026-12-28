@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// These are the exact loops in tests/contracts/stdlib/finite.rv. The count
+// describes the declared domain. It never comes from random trial counts.
+struct Domain(text check, text label, text extent, int size, list<text> targets);
+
+fn finite_domains() -> list<Domain> {
+    [
+        Domain("test_finite_utf8_pairs","Two-byte UTF-8",
+               "Every byte pair, including controls and noncanonical encodings.",
+               256*256,["bytes.valid_utf8","bytes.plain_utf8"]),
+        Domain("test_finite_exception_pairs","Modbus exceptions",
+               "Every pair of function and exception bytes, including zero.",
+               256*256,["modbus.exception"]),
+        Domain("test_finite_hit_order","Overlapping controls",
+               "Two ordered rectangles on a 5 × 5 grid. Origins run from 0 to 2 and each side spans 1 or 2 pixels.",
+               36*36*25,["layout.contains","layout.hit"]),
+        Domain("test_finite_header_ascii","HTTP fields",
+               "All 128 ASCII characters at one interior position in client and server header names and values.",
+               128*4,["http.set_header","http.with_header"])
+    ]
+}
+
+// A missing rule must not silently reduce the claimed domain. Check the
+// exact links even when a second property covers the same function.
+fn domain_rules(Suite plan, list<Rule> rules) -> result<list<Rule>> {
+    if plan.name != "stdlib.finite" || plan.source != "tests/contracts/stdlib/finite.rv" {
+        return err("Unexpected finite suite source.");
+    }
+    let selected = [for rule in rules if rule.suite == plan.name { rule }];
+    let by_case = map[for rule in selected { (rule.check,rule) }];
+    let expected = finite_domains();
+    if list_len(selected) != list_len(expected) || list_len(plan.cases) != list_len(expected) {
+        return err("The finite suite and checklist must cover every domain exactly once.");
+    }
+    for domain in expected {
+        let some(rule) = map_get(by_case,domain.check) else { return err("Missing review for "+domain.check); };
+        if !list_contains(plan.cases,domain.check) || input_plan(domain.check,plan.properties) != "generated" ||
+           !linked_rule(rule,plan) || set_from(rule.names) != set_from(domain.targets) {
+            return err("Different targets or test plan for "+domain.check);
+        }
+    }
+    ok(selected)
+}
+
+// Require one current source snapshot, including the loop implementation.
+// Failed enumeration stops the test before trials. Only a measured trial
+// reaching each listed function in that same case can support the summary.
+fn verify_domains(Report catalog, Report shown, list<Rule> rules) -> result<int> {
+    let width = trial_width(catalog,shown)?;
+    let plans = [for item in catalog.suites if item.name == "stdlib.finite" { item }];
+    let runs = [for item in shown.suites if item.name == "stdlib.finite" { item }];
+    if list_len(plans) != 1 || list_len(runs) != 1 { return err("Select stdlib.finite once in a measured run."); }
+    let plan = plans[0];
+    let some(files) = catalog.file_ids else { return err("Missing source file list."); };
+    if !map_contains(files,plan.source) { return err("The finite suite source was not recorded."); }
+    let selected = domain_rules(plan,rules)?;
+    let review = inspect_checks(plan,runs[0],selected,width)?;
+    if review.verified != review.total { return err(text_join(review.problems," · ")); }
+    let mut total = 0;
+    for domain in finite_domains() { total += domain.size; }
+    ok(total)
+}

@@ -2152,6 +2152,10 @@ Integrity	compiler.driver_json	test_document_numbers	compiler._doc_space compile
 Input	compiler.driver_json	test_document_diagnostics	compiler.driver_json	Reject invalid syntax, duplicate keys and truncated escapes with the expected diagnostic
 Integrity	compiler.driver_json	test_document_members	compiler.driver_quote compiler.driver_json	Preserve object keys, escaped text and numeric tokens within the input and output byte limits
 Limits	compiler.driver_json	test_document_limits	compiler.driver_json	Accept a value at depth 128 and reject the next level
+Integrity	stdlib.finite	test_finite_utf8_pairs	bytes.valid_utf8 bytes.plain_utf8	Recognize two ASCII bytes or a single shortest-form two-byte scalar and apply the plain-text filter
+Limits	stdlib.finite	test_finite_exception_pairs	modbus.exception	Accept nonzero function and exception numbers in range and preserve both payloads
+Integrity	stdlib.finite	test_finite_hit_order	layout.contains layout.hit	Select the last painted rectangle and exclude the right and bottom edges
+Input	stdlib.finite	test_finite_header_ascii	http.set_header http.with_header	Validate interior ASCII characters in request and response field names and values
 Integrity	stdlib.modbus_gateway	test_gateway_routes	modbus.gateway modbus.gateway_queue modbus.gateway_sent modbus.gateway_status modbus.gateway_step	Route overlapping transaction IDs to the correct TCP sessions
 Integrity	stdlib.modbus_gateway	test_gateway_recovery	modbus.gateway_failed modbus.gateway_resume modbus.gateway_sent modbus.gateway_step	Pause failed writes until both the port owner and quiet timer allow another exchange
 Integrity	stdlib.modbus_gateway	test_gateway_disconnect	modbus.gateway_disconnect modbus.gateway_queue modbus.gateway_step	Keep a disconnected request on the bus without publishing its result to a new session

@@ -132,6 +132,11 @@ fn main() -> result<unit> {
         print(verify_coverage(path_text(argv[1])?,names,catalog,report)?);
         return ok(());
     }
+    if count == 2 && argv[0] == path("--verify-domains") {
+        let size = verify_domains(catalog,read_report(argv[1])?,checked_rules(manifest)?)?;
+        print(f"stdlib.finite  {list_len(finite_domains())} domains, {size} combinations passed");
+        return ok(());
+    }
     if count >= 3 && argv[0] == path("--verify-suites") {
         let selected = [for i in 1..count-1 { path_text(argv[i])? }];
         let report = read_report(argv[count-1])?;
@@ -179,7 +184,7 @@ fn main() -> result<unit> {
     if count > 0 && argv[0] == path("--open") {
         history = open_history(argv[1..])?;
     } else if count > 0 {
-        return err("Usage: test-lab [--open REPORT.json... | --export-catalog | --export REPORT.json [--baseline PRIOR.json] | --export-stages [--focused] DIRECTORY REPORT.json REPORT.json REPORT.json | --verify-coverage AREA FUNCTION... REPORT.json | --verify-suites SUITE... REPORT.json | --suites-for AREA... | --verify-checks AREA... REPORT.json | --verify-catalog | --verify-compiler REPORT.json | --verify-full REPORT.json [REPORT.json REPORT.json] | --verify-release REPORT.json [REPORT.json REPORT.json] | --verify-stage-calls [--focused] REPORT.json REPORT.json REPORT.json | --review-progress AREA [REPORT.json]]");
+        return err("Usage: test-lab [--open REPORT.json... | --export-catalog | --export REPORT.json [--baseline PRIOR.json] | --export-stages [--focused] DIRECTORY REPORT.json REPORT.json REPORT.json | --verify-coverage AREA FUNCTION... REPORT.json | --verify-domains REPORT.json | --verify-suites SUITE... REPORT.json | --suites-for AREA... | --verify-checks AREA... REPORT.json | --verify-catalog | --verify-compiler REPORT.json | --verify-full REPORT.json [REPORT.json REPORT.json] | --verify-release REPORT.json [REPORT.json REPORT.json] | --verify-stage-calls [--focused] REPORT.json REPORT.json REPORT.json | --review-progress AREA [REPORT.json]]");
     } else if let ok(last) = read_report(path("build/contracts/last.json")) {
         push(history,last);
     }

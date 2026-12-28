@@ -3335,7 +3335,7 @@ exact case and require a positive input count. Missing probes and fixed
 examples have no trial data. Keep pass status independent of hits. The
 `verify_safety_trials` fixture covers a hit in an unrelated case.
 Verify the join with
-`build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tools/test_lab/source_totals.rv tests/programs/runtime/test_lab_index.rv`.
+`build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tools/test_lab/domains.rv tools/test_lab/source_totals.rv tests/programs/runtime/test_lab_index.rv`.
 Run `build/contracts/test-lab --verify-checks compiler REPORT.json`
 after a measured compiler run. In `verify.rv` derive the expected names
 from the checkout, including unreferenced functions. Require every
@@ -3347,13 +3347,24 @@ math suites plus `stdlib.metric_adapters` and `stdlib.unix_host` because
 both adapters also have named checks for bit counts.
 `test_lab_module_verification` checks module boundaries, omitted suites,
 duplicate suites and inconsistent counts.
+Keep the four loop bounds in `tests/contracts/stdlib/finite.rv` and
+`tools/test_lab/domains.rv` together. The latter lists the exact reviewed
+targets, so a missing checklist row cannot lower the required count.
+Each test checks its own iteration total before the usual property.
+`build/contracts/test-lab --verify-domains REPORT.json` and full verification
+also require matching sources, passing results and measured trials in each
+case. The count describes the reviewed loops. Probes establish which
+functions ran in the separate trials. Reproduce with the [finite suite](../docs/contract-tests.md#verify-exhaustive-checks).
+See `test_lab_finite_domains` in `tests/programs/runtime/test_lab_index.rv`
+for stale, incomplete and misattributed evidence.
+
 The suite inspector and `--verify-suites SUITE... REPORT.json` share
 `inspect_checks` in `tools/test_lab/verify.rv`. The selected suites need
 the same plan, boundary list, file identities and complete input passes
 as a full run. Each named target must have a trial hit in its own case.
 An unreviewed suite cannot earn a verified result. Keep `--verify-full`
 independent of focused selection and preserve its inventory checks.
-Run `build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tools/test_lab/source_totals.rv tests/programs/runtime/test_lab_index.rv`,
+Run `build/rustv1 test tools/test_lab/model.rv tools/test_lab/directory.rv tools/test_lab/evidence.rv tools/test_lab/verify.rv tools/test_lab/domains.rv tools/test_lab/source_totals.rv tests/programs/runtime/test_lab_index.rv`,
 then `python3 tests/test_lab.py --browser` after rebuilding Test Lab.
 See [the audio example](../docs/contract-tests.md#verify-selected-suites).
 

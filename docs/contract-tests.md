@@ -39,6 +39,9 @@ The [RustV server](../tools/test_lab/main.rv) listens on the local
 loopback interface. Keep the session link private. Anyone with access
 to the local service and its key can run tests. Stop it with Ctrl+C.
 
+Open [Exhaustive checks](#verify-exhaustive-checks) to see which input
+ranges were checked in full.
+
 Use **Functions** to look up a call without knowing its suite. Press
 `/` to search by name, parameter, return type or target. Choose a module
 or select a family such as **SDK** or **Lantern**. For example, search
@@ -422,6 +425,40 @@ Exporting it replaces the latest saved report.
 python3 tools/contracts.py stdlib.math --stage 2 --report build/contracts/math-run.json
 build/contracts/test-lab --export build/contracts/math-run.json
 ```
+
+## Verify exhaustive checks
+
+Expand **Exhaustive checks** in Test Lab. Each card describes the inputs
+visited by one test. Choose a function to open its declaration and tests,
+or **Open stdlib.finite** to select the suite in the browser. To collect
+evidence, run that suite with **Measure standard library and Lantern
+execution** enabled. You can also use the command line.
+
+```sh
+make compiler build/rustv2 build/contracts/test-lab
+run=$(mktemp -d build/contracts/finite.XXXXXX)
+python3 tools/contracts.py stdlib.finite --stage 2 --measure-stdlib --report "$run/result.json"
+build/contracts/test-lab --verify-domains "$run/result.json"
+build/contracts/test-lab --export "$run/result.json"
+```
+
+The [four tests](../tests/contracts/stdlib/finite.rv) check 163,984
+combinations. Each loop checks its final count. A mismatch, failed
+assertion or early error fails the case.
+
+| Inputs | Combinations | Expected behavior |
+| --- | ---: | --- |
+| Two bytes, each from 0 through 255 | 65,536 | `bytes.valid_utf8` accepts two ASCII characters or one valid two-byte scalar. `bytes.plain_utf8` also filters controls. |
+| One function byte and one exception byte | 65,536 | `modbus.exception` accepts functions 1 through 127 and numbers 1 through 255. The reply preserves both and sets the high bit of the function. |
+| Two ordered rectangles and one point on a 5 × 5 grid | 32,400 | For each rectangle, x and y run from 0 through 2 and width and height from 1 through 2. `layout.contains` agrees with painted pixels. `layout.hit` selects the last painted rectangle. |
+| One interior character in a header name or value for a client or server | 512 | `http.set_header` and `http.with_header` apply the field rules at that position for all 128 ASCII characters. No request leaves the process. |
+
+The loops run before the generated inputs, including on a replay.
+Changing `--cases` affects only the generated trials. The verifier requires
+the current source files, all four reviews, a complete passing suite and a
+recorded trial hit on each listed function in its own case. A passing
+report covers the stated bounds on that build. Longer byte strings, other
+geometries and complete HTTP messages need separate tests.
 
 ## Verify reviewed checks
 
