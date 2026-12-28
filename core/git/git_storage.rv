@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read ordinary loose objects in the common directory. The engine
+// handles other stores and reports corrupt or unavailable objects.
+use std bytes as buf;
+use std encoding;
+
+// Check a zlib frame around raw DEFLATE. The shared inflater can measure
+// beyond a short destination without allocating the declared object size.
+// Only the default 32 KiB window is valid for this fast path.
+fn _git_zlib(bytes packed, int limit,
+             mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate) -> option<bytes> {
+    let size = buf.len(packed);
+    if size<6 || byte_at(packed,0)!=120 { return none(); }
+    let flags = byte_at(packed,1);
+    if (flags&32)!=0 || (0x7800+flags)%31!=0 { return none(); }
+    let end = size-4;
+    let expected = encoding.read_uint_be(packed,end,4)?;
+    let mut initial = if size>21845 { 65536 } else { size*3 };
+    if initial>limit { initial=limit; }
+    let (stop,count,output,check) = inflate(packed,end,limit,initial)?;
+    if stop!=end || count>limit { return none(); }
+    if count>initial {
+        let (next,actual,data,checksum) = inflate(packed,end,count,count)?;
+        if next!=end || actual!=count || buf.len(data)!=count || checksum!=expected { return none(); }
+        return some(data);
+    }
+    if buf.len(output)!=count || check!=expected { return none(); }
+    some(output)
+}
+
+// A loose header is a kind, one space, the canonical decimal byte
+// length and a NUL. The body is binary and can itself contain NULs.
+fn _loose_header(bytes image) -> option<(int,int)> {
+    let size = buf.len(image);
+    if size<6 { return none(); }
+    let (kind,start) = if size>=9 && image[..7]==b"commit " { (1,7) }
+        else if image[..5]==b"tree " { (2,5) }
+        else if image[..5]==b"blob " { (3,5) }
+        else if image[..4]==b"tag " { (4,4) }
+        else { return none(); };
+    let mut length = 0;
+    for at in start..size {
+        let c = byte_at(image,at);
+        if c==0 {
+            if at==start || length!=size-at-1 { return none(); }
+            return some((kind,at+1));
+        }
+        if c<48 || c>57 || (at>start && length==0) { return none(); }
+        length = length*10+(c-48);
+        if length>size { return none(); }
+    }
+    none()
+}
+
+// Probe only complete hexadecimal paths. Verify the original header and
+// payload together before making the payload available to any consumer.
+fn _loose_object(bytes id, fn(text,text,int) -> option<bytes> open,
+                 mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate,
+                 fn(bytes) -> text digest) -> option<(int,bytes,int)> {
+    if buf.len(id)!=20 { return none(); }
+    let hex = encoding.hex(id);
+    let packed = open(hex[..2],hex[2..],8388608)?;
+    let image = _git_zlib(packed,33554432,inflate)?;
+    let (kind,offset) = _loose_header(image)?;
+    if digest(image)!=hex { return none(); }
+    some((kind,image,offset))
+}

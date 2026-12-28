@@ -2165,3 +2165,87 @@ fn test_git_tag_chains() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_loose_headers() -> result<unit> {
+    trials(|n| {
+        let count = n%145;
+        let payload = encoding.bytes(text.repeat("\0",count));
+        for (kind,label) in [(1,"commit"),(2,"tree"),(3,"blob"),(4,"tag")] {
+            let header = encoding.bytes(label+" "+int_text(count)+"\0");
+            test.equal(_loose_header(bytes.concat(header,payload)),some((kind,bytes.len(header))));
+            test.equal(_loose_header(bytes.concat(header,b"-")),if count==1 {
+                some((kind,bytes.len(header)))
+            } else { none() });
+        }
+        for invalid in [b"",b"other 0\0",b"tree \0",b"blob 2\0a",b"blob 01\0a",
+                        b"commit 2\0abc",b"tag -1\0",b"tag 12",b"tree 999999999999999999\0"] {
+            test.equal(_loose_header(invalid),none::<(int,int)>());
+        }
+        ok(())
+    })
+}
+
+fn test_git_object_streams() -> result<unit> {
+    trials(|n| {
+        let wire = hex"789c00000012345678";
+        let mut sizes = list<int>();
+        let count = 1+n%200;
+        let output = encoding.bytes(text.repeat("a",count));
+        let image = _git_zlib(wire,202,|input,end,limit,capacity| {
+            test.equal((input,end),(wire,5));
+            push(sizes,capacity);
+            if capacity<count { return some((end,count,b"",0)); }
+            test.expect(limit>=count,"truncated budget");
+            some((end,count,output,0x12345678))
+        });
+        test.equal(image,some(output));
+        test.equal(sizes,if count<=27 { [27] } else { [27,count] });
+        for invalid in [b"",hex"689c00000000",hex"782000000000",hex"780200000000"] {
+            test.equal(_git_zlib(invalid,20,|data,end,limit,cap| {
+                test.expect(false,"inflated malformed stream");
+                none()
+            }),none::<bytes>());
+        }
+        test.equal(_git_zlib(wire,6,|data,end,limit,cap| {
+            test.equal((limit,cap),(6,6));
+            some((end,7,b"",0))
+        }),none::<bytes>());
+        for bad in [(4,0,b"",0x12345678),(5,1,b"",0x12345678),(5,0,b"",0)] {
+            test.equal(_git_zlib(wire,10,|data,end,limit,cap| some(bad)),none::<bytes>());
+        }
+        test.equal(_git_zlib(wire,100,|data,end,limit,cap| {
+            if cap<99 { return some((end,99,b"",0)); }
+            some((end,98,b"x",0))
+        }),none::<bytes>());
+        test.equal(_git_zlib(wire,100,|data,end,limit,cap| none()),none::<bytes>());
+        ok(())
+    })
+}
+
+fn test_git_loose_identity() -> result<unit> {
+    trials(|n| {
+        let raw = b"blob 3\0a\0z";
+        let name = "ab"+text.repeat("0",38-text.byte_len(int_text(n)))+int_text(n);
+        let id = encoding.unhex(name)?;
+        let wire = hex"7801ff01020304";
+        let correct = _loose_object(id,|dir,file,budget| {
+            test.equal((dir,file,budget),("ab",name[2..],8388608));
+            some(wire)
+        },|data,end,limit,cap| {
+            test.equal((data,end,limit),(wire,3,33554432));
+            some((end,bytes.len(raw),raw,0x01020304))
+        },|image| {
+            test.equal(image,raw);
+            name
+        });
+        test.equal(correct,some((3,raw,7)));
+        for key in [id,b"bad"] {
+            let mismatch = _loose_object(key,|dir,file,budget| some(wire),
+                |data,end,limit,cap| some((end,bytes.len(raw),raw,0x01020304)),|image| "wrong");
+            test.equal(mismatch,none::<(int,bytes,int)>());
+        }
+        test.equal(_loose_object(id,|dir,file,budget| none(),|data,end,limit,cap| none(),|image| name),
+            none::<(int,bytes,int)>());
+        ok(())
+    })
+}

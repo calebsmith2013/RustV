@@ -146,7 +146,7 @@ def exercise(app, work):
     # Compare binary and lossy reads of loose and packed blobs, including
     # partial scalars, invalid leading bytes, valid Unicode and empty files.
     samples = (b"", b"\xf0\x9f\x92", b"\xe2\x82A", b"\xc0\x80\xed\xa0\x80",
-               bytes(range(256)), "leaf ☃\0📦".encode(), b"abc" * 4096)
+               bytes(range(256)), "leaf ☃\0📦".encode(), b"abc" * 4096, bytes(range(256)) * 513)
     for n, data in enumerate(samples):
         (objects / f"sample-{n}").write_bytes(data)
     git(objects, "add", *[f"sample-{n}" for n in range(len(samples))])

@@ -30,8 +30,15 @@ impl Oid {
 
 pub(super) type Reference<'r> = Handle<'r, ffi::git_reference>;
 pub(super) type Object<'r> = Handle<'r, ffi::git_object>;
-pub(super) type Database<'r> = Handle<'r, ffi::git_odb>;
-pub(super) type Stored<'r> = Handle<'r, ffi::git_odb_object>;
+pub(super) struct Database<'r> {
+    Handle<'r, ffi::git_odb> provider,
+    PathBuf objects,
+}
+
+pub(super) enum Stored<'r> {
+    Loose(ffi::git_object_t, Arc<[u8]>, usize),
+    Provider(Handle<'r, ffi::git_odb_object>),
+}
 
 impl Repository {
     // Resolve a revision using the engine's revision grammar.
@@ -42,7 +49,8 @@ impl Repository {
 
     // Borrow the repository's database for headers and raw object reads.
     pub(super) fn odb(&self) -> result<Database<'_>, Error> {
-        unsafe { owned(ffi::git_odb_free, |out| ffi::git_repository_odb(out, self.raw)) }
+        let provider = unsafe { owned(ffi::git_odb_free, |out| ffi::git_repository_odb(out, self.raw))? };
+        ok(Database { provider, objects: self.commondir().join("objects") })
     }
 
 }
@@ -110,7 +118,7 @@ impl Database<'_> {
             |raw, expected| {
                 let id = Oid::from_bytes(&raw).map_err(|e| e.to_string())?;
                 let object = self.read_object(id).map_err(|e| e.to_string())?;
-                let kind = unsafe { ffi::git_odb_object_type(object.raw) };
+                let kind = object.kind();
                 let data = object.data()?;
                 rustv::rv__revision_object(expected, kind as int, len(data) as int,
                     |i| data[i as usize] as int)
@@ -128,9 +136,9 @@ pub(super) fn tree_path(&Path path) -> result<CString, Error> {
     path_string(path)
 }
 
-// Feed the existing RustV SHA-1 implementation directly from the index
-// prefix without allocating another copy of the entire file.
-fn index_digest(&[u8] data, int end) -> text {
+// Feed the existing RustV SHA-1 implementation directly from a loose
+// object or index prefix without allocating another copy of the file.
+fn object_digest(&[u8] data, int end) -> text {
     use crate::encoding::digests::rustv as digest;
     digest::rv__sha1_hex(digest::rv__sha1_feed(digest::rv__sha1_start(), end,
         |i| data[i as usize] as int))
@@ -151,7 +159,7 @@ impl Repository {
         let some(data) = self.index_bytes().map_err(|e| e.to_string())? else {
             return ok(rustv::RvSet::new());
         };
-        rustv::rv__index_names(data.clone(), |end| index_digest(&data, end))
+        rustv::rv__index_names(data.clone(), |end| object_digest(&data, end))
     }
 
     // No stage information is needed until a conflicted path is visible.
@@ -159,7 +167,7 @@ impl Repository {
         let some(data) = self.index_bytes().map_err(|e| e.to_string())? else {
             return ok(rustv::RvMap::new());
         };
-        rustv::rv__index_stages(data.clone(), |end| index_digest(&data, end))
+        rustv::rv__index_stages(data.clone(), |end| object_digest(&data, end))
     }
 
     // Only stage zero can answer a staged snapshot request.
@@ -172,7 +180,46 @@ impl Repository {
         let code = unsafe { ffi::git_config_get_bool(&mut flag, config.raw, key.as_ptr()) };
         let insensitive = code == 0 && flag != 0;
         rustv::rv__index_lookup(data.clone(), Arc::from(path.as_bytes()), insensitive,
-            |end| index_digest(&data, end)).ok()?
+            |end| object_digest(&data, end)).ok()?
+    }
+}
+
+// Allocate the destination selected by RustV. An undersized first pass
+// returns only the measured length, never the partial contents.
+fn inflate_object(Arc<[u8]> packed, int end, int limit, int capacity)
+        -> option<(int, int, Arc<[u8]>, int)> {
+    use crate::compression::deflate;
+    let mut work = crate::compression::buffer(deflate::rv_inflate_workspace()).ok()?;
+    let mut out = crate::compression::buffer(capacity).ok()?;
+    let step = deflate::rv_inflate(&packed[..end as usize], 2, 0, limit, &mut out, &mut work);
+    if step.p_status != 0 { return none(); }
+    if step.p_written > capacity {
+        return some((step.p_end, step.p_written, Arc::from([]), 0));
+    }
+    out.truncate(step.p_written as usize);
+    let checksum = deflate::rv_adler32(&out);
+    some((step.p_end, step.p_written, Arc::from(out), checksum))
+}
+
+impl Database<'_> {
+    // The Git common directory also owns loose objects for linked worktrees.
+    fn loose(&self, Oid id) -> option<Stored<'_>> {
+        let (kind, data, offset) = rustv::rv__loose_object(
+            Arc::from(id.as_bytes()),
+            |dir, name, limit| {
+                let path = self.objects.join(dir).join(name);
+                let info = path.symlink_metadata().ok()?;
+                if !info.is_file() || info.len() > limit { return none(); }
+                let file = std::fs::File::open(path).ok()?;
+                let mut packed = Vec::new();
+                crate::io::read_prefix(file, limit + 1, &mut packed).ok()?;
+                if len(packed) as int > limit { return none(); }
+                some(Arc::from(packed))
+            },
+            inflate_object,
+            |data| object_digest(&data, len(data) as int),
+        )?;
+        some(Stored::Loose(kind as ffi::git_object_t, data, offset as usize))
     }
 }
 
@@ -180,21 +227,25 @@ impl Database<'_> {
     // Read the fixed-size root field of a previously resolved commit.
     fn commit_root(&self, Oid id) -> result<Arc<[u8]>, text> {
         let object = self.read_object(id).map_err(|e| e.to_string())?;
-        let commit = unsafe { ffi::git_odb_object_type(object.raw) } == ffi::GIT_OBJECT_COMMIT;
+        let commit = object.kind() == ffi::GIT_OBJECT_COMMIT;
         let data = object.data()?;
         rustv::rv__commit_root(commit, len(data) as int, |i| data[i as usize] as int)
     }
 
     // Read an immutable object from either loose or packed storage.
     pub(super) fn read_object(&self, Oid id) -> result<Stored<'_>, Error> {
-        unsafe { owned(ffi::git_odb_object_free, |out| ffi::git_odb_read(out, self.raw, &id.raw())) }
+        if let some(value) = self.loose(id) { return ok(value); }
+        unsafe {
+            owned(ffi::git_odb_object_free, |out| ffi::git_odb_read(out, self.provider.raw, &id.raw()))
+                .map(Stored::Provider)
+        }
     }
 
     // Load through the same object database as tree traversal and header
     // queries. Reject non-blobs before copying or decoding their bytes.
     pub(super) fn read_blob(&self, Oid id) -> result<Stored<'_>, text> {
         let object = self.read_object(id).map_err(|e| e.to_string())?;
-        let kind = unsafe { ffi::git_odb_object_type(object.raw) };
+        let kind = object.kind();
         rustv::rv__expect_kind(kind == ffi::GIT_OBJECT_BLOB)?;
         ok(object)
     }
@@ -203,20 +254,32 @@ impl Database<'_> {
     pub(super) fn read_header(&self, Oid id) -> result<(usize, ffi::git_object_t), Error> {
         let mut size = 0;
         let mut kind = ffi::GIT_OBJECT_INVALID;
-        check(unsafe { ffi::git_odb_read_header(&mut size, &mut kind, self.raw, &id.raw()) })?;
+        check(unsafe { ffi::git_odb_read_header(&mut size, &mut kind, self.provider.raw, &id.raw()) })?;
         ok((size, kind))
     }
 }
 
 impl Stored<'_> {
+    // Expose the same object type for decoded and provider-backed data.
+    pub(super) fn kind(&self) -> ffi::git_object_t {
+        match self {
+            Self::Loose(kind, _, _) => *kind,
+            Self::Provider(handle) => unsafe { ffi::git_odb_object_type(handle.raw) },
+        }
+    }
+
     // A raw object owns its bytes until its handle is dropped. The empty
     // object is valid even when the engine supplies a null data pointer.
     pub(super) fn data(&self) -> result<&[u8], text> {
-        let size = unsafe { ffi::git_odb_object_size(self.raw) };
+        let handle = match self {
+            Self::Loose(_, data, start) => return ok(&data[*start..]),
+            Self::Provider(handle) => handle,
+        };
+        let size = unsafe { ffi::git_odb_object_size(handle.raw) };
         if size == 0 { return ok(&[]); }
-        let raw = unsafe { ffi::git_odb_object_data(self.raw) };
+        let raw = unsafe { ffi::git_odb_object_data(handle.raw) };
         if size > isize::MAX as usize || raw.is_null() {
-            let kind = unsafe { ffi::git_odb_object_type(self.raw) };
+            let kind = self.kind();
             let why = match kind {
                 ffi::GIT_OBJECT_BLOB => "invalid Git blob size",
                 ffi::GIT_OBJECT_TAG => "invalid Git tag size",
@@ -230,7 +293,7 @@ impl Stored<'_> {
 
     // Compare the requested component without allocating its peers.
     pub(super) fn member(&self, &[u8] name) -> option<(Arc<[u8]>, bool)> {
-        if unsafe { ffi::git_odb_object_type(self.raw) } != ffi::GIT_OBJECT_TREE { return none(); }
+        if self.kind() != ffi::GIT_OBJECT_TREE { return none(); }
         let data = self.data().ok()?;
         rustv::rv__tree_member(len(data) as int, |i| data[i as usize] as int,
             |i, j| &data[i as usize..j as usize] == name,
@@ -244,7 +307,7 @@ impl Stored<'_> {
         let read = |i: int| data[i as usize] as int;
         let size = len(data) as int;
         if at == 0 {
-            let kind = unsafe { ffi::git_odb_object_type(self.raw) };
+            let kind = self.kind();
             rustv::rv__validate_tree(kind == ffi::GIT_OBJECT_TREE, size, read)?;
         }
         rustv::rv__tree_record(at, size, read,

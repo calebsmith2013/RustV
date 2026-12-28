@@ -4,11 +4,14 @@ use rust native;
 // The web worker executes the identical byte kernels without threads.
 include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_api.rs"));
 
+#[cfg(feature = "full")]
+pub(crate) use self::host::gzip::{buffer, rustv as deflate};
+
 mod host {
     use rustv_std::worker;
     use std::sync::Arc;
 
-    mod gzip {
+    pub(super) mod gzip {
         include!(concat!(env!("RUSTV_CORE_DIR"), "/gzip_memory.rs"));
     }
     mod snappy {

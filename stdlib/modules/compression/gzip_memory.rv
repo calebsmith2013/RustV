@@ -5,7 +5,7 @@ use rust native;
 include!(concat!(env!("RUSTV_CORE_DIR"), "/compression.rs"));
 
 // Reserve a fallible, initialized destination for one bounded operation.
-pub(super) fn buffer(int bytes) -> result<list<u8>, text> {
+pub(crate) fn buffer(int bytes) -> result<list<u8>, text> {
     let size = usize::try_from(bytes).map_err(|_| "compression buffer too large")?;
     let mut output = Vec::new();
     output.try_reserve_exact(size).map_err(|e| e.to_string())?;
