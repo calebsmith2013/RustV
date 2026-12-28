@@ -3790,6 +3790,13 @@ The same fixture checks input and cancellation independently when a
 descriptor hangs up. It checks that a write requests `POLLOUT`, waits
 without a timeout and propagates the poller's error.
 
+Replay `1` in `test_process_merged` to split a two-byte character at the
+line limit. The following line must still read `next`. In
+`test_process_detached_log` inputs `0`, `1`, `2` and `7` set the rotation
+limit just below the previous length, at it, just above it and at zero.
+Only the first should rotate the file. Windows checks that a refused
+launch leaves no new log.
+
 `test_process_log_refusal` blocks a log rotation with a directory and
 checks that the previous bytes survive. Replays `0`, `1` and `2` also
 run a background child on non-Windows hosts and compare both files

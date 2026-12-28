@@ -4315,6 +4315,14 @@ launches. Use the public calls for live capture and pipes. Link
 `core/runtime/process_io.rv` directly to test discard errors and observe
 close-before-wait ordering without a race.
 
+Run `python3 tools/contracts.py stdlib.process --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Handle the `edge` argument before entering trials in `test_process_merged`.
+The reader counts the delimiter in the limit. After 65,535 ASCII bytes,
+only the first byte of lambda fits, so expect one replacement character,
+the truncation notice and a clean second line. In `test_process_detached_log`
+accept either order of the two writes and verify their full byte count
+including the prefix only when it survives rotation.
+
 Replay `python3 tools/contracts.py stdlib.process stdlib.unix_host --stage 2 --sdk-coverage --replay 0`.
 On Unix, a probe inside `new_session` wrote a record into the redirected
 log before exec and broke `test_process_log_refusal` at its exact byte
