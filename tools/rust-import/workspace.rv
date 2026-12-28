@@ -56,3 +56,67 @@ fn project_mounts(text source) -> result<list<(text,option<text>)>> {
     }
     ok(projects)
 }
+
+// Interpret dependency tables only in the positions understood by Cargo.
+// In particular, a path in package metadata is an ordinary user value.
+eq enum _CargoTable { Other, Root, Targets, Patches, Dependencies, Spec }
+
+// Each node follows its parent, including the implicit tables in dotted keys.
+fn _cargo_table(_Item node, _CargoTable parent) -> _CargoTable {
+    if !_table(node.kind) && node.kind!=INLINE && node.kind!=INNER { return _CargoTable::Other; }
+    match parent {
+        _CargoTable::Root {
+            match node.key {
+                "dependencies" | "dev-dependencies" | "build-dependencies" | "replace" {
+                    _CargoTable::Dependencies
+                }
+                "patch" { _CargoTable::Patches }
+                "target" { _CargoTable::Targets }
+                "workspace" { _CargoTable::Root }
+                _ { _CargoTable::Other }
+            }
+        }
+        _CargoTable::Targets { _CargoTable::Root }
+        _CargoTable::Patches { _CargoTable::Dependencies }
+        _CargoTable::Dependencies { _CargoTable::Spec }
+        _ { _CargoTable::Other }
+    }
+}
+
+// Resolve native paths in the caller, then splice only the changed string
+// spans into the original manifest. Preserve comments and unrelated values.
+fn stage_manifest(text raw, bool boundary, bool standalone,
+                  mut fn(text) -> result<(option<text>,option<text>)> resolve) -> result<option<text>> {
+    let doc = document(raw)?;
+    let separate = boundary && is_none(map_get(doc.names,(0,"workspace")));
+    let mut roles = [_CargoTable::Root];
+    let mut excludes = set<text>();
+    let mut parts = list<text>();
+    let mut start = 0;
+    for i in 1..list_len(doc.nodes) {
+        let node = doc.nodes[i];
+        let parent = roles[node.parent];
+        push(roles,_cargo_table(node,parent));
+        if parent!=_CargoTable::Spec || node.key!="path" || node.kind!=STRING { continue; }
+        let (changed,inside) = resolve(node.value)?;
+        if separate && standalone {
+            if let some(name) = inside { set_insert(excludes,name); }
+        }
+        if let some(path) = changed {
+            push(parts,_piece(doc.source,start,node.start));
+            push(parts,_quoted(path,true));
+            start = node.end;
+        }
+    }
+    if start==0 && !separate { return ok(none()); }
+    push(parts,_piece(doc.source,start,list_len(doc.source)));
+    if separate {
+        let newline = _line_end(doc,0);
+        push(parts,newline+"[workspace]"+newline);
+        if set_len(excludes)>0 {
+            let names = [for path in excludes { _quoted(path,true) }];
+            push(parts,"exclude = ["+text_join(names,", ")+"]"+newline);
+        }
+    }
+    ok(some(text_join(parts,"")))
+}

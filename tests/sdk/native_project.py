@@ -506,6 +506,34 @@ def workspace(root, project):
     asset = app / "sprite.bin"
     asset.write_bytes(bytes(range(256)) * 257)
     first = Path(os.fsdecode(project("stage", app)).strip())
+    # Stage a manifest with every supported style of path field. Only the
+    # dependency values should change, including inside dotted and inline keys.
+    probe = root / "path editing"
+    (probe / "src").mkdir(parents=True)
+    (probe / "src/main.rv").write_text("fn main() {}")
+    probe_manifest = probe / "Cargo.toml"
+    edits = (
+        package
+        + "[package.metadata.tools]\npath='src/../untouched'\n"
+        + "[dependencies]\na={ path='src/../engine', version='*' } # α\n"
+        + "[dev-dependencies.b]\npath = 'src/../engine'\n"
+        + "[build-dependencies]\nc.path='src/../build'\n"
+        + "[target.'cfg(unix)'.dependencies]\nd={path='src/../engine'}\n"
+        + "[patch.crates-io]\ne={path='src/../engine'}\n"
+        + "[replace]\n'f:1.0.0'.path='src/../engine'"
+    ).replace("\n", "\r\n").encode()
+    probe_manifest.write_bytes(edits)
+    output = Path(os.fsdecode(project("stage", probe)).strip()) / "Cargo.toml"
+    staged = edits.replace(b"'src/../engine'", b'"engine"').replace(b"'src/../build'", b'"build"')
+    assert output.read_bytes() == staged + b'\r\n[workspace]\r\nexclude = ["build", "engine"]\r\n'
+    assert probe_manifest.read_bytes() == edits
+    existing = "\n[workspace.dependencies]\nx.path='src/../engine'\n"
+    probe_manifest.write_bytes((package + existing).encode())
+    project("stage", probe)
+    assert output.read_bytes() == (package + existing.replace("'src/../engine'", '"engine"')).encode()
+    probe_manifest.write_bytes(b"[workspace")
+    assert b"Cargo.toml" in project("stage", probe, fail=True)
+    assert output.read_bytes() == (package + existing.replace("'src/../engine'", '"engine"')).encode()
     assert first == app.resolve() / ".rustv/generated" / app.name
     assert (first.parent / "score/src/lib.rs").is_file()
     generated = first / "src/main.rs"

@@ -150,78 +150,38 @@ fn dependency_path(
     some(rebased)
 }
 
-fn rebase_dependencies(
-    &mut toml::Table data,
+// Resolve a single path in native components. Return both its replacement
+// and the child name, if any, to exclude from a temporary Cargo workspace.
+fn stage_path(
+    text value,
     &Path source,
     &Path output,
     &Path relative,
     &[(PathBuf, PathBuf)] layout,
-    &mut set<text> excludes,
-) -> result<bool, text> {
-    let mut changed = false;
-    let mut groups = Vec::new();
-    for (key, entry) in data.iter_mut() {
-        let some(table) = entry.as_table_mut() else {
-            continue;
-        };
-        match key.as_str() {
-            "dependencies" | "dev-dependencies" | "build-dependencies" | "replace" => {
-                push(groups, table);
+) -> result<(option<text>, option<text>), text> {
+    let replacement = dependency_path(Path::new(&value), source, output, relative, layout)
+        .map(|path| {
+            path.into_os_string()
+                .into_string()
+                .map_err(|_| format!("non-UTF-8 Cargo dependency from {}", source.display()))
+        })
+        .transpose()?;
+    let mut resolved = output.to_owned();
+    for part in Path::new(replacement.as_deref().unwrap_or(&value)).components() {
+        match part {
+            Component::Normal(piece) => push(resolved, piece),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                pop(resolved);
             }
-            "patch" => groups.extend(table.iter_mut().filter_map(|(_, v)| v.as_table_mut())),
-            "target" | "workspace" => {
-                if key == "workspace" {
-                    changed |=
-                        rebase_dependencies(table, source, output, relative, layout, excludes)?;
-                } else {
-                    for target in table.iter_mut().filter_map(|(_, v)| v.as_table_mut()) {
-                        changed |= rebase_dependencies(
-                            target, source, output, relative, layout, excludes,
-                        )?;
-                    }
-                }
-            }
-            _ => {}
+            _ => return ok((replacement, none())),
         }
     }
-    for group in groups {
-        for (_, spec) in group.iter_mut() {
-            let some(toml::Value::String(value)) = spec.get_mut("path") else {
-                continue;
-            };
-            if let some(rebased) =
-                dependency_path(Path::new(value), source, output, relative, layout)
-            {
-                *value = rebased
-                    .into_os_string()
-                    .into_string()
-                    .map_err(|_| format!("non-UTF-8 Cargo dependency from {}", source.display()))?;
-                changed = true;
-            }
-            let mut resolved = output.to_owned();
-            for part in Path::new(value).components() {
-                match part {
-                    Component::Normal(piece) => push(resolved, piece),
-                    Component::CurDir => {}
-                    Component::ParentDir => {
-                        pop(resolved);
-                    }
-                    _ => {
-                        clear(resolved);
-                        break;
-                    }
-                }
-            }
-            if let ok(local) = resolved.strip_prefix(output) {
-                if !is_empty(local.as_os_str()) {
-                    if let some(local) = local.to_str() {
-                        excludes.insert(local.to_owned());
-                    }
-                }
-            }
-        }
-    }
-    ok(changed)
+    let child = resolved.strip_prefix(output).ok()
+        .filter(|path| !is_empty(path.as_os_str()))
+        .and_then(Path::to_str)
+        .map(str::to_owned);
+    ok((replacement, child))
 }
 
 pub(super) fn rebase_temporary(&Path project, &Path work) -> result<(), text> {
@@ -241,30 +201,11 @@ fn adjust_manifest(
 ) -> result<(), text> {
     let manifest = output.join("Cargo.toml");
     let data = read(&manifest)?;
-    let mut table = data
-        .parse::<toml::Table>()
-        .map_err(|e| format!("Cargo.toml: {e}"))?;
-    let mut excludes = BTreeSet::new();
-    let rebased = rebase_dependencies(&mut table, source, output, relative, layout, &mut excludes)?;
-    let needs_boundary = workspace_boundary && !table.contains_key("workspace");
-    if rebased || needs_boundary {
-        let adjusted = if needs_boundary && standalone && !is_empty(excludes) {
-            let mut workspace = toml::Table::new();
-            workspace.insert(
-                "exclude".into(),
-                toml::Value::Array(excludes.into_iter().map(toml::Value::String).collect()),
-            );
-            table.insert("workspace".into(), toml::Value::Table(workspace));
-            toml::to_string(&table).map_err(|e| e.to_string())?
-        } else if rebased {
-            toml::to_string(&table).map_err(|e| e.to_string())?
-        } else {
-            data
-        };
-        let mut adjusted = adjusted;
-        if needs_boundary && !(standalone && table.contains_key("workspace")) {
-            adjusted.push_str("\n[workspace]\n");
-        }
+    let edited = crate::documents::rustv::rv_stage_manifest(
+        data, workspace_boundary, standalone,
+        |value| stage_path(value, source, output, relative, layout),
+    ).map_err(|e| format!("Cargo.toml: {e}"))?;
+    if let some(adjusted) = edited {
         fs::remove_file(&manifest).map_err(|e| e.to_string())?;
         if !previous.is_some_and(|last| {
             same_source(&last.join("Cargo.toml"), adjusted.as_bytes(), &manifest)
