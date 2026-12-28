@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Attributes on files being compared with the index. Each property has
+// its own precedence. A reset masks the parent without assigning a value.
+use std bytes as buf;
+
+struct _AttributeRule(bytes pattern, bool relative, map<bytes,bytes> values);
+struct _Attributes(map<bytes,list<_AttributeRule>> directories, list<_AttributeRule> info, bool fold);
+
+// Keep path patterns as bytes. Quoted or escaped fields, macro definitions
+// and negative patterns need the full attribute reader.
+fn _attribute_words(bytes line) -> option<list<bytes>> {
+    let mut words = list<bytes>();
+    let mut at = 0;
+    let end = buf.len(line);
+    while at<end {
+        let c = byte_at(line,at);
+        if c==32 || c==9 { at+=1; continue; }
+        if list_len(words)==0 && c==35 { break; }
+        let start = at;
+        while at<end {
+            let ch = byte_at(line,at);
+            if ch==32 || ch==9 { break; }
+            if ch<32 || ch==34 || ch==92 { return none(); }
+            at+=1;
+        }
+        let word = line[start..at];
+        if list_len(words)==0 && (c==33 || buf.starts_with(word,b"[attr]")) { return none(); }
+        push(words,word);
+    }
+    some(words)
+}
+
+// Only these attributes affect line cleaning. The built-in binary macro
+// turns off both the modern and legacy text attributes. Defer content
+// filters and identifier substitution until their transformations are known.
+fn _attribute_values(list<bytes> words) -> option<map<bytes,bytes>> {
+    let mut values = map<bytes,bytes>();
+    for i in 1..list_len(words) {
+        let word = words[i];
+        if word==b"binary" {
+            put(values,b"text",b"-");
+            put(values,b"crlf",b"-");
+            continue;
+        }
+        let mut name = word;
+        let mut value = b"+";
+        if buf.starts_with(word,b"-") || buf.starts_with(word,b"!") {
+            name=word[1..];
+            value=if byte_at(word,0)==45 { b"-" } else { b"" };
+        } else if let some(at) = buf.find_byte(word,0,61) {
+            name=word[..at];
+            value=word[at+1..];
+            if value==b"+" || value==b"-" { return none(); }
+        }
+        if name==b"ident" || name==b"filter" || name==b"working-tree-encoding" { return none(); }
+        if name==b"text" || name==b"crlf" || name==b"eol" { put(values,name,value); }
+    }
+    some(values)
+}
+
+// A slash selects a path relative to this directory. Other patterns match
+// the basename, including in descendants. A trailing slash cannot match a file.
+fn _attribute_rules(bytes data) -> option<list<_AttributeRule>> {
+    if buf.contains(data,0) { return none(); }
+    let mut rules = list<_AttributeRule>();
+    let size = buf.len(data);
+    let mut at = if buf.starts_with(data,hex"efbbbf") { 3 } else { 0 };
+    while at<size {
+        let start = at;
+        let mut end = option_unwrap_or(buf.find_byte(data,start,10),size);
+        at=end+1;
+        if end>start && byte_at(data,end-1)==13 { end-=1; }
+        let words = _attribute_words(data[start..end])?;
+        if list_len(words)<2 { continue; }
+        let mut pattern = words[0];
+        if buf.ends_with(pattern,b"/") { continue; }
+        let relative = buf.contains(pattern,47);
+        if buf.starts_with(pattern,b"/") { pattern=pattern[1..]; }
+        let values = _attribute_values(words)?;
+        if map_len(values)!=0 { push(rules,_AttributeRule(pattern,relative,values)); }
+    }
+    some(rules)
+}
+
+// Prefer the checkout, even for an empty file. Only read the staged
+// attributes when a directory has no file on disk.
+fn _attribute_table(list<_StatusFile> files, list<(bytes,bytes)> sources, bytes info, bool fold,
+                    fn(text) -> option<bytes> staged) -> option<_Attributes> {
+    let mut directories = map<bytes,list<_AttributeRule>>();
+    for (prefix,data) in sources {
+        let key = if fold { _fold_path(prefix) } else { prefix };
+        if map_contains(directories,key) { return none(); }
+        put(directories,key,_attribute_rules(data)?);
+    }
+    for file in files {
+        let path = file.path;
+        if path!=b".gitattributes" && !buf.ends_with(path,b"/.gitattributes") { continue; }
+        if file.stage!=0 || file.mode==0o120000 { return none(); }
+        let prefix = path[..buf.len(path)-14];
+        let key = if fold { _fold_path(prefix) } else { prefix };
+        if map_contains(directories,key) { continue; }
+        let data = staged(file.oid)?;
+        if buf.len(data)>2097152 { return none(); }
+        put(directories,key,_attribute_rules(data)?);
+    }
+    some(_Attributes(directories,_attribute_rules(info)?,fold))
+}
+
+// Apply only the properties present on matching lines in one scope.
+fn _attribute_scope(mut map<bytes,bytes> values, list<_AttributeRule> rules, bytes path,
+                    bytes name, bool fold) -> map<bytes,bytes> {
+    for rule in rules {
+        let key = if rule.relative { path } else { name };
+        if !_wildmatch(rule.pattern,key,fold) { continue; }
+        for attr in map_keys(rule.values) {
+            put(values,attr,option_unwrap_or(map_get(rule.values,attr),b""));
+        }
+    }
+    values
+}
+
+// None hashes raw content. Otherwise the flag distinguishes automatic
+// detection from mandatory conversion of CRLF pairs in explicit text.
+fn _attribute_mode(_Attributes attrs, bytes path, bool automatic) -> option<bool> {
+    let fallback = if automatic { some(true) } else { none::<bool>() };
+    if map_len(attrs.directories)==0 && list_len(attrs.info)==0 { return fallback; }
+    let key = if attrs.fold { _fold_path(path) } else { path };
+    let mut starts = [0];
+    let mut last = 0;
+    for i in 0..buf.len(path) {
+        if byte_at(path,i)==47 { last=i+1; push(starts,last); }
+    }
+    let name = path[last..];
+    let mut values = map<bytes,bytes>();
+    for start in starts {
+        if let some(rules) = map_get(attrs.directories,key[..start]) {
+            values=_attribute_scope(values,rules,path[start..],name,attrs.fold);
+        }
+    }
+    values=_attribute_scope(values,attrs.info,path,name,attrs.fold);
+    for attr in [b"text",b"crlf"] {
+        let setting = option_unwrap_or(map_get(values,attr),b"");
+        if setting==b"-" { return none(); }
+        if setting==b"auto" { return some(true); }
+        if setting==b"+" || setting==b"input" { return some(false); }
+    }
+    let ending = option_unwrap_or(map_get(values,b"eol"),b"");
+    if ending==b"lf" || ending==b"crlf" { return some(false); }
+    fallback
+}

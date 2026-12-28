@@ -26,9 +26,10 @@ fn _status_policy(_GitSettings config) -> option<(bool,bool,bool)> {
 }
 
 // The blob identifier starts with the normalized byte count. Scan in
-// chunks, carrying a possible CR across the read boundary. Bare CR, NUL,
-// excessive controls and existing CR in the index all prevent conversion.
-fn _clean_size(int size, mut fn(int) -> option<bytes> read, fn() -> option<bool> indexed_cr) -> option<int> {
+// chunks, carrying a possible CR across the read boundary. Only automatic
+// conversion checks binary markers and existing CR in the index.
+fn _clean_size(int size, bool automatic, mut fn(int) -> option<bytes> read,
+               fn() -> option<bool> indexed_cr) -> option<int> {
     let mut left = size;
     let mut pending = false;
     let mut pairs = 0;
@@ -42,32 +43,41 @@ fn _clean_size(int size, mut fn(int) -> option<bytes> read, fn() -> option<bool>
         for i in 0..length {
             let c = byte_at(data,i);
             if pending {
-                if c!=10 { return some(size); }
-                pairs+=1;
                 pending=false;
-                continue;
+                if c==10 { pairs+=1; continue; }
+                if automatic { return some(size); }
             }
             if c==13 { pending=true; continue; }
+            if !automatic { continue; }
             if c==0 { return some(size); }
             if c==10 || (c==26 && left==0 && i+1==length) { continue; }
             if (c>=32 && c!=127) || (c>=8 && c<=12) || c==27 { printable+=1; }
             else { controls+=1; }
         }
     }
-    if pending || pairs==0 || controls>printable/128 || indexed_cr()? { return some(size); }
+    if pairs==0 { return some(size); }
+    if automatic && (pending || controls>printable/128 || indexed_cr()?) { return some(size); }
     some(size-pairs)
 }
 
-// The first pass has ruled out bare CR. Compact each block independently,
-// including the CR at the end of a block whose LF starts the next one.
-fn _clean_lines(mut bytes data) -> bytes {
-    let some(first) = buf.find_byte(data,0,13) else { return data; };
+// Carry a trailing CR to the next block. Forced text conversion must keep
+// bare CR and NUL, including a bare CR at the very end of the file.
+fn _clean_lines(mut bytes data, bool carry, bool last) -> (bytes,bool) {
+    if carry { data=buf.concat(b"\r",data); }
+    let some(first) = buf.find_byte(data,0,13) else { return (data,false); };
     let mut write = first;
-    for i in first+1..buf.len(data) {
+    let size = buf.len(data);
+    for i in first..size {
         let c = byte_at(data,i);
-        if c!=13 { data[write]=c; write+=1; }
+        if c==13 {
+            if i+1==size {
+                if !last { return (data[..write],true); }
+            } else if byte_at(data,i+1)==10 { continue; }
+        }
+        data[write]=c;
+        write+=1;
     }
-    data[..write]
+    (data[..write],false)
 }
 
 // Frame the exact content length before streaming a worktree blob.
@@ -75,7 +85,7 @@ fn _blob_header(int size) -> bytes {
     encoding.bytes("blob "+int_text(size)+"\0")
 }
 
-// Reject traversal components and attribute overrides before the host
+// Reject traversal components and ambiguous attribute names before the host
 // reads the checkout. Names do not need to round-trip through Unicode.
 fn _status_path(bytes key) -> bool {
     let mut start = 0;
@@ -83,7 +93,9 @@ fn _status_path(bytes key) -> bool {
         if end<buf.len(key) && byte_at(key,end)!=47 { continue; }
         let part = key[start..end];
         if part==b"" || part==b"." || part==b".." || _index_match(part,b".git",true) ||
-           _index_match(part,b".gitattributes",true) { return false; }
+           (_index_match(part,b".gitattributes",true) && (part!=b".gitattributes" || end!=buf.len(key))) {
+            return false;
+        }
         start=end+1;
     }
     true

@@ -4533,7 +4533,8 @@ fn test_git_raw_paths() -> result<unit> {
         test.equal(set_values(_path_keys(names)),[b"file"]);
         test.equal(_working_names([b"file",raw]),["file"]);
         test.expect(_status_path(folded),"raw index name");
-        for bad in [b"",b"/a",b"b//c",b"c/",b"a/.git",b".GIT/p",b"./p",b"../n",b".gitattributes"] {
+        test.expect(_status_path(b"dir/.gitattributes"),"ordinary attribute file");
+        for bad in [b"",b"/a",b"b//c",b"c/",b"a/.git",b".GIT/p",b"./p",b"../n",b".GITATTRIBUTES",b".gitattributes/x"] {
             test.expect(!_status_path(bad),"unsafe or filtered name");
         }
         let root = encoding.bytes(text.repeat("a",20));
@@ -4572,30 +4573,30 @@ fn test_git_automatic_lines() -> result<unit> {
         let raw = encoding.bytes(line+"\r\n\r\nx\r\n");
         let size = bytes.len(raw);
         test.equal(_blob_header(size),encoding.bytes("blob "+int_text(size)+"\0"));
-        test.equal(_clean_lines(raw),encoding.bytes(line+"\n\nx\n"));
-        test.equal(_clean_lines(b"text"),b"text");
-        test.equal(_clean_lines(b"end\r"),b"end");
+        test.equal(_clean_lines(raw,false,true).0,encoding.bytes(line+"\n\nx\n"));
+        test.equal(_clean_lines(b"text",false,true).0,b"text");
+        test.equal(_clean_lines(b"end\r",false,false),(b"end",true));
         let width = n%9+1;
         let mut at = 0;
-        let measured = _clean_size(size,|want| {
+        let measured = _clean_size(size,true,|want| {
             let count = if want<width { want } else { width };
             at+=count;
             some(raw[at-count..at])
         },|| some(false));
         test.equal(measured,some(size-3));
-        test.equal(_clean_size(size,|want| some(raw),|| some(true)),some(size));
-        test.equal(_clean_size(size,|want| some(raw),|| none()),none::<int>());
-        test.equal(_clean_size(0,|want| none(),|| none()),some(0));
-        test.equal(_clean_size(1,|want| some(b""),|| none()),none::<int>());
-        test.equal(_clean_size(1,|want| some(b"xx"),|| none()),none::<int>());
+        test.equal(_clean_size(size,true,|want| some(raw),|| some(true)),some(size));
+        test.equal(_clean_size(size,true,|want| some(raw),|| none()),none::<int>());
+        test.equal(_clean_size(0,true,|want| none(),|| none()),some(0));
+        test.equal(_clean_size(1,true,|want| some(b""),|| none()),none::<int>());
+        test.equal(_clean_size(1,true,|want| some(b"xx"),|| none()),none::<int>());
         for value in [b"a\0b\r\n",b"abc\r",b"\r\nx\ry",b"plain\n",hex"010d0a",hex"7f0d0a"] {
             let length = bytes.len(value);
-            test.equal(_clean_size(length,|want| some(value),|| none()),some(length));
+            test.equal(_clean_size(length,true,|want| some(value),|| none()),some(length));
         }
         for value in [hex"090c0b081b0d0a1a",hex"c3a90d0a",
                       bytes.concat(encoding.bytes(text.repeat("x",128)),hex"010d0a")] {
             let length = bytes.len(value);
-            test.equal(_clean_size(length,|want| some(value),|| some(false)),some(length-1));
+            test.equal(_clean_size(length,true,|want| some(value),|| some(false)),some(length-1));
         }
         ok(())
     })
@@ -4734,6 +4735,103 @@ fn test_git_long_parent_steps() -> result<unit> {
         let missing = _revision_root("HEAD~2147483647",false,|key| ok(some(b"x")),
             |dir,low,high| none(),|id,commit| some((id,b"root")),|id| none());
         test.equal(missing,none::<(bytes,bytes)>());
+        ok(())
+    })
+}
+
+fn test_git_attribute_words() -> result<unit> {
+    trials(|n| {
+        let pattern = encoding.bytes("folder/"+int_text(n));
+        let line = bytes.concat(pattern,b"\t-text  eol=lf ");
+        test.equal(_attribute_words(line),some([pattern,b"-text",b"eol=lf"]));
+        test.equal(_attribute_words(b" # skipped"),some(list<bytes>()));
+        for bad in [b"\"a\" -text",b"escaped\\ name text",b"!name text",b"[attr]name -text",b"p \0"] {
+            test.equal(_attribute_words(bad),none::<list<bytes>>());
+        }
+        let some(values) = _attribute_values([pattern,b"binary",b"!crlf",b"eol=lf",b"diff"]) else {
+            return err("attribute list");
+        };
+        test.equal(map_len(values),3);
+        test.equal(map_get(values,b"text"),some(b"-"));
+        test.equal(map_get(values,b"eol"),some(b"lf"));
+        test.equal(map_get(values,b"crlf"),some(b""));
+        for attr in [b"ident",b"filter=lfs",b"working-tree-encoding=UTF-16",b"text=+"] {
+            test.expect(is_none(_attribute_values([pattern,attr])),"unsupported conversion");
+        }
+        ok(())
+    })
+}
+
+fn test_git_attribute_scope() -> result<unit> {
+    trials(|n| {
+        let root = b"# defaults\n* text=auto\r\n/one binary\n/data/*.txt text\nignored/ -text\n";
+        let some(rules) = _attribute_rules(root) else { return err("root rules"); };
+        test.equal(list_len(rules),3);
+        let name = encoding.bytes(int_text(n)+".TXT");
+        let path = bytes.concat(b"data/",name);
+        let matched = _attribute_scope(map<bytes,bytes>(),rules,path,name,true);
+        test.equal(map_get(matched,b"text"),some(b"+"));
+        let sources = [(b"",root),(b"data/",b"*.bin binary\n*.txt !text crlf=input\n")];
+        let info = b"data/*.bin !crlf !text eol=lf\n";
+        let some(table) = _attribute_table([],sources,info,true,|oid| none()) else {
+            return err("attribute table");
+        };
+        test.equal(_attribute_mode(table,path,false),some(false));
+        test.equal(_attribute_mode(table,b"ONE",true),none::<bool>());
+        test.equal(_attribute_mode(table,b"sub/one",false),some(true));
+        test.equal(_attribute_mode(table,b"DATA/abc.BIN",true),some(false));
+        test.equal(_attribute_mode(table,b"data/child/x.bin",true),none::<bool>());
+        test.equal(_attribute_mode(table,b"data/child/x.txt",true),some(false));
+        test.expect(is_none(_attribute_table([],[(b"A/",b""),(b"a/",b"")],b"",true,|k| none())),"alias");
+        for invalid in [b"* binary\0",b"* ident\n",b"* filter=other\n",b"[attr]m text\n"] {
+            test.expect(is_none(_attribute_rules(invalid)),"attribute fallback");
+        }
+        ok(())
+    })
+}
+
+fn test_git_staged_attributes() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let entry = |mode,stage| _StatusFile(b"src/.gitattributes",id,mode,b"",stage,false,false);
+        let read = |key| if key==id { some(b"src text\n*.txt -text\nx eol=crlf\n") } else { none() };
+        let files = [entry(0o100644,0)];
+        let some(staged) = _attribute_table(files,[],b"",false,read) else { return err("staged file"); };
+        test.equal(_attribute_mode(staged,b"src/a.txt",true),none::<bool>());
+        test.equal(_attribute_mode(staged,b"src/x",false),some(false));
+        test.equal(_attribute_mode(staged,b"a.txt",true),some(true));
+        test.equal(_attribute_mode(staged,b"src/y",false),none::<bool>());
+        let some(empty) = _attribute_table(files,[(b"src/",b"")],b"",false,|key| none()) else {
+            return err("empty checkout file");
+        };
+        test.equal(_attribute_mode(empty,b"src/a.txt",true),some(true));
+        test.expect(is_none(_attribute_table(files,[],b"",false,|key| none())),"missing staged file");
+        for bad in [entry(0o120000,0),entry(0o100644,2)] {
+            test.expect(is_none(_attribute_table([bad],[],b"",false,read)),"unsupported stage");
+        }
+        ok(())
+    })
+}
+
+fn test_git_forced_lines() -> result<unit> {
+    trials(|n| {
+        let start = encoding.bytes(int_text(n));
+        let input = bytes.concat(start,b"\r\r\n\0\r\nbare\rx\r");
+        let expected = bytes.concat(start,b"\r\n\0\nbare\rx\r");
+        let size = bytes.len(input);
+        for cut in 0..size+1 {
+            let (left,carry) = _clean_lines(input[..cut],false,false);
+            let (right,next) = _clean_lines(input[cut..],carry,true);
+            test.equal((bytes.concat(left,right),next),(expected,false));
+        }
+        let mut at = 0;
+        let length = _clean_size(size,false,|want| {
+            let count = if want>1 { 1 } else { want };
+            at+=count;
+            some(input[at-count..at])
+        },|| none());
+        test.equal(length,some(bytes.len(expected)));
+        test.equal(_clean_size(size,true,|want| some(input),|| none()),some(size));
         ok(())
     })
 }

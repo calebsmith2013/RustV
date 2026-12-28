@@ -318,6 +318,27 @@ def exercise(app, work):
     (status_dir / "edit").write_bytes(content.replace(b"end", b"new"))
     flagged_status(b" M edit\0")
 
+    # Explicit text converts CRLF even for binary-looking files. A bare
+    # carriage return must survive at the boundary and at end of file.
+    git(status_dir, "reset", "-q", "--hard", "HEAD")
+    git(status_dir, "config", "core.autocrlf", "false")
+    attrs = status_dir / ".gitattributes"
+    attrs.write_bytes(b"* -text\n/edit text\n")
+    forced = b"x" * 65535 + b"\r\n\0\rkeep\r\nlast\r"
+    (status_dir / "edit").write_bytes(forced)
+    git(status_dir, "add", ".gitattributes", "edit")
+    git(status_dir, "commit", "-qm", "attributes")
+    (status_dir / "edit").unlink()
+    (status_dir / "edit").write_bytes(forced)
+    flagged_status(b"")
+    info = status_dir / ".git/info/attributes"
+    info.write_bytes(b"edit -text\n")
+    flagged_status(b" M edit\0")
+    info.unlink()
+    attrs.unlink()
+    flagged_status(b" D .gitattributes\0")
+    git(status_dir, "reset", "-q", "--hard", "HEAD")
+
     # Use checkout spelling for reads but the staged spelling in output.
     git(status_dir, "reset", "-q", "--hard", "HEAD")
     git(status_dir, "config", "core.ignorecase", "true")

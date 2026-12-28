@@ -154,13 +154,14 @@ fn registration_file(PathBuf dir, text file) -> result<bool, text> {
 
 // A symlink in the checkout is a leaf. Never follow a .gitignore link
 // or reinterpret an incomplete listing as an empty directory.
-fn checkout_entries(&Path root, Arc<[u8]> prefix, bool status)
+fn checkout_entries(&Path root, Arc<[u8]> prefix, bool status,
+                    &mut list<(Arc<[u8]>,Arc<[u8]>)> attributes)
         -> option<(Arc<[u8]>, rustv::RvList<(Arc<[u8]>, bool, bool)>)> {
-    let dir = root.join(stored_git_path(prefix)?);
+    let dir = root.join(stored_git_path(prefix.clone())?);
     if !dir.symlink_metadata().ok()?.is_dir() { return none(); }
     let ignores = ref_file(dir.clone(), ".gitignore", 2097152).ok()?.unwrap_or_else(|| Arc::from([]));
     let mut entries = Vec::new();
-    for item in std::fs::read_dir(dir).ok()? {
+    for item in std::fs::read_dir(&dir).ok()? {
         let entry = item.ok()?;
         let kind = entry.file_type().ok()?;
         if !kind.is_file() && !kind.is_dir() && !kind.is_symlink() {
@@ -171,7 +172,9 @@ fn checkout_entries(&Path root, Arc<[u8]> prefix, bool status)
         // A report budgets the original bytes, even for undecodable
         // names. Attribute files can also change checkout normalization.
         if status && raw.as_bytes().eq_ignore_ascii_case(b".gitattributes") {
-            return none();
+            if !kind.is_file() || raw.as_bytes() != b".gitattributes" { return none(); }
+            let data = ref_file(dir.clone(), ".gitattributes", 2097152).ok()??;
+            attributes.push((prefix.clone(), data));
         }
         // On Unix and MinGW a slash rule consults target metadata for
         // symlinks. Enumeration still treats the link itself as a leaf.
@@ -185,7 +188,8 @@ fn checkout_entries(&Path root, Arc<[u8]> prefix, bool status)
 impl Repository {
     // Read one set of global and per-repository excludes per listing.
     pub(super) fn visible_files(&self, rustv::RvSet<Arc<[u8]>> names,
-                                rustv::RvSet<Arc<[u8]>> links, bool status)
+                                rustv::RvSet<Arc<[u8]>> links, bool status,
+                                &mut list<(Arc<[u8]>,Arc<[u8]>)> attributes)
             -> option<rustv::rv__CheckoutNames> {
         let root = self.workdir()?;
         let config = self.config().ok()?;
@@ -193,8 +197,7 @@ impl Repository {
         let setting = rustv::rv__setting_bytes(config, "core.excludesfile".into());
         let (home, _, dirs) = config_locations().ok()?;
         if status {
-            if self.commondir().join("info/attributes").try_exists().ok()? ||
-               Path::new("/etc/gitattributes").try_exists().ok()? { return none(); }
+            if Path::new("/etc/gitattributes").try_exists().ok()? { return none(); }
             for dir in dirs.as_slice() {
                 if dir.join("git/attributes").try_exists().ok()? { return none(); }
             }
@@ -209,14 +212,14 @@ impl Repository {
         let local = ref_file(self.commondir(), "info/exclude", 2097152).ok()?;
         rustv::rv__visible_files(names, links, fold, status,
             global.unwrap_or_else(|| Arc::from([])), local.unwrap_or_else(|| Arc::from([])),
-            |prefix| checkout_entries(&root, prefix, status))
+            |prefix| checkout_entries(&root, prefix, status, attributes))
     }
 }
 
 // Hash a link's spelling or stream the raw file under the size recorded
 // by the reader. A concurrent size change invalidates this observation.
 fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header,
-                   &Database<'_> odb, option<text> automatic) -> option<text> {
+                   &Database<'_> odb, option<(text,bool)> normalize) -> option<text> {
     use crate::encoding::digests::rustv as digest;
     use std::io::{Read, Seek};
     if link {
@@ -228,8 +231,8 @@ fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header,
     let mut file = std::fs::File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() != size { return none(); }
-    let clean = if let some(oid) = automatic {
-        let length = rustv::rv__clean_size(size, |want| {
+    let clean = if let some((oid, automatic)) = normalize {
+        let length = rustv::rv__clean_size(size, automatic, |want| {
             let mut data = vec![0u8; want as usize];
             file.read_exact(&mut data).ok()?;
             some(Arc::from(data))
@@ -243,6 +246,7 @@ fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header,
     } else { size };
     let header = if clean == size { header } else { rustv::rv__blob_header(clean) };
     let mut remaining = clean;
+    let mut carry = false;
     let mut state = digest::rv__sha1_feed(digest::rv__sha1_start(), len(header) as int,
         |i| header[i as usize] as int);
     let mut buffer = vec![0u8; 65536];
@@ -252,7 +256,9 @@ fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header,
         if count == 0 || count as int > left { return none(); }
         let filtered;
         let block = if clean == size { &buffer[..count] } else {
-            filtered = rustv::rv__clean_lines(Arc::from(&buffer[..count]));
+            let (bytes, next) = rustv::rv__clean_lines(Arc::from(&buffer[..count]), carry, left == count as int);
+            carry = next;
+            filtered = bytes;
             filtered.as_ref()
         };
         let used = len(block) as int;
@@ -261,14 +267,14 @@ fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header,
         state = digest::rv__sha1_feed(state, used, |i| block[i as usize] as int);
         left -= count as int;
     }
-    if remaining != 0 || file.read(&mut buffer[..1]).ok()? != 0 { return none(); }
+    if carry || remaining != 0 || file.read(&mut buffer[..1]).ok()? != 0 { return none(); }
     some(digest::rv__sha1_hex(state))
 }
 
 // Read one index path without descending through a link in its parent
 // chain. Missing files and missing parents represent a deletion.
 fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
-                   (bool,bool,bool) policy,
+                   (bool,bool,bool) policy, &rustv::rv__Attributes attributes,
                    option<(int,int)> stamp) -> option<int> {
     let (permissions, symlinks, automatic) = policy;
     if !symlinks && file.p_mode == 0o120000 { return none(); }
@@ -316,7 +322,8 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
             mode = if data.is_dir() { 0o040000 } else if data.is_file() { 0o100644 } else { return none(); };
         }
     }
-    let normalize = automatic.then(|| file.p_oid.clone());
+    let normalize = rustv::rv__attribute_mode(attributes.clone(), file.p_path.clone(), automatic)
+        .map(|detect| (file.p_oid.clone(), detect));
     rustv::rv__work_flags(file, permissions, mode, size, rustv::RvList::new(fields), stamp,
         |header| checkout_digest(&path, link, size, header, odb, normalize.clone()))
 }
@@ -326,7 +333,7 @@ impl Repository {
     // whether to render a report or check every file without a limit.
     fn checkout_inputs(&self, &Database<'_> odb, bool rename)
             -> option<(rustv::RvList<rustv::rv__StatusFile>, rustv::rv__StageChanges,
-                       rustv::rv__CheckoutNames, option<(int,int)>)> {
+                       rustv::rv__CheckoutNames, rustv::rv__Attributes, option<(int,int)>)> {
         #[cfg(unix)]
         let stamp = self.path().join("index").metadata().ok().map(|data| {
             use std::os::unix::fs::MetadataExt;
@@ -347,8 +354,18 @@ impl Repository {
             err(_) => return none(),
         };
         let staged = rustv::rv__staged_changes(head, files.clone(), rename)?;
-        let visible = self.visible_files(staged.p_tracked.clone(), rustv::RvSet::new(), true)?;
-        some((files, staged, visible, stamp))
+        let mut sources = Vec::new();
+        let visible = self.visible_files(staged.p_tracked.clone(), rustv::RvSet::new(), true, &mut sources)?;
+        let info = ref_file(self.commondir(), "info/attributes", 2097152).ok()?.unwrap_or_else(|| Arc::from([]));
+        let attributes = rustv::rv__attribute_table(files.clone(), rustv::RvList::new(sources), info,
+            visible.p_fold, |oid| {
+                let key = rustv::rv__object_id(oid, super::invalid_oid).ok()?;
+                let id = Oid::from_bytes(&key).ok()?;
+                let (size, kind) = odb.read_header(id).ok()?;
+                if size > 2097152 || kind != ffi::GIT_OBJECT_BLOB { return none(); }
+                some(odb.read_blob(id).ok()?.into_data())
+            })?;
+        some((files, staged, visible, attributes, stamp))
     }
 
     // Assemble only a complete comparison. The provider handles filters,
@@ -357,9 +374,9 @@ impl Repository {
             -> option<rustv::rv_StatusReport> {
         let root = self.workdir()?;
         let odb = self.odb();
-        let (files, staged, visible, stamp) = self.checkout_inputs(&odb, rename)?;
+        let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, rename)?;
         rustv::rv__checkout_status(branch, limit, staged, files, visible,
-            |file| checkout_change(&root, file, &odb, policy, stamp))
+            |file| checkout_change(&root, file, &odb, policy, &attributes, stamp))
     }
 
     // Cleanup checks content even on a matching cached timestamp.
@@ -368,13 +385,13 @@ impl Repository {
         let policy = rustv::rv__status_policy(self.config().ok()?)?;
         let root = self.workdir()?;
         let odb = self.odb();
-        let (files, staged, visible, stamp) = self.checkout_inputs(&odb, false)?;
+        let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, false)?;
         let cache = if cleanup { none() } else { stamp };
         rustv::rv__checkout_clean(staged, files, visible, cleanup,
-            |file| checkout_change(&root, file, &odb, policy, cache))
+            |file| checkout_change(&root, file, &odb, policy, &attributes, cache))
     }
 
-    // Fall back for attributes, submodules or a failed filesystem read.
+    // Fall back for unsupported filters, submodules or a failed filesystem read.
     pub(super) fn unchanged(&self, bool cleanup) -> result<bool, Error> {
         if let some(clean) = self.clean_files(cleanup) { return ok(clean); }
         let scan = if cleanup { Scan::Export } else { Scan::Update };
