@@ -30,7 +30,7 @@ include!("../../bootstrap/scalar.rs");
 include!("../../bootstrap/pure.rs");
 include!("../../bootstrap/slices.rs");
 include!("../../bootstrap/sorting.rs");
-include!("../../bootstrap/texture.rs");
+include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_texture_adapter.rs"));
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/shared_modules.rs"));
 #[forbid(unsafe_code)]

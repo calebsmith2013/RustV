@@ -67,7 +67,7 @@ fn texture_ppm(native.Buffer file, int maximum) -> result<Pixmap> {
     let (height,h) = _ppm_number(data,w,maximum)?;
     let (channels,header) = _ppm_number(data,h,maximum)?;
     if channels!=255 { return err("PPM requires 8-bit channels"); }
-    if width==0 || width>16384 || height==0 || height>16384 || width*height>67108864 {
+    if !_texture_extent(width,height) {
         return err("invalid PPM dimensions");
     }
     let count = width*height*3;

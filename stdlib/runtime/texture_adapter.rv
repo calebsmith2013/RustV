@@ -1,0 +1,168 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use std::io::Read;
+
+#[allow(unused, nonstandard_style)]
+mod pixmap {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/texture_pixels.rs"));
+}
+use pixmap::native::{Buffer as PixelBuffer, View as PixelView};
+
+#[derive(Clone)]
+pub struct Image {
+    usize width,
+    usize height,
+    Arc<[u8]> rgb,
+    Arc<[u8]> alpha,
+}
+
+impl Image {
+    // Return native dimensions for renderer allocations.
+    pub fn dimensions(&self) -> (usize, usize) {
+        (self.width, self.height)
+    }
+
+    // Borrow the packed RGB plane without allocating another full image.
+    pub fn rgb_bytes(&self) -> Arc<[u8]> {
+        self.rgb.clone()
+    }
+
+    // Translate the renderer's rectangle to a checked RustV row layout.
+    fn area(&self, [usize; 4] rect) -> result<pixmap::rv_TextureArea, text> {
+        let [x, y, w, h] = rect;
+        pixmap::rv_texture_area(self.width as int, self.height as int,
+                                x as int, y as int, w as int, h as int)
+    }
+
+    // Only allocate enough space for the requested sprite.
+    pub fn rgba_region(&self, [usize; 4] rect) -> result<Vec<u8>, text> {
+        let area = self.area(rect)?;
+        let mut bytes = vec![0; area.p_bytes as usize];
+        pixmap::rv_texture_gather(area, PixelView::Read(&self.rgb), PixelView::Read(&self.alpha),
+                                  PixelBuffer::new(&mut bytes));
+        ok(bytes)
+    }
+
+    // Detach the planes after validation so clones retain their previous frames.
+    pub fn with_rgba_region(mut self, [usize; 4] rect, &[u8] data) -> result<Self, text> {
+        let area = self.area(rect)?;
+        let source = PixelView::Read(data);
+        if pixmap::rv_texture_edit(area, source, !self.alpha.is_empty())? {
+            self.alpha = vec![255; self.width * self.height].into();
+        }
+        pixmap::rv_texture_scatter(area, source,
+            PixelBuffer::new(Arc::make_mut(&mut self.rgb)),
+            PixelBuffer::new(Arc::make_mut(&mut self.alpha)));
+        ok(self)
+    }
+
+    // Share the import limits with the native sprite constructor.
+    pub fn rgba_count(int width, int height) -> result<usize, text> {
+        ok(pixmap::rv_texture_count(width, height)? as usize)
+    }
+
+    // Allocate only after checking both dimensions and the RGBA length.
+    pub fn from_rgba(int width, int height, &[u8] data) -> result<Self, text> {
+        let count = Self::rgba_count(width, height)?;
+        let area = pixmap::rv_texture_area(width, height, 0, 0, width, height)?;
+        let source = PixelView::Read(data);
+        pixmap::rv_texture_edit(area, source, true)?;
+        let mut rgb = vec![0; count * 3];
+        let mut alpha = vec![0; count];
+        pixmap::rv_texture_scatter(area, source, PixelBuffer::new(&mut rgb), PixelBuffer::new(&mut alpha));
+        ok(Self { width: width as usize, height: height as usize,
+                  rgb: rgb.into(), alpha: alpha.into() })
+    }
+
+    // Collect native renderer words directly from the borrowed channel planes.
+    pub fn argb_pixels(&self) -> (usize, usize, Vec<u32>) {
+        let rgb = PixelView::Read(&self.rgb);
+        let alpha = PixelView::Read(&self.alpha);
+        let pixels = (0..self.width * self.height)
+            .map(|i| pixmap::rv_texture_argb(rgb, alpha, i as int) as u32).collect();
+        (self.width, self.height, pixels)
+    }
+
+    // The full extent is always a valid rectangle for an initialized image.
+    pub fn rgba_pixels(&self) -> (usize, usize, Vec<u8>) {
+        let data = self.rgba_region([0, 0, self.width, self.height]).expect("invalid image dimensions");
+        (self.width, self.height, data)
+    }
+}
+
+// Split a borrowed RGBA byte buffer on a worker.
+pub async fn rv_image_rgba(int width, int height, Arc<[u8]> data) -> result<Image, text> {
+    worker(move || Image::from_rgba(width, height, &data)).await
+}
+
+// Lend the immutable list snapshot without collecting a copy of the words.
+pub async fn rv_image_from_pixels(int width, int height, RvList<int> pixels) -> result<Image, text> {
+    pixmap::rv_texture_list(width, height, pixels.len() as int)?;
+    worker(move || {
+        let words = pixels.as_slice();
+        let mut rgb = vec![0; words.len() * 3];
+        let mut alpha = vec![0; words.len()];
+        pixmap::rv_texture_split(|i| words[i as usize],
+            PixelBuffer::new(&mut rgb), PixelBuffer::new(&mut alpha))?;
+        ok(Image { width: width as usize, height: height as usize,
+                   rgb: rgb.into(), alpha: alpha.into() })
+    }).await
+}
+
+// Expose the packed RGBA bytes as a new shared buffer.
+pub async fn rv_image_bytes(Image image) -> Arc<[u8]> {
+    worker(move || Arc::from(image.rgba_pixels().2)).await
+}
+
+// Keep the exact decoded range after the RustV PPM reader has checked it.
+fn decode_ppm(mut Vec<u8> data) -> result<Image, text> {
+    let info = pixmap::rv_texture_ppm(PixelBuffer::new(&mut data), usize::MAX as int)?;
+    let start = info.p_start as usize;
+    ok(Image {
+        width: info.p_width as usize,
+        height: info.p_height as usize,
+        rgb: Arc::from(&data[start..start + info.p_count as usize]),
+        alpha: Arc::from([]),
+    })
+}
+
+// Bound the read itself because the file may grow after metadata was read.
+fn read_asset_file(&str path) -> result<Vec<u8>, text> {
+    const LIMIT: u64 = 512 * 1024 * 1024;
+    let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > LIMIT {
+        return err("asset exceeds source limit".into());
+    }
+    let mut data = Vec::new();
+    file.take(LIMIT + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
+    if data.len() as int > LIMIT {
+        return err("asset exceeds source limit".into());
+    }
+    ok(data)
+}
+
+// Read a bounded file and hand its owned bytes to the decoder.
+fn load_ppm(&str path) -> result<Image, text> {
+    decode_ppm(read_asset_file(path)?)
+}
+
+// Keep file access and parsing off the executor.
+pub async fn rv_load_ppm(text path) -> Image {
+    worker(move || load_ppm(&path).unwrap_or_else(|e| panic!("{path}: {e}"))).await
+}
+
+// Return the number of columns.
+pub async fn rv_image_width(Image image) -> int {
+    image.width as int
+}
+
+// Return the number of rows.
+pub async fn rv_image_height(Image image) -> int {
+    image.height as int
+}
+
+// Expose the packed RGBA word for one pixel.
+pub async fn rv_image_pixel(Image image, int x, int y) -> int {
+    pixmap::rv_texture_pixel_at(image.width as int, image.height as int, x, y,
+        PixelView::Read(&image.rgb), PixelView::Read(&image.alpha)).unwrap_or_else(|e| panic!("{e}"))
+}

@@ -65,7 +65,8 @@ def verify(exe, path):
 
 
 subprocess.run(["make", "-s", "build/glb_reader.rs", "build/runtime_glb_adapter.rs",
-                "build/texture_ppm.rs", "build/texture_png.rs", "build/runtime_png_adapter.rs"], cwd=root, check=True)
+                "build/texture_pixels.rs", "build/runtime_texture_adapter.rs",
+                "build/texture_png.rs", "build/runtime_png_adapter.rs"], cwd=root, check=True)
 with tempfile.TemporaryDirectory(dir=root / "build") as folder:
     folder = Path(folder)
     exe = folder/"positions"

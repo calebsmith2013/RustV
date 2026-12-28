@@ -11,6 +11,21 @@ assert.equal(execute({binary: bytes, source: 'fn main() { print("ok"); }', args:
 
 const run = (source, args = [], stdin = "") => execute({binary, source, args, stdin});
 {
+    // Exercise the same RustV channel reader on the Wasm worker and the SDK.
+    const pixels = run(`use std encoding;
+use std raster;
+fn main() -> result<unit> {
+    let sheet = image_from_pixels(2, 2, [0x01020304, 0x112233ff, 0x80ff0000, 0xfedcba98])?;
+    let tile = raster.crop(sheet, 1, 0, 1, 2)?;
+    print(encoding.hex(image_bytes(tile)));
+    let again = image_rgba(2, 2, image_bytes(sheet))?;
+    print(int_text(image_pixel(again, 0, 0)));
+    print(int_text(image_pixel(again, 1, 1)));
+    return ok(());
+}`);
+    assert.equal(pixels.stdout, "112233fffedcba98\n16909060\n4275878552\n", pixels.error || pixels.stderr);
+}
+{
     // Exercise the build-time entry point with the same parser and binary
     // that package Arduino and UEFI. Limits count UTF-8 bytes, not characters.
     const parser = fs.readFileSync(path.join(build, "../playground/parser.js"), "utf8");

@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 #![allow(dead_code)]
 include!("../../../bootstrap/runtime.rs");
-include!("../../../bootstrap/texture.rs");
+include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_texture_adapter.rs"));
 include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_png_adapter.rs"));
 include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_glb_adapter.rs"));
 

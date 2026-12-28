@@ -5,7 +5,7 @@
 
 include!("runtime.rs");
 include!("system.rs");
-include!("texture.rs");
+include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_texture_adapter.rs"));
 include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_png_adapter.rs"));
 include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_glb_adapter.rs"));
 mod snapshot_file;

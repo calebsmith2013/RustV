@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Images store packed RGB and an optional, separate alpha plane. RGBA
+// imports use the same extent limit as PPM. A decoded PNG can be larger.
+use native;
+
+// Check both dimensions before multiplying, including on 32-bit hosts.
+fn _texture_extent(int width, int height) -> bool {
+    width>0 && height>0 && width<=16384 && height<=16384 && width*height<=67108864
+}
+
+// Report the allocation count only after checking the import limits.
+fn texture_count(int width, int height) -> result<int> {
+    if !_texture_extent(width,height) { return err("invalid RGBA image dimensions"); }
+    ok(width*height)
+}
+
+copy struct TextureArea(int first, int stride, int width, int height, int bytes);
+
+// Check a nonempty rectangle using subtraction so hostile origins cannot wrap.
+fn texture_area(int width, int height, int x, int y, int w, int h) -> result<TextureArea> {
+    if w==0 || h==0 || x>width || y>height || w>width-x || h>height-y {
+        return err("image region outside the image");
+    }
+    ok(TextureArea(y*width+x,width,w,h,4*w*h))
+}
+
+// An omitted alpha plane represents a completely opaque image.
+fn _texture_alpha(native.View alpha, int i) -> int {
+    if native.length(alpha)==0 { 255 } else { native.u8(alpha,i) }
+}
+
+// Read an RGB triple without looking past the last pixel.
+fn _texture_rgb(native.View rgb, int i) -> int {
+    (native.u8(rgb,3*i)<<16) | (native.u8(rgb,3*i+1)<<8) | native.u8(rgb,3*i+2)
+}
+
+// Keep the bounds check before the linear offset calculation.
+fn texture_pixel_at(int width, int height, int x, int y, native.View rgb, native.View alpha)
+        -> result<int> {
+    if x>=width || y>=height { return err("pixel outside image"); }
+    let i = y*width+x;
+    ok((_texture_rgb(rgb,i)<<8) | _texture_alpha(alpha,i))
+}
+
+// Native renderers consume ARGB words, independent of host byte order.
+fn texture_argb(native.View rgb, native.View alpha, int i) -> int {
+    (_texture_alpha(alpha,i)<<24) | _texture_rgb(rgb,i)
+}
+
+// Gather only the requested rows of a sprite sheet into tightly packed RGBA.
+fn texture_gather(TextureArea area, native.View rgb, native.View alpha, native.Buffer data) {
+    for row in 0..area.height {
+        let first = area.first+row*area.stride;
+        for x in 0..area.width {
+            let i = first+x;
+            let at = 4*(row*area.width+x);
+            native.put_u8(data,at,native.u8(rgb,3*i));
+            native.put_u8(data,at+1,native.u8(rgb,3*i+1));
+            native.put_u8(data,at+2,native.u8(rgb,3*i+2));
+            native.put_u8(data,at+3,_texture_alpha(alpha,i));
+        }
+    }
+}
+
+// Validate the source before the host takes a writable copy of either plane.
+// Only the first translucent edit of an opaque image needs a new plane.
+fn texture_edit(TextureArea area, native.View data, bool has_alpha) -> result<bool> {
+    if native.length(data)!=area.bytes { return err("expected four bytes per RGBA pixel"); }
+    if !has_alpha {
+        for i in 0..area.bytes/4 {
+            if native.u8(data,4*i+3)!=255 { return ok(true); }
+        }
+    }
+    ok(false)
+}
+
+// Reuse the checked rectangle for both entire images and partial updates.
+fn texture_scatter(TextureArea area, native.View data, native.Buffer rgb, native.Buffer alpha) {
+    for row in 0..area.height {
+        let first = area.first+row*area.stride;
+        for x in 0..area.width {
+            let i = first+x;
+            let at = 4*(row*area.width+x);
+            native.put_u8(rgb,3*i,native.u8(data,at));
+            native.put_u8(rgb,3*i+1,native.u8(data,at+1));
+            native.put_u8(rgb,3*i+2,native.u8(data,at+2));
+            if native.capacity(alpha)!=0 { native.put_u8(alpha,i,native.u8(data,at+3)); }
+        }
+    }
+}
+
+// Validate a borrowed list before dispatching the conversion to a worker.
+fn texture_list(int width, int height, int size) -> result<unit> {
+    if size!=texture_count(width,height)? { return err("expected one RGBA value per pixel"); }
+    ok(())
+}
+
+// Read each 0xRRGGBBAA word once and reject values with extra high bits.
+fn texture_split(fn(int) -> int read, native.Buffer rgb, native.Buffer alpha) -> result<unit> {
+    for i in 0..native.capacity(alpha) {
+        let word = read(i);
+        if word>0xffffffff { return err("expected RGBA pixels in 0xRRGGBBAA form"); }
+        native.put_u8(rgb,3*i,word>>24);
+        native.put_u8(rgb,3*i+1,(word>>16)&255);
+        native.put_u8(rgb,3*i+2,(word>>8)&255);
+        native.put_u8(alpha,i,word&255);
+    }
+    ok(())
+}

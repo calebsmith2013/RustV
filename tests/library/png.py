@@ -29,7 +29,8 @@ def fixture(color, samples, **kwargs):
     return b"\x89PNG\r\n\x1a\n" + b"".join(fields)
 
 
-subprocess.run(["make", "-s", "build/texture_ppm.rs", "build/texture_png.rs", "build/runtime_png_adapter.rs"], cwd=ROOT, check=True)
+subprocess.run(["make", "-s", "build/texture_pixels.rs", "build/runtime_texture_adapter.rs",
+                "build/texture_png.rs", "build/runtime_png_adapter.rs"], cwd=ROOT, check=True)
 with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
     exe = Path(tmp) / "decode"
     subprocess.run(["rustc", "--edition=2021", ROOT / "tests/programs/media/png_decode.rs", "-o", exe],

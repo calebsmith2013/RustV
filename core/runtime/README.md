@@ -1,5 +1,8 @@
 # Shared runtime support
 
+The [texture kernels](texture_channels.rv) validate the whole rectangle
+before the [image adapter](../../stdlib/runtime/texture_adapter.rv) detaches
+shared planes. The same gather and scatter loops serve full frames and crops.
 The [PPM reader](texture_ppm.rv) decodes P3 samples in place and checks
 the binary P6 range before the host copies a single RGB plane.
 

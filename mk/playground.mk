@@ -21,7 +21,7 @@ build/browser_saves.rs: web/runtime/saves.rv build/rustv-native $(GENERATOR_RULE
 WEB_SDK_SOURCES := build/storage_host.rs build/browser_saves.rs build/visual/polygons.rs build/visual/replay_keys.rs build/visual/clips.rs build/sound.rs \
     $(PLAYGROUND_BINDINGS) playground/Cargo.toml playground/Cargo.lock build/host_auth.rs build/host_hash.rs build/host_uuid.rs \
     build/host_cli.rs build/host_windows_arguments.rs build/host_csv_typed.rs \
-    bootstrap/texture.rs build/texture_ppm.rs $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
+    build/runtime_texture_adapter.rs build/texture_pixels.rs $(SDL_ADAPTERS) $(IMAGE_ADAPTERS)
 WEB_SDK_SOURCES += $(VALUE_BINDINGS) build/cli.rs build/docopt.rs build/grid.rs build/seq.rs
 WEB_SDK_SOURCES += build/encoding.rs build/host_encoding.rs build/host_encoding_values.rs build/url.rs build/url_host.rs build/url_scope.rs build/uuid.rs
 WEB_SDK_SOURCES += build/visual/light_pass.rs build/light_pass.rs build/csv.rs build/unicode_text.rs build/playground_toml.rs \
