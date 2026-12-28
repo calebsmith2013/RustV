@@ -2,8 +2,28 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Collect the worktree view while all borrowed path bytes are still valid.
 
-struct Worktrees {
+pub(super) struct Worktrees {
     ffi::git_strarray names,
+}
+
+impl Worktrees {
+    // Each registration belongs to the list. Only its copied path may
+    // outlive the temporary worktree handle returned by the engine.
+    pub(super) fn path(&self, &Repository repo, usize i) -> option<PathBuf> {
+        if i >= self.names.count { return none(); }
+        let key = unsafe { *self.names.strings.add(i) };
+        unsafe { name(key) }.ok()?;
+        let tree = unsafe { owned(ffi::git_worktree_free, |out| {
+            ffi::git_worktree_lookup(out, repo.raw, key)
+        }) }.ok()?;
+        let p = unsafe { ffi::git_worktree_path(tree.raw) };
+        (!p.is_null()).then(|| unsafe { path_buf(p) })
+    }
+
+    // Keep the name array private to the adapter.
+    pub(super) fn count(&self) -> usize {
+        self.names.count
+    }
 }
 
 impl Drop for Worktrees {
@@ -30,7 +50,7 @@ pub(super) struct Change<'a> {
 
 impl Repository {
     // List worktree names without requiring each registration to be usable.
-    fn registrations(&self) -> result<Worktrees, Error> {
+    pub(super) fn registrations(&self) -> result<Worktrees, Error> {
         let mut set = Worktrees { names: ffi::git_strarray { strings: ptr::null_mut(), count: 0 } };
         check(unsafe { ffi::git_worktree_list(&mut set.names, self.raw) })?;
         ok(set)
@@ -39,25 +59,6 @@ impl Repository {
     // A stale registration is enough to prevent cleanup.
     pub(super) fn linked(&self) -> result<bool, Error> {
         ok(unsafe { ffi::git_repository_is_worktree(self.raw) } != 0 || self.registrations()?.names.count != 0)
-    }
-
-    // Return the primary checkout first, skipping unavailable worktrees.
-    pub(super) fn roots(&self) -> result<list<PathBuf>, Error> {
-        let mut paths: list<_> = self.workdir().into_iter().collect();
-        let set = self.registrations()?;
-        for i in 0..set.names.count {
-            // The array and each name are owned by set for this entire loop.
-            let key = unsafe { *set.names.strings.add(i) };
-            if let err(_) = unsafe { name(key) } { continue; }
-            let tree = unsafe { owned(ffi::git_worktree_free, |out| {
-                ffi::git_worktree_lookup(out, self.raw, key)
-            }) };
-            if let ok(tree) = tree {
-                let p = unsafe { ffi::git_worktree_path(tree.raw) };
-                if !p.is_null() { push(paths, unsafe { path_buf(p) }); }
-            }
-        }
-        ok(paths)
     }
 
     // Reports keep untracked directories grouped. Updates inspect their

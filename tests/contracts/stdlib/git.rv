@@ -567,6 +567,41 @@ fn test_apply_guards() -> result<unit> {
     })
 }
 
+fn test_worktree_registration_order() -> result<unit> {
+    trials(|n| {
+        let count = n%28;
+        let main = if n%2==0 { some(path("main")) } else { none() };
+        let links = [for i in 0..count { path("tree-"+int_text(i)) }];
+        let describe = |root| {
+            if root==path("hidden") { return none(); }
+            some(("label",some("branch")))
+        };
+        let canonical = |root| {
+            if root==path("stale") { return none(); }
+            if root==path("main") { return some(path("primary")); }
+            some(root)
+        };
+        let entries = _worktree_list(main,count,|i| {
+            let state = (n+i)%5;
+            if state==0 { return none(); }
+            if state==1 { return some(path("stale")); }
+            if state==2 { return some(path("hidden")); }
+            some(links[i])
+        },canonical,describe);
+        let mut expected = list<path>();
+        if is_some(main) { push(expected,path("primary")); }
+        for i in 0..count {
+            if (n+i)%5>=3 { push(expected,links[i]); }
+        }
+        test.equal([for item in entries { item.root }],expected);
+        for item in entries {
+            test.equal((item.label,item.branch),("label",some("branch")));
+        }
+        test.expect(is_none(_checkout_info(none(),canonical,describe)),"missing registration");
+        ok(())
+    })
+}
+
 fn test_checkout_names_and_sizes() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
     let repo = git.open(root)?;

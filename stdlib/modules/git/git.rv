@@ -630,39 +630,37 @@ fn mirror_refs(&driver::Repository repo, &str destination) -> result<(), Error> 
 }
 
 /// Registered worktrees of one repository, including its primary checkout.
-#[derive(Clone)]
-pub struct WorktreeInfo {
-    pub PathBuf p_root,
-    pub text p_label,
-    pub option<text> p_branch,
-}
+pub type WorktreeInfo = rustv::rv_WorktreeInfo;
+
 // Enumerate the repository worktrees and their checkout information.
 pub fn rv_worktrees(PathBuf root) -> TaskFuture<result<RvList<WorktreeInfo>, text>> {
     Box::pin(worker(move || {
         let seed = open_repository(&root).map_err(|e| e.to_string())?;
         let main = open_repository(&seed.commondir()).map_err(|e| e.to_string())?;
-        let roots = main.roots().map_err(|e| e.to_string())?;
-        let mut entries = Vec::new();
-        for worktree in roots {
-            let ok(worktree) = worktree.canonicalize() else { continue };
-            let ok(repo) = open_repository(&worktree) else { continue };
-            let head = repo.head().ok();
-            let (name, detached) = match head.as_ref() {
-                some(reference) if reference.is_branch() => {
-                    (reference.shorthand().ok().map(str::to_owned), none())
-                }
-                some(reference) => (none(), reference.target().map(|oid| rustv::rv_commit(Arc::from(oid.as_bytes())))),
-                none() => (none(), none()),
-            };
-            let (label, branch) = rustv::rv_worktrees(
-                name,
-                detached,
-                || repo.find_reference("HEAD").ok()?.symbolic_target().ok()?.map(str::to_owned),
-                worktree.file_name().and_then(|name| name.to_str()).map(str::to_owned),
-            );
-            push(entries, WorktreeInfo { p_root: worktree, p_label: label, p_branch: branch });
-        }
-        ok(RvList::new(entries))
+        let set = main.registrations().map_err(|e| e.to_string())?;
+        let entries = rustv::rv__worktree_list(
+            main.workdir(), set.count() as int,
+            |i| set.path(&main, i as usize),
+            |candidate| candidate.canonicalize().ok(),
+            |worktree| {
+                let repo = open_repository(&worktree).ok()?;
+                let head = repo.head().ok();
+                let (name, detached) = match head.as_ref() {
+                    some(reference) if reference.is_branch() => {
+                        (reference.shorthand().ok().map(str::to_owned), none())
+                    }
+                    some(reference) => (none(), reference.target().map(|oid| rustv::rv_commit(Arc::from(oid.as_bytes())))),
+                    none() => (none(), none()),
+                };
+                some(rustv::rv_worktrees(
+                    name,
+                    detached,
+                    || repo.find_reference("HEAD").ok()?.symbolic_target().ok()?.map(str::to_owned),
+                    worktree.file_name().and_then(|name| name.to_str()).map(str::to_owned),
+                ))
+            },
+        );
+        ok(RvList::from_shared(entries.into_shared()))
     }))
 }
 

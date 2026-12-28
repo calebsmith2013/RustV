@@ -123,6 +123,30 @@ fn _staged_rename(bool indexed, int flags) -> bool {
     indexed && (flags & 8)!=0 && (flags & 32768)==0
 }
 
+struct WorktreeInfo(path root, text label, option<text> branch);
+
+// Canonicalize before opening. A missing directory, a stale registration
+// or an unreadable checkout only omits that entry.
+fn _checkout_info(option<path> candidate, fn(path) -> option<path> canonical,
+                  fn(path) -> option<(text,option<text>)> describe) -> option<WorktreeInfo> {
+    let root = canonical(candidate?)?;
+    let (label,branch) = describe(root)?;
+    some(WorktreeInfo(root,label,branch))
+}
+
+// A bare repository need not have a primary worktree. Inspect linked
+// registrations one at a time in engine order, including after a miss.
+fn _worktree_list(option<path> primary, int count, fn(int) -> option<path> linked,
+                  fn(path) -> option<path> canonical,
+                  fn(path) -> option<(text,option<text>)> describe) -> list<WorktreeInfo> {
+    let mut entries = list<WorktreeInfo>();
+    if let some(first) = _checkout_info(primary,canonical,describe) { push(entries,first); }
+    for i in 0..count {
+        if let some(item) = _checkout_info(linked(i),canonical,describe) { push(entries,item); }
+    }
+    entries
+}
+
 // HEAD may be unborn. Inspect its symbolic target only when neither
 // a branch nor a detached commit has provided a display name.
 fn worktrees(option<text> name, option<text> detached, fn() -> option<text> symbolic,

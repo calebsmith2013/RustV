@@ -30,6 +30,25 @@ def exercise(app, work):
         git(folder, "commit", "-qm", name)
         return git(folder, "rev-parse", "HEAD")
 
+    # Resolve linked checkouts from both the primary and a linked root.
+    # A stale sibling must never hide the remaining valid registrations.
+    group = work / "checkouts"
+    git(work, "init", "-q", "-b", "main", str(group))
+    tip = commit(group, "start")
+    attached, detached, stale = (work / name for name in ("linked repo", "snapshot", "stale"))
+    git(group, "worktree", "add", "-q", "-b", "other", str(attached))
+    git(group, "worktree", "add", "-q", "--detach", str(detached))
+    git(group, "worktree", "add", "-q", "--detach", str(stale))
+    stale.rename(work / "unregistered location")
+    for origin in (group, attached, detached):
+        response = subprocess.check_output([app, "worktrees", "-"], cwd=origin, env=env,
+                                           text=True, timeout=30)
+        rows = [line.split("\t") for line in response.splitlines()]
+        assert len(rows) == 3 and os.path.samefile(rows[0][0], group), rows
+        for path, label in ((group, "main"), (attached, "other"), (detached, tip[:12])):
+            item, = [row for row in rows if os.path.samefile(row[0], path)]
+            assert item[1:] == [label, label], item
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))
