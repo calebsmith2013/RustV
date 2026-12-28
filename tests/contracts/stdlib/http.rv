@@ -125,7 +125,69 @@ fn test_http_routing_and_bodies() -> result<unit> {
         return err("JSON echo");
     }
     task.cancel_group(jobs);
-    ok(())
+    let _ = task.try_gather(jobs)?;
+    let workers: task.Group<result<unit>> = task.group();
+    let mut active = none::<(http.Client,text)>();
+    let checks = trial_group(trial_inputs()?,|n| {
+        if is_none(active) {
+            let site = http.listen("127.0.0.1:0",512)?;
+            task.submit(workers,site,http_contract_serve);
+            let pool = http.client(2,10000)?;
+            http_ready(workers,pool,site,"/file","abcdefgh")?;
+            active = some((pool,site.address));
+        }
+        let (agent,address) = option_ok_or(active,"missing HTTP server")?;
+        let host = "http://"+address;
+        let label = int_text(n%100000);
+        match n%6 {
+            0 {
+                let get = http.request("GET",host+"/page/%3C"+label+"%3E?tag=a%26b")?;
+                let page = http.send(agent,get,128)?;
+                test.equal(page.body,"<p>&lt;"+label+"&gt;: a&amp;b</p>");
+                let as_json = http.set_header(get,"Accept","application/json")?;
+                let response = http.send(agent,as_json,128)?;
+                test.equal(http.header(response,"Content-Type"),some("application/json"));
+                test.equal(json.text(json.parse(response.body)?),some("<"+label+">: a&b"));
+            }
+            1 {
+                let title = text.repeat("x",10+draw(n,1)%3)+"雪";
+                let save = http.request("POST",host+"/save")?;
+                let data = http.form_body(save,[("title",title)]);
+                let res = http.send(agent,data,4096)?;
+                let fits = text.byte_len(title) <= 14;
+                test.equal(res.status,if fits { 201 } else { 422 });
+                if fits { test.equal(res.body,title); }
+            }
+            2 {
+                let update = http.request("PUT",host+"/data")?;
+                let value = label+"雪";
+                let valid = http.json_body(update,value)?;
+                let response = http.send(agent,valid,128)?;
+                test.equal(json.text(json.parse(response.body)?),some(value));
+                let partial = http.set_header(http.text_body(update,"["+label),"Content-Type","application/json")?;
+                test.equal(http.send(agent,partial,128)?.status,400);
+            }
+            3 {
+                let path = http.request("GET",host+"/missing/"+label)?;
+                test.equal(http.send(agent,path,128)?.status,404);
+            }
+            4 {
+                let get = http.request("GET",host+"/file")?;
+                let limit = draw(n,0)%8;
+                test.expect(is_err(http.send(agent,get,limit)),"short file budget");
+                test.equal(http.send(agent,get,8)?.body,"abcdefgh");
+            }
+            _ {
+                let save = http.request("POST",host+"/save")?;
+                let repeated = http.form_body(save,[("title",label),("title",label)]);
+                test.equal(http.send(agent,repeated,256)?.status,400);
+            }
+        }
+        ok(())
+    });
+    task.cancel_group(workers);
+    let _ = task.try_gather(workers)?;
+    checks
 }
 
 fn test_http_conditional_assets() -> result<unit> {
@@ -170,13 +232,54 @@ fn test_http_conditional_assets() -> result<unit> {
         return err("byte offsets");
     }
     task.cancel_group(jobs);
-    ok(())
+    let _ = task.try_gather(jobs)?;
+    let workers: task.Group<result<unit>> = task.group();
+    let mut active = none::<(http.Client,text)>();
+    let checks = trial_group(trial_inputs()?,|n| {
+        if is_none(active) {
+            let site = http.listen("127.0.0.1:0",128)?;
+            task.submit(workers,site,http_contract_serve);
+            let pool = http.client(2,10000)?;
+            http_ready(workers,pool,site,"/file","abcdefgh")?;
+            active = some((pool,site.address));
+        }
+        let (agent,address) = option_ok_or(active,"missing HTTP server")?;
+        let host = "http://"+address;
+        let actual = hex"ff00127f";
+        let at = draw(n,0)%4;
+        let last = at+draw(n,1)%(4-at);
+        let request = http.request("GET",host+"/bytes")?;
+        let ranged = http.set_header(request,"Range",f"bytes={at}-{last}")?;
+        let value = ["\"bin\"","W/\"bin\"","\"old\""][n%3];
+        let conditional = http.set_header(ranged,"If-Range",value)?;
+        let response = http.open(agent,conditional,4)?;
+        let bytes_out = http.read_bytes(response)?;
+        test.equal(response.status,if n%3 == 0 { 206 } else { 200 });
+        test.equal(bytes_out,if n%3 == 0 { actual[at..last+1] } else { actual });
+        let label = int_text(n%100000);
+        // A file validator must not suppress an unrelated route.
+        let dynamic = match n%4 {
+            0 { http.request("GET",host+"/page/"+label)? }
+            1 { http.form_body(http.request("POST",host+"/save")?,[("title",label)]) }
+            2 { http.json_body(http.request("PUT",host+"/data")?,label)? }
+            _ { http.request("GET",host+"/absent/"+label)? }
+        };
+        let checked = http.set_header(dynamic,"If-None-Match","\"bin\"")?;
+        let output = http.send(agent,checked,512)?;
+        test.equal(output.status,[200,201,200,404][n%4]);
+        test.expect(is_none(http.header(output,"ETag")),"validator leaked between routes");
+        ok(())
+    });
+    task.cancel_group(workers);
+    let _ = task.try_gather(workers)?;
+    checks
 }
 
 // The request type belongs to the server. Exercise the real handler on a
 // private loopback listener, varying one request for each replay input.
-// A bound socket can accept a connection before the serving task
-// starts. Wait for a complete reply before recording generated inputs.
+// A socket can accept before its worker starts. Start the long-lived
+// server inside the first input and wait for a complete reply before
+// sending that input's test request.
 fn http_ready(task.Group<result<unit>> jobs, http.Client client, http.Listener server,
               text path, text body) -> result<unit> {
     let response = match http.request("GET","http://"+server.address+path) {
@@ -195,13 +298,18 @@ fn http_ready(task.Group<result<unit>> jobs, http.Client client, http.Listener s
 }
 
 fn test_http_generated_boundaries() -> result<unit> {
-    let server = http.listen("127.0.0.1:0", 2048)?;
     let jobs: task.Group<result<unit>> = task.group();
-    let client = http.client(2, 5000)?;
-    let root = "http://" + server.address;
-    task.submit(jobs, server, http_contract_serve);
-    http_ready(jobs,client,server,"/file","abcdefgh")?;
-    let checks = trials(|n| {
+    let mut active = none::<(http.Client,text)>();
+    let checks = trial_group(trial_inputs()?,|n| {
+        if is_none(active) {
+            let site = http.listen("127.0.0.1:0",2048)?;
+            task.submit(jobs,site,http_contract_serve);
+            let pool = http.client(2,10000)?;
+            http_ready(jobs,pool,site,"/file","abcdefgh")?;
+            active = some((pool,site.address));
+        }
+        let (client,address) = option_ok_or(active,"missing HTTP server")?;
+        let root = "http://"+address;
         let value = sample_text(n);
         let encoded = json.value(value)?;
         for code in [n, 199 + n % 402, 204, 205, 304, 599, 600] {
@@ -269,6 +377,7 @@ fn test_http_generated_boundaries() -> result<unit> {
         ok(())
     });
     task.cancel_group(jobs);
+    let _ = task.try_gather(jobs)?;
     checks
 }
 
@@ -293,14 +402,23 @@ fn asset_limits(http.Request request) -> result<http.Reply> {
 }
 
 fn test_http_asset_preconditions() -> result<unit> {
-    let server = http.listen("127.0.0.1:0",0)?;
     let jobs: task.Group<result<unit>> = task.group();
-    let client = http.client(1,10000)?;
-    let root = "http://"+server.address;
-    let data = hex"ffe99baa00127f80";
-    task.submit(jobs,server,|site| http.serve(site,0,asset_limits));
-    http_ready(jobs,client,server,"/empty","")?;
-    let checks = trials(|n| {
+    let mut active = none::<(http.Client,text)>();
+    let checks = trial_group(trial_inputs()?,|n| {
+        if is_none(active) {
+            let site = http.listen("127.0.0.1:0",0)?;
+            task.submit(jobs,site,|listener| http.serve(listener,0,asset_limits));
+            let pool = http.client(1,10000)?;
+            http_ready(jobs,pool,site,"/empty","")?;
+            active = some((pool,site.address));
+        }
+        let (client,address) = option_ok_or(active,"missing HTTP server")?;
+        let root = "http://"+address;
+        let data = hex"ffe99baa00127f80";
+        if n == 0 {
+            let bad = http.request("POST",root+"/form")?;
+            test.equal(http.send(client,bad,128)?.status,400);
+        }
         let first = draw(n,0)%8;
         let last = first+draw(n,1)%(8-first);
         let mode = n%12;
@@ -346,23 +464,34 @@ fn test_http_asset_preconditions() -> result<unit> {
         ok(())
     });
     task.cancel_group(jobs);
+    let _ = task.try_gather(jobs)?;
     checks
 }
 
 fn test_http_form_limits() -> result<unit> {
     // Let the transport accept one extra byte to distinguish its own
     // limit from the application form budget.
-    let server = http.listen("127.0.0.1:0",1048577)?;
     let jobs: task.Group<result<unit>> = task.group();
-    let client = http.client(1,15000)?;
-    let post = http.request("POST","http://"+server.address+"/form")?;
-    task.submit(jobs,server,|site| http.serve(site,0,asset_limits));
-    http_ready(jobs,client,server,"/empty","")?;
-    let checks = trials(|n| {
+    let mut active = none::<(http.Client,text)>();
+    let checks = trial_group(trial_inputs()?,|n| {
+        if is_none(active) {
+            let site = http.listen("127.0.0.1:0",1048577)?;
+            task.submit(jobs,site,|listener| http.serve(listener,0,asset_limits));
+            let pool = http.client(1,15000)?;
+            http_ready(jobs,pool,site,"/empty","")?;
+            active = some((pool,site.address));
+        }
+        let (client,address) = option_ok_or(active,"missing HTTP server")?;
+        let root = "http://"+address;
+        let post = http.request("POST",root+"/form")?;
+        if n == 0 {
+            let unknown = http.request("POST",root+"/missing")?;
+            test.equal(http.send(client,unknown,128)?.status,404);
+        }
         if n==2 {
             // The listener can reject an oversized declared length before
             // reading any body. Do not race a large write with that close.
-            let peer = net.tcp_connect(server.address,5000)?;
+            let peer = net.tcp_connect(address,5000)?;
             net.tcp_write(peer,b"POST /form HTTP/1.1\r\nHost: local\r\nContent-Length: 1048578\r\n\r\n",5000)?;
             let raw = encoding.text(stream_receive(peer)?)?;
             test.expect(text.starts_with(raw,"HTTP/1.1 413 "),"transport body limit");
@@ -388,6 +517,7 @@ fn test_http_form_limits() -> result<unit> {
         ok(())
     });
     task.cancel_group(jobs);
+    let _ = task.try_gather(jobs)?;
     checks
 }
 
@@ -413,15 +543,20 @@ fn http_files_serve(http.Listener listener) -> result<unit> {
 }
 
 fn test_http_generated_uploads_and_events() -> result<unit> {
-    let server = http.listen("127.0.0.1:0", 4096)?;
     let jobs: task.Group<result<unit>> = task.group();
-    let client = http.client(1, 10000)?;
-    let root = "http://" + server.address;
-    let send = http.request("POST", root + "/upload")?;
-    let get = http.request("GET", root + "/events")?;
-    task.submit(jobs, server, http_files_serve);
-    http_ready(jobs,client,server,"/plain","plain")?;
-    let checks = trials(|n| {
+    let mut active = none::<(http.Client,text)>();
+    let checks = trial_group(trial_inputs()?,|n| {
+        if is_none(active) {
+            let site = http.listen("127.0.0.1:0",4096)?;
+            task.submit(jobs,site,http_files_serve);
+            let pool = http.client(1,10000)?;
+            http_ready(jobs,pool,site,"/plain","plain")?;
+            active = some((pool,site.address));
+        }
+        let (client,address) = option_ok_or(active,"missing HTTP server")?;
+        let root = "http://"+address;
+        let send = http.request("POST",root+"/upload")?;
+        let get = http.request("GET",root+"/events")?;
         let label = int_text(n);
         let payload = sample_bytes(n, n % 251);
         let input = [multipart.field("title",label),
@@ -445,6 +580,7 @@ fn test_http_generated_uploads_and_events() -> result<unit> {
         ok(())
     });
     task.cancel_group(jobs);
+    let _ = task.try_gather(jobs)?;
     checks
 }
 
@@ -481,21 +617,68 @@ fn test_http_event_cleanup() -> result<unit> {
     let last = http.event_stream(client,http.request("GET",root + "/end")?,tiny,256)?;
     if last.status != 204 || is_some(http.read_events(last,tiny,128)?) { return err("204 event end"); }
     task.cancel_group(jobs);
-    ok(())
+    let _ = task.try_gather(jobs)?;
+    let workers: task.Group<result<unit>> = task.group();
+    let mut active = none::<(http.Client,text)>();
+    let checks = trial_group(trial_inputs()?,|n| {
+        if is_none(active) {
+            let site = http.listen("127.0.0.1:0",2048)?;
+            task.submit(workers,site,http_files_serve);
+            let pool = http.client(1,10000)?;
+            http_ready(workers,pool,site,"/plain","plain")?;
+            active = some((pool,site.address));
+        }
+        let (agent,address) = option_ok_or(active,"missing HTTP server")?;
+        let host = "http://"+address;
+        let name = int_text(n);
+        let upload = http.request("POST",host+"/upload")?;
+        let payload = sample_bytes(n,draw(n,0)%129);
+        let parts = [multipart.field("title",name),multipart.file("file","a.bin","",payload),
+                     multipart.file("file","copy.bin","",payload)];
+        let valid = http.multipart_body(upload,"test-"+name,parts)?;
+        let bad = http.set_header(valid,"Content-Encoding","gzip")?;
+        test.equal(http.send(agent,bad,128)?.status,400);
+        let response = http.open(agent,valid,256)?;
+        test.equal(response.status,201);
+        test.equal(http.read_bytes(response)?,payload);
+        let decoder = sse.decoder(256,name)?;
+        let feed = http.event_stream(agent,http.request("GET",host+"/events")?,decoder,1024)?;
+        let invalid = if n%2 == 0 { 0 } else { 4194305+draw(n,1)%65536 };
+        test.expect(is_err(http.read_events(feed,decoder,invalid)),"invalid read width");
+        let mut state = decoder;
+        while let some(batch) = http.read_events(feed,state,1+draw(n,2)%128)? { state = batch.next; }
+        test.equal(sse.last_id(state),"2");
+        let end = http.event_stream(agent,http.request("GET",host+"/end")?,state,256)?;
+        test.equal(end.status,204);
+        test.expect(is_none(http.read_events(end,state,1)?),"events after end");
+        ok(())
+    });
+    task.cancel_group(workers);
+    let _ = task.try_gather(workers)?;
+    checks
 }
 
 // Every rejected or exhausted response must return the only client slot.
 fn test_http_event_read_bounds() -> result<unit> {
-    let server = http.listen("127.0.0.1:0",128)?;
     let jobs: task.Group<result<unit>> = task.group();
-    let client = http.client(1,10000)?;
-    let root = "http://"+server.address;
-    let events = http.request("GET",root+"/events")?;
-    let end = http.request("GET",root+"/end")?;
-    let plain = http.request("GET",root+"/plain")?;
-    task.submit(jobs,server,http_files_serve);
-    http_ready(jobs,client,server,"/plain","plain")?;
-    let checks = trials(|n| {
+    let mut active = none::<(http.Client,text)>();
+    let checks = trial_group(trial_inputs()?,|n| {
+        if is_none(active) {
+            let site = http.listen("127.0.0.1:0",128)?;
+            task.submit(jobs,site,http_files_serve);
+            let pool = http.client(1,10000)?;
+            http_ready(jobs,pool,site,"/plain","plain")?;
+            active = some((pool,site.address));
+        }
+        let (client,address) = option_ok_or(active,"missing HTTP server")?;
+        let root = "http://"+address;
+        let events = http.request("GET",root+"/events")?;
+        let end = http.request("GET",root+"/end")?;
+        let plain = http.request("GET",root+"/plain")?;
+        if n == 0 {
+            let upload = http.request("POST",root+"/upload")?;
+            test.equal(http.send(client,upload,128)?.status,400);
+        }
         let tiny = sse.decoder(1,"")?;
         let width = [1,2,4194304,1+draw(n,0)%128][n%4];
         if n%3==0 {
@@ -526,6 +709,7 @@ fn test_http_event_read_bounds() -> result<unit> {
         ok(())
     });
     task.cancel_group(jobs);
+    let _ = task.try_gather(jobs)?;
     checks
 }
 
@@ -555,23 +739,25 @@ fn http_chunked_events(net.Listener room) -> result<unit> {
 }
 
 fn test_http_chunked_event_source() -> result<unit> {
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs,room,http_chunked_events);
-    let client = http.client(1,10000)?;
-    let call = http.request("GET","http://" + room.address + "/events")?;
-    let mut state = sse.decoder(4096,"40")?;
-    let stream = http.event_stream(client,call,state,8192)?;
-    let mut messages = list<sse.Event>();
-    while let some(batch) = http.read_events(stream,state,7)? {
-        state = batch.next;
-        for item in batch.events { push(messages,item); }
-    }
-    if let some(done) = task.next(jobs)? { done?; }
-    state = sse.restart(state);
-    if messages != [sse.Event("message","café","41")] || sse.last_id(state) != "41" ||
-        sse.retry_ms(state) != some(90) { return err("chunked event data or reconnect state"); }
-    ok(())
+    trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let jobs: task.Group<result<unit>> = task.group();
+        task.submit(jobs,room,http_chunked_events);
+        let client = http.client(1,10000)?;
+        let call = http.request("GET","http://" + room.address + "/events")?;
+        let mut state = sse.decoder(128+draw(n,1)%3969,"40")?;
+        let stream = http.event_stream(client,call,state,8192)?;
+        let mut messages = list<sse.Event>();
+        while let some(batch) = http.read_events(stream,state,1+draw(n,0)%128)? {
+            state = batch.next;
+            for item in batch.events { push(messages,item); }
+        }
+        if let some(done) = task.next(jobs)? { done?; }
+        state = sse.restart(state);
+        if messages != [sse.Event("message","café","41")] || sse.last_id(state) != "41" ||
+            sse.retry_ms(state) != some(90) { return err("chunked event data or reconnect state"); }
+        ok(())
+    })
 }
 
 // Real, ephemeral loopback sockets. Gate the producer on the first read
@@ -594,45 +780,51 @@ fn stream_done(net.Listener room, task.Group<result<protocol.Summary>> jobs) -> 
 fn stream_defaults() -> protocol.Limits { protocol.Limits(3,4096,5000,5000,15000) }
 
 fn test_stream_gated_delivery() -> result<unit> {
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    let gate: task.Channel<int> = task.channel_of(1)?;
-    let service = protocol.Service(|req| {
-        if protocol.header(req,"Last-Event-ID") == some("8") { return protocol.reply(204,"text/plain",b""); }
-        protocol.events()
-    },|req,index| {
-        if protocol.header(req,"Last-Event-ID") != some("6") { return err("lost resume ID"); }
-        if index == 0 { return ok(some(sse.block("sample","north",some("7"))?)); }
-        if index == 1 {
-            if task.receive_timeout(gate.receiver,8000) != some(7) { return err("read never arrived"); }
-            return ok(some(sse.block("sample","south",some("8"))?));
+    trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let gate: task.Channel<int> = task.channel_of(1)?;
+        let resumed = int_text(n%10000);
+        let initial = int_text(10000+n%10000);
+        let final = int_text(20000+n%10000);
+        let first = "north-"+int_text(n);
+        let service = protocol.Service(|req| {
+            if protocol.header(req,"Last-Event-ID") == some(final) { return protocol.reply(204,"text/plain",b""); }
+            protocol.events()
+        },|req,index| {
+            if protocol.header(req,"Last-Event-ID") != some(resumed) { return err("lost resume ID"); }
+            if index == 0 { return ok(some(sse.block("sample",first,some(initial))?)); }
+            if index == 1 {
+                if task.receive_timeout(gate.receiver,8000) != some(7) { return err("read never arrived"); }
+                return ok(some(sse.block("sample","south",some(final))?));
+            }
+            ok(none())
+        });
+        let jobs = stream_server(room,2,stream_defaults(),task.cancellation(),service);
+        let client = http.client(1,12000)?;
+        let mut state = sse.decoder(128,resumed)?;
+        let get = http.request("GET","http://"+room.address+"/live")?;
+        let stream = http.event_stream(client,get,state,1024)?;
+        let mut messages = list<text>();
+        while let some(batch) = http.read_events(stream,state,1+draw(n,1)%21)? {
+            state = batch.next;
+            for event in batch.events {
+                push(messages,event.data);
+                if event.id == initial { task.send(gate.sender,7)?; }
+            }
         }
-        ok(none())
-    });
-    let jobs = stream_server(room,2,stream_defaults(),task.cancellation(),service);
-    let client = http.client(1,12000)?;
-    let mut state = sse.decoder(128,"6")?;
-    let get = http.request("GET","http://"+room.address+"/live")?;
-    let stream = http.event_stream(client,get,state,1024)?;
-    let mut messages = list<text>();
-    while let some(batch) = http.read_events(stream,state,1)? {
-        state = batch.next;
-        for event in batch.events {
-            push(messages,event.data);
-            if event.id == "7" { task.send(gate.sender,7)?; }
-        }
-    }
-    let end = http.event_stream(client,get,sse.restart(state),1024)?;
-    if end.status != 204 || is_some(http.read_events(end,state,8)?) ||
-        messages != ["north","south"] || sse.last_id(state) != "8" ||
-        stream_done(room,jobs)? != protocol.Summary(2,2,0,0,0) { return err("gated stream or resume"); }
-    ok(())
+        let end = http.event_stream(client,get,sse.restart(state),1024)?;
+        if end.status != 204 || is_some(http.read_events(end,state,8)?) ||
+            messages != [first,"south"] || sse.last_id(state) != final ||
+            stream_done(room,jobs)? != protocol.Summary(2,2,0,0,0) { return err("gated stream or resume"); }
+        ok(())
+    })
 }
 
 // Read through the client in small fragments. Return the decoder as well
 // as the events so another request can resume from the last complete ID.
-fn stream_collect(http.Stream input, mut sse.Decoder state) -> result<(sse.Decoder,list<sse.Event>)> {
+fn stream_collect(http.Stream input, mut sse.Decoder state, int width) -> result<(sse.Decoder,list<sse.Event>)> {
     let mut events = list<sse.Event>();
-    while let some(batch) = http.read_events(input,state,7)? {
+    while let some(batch) = http.read_events(input,state,width)? {
         state = batch.next;
         for event in batch.events { push(events,event); }
     }
@@ -642,59 +834,63 @@ fn stream_collect(http.Stream input, mut sse.Decoder state) -> result<(sse.Decod
 // Gate one connection at the second write. A second connection must
 // finish a reset and two pages before the first one is allowed to run.
 fn test_stream_history_fanout() -> result<unit> {
-    let initial = sse.publish(sse.history("dock",2,4096)?,"level","low")?;
-    let live: task.Slot<sse.History> = task.slot();
-    if !task.slot_publish(live,0,initial) { return err("initial publication"); }
-    let waiting: task.Channel<int> = task.channel_of(1)?;
-    let release: task.Channel<int> = task.channel_of(1)?;
-    let handler = protocol.Handler(|req| {
-        let held = req.path == "/held";
-        protocol.subscribe(req,1,protocol.Subscription(|cursor,index| {
-            if index == 4 { return ok(none()); }
-            if held && index == 1 {
-                if cursor != "dock:1" { return err("first peer lost its position"); }
-                task.send(waiting.sender,1)?;
-                if task.receive_timeout(release.receiver,20000) != some(2) {
-                    return err("second peer did not progress");
+    trials(|n| {
+        let width = if n == 0 { 7 } else { 1+draw(n,1)%64 };
+        let label = if n == 0 { "middle" } else { "雪-"+text.repeat("α",draw(n,0)%48)+int_text(n) };
+        let initial = sse.publish(sse.history("dock",2,4096)?,"level","low")?;
+        let live: task.Slot<sse.History> = task.slot();
+        if !task.slot_publish(live,0,initial) { return err("initial publication"); }
+        let waiting: task.Channel<int> = task.channel_of(1)?;
+        let release: task.Channel<int> = task.channel_of(1)?;
+        let handler = protocol.Handler(|req| {
+            let held = req.path == "/held";
+            protocol.subscribe(req,1,protocol.Subscription(|cursor,index| {
+                if index == 4 { return ok(none()); }
+                if held && index == 1 {
+                    if cursor != "dock:1" { return err("first peer lost its position"); }
+                    task.send(waiting.sender,1)?;
+                    if task.receive_timeout(release.receiver,20000) != some(2) {
+                        return err("second peer did not progress");
+                    }
                 }
-            }
-            ok(task.slot_read(live).value)
-        }))
-    });
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    let jobs: task.Group<result<protocol.Summary>> = task.group();
-    let limits = protocol.Limits(3,0,20000,20000,40000);
-    let stop = task.cancellation();
-    task.submit(jobs,room,|socket| http.serve_content(socket,3,limits,stop,handler));
-    let client = http.client(2,30000)?;
-    let base = "http://"+room.address;
-    let read = sse.decoder(256,"")?;
-    let slow = http.event_stream(client,http.request("GET",base+"/held")?,read,2048)?;
-    if task.receive_timeout(waiting.receiver,20000) != some(1) { return err("first peer not ready"); }
-    let next = sse.publish(sse.publish(initial,"level","middle")?,"level","high")?;
-    if !task.slot_publish(live,task.slot_read(live).revision,next) { return err("concurrent publisher"); }
-    let expired = sse.decoder(256,"dock:0")?;
-    let get = http.request("GET",base+"/current")?;
-    let quick = http.event_stream(client,get,expired,2048)?;
-    let (ready,caught) = stream_collect(quick,expired)?;
-    task.send(release.sender,2)?;
-    let (resumed,all) = stream_collect(slow,read)?;
-    let middle = sse.Event("level","middle","dock:2");
-    let high = sse.Event("level","high","dock:3");
-    if all != [sse.Event("level","low","dock:1"),middle,high] ||
-       caught != [sse.Event("reset","history changed","dock:1"),middle,high] ||
-       sse.last_id(ready) != "dock:3" || sse.last_id(resumed) != "dock:3" {
-        return err("per-connection replay or heartbeat changed the cursor");
-    }
-    let latest = sse.publish(next,"level","falling")?;
-    if !task.slot_publish(live,task.slot_read(live).revision,latest) { return err("new publication"); }
-    let final_stream = http.event_stream(client,get,resumed,2048)?;
-    let (end,tail) = stream_collect(final_stream,resumed)?;
-    if tail != [sse.Event("level","falling","dock:4")] || sse.last_id(end) != "dock:4" ||
-        stream_done(room,jobs)? != protocol.Summary(3,3,0,0,0) {
-        return err("reconnecting peer received old data");
-    }
-    ok(())
+                ok(task.slot_read(live).value)
+            }))
+        });
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let jobs: task.Group<result<protocol.Summary>> = task.group();
+        let limits = protocol.Limits(3,0,20000,20000,40000);
+        let stop = task.cancellation();
+        task.submit(jobs,room,|socket| http.serve_content(socket,3,limits,stop,handler));
+        let client = http.client(2,30000)?;
+        let base = "http://"+room.address;
+        let read = sse.decoder(256,"")?;
+        let slow = http.event_stream(client,http.request("GET",base+"/held")?,read,2048)?;
+        if task.receive_timeout(waiting.receiver,20000) != some(1) { return err("first peer not ready"); }
+        let next = sse.publish(sse.publish(initial,"level",label)?,"level","high")?;
+        if !task.slot_publish(live,task.slot_read(live).revision,next) { return err("concurrent publisher"); }
+        let expired = sse.decoder(256,"dock:0")?;
+        let get = http.request("GET",base+"/current")?;
+        let quick = http.event_stream(client,get,expired,2048)?;
+        let (ready,caught) = stream_collect(quick,expired,width)?;
+        task.send(release.sender,2)?;
+        let (resumed,all) = stream_collect(slow,read,65-width)?;
+        let middle = sse.Event("level",label,"dock:2");
+        let high = sse.Event("level","high","dock:3");
+        if all != [sse.Event("level","low","dock:1"),middle,high] ||
+           caught != [sse.Event("reset","history changed","dock:1"),middle,high] ||
+           sse.last_id(ready) != "dock:3" || sse.last_id(resumed) != "dock:3" {
+            return err("per-connection replay or heartbeat changed the cursor");
+        }
+        let latest = sse.publish(next,"level","falling")?;
+        if !task.slot_publish(live,task.slot_read(live).revision,latest) { return err("new publication"); }
+        let final_stream = http.event_stream(client,get,resumed,2048)?;
+        let (end,tail) = stream_collect(final_stream,resumed,width)?;
+        if tail != [sse.Event("level","falling","dock:4")] || sse.last_id(end) != "dock:4" ||
+            stream_done(room,jobs)? != protocol.Summary(3,3,0,0,0) {
+            return err("reconnecting peer received old data");
+        }
+        ok(())
+    })
 }
 
 fn stream_receive(net.Connection peer) -> result<bytes> {
@@ -750,27 +946,47 @@ fn test_stream_headers_and_faults() -> result<unit> {
     let whole = stream_raw(room,b"GET / HTTP/1.1\r\nHost: test\r\n\r\n")?;
     if !wire.ends_with(whole,b"5\r\nfirst\r\n0\r\n\r\n") ||
         stream_done(room,jobs)? != protocol.Summary(8,3,2,3,0) { return err("failed connection isolation"); }
-    ok(())
+    trials(|n| {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let size = 1+n%256;
+        let limits = protocol.Limits(1,size,5000,5000,15000);
+        let group = stream_server(listener,2,limits,task.cancellation(),service);
+        let over = size+1;
+        let prefix = "POST /echo HTTP/1.1\r\nHost: local\r\nContent-Length: ";
+        let large = stream_raw(listener,encoding.bytes(prefix+f"{over}\r\n\r\n"))?;
+        test.equal(protocol.response(large,"POST",0)?.head.status,413);
+        let body = sample_bytes(n,size);
+        let bytes = wire.concat(encoding.bytes(prefix+f"{size}\r\n\r\n"),body);
+        let output = protocol.response(stream_raw(listener,bytes)?,"POST",size)?;
+        test.equal((output.head.status,output.body),(201,body));
+        test.equal(stream_done(listener,group)?,protocol.Summary(2,1,1,0,0));
+        ok(())
+    })
 }
 
 fn test_stream_cancel_producer() -> result<unit> {
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    let stop = task.cancellation();
-    let started: task.Channel<int> = task.channel_of(1)?;
-    let service = protocol.Service(|req| protocol.events(),|req,i| {
-        task.send(started.sender,i)?;
-        time.sleep(60000);
-        ok(some(b"late"))
-    });
-    let jobs = stream_server(room,0,stream_defaults(),stop,service);
-    let peer = net.tcp_connect(room.address,5000)?;
-    net.tcp_write(peer,b"GET / HTTP/1.1\r\nHost: local\r\n\r\n",5000)?;
-    if task.receive_timeout(started.receiver,8000) != some(0) { return err("producer idle"); }
-    task.cancel(stop);
-    let out = stream_receive(peer)?;
-    if !wire.ends_with(out,b"Transfer-Encoding: chunked\r\n\r\n") ||
-        stream_done(room,jobs)? != protocol.Summary(1,0,0,0,1) { return err("cancellation"); }
-    ok(())
+    trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let stop = task.cancellation();
+        let started: task.Channel<int> = task.channel_of(1)?;
+        let completed = n%4;
+        let service = protocol.Service(|req| protocol.events(),|req,i| {
+            if i < completed { return ok(some(b"ok")); }
+            task.send(started.sender,i)?;
+            time.sleep(60000);
+            ok(some(b"late"))
+        });
+        let jobs = stream_server(room,0,stream_defaults(),stop,service);
+        let peer = net.tcp_connect(room.address,5000)?;
+        net.tcp_write(peer,b"GET / HTTP/1.1\r\nHost: local\r\n\r\n",5000)?;
+        if task.receive_timeout(started.receiver,8000) != some(completed) { return err("producer idle"); }
+        task.cancel(stop);
+        let out = stream_receive(peer)?;
+        let expected = "Transfer-Encoding: chunked\r\n\r\n"+text.repeat("2\r\nok\r\n",completed);
+        if !wire.ends_with(out,encoding.bytes(expected)) ||
+            stream_done(room,jobs)? != protocol.Summary(1,0,0,0,1) { return err("cancellation"); }
+        ok(())
+    })
 }
 
 fn test_stream_bound_and_deadlines() -> result<unit> {
@@ -786,6 +1002,27 @@ fn test_stream_bound_and_deadlines() -> result<unit> {
         if req.path == "/long" { time.sleep(60000); }
         ok(some(b"ok"))
     });
+    // Check generated limits before starting the timed worker.
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(listener);
+    let halted = task.cancellation();
+    task.cancel(halted);
+    trials(|n| {
+        let time_limit = [0,1,86400000,86400001,n][draw(n,0)%5];
+        let fits = time_limit > 0 && time_limit <= 86400000;
+        let max = n%16777217;
+        let width = 1+draw(n,1)%128;
+        let empty = protocol.Summary(0,0,0,0,0);
+        for limits in [protocol.Limits(width,max,time_limit,1,1),
+                       protocol.Limits(width,max,1,time_limit,1),
+                       protocol.Limits(width,max,1,1,time_limit)] {
+            let result = http.serve_streams(listener,0,limits,halted,service);
+            if fits { test.equal(result?,empty); }
+            else { test.expect(is_err(result),"invalid deadline took effect"); }
+        }
+        ok(())
+    })?;
+
     let stop = task.cancellation();
     for bad in [protocol.Limits(0,1,1,1,1),protocol.Limits(129,0,1,1,1),
         protocol.Limits(1,16777217,1,1,1),protocol.Limits(2,0,1,1,0),protocol.Limits(2,0,1,86400001,5)] {
@@ -845,7 +1082,23 @@ fn test_stream_disconnect() -> result<unit> {
     net.tcp_close(peer);
     task.send(release.sender,1)?;
     if stream_done(room,jobs)? != protocol.Summary(1,0,0,1,0) { return err("lost disconnect"); }
-    ok(())
+    trials(|n| {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let content = protocol.Service(|_| err("truncated request reached handler"),
+            |_,_| err("unexpected producer"));
+        let group = stream_server(listener,1,stream_defaults(),task.cancellation(),content);
+        let client = net.tcp_connect(listener.address,5000)?;
+        let size = 1+draw(n,0)%9;
+        let start = encoding.bytes(f"POST / HTTP/1.1\r\nHost: local\r\nTransfer-Encoding: chunked\r\n\r\n{size}\r\n");
+        let request = wire.join([start,sample_bytes(n,size),b"\r\n0\r\n\r\n"],b"");
+        let cut = wire.len(start)+draw(n,1)%(size+7);
+        net.tcp_write(client,request[..cut],5000)?;
+        net.tcp_finish(client,5000)?;
+        let response = protocol.response(stream_receive(client)?,"POST",0)?;
+        test.equal((response.head.status,response.body),(400,b""));
+        test.equal(stream_done(listener,group)?,protocol.Summary(1,0,1,0,0));
+        ok(())
+    })
 }
 
 fn test_stream_slow_reader() -> result<unit> {
@@ -871,28 +1124,55 @@ fn test_stream_slow_reader() -> result<unit> {
     net.tcp_close(slow);
     if !wire.ends_with(next,b"\r\n\r\nnext") ||
         stream_done(room,jobs)? != protocol.Summary(2,1,0,1,0) { return err("write deadline"); }
-    ok(())
+    trials(|n| {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let size = 1+draw(n,0)%128;
+        let payload = sample_bytes(n,size);
+        let sequence = protocol.Service(|_| protocol.stream(200,"application/octet-stream"),
+            |_,index| if index < 2 { ok(some(payload)) } else { ok(none()) });
+        let group = stream_server(listener,1,stream_defaults(),task.cancellation(),sequence);
+        let client = net.tcp_connect(listener.address,5000)?;
+        net.tcp_write(client,b"GET / HTTP/1.1\r\nHost: test\r\n\r\n",5000)?;
+        let width = 1+n%33;
+        let mut parts = list<bytes>();
+        loop {
+            let some(part) = net.tcp_read(client,width,10000)? else { return err("small read stalled"); };
+            if wire.len(part) == 0 { break; }
+            if wire.len(part) > width || list_len(parts) >= 1024 { return err("read bounds"); }
+            push(parts,part);
+        }
+        net.tcp_close(client);
+        let packet = wire.join(parts,b"");
+        test.equal(protocol.response(packet,"GET",size*2)?.body,wire.concat(payload,payload));
+        test.expect(is_err(protocol.response(packet,"GET",size*2-1)),"short combined budget");
+        test.equal(stream_done(listener,group)?,protocol.Summary(1,1,0,0,0));
+        ok(())
+    })
 }
 
 fn test_http_stream_reuse_listener() -> result<unit> {
-    // A stopped server must leave the caller's listening socket open.
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    let stop = task.cancellation();
-    let service = protocol.Service(|req| protocol.reply(200,"text/plain",b"ok"),
-        |req,i| err("a fixed response must not call the producer"));
-    task.cancel(stop);
-    if http.serve_streams(room,0,stream_defaults(),stop,service)? != protocol.Summary(0,0,0,0,0) {
-        return err("accepted after cancellation");
-    }
-    for i in 0..2 {
-        let jobs = stream_server(room,1,stream_defaults(),task.cancellation(),service);
-        let reply = stream_raw(room,b"GET / HTTP/1.1\r\nHost: sample\r\n\r\n")?;
-        if !wire.ends_with(reply,b"\r\n\r\nok") { return err("missing response after restart"); }
-        let some(done) = task.next(jobs)? else { return err("missing server summary"); };
-        if done? != protocol.Summary(1,1,0,0,0) { return err(f"unexpected summary for run {i}"); }
-    }
-    net.listener_close(room);
-    ok(())
+    trials(|n| {
+        // A stopped server must leave the caller's listening socket open.
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        defer net.listener_close(room);
+        let stop = task.cancellation();
+        let block = sample_bytes(n,1+draw(n,0)%64);
+        let service = protocol.Service(|req| protocol.reply(200,"application/octet-stream",block),
+            |req,i| err("a fixed response must not call the producer"));
+        task.cancel(stop);
+        if http.serve_streams(room,0,stream_defaults(),stop,service)? != protocol.Summary(0,0,0,0,0) {
+            return err("accepted after cancellation");
+        }
+        for i in 0..2+n%2 {
+            let jobs = stream_server(room,1,stream_defaults(),task.cancellation(),service);
+            let reply = stream_raw(room,b"GET / HTTP/1.1\r\nHost: sample\r\n\r\n")?;
+            if !wire.ends_with(reply,wire.concat(b"\r\n\r\n",block)) { return err("missing response after restart"); }
+            let some(done) = task.next(jobs)? else { return err("missing server summary"); };
+            if done? != protocol.Summary(1,1,0,0,0) { return err(f"unexpected summary for run {i}"); }
+        }
+
+        ok(())
+    })
 }
 
 // Reuse one local listener while each run owns exactly one connection.
@@ -970,14 +1250,20 @@ fn echo_http_bytes(http.Request request) -> result<http.Reply> {
 }
 
 fn test_http_json_bytes_and_limits() -> result<unit> {
-    let server = http.listen("127.0.0.1:0",2048)?;
-    let jobs: task.Group<result<unit>> = task.group();
     // A failed or exhausted stream must release the only client slot.
-    let client = http.client(1,5000)?;
-    let base = http.request("POST","http://"+server.address+"/echo")?;
-    task.submit(jobs,server,|site| http.serve(site,0,echo_http_bytes));
-    http_ready(jobs,client,server,"/echo","")?;
-    let checks = trials(|n| {
+    let jobs: task.Group<result<unit>> = task.group();
+    let mut active = none::<(http.Client,text)>();
+    let checks = trial_group(trial_inputs()?,|n| {
+        if is_none(active) {
+            let site = http.listen("127.0.0.1:0",2048)?;
+            task.submit(jobs,site,|listener| http.serve(listener,0,echo_http_bytes));
+            let pool = http.client(1,5000)?;
+            http_ready(jobs,pool,site,"/echo","")?;
+            active = some((pool,site.address));
+        }
+        let (client,address) = option_ok_or(active,"missing HTTP server")?;
+        let root = "http://"+address;
+        let base = http.request("POST",root+"/echo")?;
         let label = sample_text(n) + "雪\0\"\\";
         let readings = [for i in 0..n%8 { draw(n,i) }];
         let packet = HttpSample(label,n,readings);
@@ -1028,6 +1314,7 @@ fn test_http_json_bytes_and_limits() -> result<unit> {
         ok(())
     });
     task.cancel_group(jobs);
+    let _ = task.try_gather(jobs)?;
     checks
 }
 
@@ -1142,46 +1429,53 @@ fn test_http_unfinished_requests() -> result<unit> {
 }
 
 fn test_upload_flow() -> result<unit> {
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    let saved: task.Slot<bytes> = task.slot();
-    let steps: task.Channel<int> = task.channel_of(16)?;
-    let handler = protocol.UploadHandler(|head| {
-        if head.method != "PUT" || head.path != "/new" || head.body != b"" ||
-            list_len(protocol.trailers(head)) != 0 { return err(400); }
-        let write = protocol.UploadSink(|block| {
-            let current = task.slot_read(saved);
-            let next = wire.concat(option_unwrap_or(current.value,b""),block);
-            if !task.slot_publish(saved,current.revision,next) { return err(500); }
-            if is_err(task.send(steps.sender,wire.len(next))) { return err(500); }
-            ok(())
-        },|complete| {
-            if complete.body != b"" || protocol.trailers(complete) != [("x-count","5")] {
-                return err("missing trailer");
-            }
-            let data = option_ok_or(task.slot_read(saved).value,"no upload")?;
-            protocol.fixed(protocol.reply(201,"application/octet-stream",data)?)
+    trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let first = 1+draw(n,0)%9;
+        let second = 1+draw(n,1)%9;
+        let total = first+second;
+        let body = sample_bytes(n,total);
+        let saved: task.Slot<bytes> = task.slot();
+        let steps: task.Channel<int> = task.channel_of(16)?;
+        let handler = protocol.UploadHandler(|head| {
+            if head.method != "PUT" || head.path != "/new" || head.body != b"" ||
+                list_len(protocol.trailers(head)) != 0 { return err(400); }
+            let write = protocol.UploadSink(|block| {
+                let current = task.slot_read(saved);
+                let next = wire.concat(option_unwrap_or(current.value,b""),block);
+                if !task.slot_publish(saved,current.revision,next) { return err(500); }
+                if is_err(task.send(steps.sender,wire.len(next))) { return err(500); }
+                ok(())
+            },|complete| {
+                if complete.body != b"" || protocol.trailers(complete) != [("x-count",int_text(total))] {
+                    return err("missing trailer");
+                }
+                let data = option_ok_or(task.slot_read(saved).value,"no upload")?;
+                protocol.fixed(protocol.reply(201,"application/octet-stream",data)?)
+            });
+            ok(write)
         });
-        ok(write)
-    });
-    let jobs = upload_server(room,1,protocol.Limits(1,83886080,20000,7000,30000),task.cancellation(),handler);
-    let client = net.tcp_connect(room.address,5000)?;
-    let request = b"PUT /new HTTP/1.1\r\nHost: peer\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n";
-    net.tcp_write(client,request,5000)?;
-    let ack = b"HTTP/1.1 100 Continue\r\n\r\n";
-    if net.tcp_read_exact(client,wire.len(ack),9000)? != some(ack) { return err("did not release client"); }
-    net.tcp_write(client,b"2\r\nab\r\n",5000)?;
-    // The second part is withheld until the first reached user code.
-    loop {
-        let some(n) = task.receive_timeout(steps.receiver,8000) else { return err("buffered first part"); };
-        if n == 2 { break; }
-    }
-    net.tcp_write(client,b"3\r\ncde\r\n0\r\nX-Count: 5\r\n\r\n",5000)?;
-    let response = stream_receive(client)?;
-    if !wire.starts_with(response,b"HTTP/1.1 201 ") || !wire.ends_with(response,b"\r\n\r\nabcde") {
-        return err("bad upload response");
-    }
-    if stream_done(room,jobs)? != protocol.Summary(1,1,0,0,0) { return err("flow count"); }
-    ok(())
+        let jobs = upload_server(room,1,protocol.Limits(1,if n==0 { 83886080 } else { total },20000,7000,30000),task.cancellation(),handler);
+        let client = net.tcp_connect(room.address,5000)?;
+        let request = b"PUT /new HTTP/1.1\r\nHost: peer\r\nTransfer-Encoding: chunked\r\nExpect: 100-continue\r\n\r\n";
+        net.tcp_write(client,request,5000)?;
+        let ack = b"HTTP/1.1 100 Continue\r\n\r\n";
+        if net.tcp_read_exact(client,wire.len(ack),9000)? != some(ack) { return err("did not release client"); }
+        net.tcp_write(client,wire.join([encoding.bytes(f"{first}\r\n"),body[..first],b"\r\n"],b""),5000)?;
+        // The second part is withheld until the first reached user code.
+        loop {
+            let some(progress) = task.receive_timeout(steps.receiver,8000) else { return err("buffered first part"); };
+            if progress == first { break; }
+        }
+        let tail = encoding.bytes(f"\r\n0\r\nX-Count: {total}\r\n\r\n");
+        net.tcp_write(client,wire.join([encoding.bytes(f"{second}\r\n"),body[first..],tail],b""),5000)?;
+        let response = stream_receive(client)?;
+        if !wire.starts_with(response,b"HTTP/1.1 201 ") || !wire.ends_with(response,wire.concat(b"\r\n\r\n",body)) {
+            return err("bad upload response");
+        }
+        if stream_done(room,jobs)? != protocol.Summary(1,1,0,0,0) { return err("flow count"); }
+        ok(())
+    })
 }
 
 fn test_upload_rejections() -> result<unit> {
@@ -1215,7 +1509,26 @@ fn test_upload_rejections() -> result<unit> {
         task.slot_read(calls).revision != 4 || task.slot_read(finish).revision != 1 {
         return err("unexpected upload callbacks");
     }
-    ok(())
+    trials(|n| {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let limit = n%4096;
+        let length = limit+1;
+        let before = task.slot_read(calls).revision;
+        let commits = task.slot_read(finish).revision;
+        let limits = protocol.Limits(1,limit,10000,7000,18000);
+        let group = upload_server(listener,2,limits,task.cancellation(),handler);
+        let tail = "Expect: 100-continue\r\n\r\n";
+        let prefix = "PUT /deny HTTP/1.1\r\nHost: test\r\nContent-Length: ";
+        for (size,status) in [(length,413),(limit,403)] {
+            let input = encoding.bytes(prefix+int_text(size)+"\r\n"+tail);
+            let response = protocol.response(stream_raw(listener,input)?,"PUT",0)?;
+            test.equal((response.head.status,list_len(response.interim)),(status,0));
+        }
+        test.equal(stream_done(listener,group)?,protocol.Summary(2,0,2,0,0));
+        test.equal(task.slot_read(calls).revision,before+1);
+        test.equal(task.slot_read(finish).revision,commits);
+        ok(())
+    })
 }
 
 fn test_upload_error_responses() -> result<unit> {
@@ -1261,7 +1574,22 @@ fn test_upload_error_responses() -> result<unit> {
         }
     }
     if stream_done(room,jobs)? != protocol.Summary(7,0,4,3,0) { return err("rejection counts"); }
-    ok(())
+    trials(|n| {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let group: task.Group<result<protocol.Summary>> = task.group();
+        let cancel = task.cancellation();
+        task.submit(group,listener,|socket| http.serve_uploads_with(socket,1,stream_defaults(),cancel,handler,rejected));
+        let method = if n%2 == 0 { "HEAD" } else { "POST" };
+        let length = 1+draw(n,0)%4096;
+        let start = f"{method} /detail HTTP/1.1\r\nHost: test\r\nContent-Length: {length}\r\n";
+        let request = encoding.bytes(start+"Expect: 100-continue\r\n\r\n");
+        let output = protocol.response(stream_raw(listener,request)?,method,6)?;
+        test.equal((output.head.status,list_len(output.interim)),(403,0));
+        test.equal(protocol.response_header(output.head,"content-length"),some("6"));
+        test.equal(output.body,if method == "HEAD" { b"" } else { b"denied" });
+        test.equal(stream_done(listener,group)?,protocol.Summary(1,0,1,0,0));
+        ok(())
+    })
 }
 
 fn test_upload_incomplete() -> result<unit> {
@@ -1300,7 +1628,31 @@ fn test_upload_incomplete() -> result<unit> {
     }
     if stream_done(room,jobs)? != protocol.Summary(2,0,1,0,1) ||
         fs.read_text_bounded(path,6)? != "before" { return err("upload cancellation"); }
-    ok(())
+    trials(|n| {
+        let size = 1+draw(n,0)%256;
+        let cut = draw(n,1)%size;
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let sink = protocol.UploadHandler(|_| {
+            let ok(temp) = io.stage(path) else { return err(500); };
+            ok(protocol.UploadSink(|data| {
+                if is_err(io.write(temp,data)) { return err(500); }
+                ok(())
+            },|_| {
+                io.commit(temp)?;
+                protocol.fixed(protocol.reply(201,"text/plain",b"stored")?)
+            }))
+        });
+        let group = upload_server(listener,1,stream_defaults(),task.cancellation(),sink);
+        let client = net.tcp_connect(listener.address,5000)?;
+        let head = encoding.bytes(f"PUT /new HTTP/1.1\r\nHost: test\r\nContent-Length: {size}\r\n\r\n");
+        net.tcp_write(client,wire.concat(head,sample_bytes(n,cut)),5000)?;
+        net.tcp_finish(client,5000)?;
+        let response = protocol.response(stream_receive(client)?,"PUT",0)?;
+        test.equal(response.head.status,400);
+        test.equal(stream_done(listener,group)?,protocol.Summary(1,0,1,0,0));
+        test.equal(fs.read_text_bounded(path,6)?,"before");
+        ok(())
+    })
 }
 
 // A listener can outlive a worker group. Use a new sink for each
@@ -1456,7 +1808,18 @@ fn test_http_numeric_binds() -> result<unit> {
     }
     let local = http.listen("127.0.0.1:0", 0)?;
     test.expect(text.starts_with(local.address, "127.0.0.1:"), "bound address");
-    ok(())
+    trials(|n| {
+        let port = 65536+n%65536;
+        for target in [f"127.0.0.1:{port}",f"[::1]:{port}",f"127.0.0.1:0x{n}",f"127.0.0.1:{n}x"] {
+            let err(reason) = http.listen(target,0) else { return err("bad numeric address"); };
+            test.equal(reason,"http.listen needs a numeric IP address and port such as 127.0.0.1:8000");
+        }
+        let bound = http.listen("127.0.0.1:0",draw(n,0)%1024)?;
+        let value = option_ok_or(text.strip_prefix(bound.address,"127.0.0.1:"),"wrong host")?;
+        let assigned = parse_int(value)?;
+        test.expect(assigned > 0 && assigned < 65536,"assigned port");
+        ok(())
+    })
 }
 
 // Each draw owns its listener and client. A three-connection server must

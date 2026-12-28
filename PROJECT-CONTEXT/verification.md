@@ -4640,13 +4640,17 @@ headers. The server can close before a large write finishes. In
 `test_http_unfinished_requests` check the rejection count as well as
 HTTP 408 for idle sockets and 400 after a partial write and EOF.
 
-Run `python3 tools/contracts.py stdlib.http --stage 2 --cases 192 --seed 1608137 --sdk-coverage --timeout 1200`
-on each stage. Keep `http_ready` before `trials` on long-lived loopback
-servers in `tests/contracts/stdlib/http.rv`. Binding the listener does
-not guarantee that the worker has entered `http.serve`. An initial GET
-checks that the worker can reply, so its startup calls stay out of
-`trial_hits` without a timing assumption. Cancel the task group if the
-readiness check fails.
+Run `python3 tools/contracts.py stdlib.http stdlib.http_fetch --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`
+on each stage. In `tests/contracts/stdlib/http.rv` start the shared
+server inside the first callback of `trial_group`. Make the initial
+GET through `http_ready` before issuing the generated request. This
+keeps the worker's startup in the measured phase even on a single
+replay. Drain cancelled jobs with
+`task.try_gather` before switching phases or ending a case. Check
+stream limits before starting the timed worker in
+`test_stream_bound_and_deadlines`. In `test_stream_history_fanout`
+wait for the first reader to reach the barrier before publishing.
+Release it only after the second reader has consumed the new window.
 
 Run `python3 tools/contracts.py stdlib.http_fetch --stage 2 --cases 256 --seed 468654`
 after changes to `core/http/http_client.rv`. Use one loopback listener for

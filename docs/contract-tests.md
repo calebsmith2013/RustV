@@ -2508,9 +2508,14 @@ response, including cases where a conditional request takes precedence
 over a range. They also check that a client with one connection slot can
 open a new event stream after a decoder error.
 
-Before measuring requests on a shared server, the test client makes
-one small GET and checks its status and body. A startup failure fails
-the test. The setup request does not count as a generated input.
+The first input on a shared server starts the worker and makes a small
+GET to check its status and body before sending the generated request.
+An unsuccessful startup fails the test. Test Lab counts that input once,
+including the worker startup in the list of calls it reached.
+
+Use `--replay 0` for a seven-byte read in `test_stream_history_fanout`.
+One reader waits while another requests events with an expired cursor.
+The test checks the order, contents and final cursor at both readers.
 
 Use `--replay 0` for a form body of exactly one MiB, `--replay 1` for
 one byte over the form limit and `--replay 2` for one byte over the
