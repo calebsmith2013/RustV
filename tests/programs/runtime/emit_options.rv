@@ -1,20 +1,22 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Compare the independent Rust seed with RustV's option reader.
 use std::ffi::OsString;
-type Result<T> = std::result::Result<T, String>;
+type Result<T> = std::result::Result<T, text>;
 #[allow(unused, nonstandard_style)]
 #[path = "../../../build/scanner.rs"]
 mod scanner;
 #[path = "../../../bootstrap/emit_options.rs"]
 mod emit_options;
 
-fn compare(args: &[OsString]) {
+// Compare option consumption and remaining native arguments with the seed.
+fn compare(&[OsString] args) {
     let mut rest = args.to_vec();
     let seed = emit_options::take(&mut rest);
     let mode = args.first().and_then(|s| s.to_str()).unwrap_or_default();
     let mut actual = args.to_vec();
     let plan = scanner::rv_emit_plan(
-        mode.into(), args.len().saturating_sub(1) as u64,
+        mode.into(), len(args).saturating_sub(1) as int,
         |i| args[i as usize + 1].to_str().unwrap_or_default().to_owned(),
     ).map(|p| {
         if p.p_consumed > 0 {
@@ -31,11 +33,12 @@ fn compare(args: &[OsString]) {
         }
     });
     assert_eq!(seed, plan, "{args:?}");
-    if seed.is_ok() {
+    if is_ok(seed) {
         assert_eq!(rest, actual, "{args:?}");
     }
 }
 
+// Check option prefixes with missing operands and extra arguments.
 #[test]
 fn compare_option_prefixes() {
     let flags = ["--source-map", "--for-cargo", "--export-runtime", "--inline", "--slices",
@@ -56,11 +59,12 @@ fn compare_option_prefixes() {
     }
 }
 
+// Keep non-UTF-8 paths intact during option selection.
 #[cfg(unix)]
 #[test]
 fn preserve_os_strings() {
     use std::os::unix::ffi::OsStringExt;
-    let raw = OsString::from_vec(vec![b'f', 255, b'.', b'r', b'v']);
+    let raw = OsString::from_vec(list![b'f', 255, b'.', b'r', b'v']);
     for (mode, flag) in [("emit-sync", "--inline"), ("emit-sync", "--use-runtime"),
                          ("emit-module", "--sdk-module"), ("build", "--sdk-only")] {
         compare_build(&[mode.into(), flag.into(), raw.clone(), "-o".into(), raw.clone()]);
@@ -68,14 +72,15 @@ fn preserve_os_strings() {
     }
 }
 
-fn compare_build(args: &[OsString]) {
+// Compare the build command's selection with the original driver.
+fn compare_build(&[OsString] args) {
     let mode = args.first().and_then(|s| s.to_str()).unwrap_or_default();
     for buffered in [false, true] {
         let mut expected = args.to_vec();
         let flags = emit_options::take_build(&mut expected, buffered);
         let mut rest = args.to_vec();
         if mode == "build" {
-            let prefix = scanner::rv_build_prefix((args.len() - 1) as u64, buffered,
+            let prefix = scanner::rv_build_prefix((len(args) - 1) as int, buffered,
                 |i| args[i as usize + 1].to_str().unwrap_or_default().to_owned());
             assert_eq!(flags, (prefix.p_optimized, prefix.p_sdk_only), "{args:?}");
             rest.drain(1..1 + prefix.p_consumed as usize - usize::from(prefix.p_locked));
@@ -87,7 +92,7 @@ fn compare_build(args: &[OsString]) {
         }
         assert_eq!(expected, rest, "{args:?}");
         for (slices, host) in [(false, false), (mode == "emit-sync", mode == "build")] {
-            let shape = scanner::rv_input_mode(mode.into(), rest.len() as u64, slices, host,
+            let shape = scanner::rv_input_mode(mode.into(), len(rest) as int, slices, host,
                 |i| rest[i as usize].to_str().unwrap_or_default().to_owned())
                 .map(|m| emit_options::Mode {
                     native: m.p_native, synchronous: m.p_synchronous, host_declarations: m.p_host_declarations,
@@ -97,6 +102,7 @@ fn compare_build(args: &[OsString]) {
     }
 }
 
+// Exercise the accepted and rejected build option combinations.
 #[test]
 fn compare_build_inputs() {
     let words = ["--locked", "-O", "--optimize", "--sdk-only", "a.rv", "-o", "", "--other"];

@@ -2,6 +2,7 @@
 
 Fixtures for command parsing, terminal streams, structured errors and the Test Lab index. The contract recipe supplies the dashboard sources for the index test.
 
+- [Catalog lookup](catalog_index.rv), [JSON](driver_json.rv) and [compiler arguments](emit_options.rv) compare the seed with generated code in `make check-bootstrap-fixtures`.
 - [Executor checks](executor/) exercise blocking jobs, timer queues, child tasks and wake handling.
 - [Module checks](modules/) cover the portable SDK, TCP, socket I/O and private adapter fixtures.
 - [`socket_pair_tests.rv`](socket_pair_tests.rv) provides bounded byte streams for HTTP, WebSocket and socket unit tests.

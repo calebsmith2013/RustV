@@ -257,6 +257,7 @@
 
 ### Changed
 
+- Run `make check-bootstrap-fixtures` to compare catalog lookup, JSON parsing, compiler arguments, receipt digests, PPM decoding and light passes without Cargo. These checks now build from native RustV sources.
 - Run `make check-render-fixtures` to check Lantern polygon spans, mesh sampling, blending and pixel conversions without Cargo. The renderer and contact fixtures now use native RustV. The polygon tests check clipped adjacent triangles for overlapping or missing pixels.
 - Desktop and browser builds use one RustV implementation for RGBA conversion, pixel access and sprite regions. A cropped update copies shared planes only after checking the rectangle and byte count.
 

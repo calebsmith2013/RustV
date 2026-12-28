@@ -335,7 +335,7 @@ where worker RGBA bytes convert to and from ARGB. Validate all inputs before
 drawing or selecting the target frame.
 
 Run `make check-bootstrap` for the three-stage comparison and the independent
-tests in `tests/programs/media/light_pass.rs`. `tests/programs/lantern/lighting.rv` checks full API behavior.
+tests in `tests/programs/media/light_pass.rv`. `tests/programs/lantern/lighting.rv` checks full API behavior.
 `tests/sdk/docs.py` and `tests/sdk/web_target.py` compare the resulting frame with
 a native preview. See [verification](verification.md) for commands.
 

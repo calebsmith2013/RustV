@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 #[cfg(rv_scanner)]
 #[allow(unused, nonstandard_style)]
@@ -7,20 +8,21 @@ mod scanner;
 mod catalog_index;
 use catalog_index::Index;
 
-fn compare(source: &'static str) {
+// Compare row order and lookups with a direct scan of the original table.
+fn compare(&'static str source) {
     let table = Index::new(source);
     let rows = source
         .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .filter(|line| !is_empty(line) && !line.starts_with('#'))
         .map(|line| {
             let mut columns = line.splitn(3, '\t');
             (
                 columns.next().unwrap(),
                 columns.next().unwrap(),
-                columns.next().unwrap_or(""),
+                unwrap_or(columns.next(), ""),
             )
         })
-        .collect::<Vec<_>>();
+        .collect::<list<_>>();
     assert_eq!(rows, table.iter().collect::<Vec<_>>());
     for (i, &(module, name, _)) in rows.iter().enumerate() {
         assert!(table.contains_module(module));
@@ -40,6 +42,7 @@ fn compare(source: &'static str) {
     }
 }
 
+// Check the registries embedded in every compiler.
 #[test]
 fn shipped_tables() {
     compare(include_str!("../../../bootstrap/standard.api"));
@@ -48,6 +51,7 @@ fn shipped_tables() {
     compare(include_str!("../../../bootstrap/library_types.api"));
 }
 
+// Exercise blank lines, trailing newlines and carriage returns.
 #[test]
 fn line_boundaries() {
     compare("# none\n");
@@ -56,6 +60,7 @@ fn line_boundaries() {
     compare("a\tb\tc\n# trailing\n# comments\n\n");
 }
 
+// Verify that concurrent callers parse one entry only once.
 #[test]
 fn concurrent_lookup() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -74,6 +79,7 @@ fn concurrent_lookup() {
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
 
+// Keep lookups stable across mixed keys and trailing comments.
 #[test]
 fn interleaved_keys_and_trailing_comments() {
     let source = "# header\r\na\tA\tα\r\n\r\n# ignored\nb\tβ\nc\tc\t1\t2\r\n# trailing\n# comment";

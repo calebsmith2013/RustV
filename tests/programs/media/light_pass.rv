@@ -1,8 +1,10 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Exercise the RustV slice implementation without an engine or a window.
 include!("../../../build/light_pass.rs");
 
-fn lamp(x: f32, y: f32, radius: f32, color: u32, strength: f32) -> Vec<u8> {
+// Pack one light record in the native format expected by the pass.
+fn lamp(f32 x, f32 y, f32 radius, u32 color, f32 strength) -> list<u8> {
     [
         x.to_bits(),
         y.to_bits(),
@@ -15,6 +17,7 @@ fn lamp(x: f32, y: f32, radius: f32, color: u32, strength: f32) -> Vec<u8> {
     .collect()
 }
 
+// Check clipped illumination at each tested framebuffer scale.
 #[test]
 fn clipped_circle_at_multiple_pixel_densities() {
     // Use a separate f64 calculation with no row culling. The light also
@@ -29,8 +32,8 @@ fn clipped_circle_at_multiple_pixel_densities() {
             (400.0, 0.0, 2.0),
         ] {
             let lamps = lamp(x, y, radius, 0xff8000, 0.75);
-            let mut samples = vec![0x80ffffff; (w * h) as usize];
-            let mut row = vec![0; 3 * w as usize];
+            let mut samples = list![0x80ffffff; (w * h) as usize];
+            let mut row = list![0; 3 * w as usize];
             let cost = rustv::rv_illuminate(
                 &mut samples,
                 w,
@@ -44,8 +47,8 @@ fn clipped_circle_at_multiple_pixel_densities() {
             );
             assert!((w * h..=2 * w * h).contains(&cost));
             for (i, pixel) in samples.into_iter().enumerate() {
-                let px = (i as u64 % w) as f64;
-                let py = (i as u64 / w) as f64;
+                let px = (i as int % w) as f64;
+                let py = (i as int / w) as f64;
                 let dx = (px + 0.5) * 31.0 / w as f64 - 0.5 - f64::from(x);
                 let dy = (py + 0.5) * 19.0 / h as f64 - 0.5 - f64::from(y);
                 let d = dx.hypot(dy) / f64::from(radius);
@@ -62,13 +65,14 @@ fn clipped_circle_at_multiple_pixel_densities() {
     }
 }
 
+// Verify that rejected inputs leave the complete image unchanged.
 #[test]
 fn invalid_inputs_are_atomic() {
     let mut pixels = [0x80ff6688, 0x00553322];
     let original = pixels;
     let good = lamp(0.0, 0.0, 1.0, 0xffffff, 1.0);
     for bad in [
-        vec![0; 19],
+        list![0; 19],
         good.repeat(64),
         lamp(f32::NAN, 0.0, 10.0, 0, 1.0),
         lamp(0.0, 0.0, 0.0, 0, 1.0),
@@ -97,6 +101,7 @@ fn invalid_inputs_are_atomic() {
     assert_eq!(pixels, original);
 }
 
+// Clamp bright channels without modifying opacity.
 #[test]
 fn colors_saturate_without_changing_alpha() {
     let blue = lamp(0.0, 0.0, 1.0, 0x0000ff, 4.0);
@@ -113,6 +118,7 @@ fn colors_saturate_without_changing_alpha() {
     }
 }
 
+// Verify grading and scanline alignment across physical pixels.
 #[test]
 fn grade_preserves_texels_and_uses_logical_scanlines() {
     let mut pixels = [0x80ff0000; 16];

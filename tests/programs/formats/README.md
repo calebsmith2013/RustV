@@ -2,6 +2,7 @@
 
 Archive, packet, encryption and delimited-record fixtures.
 
+- [Compiler receipt digests](digest_driver.rv) check cloned state and streamed writes. Run `make check-bootstrap-fixtures`.
 - [`archive_writer.rv`](archive_writer.rv)
 - [`binary_packets.rv`](binary_packets.rv)
 - [`byte_comparison.rv`](byte_comparison.rv) checks equal buffers and full HMAC tags on the native and web targets.

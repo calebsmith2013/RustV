@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! The compiler forks hash state before computing cache keys and raw receipts.
 #[path = "../../../bootstrap/sdk_digest.rs"]
@@ -5,6 +6,7 @@ mod sdk_digest;
 use sdk_digest::Sha256;
 use std::io::{self, Write};
 
+// Finish two digests independently after a shared prefix.
 #[test]
 fn cloned_state_and_wire_bytes() {
     let mut initial = Sha256::new();
@@ -29,10 +31,11 @@ fn cloned_state_and_wire_bytes() {
     );
 }
 
+// Compare streamed input to a known digest.
 #[test]
 fn stream_into_hash() {
     let mut hash = Sha256::new();
-    let bytes = vec![b'a'; 1_000_000];
+    let bytes = list![b'a'; 1_000_000];
     assert_eq!(io::copy(&mut &bytes[..], &mut hash).unwrap(), 1_000_000);
     assert_eq!(
         hash.finish(),

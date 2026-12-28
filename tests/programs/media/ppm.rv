@@ -1,12 +1,15 @@
+use rust native;
 #![forbid(unsafe_code)]
 #![allow(dead_code)]
 include!("../../../bootstrap/runtime.rs");
 include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_texture_adapter.rs"));
 
-fn decode(data: &[u8]) -> Result<Image, String> {
+// Decode a complete in-memory PPM image through the host adapter.
+fn decode(&[u8] data) -> result<Image, text> {
     decode_ppm(data.to_vec())
 }
 
+// Keep whitespace and hash bytes after the binary raster begins.
 #[test]
 fn keeps_binary_whitespace_and_hash_inside_raster() {
     let image = decode(b"P6\n# comment\n2 1\n255\r\n\n #\x00\xff\x09").unwrap();
@@ -14,12 +17,14 @@ fn keeps_binary_whitespace_and_hash_inside_raster() {
     assert_eq!(&*image.rgb, b"\n #\x00\xff\x09");
 }
 
+// Decode ASCII samples separated by whitespace and comments.
 #[test]
 fn ascii_channels_and_comments() {
     let image = decode(b"P3 1 2 255\n10 # first\n32 35 0 255 9").unwrap();
     assert_eq!(&*image.rgb, b"\n #\x00\xff\x09");
 }
 
+// Reject partial channels, oversized values and malformed samples.
 #[test]
 fn rejects_truncated_oversized_and_invalid_samples() {
     for data in [
@@ -35,6 +40,7 @@ fn rejects_truncated_oversized_and_invalid_samples() {
 
 
 
+// Check the exact binary payload boundary.
 #[test]
 fn respects_the_raster_start_and_stops_at_the_declared_pixel_count() {
     for byte in 0..=u8::MAX {
@@ -48,6 +54,7 @@ fn respects_the_raster_start_and_stops_at_the_declared_pixel_count() {
     assert_eq!(&*image.rgb, &[0, 1, 255]);
 }
 
+// Report header or sample errors before reserving nonexistent image data.
 #[test]
 fn reports_the_first_field_error_without_allocating_missing_pixels() {
     for (data, reason) in [
@@ -70,6 +77,7 @@ fn reports_the_first_field_error_without_allocating_missing_pixels() {
     assert_eq!(pixmap::rv_texture_ppm(input,u32::MAX.into()).err().as_deref(), Some("invalid PPM integer"));
 }
 
+// Compare cropped regions and verify unchanged neighbors.
 #[test]
 fn clone_and_crop_only_replace_the_selected_pixels() {
     let sheet = decode(b"P6 3 2 255\nabcdefghijklmnopqr").unwrap();
@@ -92,17 +100,18 @@ fn clone_and_crop_only_replace_the_selected_pixels() {
     assert_eq!(block_on(rv_image_pixel(transparent, 2, 1)), 0x30313200);
 }
 
+// Reject out-of-range dimensions before calculating allocation sizes.
 #[test]
 fn validate_ranges_before_multiplying_or_allocating() {
     let image = Image::from_rgba(1, 1, &[7, 8, 9, 10]).unwrap();
     for rect in [[0, 0, 0, 1], [0, 0, 1, 0], [1, 0, 1, 1], [0, 1, 1, 1],
                  [usize::MAX, 0, 2, 1], [0, usize::MAX, 1, 2], [0, 0, usize::MAX, usize::MAX]] {
-        let expected = Some("image region outside the image");
+        let expected = some("image region outside the image");
         assert_eq!(image.rgba_region(rect).err().as_deref(), expected);
         assert_eq!(image.clone().with_rgba_region(rect, &[]).err().as_deref(), expected);
     }
     for bytes in [&b"abc"[..], b"abcde"] {
-        let expected = Some("expected four bytes per RGBA pixel");
+        let expected = some("expected four bytes per RGBA pixel");
         assert_eq!(image.clone().with_rgba_region([0, 0, 1, 1], bytes).err().as_deref(), expected);
         assert_eq!(Image::from_rgba(1, 1, bytes).err().as_deref(), expected);
     }
@@ -112,13 +121,14 @@ fn validate_ranges_before_multiplying_or_allocating() {
     assert_eq!(Image::rgba_count(4096, 16384), Ok(67108864));
 }
 
+// Check packed pixels and byte ordering across all four channels.
 #[test]
 fn packed_words_and_bytes_round_trip_all_channels() {
-    let words: Vec<u64> = (0..=255u32).map(|i| {
+    let words: list<int> = (0..=255u32).map(|i| {
         let n = i as u8;
-        u32::from_be_bytes([n, !n, n.reverse_bits(), n.rotate_right(1)]) as u64
+        u32::from_be_bytes([n, !n, n.reverse_bits(), n.rotate_right(1)]) as int
     }).collect();
-    let bytes: Vec<_> = words.iter().flat_map(|&p| (p as u32).to_be_bytes()).collect();
+    let bytes: list<_> = words.iter().flat_map(|&p| (p as u32).to_be_bytes()).collect();
     let image = block_on(rv_image_from_pixels(16, 16, RvList::new(words.clone()))).unwrap();
     let other = block_on(rv_image_rgba(16, 16, Arc::from(bytes.clone()))).unwrap();
     assert_eq!(image.dimensions(), (16, 16));
@@ -134,6 +144,7 @@ fn packed_words_and_bytes_round_trip_all_channels() {
     assert_eq!(bad(vec![0, 0x100000000]), "expected RGBA pixels in 0xRRGGBBAA form");
 }
 
+// Reject pixel addresses that cannot fit in the backing buffer.
 #[test]
 #[should_panic(expected = "pixel outside image")]
 fn reject_pixel_address_overflow() {

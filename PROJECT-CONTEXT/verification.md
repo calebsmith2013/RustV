@@ -72,6 +72,17 @@ controls the read-only attribute. In `tests/sdk/release_archives.py` compare
 the SDK tar mode to the source mode on Windows. ZIP execute bits depend
 on the name and the Lantern archive always uses regular data files.
 
+## Bootstrap fixtures
+
+Run `make check-bootstrap-fixtures` without Cargo. The native RustV
+sources under `tests/programs/{runtime,media,formats}/` lower to
+`build/tests/` at the same directory depth. Keep the generated tree
+separate from the editable fixtures so that relative includes can reach
+the seed and generated tables from a clean checkout. Run the catalog
+fixture both with and without `rv_scanner`. `check-bootstrap` depends
+on this target. See the prerequisites in `mk/check/bootstrap.mk` when
+adding a new comparison.
+
 ## Runtime and value bindings
 
 Use `python3 tools/contracts.py stdlib.runtime_dispatch stdlib.serial_dispatch --stage 2 --sdk-coverage`

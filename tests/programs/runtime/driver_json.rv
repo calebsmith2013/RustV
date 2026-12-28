@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Compare the self-hosted wire reader and writer with the independent seed.
 #[allow(unused, nonstandard_style)]
@@ -7,7 +8,8 @@ mod scanner;
 mod document;
 include!("../../../bootstrap/json.rs");
 
-fn equal(left: &json::Value, right: &document::Value) {
+// Compare two parsed documents recursively, including scalar values.
+fn equal(&json::Value left, &document::Value right) {
     use document::Value as B;
     use json::Value as A;
     match (left, right) {
@@ -30,17 +32,19 @@ fn equal(left: &json::Value, right: &document::Value) {
     }
 }
 
-fn compare(input: &[u8]) {
+// Require matching acceptance and values for a complete byte slice.
+fn compare(&[u8] input) {
     match (json::parse(input), document::parse(input)) {
-        (Ok(a), Ok(b)) => equal(&a, &b),
-        (Err(a), Err(b)) => assert_eq!(a, b, "{input:?}"),
+        (ok(a), ok(b)) => equal(&a, &b),
+        (err(a), err(b)) => assert_eq!(a, b, "{input:?}"),
         _ => panic!("different result for {:?}", &input[..input.len().min(256)]),
     }
 }
 
+// Check escaping, truncation and malformed input against the seed parser.
 #[test]
 fn quotes_and_corruptions() {
-    let controls: String = (0..=127).map(char::from).collect();
+    let controls: text = (0..=127).map(char::from).collect();
     for value in ["", &controls, "雪 🚲\n\t\u{85}\u{2028}\u{2029}", &"🦀".repeat(32768)] {
         let wire = json::quote(value);
         assert_eq!(wire, document::quote(value));
@@ -48,7 +52,7 @@ fn quotes_and_corruptions() {
         assert_eq!(decoded.text().unwrap(), value);
     }
     let request = br#"{"id":-0.020E+003,"method":"a\uD834\uDD1E","params":[true,false,null,"\/\f\b",{},[]]}"#;
-    for i in 0..request.len() {
+    for i in 0..len(request) {
         compare(&request[..i]);
         for b in 0..=255 {
             let mut changed = *request;
@@ -63,6 +67,7 @@ fn quotes_and_corruptions() {
     }
 }
 
+// Check the typed document accessors on nested input.
 #[test]
 fn shape_and_accessors() {
     let data = br#"{"n": [0,1,-1,1E9,18446744073709551615,18446744073709551616]}"#;
@@ -84,10 +89,11 @@ fn shape_and_accessors() {
     }
 }
 
+// Compare parser results on large collections.
 #[test]
 fn wide_containers() {
-    let values = (0..16384).map(|i| i.to_string()).collect::<Vec<_>>();
+    let values = (0..16384).map(|i| i.to_string()).collect::<list<_>>();
     compare(format!("[{}]", values.join(",")).as_bytes());
-    let names = values.iter().map(|s| format!("\"{s}\":[{s}]")).collect::<Vec<_>>();
+    let names = values.iter().map(|s| format!("\"{s}\":[{s}]")).collect::<list<_>>();
     compare(format!("{{{}}}", names.join(",")).as_bytes());
 }

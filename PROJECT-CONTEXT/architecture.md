@@ -332,7 +332,7 @@ The `streams` SDK interface includes traits. For importing files, `compile_pass`
 
 Resolve a pending projection of a generic receiver in `bootstrap/implementations.rs` before picking an implementation by name. Otherwise a default method call after a generic factory and `?` can get the first concrete override's output. See `tests/programs/types/generic_traits.rv` and run `python3 tests/stages/generic_traits.py`.
 
-`bootstrap/catalog_index.rs` splits each sorted tab-separated table at line boundaries near its byte midpoint. The first two columns form the search key. Each lookup initializes only the rows on that path, parsing a signature, label list or field list when a key matches. An ordered scan for the editor bypasses the lookup cache. Keep the source sorted and keys unique. Run `rustc --edition=2021 --test tests/programs/runtime/catalog_index.rs -o build/test-catalog-index && build/test-catalog-index` to check every key, UTF-8 boundaries, CRLF and concurrent reads.
+`bootstrap/catalog_index.rs` splits each sorted tab-separated table at line boundaries near its byte midpoint. The first two columns form the search key. Each lookup initializes only the rows on that path, parsing a signature, label list or field list when a key matches. An ordered scan for the editor bypasses the lookup cache. Keep the source sorted and keys unique. Run `make check-bootstrap-fixtures` to check every key, UTF-8 boundaries, CRLF and concurrent reads.
 
 ## Inferred local types
 

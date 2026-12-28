@@ -1036,7 +1036,7 @@ after rebuilding the CLI.
 `bootstrap/sdk_digest.rs` uses the same RustV SHA-256 implementation for
 SDK components, runtime checks and cache receipts in both portable drivers.
 `make check-bootstrap` compares generated code and tests cloned state,
-raw bytes and streaming with `tests/programs/formats/digest_driver.rs`. The portable driver and Rust importer no longer depend on `sha2`.
+raw bytes and streaming with `tests/programs/formats/digest_driver.rv`. The portable driver and Rust importer no longer depend on `sha2`.
 The standalone Gitbox adapter checks in `ports/gitbox/compat/src/digests.rs`
 so a prebuilt worker remains usable without the compiler. Its build script streams
 the executable into the RustV SHA-256 API and the client uses the same RustV
@@ -1104,9 +1104,7 @@ The resolver still receives `--locked` and editor buffers imply `--sdk-only`.
 Pass only the option words to RustV. Drain the returned prefix
 once and retain the original OS strings for file names. Keep the Rust
 seed in `bootstrap/emit_options.rs` independent. Compare accepted options,
-remaining paths and diagnostics with `make build/scanner.rs && rustc
---edition=2021 --test tests/programs/runtime/emit_options.rs -o
-build/test-emit-options && build/test-emit-options`. Run `python3
+remaining paths and diagnostics with `make check-bootstrap-fixtures`. Run `python3
 tools/contracts.py compiler.emit_plan compiler.build_options --stage 2` for generated options. Keep missing and
 invalid operands in the trial loop. In particular, missing and empty
 `--sdk-module` names take different branches with the same diagnostic.
@@ -1118,8 +1116,8 @@ JSON API. Keep the active array or object outside the stack of parents
 to avoid copying earlier siblings. `bootstrap/json_document.rs` checks
 the UTF-8 boundary and lends Rust callers references into the result.
 The independent `bootstrap/json.rs` seed is also the reference for
-`rustc --edition=2021 --test tests/programs/runtime/driver_json.rs -o
-build/test-driver-json && build/test-driver-json` after `make build/scanner.rs`.
+[the driver JSON comparison](../tests/programs/runtime/driver_json.rv)
+in `make check-bootstrap-fixtures`.
 Run `python3 tools/contracts.py compiler.driver_json --stage 2`.
 
 - `compiler/source_sites.rv` resolves runtime, assertion and explicit error sites
@@ -1149,7 +1147,7 @@ Run `python3 tools/contracts.py compiler.driver_json --stage 2`.
 - `compiler/types.rv` checks explicit type counts for constructors and standard calls. `bootstrap/syntax_seed.rs` supplies the independent seed. `tools/standard_signatures.py` declares JSON adapter parameters and their bounds in `bootstrap/standard.api` so calls and function values share the same order. Keep `json+send` on both snapshot operations because they transfer the value to or from a worker. Run `python3 tests/stages/type_arguments.py build/rustv0 build/rustv1 build/rustv2`.
 - `compiler/constraints.rv` and `compiler/types.rv` lower the `csv` bound for typed record adapters. `compiler/obligations.rv` checks the record schema independently of `json`. The Rust seed checks the same declarations. Run `python3 tests/stages/csv_typed.py` and `python3 tools/standard_signatures.py` when moving an adapter into RustV.
 
-- `compiler/catalog.rv` reads generic slots in `bootstrap/library_types.api`, `standard.api` and `records.api`. Declared parameters precede single-capital placeholders inferred in first-use order. Keep record fields and function signatures on the same rule. Visit each distinct placeholder once and look for matches only among explicitly declared slots. `catalog_target` returns byte ranges into core, module, audio, Parquet and Lantern call names. For module-only lookup, skip the entire namespace before looking for the first item delimiter. `catalog_columns` and `catalog_pivot` return byte ranges for the lazy index. `catalog_search` selects the next subtree. Keep parsed rows in the shared `OnceLock` cache. Split on LF even when the midpoint lies within a scalar and carry the shorter limit if a suffix contains only comments. `tests/programs/runtime/catalog_index.rs` checks the Rust seed and RustV stages in `make check-bootstrap`. Store the positions and arities of callbacks and the writable subset on first use. `compiler/catalog.rv` excludes function fields from borrowed callbacks and reports invalid saved references. Call the name supplier only after an arity mismatch. Keep module-qualified suggestions for types and SDK calls, and bare names for standard functions. Run `python3 tests/stages/standard_calls.py`. Return byte ranges into the original declaration so the type checker can borrow names and static default types. Emit each slot directly to avoid building a temporary list of owned strings. A missing comparison column delegates to the native handle. An explicit `none` rejects comparison. Keep the independent parser in `bootstrap/standard_types.rs`. Run `python3 tests/stages/library_types.py` across all three stages.
+- `compiler/catalog.rv` reads generic slots in `bootstrap/library_types.api`, `standard.api` and `records.api`. Declared parameters precede single-capital placeholders inferred in first-use order. Keep record fields and function signatures on the same rule. Visit each distinct placeholder once and look for matches only among explicitly declared slots. `catalog_target` returns byte ranges into core, module, audio, Parquet and Lantern call names. For module-only lookup, skip the entire namespace before looking for the first item delimiter. `catalog_columns` and `catalog_pivot` return byte ranges for the lazy index. `catalog_search` selects the next subtree. Keep parsed rows in the shared `OnceLock` cache. Split on LF even when the midpoint lies within a scalar and carry the shorter limit if a suffix contains only comments. `tests/programs/runtime/catalog_index.rv` checks the Rust seed and RustV stages in `make check-bootstrap`. Store the positions and arities of callbacks and the writable subset on first use. `compiler/catalog.rv` excludes function fields from borrowed callbacks and reports invalid saved references. Call the name supplier only after an arity mismatch. Keep module-qualified suggestions for types and SDK calls, and bare names for standard functions. Run `python3 tests/stages/standard_calls.py`. Return byte ranges into the original declaration so the type checker can borrow names and static default types. Emit each slot directly to avoid building a temporary list of owned strings. A missing comparison column delegates to the native handle. An explicit `none` rejects comparison. Keep the independent parser in `bootstrap/standard_types.rs`. Run `python3 tests/stages/library_types.py` across all three stages.
 
 - `compiler/operations.rv` distinguishes stored core functions, direct calls and fixed-array calls. `library_operation` also selects the asynchronous call form while identifying callback slots. Store this decision on `ir::Call` so nested calls cannot overwrite it. Retain the lazy lookup for host extensions. Keep the independent seed in `bootstrap/operations.rs` in sync. Exercise the rules with `python3 tools/contracts.py compiler.operations` and `python3 tests/stages/standard_calls.py`.
 

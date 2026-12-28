@@ -39,6 +39,35 @@ check-codecs: build/test-snappy build/zstandard.rs build/block_io.rs $(CODEC_ADA
 	build/test-snappy
 	python3 tests/library/zstandard.py
 
+# Build each native RustV test source just once. Preserve its directory
+# depth for relative bootstrap and generated includes.
+build/tests/%.rs: tests/programs/%.rv build/rustv-native $(GENERATOR_RULES) mk/check/bootstrap.mk
+	@mkdir -p $(@D)
+	$(call emit_source,build/rustv-native $<,,,stdout)
+
+# These host checks only use the seed, generated RustV modules and the
+# native builder. Keep them runnable before the hosted SDK is available.
+BOOTSTRAP_FIXTURES := runtime/catalog_index runtime/driver_json runtime/emit_options \
+    formats/digest_driver media/ppm media/light_pass
+.PHONY: check-bootstrap-fixtures
+check-bootstrap-fixtures: $(addprefix build/tests/,$(addsuffix .rs,$(BOOTSTRAP_FIXTURES))) \
+    $(STAGE1) build/digests.rs build/light_pass.rs build/runtime_texture_adapter.rs build/texture_pixels.rs
+	rustc --edition=2021 --test build/tests/runtime/catalog_index.rs -o build/test-catalog-index
+	build/test-catalog-index
+	rustc --edition=2021 --cfg rv_scanner --test build/tests/runtime/catalog_index.rs -o build/test-catalog-rows
+	build/test-catalog-rows
+	rustc --edition=2021 --test build/tests/runtime/driver_json.rs -o build/test-driver-json
+	build/test-driver-json
+	rustc --edition=2021 --test build/tests/runtime/emit_options.rs -o build/test-emit-options
+	build/test-emit-options
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test build/tests/media/ppm.rs -o build/test-ppm
+	build/test-ppm
+	rustc --edition=2021 --test build/tests/media/light_pass.rs -o build/test-light-pass
+	build/test-light-pass
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --cfg rv_scanner --test build/tests/formats/digest_driver.rs -o build/test-digest-driver
+	build/test-digest-driver
+
+check-bootstrap: check-bootstrap-fixtures
 check-bootstrap: check-codecs
 check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report check-project-tools
 	cmp build/manifest.rs build/manifest-stage2.rs
@@ -493,17 +522,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	python3 tests/stages/private_fields.py
 	python3 tests/stages/pattern_coverage.py
 	python3 tools/standard_signatures.py
-	rustc --edition=2021 --test tests/programs/runtime/catalog_index.rs -o build/test-catalog-index
-	build/test-catalog-index
-	rustc --edition=2021 --cfg rv_scanner --test tests/programs/runtime/catalog_index.rs -o build/test-catalog-rows
-	build/test-catalog-rows
-	rustc --edition=2021 --test tests/programs/runtime/driver_json.rs -o build/test-driver-json
-	build/test-driver-json
-	rustc --edition=2021 --test tests/programs/runtime/emit_options.rs -o build/test-emit-options
-	build/test-emit-options
 	python3 tests/library/png.py
-	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test tests/programs/media/ppm.rs -o build/test-ppm
-	build/test-ppm
 	python3 tests/library/glb.py
 	python3 tests/stages/inference.py
 	python3 tests/stages/inference_holes.py
@@ -532,8 +551,6 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/sound.rs build/sound-stage2.rs
 	build/rustv2 emit-sync --slices core/lantern/light_pass.rv -o build/light_pass-stage2.rs
 	cmp build/light_pass.rs build/light_pass-stage2.rs
-	rustc --edition=2021 --test tests/programs/media/light_pass.rs -o build/test-light-pass
-	build/test-light-pass
 	build/rustv2 emit-module core/time/time.rv $(TIME_SOURCES) -o build/time-stage2.rs
 	cmp build/time.rs build/time-stage2.rs
 	build/rustv2 emit-sync $(FILE_TIME_SOURCES) -o build/file_time-stage2.rs
@@ -606,8 +623,6 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/import_manifest.rs build/import_manifest-stage2.rs
 	build/rustv2 emit-sync $(DIGEST_SOURCES) -o build/digests-stage2.rs
 	cmp build/digests.rs build/digests-stage2.rs
-	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --cfg rv_scanner --test tests/programs/formats/digest_driver.rs -o build/test-digest-driver
-	build/test-digest-driver
 	build/rustv2 emit-sync --export-runtime core/native/native_core.rv -o build/native_core-stage2.rs
 	cmp build/native_core.rs build/native_core-stage2.rs
 	build/rustv2 emit-sync --use-runtime crate::native_core::rustv $(STATS_COLUMNS) -o build/stats_columns-stage2.rs
