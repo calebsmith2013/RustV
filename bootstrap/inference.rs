@@ -290,6 +290,7 @@ enum Requirement {
 }
 
 impl Requirement {
+    #[cfg(not(rv_scanner))]
     fn bound(self) -> Option<&'static str> {
         match self {
             Self::Field(Field::Display) => Some("show"),
@@ -304,6 +305,12 @@ impl Requirement {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn structural(self, term: &Term) -> bool {
+        super::scanner::rv_structural_operand(self.operation(), term.name.to_owned())
+    }
+
+    #[cfg(not(rv_scanner))]
     fn structural(self, term: &Term) -> bool {
         matches!(self, Self::Equality | Self::Comparison)
             && !matches!(term.name, "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64" | "bool" |
@@ -1758,116 +1765,153 @@ impl Graph {
                 continue;
             }
             let term = &self.terms.at(actual);
-            if let Requirement::ArrayIndex(index) = requirement {
-                if term.name == "array" {
-                    if let Some(size) = term.args.get(1).and_then(|n|
-                        self.terms.at(root(&links, *n)).name.parse::<u64>().ok())
-                    {
-                        if index >= size {
-                            issues.push(Issue {
-                                offset: starts[pos], call: None, hint: None, code: "E0608",
-                                title: format!("array index {index} is out of bounds for length {size}"),
+            #[cfg(rv_scanner)]
+            {
+                use super::scanner::{rv_operand_report, rv_OperandFailure as Failure, rv_OperandSite};
+                let index = match requirement {
+                    Requirement::ArrayIndex(index) if term.name == "array" => term.args.get(1)
+                        .and_then(|n| self.terms.at(root(&links, *n)).name.parse().ok())
+                        .map(|length| (index, length)),
+                    _ => None,
+                };
+                let exit = match requirement {
+                    Requirement::Payload { exit, local } => {
+                        let id = root(&links, exit);
+                        Some((id, self.terms.at(id).name.to_owned(), local))
+                    }
+                    _ => None,
+                };
+                let site = rv_OperandSite {
+                    p_id: actual, p_kind: term.name.to_owned(), p_arity: term.args.len() as u64,
+                    p_view: view_index(term.name).is_some(), p_inferred: self.inferred.is_some(),
+                    p_equality: matches!(requirement, Requirement::Equality), p_index: index, p_exit: exit,
+                };
+                let report = rv_operand_report(
+                    requirement.operation(), site,
+                    |bound| self.parameters.get(&actual).map(|param| rules.parameter_problem(param, &bound)),
+                    |bound| {
+                        let (part, _, reason) = rules.failure(
+                            &self.terms, &links, &self.parameters, &self.instances, actual, &bound,
+                        )?;
+                        Some((part, reason, self.parameters.contains_key(&part),
+                            rules.declared(self.terms.at(part).name)))
+                    },
+                    |id| self.describe(&links, id),
+                );
+                let Some((failure, title)) = report else { continue };
+                let code = match failure {
+                    Failure::v_Arguments => "E0057",
+                    Failure::v_Callable => "E0618",
+                    Failure::v_Field => "E0609",
+                    Failure::v_Index => "E0608",
+                    Failure::v_Comparison => "E0369",
+                    Failure::v_Bound => "E0277",
+                };
+                issues.push(Issue { offset: starts[pos], call: None, hint: None, code, title });
+            }
+            #[cfg(not(rv_scanner))]
+            {
+                if let Requirement::ArrayIndex(index) = requirement {
+                    if term.name == "array" {
+                        if let Some(size) = term.args.get(1).and_then(|n|
+                            self.terms.at(root(&links, *n)).name.parse::<u64>().ok())
+                        {
+                            if index >= size {
+                                issues.push(Issue {
+                                    offset: starts[pos], call: None, hint: None, code: "E0608",
+                                    title: format!("array index {index} is out of bounds for length {size}"),
+                                });
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if let (Some(parameter), Some(needed)) = (self.parameters.get(&actual), requirement.bound()) {
+                    let problem = rules.parameter_problem(parameter, needed).or_else(|| match requirement {
+                        Requirement::Field(Field::Signed) => rules.parameter_problem(parameter, "show"),
+                        _ => None,
+                    });
+                    if let Some(title) = problem {
+                        issues.push(Issue {
+                            offset: starts[pos], call: None, hint: None,
+                            code: "E0277", title,
+                        });
+                    }
+                    continue;
+                }
+                if self.inferred.is_some() && requirement.structural(term) {
+                    let equality = matches!(requirement, Requirement::Equality);
+                    let bound = if equality { "eq" } else { "<=" };
+                    let Some((part, _, reason)) = rules.failure(&self.terms, &links, &self.parameters, &self.instances, actual, bound)
+                        else { continue };
+                    let title = if self.parameters.contains_key(&part) {
+                        reason
+                    } else {
+                        let found = self.describe(&links, part);
+                        let mut message = if equality {
+                            format!("equality requires a comparable type, found `{found}`")
+                        } else {
+                            format!("{reason}, found `{found}`")
+                        };
+                        if part != actual {
+                            message.push_str(&format!(" inside `{}`", self.describe(&links, actual)));
+                        }
+                        if equality && rules.declared(self.terms.at(part).name) {
+                            message.push_str("\n  = add `eq` before the declaration if all its fields support equality");
+                        }
+                        message
+                    };
+                    issues.push(Issue {
+                        offset: starts[pos], call: None, hint: None,
+                        code: if self.parameters.contains_key(&part) { "E0277" } else { "E0369" }, title,
+                    });
+                    continue;
+                }
+                let mut problem = requirement.problem(term);
+                let mut culprit = actual;
+                if let Requirement::Payload { exit, local } = requirement {
+                    let target = root(&links, exit);
+                    let kind = self.terms.at(target).name;
+                    if problem.is_none() && target != UNKNOWN && kind != "?" && kind != term.name {
+                        if !local {
+                            culprit = target;
+                        }
+                        {
+                            problem = Some(match (local, term.name) {
+                                (true, "option") => "try result needs a result before ?",
+                                (true, _) => "try option needs an option before ?",
+                                (false, "option") => "`?` on an option needs an option return type or `try option`",
+                                (false, _) => "`?` on a result needs a result return type or `try result`",
                             });
                         }
                     }
                 }
-                continue;
-            }
-            if let (Some(parameter), Some(needed)) = (self.parameters.get(&actual), requirement.bound()) {
-                let problem = rules.parameter_problem(parameter, needed).or_else(|| match requirement {
-                    Requirement::Field(Field::Signed) => rules.parameter_problem(parameter, "show"),
-                    _ => None,
-                });
-                if let Some(title) = problem {
+                if let Some(problem) = problem {
+                    let found = self.describe(&links, culprit);
                     issues.push(Issue {
-                        offset: starts[pos], call: None, hint: None,
-                        code: "E0277", title,
+                        offset: starts[pos],
+                        call: None,
+                        hint: None,
+                        code: match requirement {
+                            Requirement::Call(_) if term.name == "fn" => "E0057",
+                            Requirement::Call(_) => "E0618",
+                            Requirement::Tuple(_) => "E0609",
+                            Requirement::Index | Requirement::Slice => "E0608",
+                            _ => "E0277",
+                        },
+                        title: match requirement {
+                            Requirement::Call(n) if term.name == "fn" => {
+                                let expected = super::declarations::arguments(term.args.len().saturating_sub(1));
+                                format!("{problem} expects {expected}, got {n}")
+                            }
+                            Requirement::Tuple(index) => format!("{problem} `.{index}` on `{found}`"),
+                            Requirement::Payload { .. } if term.name == "sdk.Future" => {
+                                format!("{problem}, found `{found}`\n  = wrap the SDK call in `await_rust(...)` before `?`")
+                            }
+                            _ => format!("{problem}, found `{found}`"),
+                        },
                     });
                 }
-                continue;
-            }
-            if self.inferred.is_some() && requirement.structural(term) {
-                let equality = matches!(requirement, Requirement::Equality);
-                let bound = if equality { "eq" } else { "<=" };
-                let Some((part, _, reason)) = rules.failure(&self.terms, &links, &self.parameters, &self.instances, actual, bound)
-                    else { continue };
-                let title = if self.parameters.contains_key(&part) {
-                    reason
-                } else {
-                    let found = self.describe(&links, part);
-                    let mut message = if equality {
-                        format!("equality requires a comparable type, found `{found}`")
-                    } else {
-                        format!("{reason}, found `{found}`")
-                    };
-                    if part != actual {
-                        message.push_str(&format!(" inside `{}`", self.describe(&links, actual)));
-                    }
-                    if equality && rules.declared(self.terms.at(part).name) {
-                        message.push_str("\n  = add `eq` before the declaration if all its fields support equality");
-                    }
-                    message
-                };
-                issues.push(Issue {
-                    offset: starts[pos], call: None, hint: None,
-                    code: if self.parameters.contains_key(&part) { "E0277" } else { "E0369" }, title,
-                });
-                continue;
-            }
-            let mut problem = requirement.problem(term);
-            let mut culprit = actual;
-            if let Requirement::Payload { exit, local } = requirement {
-                let target = root(&links, exit);
-                let kind = self.terms.at(target).name;
-                if problem.is_none() && target != UNKNOWN && kind != "?" && kind != term.name {
-                    if !local {
-                        culprit = target;
-                    }
-                    #[cfg(rv_scanner)]
-                    {
-                        problem = Some(super::scanner::rv_propagation_problem(local, term.name == "option"));
-                    }
-                    #[cfg(not(rv_scanner))]
-                    {
-                        problem = Some(match (local, term.name) {
-                            (true, "option") => "try result needs a result before ?",
-                            (true, _) => "try option needs an option before ?",
-                            (false, "option") => "`?` on an option needs an option return type or `try option`",
-                            (false, _) => "`?` on a result needs a result return type or `try result`",
-                        });
-                    }
-                }
-            }
-            if let Some(problem) = problem {
-                let found = self.describe(&links, culprit);
-                issues.push(Issue {
-                    offset: starts[pos],
-                    call: None,
-                    hint: None,
-                    code: match requirement {
-                        Requirement::Call(_) if term.name == "fn" => "E0057",
-                        Requirement::Call(_) => "E0618",
-                        Requirement::Tuple(_) => "E0609",
-                        Requirement::Index | Requirement::Slice => "E0608",
-                        _ => "E0277",
-                    },
-                    #[cfg(rv_scanner)]
-                    title: super::scanner::rv_operand_title(
-                        requirement.operation(), term.name.into(), term.args.len() as u64, problem, found,
-                    ),
-                    #[cfg(not(rv_scanner))]
-                    title: match requirement {
-                        Requirement::Call(n) if term.name == "fn" => {
-                            let expected = super::declarations::arguments(term.args.len().saturating_sub(1));
-                            format!("{problem} expects {expected}, got {n}")
-                        }
-                        Requirement::Tuple(index) => format!("{problem} `.{index}` on `{found}`"),
-                        Requirement::Payload { .. } if term.name == "sdk.Future" => {
-                            format!("{problem}, found `{found}`\n  = wrap the SDK call in `await_rust(...)` before `?`")
-                        }
-                        _ => format!("{problem}, found `{found}`"),
-                    },
-                });
             }
         }
         for (site, id, bound, definition) in &self.bounds {

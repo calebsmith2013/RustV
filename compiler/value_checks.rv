@@ -135,3 +135,104 @@ fn operand_title(ValueUse operation, text kind, int arity, text problem, text fo
     }
     return problem + ", found `" + found + "`";
 }
+
+// A value-use obligation can target a declaration parameter, a composite
+// type or a concrete operand. Resolve them in that order after inference.
+enum OperandFailure { Arguments, Callable, Field, Index, Comparison, Bound }
+struct OperandSite(int id, text kind, int arity, bool view, bool inferred, bool equality,
+                   option<(int,int)> index, option<(int,text,bool)> exit);
+
+fn operand_constraint(ValueUse operation, bool equality) -> text {
+    match operation {
+        ValueUse::Display { "show" }
+        ValueUse::Add | ValueUse::Append { "add" }
+        ValueUse::Number | ValueUse::Sign { "number" }
+        ValueUse::Radix | ValueUse::Integer | ValueUse::Range { "integer" }
+        ValueUse::Signed { "signed" }
+        ValueUse::Precision { "float" }
+        ValueUse::Compare { if equality { "eq" } else { "<=" } }
+        _ { "" }
+    }
+}
+
+// Keep only composite comparisons for a second, element-wise check.
+fn structural_operand(ValueUse operation, text kind) -> bool {
+    if let ValueUse::Compare = operation {
+        if integer_type(kind) { return false; }
+        match kind {
+            "f32" | "f64" | "bool" | "bytes" | "unit" | "text" | "path" { false }
+            _ { true }
+        }
+    } else { false }
+}
+
+fn operand_failure(ValueUse operation, text kind) -> OperandFailure {
+    match operation {
+        ValueUse::Call(count) {
+            if kind=="fn" { OperandFailure::Arguments } else { OperandFailure::Callable }
+        }
+        ValueUse::Tuple(index) { OperandFailure::Field }
+        ValueUse::Index | ValueUse::Slice { OperandFailure::Index }
+        _ { OperandFailure::Bound }
+    }
+}
+
+// Diagnostics identify the offending inner type, and only suggest an
+// equality derive for a declaration the caller can change.
+fn comparison_report(int actual, bool equality, (int,text,bool,bool) failure,
+                     fn(int) -> text describe) -> (OperandFailure,text) {
+    let (part,reason,parameter,declared) = failure;
+    if parameter { return (OperandFailure::Bound,reason); }
+    let mut message = if equality { "equality requires a comparable type" } else { reason };
+    message += ", found `"+describe(part)+"`";
+    if part!=actual { message += " inside `"+describe(actual)+"`"; }
+    if equality && declared {
+        message += "\n  = add `eq` before the declaration if all its fields support equality";
+    }
+    (OperandFailure::Comparison,message)
+}
+
+// A proof callback returns none for a concrete value or some(problem)
+// for a parameter. Ask for the secondary display proof only when a sign
+// format has already established the parameter's numeric requirement.
+fn operand_report(ValueUse operation, OperandSite site, fn(text) -> option<option<text>> proof,
+                  fn(text) -> option<(int,text,bool,bool)> check,
+                  fn(int) -> text describe) -> option<(OperandFailure,text)> {
+    if let ValueUse::ArrayIndex = operation {
+        if let some((index,length)) = site.index {
+            if index>=length {
+                let title = "array index "+int_text(index)+" is out of bounds for length "+int_text(length);
+                return some((OperandFailure::Index,title));
+            }
+        }
+        return none();
+    }
+    let needed = operand_constraint(operation,site.equality);
+    if needed!="" {
+        if let some(problem) = proof(needed) {
+            if let some(reason) = problem { return some((OperandFailure::Bound,reason)); }
+            if let ValueUse::Sign = operation {
+                if let some(missing) = proof("show") {
+                    if let some(reason) = missing { return some((OperandFailure::Bound,reason)); }
+                }
+            }
+            return none();
+        }
+    }
+    if site.inferred && structural_operand(operation,site.kind) {
+        let failure = check(needed)?;
+        return some(comparison_report(site.id,site.equality,failure,describe));
+    }
+    let mut problem = operand_problem(operation,site.kind,site.arity,site.view);
+    let mut culprit = site.id;
+    if is_none(problem) {
+        if let some((target,kind,local)) = site.exit {
+            if target!=0 && kind!="?" && kind!=site.kind {
+                if !local { culprit=target; }
+                problem=some(propagation_problem(local,site.kind=="option"));
+            }
+        }
+    }
+    let title = operand_title(operation,site.kind,site.arity,problem?,describe(culprit));
+    some((operand_failure(operation,site.kind),title))
+}

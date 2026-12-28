@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_operand_constraint() -> result<unit> {
+    trials(|n| {
+        for (operation,key) in [(ValueUse::Display,"show"),(ValueUse::Add,"add"),(ValueUse::Append,"add"),
+                                (ValueUse::Number,"number"),(ValueUse::Sign,"number"),(ValueUse::Integer,"integer"),
+                                (ValueUse::Radix,"integer"),(ValueUse::Range,"integer"),(ValueUse::Signed,"signed"),
+                                (ValueUse::Precision,"float"),(ValueUse::Call(n),"")] {
+            test.equal(operand_constraint(operation,false),key);
+        }
+        test.equal(operand_constraint(ValueUse::Compare,true),"eq");
+        test.equal(operand_constraint(ValueUse::Compare,false),"<=");
+        ok(())
+    })
+}
+
+fn test_structural_operand() -> result<unit> {
+    trials(|n| {
+        for kind in ["f32","f64","u16","bool","bytes","unit","text","path"] {
+            test.equal(structural_operand(ValueUse::Compare,kind),false);
+        }
+        test.equal(structural_operand(ValueUse::Compare,"Row"+int_text(n)),true);
+        test.equal(structural_operand(ValueUse::Integer,"list"),false);
+        ok(())
+    })
+}
+
+fn test_operand_failure() -> result<unit> {
+    trials(|n| {
+        let OperandFailure::Arguments = operand_failure(ValueUse::Call(n),"fn") else { return err("arity"); };
+        let OperandFailure::Callable = operand_failure(ValueUse::Call(n),"tuple") else { return err("callee"); };
+        let OperandFailure::Field = operand_failure(ValueUse::Tuple(n),"list") else { return err("field"); };
+        let OperandFailure::Index = operand_failure(ValueUse::Index,"text") else { return err("index"); };
+        let OperandFailure::Index = operand_failure(ValueUse::Slice,"map") else { return err("slice"); };
+        let OperandFailure::Bound = operand_failure(ValueUse::Add,"bool") else { return err("bound"); };
+        ok(())
+    })
+}
+
+fn test_comparison_report() -> result<unit> {
+    trials(|n| {
+        let name = "Row"+int_text(n);
+        let describe = |id| if id==1 { name } else { "list<"+name+">" };
+        let (issue,reason) = comparison_report(1,true,(1,"bound",true,false),describe);
+        let OperandFailure::Bound = issue else { return err("parameter"); };
+        test.equal(reason,"bound");
+        let (code,title) = comparison_report(2,true,(1,"eq",false,true),describe);
+        let OperandFailure::Comparison = code else { return err("comparison"); };
+        test.equal(title,"equality requires a comparable type, found `"+name+"` inside `list<"+name+">`"+
+                         "\n  = add `eq` before the declaration if all its fields support equality");
+        test.equal(comparison_report(1,false,(1,"ord",false,true),describe).1,"ord, found `"+name+"`");
+        test.equal(comparison_report(1,true,(1,"eq",false,false),describe).1,
+                   "equality requires a comparable type, found `"+name+"`");
+        ok(())
+    })
+}
+
+fn test_operand_report() -> result<unit> {
+    trials(|n| {
+        let mut site = OperandSite(1,"array",2,false,true,false,none(),none());
+        let plain = |bound| none::<option<text>>();
+        let accepted = |bound| some(none::<text>());
+        let missing = |bound| some(some("need "+bound));
+        let pass = |bound| none::<(int,text,bool,bool)>();
+        let describe = |id| if id==1 { "value" } else { "exit" };
+        let get = ValueUse::ArrayIndex;
+        test.expect(is_none(operand_report(get,site,plain,pass,describe)),"no size");
+        site.index=some((n%24,24));
+        test.expect(is_none(operand_report(get,site,plain,pass,describe)),"valid index");
+        site.index=some((n,n));
+        let some((_,error)) = operand_report(get,site,plain,pass,describe) else { return err("past end"); };
+        test.equal(error,"array index "+int_text(n)+" is out of bounds for length "+int_text(n));
+        let some((_,num)) = operand_report(ValueUse::Sign,site,missing,pass,describe) else { return err("number"); };
+        test.equal(num,"need number");
+        let second = |bound| if bound=="show" { some(some("need show")) } else { some(none::<text>()) };
+        let some((_,show)) = operand_report(ValueUse::Sign,site,second,pass,describe) else { return err("show"); };
+        test.equal(show,"need show");
+        let partial = |bound| if bound=="show" { none::<option<text>>() } else { some(none::<text>()) };
+        test.expect(is_none(operand_report(ValueUse::Sign,site,partial,pass,describe)),"no extra proof");
+        test.expect(is_none(operand_report(ValueUse::Sign,site,accepted,pass,describe)),"sign accepted");
+        test.expect(is_none(operand_report(ValueUse::Add,site,accepted,pass,describe)),"add accepted");
+        test.expect(is_none(operand_report(ValueUse::Compare,site,plain,pass,describe)),"comparison accepted");
+        let reject = |bound| some((1,bound,true,false));
+        let some((_,bound)) = operand_report(ValueUse::Compare,site,plain,reject,describe) else { return err("ord"); };
+        test.equal(bound,"<=");
+        site.inferred=false;
+        test.expect(is_none(operand_report(ValueUse::Compare,site,plain,reject,describe)),"no inferred graph");
+        test.expect(is_none(operand_report(ValueUse::Index,site,plain,pass,describe)),"known array");
+        site.kind="int";
+        let some((_,why)) = operand_report(ValueUse::Payload,site,plain,pass,describe) else { return err("plain"); };
+        test.equal(why,"`?` expects an option or result, found `value`");
+        site.kind="option";
+        for target in [(0,"unit",false),(2,"?",true),(2,"option",false)] {
+            site.exit=some(target);
+            test.expect(is_none(operand_report(ValueUse::Payload,site,plain,pass,describe)),"no conflict");
+        }
+        site.exit=some((2,"result",true));
+        let some((_,local)) = operand_report(ValueUse::Payload,site,plain,pass,describe) else { return err("local"); };
+        test.equal(local,"try result needs a result before ?, found `value`");
+        site.exit=some((2,"result",false));
+        let some((_,outer)) = operand_report(ValueUse::Payload,site,plain,pass,describe) else { return err("exit"); };
+        test.equal(outer,"`?` on an option needs an option return type or `try option`, found `exit`");
+        ok(())
+    })
+}

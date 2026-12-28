@@ -2577,3 +2577,8 @@ Integrity	compiler.trait_graph	test_trait_conflict	compiler.trait_conflict	Keep 
 Integrity	compiler.trait_graph	test_link_traits	compiler.link_traits	Follow diamond and chain inheritance, report a cycle path and stop at the first incompatible declaration.
 Integrity	compiler.conflict_advice	test_conflict_edit	compiler.conflict_edit	Require matching payloads and complete type equality for semicolon and propagation suggestions.
 Integrity	compiler.conflict_advice	test_conflict_report	compiler.conflict_report	Display a whole record or the mismatched leaves and distinguish recursive types from nested results.
+Integrity	compiler.operand_reports	test_operand_constraint	compiler.operand_constraint	Derive the bound for each operation and distinguish equality from ordering.
+Integrity	compiler.operand_reports	test_structural_operand	compiler.structural_operand	Keep only composite comparisons for structural checking.
+Integrity	compiler.operand_reports	test_operand_failure	compiler.operand_failure	Assign error classes to call arity, missing fields, indexing and other requirements.
+Integrity	compiler.operand_reports	test_comparison_report	compiler.comparison_report	Identify failing nested fields and limit derive suggestions to equality on declarations.
+Integrity	compiler.operand_reports	test_operand_report	compiler.operand_report	Check inferred array indices, signed formatting, parameter bounds and propagation destinations.
