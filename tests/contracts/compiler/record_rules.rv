@@ -80,3 +80,32 @@ fn test_compiler_unmodified_fields() -> result<unit> {
         ok(())
     })
 }
+
+fn test_modifier_layout() -> result<unit> {
+    trials(|n| {
+        let field = "f"+int_text(n);
+        let quote = |name| "\""+name+"\"";
+        let words = ["json","strict","struct","A","(","alias","(","\"old\"",")",
+                     "default","(","7",")","int",field,")",";",
+                     "struct","B","(","private","text",field,",","private","int","b",")",";"];
+        let ok((records,parts)) = modifier_layout(words,quote) else { return err("valid record layout"); };
+        test.equal(parts,[SourcePart::Original(0,1),SourcePart::Original(2,5),
+                         SourcePart::Original(13,20),SourcePart::Original(21,24),
+                         SourcePart::Original(25,29)]);
+        test.equal(list_len(records),2);
+        test.equal(records[0].fields[0].name,field);
+        test.equal(records[0].fields[0].fallback,some(["7"]));
+        test.equal(records[0].fields[0].aliases,["\"old\""]);
+        test.expect(records[1].fields[1].hidden,"second private field");
+        for name in [field,"alias","private","strict","default"] {
+            let ok((plain,unchanged)) = modifier_layout(["struct","C","(","int",name,")",";"],quote)
+                else { return err("ordinary field name"); };
+            test.equal(list_len(plain),0);
+            test.equal(list_len(unchanged),0);
+        }
+        let err((at,reason)) = modifier_layout(["strict","struct","D","(","int",field,")",";"],quote)
+            else { return err("untyped strict record"); };
+        test.equal((at,reason),(0,"strict requires a json or csv record"));
+        ok(())
+    })
+}

@@ -2454,3 +2454,4 @@ Integrity	compiler.constant_output	test_constant_index	compiler.constant_index	A
 Integrity	compiler.constant_output	test_constant_pattern	compiler.constant_pattern	Order named pattern bounds from each integer type's minimum.
 Integrity	compiler.source_parts	test_constant_layout	compiler.constant_layout	Reorder folded definitions into their original files and keep expression sites across forward references.
 Integrity	compiler.source_parts	test_length_layout	compiler.length_layout	Keep untouched word ranges and the location of each enclosing array dimension.
+Integrity	compiler.record_rules	test_modifier_layout	compiler.modifier_layout	Strip record modifiers without moving field diagnostics or losing alias, default and visibility rules.

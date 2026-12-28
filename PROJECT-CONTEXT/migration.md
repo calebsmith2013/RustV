@@ -1080,7 +1080,10 @@ including the minimum `i64`. Exercise with `python3 tests/stages/folding.py`
 and `python3 tests/stages/pattern_coverage.py`.
 
 `compiler/source_parts.rv` describes the words kept and inserted by
-constant folding, array dimensions and `where` clauses. An empty layout
+record modifiers, constant folding, array dimensions and `where` clauses.
+`modifier_layout` in `compiler/record_rules.rv` drops modifier ranges in declaration order before name
+binding. Check field locations and schema errors with
+`python3 tests/stages/schema_migration.py` and `python3 tests/stages/private_fields.py`. An empty layout
 leaves the file alone. `Source::apply_layout` in `bootstrap/constant_bridge.rs`
 moves each retained token only once and takes inserted positions from
 the old offset table. Test with `python3 tests/compiler/constants.py`

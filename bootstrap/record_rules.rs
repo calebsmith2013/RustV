@@ -57,6 +57,7 @@ pub(super) struct Records {
 }
 
 impl Records {
+    #[cfg(not(rv_scanner))]
     pub fn collect(
         &mut self,
         index: usize,
@@ -84,27 +85,23 @@ impl Records {
     }
 
     #[cfg(rv_scanner)]
-    fn modifiers(
+    pub fn collect(
         &mut self,
         index: usize,
         module: &str,
         source: &mut Source,
-    ) -> Result<BTreeSet<usize>, Failure> {
-        let records = scanner::with_words(&mut source.words, |words| {
-            scanner::rv_record_rules(words, |name| format!("{name:?}"))
+    ) -> Result<(), Failure> {
+        let (records, parts) = scanner::with_words(&mut source.words, |words| {
+            scanner::rv_modifier_layout(words, |name| format!("{name:?}"))
         }).map_err(|(pos, reason)| (index, pos as usize, reason))?;
-        let mut skip = BTreeSet::new();
+        source.apply_layout(parts);
         for record in records.into_vec() {
             let mut rule = Record {
                 module: module.into(),
                 strict: record.p_strict.is_some(),
                 ..Default::default()
             };
-            if let Some(pos) = record.p_strict {
-                skip.insert(pos as usize);
-            }
             for field in record.p_fields.into_vec() {
-                skip.extend(field.p_start as usize..field.p_end as usize);
                 if field.p_hidden {
                     rule.private.insert(field.p_name);
                 } else {
@@ -117,7 +114,7 @@ impl Records {
             }
             self.declarations.insert(modules::symbol(module, &record.p_name), rule);
         }
-        Ok(skip)
+        Ok(())
     }
 
     #[cfg(not(rv_scanner))]

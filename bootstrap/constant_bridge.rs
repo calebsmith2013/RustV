@@ -41,7 +41,7 @@ fn with_files<T>(sources: &mut [Source], read: impl FnOnce(RvList<RvList<String>
 }
 
 impl Source {
-    // All three passes move a retained token at most once. RustV selects
+    // Each pass moves a retained token at most once. RustV selects
     // each range and the original position of every replacement.
     pub(in super::super) fn apply_layout(&mut self, parts: RvList<rv_SourcePart>) {
         let parts = parts.into_vec();

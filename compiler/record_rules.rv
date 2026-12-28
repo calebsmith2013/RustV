@@ -120,3 +120,29 @@ fn record_rules(list<text> words, fn(text) -> text quote) -> result<list<RecordR
     }
     ok(result)
 }
+
+// Record rules arrive in declaration order, before name binding. Keep
+// the source positions of the field types and names even when several
+// modifiers share a field. Ordinary files need no symbol or layout pass.
+fn modifier_layout(list<text> words, fn(text) -> text quote)
+        -> result<(list<RecordRule>,list<SourcePart>),(int,text)> {
+    let mut parts = list<SourcePart>();
+    if !list_contains(words,"strict") && !list_contains(words,"private") &&
+       !list_contains(words,"alias") && !list_contains(words,"default") {
+        return ok(([],parts));
+    }
+    let rules = record_rules(words,|name| quote(name))?;
+    let mut cursor = 0;
+    for rule in rules {
+        if let some(pos) = rule.strict {
+            push(parts,SourcePart::Original(cursor,pos));
+            cursor=pos+1;
+        }
+        for field in rule.fields {
+            push(parts,SourcePart::Original(cursor,field.start));
+            cursor=field.end;
+        }
+    }
+    if cursor!=0 { push(parts,SourcePart::Original(cursor,list_len(words))); }
+    ok((rules,parts))
+}
