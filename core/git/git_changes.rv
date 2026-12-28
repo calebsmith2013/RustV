@@ -12,7 +12,6 @@ struct _StageChanges(set<bytes> tracked, map<bytes,int> flags, map<bytes,bytes> 
 // A missing mode policy trusts the execute bit by default. Both true and
 // input normalize automatic text on the way into the object database.
 fn _status_policy(_GitSettings config) -> option<(bool,bool,bool)> {
-    if map_contains(config.entries,b"core.attributesfile") { return none(); }
     let mut automatic = false;
     if let some(raw) = map_get(config.entries,b"core.autocrlf") {
         let input = _index_match(option_unwrap_or(raw,b""),b"input",true);

@@ -101,7 +101,7 @@ fn config_registry(bool user, text key) -> option<PathBuf> {
 // Read Windows installation and home locations as native paths. RustV
 // determines which file wins at each level of the configuration.
 #[cfg(windows)]
-fn config_platform() -> (option<PathBuf>, option<PathBuf>) {
+fn config_platform(&str filename) -> (option<PathBuf>, option<PathBuf>) {
     let drive_home = std::env::var_os("HOMEDRIVE").and_then(|mut drive| {
         drive.push(std::env::var_os("HOMEPATH")?);
         some(PathBuf::from(drive))
@@ -110,7 +110,7 @@ fn config_platform() -> (option<PathBuf>, option<PathBuf>) {
         std::env::split_paths(&std::env::var_os("PATH")?)
             .find(|dir| !dir.as_os_str().is_empty() && dir.join(&image).is_file())
     }, |dir| some((dir.parent()?.to_path_buf(), dir.file_name()?.to_str()?.to_owned())), config_registry);
-    let system = rustv::rv__git_system_file(roots, |dir, name| dir.join(name), |file| file.is_file());
+    let system = rustv::rv__git_system_file(roots, filename.into(), |dir, name| dir.join(name), |file| file.is_file());
     (system, drive_home)
 }
 
@@ -129,7 +129,7 @@ fn config_locations() -> result<(option<PathBuf>, rustv::RvList<PathBuf>, rustv:
         }
     }
     #[cfg(windows)]
-    let (system, profile) = config_platform();
+    let (system, profile) = config_platform("gitconfig");
     #[cfg(not(windows))]
     let (system, profile) = (none(), none());
     ok(rustv::rv__git_defaults(cfg!(windows), system, profile,
@@ -185,34 +185,52 @@ fn checkout_entries(&Path root, Arc<[u8]> prefix, bool status,
     some((ignores, rustv::RvList::new(entries)))
 }
 
+#[derive(Default)]
+pub(super) struct CheckoutAttributes {
+    directories: list<(Arc<[u8]>,Arc<[u8]>)>,
+    defaults: list<Arc<[u8]>>,
+}
+
 impl Repository {
     // Read one set of global and per-repository excludes per listing.
     pub(super) fn visible_files(&self, rustv::RvSet<Arc<[u8]>> names,
                                 rustv::RvSet<Arc<[u8]>> links, bool status,
-                                &mut list<(Arc<[u8]>,Arc<[u8]>)> attributes)
+                                &mut CheckoutAttributes attributes)
             -> option<rustv::rv__CheckoutNames> {
         let root = self.workdir()?;
         let config = self.config().ok()?;
         let fold = rustv::rv__config_ignore_case(config.clone());
-        let setting = rustv::rv__setting_bytes(config, "core.excludesfile".into());
         let (home, _, dirs) = config_locations().ok()?;
+        let home = home.map(config_name);
+        let bases = rustv::RvList::new(dirs.into_vec().into_iter().map(config_name).collect());
+        let global_file = |key: &str, name: &[u8]| -> Option<Option<Arc<[u8]>>> {
+            let setting = rustv::rv__setting_bytes(config.clone(), key.into());
+            let file = rustv::rv__global_patterns(setting, home.clone(), bases.clone(), Arc::from(name),
+                |file| stored_git_path(file).is_some_and(|path| path.is_file()));
+            match file {
+                Some(path) => optional_file(stored_git_path(path)?, "expected a Git patterns file").ok(),
+                None => Some(None),
+            }
+        };
         if status {
-            if Path::new("/etc/gitattributes").try_exists().ok()? { return none(); }
-            for dir in dirs.as_slice() {
-                if dir.join("git/attributes").try_exists().ok()? { return none(); }
+            #[cfg(windows)]
+            let system = config_platform("gitattributes").0;
+            #[cfg(not(windows))]
+            let system = some(PathBuf::from("/etc/gitattributes"));
+            if let some(path) = system {
+                if let some(data) = optional_file(path, "expected system Git attributes").ok()? {
+                    attributes.defaults.push(data);
+                }
+            }
+            if let some(data) = global_file("core.attributesfile", b"attributes")? {
+                attributes.defaults.push(data);
             }
         }
-        let bases = rustv::RvList::new(dirs.into_vec().into_iter().map(config_name).collect());
-        let file = rustv::rv__global_ignore(setting, home.map(config_name), bases,
-            |file| stored_git_path(file).is_some_and(|path| path.is_file()));
-        let global = match file {
-            some(path) => optional_file(stored_git_path(path)?, "expected Git excludes file").ok()?,
-            none() => none(),
-        };
+        let global = global_file("core.excludesfile", b"ignore")?;
         let local = ref_file(self.commondir(), "info/exclude", 2097152).ok()?;
         rustv::rv__visible_files(names, links, fold, status,
             global.unwrap_or_else(|| Arc::from([])), local.unwrap_or_else(|| Arc::from([])),
-            |prefix| checkout_entries(&root, prefix, status, attributes))
+            |prefix| checkout_entries(&root, prefix, status, &mut attributes.directories))
     }
 }
 
@@ -354,11 +372,11 @@ impl Repository {
             err(_) => return none(),
         };
         let staged = rustv::rv__staged_changes(head, files.clone(), rename)?;
-        let mut sources = Vec::new();
+        let mut sources = CheckoutAttributes::default();
         let visible = self.visible_files(staged.p_tracked.clone(), rustv::RvSet::new(), true, &mut sources)?;
         let info = ref_file(self.commondir(), "info/attributes", 2097152).ok()?.unwrap_or_else(|| Arc::from([]));
-        let attributes = rustv::rv__attribute_table(files.clone(), rustv::RvList::new(sources), info,
-            visible.p_fold, |oid| {
+        let attributes = rustv::rv__attribute_table(files.clone(), rustv::RvList::new(sources.directories),
+            rustv::RvList::new(sources.defaults), info, visible.p_fold, |oid| {
                 let key = rustv::rv__object_id(oid, super::invalid_oid).ok()?;
                 let id = Oid::from_bytes(&key).ok()?;
                 let (size, kind) = odb.read_header(id).ok()?;

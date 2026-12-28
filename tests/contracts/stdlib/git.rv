@@ -3209,9 +3209,11 @@ fn test_git_installations() -> result<unit> {
             path(name+"/"+child)
         };
         let leaf = join(alt,"mingw64/etc/gitconfig");
-        test.equal(_git_system_file([root,alt],join,|file| file==leaf),some(leaf));
-        test.equal(_git_system_file([root,alt],join,|file| true),some(join(root,"etc/gitconfig")));
-        test.equal(_git_system_file([root],join,|file| false),none::<path>());
+        test.equal(_git_system_file([root,alt],"gitconfig",join,|file| file==leaf),some(leaf));
+        test.equal(_git_system_file([root,alt],"gitconfig",join,|file| true),some(join(root,"etc/gitconfig")));
+        test.equal(_git_system_file([root],"gitconfig",join,|file| false),none::<path>());
+        let attrs = join(alt,"mingw32/etc/gitattributes");
+        test.equal(_git_system_file([root,alt],"gitattributes",join,|file| file==attrs),some(attrs));
         ok(())
     })
 }
@@ -4226,12 +4228,12 @@ fn test_git_ignore_lines() -> result<unit> {
         test.expect(!_wild_pattern(b"a*12",b"a/12",false,true),"wildcard ignore component");
         let bases = [b"base",top,b"other"];
         let extra = bytes.concat(top,b"/git/ignore");
-        test.equal(_global_ignore(some(top),none(),bases,|f| true),some(top));
-        test.equal(_global_ignore(some(b"~/list"),some(top),bases,|f| false),some(bytes.concat(top,b"/list")));
-        test.equal(_global_ignore(none(),some(top),bases,|f| f==extra),some(extra));
-        test.equal(_global_ignore(none(),none(),bases,|f| true),some(b"base/git/ignore"));
-        test.equal(_global_ignore(none(),none(),bases,|f| false),none::<bytes>());
-        test.equal(_global_ignore(some(b""),some(top),bases,|f| true),none::<bytes>());
+        test.equal(_global_patterns(some(top),none(),bases,b"ignore",|f| true),some(top));
+        test.equal(_global_patterns(some(b"~/list"),some(top),bases,b"ignore",|f| false),some(bytes.concat(top,b"/list")));
+        test.equal(_global_patterns(none(),some(top),bases,b"ignore",|f| f==extra),some(extra));
+        test.equal(_global_patterns(none(),none(),bases,b"ignore",|f| true),some(b"base/git/ignore"));
+        test.equal(_global_patterns(none(),none(),bases,b"ignore",|f| false),none::<bytes>());
+        test.equal(_global_patterns(some(b""),some(top),bases,b"ignore",|f| true),none::<bytes>());
         ok(())
     })
 }
@@ -4350,7 +4352,7 @@ fn test_git_status_index() -> result<unit> {
             test.equal(_status_policy(config(entries)),some((false,false,value!=b"false")));
         }
         for (name,value) in [(b"core.autocrlf",b"bad"),(b"core.symlinks",b"bad"),
-                              (b"core.attributesfile",b"attrs"),(b"core.filemode",b"junk")] {
+                              (b"core.filemode",b"junk")] {
             let mut changed = entries;
             put(changed,name,some(value));
             test.equal(_status_policy(config(changed)),none::<(bool,bool,bool)>());
@@ -4773,7 +4775,7 @@ fn test_git_attribute_scope() -> result<unit> {
         test.equal(map_get(matched,b"text"),some(b"+"));
         let sources = [(b"",root),(b"data/",b"*.bin binary\n*.txt !text crlf=input\n")];
         let info = b"data/*.bin !crlf !text eol=lf\n";
-        let some(table) = _attribute_table([],sources,info,true,|oid| none()) else {
+        let some(table) = _attribute_table([],sources,[],info,true,|oid| none()) else {
             return err("attribute table");
         };
         test.equal(_attribute_mode(table,path,false),some(false));
@@ -4782,7 +4784,7 @@ fn test_git_attribute_scope() -> result<unit> {
         test.equal(_attribute_mode(table,b"DATA/abc.BIN",true),some(false));
         test.equal(_attribute_mode(table,b"data/child/x.bin",true),none::<bool>());
         test.equal(_attribute_mode(table,b"data/child/x.txt",true),some(false));
-        test.expect(is_none(_attribute_table([],[(b"A/",b""),(b"a/",b"")],b"",true,|k| none())),"alias");
+        test.expect(is_none(_attribute_table([],[(b"A/",b""),(b"a/",b"")],[],b"",true,|k| none())),"alias");
         for invalid in [b"* binary\0",b"* ident\n",b"* filter=other\n",b"[attr]m text\n"] {
             test.expect(is_none(_attribute_rules(invalid)),"attribute fallback");
         }
@@ -4796,18 +4798,18 @@ fn test_git_staged_attributes() -> result<unit> {
         let entry = |mode,stage| _StatusFile(b"src/.gitattributes",id,mode,b"",stage,false,false);
         let read = |key| if key==id { some(b"src text\n*.txt -text\nx eol=crlf\n") } else { none() };
         let files = [entry(0o100644,0)];
-        let some(staged) = _attribute_table(files,[],b"",false,read) else { return err("staged file"); };
+        let some(staged) = _attribute_table(files,[],[],b"",false,read) else { return err("staged file"); };
         test.equal(_attribute_mode(staged,b"src/a.txt",true),none::<bool>());
         test.equal(_attribute_mode(staged,b"src/x",false),some(false));
         test.equal(_attribute_mode(staged,b"a.txt",true),some(true));
         test.equal(_attribute_mode(staged,b"src/y",false),none::<bool>());
-        let some(empty) = _attribute_table(files,[(b"src/",b"")],b"",false,|key| none()) else {
+        let some(empty) = _attribute_table(files,[(b"src/",b"")],[],b"",false,|key| none()) else {
             return err("empty checkout file");
         };
         test.equal(_attribute_mode(empty,b"src/a.txt",true),some(true));
-        test.expect(is_none(_attribute_table(files,[],b"",false,|key| none())),"missing staged file");
+        test.expect(is_none(_attribute_table(files,[],[],b"",false,|key| none())),"missing staged file");
         for bad in [entry(0o120000,0),entry(0o100644,2)] {
-            test.expect(is_none(_attribute_table([bad],[],b"",false,read)),"unsupported stage");
+            test.expect(is_none(_attribute_table([bad],[],[],b"",false,read)),"unsupported stage");
         }
         ok(())
     })
@@ -4832,6 +4834,36 @@ fn test_git_forced_lines() -> result<unit> {
         },|| none());
         test.equal(length,some(bytes.len(expected)));
         test.equal(_clean_size(size,true,|want| some(input),|| none()),some(size));
+        ok(())
+    })
+}
+
+fn test_git_global_attributes() -> result<unit> {
+    trials(|n| {
+        let name = encoding.bytes(int_text(n));
+        let home = bytes.concat(b"home/",name);
+        let bases = [home,b"app"];
+        let user = bytes.concat(home,b"/git/attributes");
+        test.equal(_global_patterns(none(),none(),bases,b"attributes",|f| true),some(user));
+        test.equal(_global_patterns(none(),none(),bases,b"attributes",|f| f!=user),some(b"app/git/attributes"));
+        test.equal(_global_patterns(some(b"~/attrs"),some(home),bases,b"attributes",|f| false),
+                   some(bytes.concat(home,b"/attrs")));
+        test.equal(_global_patterns(some(b"relative"),none(),bases,b"attributes",|f| true),some(b"relative"));
+        test.equal(_global_patterns(some(b""),some(home),bases,b"attributes",|f| true),none::<bytes>());
+        let path = bytes.concat(b"src/",name);
+        let defaults = [b"* text=auto\nsrc/* binary\n",b"src/* text\n*.raw -text\n"];
+        let some(table) = _attribute_table([],[],defaults,b"",false,|oid| none()) else {
+            return err("global attributes");
+        };
+        test.equal(_attribute_mode(table,path,false),some(false));
+        test.equal(_attribute_mode(table,name,false),some(true));
+        test.equal(_attribute_mode(table,b"main.raw",true),none::<bool>());
+        let some(local) = _attribute_table([],[(b"src/",b"* -text\n")],defaults,b"src/info text\n",false,|o| none()) else {
+            return err("local attributes");
+        };
+        test.equal(_attribute_mode(local,path,true),none::<bool>());
+        test.equal(_attribute_mode(local,b"src/info",false),some(false));
+        test.expect(is_none(_attribute_table([],[],[b"* filter=convert"],b"",false,|o| none())),"filter");
         ok(())
     })
 }

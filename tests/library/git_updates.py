@@ -339,6 +339,21 @@ def exercise(app, work):
     flagged_status(b" D .gitattributes\0")
     git(status_dir, "reset", "-q", "--hard", "HEAD")
 
+    # A configured file overrides the XDG default, even when missing.
+    # A checkout rule for one attribute must not mask the others.
+    outside = work / "shared-attributes"
+    git(status_dir, "config", "core.attributesfile", str(outside))
+    outside.write_bytes(b"/edit text\n")
+    attrs.write_bytes(b"edit diff\n")
+    (status_dir / "edit").unlink()
+    (status_dir / "edit").write_bytes(forced)
+    flagged_status(b" M .gitattributes\0")
+    outside.write_bytes(b"/edit -text\n")
+    flagged_status(b" M .gitattributes\0 M edit\0")
+    outside.unlink()
+    flagged_status(b" M .gitattributes\0 M edit\0")
+    git(status_dir, "config", "--unset", "core.attributesfile")
+
     # Use checkout spelling for reads but the staged spelling in output.
     git(status_dir, "reset", "-q", "--hard", "HEAD")
     git(status_dir, "config", "core.ignorecase", "true")

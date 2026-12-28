@@ -88,17 +88,17 @@ fn _ignored(list<_IgnoreScope> scopes, bytes key, bytes name, bool directory,
     inherited
 }
 
-// Find the first XDG ignore file, independently of which directory
+// Find the first XDG ignore or attributes file, independently of which directory
 // contains git/config. Resolve a configured path from the process.
-fn _global_ignore(option<bytes> setting, option<bytes> home, list<bytes> bases,
-                  fn(bytes) -> bool exists) -> option<bytes> {
+fn _global_patterns(option<bytes> setting, option<bytes> home, list<bytes> bases, bytes name,
+                    fn(bytes) -> bool exists) -> option<bytes> {
     if let some(file) = setting {
         if buf.len(file)==0 { return none(); }
         if buf.starts_with(file,b"~/") { return some(buf.concat(home?,file[1..])); }
         return some(file);
     }
     for base in bases {
-        let file = buf.concat(base,b"/git/ignore");
+        let file = buf.concat(buf.concat(base,b"/git/"),name);
         if exists(file) { return some(file); }
     }
     none()

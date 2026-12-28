@@ -4,7 +4,8 @@
 use std bytes as buf;
 
 struct _AttributeRule(bytes pattern, bool relative, map<bytes,bytes> values);
-struct _Attributes(map<bytes,list<_AttributeRule>> directories, list<_AttributeRule> info, bool fold);
+struct _Attributes(map<bytes,list<_AttributeRule>> directories, list<_AttributeRule> defaults,
+                   list<_AttributeRule> info, bool fold);
 
 // Keep path patterns as bytes. Quoted or escaped fields, macro definitions
 // and negative patterns need the full attribute reader.
@@ -84,8 +85,13 @@ fn _attribute_rules(bytes data) -> option<list<_AttributeRule>> {
 
 // Prefer the checkout, even for an empty file. Only read the staged
 // attributes when a directory has no file on disk.
-fn _attribute_table(list<_StatusFile> files, list<(bytes,bytes)> sources, bytes info, bool fold,
-                    fn(text) -> option<bytes> staged) -> option<_Attributes> {
+fn _attribute_table(list<_StatusFile> files, list<(bytes,bytes)> sources,
+                    list<bytes> defaults, bytes info, bool fold, fn(text) -> option<bytes> staged) -> option<_Attributes> {
+    let mut shared = list<_AttributeRule>();
+    for data in defaults {
+        if buf.len(data)>2097152 { return none(); }
+        for rule in _attribute_rules(data)? { push(shared,rule); }
+    }
     let mut directories = map<bytes,list<_AttributeRule>>();
     for (prefix,data) in sources {
         let key = if fold { _fold_path(prefix) } else { prefix };
@@ -103,7 +109,7 @@ fn _attribute_table(list<_StatusFile> files, list<(bytes,bytes)> sources, bytes 
         if buf.len(data)>2097152 { return none(); }
         put(directories,key,_attribute_rules(data)?);
     }
-    some(_Attributes(directories,_attribute_rules(info)?,fold))
+    some(_Attributes(directories,shared,_attribute_rules(info)?,fold))
 }
 
 // Apply only the properties present on matching lines in one scope.
@@ -123,7 +129,7 @@ fn _attribute_scope(mut map<bytes,bytes> values, list<_AttributeRule> rules, byt
 // detection from mandatory conversion of CRLF pairs in explicit text.
 fn _attribute_mode(_Attributes attrs, bytes path, bool automatic) -> option<bool> {
     let fallback = if automatic { some(true) } else { none::<bool>() };
-    if map_len(attrs.directories)==0 && list_len(attrs.info)==0 { return fallback; }
+    if map_len(attrs.directories)==0 && list_len(attrs.defaults)==0 && list_len(attrs.info)==0 { return fallback; }
     let key = if attrs.fold { _fold_path(path) } else { path };
     let mut starts = [0];
     let mut last = 0;
@@ -131,7 +137,7 @@ fn _attribute_mode(_Attributes attrs, bytes path, bool automatic) -> option<bool
         if byte_at(path,i)==47 { last=i+1; push(starts,last); }
     }
     let name = path[last..];
-    let mut values = map<bytes,bytes>();
+    let mut values = _attribute_scope(map<bytes,bytes>(),attrs.defaults,path,name,attrs.fold);
     for start in starts {
         if let some(rules) = map_get(attrs.directories,key[..start]) {
             values=_attribute_scope(values,rules,path[start..],name,attrs.fold);

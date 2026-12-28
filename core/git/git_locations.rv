@@ -30,10 +30,10 @@ fn _git_installations(fn(text) -> option<path> search, fn(path) -> option<(path,
 
 // Match the system file in the installation or one of its toolchain
 // directories. No executable from the search path is launched.
-fn _git_system_file(list<path> roots, fn(path,text) -> path child, fn(path) -> bool exists) -> option<path> {
+fn _git_system_file(list<path> roots, text name, fn(path,text) -> path child, fn(path) -> bool exists) -> option<path> {
     for root in roots {
-        for suffix in ["etc/gitconfig","mingw64/etc/gitconfig","mingw32/etc/gitconfig"] {
-            let file = child(root,suffix);
+        for suffix in ["etc/","mingw64/etc/","mingw32/etc/"] {
+            let file = child(root,suffix+name);
             if exists(file) { return some(file); }
         }
     }
