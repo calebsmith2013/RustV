@@ -5878,6 +5878,10 @@ compare short, full and oversize target lists in plain text and JSON.
 Only the first five columns can add target names. The same sweep checks
 U+0000 through U+00FF at the start and end of target identifiers and counts
 version file reads for SDK manifests with missing or duplicate fields.
+The command SDK checks distinguish reserved feature names from longer
+names that share a prefix. They vary the engine and package flags, check
+which Lantern modules remain available and compare the complete message
+that tells a caller how to install the full SDK.
 The [crate tests](../tests/contracts/compiler/dispatch.rv) try the same
 characters in crate names and version suffixes. The generated directories
 contain up to nine variants of the same version. Once the name is ambiguous,

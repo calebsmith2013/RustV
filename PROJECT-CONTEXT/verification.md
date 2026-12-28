@@ -240,6 +240,12 @@ Keep the four exact targets in `test_compiler_loop_sources` inside
 `compiler/invocations.rv` before the first input. Check the loop target
 for all six lines and all five match outcomes during trials.
 
+Keep the exact feature names and the missing call in the input loop in
+`test_command_capabilities`. Fixed diagnostics run before the first draw.
+Run `python3 tools/contracts.py compiler.dispatch --stage 2 --from-input 0 --cases 256`
+and check the trial column for `command_access` and `target_problem` in
+`compiler/targets.rv`.
+
 Check `python3 tools/contracts.py compiler.dispatch` and compare the
 `synchronous::host_tests` seed in `bootstrap/synchronous.rs`. Use `make check-serde-sdk`
 for Rust hosts and the compressed JSON visitor tests. This installs a

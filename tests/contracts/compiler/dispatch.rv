@@ -601,6 +601,16 @@ fn test_command_capabilities() -> result<unit> {
         let excluded = (n&4)!=0;
         let package = (n&8)!=0;
         let name = "mod" + int_text(n);
+        let engine = (n&16)!=0;
+        let feature = ["cargo","host-functions","sdk-packages"][n%3];
+        test.expect(!command_access("feature",feature,false,true,false,false,engine),"standalone feature");
+        test.expect(command_access("feature",feature+"-"+name,false,true,false,false,engine),"whole feature name");
+        test.expect(!command_access("sdk",name,false,true,false,false,engine),"SDK package");
+        test.equal(command_access("module","lantern",false,true,false,package,engine),engine && !package);
+        test.equal(command_access("module","lantern_"+name,false,true,false,package,engine),!package);
+        let expected = name+" is unavailable in the standalone SDK\n  = "+
+                       "Use the full RustV SDK. Run make compiler and use build/rustv.";
+        test.equal(target_problem(n%6,false,"call",name,"command"),some(expected));
         let ok = !package && !excluded && (!module || available);
         test.equal(command_access("call",name+".value",module,available,excluded,package,false),ok);
         test.equal(command_access("std",name,module,available,excluded,package,false),ok);
