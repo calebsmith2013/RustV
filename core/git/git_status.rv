@@ -186,3 +186,20 @@ fn _visible_status(int flags, fn() -> result<(bool,bool,bool)> stages) -> result
     if theirs { bits += 4; }
     ok(_status_flags(flags,some(bits)))
 }
+
+// Resolve only the tracking ref of a local branch. A detached HEAD can
+// point at a tag. Its name must never be mistaken for a tracking branch.
+// Packed targets can supply a peeled ID before we read a tag chain.
+fn _status_head(text name, _RefTarget local, fn(text) -> option<bytes> upstream,
+                fn(text) -> result<option<_RefTarget>> lookup,
+                fn(bytes,bytes) -> result<(int,int)> compare) -> result<text> {
+    let some(branch) = utf8.strip_prefix(name,"refs/heads/") else {
+        return ok("HEAD (no branch)");
+    };
+    _tracking_line(branch,upstream(name),|key| {
+        let some(remote) = lookup(key)? else { return ok(none()); };
+        let current = option_unwrap_or(local.peeled,local.id);
+        let tracking = option_unwrap_or(remote.peeled,remote.id);
+        ok(some(compare(current,tracking)?))
+    })
+}

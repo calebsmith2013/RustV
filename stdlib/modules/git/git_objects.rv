@@ -177,6 +177,12 @@ impl Reference<'_> {
         reference.target().ok_or_else(|| Error::new("missing Git reference target".into()))
     }
 
+    // The provider fallback has already checked for a cached peel.
+    pub(super) fn status_target(&self, &Repository repo) -> result<rustv::rv__RefTarget, Error> {
+        let id = self.revision(repo)?;
+        ok(rustv::rv__RefTarget { p_id: Arc::from(id.as_bytes()), p_peeled: none() })
+    }
+
     // Use the same validated commit for branch tips and snapshots.
     pub(super) fn peel_to_commit(&self, &Database<'_> odb) -> result<Oid, Error> {
         self.snapshot(odb).map(|(id, _)| id).map_err(Error::new)
@@ -217,6 +223,12 @@ impl Object<'_> {
 }
 
 impl Database<'_> {
+    // Resolve a tracked tip after the caller has selected its reference.
+    pub(super) fn status_commit(&self, Arc<[u8]> key) -> result<Oid, text> {
+        let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
+        self.revision(id, true).map(|(id, _)| id)
+    }
+
     // Borrow one object at a time, preserving the ID until the caller
     // has finished checking the kind and extracting the next field.
     fn revision(&self, Oid id, bool require_commit) -> result<(Oid, Arc<[u8]>), text> {

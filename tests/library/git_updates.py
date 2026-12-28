@@ -116,12 +116,21 @@ def exercise(app, work):
     git(group, "symbolic-ref", "refs/heads/via", "refs/heads/main")
     for target, label in (("refs/heads/via", "main"), ("refs/tags/attached-tag", tag_id[:12])):
         head_file.write_bytes(f"ref: {target}\n".encode())
+        status = "## main" if label == "main" else "## HEAD (no branch)"
+        assert branch_line(group) == status
         listing = subprocess.check_output([app, "worktrees", "-"], cwd=attached, env=env, text=True, timeout=30)
         assert listing.splitlines()[0].split("\t")[1:] == [label, label]
     head_file.write_bytes(b"ref: refs/heads/main\n")
 
     assert branch_line(attached) == "## other"
     assert branch_line(detached) == "## HEAD (no branch)"
+    # Local tracking names may themselves be symbolic, loose or packed.
+    git(group, "config", "branch.main.remote", ".")
+    git(group, "config", "branch.main.merge", "refs/heads/via")
+    assert branch_line(group) == "## main...via"
+    git(group, "config", "branch.main.merge", "refs/heads/other")
+    assert branch_line(group) == "## main...other"
+    git(group, "config", "--remove-section", "branch.main")
     # Linked worktrees have a local HEAD and shared branch references.
     for path in (group, attached, detached):
         head = git(path, "rev-parse", "HEAD")

@@ -3221,3 +3221,41 @@ fn test_git_worktree_tip() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_status_head() -> result<unit> {
+    trials(|n| {
+        let label = "a/b-"+int_text(n);
+        let name = "refs/heads/"+label;
+        let remote = "refs/remotes/upstream/"+label;
+        let prefix = label+"...upstream/"+label;
+        let local = _RefTarget(b"tag",some(b"local"));
+        let tracked = _RefTarget(b"remote",none());
+        let read = |key| {
+            test.equal(key,name);
+            some(encoding.bytes(remote))
+        };
+        let direct = |key| {
+            test.equal(key,remote);
+            ok(some(tracked))
+        };
+        let compare = |left,right| {
+            test.equal(left,b"local");
+            test.equal(right,b"remote");
+            ok((1,2))
+        };
+        let never = |left,right| { err::<(int,int)>("compared missing revisions") };
+        for detached in ["HEAD","refs/tags/"+label] {
+            test.equal(_status_head(detached,local,read,direct,never),ok("HEAD (no branch)"));
+        }
+        test.equal(_status_head(name,local,|key| none(),direct,never),ok(label));
+        test.equal(_status_head(name,local,|key| some(hex"ff"),direct,never),ok("unknown branch"));
+        test.equal(_status_head(name,local,read,|key| ok(none()),never),ok(prefix+" [gone]"));
+        test.equal(_status_head(name,local,read,direct,compare),ok(prefix+" [ahead 1, behind 2]"));
+        let bare = _RefTarget(b"local",none());
+        let tagged = _RefTarget(b"other",some(b"remote"));
+        test.equal(_status_head(name,bare,read,|key| ok(some(tagged)),compare),ok(prefix+" [ahead 1, behind 2]"));
+        test.equal(_status_head(name,local,read,|key| err("lookup"),never),err("lookup"));
+        test.equal(_status_head(name,local,read,direct,|left,right| err("missing")),err("missing"));
+        ok(())
+    })
+}

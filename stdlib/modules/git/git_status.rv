@@ -16,32 +16,39 @@ pub struct StatusReport {
 
 // Format the branch or detached HEAD information for a status report.
 fn branch_line(&Repository repo) -> result<text, Error> {
-    let head = match repo.head() {
-        ok(head) => head,
-        err(error) if error.unborn() => {
-            let symbolic = repo.find_reference("HEAD")?;
-            let name = unwrap_or(symbolic.symbolic_target()?, "HEAD");
-            return ok(rustv::rv__unborn_line(name.to_owned()));
-        }
-        err(error) => return err(error),
+    let odb = repo.odb();
+    let (name, local) = match repo.file_reference(&odb, "HEAD".into()) {
+        ok(some(head)) => head,
+        _ => match repo.head() {
+            ok(head) => {
+                if !head.is_branch() { return ok("HEAD (no branch)".into()); }
+                head.shorthand()?;
+                (head.name()?.to_owned(), head.status_target(repo)?)
+            }
+            err(error) if error.unborn() => {
+                let symbolic = repo.find_reference("HEAD")?;
+                let name = unwrap_or(symbolic.symbolic_target()?, "HEAD");
+                return ok(rustv::rv__unborn_line(name.to_owned()));
+            }
+            err(error) => return err(error),
+        },
     };
-    if !head.is_branch() {
-        return ok("HEAD (no branch)".into());
-    }
-    let line = head.shorthand()?.to_owned();
-    let upstream = repo.upstream_name(head.name()?).ok().flatten();
-    rustv::rv__tracking_line(line, upstream, |name| {
-        let target = match repo.find_reference(&name) {
-            ok(target) => target,
-            err(issue) if issue.missing() => return ok(none()),
-            err(issue) => return err(issue.to_string()),
-        };
-        let message = |e: Error| e.to_string();
-        let odb = repo.odb();
-        let local = head.peel_to_commit(&odb).map_err(message)?;
-        let tracking = target.peel_to_commit(&odb).map_err(message)?;
-        repo.graph_ahead_behind(local, tracking).map(Some).map_err(message)
-    }).map_err(Error::new)
+    rustv::rv__status_head(name, local, |branch| repo.upstream_name(&branch).ok().flatten(),
+        |key| {
+            if let ok(some((_, target))) = repo.file_reference(&odb, key.clone()) {
+                return ok(some(target));
+            }
+            match repo.find_reference(&key) {
+                ok(target) => target.status_target(repo).map(Some).map_err(|e| e.to_string()),
+                err(issue) if issue.missing() => ok(none()),
+                err(issue) => err(issue.to_string()),
+            }
+        },
+        |left, right| {
+            repo.graph_ahead_behind(odb.status_commit(left)?, odb.status_commit(right)?)
+                .map_err(|e| e.to_string())
+        },
+    ).map_err(Error::new)
 }
 
 // Combine branch information and bounded working tree status entries.
