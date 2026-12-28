@@ -5070,6 +5070,23 @@ With measurement enabled, `lantern` reports its executed functions and
 missing names. These tests require no window or downloaded assets.
 The optional engine bindings under `native/lantern` are separate.
 
+## Check binary models
+
+```sh
+python3 tools/contracts.py stdlib.glb --stage 2 --from-input 0 --cases 12
+python3 tools/contracts.py stdlib.glb --stage 2 --seed 1643137 --cases 256
+```
+
+The first command covers each combination of index width and padding.
+The [GLB tests](../tests/contracts/stdlib/glb.rv) build a triangle with
+interleaved positions, texture coordinates and colors. They compare
+position bits, normalized samples and the byte range of the embedded
+image. Invalid indices and image ranges that include an extra byte
+must fail. The second command also checks full-width inputs, including
+the last representable eight-byte range. The declaration tests rebuild
+chunk sizes after each edit so a broken length cannot mask an incorrect
+index, a missing field or the wrong JSON type.
+
 ## Measure the standard library
 
 ```sh

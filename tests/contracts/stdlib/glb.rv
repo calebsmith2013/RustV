@@ -2,6 +2,8 @@
 use std bytes;
 use std math;
 use std test;
+use std encoding;
+use std text;
 
 fn geometry_document(text raw) -> result<DriverValue> {
     driver_json(|i| text_byte_at(raw,i),|i,j| raw[i..j])
@@ -81,12 +83,390 @@ fn test_glb_channels() -> result<unit> {
         test.equal(glb_channel(part,0,2,3,read)?,1.0);
         test.equal(glb_index(part,0,read),ok(bits));
         test.equal(glb_index(part,1,read),err("index outside primitive"));
-        let image = _GlbImage(n,n+8,1,n%2==0);
+        // Even a full-width input must leave room for the whole range.
+        let first = if n>MAX_INT-8 { MAX_INT-8 } else { n };
+        let image = _GlbImage(first,first+8,1,n%2==0);
         let model = GlbModel([some(image)],[[part]]);
         let bytes = glb_png(glb_texture(model,part));
-        if n%2==0 { test.equal(bytes,ok((n,n+8))); }
+        if n%2==0 { test.equal(bytes,ok((first,first+8))); }
         else { test.expect(is_err(bytes),"accepted non-PNG data"); }
         test.expect(is_err(glb_png(none())),"missing texture");
+        ok(())
+    })
+}
+
+// Build a complete file, including JSON alignment, an unknown extension
+// chunk and a binary chunk. The reader must not borrow binary padding.
+fn geometry_word(int n) -> bytes {
+    let mut word = hex"00000000";
+    for i in 0..4 { word[i] = (n>>(i*8))&255; }
+    word
+}
+
+fn geometry_padding(int size) -> int { (4-size%4)%4 }
+
+struct GeometrySample(bytes data, int json_end, int base, int width, int image, int length);
+
+fn geometry_sample(int n, bool overrun) -> GeometrySample {
+    let width = [1,2,4][n%3];
+    let component = [5121,5123,5125][n%3];
+    let length = 8+n%4;
+    let image = 60+3*width+geometry_padding(3*width);
+    let size = image+length;
+    let raw = "{\"asset\":{\"version\":\"2.0\",\"generator\":\"雪"+int_text(n)+"\"},"+
+        "\"buffers\":[{\"byteLength\":"+int_text(size)+"}],"+
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":60,\"byteStride\":20},"+
+        "{\"buffer\":0,\"byteOffset\":60,\"byteLength\":"+int_text(3*width)+"},"+
+        "{\"buffer\":0,\"byteOffset\":"+int_text(image)+",\"byteLength\":"+
+        int_text(if overrun { length+1 } else { length })+"}],"+
+        "\"accessors\":[{\"bufferView\":0,\"type\":\"VEC3\",\"componentType\":5126,\"count\":3},"+
+        "{\"bufferView\":0,\"byteOffset\":12,\"type\":\"VEC2\",\"componentType\":5123,\"normalized\":true,\"count\":3},"+
+        "{\"bufferView\":0,\"byteOffset\":16,\"type\":\"VEC4\",\"componentType\":5121,\"normalized\":true,\"count\":3},"+
+        "{\"bufferView\":1,\"type\":\"SCALAR\",\"componentType\":"+int_text(component)+",\"count\":3}],"+
+        "\"materials\":[{\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}}}],"+
+        "\"textures\":[{\"source\":0}],\"images\":[{\"bufferView\":2,\"mimeType\":\"image/png\"}],"+
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"TEXCOORD_0\":1,\"COLOR_0\":2},"+
+        "\"indices\":3,\"material\":0}]}]}";
+    let mut parts = list<bytes>();
+    for vertex in 0..3 {
+        for axis in 0..3 {
+            push(parts,geometry_word(0x3f800000+draw(n,3*vertex+axis)%0x800000));
+        }
+        push(parts,geometry_word(draw(n,10+vertex)));
+        push(parts,geometry_word(draw(n,20+vertex)));
+    }
+    for i in 0..3 { push(parts,geometry_word((n%3+i)%3)[..width]); }
+    let padding = hex"eeeeee";
+    push(parts,padding[..geometry_padding(3*width)]);
+    // Only the range and signature are used. Image decoding is separate.
+    push(parts,hex"89504e470d0a1a0a");
+    push(parts,geometry_word(n)[..length-8]);
+    push(parts,padding[..geometry_padding(size)]);
+    geometry_frame(raw,bytes.join(parts,b""),width,image,length)
+}
+
+fn geometry_frame(text raw, bytes binary, int width, int image, int length) -> GeometrySample {
+    let doc = encoding.bytes(raw+text.repeat(" ",geometry_padding(text.byte_len(raw))));
+    let extension = hex"040000005553455201020304";
+    let end = 20+bytes.len(doc);
+    let base = end+bytes.len(extension)+8;
+    let data = bytes.join([hex"676c544602000000",geometry_word(base+bytes.len(binary)),
+        geometry_word(bytes.len(doc)),b"JSON",doc,extension,geometry_word(bytes.len(binary)),b"BIN\0",binary],b"");
+    GeometrySample(data,end,base,width,image,length)
+}
+
+fn geometry_read(GeometrySample sample, int maximum) -> result<GlbModel> {
+    let size = bytes.len(sample.data);
+    glb_model(size,maximum,|i| {
+        // Parsing needs the container headers and the index table only.
+        let header = i<20 || (i>=sample.json_end && i<sample.json_end+8) ||
+            (i>=sample.base-8 && i<sample.base);
+        let index = i>=sample.base+60 && i<sample.base+60+3*sample.width;
+        test.expect(i<size && (header || index),"unexpected geometry read");
+        bytes.index(sample.data,i)
+    },|start,end| {
+        test.equal((start,end),(20,sample.json_end));
+        geometry_document(encoding.text(sample.data[start..end])?)
+    })
+}
+
+fn test_glb_interleaved_mesh() -> result<unit> {
+    trials(|n| {
+        let sample = geometry_sample(n,false);
+        let maximum = if n%2==0 { 0xffffffff } else { MAX_INT };
+        let model = geometry_read(sample,maximum)?;
+        test.equal((list_len(model.meshes),list_len(model.meshes[0]),list_len(model.textures)),(1,1,1));
+        let part = model.meshes[0][0];
+        test.equal((part.positions.count,part.positions.stride,glb_index_count(part)),(3,20,3));
+        let image = sample.base+sample.image;
+        let (first,last) = glb_png(glb_texture(model,part))?;
+        test.equal((first,last),(image,image+sample.length));
+        test.equal(sample.data[first..first+8],hex"89504e470d0a1a0a");
+        test.equal(bytes.len(sample.data)-last,geometry_padding(sample.length));
+        for i in 0..3 {
+            let key = sample.base+60+i*sample.width;
+            let vertex = glb_index(part,i,|at| {
+                test.expect(at>=key && at<key+sample.width,"read another index");
+                bytes.index(sample.data,at)
+            })?;
+            test.equal(vertex,(n%3+i)%3);
+            let start = sample.base+20*vertex;
+            for axis in 0..3 {
+                let offset = start+4*axis;
+                let value = glb_position(part,vertex,axis,|at| {
+                    test.expect(at>=offset && at<offset+4,"position reached another field");
+                    bytes.index(sample.data,at)
+                })?;
+                test.equal(math.bits(value),0x3f800000+draw(n,3*vertex+axis)%0x800000);
+            }
+            for axis in 0..2 {
+                let offset = start+12+axis*2;
+                let uv = glb_channel(part,vertex,0,axis,|at| {
+                    test.expect(at>=offset && at<offset+2,"UV reached another field");
+                    bytes.index(sample.data,at)
+                })?;
+                let bits = (draw(n,10+vertex)>>(16*axis))&65535;
+                test.equal(uv,math.from_int(bits)/65535.0);
+            }
+            for axis in 0..4 {
+                let color = glb_channel(part,vertex,2,axis,|at| {
+                    test.equal(at,start+16+axis);
+                    bytes.index(sample.data,at)
+                })?;
+                let bits = (draw(n,20+vertex)>>(8*axis))&255;
+                test.equal(color,math.from_int(bits)/255.0);
+            }
+        }
+        let denied = |i| { test.expect(false,"out-of-range read"); 0 };
+        for outside in [3,MAX_INT] {
+            test.equal(glb_index(part,outside,denied),err("index outside primitive"));
+            test.equal(glb_position(part,outside,0,denied),err("vertex coordinate out of bounds"));
+            test.equal(glb_position(part,0,outside,denied),err("vertex coordinate out of bounds"));
+            test.equal(glb_channel(part,outside,0,0,denied),err("vertex outside primitive"));
+            test.equal(glb_channel(part,0,outside,0,denied),err("invalid attribute channel"));
+        }
+        test.equal(glb_channel(part,0,1,0,denied),ok(0.0));
+        ok(())
+    })
+}
+
+fn test_glb_buffer_boundaries() -> result<unit> {
+    trials(|n| {
+        let sample = geometry_sample(n,false);
+        let at = sample.base+60+(draw(n,4)%3)*sample.width;
+        let mut invalid = sample;
+        invalid.data[at] = 3;
+        let err(index) = geometry_read(invalid,MAX_INT) else { return err("accepted past-end index"); };
+        test.equal(index,"vertex index out of range");
+        // A valid caller-owned file must be unchanged by the edit above.
+        test.expect(bytes.index(sample.data,at)<3,"index edit reached the original");
+        let err(image) = geometry_read(geometry_sample(n,true),MAX_INT) else {
+            return err("image crossed the declared buffer");
+        };
+        test.equal(image,"invalid image buffer range");
+        ok(())
+    })
+}
+
+// Change one JSON field at a time and rebuild every length in the
+// container. A stale chunk length must not hide a schema error.
+fn geometry_reject(GeometrySample source, text raw, (text,text,text) change) -> result<unit> {
+    let (find,replacement,issue) = change;
+    let pieces = text.split_once(raw,find)?;
+    test.equal(list_len(pieces),2);
+    let input = geometry_frame(pieces[0]+replacement+pieces[1],source.data[source.base..],
+        source.width,source.image,source.length);
+    let err(actual) = geometry_read(input,MAX_INT) else { return err("accepted "+replacement); };
+    test.equal(actual,issue);
+    ok(())
+}
+
+fn test_glb_declarations() -> result<unit> {
+    trials(|n| {
+        let sample = geometry_sample(n,false);
+        let raw = encoding.text(sample.data[20..sample.json_end])?;
+        let bad = int_text(4+n%512);
+        let documents = [
+            ("\"version\":\"2.0\"","\"version\":\"1.0\"","expected glTF 2.0"),
+            ("\"asset\":","\"other\":","missing asset"),
+            ("\"buffers\":","\"extra\":","missing buffers"),
+            ("\"buffers\":[","\"buffers\":[],\"extra\":[","missing GLB buffer"),
+            ("\"buffers\":[{","\"buffers\":[{\"uri\":\"extra.bin\",","invalid GLB binary buffer"),
+            ("\"materials\":[","\"materials\":[],\"extra\":[","missing primitive material"),
+            ("\"meshes\":","\"unused\":","missing meshes"),
+            ("\"primitives\":","\"renamed\":","missing primitives")
+        ];
+        geometry_reject(sample,raw,documents[n%list_len(documents)])?;
+        let images = [
+            ("\"index\":0","\"index\":"+bad,"missing base-color texture"),
+            ("\"source\":0","\"source\":"+bad,"missing base-color image"),
+            ("\"bufferView\":2","\"bufferView\":"+bad,"missing base-color buffer view"),
+            ("\"mimeType\":","\"old\":","missing mimeType"),
+            ("\"images\":","\"unknown\":","missing images"),
+            ("\"textures\":","\"extra\":","missing textures"),
+            ("\"baseColorTexture\":{","\"baseColorTexture\":{\"texCoord\":-1,","expected unsigned integer"),
+            ("\"source\":0","\"source\":null","expected JSON number")
+        ];
+        geometry_reject(sample,raw,images[n%list_len(images)])?;
+        let accessors = [
+            ("\"buffer\":0","\"buffer\":1","expected embedded GLB buffer"),
+            ("\"POSITION\":0","\"POSITION\":"+bad,"missing POSITION accessor"),
+            ("\"componentType\":5126","\"componentType\":5123","expected dense FLOAT VEC3 positions"),
+            ("\"VEC3\"","\"VEC2\"","expected dense FLOAT VEC3 positions"),
+            ("\"byteStride\":20","\"byteStride\":11","invalid GLB accessor range"),
+            ("\"count\":3","\"count\":0","invalid GLB accessor range"),
+            ("\"bufferView\":0","\"bufferView\":"+bad,"missing buffer view"),
+            ("\"attributes\":","\"mode\":1,\"attributes\":","expected triangle primitive")
+        ];
+        geometry_reject(sample,raw,accessors[n%list_len(accessors)])?;
+        let attributes = [
+            ("\"COLOR_0\":2","\"COLOR_0\":1","invalid COLOR_0 shape"),
+            ("\"COLOR_0\":2","\"COLOR_0\":"+bad,"missing vertex accessor"),
+            ("\"TEXCOORD_0\":1","\"TEXCOORD_0\":0","invalid TEXCOORD_0 shape"),
+            ("\"normalized\":true","\"normalized\":1","invalid normalized flag"),
+            ("\"normalized\":true","\"normalized\":false","unsupported TEXCOORD_0 encoding"),
+            ("\"normalized\":true","\"sparse\":{},\"normalized\":true","unsupported TEXCOORD_0 encoding"),
+            ("\"normalized\":true,\"count\":3","\"normalized\":true,\"count\":2","TEXCOORD_0 count differs from POSITION"),
+            ("\"componentType\":5123","\"componentType\":5125","invalid TEXCOORD_0 component type")
+        ];
+        geometry_reject(sample,raw,attributes[n%list_len(attributes)])?;
+        let indices = [
+            ("\"indices\":3","\"indices\":"+bad,"missing index accessor"),
+            ("\"SCALAR\"","\"VEC3\"","expected dense scalar indices"),
+            ("\"type\":\"SCALAR\"","\"type\":\"SCALAR\",\"sparse\":{}","expected dense scalar indices"),
+            ("\"SCALAR\",\"componentType\":","\"SCALAR\",\"componentType\":5126,\"other\":","invalid index component type"),
+            ("\"byteOffset\":60,","\"byteOffset\":60,\"byteStride\":4,","unexpected index stride"),
+            ("\"bufferView\":1","\"bufferView\":"+bad,"missing buffer view"),
+            ("\"indices\":3","\"indices\":null","expected JSON number"),
+            ("\"indices\":3","\"indices\":-1","expected unsigned integer")
+        ];
+        geometry_reject(sample,raw,indices[n%list_len(indices)])?;
+        ok(())
+    })
+}
+
+// Integer attributes require normalization. Floating-point values keep
+// their original bits. VEC3 color supplies an implicit, unread alpha.
+fn test_glb_color_formats() -> result<unit> {
+    trials(|n| {
+        let kind = n%3;
+        let width = [1,2,4][kind];
+        let component = [5121,5123,5126][kind];
+        let normalized = if width==4 { "" } else { ",\"normalized\":true" };
+        let doc = geometry_document("{\"bufferViews\":[{\"buffer\":0,\"byteLength\":12}],"+
+            "\"accessors\":[{\"bufferView\":0,\"type\":\"VEC3\",\"componentType\":"+
+            int_text(component)+normalized+",\"count\":1}]}")?;
+        let file = _GlbFile(doc,16,12,MAX_INT);
+        let def = geometry_document("{\"attributes\":{\"COLOR_0\":0}}")?;
+        let color = _glb_attribute(file,def,"COLOR_0",1)?;
+        let part = _GlbPart(_GlbView(0,12,1),none(),none(),none(),color,none());
+        let axis = draw(n,1)%3;
+        let bits = if width==4 { 0x3f000000+n%0x800000 } else { n%(1<<(width*8)) };
+        let first = 16+axis*width;
+        let sample = glb_channel(part,0,2,axis,|at| {
+            test.expect(at>=first && at<first+width,"RGB channel range");
+            (bits>>((at-first)*8))&255
+        })?;
+        if width==4 { test.equal(math.bits(sample),bits); }
+        else { test.equal(sample,math.from_int(bits)/if width==1 { 255.0 } else { 65535.0 }); }
+        test.equal(glb_channel(part,0,2,3,|i| { test.expect(false,"read implicit alpha"); 0 }),ok(1.0));
+        ok(())
+    })
+}
+
+fn test_glb_chunk_order() -> result<unit> {
+    trials(|n| {
+        let doc = hex"040000004a534f4e7b7d2020";
+        let bin = hex"0400000042494e0000000000";
+        let other = hex"0000000055534552";
+        let truncated = bin[..1+n%7];
+        for (chunks,issue) in [
+            (bytes.concat(other,doc),"expected GLB JSON first"),
+            (bytes.concat(bin,doc),"invalid GLB chunk order"),
+            (bytes.concat(doc,doc),"invalid GLB chunk order"),
+            (bytes.join([doc,bin,bin],b""),"invalid GLB chunk order"),
+            (bytes.concat(doc,truncated),"truncated GLB chunk")
+        ] {
+            let size = 12+bytes.len(chunks);
+            let data = bytes.join([hex"676c544602000000",geometry_word(size),chunks],b"");
+            let result = glb_model(size,MAX_INT,|i| {
+                test.expect(i<size,"chunk header exceeded input");
+                bytes.index(data,i)
+            },|i,j| {
+                test.equal((i,j),(20,24));
+                geometry_document(encoding.text(data[i..j])?)
+            });
+            let err(message) = result else { return err("accepted invalid chunk order"); };
+            test.equal(message,issue);
+        }
+        ok(())
+    })
+}
+
+// A required field is either absent or present with the wrong JSON
+// type. Preserve the old value under an ignored key in both variants.
+fn test_glb_field_types() -> result<unit> {
+    trials(|n| {
+        let sample = geometry_sample(n,false);
+        let raw = encoding.text(sample.data[20..sample.json_end])?;
+        let image = "\"buffer\":0,\"byteOffset\":"+int_text(sample.image)+",";
+        let image_start = "\"byteLength\":"+int_text(3*sample.width)+"},{";
+        let groups = [
+            [("","asset","object"),("","version","string"),("","buffers","array"),
+             ("","byteLength","number"),("","meshes","array"),("","primitives","array"),
+             ("","accessors","array"),("","attributes","object")],
+            [("","textures","array"),("","index","number"),("","images","array"),
+             ("","source","number"),("\"images\":[{","bufferView","number"),
+             ("","bufferViews","array"),(image,"byteLength","number"),
+             (image_start,"buffer","number"),("","mimeType","string")],
+            [("","POSITION","number"),("","bufferView","number"),("","componentType","number"),
+             ("","type","string"),("","count","number"),("","buffer","number"),
+             ("\"buffer\":0,","byteLength","number")],
+            [("\"byteOffset\":12,","type","string"),("\"type\":\"VEC2\",","componentType","number"),
+             ("\"bufferView\":1,","type","string"),("\"type\":\"SCALAR\",","componentType","number")]
+        ];
+        for items in groups {
+            let (prefix,key,kind) = items[n%list_len(items)];
+            let name = prefix+"\""+key+"\":";
+            let absent = (n/list_len(items))%2==0;
+            let replacement = (if absent { prefix } else { name+"null," })+"\"unused\":";
+            let issue = if absent { "missing "+key } else { "expected JSON "+kind };
+            geometry_reject(sample,raw,(name,replacement,issue))?;
+        }
+        // Optional numbers may be omitted but cannot be null.
+        let optional = [
+            ("\"attributes\":","\"mode\":null,\"attributes\":"),
+            ("\"material\":","\"material\":null,\"unused\":"),
+            ("\"byteStride\":","\"byteStride\":null,\"unused\":"),
+            ("\"buffer\":0,\"byteLength\":60","\"buffer\":0,\"byteLength\":60,\"byteOffset\":null"),
+            ("\"byteOffset\":12","\"byteOffset\":null"),
+            (image_start+"\"buffer\":0,\"byteOffset\":",image_start+"\"buffer\":0,\"byteOffset\":null,\"unused\":"),
+            ("\"COLOR_0\":2","\"COLOR_0\":null"),
+            ("\"COLOR_0\":2","\"COLOR_0\":2,\"TEXCOORD_1\":null")
+        ];
+        let (find,replace) = optional[n%list_len(optional)];
+        geometry_reject(sample,raw,(find,replace,"expected JSON number"))?;
+        ok(())
+    })
+}
+
+fn geometry_error<T>(result<T> value, text expected) -> result<unit> {
+    let err(issue) = value else { return err("expected "+expected); };
+    test.equal(issue,expected);
+    ok(())
+}
+
+// The attribute and index readers must validate their own reference
+// tables even when called without first loading a position accessor.
+fn test_glb_reference_tables() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n%256);
+        let attrs = geometry_document("{\"attributes\":{\"TEXCOORD_1\":"+id+"},\"indices\":"+id+"}")?;
+        let view = geometry_document("{\"bufferView\":"+id+"}")?;
+        let empty = geometry_document("{}")?;
+        let invalid = geometry_document("{\"accessors\":null,\"bufferViews\":{}}")?;
+        let denied = |i| { test.expect(false,"read without a valid table"); 0 };
+        for broken in [false,true] {
+            let file = _GlbFile(if broken { invalid } else { empty },0,1,MAX_INT);
+            let issue = if broken { "expected JSON array" } else { "missing accessors" };
+            geometry_error(_glb_attribute(file,attrs,"TEXCOORD_1",1),issue)?;
+            geometry_error(_glb_indices(file,attrs,1,denied),issue)?;
+            geometry_error(_glb_layout(file,view,4,4,true),
+                if broken { issue } else { "missing bufferViews" })?;
+        }
+        let file = _GlbFile(empty,0,1,MAX_INT);
+        let invalid_attrs = geometry_document("{\"attributes\":null}")?;
+        let object = "expected JSON object";
+        geometry_error(_glb_attribute(file,empty,"COLOR_0",1),"missing attributes")?;
+        geometry_error(_glb_attribute(file,invalid_attrs,"COLOR_0",1),object)?;
+        geometry_error(_glb_indices(file,DriverValue::Null,1,denied),object)?;
+        geometry_error(_glb_default(file,DriverValue::Null,id,n),object)?;
+        geometry_error(_glb_image(file,DriverValue::Null),object)?;
+        geometry_error(_glb_image(file,geometry_document("{\"pbrMetallicRoughness\":null}")?),object)?;
+        test.expect(is_none(_glb_image(file,empty)?),"undeclared image");
+        let sample = geometry_sample(n,false);
+        let raw = encoding.text(sample.data[20..sample.json_end])?;
+        geometry_reject(sample,raw,("\"materials\":","\"materials\":null,\"other\":","expected JSON array"))?;
         ok(())
     })
 }

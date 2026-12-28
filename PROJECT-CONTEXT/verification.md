@@ -2198,6 +2198,19 @@ in the parent and check their texture bytes after a child rejects a
 damaged file. Keep both loads inside the trial so Test Lab can verify
 the two loaders. Run `python3 tools/contracts.py lantern --stage 2 --cases 96 --seed 1294137 --sdk-coverage --timeout 1200 --report build/contracts/lantern-review.json`
 then `build/contracts/test-lab --verify-checks lantern build/contracts/lantern-review.json`.
+Run `python3 tools/contracts.py stdlib.glb --stage 2 --cases 256 --seed 1643137`
+for the direct GLB tests in `tests/contracts/stdlib/glb.rv`. The generated
+file has three vertices with a 20-byte stride, a separate index array
+and an embedded image. Keep the byte range reader independent of the
+decoded views. Replay `18446744073709551614` for the channel fixture.
+Clamp its starting offset before adding eight so the end can reach the
+largest integer. The generated payload tests image selection and range
+only. Lantern tests exercise image decoding. For direct coverage use
+`RUSTV_CASES=256 RUSTV_SEED=1643137 build/rustv2 test tests/contracts/support.rv tests/contracts/stdlib/glb.rv compiler/driver_json.rv core/runtime/glb_*.rv --coverage-by-test --lcov build/contracts/glb.info`.
+The three GLB files reached 181 lines and 299 of 307 outcomes. The
+remaining eight error returns on optional lookups follow a successful
+object check on the same value. Leave those outcomes in the totals.
+
 Run `python3 tools/contracts.py stdlib.bytes compiler.types compiler.literals lantern.models --measure-stdlib`.
 
 Run `python3 tools/contracts.py stdlib.elf --stage 2 --cases 512 --seed 192389 --sdk-coverage --timeout 1200`.
