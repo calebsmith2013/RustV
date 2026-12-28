@@ -1,0 +1,8 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Delegate byte equality for sensitive values to the host comparison primitive.
+host fn _secure_compare(bytes first, bytes second) -> bool;
+
+// Compare two complete byte buffers for equality.
+fn equal(bytes first, bytes second) -> bool {
+    _secure_compare(first, second)
+}

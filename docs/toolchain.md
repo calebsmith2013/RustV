@@ -845,6 +845,25 @@ and `std json`, including typed CSV, JSON lines and Zstandard snapshots.
 `make check-standalone-sdk` runs a [combined example](../tests/programs/storage/standalone_files.rv)
 with a temporary storage directory.
 
+Use [`std hash`](api/hash.md) for incremental digests, checksums and
+parallel file hashing. The [asset example](../tests/programs/runtime/command_assets.rv)
+checks the file against its in-memory digest, then checks that a failed
+preview preserves the original file.
+
+```sh
+build/standalone-sdk/rustv build tests/programs/runtime/command_assets.rv -o build/assets
+build/assets
+```
+
+For a PNG preview and text extraction from an RTF file, point `sdk_path()`
+at a matching full Linux SDK. The standalone kit includes the
+[desktop](api/desktop.md) and [document](api/document.md) APIs. The renderer,
+the document converters and their isolation tools come with the full installation.
+
+```sh
+RUSTV_SDK=/path/to/full-sdk build/assets preview
+```
+
 To send binary data over loopback, use [`std net`](api/net.md) and
 [`std encoding`](api/encoding.md). A standalone command can resolve names,
 open TCP listeners, exchange UDP datagrams and compute digests. Run the
@@ -870,7 +889,7 @@ build/standalone-sdk/rustv run examples/web/print_quote.rv
 For an interactive local app, exchange [WebSocket messages](api/net.md#exchange-websocket-messages)
 with an explicit `ws://` address. These sockets send plaintext. HTTPS and
 `wss://` requests fail before the command opens a connection. Use the full SDK for TLS
-or for `encoding.open_aes256_gcm`. The command compiler identifies these
+and for the provider functions `encoding.open_aes256_gcm` and `hash.equal`. The command compiler identifies these
 operations at the call site, including calls made through an import alias.
 
 Try the [source indexer](../tests/programs/runtime/command_data.rv)

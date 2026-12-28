@@ -454,7 +454,8 @@ impl Libraries {
         let standalone = eligible && !self.lantern && self.packages.is_empty()
             && self.standalone_imports();
         let parallel = self.has_spawn || self.standard.iter().any(|name| {
-            matches!(name.as_str(), "task" | "parallel" | "stats" | "io" | "fs" | "net" | "http")
+            matches!(name.as_str(), "task" | "parallel" | "stats" | "io" | "fs" | "net" | "http" |
+                    "hash" | "desktop" | "document")
         });
         code.push_str(if owns_main && (parallel || !standalone) {
             "use rustv_std::prelude::parallel::*;\n"
@@ -495,6 +496,7 @@ impl Libraries {
             matches!(name.as_str(), "task" | "stats" | "parallel" | "time" | "env" |
                      "color" | "glob" | "syntax" | "xml" | "uuid" | "ids" | "log" |
                      "db" | "encoding" | "net" | "http" | "unicode" | "url" |
+                     "hash" | "desktop" | "document" |
                      "compression" | "csv" | "storage" | "process" | "io" | "fs" | "json" |
                      "terminal" | "toml" | "wav" | "audio" | "parquet" | "qr" | "raster" | "sdl" | "test" |
                      "archive" | "cli" | "docopt" | "dotenv" | "regex" | "service" | "streams" | "system") ||

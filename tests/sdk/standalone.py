@@ -60,7 +60,7 @@ def check(kit, work):
     catalog = stdlib_progress.functions()
     blocked = {line for line in (ROOT / "bootstrap/standalone.api").read_text().splitlines()
                if line and not line.startswith("#")}
-    assert {"encoding", "http", "net"} <= set(modules)
+    assert {"desktop", "document", "encoding", "hash", "http", "net"} <= set(modules)
     exports = []
     extra = {"audio", "parquet"}
     assert extra <= set(modules)
@@ -103,12 +103,15 @@ def check(kit, work):
     assert run(app).stdout.splitlines() == [
         "300 cents", "No copies", "Split the order into batches of 1000 or fewer."
     ]
+    run(compiler, "build", ROOT / "tests/programs/runtime/command_assets.rv", "-o", app)
+    assert run(app).stdout == "assets\n"
     for operation, expression in [
+        ("hash.equal", 'digest.equal(b"a", b"a")'),
         ("http.listen_tls", 'web.listen_tls("127.0.0.1:0", 4096, sock.server_tls([b""], b"")?)'),
         ("net.server_tls", 'sock.server_tls([b""], b"")'),
         ("encoding.open_aes256_gcm", 'codec.open_aes256_gcm(b"", b"", b"", b"")'),
     ]:
-        source.write_text(f"use std net as sock; use std encoding as codec; use std http as web; "
+        source.write_text(f"use std net as sock; use std encoding as codec; use std http as web; use std hash as digest; "
                           f"fn main() -> result<unit> {{ let value = {expression}; ok(()) }}", encoding="utf-8")
         assert not visible[operation]
         for flags in [(), ("--fast", "--for", "installed")]:
@@ -291,12 +294,12 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
     run(compiler, "build", source, "-o", app)
     assert run(app, status=7).stdout == "RUSTV\n"
 
-    for module in ("hash", "mysql", "postgres", "git"):
+    for module in ("crypto", "mysql", "postgres", "git"):
         for body in ("", "spawn sleep(1);"):
             source.write_text(f"use std {module}; fn main() {{ {body} }}", encoding="utf-8")
             issue = run(compiler, "check", source, status=1)
             assert "full RustV SDK" in issue.stderr, (module, body, issue.stderr)
-    print(f"{len(modules)} imports, {len(exports)} exports, four base libraries, Parquet, audio, project tools, records, TCP, UDP, HTTP, WebSockets, local messages, graphics, child tasks and test replay passed")
+    print(f"{len(modules)} imports, {len(exports)} exports, four base libraries, Parquet, audio, project tools, records, TCP, UDP, HTTP, WebSockets, local messages, graphics, file digests, missing engines, child tasks and test replay passed")
 
 
 if __name__ == "__main__":

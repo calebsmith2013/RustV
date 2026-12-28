@@ -2,6 +2,8 @@
 
 The full Linux SDK bundles document converters. Start with the installed capabilities and use `sdk_path()` to select the SDK root. The [toolchain guide](../toolchain.md) covers SDK variants. Supply the filename extension without a leading dot.
 
+A [standalone command](../toolchain.md#build-a-standalone-command-sdk) can inspect a converter installation and call these APIs. Set `RUSTV_SDK` to the matching full Linux SDK root when starting the command. With no engines installed, `document.profile` returns `"none"` and extraction returns an error.
+
 ## Identify installed converters
 
 Print the available converter groups and a compact profile identifier. Store the profile with cached results if you need to notice a change to the installed converters.

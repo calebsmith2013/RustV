@@ -381,7 +381,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
                         for name in ("bytes", "byte_search", "byte_runs", "byte_segments", "utf8_decode", "utf8_text", "utf8_convert")], "emit-sync")
     translate("checksum", [ROOT / "core/compression/checksum.rv"], "emit-sync", "--slices")
     translate("task_state", [ROOT / "core/runtime/task_state.rv", ROOT / "core/runtime/task_schedule.rv", ROOT / "core/runtime/task_queue.rv"], "emit-sync", "--inline")
-    translate("hash", [core_source(name) for name in ("hash", "blake3", "blake3_compress", "blake3_files", "hash_files")],
+    translate("hash", [core_source(name) for name in ("hash", "blake3", "blake3_compress", "blake3_files", "hash_files", "hash_equal")],
               "emit-sync", "--inline")
     translate("local_page", [ROOT / "core/http/local_page.rv"], "emit-sync", "--inline")
     translate("local_listener", [core_source("local_listener")], "emit-module")

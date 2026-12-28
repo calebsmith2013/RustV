@@ -209,7 +209,8 @@ build/snappy.rs: core/compression/snappy.rv build/rustv0 $(GENERATOR_RULES)
 build/checksum.rs: core/compression/checksum.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --slices $<)
 
-HASH_SOURCES := core/hash/hash.rv core/hash/blake3.rv core/hash/blake3_compress.rv core/hash/blake3_files.rv core/hash/hash_files.rv
+HASH_VALUES := core/hash/hash.rv core/hash/blake3.rv core/hash/blake3_compress.rv core/hash/blake3_files.rv core/hash/hash_files.rv
+HASH_SOURCES := $(HASH_VALUES) core/hash/hash_equal.rv
 build/hash.rs: $(HASH_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(HASH_SOURCES))
 

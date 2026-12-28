@@ -6,7 +6,10 @@ use std::sync::Arc;
 #[allow(unused, nonstandard_style)]
 #[forbid(unsafe_code)]
 mod engine {
+    #[cfg(not(rustv_command_sdk))]
     include!(concat!(env!("RUSTV_CORE_DIR"), "/hash.rs"));
+    #[cfg(rustv_command_sdk)]
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/hash_command.rs"));
 }
 
 #[allow(non_snake_case)]
@@ -31,7 +34,7 @@ mod host {
         out.into()
     }
 
-    #[cfg(not(target_family = "wasm"))]
+    #[cfg(not(any(target_family = "wasm", rustv_command_sdk)))]
     include!(concat!(env!("RUSTV_CORE_DIR"), "/hash_compare.rs"));
 
     // Delegate byte equality to the native comparison helper.
@@ -41,6 +44,7 @@ mod host {
     }
 }
 
+#[cfg(not(rustv_command_sdk))]
 pub(crate) use host::rv__secure_compare;
 
 // Compute the Adler-32 checksum of a buffer.
@@ -100,6 +104,7 @@ pub async fn rv_output(Blake3 state, int offset, int length) -> result<Arc<[u8]>
 }
 
 // Compare the two buffers using the shared engine's equality operation.
+#[cfg(not(rustv_command_sdk))]
 pub async fn rv_equal(Arc<[u8]> first, Arc<[u8]> second) -> bool {
     engine::rv_equal(first, second)
 }

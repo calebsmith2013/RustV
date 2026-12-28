@@ -5,7 +5,7 @@ STANDALONE := build/standalone-sdk
 STANDALONE_DEPS := $(STANDALONE)/stdlib-deps
 STANDALONE_FLAGS := --edition=2021 --crate-type=rlib -Cdebuginfo=0 -Copt-level=1
 STANDALONE_SHARED := $(patsubst shared_module!(%);,%,$(filter shared_module!%,$(file <stdlib/modules/shared_modules.rv)))
-STANDALONE_MODULES := $(sort $(STANDALONE_SHARED) bytes color compression csv db encoding env error glob http ids io iter json log math net parallel \
+STANDALONE_MODULES := $(sort $(STANDALONE_SHARED) bytes color compression csv db desktop document encoding env error glob hash http ids io iter json log math net parallel \
     random seq stats storage syntax task terminal test text time toml unicode url uuid xml \
     archive audio cli docopt dotenv fs parquet process qr raster regex sdl service streams system wav)
 STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_context iter math \
@@ -16,6 +16,7 @@ STANDALONE_GENERATED := shared_modules $(STANDALONE_SHARED) bytes error error_co
     color color_host env glob glob_walk ids object_id cuid parallel syntax_tree syntax_machine time uuid_native digests xml log xml_host
 STANDALONE_GENERATED += $(VALUE_HOSTS) $(MODULE_HOSTS)
 STANDALONE_GENERATED += net_command net_host tcp_stream socket_io windows_poll websocket
+STANDALONE_GENERATED += desktop document hash_command
 STANDALONE_GENERATED += http_command http_server http_listener http_client http_policy
 STANDALONE_GENERATED += command_modules db env_host syntax_host test test_checks test_host url_host
 # Use the same frame codec on both hosts. TLS needs the full provider.
@@ -26,9 +27,13 @@ build/net_command.rs: core/net/net.rv core/net/net_socket.rv core/net/net_lifeti
 build/http_command.rs: core/http/http.rv core/http/http_store.rv core/http/http_serve.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-module --sdk-module http $(filter %.rv,$^))
 
+# The full hash target also links the constant-time comparison provider.
+build/hash_command.rs: $(HASH_VALUES) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(HASH_VALUES))
+
 # File and record adapters use the same codecs as the full target.
 STANDALONE_GENERATED += io io_read io_write io_frame io_input_blocks io_output_blocks read_prefix fs_write \
-    terminal terminal_session terminal_unix terminal_windows socket_ready unix_process unix_poll windows_private windows_security pipe_jobs storage_host \
+    terminal terminal_session terminal_unix terminal_windows socket_ready unix_host unix_process unix_poll windows_private windows_security pipe_jobs storage_host \
     csv_file csv_index csv_stream_host json json_scan json_records json_source_host json_stream_host \
     $(addprefix json_,$(JSON_BINDINGS)) json_pages_host json_snapshot json_snapshot_host record_nodes_host toml toml_values \
     compression compression_api compression_host gzip_memory snappy zstandard zstd zstd_stream zstd_bulk zstd_blocks block_io

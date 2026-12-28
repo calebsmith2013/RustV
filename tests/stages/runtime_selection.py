@@ -160,7 +160,7 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
             main.write_text(imports + " fn main() {}", encoding="utf-8")
             selection(driver, root, main, parallel=True)
             selection(driver, root, main, other, parallel=True)
-        for module in ("net", "http", "hash"):
+        for module in ("net", "http", "hash", "desktop", "document"):
             main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
             selection(driver, root, main, parallel=True)
             selection(driver, root, other, main, parallel=True)

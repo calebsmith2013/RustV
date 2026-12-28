@@ -217,6 +217,12 @@ For Win64, set `STANDALONE` to a separate build directory. Run
 the named pipe backend and the Windows socket watcher. Run the console,
 pipe, `tests/programs/network/standalone.rv` and `tests/programs/network/standalone_http.rv` checks on Windows. The latter expects HTTPS and WSS clients to return errors without contacting a loopback listener. Run it only with the standalone compiler. Use `python3 tools/contracts.py stdlib.https stdlib.http_service` for the full SDK.
 
+The relocation check builds `tests/programs/runtime/command_assets.rv` and verifies
+reader, memory and file digests and errors for missing engines. To test the
+Linux engines, build that command with `build/standalone-sdk/rustv build`
+and run `RUSTV_SDK=/path/to/full-sdk build/assets preview` after passing
+`-o build/assets`. It checks a PNG signature and text from an RTF document.
+
 `make compiler` builds RustV records by default. Run
 `python3 tests/sdk/direct_records.py build` to check typed records,
 compressed snapshots and the installed dependencies. The offline source

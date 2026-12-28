@@ -1,5 +1,7 @@
 # Desktop sessions
 
+Both native SDKs expose this adapter. Pass the full Linux SDK root for its renderer and isolated display tools, even when starting a standalone command.
+
 [desktop.rv](desktop.rv) opens the display, waits for its ready message and
 shares the event and update pipes across session handles. The last handle
 stops the display process. A Linux virtual session keeps a lock on the

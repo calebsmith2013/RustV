@@ -1,7 +1,7 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Only hosted applications load the display adapter. Both
-// kits use the same process and polling calls for ordinary file commands.
+// Hosted and standalone programs share Unix process and polling calls.
+// Only Linux display sessions need the extra group and descriptor calls.
 mod unix_process {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_process.rs"));
 

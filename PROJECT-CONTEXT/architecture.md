@@ -569,8 +569,11 @@ of `fs.Directory` in `tools/docs_api.py` when resolving re-exports.
 Keep their selection explicit in `compiler/entrypoints.rv` and the
 independent bootstrap predicate. For example, a native command can
 resolve an internationalized URL even though the synchronous export has
-only segment and address operations. The command kit includes networking and encoding
-with the exceptions in `bootstrap/standalone.api`. `command_access` in
+only segment and address operations. The command kit includes networking, encoding and file digests
+with the exceptions in `bootstrap/standalone.api`. The file digest implementation is shared.
+Only the full native build adds the provider call from `core/hash/hash_equal.rv`.
+The desktop and document adapters use the SDK path supplied by the application.
+`command_access` in
 `compiler/targets.rv` checks both the installed list and those exceptions.
 Keep the SDK checks in `tests/sdk/standalone.py` aligned with the ordinary
 call paths, import aliases and the installed capability report. Conversion

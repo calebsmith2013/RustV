@@ -4,6 +4,8 @@ Use the full Linux SDK to render a JSON layout offscreen, in a virtual session o
 
 Install the matching full SDK when upgrading. Its `engines/` directory includes the compiled `rustv-desktop` helper. The same 1040 × 720 logical canvas drives snapshots, virtual sessions and framebuffer displays.
 
+A [standalone command](../toolchain.md#build-a-standalone-command-sdk) can call these APIs. Set `RUSTV_SDK` to the matching full Linux SDK root when starting the command and pass `sdk_path()` to the renderer.
+
 ## Save an offscreen preview
 
 Run in a scratch directory to create `preview.png`. Each field gives an identifier, label and initial value. Each action gives a key and a button caption. The form also supplies a Close button.

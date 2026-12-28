@@ -13,7 +13,9 @@ Compute BLAKE3 hashes and file checksums. Import with `use std hash;`.
 
 ## Source files
 
-[`hash.rv`](hash.rv) [`blake3.rv`](blake3.rv) [`blake3_compress.rv`](blake3_compress.rv) [`blake3_files.rv`](blake3_files.rv) [`digest_blocks.rv`](digest_blocks.rv) [View all sources](.)
+[`hash.rv`](hash.rv) [`blake3.rv`](blake3.rv) [`blake3_compress.rv`](blake3_compress.rv) [`blake3_files.rv`](blake3_files.rv) [`digest_blocks.rv`](digest_blocks.rv) [`hash_files.rv`](hash_files.rv) [`hash_equal.rv`](hash_equal.rv) [View all sources](.)
+
+Both command and full builds use the same file hashing routines. The full build adds the provider comparison in `hash_equal.rv`.
 
 The [SDK adapter](../../stdlib/modules/hash/hash.rv) links the implementation to the native runtime.
 

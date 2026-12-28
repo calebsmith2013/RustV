@@ -57,13 +57,7 @@ pub mod xml {
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/host_files.rs"));
 #[cfg(unix)]
-mod unix_process {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_process.rs"));
-}
-#[cfg(unix)]
-mod unix_poll {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_poll.rs"));
-}
+include!(concat!(env!("RUSTV_CORE_DIR"), "/unix_host.rs"));
 
 #[cfg(any(unix, windows))]
 pub mod service {
@@ -87,8 +81,18 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/json_adapter.rs"));
 
 // The command SDK uses the same conversion, digest, TCP and UDP paths as
 // hosted programs. Provider-backed operations require the full SDK.
+pub mod hash {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_hash.rs"));
+}
 pub mod encoding {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_encoding.rs"));
+}
+// Rendering and conversion still require the matching engine directory.
+pub mod desktop {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_desktop.rs"));
+}
+pub mod document {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_document.rs"));
 }
 pub mod net {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_net.rs"));

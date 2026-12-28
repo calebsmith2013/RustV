@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // All snapshots are immutable. Host calls lend bytes for one synchronous
-// operation, allocate fresh output, or compare using a constant-time primitive.
+// operation or allocate fresh output.
 use native;
 
 // Lend the contents of a byte buffer to a callback as a native view.
@@ -9,8 +9,6 @@ host fn _borrow<T>(bytes data, fn(native.View) -> T read) -> T;
 host fn _utf8(text value) -> bytes;
 // Allocate a byte buffer and pass a writable view to the filling callback.
 host fn _bytes(int size, fn(native.Buffer) -> unit fill) -> bytes;
-// Delegate byte equality for sensitive values to the host comparison primitive.
-host fn _secure_compare(bytes first, bytes second) -> bool;
 
 // Calculate the Adler-32 used in zlib streams.
 fn adler32(bytes data) -> int {
@@ -72,9 +70,4 @@ fn digest(Blake3 state) -> bytes {
 fn output(Blake3 state, int offset, int length) -> result<bytes> {
     if length > 16 * 1024 * 1024 { return err("read at most 16 MiB of hash output per call"); }
     ok(_b3_output(_b3_root(state), offset, length))
-}
-
-// Compare two complete byte buffers for equality.
-fn equal(bytes first, bytes second) -> bool {
-    _secure_compare(first, second)
 }

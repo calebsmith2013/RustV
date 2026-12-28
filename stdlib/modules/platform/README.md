@@ -14,8 +14,8 @@ also use socket readiness for TCP. Consult [desktop](../../../docs/api/desktop.m
 
 [Unix process calls](unix_process.rv) supply the effective user ID, session
 and host name. [Unix polling](unix_poll.rv) waits for readiness in both
-SDKs. The [full SDK extensions](unix_host.rv) supply the effective group,
-inherit the desktop display handle and wait for service replies.
+SDKs. Both SDKs use the [Unix host adapter](unix_host.rv) to supply the
+effective group and inherit the desktop display handle on Linux.
 The pre-exec closures must use only async-signal-safe operations.
 
 On Linux and Android the same polling adapter watches both the

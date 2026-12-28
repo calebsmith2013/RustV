@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Check local asset tools in a relocated kit, with no engine installation
+// present. Use the preview argument for a second run with Linux engines.
+use std bytes;
+use std desktop;
+use std document;
+use std fs;
+use std hash;
+use std io;
+
+// The memory, reader and pooled file paths must agree on the same bytes.
+fn verify_file(path file, bytes value) -> result<unit> {
+    io.save_file(file, value)?;
+    let initial = hash.blake3();
+    let expected = hash.digest(hash.update(initial, value));
+    let stream = io.open(file)?;
+    let from_reader = hash.digest(hash.read(initial, stream)?);
+    io.close(stream)?;
+    let from_file = hash.digest(hash.mapped(initial, file, hash.pool(2)?)?);
+    if from_reader != expected || from_file != expected { return err("asset changed"); }
+    ok(())
+}
+
+// Keep a previous file after a render failure. No local viewer or physical
+// display is required for either mode of this test.
+fn main() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path, "print.png");
+    let body = hex"0001ff81";
+    verify_file(file, b"")?;
+    verify_file(file, body)?;
+    let layout = "{\"title\":\"Press\",\"fields\":[[\"name\",\"Name\",\"Ari\"]],\"checks\":[],\"actions\":[[\"start\",\"Print\"]],\"columns\":[]}";
+    if list_len(args()) == 0 {
+        if document.profile(work.path)? != "none" { return err("unexpected converter"); }
+        if is_ok(document.extract(work.path, "pdf", b"%PDF-")) { return err("missing engines"); }
+        if is_ok(desktop.snapshot(work.path, layout, file)) { return err("missing renderer"); }
+        if io.read_all(io.open(file)?, bytes.len(body))? != body { return err("previous asset lost"); }
+        print("assets");
+    } else {
+        let sdk = sdk_path();
+        if list_len(args()) != 1 || path_text(args()[0])? != "preview" { return err("expected preview"); }
+        desktop.snapshot(sdk, layout, file)?;
+        let png = io.read_all(io.open(file)?, 8388608)?;
+        if bytes.len(png) < 8 || png[..8] != hex"89504e470d0a1a0a" { return err("expected a PNG preview"); }
+        let note = b"{\\rtf1\\ansi Printed by RustV.}";
+        let extracted = document.extract(sdk, "rtf", note)?;
+        if !text_contains(extracted, "Printed by RustV.") { return err("expected RTF text"); }
+        print(document.capabilities(sdk));
+        print("preview");
+    }
+    ok(())
+}

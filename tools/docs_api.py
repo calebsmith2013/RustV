@@ -424,6 +424,7 @@ def rustv_sources():
     yield "url", ROOT / "core/url/url_scope.rv"
     yield "uuid", ROOT / "core/ids/uuid_native.rv"
     yield "hash", ROOT / "core/hash/hash_files.rv"
+    yield "hash", ROOT / "core/hash/hash_equal.rv"
     yield "encoding", ROOT / "core/hash/sha1_api.rv"
     yield "encoding", ROOT / "core/hash/sha256_api.rv"
     yield "encoding", ROOT / "core/bytes/utf8_convert.rv"

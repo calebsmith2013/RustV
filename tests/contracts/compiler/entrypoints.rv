@@ -66,7 +66,7 @@ fn test_compiler_native_imports() -> result<unit> {
             test.expect(scheduled && text_contains(child,"parallel::"),"child using an adapter");
         }
     }
-    for name in ["task","stats","parallel","io","fs","net","http"] {
+    for name in ["task","stats","parallel","io","fs","net","http","hash","desktop","document"] {
         for embedded in [false,true] {
             let feature = (name,embedded);
             let (code,_,ok) = native_headers(program_options(0),[feature],false,false);
@@ -90,7 +90,7 @@ fn test_compiler_native_imports() -> result<unit> {
             test.expect(yes && text_contains(single,"serial::"),"local command with a host adapter");
             let (jobs,_,workers) = native_headers(program_options(3),[import],false,false);
             test.expect(workers && text_contains(jobs,"parallel::"),"child job in command");
-            let blocked = ("hash",false);
+            let blocked = ("crypto",false);
             for combo in [[blocked,import],[import,blocked]] {
                 let (mixed,_,selected) = native_headers(program_options(0),combo,false,false);
                 test.expect(!selected && text_contains(mixed,"parallel::"),"host-only import needs the full SDK");
@@ -106,7 +106,7 @@ fn test_compiler_native_imports() -> result<unit> {
         test.expect(command_module(local) && !command_module("vault"),"command classification");
         let excluded = "vault";
         for child in [0,3] {
-            for extra in [[(excluded,false),(local,false)],[("git",false)],[(local,false),("hash",false)]] {
+            for extra in [[(excluded,false),(local,false)],[("git",false)],[(local,false),("crypto",false)]] {
                 let (plain,_,selected) = native_headers(program_options(child),extra,false,false);
                 test.equal(selected,false);
                 test.equal(plain,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::parallel::*;\n");
@@ -122,7 +122,7 @@ fn test_compiler_native_imports() -> result<unit> {
         if n%3==0 { push(names,(sdk,false)); }
         if n%2==0 { push(names,("math",true)); }
         let (header,helper,standalone) = native_headers(program_options(0),names,false,false);
-        test.equal(standalone,n%3!=0 || sdk=="process");
+        test.equal(standalone,n%3!=0 || sdk!="lfs");
         test.equal(header,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::parallel::*;\n");
         test.equal(text_contains(helper,"async fn rv_sdk_path()"),n%3==0);
         test.equal(text_contains(helper,"RUSTV_BUILD_SDK"),n%3==0);
@@ -158,7 +158,7 @@ fn test_compiler_import_order() -> result<unit> {
                       "unicode","url","compression","csv","storage","process","json","terminal","toml","wav",
                       "archive","cli","docopt","dotenv","regex","service","streams","system",
                       "audio","parquet","qr","raster","sdl","test"];
-        let workers = ["task","stats","parallel","io","fs","net","http"];
+        let workers = ["task","stats","parallel","io","fs","net","http","hash"];
         let services = ["desktop","document","lfs","git"];
         let after_local = n/list_len(locals);
         let after_worker = after_local/list_len(workers);
@@ -167,7 +167,7 @@ fn test_compiler_import_order() -> result<unit> {
         let service = services[after_worker%list_len(services)];
         let adapter = (name,flags&1!=0);
         let parallel = (workers[after_local%list_len(workers)],flags&2!=0);
-        let full_import = (service,false);
+        let service_import = (service,false);
         let partial = ("encoding",flags&4!=0);
         let prefix = "#![forbid(unsafe_code)]\nuse rustv_std::prelude::";
         let serial = prefix+"serial::*;\n";
@@ -184,9 +184,10 @@ fn test_compiler_import_order() -> result<unit> {
         }
         // A conversion stays local even when it shares an import set with
         // a parallel worker. Keep the SDK path independent of import order.
-        for full in [true,false] {
-            let extra = if full { full_import } else { partial };
-            let location = name=="process" || (full && service!="git");
+        for use_service in [true,false] {
+            let extra = if use_service { service_import } else { partial };
+            let full = use_service && (service=="git" || service=="lfs");
+            let location = name=="process" || (use_service && service!="git");
             let mut first = none::<text>();
             for items in [[extra,adapter,parallel],[parallel,extra,adapter],[adapter,parallel,extra]] {
                 let (code,helper,selected) = native_headers(plain,items,false,false);

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Members of installed modules which require providers outside the command SDK.
 encoding.open_aes256_gcm
+hash.equal
 http.listen_tls
 http.serve_content_tls
 http.serve_streams_tls
