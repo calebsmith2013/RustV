@@ -67,8 +67,8 @@ fn _attribute_values(list<bytes> words, map<bytes,map<bytes,bytes>> macros) -> o
                 }
             }
         }
-        if name==b"ident" || name==b"filter" || name==b"working-tree-encoding" { return none(); }
-        if name==b"text" || name==b"crlf" || name==b"eol" { put(values,name,value); }
+        if name==b"filter" || name==b"working-tree-encoding" { return none(); }
+        if name==b"ident" || name==b"text" || name==b"crlf" || name==b"eol" { put(values,name,value); }
     }
     some(values)
 }
@@ -172,11 +172,11 @@ fn _attribute_scope(mut map<bytes,bytes> values, list<_AttributeRule> rules, byt
     values
 }
 
-// None hashes raw content. Otherwise the flag distinguishes automatic
-// detection from mandatory conversion of CRLF pairs in explicit text.
-fn _attribute_mode(_Attributes attrs, bytes path, bool automatic) -> option<bool> {
+// Resolve identity expansion independently of line conversion. A reset
+// or explicit value cancels a previously enabled identity attribute.
+fn _attribute_mode(_Attributes attrs, bytes path, bool automatic) -> (option<bool>,bool) {
     let fallback = if automatic { some(true) } else { none::<bool>() };
-    if map_len(attrs.directories)==0 && list_len(attrs.defaults)==0 && list_len(attrs.info)==0 { return fallback; }
+    if map_len(attrs.directories)==0 && list_len(attrs.defaults)==0 && list_len(attrs.info)==0 { return (fallback,false); }
     let key = if attrs.fold { _fold_path(path) } else { path };
     let mut starts = [0];
     let mut last = 0;
@@ -191,6 +191,13 @@ fn _attribute_mode(_Attributes attrs, bytes path, bool automatic) -> option<bool
         }
     }
     values=_attribute_scope(values,attrs.info,path,name,attrs.fold);
+    let ident = map_get(values,b"ident")==some(b"+");
+    (_line_mode(values,fallback),ident)
+}
+
+// None hashes raw lines. Otherwise the flag distinguishes automatic
+// detection from mandatory conversion of CRLF pairs in explicit text.
+fn _line_mode(map<bytes,bytes> values, option<bool> fallback) -> option<bool> {
     for attr in [b"text",b"crlf"] {
         let setting = option_unwrap_or(map_get(values,attr),b"");
         if setting==b"-" { return none(); }

@@ -366,6 +366,25 @@ def exercise(app, work):
     attrs.write_bytes(b"[attr]base text\n[attr]clean base\n[attr]base binary\nedit base\n")
     flagged_status(b" M .gitattributes\0 M edit\0")
 
+    # Collapse the first expanded ID before line cleaning. Split the
+    # marker at the read boundary and override the attribute in info.
+    attrs.write_bytes(b"edit ident text\n")
+    prefix = b"v" * 65534
+    expanded = prefix + b"$Id: " + b"0" * 40 + b" $\r\nend\r\n"
+    # Keep the cached worktree size so the index requires a content check.
+    (status_dir / "edit").write_bytes(expanded.replace(b"0", b"1"))
+    git(status_dir, "add", ".gitattributes", "edit")
+    git(status_dir, "commit", "-qm", "ident")
+    (status_dir / "edit").unlink()
+    (status_dir / "edit").write_bytes(expanded)
+    flagged_status(b"")
+    (status_dir / "edit").write_bytes(expanded.replace(b"end", b"new"))
+    flagged_status(b" M edit\0")
+    (status_dir / "edit").write_bytes(expanded)
+    info.write_bytes(b"edit -ident\n")
+    flagged_status(b" M edit\0")
+    info.unlink()
+
     # Use checkout spelling for reads but the staged spelling in output.
     git(status_dir, "reset", "-q", "--hard", "HEAD")
     git(status_dir, "config", "core.ignorecase", "true")
