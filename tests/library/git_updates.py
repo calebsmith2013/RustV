@@ -243,6 +243,15 @@ def exercise(app, work):
     (files / "info/alternates").write_bytes(os.fsencode(os.path.relpath(relay, files)))
     check_shared()
 
+    # The abbreviated commit names the same object even when the
+    # primary loose bucket and a linked pack both contain it.
+    import zlib
+    folder = files / tip[:2]
+    folder.mkdir(exist_ok=True)
+    body = subprocess.check_output(["git", "cat-file", "commit", tip], cwd=objects, env=env, timeout=30)
+    (folder / tip[2:]).write_bytes(zlib.compress(b"commit %d\0" % len(body) + body))
+    check_shared()
+
     # A loose update must win over the same packed name. Removing the
     # override exposes the packed entry and its annotated tag again.
     cached = objects / ".git/refs/tags/release"
@@ -343,7 +352,6 @@ def exercise(app, work):
     # Build a known mixed chain. The offset delta reaches back more than
     # 127 bytes, then a reference delta selects that intermediate object.
     import hashlib
-    import zlib
 
     def blob_id(data):
         return hashlib.sha1(b"blob 256\0" + data).digest()

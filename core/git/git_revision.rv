@@ -77,29 +77,33 @@ fn _revision_range(text name) -> option<(text,bytes,bytes)> {
     some((encoding.hex(low[..1]),low,high))
 }
 
-// A repack can leave the same object in more than one place. Only
-// different IDs conflict. Incomplete reads require provider resolution.
-fn _abbreviated_id(text dir, bytes low, bytes high, int packs,
-                   mut fn() -> result<option<text>> next,
-                   fn(int,bytes,bytes) -> result<option<bytes>> packed) -> option<bytes> {
+// A repack or shared store can leave one object in multiple places.
+// Search every store under the same loose-entry limit before accepting
+// a unique ID. An incomplete inventory cannot establish uniqueness.
+fn _abbreviated_id(text dir, bytes low, bytes high, int stores,
+                   fn(int) -> option<int> packs, mut fn(int) -> result<option<text>> next,
+                   fn(int,int,bytes,bytes) -> result<option<bytes>> packed) -> option<bytes> {
     let mut found = none::<bytes>();
     let mut visited = 0;
-    loop {
-        let ok(item) = next() else { return none(); };
-        let some(name) = item else { break; };
-        if visited>=65536 { return none(); }
-        visited+=1;
-        if utf8.byte_len(name)!=38 { continue; }
-        let ok(id) = encoding.unhex(dir+name) else { continue; };
-        if id<low || id>high { continue; }
-        if is_some(found) && found!=some(id) { return none(); }
-        found=some(id);
-    }
-    for i in 0..packs {
-        let ok(candidate) = packed(i,low,high) else { return none(); };
-        let some(id) = candidate else { continue; };
-        if id<low || id>high || (is_some(found) && found!=some(id)) { return none(); }
-        found=some(id);
+    for store in 0..stores {
+        let count = packs(store)?;
+        loop {
+            let ok(item) = next(store) else { return none(); };
+            let some(name) = item else { break; };
+            if visited>=65536 { return none(); }
+            visited+=1;
+            if utf8.byte_len(name)!=38 { continue; }
+            let ok(id) = encoding.unhex(dir+name) else { continue; };
+            if id<low || id>high { continue; }
+            if is_some(found) && found!=some(id) { return none(); }
+            found=some(id);
+        }
+        for i in 0..count {
+            let ok(candidate) = packed(store,i,low,high) else { return none(); };
+            let some(id) = candidate else { continue; };
+            if id<low || id>high || (is_some(found) && found!=some(id)) { return none(); }
+            found=some(id);
+        }
     }
     found
 }

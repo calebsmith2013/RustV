@@ -2903,34 +2903,34 @@ fn test_git_abbreviation_ranges() -> result<unit> {
             |id,commit| if commit { some((id,id)) } else { none() },|id| none()),some(low));
         let names = ["temporary",text.repeat("z",38),text.repeat("0",38),encoding.hex(low)[2..]];
         let mut i = 0;
-        let id = _abbreviated_id(dir,low,high,2,|| {
+        let id = _abbreviated_id(dir,low,high,1,|store| some(2),|store| {
             if i==list_len(names) { return ok(none()); }
             i+=1;
             ok(some(names[i-1]))
-        },|j,a,b| {
+        },|store,j,a,b| {
             test.equal((a,b),(low,high));
             if j==0 { return ok(none()); }
             ok(some(low))
         });
         test.equal(id,some(low));
-        let empty = || ok(none::<text>());
-        test.equal(_abbreviated_id(dir,low,high,0,empty,|j,a,b| err("unexpected read")),none());
-        test.equal(_abbreviated_id(dir,low,high,2,empty,|j,a,b| ok(some(a))),some(low));
-        test.equal(_abbreviated_id(dir,low,high,2,empty,|j,a,b| ok(some(if j==0 { a } else { b }))),none());
-        test.equal(_abbreviated_id(dir,low,high,1,empty,|j,a,b| err("unreadable pack")),none());
-        test.equal(_abbreviated_id(dir,low,high,1,|| err("unreadable bucket"),|j,a,b| ok(some(a))),none());
+        let empty = |store| ok(none::<text>());
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(0),empty,|store,j,a,b| err("unexpected read")),none());
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(2),empty,|store,j,a,b| ok(some(a))),some(low));
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(2),empty,|store,j,a,b| ok(some(if j==0 { a } else { b }))),none());
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(1),empty,|store,j,a,b| err("unreadable pack")),none());
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(1),|store| err("unreadable bucket"),|store,j,a,b| ok(some(a))),none());
         let mut k = 0;
-        test.equal(_abbreviated_id(dir,low,high,1,|| {
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(1),|store| {
             k+=1;
             if k>1 { return ok(none()); }
             ok(some(encoding.hex(low)[2..]))
-        },|j,a,b| ok(some(b))),none());
+        },|store,j,a,b| ok(some(b))),none());
         let mut j = 0;
-        test.equal(_abbreviated_id(dir,low,high,0,|| {
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(0),|store| {
             j+=1;
             if j>2 { return ok(none()); }
             ok(some(encoding.hex(if j==1 { low } else { high })[2..]))
-        },|p,a,b| ok(none())),none());
+        },|store,p,a,b| ok(none())),none());
         ok(())
     })
 }
@@ -3409,6 +3409,40 @@ fn test_git_alternate_stores() -> result<unit> {
             none()
         };
         test.equal(_alternate_stores(sequence[0],steps,resolve_name),some(sequence[1..]));
+        ok(())
+    })
+}
+
+fn test_git_alternate_prefix() -> result<unit> {
+    trials(|n| {
+        let key = "abc"+int_text(n%10);
+        let some((dir,low,high)) = _revision_range(key) else { return err("prefix"); };
+        let bucket_empty = |store| ok(none::<text>());
+        let no_pack = |store,row,a,b| ok(none::<bytes>());
+        let both = |store,row,a,b| ok(some(if store==0 { a } else { b }));
+        let counts = |store| some(if store==1 { 2 } else { 0 });
+        test.equal(_abbreviated_id(dir,low,high,3,counts,bucket_empty,both),some(high));
+        test.equal(_abbreviated_id(dir,low,high,2,|store| some(1),bucket_empty,both),none());
+        let partial = |store| if store==1 { none::<int>() } else { some(1) };
+        test.equal(_abbreviated_id(dir,low,high,2,partial,bucket_empty,both),none());
+        let mut last = 0;
+        test.equal(_abbreviated_id(dir,low,high,3,counts,|store| {
+            if store==0 || store==last { return ok(none()); }
+            last=store;
+            ok(some(encoding.hex(high)[2..]))
+        },both),some(high));
+        test.equal(last,2);
+        let mut calls = 0;
+        test.equal(_abbreviated_id(dir,low,high,2,|store| some(0),|store| {
+            calls+=1;
+            if calls%2==0 { return ok(none()); }
+            ok(some(encoding.hex(if store==0 { low } else { high })[2..]))
+        },no_pack),none());
+        test.equal(calls,3);
+        test.equal(_abbreviated_id(dir,low,high,3,counts,|store| {
+            if store==2 { return err("unreadable alternate"); }
+            ok(none())
+        },both),none());
         ok(())
     })
 }

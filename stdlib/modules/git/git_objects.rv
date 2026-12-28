@@ -435,23 +435,27 @@ impl Database<'_> {
         }).as_deref()
     }
 
-    // A prefix can be ambiguous across stores. Defer that case.
-    // A missing loose bucket is ordinary, any other I/O failure defers.
+    // Search one directory at a time. The RustV reader drains each
+    // bucket before advancing and rejects incomplete pack inventories.
     fn abbreviation(&self, text dir, Arc<[u8]> low, Arc<[u8]> high) -> option<Arc<[u8]>> {
-        if std::env::var_os("GIT_ALTERNATE_OBJECT_DIRECTORIES").is_some()
-            || self.primary.objects.join("info/alternates").try_exists().ok()? { return none(); }
-        let inventory = self.primary.pack_inventory();
-        if !inventory.complete { return none(); }
-        let mut loose = match std::fs::read_dir(self.primary.objects.join(&dir)) {
-            ok(entries) => some(entries),
-            err(e) if e.kind() == std::io::ErrorKind::NotFound => none(),
-            err(_) => return none(),
-        };
-        rustv::rv__abbreviated_id(dir, low, high, len(inventory.files) as int, || {
+        let stores = std::iter::once(&self.primary).chain(self.alternates()?).collect::<Vec<_>>();
+        let mut loose = none();
+        rustv::rv__abbreviated_id(dir.clone(), low, high, len(stores) as int, |store| {
+            let inventory = stores[store as usize].pack_inventory();
+            inventory.complete.then_some(len(inventory.files) as int)
+        }, |store| {
+            if loose.is_none() {
+                loose = match std::fs::read_dir(stores[store as usize].objects.join(&dir)) {
+                    ok(items) => some(items),
+                    err(e) if e.kind() == std::io::ErrorKind::NotFound => return ok(none()),
+                    err(e) => return err(e.to_string()),
+                };
+            }
             let item = loose.as_mut().and_then(|it| it.next()).transpose().map_err(|e| e.to_string())?;
+            if item.is_none() { loose = none(); }
             ok(item.map(|entry| entry.file_name().into_string().unwrap_or_default()))
-        }, |i, low, high| {
-            let pack = &inventory.files[i as usize];
+        }, |store, i, low, high| {
+            let pack = &stores[store as usize].pack_inventory().files[i as usize];
             rustv::rv__pack_abbreviation(pack.table.clone(), low, high,
                 |at, size| pack_range(&pack.index, at, size))
         })
