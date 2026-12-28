@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the comparison inputs independent of the Rust importer under test.
+// These are the SHA-256 digests of the original five Rust source files.
+use std encoding;
+use std fs;
+use std process;
+
+// Refuse an unknown fixture before running the projection.
+fn expected(text name) -> result<text> {
+    if name == "rust_import_bytes.rv" { return ok("12ce8a1d49fbd6efed5b1a9aad8fcf027a1d6e117c23db37831a2bb164e6905b"); }
+    if name == "rust_import_gitbox.rv" { return ok("9dd67918c62ecd7eb8c20a4d43888a91df0e8cd7e47505fbc46e632a79df57d0"); }
+    if name == "rust_import_paths.rv" { return ok("88e609234a5f066ca8f336f6197d724cb9472e1a0d80cc5903feaed7287d529e"); }
+    if name == "rust_import_records.rv" { return ok("85af32590c60bf84b857fdbb2db42a5bc9226d9adf050e5611126bf6a2fd5bd6"); }
+    if name == "rust_import_sets.rv" { return ok("cc78703e3ed9c425e7ca50cd2a22aea9ebd28f2da2a33c93fedf41ec212a2bd5"); }
+    err("unknown Rust import fixture")
+}
+
+// Rebuild one Rust input for both rustc and RustV. Check every byte
+// before publishing the file in the test's temporary directory.
+fn main() -> result<unit> {
+    let inputs = args();
+    if list_len(inputs) != 3 { return err("expected compiler, fixture and destination"); }
+    let some(base) = fs.file_name(inputs[1]) else { return err("missing fixture name"); };
+    let digest = expected(fs.display(base))?;
+    let body = process.read_text(inputs[0],["project","lower",fs.display(inputs[1])],65536)?;
+    if encoding.sha256(encoding.bytes(body)) != digest {
+        return err("Rust import fixture differs from its pinned source");
+    }
+    if !fs.create_text(inputs[2],body)? { return err("fixture output already exists"); }
+    ok(())
+}

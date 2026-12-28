@@ -1,11 +1,12 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use std::collections::{BTreeMap, BTreeSet};
 
-fn empty() -> BTreeSet<String> {
+fn empty() -> set<text> {
     BTreeSet::new()
 }
 
-fn names(mut set: BTreeSet<String>) {
+fn names(mut set<text> set) {
     println!("{}", set.is_empty());
     println!("{}", set.insert("雪".to_owned()));
     set.insert("a".to_owned());
@@ -50,23 +51,23 @@ fn main() {
         println!("{}", i);
         println!("{}", n);
     }
-    let mut table = BTreeMap::<char, BTreeSet<u8>>::new();
+    let mut table = BTreeMap::<char, set<u8>>::new();
     table.insert('雪', b);
     for group in table.into_values() {
         for n in group {
             println!("{}", n);
         }
     }
-    a.clear();
+    clear(a);
     println!("{}", a.is_empty());
 
-    let xs = vec![3u64, 5u64, 8u64];
+    let xs = list![3u64, 5u64, 8u64];
     println!("{}", xs.first().copied().unwrap_or(0));
     println!("{}", xs.last().cloned().unwrap_or(0));
     println!("{}", xs.get(1).copied().unwrap_or(0));
     println!("{}", xs.get(3).cloned().is_none());
-    let mut ys: Vec<String> = Vec::new();
+    let mut ys: list<text> = Vec::new();
     println!("{}", ys.first().cloned().is_none());
-    ys.push("a".to_owned());
+    push(ys, "a".to_owned());
     println!("{}", ys.get(0).cloned().unwrap_or("bad".to_owned()));
 }

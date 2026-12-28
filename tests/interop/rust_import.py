@@ -9,7 +9,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE = ROOT / "tests/programs/interop/rust_import_gitbox.rs"
+PROGRAMS = ROOT / "tests/programs/interop"
 PORT = ROOT / "ports/gitbox/document_failure.rv"
 CLASSIFIER = "document_failure_category"
 
@@ -18,8 +18,8 @@ def output(*args):
     return subprocess.check_output(args)
 
 
-def compare(importer, compiler, upstream=None):
-    selected = output(importer, "--function", CLASSIFIER, FIXTURE)
+def compare(fixture, importer, compiler, upstream=None):
+    selected = output(importer, "--function", CLASSIFIER, fixture)
     assert PORT.read_bytes().split(b"\n", 2)[2] == selected, "regenerate the Gitbox port helper"
     if upstream:
         source = upstream / "src/parquet_export.rs"
@@ -45,7 +45,7 @@ def compare(importer, compiler, upstream=None):
     for error in cases:
         arg = json.dumps(error, ensure_ascii=False)
         printed.append(f'    println!("{{}}", {CLASSIFIER}({arg}));')
-    program = FIXTURE.read_text() + """
+    program = fixture.read_text() + """
 fn in_range(n: u64) -> bool { !(n < 2 || n >= 0xff_ffu64) }
 fn literal() -> &'static str { r#"quotes " and slash \\"# }
 fn control() -> &'static str { "\\0\\x1b\\u{85}\\u{1f980}" }
@@ -129,4 +129,9 @@ if __name__ == "__main__":
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--upstream", type=Path)
     args = parser.parse_args()
-    compare(args.importer.resolve(), args.compiler.resolve(), args.upstream)
+    compiler = args.compiler.resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = Path(tmp) / "rust_import_gitbox.rs"
+        subprocess.run([compiler, "run", PROGRAMS / "import_source.rv", "--", compiler,
+                        PROGRAMS / "rust_import_gitbox.rv", fixture], check=True)
+        compare(fixture, args.importer.resolve(), compiler, args.upstream)

@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
 
+// Only the top-level bootstrap directory owns tracked Rust source.
+fn test_rust_source_boundary() -> result<unit> {
+    for name in ["main.rs", "examples/game.rs", "sdk/boot.rs", "bootstrap-old/boot.rs",
+                 "native/bootstrap/bridge.rs", "tests/interop/example.RS"] {
+        test.expect(rust_outside_bootstrap(name), name);
+    }
+    for name in ["bootstrap/seed.rs", "bootstrap/nested/seed.rs", "core/driver.rv",
+                 "docs/import.rs.md", "tests/programs/interop/rust_import_bytes.rv", ""] {
+        test.expect(!rust_outside_bootstrap(name), name);
+    }
+    ok(())
+}
+
 // Exclude submodule contents while requiring an introduction for every
 // tracked parent, including parents without directly tracked source files.
 fn test_tracked_directories() -> result<unit> {

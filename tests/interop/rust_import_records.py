@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-FIXTURE = ROOT / "tests/programs/interop/rust_import_records.rs"
+PROGRAMS = ROOT / "tests/programs/interop"
 PROVIDER = ("parse_provider_name", "default_token_env", "default_token_command")
 MAIN = '''
 fn threshold(policy: &ResearchPolicy) -> u64 {
@@ -59,19 +59,19 @@ def translated(importer, source, selections=()):
     return subprocess.check_output([importer, *options, source])
 
 
-def check(importer, driver, upstream):
+def check(fixture, importer, driver, upstream):
     port = ROOT / "ports/gitbox/provider.rv"
-    assert translated(importer, FIXTURE, PROVIDER) == port.read_bytes().split(b"\n", 2)[2]
+    assert translated(importer, fixture, PROVIDER) == port.read_bytes().split(b"\n", 2)[2]
     if upstream:
-        assert translated(importer, upstream / "src/app.rs", PROVIDER) == translated(importer, FIXTURE, PROVIDER)
+        assert translated(importer, upstream / "src/app.rs", PROVIDER) == translated(importer, fixture, PROVIDER)
         modules = [(upstream / "src" / name).read_text() for name in ("app.rs", "research.rs")]
-        for item in FIXTURE.read_text().split("\n", 2)[2].split("\n}\n"):
+        for item in fixture.read_text().split("\n", 2)[2].split("\n}\n"):
             if item.strip():
                 assert any(item.strip() + "\n}" in source for source in modules), item
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         source = work / "records.rs"
-        source.write_text(FIXTURE.read_text() + MAIN)
+        source.write_text(fixture.read_text() + MAIN)
         original = work / "original"
         app = work / "imported"
         subprocess.run(["rustc", "--edition=2021", "-A", "dead_code", source, "-o", original], check=True)
@@ -122,4 +122,9 @@ if __name__ == "__main__":
     parser.add_argument("compiler", type=Path)
     parser.add_argument("--upstream", type=Path)
     args = parser.parse_args()
-    check(args.importer.resolve(), args.compiler.resolve(), args.upstream)
+    compiler = args.compiler.resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = Path(tmp) / "rust_import_records.rs"
+        subprocess.run([compiler, "run", PROGRAMS / "import_source.rv", "--", compiler,
+                        PROGRAMS / "rust_import_records.rv", fixture], check=True)
+        check(fixture, args.importer.resolve(), compiler, args.upstream)

@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 
 TESTS = Path(__file__).resolve().parents[1]
-SOURCE = TESTS / "programs/interop/rust_import_paths.rs"
+PROGRAMS = TESTS / "programs/interop"
 PORT = TESTS.parent / "ports/gitbox/imported_export.rv"
 EXPORT = ["valid_snapshot_commit_id", "research_base_profile", "safe_path_component",
           "is_training_text", "is_git_lfs_pointer", "document_kind_for_path",
@@ -19,22 +19,22 @@ def selected(tool, source, names):
     return subprocess.check_output([tool, *(a for n in names for a in ("--function", n)), source])
 
 
-def run(tool, driver, upstream):
+def run(fixture, tool, driver, upstream):
     if upstream:
         parquet = upstream / "src/parquet_export.rs"
         shard = upstream / "src/parquet_shard.rs"
         for name in [*PATH_MODULE, "partial_path_for"]:
-            assert selected(tool, SOURCE, [name]) == selected(tool, parquet, [name]), name
+            assert selected(tool, fixture, [name]) == selected(tool, parquet, [name]), name
         manifest = selected(tool, upstream / "src/app.rs", ["export_manifest_path"])
         assert (PORT.parent / "export_manifest.rv").read_bytes().split(b"\n", 2)[2] == manifest
-        assert selected(tool, SOURCE, ["export_manifest_path"]) == manifest
-        assert selected(tool, SOURCE, ["parse_part_index"]) == selected(tool, shard, ["parse_part_index"])
+        assert selected(tool, fixture, ["export_manifest_path"]) == manifest
+        assert selected(tool, fixture, ["parse_part_index"]) == selected(tool, shard, ["parse_part_index"])
         assert selected(tool, parquet, EXPORT) == PORT.read_bytes().split(b"\n", 2)[2]
 
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         rs = d / "reference.rs"
-        rs.write_text(SOURCE.read_text() + '''
+        rs.write_text(fixture.read_text() + '''
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     let path = Path::new(&args[0]);
@@ -99,7 +99,7 @@ fn main() -> int {match check() {ok(code) {return code;} err(msg) {stderr(msg);r
         rejected = subprocess.run([tool, "--function", "label", tricky], capture_output=True)
         assert rejected.returncode and not rejected.stdout and b"ambiguous constant" in rejected.stderr, rejected
         subprocess.run(["rustc", "--edition=2021", rs, "-o", native], check=True)
-        subprocess.run([driver, "build", SOURCE, rv, "-o", imported], check=True)
+        subprocess.run([driver, "build", fixture, rv, "-o", imported], check=True)
         names = [b"part-00000.parquet", b"part-18446744073709551615.parquet",
                  b"part-18446744073709551616.parquet", b"part-001.parquet", b"part-0000x.parquet"]
         # path, usable parent (empty for an error), sidecar, base of the PID-suffixed partial
@@ -135,4 +135,9 @@ if __name__ == "__main__":
     parser.add_argument("driver",type=Path)
     parser.add_argument("--upstream",type=Path)
     args=parser.parse_args()
-    run(args.importer.resolve(),args.driver.resolve(),args.upstream)
+    compiler = args.driver.resolve()
+    with tempfile.TemporaryDirectory() as tmp:
+        fixture = Path(tmp) / "rust_import_paths.rs"
+        subprocess.run([compiler, "run", PROGRAMS / "import_source.rv", "--", compiler,
+                        PROGRAMS / "rust_import_paths.rv", fixture], check=True)
+        run(fixture, args.importer.resolve(), compiler, args.upstream)
