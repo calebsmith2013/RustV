@@ -13,10 +13,24 @@ fn _ref_prefix(bytes name) -> (bool,int) {
     (false,0)
 }
 
-// Direct file lookups accept HEAD and normal components under refs.
+// One-level names such as ORIG_HEAD live with the checkout. A lower-case
+// branch shorthand cannot select a top-level file. The standalone '@'
+// abbreviation is handled by the revision syntax before reference lookup.
+fn _pseudo_ref(text name) -> bool {
+    let length = utf8.byte_len(name);
+    if length==0 || length>=1024 || text_byte_at(name,0)==95 || text_byte_at(name,length-1)==95 {
+        return false;
+    }
+    for i in 0..length {
+        let c = text_byte_at(name,i);
+        if c!=95 && (c<65 || c>90) { return false; }
+    }
+    true
+}
+// Direct file lookups accept pseudorefs and normal components under refs.
 // Treat an unsupported spelling as a request for provider resolution.
 fn _ref_name(text name) -> bool {
-    if name=="HEAD" { return true; }
+    if _pseudo_ref(name) { return true; }
     if !utf8.starts_with(name,"refs/") || utf8.byte_len(name)>4096 || utf8.ends_with(name,".") ||
        text_contains(name,"..") || text_contains(name,"@{") || utf8.has_control(name) ||
        utf8.contains_any(name,[32,42,58,63,91,92,94,126]) { return false; }
@@ -55,7 +69,7 @@ fn _packed_refs(bytes data) -> result<map<text,_RefTarget>> {
         }
         let ok(pair) = utf8.split_once(row," ") else { return err("invalid packed reference"); };
         let name = pair[1];
-        if name=="HEAD" || !_ref_name(name) || is_some(map_get(ids,name)) || count>=32768 {
+        if !utf8.starts_with(name,"refs/") || !_ref_name(name) || is_some(map_get(ids,name)) || count>=32768 {
             return err("unsupported packed reference");
         }
         let id = _ref_oid(pair[0])?;
@@ -106,7 +120,7 @@ fn _resolve_ref(mut text name, mut fn(text,bool) -> result<option<bytes>> loose,
     let mut seen = set<text>();
     for depth in 0..6 {
         if !_ref_name(name) || !set_insert(seen,name) { return err("unsupported reference"); }
-        let local = name=="HEAD" || utf8.starts_with(name,"refs/bisect/") ||
+        let local = !utf8.starts_with(name,"refs/") || utf8.starts_with(name,"refs/bisect/") ||
                     utf8.starts_with(name,"refs/worktree/") || utf8.starts_with(name,"refs/rewritten/");
         let some(data) = loose(name,local)? else {
             let some(target) = packed(name)? else { return ok(none()); };

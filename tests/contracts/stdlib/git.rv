@@ -2603,7 +2603,7 @@ fn test_git_revision_plan() -> result<unit> {
         test.equal(plan.parents,[pos,1,1,1]);
         let some(root) = _revision_plan("HEAD^{tree}") else { return err("rejected tree"); };
         test.equal((root.commit,root.tree,root.parents),(false,true,list<int>()));
-        for invalid in ["","~","@",":a","a:x","x y","a..b","x@{0}","x^{}x","x^{",
+        for invalid in ["","~","@^",":a","a:x","x y","a..b","x@{0}","x^{}x","x^{",
                         "a^{blob}","b^/","c^{tree}~","a^{tree}^{commit}","a~4000~100","x^99999"] {
             test.expect(is_none(_revision_plan(invalid)),"unexpected direct revision "+invalid);
         }
@@ -2623,7 +2623,7 @@ fn test_git_revision_names() -> result<unit> {
             ok(none())
         },short);
         test.equal(target,some(id));
-        test.equal(tried,[name,"refs/"+name,"refs/tags/"+name,"refs/heads/"+name,
+        test.equal(tried,["refs/"+name,"refs/tags/"+name,"refs/heads/"+name,
             "refs/remotes/"+name,"refs/remotes/"+name+"/HEAD"]);
         test.equal(_revision_base(encoding.hex(id),|key| err("unexpected lookup"),short),some(id));
         test.equal(_revision_base(name,|key| {
@@ -3471,6 +3471,35 @@ fn test_git_zlib_windows() -> result<unit> {
         for frame in [hex"881c030000000001",hex"0706030000000001",hex"7820030000000001"] {
             test.expect(!_git_zlib_header(frame),"unsupported zlib header");
         }
+        ok(())
+    })
+}
+
+fn test_git_checkout_references() -> result<unit> {
+    trials(|n| {
+        let label = "main-"+int_text(n);
+        let some(plan) = _revision_plan("@") else { return err("HEAD alias"); };
+        test.equal(plan.name,"HEAD");
+        test.equal(_revision_directory("@:src",|name| some(b"root"),
+            |id,i,j| some((b"child",true))),none::<bytes>());
+        for key in ["HEAD","MERGE_HEAD","CHERRY_PICK_HEAD","AUTO_MERGE","A","A__B"] {
+            test.expect(_pseudo_ref(key),"checkout name "+key);
+            test.equal(_revision_refs(key)[0],key);
+        }
+        for bad in ["","_HEAD","HEAD_","head","A1","HEAD~","A/B","@","Aé",text.repeat("A",1024)] {
+            test.expect(!_pseudo_ref(bad),"invalid checkout name "+bad);
+        }
+        test.equal(_revision_refs(label)[0],"refs/"+label);
+        test.equal(_revision_refs("refs/heads/"+label)[0],"refs/heads/"+label);
+        let id = encoding.bytes(text.repeat("x",20));
+        let result = _resolve_ref("ORIG_HEAD",|name,local| {
+            if local && name=="ORIG_HEAD" { return ok(some(encoding.bytes("ref: refs/heads/"+label+"\n"))); }
+            if !local && name=="refs/heads/"+label { return ok(some(encoding.bytes(encoding.hex(id)))); }
+            err("unexpected file")
+        },|name| err("unexpected packed name"));
+        test.equal(result,ok(some(("refs/heads/"+label,_RefTarget(id,none())))));
+        let invalid = encoding.bytes(encoding.hex(id)+" ORIG_HEAD\n");
+        test.expect(is_err(_packed_refs(invalid)),"expected only namespaced packed refs");
         ok(())
     })
 }

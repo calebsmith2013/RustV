@@ -12,6 +12,7 @@ struct _RevisionPlan(text name, bool commit, bool tree, list<int> parents);
 fn _revision_plan(text expression) -> option<_RevisionPlan> {
     let end = utf8.byte_len(expression);
     if end==0 || end>4096 { return none(); }
+    if expression=="@" { return some(_RevisionPlan("HEAD",false,false,[])); }
     let data = encoding.bytes(expression);
     let mut at = 0;
     while at<end {
@@ -108,6 +109,15 @@ fn _abbreviated_id(text dir, bytes low, bytes high, int stores,
     found
 }
 
+// Try a possible top-level reference before expanding a shorthand.
+// An ordinary branch name cannot denote a file alongside HEAD.
+fn _revision_refs(text name) -> list<text> {
+    let expanded = ["refs/"+name,"refs/tags/"+name,"refs/heads/"+name,
+                    "refs/remotes/"+name,"refs/remotes/"+name+"/HEAD"];
+    if _pseudo_ref(name) || text_contains(name,"/") { return [name,..expanded]; }
+    expanded
+}
+
 // Exact IDs precede names. Look up a short name in Git's namespace
 // order. An inaccessible ref must never be silently shadowed by another.
 fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
@@ -115,8 +125,7 @@ fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
     if utf8.byte_len(name)==40 {
         if let ok(id) = encoding.unhex(name) { return some(id); }
     }
-    for key in [name,"refs/"+name,"refs/tags/"+name,"refs/heads/"+name,
-                "refs/remotes/"+name,"refs/remotes/"+name+"/HEAD"] {
+    for key in _revision_refs(name) {
         let ok(found) = lookup(key) else { return none(); };
         if is_some(found) { return found; }
     }
@@ -154,7 +163,8 @@ fn _revision_directory(text expression, fn(text) -> option<bytes> root,
                        fn(bytes,int,int) -> option<(bytes,bool)> find) -> option<bytes> {
     if utf8.byte_len(expression)>4096 { return none(); }
     let ok(parts) = utf8.split_once(expression,":") else { return root(expression); };
-    if parts[0]=="" { return none(); }
+    // The provider treats @ as HEAD only when it is the whole input.
+    if parts[0]=="" || parts[0]=="@" { return none(); }
     let tree = root(parts[0])?;
     let path = parts[1];
     if path=="" { return some(tree); }

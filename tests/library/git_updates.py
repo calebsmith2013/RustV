@@ -181,6 +181,18 @@ def exercise(app, work):
         return subprocess.check_output([app, "read", revision, name, str(limit)],
                                        cwd=objects, env=env, timeout=30)
 
+    # Pseudorefs belong to the checkout. A valid top-level name
+    # precedes the same spelling in the branch namespace.
+    git(objects, "branch", "ORIG_HEAD", tip)
+    orig = objects / ".git/ORIG_HEAD"
+    orig.write_bytes((seed + "\n").encode("ascii"))
+    assert read("@", "dir/é 7") == b"=plain"
+    assert read("ORIG_HEAD", "dir/é 7") == b"-"
+    assert read("refs/heads/ORIG_HEAD", "dir/é 7") == b"=plain"
+    orig.unlink()
+    assert read("ORIG_HEAD", "dir/é 7") == b"=plain"
+    git(objects, "branch", "-D", "ORIG_HEAD")
+
     # A packed commit, a tree and a loose annotated tag. Odd nibble
     # counts and uppercase spellings must preserve the same selection.
     tag = git(objects, "rev-parse", "release")
