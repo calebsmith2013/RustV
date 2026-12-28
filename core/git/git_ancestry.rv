@@ -105,3 +105,40 @@ fn _commit_distance(bytes left, bytes right, fn(bytes) -> result<list<bytes>> re
     }
     ok((ahead,behind))
 }
+
+// A local history is covered exactly when every branch and peeled tag
+// tip is reachable from a remote-tracking tip. Visit each remote commit
+// once, and stop as soon as all required IDs have been seen.
+fn _has_unpublished(list<(bytes,bool)> tips, fn(bytes) -> result<list<bytes>> read)
+        -> result<bool> {
+    let mut missing = set<bytes>();
+    let mut seen = set<bytes>();
+    let mut pending = list<bytes>();
+    for (id,remote) in tips {
+        if remote {
+            set_remove(missing,id);
+            if set_insert(seen,id) { push(pending,id); }
+        } else if !set_contains(seen,id) {
+            set_insert(missing,id);
+        }
+    }
+    if set_len(missing)==0 { return ok(false); }
+    if list_len(pending)==0 { return ok(true); }
+    // Avoid walking an entire stale remote branch when a single local
+    // tip is just a few commits ahead of it.
+    if set_len(missing)==1 && list_len(pending)==1 {
+        let (ahead,behind) = _commit_distance(set_values(missing)[0],pending[0],read)?;
+        return ok(ahead!=0);
+    }
+    let mut cursor = 0;
+    while cursor<list_len(pending) {
+        let id = pending[cursor];
+        cursor+=1;
+        for parent in read(id)? {
+            if !set_insert(seen,parent) { continue; }
+            if set_remove(missing,parent) && set_len(missing)==0 { return ok(false); }
+            push(pending,parent);
+        }
+    }
+    ok(true)
+}

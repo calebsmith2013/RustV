@@ -110,7 +110,7 @@ pub fn rv_status_report(PathBuf root, int limit) -> TaskFuture<result<StatusRepo
 // Classify ASCII namespaces before peeling. Lossy display cannot change a
 // namespace, and the original reference supplies the object ID.
 fn local_history(&Repository repo) -> result<bool, Error> {
-    let mut walk = repo.revwalk()?;
+    let mut tips = Vec::new();
     for item in repo.references()? {
         let reference = item?;
         let name = super::driver::lossy(reference.name_bytes());
@@ -119,13 +119,14 @@ fn local_history(&Repository repo) -> result<bool, Error> {
         let tip = reference.peel_to_commit().map_err(|error| Error::new(format!(
             "refusing cleanup because a Git reference cannot be verified as a commit: {error}"
         )))?.id;
-        walk.tip(tip, remote)?;
+        tips.push((std::sync::Arc::from(tip.as_bytes()), remote));
     }
-    walk.has_local()
+    rustv::rv__has_unpublished(rustv::RvList::from_vec(tips), |id| repo.parents(&id))
+        .map_err(Error::new)
 }
 
 // Present a read-only view to the storage package. Only the SDK adapter
-// depends on the underlying repository, status and revision-walk types.
+// depends on the underlying repository, status and commit handles.
 #[doc(hidden)]
 pub fn verify_export(
     &std::path::Path path, &str chosen, &str alternate, option<&str> expected,

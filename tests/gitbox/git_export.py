@@ -73,6 +73,26 @@ def check(driver, work):
     expect("not reachable")
     git("update-ref", "refs/remotes/peer/side", tip)
     expect("eligible")
+    # Neither remote main nor a tag covers another local branch by itself.
+    # Preserve a branch until its tip is published, even when the other
+    # local tips are ancestors of remote-tracking references.
+    git("switch", "-q", "-c", "topic", tip)
+    git("commit", "--allow-empty", "-qm", "topic")
+    topic = git("rev-parse", "HEAD")
+    git("commit", "--allow-empty", "-qm", "later")
+    later = git("rev-parse", "HEAD")
+    git("switch", "-q", "main")
+    git("branch", "-f", "topic", topic)
+    expect("not reachable")
+    git("update-ref", "refs/remotes/second/later", later)
+    expect("eligible")
+    git("update-ref", "-d", "refs/remotes/peer/side")
+    expect("eligible")
+    git("update-ref", "-d", "refs/remotes/second/later")
+    expect("not reachable")
+    git("update-ref", "refs/remotes/peer/side", later)
+    git("gc", "--quiet")
+    expect("eligible")
     assert git("rev-parse", "HEAD") == base and not git("status", "--porcelain")
     print(driver.name, "checked ignored files, private refs, annotated tags, stashes and reachability")
 

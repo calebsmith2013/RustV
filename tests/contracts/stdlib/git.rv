@@ -1655,6 +1655,39 @@ fn test_clone_retry_reports() -> result<unit> {
 
 // An export may only be removed from its original, unmodified checkout.
 // Test every early refusal and propagate failures without opening later probes.
+fn test_publication_coverage() -> result<unit> {
+    let no_read = |id| err("unexpected parent read");
+    test.equal(_has_unpublished([],no_read),ok(false));
+    test.equal(_has_unpublished([(b"branch",false)],no_read),ok(true));
+    for direct in [[(b"same",true),(b"same",false)],[(b"same",false),(b"same",true)]] {
+        test.equal(_has_unpublished(direct,no_read),ok(false));
+    }
+    let partial = [(b"unknown",false),(b"peer",true),(b"other",true)];
+    test.equal(_has_unpublished(partial,|id| err("missing commit")),err("missing commit"));
+    trials(|n| {
+        let tip = if n%2==0 { b"known" } else { b"private" };
+        let mut tips = [(b"first",true),(b"first",true),(b"main",false),
+                        (b"tag",false),(b"tag",false),(b"second",true),(tip,false)];
+        if n%3==0 { push(tips,(b"main",true)); }
+        let shared: task.Slot<int> = task.slot();
+        let local = _has_unpublished(tips,|id| {
+            if id==b"first" { return ok([b"main",b"shared"]); }
+            if id==b"second" { return ok([b"tag",b"shared"]); }
+            if id==b"shared" {
+                test.expect(task.slot_publish(shared,0,1),"revisited a shared ancestor");
+                return ok([b"known"]);
+            }
+            if id==b"known" && n%2==0 { return err("read beyond the final published tip"); }
+            ok([])
+        })?;
+        test.equal(local,n%2!=0);
+        test.equal(task.slot_read(shared).revision,1);
+        test.equal(_has_unpublished([(b"main",false),(b"first",true)],
+            |id| if id==b"first" { ok([b"main"]) } else { ok([]) })?,false);
+        ok(())
+    })
+}
+
 fn test_git_export_checks() -> result<unit> {
     trials(|n| {
         let origin = "repo-"+int_text(n);

@@ -2,7 +2,6 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Reference iteration, graph queries and updates against one live repository.
 pub(super) type References<'r> = Handle<'r, ffi::git_reference_iterator>;
-pub(super) type Walk<'r> = Handle<'r, ffi::git_revwalk>;
 pub(super) type Transaction<'r> = Handle<'r, ffi::git_transaction>;
 pub(super) type Config<'r> = Handle<'r, ffi::git_config>;
 
@@ -78,11 +77,6 @@ impl Repository {
     pub(super) fn graph_ahead_behind(&self, Oid local, Oid upstream) -> result<(int, int), Error> {
         rustv::rv__commit_distance(Arc::from(local.as_bytes()), Arc::from(upstream.as_bytes()),
             |key| self.parents(&key)).map_err(Error::new)
-    }
-
-    // Compare all local tips with the remote histories in a single walk.
-    pub(super) fn revwalk(&self) -> result<Walk<'_>, Error> {
-        unsafe { owned(ffi::git_revwalk_free, |out| ffi::git_revwalk_new(out, self.raw)) }
     }
 
     // Obtain the repository's effective configuration for status reporting.
@@ -172,24 +166,6 @@ impl<'r> Reference<'r> {
     // Resolve the current tracking branch, including after a fetch.
     pub(super) fn upstream(&self) -> result<Reference<'r>, Error> {
         unsafe { owned(ffi::git_reference_free, |out| ffi::git_branch_upstream(out, self.raw)) }
-    }
-}
-
-impl Walk<'_> {
-    // Include a local history or subtract a known remote history.
-    pub(super) fn tip(&mut self, Oid id, bool remote) -> result<(), Error> {
-        let action = if remote { ffi::git_revwalk_hide } else { ffi::git_revwalk_push };
-        check(unsafe { action(self.raw, &id.raw()) })?;
-        ok(())
-    }
-
-    // One remaining commit is sufficient to reject cleanup.
-    pub(super) fn has_local(&mut self) -> result<bool, Error> {
-        let mut out = std::mem::MaybeUninit::uninit();
-        let rc = unsafe { ffi::git_revwalk_next(out.as_mut_ptr(), self.raw) };
-        if rc == ffi::GIT_ITEROVER as c_int { return ok(false); }
-        check(rc)?;
-        ok(true)
     }
 }
 
