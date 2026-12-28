@@ -273,3 +273,119 @@ fn test_mutated_utf8() -> result<unit> {
         fuzz_bytes(bytes.concat(edges,raw),n,|data| check_utf8_edit(data))
     })
 }
+
+fn test_bytes_octet_edges() -> result<unit> {
+    trials(|n| {
+        let len = n%33;
+        let fill = if n%2==0 { 0 } else { 255 };
+        let final_byte = 255-fill;
+        let mut octets = [for i in 0..len { fill }];
+        push(octets,final_byte);
+        let some(raw) = bytes.from_octets(octets) else { return err("octet endpoints"); };
+        for start in [0,len/2,len,len+1,n,MAX_INT] {
+            let last = if start<=len { some(len) } else { none() };
+            let first = if start<len { some(start) } else { none() };
+            test.equal(bytes.find_byte(raw,start,final_byte),last);
+            test.equal(bytes.find_not(raw,start,fill),last);
+            test.equal(bytes.find_byte(raw,start,fill),first);
+            test.equal(bytes.find_not(raw,start,final_byte),first);
+            for invalid in [256,MAX_INT] {
+                test.equal(bytes.find_byte(raw,start,invalid),none());
+                test.equal(bytes.find_not(raw,start,invalid),none());
+            }
+        }
+        for candidate in [0,255,256,n,MAX_INT] {
+            let found = candidate==final_byte || (len>0 && candidate==fill);
+            test.equal(bytes.contains(raw,candidate),found);
+            test.equal(bytes.option_in_set(some(candidate),raw),found);
+        }
+        test.expect(!bytes.option_in_set(none(),raw),"absent byte");
+        let some(only) = bytes.from_octets([final_byte]) else { return err("byte set"); };
+        test.equal(bytes.all_in_set(raw,only),len==0);
+        test.expect(bytes.contains_any(raw,only),"last byte rejected");
+        test.expect(bytes.all_in_set(raw,hex"00ff") && bytes.all_in_set(b"",b""),"closed byte range");
+        test.expect(!bytes.contains_any(raw,b"") && !bytes.all_in_set(raw,b""),"empty byte set");
+        ok(())
+    })
+}
+
+fn test_bytes_separator_edges() -> result<unit> {
+    trials(|n| {
+        let size = n%35;
+        let value = draw(n,2)%256;
+        let some(raw) = bytes.from_octets([for i in 0..size { value }]) else { return err("input"); };
+        for width in [0,1,size/2,size,size+1] {
+            let some(sep) = bytes.from_octets([for i in 0..width { value }]) else { return err("separator"); };
+            let fits = width<=size;
+            let left = if fits { some(0) } else { none() };
+            let right = if fits { some(size-width) } else { none() };
+            test.equal(bytes.find(raw,sep),left);
+            test.equal(bytes.rfind(raw,sep),right);
+            test.equal(bytes.starts_with(raw,sep),fits);
+            test.equal(bytes.ends_with(raw,sep),fits);
+            if width>0 { test.equal(bytes.contains_window(raw,width,sep),fits); }
+            test.expect(!bytes.contains_window(raw,MAX_INT,sep),"mismatched maximum width");
+            let rest = if fits { some(raw[..size-width]) } else { none() };
+            test.equal(bytes.strip_prefix(raw,sep),rest);
+            test.equal(bytes.strip_suffix(raw,sep),rest);
+            let first = bytes.split_once(raw,sep);
+            let last = bytes.rsplit_once(raw,sep);
+            test.equal(is_some(first),fits);
+            test.equal(is_some(last),fits);
+            if let some(pair) = first { test.equal((pair.first,some(pair.second)),(b"",rest)); }
+            if let some(pair) = last { test.equal((some(pair.first),pair.second),(rest,b"")); }
+        }
+        ok(())
+    })
+}
+
+fn test_bytes_iterator_limits() -> result<unit> {
+    trials(|n| {
+        let size = n%65;
+        let raw = sample_bytes(n,size);
+        for width in [1,8,1+size/2,size+1,MAX_INT] {
+            let pieces = bytes.chunks(raw,width);
+            let exact = bytes.chunks_exact(raw,width);
+            let windows = bytes.windows(raw,width);
+            let mut expected = list<bytes>();
+            let mut whole = list<bytes>();
+            let mut sliding = list<bytes>();
+            for i in 0..size {
+                if width<=size-i { push(sliding,raw[i..i+width]); }
+                if i%width==0 {
+                    if width<=size-i {
+                        push(whole,raw[i..i+width]);
+                        push(expected,raw[i..i+width]);
+                    } else { push(expected,raw[i..]); }
+                }
+            }
+            // A second traversal must start at the original offset.
+            for pass in 0..2 {
+                test.equal([for part in pieces { part }],expected);
+                test.equal([for part in exact { part }],whole);
+                test.equal([for part in windows { part }],sliding);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_bytes_line_limits() -> result<unit> {
+    trials(|n| {
+        let tail = if n%2==0 { b"last\r" } else { b"last\r\n" };
+        let pieces = [b"\n",b"\r\n",b"ab\n",b"\0\r\r\n",tail];
+        let clean = [b"",b"",b"ab",b"\0\r",if n%2==0 { b"last\r" } else { b"last" }];
+        let data = bytes.join(pieces,b"");
+        for last in [0,1,4,5,6,n,MAX_INT] {
+            let prefix = [for i,line in pieces if i<last { line }];
+            test.equal(bytes.first_lines(data,last),prefix);
+            test.equal([for line in bytes.iter_first_lines(data,last) { line }],prefix);
+            for first in [0,1,2,5,6,n,MAX_INT] {
+                let lines = [for i,line in clean if first>0 && first<=i+1 && i+1<=last { line }];
+                test.equal(bytes.line_range(data,first,last),lines);
+                test.equal([for line in bytes.iter_line_range(data,first,last) { line }],lines);
+            }
+        }
+        ok(())
+    })
+}

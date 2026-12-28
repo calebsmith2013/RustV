@@ -1602,6 +1602,12 @@ build/contracts/test-lab --verify-checks stdlib.autodiff stdlib.matrix \
     stdlib.transformer build/contracts/models.json
 ```
 
+Run `python3 tools/contracts.py stdlib.matrix --stage 2 --cases 256 --seed 2029137`
+to check the last element of each row and column, invalid dimensions,
+permutation errors and singular systems. The [power test](../tests/contracts/stdlib/matrix.rv)
+uses a matrix that swaps two coordinates. Its powers alternate exactly
+between the identity and the swap, even at the largest exponent.
+
 Run `python3 tools/contracts.py stdlib.tensor --cases 2048` for generated
 tensor checks. The [tests](../tests/contracts/stdlib/tensor.rv) compare
 batched products with individual dot products, check image borders and
@@ -1762,6 +1768,12 @@ check that a multiplication overflow prevents the next division.
 python3 tools/contracts.py compiler.scanner language.mutations stdlib.bytes stdlib.encoding --stage 2 --seed 8734546178 --from-draw 4294966890 --cases 4096 --timeout 900
 python3 tools/contracts.py stdlib.bytes --stage 2 --replay 18446744073709551615
 ```
+
+Use `python3 tools/contracts.py stdlib.bytes --stage 2 --from-input 0 --cases 65`
+to cover every input length from zero to 64 in the [iterator tests](../tests/contracts/stdlib/bytes.rv).
+They traverse each window and chunk sequence twice. Other cases check
+overlaps, empty separators and one-based line ranges, including a final
+carriage return with and without a newline.
 
 Inside a `trials` callback, call `fuzz_bytes(original,n,|data| check(data))`.
 The [RustV helper](../tests/contracts/support.rv) inserts a delimiter,

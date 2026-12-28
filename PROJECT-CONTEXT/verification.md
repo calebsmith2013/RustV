@@ -464,6 +464,11 @@ and 128 MiB, then check the next write. Generated sequences compare each
 writer snapshot with a flat list. Preserve the emitted call checks for
 byte literals, repeated reads and local error propagation.
 
+Run `python3 tools/contracts.py stdlib.bytes stdlib.matrix --stage 2 --from-input 0 --cases 70 --sdk-coverage --timeout 1500`.
+Keep iterator expectations independent of the slicing helpers under test.
+For matrix powers use the parity of the input
+as the reference so precision and iteration limits cannot mask an error.
+
 Run `python3 tools/contracts.py stdlib.matrix --seed 123456 --cases 4096`
 and `python3 tests/stages/matrix.py`. Replay input `0` uses the smallest subnormal.
 Two equal entries previously produced a direction of length √2 and a fit

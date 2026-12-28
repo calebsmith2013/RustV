@@ -200,3 +200,99 @@ fn test_matrix_storage_and_output_bounds() -> result<unit> {
         ok(())
     })
 }
+
+fn test_matrix_edge_cells() -> result<unit> {
+    trials(|n| {
+        let size = 2+n%9;
+        let values = [for i in 0..size { math.real(i+1) }];
+        let horizontal = m.from_rows([values])?;
+        let vertical = m.from_rows([for x in values { [x] }])?;
+        test.expect(m.valid(horizontal) && m.valid(vertical),"single row and column");
+        test.equal(m.rows(horizontal)?,[values]);
+        test.equal(m.rows(vertical)?,[for x in values { [x] }]);
+        test.equal(m.transpose(horizontal)?,vertical);
+        test.equal(m.transpose(vertical)?,horizontal);
+        test.equal(m.get(horizontal,0,size-1),some(math.real(size)));
+        test.equal(m.get(vertical,size-1,0),some(math.real(size)));
+        test.equal(m.row(vertical,size-1),some([math.real(size)]));
+        test.equal(m.column(horizontal,size-1),some([math.real(size)]));
+        for index in [size,size+1,MAX_INT] {
+            test.equal(m.get(horizontal,0,index),none());
+            test.equal(m.get(vertical,index,0),none());
+            test.equal(m.row(vertical,index),none());
+            test.equal(m.column(horizontal,index),none());
+        }
+        // The two valid matrices have equal storage lengths but incompatible shapes.
+        test.expect(is_err(m.add(horizontal,vertical)) && is_err(m.subtract(vertical,horizontal)),
+                    "combined unlike dimensions");
+        test.expect(is_err(m.multiply(horizontal,horizontal)) && is_err(m.multiply(vertical,vertical)),
+                    "inner dimension mismatch");
+        let short = values[..size-1];
+        test.expect(is_err(m.from_rows([values,short])) && is_err(m.transform(horizontal,short)),
+                    "short last row or column vector");
+        test.expect(is_err(m.dot(values,short)) && is_err(m.outer([],values)) &&
+                    is_err(m.outer(values,[])),"vector shapes");
+        test.equal(m.dot([],[])?,0f64);
+        let expected = [for x in values { [for y in values { x*y }] }];
+        test.equal(m.rows(m.outer(values,values)?)?,expected);
+        test.equal(m.rows(m.multiply(vertical,horizontal)?)?,expected);
+        test.equal(m.transform(vertical,[2f64])?,[for x in values { 2f64*x }]);
+        test.equal(m.scale(horizontal,2f64)?,m.add(horizontal,horizontal)?);
+        test.equal(m.subtract(vertical,vertical)?,m.zeros(size,1)?);
+        ok(())
+    })
+}
+
+fn test_matrix_lu_permutation_limits() -> result<unit> {
+    trials(|n| {
+        let size = 2+n%7;
+        let id = m.identity(size)?;
+        let rhs = [for i in 0..size { math.real(i+1) }];
+        let order = [for i in 0..size { i }];
+        let mut reversed = order;
+        list_reverse(reversed);
+        let factor = m.LU(id,reversed,(size/2)%2==1);
+        test.equal(m.solve_lu(factor,rhs)?,[for i in 0..size { math.real(size-i) }]);
+        for bad in [0,size,MAX_INT] {
+            let mut corrupt = order;
+            corrupt[size-1] = bad;
+            test.equal(m.solve_lu(m.LU(id,corrupt,false),rhs),err("invalid LU permutation"));
+        }
+        test.equal(m.solve_lu(m.LU(id,order[..size-1],false),rhs),err("invalid LU shape"));
+        let short = rhs[..size-1];
+        for target in [short,[1f64;size+1]] {
+            test.equal(m.solve_lu(factor,target),err("right side length must match the matrix rows"));
+            test.equal(m.solve(id,target),err("right side length must match the matrix rows"));
+        }
+        let mut diagonal = [1f64;size];
+        diagonal[draw(n,1)%size] = 0f64;
+        let singular = m.diagonal(diagonal)?;
+        test.expect(is_none(m.lu(singular)?),"zero pivot accepted");
+        test.equal(m.determinant(singular)?,0f64);
+        test.equal(m.inverse(singular),err("singular matrix"));
+        test.equal(m.solve(singular,rhs),err("singular matrix"));
+        test.equal(m.solve(id,rhs)?,rhs);
+        ok(())
+    })
+}
+
+fn test_matrix_power_limits() -> result<unit> {
+    trials(|n| {
+        test.equal(m.zeros(0,n),err("matrix dimensions must be positive"));
+        test.equal(m.zeros(MAX_INT,2),err("matrix dimensions overflow"));
+        test.equal(m.identity(1<<32),err("matrix dimensions overflow"));
+        test.expect(is_err(m.diagonal([])),"empty diagonal");
+        let swap = m.from_rows([[0f64,1f64],[1f64,0f64]])?;
+        let id = m.identity(2)?;
+        test.equal(id,m.diagonal([1f64,1f64])?);
+        test.equal(m.inverse(swap)?,swap);
+        test.equal(m.determinant(swap)?,-1f64);
+        // A two-cycle gives an exact oracle even at the largest exponent.
+        for power in [0,n,MAX_INT] {
+            test.equal(m.power(swap,power)?,if power%2==0 { id } else { swap });
+        }
+        test.expect(is_err(m.power(m.zeros(1,2)?,0)),"non-square zero power");
+        test.expect(is_err(m.scale(id,math.from_bits64(0x7ff0000000000000))),"infinite factor");
+        ok(())
+    })
+}
