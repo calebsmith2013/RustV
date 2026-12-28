@@ -106,9 +106,35 @@ impl Types {
     }
 }
 
+// Give RustV stable indices into the borrowed shapes. Store only
+// references to the original declarations, never copies of subtrees.
+#[cfg(rv_scanner)]
+pub(super) fn instance_slots(shape: &Shape, source: Id, graph: &Graph, count: usize) -> Vec<Id> {
+    use super::super::scanner::{rv_receiver_slots, rv_ReceiverPart as Part, RvList};
+    let mut nodes = vec![shape];
+    rv_receiver_slots(count as u64, source, |node, id| match nodes[node as usize] {
+        Shape::Parameter(index) => Part::v_Variable(*index as u64),
+        Shape::Named(_, args) | Shape::Composite(_, args) => {
+            let Some((_, fields)) = graph.parts(id) else { return Part::v_Leaf; };
+            let first = nodes.len();
+            nodes.extend(args);
+            Part::v_Children(first as u64, args.len() as u64, RvList::new(fields.to_vec()))
+        }
+        _ => Part::v_Leaf,
+    }).into_vec()
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn instance_slots(shape: &Shape, source: Id, graph: &Graph, count: usize) -> Vec<Id> {
+    let mut slots = vec![UNKNOWN; count];
+    match_slots(shape, source, graph, &mut slots);
+    slots
+}
+
 // Find how the implementation names its parameters, including reordered
 // arguments and parameters nested inside a type on the receiver.
-pub(super) fn match_slots(shape: &Shape, id: Id, graph: &Graph, slots: &mut [Id]) {
+#[cfg(not(rv_scanner))]
+fn match_slots(shape: &Shape, id: Id, graph: &Graph, slots: &mut [Id]) {
     match shape {
         Shape::Parameter(i) => {
             if let Some(slot) = slots.get_mut(*i) {
@@ -127,6 +153,42 @@ pub(super) fn match_slots(shape: &Shape, id: Id, graph: &Graph, slots: &mut [Id]
 }
 
 impl Model {
+    #[cfg(rv_scanner)]
+    pub(super) fn apply_traits(
+        &self, graph: &mut Graph, site: Option<usize>, uses: &[Application], slots: &[Id],
+    ) {
+        use super::super::scanner::{rv_apply_trait_slots, rv_AppliedTrait, rv_TraitStep as Step, RvList};
+        if uses.is_empty() { return; }
+        let plans = uses.iter().map(|bound| rv_AppliedTrait {
+            p_slot: bound.slot as u64,
+            p_name: bound.name.clone(),
+            p_members: RvList::new(bound.associated.iter().map(|(name, _)| name.clone()).collect()),
+            p_arguments: bound.args.len() as u64,
+        }).collect();
+        rv_apply_trait_slots(RvList::new(slots.to_vec()), RvList::new(plans), site.is_some(), |step| {
+            match step {
+                Step::v_MemberShape(i, j) => uses[i as usize].associated[j as usize].1.instance(graph, self, slots),
+                Step::v_ArgumentShape(i, j) => uses[i as usize].args[j as usize].instance(graph, self, slots),
+                Step::v_Project(receiver, name) => self.associated_type(graph, site.unwrap(), receiver, &name),
+                Step::v_Argument(receiver, name, index) =>
+                    graph.trait_argument(site.unwrap(), receiver, &name, index as usize),
+                Step::v_BindMember(receiver, name, id) => {
+                    graph.associated.insert((receiver, name), id);
+                    UNKNOWN
+                }
+                Step::v_BindArguments(receiver, name, ids) => {
+                    graph.arguments.insert((receiver, name), ids.into_vec());
+                    UNKNOWN
+                }
+                Step::v_Expect(expected, actual) => {
+                    graph.expect(site.unwrap(), expected, actual);
+                    UNKNOWN
+                }
+            }
+        });
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn apply_traits(
         &self,
         graph: &mut Graph,
@@ -183,8 +245,7 @@ impl Model {
                 else {
                     return UNKNOWN;
                 };
-                let mut slots = vec![UNKNOWN; instance.parameters];
-                match_slots(&instance.target, source, graph, &mut slots);
+                let slots = instance_slots(&instance.target, source, graph, instance.parameters);
                 instance
                     .args
                     .get(*i)

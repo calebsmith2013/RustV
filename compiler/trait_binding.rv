@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The compiler's type graph owns each ID. A receiver can nest or
+// reorder the type parameters of the implementation it selects.
+eq enum ReceiverPart { Leaf, Variable(int), Children(int,int,list<int>) }
+
+// Walk the declared receiver and its observed type together. Zip only
+// paired children. Visit them left to right so a repeated variable
+// keeps the last matching ID, as in declaration order.
+fn receiver_slots(int count, int source, mut fn(int,int) -> ReceiverPart inspect) -> list<int> {
+    let mut slots = [for i in 0..count { 0 }];
+    let mut work = [(0,source)];
+    while let some((node,id)) = list_pop(work) {
+        match inspect(node,id) {
+            ReceiverPart::Leaf {}
+            ReceiverPart::Variable(slot) {
+                if slot<count { slots[slot]=id; }
+            }
+            ReceiverPart::Children(first,arity,fields) {
+                let mut size = list_len(fields);
+                if size>arity { size=arity; }
+                while size!=0 {
+                    size-=1;
+                    push(work,(first+size,fields[size]));
+                }
+            }
+        }
+    }
+    slots
+}
+
+// Associated types in a declaration are bindings. At a call, resolve
+// each projection against the actual receiver and check the result.
+struct AppliedTrait(int slot, text name, list<text> members, int arguments);
+eq enum TraitStep {
+    MemberShape(int,int), BindMember(int,text,int), Project(int,text),
+    ArgumentShape(int,int), BindArguments(int,text,list<int>),
+    Argument(int,text,int), Expect(int,int)
+}
+
+// Complete member projections before expanding the argument types.
+// Resolve every expected argument before consuming the caller's slots.
+// This order determines which requirement produces the first error.
+fn apply_trait_slots(list<int> slots, list<AppliedTrait> uses, bool call,
+                     mut fn(TraitStep) -> int graph) {
+    for i in 0..list_len(uses) {
+        let bound = uses[i];
+        if bound.slot>=list_len(slots) { continue; }
+        let receiver = slots[bound.slot];
+        for j in 0..list_len(bound.members) {
+            let name = bound.members[j];
+            let expected = graph(TraitStep::MemberShape(i,j));
+            if call {
+                let actual = graph(TraitStep::Project(receiver,name));
+                graph(TraitStep::Expect(expected,actual));
+            } else { graph(TraitStep::BindMember(receiver,name,expected)); }
+        }
+        let mut arguments = list<int>();
+        for j in 0..bound.arguments { push(arguments,graph(TraitStep::ArgumentShape(i,j))); }
+        if call {
+            for j in 0..bound.arguments {
+                let provided = graph(TraitStep::Argument(receiver,bound.name,j));
+                graph(TraitStep::Expect(arguments[j],provided));
+            }
+        } else { graph(TraitStep::BindArguments(receiver,bound.name,arguments)); }
+    }
+}

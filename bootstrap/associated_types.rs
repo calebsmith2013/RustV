@@ -185,8 +185,7 @@ impl Model {
         if candidates.next().is_some() {
             return UNKNOWN;
         }
-        let mut slots = vec![UNKNOWN; data.parameters];
-        super::trait_types::match_slots(&data.target, source, graph, &mut slots);
+        let slots = super::trait_types::instance_slots(&data.target, source, graph, data.parameters);
         // Guard recursive requests and share repeated projections.
         graph.associated.insert(key.clone(), UNKNOWN);
         let ty = shape.instance(graph, self, &slots);

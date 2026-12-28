@@ -2520,3 +2520,5 @@ Integrity	compiler.contract_types	test_contract_problem	compiler.contract_proble
 Integrity	compiler.signature_binding	test_signature_slots	compiler.dimension_bounds compiler.parameter_bounds compiler.signature_slots	Separate declaration bounds from fresh and explicit call arguments, including integer dimensions.
 Integrity	compiler.signature_binding	test_signature_receiver	compiler.signature_slots	Bind the enclosing type parameters before Self, including opaque traits, defaults and wrong method arity.
 Integrity	compiler.signature_binding	test_signature_checks	compiler.signature_checks	Apply argument checks before constraints and ignore bounds outside the known slots.
+Integrity	compiler.trait_binding	test_receiver_slots	compiler.receiver_slots	Match nested receivers in declaration order, including unmatched fields and repeated parameters.
+Integrity	compiler.trait_binding	test_apply_trait_slots	compiler.apply_trait_slots	Install associated types in declarations and check projections before trait arguments at a call.

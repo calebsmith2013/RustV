@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_receiver_slots() -> result<unit> {
+    trials(|n| {
+        let id = n%1000+90;
+        let mut seen = list<(int,int)>();
+        let slots = receiver_slots(3,id,|node,value| {
+            push(seen,(node,value));
+            match node {
+                0 { ReceiverPart::Children(1,4,[10,20,30,40,50]) }
+                1 { ReceiverPart::Variable(1) }
+                2 { ReceiverPart::Children(5,3,[id,60]) }
+                3 { ReceiverPart::Leaf }
+                4 { ReceiverPart::Variable(8) }
+                5 { ReceiverPart::Variable(0) }
+                _ { ReceiverPart::Variable(1) }
+            }
+        });
+        test.equal(seen,[(0,id),(1,10),(2,20),(5,id),(6,60),(3,30),(4,40)]);
+        test.equal(slots,[id,60,0]);
+        test.equal(receiver_slots(0,1,|key,num| ReceiverPart::Variable(0)),list<int>());
+        test.equal(receiver_slots(1,7,|key,num| ReceiverPart::Children(1,1,[])),[0]);
+        let depth = if n==0 { 4096 } else { n%37 };
+        let nested = receiver_slots(1,id,|node,value| {
+            if node==depth { return ReceiverPart::Variable(0); }
+            ReceiverPart::Children(node+1,1,[value+1])
+        });
+        test.equal(nested,[id+depth]);
+        ok(())
+    })
+}
+
+fn test_apply_trait_slots() -> result<unit> {
+    trials(|n| {
+        let name = "Source"+int_text(n);
+        let uses = [AppliedTrait(2,"ignored",["bad"],3),AppliedTrait(1,name,["Item","Key"],2),
+                    AppliedTrait(0,"Empty",[],0)];
+        let mut declared = list<TraitStep>();
+        apply_trait_slots([42,n],uses,false,|step| {
+            push(declared,step);
+            list_len(declared)
+        });
+        test.equal(declared,[TraitStep::MemberShape(1,0),TraitStep::BindMember(n,"Item",1),
+            TraitStep::MemberShape(1,1),TraitStep::BindMember(n,"Key",3),
+            TraitStep::ArgumentShape(1,0),TraitStep::ArgumentShape(1,1),
+            TraitStep::BindArguments(n,name,[5,6]),TraitStep::BindArguments(42,"Empty",[])]);
+        let mut applied = list<TraitStep>();
+        apply_trait_slots([42,n],uses,true,|step| {
+            push(applied,step);
+            list_len(applied)
+        });
+        test.equal(applied,[TraitStep::MemberShape(1,0),TraitStep::Project(n,"Item"),TraitStep::Expect(1,2),
+            TraitStep::MemberShape(1,1),TraitStep::Project(n,"Key"),TraitStep::Expect(4,5),
+            TraitStep::ArgumentShape(1,0),TraitStep::ArgumentShape(1,1),
+            TraitStep::Argument(n,name,0),TraitStep::Expect(7,9),
+            TraitStep::Argument(n,name,1),TraitStep::Expect(8,11)]);
+        ok(())
+    })
+}
