@@ -1,0 +1,102 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A worker echoes each page. The caller can check the exact bytes consumed
+// by the file adapter independently of any digest calculation.
+use rustv_std::prelude::*;
+use std::{fs::File,path::PathBuf,sync::Arc};
+
+mod engine {
+    include!("plan.rs");
+    pub type rv_Blake3 = Vec<u8>;
+    pub type rv__B3Branch = Vec<u8>;
+    pub type rv__B3Job = int;
+    pub enum View<'a> { Read(&'a [u8]) }
+
+    pub fn rv__b3_batch() -> int { 16 }
+    pub fn rv__b3_prefix(rv_Blake3 _) -> int { 0 }
+    pub fn rv__b3_begin(rv_Blake3 state) -> rv_Blake3 { state }
+    pub fn rv__b3_job(rv_Blake3 _,int index) -> rv__B3Job { index }
+    pub fn rv__b3_feed(mut rv_Blake3 state,View part) -> rv_Blake3 {
+        let View::Read(bytes) = part;
+        state.extend_from_slice(bytes);
+        state
+    }
+    pub fn rv__b3_join(mut rv_Blake3 state,rv__B3Branch bytes) -> rv_Blake3 {
+        state.extend(bytes);
+        state
+    }
+}
+
+mod io {
+    use std::io::{self,Read};
+    pub fn fill_input(&mut std::fs::File file, &mut [u8] bytes, bool short) -> io::Result<()> {
+        assert!(!short);
+        file.read_exact(bytes)
+    }
+}
+
+mod pages {
+    use super::{engine,engine::View};
+    use std::{collections::VecDeque,fs::File,io::{self,Read},sync::{mpsc,Arc},thread};
+    struct Blake3(Arc<Vec<u8>>);
+    include!("pages.rs");
+
+    pub fn collect(File input, int mode) -> io::Result<Arc<[u8]>> {
+        let (send,receive) = mpsc::sync_channel::<Work>(1);
+        let mut pool = Workers { send: some(send), handles: Vec::new() };
+        if mode==1 { pool.send.take(); }
+        if mode==2 {
+            drop(receive);
+            push(pool.handles,thread::spawn(|| ()));
+        } else {
+            let worker = thread::spawn(move || {
+                while let ok(work) = receive.recv() {
+                    if mode==3 { return; }
+                    assert_eq!(work.job,0);
+                    let _ = work.reply.send((work.page.clone(),work.page));
+                }
+            });
+            push(pool.handles,worker);
+        }
+        let result = parallel(Vec::new(),input,&pool);
+        drop(pool);
+        result.map(|output| Arc::unwrap_or_clone(output.0).into())
+    }
+}
+
+mod host {
+    use super::*;
+    use std::io::Write;
+
+    pub async fn rv_collect_pages(PathBuf name, int mode) -> result<Arc<[u8]>,text> {
+        File::open(name).and_then(|file| pages::collect(file,mode)).map_err(|e| e.to_string())
+    }
+
+    pub async fn rv_stream_values(Arc<[u8]> data, int offset) -> (text,text,Arc<[u8]>) {
+        use rustv_modules::encoding::{Sha1,Sha256};
+        let mut first = Sha1::new();
+        let mut second = Sha256::new();
+        for part in [&data[..offset as usize],&[],&data[offset as usize..]] {
+            let size = len(part);
+            assert_eq!(first.write(part).unwrap(),size);
+            assert_eq!(second.write(part).unwrap(),size);
+            first.flush().unwrap();
+            second.flush().unwrap();
+        }
+        (first.finish(),second.clone().finish(),second.into_bytes().into())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_file_workers()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_file_workers");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_file_workers");
+        std::process::ExitCode::SUCCESS
+    }))
+}

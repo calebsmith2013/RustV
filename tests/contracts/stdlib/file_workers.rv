@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std encoding;
+use std fs;
+use std io;
+use std bytes;
+
+host fn collect_pages(path name, int mode) -> result<bytes>;
+host fn stream_values(bytes data, int offset) -> (text,text,bytes);
+
+fn test_file_workers() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let name = fs.join(tmp.path,"pages");
+    trials(|n| {
+        let size = [0,1,15,16,17,32,33,65,draw(n,1)%257][n%9];
+        let data = sample_bytes(n,size);
+        let (short,full,raw) = stream_values(data,draw(n,2)%(size+1));
+        test.equal(short,encoding.sha1(data));
+        test.equal(full,encoding.sha256(data));
+        test.equal((bytes.len(raw),encoding.hex(raw)),(32,full));
+        io.with_writer(name,|out| io.write(out,data))?;
+        test.equal(collect_pages(name,0)?,data);
+        // The final byte stays with the reader. A file of exactly one
+        // page needs no worker, so even a closed queue must succeed.
+        for mode in [1,2,3] {
+            let read = collect_pages(name,mode);
+            if size<=16 { test.equal(read?,data); }
+            else { test.equal(read,err("hash worker stopped")); }
+        }
+        ok(())
+    })
+}

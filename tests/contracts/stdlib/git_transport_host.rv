@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+// The host records process arguments without starting an executable.
+// All addresses and fields are synthetic, and never leave the fixture.
+host fn record_line(text first, text second) -> result<text>;
+host fn matching(option<option<text>> item, text name) -> bool;
+host fn transport_call(text root, text name, option<bool> clone, bool fail)
+    -> (result<unit>,list<text>,list<text>,bool);
+
+fn test_git_transport_host() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let remote = "https://example.invalid/repo-"+id;
+        test.expect(matching(some(some(remote)),remote),"exact remote");
+        test.expect(!matching(some(some(remote+"/")),remote),"trailing slash");
+        test.expect(!matching(some(none()),remote) && !matching(none(),remote),"no remote");
+        test.equal(record_line("A:"+id,"B/雪")?,
+            "https://A%3A"+id+":B%2F%E9%9B%AA@example.invalid/\n");
+
+        let label = "fixture "+id+" 雪";
+        let (missing,args,cleanup,cleared) = transport_call("empty",label,none(),false);
+        test.equal(missing,err("installed SDK does not include OpenSSH"));
+        test.equal((list_len(args),list_len(cleanup),cleared),(0,0,false));
+        let (wrong,attempted,stopped,reset) = transport_call("fixture",label,none(),true);
+        test.equal(wrong,err("the selected SSH identity must be an owner-only regular file"));
+        test.equal((list_len(attempted),list_len(stopped),reset),(0,0,false));
+        let (started,words,steps,empty) = transport_call("fixture",label,none(),false);
+        started?;
+        test.expect(empty,"bridge inherited environment");
+        test.equal(steps,["stop","wait"]);
+        let count = list_len(words);
+        test.expect(count>=15,"missing bridge arguments");
+        test.equal(words[4..11],["--unshare-all","--share-net","--die-with-parent",
+            "--new-session","--cap-drop","ALL","--ro-bind"]);
+        test.equal(words[count-4..],["--","/usr/bin/rustv-lfs-ssh","--rustv-serve",label]);
+
+        let copying = n%2==0;
+        let (denied,attempt,events,inherited) = transport_call("","",some(copying),false);
+        test.equal(denied,err("expected an anonymous HTTP(S) remote"));
+        test.equal((list_len(attempt),list_len(events),inherited),(0,0,false));
+        let fail = draw(n,1)%2==0;
+        let (done,argv,after,clean) = transport_call("",remote,some(copying),fail);
+        let action = if copying { "clone" } else { "fetch" };
+        if fail { test.equal(done,err("Git "+action+" exited with fixture failure")); }
+        else { done?; }
+        test.expect(clean && list_len(after)==0,"worker state");
+        let suffix = if copying { ["clone","--",remote,"."] }
+            else { ["fetch","--prune","--",remote,"+refs/heads/*:refs/remotes/origin/*"] };
+        test.expect(list_len(argv)>=list_len(suffix),"incomplete operation");
+        test.equal(argv[list_len(argv)-list_len(suffix)..],suffix);
+        ok(())
+    })
+}

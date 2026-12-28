@@ -1,0 +1,133 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// No system sockets. The SDK functions open and connect against scripted
+// calls with the same argument types. The Unix worker itself runs normally.
+#![allow(non_snake_case,unused_unsafe)]
+
+use std::{cell::Cell, ffi::{c_int,c_void}, io, path::{Path,PathBuf}, sync::Arc};
+use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool,Ordering};
+
+mod fallback {
+    use super::*;
+
+    pub struct Opening;
+    include!("tcp_connect_worker.rs");
+}
+
+struct TcpStream(usize);
+const STREAM: c_int = 1;
+thread_local! {
+    static STEP: Cell<u8> = const { Cell::new(0) };
+    static MODE: Cell<u8> = const { Cell::new(0) };
+    static FAMILY: Cell<c_int> = const { Cell::new(0) };
+    static ADDRESS: Cell<(*const c_void,usize)> = const { Cell::new((std::ptr::null(),0)) };
+}
+
+mod socket_ready {
+    use super::*;
+    pub fn initialize() -> io::Result<()> {
+        assert_eq!(STEP.replace(1),0);
+        if MODE.get()==2 { return err(io::ErrorKind::NotConnected.into()); }
+        ok(())
+    }
+}
+
+mod windows {
+    mod std {
+        pub use ::std::ptr;
+        pub mod os { pub mod windows { pub mod io {
+            pub type RawSocket = usize;
+            pub trait AsRawSocket { fn as_raw_socket(&self) -> RawSocket; }
+            pub trait FromRawSocket { fn from_raw_socket(RawSocket raw) -> Self; }
+        } } }
+    }
+    include!("tcp_open_windows.rs");
+
+    impl AsRawSocket for TcpStream {
+        fn as_raw_socket(&self) -> RawSocket { self.0 }
+    }
+    impl FromRawSocket for TcpStream {
+        fn from_raw_socket(RawSocket raw) -> Self {
+            assert_eq!(raw,73);
+            TcpStream(raw)
+        }
+    }
+    fn WSASocketW(c_int family, c_int kind, c_int protocol, *mut c_void info,
+                  u32 group, u32 flags) -> RawSocket {
+        assert_eq!(STEP.replace(2),1);
+        assert_eq!((family,kind,protocol,group,flags),(FAMILY.get(),1,0,0,0x81));
+        assert!(info.is_null());
+        if MODE.get()==3 { !0 } else { 73 }
+    }
+    fn connect(RawSocket socket, *const c_void address, c_int length) -> c_int {
+        assert_eq!(STEP.replace(3),2);
+        assert_eq!(socket,73);
+        assert_eq!((address,length as usize),ADDRESS.get());
+        if MODE.get()==0 { 0 } else { -1 }
+    }
+    fn WSAGetLastError() -> c_int {
+        assert_eq!(STEP.replace(4),if MODE.get()==3 { 2 } else { 3 });
+        if MODE.get()==1 {
+            // Map would-block through the host's own I/O error type.
+            for code in [11,35,10035] {
+                if io::Error::from_raw_os_error(code).kind()==io::ErrorKind::WouldBlock {
+                    return code;
+                }
+            }
+            panic!("no would-block code on this host");
+        }
+        10061
+    }
+}
+
+pub fn dial(bool ipv6, u16 port, u8 mode) -> io::Result<bool> {
+    let endpoint = if ipv6 { SocketAddr::from(([0,0,0,0,0,0,0,1],port)) }
+        else { SocketAddr::from(([127,0,0,1],port)) };
+    assert!(fallback::start(endpoint).is_none());
+    let family = if ipv6 { 23 } else { 2 };
+    let size = if ipv6 { 28 } else { 16 };
+    let mut address = [0u8;28];
+    address[2..4].copy_from_slice(&port.to_be_bytes());
+    let data = address.as_ptr().cast();
+    FAMILY.set(family);
+    MODE.set(mode);
+    STEP.set(0);
+    let stream = match windows::open(family) {
+        ok(stream) => stream,
+        err(issue) => {
+            assert_eq!(STEP.get(),if mode==2 { 1 } else { 4 });
+            return err(issue);
+        }
+    };
+    ADDRESS.set((data,size));
+    let result = windows::begin(&stream,data,size);
+    ADDRESS.set((std::ptr::null(),0));
+    assert_eq!(STEP.get(),if mode==0 { 3 } else { 4 });
+    result
+}
+
+struct UnixStream(PathBuf, AtomicBool);
+impl UnixStream {
+    fn connect<P: Into<PathBuf>>(P name) -> io::Result<Self> {
+        let path = name.into();
+        if path.starts_with("missing") { return err(io::ErrorKind::NotFound.into()); }
+        ok(Self(path,false.into()))
+    }
+    fn set_nonblocking(&self, bool enabled) -> io::Result<()> {
+        assert!(enabled && !self.1.swap(enabled,Ordering::Relaxed));
+        if self.0.starts_with("blocked") { return err(io::ErrorKind::PermissionDenied.into()); }
+        ok(())
+    }
+}
+mod local {
+    include!("unix_connect_worker.rs");
+}
+
+pub async fn unix(PathBuf path, bool probe) -> io::Result<()> {
+    if probe { return local::probe(&path); }
+    let stream = await_rust(local::open(&path))?.expect("worker returned no stream");
+    assert_eq!(stream.0,path);
+    assert!(stream.1.load(Ordering::Relaxed));
+    ok(())
+}

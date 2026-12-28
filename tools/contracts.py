@@ -51,6 +51,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.fs_stream": ("fs",),
     "stdlib.net_tls": ("net",),
     contract_adapters.GIT_EXPORTS: ("git",),
+    contract_adapters.FILE_WORKERS: ("encoding",),
     contract_adapters.VALUES: ("error", "math", "text"),
     contract_adapters.WIN_HOST: ("unicode",),
     contract_adapters.HOST_URL: ("url",),

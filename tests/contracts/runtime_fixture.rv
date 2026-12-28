@@ -27,8 +27,36 @@ mod host {
         *total
     }
 
+    // A process has one trace writer. Keep it alive from the first input
+    // through the last, including when a single input is replayed.
+    static SESSION: std::sync::Mutex<option<trace::Session>> = std::sync::Mutex::new(none());
+
+    fn applications(int value) {
+        // A separate thread lets the shared entry point own its executor.
+        std::thread::spawn(move || {
+            let code = ExitCode::from((value % 256) as u8);
+            let shared = rustv_std::run_app(Box::pin(async move {
+                await_rust(rustv_std::rv_print(format!("shared application {value}")));
+                code
+            }));
+            let serial = rustv_std::prelude::serial::run_app(Box::pin(async move {
+                await_rust(rustv_std::prelude::serial::rv_print(format!("serial application {value}")));
+                await_rust(rustv_std::prelude::serial::rv_stderr(format!("serial diagnostic {value}")));
+                code
+            }));
+            assert_eq!(shared,code);
+            assert_eq!(serial,code);
+        }).join().unwrap();
+    }
+
     // Exercise action dispatch, nested frames and task-local identity across a poll.
-    pub async fn rv_runtime_step(int value) -> result<int, text> {
+    pub async fn rv_runtime_step(int value, bool first, bool last) -> result<int, text> {
+        if first {
+            *SESSION.lock().unwrap() = some(trace::start());
+        }
+        if first || last { applications(value); }
+        #[cfg(any(target_os = "linux",target_os = "macos"))]
+        local_files(value).map_err(|e| e.to_string())?;
         if format!("{OUTER} / {INNER}") != "runtime.rv:3:4 in outer / runtime.rv:5:6 in inner" {
             return err("a diagnostic lost its frame coordinates".into());
         }
@@ -68,7 +96,11 @@ mod host {
         if !await_rust(trace::frame(&OUTER, work.as_mut())) || trace::task_id() != parent {
             return err("task identity crossed a frame boundary".into());
         }
-        ok(trace::located(&OUTER, total))
+        let located = trace::located(&OUTER,total);
+        if last {
+            drop(SESSION.lock().unwrap().take().expect("missing task session"));
+        }
+        ok(located)
     }
 }
 
@@ -76,12 +108,12 @@ include!("contract.rs");
 
 // Use the same file operations as native volume and resource readers.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn local_files() -> std::io::Result<()> {
+fn local_files(int value) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
     use rustv_std::unix;
     use std::io::Read;
     let root = Path::new("runtime-files");
-    std::fs::create_dir(root)?;
-    std::fs::create_dir(root.join("part"))?;
+    std::fs::create_dir_all(root.join("part"))?;
     let relative = Path::new("part/value");
     std::fs::write(root.join(relative), b"one")?;
     let mut bytes = Vec::new();
@@ -90,7 +122,12 @@ fn local_files() -> std::io::Result<()> {
     assert!(unix::open_under(root, Path::new("..")).is_err());
     assert!(unix::open_under(root, Path::new("")).is_err());
     assert!(unix::child_name("part".as_ref()));
-    assert!(!unix::child_name("..".as_ref()));
+    let raw = [b'n',value as u8];
+    let component = std::ffi::OsStr::from_bytes(&raw);
+    assert_eq!(unix::child_name(component),raw[1]!=0 && raw[1]!=b'/');
+    for invalid in ["",".","..","a/b","a\0b"] {
+        assert!(!unix::child_name(invalid.as_ref()));
+    }
     unix::nofollow()?;
     unix::sample_flags()?;
     unix::open_sample(&root.join(relative))?;
@@ -98,8 +135,13 @@ fn local_files() -> std::io::Result<()> {
     {
         unix::event_flags()?;
         let parent = unix::open_folder(root)?;
-        unix::open_child_folder(&parent, "part".as_ref())?;
-        assert!(unix::open_child_folder(&parent, "..".as_ref()).is_err());
+        let child = unix::open_child_folder(&parent, "part".as_ref())?;
+        assert!(child.metadata()?.is_dir());
+        assert!(unix::open_child_folder(&child,"value".as_ref()).is_err());
+        for invalid in ["",".","..","part/value","a\0b"] {
+            let issue = unix::open_child_folder(&parent,invalid.as_ref()).unwrap_err();
+            assert_eq!(issue.kind(),std::io::ErrorKind::InvalidInput);
+        }
     }
     ok(())
 }
@@ -107,27 +149,19 @@ fn local_files() -> std::io::Result<()> {
 // Run in a distinct process so diagnostics and the trace writer have a single lifetime.
 fn main() -> ExitCode {
     let snapshot = std::env::var_os("RUSTV_TASK_SNAPSHOT").unwrap();
-    let session = trace::start();
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    local_files().unwrap();
-    let status = rustv_std::run_app(Box::pin(async {
-        await_rust(rustv_std::rv_print("shared application".into()));
+    let status = rustv_std::prelude::parallel::run_app(Box::pin(async {
         if let err(issue) = await_rust(rv_test_runtime_dispatch()) {
             eprintln!("{issue}");
             return ExitCode::FAILURE;
         }
         ExitCode::SUCCESS
     }));
-    let serial = rustv_std::prelude::serial::run_app(Box::pin(async {
-        await_rust(rustv_std::prelude::serial::rv_print("serial application".into()));
-        await_rust(rustv_std::prelude::serial::rv_stderr("serial diagnostic".into()));
-        ExitCode::SUCCESS
-    }));
-    let parallel = rustv_std::prelude::parallel::run_app(Box::pin(async { ExitCode::SUCCESS }));
-    drop(session);
+    if status!=ExitCode::SUCCESS {
+        eprintln!("FAILED  test_runtime_dispatch");
+        return status;
+    }
     let finished = std::fs::read_to_string(snapshot).unwrap();
-    if [status, serial, parallel].iter().any(|s| *s != ExitCode::SUCCESS)
-        || !finished.contains("\"finished\":true") || !finished.ends_with("\"tasks\":[]}\n") {
+    if !finished.contains("\"finished\":true") || !finished.ends_with("\"tasks\":[]}\n") {
         eprintln!("FAILED  test_runtime_dispatch");
         return ExitCode::FAILURE;
     }

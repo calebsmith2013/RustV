@@ -38,6 +38,60 @@ mod platform {
 
     include!("windows_private.rs");
 
+    // Feed the Windows record adapter through this same simulated device.
+    // File reads and publication use memory only. The store's small budget
+    // lets us check the extra space reserved for the Windows envelope.
+    mod windows_private { pub use super::protect; }
+    mod store {
+        use super::{io,Path,system};
+        use ::std::cell::RefCell;
+        type Master = ();
+        mod rustv { pub fn rv__budget() -> int { 17 } }
+        thread_local! {
+            static PUBLISHED: RefCell<Option<Vec<u8>>> = const { RefCell::new(None) };
+        }
+
+        fn read_regular(&Path path, usize limit) -> io::Result<list<u8>> {
+            assert_eq!(limit,17+65536);
+            if path==Path::new("missing") { return err(io::ErrorKind::NotFound.into()); }
+            if path==Path::new("invalid") { return err(io::ErrorKind::InvalidData.into()); }
+            let data = path.as_os_str().as_encoded_bytes().to_vec();
+            system::request(&data,false);
+            ok(data)
+        }
+
+        fn publish(&Path path, &[u8] data) -> io::Result<()> {
+            if path==Path::new("blocked") { return err(io::ErrorKind::PermissionDenied.into()); }
+            assert!(PUBLISHED.with(|out| out.replace(Some(data.to_vec()))).is_none());
+            ok(())
+        }
+
+        include!("store.rs");
+
+        pub(super) fn check(&Path path, &[u8] sample, &[u8] expected) -> io::Result<()> {
+            assert!(restore(Path::new("missing"))?.is_none());
+            assert_eq!(restore(Path::new("invalid")).unwrap_err().kind(),io::ErrorKind::InvalidData);
+            let (restored,()) = restore(path)?.expect("missing store");
+            assert_eq!(restored,expected);
+            for blocked in [true,false] {
+                let data = sample.to_vec();
+                system::request(&data,true);
+                let target = if blocked { Path::new("blocked") } else { path };
+                let written = persist(target,data,none());
+                let bytes = PUBLISHED.with(|out| out.take());
+                if blocked {
+                    assert_eq!(written.unwrap_err().kind(),io::ErrorKind::PermissionDenied);
+                    assert!(bytes.is_none());
+                } else {
+                    written?;
+                    assert_eq!(bytes.as_deref(),Some(expected));
+                }
+            }
+            ok(())
+        }
+    }
+
+
     pub fn check(int case, &str name, &[u8] input) -> io::Result<(bool,bool,list<u8>)> {
         system::select(case);
         let path = Path::new(name);
@@ -69,6 +123,8 @@ mod platform {
         let other = protect(input,false)?;
         system::idle();
         assert_eq!(bytes,other);
+        store::check(path,input,&bytes)?;
+        system::idle();
         ok((file,pipe,bytes))
     }
 }

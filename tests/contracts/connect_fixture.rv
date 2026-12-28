@@ -1,0 +1,31 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    use super::*;
+    use rustv_connect_device as device;
+
+    pub async fn rv_dial_windows(bool ipv6, int port, int mode) -> result<bool,text> {
+        device::dial(ipv6,port as u16,mode as u8).map_err(|e| {
+            if e.raw_os_error()==some(10061) { "socket".into() } else { format!("{:?}",e.kind()) }
+        })
+    }
+    pub async fn rv_local_worker(String name, bool probe) -> result<(),text> {
+        await_rust(device::unix(name.into(),probe)).map_err(|e| format!("{:?}",e.kind()))
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_connect_host()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_connect_host");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_connect_host");
+        std::process::ExitCode::SUCCESS
+    }))
+}

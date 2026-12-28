@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn dial_windows(bool ipv6, int port, int mode) -> result<bool>;
+host fn local_worker(text name, bool probe) -> result<unit>;
+
+fn test_connect_host() -> result<unit> {
+    trials(|n| {
+        let port = [0,1,65535,n%65536][n%4];
+        for ipv6 in [false,true] {
+            test.equal(dial_windows(ipv6,port,0),ok(false));
+            test.equal(dial_windows(ipv6,port,1),ok(true));
+            test.equal(dial_windows(ipv6,port,2),err("NotConnected"));
+            test.equal(dial_windows(ipv6,port,3),err("socket"));
+            test.equal(dial_windows(ipv6,port,4),err("socket"));
+        }
+        let name = "/socket-é-"+int_text(n);
+        for probe in [true,false] {
+            local_worker("ready"+name,probe)?;
+            test.equal(local_worker("missing"+name,probe),err("NotFound"));
+        }
+        // A probe only tests the connection. Returning a live stream
+        // also requires the worker to enable nonblocking I/O.
+        local_worker("blocked"+name,true)?;
+        test.equal(local_worker("blocked"+name,false),err("PermissionDenied"));
+        ok(())
+    })
+}

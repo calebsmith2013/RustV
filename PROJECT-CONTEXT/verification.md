@@ -80,6 +80,14 @@ the SDK's own callbacks and executor. `tools/contract_adapters.py` lists the
 runtime sources for test attribution. `tools/contracts.py` points the trace
 writer at the fresh test directory before the first application call.
 
+Use `python3 tests/contract_runner.py` to replay both application channels
+and the diagnostic at the largest input. `tests/contracts/runtime_fixture.rv`
+opens one trace writer per run. A single replay must both start and finish it.
+The file worker fixture uses a 16-byte test page so short inputs cross the
+handoff boundary. Retain the last byte on the reader when checking a closed
+queue. The Git transport, Windows record and socket fixtures supply their own
+devices and never require a live remote or an account.
+
 `make check-value-seeds` compares the projections used before the importer
 is built. After `make compiler build/rustv2`, run `python3 tests/stages/decimal_text.py`,
 `python3 tests/stages/literals.py` and `python3 tests/stages/text_storage.py`.

@@ -35,6 +35,7 @@ APPLE_CALLS = "tests/contracts/watch_apple_calls.rv"
 WINDOWS_WATCH_CALLS = "tests/contracts/watch_windows_calls.rv"
 FALLBACKS = "stdlib.host_fallbacks"
 PARQUET = "stdlib.parquet_records"
+GIT_TRANSPORT = "stdlib.git_transport_host"
 GIT_EXPORTS = "stdlib.git_exports"
 HISTORY = "stdlib.git_history_host"
 JSON_DIRECT = "stdlib.json_direct"
@@ -65,6 +66,8 @@ TEMPORARY_FIXTURES = {
 PIPES = "stdlib.pipe_jobs"
 PIPE_QUEUE = "stdlib.pipe_queue"
 UNIX_HOST = "stdlib.unix_host"
+FILE_WORKERS = "stdlib.file_workers"
+CONNECT = "stdlib.connect_host"
 WINDOWS_POLL = "stdlib.windows_poll"
 WINDOWS_FILES = "stdlib.windows_files"
 WINDOWS_LAYOUT = "stdlib/modules/platform/windows_security.rv"
@@ -76,7 +79,7 @@ DEVICES = {
     PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device", PRIVATE: "private_device", BSD: "bsd_device",
     WINDOWS_POLL: "windows_poll_device", WINDOWS_FILES: "windows_files_device",
     SYSTEM: "system_devices", WATCH: "watch_device", SERVICE: "service_windows",
-    WIN_HOST: "windows_host_device",
+    WIN_HOST: "windows_host_device", CONNECT: "connect_device",
 }
 PRIVATE_IO = ("core/io/io_prefix.rv", "core/io/io_send.rv")
 PRIVATE_SUPPORT = {
@@ -112,6 +115,7 @@ HOST = {
     FALLBACKS: "tests/contracts/fallback_fixture.rv",
     PCM: "tests/contracts/pcm_fixture.rv",
     PARQUET: "tests/contracts/parquet_fixture.rv",
+    GIT_TRANSPORT: "tests/contracts/git_transport_fixture.rv",
     GIT_EXPORTS: "tests/contracts/git_export_fixture.rv",
     HISTORY: "tests/contracts/git_history_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
@@ -121,6 +125,8 @@ HOST = {
     PIPES: "tests/contracts/pipe_fixture.rv",
     PIPE_QUEUE: "tests/contracts/pipe_queue_fixture.rv",
     UNIX_HOST: "tests/contracts/unix_fixture.rv",
+    FILE_WORKERS: "tests/contracts/file_worker_fixture.rv",
+    CONNECT: "tests/contracts/connect_fixture.rv",
     WINDOWS_POLL: "tests/contracts/windows_poll_fixture.rv",
     WINDOWS_FILES: "tests/contracts/windows_files_fixture.rv",
     PRIVATE: "tests/contracts/private_fixture.rv",
@@ -207,13 +213,20 @@ SOURCES = {
     },
     # The typed row API is part of the SDK. No separately linked copy.
     PARQUET: {},
+    GIT_TRANSPORT: {"git_lfs.rs": "stdlib/modules/git/lfs.rv",
+                    "git_names.rs": "stdlib/modules/git/git.rv",
+                    "git_engine.rs": "stdlib/modules/git/git_public.rv"},
     GIT_EXPORTS: {},
     HISTORY: {"history_records.rs": "stdlib/modules/git/git_history.rv"},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     PIPES: {"pipe_jobs.rs": "stdlib/modules/platform/pipe_jobs.rv"},
     PIPE_QUEUE: {"windows_pipe.rs": "stdlib/modules/platform/windows_pipe.rv"},
+    FILE_WORKERS: {"pages.rs": "stdlib/modules/hash/hash_files.rv"},
+    CONNECT: {f"{part}.rs": f"stdlib/modules/platform/{part}.rv"
+              for part in ("tcp_open_windows", "tcp_connect_worker", "unix_connect_worker")},
     WINDOWS_POLL: {"windows_poll.rs": "stdlib/modules/platform/windows_poll.rv"},
-    WINDOWS_FILES: {"windows_private.rs": "stdlib/modules/platform/windows_private.rv"},
+    WINDOWS_FILES: {"windows_private.rs": "stdlib/modules/platform/windows_private.rv",
+                    "store.rs": "stdlib/modules/vault/vault.rv"},
     PRIVATE: {"private_state.rs": "stdlib/modules/platform/private_state_windows.rv"},
     BSD: {"host_kqueue.rs": "stdlib/modules/fs/kqueue.rv",
           "watch_bsd.rs": "stdlib/modules/fs/watch_bsd.rv"},
@@ -249,6 +262,10 @@ SOURCES = {
 
 
 def files(name):
+    if name == GIT_TRANSPORT:
+        return {HOST[name], *SOURCES[name].values(), "core/git/git_transport.rv", "core/url/url_transport.rv"}
+    if name == FILE_WORKERS:
+        return {HOST[name], *SOURCES[name].values(), "core/hash/hash_files.rv"}
     if name == HISTORY:
         return {HOST[name], *SOURCES[name].values(), "core/git/git_records.rv",
                 "core/io/io_prefix.rv", PRIVATE_SUPPORT["read_prefix.rs"]}
@@ -437,6 +454,8 @@ def build(work, root, driver, suite, timeout, env, measured):
     (work / "main.rs").write_text(lower(HOST[name]), encoding="utf-8")
     output = work
     flags = []
+    if name == FILE_WORKERS:
+        run(driver, "emit-sync", "--inline", root / "core/hash/hash_files.rv", "-o", "plan.rs")
     if name == HOST_URL and not measured:
         # The host package links only rustv_modules. Ordinary replays use
         # its installed artifact. Only a measured run links a probed copy.
@@ -622,6 +641,9 @@ def build(work, root, driver, suite, timeout, env, measured):
                        contract_coverage.definitions(root / source, include_browser=browser))
             keys = {key: source + "/" + key for key in symbols}
             code = contract_coverage.instrument_native(code, keys, include_browser=browser)
+        if name == WINDOWS_FILES and file == "store.rs":
+            code = "".join(native_body(code, "cfg.windows." + method, "#[cfg(windows)]")
+                           for method in ("restore", "persist"))
         if name == WATCH and file == "watch_change.rs":
             # Keep the event type and the rescan constructor. The test
             # sink records synchronous deliveries without a scheduler.
@@ -657,7 +679,7 @@ def build(work, root, driver, suite, timeout, env, measured):
             variant = code.replace(check, "all()").replace("host_kqueue.rs", "host_kqueue_netbsd.rs")
             (output / alias).write_text(variant, encoding="utf-8")
             code = code.replace(check, "any()")
-        if name in (PIPE_QUEUE, PRIVATE, WINDOWS_POLL) or file == "unix_process.rs":
+        if name in (PIPE_QUEUE, PRIVATE, WINDOWS_POLL) or file in ("unix_process.rs", "tcp_open_windows.rs"):
             code = disable_bindings(code, file)
         if name == FALLBACKS and file != "unavailable.rs":
             # Match both the qualified symbol and its platform guard.
@@ -690,6 +712,24 @@ def build(work, root, driver, suite, timeout, env, measured):
                 code = disable_bindings(native_body(code, "cfg.windows." + key, "#[cfg(windows)]"), source)
             else:
                 code = native_body(code, {"shown.rs": "rv_shown", "label.rs": "rv_label"}[file])
+        if name == FILE_WORKERS:
+            # Reuse the transfer loop and cleanup. The fixture supplies
+            # page workers with individually closable request and reply queues.
+            start = code.index("type Done =")
+            end = code.index("#[derive(Clone)]", start)
+            code = code[start:end] + "".join(native_body(code, symbol) for symbol in
+                                              ("read_more", "stopped", "parallel"))
+        if name == GIT_TRANSPORT:
+            # Keep production method bodies and entry probes. The fixture
+            # supplies memory-only files, environment and child handles.
+            if file == "git_lfs.rs":
+                code = (native_body(code, "engine_sandbox") + native_body(code, "ssh_bridge") +
+                        "impl Drop for SshBridge {\n" + native_body(code, "SshBridge.drop") + "}\n")
+            elif file == "git_names.rs":
+                code = ("impl HttpsCredentials {\n" + native_body(code, "HttpsCredentials.store_record") + "}\n" +
+                        native_body(code, "pinned") + native_body(code, "selected_ssh_identity"))
+            else:
+                code = "impl ExternalTransport {\n" + native_body(code, "ExternalTransport.bundled") + "}\n"
         if name == HISTORY:
             # Retain both complete From implementations and their probes.
             # The fixture supplies finite readers without invoking Git.

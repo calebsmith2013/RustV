@@ -223,6 +223,10 @@ for suite_name, required in {
                                 "stdlib/runtime/executor.rv", "core/fs/unix_open.rv"},
     "stdlib.parquet_records": {"tests/contracts/parquet_fixture.rv"},
     "stdlib.git_exports": {"tests/contracts/git_export_fixture.rv"},
+    "stdlib.git_transport_host": {"tests/contracts/git_transport_fixture.rv",
+                                  "stdlib/modules/git/git.rv", "stdlib/modules/git/git_public.rv",
+                                  "stdlib/modules/git/lfs.rv", "core/git/git_transport.rv",
+                                  "core/url/url_transport.rv"},
     "stdlib.git_history_host": {"tests/contracts/git_history_fixture.rv",
                                 "stdlib/modules/git/git_history.rv", "core/git/git_records.rv",
                                 "core/io/io_prefix.rv", "stdlib/modules/io/read_prefix.rv"},
@@ -249,11 +253,18 @@ for suite_name, required in {
     "stdlib.bsd_watch": {"tests/contracts/bsd_fixture.rv", "tests/contracts/bsd_device.rv",
                          "tests/contracts/bsd_queue.rv", "stdlib/modules/fs/watch_bsd.rv",
                          "stdlib/modules/fs/kqueue.rv", "core/fs/watch_snapshot.rv"},
+    "stdlib.file_workers": {"tests/contracts/file_worker_fixture.rv", "core/hash/hash_files.rv",
+                            "stdlib/modules/hash/hash_files.rv"},
+    "stdlib.connect_host": {"tests/contracts/connect_fixture.rv", "tests/contracts/connect_device.rv",
+                            "stdlib/modules/platform/tcp_open_windows.rv",
+                            "stdlib/modules/platform/tcp_connect_worker.rv",
+                            "stdlib/modules/platform/unix_connect_worker.rv"},
     "stdlib.windows_poll": {"tests/contracts/windows_poll_fixture.rv", "tests/contracts/windows_poll_device.rv",
                             "stdlib/modules/platform/windows_poll.rv"},
     "stdlib.windows_files": {"tests/contracts/windows_files_fixture.rv", "tests/contracts/windows_files_device.rv",
                              "tests/contracts/windows_calls.rv", "stdlib/modules/platform/windows_security.rv",
-                             "stdlib/modules/platform/windows_private.rv", "core/fs/fs_write.rv"},
+                             "stdlib/modules/platform/windows_private.rv", "stdlib/modules/vault/vault.rv",
+                             "core/fs/fs_write.rv"},
     "stdlib.private_files": {"tests/contracts/private_fixture.rv", "tests/contracts/private_device.rv",
                              "stdlib/modules/platform/private_state_windows.rv",
                              "stdlib/modules/io/read_prefix.rv", "stdlib/modules/io/output_blocks.rv",
@@ -2252,7 +2263,8 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
         "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames",
         "stdlib.unix_host", "stdlib.private_files", "stdlib.bsd_watch", "stdlib.service_host",
-        "stdlib.host_url", "stdlib.watch_host", "stdlib.windows_poll", "stdlib.windows_files",
+        "stdlib.host_url", "stdlib.watch_host", "stdlib.file_workers", "stdlib.connect_host", "stdlib.windows_poll", "stdlib.windows_files",
+        "stdlib.windows_host", "stdlib.command_host", "stdlib.git_history_host", "stdlib.git_transport_host",
         "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
     assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)
@@ -2335,7 +2347,8 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([host], replay, None, frozen)
     assert host["passed"], host["error"]
     assert host["results"]["test_unix_host"]["inputs"] == 1
-    for stem in ("windows_poll", "windows_files"):
+    for stem in ("windows_poll", "windows_files", "connect_host", "file_workers", "git_transport_host",
+                 "windows_host", "command_host", "git_history_host"):
         device, = [s for s in chosen if s["name"] == f"stdlib.{stem}"]
         case = f"test_{stem}"
         assert device["properties"] == [case]
@@ -2365,8 +2378,23 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([serial], replay, None, frozen)
     assert serial["passed"], serial["error"]
     assert serial["results"]["test_serial_driver"]["inputs"] == 1
-    contracts.run_batch([runtime], replay, None, frozen)
+    # Check the actual application output as well as the exit codes and
+    # closed snapshot checked by the RustV fixture.
+    runtime_output = []
+    parse_log = contracts.read_results
+
+    def read_runtime(log, *args):
+        runtime_output.extend(log.read().decode("utf-8").splitlines())
+        log.seek(0)
+        return parse_log(log, *args)
+
+    last_input = Namespace(**{**vars(replay), "replay": contracts.MAX_INT})
+    with patch.object(contracts, "read_results", side_effect=read_runtime):
+        contracts.run_batch([runtime], last_input, None, frozen)
     assert runtime["passed"], runtime["error"]
+    assert [line for line in runtime_output if line.startswith(("shared ", "serial "))] == [
+        "shared application 51615", "serial application 51615", "serial diagnostic 51615",
+    ]
     assert runtime["results"]["test_runtime_dispatch"]["inputs"] == 1
     contracts.run_batch([values], replay, None, frozen)
     assert values["passed"], values["error"]

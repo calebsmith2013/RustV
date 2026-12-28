@@ -2,13 +2,17 @@
 use std test;
 
 // Dispatch callbacks and check task identity against the installed runtime.
-host fn runtime_step(int value) -> result<int>;
+host fn runtime_step(int value, bool first, bool last) -> result<int>;
 
 // Three increments and two borrowed additions must survive a nested future.
 fn test_runtime_dispatch() -> result<unit> {
-    trials(|n| {
+    let inputs = trial_inputs()?;
+    let count = list_len(inputs);
+    let mut index = 0;
+    trial_group(inputs,|n| {
         let start = n % 100000;
-        test.equal(runtime_step(start)?, start + 8);
+        index += 1;
+        test.equal(runtime_step(start,index==1,index==count)?, start + 8);
         ok(())
     })
 }

@@ -1,0 +1,227 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The transport adapters see only memory-backed paths, settings and
+// processes. The URL and Git transforms are the SDK's RustV sources.
+use rustv_std::prelude::*;
+
+use ::rustv_modules::url;
+
+// Stand-ins for the three OS operations used by the bridge. There is
+// no filesystem, inherited environment or executable in this model.
+mod device {
+    use std::{cell::RefCell,fmt};
+    pub use std::{thread,time};
+
+    #[derive(Default)]
+    pub struct Trace {
+        pub list<text> arguments,
+        pub list<text> cleanup,
+        pub bool cleared,
+        pub bool fail,
+    }
+    thread_local! { pub static LOG: RefCell<Trace> = RefCell::new(Trace::default()); }
+
+    #[derive(Clone)]
+    pub struct Path(pub text);
+    pub type PathBuf = Path;
+    impl Path {
+        pub fn new(&str name) -> Self { Self(name.into()) }
+        pub fn join(&self, &str name) -> Self { Self(format!("{}/{}",self.0,name)) }
+        pub fn is_file(&self) -> bool {
+            matches!(self.0.as_str(), "fixture/usr/bin/ssh" | "fixture/usr/bin/rustv-lfs-ssh" | "fixture/known")
+        }
+        pub fn canonicalize(&self) -> result<Self,text> { ok(self.clone()) }
+        pub fn metadata(&self) -> result<Self,text> { ok(self.clone()) }
+        pub fn file_type(&self) -> &Self { self }
+        pub fn is_socket(&self) -> bool { false }
+        pub fn display(&self) -> &str { &self.0 }
+    }
+    impl From<text> for Path {
+        fn from(text name) -> Self { Self(name) }
+    }
+    impl fmt::Display for Path {
+        fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result { f.write_str(&self.0) }
+    }
+
+    pub mod env {
+        pub fn var_os(&str name) -> option<text> {
+            match name {
+                "RUSTV_SSH_KNOWN_HOSTS" => some("fixture/known".into()),
+                "RUSTV_SSH_IDENTITY_FILE" if super::LOG.with(|log| log.borrow().fail) =>
+                    some("fixture/not-a-file".into()),
+                _ => none(),
+            }
+        }
+    }
+    pub mod fs {
+        pub fn canonicalize(text name) -> result<super::Path,text> { ok(super::Path(name)) }
+    }
+    pub mod os {
+        pub mod fd { pub type OwnedFd = super::unix::net::UnixListener; }
+        pub mod unix {
+            pub mod fs { pub trait FileTypeExt {} }
+            pub mod net {
+                pub struct UnixListener;
+                impl UnixListener {
+                    pub fn bind(crate::device::Path path) -> result<Self,text> {
+                        assert_eq!(path.0,"fixture/work/transport");
+                        ok(Self)
+                    }
+                }
+            }
+        }
+    }
+    pub struct Entry(Path);
+    impl Entry {
+        pub fn scratch() -> result<Self,text> { ok(Self(Path::new("fixture/work"))) }
+        pub fn path(&self) -> &Path { &self.0 }
+    }
+    pub struct Stdio;
+    impl Stdio {
+        pub fn null() -> Self { Self }
+        pub fn from(os::fd::OwnedFd _fd) -> Self { Self }
+    }
+    pub mod process { pub use super::Command; }
+
+    pub struct Status(bool);
+    impl Status { pub fn success(&self) -> bool { self.0 } }
+    impl fmt::Display for Status {
+        fn fmt(&self, &mut fmt::Formatter<'_> f) -> fmt::Result { f.write_str("fixture failure") }
+    }
+    pub struct Child;
+    impl Child {
+        pub fn kill(&mut self) -> result<(),text> {
+            LOG.with(|log| log.borrow_mut().cleanup.push("stop".into()));
+            err("already stopped".into())
+        }
+        pub fn wait(&mut self) -> result<(),text> {
+            LOG.with(|log| log.borrow_mut().cleanup.push("wait".into()));
+            ok(())
+        }
+        pub fn try_wait(&mut self) -> result<option<Status>,text> {
+            ok(some(Status(LOG.with(|log| !log.borrow().fail))))
+        }
+    }
+    pub struct Command(list<text>,bool);
+    impl Command {
+        pub fn new(Path program) -> Self { Self(vec![program.0],false) }
+        pub fn env_clear(&mut self) -> &mut Self { self.1 = true; self }
+        pub fn env(&mut self, &str _key, impl ToString _value) -> &mut Self { self }
+        pub fn current_dir(&mut self, &Path _dir) -> &mut Self { self }
+        pub fn arg(&mut self, impl ToString word) -> &mut Self {
+            self.0.push(word.to_string());
+            self
+        }
+        pub fn args<T: ToString>(&mut self, impl IntoIterator<Item=T> words) -> &mut Self {
+            for word in words { self.arg(word); }
+            self
+        }
+        pub fn stdin(&mut self, Stdio _fd) -> &mut Self { self }
+        pub fn stdout(&mut self, Stdio _fd) -> &mut Self { self }
+        pub fn stderr(&mut self, Stdio _fd) -> &mut Self { self }
+        pub fn spawn(&mut self) -> result<Child,text> {
+            LOG.with(|log| {
+                let mut log = log.borrow_mut();
+                assert!(log.arguments.is_empty());
+                log.cleared = self.1;
+                log.arguments = self.0.clone();
+            });
+            ok(Child)
+        }
+        pub fn status(&mut self) -> result<Status,text> {
+            self.spawn()?.try_wait()?.ok_or_else(|| "missing status".into())
+        }
+    }
+}
+
+mod private_state {
+    pub fn owner_only(&crate::device::Path _path) -> bool { false }
+}
+mod windows_private {
+    pub fn owner_only(&crate::device::Path _path) -> result<bool,text> { ok(false) }
+}
+
+mod lfs {
+    use crate::device::{self as std,self as rustv_temp,Child,Command,Entry,Path,PathBuf,Stdio};
+    struct SshBridge { Child server, Entry directory }
+    include!("git_lfs.rs");
+
+    pub fn exchange(&str root, &str label) -> result<(),text> {
+        let bridge = ssh_bridge(&Path::new(root),label)?;
+        drop(bridge);
+        ok(())
+    }
+}
+
+mod git {
+    use crate::{device as std,device::PathBuf};
+    use ::rustv_modules::git::rustv;
+    struct HttpsCredentials { crate::url::Value origin, text username, text password }
+    struct FastForward { option<text> expected }
+    struct FetchedUpdate { option<FastForward> plan }
+    include!("git_names.rs");
+
+    pub fn label(text first, text second) -> result<text,text> {
+        let origin = crate::url::rustv::rv_parse("https://example.invalid/".into())?;
+        HttpsCredentials { origin, username: first, password: second }.store_record()
+    }
+    pub fn matches(option<option<text>> item, &str name) -> bool {
+        let plan = item.map(|expected| FastForward { expected });
+        pinned(&FetchedUpdate { plan },name)
+    }
+
+    // Limit this host trial to anonymous URLs under the fixture origin.
+    // The complete endpoint comparison has separate git module tests.
+    fn public_http(&str name) -> bool {
+        name.starts_with("https://example.invalid/") &&
+            crate::url::rustv::rv_parse(name.into()).is_ok_and(crate::url::rustv::rv__url_public)
+    }
+    pub mod public {
+        use super::{rustv,public_http};
+        use crate::device::{self as std,self as rustv_temp,Path,PathBuf,Stdio};
+        use std::time::Duration;
+        struct ExternalTransport { PathBuf sdk, bool quiet }
+        include!("git_engine.rs");
+
+        pub fn run(bool cloning, &str name) -> result<(),text> {
+            let engine = ExternalTransport { sdk: Path::new("fixture"), quiet: true };
+            engine.bundled(cloning,name,&Path::new("fixture/work"))
+        }
+    }
+}
+
+mod host {
+    use crate::device::{LOG,Trace};
+    use rustv_std::RvList;
+
+    pub async fn rv_record_line(text first, text second) -> result<text,text> {
+        crate::git::label(first,second)
+    }
+    pub async fn rv_matching(option<option<text>> item, text name) -> bool {
+        crate::git::matches(item,&name)
+    }
+    pub async fn rv_transport_call(text root, text name, option<bool> clone, bool fail)
+        -> (result<(),text>,RvList<text>,RvList<text>,bool) {
+        LOG.with(|log| *log.borrow_mut()=Trace {fail,..Trace::default()});
+        let outcome = match clone {
+            some(cloning) => crate::git::public::run(cloning,&name),
+            none() => crate::lfs::exchange(&root,&name),
+        };
+        let state = LOG.with(|log| log.take());
+        (outcome,RvList::from_vec(state.arguments),RvList::from_vec(state.cleanup),state.cleared)
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_git_transport_host()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_git_transport_host");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_git_transport_host");
+        std::process::ExitCode::SUCCESS
+    }))
+}

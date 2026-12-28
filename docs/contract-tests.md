@@ -3171,7 +3171,9 @@ Run these suites with the SDK you want to check.
 ```sh
 python3 tools/contracts.py stdlib.host_values stdlib.host_url stdlib.host_fallbacks \
     stdlib.windows_host stdlib.command_host stdlib.watch_host stdlib.service_host \
-    stdlib.git_history_host stdlib.git_exports --stage 2 --seed 1643137 --cases 256 \
+    stdlib.git_history_host stdlib.git_exports stdlib.git_transport_host \
+    stdlib.connect_host stdlib.file_workers stdlib.runtime_dispatch stdlib.windows_files \
+    --stage 2 --seed 1643137 --cases 256 \
     --sdk-coverage --timeout 1200
 ```
 
@@ -3190,6 +3192,11 @@ operations to report their documented errors or absent values.
 | `service_host` | A temporary timer directory, 65,536 and 65,537 byte files, worker replies and Windows shortcut cleanup. No system service is installed |
 | `git_history_host` | Bounded reads, clipped log records and non-UTF-8 paths. A read may consume one extra byte to detect clipping |
 | `git_exports` | Temporary local repositories, including a check that a tree object cannot stand in for a commit |
+| `connect_host` | IPv4 and IPv6 ports through 65,535, pending and completed connections, and local worker errors |
+| `file_workers` | Split writes compared with the installed encoders, complete file bytes and closed worker queues just below, at and above a page |
+| `runtime_dispatch` | Shared and serial application output, exit status and task identity. The runner also checks the output lines on a single replay |
+| `windows_files` | Missing and malformed records, successful writes and a denied write that must leave the simulated device unchanged |
+| `git_transport_host` | Clone and fetch arguments, unavailable tools and cleanup after simulated transport calls. All files and processes are in memory |
 
 Simulations check the library's handling of each device response. Run
 the native platform tests separately to verify the operating system calls.
