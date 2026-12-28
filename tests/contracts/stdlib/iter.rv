@@ -11,6 +11,9 @@ fn test_iter_sources() -> result<unit> {
     test.equal(it.collect(it.range(MAX_INT - 1, MAX_INT)), [MAX_INT - 1]);
     test.equal(it.first(it.range(MAX_INT, 0)), none());
     trials(|n| {
+        let limit = n%64;
+        let bounded = it.inspect(it.range(0,limit+1),|v| test.expect(v<limit,"advanced past count"));
+        test.equal(it.collect(it.take(bounded,limit)),[for i in 0..limit { i }]);
         let size = n % 24;
         let items = [for i in 0..size { i }];
         let source = it.range(0, size);

@@ -52,7 +52,9 @@ fn test_bytes_search() -> result<unit> {
     test.equal(bytes.rfind(b"abc", b""), some(3));
     test.expect(is_none(bytes.find_byte(b"x", 0, 256)) && is_none(bytes.find_not(b"x", MAX_INT, 0)), "range");
     trials(|n| {
+        let measure: fn(bytes) -> int = bytes.len;
         let raw = sample_bytes(n, n % 83);
+        test.equal(measure(raw), n % 83);
         let size = bytes.len(raw);
         let target = if size > 0 { byte_at(raw, n % size) } else { 0 };
         let mut first = none::<int>();
@@ -116,7 +118,9 @@ fn test_bytes_text() -> result<unit> {
     test.equal(sample.total, 2);
     test.equal(sample.entries[0].text, "a");
     trials(|n| {
+        let measure: fn(bytes) -> int = bytes.len;
         let data = sample_bytes(n, n % 88);
+        test.equal(measure(data), n % 88);
         let size = bytes.len(data);
         let lossy = bytes.utf8_lossy(data);
         test.expect(text.byte_len(lossy) <= 3 * size, "replacement output too long");
@@ -163,7 +167,9 @@ fn test_bytes_segments() -> result<unit> {
 
 fn test_bytes_validate_each_octet() -> result<unit> {
     trials(|n| {
+        let measure: fn(bytes) -> int = bytes.len;
         let raw = sample_bytes(n, 1 + n % 31);
+        test.equal(measure(raw), 1 + n % 31);
         let mut octets = [for i in 0..bytes.len(raw) {
             byte_at(raw, i)
         }];
@@ -253,6 +259,9 @@ fn test_mutated_utf8() -> result<unit> {
     let edges = encoding.bytes("\u{7f}\u{80}\u{7ff}\u{800}\u{d7ff}\u{e000}\u{ffff}\u{10000}\u{10ffff}");
     for i in 0..bytes.len(edges)+1 { check_utf8_edit(edges[..i])?; }
     trials(|n| {
+        let measure: fn(bytes) -> int = bytes.len;
+        let edited = encoding.bytes(sample_text(n)+"雪");
+        test.equal(measure(edited),text.byte_len(sample_text(n))+3);
         if n == 0 {
             // Vary every second byte at the four restricted lead bytes,
             // after a multibyte prefix. Append another error as a decoy.

@@ -108,6 +108,17 @@ fn test_binary_layouts() -> result<unit> {
     test.equal(read_binary(bin.write_layout(batch, values))?, data);
     test.expect(is_err(bin.write_layout(batch, values[..1])), "incorrect count");
     trials(|n| {
+        let width = 1+n%13;
+        let parts = read_binary(bin.pair_layout(bin.bytes_layout(width),bin.bytes_layout(1)))?;
+        let mapping = bin.Mapping(|p: (bytes,bytes)| (p.1,p.0), |p: (bytes,bytes)| (p.1,p.0));
+        let layout = read_binary(bin.list_layout(bin.map_layout(parts,mapping),2))?;
+        let bytes_in = sample_bytes(n,2*width+2);
+        let record = read_binary(bin.read_layout(bin.reader(bytes_in),layout))?;
+        test.equal(record.value,[(bytes_in[width..width+1],bytes_in[..width]),
+            (bytes_in[2*width+1..],bytes_in[width+1..2*width+1])]);
+        test.equal(record.rest.offset,2*width+2);
+        test.equal(read_binary(bin.write_layout(layout,record.value))?,bytes_in);
+        test.expect(is_err(bin.read_layout(bin.reader(bytes_in[..2*width+1]),layout)),"short pair");
         let raw = sample_bytes(n, 9);
         let little = n & 1 == 1;
         check_binary_layout(bin.i8_layout(), raw)?;

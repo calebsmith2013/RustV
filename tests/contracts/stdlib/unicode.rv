@@ -51,6 +51,9 @@ fn test_unicode_graphemes() -> result<unit> {
     test.equal(u.graphemes("e\u{301}👩‍💻🇨🇦\r\n"), ["e\u{301}","👩‍💻","🇨🇦","\r\n"]);
     test.equal(u.sentences("One. Two!  Three?"), ["One.","Two!","Three?"]);
     trials(|n| {
+        let first = "Item "+int_text(n)+".";
+        let next = "Next "+int_text(draw(n,0))+"!";
+        test.equal(u.sentences(first+"  "+next),[first,next]);
         let s = sample_text(n);
         let parts = u.graphemes(s);
         let count = list_len(parts);

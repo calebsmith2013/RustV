@@ -573,6 +573,12 @@ and 128 MiB, then check the next write. Generated sequences compare each
 writer snapshot with a flat list. Preserve the emitted call checks for
 byte literals, repeated reads and local error propagation.
 
+Run `python3 tools/contracts.py stdlib.bytes stdlib.binary stdlib.ranges stdlib.iter stdlib.unicode stdlib.text_decimal --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Keep the function values for `bytes.len` and `text.byte_len`. Direct
+calls may lower to intrinsics and skip the measured RustV body.
+The iterator test checks each request against its limit, including
+a zero-length take. Binary layout expectations use source slices.
+
 Run `python3 tools/contracts.py stdlib.bytes stdlib.matrix --stage 2 --from-input 0 --cases 70 --sdk-coverage --timeout 1500`.
 Keep iterator expectations independent of the slicing helpers under test.
 For matrix powers use the parity of the input

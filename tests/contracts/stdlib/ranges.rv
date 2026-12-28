@@ -14,6 +14,20 @@ fn test_range_endpoints() -> result<unit> {
     test.equal(r.rank(r.Index([wide], []), 1), none());
     test.expect(is_err(r.gather([0], [wide])), "oversize selection");
     trials(|n| {
+        let width = 1+draw(n,0)%16;
+        let start = MAX_INT-width;
+        let tail = r.Span(start,MAX_INT);
+        let table = r.index([tail]);
+        test.equal(r.total([tail]),width);
+        test.equal(r.first_fit([],tail,width),some(tail));
+        test.equal(r.first_fit([],tail,width+1),none());
+        let point = n%width;
+        test.equal(r.rank(table,start+point),some(point));
+        test.equal(r.select(table,point),some(start+point));
+        test.equal(r.select(table,width),none());
+        let data = [for i in 0..width { i }];
+        test.equal(r.gather(data,[r.Span(point,width)])?,data[point..]);
+        test.expect(is_err(r.gather(data,[r.Span(point,width+1)])),"end outside input");
         let size = draw(n, 1) % 16;
         let made = r.from_length(n, size);
         let far = r.Span(MAX_INT-1,MAX_INT);

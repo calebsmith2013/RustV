@@ -2103,6 +2103,12 @@ python3 tools/contracts.py compiler.scanner language.mutations stdlib.bytes stdl
 python3 tools/contracts.py stdlib.bytes --stage 2 --replay 18446744073709551615
 ```
 
+Run `python3 tools/contracts.py stdlib.bytes stdlib.binary stdlib.ranges stdlib.iter stdlib.unicode stdlib.text_decimal --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Try replay 0 to check that taking zero items leaves the source
+iterator untouched. The [range tests](../tests/contracts/stdlib/ranges.rv)
+place a span against the maximum endpoint. A request for the entire
+span must fit and a request for one more item must fail.
+
 Use `python3 tools/contracts.py stdlib.bytes --stage 2 --from-input 0 --cases 65`
 to cover every input length from zero to 64 in the [iterator tests](../tests/contracts/stdlib/bytes.rv).
 They traverse each window and chunk sequence twice. Other cases check

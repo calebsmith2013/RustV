@@ -226,7 +226,8 @@ fn test_text_decimal_exponent_range() -> result<unit> {
                 // Truncating a nonzero binary value to 19 significant
                 // decimal digits has relative error below 10^-18, well
                 // inside half a unit at either destination precision.
-                let length = t.byte_len(digits);
+                let measure: fn(text) -> int = t.byte_len;
+                let length = measure(digits);
                 let prefix = (digits+t.repeat("0",19))[..19];
                 let shift = places+19;
                 let e = if shift > length { "e-"+int_text(shift-length) } else { "e+"+int_text(length-shift) };
@@ -274,6 +275,9 @@ fn decimal_width(text value, int expected, int limit, fn(text) -> int measure) {
 
 fn test_text_decimal_precision() -> result<unit> {
     trials(|n| {
+        let integer = n%16777217;
+        let single = option_ok_or(t.parse_f32(int_text(integer)),"exact integer")?;
+        test.equal(math.widen(single),math.real(integer));
         // Include signed zeros, powers of two, halfway cases and the
         // largest normal and subnormal magnitudes alongside random bits.
         let edges = [0,1,0xfffffffffffff,0x10000000000000,0x7fefffffffffffff,
@@ -396,7 +400,7 @@ fn test_text_decimal_shortest() -> result<unit> {
             let actual = if small { t.decimal32(math.from_bits(bits)) }
                 else { t.decimal(math.from_bits64(bits)) };
             test.equal(actual,sign+expected);
-            test.expect(t.byte_len(actual) <= (if small { 49 } else { 327 }),"plain decimal length");
+            decimal_width(actual,t.byte_len(sign+expected),if small { 49 } else { 327 },t.byte_len);
             decimal_check(actual,width,bits)?;
             let invalid = mask | ((last+1) << width);
             let payload = 1+(draw(n,8)%limit);
