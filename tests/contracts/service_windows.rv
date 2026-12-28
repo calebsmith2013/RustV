@@ -1,0 +1,97 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::RvList;
+use std::{fs, io, path::{Path, PathBuf}, sync::OnceLock};
+include!("timer_policy.rs");
+
+static HOME: OnceLock<PathBuf> = OnceLock::new();
+
+pub fn check(PathBuf home, &str name, usize stop) -> io::Result<Vec<String>> {
+    if stop>=16 { return err(io::Error::other("invalid fixture case")); }
+    assert_eq!(HOME.get_or_init(|| home.clone()),&home);
+    windows::exercise(name,stop)
+}
+
+mod windows {
+    include!("timer_windows.rs");
+    // A synthetic APPDATA and UTF-16 values supplied by this test. Never
+    // create a directory or write anything at the computed startup path.
+    mod std {
+        pub use ::std::*;
+        pub mod env {
+            pub fn var_os(&str key) -> option<::std::ffi::OsString> {
+                if key!="APPDATA" { return none(); }
+                crate::HOME.get().cloned().map(|p| p.into_os_string())
+            }
+        }
+        pub mod os {
+            pub mod windows {
+                pub mod ffi {
+                    pub trait OsStrExt {
+                        fn encode_wide(&self) -> std::vec::IntoIter<u16>;
+                    }
+                    impl OsStrExt for std::ffi::OsStr {
+                        fn encode_wide(&self) -> std::vec::IntoIter<u16> {
+                            self.to_str().unwrap().encode_utf16().collect::<Vec<_>>().into_iter()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn exercise(&str name, usize stop) -> io::Result<Vec<String>> {
+        let home = crate::HOME.get().unwrap();
+        let path = login_path(name)?;
+        assert_eq!(path,home.join("Microsoft/Windows/Start Menu/Programs/Startup")
+                            .join(format!("RustV {name}.lnk")));
+        assert!(!path.exists());
+        let scratch = rustv_temp::Entry::directory(home,"records")?;
+        let file = scratch.path().join("case/input.bin");
+        let program = scratch.path().join("app");
+        prepare_login(&file)?;
+        assert!(login_file(&file,name)?.is_none());
+        let title = format!("RustV SDK timer {name}");
+        shell::reset(0,&title);
+        assert_eq!(shell::encoded("é🪶")?,[233,0xd83e,0xdeb6,0]);
+        assert!(shell::encoded("x\0y").is_err());
+        for units in [&[][..], &[65][..], &[65,0,0][..]] {
+            assert!(shell::save(&file,&program,&title,units).is_err());
+        }
+        assert!(shell::trace().is_empty());
+
+        // A failed simulated save must drop its temporary directory.
+        shell::reset(11,&title);
+        let args = RvList::from_vec(vec![PathBuf::from("two words"),PathBuf::from("🪶")]);
+        let save = login_contents(scratch.path(),&program,name,args);
+        assert_eq!(save.unwrap_err().raw_os_error(),Some(-11));
+        assert_eq!(fs::read_dir(scratch.path())?.count(),1);
+
+        let mut traces = vec![shell::trace()];
+        shell::reset(stop,&title);
+        let written = shell::save(&file,&program,&title,&[65,0]);
+        traces.push(written.is_ok().to_string());
+        traces.push(shell::trace());
+
+        let data = vec![b'R';65536];
+        fs::write(&file,&data)?;
+        shell::reset(stop,&title);
+        let value = match login_file(&file,name) {
+            Ok(Some(bytes)) if bytes==data => "accepted",
+            Err(e) if e.kind()==io::ErrorKind::AlreadyExists => "refused",
+            _ => "unexpected",
+        };
+        traces.push(value.to_owned());
+        traces.push(shell::trace());
+        if stop==15 { assert_eq!(shell::description(&file)?,"A".repeat(256)); }
+        shell::reset(0,"unrelated");
+        assert_eq!(login_file(&file,name).unwrap_err().kind(),io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&file)?,data);
+        fs::write(&file,vec![0;65537])?;
+        shell::reset(0,&title);
+        assert_eq!(login_file(&file,name).unwrap_err().kind(),io::ErrorKind::AlreadyExists);
+        assert!(shell::trace().is_empty());
+        assert!(!path.exists());
+        ok(traces)
+    }
+}

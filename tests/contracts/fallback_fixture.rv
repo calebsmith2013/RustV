@@ -1,0 +1,68 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod absent {
+    include!("unavailable.rs");
+}
+
+mod host {
+    use super::absent::{service,vault};
+    use rustv_std::{prelude::TaskFuture, RvList};
+    use std::{io,path::PathBuf};
+
+    include!("absent_dimensions.rs");
+    include!("absent_name.rs");
+    include!("absent_terminal.rs");
+    include!("absent_notify.rs");
+
+    struct SocketDirectory;
+    include!("absent_desktop.rs");
+
+    fn diagnostic<T>(result<T,text> value) -> result<text,text> {
+        value.err().ok_or_else(|| "unsupported operation succeeded".into())
+    }
+
+    // Only the unsupported bodies are linked. The path and arguments
+    // are inert, even when the test runs on a machine with these services.
+    pub async fn rv_fallback_errors(text label, int n) -> result<RvList<text>,text> {
+        let path = PathBuf::from(&label);
+        let args = RvList::from_vec(vec![path.clone()]);
+        let mut errors = Vec::new();
+        errors.push(diagnostic(await_rust(service::rv_install(label.clone(),label.clone(),args.clone(),n,0)))?);
+        errors.push(diagnostic(await_rust(service::rv_install_on_login(label.clone(),label.clone(),args.clone(),0,n,args)))?);
+        errors.push(diagnostic(await_rust(service::rv_start(label.clone(),label.clone())))?);
+        errors.push(diagnostic(await_rust(service::rv_status(label.clone())))?);
+        errors.push(diagnostic(await_rust(service::rv_remove(label.clone())))?);
+        errors.push(diagnostic(await_rust(service::rv_serve(label.clone())))?);
+        errors.push(diagnostic(await_rust(vault::rv_set(path.clone(),label.clone(),label.clone())))?);
+        errors.push(diagnostic(await_rust(vault::rv_get(path.clone(),label.clone())))?);
+        errors.push(diagnostic(await_rust(vault::rv_delete(path.clone(),label.clone())))?);
+        errors.push(diagnostic(await_rust(vault::rv_names(path.clone())))?);
+        errors.push(diagnostic(await_rust(rv_secret_line(label.clone())))?);
+        errors.push(diagnostic(notify(label.clone(),label))?);
+        let issue = SocketDirectory::open(path,n%2==0).err().ok_or("desktop unexpectedly available")?;
+        errors.push(issue.to_string());
+        ok(RvList::from_vec(errors))
+    }
+
+    pub async fn rv_fallback_options(int n) -> result<bool,text> {
+        let dimensions = await_rust(rv_dimensions(n));
+        let machine = await_rust(rv_machine_name());
+        ok(dimensions.is_none() && machine.is_none())
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_host_fallbacks()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_host_fallbacks");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_host_fallbacks");
+        std::process::ExitCode::SUCCESS
+    }))
+}

@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn poll_entries(text label, int count) -> result<list<int>>;
+host fn windows_changes(text label, int cut) -> result<list<text>>;
+host fn apple_changes(text label, bool tree, int flags, int fail) -> result<list<text>>;
+host fn retire_branch(text label) -> result<list<int>>;
+
+fn test_watch_host() -> result<unit> {
+    trials(|n| {
+        let label = "branch-雪-"+int_text(n);
+        let count = n%7;
+        // Non-recursive selection sees the root, the child directory
+        // and its sibling. Recursive selection adds the nested files.
+        let sizes = poll_entries(label,count)?;
+        test.equal(sizes,[3,3+count,0,count,0,0]);
+        // Keep a sibling with the same text prefix. Only the selected
+        // directory and its descendant should be handed to detach.
+        test.equal(retire_branch(label)?,[1,2,3,4]);
+        let tree = n%2==0;
+        let flags = [1,16,256,512,2048,4096,6400];
+        let kinds = [["rescan"],[],["create"],["remove"],["rename"],["modify"],["create","rename","modify"]];
+        let i = n%list_len(flags);
+        let mut expected = kinds[i];
+        if tree { push(expected,"create"); }
+        test.equal(apple_changes(label,tree,flags[i],1+n%5)?,expected);
+        test.equal(windows_changes(label+"-🦀",n)?,["create","rename","rename","rename","rescan"]);
+        ok(())
+    })
+}

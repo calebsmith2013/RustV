@@ -1,0 +1,136 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod io {
+    include!("buffers.rs");
+    mod read { include!("read_prefix.rs"); }
+    mod write { include!("output_blocks.rs"); }
+    pub use read::read_prefix;
+    pub(crate) use write::write_buffer;
+}
+mod json_scan { include!("messages.rs"); }
+mod pipe { include!("pipe.rs"); }
+
+mod desktop {
+    mod std {
+        pub use ::std::*;
+        pub mod env {
+            pub fn var_os(&str key) -> Option<::std::ffi::OsString> {
+                match key {
+                    "SystemRoot" => Some("fixture".into()),
+                    "WAYLAND_DISPLAY" | "DISPLAY" => Some("active".into()),
+                    _ => None,
+                }
+            }
+        }
+        pub mod process { pub use crate::pipe::{Command, Stdio}; }
+        pub mod os { pub mod windows { pub mod process { pub use crate::pipe::CommandExt; } } }
+    }
+    include!("command_host.rs");
+    mod apple {
+        use super::{Command,send};
+        include!("apple_notice.rs");
+        pub(super) fn display(String title, String message) -> Result<(),String> { notify(title,message) }
+    }
+    mod windows {
+        use super::{std,Command,send};
+        include!("windows_notice.rs");
+        pub(super) fn display(String title, String message) -> Result<(),String> { notify(title,message) }
+    }
+
+    pub(super) fn notice(String title, String message, int system) -> Result<Vec<String>,String> {
+        crate::pipe::start(vec![],0);
+        match system {
+            0 => rustv::rv_notify(title.clone(),message.clone())?,
+            1 => apple::display(title.clone(),message.clone())?,
+            2 => windows::display(title.clone(),message.clone())?,
+            _ => return Err("unknown test desktop".into()),
+        }
+        let mut r = crate::pipe::finish();
+        assert_eq!(r.closed,"P");
+        assert_eq!(r.programs.len(),1);
+        if system==1 {
+            assert_eq!(r.args.len(),5);
+            assert!(r.args[1].starts_with("on run argv\n"));
+            r.args.remove(1);
+        } else if system==2 {
+            assert_eq!(r.flags,0x08000000);
+            assert_eq!(r.args.len(),5);
+            let script = r.args.pop().unwrap();
+            assert!(script.contains("ReadToEnd()"));
+            assert!(!script.contains(&title) && !script.contains(&message));
+        }
+        r.programs.extend(r.args);
+        r.programs.push(String::from_utf8(r.input).unwrap());
+        Ok(r.programs)
+    }
+
+    pub(super) fn exchange(String message, int mode) -> Result<Vec<String>,String> {
+        let input = if mode==3 { vec![0xff] } else { message.as_bytes().to_vec() };
+        crate::pipe::start(input,mode as usize);
+        let read = rustv::rv_clipboard_text().unwrap_or_else(|e| e);
+        let state = crate::pipe::finish();
+        assert!(state.input.is_empty());
+        crate::pipe::start(vec![],0);
+        rustv::rv_copy_text(message)?;
+        let copy = crate::pipe::finish();
+        assert_eq!(copy.programs,["wl-copy"]);
+        assert_eq!(copy.args,["--type","text/plain;charset=utf-8"]);
+        assert_eq!(copy.closed,"P");
+        Ok(vec![read,state.programs.join(","),state.closed,String::from_utf8(copy.input).unwrap()])
+    }
+
+    pub(super) fn prefix(int size, int limit) -> Result<String,String> {
+        if size>12000 || limit>12000 { return Err("test prefix exceeds 12000".into()); }
+        crate::pipe::start(vec![b'x';size as usize],0);
+        let kept = helper(Command::new("fixture"),None,limit,|bytes| {
+            String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())
+        }).map_err(|e| e.to_string())?;
+        assert_eq!(crate::pipe::finish().closed,"P");
+        Ok(kept)
+    }
+}
+mod arguments {
+    use std::path::PathBuf;
+    include!("argument_host.rs");
+}
+
+mod host {
+    use super::{arguments,desktop};
+    use rustv_std::RvList;
+    use std::{ffi::OsStr,os::unix::ffi::OsStrExt,path::PathBuf};
+    pub async fn rv_desktop_notice(text title, text message, int system) -> result<RvList<text>,text> {
+        desktop::notice(title,message,system).map(RvList::from_vec)
+    }
+    pub async fn rv_desktop_exchange(text message, int mode) -> result<RvList<text>,text> {
+        desktop::exchange(message,mode).map(RvList::from_vec)
+    }
+    pub async fn rv_desktop_prefix(int size, int limit) -> result<text,text> {
+        desktop::prefix(size,limit)
+    }
+    pub async fn rv_raw_argument(text prefix, int byte) -> text {
+        let bytes = [byte as u8,b'=',b'x'];
+        let mut path = PathBuf::from(&prefix);
+        path.as_mut_os_string().push(OsStr::from_bytes(&bytes));
+        let other = await_rust(arguments::rv_native_tail(path.clone(),format!("{prefix}x")));
+        assert_eq!(other,path);
+        let value = await_rust(arguments::rv_native_tail(path,prefix));
+        assert_eq!(value.as_os_str().as_bytes(),bytes);
+        await_rust(arguments::rv_display_raw(value))
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_command_host()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_command_host");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_command_host");
+        std::process::ExitCode::SUCCESS
+    }))
+}

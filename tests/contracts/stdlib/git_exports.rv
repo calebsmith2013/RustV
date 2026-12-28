@@ -17,6 +17,11 @@ fn test_git_exports() -> result<unit> {
         err("refusing cleanup because local commits are not reachable from any remote-tracking reference"));
     trials(|n| {
         let again = git.open(root)?;
+        // A tree is a valid Git object, but not a commit. Reject it before
+        // trying to start any history engine in this temporary directory.
+        let rev = if n%2==0 { "HEAD^{tree}" } else { tip+"^{tree}" };
+        let err(problem) = git.show_commit(root,root,rev,[]) else { return err("accepted a tree"); };
+        test.equal(problem,"revision must refer to a commit");
         // Check the real origin as well as the early mismatch path.
         // Each fetch sees the same descendant without moving the tip.
         test.equal(git.fetch_update_at(again,origin)?.status,"behind");

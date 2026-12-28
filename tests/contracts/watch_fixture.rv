@@ -1,0 +1,50 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod host {
+    use std::fs;
+    use rustv_std::RvList;
+
+    pub async fn rv_poll_entries(text label, int count) -> result<RvList<int>,text> {
+        let temp = rustv_temp::Entry::directory(&std::env::temp_dir(),"watch").map_err(|e| e.to_string())?;
+        let root = temp.path().to_path_buf();
+        let branch = root.join(&label);
+        let sibling = root.join(label+"-extra");
+        fs::create_dir(&branch).map_err(|e| e.to_string())?;
+        fs::write(&sibling,b"one").map_err(|e| e.to_string())?;
+        for i in 0..count {
+            fs::write(branch.join(i.to_string()),b"item").map_err(|e| e.to_string())?;
+        }
+        rustv_watch_device::observe(root,branch,sibling).map(RvList::from_vec)
+    }
+
+    pub async fn rv_apple_changes(text label, bool tree, int flags, int fail) -> result<RvList<text>,text> {
+        rustv_watch_device::apple_events(std::env::temp_dir(),label,tree,flags,fail).map(RvList::from_vec)
+    }
+
+    pub async fn rv_windows_changes(text label, int cut) -> result<RvList<text>,text> {
+        let temp = rustv_temp::Entry::directory(&std::env::temp_dir(),"notify").map_err(|e| e.to_string())?;
+        let root = temp.path().to_path_buf();
+        fs::write(root.join(&label),b"").map_err(|e| e.to_string())?;
+        rustv_watch_device::windows_events(root,label,cut).map(RvList::from_vec)
+    }
+
+    pub async fn rv_retire_branch(text label) -> result<RvList<int>,text> {
+        rustv_watch_device::retire(std::env::temp_dir(),label).map(RvList::from_vec)
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_watch_host()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_watch_host");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_watch_host");
+        std::process::ExitCode::SUCCESS
+    }))
+}

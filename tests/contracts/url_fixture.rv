@@ -1,0 +1,77 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+#[cfg(linked_host_url)]
+use rustv_fixture_url as adapter;
+#[cfg(not(linked_host_url))]
+mod adapter { include!("host_url.rs"); }
+
+mod host {
+    use super::adapter::Url;
+    use rustv_std::RvList;
+    use std::{collections::hash_map::DefaultHasher, hash::{Hash,Hasher}};
+
+    fn key(&Url url) -> int {
+        let mut state = DefaultHasher::new();
+        url.hash(&mut state);
+        state.finish()
+    }
+
+    pub async fn rv_host_components(text input, text relative, text label) -> result<RvList<text>,text> {
+        let mut item = input.parse::<Url>().map_err(|e| e.to_string())?;
+        let same = Url::parse(item.as_ref()).map_err(|e| e.to_string())?;
+        let target = item.join(&relative).map_err(|e| e.to_string())?;
+        if item!=same || key(&item)!=key(&same) || item.partial_cmp(&target)!=some(item.as_str().cmp(target.as_str())) {
+            return err("host URL identity or order".into());
+        }
+        let rendered = item.to_string();
+        if format!("{item:?}")!=format!("Url({rendered:?})") {
+            return err("host URL debug spelling".into());
+        }
+        let mut values = list![
+            rendered,item.scheme().into(),item.authority().into(),item.username().into(),
+            item.password().unwrap_or_default().into(),item.host_str().unwrap_or_default().into(),
+            item.host().ok_or("missing host")?.to_string(),item.domain().unwrap_or_default().into(),
+            item.port().map(|p| p.to_string()).unwrap_or_default(),
+            item.port_or_known_default().ok_or("no default")?.to_string(),item.path().into(),
+            item.path_segments().ok_or("no segments")?.collect::<Vec<_>>().join("|"),
+            item.query().unwrap_or_default().into(),item.fragment().unwrap_or_default().into(),
+            String::from(target)
+        ];
+        item.set_query(some(&label));
+        item.set_fragment(some(""));
+        values.push(item.as_str().to_owned());
+        item.set_query(none());
+        item.set_fragment(none());
+        values.push(item.into_string());
+        ok(RvList::from_vec(values))
+    }
+
+    pub async fn rv_host_features(text input) -> result<RvList<bool>,text> {
+        let url = Url::parse(&input).map_err(|e| e.to_string())?;
+        ok(RvList::from_vec(list![url.is_special(),url.has_authority(),url.has_host(),
+                                  url.cannot_be_a_base(),url.path_segments().is_some()]))
+    }
+
+    pub async fn rv_host_diagnostic(text input) -> result<text,text> {
+        match Url::parse(&input) {
+            ok(_) => err("invalid URL accepted".into()),
+            err(issue) => ok(issue.to_string()),
+        }
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_host_url()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_host_url");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_host_url");
+        std::process::ExitCode::SUCCESS
+    }))
+}

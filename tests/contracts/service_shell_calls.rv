@@ -1,0 +1,112 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the real Shell link adapter without loading COM or writing
+// a shortcut. Object pointers refer to static, read-only vtable slots.
+use super::std;
+use std::cell::RefCell;
+
+static CLSID_ShellLink: Guid = Guid([1;16]);
+static IID_IShellLinkW: Guid = Guid([2;16]);
+static IID_IPersistFile: Guid = Guid([3;16]);
+
+#[derive(Default)]
+struct Session {
+    usize stop,
+    String log,
+    String label,
+}
+
+thread_local! {
+    static STATE: RefCell<Session> = RefCell::default();
+}
+pub(super) fn reset(usize stop, &str label) {
+    STATE.with(|s| *s.borrow_mut() = Session { stop, log: String::new(), label:label.to_owned() });
+}
+pub(super) fn trace() -> String { STATE.with(|s| s.borrow().log.clone()) }
+fn step(char tag) -> usize {
+    STATE.with(|s| {
+        let mut state = s.borrow_mut();
+        state.log.push(tag);
+        state.stop
+    })
+}
+
+fn CoInitializeEx(*const c_void reserved, u32 model) -> i32 {
+    assert!(reserved.is_null());
+    assert_eq!(model,2);
+    match step('I') {
+        1 => -1,
+        2 => RPC_E_CHANGED_MODE,
+        3 => 1,
+        _ => 0,
+    }
+}
+fn CoUninitialize() { step('U'); }
+fn link() -> Raw { std::ptr::addr_of!(SHELL_SLOT).cast_mut().cast() }
+fn storage() -> Raw { std::ptr::addr_of!(STORE_SLOT).cast_mut().cast() }
+
+fn CoCreateInstance(*const Guid class, Raw outer, u32 context, *const Guid interface,
+                    *mut Raw object) -> i32 {
+    assert!(outer.is_null() && context==1 && !object.is_null());
+    assert!(ptr::eq(class,&CLSID_ShellLink) && ptr::eq(interface,&IID_IShellLinkW));
+    let stop = step('C');
+    if stop==4 { return -4; }
+    // SAFETY: with_link supplies a writable pointer to its local output slot.
+    if stop!=5 { unsafe { *object = link(); } }
+    0
+}
+
+unsafe extern "system" fn query(Raw this, *const Guid id, *mut Raw out) -> i32 {
+    if this!=link() || !ptr::eq(id,&IID_IPersistFile) || out.is_null() { return -16; }
+    let stop = step('Q');
+    if stop==6 { return -6; }
+    // SAFETY: the caller supplied its second local output slot.
+    if stop!=7 { unsafe { *out = storage(); } }
+    0
+}
+unsafe extern "system" fn retain(Raw _this) -> u32 { step('+'); 2 }
+unsafe extern "system" fn release(Raw this) -> u32 {
+    step(if this==storage() { 'F' } else if this==link() { 'L' } else { '?' });
+    0
+}
+
+unsafe extern "system" fn target(Raw _this, *const u16 _value) -> i32 {
+    if step('T')==8 { -8 } else { 0 }
+}
+unsafe extern "system" fn label(Raw _this, *const u16 _value) -> i32 {
+    if step('D')==9 { -9 } else { 0 }
+}
+unsafe extern "system" fn args(Raw _this, *const u16 _value) -> i32 {
+    if step('A')==10 { -10 } else { 0 }
+}
+unsafe extern "system" fn write(Raw _this, *const u16 _file, i32 remember) -> i32 {
+    if step('W')==11 || remember!=1 { -11 } else { 0 }
+}
+unsafe extern "system" fn read(Raw _this, *const u16 _file, u32 mode) -> i32 {
+    if step('R')==12 || mode!=0 { -12 } else { 0 }
+}
+unsafe extern "system" fn read_label(Raw _this, *mut u16 dest, i32 count) -> i32 {
+    let stop = step('G');
+    if stop==13 || count!=256 || dest.is_null() { return -13; }
+    let data = match stop {
+        14 => vec![0xd800u16],
+        15 => vec![65u16;256],
+        _ => STATE.with(|s| s.borrow().label.encode_utf16().collect::<Vec<_>>()),
+    };
+    if data.len()>256 { return -13; }
+    // SAFETY: description passes a fresh, zeroed buffer of 256 units.
+    unsafe { ptr::copy_nonoverlapping(data.as_ptr(),dest,data.len()); }
+    0
+}
+
+const BASE: Unknown = Unknown { query_interface:query, add_ref:retain, release };
+static SHELL: Link = Link {
+    base:BASE, path_and_id_list:[0;3], get_description:read_label, set_description:label,
+    working_directory:[0;2], get_arguments:read_label, set_arguments:args,
+    hotkey_show_icon:[0;6], set_relative_path:0, resolve:0, set_path:target,
+};
+static STORE: File = File { base:BASE, get_class_id:0, is_dirty:0, load:read, save:write };
+static SHELL_SLOT: &Link = &SHELL;
+static STORE_SLOT: &File = &STORE;
+
+pub(super) fn encoded(&str value) -> io::Result<Vec<u16>> { wide(OsStr::new(value)) }

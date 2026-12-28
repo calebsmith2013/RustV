@@ -3138,6 +3138,36 @@ a wake request. It then either suspends or returns a value. In every
 case the parent must observe one release, receive a cancellation and
 be able to invoke the saved waker after joining.
 
+## Check host adapters
+
+Run these suites with the SDK you want to check.
+
+```sh
+python3 tools/contracts.py stdlib.host_values stdlib.host_url stdlib.host_fallbacks \
+    stdlib.windows_host stdlib.command_host stdlib.watch_host stdlib.service_host \
+    stdlib.git_history_host stdlib.git_exports --stage 2 --seed 1643137 --cases 256 \
+    --sdk-coverage --timeout 1200
+```
+
+The [value checks](../tests/contracts/stdlib/host_values.rv) compare UTF-8
+views, shared builder snapshots, error context and reversed clamp limits
+with the installed library. The [URL checks](../tests/contracts/stdlib/host_url.rv)
+compare component spelling and relative references at port limits and
+with empty queries and fragments. The fallback checks require unsupported
+operations to report their documented errors or absent values.
+
+| Suite | What runs |
+| --- | --- |
+| `windows_host` | Scripted command lines, wildcard matches, UTF-16 paths and terminal sizes, including unpaired surrogates and failed size queries |
+| `command_host` | Desktop command arguments and short pipe writes in memory. No notifications or clipboard changes |
+| `watch_host` | Real directory polling, a simulated watch tree and scripted macOS and Windows events, including cancellation and rescan |
+| `service_host` | A temporary timer directory, 65,536 and 65,537 byte files, worker replies and Windows shortcut cleanup. No system service is installed |
+| `git_history_host` | Bounded reads, clipped log records and non-UTF-8 paths. A read may consume one extra byte to detect clipping |
+| `git_exports` | Temporary local repositories, including a check that a tree object cannot stand in for a commit |
+
+Simulations check the library's handling of each device response. Run
+the native platform tests separately to verify the operating system calls.
+
 ## Check filesystem adapters
 
 Run `make check-system` for real filesystem queries. On Unix the test moves

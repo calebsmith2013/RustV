@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std url;
+
+host fn host_components(text input, text relative, text label) -> result<list<text>>;
+host fn host_features(text input) -> result<list<bool>>;
+host fn host_diagnostic(text input) -> result<text>;
+
+fn test_host_url() -> result<unit> {
+    trials(|n| {
+        let names = ["EXAMPLE.org","127.1","[::1]","[::ffff:192.0.2.1]","bücher.example"];
+        let hosts = ["example.org","127.0.0.1","[::1]","[::ffff:c000:201]","xn--bcher-kva.example"];
+        let i = n%list_len(names);
+        let host = hosts[i];
+        let domain = if i==0 || i==4 { host } else { "" };
+        let suffix = int_text(n);
+        let port = [0,443,65535,n%65536][n%4];
+        let shown = if port==443 { "" } else { int_text(port) };
+        let authority = "user:tag@"+host+if shown=="" { "" } else { ":"+shown };
+        let base = "https://"+authority;
+        let input = "HTTPS://user:tag@"+names[i]+":"+int_text(port)+"/a//"+suffix+"?q#x";
+        let relative = "../item-"+suffix+"?#";
+        let parsed = url.parse(input)?;
+        let resolved = url.text(url.resolve(parsed,relative)?);
+        test.equal(resolved,base+"/a/item-"+suffix+"?#");
+        let parts = host_components(input,relative,suffix)?;
+        test.equal(parts,[url.text(parsed),"https",authority,"user","tag",host,host,domain,shown,
+            int_text(port),"/a//"+suffix,"a||"+suffix,"q","x",resolved,
+            base+"/a//"+suffix+"?"+suffix+"#",base+"/a//"+suffix]);
+        test.equal(host_features(input)?,[true,true,true,false,true]);
+        test.equal(host_features("data:text/plain,"+suffix)?,[false,false,false,true,false]);
+        let bad = ["http://","https://example.org:" + int_text(65536+n%1000),
+                   "https://[::1","a/b","https://256.0.0.1/"];
+        let issues = ["empty host","invalid port number","invalid IPv6 address",
+                      "relative URL without a base","invalid IPv4 address"];
+        let which = n%list_len(bad);
+        test.equal(host_diagnostic(bad[which])?,issues[which]);
+        ok(())
+    })
+}

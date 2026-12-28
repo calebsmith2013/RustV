@@ -13,11 +13,30 @@ TIMERS = "stdlib.timer_dispatch"
 REPLAY = "stdlib.replay_dispatch"
 SERIAL = "stdlib.serial_dispatch"
 SYSTEM = "stdlib.system_handles"
+WIN_HOST = "stdlib.windows_host"
+WIN_POLICIES = {
+    "windows_arguments": ("cli/windows_arguments",),
+    "fs_lexical": ("fs/fs_lexical",),
+    "glob_walk": ("fs/glob_walk", "fs/glob_cursor"),
+    "console_window": ("io/io_read", "io/io_prefix"),
+}
+COMMAND = "stdlib.command_host"
+COMMAND_PIPE = "tests/contracts/command_pipe.rv"
+COMMAND_CORE = ("core/desktop/desktop_messages.rv", "core/json/json_string.rv", "core/json/json_path.rv")
 RUNTIME = "stdlib.runtime_dispatch"
 CHANNEL = "stdlib.channel_errors"
 VALUES = "stdlib.host_values"
+HOST_URL = "stdlib.host_url"
+SERVICE = "stdlib.service_host"
+WATCH = "stdlib.watch_host"
+SHELL_CALLS = "tests/contracts/service_shell_calls.rv"
+WINDOWS_TIMER = "tests/contracts/service_windows.rv"
+APPLE_CALLS = "tests/contracts/watch_apple_calls.rv"
+WINDOWS_WATCH_CALLS = "tests/contracts/watch_windows_calls.rv"
+FALLBACKS = "stdlib.host_fallbacks"
 PARQUET = "stdlib.parquet_records"
 GIT_EXPORTS = "stdlib.git_exports"
+HISTORY = "stdlib.git_history_host"
 JSON_DIRECT = "stdlib.json_direct"
 JSON_SERDE = "stdlib.json_serde"
 JSON_SCAN = ("bytes/utf8_decode", "json/json_string", "json/json_path", "json/json_scan",
@@ -56,7 +75,8 @@ BSD_QUEUE = "tests/contracts/bsd_queue.rv"
 DEVICES = {
     PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device", PRIVATE: "private_device", BSD: "bsd_device",
     WINDOWS_POLL: "windows_poll_device", WINDOWS_FILES: "windows_files_device",
-    SYSTEM: "system_devices",
+    SYSTEM: "system_devices", WATCH: "watch_device", SERVICE: "service_windows",
+    WIN_HOST: "windows_host_device",
 }
 PRIVATE_IO = ("core/io/io_prefix.rv", "core/io/io_send.rv")
 PRIVATE_SUPPORT = {
@@ -84,9 +104,16 @@ HOST = {
     RUNTIME: "tests/contracts/runtime_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
     VALUES: "tests/contracts/values_fixture.rv",
+    HOST_URL: "tests/contracts/url_fixture.rv",
+    WIN_HOST: "tests/contracts/windows_host_fixture.rv",
+    COMMAND: "tests/contracts/command_fixture.rv",
+    SERVICE: "tests/contracts/service_fixture.rv",
+    WATCH: "tests/contracts/watch_fixture.rv",
+    FALLBACKS: "tests/contracts/fallback_fixture.rv",
     PCM: "tests/contracts/pcm_fixture.rv",
     PARQUET: "tests/contracts/parquet_fixture.rv",
     GIT_EXPORTS: "tests/contracts/git_export_fixture.rv",
+    HISTORY: "tests/contracts/git_history_fixture.rv",
     SOCKET: "tests/contracts/socket_fixture.rv",
     RETRY: "tests/contracts/socket_retry_fixture.rv",
     READY: "tests/contracts/socket_ready_fixture.rv",
@@ -152,9 +179,36 @@ SOURCES = {
     RUNTIME: {},
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
     VALUES: {"display.rs": "stdlib/modules/test/adapter.rv"},
+    HOST_URL: {"host_url.rs": "stdlib/host_url/lib.rv"},
+    WATCH: {name + ".rs": f"stdlib/modules/fs/{stem}.rv" for name, stem in (
+        ("watch_poll", "watch_poll"), ("watch_linux", "watch_linux"), ("watch_apple", "watch_apple"),
+        ("host_inotify", "inotify"), ("watch_change", "watch_events"),
+        ("host_watch_windows", "watch_windows"))},
+    WIN_HOST: {"wide_arguments.rs": "stdlib/modules/platform/windows_arguments.rv",
+               "wide_paths.rs": "stdlib/modules/fs/fs_lexical.rv",
+               "wide_glob.rs": "stdlib/modules/fs/glob.rv",
+               "shown.rs": "stdlib/modules/fs/fs_paths.rv",
+               "label.rs": "stdlib/modules/fs/tree_walk.rv",
+               "console.rs": "stdlib/modules/terminal/terminal.rv",
+               "machine.rs": "stdlib/modules/identifiers/ids.rv"},
+    COMMAND: {"command_host.rs": "stdlib/modules/command/system.rv",
+              "argument_host.rs": "stdlib/modules/command/cli.rv"},
+    SERVICE: {"timer_host.rs": "stdlib/modules/service/service.rv",
+              "timer_windows.rs": "stdlib/modules/platform/service_windows_login.rv",
+              "host_service_shell.rs": "stdlib/modules/platform/service_shell.rv",
+              "timer_json.rs": "stdlib/modules/json/source.rv"},
+    FALLBACKS: {
+        "unavailable.rs": "stdlib/modules/platform/admin_unavailable.rv",
+        "absent_dimensions.rs": "stdlib/modules/terminal/terminal.rv",
+        "absent_name.rs": "stdlib/modules/identifiers/ids.rv",
+        "absent_terminal.rs": "stdlib/modules/io/io_adapter.rv",
+        "absent_notify.rs": "stdlib/modules/command/system.rv",
+        "absent_desktop.rs": "stdlib/modules/desktop/desktop.rv",
+    },
     # The typed row API is part of the SDK. No separately linked copy.
     PARQUET: {},
     GIT_EXPORTS: {},
+    HISTORY: {"history_records.rs": "stdlib/modules/git/git_history.rv"},
     SOCKET: {"wire.rs": "stdlib/modules/net/socket_io.rv"},
     PIPES: {"pipe_jobs.rs": "stdlib/modules/platform/pipe_jobs.rv"},
     PIPE_QUEUE: {"windows_pipe.rs": "stdlib/modules/platform/windows_pipe.rv"},
@@ -195,8 +249,23 @@ SOURCES = {
 
 
 def files(name):
+    if name == HISTORY:
+        return {HOST[name], *SOURCES[name].values(), "core/git/git_records.rv",
+                "core/io/io_prefix.rv", PRIVATE_SUPPORT["read_prefix.rs"]}
+    if name == COMMAND:
+        return {HOST[name], *SOURCES[name].values(), COMMAND_PIPE, *COMMAND_CORE, "core/system/system.rv",
+                *PRIVATE_IO, *PRIVATE_SUPPORT.values()}
+    if name == SERVICE:
+        return {HOST[name], *SOURCES[name].values(), *(f"core/{stem}.rv" for stem in JSON_SCAN),
+                "core/runtime/service_json.rv", "core/runtime/service_policy.rv", "core/service/service.rv",
+                WINDOWS_TIMER, SHELL_CALLS}
     if name in DEVICES:
         paths = {HOST[name], *SOURCES[name].values(), f"tests/contracts/{DEVICES[name]}.rv"}
+        if name == WIN_HOST:
+            paths.update(f"core/{stem}.rv" for group in WIN_POLICIES.values() for stem in group)
+        if name == WATCH:
+            paths.update(("core/fs/watch_snapshot.rv", "core/fs/inotify.rv", "core/fs/fsevents.rv",
+                          "core/fs/watch_windows.rv", APPLE_CALLS, WINDOWS_WATCH_CALLS))
         if name == BSD:
             paths.update(("core/fs/watch_snapshot.rv", BSD_QUEUE))
         if name == WINDOWS_FILES:
@@ -246,8 +315,12 @@ def native_body(code, function, guard=None):
     [(start, body)] = [(i, j) for key, i, j in contract_coverage.native_functions(code)
                        if key == function]
     masked = contract_coverage.NON_CODE.sub(lambda m: " " * len(m[0]), code)
-    if guard and not masked[:start].rstrip().endswith(guard):
-        raise ValueError(f"expected {guard} before {function}")
+    if guard:
+        # The mask hides comments and also the quoted values in target_os
+        # conditions. Check the original spelling at the last code token.
+        end = len(masked[:start].rstrip())
+        if not code[:end].endswith(guard):
+            raise ValueError(f"expected {guard} before {function}")
     depth = 1
     for i in range(body, len(code)):
         if masked[i] == "{":
@@ -272,7 +345,7 @@ def runtime_column(code):
 
 def disable_bindings(code, file, expected=1):
     """Keep the implementation and replace only the expected foreign call declarations."""
-    code, count = re.subn(r'(?m)^( *)((?:unsafe )?extern )', r'\1#[cfg(any())]\n\1\2', code)
+    code, count = re.subn(r'(?m)^( *)((?:unsafe )?extern "[^"\n]+" *\{)', r'\1#[cfg(any())]\n\1\2', code)
     if count != expected:
         raise ValueError(f"unexpected platform bindings in {file}")
     return code
@@ -304,10 +377,12 @@ def dependency(sdk, crate):
     manifest = sdk / "sdk-deps.list"
     if manifest.is_file():
         deps = manifest.read_text(encoding="utf-8").splitlines()
-        pattern = rf"stdlib-deps/lib{re.escape(crate)}-[\da-f]+\.rlib"
-        libraries = [sdk / name for name in deps if re.fullmatch(pattern, name)]
     else:
-        libraries = list((sdk / "stdlib-deps").glob(f"lib{crate}-*.rlib"))
+        deps = (p.relative_to(sdk).as_posix() for p in (sdk / "stdlib-deps").glob("lib*.rlib"))
+    # A workspace build can install a direct package such as rustv_temp
+    # without a hash. Cargo's copy for measured builds has a hash suffix.
+    pattern = rf"stdlib-deps/lib{re.escape(crate)}(?:-[\da-f]+)?\.rlib"
+    libraries = [sdk / name for name in deps if re.fullmatch(pattern, name)]
     if not libraries:
         return None
     library, = libraries
@@ -362,10 +437,38 @@ def build(work, root, driver, suite, timeout, env, measured):
     (work / "main.rs").write_text(lower(HOST[name]), encoding="utf-8")
     output = work
     flags = []
+    if name == HOST_URL and not measured:
+        # The host package links only rustv_modules. Ordinary replays use
+        # its installed artifact. Only a measured run links a probed copy.
+        library = dependency(sdk, "url")
+        if library is None:
+            raise ValueError("Missing host URL library in SDK")
+        flags.extend(("--extern", f"rustv_fixture_url={library}", "--cfg", "linked_host_url"))
     # Exercise the embedding path only when the SDK provides it. Normal
     # kits can run all three fixtures directly on the RustV scheduler.
     if name in (TIMERS, BLOCKING, SERIAL) and (runtime := dependency(sdk, "tokio")):
         flags += ["--extern", f"tokio={runtime}", "--cfg", 'feature="shared-runtime"']
+    if name == WIN_HOST:
+        child["RUSTV_CORE_DIR"] = str(work)
+        # argv expansion shares RvList<PathBuf> with the glob walker.
+        runtime = {"glob_walk": ("--export-runtime",),
+                   "windows_arguments": ("--use-runtime", "crate::glob::rustv")}
+        for output_name, stems in WIN_POLICIES.items():
+            run(driver, "emit-sync", *runtime.get(output_name, ()),
+                *(root / f"core/{stem}.rv" for stem in stems), "-o", output_name + ".rs")
+    if name == WATCH:
+        child["RUSTV_CORE_DIR"] = str(work)
+        for stem in ("watch_snapshot", "inotify", "fsevents", "watch_windows"):
+            run(driver, "emit-sync", root / f"core/fs/{stem}.rv", "-o", stem + ".rs")
+        flags.extend(("--extern", f"rustv_temp={dependency(sdk, 'rustv_temp')}"))
+    if name == SERVICE:
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", root / "core/runtime/service_policy.rv", "-o", "timer_policy.rs")
+        run(driver, "emit-sync", *(root / f"core/{stem}.rv" for stem in JSON_SCAN),
+            root / "core/runtime/service_json.rv", "-o", "schedules.rs")
+        run(driver, "emit-sync", root / "core/runtime/service_policy.rv",
+            root / "core/service/service.rv", "-o", "service.rs")
+        flags.extend(("--extern", f"rustv_temp={dependency(sdk, 'rustv_temp')}"))
     if name == REPLAY:
         run(driver, "emit-sync", "--inline", root / "core/runtime/ready_tasks.rv",
             "-o", "ready_policy.rs")
@@ -387,7 +490,16 @@ def build(work, root, driver, suite, timeout, env, measured):
         child["RUSTV_CORE_DIR"] = str(work)
         layout = disable_bindings(lower(WINDOWS_LAYOUT), WINDOWS_LAYOUT, expected=3)
         (work / "windows_security.rs").write_text(layout + "\n" + lower(WINDOWS_CALLS), encoding="utf-8")
-    if name == PRIVATE:
+    if name == COMMAND:
+        child["RUSTV_CORE_DIR"] = str(work)
+        run(driver, "emit-sync", root / "core/system/system.rv", "-o", "system.rs")
+        run(driver, "emit-sync", *(root / path for path in COMMAND_CORE), "-o", "messages.rs")
+        (work / "pipe.rs").write_text(lower(COMMAND_PIPE), encoding="utf-8")
+    if name == HISTORY:
+        run(driver, "emit-sync", root / "core/git/git_records.rv", "-o", "records.rs")
+        run(driver, "emit-sync", root / "core/io/io_prefix.rv", "-o", "buffers.rs")
+        (work / "read_prefix.rs").write_text(lower(PRIVATE_SUPPORT["read_prefix.rs"]), encoding="utf-8")
+    if name in (PRIVATE, COMMAND):
         run(driver, "emit-sync", *(root / path for path in PRIVATE_IO), "-o", "buffers.rs")
         for file, source in PRIVATE_SUPPORT.items():
             (work / file).write_text(lower(source), encoding="utf-8")
@@ -510,6 +622,30 @@ def build(work, root, driver, suite, timeout, env, measured):
                        contract_coverage.definitions(root / source, include_browser=browser))
             keys = {key: source + "/" + key for key in symbols}
             code = contract_coverage.instrument_native(code, keys, include_browser=browser)
+        if name == WATCH and file == "watch_change.rs":
+            # Keep the event type and the rescan constructor. The test
+            # sink records synchronous deliveries without a scheduler.
+            code = code[code.index("#[derive(Clone)]"):code.index("pub(crate) struct Events")]
+        if name == WATCH and file == "host_watch_windows.rs":
+            code = disable_bindings(code, source) + "\n" + lower(WINDOWS_WATCH_CALLS)
+        if name == WATCH and file == "watch_apple.rs":
+            code = disable_bindings(code, source, expected=3) + "\n" + lower(APPLE_CALLS)
+        if name == WATCH and file == "host_inotify.rs":
+            code = disable_bindings(code, source, expected=1)
+            code += '\nuse super::{inotify_init1, inotify_add_watch, inotify_rm_watch};\n'
+        if name == SERVICE and file == "host_service_shell.rs":
+            code = disable_bindings(code, source, expected=2) + "\n" + lower(SHELL_CALLS)
+        if name == SERVICE and file == "timer_json.rs":
+            code = "".join(native_body(code, key) for key in
+                           ("rv_text_data", "rv_length", "rv_fragment", "rv_joined"))
+        if name == SERVICE and file == "timer_host.rs":
+            # Resolve std explicitly in the nested host module as well.
+            code = code.replace("mod host {", "mod host {\n    use super::std;", 1)
+            # Exercise the other path and reader spellings on the same
+            # fake home directory and memory-backed child stream.
+            windows = native_body(code, "cfg.windows.worker_input", "#[cfg(windows)]")
+            apple = native_body(code, "cfg.target_os.macos.login_path", '#[cfg(target_os = "macos")]')
+            (work / "timer_other.rs").write_text(windows + apple, encoding="utf-8")
         if name == BSD:
             if file == "host_kqueue.rs":
                 code = disable_bindings(code, file) + "\n" + lower(BSD_QUEUE)
@@ -523,10 +659,53 @@ def build(work, root, driver, suite, timeout, env, measured):
             code = code.replace(check, "any()")
         if name in (PIPE_QUEUE, PRIVATE, WINDOWS_POLL) or file == "unix_process.rs":
             code = disable_bindings(code, file)
+        if name == FALLBACKS and file != "unavailable.rs":
+            # Match both the qualified symbol and its platform guard.
+            # Never run the current host's implementation in this fixture.
+            if file == "absent_desktop.rs":
+                method = native_body(code, "cfg.not.target_os.linux.SocketDirectory.open",
+                                     '#[cfg(not(target_os = "linux"))]')
+                code = "impl SocketDirectory {\n" + method + "}\n"
+            elif file == "absent_notify.rs":
+                code = native_body(code, "cfg.not.any.target_os.linux.target_os.macos.windows.notify",
+                                   '#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]')
+            else:
+                symbol = {"absent_dimensions.rs": "rv_dimensions", "absent_name.rs": "rv_machine_name",
+                          "absent_terminal.rs": "rv_secret_line"}[file]
+                code = socket_fallback(code, "cfg.not.any.unix.windows." + symbol)
         if name == VALUES:
             # Check the private scalar formatter without deliberately failing
             # a test. The view, split and statistics types come from the SDK.
             code = native_body(code, "display")
+        if name == WIN_HOST:
+            if file == "wide_arguments.rs":
+                code = disable_bindings(code, source)
+            elif file == "wide_paths.rs":
+                code = native_body(code, "prefix", "#[cfg(windows)]") + native_body(
+                    code, "cfg.windows.decode", "#[cfg(windows)]")
+            elif file == "wide_glob.rs":
+                code = native_body(code, "command_matches", "#[cfg(windows)]")
+            elif file in ("console.rs", "machine.rs"):
+                key = "rv_dimensions" if file == "console.rs" else "rv_machine_name"
+                code = disable_bindings(native_body(code, "cfg.windows." + key, "#[cfg(windows)]"), source)
+            else:
+                code = native_body(code, {"shown.rs": "rv_shown", "label.rs": "rv_label"}[file])
+        if name == HISTORY:
+            # Retain both complete From implementations and their probes.
+            # The fixture supplies finite readers without invoking Git.
+            begin = code.index("pub type HistoryEntry")
+            end = code.rindex("#[derive(Clone)]", begin, code.index("pub struct GrepResult"))
+            code = code[begin:end] + native_body(code, "read_bounded")
+        if name == COMMAND and file == "argument_host.rs":
+            code = native_body(code, "rv_display_raw") + native_body(code, "rv_native_tail")
+        if name == COMMAND and file == "command_host.rs":
+            # Preserve the cfg-specific probes when exercising all three
+            # transports in one build. Each uses only the scripted pipe.
+            code = code.replace("mod host {", "mod host {\n    use super::std;", 1)
+            for target, functions in (("apple", ("cfg.target_os.macos.notify",)),
+                                      ("windows", ("windows_helper", "cfg.windows.notify"))):
+                other = "".join(native_body(code, key) for key in functions)
+                (work / (target + "_notice.rs")).write_text(other, encoding="utf-8")
         if name == SYSTEM:
             # Keep complete lowered functions and their probe sites. The
             # platform fixture supplies the ABI records and system calls.
@@ -563,6 +742,8 @@ def build(work, root, driver, suite, timeout, env, measured):
         crate = "rustv_" + stem
         device = work / f"lib{crate}.rlib"
         features = ["--cfg", 'feature="full"'] if name == WINDOWS_FILES else []
+        if name == SERVICE:
+            features.extend(("--extern", f"rustv_temp={dependency(sdk, 'rustv_temp')}"))
         run("rustc", "--edition=2021", f"--crate-name={crate}", "--crate-type=rlib", *features,
             "-Dunsafe-op-in-unsafe-fn", "-C", "overflow-checks=yes",
             "--extern", f"rustv_std={sdk}/librustv_std.rlib", "-L", sdk, "-L", sdk / "stdlib-deps",

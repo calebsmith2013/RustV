@@ -51,6 +51,9 @@ EXTRA_MODULE_SUITES = {
     "stdlib.fs_stream": ("fs",),
     "stdlib.net_tls": ("net",),
     contract_adapters.GIT_EXPORTS: ("git",),
+    contract_adapters.VALUES: ("error", "math", "text"),
+    contract_adapters.WIN_HOST: ("unicode",),
+    contract_adapters.HOST_URL: ("url",),
     contract_adapters.CHANNEL: ("bytes",),
     contract_adapters.PCM: ("wav",),
     contract_adapters.PARQUET: ("parquet",),
@@ -1499,7 +1502,8 @@ def source_coverage(root, suites, measurement):
     direct = {core_source(stem, root) for group in TARGET_SOURCES.values() for stem in group}
     web = {source for suite in contract_adapters.BROWSER for source in contract_adapters.SOURCES[suite].values()}
     pcm = set(contract_adapters.SOURCES[contract_adapters.PCM].values())
-    direct_native = {*pcm, *contract_coverage.CODEC_ADAPTERS.values(),
+    direct_native = {*pcm, *contract_adapters.SOURCES[contract_adapters.HOST_URL].values(),
+                     *contract_coverage.CODEC_ADAPTERS.values(),
                      *contract_coverage.METRIC_ADAPTERS.values(), *contract_coverage.SYSTEM_ADAPTERS.values()}
     for path in source_files(root):
         file = path.relative_to(root).as_posix()

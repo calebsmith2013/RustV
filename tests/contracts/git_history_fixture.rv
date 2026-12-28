@@ -1,0 +1,51 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+
+mod io {
+    include!("buffers.rs");
+    mod read { include!("read_prefix.rs"); }
+    pub use read::read_prefix;
+}
+
+mod host {
+    use rustv_std::RvList;
+    use std::{io::{self, Read},sync::Arc};
+    include!("records.rs");
+    include!("history_records.rs");
+
+    pub async fn rv_query_bytes(Arc<[u8]> data, int limit) -> result<(Arc<[u8]>,int),text> {
+        let mut pipe = io::Cursor::new(data);
+        let bytes = read_bounded(&mut pipe,usize::try_from(limit).unwrap_or(usize::MAX))
+            .map_err(|e| e.to_string())?;
+        Ok((bytes.into(),pipe.position()))
+    }
+
+    pub async fn rv_query_paths(Arc<[u8]> data, bool clipped) -> (RvList<Option<String>>,bool) {
+        let paths = HistoryPaths::from(rustv::rv__listing((data,clipped),false));
+        (paths.p_names,paths.p_truncated)
+    }
+
+    pub async fn rv_query_log(Arc<[u8]> data, bool clipped) -> (RvList<String>,bool) {
+        let commits = HistoryCommits::from(rustv::rv__commits((data,clipped)));
+        let mut fields = Vec::new();
+        for row in commits.p_entries.elements() {
+            fields.extend([row.p_hash,row.p_date,row.p_author,row.p_subject]);
+        }
+        (RvList::from_vec(fields),commits.p_truncated)
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_git_history_host()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_git_history_host");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_git_history_host");
+        std::process::ExitCode::SUCCESS
+    }))
+}

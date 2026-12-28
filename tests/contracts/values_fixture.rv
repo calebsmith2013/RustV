@@ -21,6 +21,25 @@ mod host {
     use rustv_modules::{bytes, stats, text as strings};
     use std::sync::Arc;
 
+    pub async fn rv_value_error(text message) -> text {
+        let cause = rustv_modules::error::Error::from(message);
+        let outer = await_rust(rustv_modules::error::rv_context(cause,"read".into()));
+        outer.to_string()
+    }
+
+    // The SDK's clamp operation is immediately ready. A reversed range
+    // must reach its panic boundary before returning a value.
+    pub async fn rv_clamp_issue(f64 lower, f64 upper) -> result<text,text> {
+        use std::{future::Future, task::{Context,Waker}};
+        let wait = std::panic::catch_unwind(|| {
+            let mut task = Box::pin(rustv_modules::math::rv_clamp64(0.0,lower,upper));
+            let mut cx = Context::from_waker(Waker::noop());
+            task.as_mut().poll(&mut cx)
+        });
+        let payload = wait.err().ok_or("reversed clamp range did not panic")?;
+        payload.downcast_ref::<String>().cloned().ok_or_else(|| "missing range diagnostic".into())
+    }
+
     // Use the borrowed View methods emitted for stable receivers. The same
     // visible bytes must compare equal across different backing allocations.
     pub async fn rv_value_window(text prefix, text value, int offset)
@@ -47,6 +66,38 @@ mod host {
             return err("assertion display".into());
         }
         ok((format!("{parts:?}"), format!("{binary:?}")))
+    }
+
+    // Also exercise the installed SDK. A compiled RustV application can
+    // use its own embedded text helpers, with a different backing allocation.
+    pub async fn rv_value_builder(text prefix, int n) -> result<rustv_std::RvList<text>,text> {
+        let length = await_rust(strings::rv_byte_len(prefix.clone()));
+        if length != prefix.len() as u64 { return Err("byte count".into()); }
+        let backing = await_rust(strings::rv_view("a雪b".into()));
+        let part = await_rust(strings::rv_subview(backing,1,4)).ok_or("slice failed")?;
+        let visible = await_rust(strings::rv_view_text(part.clone()));
+        let empty = await_rust(strings::rv_builder());
+        let space = await_rust(strings::rv_builder_reserve(empty,length+7))?;
+        let start = await_rust(strings::rv_builder_append(space,prefix));
+        let old = await_rust(strings::rv_builder_view(start.clone()));
+        let middle = await_rust(strings::rv_builder_append_view(start,part));
+        let full = await_rust(strings::rv_builder_push(middle,0x1f331)).ok_or("scalar failed")?;
+        if await_rust(strings::rv_builder_len(full.clone()))!=length+7 ||
+           await_rust(strings::rv_builder_push(full.clone(),0xd800+n%2048)).is_some() ||
+           await_rust(strings::rv_builder_reserve(full.clone(),u64::MAX)).is_ok() {
+            return Err("builder bounds".into());
+        }
+        for i in [1,2,4,5,6,8] {
+            if await_rust(strings::rv_builder_truncate(full.clone(),length+i)).is_some() {
+                return Err("invalid truncate accepted".into());
+            }
+        }
+        let shown = await_rust(strings::rv_builder_finish(full.clone()));
+        let debug = await_rust(strings::rv_debug_literal(format!("{shown}\u{200b}")));
+        let shorter = await_rust(strings::rv_builder_truncate(full,length+3)).ok_or("truncate failed")?;
+        let cut = await_rust(strings::rv_builder_finish(shorter));
+        let snapshot = await_rust(strings::rv_view_text(old));
+        Ok(rustv_std::RvList::from_vec(vec![visible,shown,debug,cut,snapshot]))
     }
 
     pub async fn rv_value_series(int n) -> result<bool, text> {

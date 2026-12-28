@@ -1,0 +1,103 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Use real temporary paths for snapshot metadata. Record notification
+// removal calls locally so the tests never depend on descriptor numbers.
+use rustv_std::RvList;
+use std::{path::PathBuf, sync::Mutex};
+include!("watch_change.rs");
+
+#[derive(Default)]
+struct Events(Mutex<list<Change>>);
+impl Events {
+    fn push(&self, Change event) { self.0.lock().unwrap().push(event); }
+}
+
+mod unix_poll {
+    pub fn watch(&std::os::unix::net::UnixStream _wake, &std::fs::File _fd) -> std::io::Result<(bool,bool)> {
+        panic!("no inotify listener is started")
+    }
+}
+
+mod linux {
+    include!("watch_linux.rs");
+    static REMOVED: std::sync::Mutex<list<int>> = std::sync::Mutex::new(list![]);
+    fn inotify_init1(i32 _flags) -> i32 { panic!("unexpected open") }
+    fn inotify_add_watch(i32 _fd, *const std::ffi::c_char _name, u32 _mask) -> i32 {
+        panic!("unexpected attachment")
+    }
+    fn inotify_rm_watch(i32 _fd, i32 id) -> i32 {
+        REMOVED.lock().unwrap().push(id as int);
+        0
+    }
+
+    pub fn retire(PathBuf root, text name) -> result<list<int>,text> {
+        let (wake,_other) = UnixStream::pair().map_err(|e| e.to_string())?;
+        let source = Arc::new(host::Input {
+            fd: File::open(&root).map_err(|e| e.to_string())?,
+            wake,events: Arc::new(Events::default()),
+            stale: AtomicBool::new(false),stopping: AtomicBool::new(false),
+        });
+        let branch = root.join(&name);
+        let mut nodes = BTreeMap::new();
+        for (i,path) in [branch.clone(),branch.join("leaf"),root.join(name+"-extra"),root].into_iter().enumerate() {
+            nodes.insert(i as int+1,rustv::rv_Target { p_name:path,p_tree:true,p_root:false });
+        }
+        REMOVED.lock().unwrap().clear();
+        let kept = rustv::rv__forget(source.clone(),nodes.into(),branch.clone());
+        let kept = rustv::rv__forget(source.clone(),kept,branch);
+        host::rv_detach(source,2147483648);
+        let mut retired = REMOVED.lock().unwrap().clone();
+        if retired.len()!=2 || kept.as_map().len()!=2 { return err("wrong branch size".into()); }
+        retired.extend(kept.as_map().keys().copied());
+        ok(retired)
+    }
+}
+
+mod polling {
+    include!("watch_poll.rs");
+
+    pub fn observe(PathBuf root, PathBuf branch, PathBuf sibling) -> result<list<int>,text> {
+        let paths = |tree| BTreeMap::from([(root.clone(),tree)]);
+        let shallow = rustv::rv_snapshot(paths(false).into(),true)?;
+        let deep = rustv::rv_snapshot(paths(true).into(),true)?;
+        let missing = root.join("absent");
+        let empty = rustv::rv_snapshot(BTreeMap::from([(missing.clone(),true)]).into(),false)?;
+        let children = host::rv_children(branch)?;
+        let file = host::rv_children(sibling.clone())?;
+        if host::rv_observe(sibling.join("child"),true)?.is_some() { return err("file had children".into()); }
+
+        let events = Arc::new(Events::default());
+        let mut state = State::new(events.clone())?;
+        if state.install(BTreeMap::new())? { return err("unexpected worker".into()); }
+        if state.install(BTreeMap::from([(missing,true)])).err().as_deref()!=some("watch root does not exist") {
+            return err("missing root accepted".into());
+        }
+        let mut wake = native::Wake::arm(&deep);
+        thread::current().unpark();
+        if wake.wait(&AtomicBool::new(false)).is_some() { return err("spurious path".into()); }
+        if !state.install(paths(true))? { return err("worker missing".into()); }
+        let first = state.reader.as_ref().unwrap().worker.thread().id();
+        if !state.install(paths(true))? || state.reader.as_ref().unwrap().worker.thread().id()!=first {
+            return err("unchanged selection restarted the worker".into());
+        }
+        if state.install(BTreeMap::new())? || state.reader.is_some() { return err("worker not closed".into()); }
+        if !state.install(paths(false))? { return err("worker did not restart".into()); }
+        drop(state);
+        let pending = events.0.lock().unwrap().len();
+        let notice = Change::rescan("changed".into());
+        if notice.p_kind!="rescan" || notice.p_message!="changed" || notice.p_paths.elements().next().is_some() {
+            return err("rescan payload".into());
+        }
+        ok(list![shallow.as_map().len() as u64,deep.as_map().len() as u64,empty.as_map().len() as u64,
+                 children.elements().count() as u64,file.elements().count() as u64,pending as u64])
+    }
+}
+
+pub use linux::retire;
+pub use polling::observe;
+
+mod apple { include!("watch_apple.rs"); }
+pub use apple::run as apple_events;
+
+mod windows { include!("host_watch_windows.rs"); }
+pub use windows::run as windows_events;

@@ -315,6 +315,18 @@ Keep `SYSTEM_BINDINGS` in `mk/inputs.mk` and `SYSTEM_HOST` in
 the Linux and relative-open adapters. Check it with `python3 tests/sdk/extend_portable_sdk.py
 KIT --package pressure_metrics --package directory_reader`.
 
+Run the [host adapter suites](../docs/contract-tests.md#check-host-adapters)
+with `--sdk-coverage`. In `tools/contract_adapters.py`, select alternate
+platform bodies by their qualified names after attaching the probes.
+The desktop and timer fixtures supply the process and device calls.
+Use private directories for the real polling, timer and Git file checks.
+Keep foreign declarations disabled when linking the simulated devices
+and keep the generated test driver under `-Funsafe-code`. Resolve the
+timer fixture's `rustv_temp` from the selected SDK, including its hashed
+dependency directory. Run `python3 tests/contract_runner.py` with the
+ordinary SDK as well. The runner checks the fixture source lists and
+`tests/test_lab.py` checks reviews that span more than one module.
+
 Run `make check-system` for real handles and `python3 tools/contracts.py
 stdlib.system_handles --stage 2 --sdk-coverage` for the separately linked
 device fixture. `tools/contract_adapters.py` extracts each complete lowered

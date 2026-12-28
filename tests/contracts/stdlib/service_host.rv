@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn timer_disk(text name, text argument, int seconds) -> result<list<text>>;
+host fn timer_worker(text ready) -> result<list<bool>>;
+host fn timer_shortcut(text name, int stop) -> result<list<text>>;
+host fn timer_files(text name, int revision) -> result<list<bool>>;
+
+fn test_service_host() -> result<unit> {
+    trials(|n| {
+        let name = "fixture-"+int_text(n);
+        let argument = "task 雪\n\""+int_text(n);
+        let seconds = [1,31536000,1+n%31536000][n%3];
+        let period = " (every "+int_text(seconds)+" seconds)";
+        let actual = timer_disk(name,argument,seconds)?;
+        test.equal(actual,["not installed",argument,"stopped"+period,"active"+period,
+                           "stopped"+period,"not installed"]);
+        let samples = ["ready\n","ready","ready!","","ready\nextra","Ready\n","雪"];
+        let i = n%list_len(samples);
+        let accepted = i==0 || i==4;
+        test.equal(timer_worker(samples[i])?,[accepted,accepted,accepted]);
+        test.equal(timer_files(name,n)?,[true,true,true,true,true,true]);
+        let stop = n%16;
+        let start = ["","I","","","ICU","ICU","ICQLU","ICQLU",
+                     "ICQTFLU","ICQTDFLU","ICQTDAFLU","ICQTDAWFLU","","","",""];
+        let done = if stop==2 { "FL" } else { "FLU" };
+        let save = if start[stop]!="" { start[stop] } else { "ICQTDAW"+done };
+        let early = stop<8 && start[stop]!="";
+        let read = if early { start[stop] }
+                   else if stop==12 { "ICQR"+done } else { "ICQRG"+done };
+        let result = if early || stop>=12 { "refused" } else { "accepted" };
+        test.equal(timer_shortcut(name,stop)?,["ICQTDAWFLU",
+            if start[stop]=="" { "true" } else { "false" },save,result,read]);
+        ok(())
+    })
+}

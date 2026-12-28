@@ -1,13 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std test;
+use std error;
+use std math;
+use std text as t;
 
 host fn value_window(text prefix, text value, int offset) -> result<(int,option<int>,option<int>)>;
 host fn value_debug(int n) -> result<(text,text)>;
+host fn value_builder(text prefix, int n) -> result<list<text>>;
 host fn value_series(int n) -> result<bool>;
+host fn value_error(text message) -> text;
+host fn clamp_issue(f64 lower, f64 upper) -> result<text>;
 
 fn test_host_values() -> result<unit> {
     trials(|n| {
         let prefix = int_text(n);
+        let source = "a雪b";
+        let some(part) = t.subview(t.view(source),1,4) else { return err("missing part"); };
+        let start = t.builder_append(t.builder_reserve(t.builder(),t.byte_len(prefix)+7)?,prefix);
+        let snapshot = t.builder_view(start);
+        let some(full) = t.builder_push(t.builder_append_view(start,part),0x1f331)
+            else { return err("missing scalar"); };
+        let some(short) = t.builder_truncate(full,t.byte_len(prefix)+3)
+            else { return err("missing prefix"); };
+        let expected = prefix+"雪🌱";
+        let literal = "\""+expected+"\\u{200b}\"";
+        let values = ["雪",expected,literal,prefix+"雪",prefix];
+        test.equal(t.builder_len(full),t.byte_len(prefix)+7);
+        test.equal([t.view_text(part),t.builder_finish(full),t.debug_literal(expected+"\u{200b}"),
+                    t.builder_finish(short),t.view_text(snapshot)],values);
+        test.equal(value_builder(prefix,n)?,values);
+        let message = "slot "+prefix+" 雪";
+        let outer = error.context(error.new(message),"read");
+        test.equal(error.report(outer),"read: "+message);
+        test.equal(value_error(message),"read: "+message);
+        let small = n%1000;
+        let low = math.real(small);
+        let high = low+1f64;
+        test.equal(math.clamp64(low-1f64,low,high),low);
+        test.equal(math.clamp64(high+1f64,low,high),high);
+        test.equal(math.clamp64(high,low,low),low);
+        test.equal(clamp_issue(high,low)?,"invalid clamp bounds: "+int_text(small+1)+".0.."+int_text(small)+".0");
         let points = [233,155,170,240,159,140,177,195,169];
         for i in [0,1,2,3,4,5,6,7,8,9,10,MAX_INT,n] {
             let byte = if i<9 { some(points[i]) } else { none() };

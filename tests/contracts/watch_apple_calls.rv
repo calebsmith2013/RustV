@@ -1,0 +1,101 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Stand-ins for CoreFoundation and the dispatch queue. The only retained
+// object is the stream's Delivery. Its Arc remains live until release.
+static kCFTypeArrayCallBacks: u8 = 0;
+static FAILED_CALL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+static CLOSED: std::sync::Mutex<list<text>> = std::sync::Mutex::new(list![]);
+
+fn step(int number) -> bool { FAILED_CALL.load(Ordering::Relaxed)==number }
+fn closed(&str name) { CLOSED.lock().unwrap().push(name.into()); }
+fn token(int number) -> Handle {
+    if step(number) { ptr::null_mut() }
+    else { ptr::addr_of!(kCFTypeArrayCallBacks).cast_mut().cast() }
+}
+
+fn CFArrayCreateMutable(Ref _pool, isize _size, *const u8 _calls) -> Handle { token(1) }
+fn CFArrayAppendValue(Handle _array, Ref _item) {}
+fn CFStringCreateWithFileSystemRepresentation(Ref _pool, *const c_char _name) -> Ref { token(2) }
+fn CFRelease(Ref _value) { closed("object"); }
+
+fn FSEventStreamCreate(Ref _pool, Callback _receive, *const Context context, Ref _paths,
+                       int since, f64 _latency, u32 flags) -> Handle {
+    assert_eq!(since,u64::MAX);
+    assert_eq!(flags,0x16);
+    if step(3) { return ptr::null_mut(); }
+    // SAFETY: Stream::start provides a live stack Context and its raw Arc.
+    // Keep the retained reference as the opaque handle until release.
+    unsafe {
+        let ctx = &*context;
+        (ctx.retain)(ctx.info).cast_mut()
+    }
+}
+fn FSEventStreamSetDispatchQueue(Handle _stream, Handle _queue) {}
+fn FSEventStreamStart(Handle _stream) -> u8 { u8::from(!step(5)) }
+fn FSEventStreamStop(Handle _stream) { closed("stop"); }
+fn FSEventStreamInvalidate(Handle _stream) { closed("invalidate"); }
+fn FSEventStreamRelease(Handle stream) {
+    closed("stream");
+    // SAFETY: one release balances the retain in FSEventStreamCreate.
+    unsafe { release(stream) };
+}
+fn dispatch_queue_create(*const c_char _label, Ref _attributes) -> Handle { token(4) }
+fn dispatch_release(Handle _queue) { closed("queue"); }
+
+fn notify(&Arc<Delivery> delivery, &PathBuf root, &str name, u32 flags) {
+    let names = [root.join(name),root.join(name).join("child")].map(|path| {
+        CString::new(path.as_os_str().as_bytes()).unwrap()
+    });
+    let input = [names[0].as_ptr(),names[1].as_ptr()];
+    let bits = [flags,0x100];
+    let ids = [1u64,2];
+    let info = Arc::as_ptr(delivery).cast_mut().cast();
+    // SAFETY: delivery and the two C strings, flags and ids remain live
+    // for the entire synchronous callback, which borrows exactly two rows.
+    unsafe { receive(ptr::null(),info,2,input.as_ptr(),bits.as_ptr(),ids.as_ptr()) };
+}
+
+pub fn run(PathBuf root, text label, bool tree, int flags, int fail) -> result<list<text>,text> {
+    let root = root.canonicalize().map_err(|e| e.to_string())?;
+    let paths = BTreeMap::from([(root.clone(),tree)]);
+    let events = Arc::new(Events::default());
+    let mut state = State::new(events.clone())?;
+    FAILED_CALL.store(fail,Ordering::Relaxed);
+    CLOSED.lock().unwrap().clear();
+    if state.install(paths.clone()).is_ok() || state.stream.is_some() || !state.paths.is_empty() {
+        return err("failed start committed a stream".into());
+    }
+    if Arc::strong_count(&events)!=2 { return err("failed start retained events".into()); }
+    let cleanup = CLOSED.lock().unwrap().clone();
+    let expected = match fail {
+        1 => list![],
+        2 => list!["object"],
+        3 => list!["object","object"],
+        4 => list!["object","stream","object"],
+        _ => list!["object","invalidate","stream","queue","object"],
+    };
+    if cleanup!=expected { return err(format!("cleanup after step {fail}: {cleanup:?}")); }
+
+    FAILED_CALL.store(0,Ordering::Relaxed);
+    if !state.install(paths.clone())? { return err("missing stream".into()); }
+    let active = state.stream.as_ref().unwrap().delivery.clone();
+    state.install(paths.clone())?;
+    if !Arc::ptr_eq(&active,&state.stream.as_ref().unwrap().delivery) {
+        return err("restarted an unchanged stream".into());
+    }
+    notify(&active,&root,&label,flags as u32);
+    if flags==1 {
+        state.install(paths)?;
+        if active.active.load(Ordering::Acquire) { return err("stale stream still active".into()); }
+    }
+    CLOSED.lock().unwrap().clear();
+    if state.install(BTreeMap::new())? || Arc::strong_count(&active)!=1 {
+        return err("stream context left behind".into());
+    }
+    if *CLOSED.lock().unwrap()!=["stop","invalidate","stream","queue"] {
+        return err("stream shutdown order".into());
+    }
+    notify(&active,&root,&label,0x100);
+    let results = events.0.lock().unwrap().iter().map(|event| event.p_kind.clone()).collect();
+    ok(results)
+}

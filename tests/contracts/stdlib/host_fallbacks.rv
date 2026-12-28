@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+host fn fallback_errors(text label, int n) -> result<list<text>>;
+host fn fallback_options(int n) -> result<bool>;
+
+// Always exercise the portable backends, even on a supported host.
+fn test_host_fallbacks() -> result<unit> {
+    trials(|n| {
+        let label = "slot 雪 "+int_text(n);
+        let unavailable = "this SDK service currently requires Linux";
+        let errors = fallback_errors(label,n)?;
+        test.equal(list_len(errors),13);
+        // The first six results are timer operations. The next four
+        // come from the storage adapter. Neither can claim success.
+        for i in 0..10 { test.equal(errors[i],unavailable); }
+        test.equal(errors[10],"private terminal input is unavailable on this target");
+        test.equal(errors[11],"notifications unavailable on this target");
+        test.equal(errors[12],"the SDK virtual desktop requires Linux");
+        test.expect(fallback_options(n)?,"a missing host returned a value");
+        ok(())
+    })
+}

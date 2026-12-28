@@ -1,0 +1,184 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Supply the Windows-only extensions for the notification adapter. Open
+// read-only files beneath the runner's temporary directory.
+mod std {
+    pub use ::std::*;
+    pub mod os {
+        pub mod windows {
+            pub mod ffi {
+                pub trait OsStrExt {
+                    fn encode_wide(&self) -> std::vec::IntoIter<u16>;
+                }
+                impl OsStrExt for std::ffi::OsStr {
+                    fn encode_wide(&self) -> std::vec::IntoIter<u16> {
+                        self.to_str().unwrap().encode_utf16().collect::<Vec<_>>().into_iter()
+                    }
+                }
+                pub trait OsStringExt {
+                    fn from_wide(&[u16] words) -> Self;
+                }
+                impl OsStringExt for std::ffi::OsString {
+                    fn from_wide(&[u16] words) -> Self { String::from_utf16(words).unwrap().into() }
+                }
+            }
+            pub mod fs {
+                pub trait OpenOptionsExt {
+                    fn access_mode(&mut self, u32 mode) -> &mut Self;
+                    fn share_mode(&mut self, u32 share) -> &mut Self;
+                    fn custom_flags(&mut self, u32 flags) -> &mut Self;
+                }
+                impl OpenOptionsExt for std::fs::OpenOptions {
+                    fn access_mode(&mut self, u32 mode) -> &mut Self {
+                        assert_eq!(mode,1);
+                        self.read(true)
+                    }
+                    fn share_mode(&mut self, u32 share) -> &mut Self {
+                        assert_eq!(share,7);
+                        self
+                    }
+                    fn custom_flags(&mut self, u32 flags) -> &mut Self {
+                        assert_eq!(flags,0x42000000);
+                        self
+                    }
+                }
+            }
+            pub mod io {
+                type Handle = *mut std::ffi::c_void;
+                pub trait AsRawHandle {
+                    fn as_raw_handle(&self) -> Handle { std::ptr::from_ref(self).cast_mut().cast() }
+                }
+                pub struct OwnedHandle;
+                impl AsRawHandle for OwnedHandle {}
+                impl AsRawHandle for std::fs::File {}
+                pub trait FromRawHandle {
+                    fn from_raw_handle(Handle port) -> Self;
+                }
+                impl FromRawHandle for OwnedHandle {
+                    fn from_raw_handle(Handle port) -> Self {
+                        assert!(!port.is_null());
+                        Self
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn CompareStringOrdinal(*const u16 a, i32 an, *const u16 b, i32 bn, i32 fold) -> i32 {
+    assert_eq!(fold,1);
+    // SAFETY: matches() supplies two live UTF-16 slices with these
+    // lengths. Only ASCII case varies in the generated filenames.
+    let (left,right) = unsafe {
+        (std::slice::from_raw_parts(a,usize::try_from(an).unwrap()),
+         std::slice::from_raw_parts(b,usize::try_from(bn).unwrap()))
+    };
+    if String::from_utf16(left).unwrap().eq_ignore_ascii_case(&String::from_utf16(right).unwrap()) { 2 }
+    else { 1 }
+}
+
+// A single listener owns each completion. Store its pointer on that same
+// thread without dereferencing it. Only receive() can reclaim the read.
+thread_local! {
+    static QUEUED: std::cell::Cell<*mut Overlapped> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+    static CANCELLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+static COUNTS: std::sync::Mutex<[usize;3]> = std::sync::Mutex::new([0;3]);
+static PORT_TAG: u8 = 0;
+
+fn CreateIoCompletionPort(Handle file, Handle port, usize key, u32 workers) -> Handle {
+    assert_eq!(key,0);
+    if port.is_null() {
+        assert_eq!(file,INVALID_HANDLE_VALUE);
+        assert_eq!(workers,1);
+        ptr::addr_of!(PORT_TAG).cast_mut().cast()
+    } else {
+        assert_eq!(workers,0);
+        port
+    }
+}
+
+fn ReadDirectoryChangesW(Handle _folder, Handle _data, u32 capacity, i32 tree, u32 mask,
+                         *mut u32 _count, *mut Overlapped request, option<CompletionRoutine> callback) -> i32 {
+    assert_eq!(capacity,32768);
+    assert_eq!(tree,1);
+    assert_eq!(mask,0x15f);
+    assert!(callback.is_none() && !request.is_null());
+    assert!(QUEUED.with(|q| q.replace(request)).is_null());
+    COUNTS.lock().unwrap()[0] += 1;
+    1
+}
+
+fn GetQueuedCompletionStatus(Handle _port, &mut u32 count, &mut usize key,
+                              &mut *mut Overlapped request, u32 timeout) -> i32 {
+    assert_eq!(timeout,2000);
+    *count = 0;
+    *key = 0;
+    if CANCELLED.with(|c| c.get()) {
+        *request = QUEUED.with(|q| q.replace(ptr::null_mut()));
+        assert!(!request.is_null());
+        COUNTS.lock().unwrap()[2] += 1;
+    } else {
+        *request = ptr::null_mut();
+        thread::yield_now();
+    }
+    1
+}
+
+fn CancelIoEx(Handle _file, *const Overlapped _request) -> i32 {
+    CANCELLED.with(|c| c.set(true));
+    COUNTS.lock().unwrap()[1] += 1;
+    1
+}
+
+fn PostQueuedCompletionStatus(Handle _port, u32 count, usize key, *const Overlapped request) -> i32 {
+    assert_eq!((count,key),(0,0));
+    assert!(request.is_null());
+    1
+}
+
+fn notice(u32 action, &str name) -> Arc<[u8]> {
+    let units = name.encode_utf16().collect::<list<_>>();
+    let mut data = 0u32.to_le_bytes().to_vec();
+    data.extend_from_slice(&action.to_le_bytes());
+    data.extend_from_slice(&((len(units)*2) as u32).to_le_bytes());
+    for unit in units { data.extend_from_slice(&unit.to_le_bytes()); }
+    data.into()
+}
+
+pub fn run(PathBuf root, text name, int cut) -> result<list<text>,text> {
+    let path = root.join(&name);
+    let events = Arc::new(Events::default());
+    let mut folder = Directory::open(&path,true).map_err(|e| e.to_string())?;
+    if folder.recursive || folder.base!=root { return err("bad file filter".into()); }
+    let upper = name.to_ascii_uppercase();
+    let other = name.clone()+"-other";
+    folder.deliver(notice(1,&other),&events)?;
+    folder.deliver(notice(1,&upper),&events)?;
+    folder.deliver(notice(4,&name),&events)?;
+    folder.deliver(notice(5,&other),&events)?;
+    folder.deliver(notice(4,&name),&events)?;
+    folder.deliver(Arc::from(&b""[..]),&events)?;
+    if folder.previous.is_some() { return err("overflow kept pending rename".into()); }
+    let data = notice(2,&name);
+    let end = cut as usize%len(data);
+    if end>0 && folder.deliver(Arc::from(&data[..end]),&events).is_ok() {
+        return err("partial notification accepted".into());
+    }
+    let labels = {
+        let rows = events.0.lock().unwrap();
+        let paths = rows.iter().map(|e| e.p_paths.elements().collect::<list<_>>()).collect::<list<_>>();
+        if paths!=[list![root.join(upper)],list![path.clone()],list![path.clone(),root.join(other)],
+                  list![path],list![]] {
+            return err(format!("unexpected paths {paths:?}"));
+        }
+        rows.iter().map(|e| e.p_kind.clone()).collect()
+    };
+    *COUNTS.lock().unwrap() = [0;3];
+    let mut state = State::new(events.clone())?;
+    let paths = BTreeMap::from([(root,true)]);
+    if !state.install(paths.clone())? || !state.install(paths)? { return err("listener start".into()); }
+    if state.install(BTreeMap::new())? || state.listener.is_some() { return err("listener shutdown".into()); }
+    if *COUNTS.lock().unwrap()!=[1,1,1] { return err("each read needs one cancellation and completion".into()); }
+    ok(labels)
+}

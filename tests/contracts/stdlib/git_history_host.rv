@@ -1,0 +1,30 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std encoding as e;
+use std bytes as buf;
+
+host fn query_bytes(bytes data, int limit) -> result<(bytes,int)>;
+host fn query_paths(bytes data, bool clipped) -> (list<option<text>>,bool);
+host fn query_log(bytes data, bool clipped) -> (list<text>,bool);
+
+fn test_git_history_host() -> result<unit> {
+    trials(|n| {
+        let data = sample_bytes(n,1+n%128);
+        let size = buf.len(data);
+        // The collector can read a single extra byte to detect clipping.
+        // No buffered read may consume the remainder of the next record.
+        for limit in [0,size-1,size,size+1,MAX_INT,draw(n,0)%130] {
+            let wanted = if limit<size { limit+1 } else { size };
+            test.equal(query_bytes(data,limit)?,(data[..wanted],wanted));
+        }
+        let name = "old 雪-"+int_text(n);
+        let paths = buf.join([e.bytes(name),hex"00ff00",b"tail"],b"");
+        test.equal(query_paths(paths,true),([some(name),none()],true));
+        test.equal(query_paths(paths,false),([some(name),none(),some("tail")],false));
+        let subject = "entry\t"+name;
+        let message = "skip\n1234\t2026-01-02\twriter\t"+subject+"\n";
+        let clipped = n%2!=0;
+        test.equal(query_log(e.bytes(message),clipped),(["1234","2026-01-02","writer",subject],clipped));
+        ok(())
+    })
+}

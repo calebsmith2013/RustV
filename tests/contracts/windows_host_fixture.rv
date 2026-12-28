@@ -1,0 +1,31 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use rustv_std::prelude::*;
+mod host {
+    use rustv_std::RvList;
+    use rustv_windows_host_device as device;
+    pub async fn rv_windows_words(text line) -> RvList<text> {
+        RvList::from_vec(device::words(line))
+    }
+    pub async fn rv_windows_decoded(RvList<u16> units, bool drive) -> (text,bool) {
+        device::decode(units.into_vec(),drive)
+    }
+    pub async fn rv_windows_label(int byte) -> text { device::label(vec![65,byte as u8,66]) }
+    pub async fn rv_windows_screen(int stream, int mode) -> (Option<(int,int)>,Option<String>) {
+        await_rust(device::sample(stream,mode))
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_windows_host()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_windows_host");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_windows_host");
+        std::process::ExitCode::SUCCESS
+    }))
+}

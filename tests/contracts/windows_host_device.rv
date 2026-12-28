@@ -1,0 +1,208 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Script the Windows-only calls. The argument parser, path decoding,
+// wildcard search and conversion to terminal size are the SDK policies.
+#![allow(unused,nonstandard_style)]
+
+mod arguments {
+    mod std {
+        pub use ::std::*;
+        pub mod os { pub mod windows { pub mod ffi {
+            pub trait OsStringExt {
+                fn from_wide(&[u16] units) -> Self;
+            }
+            impl OsStringExt for std::ffi::OsString {
+                fn from_wide(&[u16] units) -> Self {
+                    String::from_utf16(units).unwrap().into()
+                }
+            }
+        } } }
+        pub mod env {
+            pub fn args_os() -> impl Iterator<Item=std::ffi::OsString> {
+                [std::ffi::OsString::from("fallback")].into_iter()
+            }
+        }
+    }
+    include!("wide_arguments.rs");
+
+    thread_local! {
+        static LINE: std::cell::RefCell<Vec<u16>> = std::cell::RefCell::default();
+    }
+    // The thread-local buffer remains allocated until read() has copied it.
+    fn GetCommandLineW() -> *mut u16 {
+        LINE.with(|slot| {
+            let line = slot.borrow();
+            if line.is_empty() { std::ptr::null_mut() } else { line.as_ptr().cast_mut() }
+        })
+    }
+    pub fn parse(&str value) -> Vec<String> {
+        LINE.with(|slot| slot.borrow_mut().clear());
+        assert_eq!(read(),[PathBuf::from("fallback")]);
+        let line = value.encode_utf16().chain([0,65,66,0]).collect();
+        LINE.with(|slot| *slot.borrow_mut()=line);
+        read().into_iter().map(|p| p.into_os_string().into_string().unwrap()).collect()
+    }
+}
+
+mod glob {
+    use std::path::PathBuf;
+    mod host {
+        use super::rustv::{RvList,rv_Entry};
+        use std::path::{Path,PathBuf};
+        pub(super) fn prefix(&str _pattern) -> (int,bool,bool) { (0,false,true) }
+        pub(super) fn rv_joined(PathBuf folder, String leaf, bool keep) -> PathBuf {
+            if !keep && folder==Path::new(".") { leaf.into() } else { folder.join(leaf) }
+        }
+        pub(super) fn rv_status(PathBuf name) -> (bool,bool) { (true,name==Path::new(".")) }
+        pub(super) fn rv_basename(PathBuf name) -> Option<RvList<int>> {
+            Some(RvList::from_vec(name.file_name()?.to_str()?.chars().map(u64::from).collect()))
+        }
+        pub(super) fn rv_children(PathBuf folder) -> Result<RvList<rv_Entry>,String> {
+            assert_eq!(folder,Path::new("."));
+            Ok(RvList::from_vec(["b.TXT","no.bin","a.txt"].iter()
+                .map(|name| rv_Entry(PathBuf::from(name),false)).collect()))
+        }
+    }
+    include!("glob_walk.rs");
+    include!("wide_glob.rs");
+}
+
+mod lexical {
+    include!("fs_lexical.rs");
+    // Provide only the platform's prefix component and native UTF-16
+    // storage. The worker decodes each scalar using the real adapter.
+    mod std {
+        pub use ::std::*;
+        pub mod path {
+            pub use ::std::path::Prefix;
+            pub struct Disk(pub u8);
+            impl Disk {
+                pub fn kind(&self) -> Prefix<'static> { Prefix::Disk(self.0) }
+            }
+            pub enum Component { Prefix(Disk), Other }
+        }
+    }
+    struct Path { Vec<u16> units, Option<u8> drive }
+    impl Path {
+        fn components(&self) -> impl Iterator<Item=std::path::Component> {
+            use std::path::{Component,Disk};
+            self.drive.map(|letter| Component::Prefix(Disk(letter))).into_iter()
+        }
+    }
+    struct Native<'a>(&'a Path);
+    impl<'a> Native<'a> {
+        fn new(&'a Path path) -> Self { Self(path) }
+        fn len(&self) -> int { self.0.units.len() as u64 }
+        fn at(&self, int i) -> int { self.0.units[i as usize] as u64 }
+    }
+    include!("wide_paths.rs");
+    pub fn inspect(Vec<u16> units, bool drive) -> (String,bool) {
+        let disk = drive.then_some(b'R');
+        let path = Path { units,drive:disk };
+        assert_eq!(prefix(&path),disk.map(std::path::Prefix::Disk));
+        let (end,point) = decode(&path);
+        let text = rustv::rv_display(end,&point);
+        let exact = rustv::rv_to_text(end,point);
+        if let Some(value) = &exact { assert_eq!(&text,value); }
+        (text,exact.is_some())
+    }
+}
+
+mod labels {
+    use std::path::PathBuf;
+    include!("shown.rs");
+    include!("label.rs");
+    pub fn display(Vec<u8> bytes) -> String {
+        use std::os::unix::ffi::OsStringExt;
+        let path = PathBuf::from(std::ffi::OsString::from_vec(bytes));
+        let shown = rv_shown(path.clone());
+        assert_eq!(rv_label(path),shown);
+        shown
+    }
+}
+
+pub fn words(String command) -> Vec<String> { arguments::parse(&command) }
+pub fn decode(Vec<u16> units, bool drive) -> (String,bool) { lexical::inspect(units,drive) }
+pub fn label(Vec<u8> bytes) -> String { labels::display(bytes) }
+
+mod io {
+    mod host {
+        pub fn rv_invalid_size<T>(String _message) -> T { panic!("no I/O") }
+        pub fn rv_plain<T>(T _issue) -> String { panic!("no I/O") }
+    }
+    include!("console_window.rs");
+    pub use rustv::rv__console_window;
+}
+
+mod console {
+    mod std {
+        pub use ::std::*;
+        pub mod os { pub mod windows { pub mod io {
+            pub trait AsRawHandle {
+                fn as_raw_handle(&self) -> *mut std::ffi::c_void;
+            }
+            impl AsRawHandle for u8 {
+                fn as_raw_handle(&self) -> *mut std::ffi::c_void {
+                    std::ptr::without_provenance_mut((*self as usize)+1)
+                }
+            }
+        } } }
+        pub mod io {
+            pub fn stdin() -> u8 { 0 }
+            pub fn stdout() -> u8 { 1 }
+            pub fn stderr() -> u8 { 2 }
+        }
+    }
+    include!("console.rs");
+    include!("machine.rs");
+    thread_local! {
+        static REPLY: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    }
+    #[repr(C)]
+    struct Buffer {
+        [i16;4] cursor,
+        u16 attributes,
+        [i16;4] window,
+        [i16;2] maximum,
+    }
+    fn GetConsoleScreenBufferInfo<T>(*mut std::ffi::c_void handle, *mut T output) -> i32 {
+        if output.is_null() || std::mem::size_of::<T>()!=std::mem::size_of::<Buffer>() { return 0; }
+        let window = match handle.addr() {
+            1 => [0,0,0,0],
+            2 => [-32768,-32768,32767,32767],
+            3 => [1,1,0,0],
+            _ => return 0,
+        };
+        if REPLY.with(|v| v.get())==0 { return 0; }
+        let value = Buffer { cursor:[0;4],attributes:0,window,maximum:[0;2] };
+        // SAFETY: the sole caller lends an equally sized repr(C) screen
+        // buffer of integer fields for this call. No handle is dereferenced.
+        unsafe { output.cast::<Buffer>().write_unaligned(value); }
+        1
+    }
+    fn GetComputerNameExW(i32 kind, *mut u16 name, *mut u32 size) -> i32 {
+        if kind!=5 || name.is_null() || size.is_null() { return 0; }
+        let mode = REPLY.with(|v| v.get());
+        if mode==0 { return 0; }
+        // SAFETY: rv_machine_name lends an initialized size and 256 units.
+        // Oversize reports change the count alone.
+        unsafe {
+            if *size!=256 { return 0; }
+            match mode {
+                1 => { *size=0; }
+                2 => { *name=0xd800; *size=1; }
+                3 => { *name=0xd83e; *name.add(1)=0xdeb6; *size=2; }
+                4 => { for i in 0..256 { *name.add(i)=65; } }
+                _ => { *size=257; }
+            }
+        }
+        1
+    }
+    pub async fn sample(int stream, int mode) -> (Option<(int,int)>,Option<String>) {
+        REPLY.with(|v| v.set(mode));
+        let screen = await_rust(rv_dimensions(stream));
+        let name = await_rust(rv_machine_name());
+        (screen,name)
+    }
+}
+pub use console::sample;

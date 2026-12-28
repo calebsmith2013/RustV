@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+host fn desktop_notice(text title, text message, int system) -> result<list<text>>;
+host fn desktop_exchange(text message, int mode) -> result<list<text>>;
+host fn desktop_prefix(int size, int limit) -> result<text>;
+host fn raw_argument(text prefix, int byte) -> text;
+
+fn test_command_host() -> result<unit> {
+    trials(|n| {
+        let title = "--fixture "+int_text(n);
+        let body = "<雪&>\n\"a\"";
+        let system = n%3;
+        let record = desktop_notice(title,body,system)?;
+        if system==0 {
+            test.equal(record,["notify-send","--app-name=RustV","--",title,"&lt;雪&amp;&gt;\n\"a\"",""]);
+        } else if system==1 {
+            test.equal(record,["/usr/bin/osascript","-e","--",title,body,""]);
+        } else {
+            let json = "{\"body\":\"<雪&>\\n\\\"a\\\"\",\"title\":\""+title+"\"}";
+            test.equal(record,["fixture/System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+                "-NoProfile","-NonInteractive","-STA","-Command",json]);
+        }
+
+        let message = "雪 "+title+"\n";
+        let mode = n%4;
+        let programs = if mode==1 { "wl-paste,xclip" } else { "wl-paste" };
+        let result = if mode==2 { "clipboard via wl-paste: desktop helper exited with test status" }
+                     else if mode==3 { "clipboard via wl-paste: expected UTF-8 clipboard text" }
+                     else { message };
+        let cleanup = ["P","P","PKW","KW"][mode];
+        test.equal(desktop_exchange(message,mode)?,[result,programs,cleanup,message]);
+
+        let limit = [0,1,8191,8192,8193,draw(n,0)%12000][n%6];
+        let edge = (n/6)%3;
+        let size = if edge==0 && limit>0 { limit-1 } else if edge==2 { limit+1 } else { limit };
+        test.equal(desktop_prefix(size,limit)?,text.repeat("x",if size<limit { size } else { limit }));
+        test.equal(raw_argument("--雪"+int_text(n)+"=",128+n%128),"�=x");
+        ok(())
+    })
+}

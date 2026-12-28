@@ -254,8 +254,12 @@ def verify_review_command(work, original):
         sites = {case: [dict(name=name, line=1) for name in names] for case, names in refs.items()}
         suites.append(dict(name=suite, source="demo.rv", cases=list(refs), properties=list(refs),
                            calls=sorted(set().union(*refs.values())), references=sites))
+    # The scope is math, but a single check can also assert calls from
+    # other modules. Test Lab validates the complete inventory first.
+    library_names = {name for suite in suites for name in suite["calls"]
+                     if not name.startswith(("compiler.", "kernel.", "lantern."))}
     catalog = dict(stage=2, trials=3, seed="42", source_id="c" * 64, compiler=len(compiler_names),
-                   stdlib=len(math_names) + 1, missing=["math_other.limit"], suites=suites)
+                   stdlib=len(library_names) + 1, missing=["math_other.limit"], suites=suites)
     frozen = work / "catalog.json"
     report = work / "review-fixture.json"
     page = work / "build/contracts/index.html"
@@ -450,7 +454,8 @@ def verify_review_command(work, original):
         assert "Unknown standard library module" in run("stdlib.mat", False)
         # The diagnostic list is capped. Check the full library tally
         # even when the missing declaration lies beyond that list.
-        assert f"{len(math_names)}/{len(math_names) + 1} functions" in run("stdlib", False)
+        missing = run("stdlib", False)
+        assert f"{len(library_names)}/{len(library_names) + 1} functions" in missing, missing
         catalog["suites"] = [suite for suite in suites if suite["name"] != "stdlib.math_f32"]
         assert "stdlib.math_f32" in run("stdlib.math", False)
         mixed = run(["stdlib.math", "compiler"], False)

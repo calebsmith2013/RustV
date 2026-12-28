@@ -179,7 +179,39 @@ for suite_name, required in {
                              "core/io/io_prefix.rv", "core/compression/zstd_frame.rv",
                              "core/compression/snappy.rv", *contract_coverage.CODEC_ADAPTERS.values()},
     "stdlib.channel_errors": {"stdlib/modules/task/task_error.rv", "tests/contracts/channel_fixture.rv"},
-    "stdlib.host_values": {"stdlib/modules/test/adapter.rv", "tests/contracts/values_fixture.rv"},
+    "stdlib.host_values": {"stdlib/modules/test/adapter.rv", "tests/contracts/values_fixture.rv",
+                           "core/error/error.rv", "core/math/elementary.rv"},
+    "stdlib.host_url": {"tests/contracts/url_fixture.rv", "stdlib/host_url/lib.rv"},
+    "stdlib.windows_host": {"tests/contracts/windows_host_fixture.rv", "tests/contracts/windows_host_device.rv",
+                            "stdlib/modules/platform/windows_arguments.rv", "stdlib/modules/fs/fs_lexical.rv",
+                            "stdlib/modules/fs/glob.rv", "stdlib/modules/fs/fs_paths.rv",
+                            "stdlib/modules/fs/tree_walk.rv", "stdlib/modules/terminal/terminal.rv",
+                            "stdlib/modules/identifiers/ids.rv", "core/cli/windows_arguments.rv",
+                            "core/fs/fs_lexical.rv", "core/fs/glob_walk.rv", "core/fs/glob_cursor.rv",
+                            "core/io/io_read.rv", "core/io/io_prefix.rv"},
+    "stdlib.command_host": {"tests/contracts/command_fixture.rv", "tests/contracts/command_pipe.rv",
+                            "stdlib/modules/command/system.rv", "stdlib/modules/command/cli.rv",
+                            "core/system/system.rv", "core/desktop/desktop_messages.rv",
+                            "core/json/json_string.rv", "core/json/json_path.rv",
+                            "core/io/io_prefix.rv", "core/io/io_send.rv",
+                            "stdlib/modules/io/read_prefix.rv", "stdlib/modules/io/output_blocks.rv"},
+    "stdlib.watch_host": {"tests/contracts/watch_device.rv", "tests/contracts/watch_fixture.rv",
+                          "stdlib/modules/fs/watch_poll.rv", "stdlib/modules/fs/watch_linux.rv",
+                          "stdlib/modules/fs/inotify.rv", "stdlib/modules/fs/watch_events.rv",
+                          "core/fs/watch_snapshot.rv", "core/fs/inotify.rv", "core/fs/fsevents.rv",
+                          "stdlib/modules/fs/watch_apple.rv", "tests/contracts/watch_apple_calls.rv",
+                          "stdlib/modules/fs/watch_windows.rv", "tests/contracts/watch_windows_calls.rv",
+                          "core/fs/watch_windows.rv"},
+    "stdlib.service_host": {"tests/contracts/service_fixture.rv", "stdlib/modules/service/service.rv",
+                            "tests/contracts/service_windows.rv", "tests/contracts/service_shell_calls.rv",
+                            "stdlib/modules/platform/service_windows_login.rv",
+                            "stdlib/modules/platform/service_shell.rv",
+                            "stdlib/modules/json/source.rv", "core/runtime/service_json.rv",
+                            "core/runtime/service_policy.rv", "core/service/service.rv"},
+    "stdlib.host_fallbacks": {"tests/contracts/fallback_fixture.rv", "stdlib/modules/desktop/desktop.rv",
+                              "stdlib/modules/command/system.rv", "stdlib/modules/io/io_adapter.rv",
+                              "stdlib/modules/terminal/terminal.rv", "stdlib/modules/identifiers/ids.rv",
+                              "stdlib/modules/platform/admin_unavailable.rv"},
     "stdlib.system_handles": {"tests/contracts/system_fixture.rv", "tests/contracts/system_devices.rv",
                               *contract_coverage.SYSTEM_ADAPTERS.values()},
     "stdlib.runtime_dispatch": {"tests/contracts/runtime_fixture.rv", "tests/contracts/runtime_probes.rv",
@@ -189,6 +221,9 @@ for suite_name, required in {
                                 "stdlib/runtime/executor.rv", "core/fs/unix_open.rv"},
     "stdlib.parquet_records": {"tests/contracts/parquet_fixture.rv"},
     "stdlib.git_exports": {"tests/contracts/git_export_fixture.rv"},
+    "stdlib.git_history_host": {"tests/contracts/git_history_fixture.rv",
+                                "stdlib/modules/git/git_history.rv", "core/git/git_records.rv",
+                                "core/io/io_prefix.rv", "stdlib/modules/io/read_prefix.rv"},
     "stdlib.metric_adapters": {"tests/contracts/metric_fixture.rv", "tests/contracts/metric_devices.rv",
                                "core/system/host_counters.rv", "core/system/volume_roots.rv",
                                "core/system/windows_counters.rv", *contract_coverage.METRIC_ADAPTERS.values()},
@@ -589,6 +624,14 @@ with tempfile.TemporaryDirectory(dir=ROOT / "build") as tmp:
         assert dependency(sdk, crate) == host
         manifest.unlink()
 
+    direct = deps / "librustv_temp.rlib"
+    direct.touch()
+    assert dependency(sdk, "rustv_temp") == direct
+    (deps / "librustv_temp-aaaa.rlib").touch()
+    manifest.write_text("stdlib-deps/librustv_temp.rlib\n", encoding="utf-8")
+    assert dependency(sdk, "rustv_temp") == direct
+    manifest.unlink()
+
     # An SDK with direct records has no host pair. Its test dependencies
     # must come from the current Cargo messages, never a stale SDK glob.
     resolve = contracts.contract_adapters.record_libraries
@@ -641,6 +684,20 @@ for invalid in (portable_wait, gate + portable_wait[:-2], gate + portable_wait *
         pass
     else:
         raise AssertionError("ambiguous socket fallback")
+
+# Quoted platform names must match exactly even though native_body masks
+# string contents when finding the end of the function.
+body = contracts.contract_adapters.native_body
+guard = '#[cfg(not(target_os = "linux"))]'
+operation = 'fn absent() -> bool { false }\n'
+assert body(guard + "\n// target fallback\n" + operation, "absent", guard) == operation
+for wrong in (guard.replace("linux", "macos"), "// " + guard, guard + "\n#[cfg(test)]"):
+    try:
+        body(wrong + "\n" + operation, "absent", guard)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("wrong platform guard selected")
 
 # Require the expected number of binding blocks. Keep the original body, including
 # any measurement probes, when the fixture supplies the off-target call.
@@ -2181,11 +2238,11 @@ impl<T: Writer> Writer for Buffer<T> {
     chosen = contracts.select(report["suites"], [
         "stdlib.blocking_dispatch", "stdlib.serial_dispatch", "stdlib.timer_dispatch",
         "stdlib.runtime_dispatch", "stdlib.system_handles", "stdlib.json_direct", "stdlib.json_serde",
-        "stdlib.replay_dispatch", "stdlib.channel_errors", "stdlib.host_values",
+        "stdlib.replay_dispatch", "stdlib.channel_errors", "stdlib.host_values", "stdlib.host_fallbacks",
         "stdlib.pcm_output", "stdlib.socket_io", "stdlib.socket_retry", "stdlib.socket_ready",
         "stdlib.csv_columns", "stdlib.pipe_jobs", "stdlib.pipe_queue", "stdlib.local_frames",
-        "stdlib.unix_host", "stdlib.private_files", "stdlib.bsd_watch",
-        "stdlib.windows_poll", "stdlib.windows_files",
+        "stdlib.unix_host", "stdlib.private_files", "stdlib.bsd_watch", "stdlib.service_host",
+        "stdlib.host_url", "stdlib.watch_host", "stdlib.windows_poll", "stdlib.windows_files",
         "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
     assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)
@@ -2205,6 +2262,14 @@ impl<T: Writer> Writer for Buffer<T> {
     assert errors["properties"] == ["test_channel_error_ownership"]
     values, = [s for s in chosen if s["name"] == "stdlib.host_values"]
     assert values["properties"] == ["test_host_values"]
+    fallbacks, = [s for s in chosen if s["name"] == "stdlib.host_fallbacks"]
+    assert fallbacks["properties"] == ["test_host_fallbacks"]
+    service, = [s for s in chosen if s["name"] == "stdlib.service_host"]
+    assert service["properties"] == ["test_service_host"]
+    watch, = [s for s in chosen if s["name"] == "stdlib.watch_host"]
+    assert watch["properties"] == ["test_watch_host"]
+    host_url, = [s for s in chosen if s["name"] == "stdlib.host_url"]
+    assert host_url["properties"] == ["test_host_url"]
     web, = [s for s in chosen if s["name"] == "stdlib.web_adapters"]
     assert web["properties"] == ["test_web_adapters"]
     tags, = [s for s in chosen if s["name"] == "stdlib.web_auth"]
@@ -2296,6 +2361,18 @@ impl<T: Writer> Writer for Buffer<T> {
     contracts.run_batch([values], replay, None, frozen)
     assert values["passed"], values["error"]
     assert values["results"]["test_host_values"]["inputs"] == 1
+    contracts.run_batch([fallbacks], replay, None, frozen)
+    assert fallbacks["passed"], fallbacks["error"]
+    assert fallbacks["results"]["test_host_fallbacks"]["inputs"] == 1
+    contracts.run_batch([service], replay, None, frozen)
+    assert service["passed"], service["error"]
+    assert service["results"]["test_service_host"]["inputs"] == 1
+    contracts.run_batch([watch], replay, None, frozen)
+    assert watch["passed"], watch["error"]
+    assert watch["results"]["test_watch_host"]["inputs"] == 1
+    contracts.run_batch([host_url], replay, None, frozen)
+    assert host_url["passed"], host_url["error"]
+    assert host_url["results"]["test_host_url"]["inputs"] == 1
     for codec in ("direct", "serde"):
         binding, = [s for s in chosen if s["name"] == f"stdlib.json_{codec}"]
         case = f"test_json_{codec}_records"

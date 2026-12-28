@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+use std unicode as u;
+
+host fn windows_words(text line) -> list<text>;
+host fn windows_decoded(list<u16> units, bool drive) -> (text,bool);
+host fn windows_label(int byte) -> text;
+host fn windows_screen(int stream, int mode) -> (option<(int,int)>,option<text>);
+
+fn test_windows_host() -> result<unit> {
+    trials(|n| {
+        let first = "path 雪 "+int_text(n);
+        let line = "\""+first+"\" \"*.txt\" *.txt\t*.none \"\"";
+        test.equal(windows_words(line),[first,"*.txt","a.txt","b.TXT","*.none",""]);
+        let drive = n%2!=0;
+        // Form a supplementary scalar independently of either decoder.
+        let bits = draw(n,0)%1048576;
+        let mut scalar = "";
+        text_push_codepoint(scalar,65536+bits);
+        let high = option_ok_or(to_u16(55296+bits/1024),"high surrogate")?;
+        let low = option_ok_or(to_u16(56320+bits%1024),"low surrogate")?;
+        test.equal(u.utf16(scalar),[high,low]);
+        test.equal(u.from_utf16([high,low])?,scalar);
+        test.equal(windows_decoded([high,low],drive),(scalar,true));
+        test.equal(windows_decoded([low,high,low,high],drive),("�"+scalar+"�",false));
+        test.expect(is_err(u.from_utf16([high])) && is_err(u.from_utf16([low])),"lone surrogate");
+        let hi = 0xd83eu16;
+        let lo = 0xdeb6u16;
+        test.equal(windows_decoded([65u16,hi,lo],drive),("A🪶",true));
+        test.equal(windows_decoded([hi,65u16,lo],drive),("�A�",false));
+        test.equal(windows_decoded([hi],drive),("�",false));
+        test.equal(windows_decoded([],drive),("",true));
+        test.equal(windows_label(128+n%128),"A�B");
+
+        let mode = n%6;
+        let stream = (n/6)%4;
+        let size = if mode==0 || stream>=2 { none() }
+                   else if stream==0 { some((1,1)) } else { some((65536,65536)) };
+        let names = [none(),some(""),some("�"),some("🪶"),some(text.repeat("A",256)),none()];
+        test.equal(windows_screen(stream,mode),(size,names[mode]));
+        ok(())
+    })
+}

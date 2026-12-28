@@ -1,0 +1,222 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The adapter sees an isolated tree. It never invokes a process, creates
+// a session or consults the user's desktop configuration.
+use rustv_std::prelude::*;
+
+mod json_scan {
+    mod host {
+        use std::sync::Arc;
+        include!("timer_json.rs");
+        pub(super) fn rv_float_digits(int _bits, bool _single) -> text {
+            panic!("schedules only contain integral times")
+        }
+    }
+    include!("schedules.rs");
+}
+
+mod private_state {
+    use std::{fs, io, path::{Path, PathBuf}};
+    pub static HOME: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    pub fn data_home() -> io::Result<PathBuf> {
+        HOME.get().cloned().ok_or_else(|| io::Error::other("no fixture directory"))
+    }
+    pub fn directory(&Path root) -> io::Result<()> { fs::create_dir_all(root) }
+    pub fn lockfile(PathBuf file) -> io::Result<fs::File> {
+        fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(file)
+    }
+    pub fn publish(&Path path, &[u8] data) -> io::Result<()> {
+        if !path.starts_with(data_home()?) { return err(io::Error::other("outside fixture")); }
+        fs::write(path,data)
+    }
+}
+
+mod unix_process {
+    pub fn user() -> u32 {
+        use std::os::unix::fs::MetadataExt;
+        std::fs::metadata(super::private_state::data_home().unwrap()).unwrap().uid()
+    }
+    pub fn new_session() -> std::io::Result<()> { ok(()) }
+}
+
+mod unix_poll {
+    pub fn wait_readable(&std::io::Cursor<list<u8>> _stream, u64 millis) -> std::io::Result<bool> {
+        assert!((1..=10000).contains(&millis));
+        ok(true)
+    }
+}
+
+mod io {
+    pub fn write_message(&mut std::io::StdoutLock<'_> _out, &str message) -> result<(),text> {
+        if message=="ready\n" { ok(()) } else { err("worker readiness".into()) }
+    }
+}
+
+mod timer {
+    // Keep the lowerer's imports intact, with only process and environment
+    // operations supplied by the fixture. All child streams are in memory.
+    mod std {
+        pub use ::std::*;
+        pub mod env {
+            pub fn current_dir() -> ::std::io::Result<::std::path::PathBuf> {
+                crate::private_state::data_home()
+            }
+            pub fn current_exe() -> ::std::io::Result<::std::path::PathBuf> {
+                current_dir().map(|home| home.join("fixture-app"))
+            }
+            pub fn var_os(&str key) -> option<::std::ffi::OsString> {
+                let home = crate::private_state::data_home().unwrap();
+                match key {
+                    "HOME" => some(home.into_os_string()),
+                    "XDG_CONFIG_HOME" => some(home.join("config").into_os_string()),
+                    _ => none(),
+                }
+            }
+        }
+        pub mod process {
+            use ::std::{io,ffi::OsStr};
+            pub type ChildStdout = io::Cursor<list<u8>>;
+            pub struct Command(list<u8>);
+            pub struct Child { pub stdout: option<ChildStdout> }
+            pub struct Stdio;
+            impl Stdio {
+                pub fn null() -> Self { Self }
+                pub fn piped() -> Self { Self }
+            }
+            impl Command {
+                pub fn new(impl AsRef<OsStr> _app) -> Self { Self(list![]) }
+                pub fn arg(&mut self, &str arg) -> &mut Self {
+                    self.0.extend_from_slice(arg.as_bytes());
+                    self
+                }
+                pub fn args(&mut self, impl IntoIterator _args) -> &mut Self { self }
+                pub fn current_dir(&mut self, &str _cwd) -> &mut Self { self }
+                pub fn stdin(&mut self, Stdio _input) -> &mut Self { self }
+                pub fn stderr(&mut self, Stdio _error) -> &mut Self { self }
+                pub fn stdout(&mut self, Stdio _output) -> &mut Self { self }
+                pub fn spawn(&mut self) -> io::Result<Child> {
+                    ok(Child { stdout: some(io::Cursor::new(self.0.clone())) })
+                }
+            }
+            impl Child {
+                pub fn wait(&mut self) -> io::Result<String> { ok("completed".into()) }
+                pub fn kill(&mut self) -> io::Result<()> { ok(()) }
+            }
+        }
+    }
+    include!("timer_host.rs");
+    mod other {
+        use super::std;
+        use super::*;
+        include!("timer_other.rs");
+
+        pub(super) fn accepts(list<u8> bytes) -> bool {
+            rustv::rv__worker_handshake(|| 0,worker_input(io::Cursor::new(bytes))).is_ok()
+        }
+        pub(super) fn apple(&str name) -> io::Result<PathBuf> { login_path(name) }
+    }
+
+    pub(super) fn disk(text name, text argument, int seconds) -> result<list<text>,text> {
+        let root = host::rv_directory(name.clone())?;
+        let mut states = list![rustv::rv_status(name.clone())?];
+        let args = rustv::RvList::new(list![PathBuf::from(argument)]);
+        let job = host::rv_prepare(name.clone(),args,0,seconds,false)?;
+        host::rv_exclusive(root.clone(),|| host::rv_save(root.clone(),job.clone()))?;
+        let saved = host::rv_current(root.clone())?.ok_or("missing schedule")?;
+        states.extend(saved.p_args.elements());
+        states.push(rustv::rv_status(name.clone())?);
+        let observed = std::cell::RefCell::new(String::new());
+        host::rv_lease(root.clone(),|| {
+            *observed.borrow_mut() = rustv::rv_status(name.clone())?;
+            host::rv_ready()?;
+            host::rv_pause(0);
+            let step = host::rv_step(root.clone(),saved.clone(),0)?.ok_or("no step")?;
+            if !step.p_launch || fs::read(root.join("last-run")).map_err(problem)? != b"completed" {
+                return err("missing trial completion".into());
+            }
+            ok(())
+        })?;
+        states.push(observed.into_inner());
+        states.push(rustv::rv_status(name.clone())?);
+        for invalid in [0,31536001] {
+            let mut invalid_job = saved.clone();
+            invalid_job.p_interval = invalid;
+            host::rv_save(root.clone(),invalid_job)?;
+            if rustv::rv_status(name.clone()).is_ok() { return err("invalid interval accepted".into()); }
+        }
+        fs::write(root.join("schedule.json"),b"{").map_err(problem)?;
+        if rustv::rv_status(name.clone()).is_ok() { return err("partial schedule accepted".into()); }
+        rustv::rv_remove(name.clone())?;
+        rustv::rv_remove(name.clone())?;
+        states.push(rustv::rv_status(name)?);
+        ok(states)
+    }
+
+    pub(super) fn worker_input_result(text message) -> list<bool> {
+        let data = message.as_bytes().to_vec();
+        let reply = await_worker(io::Cursor::new(data.clone()));
+        let other = other::accepts(data);
+        let launch = host::rv_launch(String::new(),message,"fixture".into());
+        list![reply.is_ok(),other,launch.is_ok()]
+    }
+
+    pub(super) fn files(text name, int revision) -> result<list<bool>,text> {
+        let home = data_home().map_err(problem)?;
+        let root = host::rv_directory(name.clone())?;
+        let job = host::rv_prepare(name.clone(),rustv::RvList::new(list![]),0,1,true)?;
+        let expected = home.join("config/autostart").join(format!("rustv-{name}.desktop"));
+        let desktop = job.p_login==some(native(&expected).map_err(problem)?);
+        let apple = other::apple(&name).map_err(problem)?
+            ==home.join("Library/LaunchAgents").join(format!("org.rustv.{name}.plist"));
+
+        // Save only to a plain fixture record, never to the computed paths.
+        let file = root.join("record");
+        let key = native(&file).map_err(problem)?;
+        let save = |arg: &str| host::rv_add_login(root.clone(),name.clone(),"trial".into(),
+            key.clone(),rustv::RvList::new(list![PathBuf::from(arg)]));
+        let fresh = save("first")?.is_none();
+        let previous = fs::read(&file).map_err(problem)?;
+        let backup = save(&revision.to_string())?.ok_or("missing prior record")?;
+        host::rv_restore_login(key.clone(),backup)?;
+        let restored = fs::read(&file).map_err(problem)?==previous;
+        host::rv_remove_login("other".into(),key.clone())?;
+        let kept = fs::read(&file).map_err(problem)?==previous;
+        host::rv_remove_login(name,key)?;
+        ok(list![desktop,apple,fresh,restored,kept,!file.exists()])
+    }
+}
+
+mod host {
+    use super::timer;
+    use rustv_std::RvList;
+    pub async fn rv_timer_disk(text name, text argument, int seconds) -> result<RvList<text>,text> {
+        timer::disk(name,argument,seconds).map(RvList::from_vec)
+    }
+    pub async fn rv_timer_worker(text ready) -> result<RvList<bool>,text> {
+        ok(RvList::from_vec(timer::worker_input_result(ready)))
+    }
+    pub async fn rv_timer_shortcut(text name, int stop) -> result<RvList<text>,text> {
+        let root = crate::private_state::data_home().map_err(|e| e.to_string())?;
+        rustv_service_windows::check(root,&name,stop as usize)
+            .map(RvList::from_vec).map_err(|e| e.to_string())
+    }
+    pub async fn rv_timer_files(text name, int revision) -> result<RvList<bool>,text> {
+        timer::files(name,revision).map(RvList::from_vec)
+    }
+}
+
+include!("contract.rs");
+
+fn main() -> std::process::ExitCode {
+    let isolated = rustv_temp::Entry::directory(&std::env::temp_dir(),"timer-fixture").unwrap();
+    private_state::HOME.set(isolated.path().to_path_buf()).unwrap();
+    rustv_std::prelude::parallel::run_app(Box::pin(async {
+        if let err(issue) = await_rust(rv_test_service_host()) {
+            eprintln!("{issue}");
+            eprintln!("FAILED  test_service_host");
+            return std::process::ExitCode::FAILURE;
+        }
+        eprintln!("ok  test_service_host");
+        std::process::ExitCode::SUCCESS
+    }))
+}

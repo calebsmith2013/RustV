@@ -1,0 +1,113 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A record of one request. The fake pipe never opens a process, reads
+// a clipboard or posts a message to the desktop.
+use std::{ffi::OsStr,io::{self,Write},sync::Mutex};
+
+#[derive(Default)]
+pub struct Record {
+    pub Vec<String> programs,
+    pub Vec<String> args,
+    pub Vec<u8> input,
+    pub Vec<u8> output,
+    pub String closed,
+    pub u32 flags,
+    pub usize mode,
+}
+
+static REQUEST: Mutex<Option<Record>> = Mutex::new(None);
+fn update(impl FnOnce(&mut Record) f) {
+    f(REQUEST.lock().unwrap().as_mut().unwrap());
+}
+pub fn start(Vec<u8> bytes, usize mode) {
+    *REQUEST.lock().unwrap() = Some(Record { output:bytes, mode, ..Record::default() });
+}
+pub fn finish() -> Record { REQUEST.lock().unwrap().take().unwrap() }
+
+pub struct Stdio(bool);
+impl Stdio {
+    pub fn null() -> Self { Self(false) }
+    pub fn piped() -> Self { Self(true) }
+}
+pub struct Command {
+    String program,
+    Vec<String> args,
+    bool read,
+    bool write,
+    u32 flags,
+}
+pub trait CommandExt {
+    fn creation_flags(&mut self, u32 flags) -> &mut Self;
+}
+impl CommandExt for Command {
+    fn creation_flags(&mut self, u32 flags) -> &mut Self { self.flags=flags; self }
+}
+impl Command {
+    pub fn new(impl AsRef<OsStr> name) -> Self {
+        Self { program:name.as_ref().to_str().unwrap().to_owned(), args:vec![],
+               read:false, write:false, flags:0 }
+    }
+    pub fn stdin(&mut self, Stdio pipe) -> &mut Self { self.write=pipe.0; self }
+    pub fn stdout(&mut self, Stdio pipe) -> &mut Self { self.read=pipe.0; self }
+    pub fn stderr(&mut self, Stdio pipe) -> &mut Self { assert!(!pipe.0); self }
+    pub fn arg(&mut self, String word) -> &mut Self { self.args.push(word); self }
+    pub fn args<T:AsRef<OsStr>>(&mut self, impl IntoIterator<Item=T> words) -> &mut Self {
+        self.args.extend(words.into_iter().map(|x| x.as_ref().to_str().unwrap().to_owned()));
+        self
+    }
+    pub fn spawn(&mut self) -> io::Result<Child> {
+        let mut lock = REQUEST.lock().unwrap();
+        let state = lock.as_mut().unwrap();
+        state.programs.push(self.program.clone());
+        state.flags = self.flags;
+        state.args = self.args.clone();
+        if state.mode==1 && state.programs.len()==1 {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        Ok(Child {
+            mode:state.mode,
+            stdin:self.write.then_some(Sink),
+            stdout:self.read.then(|| io::Cursor::new(state.output.clone())),
+        })
+    }
+}
+
+pub struct Sink;
+impl Write for Sink {
+    fn write(&mut self, &[u8] data) -> io::Result<usize> {
+        // Force partial writes, including splits inside multi-byte values.
+        let count = data.len().min(3);
+        update(|r| r.input.extend_from_slice(&data[..count]));
+        Ok(count)
+    }
+    fn flush(&mut self) -> io::Result<()> { Ok(()) }
+}
+
+pub struct Child {
+    usize mode,
+    pub Option<Sink> stdin,
+    pub Option<io::Cursor<Vec<u8>>> stdout,
+}
+pub struct Status(bool);
+impl Status {
+    pub fn success(&self) -> bool { self.0 }
+}
+impl std::fmt::Display for Status {
+    fn fmt(&self, &mut std::fmt::Formatter<'_> out) -> std::fmt::Result {
+        out.write_str("test status")
+    }
+}
+impl Child {
+    pub fn try_wait(&mut self) -> io::Result<Option<Status>> {
+        update(|r| r.closed.push('P'));
+        Ok(Some(Status(self.mode!=2)))
+    }
+    pub fn kill(&mut self) -> io::Result<()> {
+        update(|r| r.closed.push('K'));
+        Ok(())
+    }
+    pub fn wait(&mut self) -> io::Result<()> {
+        update(|r| r.closed.push('W'));
+        Ok(())
+    }
+}
