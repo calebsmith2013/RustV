@@ -258,6 +258,13 @@ Gitbox kits as Serde builds. Check both profiles with
 `python3 tests/compiler/generated_sources.py`. Run `tests/sdk/native_sdk.py`
 on each target to exercise compiled records and the Gitbox CLI.
 
+When updating `DIRECT_FEATURES`, check the explicit Cargo package
+selection in `tools/contract_coverage.py`. The workspace package
+`rustv_host_url` builds the library `url`. Install it through
+`sdk_packages.HostLibraries` and write `packages/host-libraries.txt` for
+the measured SDK. `python3 tests/contract_runner.py` checks selection,
+the digest-based filename and isolation from a later build.
+
 ## Time the SDK build itself
 
 On a Linux development host, compare trusted commits with the same

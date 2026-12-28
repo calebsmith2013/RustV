@@ -618,16 +618,19 @@ class Measurement:
 
 def copy_dependencies(events, deps, direct):
     """Pin Cargo's exact artifacts for the whole lifetime of one test SDK."""
+    host = docs_api.sdk_packages.HostLibraries(direct=True)
     deps.mkdir()
     for line in events.splitlines():
         event = json.loads(line)
         if event["reason"] != "compiler-artifact" or event["target"]["name"] in direct:
             continue
+        host.collect(event)
         for lib in map(Path, event["filenames"]):
             if lib.suffix in {".rlib", ".so", ".dylib", ".dll"}:
                 # Another probe build may replace or rewrite the same path
                 # after Cargo exits. A symlink would change a running SDK.
-                shutil.copy2(lib, deps / lib.name)
+                shutil.copy2(lib, deps / host.installed_name(lib))
+    return host.manifest()
 
 
 def install_driver(build, sdk, stage):
@@ -675,12 +678,16 @@ def compile_sdk(sdk, stage):
                "rustv_temp/contract-probes,rustv_sqlite/contract-probes,"
                "clock_metrics/rustv_std,host_metrics/rustv_std,"
                "rustv_std/shared-runtime",
+               # The host adapter is a workspace package named rustv_host_url.
+               # Its library is named url and belongs in stdlib-deps.
+               "-p", "rustv_host_url",
                *[arg for name in crates + packages for arg in ("-p", name)]]
     # Follow Cargo's artifact records. Some toolchains use per-crate output
     # directories and keeping old artifacts on the search path is unreliable.
     events = subprocess.check_output(command, cwd=ROOT, env=env, text=True)
-    copy_dependencies(events, sdk / "stdlib-deps", crates + packages)
+    manifest = copy_dependencies(events, sdk / "stdlib-deps", crates + packages)
     (sdk / "packages").mkdir()
+    (sdk / "packages/host-libraries.txt").write_text(manifest, encoding="utf-8")
     for name in crates + packages:
         library = f"lib{name}.rlib"
         directory = sdk / "packages" if name in packages else sdk

@@ -1666,24 +1666,50 @@ fn main() {
             pass
         else:
             raise AssertionError(f"accepted inconsistent LCOV data {extra}")
+    # Unlike a workspace build, the probe SDK selects specific packages.
+    # The standalone URL adapter provides the host's liburl artifact.
+    probe = work / "measured"
+    probe.mkdir()
+    with patch.object(contract_coverage, "CACHE", work), \
+            patch.object(contract_coverage.prepare_libgit2, "prepare", return_value=(work, [])), \
+            patch.object(subprocess, "check_output", side_effect=subprocess.CalledProcessError(1, ["cargo"])) as cargo:
+        try:
+            contract_coverage.compile_sdk(probe, 2)
+        except subprocess.CalledProcessError:
+            pass
+        else:
+            raise AssertionError("ignored failed probe build")
+    command = cargo.call_args.args[0]
+    selected = {command[i+1] for i, arg in enumerate(command) if arg == "-p"}
+    enabled = {feature for i, arg in enumerate(command) if arg == "--features"
+               for feature in command[i+1].split(",")}
+    assert "rustv_host_url" in selected and "rustv_host_url/std" in enabled
+
     # Simulate two measured runs sharing a Cargo target directory. An
     # in-place rewrite and a replacement must both leave the first SDK usable.
     lib, plugin = work / "libdependency.rlib", work / "libplugin.so"
     deps = work / "stdlib-deps"
+    url = work / "liburl.rlib"
+    url.write_bytes(b"host URL")
+    named = "liburl-" + hashlib.sha256(url.read_bytes()).hexdigest()[:16] + ".rlib"
     lib.write_bytes(b"first")
     plugin.write_bytes(b"original")
     events = "\n".join(map(json.dumps, [
         dict(reason="compiler-artifact", target=dict(name="dependency"),
              filenames=[str(lib), str(plugin), "ignored.rmeta"]),
         dict(reason="compiler-artifact", target=dict(name="rustv_std"), filenames=["direct.rlib"]),
+        dict(reason="compiler-artifact", target=dict(name="url"), features=["std"], filenames=[str(url)]),
         dict(reason="build-finished", success=True),
     ]))
-    contract_coverage.copy_dependencies(events, deps, ["rustv_std"])
+    manifest = contract_coverage.copy_dependencies(events, deps, ["rustv_std"])
+    assert manifest == f"records direct\nurl {named}\n"
+    url.write_bytes(b"next host")
+    assert (deps / named).read_bytes() == b"host URL"
     lib.write_bytes(b"second")
     plugin.unlink()
     assert (deps / lib.name).read_bytes() == b"first"
     assert (deps / plugin.name).read_bytes() == b"original"
-    assert len(list(deps.iterdir())) == 2
+    assert len(list(deps.iterdir())) == 3
     # Do not rely on the developer's checkout for test.fixture or Git.
     sandbox = work / "isolated batch"
     contracts.assertion_fixtures(sandbox)

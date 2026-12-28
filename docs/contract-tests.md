@@ -735,6 +735,11 @@ suites or release readiness. For full reports, omit `--focused`.
 
 ## Measure bundled SDK packages
 
+A measured SDK retains its own copy of the host URL library in
+`stdlib-deps`. Its `packages/host-libraries.txt` identifies the exact
+file used for that run. The copy stays valid when a second measurement
+rebuilds the library in the shared Cargo cache.
+
 Test Lab lists the native RustV exports of fourteen `use sdk` packages. In
 **Browse**, search for `gzip.decompress` to jump to its tests. In the
 library coverage view, open `stdlib/packages/gzip/lib.rv` to see which
