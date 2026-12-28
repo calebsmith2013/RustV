@@ -283,8 +283,6 @@ const _: () = {
 
 #[link(name = "libgit2.so.1.9", kind = "dylib", modifiers = "+verbatim")]
 unsafe extern "C" {
-    // Write the full upstream reference name to a buffer.
-    pub fn git_branch_upstream_name(*mut git_buf out, *mut git_repository repo, *const c_char refname) -> c_int;
     // Release an engine-allocated buffer and reset its fields.
     pub fn git_buf_dispose(*mut git_buf buffer);
     // Initialize a complete checkout configuration for the requested version.
@@ -386,6 +384,10 @@ unsafe extern "C" {
         *const git_fetch_options opts, *const c_char reflog_message) -> c_int;
     // Release the owned remote handle.
     pub fn git_remote_free(*mut git_remote remote);
+    // Copy the configured fetch rules, preserving their order.
+    pub fn git_remote_get_fetch_refspecs(*mut git_strarray out, *const git_remote remote) -> c_int;
+    // Free each copied rule and its containing array.
+    pub fn git_strarray_free(*mut git_strarray array);
     // Initialize every callback slot to its protocol default.
     pub fn git_remote_init_callbacks(*mut git_remote_callbacks opts, c_uint version) -> c_int;
     // Open a configured remote by name.
@@ -400,8 +402,8 @@ unsafe extern "C" {
     pub fn git_remote_url(*const git_remote remote) -> *const c_char;
     // Borrow the shared metadata directory for linked worktrees.
     pub fn git_repository_commondir(*const git_repository repo) -> *const c_char;
-    // Open the configuration stack for a repository.
-    pub fn git_repository_config(*mut *mut git_config out, *mut git_repository repo) -> c_int;
+    // Open an immutable snapshot of the repository's configuration.
+    pub fn git_repository_config_snapshot(*mut *mut git_config out, *mut git_repository repo) -> c_int;
     // Release the owned repository handle.
     pub fn git_repository_free(*mut git_repository repo);
     // Open the repository's object database.

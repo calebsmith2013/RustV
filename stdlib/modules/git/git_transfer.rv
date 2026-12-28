@@ -123,7 +123,7 @@ pub(super) struct Remote<'r> {
 
 impl Repository {
     // Look up the exact remote from a checked branch configuration.
-    pub(super) fn find_remote(&self, &str key) -> result<Remote<'_>, Error> {
+    pub(super) fn find_remote(&self, impl AsRef<[u8]> key) -> result<Remote<'_>, Error> {
         let key = string(key)?;
         let handle = unsafe { owned(ffi::git_remote_free, |out| ffi::git_remote_lookup(out, self.raw, key.as_ptr()))? };
         ok(Remote { handle, attempt: Box::new(Attempt::new(TransportAuth::Anonymous)) })
@@ -136,6 +136,32 @@ impl Repository {
             ffi::git_remote_create_anonymous(out, self.raw, url.as_ptr())
         })? };
         ok(Remote { handle, attempt: Box::new(Attempt::new(TransportAuth::Agent)) })
+    }
+}
+
+struct FetchSpecs {
+    ffi::git_strarray array,
+}
+
+impl Drop for FetchSpecs {
+    // Each list owns its strings and the array itself.
+    fn drop(&mut self) {
+        unsafe { ffi::git_strarray_free(&mut self.array); }
+    }
+}
+
+impl Remote<'_> {
+    // Read only configured fetch rules, before any network operation.
+    // Retain their order and copy the bytes before releasing the array.
+    fn fetch_specs(&self) -> result<rustv::RvList<Arc<[u8]>>, Error> {
+        let mut names = FetchSpecs { array: ffi::git_strarray { strings: ptr::null_mut(), count: 0 } };
+        check(unsafe { ffi::git_remote_get_fetch_refspecs(&mut names.array, self.handle.raw) })?;
+        let mut values = Vec::with_capacity(names.array.count);
+        for i in 0..names.array.count {
+            let raw = unsafe { CStr::from_ptr(*names.array.strings.add(i)) };
+            push(values, Arc::from(raw.to_bytes()));
+        }
+        ok(rustv::RvList::new(values))
     }
 }
 

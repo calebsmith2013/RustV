@@ -3008,3 +3008,69 @@ fn test_git_rename_settings() -> result<unit> {
         ok(())
     })
 }
+
+
+fn test_git_fetch_patterns() -> result<unit> {
+    trials(|n| {
+        let tail = bytes.concat(encoding.bytes("feature/"+int_text(n)),hex"ff");
+        let name = bytes.join([b"refs/heads/",tail,b"-ready"],b"");
+        let pattern = b"refs/heads/*-ready";
+        test.equal(_ref_capture(pattern,name),some(tail));
+        test.equal(_ref_capture(pattern,b"refs/heads/-ready"),some(b""));
+        test.equal(_ref_capture(pattern,b"refs/heads/main"),none());
+        test.equal(_ref_capture(b"aa*aa",b"aaa"),none());
+        test.equal(_ref_capture(name,name),some(b""));
+        test.equal(_ref_capture(b"HEAD",name),none());
+        for target in [b"remotes/o/*",b"refs/remotes/o/*"] {
+            test.equal(_ref_destination(target,tail),bytes.concat(b"refs/remotes/o/",tail));
+        }
+        test.equal(_ref_destination(b"branch",b""),b"refs/heads/branch");
+        let rule = b"+refs/heads/*-ready:refs/remotes/fork/review-*-tip";
+        let expected = bytes.join([b"refs/remotes/fork/review-",tail,b"-tip"],b"");
+        let all = b"refs/heads/*:refs/remotes/all/*";
+        let broad = bytes.join([b"refs/remotes/all/",tail,b"-ready"],b"");
+        let exclude = b"^refs/heads/feature/*";
+        test.equal(_refspec_target(name,[rule,all]),some(expected));
+        test.equal(_refspec_target(name,[all,rule]),some(broad));
+        test.equal(_refspec_target(name,[rule,exclude]),none());
+        test.equal(_refspec_target(name,[exclude,rule]),none());
+        test.equal(_refspec_target(name,[b"^refs/tags/*",rule]),some(expected));
+        test.equal(_refspec_target(name,[name]),none());
+        test.equal(_refspec_target(name,[bytes.concat(name,b":")]),none());
+        test.equal(_refspec_target(name,[b"refs/heads/main:refs/heads/mirror"]),none());
+        test.equal(_refspec_target(name,[]),none());
+        ok(())
+    })
+}
+
+fn test_git_configured_tracking() -> result<unit> {
+    trials(|n| {
+        let key = "Main/"+int_text(n);
+        let branch = "refs/heads/"+key;
+        let remote = encoding.bytes("mirror."+int_text(n));
+        let target = bytes.concat(b"refs/heads/",hex"ff");
+        let configured = |setting| {
+            if setting=="branch."+key+".remote" { return ok(some(remote)); }
+            test.equal(setting,"branch."+key+".merge");
+            ok(some(target))
+        };
+        let rules = |name| {
+            test.equal(name,remote);
+            ok([b"+refs/heads/*:refs/remotes/fork/*"])
+        };
+        test.equal(_tracking_ref(branch,configured,rules)?,some(bytes.concat(b"refs/remotes/fork/",hex"ff")));
+        test.expect(is_err(_tracking_ref(branch,configured,|name| err("read failed"))),"missing remote error");
+        test.expect(is_err(_tracking_ref(branch,|setting| err("denied"),rules)),"missing config error");
+        test.equal(_tracking_ref(branch,|setting| ok(none()),rules)?,none::<bytes>());
+        test.equal(_tracking_ref(branch,|setting| ok(some(b"")),rules)?,none::<bytes>());
+        test.equal(_tracking_ref(branch,|setting| {
+            if setting=="branch."+key+".remote" { return ok(some(b".")); }
+            ok(some(target))
+        },|name| err("queried a local remote"))?,some(target));
+        test.equal(_tracking_ref(branch,|setting| {
+            if setting=="branch."+key+".remote" { return ok(some(remote)); }
+            ok(none())
+        },rules)?,none::<bytes>());
+        ok(())
+    })
+}

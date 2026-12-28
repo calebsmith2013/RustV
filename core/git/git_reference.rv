@@ -111,3 +111,63 @@ fn _resolve_ref(mut text name, mut fn(text,bool) -> result<option<bytes>> loose,
     }
     err("too many symbolic references")
 }
+
+// The configured fetch patterns have already passed Git's syntax check.
+// A single star may span slashes. Strip the prefix before the suffix so
+// the fixed parts cannot overlap, even in a short reference.
+fn _ref_capture(bytes pattern, bytes name) -> option<bytes> {
+    if let some(parts) = buf.split_once(pattern,b"*") {
+        let rest = buf.strip_prefix(name,parts.first)?;
+        return buf.strip_suffix(rest,parts.second);
+    }
+    if name==pattern { return some(b""); }
+    none()
+}
+
+// A destination without a namespace denotes a local branch, except for
+// the remotes/ shorthand. Preserve arbitrary bytes in the capture.
+fn _ref_destination(bytes pattern, bytes capture) -> bytes {
+    let mut target = pattern;
+    if !buf.starts_with(pattern,b"refs/") {
+        let prefix = if buf.starts_with(pattern,b"remotes/") { b"refs/" } else { b"refs/heads/" };
+        target=buf.concat(prefix,pattern);
+    }
+    if let some(parts) = buf.split_once(target,b"*") {
+        return buf.join([parts.first,capture,parts.second],b"");
+    }
+    target
+}
+
+// Keep the first matching positive mapping, then check every exclusion.
+// A fetch-only entry with no destination stores no tracking reference.
+fn _refspec_target(bytes name, list<bytes> specs) -> option<bytes> {
+    let mut found = none::<bytes>();
+    let mut matched = false;
+    for raw in specs {
+        let rule = option_unwrap_or(buf.strip_prefix(raw,b"+"),raw);
+        if let some(excluded) = buf.strip_prefix(rule,b"^") {
+            if is_some(_ref_capture(excluded,name)) { return none(); }
+            continue;
+        }
+        if matched { continue; }
+        let parts = buf.split_once(rule,b":");
+        let source = if let some(pair) = parts { pair.first } else { rule };
+        let some(capture) = _ref_capture(source,name) else { continue; };
+        matched=true;
+        if let some(pair) = parts {
+            if buf.len(pair.second)!=0 { found=some(_ref_destination(pair.second,capture)); }
+        }
+    }
+    found
+}
+
+// Read both branch settings from one configuration snapshot. The dot
+// remote tracks a local ref directly and needs no remote lookup.
+fn _tracking_ref(text branch, fn(text) -> result<option<bytes>> read,
+                 fn(bytes) -> result<list<bytes>> specs) -> result<option<bytes>> {
+    let some(remote) = read(_branch_key(branch,"remote")?)? else { return ok(none()); };
+    let some(name) = read(_branch_key(branch,"merge")?)? else { return ok(none()); };
+    if buf.len(remote)==0 || buf.len(name)==0 { return ok(none()); }
+    if remote==b"." { return ok(some(name)); }
+    ok(_refspec_target(name,specs(remote)?))
+}

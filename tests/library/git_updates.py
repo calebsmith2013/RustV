@@ -364,6 +364,18 @@ def exercise(app, work):
             assert actual == marker + wanted.replace(b"\xff", b"<invalid>"), (limit, actual, wanted)
 
     report()
+    # Overlapping fetch rules keep the first mapping. An exclusion
+    # overrides even an earlier positive match. Re-read on each report.
+    normal = git(clone, "config", "remote.origin.fetch")
+    git(clone, "config", "remote.origin.fetch", "+refs/heads/m*n:refs/remotes/other/br*ch")
+    git(clone, "config", "--add", "remote.origin.fetch", normal)
+    assert branch_line(clone) == "## main...other/braich [gone]"
+    git(clone, "config", "--add", "remote.origin.fetch", "^refs/heads/ma*")
+    assert branch_line(clone) == "## main"
+    git(clone, "config", "--replace-all", "remote.origin.fetch", "refs/heads/main")
+    assert branch_line(clone) == "## main"
+    git(clone, "config", "--replace-all", "remote.origin.fetch", normal)
+    assert branch_line(clone) == "## main...origin/main"
     git(clone, "update-ref", "-d", "refs/remotes/origin/main")
     assert branch_line(clone) == "## main...origin/main [gone]"
     git(clone, "update-ref", "refs/remotes/origin/main", base)

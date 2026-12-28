@@ -29,7 +29,7 @@ fn branch_line(&Repository repo) -> result<text, Error> {
         return ok("HEAD (no branch)".into());
     }
     let line = head.shorthand()?.to_owned();
-    let upstream = repo.upstream_name(head.name()?).ok().map(std::sync::Arc::from);
+    let upstream = repo.upstream_name(head.name()?).ok().flatten();
     rustv::rv__tracking_line(line, upstream, |name| {
         let target = match repo.find_reference(&name) {
             ok(target) => target,

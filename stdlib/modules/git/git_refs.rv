@@ -47,16 +47,33 @@ impl Repository {
         unsafe { owned(ffi::git_reference_iterator_free, |out| ffi::git_reference_iterator_new(out, self.raw)) }
     }
 
-    // Read the configured tracking name even if the remote branch disappeared.
-    pub(super) fn upstream_name(&self, &str branch) -> result<list<u8>, Error> {
-        let branch = string(branch)?;
-        read_buffer(|out| unsafe { ffi::git_branch_upstream_name(out, self.raw, branch.as_ptr()) })
+    // Keep both branch entries in one snapshot. These names may contain
+    // non-UTF-8 bytes, so decode only the final status label.
+    pub(super) fn upstream_name(&self, &str branch) -> result<option<Arc<[u8]>>, Error> {
+        let config = self.config()?;
+        rustv::rv__tracking_ref(branch.to_owned(), |key| {
+            match config.get_bytes(&key) {
+                ok(raw) => ok(some(Arc::from(raw))),
+                err(issue) if issue.missing() => ok(none()),
+                err(issue) => err(issue.to_string()),
+            }
+        }, |name| {
+            match self.find_remote(name) {
+                ok(remote) => remote.fetch_specs().map_err(|issue| issue.to_string()),
+                err(issue) if issue.missing() => ok(rustv::RvList::new(Vec::new())),
+                err(issue) => err(issue.to_string()),
+            }
+        }).map_err(Error::new)
     }
 
     // Re-read the configured name for each lookup, including after the
     // transaction has locked the local and remote-tracking refs.
     pub(super) fn upstream(&self, &str branch) -> result<Reference<'_>, Error> {
-        self.find_reference(self.upstream_name(branch)?)
+        let key = self.upstream_name(branch)?.ok_or_else(|| Error {
+            code: ffi::GIT_ENOTFOUND as c_int, domain: 0,
+            detail: format!("branch '{branch}' does not have an upstream"),
+        })?;
+        self.find_reference(key)
     }
 
     // Query the merged repository configuration on each new fetch.
@@ -102,9 +119,9 @@ impl Repository {
             self.parent_reader()?).map_err(Error::new)
     }
 
-    // Obtain the repository's effective configuration for status reporting.
+    // Freeze the merged configuration for one inspection. Reopen it after a fetch.
     pub(super) fn config(&self) -> result<Config<'_>, Error> {
-        unsafe { owned(ffi::git_config_free, |out| ffi::git_repository_config(out, self.raw)) }
+        unsafe { owned(ffi::git_config_free, |out| ffi::git_repository_config_snapshot(out, self.raw)) }
     }
 
     // Hold locks on HEAD and both observed references until the final check.
@@ -203,10 +220,15 @@ impl Config<'_> {
         unsafe { owned(ffi::git_config_free, |out| ffi::git_config_open_ondisk(out, file.as_ptr())) }
     }
 
-    // Read only a copied configuration value, never a borrowed temporary.
-    pub(super) fn get_string(&self, &str key) -> result<text, Error> {
+    // Copy the raw value before the provider releases its temporary.
+    fn get_bytes(&self, &str key) -> result<list<u8>, Error> {
         let key = string(key)?;
-        let value = read_buffer(|out| unsafe { ffi::git_config_get_string_buf(out, self.raw, key.as_ptr()) })?;
+        read_buffer(|out| unsafe { ffi::git_config_get_string_buf(out, self.raw, key.as_ptr()) })
+    }
+
+    // Text settings must be valid UTF-8.
+    pub(super) fn get_string(&self, &str key) -> result<text, Error> {
+        let value = self.get_bytes(key)?;
         String::from_utf8(value).map_err(|e| Error::new(e.utf8_error().to_string()))
     }
 }
