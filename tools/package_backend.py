@@ -86,10 +86,17 @@ for name in ("rustv1", "rustv-import", "rustv-arduino", "rustv-os", "sdk.version
     files[name] = build / name
 port = root / "ports/gitbox"
 compat = port / "compat"
-compat_files = [compat / name for name in ("Cargo.toml", "Cargo.lock", "README.md", "build.rs")]
-compat_files.extend((compat / "src").glob("*.rs"))
-compat_files.extend((compat / "tests").glob("*.rs"))
-for source in [*compat_files, *port.glob("*.rv"), *(port/"examples").glob("*.rv"), *(source for source in (port/"gui").rglob("*") if source.is_file()), *(port/"storage").rglob("*.rv"), port/"LICENSE",
+# Export the independent Rust consumer in a private directory. Its Cargo
+# targets must work with a prebuilt worker outside the RustV source tree.
+client_work = tempfile.TemporaryDirectory(prefix=".gitbox-client-", dir=build)
+client = Path(client_work.name) / "client"
+subprocess.run([build / "gitbox-client", "--export", build / "rustv0", build / "rustv-native", client],
+               cwd=root, check=True)
+for source in sorted(client.rglob("*")):
+    if source.is_file():
+        files[str((compat / source.relative_to(client)).relative_to(root))] = source
+for source in [compat / "README.md", *compat.glob("*.rv"), *(compat / "src").glob("*.rv"),
+               *(compat / "tests").glob("*.rv"), *port.glob("*.rv"), *(port/"examples").glob("*.rv"), *(source for source in (port/"gui").rglob("*") if source.is_file()), *(port/"storage").rglob("*.rv"), port/"LICENSE",
                port / "README.md", port / "examples/README.md", port / "storage/README.md",
                port / "storage/host/README.md", compat / "src/README.md", compat / "tests/README.md",
                root/"bootstrap/native_package.rs", root/"stdlib/modules/io/read_prefix.rv",
@@ -319,3 +326,4 @@ try:
         print(f"Local testing only. Check lantern-engine/NOTICE in {filename}.")
 finally:
     partial.unlink(missing_ok=True)
+    client_work.cleanup()

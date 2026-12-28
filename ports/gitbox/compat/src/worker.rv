@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -9,25 +10,25 @@ use std::{
     sync::OnceLock,
 };
 
-static WORKER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/gitbox-worker"));
+static WORKER: &[u8] = include_bytes!(concat!(std::env!("OUT_DIR"), "/gitbox-worker"));
 
-fn verify(path: &Path) -> io::Result<()> {
+fn verify(&Path path) -> io::Result<()> {
     let metadata = fs::symlink_metadata(path)?;
-    if !metadata.is_file() || metadata.len() != WORKER.len() as u64 {
-        return Err(io::Error::other("invalid cached Gitbox worker"));
+    if !metadata.is_file() || len(metadata) != len(WORKER) as int {
+        return err(io::Error::other("invalid cached Gitbox worker"));
     }
     let mut file = fs::File::open(path)?;
     let mut buf = [0u8; 65536];
-    for expected in WORKER.chunks(buf.len()) {
-        let block = &mut buf[..expected.len()];
+    for expected in WORKER.chunks(len(buf)) {
+        let block = &mut buf[..len(expected)];
         file.read_exact(block)?;
         if block != expected {
-            return Err(io::Error::other(
+            return err(io::Error::other(
                 "cached Gitbox worker contents differ from the embedded executable",
             ));
         }
     }
-    Ok(())
+    ok(())
 }
 
 fn cache_worker() -> io::Result<PathBuf> {
@@ -48,8 +49,8 @@ fn cache_worker() -> io::Result<PathBuf> {
                 .map(|p| Path::new(&p).join(".cache"))
         });
     let dir = match base {
-        Some(cache) => cache.join("gitbox").join("rust-consumer"),
-        None => {
+        some(cache) => cache.join("gitbox").join("rust-consumer"),
+        none() => {
             #[cfg(unix)]
             {
                 env::temp_dir().join(format!("gitbox-rust-consumer-{uid}"))
@@ -70,27 +71,27 @@ fn cache_worker() -> io::Result<PathBuf> {
     builder.create(&dir)?;
     let metadata = fs::symlink_metadata(&dir)?;
     if !metadata.is_dir() {
-        return Err(io::Error::other("invalid Gitbox worker cache directory"));
+        return err(io::Error::other("invalid Gitbox worker cache directory"));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
         if metadata.mode() & 0o077 != 0 || metadata.uid() != uid {
-            return Err(io::Error::other(
+            return err(io::Error::other(
                 "Gitbox worker cache must be owned by this user with private permissions",
             ));
         }
     }
     let filename = format!(
         "gitbox-{}{}",
-        env!("GITBOX_WORKER_SHA256"),
+        std::env!("GITBOX_WORKER_SHA256"),
         env::consts::EXE_SUFFIX
     );
     let path = dir.join(filename);
     match verify(&path) {
-        Ok(()) => return Ok(path),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => (),
-        Err(error) => return Err(error),
+        ok(()) => return ok(path),
+        err(error) if error.kind() == io::ErrorKind::NotFound => (),
+        err(error) => return err(error),
     }
     let mut file = tempfile::NamedTempFile::new_in(dir)?;
     file.write_all(WORKER)?;
@@ -103,27 +104,27 @@ fn cache_worker() -> io::Result<PathBuf> {
     file.as_file().sync_all()?;
     // Close the write handle before another process can execute the published inode.
     match file.into_temp_path().persist_noclobber(&path) {
-        Ok(_) => (),
-        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => verify(&path)?,
-        Err(e) => return Err(e.error),
+        ok(_) => (),
+        err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => verify(&path)?,
+        err(e) => return err(e.error),
     }
-    Ok(path)
+    ok(path)
 }
 
-fn binary() -> Result<PathBuf, String> {
+fn binary() -> result<PathBuf, text> {
     static PATH: OnceLock<PathBuf> = OnceLock::new();
-    if let Some(path) = PATH.get() {
-        return Ok(path.clone());
+    if let some(path) = PATH.get() {
+        return ok(path.clone());
     }
     let path = cache_worker().map_err(|e| e.to_string())?;
     let _ = PATH.set(path.clone());
-    Ok(path)
+    ok(path)
 }
 pub(crate) fn call<T: DeserializeOwned>(
-    operation: &str,
-    paths: &[&Path],
-    request: Value,
-) -> Result<T, String> {
+    &str operation,
+    &[&Path] paths,
+    Value request,
+) -> result<T, text> {
     let mut child = Command::new(binary()?)
         .arg("--rustv-library")
         .arg(operation)
@@ -142,10 +143,10 @@ pub(crate) fn call<T: DeserializeOwned>(
     let output = output.map_err(|e| e.to_string())?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
-        if error.trim().is_empty() {
-            return Err(format!("Gitbox worker exited with {}", output.status));
+        if is_empty(error.trim()) {
+            return err(format!("Gitbox worker exited with {}", output.status));
         }
-        return Err(error
+        return err(error
             .trim()
             .strip_prefix("gitbox: ")
             .unwrap_or(error.trim())
@@ -155,12 +156,12 @@ pub(crate) fn call<T: DeserializeOwned>(
     serde_json::from_slice(&output.stdout)
         .map_err(|e| format!("invalid RustV Gitbox response: {e}"))
 }
-pub(crate) fn cli() -> Result<u8, String> {
+pub(crate) fn cli() -> result<u8, text> {
     let status = Command::new(binary()?)
         .args(env::args_os().skip(1))
         .status()
         .map_err(|e| e.to_string())?;
-    Ok(status
+    ok(status
         .code()
         .and_then(|code| u8::try_from(code).ok())
         .unwrap_or(1))

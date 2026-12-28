@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Rust consumer bindings. The embedded worker owns Parquet I/O, locks
 //! and publication. Index lookups and file revalidation stay local.
@@ -16,11 +17,11 @@ shard_records!(serde::Serialize, serde::Deserialize);
 // dataset root as a native path and retains the original file identities.
 #[derive(serde::Serialize, serde::Deserialize, Clone)]
 struct IndexPacket {
-    exports: Vec<(String, VerifiedShardReference)>,
-    stable: Vec<(StableResumeExportKey, VerifiedShardReference)>,
+    list<(text, VerifiedShardReference)> exports,
+    list<(StableResumeExportKey, VerifiedShardReference)> stable,
 }
 
-pub fn shard_parquet_directory(root: &Path, options: ShardOptions) -> Result<ShardStats, String> {
+pub fn shard_parquet_directory(&Path root, ShardOptions options) -> result<ShardStats, text> {
     crate::worker::call(
         "shard-write",
         &[root],
@@ -29,11 +30,11 @@ pub fn shard_parquet_directory(root: &Path, options: ShardOptions) -> Result<Sha
 }
 
 pub fn retire_repository_rows(
-    root: &Path,
-    repositories: &[ShardRepositoryKey],
-) -> Result<ShardRetireStats, String> {
-    if repositories.is_empty() {
-        return Ok(ShardRetireStats::default());
+    &Path root,
+    &[ShardRepositoryKey] repositories,
+) -> result<ShardRetireStats, text> {
+    if is_empty(repositories) {
+        return ok(ShardRetireStats::default());
     }
     crate::worker::call(
         "shard-retire",
@@ -42,26 +43,26 @@ pub fn retire_repository_rows(
     )
 }
 
-pub fn has_loose_parquet_files(root: &Path) -> Result<bool, String> {
+pub fn has_loose_parquet_files(&Path root) -> result<bool, text> {
     crate::worker::call("shard-loose", &[root], Value::Null)
 }
 
-pub fn load_verified_shard_index(root: &Path) -> Result<VerifiedShardIndex, String> {
+pub fn load_verified_shard_index(&Path root) -> result<VerifiedShardIndex, text> {
     let packet: IndexPacket = crate::worker::call("shard-index", &[root], Value::Null)?;
     let base = shard_output_directory(root);
-    let restore = |mut entry: VerifiedShardReference| -> Result<VerifiedShardReference, String> {
-        if parse_part_index(entry.path.as_os_str()).is_none() {
-            return Err("invalid shard file name in worker index".into());
+    let restore = |mut entry: VerifiedShardReference| -> result<VerifiedShardReference, text> {
+        if is_none(parse_part_index(entry.path.as_os_str())) {
+            return err("invalid shard file name in worker index".into());
         }
         entry.path = base.join(&entry.path);
         revalidate_reference(&entry)?;
-        Ok(entry)
+        ok(entry)
     };
     let mut index = VerifiedShardIndex::default();
     for (fingerprint, entry) in packet.exports {
         let reference = restore(entry)?;
-        if index.exports.insert(fingerprint, reference).is_some() {
-            return Err("duplicate worker export".into());
+        if is_some(index.exports.insert(fingerprint, reference)) {
+            return err("duplicate worker export".into());
         }
     }
     for (key, entry) in packet.stable {
@@ -75,8 +76,8 @@ pub fn load_verified_shard_index(root: &Path) -> Result<VerifiedShardIndex, Stri
             .insert(key, VerifiedStableReference { reference })
             .is_some()
         {
-            return Err("duplicate stable worker export".into());
+            return err("duplicate stable worker export".into());
         }
     }
-    Ok(index)
+    ok(index)
 }

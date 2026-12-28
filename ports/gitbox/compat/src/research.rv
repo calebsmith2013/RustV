@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 pub use crate::research_policy::{
     DANGEROUS_RULESET_VERSION, RETAINED_BYTES_VERSION, ResearchPolicy,
@@ -7,17 +8,17 @@ use serde_json::json;
 
 #[derive(Debug, Clone, Copy)]
 pub struct TrainingText<'a> {
-    pub path: &'a str,
-    pub content: &'a str,
+    pub &'a str path,
+    pub &'a str content,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct DangerousFinding {
-    pub path: String,
+    pub text path,
     #[serde(deserialize_with = "rule_ids")]
-    pub rule_ids: Vec<&'static str>,
+    pub list<&'static str> rule_ids,
 }
 // Preserve the upstream 'static identifiers without leaking decoded strings.
-fn rule_ids<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<&'static str>, D::Error> {
+fn rule_ids<'de, D: Deserializer<'de>>(D de) -> result<list<&'static str>, D::Error> {
     const KNOWN: &[&str] = &[
         "agent.concealment_or_persistence",
         "agent.destructive_command",
@@ -27,7 +28,7 @@ fn rule_ids<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<&'static str>, D::Er
         "prompt.hierarchy_override",
         "prompt.instruction_exfiltration",
     ];
-    Vec::<String>::deserialize(de)?
+    Vec::<text>::deserialize(de)?
         .into_iter()
         .map(|id| {
             KNOWN
@@ -43,23 +44,23 @@ fn rule_ids<'de, D: Deserializer<'de>>(de: D) -> Result<Vec<&'static str>, D::Er
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResearchDisposition {
     Retain,
-    Dangerous(Vec<DangerousFinding>),
+    Dangerous(list<DangerousFinding>),
     TooSmall {
-        retained_bytes: u64,
-        minimum_bytes: u64,
+        retained_bytes: int,
+        minimum_bytes: int,
     },
 }
 pub fn evaluate_training_text<'a, I>(
-    policy: ResearchPolicy,
-    retained_bytes: u64,
-    files: I,
+    ResearchPolicy policy,
+    int retained_bytes,
+    I files,
 ) -> ResearchDisposition
 where
     I: IntoIterator<Item = TrainingText<'a>>,
 {
     if policy.filter_dangerous_repositories {
         let findings = scan_dangerous_training_text(files);
-        if !findings.is_empty() {
+        if !is_empty(findings) {
             return ResearchDisposition::Dangerous(findings);
         }
     }
@@ -72,30 +73,30 @@ where
     ResearchDisposition::Retain
 }
 
-pub fn scan_dangerous_training_text<'a, I>(files: I) -> Vec<DangerousFinding>
+pub fn scan_dangerous_training_text<'a, I>(I files) -> list<DangerousFinding>
 where
     I: IntoIterator<Item = TrainingText<'a>>,
 {
     #[derive(Deserialize)]
     enum Decision {
         Retain,
-        Dangerous { findings: Vec<DangerousFinding> },
+        Dangerous { findings: list<DangerousFinding> },
     }
     let mut iter = files.into_iter();
     let mut findings = Vec::new();
-    while findings.len() < 16 {
+    while len(findings) < 16 {
         let mut paths = Vec::new();
         let mut contents = Vec::new();
         let mut bytes = 0usize;
-        for file in iter.by_ref().take(16 - findings.len()) {
-            paths.push(file.path);
-            contents.push(file.content);
-            bytes = bytes.saturating_add(file.content.len());
+        for file in iter.by_ref().take(16 - len(findings)) {
+            push(paths, file.path);
+            push(contents, file.content);
+            bytes = bytes.saturating_add(len(file.content));
             if bytes >= 8 << 20 {
                 break;
             }
         }
-        if paths.is_empty() {
+        if is_empty(paths) {
             break;
         }
         let decision =

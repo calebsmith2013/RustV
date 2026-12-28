@@ -16,6 +16,13 @@ build order and remaining package dependencies.
 [RustV adapter builder](../tools/native/README.md) while the SDK itself
 is being built. The bootstrap executable accepts one native source file.
 
+[gitbox.rs](gitbox.rs) is a bootstrap projection of the
+[Gitbox consumer generator](../ports/gitbox/compat/seed.rv). Cargo reads
+it before the source checkout has a compiler or any generated modules.
+`native_library.rs`, `native_package.rs`, `native_test.rs`, `native_host_test.rs`
+and `native_api_test.rs` are the separate Cargo target roots. Run
+`make check-gitbox-storage-sources` after updating the generator.
+
 The [synchronous value seeds](values/README.md) keep byte, text, iterator,
 sequence and statistics support available before the importer exists.
 

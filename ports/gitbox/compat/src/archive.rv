@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use serde::Deserialize;
 use serde_json::json;
@@ -5,17 +6,17 @@ use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ArchiveStats {
-    pub commit_id: String,
-    pub included_files: usize,
-    pub excluded_files: usize,
-    pub bytes: u64,
+    pub text commit_id,
+    pub usize included_files,
+    pub usize excluded_files,
+    pub int bytes,
 }
 pub fn write_archive(
-    repo_path: &Path,
-    output_path: &Path,
-    archive_prefix: &str,
-    compress: bool,
-) -> Result<ArchiveStats, String> {
+    &Path repo_path,
+    &Path output_path,
+    &str archive_prefix,
+    bool compress,
+) -> result<ArchiveStats, text> {
     crate::worker::call(
         "archive",
         &[repo_path, output_path],

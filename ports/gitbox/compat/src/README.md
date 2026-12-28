@@ -1,19 +1,19 @@
 # Gitbox compatibility implementation
 
-[lib.rs](lib.rs) is generated from [client.rv](../client.rv). It exports the
-interface used by existing Rust consumers and adapts receipt file access
-to the independent client.
-[main.rs](main.rs) supplies the command-line entry. [Archive handling](archive.rs),
-[research exports](research.rs) and [Parquet output](parquet_export.rs)
-connect callers to the port and SDK. See [the compatibility checks](../tests/README.md)
-before changing public types.
+[client.rv](../client.rv) defines the public Rust interface for callers
+and the file access used to validate receipts. [main.rv](main.rv)
+forwards the command line to the worker. The
+[worker adapter](worker.rv) resolves and verifies the embedded executable.
 
-[digests.rs](digests.rs) is a checked translation of the RustV digest
-routines shared by the client and its build script. The standalone crate
-can verify receipts and name its worker cache without an installed SDK.
-Follow the same regeneration instructions as the storage adapters.
+| Module | Role |
+| --- | --- |
+| [Archive](archive.rv) | Write archives and return their sizes |
+| [Research](research.rv) | Apply the shared policy and report findings |
+| [Parquet](parquet_export.rv) | Supply metadata, options and snapshot identities |
+| [Shards](shards.rv) | Read verified indexes and forward storage transactions |
+| [Receipt JSON](receipt_json.rv) | Read and write the canonical receipt document |
 
-The [storage adapters](../../storage/host/README.md) are the source of
-`filter_receipt.rs`, `research_policy.rs` and `shard_api.rs`. Regenerate
-them there and run `make check-gitbox-storage-sources` from the repository
-root before publishing the client.
+The [storage modules](../../storage/host/README.md) supply the other three
+interfaces. The [source build and export](../README.md) generate the Rust
+files, including the shared digest code. Change the RustV sources here and
+run the [external tests](../tests/README.md) before changing public types.

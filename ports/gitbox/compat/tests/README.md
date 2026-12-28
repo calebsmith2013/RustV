@@ -1,6 +1,7 @@
 # Compatibility consumers
 
-[public_api.rs](public_api.rs) checks Rust callers, [cli.rs](cli.rs)
-exercises the command-line interface and [exports.rs](exports.rs)
-checks exported data. Use [the compatibility guide](../README.md)
-for the required build setup.
+[public_api.rv](public_api.rv) checks the interface available to Rust
+callers, [cli.rv](cli.rv) exercises the command line and [exports.rv](exports.rv)
+checks exported data. The [client build](../README.md) translates these
+to three external Rust test binaries named `public_api`, `cli` and `exports`.
+Run the same tests against the exported package to check it in isolation.

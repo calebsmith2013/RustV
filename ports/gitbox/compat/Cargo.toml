@@ -5,6 +5,7 @@ edition = "2024"
 license = "GPL-3.0-only"
 description = "Rust consumer bindings for the RustV Gitbox application"
 publish = false
+build = "../../../bootstrap/gitbox.rs"
 
 [dependencies]
 libc = "0.2"
@@ -19,3 +20,23 @@ opt-level = 1
 
 [profile.release.package.gitbox]
 opt-level = 3
+
+# Source checkout only. The exported client uses Cargo's default targets.
+[lib]
+path = "../../../bootstrap/native_library.rs"
+
+[[bin]]
+name = "gitbox"
+path = "../../../bootstrap/native_package.rs"
+
+[[test]]
+name = "cli"
+path = "../../../bootstrap/native_test.rs"
+
+[[test]]
+name = "exports"
+path = "../../../bootstrap/native_host_test.rs"
+
+[[test]]
+name = "public_api"
+path = "../../../bootstrap/native_api_test.rs"

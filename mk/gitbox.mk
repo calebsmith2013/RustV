@@ -24,12 +24,35 @@ GITBOX_DIGEST_SOURCES := core/hash/digest_blocks.rv core/hash/sha1.rv core/hash/
 build/gitbox_digests.rs: $(GITBOX_DIGEST_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(GITBOX_DIGEST_SOURCES))
 
-.PHONY: check-gitbox-storage-sources
-check-gitbox-storage-sources: $(GITBOX_HOST_RS) build/gitbox_storage.rs build/gitbox_client.rs build/gitbox_digests.rs
-	cmp build/gitbox_digests.rs ports/gitbox/compat/src/digests.rs
-	cmp build/gitbox_client.rs ports/gitbox/compat/src/lib.rs
-	@set -e; for module in $(GITBOX_CLIENT_MODULES); do \
-		cmp build/gitbox_host_$$module.rs ports/gitbox/compat/src/$$module.rs; \
+# The bootstrap is only needed to enter a Rust consumer's Cargo build. SDK
+# assembly already has a seed and a native builder, so it can use them directly.
+build/gitbox_seed.rs: ports/gitbox/compat/seed.rv build/rustv-native $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-native $<,,,stdout)
+
+build/gitbox-client: build/gitbox_seed.rs bootstrap/gitbox.rs build/toolchain.id mk/gitbox.mk
+	cmp $< bootstrap/gitbox.rs
+	$(call compile_staged,rustc --edition=2024 -Dwarnings $<)
+
+.PHONY: gitbox-client check-gitbox-storage-sources
+GITBOX_CLIENT_OUT ?= build/gitbox-compat
+gitbox-client: build/gitbox-client build/rustv0 build/rustv-native
+	build/gitbox-client --export build/rustv0 build/rustv-native "$(GITBOX_CLIENT_OUT)"
+
+check-gitbox-storage-sources: $(GITBOX_HOST_RS) build/gitbox_storage.rs build/gitbox_client.rs \
+    build/gitbox_digests.rs build/gitbox-client
+	@set -eu; tmp=$$(mktemp -d build/.gitbox-client.XXXXXXXX); \
+	trap 'rm -rf "$$tmp"' EXIT; trap 'exit 1' HUP INT TERM; \
+	build/gitbox-client --export build/rustv0 build/rustv-native "$$tmp/client"; \
+	cmp build/gitbox_digests.rs "$$tmp/client/src/digests.rs"; \
+	cmp build/gitbox_client.rs "$$tmp/client/src/lib.rs"; \
+	for module in $(GITBOX_CLIENT_MODULES); do \
+		cmp build/gitbox_host_$$module.rs "$$tmp/client/src/$$module.rs"; \
+	done; \
+	for src in ports/gitbox/compat/seed.rv ports/gitbox/compat/build.rv ports/gitbox/compat/src/*.rv ports/gitbox/compat/tests/*.rv; do \
+		rel=$${src#ports/gitbox/compat/}; output="$$tmp/client/$${rel%.rv}.rs"; \
+		if test "$$rel" = seed.rv; then output=bootstrap/gitbox.rs; fi; \
+		build/rustv-import --project lower "$$src" > "$$tmp/lowered.rs"; \
+		cmp "$$tmp/lowered.rs" "$$output"; \
 	done
 
 check-gitbox: gitbox build/gitbox-research-export check-gitbox-storage-sources

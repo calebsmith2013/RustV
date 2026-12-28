@@ -157,8 +157,8 @@ SDK_GUIDES += $(wildcard examples/lantern/*.rvat)
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps
 GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv ports/gitbox/gui/*.rv \
     ports/gitbox/gui/*.desktop ports/gitbox/gui/icons/hicolor/*/apps/*.png ports/gitbox/storage/host/*.rv \
-    ports/gitbox/storage/*.rv ports/gitbox/compat/src/*.rs ports/gitbox/compat/tests/*.rs) \
-    ports/gitbox/compat/build.rs ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock \
+    ports/gitbox/storage/*.rv ports/gitbox/compat/*.rv ports/gitbox/compat/src/*.rv ports/gitbox/compat/tests/*.rv) \
+    ports/gitbox/compat/Cargo.toml ports/gitbox/compat/Cargo.lock \
     $(wildcard ports/gitbox/README.md ports/gitbox/*/README.md ports/gitbox/*/*/README.md \
     ports/gitbox/gui/icons/hicolor/README.md ports/gitbox/gui/icons/hicolor/*/README.md \
     ports/gitbox/gui/icons/hicolor/*/apps/README.md) ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml

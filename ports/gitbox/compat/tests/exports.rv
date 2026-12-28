@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 #[path = "../src/digests.rs"]
 mod digests;
@@ -6,7 +7,7 @@ use gitbox::{
 };
 use std::{fs, path::Path, process::Command};
 
-fn git(root: &Path, args: &[&str]) -> String {
+fn git(&Path root, &[&str] args) -> text {
     let result = Command::new("git")
         .arg("-C")
         .arg(root)
@@ -136,7 +137,7 @@ fn committed_archive_dataset_filter_and_shard_interoperate() {
     };
     let standalone = research::evaluate_training_text(
         policy,
-        body.len() as u64,
+        len(body) as int,
         [research::TrainingText {
             path: "README.md",
             content: body,
@@ -162,7 +163,7 @@ fn committed_archive_dataset_filter_and_shard_interoperate() {
     .unwrap();
     let proof = receipt::FilteredReceipt::from_research_disposition(
         id.clone(),
-        body.len() as u64,
+        len(body) as int,
         &standalone,
     )
     .unwrap()
@@ -186,7 +187,7 @@ fn committed_archive_dataset_filter_and_shard_interoperate() {
 fn archive_accepts_non_utf8_filesystem_paths() {
     use std::{ffi::OsString, os::unix::ffi::OsStringExt};
     let dir = tempfile::tempdir().unwrap();
-    let repo = dir.path().join(OsString::from_vec(vec![b'r', 0xff]));
+    let repo = dir.path().join(OsString::from_vec(list![b'r', 0xff]));
     fs::create_dir(&repo).unwrap();
     git(&repo, &["init", "-q"]);
     fs::write(repo.join("text.txt"), "hello").unwrap();
@@ -195,7 +196,7 @@ fn archive_accepts_non_utf8_filesystem_paths() {
         &repo,
         &["-c", "commit.gpgsign=false", "commit", "-qm", "fixture"],
     );
-    let output = dir.path().join(OsString::from_vec(vec![b'o', 0xff]));
+    let output = dir.path().join(OsString::from_vec(list![b'o', 0xff]));
     assert_eq!(
         archive::write_archive(&repo, &output, "", false)
             .unwrap()
@@ -226,7 +227,7 @@ fn verified_shard_index_rechecks_the_worker_snapshot() {
     let commit = written.commit_id;
     let fingerprint = format!("gitbox-parquet-v1:{commit}:{profile}:{}", "a".repeat(40));
     let contents = fs::read(&row).unwrap();
-    let digest = hashes::rv__sha1_feed(hashes::rv__sha1_start(), contents.len() as u64, |i| {
+    let digest = hashes::rv__sha1_feed(hashes::rv__sha1_start(), len(contents) as int, |i| {
         contents[i as usize].into()
     });
     let manifest = serde_json::json!({
@@ -293,7 +294,7 @@ fn verified_shard_index_rechecks_the_worker_snapshot() {
     fs::set_permissions(&part, editable).unwrap();
     let index = shard::load_verified_shard_index(&dataset).unwrap();
     let packed_bytes = fs::read(&part).unwrap();
-    fs::write(&part, &packed_bytes[..packed_bytes.len() - 1]).unwrap();
+    fs::write(&part, &packed_bytes[..len(packed_bytes) - 1]).unwrap();
     assert!(index.revalidate_export(&fingerprint).is_err());
     assert!(shard::load_verified_shard_index(&dataset).is_err());
     fs::write(&part, packed_bytes).unwrap();

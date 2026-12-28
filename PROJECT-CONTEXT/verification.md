@@ -1923,11 +1923,18 @@ Rebuild the measured SDK before comparing node spans.
 For sharding, build `make build/gitbox` and run
 `python3 tests/gitbox/gitbox_shard_recovery.py build/gitbox` and
 `python3 tests/gitbox/gitbox_retirement.py build/gitbox`. Use
-`GITBOX_RUSTV_BIN="$PWD/build/gitbox" cargo test --locked --offline --config build/vendor.toml --manifest-path ports/gitbox/compat/Cargo.toml --target-dir build/gitbox-compat`.
+`GITBOX_RUSTV_BIN="$PWD/build/gitbox" cargo test --locked --offline --config build/vendor.toml --manifest-path ports/gitbox/compat/Cargo.toml --target-dir build/gitbox-compat-target`.
 The standalone client receives file identities from the worker's checksum
 pass. Run `make check-gitbox-storage-sources` to compare its three shared
 modules with the native RustV output under `build/gitbox_host_*.rs`.
-See [regeneration](../ports/gitbox/storage/host/README.md). Exercise both
+The same check compares the remaining adapters and external tests with
+the importer. For the independent package, run `make gitbox-client` with a
+fresh destination and repeat the Cargo test using
+`--manifest-path build/gitbox-compat/Cargo.toml`. After editing the
+consumer seed, run `make build/gitbox_seed.rs` and review the diff before
+copying it to `bootstrap/gitbox.rs`. The client bootstrap never runs a
+prebuilt worker to generate code. See [regeneration](../ports/gitbox/storage/host/README.md).
+Exercise both
 replacement and in-place edits before trusting a cached location.
 
 Use `python3 tools/contracts.py stdlib.parquet stdlib.parquet_nested stdlib.parquet_pages --stage 2 --cases 256 --seed 1643137 --timeout 2400`

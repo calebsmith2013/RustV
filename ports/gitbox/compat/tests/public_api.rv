@@ -1,3 +1,4 @@
+use rust native;
 use std::path::Path;
 
 use gitbox::{archive, parquet_export, parquet_shard, research};

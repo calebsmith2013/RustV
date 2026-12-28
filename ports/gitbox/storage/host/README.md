@@ -17,24 +17,16 @@ The [package entry point](../lib.rv) links these native RustV modules into
 
 ## Standalone client
 
-The [Rust client](../../compat/README.md) accepts a prebuilt worker without a
-RustV installation. Its copies of `filter_receipt`, `research_policy` and
-`shard_api` are generated from this directory. The [client entry point](../../compat/client.rv)
-uses the client's platform bindings for file sampling. The SDK supplies the
-same interface through its own file API. After editing a RustV source,
-regenerate these files from the repository root.
+The [Gitbox bindings](../../compat/README.md) reuse `filter_receipt.rv`,
+`research_policy.rv` and `shard_api.rv` directly. Their
+[entry point](../../compat/client.rv) supplies file sampling for Rust callers.
+The SDK supplies the same interface through its own file API.
 
-```sh
-make build/rustv-import build/gitbox_client.rs build/gitbox_digests.rs
-cp build/gitbox_digests.rs ports/gitbox/compat/src/digests.rs
-cp build/gitbox_client.rs ports/gitbox/compat/src/lib.rs
-for module in filter_receipt research_policy shard_api
-do
-    make "build/gitbox_host_$module.rs" &&
-        cp "build/gitbox_host_$module.rs" "ports/gitbox/compat/src/$module.rs" || exit 1
-done
-make check-gitbox-storage-sources
-```
+Run `make check-gitbox-storage-sources` to compare the standalone client,
+SDK projections and independent importer. For an updated client outside
+the checkout, run `make gitbox-client GITBOX_CLIENT_OUT=build/new-client`
+with a fresh directory. Both commands generate the bindings from these
+sources.
 
 Run `make check-gitbox` to exercise the resulting worker. Changes to a stored
 format also need the compatibility and recovery tests described in the

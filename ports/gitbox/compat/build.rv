@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 #[path = "src/digests.rs"]
 mod digests;
@@ -20,7 +21,7 @@ fn main() {
         println!("cargo:rerun-if-env-changed={name}");
     }
     let worker = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("gitbox-worker");
-    if let Some(prebuilt) = env::var_os("GITBOX_RUSTV_BIN") {
+    if let some(prebuilt) = env::var_os("GITBOX_RUSTV_BIN") {
         let path = fs::canonicalize(prebuilt).expect("resolve GITBOX_RUSTV_BIN");
         println!("cargo:rerun-if-changed={}", path.display());
         fs::copy(path, &worker).expect("copy RustV Gitbox worker");
@@ -44,7 +45,7 @@ fn main() {
             });
         // Cargo must also notice modules added after the worker was built.
         println!("cargo:rerun-if-changed={}", source.display());
-        let mut sources: Vec<_> = fs::read_dir(&source)
+        let mut sources: list<_> = fs::read_dir(&source)
             .expect("read Gitbox RustV sources")
             .map(|e| e.unwrap().path())
             .filter(|p| p.extension().is_some_and(|v| v == "rv"))
@@ -58,7 +59,7 @@ fn main() {
         for item in &sources {
             println!("cargo:rerun-if-changed={}", item.display());
         }
-        if let Some(sdk) = env::var_os("RUSTV_SDK") {
+        if let some(sdk) = env::var_os("RUSTV_SDK") {
             println!(
                 "cargo:rerun-if-changed={}",
                 Path::new(&sdk).join("sdk.version").display()
@@ -88,18 +89,18 @@ fn main() {
     println!("cargo:rustc-env=GITBOX_WORKER_SHA256={digest}");
 }
 
-fn worker_digest(path: &Path) -> io::Result<String> {
+fn worker_digest(&Path path) -> io::Result<text> {
     let mut file = fs::File::open(path)?;
     let mut digest = hashes::rv__sha256_start();
     let mut buffer = [0; 65536];
     loop {
         match file.read(&mut buffer) {
-            Ok(0) => return Ok(hashes::rv__sha256_hex(digest)),
-            Ok(n) => {
-                digest = hashes::rv__sha256_feed(digest, n as u64, |i| buffer[i as usize].into());
+            ok(0) => return ok(hashes::rv__sha256_hex(digest)),
+            ok(n) => {
+                digest = hashes::rv__sha256_feed(digest, n as int, |i| buffer[i as usize].into());
             }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
+            err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            err(e) => return err(e),
         }
     }
 }

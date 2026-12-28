@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 use crate::archive::ArchiveStats;
 use crate::research::{DangerousFinding, ResearchPolicy};
@@ -7,32 +8,32 @@ use std::{collections::BTreeMap, path::Path};
 
 #[derive(Serialize)]
 pub struct ParquetMetadata<'a> {
-    pub source: &'a str,
-    pub provider: &'a str,
-    pub source_name: &'a str,
-    pub repo_path: &'a str,
-    pub api_metadata_json: &'a str,
+    pub &'a str source,
+    pub &'a str provider,
+    pub &'a str source_name,
+    pub &'a str repo_path,
+    pub &'a str api_metadata_json,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct ParquetSnapshotIdentity {
-    pub schema_version: String,
-    pub source: String,
-    pub provider: String,
-    pub source_name: String,
-    pub repo_path: String,
-    pub commit_id: String,
-    pub export_profile: String,
+    pub text schema_version,
+    pub text source,
+    pub text provider,
+    pub text source_name,
+    pub text repo_path,
+    pub text commit_id,
+    pub text export_profile,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParquetStats {
-    pub commit_id: String,
-    pub included_files: usize,
-    pub excluded_files: usize,
-    pub documents_converted: usize,
-    pub document_failures: usize,
-    pub document_failure_reasons: Vec<(String, usize)>,
-    pub binaries_summarized: usize,
-    pub bytes: u64,
+    pub text commit_id,
+    pub usize included_files,
+    pub usize excluded_files,
+    pub usize documents_converted,
+    pub usize document_failures,
+    pub list<(text, usize)> document_failure_reasons,
+    pub usize binaries_summarized,
+    pub int bytes,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParquetWriteOutcome {
@@ -41,26 +42,26 @@ pub enum ParquetWriteOutcome {
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParquetFiltered {
-    pub stats: ParquetStats,
-    pub effective_profile: String,
-    pub reason: ParquetFilterReason,
+    pub ParquetStats stats,
+    pub text effective_profile,
+    pub ParquetFilterReason reason,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub enum ParquetFilterReason {
     Dangerous {
-        findings: Vec<DangerousFinding>,
+        findings: list<DangerousFinding>,
     },
     TooSmall {
-        retained_bytes: u64,
-        minimum_bytes: u64,
+        retained_bytes: int,
+        minimum_bytes: int,
     },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ParquetOptions {
-    pub compress: bool,
-    pub extract_documents: bool,
-    pub extract_binaries: bool,
-    pub research_policy: ResearchPolicy,
+    pub bool compress,
+    pub bool extract_documents,
+    pub bool extract_binaries,
+    pub ResearchPolicy research_policy,
 }
 impl ParquetOptions {
     fn wire(self) -> Value {
@@ -70,14 +71,14 @@ impl ParquetOptions {
                          "dangerous": self.research_policy.filter_dangerous_repositories}})
     }
 }
-pub fn read_parquet_snapshot_identity(path: &Path) -> Result<ParquetSnapshotIdentity, String> {
+pub fn read_parquet_snapshot_identity(&Path path) -> result<ParquetSnapshotIdentity, text> {
     crate::worker::call("identity", &[path], Value::Null)
 }
-pub fn document_capability_summary() -> String {
+pub fn document_capability_summary() -> text {
     crate::worker::call("document-capabilities", &[], Value::Null)
         .expect("query RustV document engines")
 }
-pub fn export_profile(compress: bool, extract_documents: bool, extract_binaries: bool) -> String {
+pub fn export_profile(bool compress, bool extract_documents, bool extract_binaries) -> text {
     export_profile_with_policy(
         compress,
         extract_documents,
@@ -86,11 +87,11 @@ pub fn export_profile(compress: bool, extract_documents: bool, extract_binaries:
     )
 }
 pub fn export_profile_with_policy(
-    compress: bool,
-    extract_documents: bool,
-    extract_binaries: bool,
-    policy: ResearchPolicy,
-) -> String {
+    bool compress,
+    bool extract_documents,
+    bool extract_binaries,
+    ResearchPolicy policy,
+) -> text {
     let options = ParquetOptions {
         compress,
         extract_documents,
@@ -100,13 +101,13 @@ pub fn export_profile_with_policy(
     crate::worker::call("profile", &[], options.wire()).expect("query the RustV export profile")
 }
 pub fn write_parquet(
-    repo_path: &Path,
-    output_path: &Path,
-    metadata: ParquetMetadata<'_>,
-    compress: bool,
-    extract_documents: bool,
-    extract_binaries: bool,
-) -> Result<ParquetStats, String> {
+    &Path repo_path,
+    &Path output_path,
+    ParquetMetadata<'_> metadata,
+    bool compress,
+    bool extract_documents,
+    bool extract_binaries,
+) -> result<ParquetStats, text> {
     match write_parquet_with_policy(
         repo_path,
         output_path,
@@ -116,21 +117,21 @@ pub fn write_parquet(
         extract_binaries,
         ResearchPolicy::default(),
     )? {
-        ParquetWriteOutcome::Written(stats) => Ok(stats),
+        ParquetWriteOutcome::Written(stats) => ok(stats),
         ParquetWriteOutcome::Filtered(_) => {
-            Err("disabled research policy unexpectedly filtered a repository".into())
+            err("disabled research policy unexpectedly filtered a repository".into())
         }
     }
 }
 pub fn write_parquet_with_policy(
-    repo_path: &Path,
-    output_path: &Path,
-    metadata: ParquetMetadata<'_>,
-    compress: bool,
-    extract_documents: bool,
-    extract_binaries: bool,
-    research_policy: ResearchPolicy,
-) -> Result<ParquetWriteOutcome, String> {
+    &Path repo_path,
+    &Path output_path,
+    ParquetMetadata<'_> metadata,
+    bool compress,
+    bool extract_documents,
+    bool extract_binaries,
+    ResearchPolicy research_policy,
+) -> result<ParquetWriteOutcome, text> {
     write_parquet_with_options(
         repo_path,
         output_path,
@@ -144,28 +145,28 @@ pub fn write_parquet_with_policy(
     )
 }
 pub fn write_parquet_with_options(
-    repo_path: &Path,
-    output_path: &Path,
-    metadata: ParquetMetadata<'_>,
-    options: ParquetOptions,
-) -> Result<ParquetWriteOutcome, String> {
+    &Path repo_path,
+    &Path output_path,
+    ParquetMetadata<'_> metadata,
+    ParquetOptions options,
+) -> result<ParquetWriteOutcome, text> {
     #[derive(Deserialize)]
     struct Response {
-        stats: ArchiveStats,
-        conversions: Conversions,
-        filter: Option<Filter>,
+        ArchiveStats stats,
+        Conversions conversions,
+        option<Filter> filter,
     }
     #[derive(Deserialize)]
     struct Conversions {
-        documents: usize,
-        failures: usize,
-        reasons: BTreeMap<String, usize>,
-        binaries: usize,
+        usize documents,
+        usize failures,
+        map<text, usize> reasons,
+        usize binaries,
     }
     #[derive(Deserialize)]
     struct Filter {
-        effective_profile: String,
-        reason: ParquetFilterReason,
+        text effective_profile,
+        ParquetFilterReason reason,
     }
     let result: Response = crate::worker::call(
         "parquet",
@@ -182,9 +183,9 @@ pub fn write_parquet_with_options(
         document_failure_reasons: result.conversions.reasons.into_iter().collect(),
         binaries_summarized: result.conversions.binaries,
     };
-    Ok(match result.filter {
-        None => ParquetWriteOutcome::Written(stats),
-        Some(filter) => ParquetWriteOutcome::Filtered(ParquetFiltered {
+    ok(match result.filter {
+        none() => ParquetWriteOutcome::Written(stats),
+        some(filter) => ParquetWriteOutcome::Filtered(ParquetFiltered {
             stats,
             effective_profile: filter.effective_profile,
             reason: filter.reason,
