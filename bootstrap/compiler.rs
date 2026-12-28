@@ -454,7 +454,7 @@ impl Libraries {
         let standalone = eligible && !self.lantern && self.packages.is_empty()
             && self.standalone_imports();
         let parallel = self.has_spawn || self.standard.iter().any(|name| {
-            matches!(name.as_str(), "task" | "parallel" | "stats" | "io" | "fs")
+            matches!(name.as_str(), "task" | "parallel" | "stats" | "io" | "fs" | "net")
         });
         code.push_str(if owns_main && (parallel || !standalone) {
             "use rustv_std::prelude::parallel::*;\n"
@@ -494,11 +494,11 @@ impl Libraries {
         self.standard.iter().all(|name| {
             matches!(name.as_str(), "task" | "stats" | "parallel" | "time" | "env" |
                      "color" | "glob" | "syntax" | "xml" | "uuid" | "ids" | "log" |
-                     "db" | "unicode" | "url" |
+                     "db" | "encoding" | "net" | "unicode" | "url" |
                      "compression" | "csv" | "storage" | "process" | "io" | "fs" | "json" |
                      "terminal" | "toml" | "wav" | "audio" | "parquet" | "qr" | "raster" | "sdl" | "test" |
                      "archive" | "cli" | "docopt" | "dotenv" | "regex" | "service" | "streams" | "system") ||
-                (name != "encoding" && synchronous::supports(name))
+                synchronous::supports(name)
         })
     }
 
@@ -1642,6 +1642,12 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
                 .map(Path::to_owned)
         });
         libraries.incremental_project = project.map(|root| root.canonicalize().unwrap_or(root));
+    }
+    #[cfg(not(portable_sdk))]
+    if application && !synchronous && libraries.target.is_none() {
+        // Select the smaller command interface before resolving imports
+        // and calls, even if the user did not request a separate check.
+        libraries.target = capabilities::Target::command_build()?;
     }
     #[cfg(portable_sdk)]
     if application && !synchronous {

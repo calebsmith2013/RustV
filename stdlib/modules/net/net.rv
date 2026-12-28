@@ -39,9 +39,11 @@ mod output {
 }
 pub(crate) use output::{write_parts, End as WriteEnd};
 
+#[cfg(not(rustv_command_sdk))]
 mod websocket {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_net_websocket.rs"));
 }
+#[cfg(not(rustv_command_sdk))]
 pub use websocket::*;
 
 // Format a host socket error as a RustV diagnostic.
@@ -58,26 +60,34 @@ mod protocol {
     use super::host;
     use crate as rustv_modules;
     use rustv_std::prelude::*;
+    #[cfg(not(rustv_command_sdk))]
     include!(concat!(env!("RUSTV_CORE_DIR"), "/net.rs"));
+    #[cfg(rustv_command_sdk)]
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/net_command.rs"));
 }
+#[cfg(not(rustv_command_sdk))]
 pub use host::ServerTls;
 #[doc(hidden)]
 pub use host::{bind_listener, incoming};
+#[cfg(not(rustv_command_sdk))]
 pub use protocol::{
-    rv_replace_tls, rv_server_tls, rv_tcp_server_tls,
+    rv_replace_tls, rv_server_tls, rv_tcp_server_tls, rv_tcp_start_tds_tls, rv_tcp_start_tls,
+    rv_ws_binary, rv_ws_close, rv_ws_receive, rv_ws_text,
+};
+pub use protocol::{
     rv_resolve, rv_tcp_connect, rv_tcp_connect_detailed, rv_tcp_finish, rv_tcp_listen, rv_tcp_read,
     rv_tcp_read_detailed, rv_tcp_read_exact, rv_tcp_receive_frame, rv_tcp_send_frame,
-    rv_tcp_start_tds_tls, rv_tcp_start_tls, rv_tcp_write,
-    rv_udp_bind, rv_udp_receive, rv_udp_send, rv_ws_binary, rv_ws_close, rv_ws_receive, rv_ws_text,
+    rv_tcp_write, rv_udp_bind, rv_udp_receive, rv_udp_send,
 };
 // Convert a literal bind host and port into a native socket address.
-#[cfg(feature = "full")]
+#[cfg(all(feature = "full", not(rustv_command_sdk)))]
 pub(crate) async fn bind_address(text value) -> option<SocketAddr> {
     host::address(await_rust(protocol::rv__literal(value))?).ok()
 }
 
 pub type Datagram = protocol::rv_Datagram;
 // Wait for the operation within the specified millisecond budget.
+#[cfg(not(rustv_command_sdk))]
 async fn deadline<T>(
     int ms,
     impl Future<Output = result<T, text>> future,

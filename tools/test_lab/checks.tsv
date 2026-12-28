@@ -155,6 +155,7 @@ Limits	compiler.control	test_compiler_nested_pattern_budget	compiler.pattern_gap
 Input	compiler.types	test_compiler_malformed_generics_and_callbacks	compiler.parse_type compiler.parse_type_parameters	Reject invalid generic and callback declarations
 Integrity	compiler.reads	test_compiler_rejects_incomplete_moves	compiler.final_input compiler.rebind_argument	Reject incomplete ownership transfers
 Integrity	compiler.reads	test_compiler_comparison_bounds	compiler.read_comparison compiler.read_left_edge compiler.read_right_edge compiler.read_comparator	Reject truncated comparisons and invalid token spans before looking up a binding.
+Input	compiler.dispatch	test_command_capabilities	compiler.command_access compiler.target_problem	Check provider-dependent calls, missing modules, engine and package availability against the command SDK
 Integrity	compiler.dispatch	test_compiler_embedded_imports	compiler.embedded_imports	Resolve overlapping imports and cycles once per reachable module.
 Integrity	compiler.dispatch	test_native_host_libraries	compiler.native_artifact compiler.host_libraries	Validate complete artifact names and each explicit native record profile before linking
 Input	stdlib.bytes	test_mutated_utf8	bytes.valid_utf8 bytes.plain_utf8 bytes.utf8_lossy	Check scalar boundaries, invalid prefixes and the exact number of replacements after byte mutations

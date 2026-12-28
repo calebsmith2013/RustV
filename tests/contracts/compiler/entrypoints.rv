@@ -66,48 +66,47 @@ fn test_compiler_native_imports() -> result<unit> {
             test.expect(scheduled && text_contains(child,"parallel::"),"child using an adapter");
         }
     }
-    for name in ["task","stats","parallel","io","fs"] {
+    for name in ["task","stats","parallel","io","fs","net"] {
         for embedded in [false,true] {
             let feature = (name,embedded);
             let (code,_,ok) = native_headers(program_options(0),[feature],false,false);
             test.expect(ok && text_contains(code,"parallel::"),"standalone parallel import");
-            let net = ("net",false);
-            for combo in [[feature,net],[net,feature]] {
+            let remote = ("git",false);
+            for combo in [[feature,remote],[remote,feature]] {
                 let (mixed,_,standalone) = native_headers(program_options(0),combo,false,false);
                 test.expect(!standalone && text_contains(mixed,"parallel::"),"full SDK workers in either order");
             }
         }
     }
-    let commands = ["url","unicode","env","db","syntax",
+    let commands = ["url","unicode","env","db","encoding","syntax",
         "archive","audio","cli","compression","csv","docopt","dotenv",
         "json","parquet","process","qr","raster","regex","sdl","service","storage",
         "streams","system","terminal","test","toml","wav"];
     for name in commands {
-        test.expect(command_module(name),"complete command module");
+        test.expect(command_module(name),"command module");
         for flag in [true,false] {
             let import = (name,flag);
             let (single,_,yes) = native_headers(program_options(0),[import],false,false);
             test.expect(yes && text_contains(single,"serial::"),"local command with a host adapter");
             let (jobs,_,workers) = native_headers(program_options(3),[import],false,false);
             test.expect(workers && text_contains(jobs,"parallel::"),"child job in command");
-            let blocked = ("encoding",true);
+            let blocked = ("hash",false);
             for combo in [[blocked,import],[import,blocked]] {
                 let (mixed,_,selected) = native_headers(program_options(0),combo,false,false);
-                test.expect(!selected && text_contains(mixed,"parallel::"),"partial import needs the full SDK");
+                test.expect(!selected && text_contains(mixed,"parallel::"),"host-only import needs the full SDK");
             }
         }
     }
-    for partial in ["encoding"] {
-        let (header,_,standalone) = native_headers(program_options(0),[(partial,true)],false,false);
-        test.equal(standalone,false);
-        test.expect(text_contains(header,"parallel::"),"incomplete embedded module");
+    for embedded in [true,false] {
+        let (header,_,standalone) = native_headers(program_options(0),[("encoding",embedded),("net",false)],false,false);
+        test.expect(standalone && text_contains(header,"parallel::"),"socket operations need shared workers");
     }
     trials(|n| {
         let local = commands[n%list_len(commands)];
-        test.expect(command_module(local) && !command_module("encoding"),"command classification");
-        let excluded = "encoding";
+        test.expect(command_module(local) && !command_module("vault"),"command classification");
+        let excluded = "vault";
         for child in [0,3] {
-            for extra in [[(excluded,true),(local,false)],[("http",false)],[(local,false),("net",false)]] {
+            for extra in [[(excluded,false),(local,false)],[("git",false)],[(local,false),("hash",false)]] {
                 let (plain,_,selected) = native_headers(program_options(child),extra,false,false);
                 test.equal(selected,false);
                 test.equal(plain,"#![forbid(unsafe_code)]\nuse rustv_std::prelude::parallel::*;\n");
@@ -159,8 +158,8 @@ fn test_compiler_import_order() -> result<unit> {
                       "unicode","url","compression","csv","storage","process","json","terminal","toml","wav",
                       "archive","cli","docopt","dotenv","regex","service","streams","system",
                       "audio","parquet","qr","raster","sdl","test"];
-        let workers = ["task","stats","parallel","io","fs"];
-        let services = ["desktop","document","lfs","net"];
+        let workers = ["task","stats","parallel","io","fs","net"];
+        let services = ["desktop","document","lfs","git"];
         let after_local = n/list_len(locals);
         let after_worker = after_local/list_len(workers);
         let flags = after_worker/list_len(services);
@@ -183,15 +182,15 @@ fn test_compiler_import_order() -> result<unit> {
         for items in [[parallel,adapter],[adapter,parallel],[adapter,parallel,adapter]] {
             test.equal(native_headers(plain,items,false,false),(child,path,true));
         }
-        // Either extra module requires full SDK workers. Only some
-        // combinations need the SDK path, independent of import order.
+        // A conversion stays local even when it shares an import set with
+        // a parallel worker. Keep the SDK path independent of import order.
         for full in [true,false] {
             let extra = if full { full_import } else { partial };
-            let location = name=="process" || (full && service!="net");
+            let location = name=="process" || (full && service!="git");
             let mut first = none::<text>();
             for items in [[extra,adapter,parallel],[parallel,extra,adapter],[adapter,parallel,extra]] {
                 let (code,helper,selected) = native_headers(plain,items,false,false);
-                test.equal((code,selected),(child,false));
+                test.equal((code,selected),(child,!full));
                 test.equal(text_contains(helper,"async fn rv_sdk_path()"),location);
                 test.equal(text_contains(helper,"RUSTV_SDK"),location);
                 test.equal(text_contains(helper,"RUSTV_BUILD_SDK"),location);
@@ -200,13 +199,13 @@ fn test_compiler_import_order() -> result<unit> {
                 first = some(helper);
             }
         }
-        // Keep looking for a path request even if the program mode
-        // already requires the full SDK.
+        // A test runner accepts command-only imports. Other modes in this
+        // range need the full SDK. Always scan for the path helper.
         let mode = program_options(4+n%6);
         let imports = [partial,adapter,parallel,("process",false)];
         let (code,helper,selected) = native_headers(mode,imports,false,false);
         let expected = if mode.packages { child } else { shared };
-        test.equal((code,selected),(expected,false));
+        test.equal((code,selected),(expected,mode.tests));
         test.expect(text_contains(helper,"RUSTV_SDK") && text_contains(helper,"RUSTV_BUILD_SDK"),
                     "stopped scanning imports early");
         ok(())

@@ -104,7 +104,7 @@ with TemporaryDirectory(prefix="RustV entry ") as tmp:
                        "json", "process", "qr", "raster", "regex", "sdl", "storage", "streams",
                        "system", "terminal", "test", "toml", "wav"):
             main.write_text(f"use std {module}; fn main() {{}}", encoding="utf-8")
-            workers = module in ("parallel", "encoding", "io", "fs")
+            workers = module in ("parallel", "io", "fs")
             selection(driver, root, main, serial=not workers, parallel=workers)
             selection(driver, root, main, other, parallel=True)
 

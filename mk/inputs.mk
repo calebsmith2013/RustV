@@ -9,7 +9,7 @@ COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/sou
     bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs \
     bootstrap/runtime.rs bootstrap/value_types.rs bootstrap/collections.rs bootstrap/maps.rs bootstrap/map_serde.rs \
     bootstrap/slices.rs bootstrap/sorting.rs bootstrap/seed_executor.rs VERSION
-COMPILER_SOURCES += bootstrap/capabilities.rs bootstrap/capabilities.api
+COMPILER_SOURCES += bootstrap/capabilities.rs bootstrap/capabilities.api bootstrap/standalone.api
 COMPILER_SOURCES += bootstrap/console.rs tools/console.rv compiler/names.rv compiler/fields.rv
 COMPILER_SOURCES += bootstrap/project_tools.rs $(wildcard tools/project/*.rv)
 COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv \

@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Text and binary encodings shared with standalone web games.
 use rustv_std::RvList;
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", rustv_command_sdk)))]
 use rustv_std::prelude::TaskFuture;
 use std::sync::Arc;
 mod values {
@@ -11,7 +11,7 @@ mod values {
 pub use values::*;
 
 /// Open an AES-GCM message whose 16-byte authentication tag follows its ciphertext.
-#[cfg(not(target_family = "wasm"))]
+#[cfg(not(any(target_family = "wasm", rustv_command_sdk)))]
 pub fn rv_open_aes256_gcm(
     Arc<[u8]> key,
     Arc<[u8]> nonce,

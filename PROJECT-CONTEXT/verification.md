@@ -213,9 +213,9 @@ drops a registered alarm and verifies that nested clocks restore the parent.
 The compiler build still uses the importer. See `docs/toolchain.md`.
 For Win64, set `STANDALONE` to a separate build directory. Run
 `make standalone-libraries` with `--target x86_64-pc-windows-gnu` and
-`-Dwarnings` in `STANDALONE_FLAGS`. The standalone module root sets
-`rustv_command_sdk` to select the named pipe backend. Normal Cargo builds
-keep the socket watcher. Run the native console and pipe checks on Windows.
+`-Dwarnings` in `STANDALONE_FLAGS`. The `rustv_command_sdk` build includes both
+the named pipe backend and the Windows socket watcher. Run the console,
+pipe and `tests/programs/network/standalone.rv` checks on Windows.
 
 `make compiler` builds RustV records by default. Run
 `python3 tests/sdk/direct_records.py build` to check typed records,

@@ -577,3 +577,31 @@ fn test_compiler_crate_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_command_capabilities() -> result<unit> {
+    for name in ["cargo", "host-functions", "sdk-packages"] {
+        test.expect(!command_access("feature",name,false,true,false,false),"host-only feature");
+    }
+    test.expect(command_access("feature","spawn",false,true,false,false),"ordinary tasks");
+    test.expect(!command_access("sdk","local_http",false,true,false,false),"package");
+    test.expect(!command_access("call","lantern.run",false,true,false,false),"engine operation");
+    test.expect(!command_access("call","encoding.open_aes256_gcm",true,true,true,false),"provider");
+    test.expect(command_access("call","encoding.sha256",true,true,false,false),"digest");
+    test.expect(command_access("call","net.tcp_accept",true,true,false,false),"plain socket");
+    test.expect(!command_access("call","net.server_tls",true,true,true,false),"server identity");
+    let some(message) = target_problem(0,false,"call","net.ws_text","command") else { return err("missing command hint"); };
+    test.expect(text_contains(message,"the standalone SDK") && text_contains(message,"full RustV SDK"),"target hint");
+    trials(|n| {
+        let module = (n&1)!=0;
+        let available = (n&2)!=0;
+        let excluded = (n&4)!=0;
+        let package = (n&8)!=0;
+        let name = "mod" + int_text(n);
+        let ok = !package && !excluded && (!module || available);
+        test.equal(command_access("call",name+".value",module,available,excluded,package),ok);
+        test.equal(command_access("std",name,module,available,excluded,package),ok);
+        test.expect(!command_access("call","lantern."+name,module,available,excluded,package),"lantern field");
+        test.expect(command_access("call","lantern_"+name+".value",false,true,false,false),"exact prefix");
+        ok(())
+    })
+}

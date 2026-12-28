@@ -2,7 +2,7 @@
 //! One inventory for source diagnostics, SDK queries and editor help.
 //! Plain source checks need neither this index nor an installed SDK.
 use super::{json::quote, Result};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::sync::OnceLock;
 
@@ -51,9 +51,9 @@ fn inventory() -> &'static Inventory {
 // used by check --for portable with the chosen pack's optional components.
 #[cfg(all(portable_sdk, rv_scanner))]
 pub(super) fn portable_standard(name: &str, graphics: bool, http: bool) -> bool {
-    let target = Target { column: 1, graphics, lantern: true, http, installed: false, bundle: false };
+    let target = Target { column: 1, graphics, lantern: true, http, installed: false, command: None, bundle: false };
     inventory().get("std").and_then(|rules| rules.get(name))
-        .is_some_and(|&rule| target.issue(rule, name).is_empty())
+        .is_some_and(|&rule| target.issue(rule, "std", name).is_empty())
 }
 
 #[cfg(rv_scanner)]
@@ -102,10 +102,31 @@ pub(super) struct Target {
     lantern: bool,
     http: bool,
     installed: bool,
+    command: Option<&'static BTreeSet<String>>,
     bundle: bool,
 }
 
+// Keep one manifest per compiler process. A missing kit marker is the
+// normal full installation. Propagate other read failures to the caller.
+pub(super) fn command_modules() -> Result<Option<&'static BTreeSet<String>>> {
+    static MODULES: OnceLock<Result<Option<BTreeSet<String>>>> = OnceLock::new();
+    MODULES.get_or_init(|| {
+        let file = super::driver_path()?.with_file_name("standalone.modules");
+        match std::fs::read_to_string(file) {
+            Ok(list) => Ok(Some(list.lines().map(str::to_owned).collect())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("cannot read standalone.modules: {error}")),
+        }
+    }).as_ref().map(Option::as_ref).map_err(Clone::clone)
+}
+
 impl Target {
+    #[cfg(not(portable_sdk))]
+    pub(super) fn command_build() -> Result<Option<Self>> {
+        if command_modules()?.is_none() { return Ok(None); }
+        Self::named("installed").map(Some)
+    }
+
     pub(super) fn named(name: &str) -> Result<Self> {
         if name == "installed" {
             let exe = super::driver_path()?;
@@ -118,6 +139,7 @@ impl Target {
                 column: usize::from(cfg!(portable_sdk)),
                 graphics,
                 installed: true,
+                command: command_modules()?,
                 bundle: false,
                 http: !cfg!(portable_sdk) || kit.join("components/http/librustv_http.rlib").is_file(),
                 lantern: super::lantern_target(kit, "lantern-engine")
@@ -135,6 +157,7 @@ impl Target {
             lantern: column == 0,
             http: column == 0,
             installed: false,
+            command: None,
             bundle: false,
         })
     }
@@ -147,6 +170,7 @@ impl Target {
             lantern: true,
             http: super::targets::http_installed(),
             installed: false,
+            command: None,
             bundle: false,
         }
     }
@@ -177,7 +201,26 @@ impl Target {
         self.column == 2
     }
 
-    fn issue(self, rule: Rule, name: &str) -> String {
+    fn issue(self, rule: Rule, kind: &str, name: &str) -> String {
+        if let Some(modules) = self.command {
+            let module = name.split('.').next().unwrap_or_default();
+            let standard = inventory()["std"].contains_key(module);
+            let present = !standard || modules.contains(module);
+            let excluded = include_str!("standalone.api").lines().any(|item| item == name);
+            let package = rule.requirement == "package";
+            #[cfg(rv_scanner)]
+            let allowed = super::scanner::rv_command_access(
+                kind.into(), name.into(), standard, present, excluded, package,
+            );
+            #[cfg(not(rv_scanner))]
+            let allowed = match kind {
+                "feature" => !matches!(name, "cargo" | "host-functions" | "sdk-packages"),
+                "sdk" => false,
+                "std" | "call" => !package && !excluded && present && module != "lantern",
+                _ => !package,
+            };
+            if !allowed { return "command".into(); }
+        }
         let installed = match rule.requirement {
             "http" => self.http,
             "package" if self.installed => has_package(name.split('.').next().unwrap_or_default()),
@@ -195,10 +238,14 @@ impl Target {
         // Their imports still require a native host and an installed file.
         let rule = match inventory().get(kind)?.get(name) {
             Some(&rule) => rule,
+            // Opaque provider types need the same source diagnostic as calls.
+            None if self.command.is_some() && kind == "call"
+                && include_str!("standalone.api").lines().any(|item| item == name) =>
+                    Rule { modes: "F----", requirement: "-" },
             None if kind == "sdk" => Rule { requirement: "package", ..inventory()["feature"]["sdk-packages"] },
             None => return None,
         };
-        let reason = self.issue(rule, name);
+        let reason = self.issue(rule, kind, name);
         #[cfg(rv_scanner)]
         {
             super::scanner::rv_target_problem(
@@ -210,13 +257,14 @@ impl Target {
             if reason.is_empty() {
                 return None;
             }
-            let target = LABELS[self.column];
+            let target = if reason == "command" { "the standalone SDK" } else { LABELS[self.column] };
             let label = if matches!(kind, "std" | "sdk") {
                 format!("{kind} {name}")
             } else {
                 name.to_owned()
             };
             let hint = match reason.as_str() {
+                "command" => "Use the full RustV SDK. Run make compiler and use build/rustv.",
                 "portable" => "Build a native application with `rustv build` in a portable or full SDK.",
                 "full" => "Use `rustv build` with the full SDK.",
                 "http" => "Run `rustv sdk add http` in a matching portable kit or use the full SDK.",
@@ -296,12 +344,12 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             #[cfg(rv_scanner)]
             rows.push(super::scanner::rv_capability_row(
                 json, selected.column as u64, kind.to_string(), name.into(),
-                rule.modes.into(), rule.requirement.into(), selected.issue(rule, name),
+                rule.modes.into(), rule.requirement.into(), selected.issue(rule, kind, name),
                 |value| quote(&value),
             ));
             #[cfg(not(rv_scanner))]
             {
-                let ok = selected.issue(rule, name).is_empty();
+                let ok = selected.issue(rule, kind, name).is_empty();
                 if json {
                     let modes = supports(rule).map(quote).collect::<Vec<_>>().join(",");
                     let condition = if rule.requirement == "-" {
@@ -334,7 +382,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     let body = if json {
         format!(
             r#"{{"profile":{},"entries":[{}]}}"#,
-            quote(TARGETS[selected.column]),
+            quote(if selected.command.is_some() { "standalone" } else { TARGETS[selected.column] }),
             rows.join(",")
         )
     } else {

@@ -105,11 +105,13 @@ pub(crate) async fn shutdown<T: AsyncWrite + Unpin + ?Sized>(&mut T stream) -> i
 
 // A reservation is never part of the next frame. Restore the valid
 // prefix if the socket fails or the waiting operation is cancelled.
+#[cfg(not(rustv_command_sdk))]
 struct Append<'a> {
     &'a mut Vec<u8> buffer,
     usize used,
 }
 
+#[cfg(not(rustv_command_sdk))]
 impl Drop for Append<'_> {
     // Remove all unfilled space before releasing the caller's borrow.
     fn drop(&mut self) {
@@ -118,6 +120,7 @@ impl Drop for Append<'_> {
 }
 
 // Read into the existing WebSocket allocation, at most one block.
+#[cfg(not(rustv_command_sdk))]
 pub(super) async fn append<T: AsyncRead + Unpin + ?Sized>(
     &mut T stream, &mut Vec<u8> data,
 ) -> io::Result<usize> {
@@ -125,6 +128,7 @@ pub(super) async fn append<T: AsyncRead + Unpin + ?Sized>(
 }
 
 // Reserve a bounded suffix and expose only bytes from a successful read.
+#[cfg(not(rustv_command_sdk))]
 pub(crate) async fn extend<T: AsyncRead + Unpin + ?Sized>(
     &mut T stream, &mut Vec<u8> data, usize reserve, usize maximum,
 ) -> io::Result<usize> {
@@ -190,13 +194,16 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for WriteHalf<T> {
 
 // A verified TLS upgrade takes ownership of both previously separate
 // directions. Neither direction can be used by the retired plaintext slot.
+#[cfg(not(rustv_command_sdk))]
 pub(super) struct Joined<R,W> { R reader, W writer }
 
 // Combine the two owned endpoints without acquiring another socket.
+#[cfg(not(rustv_command_sdk))]
 pub(super) fn join<R,W>(R reader, W writer) -> Joined<R,W> {
     Joined { reader, writer }
 }
 
+#[cfg(not(rustv_command_sdk))]
 impl<R: AsyncRead + Unpin, W: Unpin> AsyncRead for Joined<R,W> {
     // Only the read side receives a destination.
     fn poll_read(mut self: Pin<&mut Self>, &mut Context<'_> cx,
@@ -205,6 +212,7 @@ impl<R: AsyncRead + Unpin, W: Unpin> AsyncRead for Joined<R,W> {
     }
 }
 
+#[cfg(not(rustv_command_sdk))]
 impl<R: Unpin, W: AsyncWrite + Unpin> AsyncWrite for Joined<R,W> {
     // Only the output side receives the outgoing record.
     fn poll_write(mut self: Pin<&mut Self>, &mut Context<'_> cx,

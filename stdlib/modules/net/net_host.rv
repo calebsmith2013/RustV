@@ -2,12 +2,13 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Native socket primitives. A shared RustV slot owns each connection.
 // Hold its read or write lock across a complete operation.
+#[cfg(not(rustv_command_sdk))]
 pub(super) use super::websocket::{
     rv_ws_disconnect, rv_ws_handshake, rv_ws_headers, rv_ws_next, rv_ws_open, rv_ws_rejection,
     rv_ws_request, rv_ws_response, rv_ws_send, rv_ws_validate,
 };
 use super::{
-    protocol::{rv__Endpoint as Endpoint, rv__Handshake as Operation, rv__TcpPart as Part},
+    protocol::{rv__Endpoint as Endpoint, rv__TcpPart as Part},
     *,
 };
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddrV6, ToSocketAddrs};
@@ -116,14 +117,19 @@ pub(super) async fn rv_connect(text name, int ms) -> result<option<Connection>, 
         .map_err(|e| Error::native("connect TCP", e))
 }
 
+#[cfg(not(rustv_command_sdk))]
+use super::protocol::rv__Handshake as Operation;
+
 // The framed handshake reads a validated header or payload. RustV chooses
 // each remaining span, and no read may consume bytes from the next frame.
+#[cfg(not(rustv_command_sdk))]
 struct FlightInput<'a,T> {
     &'a mut T stream,
     Vec<u8> data,
     usize offset,
 }
 
+#[cfg(not(rustv_command_sdk))]
 impl<T: socket_io::AsyncRead + Unpin> rustv_std::RvAction<(int,), result<int,text>>
     for FlightInput<'_,T>
 {
@@ -140,6 +146,7 @@ impl<T: socket_io::AsyncRead + Unpin> rustv_std::RvAction<(int,), result<int,tex
 }
 
 // Keep the entire read under the negotiation's original timeout.
+#[cfg(not(rustv_command_sdk))]
 pub(super) async fn read_flight<T: socket_io::AsyncRead + Unpin>(
     &mut T stream, int size,
 ) -> result<Arc<[u8]>,text> {
@@ -151,13 +158,16 @@ pub(super) async fn read_flight<T: socket_io::AsyncRead + Unpin>(
 // This callback owns the verified session and its socket throughout the
 // handshake. RustV decides framing, lengths and when to read or write.
 // No TLS session or plaintext handle is exposed to application callbacks.
+#[cfg(not(rustv_command_sdk))]
 struct Negotiation<T> {
     T socket,
     rustls::ClientConnection session,
 }
 
+#[cfg(not(rustv_command_sdk))]
 type Flight = (Arc<[u8]>, bool);
 
+#[cfg(not(rustv_command_sdk))]
 impl<T: socket_io::AsyncRead + socket_io::AsyncWrite + Unpin + Send> rustv_std::RvAction<(Operation,), result<Flight, text>>
     for Negotiation<T>
 {
@@ -199,11 +209,13 @@ impl<T: socket_io::AsyncRead + socket_io::AsyncWrite + Unpin + Send> rustv_std::
 
 // Clones share exactly one server configuration. Each handshake holds a
 // snapshot, and no configuration lock survives a network wait.
+#[cfg(not(rustv_command_sdk))]
 #[derive(Clone)]
 pub struct ServerTls {
     Arc<std::sync::RwLock<Arc<rustls::ServerConfig>>> active,
 }
 
+#[cfg(not(rustv_command_sdk))]
 impl ServerTls {
     // Clone only the immutable configuration for this accepted peer.
     pub(crate) fn snapshot(&self) -> result<Arc<rustls::ServerConfig>, text> {
@@ -215,6 +227,7 @@ impl ServerTls {
 // Build the replacement completely before taking the write lock. The
 // provider loads the DER key and checks it against the leaf certificate.
 // Never include parser details or key material in application diagnostics.
+#[cfg(not(rustv_command_sdk))]
 pub(super) async fn rv_identity(
     RvList<Arc<[u8]>> chain, Arc<[u8]> key, option<ServerTls> current,
 ) -> result<ServerTls, text> {
@@ -243,6 +256,7 @@ pub(super) async fn rv_identity(
 
 // The original slot has already been retired when a TLS byte is written.
 // Do not proceed if an old operation still owns the socket or buffered input.
+#[cfg(not(rustv_command_sdk))]
 pub(super) async fn rv_secure(
     Connection stream,
     text hostname,

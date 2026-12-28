@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Link commands with the relocated base kit, then add Parquet and audio."""
 from pathlib import Path
+import json
 import os
 import re
 import shutil
@@ -57,6 +58,9 @@ def check(kit, work):
     # An unused import alone cannot detect a missing function. Resolve
     # every public export, including the compiler's two site-aware calls.
     catalog = stdlib_progress.functions()
+    blocked = {line for line in (ROOT / "bootstrap/standalone.api").read_text().splitlines()
+               if line and not line.startswith("#")}
+    assert {"encoding", "net"} <= set(modules)
     exports = []
     extra = {"audio", "parquet"}
     assert extra <= set(modules)
@@ -65,6 +69,8 @@ def check(kit, work):
         root = f"rustv_{module}" if module in extra else f"rustv_modules::{module}"
         for group in catalog[module].values():
             for name in group:
+                if name in blocked:
+                    continue
                 function = name.split(".")[1]
                 prefix = "" if name in ("error.here", "error.trace") else "rv_"
                 exports.append(f"use {root}::{prefix}{function} as _;\n")
@@ -76,6 +82,34 @@ def check(kit, work):
     run(compiler, "build", source, "-o", app)
     assert run(app, status=7).stdout == "RUSTV\n"
     assert (work / "saved.bin").read_bytes() == b"abc"
+
+    # Check the installed capability view before testing the same operations
+    # through aliases and the public exports of the relocated libraries.
+    assert sorted(run(compiler, "--modules").stdout.splitlines()) == modules
+    assert sorted(json.loads(run(compiler, "--modules", "--json").stdout)["native"]) == modules
+    report = json.loads(run(compiler, "capabilities", "--json").stdout)
+    assert report["profile"] == "standalone"
+    entries = report["entries"]
+    visible = {row["name"]: row["installed"] for row in entries if row["kind"] == "call"}
+    for name, available in visible.items():
+        module = name.split(".")[0]
+        if module in modules:
+            assert available == (name not in blocked), name
+        elif module in {"git", "mysql", "postgres", "lantern", "vault"}:
+            assert not available, name
+    assert "2 passed" in run(compiler, "test", ROOT / "tests/programs/network/standalone.rv").stdout
+    for operation, expression in [
+        ("net.ws_connect", 'sock.ws_connect("ws://127.0.0.1:0", 1000)'),
+        ("net.server_tls", 'sock.server_tls([b""], b"")'),
+        ("encoding.open_aes256_gcm", 'codec.open_aes256_gcm(b"", b"", b"", b"")'),
+    ]:
+        source.write_text(f"use std net as sock; use std encoding as codec; "
+                          f"fn main() {{ let value = {expression}; }}", encoding="utf-8")
+        assert not visible[operation]
+        for flags in [(), ("--fast", "--for", "installed")]:
+            issue = run(compiler, "check", *flags, source, status=1)
+            assert operation in issue.stderr and "standalone SDK" in issue.stderr, issue.stderr
+        run(compiler, "check", "--fast", "--for", "full", source)
 
     callbacks = ROOT / "tests/programs/concurrency/callback_tasks.rv"
     shutil.copyfile(callbacks, source)
@@ -234,12 +268,12 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
     run(compiler, "build", source, "-o", app)
     assert run(app, status=7).stdout == "RUSTV\n"
 
-    for module in ("net", "encoding", "hash", "mysql", "postgres", "http"):
+    for module in ("hash", "mysql", "postgres", "http"):
         for body in ("", "spawn sleep(1);"):
             source.write_text(f"use std {module}; fn main() {{ {body} }}", encoding="utf-8")
             issue = run(compiler, "check", source, status=1)
             assert "full RustV SDK" in issue.stderr, (module, body, issue.stderr)
-    print(f"{len(modules)} imports, {len(exports)} exports, four base libraries, Parquet, audio, project tools, records, local messages, graphics, child tasks and test replay passed")
+    print(f"{len(modules)} imports, {len(exports)} exports, four base libraries, Parquet, audio, project tools, records, TCP, UDP, local messages, graphics, child tasks and test replay passed")
 
 
 if __name__ == "__main__":

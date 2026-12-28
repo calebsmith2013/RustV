@@ -61,7 +61,10 @@ pub(super) fn list_modules(options: &[OsString]) -> Result<()> {
     use super::targets::installed_modules;
     #[cfg(not(portable_sdk))]
     fn installed_modules() -> Result<Vec<&'static str>> {
-        Ok(STANDARD_MODULES.iter().map(|&(name, _)| name).collect())
+        let subset = super::capabilities::command_modules()?;
+        Ok(STANDARD_MODULES.iter().filter_map(|&(name, _)| {
+            subset.is_none_or(|modules| modules.contains(name)).then_some(name)
+        }).collect())
     }
 
     let embedded = || {

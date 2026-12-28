@@ -502,8 +502,10 @@ imports for `rv_sdk_path` even when the scheduler choice is known. Run
 `visual_link` selects Lantern core, the installed engine, check metadata,
 or the test interface. Check metadata takes priority over the test rlib.
 The portable compiler checks the selected file in each target pack.
-`check_native_kit` reads the standalone marker through a callback only
-when a program needs additional services. Keep stage zero independent.
+`bootstrap/capabilities.rs` indexes `standalone.modules` once per process
+for `--modules`, installed capabilities and command checks.
+`check_native_kit` still checks the native imports before selecting libraries.
+Keep stage zero independent.
 Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 256`
 for every flag combination and `python3 tests/sdk/lantern_tests.py build/rustv2`
 in a kit with the interface and without the engine.
@@ -561,16 +563,17 @@ execute in `tests/sdk/standalone.py`.
 
 `stdlib/modules/command_modules.rv` shares command, record, filesystem
 and media bindings between the full and standalone SDKs. The standalone
-root links the full set of operations in the selected modules, including
-the local Zstandard stream for snapshots. Keep the type-first field order
+root links local operations including the Zstandard stream for snapshots. Keep the type-first field order
 of `fs.Directory` in `tools/docs_api.py` when resolving re-exports.
 Keep their selection explicit in `compiler/entrypoints.rv` and the
 independent bootstrap predicate. For example, a native command can
 resolve an internationalized URL even though the synchronous export has
-only segment and address operations. `encoding` remains internal to the
-command kit because its hosted functions need extra libraries. Its
-conversion helpers must be linkable from `rustv_parquet`. Keep the
-negative import tests for `std encoding` in `tests/sdk/standalone.py`.
+only segment and address operations. The command kit includes networking and encoding
+with the exceptions in `bootstrap/standalone.api`. `command_access` in
+`compiler/targets.rv` checks both the installed list and those exceptions.
+Keep the SDK checks in `tests/sdk/standalone.py` aligned with the ordinary
+call paths, import aliases and the installed capability report. Conversion
+helpers must remain linkable from `rustv_parquet`.
 `tests/programs/runtime/command_data.rv` exercises real calls after the
 four base libraries move. `tests/programs/concurrency/command_pool.rv`
 checks early termination on a worker pool. `command_records.rv` also

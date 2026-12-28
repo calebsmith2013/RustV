@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise the four-library command kit through the public API. Use only
+// ephemeral loopback listeners and keep all waits bounded.
+use std net;
+use std encoding as codec;
+use std test;
+use std bytes;
+
+const WAIT_MS = 15000;
+
+// A failed frame limit must leave the frame intact for a bounded retry.
+fn test_command_streams() -> result<unit> {
+    test.equal(net.resolve("127.0.0.1", 42, WAIT_MS)?, ["127.0.0.1:42"]);
+    test.expect(is_err(net.tcp_listen("127.0.0.1:65536")), "invalid port");
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    let left = net.tcp_connect(room.address, WAIT_MS)?;
+    let some(right) = net.tcp_accept(room, WAIT_MS)? else { return err("missing peer"); };
+    net.listener_close(room);
+    test.equal(left.address, right.peer);
+    for label in ["a", "RustV 🍃", "entry\0data"] {
+        let data = codec.bytes(label);
+        net.tcp_send_frame(left, data, WAIT_MS)?;
+        if bytes.len(data) > 1 {
+            test.expect(is_err(net.tcp_receive_frame(right, bytes.len(data)-1, WAIT_MS)), "short frame budget");
+        }
+        let raw = option_ok_or(net.tcp_receive_frame(right, 64, WAIT_MS)?, "frame")?;
+        test.equal(codec.text(raw)?, label);
+        let tag = codec.bytes(codec.sha256(raw));
+        net.tcp_write(right, tag, WAIT_MS)?;
+        test.equal(net.tcp_read_exact(left, 64, WAIT_MS)?, some(codec.bytes(codec.sha256_parts([data]))));
+    }
+    net.tcp_finish(left, WAIT_MS)?;
+    test.equal(net.tcp_read(right, 1, WAIT_MS)?, some(b""));
+    net.tcp_close(right);
+    net.tcp_close(left);
+    test.expect(is_err(net.tcp_read(left, 1, WAIT_MS)), "closed peer");
+    ok(())
+}
+
+// Empty datagrams still carry peer information. Both aliases close together.
+fn test_command_datagrams() -> result<unit> {
+    let a = net.udp_bind("127.0.0.1:0")?;
+    let b = net.udp_bind("127.0.0.1:0")?;
+    for data in [b"", hex"00ff8000", codec.bytes("RustV 📚")] {
+        net.udp_send(a, b.address, codec.decode64(codec.base64(data))?, WAIT_MS)?;
+        let some(msg) = net.udp_receive(b, WAIT_MS)? else { return err("datagram lost"); };
+        test.equal(msg.data, data);
+        test.equal(msg.peer, a.address);
+    }
+    let alias = b;
+    net.udp_close(a);
+    net.udp_close(b);
+    test.expect(is_err(net.udp_receive(alias, 10)), "closed socket alias");
+    ok(())
+}

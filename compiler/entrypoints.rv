@@ -18,11 +18,11 @@ fn native_program(ProgramMode program) -> bool {
         !program.abi && !program.host_declarations && !program.host_functions
 }
 
-// The native kit links all operations in each of these modules. A
-// synchronous export may provide a smaller interface for the same name.
+// A command may import these modules. The target checker also checks
+// the selected operations, including provider-backed encoding calls.
 fn command_module(text name) -> bool {
     match name {
-        "color" | "db" | "env" | "glob" | "ids" | "log" |
+        "color" | "db" | "encoding" | "env" | "glob" | "ids" | "log" |
         "syntax" | "time" | "unicode" | "url" | "uuid" | "xml" |
         "archive" | "audio" | "cli" | "compression" | "csv" | "docopt" | "dotenv" |
         "json" | "parquet" | "process" | "qr" | "raster" | "regex" | "sdl" | "service" | "storage" |
@@ -47,8 +47,8 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
         // Pools and table summaries can launch work without a spawn
         // expression. Poll the parent on the same clock as its children.
         // File streams and local sockets can depend on background work.
-        if name=="task" || name=="stats" || name=="parallel" || name=="io" || name=="fs" { parallel = true; }
-        else if name=="encoding" || !embedded && !command_module(name) { standalone = false; }
+        if name=="task" || name=="stats" || name=="parallel" || name=="io" || name=="fs" || name=="net" { parallel = true; }
+        else if !embedded && !command_module(name) { standalone = false; }
         if name=="desktop" || name=="document" || name=="lfs" || name=="process" { location = true; }
     }
     let mut header = "#![forbid(unsafe_code)]\n";

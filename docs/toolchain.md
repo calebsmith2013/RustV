@@ -806,7 +806,7 @@ The finished kit links no third-party Rust crates.
 
 ```sh
 make standalone-sdk
-cat build/standalone-sdk/standalone.modules
+build/standalone-sdk/rustv --modules
 build/standalone-sdk/rustv build tests/programs/concurrency/callback_tasks.rv -o build/joined
 build/joined
 ```
@@ -842,6 +842,23 @@ The kit also provides `std terminal`, `std wav`, `std toml`, `std compression`, 
 and `std json`, including typed CSV, JSON lines and Zstandard snapshots.
 `make check-standalone-sdk` runs a [combined example](../tests/programs/storage/standalone_files.rv)
 with a temporary storage directory.
+
+To send binary data over loopback, use [`std net`](api/net.md) and
+[`std encoding`](api/encoding.md). A standalone command can resolve names,
+open TCP listeners, exchange UDP datagrams and compute digests. Run the
+[network tests](../tests/programs/network/standalone.rv) and check which
+operations the installed compiler can link.
+
+```sh
+kit=build/standalone-sdk/rustv
+"$kit" test tests/programs/network/standalone.rv
+"$kit" capabilities --json net.tcp_connect
+"$kit" check --fast --for installed tests/programs/network/standalone.rv
+```
+
+These sockets send plaintext. Use the full SDK for TLS and WebSockets
+or for `encoding.open_aes256_gcm`. The command compiler identifies these
+operations at the call site, including calls made through an import alias.
 
 Try the [source indexer](../tests/programs/runtime/command_data.rv)
 with `build/standalone-sdk/rustv run tests/programs/runtime/command_data.rv`.

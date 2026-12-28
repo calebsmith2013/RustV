@@ -21,6 +21,8 @@ and tool overrides for the bundled Linux compiler.
 interfaces, SDK location helper and application wrapper. The [native host option](../docs/native-projects.md#build-a-native-rustv-program)
 links a native entry point to the standard SDK. [Program checks](../tests/contracts/compiler/entrypoints.rv)
 exercise partial modules, serial and parallel applications, hosts and engine builds.
+[Target checks](targets.rv) combine the installed command module list with
+[operations that need extra providers](../bootstrap/standalone.api).
 
 [Source locations](source_sites.rv) maps token offsets to lines and columns
 for errors, runtime frames and test failures. A callback captures its

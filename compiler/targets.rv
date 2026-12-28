@@ -21,6 +21,17 @@ fn target_access(text modes, int column, text component, bool graphics, bool lan
     ""
 }
 
+// Match installed command capabilities by exact module or member name.
+// The kit lists modules, and the compiler lists individual operations
+// that depend on a provider absent from that kit.
+fn command_access(text kind, text name, bool standard, bool present, bool excluded, bool package) -> bool {
+    if kind == "feature" { return name != "cargo" && name != "host-functions" && name != "sdk-packages"; }
+    if kind == "sdk" || package { return false; }
+    if kind != "std" && kind != "call" { return true; }
+    if excluded || (standard && !present) { return false; }
+    name != "lantern" && !utf8.starts_with(name,"lantern.")
+}
+
 // A host library is a single Cargo artifact name. Checking the complete
 // hexadecimal suffix keeps paths and unversioned files out of the SDK link.
 fn native_artifact(text file, text name) -> bool {
@@ -98,17 +109,18 @@ fn target_problem(int column, bool bundle, text kind, text name, text reason) ->
         return some("sdk_path() requires an installed SDK. Use fs.application_dir() for bundled assets.");
     }
     if reason=="" { return none(); }
-    let target = match column {
+    let target = if reason=="command" { "the standalone SDK" } else { match column {
         0 { "the full SDK" }
         1 { "the portable SDK" }
         2 { "a synchronous host" }
         3 { "compiled WebAssembly" }
         4 { "the playground" }
         _ { "this target" }
-    };
+    } };
     let module = kind=="std" || kind=="sdk";
     let label = if module { kind + " " + name } else { name };
     let hint = match reason {
+        "command" { "Use the full RustV SDK. Run make compiler and use build/rustv." }
         "portable" { "Build a native application with `rustv build` in a portable or full SDK." }
         "full" { "Use `rustv build` with the full SDK." }
         "http" { "Run `rustv sdk add http` in a matching portable kit or use the full SDK." }

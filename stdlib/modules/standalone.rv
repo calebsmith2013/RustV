@@ -85,12 +85,13 @@ mod zstandard {
 }
 include!(concat!(env!("RUSTV_CORE_DIR"), "/json_adapter.rs"));
 
-// Parquet uses these byte and text conversions across library boundaries.
-// The compiler still requires the full SDK for an application importing
-// std encoding, which also exposes authenticated decryption.
-#[doc(hidden)]
+// The command SDK uses the same conversion, digest, TCP and UDP paths as
+// hosted programs. Provider-backed operations require the full SDK.
 pub mod encoding {
-    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_encoding_values.rs"));
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_encoding.rs"));
+}
+pub mod net {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_net.rs"));
 }
 #[allow(unused_imports)]
 #[forbid(unsafe_code)]

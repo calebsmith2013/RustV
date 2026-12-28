@@ -178,6 +178,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
         if name == "http_client":
             sources.append(ROOT / "core/http/http_cursor.rv")
         if name == "net":
+            sources.append(ROOT / "core/net/net_tls.rv")
             sources.append(ROOT / "core/net/net_socket.rv")
             sources.append(ROOT / "core/net/net_lifetime.rv")
             sources.append(ROOT / "core/net/websocket_io.rv")

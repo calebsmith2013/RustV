@@ -315,6 +315,7 @@ def rustv_sources():
     yield "error", ROOT / "core/runtime/error_context.rv"
     yield "regex", ROOT / "core/regex/regex_api.rv"
     yield "regex", ROOT / "core/regex/regex_rewrite.rv"
+    yield "net", ROOT / "core/net/net_tls.rv"
     yield "net", ROOT / "core/net/net_socket.rv"
     yield "net", ROOT / "core/net/net_lifetime.rv"
     yield "net", ROOT / "core/net/websocket_io.rv"

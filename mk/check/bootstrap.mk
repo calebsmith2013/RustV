@@ -267,7 +267,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/forms.rs build/forms-stage2.rs
 	build/rustv2 emit-module --sdk-module navigation core/navigation/navigation.rv -o build/navigation-stage2.rs
 	cmp build/navigation.rs build/navigation-stage2.rs
-	build/rustv2 emit-module core/net/net.rv core/net/net_socket.rv core/net/net_lifetime.rv core/net/websocket_io.rv core/net/net_tds.rv -o build/net-stage2.rs
+	build/rustv2 emit-module core/net/net.rv core/net/net_tls.rv core/net/net_socket.rv core/net/net_lifetime.rv core/net/websocket_io.rv core/net/net_tds.rv -o build/net-stage2.rs
 	cmp build/net.rs build/net-stage2.rs
 	build/rustv2 emit-module --sdk-module neural core/neural/neural.rv -o build/neural-stage2.rs
 	cmp build/neural.rs build/neural-stage2.rs

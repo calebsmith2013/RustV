@@ -74,13 +74,13 @@ mod json_snapshot {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/json_snapshot_host.rs"));
 }
 
-// Local Unix messages use the socket watcher. Local Windows messages use
-// named pipes, so only the hosted TCP adapter needs the Winsock watcher.
-#[cfg(any(unix, all(windows, not(rustv_command_sdk))))]
+// TCP and UDP share the socket watcher on both targets. Windows local
+// messages continue to use named pipes.
+#[cfg(any(unix, windows))]
 mod socket_ready {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/socket_ready.rs"));
 }
-#[cfg(all(windows, not(rustv_command_sdk)))]
+#[cfg(windows)]
 mod windows_poll {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/windows_poll.rs"));
 }
