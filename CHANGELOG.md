@@ -497,6 +497,7 @@
 
 ### Fixed
 
+- Native and portable SDK source generation now includes the system SQLite declarations alongside the driver. The standalone kit uses these declarations when linking SQLite.
 - [SDK coverage](docs/contract-tests.md#measure-bundled-sdk-packages) can rebuild native adapters in an isolated test run. SDK reports distinguish `json.parse` and `glb.parse` in the same source file and retain the receiver names of nested methods. Test Lab records changes to the RustV adapter generator and its bootstrap shim.
 
 - The [mutual TLS test](tests/contracts/stdlib/https.rv) waits for the server to finish writing before closing an accepted client. Reading the response alone could race with the server shutdown.

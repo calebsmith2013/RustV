@@ -105,7 +105,12 @@ also lower shared timestamp, prefix and SQLite bindings from
 `tools/sdk_packages.py`'s `PACKAGE_SUPPORT`. Keep the same output names
 in `mk/library.mk`. The full and portable SQLite packages share the
 `rustv_sqlite` adapter and the bundled engine via `libsqlite3-sys`.
-The standalone build links the [system engine](architecture.md#sqlite-packages). Only `--data-libs` selects
+The standalone build links the [system engine](architecture.md#sqlite-packages).
+Generate `sqlite_system.rs` from `stdlib/sqlite_driver/system.rv` alongside
+the shared driver in native and portable SDK source sets. Only
+`rustv_command_sdk` uses these declarations. Run `python3
+tests/compiler/generated_sources.py` to compare the package inputs with
+the Makefile, including headless generation. Only `--data-libs` selects
 `rusqlite` and its two iterator libraries for Rust hosts.
 Include the prefix reader for pressure metrics even
 when building without directory support. For the clock and host readers

@@ -201,6 +201,9 @@ def source_inputs():
                 assert ROOT / "tools/rust-import/schema.rv" in sources
             if options == ("project", "lower"):
                 assert "rustv-import" in generated, name
+            if name in sdk_packages.PACKAGE_SUPPORT:
+                assert options == ("project", "lower")
+                assert sources == [ROOT / sdk_packages.PACKAGE_SUPPORT[name]], name
             assert name not in generated, name
             for source in sources:
                 assert source.is_file(), source
@@ -271,6 +274,7 @@ def source_inputs():
         assert sdk_packages.VALUE_HOST.keys() <= generated
         assert sdk_packages.RUNTIME_HOST.keys() <= generated
         assert sdk_packages.MODULE_HOST.keys() <= generated
+        assert sdk_packages.PACKAGE_SUPPORT.keys() <= generated
         assert "color_host" in generated
         assert not {"qr_host", "raster_host", "raster_filters"} & generated
         for stale in sorted(callbacks | sdk_packages.VALUE_SEEDS):
