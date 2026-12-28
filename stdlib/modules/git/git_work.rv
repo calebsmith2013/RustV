@@ -154,7 +154,7 @@ fn registration_file(PathBuf dir, text file) -> result<bool, text> {
 
 // A symlink in the checkout is a leaf. Never follow a .gitignore link
 // or reinterpret an incomplete listing as an empty directory.
-fn checkout_entries(&Path root, Arc<[u8]> prefix)
+fn checkout_entries(&Path root, Arc<[u8]> prefix, bool status)
         -> option<(Arc<[u8]>, rustv::RvList<(Arc<[u8]>, bool, bool)>)> {
     let dir = root.join(stored_git_path(prefix)?);
     if !dir.symlink_metadata().ok()?.is_dir() { return none(); }
@@ -163,8 +163,16 @@ fn checkout_entries(&Path root, Arc<[u8]> prefix)
     for item in std::fs::read_dir(dir).ok()? {
         let entry = item.ok()?;
         let kind = entry.file_type().ok()?;
-        if !kind.is_file() && !kind.is_dir() && !kind.is_symlink() { continue; }
+        if !kind.is_file() && !kind.is_dir() && !kind.is_symlink() {
+            if status { return none(); }
+            continue;
+        }
         let raw = path_string(Path::new(&entry.file_name())).ok()?;
+        // A report budgets the original bytes, even for undecodable
+        // names. Attribute files can also change checkout normalization.
+        if status && (raw.to_str().is_err() || raw.as_bytes().eq_ignore_ascii_case(b".gitattributes")) {
+            return none();
+        }
         // On Unix and MinGW a slash rule consults target metadata for
         // symlinks. Enumeration still treats the link itself as a leaf.
         let link_dir = !cfg!(all(windows, target_env = "msvc")) &&
@@ -176,13 +184,20 @@ fn checkout_entries(&Path root, Arc<[u8]> prefix)
 
 impl Repository {
     // Read one set of global and per-repository excludes per listing.
-    pub(super) fn visible_files(&self, rustv::RvSet<text> names, rustv::RvSet<text> links)
+    pub(super) fn visible_files(&self, rustv::RvSet<text> names, rustv::RvSet<text> links, bool status)
             -> option<rustv::RvList<text>> {
         let root = self.workdir()?;
         let config = self.config().ok()?;
         let fold = rustv::rv__config_ignore_case(config.clone());
         let setting = rustv::rv__setting_bytes(config, "core.excludesfile".into());
         let (home, _, dirs) = config_locations().ok()?;
+        if status {
+            if self.commondir().join("info/attributes").try_exists().ok()? ||
+               Path::new("/etc/gitattributes").try_exists().ok()? { return none(); }
+            for dir in dirs.as_slice() {
+                if dir.join("git/attributes").try_exists().ok()? { return none(); }
+            }
+        }
         let bases = rustv::RvList::new(dirs.into_vec().into_iter().map(config_name).collect());
         let file = rustv::rv__global_ignore(setting, home.map(config_name), bases,
             |file| stored_git_path(file).is_some_and(|path| path.is_file()));
@@ -193,7 +208,114 @@ impl Repository {
         let local = ref_file(self.commondir(), "info/exclude", 2097152).ok()?;
         rustv::rv__visible_files(names, links, fold,
             global.unwrap_or_else(|| Arc::from([])), local.unwrap_or_else(|| Arc::from([])),
-            |prefix| checkout_entries(&root, prefix))
+            |prefix| checkout_entries(&root, prefix, status))
+    }
+}
+
+// Hash a link's spelling or stream the raw file under the size recorded
+// by the reader. A concurrent size change invalidates this observation.
+fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header) -> option<text> {
+    use crate::encoding::digests::rustv as digest;
+    use std::io::Read;
+    if link {
+        let target = path.read_link().ok()?;
+        let name = path_string(&target).ok()?;
+        if len(name.as_bytes()) as int != size { return none(); }
+        return some(packed_digest(header, Arc::from(name.as_bytes())));
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() != size { return none(); }
+    let mut state = digest::rv__sha1_feed(digest::rv__sha1_start(), len(header) as int,
+        |i| header[i as usize] as int);
+    let mut buffer = vec![0u8; 65536];
+    let mut left = size;
+    while left > 0 {
+        let count = file.read(&mut buffer).ok()?;
+        if count == 0 || count as int > left { return none(); }
+        state = digest::rv__sha1_feed(state, count as int, |i| buffer[i as usize] as int);
+        left -= count as int;
+    }
+    if file.read(&mut buffer[..1]).ok()? != 0 { return none(); }
+    some(digest::rv__sha1_hex(state))
+}
+
+// Read one index path without descending through a link in its parent
+// chain. Missing files and missing parents represent a deletion.
+fn checkout_change(&Path root, rustv::rv__StatusFile file, bool permissions,
+                   option<(int,int)> stamp) -> option<int> {
+    let mut path = root.to_path_buf();
+    let mut meta = none();
+    let mut parts = Path::new(&file.p_path).components().peekable();
+    while let some(component) = parts.next() {
+        let std::path::Component::Normal(name) = component else { return none(); };
+        if name.to_str()?.eq_ignore_ascii_case(".git") { return none(); }
+        path.push(name);
+        match path.symlink_metadata() {
+            ok(info) => meta = some(info),
+            err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+                meta = none();
+                break;
+            }
+            err(_) => return none(),
+        }
+        if parts.peek().is_some() && !meta.as_ref()?.is_dir() {
+            meta = none();
+            break;
+        }
+    }
+    let mut mode = 0;
+    let mut size = 0;
+    let mut link = false;
+    #[cfg(unix)]
+    let mut fields = Vec::new();
+    #[cfg(not(unix))]
+    let fields = Vec::new();
+    if let some(data) = meta {
+        link = data.is_symlink();
+        size = data.len();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            mode = data.mode() as int;
+            fields.extend([data.ctime() as int, data.ctime_nsec() as int, data.mtime() as int,
+                           data.mtime_nsec() as int, data.ino(), data.uid() as int, data.gid() as int]);
+        }
+        #[cfg(not(unix))]
+        {
+            if link { return none(); }
+            mode = if data.is_dir() { 0o040000 } else if data.is_file() { 0o100644 } else { return none(); };
+        }
+    }
+    rustv::rv__work_flags(file, permissions, mode, size, rustv::RvList::new(fields), stamp,
+        |header| checkout_digest(&path, link, size, header))
+}
+
+impl Repository {
+    // Assemble only a complete comparison. The provider handles filters,
+    // undecodable paths, conflicts and non-exact rename detection.
+    pub(super) fn checkout_report(&self, text branch, int limit, bool rename, bool permissions)
+            -> option<rustv::rv_StatusReport> {
+        let root = self.workdir()?;
+        #[cfg(unix)]
+        let stamp = self.path().join("index").metadata().ok().map(|data| {
+            use std::os::unix::fs::MetadataExt;
+            (data.mtime() as int, data.mtime_nsec() as int)
+        });
+        #[cfg(not(unix))]
+        let stamp = none();
+        let index = self.index_bytes().ok()?;
+        let files = rustv::rv__status_index(index.clone(),
+            |end| object_digest(index.as_deref().unwrap_or(&[]), end))?;
+        let head = match super::repository_snapshot(self, none()) {
+            ok(snapshot) => snapshot.p_entries,
+            err(_) if self.head().err()?.unborn() => rustv::RvList::new(Vec::new()),
+            err(_) => return none(),
+        };
+        let staged = rustv::rv__staged_changes(head, files.clone(), rename)?;
+        let visible = self.visible_files(staged.p_tracked.clone(), rustv::RvSet::new(), true)?;
+        rustv::rv__checkout_status(branch, limit, staged, files, visible,
+            |file| checkout_change(&root, file, permissions, stamp))
     }
 }
 

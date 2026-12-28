@@ -74,43 +74,48 @@ pub fn rv_bounded_head(
 fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Snapshot, text>> {
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
-        let error = |e: Error| e.to_string();
-        let odb = repo.odb();
-        let (id, root) = repo.head_snapshot(&odb)?;
-        let commit = rustv::rv_commit(Arc::from(id.as_bytes()));
-        let mut tree = none();
-        let mut position = 0;
-        // A borrowed raw object never escapes the worker. No subtree
-        // is collected in advance of the caller's entry and path limits.
-        let next = |id: option<Arc<[u8]>>| -> result<option<rustv::rv__Child>, text> {
-            if let some(id) = id {
-                tree = some(
-                    odb.read_object(Oid::from_bytes(&id).map_err(error)?)
-                        .map_err(error)?,
-                );
-                position = 0;
-            }
-            let current = ok_or(tree.as_ref(), "missing Git tree cursor")?;
-            let some((entry, end)) = current.child(position)? else { return ok(none()); };
-            position = end;
-            ok(some(entry))
-        };
-        let value = if let some(limit) = limits {
-            let header = |id: Arc<[u8]>| {
-                let (size, kind) = odb
-                    .read_header(Oid::from_bytes(&id).map_err(error)?)
-                    .map_err(error)?;
-                ok((size as int, kind == libgit2_sys::GIT_OBJECT_TREE))
-            };
-            rustv::rv_bounded_head(commit, root, limit, header, next)?
-        } else {
-            rustv::rv_head(commit, root, next)?
-        };
+        let value = repository_snapshot(&repo, limits)?;
         ok(Snapshot {
             p_commit: value.p_commit,
             p_entries: RvList::from_shared(value.p_entries.into_shared()),
         })
     }))
+}
+
+// Share the same object reader and tree traversal with staged comparisons.
+fn repository_snapshot(&driver::Repository repo, option<TreeLimits> limits) -> result<rustv::rv_Snapshot, text> {
+    let error = |e: Error| e.to_string();
+    let odb = repo.odb();
+    let (id, root) = repo.head_snapshot(&odb)?;
+    let commit = rustv::rv_commit(Arc::from(id.as_bytes()));
+    let mut tree = none();
+    let mut position = 0;
+    // A borrowed raw object never escapes the worker. No subtree
+    // is collected in advance of the caller's entry and path limits.
+    let next = |id: option<Arc<[u8]>>| -> result<option<rustv::rv__Child>, text> {
+        if let some(id) = id {
+            tree = some(
+                odb.read_object(Oid::from_bytes(&id).map_err(error)?)
+                    .map_err(error)?,
+            );
+            position = 0;
+        }
+        let current = ok_or(tree.as_ref(), "missing Git tree cursor")?;
+        let some((entry, end)) = current.child(position)? else { return ok(none()); };
+        position = end;
+        ok(some(entry))
+    };
+    if let some(limit) = limits {
+        let header = |id: Arc<[u8]>| {
+            let (size, kind) = odb
+                .read_header(Oid::from_bytes(&id).map_err(error)?)
+                .map_err(error)?;
+            ok((size as int, kind == libgit2_sys::GIT_OBJECT_TREE))
+        };
+        rustv::rv_bounded_head(commit, root, limit, header, next)
+    } else {
+        rustv::rv_head(commit, root, next)
+    }
 }
 
 // Retain the Git engine's diagnostic format for malformed object IDs.
@@ -662,7 +667,7 @@ pub fn rv_working_files(PathBuf root) -> TaskFuture<result<RvList<text>, text>> 
     Box::pin(worker(move || {
         let repo = open_repository(&root).map_err(|e| e.to_string())?;
         let (names, links) = repo.indexed_names()?;
-        if let some(paths) = repo.visible_files(names.clone(), links) {
+        if let some(paths) = repo.visible_files(names.clone(), links, false) {
             return ok(RvList::from_shared(paths.into_shared()));
         }
         let status = repo.statuses(Scan::Files).map_err(|e| e.to_string())?;

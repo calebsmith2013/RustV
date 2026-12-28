@@ -4333,6 +4333,153 @@ fn test_git_nested_files() -> result<unit> {
     })
 }
 
+fn test_git_status_index() -> result<unit> {
+    trials(|n| {
+        let mut entries = map<bytes,option<bytes>>();
+        let config = |values| _GitSettings(values,set<bytes>(),list<(bytes,option<bytes>)>());
+        test.equal(_status_policy(config(entries)),some(true));
+        put(entries,b"core.filemode",some(b"off"));
+        test.equal(_status_policy(config(entries)),some(false));
+        put(entries,b"core.symlinks",some(b"true"));
+        put(entries,b"core.autocrlf",some(b"false"));
+        test.equal(_status_policy(config(entries)),some(false));
+        for (name,value) in [(b"core.autocrlf",b"input"),(b"core.autocrlf",b"true"),
+                              (b"core.symlinks",b"off"),(b"core.attributesfile",b"attrs"),
+                              (b"core.filemode",b"junk"),(b"core.ignorecase",b"1")] {
+            let mut changed = entries;
+            put(changed,name,some(value));
+            test.equal(_status_policy(config(changed)),none::<bool>());
+            test.expect(_config_relevant(name),"needed Git configuration");
+        }
+        let data = encoding.uint_be(n,8)?;
+        let zero = encoding.bytes(text.repeat("\0",20));
+        let header = hex"444952430000000200000001";
+        let name = "file"+int_text(n%10);
+        let flags = [hex"0005",hex"8005",hex"1005",hex"40050000"];
+        for mode in [0o100644,0o100755,0o120000,0o160000,0o040000] {
+            let stat = bytes.join([data,data,data,encoding.uint_be(mode,4)?,zero[..12]],b"");
+            for i in 0..list_len(flags) {
+                let end = if i==3 { 2 } else { 4 };
+                let image = bytes.join([header,stat,zero,flags[i],encoding.bytes(name),zero[..end+1],zero],b"");
+                let files = _status_index(some(image),|limit| "");
+                if i!=0 || mode==0o160000 || mode==0o040000 {
+                    test.expect(is_none(files),"unsupported index layout");
+                } else {
+                    let some(rows) = files else { return err("missing status row"); };
+                    test.equal(list_len(rows),1);
+                    test.equal((rows[0].path,rows[0].oid,rows[0].mode,rows[0].stat),
+                               (name,text.repeat("0",40),mode,stat));
+                }
+            }
+        }
+        let some(empty) = _status_index(none(),|limit| "") else { return err("unborn branch"); };
+        test.equal(list_len(empty),0);
+        test.expect(is_none(_status_index(some(data),|limit| "")),"corrupt index");
+        ok(())
+    })
+}
+
+fn test_git_staged_changes() -> result<unit> {
+    trials(|n| {
+        let hash = int_text(n);
+        let file = |name,oid| _StatusFile(name,oid,0o100644,b"");
+        let base = |name,oid| Entry(name,true,oid,0o100644);
+        let old = [base("a",hash),base("edit","old"),base("same","s"),base("mode","m"),
+                   Entry("link",true,"l",0o120000)];
+        let current = [file("b",hash),file("edit","new"),file("same","s"),
+                       _StatusFile("mode","m",0o100755,b""),file("link","l")];
+        let some(changes) = _staged_changes(old,current,true) else { return err("missing staged files"); };
+        test.equal(set_values(changes.tracked),["b","edit","link","mode","same"]);
+        test.equal(map_keys(changes.flags),["b","edit","link","mode"]);
+        test.equal(map_get(changes.flags,"b"),some(8));
+        test.equal(map_get(changes.previous,"b"),some("a"));
+        test.equal(map_get(changes.flags,"mode"),some(2));
+        test.equal(map_get(changes.flags,"link"),some(16));
+        let some(split) = _staged_changes(old,current,false) else { return err("disabled renames"); };
+        test.equal(map_get(split.flags,"a"),some(4));
+        test.equal(map_get(split.flags,"b"),some(1));
+        test.equal(map_len(split.previous),0);
+        let first = base("a",hash);
+        let added = file("b",hash);
+        let other = file("c","new");
+        test.expect(is_none(_staged_changes([first],[other],true)),"similarity may be needed");
+        test.expect(is_none(_staged_changes([first,first],[],false)),"duplicate HEAD path");
+        test.expect(is_none(_staged_changes([first,base("z",hash)],[added],true)),"ambiguous source");
+        test.expect(is_none(_staged_changes([first],[added,file("c",hash)],true)),"ambiguous target");
+        test.expect(is_none(_staged_changes([first],[added,added],true)),"duplicate index path");
+        test.expect(is_none(_staged_changes([Entry("x",false,hash,0o100644)],[],true)),"raw path");
+        test.expect(is_none(_staged_changes([Entry("sub",true,hash,0o160000)],[],true)),"gitlink");
+        test.expect(is_none(_staged_changes([Entry("x",true,hash,0o120000)],[added],true)),"link rename");
+        let some(both) = _staged_changes([first],[other,added],true) else { return err("rename and add"); };
+        test.equal(map_get(both.flags,"c"),some(1));
+        ok(())
+    })
+}
+
+fn test_git_work_flags() -> result<unit> {
+    trials(|n| {
+        let seconds = n%5000+1;
+        let clock = some((seconds,5));
+        let stamp = bytes.join([encoding.uint_be(1,4)?,encoding.uint_be(2,4)?,
+            encoding.uint_be(seconds,4)?,encoding.uint_be(4,4)?,hex"0000000000000005000081a4",
+            hex"000000060000000700000007"],b"");
+        let fields = [1,2,seconds,4,5,6,7];
+        test.expect(_cached_stat(stamp,fields,clock),"older matching fields");
+        test.expect(!_cached_stat(stamp,fields,some((seconds,4))),"racy timestamp");
+        test.expect(!_cached_stat(stamp,fields,some((seconds-1,8))),"newer timestamp");
+        test.expect(!_cached_stat(stamp,fields,none()),"no timestamp");
+        for i in 0..7 {
+            let mut changed = fields;
+            changed[i]=changed[i]+10;
+            test.expect(!_cached_stat(stamp,changed,clock),"stat changed");
+        }
+        let file = _StatusFile("normal","hash",0o100644,stamp);
+        let empty = |header| none::<text>();
+        test.equal(_work_flags(file,true,0,0,[],clock,empty),some(512));
+        test.equal(_work_flags(file,true,0o040000,0,[],clock,empty),some(512));
+        test.equal(_work_flags(file,true,0o120000,7,fields,clock,empty),some(1024));
+        test.equal(_work_flags(file,true,0o100755,7,fields,clock,empty),some(256));
+        test.equal(_work_flags(file,false,0o100755,7,fields,clock,empty),some(0));
+        test.equal(_work_flags(file,true,0o100644,6,fields,clock,empty),some(256));
+        test.equal(_work_flags(file,true,0o100644,7,[],clock,empty),none::<int>());
+        test.equal(_work_flags(file,true,0o100644,7,[],clock,|header| some("new")),some(256));
+        test.equal(_work_flags(file,true,0o100644,7,[],clock,|header| {
+            if header==b"blob 7\0" { return some("hash"); }
+            none()
+        }),some(0));
+        test.equal(_work_flags(file,true,0o010000,7,fields,clock,empty),none::<int>());
+        ok(())
+    })
+}
+
+fn test_git_checkout_status() -> result<unit> {
+    trials(|n| {
+        let branch = "main"+int_text(n);
+        let head = [Entry("a",true,"a",0o100644),Entry("b",true,"b",0o100644),
+                    Entry("d/t",true,"t",0o100644),Entry("x",true,"x",0o100644)];
+        let files = [_StatusFile("b","changed",0o100644,b""),_StatusFile("c","a",0o100644,b""),
+                     _StatusFile("d/t","t",0o100644,b"")];
+        let some(stage) = _staged_changes(head,files,true) else { return err("stage"); };
+        let paths = ["b","c","d/s/y","d/s/z","d/t","d/u","i/j","x","é"];
+        test.equal(_untracked_paths(stage.tracked,paths,stage.flags),["d/s/","d/u","i/","é"]);
+        let work = |file| if file.path=="b" { some(512) } else if file.path=="c" { some(256) } else { some(0) };
+        let some(report) = _checkout_status(branch,1000,stage,files,paths,work) else { return err("report"); };
+        test.equal(report.branch,branch);
+        test.equal(report.truncated,false);
+        test.equal([for row in report.changes { row.code }],["MD","RM","D ","??","??","??","??"]);
+        test.equal([for row in report.changes { option_unwrap_or(row.path,"") }],["b","c","x","d/s/","d/u","i/","é"]);
+        test.equal(report.changes[1].previous,some("a"));
+        for extra in [0,4,5,11,12] {
+            let budget = text.byte_len(branch)+4+extra;
+            let some(short) = _checkout_status(branch,budget,stage,files,paths,work) else { return err("short"); };
+            test.equal(short.truncated,true);
+            test.equal(list_len(short.changes),if extra<5 { 0 } else if extra<12 { 1 } else { 2 });
+        }
+        test.expect(is_none(_checkout_status(branch,1000,stage,files,paths,|file| none())),"missing stat");
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

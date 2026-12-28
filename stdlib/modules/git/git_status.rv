@@ -1,6 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Read the index and worktree through libgit2, with a caller-selected output bound.
+// Compare the index and checkout with a caller-selected output bound.
 use super::{open_repository, rustv, worker, RvList, TaskFuture};
 use super::driver::{Error, Repository, Scan};
 use std::path::PathBuf;
@@ -56,6 +56,15 @@ fn worktree_report(&Repository repo, int limit) -> result<StatusReport, Error> {
     let branch = branch_line(repo)?;
     let config = repo.config()?;
     let rename = rustv::rv__status_renames(|key| rustv::rv__setting_text(config.clone(), key).ok().flatten());
+    if let some(modes) = rustv::rv__status_policy(config) {
+        if let some(report) = repo.checkout_report(branch.clone(), limit, rename, modes) {
+            return ok(StatusReport {
+                p_branch: report.p_branch,
+                p_changes: RvList::from_shared(report.p_changes.into_shared()),
+                p_truncated: report.p_truncated,
+            });
+        }
+    }
     let status = repo.statuses(Scan::Report(rename))?;
     // Budget original bytes, including paths that cannot be converted to text.
     let count = status.count() as int;

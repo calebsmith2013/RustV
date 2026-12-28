@@ -234,6 +234,30 @@ def exercise(app, work):
     expected = expected.replace(b"log.out\0", b"log.out\0module\0")
     assert subprocess.check_output([app, "names", "-"], cwd=listing, env=env, timeout=30) == expected
 
+    # A byte budget may end inside a rename. Do not emit a partial pair.
+    status_dir = work / "plain-status"
+    git(work, "init", "-q", "-b", "main", str(status_dir))
+    git(status_dir, "config", "core.autocrlf", "false")
+    git(status_dir, "config", "core.ignorecase", "false")
+    git(status_dir, "config", "core.symlinks", "true")
+    commit(status_dir, "before")
+    commit(status_dir, "edit")
+    git(status_dir, "mv", "before", "after")
+    (status_dir / "after").write_bytes(b"edited after staging")
+    (status_dir / "edit").write_bytes(b"Edit")
+    (status_dir / "sub").mkdir()
+    (status_dir / "sub/a").write_bytes(b"untracked")
+    (status_dir / ".gitignore").write_bytes(b"*.log\n")
+    (status_dir / "ignored.log").write_bytes(b"junk")
+    initial = b"## main\0"
+    pair = b"RM after\0before\0"
+    rest = b" M edit\0?? .gitignore\0?? sub/\0"
+    for budget, expected in ((len(initial + pair) - 1, b"short\0" + initial),
+                             (len(initial + pair), b"short\0" + initial + pair),
+                             (4096, b"all\0" + initial + pair + rest)):
+        actual = subprocess.check_output([app, "report", str(budget)], cwd=status_dir, env=env, timeout=30)
+        assert actual == expected, (actual, expected)
+
     # Check the same tree as loose and packed objects, including the mode,
     # path and ID of a submodule, symlink and executable without a checkout.
     objects = work / "objects"
