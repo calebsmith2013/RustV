@@ -61,6 +61,7 @@ impl Integer {
         (if self.signed { -magnitude } else { 0 }, magnitude - 1)
     }
 
+    #[cfg(not(rv_scanner))]
     pub fn wrap(self, n: i128) -> i128 {
         let (lo, _) = self.bounds();
         ((n - lo) & ((1i128 << self.bits) - 1)) + lo

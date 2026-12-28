@@ -1,35 +1,28 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Lend all token vectors to RustV together so forward references can
-//! cross file boundaries. Convert only the final constants to host values.
+//! cross file boundaries. Keep the folded RustV values through emission.
 use super::super::scanner::{
-    rv_Constant as Constant, rv_ConstantResult, rv_fold_constants, rv_length_number,
-    rv_length_plan, rv_scalar_constant, RvList, RvMap,
+    rv_constant_declaration, rv_constant_expression, rv_constant_literal, rv_constant_type,
+    rv_ConstantResult, rv_fold_constants, rv_length_number, rv_length_plan, rv_scalar_constant,
+    RvList, RvMap,
 };
-use super::{BTreeMap, Checked, Edits, Result, Source, Value, Values, Width};
+use super::{BTreeMap, Checked, Edits, Result, Source, Value, Values};
 
-fn decode(value: Constant) -> Value {
-    match value {
-        Constant::v_Integer(name, bits) => {
-            let width = Width::named(&name).expect("checked integer type");
-            Value::Integer(width.wrap(i128::from(bits)), width)
-        }
-        Constant::v_Single(x) => Value::Float(x),
-        Constant::v_Double(x) => Value::Double(x),
-        Constant::v_Flag(b) => Value::Bool(b),
-        Constant::v_Quoted(s) => Value::Text(s.into()),
+impl Value {
+    pub(in super::super) fn ty(&self) -> String {
+        rv_constant_type(self.clone())
     }
-}
 
-fn encode(value: &Value) -> Constant {
-    match value {
-        Value::Integer(n, width) => {
-            let mask = u64::MAX >> (64 - width.bits);
-            Constant::v_Integer(width.name.to_owned(), *n as u64 & mask)
-        }
-        Value::Float(x) => Constant::v_Single(*x),
-        Value::Double(x) => Constant::v_Double(*x),
-        Value::Bool(b) => Constant::v_Flag(*b),
-        Value::Text(s) => Constant::v_Quoted(s.to_string()),
+    pub(in super::super) fn literal(&self) -> String {
+        rv_constant_literal(self.clone())
+    }
+
+    pub(in super::super) fn declaration(&self, name: &str) -> String {
+        rv_constant_declaration(self.clone(), name.to_owned())
+    }
+
+    pub(in super::super) fn reference(&self, name: &str) -> String {
+        rv_constant_expression(self.clone(), format!("c_{name}"))
     }
 }
 
@@ -62,7 +55,7 @@ pub(super) fn resolve(sources: &mut [Source]) -> Checked<(Values, Edits)> {
     let mut edits = vec![BTreeMap::new(); sources.len()];
     for item in entries {
         let def = item.p_source;
-        let value = decode(item.p_value);
+        let value = item.p_value;
         edits[def.p_file as usize].insert(
             def.p_start as usize,
             (def.p_expr as usize, def.p_end as usize, value.literal()),
@@ -72,20 +65,16 @@ pub(super) fn resolve(sources: &mut [Source]) -> Checked<(Values, Edits)> {
     Ok((values, edits))
 }
 
-fn evaluate(words: &[String], values: &Values) -> Result<Constant> {
+pub(in super::super) fn scalar(words: &[String], values: &Values) -> Result<Value> {
     let known = words
         .iter()
-        .filter_map(|name| values.get(name).map(|value| (name.clone(), encode(value))))
+        .filter_map(|name| values.get(name).map(|value| (name.clone(), value.clone())))
         .collect::<BTreeMap<_, _>>();
     rv_scalar_constant(RvList::from_vec(words.to_vec()), RvMap::from(known))
 }
 
-pub(in super::super) fn scalar(words: &[String], values: &Values) -> Result<Value> {
-    evaluate(words, values).map(decode)
-}
-
 pub(in super::super) fn array_length(words: &[String], values: &Values) -> Result<usize> {
-    rv_length_number(evaluate(words, values)).map(|n| n as usize)
+    rv_length_number(scalar(words, values)).map(|n| n as usize)
 }
 
 // Move untouched tokens once. Replacements retain the first source
@@ -94,7 +83,7 @@ pub(in super::super) fn array_length(words: &[String], values: &Values) -> Resul
 pub(in super::super) fn fold_arrays(sources: &mut [Source]) -> Checked<Values> {
     let values = super::fold(sources)?;
     let plan = with_files(sources, |files| {
-        rv_length_plan(files, |name| values.get(&name).map(encode))
+        rv_length_plan(files, |name| values.get(&name).cloned())
     }).map_err(|(file, at, issue)| (file as usize, at as usize, issue))?;
     for (source, edits) in sources.iter_mut().zip(plan.into_vec()) {
         let edits = edits.into_vec();

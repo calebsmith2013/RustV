@@ -1436,32 +1436,31 @@ impl Parser {
                     .map_err(|error| format!("{name}.{field} needs a constant default ({error})"))?;
                 let expected = self.declarations.annotation(&self.words.all[start..type_end]);
                 let graph = &mut self.declarations.typing.graph;
-                let mut actual = graph.atom(value.ty());
-                let mut code = value.literal();
+                let mut actual = graph.atom(&value.ty());
+                let code = value.literal();
                 #[cfg(browser_frontend)]
                 self.words.metadata.entry(start).or_default().push(format!("@default{code}"));
-                let result = match &value {
-                    super::constants::Value::Text(_) => {
-                        code = format!("String::from({code})");
-                        "String"
-                    }
-                    super::constants::Value::Integer(_, width) => width.host(),
-                    _ => value.ty(),
-                };
-                if optional {
-                    actual = graph.term("option", [actual]);
-                }
-                graph.expect(start, expected, actual);
                 #[cfg(rv_scanner)]
                 {
+                    let result = super::scanner::rv_constant_storage(value.clone(), "String".into());
+                    let code = super::scanner::rv_constant_expression(value, code);
                     let (helper, body) = super::scanner::rv_field_default(
-                        name.clone(), fields.len() as u64, result.to_owned(), code, optional,
+                        name.clone(), fields.len() as u64, result, code, optional,
                     );
                     defaults.push_str(&body);
                     fallback = helper;
                 }
                 #[cfg(not(rv_scanner))]
                 {
+                    let mut code = code;
+                    let result = match &value {
+                        super::constants::Value::Text(_) => {
+                            code = format!("String::from({code})");
+                            "String"
+                        }
+                        super::constants::Value::Integer(_, width) => width.host(),
+                        _ => value.ty(),
+                    };
                     let result = if optional {
                         code = format!("Some({code})");
                         format!("Option<{result}>")
@@ -1472,6 +1471,10 @@ impl Parser {
                     defaults.push_str(&format!("fn {helper}() -> {result} {{ {code} }}\n"));
                     fallback = helper;
                 }
+                if optional {
+                    actual = graph.term("option", [actual]);
+                }
+                graph.expect(start, expected, actual);
             }
             if format.is_some() {
                 encoded.push((field.clone(), sparse && optional));
@@ -1733,7 +1736,7 @@ impl Parser {
                 format!("Clone::clone(&{})", scope.place(&name))
             } else if let Some(value) = self.declarations.constants.get(&name) {
                 let graph = &mut self.declarations.typing.graph;
-                let ty = graph.atom(value.ty());
+                let ty = graph.atom(&value.ty());
                 graph.remember(start, self.words.pos, ty);
                 value.reference(&name)
             } else {
@@ -2295,7 +2298,13 @@ impl Parser {
         let value = if word.as_bytes().first().is_some_and(u8::is_ascii_digit) {
             integer_value(word, false).ok().map(|(n, _)| n)
         } else if !scope.bindings.contains_key(word) {
-            match self.declarations.constants.get(word) {
+            let known = self.declarations.constants.get(word);
+            #[cfg(rv_scanner)]
+            {
+                known.cloned().and_then(super::scanner::rv_constant_index).map(i128::from)
+            }
+            #[cfg(not(rv_scanner))]
+            match known {
                 Some(super::constants::Value::Integer(n, _)) => Some(*n),
                 _ => None,
             }
@@ -3016,7 +3025,7 @@ impl Parser {
                     }
                     if let Some(value) = self.declarations.constants.get(token) {
                         let graph = &mut self.declarations.typing.graph;
-                        let ty = graph.atom(value.ty());
+                        let ty = graph.atom(&value.ty());
                         graph.remember(self.words.pos - 1, self.words.pos, ty);
                         return Ok(value.reference(token));
                     }

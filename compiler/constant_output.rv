@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the same folded value for declarations, default arguments,
+// indexing and patterns. Integers still hold only the declared bits.
+use std text as utf8;
+
+// The scanner spells unsigned magnitudes. Put the sign back afterwards
+// so that the thresholds for exponent notation also apply to negatives.
+fn constant_float(text plain) -> text {
+    if utf8.starts_with(plain,"-") { return "-" + float_spelling(plain[1..]); }
+    float_spelling(plain)
+}
+
+// Quoted tokens already have canonical escapes. A word stays unsuffixed
+// in the token stream, while fixed-width values must retain their type.
+fn constant_literal(Constant value) -> text {
+    match value {
+        Constant::Integer(kind,bits) {
+            if kind == "int" { return int_text(bits); }
+            let width = integer_width(kind);
+            if signed_integer_type(kind) && bits >= (1 << (width-1)) {
+                let mask = integer_bound(width,false,false);
+                return "-" + int_text(mask-bits+1) + kind;
+            }
+            int_text(bits) + kind
+        }
+        Constant::Single(x) { constant_float(utf8.decimal32(x)) + "f32" }
+        Constant::Double(x) { constant_float(utf8.decimal(x)) + "f64" }
+        Constant::Flag(b) { if b { "true" } else { "false" } }
+        Constant::Quoted(s) { s }
+    }
+}
+
+// A declaration borrows static text. Field defaults return owned text.
+fn constant_storage(Constant value, text strings) -> text {
+    let kind = constant_type(value);
+    if kind == "text" { return strings; }
+    if kind == "int" { return "u64"; }
+    kind
+}
+
+fn constant_declaration(Constant value, text name) -> text {
+    "pub const c_" + name + ": " + constant_storage(value,"&str") +
+        " = " + constant_literal(value) + ";\n"
+}
+
+// Materialize a string only where the expression needs an owned value.
+fn constant_expression(Constant value, text code) -> text {
+    if let Constant::Quoted(_) = value { return "String::from(" + code + ")"; }
+    code
+}
+
+// An out-of-range index is diagnosed only for nonnegative integers.
+fn constant_index(Constant value) -> option<int> {
+    if let Constant::Integer(kind,bits) = value {
+        if signed_integer_type(kind) && bits >= (1 << (integer_width(kind)-1)) { return none(); }
+        return some(bits);
+    }
+    none()
+}
+
+// Flipping the sign bit orders two's-complement values from the minimum,
+// matching the offsets used for literal range bounds in pattern_items.
+fn constant_pattern(Constant value) -> PatternNumber {
+    if let Constant::Integer(kind,bits) = value {
+        let sign = if signed_integer_type(kind) { 1 << (integer_width(kind)-1) } else { 0 };
+        return PatternNumber::Known(kind,bits ^ sign);
+    }
+    PatternNumber::Other
+}

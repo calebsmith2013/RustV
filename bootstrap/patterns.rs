@@ -656,10 +656,7 @@ impl Parser {
             (self.words.pos - 1) as u64,
             |name| match self.declarations.constants.get(&name) {
                 None => v_Literal,
-                Some(Value::Integer(n, width)) => {
-                    v_Known(width.name.into(), (*n - width.bounds().0) as u64)
-                }
-                Some(_) => v_Other,
+                Some(value) => syntax::rv_constant_pattern(value.clone()),
             },
         );
         let (kind, low, high) = self.pattern_result(result)?;
@@ -839,6 +836,14 @@ impl Parser {
             }
             #[cfg(not(rv_scanner))]
             v_Tuple => self.parenthesized(|p| p.pattern(names, depth + 1), Case::Tuple),
+            #[cfg(rv_scanner)]
+            v_Constant => match self.declarations.constants.get(&token) {
+                Some(Value::v_Flag(flag)) => Ok(Case::Bool(*flag)),
+                Some(Value::v_Quoted(text)) => Ok(Case::Text(text.clone())),
+                Some(Value::v_Integer(..)) => self.integer_pattern(token),
+                _ => Err("floating-point constants cannot be patterns".into()),
+            },
+            #[cfg(not(rv_scanner))]
             v_Constant => match self.declarations.constants.get(&token) {
                 Some(Value::Bool(flag)) => Ok(Case::Bool(*flag)),
                 Some(Value::Text(text)) => Ok(Case::Text(text.to_string())),

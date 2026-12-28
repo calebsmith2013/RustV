@@ -2,7 +2,9 @@
 //! Collect file-scope scalar constants before resolving function bodies. Fold
 //! them once for every target, preserving the offsets of all other tokens.
 
-use super::{integers::Integer as Width, Result};
+use super::Result;
+#[cfg(not(rv_scanner))]
+use super::integers::Integer as Width;
 use std::collections::BTreeMap;
 #[cfg(not(rv_scanner))]
 use {super::{parser, spelling}, std::collections::BTreeSet};
@@ -14,6 +16,9 @@ mod bridge;
 pub(super) use bridge::{array_length, fold_arrays, scalar};
 #[cfg(rv_scanner)]
 use bridge::resolve;
+#[cfg(rv_scanner)]
+pub(super) use super::scanner::rv_Constant as Value;
+#[cfg(not(rv_scanner))]
 use std::sync::Arc;
 
 #[derive(Clone, Default)]
@@ -22,6 +27,7 @@ pub(super) struct Source {
     pub starts: Vec<usize>,
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Clone, PartialEq)]
 pub(super) enum Value {
     Integer(i128, Width),
@@ -32,6 +38,7 @@ pub(super) enum Value {
     Text(Arc<str>),
 }
 
+#[cfg(not(rv_scanner))]
 impl Value {
     pub(super) fn ty(&self) -> &'static str {
         match self {

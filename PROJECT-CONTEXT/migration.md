@@ -1055,6 +1055,13 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/constant_output.rv` uses the same `Constant` variants as the
+evaluator for emitted declarations, record defaults, fixed subscripts
+and pattern bounds. Only the seed needs the Rust `Value` enum and
+`Integer::wrap`. Sign-bit offsets agree with `compiler/pattern_items.rv`,
+including the minimum `i64`. Exercise with `python3 tests/stages/folding.py`
+and `python3 tests/stages/pattern_coverage.py`.
+
 `compiler/length_plan.rv` indexes const parameters across all files,
 folds declared slots before array lengths and shares the 32-bit size
 limit with repetitions. `bootstrap/constant_bridge.rs` lends token vectors,

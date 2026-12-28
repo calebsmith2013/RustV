@@ -2398,3 +2398,10 @@ Integrity	compiler.length_plan	test_length_number	compiler.length_number	Check t
 Integrity	compiler.length_plan	test_length_dimension	compiler.length_dimension	Keep generic lengths in scope and fold the other expressions against named constants.
 Integrity	compiler.length_plan	test_length_edits	compiler.length_edits	Validate length expressions in diagnostic order and emit sorted token replacements.
 Integrity	compiler.length_plan	test_length_plan	compiler.length_plan	Index length slots across files before resolving records and array dimensions.
+Integrity	compiler.constant_output	test_constant_float	compiler.constant_float	Apply exponent thresholds to both signs and retain negative zero.
+Integrity	compiler.constant_output	test_constant_literal	compiler.constant_literal	Spell folded scalar tokens at their original precision and width.
+Integrity	compiler.constant_output	test_constant_storage	compiler.constant_storage	Select static or owned text and the unsigned host word type.
+Integrity	compiler.constant_output	test_constant_declaration	compiler.constant_declaration	Emit typed declarations with canonical string escapes and integer suffixes.
+Integrity	compiler.constant_output	test_constant_expression	compiler.constant_expression	Materialize only text values as owned expressions.
+Integrity	compiler.constant_output	test_constant_index	compiler.constant_index	Accept only nonnegative folded integers for bounds checking.
+Integrity	compiler.constant_output	test_constant_pattern	compiler.constant_pattern	Order named pattern bounds from each integer type's minimum.

@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_constant_float() -> result<unit> {
+    trials(|n| {
+        let digits = int_text(n%99999+1);
+        test.equal(constant_float(digits),digits+".0");
+        test.equal(constant_float("-"+digits),"-"+digits+".0");
+        test.equal(constant_float("-0"),"-0.0");
+        test.equal(constant_float("-0.00001"),"-1e-5");
+        test.equal(constant_float("-10000000000000000"),"-1e16");
+        ok(())
+    })
+}
+
+fn test_constant_literal() -> result<unit> {
+    trials(|n| {
+        test.equal(constant_literal(Constant::Integer("int",n)),int_text(n));
+        test.equal(constant_literal(Constant::Integer("u8",n%256)),int_text(n%256)+"u8");
+        test.equal(constant_literal(Constant::Integer("i8",n%128)),int_text(n%128)+"i8");
+        test.equal(constant_literal(Constant::Integer("i8",255-n%128)),"-"+int_text(1+n%128)+"i8");
+        test.equal(constant_literal(Constant::Integer("i64",1<<63)),"-9223372036854775808i64");
+        test.equal(constant_literal(Constant::Integer("int",MAX_INT)),"18446744073709551615");
+        test.equal(constant_literal(Constant::Single(-0.0f32)),"-0.0f32");
+        test.equal(constant_literal(Constant::Double(-0.0000125f64)),"-1.25e-5f64");
+        test.equal(constant_literal(Constant::Flag(true)),"true");
+        test.equal(constant_literal(Constant::Flag(false)),"false");
+        let quoted = "\"\\n"+int_text(n)+"\"";
+        test.equal(constant_literal(Constant::Quoted(quoted)),quoted);
+        ok(())
+    })
+}
+
+fn test_constant_storage() -> result<unit> {
+    trials(|n| {
+        let strings = "Text"+int_text(n);
+        test.equal(constant_storage(Constant::Quoted("\"\""),strings),strings);
+        test.equal(constant_storage(Constant::Integer("int",n),strings),"u64");
+        test.equal(constant_storage(Constant::Integer("i16",n%65536),strings),"i16");
+        test.equal(constant_storage(Constant::Flag(n%2==0),strings),"bool");
+        ok(())
+    })
+}
+
+fn test_constant_declaration() -> result<unit> {
+    trials(|n| {
+        let name = "V"+int_text(n);
+        let start = "pub const c_"+name+": ";
+        test.equal(constant_declaration(Constant::Integer("int",n),name),start+"u64 = "+int_text(n)+";\n");
+        test.equal(constant_declaration(Constant::Integer("i32",4294967295),name),start+"i32 = -1i32;\n");
+        test.equal(constant_declaration(Constant::Quoted("\"a\\\"b\""),name),start+"&str = \"a\\\"b\";\n");
+        ok(())
+    })
+}
+
+fn test_constant_expression() -> result<unit> {
+    trials(|n| {
+        let code = "c_N"+int_text(n);
+        test.equal(constant_expression(Constant::Quoted("\"\""),code),"String::from("+code+")");
+        test.equal(constant_expression(Constant::Integer("int",n),code),code);
+        ok(())
+    })
+}
+
+fn test_constant_index() -> result<unit> {
+    trials(|n| {
+        test.equal(constant_index(Constant::Integer("int",n)),some(n));
+        test.equal(constant_index(Constant::Integer("u8",255)),some(255));
+        test.equal(constant_index(Constant::Integer("i8",n%128)),some(n%128));
+        test.equal(constant_index(Constant::Integer("i8",128+n%128)),none());
+        test.equal(constant_index(Constant::Integer("i64",1<<63)),none());
+        test.equal(constant_index(Constant::Flag(n%2==0)),none());
+        ok(())
+    })
+}
+
+fn test_constant_pattern() -> result<unit> {
+    trials(|n| {
+        let low = n%128;
+        test.equal(pattern_bound(["N"],0,|name| constant_pattern(Constant::Integer("int",n))),
+                   ok((1,"int",n)));
+        test.equal(pattern_bound(["N"],0,|name| constant_pattern(Constant::Integer("i8",low))),
+                   ok((1,"i8",128+low)));
+        test.equal(pattern_bound(["N"],0,|name| constant_pattern(Constant::Integer("i8",128+low))),
+                   ok((1,"i8",low)));
+        test.equal(pattern_bound(["N"],0,|name| constant_pattern(Constant::Integer("i64",1<<63))),
+                   ok((1,"i64",0)));
+        test.expect(is_err(pattern_bound(["N"],0,|name| constant_pattern(Constant::Flag(true)))),
+                    "a flag cannot terminate an integer range");
+        ok(())
+    })
+}
