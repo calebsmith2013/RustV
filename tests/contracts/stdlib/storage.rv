@@ -59,6 +59,30 @@ fn test_storage_contract() -> result<unit> {
 
 fn test_storage_byte_budgets() -> result<unit> {
     isolated_storage()?;
+    trials(|n| {
+        test.expect(storage.persistent(),"disk-backed budget");
+        let version_text = int_text(n);
+        let namespace = "disk"+version_text;
+        let key = "x"+text.repeat("k",63-text.byte_len(version_text))+version_text;
+        let prefix = "{\"version\":"+version_text+",\"data\":\"";
+        let cap = 32768-text.byte_len(prefix)-2;
+        let size = if n%32==0 { cap } else { 4+draw(n,0)%124 };
+        let body = text.repeat("🍵",size/4)+text.repeat("x",size%4);
+        let quoted = "\""+body+"\"";
+        storage.save_versioned(namespace,key,n,quoted)?;
+        test.equal(storage.keys(namespace)?,[key]);
+        test.equal(storage.load(namespace,key)?,some(prefix+body+"\"}"));
+        test.expect(is_err(storage.save(namespace,key+"a","new")),"oversized slot name");
+        if size==cap {
+            test.expect(is_err(storage.save_versioned(namespace,key,n,"\""+body+"x\"")),
+                "overlong versioned record");
+        }
+        let found = option_ok_or(storage.load_versioned(namespace,key,n)?,"version lost")?;
+        test.equal((found.version,found.data),(n,quoted));
+        test.expect(storage.remove(namespace,key)?,"remove bounded record");
+        test.equal(storage.keys(namespace)?,list<text>());
+        ok(())
+    })?;
     // Exercise full-size files once per run. The four keys cost four
     // bytes, so the last value gets four fewer bytes than the others.
     let app = text.repeat("a",64);
@@ -104,6 +128,7 @@ fn test_storage_replace_disk() -> result<unit> {
     let app = "shared-edits";
     storage.save(app,"label","coast")?;
     trials(|n| {
+        test.expect(storage.persistent(),"disk-backed writer");
         let key = "record";
         let raw = "{\"row\":"+int_text(n)+"}";
         let version = if n % 2 == 0 { 0 } else { MAX_INT };
@@ -162,7 +187,10 @@ fn test_storage_damaged_snapshots() -> result<unit> {
         fs.replace_text_preserving_mode(name,broken)?;
         let issue = "invalid saved data for " + app;
         test.equal(storage.load(app,"score"),err(issue));
+        test.expect(storage.persistent(),"disk-backed repair");
         test.equal(storage.save(app,"other","changed"),err(issue));
+        test.equal(storage.save_versioned(app,"other",n,"false"),err(issue));
+        test.equal(storage.backup(app),err(issue));
         test.equal(storage.remove(app,"score"),err(issue));
         test.equal(fs.read_text_bounded(name,text.byte_len(broken))?,broken);
 

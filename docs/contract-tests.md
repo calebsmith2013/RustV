@@ -5814,6 +5814,12 @@ and read it back in isolation. They reject duplicate application and slot
 names even when the second spelling uses a JSON escape. They check the
 specific parsing error and the error visible to callers restoring a session.
 
+Run `python3 tools/contracts.py stdlib.storage stdlib.storage_session stdlib.service --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Replay `0` to fill a versioned save to exactly 32 KiB and check that
+an extra byte leaves it intact. In memory, each input replaces a
+selected slot at capacity, frees it and uses the space for another
+key. The timer checks use a one-year limit of 31,536,000 seconds.
+
 The [session tests](../tests/contracts/stdlib/storage_session.rv) run
 separately in the same temporary storage mode that a game recording uses.
 Use this suite for larger trial counts. It checks scores, malformed and

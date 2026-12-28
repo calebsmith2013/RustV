@@ -18,7 +18,30 @@ fn test_service_limits() -> result<unit> {
     test.equal(service.install("", "entry", [], 1, 0), err("invalid timer interval"));
     test.expect(is_err(_validate(0, 31536001)), "interval");
     test.expect(is_err(_validate(31536001, 1)), "first");
-    ok(())
+    trials(|n| {
+        let end = 31536000;
+        let delay = n%(end+1);
+        let period = 1+draw(n,0)%end;
+        _validate(delay,period)?;
+        let issue = "invalid timer interval";
+        test.equal(_validate(end+1,period),err(issue));
+        test.equal(_validate(delay,end+1),err(issue));
+        let name = int_text(n);
+        let full = text.repeat("x",100-text.byte_len(name))+name;
+        let where_bad = draw(n,1)%100;
+        let invalid = "invalid SDK timer name";
+        // Both forms must fail before consulting a host directory.
+        for bad in [full+"x",full[..where_bad]+"."+full[where_bad+1..]] {
+            test.equal(service.install(bad,"entry",[],delay,period),err(invalid));
+            test.equal(service.install_on_login(bad,"entry",[],delay,period,[]),err(invalid));
+            test.equal(service.start(bad,"entry"),err(invalid));
+            test.equal(service.status(bad),err(invalid));
+            test.equal(service.remove(bad),err(invalid));
+            test.equal(service.serve(bad),err(invalid));
+            test.equal(service.install(bad,"entry",[],delay,0),err(issue));
+        }
+        ok(())
+    })
 }
 
 fn test_service_clock() -> result<unit> {
@@ -65,7 +88,27 @@ fn test_service_login() -> result<unit> {
     let apple = _login_file("demo", ["job", "a&b"], true)?;
     test.expect(text.starts_with(apple, _marker("demo", true)), "plist marker");
     test.expect(text.ends_with(apple, "<array><string>job</string><string>a&amp;b</string></array></dict></plist>\n"), "arguments");
-    ok(())
+    trials(|n| {
+        let name = "timer"+int_text(n);
+        let safe = "雪 "+name;
+        let args = ["job","",safe,"<25%>&"];
+        let file = _login_file(name,args,false)?;
+        test.equal(file,_marker(name,false)+"Type=Application\nName=RustV "+name+
+            " timer\nTerminal=false\nExec=\"job\" \"\" \""+safe+"\" \"<25%%>&\"\n");
+        let xml = _login_file(name,args,true)?;
+        test.expect(text.starts_with(xml,_marker(name,true)),"wrong login label");
+        test.expect(text.ends_with(xml,"<array><string>job</string><string></string><string>"+
+            safe+"</string><string>&lt;25%&gt;&amp;</string></array></dict></plist>\n"),"bad argument order");
+        let code = [0,31,127,128,159][draw(n,0)%5];
+        let mut invalid = safe;
+        text_push_codepoint(invalid,code);
+        test.expect(_control(code) && !_direct(invalid),"control passed validation");
+        for apple_mode in [false,true] {
+            test.expect(is_err(_argument(invalid,apple_mode)) &&
+                is_err(_login_file(name,[..args,invalid],apple_mode)),"partially quoted login command");
+        }
+        ok(())
+    })
 }
 
 fn test_service_invalid_names() -> result<unit> {

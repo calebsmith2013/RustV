@@ -614,6 +614,12 @@ Read the damaged file back after a backup, versioned write and removal.
 Check both 129 slots and a decoded 32,769-byte value, then replace the
 file with a 32,768-byte value to verify recovery on the same path.
 
+Run `python3 tools/contracts.py stdlib.storage stdlib.storage_session stdlib.service --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Include the version field and JSON punctuation in the 32 KiB save
+budget. Restore the original session keys after each draw so later
+attempts also start at capacity. Use invalid timer names with the
+service entry points to reject the requests before any installation.
+
 Run `python3 tools/contracts.py stdlib.storage stdlib.storage_session --stage 2 --cases 64 --seed 985101`
 and `python3 tests/contract_runner.py`. In `tools/contracts.py` keep both
 suites in separate processes. Their save mode depends on process-wide
