@@ -933,9 +933,10 @@ Rerun the original batch with more time before drawing conclusions. The
 batch still fails and the interrupted test contributes no coverage.
 
 The source identifier covers the relative paths and contents of those
-RustV files, the Unicode tables, the RustV tests and `tests/contracts/kernel_host.rs`. It
-includes uncommitted edits. It does not identify the compiler binary,
-generated SDK, Rust host code outside the test adapter or build flags.
+RustV files, the Unicode tables and the tests, including the
+[buffer adapter](../tests/contracts/kernel_host.rv). Uncommitted edits
+count. The identifier excludes the compiler binary, generated SDK and
+build flags.
 
 Run `python3 tools/contracts.py stdlib.git_exports --stage 2 --cases 128`
 to verify Gitbox export eligibility against a private local history. Before
@@ -4929,10 +4930,18 @@ and compare CRC-32 with the separate SDL implementation.
 
 Select **Kernels** in Test Lab to review these suites. Each test is a
 RustV slice function. The runner compiles the selected tests with
-`emit-sync --slices` and runs each case in its own process. A small
-[Rust adapter](../tests/contracts/kernel_host.rs) supplies bounded
-storage and reports the failing input. The tests need no display, audio
-device or firmware.
+`emit-sync --slices` and runs each case in its own process. The
+[native RustV adapter](../tests/contracts/kernel_host.rv) supplies fresh
+storage, checks both ends of each writable buffer and reports the failing
+input. A test can use byte, u32, f32 or f64 buffers. The workspace and
+diagnostic buffer have separate guards. The tests need no display,
+audio device or firmware.
+
+Run `python3 tools/contracts.py kernel.fields kernel.typed --stage 2 --from-input 0 --cases 513`
+to exercise all 513 byte input lengths, including an empty buffer and
+a partial last word. The [input generator](../tests/contracts/kernel_support.rv)
+writes the least significant byte first on every host. A short destination
+must remain unchanged.
 
 Run `python3 tools/contracts.py stdlib.uefi --stage 2 --cases 256 --seed 967973 --sdk-coverage --timeout 1200`.
 Compare a linked object with an archive containing unrelated members

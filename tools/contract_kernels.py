@@ -3,7 +3,7 @@
 import os
 from pathlib import Path
 import re
-import shutil
+import subprocess
 import tempfile
 from types import SimpleNamespace
 
@@ -152,7 +152,20 @@ def build(work, suites, stage, invoke, timeout, root, names, sdk, sites, rustc_f
     module.write_text(marked + marker + wrappers, encoding="utf-8")
     table = declarations((name for suite in suites for name in suite["cases"]), root)
     (work / "cases.rs").write_text(table, encoding="utf-8")
-    shutil.copyfile(root / TESTS / "kernel_host.rs", work / "kernel_host.rs")
+    # Lower the frozen host for the build machine. Target flags belong to
+    # rustc below. Measured SDKs carry the project importer next to the
+    # driver, while a command SDK can use the independent native builder.
+    source = root / TESTS / "kernel_host.rv"
+    native = sdk / ("rustv-native.exe" if os.name == "nt" else "rustv-native")
+    lower = [native, source] if native.is_file() else [driver, "project", "lower", source]
+    try:
+        host = subprocess.run(lower, cwd=work, env=contract_coverage.worker_environment(env, timed=True),
+                              capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return f"Kernel adapter translation timed out after {timeout}s"
+    if host.returncode or not host.stdout:
+        return host.stderr[-4096:].decode("utf-8", "replace") or f"Kernel adapter translation failed (exit {host.returncode})"
+    (work / "kernel_host.rs").write_bytes(host.stdout)
     command = ["rustc", *rustc_flags, "--edition=2021", "-C", "overflow-checks=yes", "-C", "opt-level=1",
                "-C", "debug-assertions=yes", "kernel_host.rs",
                "-o", work / ("checks.exe" if os.name == "nt" else "checks")]

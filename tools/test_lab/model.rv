@@ -357,7 +357,7 @@ fn manifest_path(text name) -> bool {
     if list_len(parts) == 3 && parts[0] == "tools" && parts[1] == "native" {
         return text.ends_with(name,".rv");
     }
-    // Reports from before the command bindings moved keep the old label.
+    // Read older reports that name the Rust kernel adapter or command bindings.
     if name == "tests/contracts/kernel_host.rs" || name == "stdlib/modules/bindings.list" ||
        name == "stdlib/modules/command/bindings.list" { return true; }
     if parts[0] == "core" && text.ends_with(name,".bin") { return true; }

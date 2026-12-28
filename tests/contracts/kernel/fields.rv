@@ -1,6 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use native;
 
+// Check all input lengths via --from-input 0 --cases 513. Read each
+// byte by its absolute position rather than filling a second buffer.
+export fn test_kernel_input_bytes(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let size = n%513;
+    if native.length(data) != size || !native.contains_range(512,0,size) {
+        return violation(report,b"input length");
+    }
+    for i in 0..size {
+        let expected = (_draw(n,i/8)>>(8*(i%8)))&255;
+        if native.u8(data,i) != expected {
+            return violation(report,b"input byte order");
+        }
+    }
+    if size > 0 {
+        let short = native.region(out,0,size-1);
+        if contract_input(n,short) != ~0 || !guard(out,0) {
+            return violation(report,b"short input buffer");
+        }
+    }
+    let exact = native.region(out,0,size);
+    if contract_input(n,exact) != size || !guard(out,size) {
+        return violation(report,b"input tail");
+    }
+    return 0;
+}
+
 export fn test_kernel_record_offsets(int n, native.View data, native.Buffer out,
     native.Buffer work, native.Buffer report) -> int {
     let limit = native.length(data);

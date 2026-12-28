@@ -1523,7 +1523,7 @@ the RustV output against the runner's trial sequence and replay values
 above the JavaScript safe integer limit.
 
 `--from-draw INDEX` sets `RUSTV_FROM_DRAW` in the RustV harness and
-`tests/contracts/kernel_host.rs`. Presence skips the fixed inputs, even
+`tests/contracts/kernel_host.rv`. Presence skips the fixed inputs, even
 at index 0. Keep the seed and first draw as separate decimal strings
 through `tools/test_lab`. Check the last draw before adding offsets.
 `contract_coverage.trial_environment` clears inherited draw and replay
@@ -2006,7 +2006,7 @@ also links `core/random/random_draw.rv`. For independent decoder checks see
 
 Run `python3 tools/contracts.py kernel.zstd_literals --stage 2 --from-input 0 --cases 256 --sdk-coverage --timeout 1200`.
 Keep the `test_kernel_zstd_` prefix for the larger arena supplied by
-`tests/contracts/kernel_host.rs`. Check the declared decoder size before
+`tests/contracts/kernel_host.rv`. Check the declared decoder size before
 using internal tables. The single-bit reference in
 `tests/contracts/kernel/zstd_literals.rv` constructs the end marker
 separately from the payload. Check raw copies and runs on both sides
@@ -2164,7 +2164,7 @@ and runs 300,000 rounds. Keep the SDK test of the full optimizer as well.
 Run `python3 tools/contracts.py kernel.delivery kernel.work kernel.mailbox --seed 3574611 --cases 1024`
 for deadline and message ordering. A late signal stays pending after a
 timeout. The 64-slot test gets 5,160 bytes plus a checked 16-byte tail
-from `tests/contracts/kernel_host.rs`, even at the maximum clock tick.
+from `tests/contracts/kernel_host.rv`, even at the maximum clock tick.
 
 Keep this scan independent of Make and the public registry. The two
 functions in `core/music/notes.rv` have distinct music and kernel probes but
@@ -2343,12 +2343,23 @@ Laying out thousands of SDK entries on every filter change made large
 reports slow. The browser regression checks the partial final page,
 a hidden SDK match from a direct-source lookup, and mobile widths.
 
-`tests/contracts/kernel_host.rs` gives each input fresh storage. Export
+`tools/contract_kernels.py` lowers the frozen `tests/contracts/kernel_host.rv`
+with the native builder when installed, or the selected driver's project
+importer. Keep cross-target flags on the final compilation. Check both
+guard regions on byte, word, float, workspace and report slices, and
+reject a report length above 256 before indexing. The guard fixture
+runs both signatures, including empty output and overlong diagnostics,
+through `python3 tests/contract_runner.py`. The slice generator
+in `tests/contracts/kernel_support.rv` fills bytes from the same indexed
+draws on both byte orders. Check every length with
+`python3 tools/contracts.py kernel.fields kernel.typed --stage 2 --from-input 0 --cases 513`.
+
+`tests/contracts/kernel_host.rv` gives each input fresh storage. Export
 `test_kernel_*` for byte slices or `test_kernel_typed_*` for typed arrays.
 Return zero on success or the byte count from `violation` on failure.
 `kernel.serial_editor` compares `core/native/native_input.rv` with two stacks of
 scalar IDs. Keep the 4,120-byte capacity test on the larger slice in
-`tests/contracts/kernel_host.rs` so the over-limit region is representable.
+`tests/contracts/kernel_host.rv` so the over-limit region is representable.
 Run `python3 tools/contracts.py kernel.serial kernel.serial_editor --stage 2 --seed 91288 --cases 1024`.
 Run `python3 tools/contracts.py kernel.events kernel.controls --stage 2 --seed 82795 --cases 1024`.
 On SDL upgrades compare the category bytes with `SDL_GetEventCategory`
@@ -4137,7 +4148,7 @@ The driver starts a case without arguments. Its copies inherit
 body and site markers out of their stderr in the measured SDK.
 `tests/contracts/runtime_probes.rv` supplies both hooks, and
 `tests/contract_runner.py` checks the same code with and without
-the inherited case. The slice adapter in `tests/contracts/kernel_host.rs`
+the inherited case. The slice adapter in `tests/contracts/kernel_host.rv`
 records its own calls, all inside trials.
 
 For the [audio checks](../docs/contract-tests.md#check-wav-headers)

@@ -5,6 +5,24 @@ export fn contract_draw(int seed, int index) -> int {
     return _draw(seed, index);
 }
 
+// Produce the deterministic byte stream for slice contracts, one indexed
+// draw per eight bytes. The first byte is always the least significant,
+// including on a big-endian machine. Reject a short buffer before writing.
+export fn contract_input(int input, native.Buffer target) -> int {
+    let size = input%513;
+    if size > native.capacity(target) { return ~0; }
+    let mut pos = 0;
+    while pos < size {
+        let word = _draw(input,pos/8);
+        let count = if size-pos < 8 { size-pos } else { 8 };
+        for byte in 0..count {
+            native.put_u8(target,pos+byte,(word>>(byte*8))&255);
+        }
+        pos += count;
+    }
+    return size;
+}
+
 fn violation(native.Buffer report, native.View message) -> int {
     let size = native.length(message);
     if size == 0 || !native.copy(report, 0, message, 0, size) { return ~0; }

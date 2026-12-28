@@ -302,7 +302,7 @@ for suite_name, required in {
     "stdlib.tree_walk": {"core/fs/tree_walk.rv", "tests/contracts/tree_host.rv"},
     "stdlib.arduino_settings": {"core/arduino/avr_settings.rv"},
     "lantern.clock": {"core/lantern/lantern_clock.rv"},
-    "kernel.zstandard": {"core/compression/zstd_frame.rv", "tests/contracts/kernel_host.rs"},
+    "kernel.zstandard": {"core/compression/zstd_frame.rv", "tests/contracts/kernel_host.rv"},
     "kernel.records": {"tests/contracts/packed_kernel.rv", "tests/contracts/packed_reference.rv"},
 }.items():
     assert required <= inputs_by_suite[suite_name], required - inputs_by_suite[suite_name]
@@ -2145,7 +2145,7 @@ fn test_fixed() -> bool { "trials(" != "" }
     for relative in ("core/bytes/bytes.rv", "core/unicode/unicode_forms.bin", "core/url/url_idna.bin", "core/url/url_mappings.bin",
                      "core/lantern/lantern_grid.rv", "stdlib/sdl/src/unicode.rv",
                      "stdlib/modules/bindings.list",
-                     "tests/contracts/kernel_host.rs",
+                     "tests/contracts/kernel_host.rv",
                      *(path.as_posix() for path in generator), suite["source"]):
         file = first / relative
         original = file.read_bytes()
@@ -2206,7 +2206,7 @@ fn test_fixed() -> bool { "trials(" != "" }
     body = output.read_text(encoding="utf-8").split("pub fn rv_len(", 1)[1].split("\n}", 1)[0]
     assert "424242" in body
     assert "424242" not in (frozen / "core/bytes/bytes.rv").read_text(encoding="utf-8")
-    for entry in ("tests/contracts/kernel_host.rs", "core/native/native_fields.rv", "core/random/random_draw.rv",
+    for entry in ("tests/contracts/kernel_host.rv", "core/native/native_fields.rv", "core/random/random_draw.rv",
                   "tests/contracts/kernel/boot.rv", "core/lantern/light_pass.rv", "core/lantern/lantern_grid.rv",
                   "core/lantern/texture_pixel.rv", "tests/contracts/lantern/routes.rv"):
         assert (frozen / entry).read_bytes() == (ROOT / entry).read_bytes()
@@ -2558,6 +2558,14 @@ export fn test_kernel_probe(int n, native.View data, native.Buffer out,
         if command[0] == "rustc":
             assert command[1] == "--target=probe"
             command = [command[0], *command[2:]]
+            # Check the guard detector against intentional changes on each
+            # side. The test belongs to the translated host, outside the ABI.
+            guards = directory / ("guards.exe" if os.name == "nt" else "guards")
+            subprocess.run(["rustc", "--edition=2021", "--test", "kernel_host.rs", "-o", guards],
+                           cwd=directory, env=env, check=True, timeout=timeout)
+            checked = subprocess.run([guards, "--exact", "test_guard_positions"], cwd=directory,
+                                     env=env, check=True, timeout=timeout, capture_output=True)
+            assert b"1 passed" in checked.stdout
         else:
             assert "--target=probe" not in command
         if command[-1] == "test_kernel_probe":

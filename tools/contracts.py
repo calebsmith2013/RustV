@@ -401,7 +401,6 @@ def snapshot_files(root):
     yield root / "bootstrap/native_builder.rs"
     yield from (root / "tests/contracts").rglob("*.rv")
     yield root / "stdlib/modules/bindings.list"
-    yield root / "tests/contracts/kernel_host.rs"
 
 
 def source_manifest(root):
@@ -604,7 +603,7 @@ def suite_sources(root, name, calls, owners):
         if stem in HOST_MODULES:
             paths.add("tests/contracts/" + HOST_MODULES[stem])
     if name.startswith("kernel."):
-        paths.update(("tests/contracts/kernel_support.rv", "tests/contracts/kernel_host.rs",
+        paths.update(("tests/contracts/kernel_support.rv", "tests/contracts/kernel_host.rv",
                       "core/random/random_draw.rv"))
     if name in ("kernel.records", "language.packed"):
         paths.update(("tests/contracts/packed_fixture.rv", "tests/contracts/packed_reference.rv"))

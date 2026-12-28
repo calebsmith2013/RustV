@@ -1,0 +1,214 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Slice ABI adapter. The properties, checks and pseudo-random draws live in RustV.
+#![forbid(unsafe_code)]
+use std::{env, panic, process};
+
+// The slice adapter has no SDK. Satisfy the generated coverage hook
+// locally. Kernels only run between the trial start and end markers.
+extern crate self as rustv_std;
+pub mod prelude {
+    pub mod contract_probes {
+        use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
+
+        fn first_hit(&AtomicU8 seen) -> bool {
+            seen.load(Relaxed) != 2 && seen.swap(2, Relaxed) != 2
+        }
+
+        pub fn site(&AtomicU8 seen, &str label) {
+            if first_hit(seen) {
+                eprintln!("RustV SDK site 2 {label}");
+            }
+        }
+
+        pub fn body(&AtomicU8 seen, &str label) {
+            if first_hit(seen) {
+                eprintln!("{label}");
+            }
+        }
+    }
+}
+
+include!("kernel.rs");
+#[derive(Clone, Copy)]
+enum Case {
+    Bytes(fn(int, &[u8], &mut [u8], &mut [u8], &mut [u8]) -> int),
+    Arrays(fn(int, &mut [u32], &mut [f32], &mut [f64], &mut [u8], &mut [u8]) -> int),
+}
+include!("cases.rs");
+
+// Keep all slices, including typed arrays and the error channel, inside
+// independent guards. Arrays retain their original 256 zeroed float cells.
+const PAD: usize = 16;
+const LENGTH: usize = 4096;
+const CELLS: usize = 256;
+const MESSAGE: usize = 256;
+
+/// Exclude both sentinels from the slice passed to the generated ABI.
+fn interior<T>(&mut [T] storage) -> &mut [T] {
+    let end = storage.len() - PAD;
+    &mut storage[PAD..end]
+}
+
+/// Test the full sentinel at both ends, including padding next to a zero-length slice.
+fn guards<T: Copy + PartialEq>(&[T] storage, T marker) -> bool {
+    storage.len() >= 2 * PAD &&
+        storage[..PAD] == [marker; PAD] && storage[storage.len() - PAD..] == [marker; PAD]
+}
+
+// This test uses deliberately changed sentinel values to check the host
+// adapter independently of a generated kernel's successful return value.
+#[test]
+fn test_guard_positions() {
+    let mut storage = [0xa5u8; PAD + CELLS + PAD];
+    interior(&mut storage).fill(0);
+    assert!(guards(&storage, 0xa5));
+    for i in 0..PAD {
+        for edge in [i, storage.len()-1-i] {
+            storage[edge] = 0;
+            assert!(!guards(&storage, 0xa5));
+            storage[edge] = 0xa5;
+        }
+    }
+    assert!(guards(&[7u32; PAD * 2], 7));
+    assert!(!guards(&[7u32; PAD * 2 - 1], 7));
+    let mut floats = [-7.0f64; PAD + 1 + PAD];
+    interior(&mut floats)[0] = 0.0;
+    assert!(guards(&floats, -7.0));
+    floats[PAD+1] = 0.0;
+    assert!(!guards(&floats, -7.0));
+
+    // Exercise both ABIs even if the selected kernel suite uses only
+    // byte slices. Zero-length output must expose neither sentinel.
+    let bytes = Case::Bytes(|_, data, out, work, report| {
+        assert!(data.is_empty() && out.is_empty());
+        assert_eq!(work, [0xa5; LENGTH]);
+        assert_eq!(report, [0; MESSAGE]);
+        0
+    });
+    assert!(trial(bytes,0,0).is_ok());
+    let typed = Case::Arrays(|_, words, singles, doubles, work, report| {
+        assert_eq!(words, [0xa5a5a5a5; CELLS]);
+        assert_eq!(singles, [0.0; CELLS]);
+        assert_eq!(doubles, [0.0; CELLS]);
+        words[CELLS-1] = 0;
+        singles[0] = 1.0;
+        doubles[CELLS-1] = 2.0;
+        work[LENGTH-1] = 0;
+        report[0] = b'X';
+        1
+    });
+    assert_eq!(trial(typed,1,0).unwrap_err(),"X");
+    let over = Case::Bytes(|_, _, _, _, _| MESSAGE as int + 1);
+    assert_eq!(trial(over,0,1).unwrap_err(),"invalid failure message length");
+}
+
+// Reset the entire workspace for every input. Only the byte ABI needs a
+// variable-sized allocation. Validate the bounds before decoding any error.
+fn trial(Case case, int input, usize capacity) -> result<(), text> {
+    let mut diagnostics = [0xa5; PAD + MESSAGE + PAD];
+    let report = interior(&mut diagnostics);
+    report.fill(0);
+    let mut work = [0xa5; PAD + LENGTH + PAD];
+    let scratch = interior(&mut work);
+    let length = match case {
+        Case::Bytes(run) => {
+            let mut data = [0xa5; PAD + 512 + PAD];
+            let source = interior(&mut data);
+            let size = rustv::rv_contract_input(input,source);
+            if size != input%513 || !guards(&data,0xa5) {
+                return err("invalid kernel test input".into());
+            }
+            let mut output = vec![0xa5; PAD + capacity + PAD];
+            let count = run(input,&data[PAD..PAD+size as usize],interior(&mut output),scratch,report);
+            if !guards(&output,0xa5) { return err("kernel modified output guards".into()); }
+            count
+        }
+        Case::Arrays(run) => {
+            let mut words = [0xa5a5a5a5; PAD + CELLS + PAD];
+            let mut singles = [-7.0; PAD + CELLS + PAD];
+            let mut doubles = [-7.0; PAD + CELLS + PAD];
+            interior(&mut singles).fill(0.0);
+            interior(&mut doubles).fill(0.0);
+            let count = run(input,interior(&mut words),interior(&mut singles),
+                interior(&mut doubles),scratch,report);
+            if !guards(&words,0xa5a5a5a5) || !guards(&singles,-7.0) || !guards(&doubles,-7.0) {
+                return err("kernel modified typed array guards".into());
+            }
+            count
+        }
+    };
+    if !guards(&work,0xa5) || !guards(&diagnostics,0xa5) {
+        return err("kernel modified workspace or report guards".into());
+    }
+    if length > MESSAGE as int { return err("invalid failure message length".into()); }
+    if length > 0 {
+        return err(String::from_utf8_lossy(&diagnostics[PAD..PAD+length as usize]).into_owned());
+    }
+    ok(())
+}
+
+// Preserve the ordinary trial and replay protocol in a slice-only executable.
+fn main() {
+    let name = env::args().nth(1).expect("missing test name");
+    let (_, case) = CASES
+        .iter()
+        .find(|(n, _)| *n == name)
+        .expect("unknown kernel test");
+    let seed: int = env::var("RUSTV_SEED").unwrap().parse().unwrap();
+    let count: int = env::var("RUSTV_CASES").unwrap().parse().unwrap();
+    // Fixed workspace limits. Only two edge cases need large literals.
+    let capacity = match name.as_str() {
+        "test_kernel_editor_capacity" => 4120 + 16, // largest editor and untouched tail
+        "test_kernel_delivery_capacity" => 40 + 80 * 64 + 16, // full work queue and untouched tail
+        case if case.starts_with("test_kernel_virtio_") => 36864 + 256, // two ring spans and eight sectors
+        case if case.starts_with("test_kernel_photo_") => 32768, // prefix groups and JPEG planes
+        case if case.starts_with("test_kernel_png_") => 8192, // inflate tables, filtered rows and guards
+        case if case.starts_with("test_kernel_pages_") => 1 << 20, // private EFI tables
+        case if case.starts_with("test_kernel_zstd_") => 9 * 131072, // codec buffers with gaps
+        "test_kernel_snappy_long_literals" => 3 * (65538 + 32),
+        case if case.starts_with("test_kernel_snappy_") => 131072, // table, output and input
+        _ => 4096,
+    };
+    let run = |n| {
+        eprintln!("RustV trial {n}");
+        let capacity = if name == "test_kernel_snappy_long_literals" && n < 2 {
+            3 * (16777217 + 32)
+        } else {
+            capacity
+        };
+        if let err(error) = trial(*case, n, capacity) {
+            panic!("{error}");
+        }
+    };
+    let status = panic::catch_unwind(|| {
+        if let ok(input) = env::var("RUSTV_REPLAY") {
+            run(input.parse().unwrap());
+        } else if let ok(start) = env::var("RUSTV_FROM_INPUT") {
+            let first = start.parse::<int>().unwrap();
+            assert!((1..=100000).contains(&count) && count - 1 <= u64::MAX - first);
+            for i in 0..count {
+                run(first + i);
+            }
+        } else {
+            let first = if let ok(start) = env::var("RUSTV_FROM_DRAW") {
+                start.parse::<int>().unwrap()
+            } else {
+                for &n in EDGES {
+                    run(n);
+                }
+                0
+            };
+            assert!((1..=100000).contains(&count) && count - 1 <= u64::MAX - first);
+            for i in 0..count {
+                run(rustv::rv_contract_draw(seed, first + i));
+            }
+        }
+    });
+    if is_err(status) {
+        eprintln!("FAILED  {name}");
+        process::exit(1);
+    }
+    eprintln!("RustV trials done");
+    eprintln!("ok  {name}");
+}
