@@ -1359,7 +1359,10 @@ caller didn't request. Keep the 784 KiB encoded limit aligned with
 `web/runtime/saves.rv`. Compare decoded application and slot names before insertion. The browser used to keep the last duplicate. `tests/browser/game_storage.cjs` now checks that a malformed refresh leaves the last good state intact and an ambiguous initial save is never overwritten. Only `backup` needs live storage. `pack_versioned`
 builds a one-record download from the checked envelope. The editor's
 `playground/wasm/bridge.rv` and the compiled worker both use the native
-RustV adapter. Test with `python3 tools/contracts.py stdlib.storage stdlib.storage_session --stage 2`.
+RustV adapter. Both the disk recovery and session limit checks generate
+independently replayable duplicate names. Keep the full-size boundaries
+outside the trial loop. Run `python3 tools/contracts.py stdlib.storage stdlib.storage_session --stage 2`
+and `build/contracts/test-lab --verify-catalog` to check the review links.
 
 Print Studio previews a file before replacing in-memory edits. Reuse its
 local recovery token, never a token from the download. Recompute conflicts

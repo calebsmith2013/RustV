@@ -156,26 +156,33 @@ fn test_storage_damaged_snapshots() -> result<unit> {
     })
 }
 
-// Read a consistent disk snapshot, then inspect it after a later write.
+// Read a consistent disk snapshot, inspect it after a later write, then
+// leave the file usable for the next independently replayable input.
 fn test_storage_disk_backup() -> result<unit> {
     isolated_storage()?;
     let app = "trial-backup";
-    let data = "{\"count\":18446744073709551615}";
-    storage.save_versioned(app,"run",3,data)?;
-    let raw = storage.backup(app)?;
-    test.equal(raw,storage.pack_versioned(app,"run",3,data)?);
-    storage.save_versioned(app,"run",4,"false")?;
-    let old = option_ok_or(storage.backup_versioned(raw,app,"run",3)?,"backup record")?;
-    test.equal((old.version,old.data),(3,data));
-    test.expect(!storage.replace_versioned(app,"run",some(old),4,"true")?,"stale backup");
-    let next = storage.backup(app)?;
-    test.equal(storage.backup_keys(next,app)?,["run"]);
-    test.equal(storage.backup_value(next,app,"run")?,storage.load(app,"run")?);
     let root = option_ok_or(env.get("RUSTV_CONTRACT_STORAGE"),"test directory")?;
     let file = fs.checked_join(path(root),"rustv-saves/app-trial-backup.json")?;
-    let broken = "{\"run\":\"one\",\"r\\u0075n\":\"two\"}";
-    fs.replace_text_preserving_mode(file,broken)?;
-    test.expect(is_err(storage.backup(app)) && is_err(storage.save(app,"run","new")),"duplicate disk slot");
-    test.equal(fs.read_text_bounded(file,text.byte_len(broken))?,broken);
-    ok(())
+    trials(|n| {
+        let key = "run"+int_text(n%1024);
+        let version = 1+n%1024;
+        let data = "{\"count\":"+int_text(n)+"}";
+        storage.save_versioned(app,key,version,data)?;
+        let raw = storage.backup(app)?;
+        test.equal(raw,storage.pack_versioned(app,key,version,data)?);
+        storage.save_versioned(app,key,version+1,"false")?;
+        let old = option_ok_or(storage.backup_versioned(raw,app,key,version)?,"backup record")?;
+        test.equal((old.version,old.data),(version,data));
+        test.expect(!storage.replace_versioned(app,key,some(old),version+1,"true")?,"stale backup");
+        let next = storage.backup(app)?;
+        test.equal(storage.backup_keys(next,app)?,[key]);
+        test.equal(storage.backup_value(next,app,key)?,storage.load(app,key)?);
+        let alias = "r\\u0075n"+int_text(n%1024);
+        let broken = "{\""+key+"\":\"one\",\""+alias+"\":\"two\"}";
+        fs.replace_text_preserving_mode(file,broken)?;
+        test.expect(is_err(storage.backup(app)) && is_err(storage.save(app,key,"new")),"duplicate disk slot");
+        test.equal(fs.read_text_bounded(file,text.byte_len(broken))?,broken);
+        fs.replace_text_preserving_mode(file,"{}")?;
+        ok(())
+    })
 }

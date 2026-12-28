@@ -266,6 +266,21 @@ fn test_storage_backup_limits() -> result<unit> {
     let boundary = before+text.repeat(" ",802816-text.byte_len(before));
     test.equal(storage.backup_keys(boundary,app)?,["slot"]);
     test.expect(is_err(storage.backup_keys(boundary+" ",app)),"encoded size");
-    test.equal(storage.backup(app)?,before);
-    ok(())
+    // Generate two spellings for the same valid slot and a malformed
+    // fragment. Keep the large fixed byte boundaries outside this loop.
+    trials(|n| {
+        let suffix = int_text(n);
+        let slot = "key"+suffix;
+        let alias = "\\u006bey"+suffix;
+        let raw = "{\"desk\":{\""+slot+"\":\"one\",\""+alias+"\":\"two\"}}";
+        test.expect(is_err(storage.backup_keys(raw,app)),"ambiguous slot names");
+        test.expect(is_err(storage.backup_value(raw,app,slot)),"ambiguous slot lookup");
+        let extra = ["null","0","false","[]","{}"][n%5];
+        test.expect(is_err(storage.pack_versioned(app,slot,1,suffix+" "+extra)),"extra JSON fragment");
+        let valid = storage.pack_versioned(app,slot,1,suffix)?;
+        test.equal(storage.backup_keys(valid,app)?,[slot]);
+        test.expect(is_some(storage.backup_value(valid,app,slot)?),"missing packed record");
+        test.equal(storage.backup(app)?,before);
+        ok(())
+    })
 }
