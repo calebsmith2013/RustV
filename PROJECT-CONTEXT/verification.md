@@ -1412,6 +1412,12 @@ revision-only comparison fails. `test_webapp_client_boundaries` exercises
 both sides of the 80-byte limit after escaping. The service header case
 uses a loopback listener, while rejected origins require no resolution.
 
+Run `python3 tools/contracts.py stdlib.datagrid_edits stdlib.ui_view --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_grid_drafts` keep one header and four visible rows. Derive the
+largest first row from the total minus four before adding the window
+height. In `test_ui_view_enable`, shift the two buttons and the viewport
+together so the same pointer coordinate targets both controls.
+
 Run `python3 tools/contracts.py stdlib.datagrid stdlib.json --stage 2 --cases 2048 --seed 18446744073709551615`
 for virtual rows and table events. Keep row counts independent of
 allocation. A one-row view may end at the maximum coordinate. Only its

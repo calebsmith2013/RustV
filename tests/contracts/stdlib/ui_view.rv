@@ -15,9 +15,9 @@ fn pane_axis(ui.View view, text name, bool across) -> result<int> {
 }
 
 fn test_ui_grip_geometry_and_capture() -> result<unit> {
-    let model = forms.create(list<forms.Field>())?;
-    let panel = ui.panel(model,list<ui.Control>())?;
     trials(|n| {
+        let model = forms.create(list<forms.Field>())?;
+        let panel = ui.panel(model,list<ui.Control>())?;
         let across = n & 1 != 0;
         let span = 24 + draw(n,1) % 97;
         let limit = 1 + draw(n,2) % 2048;
@@ -200,15 +200,8 @@ fn test_ui_clipped_slider_insets() -> result<unit> {
 }
 
 fn test_ui_pane_capacity_and_minimum_size() -> result<unit> {
-    let panel = ui.panel(forms.create([])?,[])?;
-    let mut panes = [for i in 0..128 {
-        ui.Pane(int_text(i),"",l.Rect(i,0,1,1),l.Size(1,1),list<text>())
-    }];
-    let full = ui.view(panel,panes)?;
-    test.equal(pane_window(full,"127")?,l.Rect(0,0,1,1));
-    push(panes,ui.Pane("extra","",l.Rect(128,0,1,1),l.Size(1,1),[]));
-    test.expect(is_err(ui.view(panel,panes)),"more than 128 panes");
     trials(|n| {
+        let panel = ui.panel(forms.create([])?,[])?;
         let width = 1 + n%50;
         let height = 1 + draw(n,1)%50;
         let r = l.Rect(MAX_INT-width,MAX_INT-height,width,height);
@@ -234,20 +227,31 @@ fn test_ui_pane_capacity_and_minimum_size() -> result<unit> {
         test.expect(is_err(ui.view(panel,[other,overlap])),"overlapping siblings");
         test.expect(is_err(ui.view(panel,[other,other])),"duplicate names");
         ok(())
-    })
+    })?;
+    let panel = ui.panel(forms.create([])?,[])?;
+    let mut panes = [for i in 0..128 {
+        ui.Pane(int_text(i),"",l.Rect(i,0,1,1),l.Size(1,1),list<text>())
+    }];
+    let full = ui.view(panel,panes)?;
+    test.equal(pane_window(full,"127")?,l.Rect(0,0,1,1));
+    push(panes,ui.Pane("extra","",l.Rect(128,0,1,1),l.Size(1,1),[]));
+    test.expect(is_err(ui.view(panel,panes)),"more than 128 panes");
+    ok(())
 }
 
 // Turning off a scrolled button should not move the pane or transfer the
 // release to a second control behind the disabled one.
 fn test_ui_view_enable() -> result<unit> {
-    let rect = l.Rect(10,62,52,20);
-    let form = forms.create(list<forms.Field>())?;
-    let items = [ui.button("a","A",rect),ui.button("b","B",rect)];
-    let pane = ui.Pane("body","",l.Rect(0,0,100,60),l.Size(100,140),["a","b"]);
-    let view = ui.view_move(ui.view(ui.panel(form,items)?,[pane])?,"body",0,50)?;
-    let offset = pane_window(view,"body")?;
-    test.expect(is_err(ui.view_enable(view,"missing",false)),"unknown name");
     trials(|n| {
+        let shift = 1 + draw(n,3) % 80;
+        let rect = l.Rect(10,12 + shift,52,20);
+        let form = forms.create(list<forms.Field>())?;
+        let items = [ui.button("a","A",rect),ui.button("b","B",rect)];
+        let pane = ui.Pane("body","",l.Rect(0,0,100,60),l.Size(100,140),["a","b"]);
+        let view = ui.view_move(ui.view(ui.panel(form,items)?,[pane])?,"body",0,shift)?;
+        let offset = pane_window(view,"body")?;
+        test.equal(offset.y,shift);
+        test.expect(is_err(ui.view_enable(view,"missing",false)),"unknown name");
         let x = 10 + draw(n,1)%52;
         let y = 12 + draw(n,2)%20;
         let down = ui.pointer(x,y,true,true,false);

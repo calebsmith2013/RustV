@@ -11,6 +11,54 @@ fn edit_fixture(int count) -> result<d.Grid> {
 }
 
 fn test_grid_drafts() -> result<unit> {
+    trials(|n| {
+        let g = edit_fixture(MAX_INT)?;
+        let order = d.Sort(n % 2, n & 2 != 0);
+        let sorted = d.sort(g, some(order))?;
+        let id = "0:雪:" + int_text(n);
+        let other = "1:" + id;
+        let value = "new:" + int_text(n);
+        let empty = d.edits(g, 2)?;
+        let one = d.revise(empty, id, 1, "old", value, none())?;
+        let two = d.revise(one, other, 0, "", "side", none())?;
+        let main = option_ok_or(d.draft(one, id, 1), "missing primary draft")?;
+        let side = option_ok_or(d.draft(two, other, 0), "missing secondary draft")?;
+        test.equal((main.row, main.column, main.original), (id, 1, "old"));
+        test.equal((main.value, main.issue, main.revision), (value, none(), 1));
+        test.equal((side.row, side.column, side.original), (other, 0, ""));
+        test.equal((side.value, side.issue, side.revision), ("side", none(), 2));
+        test.equal(d.drafts(two), [side, main]);
+        test.equal(d.draft(two, id, 1), some(main));
+        test.equal(d.draft(two, other, 1), none());
+        test.equal(d.draft(two, id, MAX_INT), none());
+        let index = if n == MAX_INT { MAX_INT - 1 } else { n };
+        let active = d.resume_edit(sorted, two, main, index, id)?;
+        test.equal(d.active(active), some(d.Cell(index, 1)));
+        test.expect(is_some(d.bounds(active, d.Cell(index, 1))), "unreachable draft");
+        test.equal(d.sorting(active), some(order));
+        test.expect(d.focused(active), "resumed draft lost focus");
+        let moved = d.offset(active, n);
+        let top = if n > MAX_INT - 4 { MAX_INT - 4 } else { n };
+        test.equal((d.window(moved).first, d.window(moved).end), (top, top + 4));
+        test.equal(d.active(moved), some(d.Cell(index, 1)));
+        test.expect(is_err(d.resume_edit(sorted, two, main, MAX_INT, id)), "past last row");
+        test.expect(is_err(d.resume_edit(sorted, two, main, index, other)), "wrong key");
+        // A second editor can reuse this revision with a different
+        // value. Its draft cannot cancel, resume or publish ours.
+        let foreign = d.revise(empty, id, 1, "old", value + "!", none())?;
+        let forged = option_ok_or(d.draft(foreign, id, 1), "missing foreign draft")?;
+        test.equal(forged.revision, main.revision);
+        test.equal(d.cancel_edit(two, forged), two);
+        test.equal(d.commit_edit(two, forged, id, "old")?, (two, none()));
+        test.expect(is_err(d.resume_edit(sorted, two, forged, index, id)), "modified draft");
+        let (after, change) = d.commit_edit(two, main, id, "old")?;
+        test.equal(change, some(main));
+        test.equal(d.drafts(after), [side]);
+        test.equal(d.commit_edit(after, main, id, value)?, (after, none()));
+        test.equal(d.drafts(d.cancel_edit(after, side)), list<d.Draft>());
+        test.equal(d.drafts(two), [side, main]);
+        ok(())
+    })?;
     let g = edit_fixture(~0)?;
     let base = d.edits(g, 2)?;
     let bad = d.revise(base, "a:b", 1, "1", "-5", some("Use positive levels"))?;
@@ -38,51 +86,12 @@ fn test_grid_drafts() -> result<unit> {
     test.equal(write, some(ready));
     test.equal(d.commit_edit(next, ready, "a:b", "5")?, (next, none()));
     test.expect(is_err(d.resume_edit(away, next, ready, 2, "a:b")), "already closed");
-    trials(|n| {
-        let id = "0:雪:" + int_text(n);
-        let other = "1:" + id;
-        let value = "new:" + int_text(n);
-        let empty = d.edits(g, 2)?;
-        let one = d.revise(empty, id, 1, "old", value, none())?;
-        let two = d.revise(one, other, 0, "", "side", none())?;
-        let main = option_ok_or(d.draft(one, id, 1), "missing primary draft")?;
-        let side = option_ok_or(d.draft(two, other, 0), "missing secondary draft")?;
-        test.equal((main.row, main.column, main.original), (id, 1, "old"));
-        test.equal((main.value, main.issue, main.revision), (value, none(), 1));
-        test.equal((side.row, side.column, side.original), (other, 0, ""));
-        test.equal((side.value, side.issue, side.revision), ("side", none(), 2));
-        test.equal(d.drafts(two), [side, main]);
-        test.equal(d.draft(two, id, 1), some(main));
-        test.equal(d.draft(two, other, 1), none());
-        test.equal(d.draft(two, id, MAX_INT), none());
-        let index = if n == MAX_INT { MAX_INT - 1 } else { n };
-        let active = d.resume_edit(sorted, two, main, index, id)?;
-        test.equal(d.active(active), some(d.Cell(index, 1)));
-        test.expect(is_some(d.bounds(active, d.Cell(index, 1))), "unreachable draft");
-        test.equal(d.sorting(active), some(d.Sort(1, true)));
-        test.expect(is_err(d.resume_edit(sorted, two, main, MAX_INT, id)), "past last row");
-        test.expect(is_err(d.resume_edit(sorted, two, main, index, other)), "wrong key");
-        // A second editor can reuse this revision with a different
-        // value. Its draft cannot cancel, resume or publish ours.
-        let foreign = d.revise(empty, id, 1, "old", value + "!", none())?;
-        let forged = option_ok_or(d.draft(foreign, id, 1), "missing foreign draft")?;
-        test.equal(forged.revision, main.revision);
-        test.equal(d.cancel_edit(two, forged), two);
-        test.equal(d.commit_edit(two, forged, id, "old")?, (two, none()));
-        test.expect(is_err(d.resume_edit(sorted, two, forged, index, id)), "modified draft");
-        let (after, change) = d.commit_edit(two, main, id, "old")?;
-        test.equal(change, some(main));
-        test.equal(d.drafts(after), [side]);
-        test.equal(d.commit_edit(after, main, id, value)?, (after, none()));
-        test.equal(d.drafts(d.cancel_edit(after, side)), list<d.Draft>());
-        test.equal(d.drafts(two), [side, main]);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_grid_validation_order() -> result<unit> {
-    let g = edit_fixture(7)?;
     trials(|n| {
+        let g = edit_fixture(1 + n % 7)?;
         let initial = d.edits(g, 2 + n % 16)?;
         let key = int_text(n);
         let first = d.revise(initial, key, 0, "old", "new", none())?;
@@ -112,25 +121,10 @@ fn test_grid_validation_order() -> result<unit> {
 }
 
 fn test_grid_edit_limits() -> result<unit> {
-    let g = edit_fixture(3)?;
-    test.expect(is_err(d.edits(g, 0)) && is_err(d.edits(g, 4097)), "capacity");
-    let empty = d.edits(g, 1)?;
-    let full = d.revise(empty, "a", 0, "", "", none())?;
-    test.expect(is_err(d.revise(full, "b", 0, "", "", none())), "evicted draft");
-    test.expect(is_err(d.revise(empty, "a", 2, "", "", none())), "unknown column");
-    let key = text_join([for i in 0..256 { "🌱" }], "");
-    let message = text_join([key; 4], "");
-    let value = text_join([message; 4], "");
-    test.expect(is_ok(d.revise(empty, key, 0, value, value, some(message))), "exact boundaries");
-    test.expect(is_err(d.revise(empty, key + "x", 0, "", "", none())), "key cap");
-    test.expect(is_err(d.revise(empty, key, 0, "", value + "x", none())), "draft cap");
-    test.expect(is_err(d.revise(empty, key, 0, value + "x", "", none())), "original cap");
-    test.expect(is_err(d.revise(empty, key, 0, "", "", some(message + "x"))), "message cap");
-    for bad in ["", " ", "z\n", "\0", "\u{0081}", "\u{2028}", "\u{2029}"] {
-        test.expect(is_err(d.revise(empty, bad, 0, "", "", none())), "row");
-        test.expect(is_err(d.revise(empty, "r", 0, "", "", some(bad))), "error");
-    }
     trials(|n| {
+        let g = edit_fixture(1 + n % 3)?;
+        let empty = d.edits(g, 1)?;
+        let full = d.revise(empty, "a", 0, "", "", none())?;
         for capacity in [0, 1, 4096, 4097, n] {
             test.equal(is_ok(d.edits(g, capacity)), capacity > 0 && capacity <= 4096);
         }
@@ -154,14 +148,33 @@ fn test_grid_edit_limits() -> result<unit> {
         test.equal((kept.value, kept.revision), ("", 1));
         test.expect(is_ok(d.revise(full, "a", 0, "", "edited", none())), "same slot at capacity");
         ok(())
-    })
+    })?;
+    let g = edit_fixture(3)?;
+    test.expect(is_err(d.edits(g, 0)) && is_err(d.edits(g, 4097)), "capacity");
+    let empty = d.edits(g, 1)?;
+    let full = d.revise(empty, "a", 0, "", "", none())?;
+    test.expect(is_err(d.revise(full, "b", 0, "", "", none())), "evicted draft");
+    test.expect(is_err(d.revise(empty, "a", 2, "", "", none())), "unknown column");
+    let key = text_join([for i in 0..256 { "🌱" }], "");
+    let message = text_join([key; 4], "");
+    let value = text_join([message; 4], "");
+    test.expect(is_ok(d.revise(empty, key, 0, value, value, some(message))), "exact boundaries");
+    test.expect(is_err(d.revise(empty, key + "x", 0, "", "", none())), "key cap");
+    test.expect(is_err(d.revise(empty, key, 0, "", value + "x", none())), "draft cap");
+    test.expect(is_err(d.revise(empty, key, 0, value + "x", "", none())), "original cap");
+    test.expect(is_err(d.revise(empty, key, 0, "", "", some(message + "x"))), "message cap");
+    for bad in ["", " ", "z\n", "\0", "\u{0081}", "\u{2028}", "\u{2029}"] {
+        test.expect(is_err(d.revise(empty, bad, 0, "", "", none())), "row");
+        test.expect(is_err(d.revise(empty, "r", 0, "", "", some(bad))), "error");
+    }
+    ok(())
 }
 
 // Match by key and column even if a sort reverses the loaded page. Return
 // one inverse for the entire group and keep unrelated records unchanged.
 fn test_grid_review_batch() -> result<unit> {
-    let g = edit_fixture(9)?;
     trials(|n| {
+        let g = edit_fixture(2 + n % 8)?;
         let key = "dock:雪:" + int_text(n);
         let tag = "a" + int_text(draw(n, 9));
         let left = d.CellValue(key, 1, "3");
@@ -196,19 +209,19 @@ fn test_grid_review_batch() -> result<unit> {
 // A later edit, failure or conflict in any row must not consume the plan
 // or publish only the prefix that happened to match.
 fn test_grid_batch_conflicts() -> result<unit> {
-    let g = edit_fixture(2)?;
-    let initial = d.edits(g, 2)?;
-    let first = d.revise(initial, "one", 1, "x", "1", none())?;
-    let edits = d.revise(first, "two", 1, "y", "2", none())?;
-    let x = d.CellValue("one", 1, "x");
-    let y = d.CellValue("two", 1, "y");
-    let changed = d.CellValue("two", 1, "z");
-    let item = option_ok_or(d.draft(edits, "one", 1), "expected first")?;
-    let blocked = d.reject_edit(edits, item, "pending")?;
-    let retyped = d.revise(blocked, "one", 1, "x", "1", none())?;
-    let dropped = d.cancel_edit(edits, item);
-    let long_key = d.CellValue(text.repeat("x", 1025), 1, "y");
     trials(|n| {
+        let g = edit_fixture(2 + n % 8)?;
+        let initial = d.edits(g, 2)?;
+        let first = d.revise(initial, "one", 1, "x", "1", none())?;
+        let edits = d.revise(first, "two", 1, "y", "2", none())?;
+        let x = d.CellValue("one", 1, "x");
+        let y = d.CellValue("two", 1, "y");
+        let changed = d.CellValue("two", 1, "z");
+        let item = option_ok_or(d.draft(edits, "one", 1), "expected first")?;
+        let blocked = d.reject_edit(edits, item, "pending")?;
+        let retyped = d.revise(blocked, "one", 1, "x", "1", none())?;
+        let dropped = d.cancel_edit(edits, item);
+        let long_key = d.CellValue(text.repeat("x", 1025), 1, "y");
         let plan = d.review(edits)?;
         let rejected = d.reject_edit(edits, item, "pending " + int_text(n))?;
         test.expect(is_err(d.review(rejected)), "validation message");
@@ -234,8 +247,8 @@ fn test_grid_batch_conflicts() -> result<unit> {
 // Compare simultaneous corrections with a per-cell model. An independent
 // row, an agreed change and a saved value chosen by the user survive undo.
 fn test_grid_concurrent_writes() -> result<unit> {
-    let grid = edit_fixture(5)?;
     trials(|n| {
+        let grid = edit_fixture(5 + n % 16)?;
         let key = "dock:雪" + int_text(n);
         let local = "mine-" + int_text(n);
         let saved = "saved-" + int_text(draw(n,1));
@@ -280,12 +293,12 @@ fn test_grid_concurrent_writes() -> result<unit> {
 // Recheck agreements as well as conflicts. Reject partial decisions,
 // duplicate cells and responses that belong to a different saved value.
 fn test_grid_stale_comparison() -> result<unit> {
-    let grid = edit_fixture(3)?;
-    let mut state = d.edits(grid,3)?;
-    for row in ["a","b","c"] { state = d.revise(state,row,1,"old","new",none())?; }
-    let first = state;
-    let retyped = d.revise(state,"b",1,"old","new",none())?;
     trials(|n| {
+        let grid = edit_fixture(3 + n % 12)?;
+        let mut state = d.edits(grid,3)?;
+        for row in ["a","b","c"] { state = d.revise(state,row,1,"old","new",none())?; }
+        let first = state;
+        let retyped = d.revise(state,"b",1,"old","new",none())?;
         let batch = d.review(first)?;
         let a = d.CellValue("a",1,"new");
         let b = d.CellValue("b",1,"other");
@@ -322,8 +335,8 @@ fn test_grid_stale_comparison() -> result<unit> {
 // A second writer can finish first or make unrelated changes. Reload the
 // latest unaffected cells without manufacturing a second undo record.
 fn test_grid_matching_edits() -> result<unit> {
-    let grid = edit_fixture(2)?;
     trials(|n| {
+        let grid = edit_fixture(2 + n % 8)?;
         let content = "same " + int_text(n);
         let pending = d.revise(d.edits(grid,1)?,"a",0,"before",content,none())?;
         let batch = d.review(pending)?;

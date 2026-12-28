@@ -2503,6 +2503,13 @@ python3 tools/contracts.py stdlib.forms_review stdlib.ui_input stdlib.datagrid_e
 python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2 --cases 512
 ```
 
+Run `python3 tools/contracts.py stdlib.datagrid_edits stdlib.ui_view --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+The [edit tests](../tests/contracts/stdlib/datagrid_edits.rv) resume a
+draft under both sort directions. Replay the largest input to move the
+window past its final valid start. It must show the final four rows
+and keep the selection. The panel tests disable a captured button at
+different scroll positions and check that its neighbor gets no click.
+
 Run the linked UI, form and HTTP cases together to check the complete
 flow, from an edit to a typed request and a response over loopback.
 
