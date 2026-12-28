@@ -46,3 +46,59 @@ fn test_project_walk() -> result<unit> {
         ok(())
     })
 }
+
+fn test_project_visit_limits() -> result<unit> {
+    trials(|n| {
+        let id = "dep-"+int_text(n);
+        let cycles = || [id,"shared",id];
+        let silent = || { test.expect(false,"rendered an unused cycle"); [id] };
+        let problem = "too many nested local dependencies";
+        for depth in [0,63,64,65,MAX_INT] {
+            for count in [0,255,256,257,MAX_INT] {
+                let checked = project_visit(false,depth,count,silent);
+                if depth<64 && count<256 { test.equal(checked,ok(())); }
+                else { test.equal(checked,err(problem)); }
+            }
+        }
+        test.equal(project_visit(true,MAX_INT,MAX_INT,cycles),
+                   err("local dependency cycle: "+id+" -> shared -> "+id));
+        let route = project_route("group",id);
+        let path = || { test.expect(false,"rendered an unused source path"); "src/file.rv" };
+        for count in [1023,1024,1025,MAX_INT] {
+            test.equal(project_source(true,some(route),route,count,path),ok(false));
+            test.equal(is_ok(project_source(true,none(),route,count,path)),count<1024);
+            for testing in [true,false] {
+                let result = project_source_limit(count,testing);
+                if count<1024 { test.equal(result,ok(())); }
+                else {
+                    let suffix = if testing { " including tests" } else { "" };
+                    test.equal(result,err("a project supports up to 1024 sources"+suffix));
+                }
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_project_binding_limits() -> result<unit> {
+    trials(|n| {
+        let key = "widget-"+int_text(n);
+        let count = 2+n%15;
+        let mut edges = [("",key,key)];
+        let mut routes = [key];
+        for i in 0..count {
+            let root = "transitive."+int_text(i);
+            push(edges,(root,key,key));
+            push(routes,root+"."+key);
+        }
+        test.equal(project_bindings(edges),[key;count+1]);
+        // A conflict on the last edge also qualifies earlier aliases.
+        // Keep the root spelling and the unrelated alias unchanged.
+        push(edges,("last",key,"other"));
+        push(edges,("last","alias",key));
+        push(routes,project_route("last",key));
+        push(routes,"alias");
+        test.equal(project_bindings(edges),routes);
+        ok(())
+    })
+}

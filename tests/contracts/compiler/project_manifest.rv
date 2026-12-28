@@ -403,3 +403,121 @@ fn test_project_manifest_archive() -> result<unit> {
         ok(())
     })
 }
+
+fn test_program_group_limits() -> result<unit> {
+    let root = manifest_table(0,"");
+    let group = manifest_array(0,"program");
+    let row = manifest_table(1,"");
+    let expected = "expected at least one [[program]]";
+    trials(|n| {
+        let id = int_text(n);
+        let name = "app-"+id;
+        let field = manifest_value(2,"name",name);
+        for nodes in [[root],[root,group],[root,manifest_table(0,"program")]] {
+            test.equal(program_manifest(manifest_tree(nodes)?,manifest_quote),err(expected));
+        }
+        let extra = manifest_tree([root,manifest_table(0,name)])?;
+        test.equal(program_manifest(extra,manifest_quote),err("unknown program manifest key \""+name+"\". Expected program"));
+        let scalar = manifest_tree([root,group,manifest_value(1,"",name)])?;
+        test.equal(program_manifest(scalar,manifest_quote),err("expected [[program]] tables"));
+        test.equal(program_manifest(manifest_tree([root,group,row])?,manifest_quote),err("missing program name"));
+        let bad = manifest_tree([root,group,row,manifest_value(2,"name",name+"\0")])?;
+        test.equal(program_manifest(bad,manifest_quote),err("name must be a nonempty string without control characters"));
+        let unknown = manifest_tree([root,group,row,field,manifest_value(2,"extra",id)])?;
+        test.equal(program_manifest(unknown,manifest_quote),
+            err("unknown program key \"extra\". Expected name, sources, rust-host, sdk-crates, deny-warnings"));
+        let host = manifest_value(2,"rust-host","app.rs");
+        for stem in ["com","lpt"] {
+            for i in 0..11 {
+                let label = stem+int_text(i);
+                let reserved = i>0 && i<10;
+                test.equal(_manifest_device(label),reserved);
+                let upper = if stem=="com" { "COM" } else { "Lpt" };
+                let entry = manifest_value(2,"name",upper+int_text(i));
+                let tree = manifest_tree([root,group,row,entry,host])?;
+                test.equal(is_err(program_manifest(tree,manifest_quote)),reserved);
+            }
+        }
+        for label in ["con","prn","aux","nul"] { test.expect(_manifest_device(label),label); }
+        test.expect(!_manifest_device("abc9") && !_manifest_device(name),"ordinary program");
+        ok(())
+    })
+}
+
+fn test_program_host_limits() -> result<unit> {
+    let root = manifest_table(0,"");
+    let group = manifest_array(0,"program");
+    let row = manifest_table(1,"");
+    let files = manifest_array(2,"sources");
+    trials(|n| {
+        let name = "tool-"+int_text(n);
+        let prefix = [root,group,row,manifest_value(2,"name",name)];
+        let host = manifest_value(2,"rust-host","code.rs");
+        let flag = ManifestNode(2,"deny-warnings",ManifestKind::Boolean,"false");
+        let crates = manifest_array(2,"sdk-crates");
+        let empty = manifest_tree(prefix)?;
+        test.equal(_manifest_host(empty,2)?,[]);
+        test.equal(program_manifest(empty,manifest_quote),err("program "+name+" needs sources or a rust-host"));
+        for extra in [crates,flag] {
+            let tree = manifest_tree([..prefix,extra])?;
+            test.equal(program_manifest(tree,manifest_quote),err("sdk-crates and deny-warnings require rust-host"));
+        }
+        let plain = manifest_tree([..prefix,host])?;
+        let off = manifest_tree([..prefix,host,flag])?;
+        test.equal(_manifest_host(off,2)?,["host","code.rs"]);
+        let disabled = program_manifest(off,manifest_quote)?;
+        test.equal(disabled,program_manifest(plain,manifest_quote)?);
+        test.equal(disabled,"program\0"+name+"\0host\0code.rs\0");
+        let wrong = manifest_tree([..prefix,manifest_value(2,"rust-host","code.rv")])?;
+        test.equal(_manifest_host(wrong,2),err("rust-host needs a relative .rs file inside this project"));
+        for (key,issue) in [("sdk-crates","sdk-crates needs an array of names"),("deny-warnings","deny-warnings needs a boolean")] {
+            let tree = manifest_tree([..prefix,host,manifest_value(2,key,name)])?;
+            test.equal(_manifest_host(tree,2),err(issue));
+        }
+        let bad = manifest_tree([..prefix,host,crates,manifest_value(5,"",name),manifest_value(5,"","")])?;
+        test.equal(_manifest_host(bad,2),err("sdk-crates must be a nonempty string without control characters"));
+        let path = "dir//./"+name+".rv";
+        let raw = manifest_tree([..prefix,manifest_value(2,"sources",path)])?;
+        test.equal(program_manifest(raw,manifest_quote),err("sources needs an array of .rv files"));
+        let invalid = manifest_tree([..prefix,files,manifest_value(4,"","../"+path)])?;
+        test.equal(program_manifest(invalid,manifest_quote),err("sources needs a relative .rv file inside this project"));
+        let good = manifest_tree([..prefix,files,manifest_value(4,"",path)])?;
+        test.equal(_manifest_source_key(path),"dir/"+name+".rv");
+        test.equal(program_manifest(good,manifest_quote)?,"program\0"+name+"\0source\0"+path+"\0");
+        ok(())
+    })
+}
+
+fn test_archived_manifest_limits() -> result<unit> {
+    let root = manifest_table(0,"");
+    let package = manifest_table(0,"package");
+    let entry = manifest_value(1,"entry","src/library.rv");
+    let sources = manifest_array(1,"sources");
+    let deps = manifest_table(0,"dependencies");
+    trials(|n| {
+        let name = manifest_value(1,"name","lib-"+int_text(n));
+        let complete = manifest_tree([root,package,name,entry,sources])?;
+        test.equal(archived_manifest(complete,manifest_quote),ok(()));
+        let absent = manifest_tree([root,deps])?;
+        test.equal(archived_manifest(absent,manifest_quote),err("missing package"));
+        let pairs = [[name,entry],[name,sources],[entry,sources]];
+        let pair = pairs[n%3];
+        let incomplete = manifest_tree([root,package,pair[0],pair[1]])?;
+        test.equal(archived_manifest(incomplete,manifest_quote),err("expected a complete library manifest"));
+        let malformed = manifest_tree([root,package,name,entry,manifest_table(1,"sources")])?;
+        test.equal(archived_manifest(malformed,manifest_quote),err("package.sources must be an array of .rv paths"));
+        let path = "../dep-"+utf8.repeat(int_text(n%10),4);
+        let table = manifest_tree([root,package,name,entry,sources,deps,
+                                   manifest_table(5,"one"),manifest_value(6,"path",path)])?;
+        test.equal(archived_manifest(table,manifest_quote),err("dependency must stay inside the archive"));
+        let index = n%4;
+        for invalid in ["/",":","z"] {
+            let bad = "../dep-"+utf8.repeat("0",index)+invalid+utf8.repeat("9",3-index);
+            let tree = manifest_tree([root,package,name,entry,sources,deps,manifest_value(5,"one",bad)])?;
+            let message = if invalid==":" { "use a relative path for local dependency one" }
+                          else { "invalid archived dependency" };
+            test.equal(archived_manifest(tree,manifest_quote),err(message));
+        }
+        ok(())
+    })
+}

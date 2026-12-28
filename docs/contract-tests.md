@@ -5801,6 +5801,16 @@ also check which field the compiler identifies when it rejects an empty
 or malformed value. A separate set of tests checks how the resulting
 byte stream is read back.
 
+Run `python3 tools/contracts.py compiler.project_graph compiler.project_lock compiler.project_manifest --stage 2 --cases 256 --seed 2080137 --measure-stdlib --timeout 1800`
+to test local dependencies, lockfiles and program manifests.
+The [graph tests](../tests/contracts/compiler/project_graph.rv) check
+the 64-level, 256-package and 1,024-source limits and add a conflicting
+alias on the last edge. The [lockfile tests](../tests/contracts/compiler/project_lock.rv)
+truncate the header at every byte, compare Unix and Windows line endings
+and stop at a chosen read error. The [manifest tests](../tests/contracts/compiler/project_manifest.rv)
+check program name collisions, host settings, reserved device names
+and each digit of an archived dependency folder.
+
 For the [offline library planner](../tests/contracts/compiler/library_plan.rv),
 run `python3 tools/contracts.py compiler.library_plan --stage 2 --cases 256 --seed 2074137 --measure-stdlib --timeout 1800`.
 The tests check the 80-byte version limit, notice filenames and the

@@ -2522,6 +2522,14 @@ reader. Check workspace order and dependency sort order separately.
 The tree fixture starts after TOML parsing. Use
 `python3 tests/compiler/projects.py` for project files on disk.
 
+Run `python3 tools/contracts.py compiler.project_graph compiler.project_lock compiler.project_manifest --stage 2 --cases 256 --seed 2080137 --measure-stdlib --timeout 1800`
+for graph, lock and program validation. Keep the callbacks in
+`tests/contracts/compiler/project_graph.rv` lazy. Cycle diagnostics
+take priority over the visit budget. In `project_lock.rv`, the recorded
+reads must include the failing file and stop there. In
+`project_manifest.rv`, ordinary path validation rejects a colon before
+the four archive digits are checked. Test both diagnostics.
+
 Run `python3 tools/contracts.py compiler.library_plan --stage 2 --cases 256 --seed 2074137 --measure-stdlib --timeout 1800`
 to check `compiler/library_plan.rv` and the shared version recognizer in
 `compiler/targets.rv`. The generated invalid versions include empty

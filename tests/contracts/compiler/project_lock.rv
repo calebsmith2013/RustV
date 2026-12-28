@@ -63,3 +63,56 @@ fn test_lock_changes() -> result<unit> {
         ok(())
     })
 }
+
+fn test_lock_path_limits() -> result<unit> {
+    trials(|n| {
+        let depth = n%65;
+        let leaf = "雪  file "+int_text(n);
+        let prefix = utf8.repeat("../",depth);
+        test.equal(lock_relative(depth,[some(leaf)])?,prefix+leaf);
+        let invalid = "lock paths cannot contain backslashes or control characters";
+        let paths = [leaf+"\\",leaf+"\0",leaf+"\r",leaf+"\n",leaf+"\u{80}"];
+        for item in paths {
+            test.equal(lock_relative(depth,[some(leaf),some(item),none()]),err(invalid));
+            test.equal(lock_relative(depth,[some(leaf),none(),some(item)]),err("lock paths must be UTF-8"));
+        }
+        let prior = LOCK_HEADER+"dependency app  "+prefix+leaf+"\n";
+        for cut in 0..utf8.byte_len(LOCK_HEADER) {
+            test.equal(lock_existing(LOCK_HEADER[..cut]),none());
+        }
+        test.equal(lock_existing(LOCK_HEADER),some(LOCK_HEADER));
+        test.equal(lock_existing(text_replace(prior,"\n","\r\n")),some(prior));
+        test.equal(lock_existing(" "+prior),none());
+        ok(())
+    })
+}
+
+fn test_lock_read_limits() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%16;
+        let files = [for i in 0..count { "../lib "+int_text(i)+"/file  "+int_text(n) }];
+        let fail = draw(n,2)%count;
+        let mut seen = list<text>();
+        let lock = lock_contents([("lib","../lib")],files,|name| {
+            push(seen,name);
+            if name==files[fail] { return err("failed "+name); }
+            ok("digest")
+        });
+        test.equal(lock,err("failed "+files[fail]));
+        test.equal(seen,files[..fail+1]);
+        let a = "dependency a  "+files[0];
+        let b = "dependency b  "+files[count-1];
+        let c = "dependency c  middle";
+        test.equal(_lock_first([c,a,b,c],[]),some(a));
+        test.equal(_lock_first([c,a,b,a],[c,b,a]),none());
+        test.equal(_lock_first([a,b,c],[a]),some(b));
+        let before = LOCK_HEADER+a+"\n"+c+"\n";
+        let current = LOCK_HEADER+b+"\n"+c+"\n";
+        test.equal(lock_change(before,current),some(files[count-1]));
+        test.equal(lock_change(current,before),some(files[0]));
+        test.equal(lock_change(before,LOCK_HEADER+c+"\n"+a+"\n"),some("file order"));
+        test.equal(lock_change(before,before+"no separator\n"),some("file order"));
+        test.equal(lock_change(before,before[..(utf8.byte_len(before)-1)]),some("file order"));
+        ok(())
+    })
+}
