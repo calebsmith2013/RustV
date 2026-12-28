@@ -5,11 +5,11 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
-struct _RevisionPlan(text name, bool tag, bool commit, bool tree, list<int> parents);
+struct _RevisionPlan(text name, bool tag, bool commit, bool tree, list<(int,int)> parents);
 
 // A caret selects one numbered parent. A tilde follows the first parent
-// repeatedly. Both zero forms peel to a commit without moving. Bound the
-// entire walk before consulting the repository, even for repeated tildes.
+// repeatedly. Both zero forms peel to a commit without moving. Keep
+// (parent number, repetitions) pairs so a large depth needs one entry.
 fn _revision_plan(text expression) -> option<_RevisionPlan> {
     let end = utf8.byte_len(expression);
     if end==0 || end>4096 { return none(); }
@@ -25,7 +25,8 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
     if at==0 { return none(); }
     let name = expression[..at];
     if name=="@" || text_contains(name,"@{") || text_contains(name,"..") { return none(); }
-    let mut parents = list<int>();
+    let mut parents = list<(int,int)>();
+    let mut run = 0;
     let mut tag = false;
     let mut peeled = false;
     let mut commit = false;
@@ -33,6 +34,7 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
     while at<end {
         let op = byte_at(data,at);
         if op!=94 && op!=126 { return none(); }
+        if op!=126 { run=0; }
         at+=1;
         if op==94 && at<end && byte_at(data,at)==123 {
             let start = at;
@@ -61,18 +63,19 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
             let digit = byte_at(data,at);
             if digit<48 || digit>57 { break; }
             count=count*10+(digit-48);
-            if count>4096 { return none(); }
+            if count>2147483647 { return none(); }
             at+=1;
         }
         if at==start { count=1; }
         if count==0 { continue; }
         if op==94 {
-            push(parents,count);
+            push(parents,(count,1));
         } else {
-            if count>4096-list_len(parents) { return none(); }
-            for i in 0..count { push(parents,1); }
+            if run>2147483647-count { return none(); }
+            if run!=0 { list_pop(parents); }
+            run+=count;
+            push(parents,(1,run));
         }
-        if list_len(parents)>4096 { return none(); }
     }
     some(_RevisionPlan(name,tag,commit,tree,parents))
 }
@@ -320,10 +323,26 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
     if plan.tag && tip==origin { return none(); }
     if list_len(plan.parents)==0 { return some((tip,root)); }
     let mut id = tip;
-    for pos in plan.parents {
-        let links = parents(id)?;
-        if pos>list_len(links) { return none(); }
-        id=links[pos-1];
+    for (pos,steps) in plan.parents {
+        // A graft can introduce a cycle. Compare with a checkpoint at
+        // doubling intervals and skip whole laps after an exact repeat.
+        let mut anchor = id;
+        let mut interval = 1;
+        let mut span = 0;
+        let mut left = steps;
+        while left>0 {
+            let links = parents(id)?;
+            if pos>list_len(links) { return none(); }
+            id=links[pos-1];
+            left-=1;
+            span+=1;
+            if id==anchor { left=left%span; }
+            else if span==interval {
+                anchor=id;
+                interval*=2;
+                span=0;
+            }
+        }
     }
     let (target,tree) = peel(id,true)?;
     if target!=id { return none(); }

@@ -537,6 +537,10 @@ def exercise(app, work):
     for revision in ("main^", "HEAD^1", "HEAD~", "HEAD~1", "nested-release^1^{tree}", "release^{tag}~"):
         assert read(revision, "plain") == b"=plain", revision
         assert read(revision, "dir/é 7") == b"-", revision
+    # Keep the requested depth compact even when the repository is short.
+    for suffix in ("~4097", "~2147483647", "^65536", "~3000~1097"):
+        assert read("main" + suffix, "plain") == b"-", suffix
+    assert read("main~0~0~~0", "dir/é 7") == b"-"
     for revision in ("main^2", "HEAD~~", "HEAD^2", "HEAD^{tree}^", "entries^{commit}", "main^{tag}",
                      "nested-release^{}^{tag}", "release^{commit}^{tag}", "release^0^{tag}"):
         assert read(revision, "plain") == b"-", revision
