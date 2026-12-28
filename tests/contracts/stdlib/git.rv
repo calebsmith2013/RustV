@@ -2615,21 +2615,22 @@ fn test_git_revision_names() -> result<unit> {
         let name = "branch"+int_text(n);
         let id = encoding.bytes(text.repeat("x",20));
         let mut tried = list<text>();
+        let short = |dir,low,high| none::<bytes>();
         let target = _revision_base(name,|key| {
             push(tried,key);
             if key=="refs/remotes/"+name+"/HEAD" { return ok(some(id)); }
             ok(none())
-        });
+        },short);
         test.equal(target,some(id));
         test.equal(tried,[name,"refs/"+name,"refs/tags/"+name,"refs/heads/"+name,
             "refs/remotes/"+name,"refs/remotes/"+name+"/HEAD"]);
-        test.equal(_revision_base(encoding.hex(id),|key| err("unexpected lookup")),some(id));
+        test.equal(_revision_base(encoding.hex(id),|key| err("unexpected lookup"),short),some(id));
         test.equal(_revision_base(name,|key| {
             if key=="refs/tags/"+name { return err("denied"); }
             if key=="refs/heads/"+name { return ok(some(id)); }
             ok(none())
-        }),none::<bytes>());
-        test.equal(_revision_base(name,|key| ok(none())),none::<bytes>());
+        },short),none::<bytes>());
+        test.equal(_revision_base(name,|key| ok(none()),short),none::<bytes>());
         ok(())
     })
 }
@@ -2638,24 +2639,25 @@ fn test_git_revision_parents() -> result<unit> {
     trials(|n| {
         let name = "tag"+int_text(n);
         let lookup = |key| ok(some(b"tag"));
+        let short = |dir,low,high| none::<bytes>();
         let peel = |id,commit| {
             if id==b"tag" { return some((b"tip",b"today")); }
             some((id,b"previous"))
         };
         let mut visited = list<bytes>();
-        let root = _revision_root(name+"^2~",false,lookup,peel,|id| {
+        let root = _revision_root(name+"^2~",false,lookup,short,peel,|id| {
             push(visited,id);
             if id==b"tip" { return some([b"first",b"other"]); }
             some([b"base"])
         });
         test.equal(root,some(b"previous"));
         test.equal(visited,[b"tip",b"other"]);
-        test.equal(_revision_root(name+"^0",true,lookup,peel,|id| none()),some(b"today"));
-        test.equal(_revision_root(name+"^{tree}",true,lookup,peel,|id| none()),none::<bytes>());
+        test.equal(_revision_root(name+"^0",true,lookup,short,peel,|id| none()),some(b"today"));
+        test.equal(_revision_root(name+"^{tree}",true,lookup,short,peel,|id| none()),none::<bytes>());
         for invalid in ["HEAD^","HEAD~2","HEAD^2"] {
-            test.equal(_revision_root(invalid,false,lookup,peel,|id| some([])),none::<bytes>());
+            test.equal(_revision_root(invalid,false,lookup,short,peel,|id| some([])),none::<bytes>());
         }
-        test.equal(_revision_root(name+"^",false,lookup,peel,|id| some([b"tag"])),none::<bytes>());
+        test.equal(_revision_root(name+"^",false,lookup,short,peel,|id| some([b"tag"])),none::<bytes>());
         ok(())
     })
 }
@@ -2869,6 +2871,95 @@ fn test_git_tracking_lines() -> result<unit> {
         test.equal(_tracking_line(branch,remote,|name| ok(some((0,0)))),ok(prefix));
         test.equal(_tracking_line(branch,remote,|name| ok(some((1,2)))),ok(prefix+" [ahead 1, behind 2]"));
         test.equal(_tracking_line(branch,remote,|name| err("graph")),err("graph"));
+        ok(())
+    })
+}
+
+
+fn test_git_abbreviation_ranges() -> result<unit> {
+    trials(|n| {
+        let width = 4+n%36;
+        let prefix = "ABcd"+text.repeat("1",width-4);
+        let some((dir,low,high)) = _revision_range(prefix) else { return err("valid prefix rejected"); };
+        let start = "abcd"+text.repeat("1",width-4);
+        test.equal(dir,"ab");
+        test.equal(encoding.hex(low),start+text.repeat("0",40-width));
+        test.equal(encoding.hex(high),start+text.repeat("f",40-width));
+        for bad in ["a","abc","xy12","a7!3","beefé",text.repeat("a",40),text.repeat("f",41)] {
+            test.expect(is_none(_revision_range(bad)),"bad prefix accepted");
+        }
+        let abbreviated = |key,first,last| {
+            test.equal((key,first,last),(dir,low,high));
+            some(low)
+        };
+        test.equal(_revision_base(prefix,|key| ok(none()),abbreviated),some(low));
+        test.equal(_revision_base(prefix,|key| {
+            if key=="refs/heads/"+prefix { return ok(some(high)); }
+            ok(none())
+        },abbreviated),some(high));
+        test.equal(_revision_root(prefix+"^0",false,|key| ok(none()),abbreviated,
+            |id,commit| if commit { some((id,id)) } else { none() },|id| none()),some(low));
+        let names = ["temporary",text.repeat("z",38),text.repeat("0",38),encoding.hex(low)[2..]];
+        let mut i = 0;
+        let id = _abbreviated_id(dir,low,high,2,|| {
+            if i==list_len(names) { return ok(none()); }
+            i+=1;
+            ok(some(names[i-1]))
+        },|j,a,b| {
+            test.equal((a,b),(low,high));
+            if j==0 { return ok(none()); }
+            ok(some(low))
+        });
+        test.equal(id,some(low));
+        let empty = || ok(none::<text>());
+        test.equal(_abbreviated_id(dir,low,high,0,empty,|j,a,b| err("unexpected read")),none());
+        test.equal(_abbreviated_id(dir,low,high,2,empty,|j,a,b| ok(some(a))),some(low));
+        test.equal(_abbreviated_id(dir,low,high,2,empty,|j,a,b| ok(some(if j==0 { a } else { b }))),none());
+        test.equal(_abbreviated_id(dir,low,high,1,empty,|j,a,b| err("unreadable pack")),none());
+        test.equal(_abbreviated_id(dir,low,high,1,|| err("unreadable bucket"),|j,a,b| ok(some(a))),none());
+        let mut k = 0;
+        test.equal(_abbreviated_id(dir,low,high,1,|| {
+            k+=1;
+            if k>1 { return ok(none()); }
+            ok(some(encoding.hex(low)[2..]))
+        },|j,a,b| ok(some(b))),none());
+        let mut j = 0;
+        test.equal(_abbreviated_id(dir,low,high,0,|| {
+            j+=1;
+            if j>2 { return ok(none()); }
+            ok(some(encoding.hex(if j==1 { low } else { high })[2..]))
+        },|p,a,b| ok(none())),none());
+        ok(())
+    })
+}
+
+fn test_git_pack_abbreviation() -> result<unit> {
+    trials(|n| {
+        let table = _PackIndex(hex"000000000000000000000003",3,0,200);
+        let digit = int_text(n%10);
+        let keys = [for name in ["000a1","000a2","000b1"] { encoding.unhex(name+text.repeat(digit,35))? }];
+        let index = |at,size| {
+            test.equal(size,20);
+            test.equal((at-1032)%20,0);
+            some(keys[(at-1032)/20])
+        };
+        test.equal(_pack_bucket(table,0),some((0,3)));
+        test.equal(_pack_bucket(table,1),none());
+        test.equal(_pack_bucket(table,256),none());
+        for name in ["000a1","000a2","000b1"] {
+            let some((dir,a,b)) = _revision_range(name) else { return err("invalid prefix"); };
+            test.equal(_pack_abbreviation(table,a,b,index)?,some(encoding.unhex(name+text.repeat(digit,35))?));
+        }
+        for name in ["0000","000a3","000c"] {
+            let some((dir,a,b)) = _revision_range(name) else { return err("invalid prefix"); };
+            test.equal(_pack_abbreviation(table,a,b,index)?,none::<bytes>());
+        }
+        let some((dir,low,high)) = _revision_range("000A") else { return err("invalid prefix"); };
+        test.expect(is_err(_pack_abbreviation(table,low,high,index)),"two matches accepted");
+        test.expect(is_err(_pack_abbreviation(table,high,low,index)),"reversed bounds accepted");
+        test.expect(is_err(_pack_abbreviation(table,b"",high,index)),"short prefix accepted");
+        test.expect(is_err(_pack_abbreviation(table,low,high,|at,size| none())),"unreadable index accepted");
+        test.expect(is_err(_pack_abbreviation(table,low,high,|at,size| some(b"x"))),"short key accepted");
         ok(())
     })
 }

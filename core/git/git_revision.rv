@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Read common revision expressions over raw commits and trees. Reflogs,
-// abbreviations, path selectors and diagnostics stay with the provider.
+// path selectors, incomplete object inventories and diagnostics stay with the provider.
 use std encoding;
 use std text as utf8;
 
@@ -66,9 +66,48 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
     some(_RevisionPlan(name,commit,tree,parents))
 }
 
+// Express an odd or even number of hex digits as an inclusive byte range.
+// Validate before opening object directories. Named references win over
+// abbreviated IDs, but an exact ID keeps its usual precedence.
+fn _revision_range(text name) -> option<(text,bytes,bytes)> {
+    let width = utf8.byte_len(name);
+    if width<4 || width>=40 { return none(); }
+    let ok(low) = encoding.unhex(name+utf8.repeat("0",40-width)) else { return none(); };
+    let ok(high) = encoding.unhex(name+utf8.repeat("f",40-width)) else { return none(); };
+    some((encoding.hex(low[..1]),low,high))
+}
+
+// A repack can leave the same object in more than one place. Only
+// different IDs conflict. Incomplete reads require provider resolution.
+fn _abbreviated_id(text dir, bytes low, bytes high, int packs,
+                   mut fn() -> result<option<text>> next,
+                   fn(int,bytes,bytes) -> result<option<bytes>> packed) -> option<bytes> {
+    let mut found = none::<bytes>();
+    let mut visited = 0;
+    loop {
+        let ok(item) = next() else { return none(); };
+        let some(name) = item else { break; };
+        if visited>=65536 { return none(); }
+        visited+=1;
+        if utf8.byte_len(name)!=38 { continue; }
+        let ok(id) = encoding.unhex(dir+name) else { continue; };
+        if id<low || id>high { continue; }
+        if is_some(found) && found!=some(id) { return none(); }
+        found=some(id);
+    }
+    for i in 0..packs {
+        let ok(candidate) = packed(i,low,high) else { return none(); };
+        let some(id) = candidate else { continue; };
+        if id<low || id>high || (is_some(found) && found!=some(id)) { return none(); }
+        found=some(id);
+    }
+    found
+}
+
 // Exact IDs precede names. Look up a short name in Git's namespace
 // order. An inaccessible ref must never be silently shadowed by another.
-fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup) -> option<bytes> {
+fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
+                  fn(text,bytes,bytes) -> option<bytes> abbreviated) -> option<bytes> {
     if utf8.byte_len(name)==40 {
         if let ok(id) = encoding.unhex(name) { return some(id); }
     }
@@ -77,18 +116,20 @@ fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup) -> op
         let ok(found) = lookup(key) else { return none(); };
         if is_some(found) { return found; }
     }
-    none()
+    let (dir,low,high) = _revision_range(name)?;
+    abbreviated(dir,low,high)
 }
 
 // The parent reader supplies shallow boundaries and grafts. Peel an
 // initial tag before selecting any parents. A stored parent must name
 // a commit directly, never a second implicit tag chain.
 fn _revision_root(text expression, bool require_commit, fn(text) -> result<option<bytes>> lookup,
+                  fn(text,bytes,bytes) -> option<bytes> abbreviated,
                   fn(bytes,bool) -> option<(bytes,bytes)> peel,
                   mut fn(bytes) -> option<list<bytes>> parents) -> option<bytes> {
     let plan = _revision_plan(expression)?;
     if plan.tree && require_commit { return none(); }
-    let origin = _revision_base(plan.name,lookup)?;
+    let origin = _revision_base(plan.name,lookup,abbreviated)?;
     let (tip,root) = peel(origin,require_commit || plan.commit)?;
     if list_len(plan.parents)==0 { return some(root); }
     let mut id = tip;

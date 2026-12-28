@@ -33,14 +33,49 @@ fn _pack_index(int index_size, int pack_size, fn(int,int) -> option<bytes> index
     some(_PackIndex(table,count,extra,pack_size-20))
 }
 
+// The first byte selects a half-open range in the sorted object table.
+fn _pack_bucket(_PackIndex table, int bucket) -> option<(int,int)> {
+    if bucket>255 { return none(); }
+    let first = if bucket==0 { 0 } else { encoding.read_uint_be(table.fanout,4+bucket*4,4)? };
+    let last = encoding.read_uint_be(table.fanout,8+bucket*4,4)?;
+    if first>last || last>table.count { return none(); }
+    some((first,last))
+}
+
+// Find the first key at or above the lower bound. Its successor rules
+// out a second match without scanning or inflating any packed objects.
+fn _pack_abbreviation(_PackIndex table, bytes low, bytes high, fn(int,int) -> option<bytes> index)
+    -> result<option<bytes>> {
+    if buf.len(low)!=20 || buf.len(high)!=20 || low>high || byte_at(low,0)!=byte_at(high,0) {
+        return err("bad abbreviation range");
+    }
+    let some((start,end)) = _pack_bucket(table,byte_at(low,0)) else { return err("bad index bucket"); };
+    let mut left = start;
+    let mut right = end;
+    while left<right {
+        let mid = left+(right-left)/2;
+        let some(key) = index(1032+mid*20,20) else { return err("unreadable object index"); };
+        if buf.len(key)!=20 { return err("short index key"); }
+        if key<low { left=mid+1; } else { right=mid; }
+    }
+    if left==end { return ok(none()); }
+    let some(key) = index(1032+left*20,20) else { return err("unreadable object index"); };
+    if buf.len(key)!=20 || key<low { return err("bad index key"); }
+    if key>high { return ok(none()); }
+    if left+1<end {
+        let some(next) = index(1032+(left+1)*20,20) else { return err("unreadable object index"); };
+        if buf.len(next)!=20 || next<=high { return err("ambiguous object prefix"); }
+    }
+    ok(some(key))
+}
+
 // Search only IDs with the same leading byte. A high offset bit names a
 // separate 64-bit slot following the four-byte offset table.
 fn _pack_offset(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index) -> option<int> {
     if buf.len(id)!=20 { return none(); }
-    let bucket = byte_at(id,0);
-    let mut left = if bucket==0 { 0 } else { encoding.read_uint_be(table.fanout,4+bucket*4,4)? };
-    let mut right = encoding.read_uint_be(table.fanout,8+bucket*4,4)?;
-    if right>table.count { return none(); }
+    let (start,end) = _pack_bucket(table,byte_at(id,0))?;
+    let mut left = start;
+    let mut right = end;
     while left<right {
         let mid = left+(right-left)/2;
         let key = index(1032+mid*20,20)?;

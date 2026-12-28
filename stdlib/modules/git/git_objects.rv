@@ -33,7 +33,7 @@ pub(super) type Object<'r> = Handle<'r, ffi::git_object>;
 pub(super) struct Database<'r> {
     Handle<'r, ffi::git_odb> provider,
     PathBuf objects,
-    std::cell::OnceCell<list<Pack>> packs,
+    std::cell::OnceCell<PackFiles> packs,
     std::cell::OnceCell<result<rustv::RvMap<text, Arc<[u8]>>, text>> references,
 }
 
@@ -116,6 +116,7 @@ impl Repository {
         let read = std::cell::OnceCell::new();
         rustv::rv__revision_root(name.to_owned(), commit,
             |key| self.file_reference(odb, key.clone()).or_else(|_| self.reference_id(key)),
+            |dir, low, high| odb.abbreviation(dir, low, high),
             |bytes, require| {
                 let id = Oid::from_bytes(&bytes).ok()?;
                 let (id, root) = odb.revision(id, require).ok()?;
@@ -328,28 +329,65 @@ impl Pack {
     }
 }
 
+// Ordinary lookups can fall back for one object. A short ID requires a
+// complete inventory, so remember unreadable and uninspected indexes.
+struct PackFiles {
+    list<Pack> files,
+    bool complete,
+}
+
 impl Database<'_> {
-    // Open packs only on the first loose miss. Bound the number of files
-    // held open and let the provider handle additional packs.
-    fn pack_files(&self) -> &[Pack] {
+    // Open the first sixteen supported packs once for this operation.
+    fn pack_inventory(&self) -> &PackFiles {
         self.packs.get_or_init(|| {
-            let mut files = Vec::new();
-            if let ok(entries) = std::fs::read_dir(self.objects.join("pack")) {
-                for entry in entries.flatten() {
-                    if let some(pack) = Pack::open(&entry.path()) {
-                        push(files, pack);
-                        if len(files) == 16 { break; }
-                    }
+            let mut inventory = PackFiles { files: Vec::new(), complete: true };
+            let entries = match std::fs::read_dir(self.objects.join("pack")) {
+                ok(items) => items,
+                err(e) => {
+                    inventory.complete = e.kind() == std::io::ErrorKind::NotFound;
+                    return inventory;
+                }
+            };
+            for item in entries {
+                let ok(item) = item else { inventory.complete = false; continue; };
+                let path = item.path();
+                if path.extension().and_then(|v| v.to_str()) != some("idx") { continue; }
+                if len(inventory.files) == 16 { inventory.complete = false; break; }
+                match Pack::open(&path) {
+                    some(pack) => push(inventory.files, pack),
+                    none() => inventory.complete = false,
                 }
             }
-            files
+            inventory
+        })
+    }
+
+    // The file reader does not know objects from alternate databases.
+    // A missing loose bucket is ordinary, any other I/O failure defers.
+    fn abbreviation(&self, text dir, Arc<[u8]> low, Arc<[u8]> high) -> option<Arc<[u8]>> {
+        if std::env::var_os("GIT_ALTERNATE_OBJECT_DIRECTORIES").is_some()
+            || self.objects.join("info/alternates").try_exists().ok()? { return none(); }
+        let inventory = self.pack_inventory();
+        if !inventory.complete { return none(); }
+        let mut loose = match std::fs::read_dir(self.objects.join(&dir)) {
+            ok(entries) => some(entries),
+            err(e) if e.kind() == std::io::ErrorKind::NotFound => none(),
+            err(_) => return none(),
+        };
+        rustv::rv__abbreviated_id(dir, low, high, len(inventory.files) as int, || {
+            let item = loose.as_mut().and_then(|it| it.next()).transpose().map_err(|e| e.to_string())?;
+            ok(item.map(|entry| entry.file_name().into_string().unwrap_or_default()))
+        }, |i, low, high| {
+            let pack = &inventory.files[i as usize];
+            rustv::rv__pack_abbreviation(pack.table.clone(), low, high,
+                |at, size| pack_range(&pack.index, at, size))
         })
     }
 
     // Search only headers and tables until a pack contains this ID.
     fn packed(&self, Oid id) -> option<Stored<'_>> {
         let key = Arc::<[u8]>::from(id.as_bytes());
-        self.pack_files().iter().find_map(|pack| pack.object(key.clone()))
+        self.pack_inventory().files.iter().find_map(|pack| pack.object(key.clone()))
     }
 }
 
@@ -376,7 +414,7 @@ impl Database<'_> {
             crate::io::read_prefix(file, limit, &mut packed).ok()?;
             some(Arc::from(packed))
         }, header_prefix);
-        let (kind, size) = loose.or_else(|| self.pack_files().iter().find_map(|file| {
+        let (kind, size) = loose.or_else(|| self.pack_inventory().files.iter().find_map(|file| {
             rustv::rv__packed_size(file.table.clone(), key.clone(),
                 |at, size| pack_range(&file.index, at, size),
                 |at, size| pack_range(&file.pack, at, size), header_prefix)

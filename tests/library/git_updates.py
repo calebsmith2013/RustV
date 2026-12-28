@@ -123,6 +123,13 @@ def exercise(app, work):
         return subprocess.check_output([app, "read", revision, name, str(limit)],
                                        cwd=objects, env=env, timeout=30)
 
+    # A packed commit, a tree and a loose annotated tag. Odd nibble
+    # counts and uppercase spellings must preserve the same selection.
+    tag = git(objects, "rev-parse", "release")
+    for key in (tip, tree, tag):
+        for width in (9, 12, 39):
+            assert read(key[:width].upper(), "dir/é 7") == b"=plain"
+    assert read(tip[:11] + "^0", "dir/é 7") == b"=plain"
     assert read("nested-plain", "plain") == b"-"
     for revision in ("main", "refs/heads/main", "HEAD^0", "HEAD~0", "nested-release^{}",
                      "nested-release^{commit}", "release^{commit}^{tree}", "entries^{tree}"):
