@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_emit_mode_flags() -> result<unit> {
+    let flags = ["--source-map","--for-cargo","--inline","--slices","--export-runtime"];
+    test.equal(_emit_bit("--unrelated"),0);
+    trials(|n| {
+        let i = n%5;
+        let flag = flags[i];
+        test.equal(_emit_bit(flag),1<<i);
+        let input = [flag,"source.rv","--for-cargo"];
+        let plan = emit_plan("emit-sync",3,|j| {
+            test.expect(j<2,"looked past the first source");
+            input[j]
+        })?;
+        test.equal(plan.consumed,1);
+        test.equal(plan.source_map,i==0);
+        test.equal(plan.for_cargo,i==1);
+        test.equal(plan.inline,i==2);
+        test.equal(plan.slices,i==3);
+        test.equal(plan.export_runtime,i==4);
+        let err(why) = emit_plan("emit-sync",2,|j| flag) else {
+            return err("accepted duplicate emit-sync option");
+        };
+        test.equal(why,"duplicate emit-sync option "+flag);
+        let skip = emit_plan("build",3,|j| {
+            test.expect(false,"consumed a build argument");
+            input[j]
+        })?;
+        test.equal(skip.consumed,0);
+        ok(())
+    })
+}
+
+fn test_emit_runtime_paths() -> result<unit> {
+    for bad in ["","crate::","self::a","crate::a::","crate::::b","crate::gen",
+                "crate::a::type","crate::_","crate::🚲","crate::x;","crate::x::4"] {
+        test.expect(!_runtime_owner(bad),"invalid runtime import");
+    }
+    for (input,want) in [
+        (["--use-runtime"],"--use-runtime requires a crate path such as crate::model::rustv"),
+        (["--use-root-runtime","--use-runtime"],"duplicate emit-sync runtime import"),
+        (["--use-runtime","crate::a","--use-root-runtime"],"duplicate emit-sync runtime import"),
+        (["--inline","--slices","--export-runtime"],"--inline and --slices cannot be combined"),
+        (["--inline","--use-root-runtime"],"sharing a runtime requires a wrapped emit-sync module, without --inline or --slices"),
+        (["--export-runtime","--use-root-runtime"],"choose either --export-runtime or a runtime import")] {
+        let err(why) = emit_plan("emit-sync",list_len(input),|i| input[i]) else {
+            return err("accepted conflicting emit options");
+        };
+        test.equal(why,want);
+    }
+    trials(|n| {
+        let path = "crate::Sdk_"+int_text(n)+"::_types";
+        test.expect(_runtime_owner(path),"valid owner path");
+        let input = ["--source-map","--use-runtime",path,"--for-cargo"];
+        let plan = emit_plan("emit-sync",4,|i| input[i])?;
+        test.equal((plan.consumed,plan.runtime_owner),(4,some(path)));
+        test.expect(plan.source_map && plan.for_cargo,"skipped a flag near an operand");
+        let root = emit_plan("emit-sync",1,|i| "--use-root-runtime")?;
+        test.equal(root.runtime_owner,some("crate::rustv"));
+        ok(())
+    })
+}
+
+fn test_sdk_module_labels() -> result<unit> {
+    for bad in ["","A","name/other","c-d","näme","name ","--inline"] {
+        test.expect(!_module_label(bad),"invalid SDK label");
+        let err(why) = emit_plan("emit-module",2,|i| if i==0 { "--sdk-module" } else { bad }) else {
+            return err("accepted invalid SDK label");
+        };
+        test.equal(why,"expected a standard module name after --sdk-module");
+    }
+    trials(|n| {
+        let name = int_text(n)+"_csv";
+        test.expect(_module_label(name),"numeric label prefix");
+        let input = ["--sdk-module",name,"a.rv","--sdk-module"];
+        let plan = emit_plan("emit-module",4,|i| input[i])?;
+        test.equal((plan.sdk_module,plan.consumed),(some(name),2));
+        test.equal(emit_plan("emit-sync",4,|i| input[i])?.consumed,0);
+        ok(())
+    })
+}

@@ -3,7 +3,7 @@
 
 COMPILER_SOURCES := bootstrap/compiler.rs bootstrap/diagnostics.rs bootstrap/source_diagnostics.rs bootstrap/json.rs bootstrap/json_document.rs \
     bootstrap/assets.rs bootstrap/launch.rs bootstrap/snapshot_file.rs bootstrap/game_host.rs bootstrap/work.rs bootstrap/web.rs bootstrap/web_entry.rs \
-    docs/tutorials/glow.rv bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs \
+    docs/tutorials/glow.rv bootstrap/emit_options.rs bootstrap/synchronous.rs bootstrap/abi.rs bootstrap/abi_runtime.rs bootstrap/abi_bytes.rs \
     bootstrap/abi_arrays.rs bootstrap/abi_memory.rs bootstrap/abi_slices.rs bootstrap/scalar.rs bootstrap/pure.rs \
     bootstrap/exit_status.rs bootstrap/lantern/engine.rs bootstrap/lantern/canvas.rs core/lantern/lantern_math.rv \
     bootstrap/parser.rs bootstrap/reads.rs bootstrap/signatures.rs bootstrap/tables.rs bootstrap/mutations.rs \

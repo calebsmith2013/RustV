@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Select the option prefix. Source paths and the output name stay in
+// their original OS strings, including paths that are not UTF-8.
+use std text as utf8;
+
+struct EmitPlan(int consumed, option<text> sdk_module, bool source_map,
+                bool for_cargo, bool inline, bool slices, bool export_runtime,
+                option<text> runtime_owner);
+
+// Public SDK module labels have a smaller alphabet than host identifiers.
+fn _module_label(text name) -> bool {
+    if name=="" { return false; }
+    for i in 0..utf8.byte_len(name) {
+        let c = text_byte_at(name,i);
+        if !digit(c) && c!=95 && (c<97 || c>122) { return false; }
+    }
+    true
+}
+
+// A runtime owner is inserted unquoted into Rust use statements.
+fn _runtime_owner(text name) -> bool {
+    let some(rest) = utf8.strip_prefix(name,"crate::") else { return false; };
+    if rest=="" { return false; }
+    for part in text_split(rest,"::") {
+        if !runtime_component(part) { return false; }
+    }
+    true
+}
+
+// A zero bit ends option processing, even if another flag follows.
+fn _emit_bit(text flag) -> int {
+    match flag {
+        "--source-map" { 1 }
+        "--for-cargo" { 2 }
+        "--inline" { 4 }
+        "--slices" { 8 }
+        "--export-runtime" { 16 }
+        _ { 0 }
+    }
+}
+
+// Check duplicates as they occur, then validate combinations in the
+// same order as the bootstrap. Both import spellings set the same slot.
+fn emit_plan(text command, int count, fn(int) -> text word) -> result<EmitPlan> {
+    let mut used = 0;
+    let mut flags = 0;
+    let mut owner = none::<text>();
+    let mut label = none::<text>();
+    if command=="emit-module" && count>0 && word(0)=="--sdk-module" {
+        let name = if count>1 { word(1) } else { "" };
+        if !_module_label(name) { return err("expected a standard module name after --sdk-module"); }
+        label = some(name);
+        used = 2;
+    }
+    if command=="emit-sync" {
+        while used<count {
+            let flag = word(used);
+            if flag=="--use-runtime" || flag=="--use-root-runtime" {
+                if is_some(owner) { return err("duplicate emit-sync runtime import"); }
+                used+=1;
+                if flag=="--use-root-runtime" {
+                    owner = some("crate::rustv");
+                } else {
+                    let path = if used<count { word(used) } else { "" };
+                    if !_runtime_owner(path) {
+                        return err("--use-runtime requires a crate path such as crate::model::rustv");
+                    }
+                    owner = some(path);
+                    used+=1;
+                }
+                continue;
+            }
+            let bit = _emit_bit(flag);
+            if bit==0 { break; }
+            if (flags&bit)!=0 { return err("duplicate emit-sync option "+flag); }
+            flags = flags | bit;
+            used+=1;
+        }
+    }
+    let inline = (flags&4)!=0;
+    let slices = (flags&8)!=0;
+    let exporting = (flags&16)!=0;
+    if inline && slices { return err("--inline and --slices cannot be combined"); }
+    if (exporting || is_some(owner)) && (inline || slices) {
+        return err("sharing a runtime requires a wrapped emit-sync module, without --inline or --slices");
+    }
+    if exporting && is_some(owner) { return err("choose either --export-runtime or a runtime import"); }
+    ok(EmitPlan(used,label,(flags&1)!=0,(flags&2)!=0,inline,slices,exporting,owner))
+}

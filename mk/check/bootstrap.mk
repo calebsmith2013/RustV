@@ -499,6 +499,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	build/test-catalog-rows
 	rustc --edition=2021 --test tests/programs/runtime/driver_json.rs -o build/test-driver-json
 	build/test-driver-json
+	rustc --edition=2021 --test tests/programs/runtime/emit_options.rs -o build/test-emit-options
+	build/test-emit-options
 	python3 tests/library/png.py
 	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test tests/programs/media/ppm.rs -o build/test-ppm
 	build/test-ppm

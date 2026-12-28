@@ -84,6 +84,7 @@ mod inference;
 mod flow;
 mod semantic_types;
 pub(crate) mod spelling;
+mod emit_options;
 mod synchronous;
 #[cfg(any(portable_sdk, bundled_driver, all(rv_prebuilt, not(target_arch = "wasm32"))))]
 mod sdk_digest;
@@ -1531,61 +1532,9 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
     if application && !checking {
         project = workspace::build(&mut args)?;
     }
-    let mut for_cargo = false;
-    // Only the SDK build opts in to the public type names. A user module
-    // with the same filename keeps its existing symbols and namespace.
-    let sdk_module = if args.first().is_some_and(|arg| arg == "emit-module")
-        && args.get(1).is_some_and(|arg| arg == "--sdk-module")
-    {
-        let name = args.get(2).and_then(|s| s.to_str()).unwrap_or_default();
-        if name.is_empty() || !name.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_') {
-            return Err("expected a standard module name after --sdk-module".into());
-        }
-        let name = name.to_owned();
-        args.drain(1..=2);
-        Some(name)
-    } else {
-        None
-    };
-    let (mut source_map, mut inline, mut slices) = (false, false, false);
-    let mut export_runtime = false;
-    let mut runtime_owner = None;
-    if args.first().is_some_and(|arg| arg == "emit-sync") {
-        while let Some(flag) = args.get(1) {
-            if flag == "--use-root-runtime" || flag == "--use-runtime" {
-                if runtime_owner.is_some() {
-                    return Err("duplicate emit-sync runtime import".into());
-                }
-                let (owner, count) = if flag == "--use-root-runtime" {
-                    ("crate::rustv".into(), 1)
-                } else {
-                    let path = args.get(2).and_then(|arg| arg.to_str()).unwrap_or_default();
-                    (synchronous::runtime_path(path)?, 2)
-                };
-                runtime_owner = Some(owner);
-                args.drain(1..=count);
-                continue;
-            }
-            let selected = match flag.to_str().unwrap_or_default() {
-                "--source-map" => &mut source_map,
-                "--for-cargo" => &mut for_cargo,
-                "--inline" => &mut inline,
-                "--slices" => &mut slices,
-                "--export-runtime" => &mut export_runtime,
-                _ => break,
-            };
-            if *selected { return Err(format!("duplicate emit-sync option {}", flag.to_string_lossy())); }
-            *selected = true;
-            args.remove(1);
-        }
-        if inline && slices { return Err("--inline and --slices cannot be combined".into()); }
-        if (export_runtime || runtime_owner.is_some()) && (inline || slices) {
-            return Err("sharing a runtime requires a wrapped emit-sync module, without --inline or --slices".into());
-        }
-        if export_runtime && runtime_owner.is_some() {
-            return Err("choose either --export-runtime or a runtime import".into());
-        }
-    }
+    let emit_options::Options {
+        sdk_module, source_map, for_cargo, inline, slices, export_runtime, runtime_owner,
+    } = emit_options::take(&mut args)?;
     let native = slices || args.first().is_some_and(|arg| arg == "build-lib" || arg == "emit-header");
     if args.len() < 4
         || args[args.len() - 2] != "-o"

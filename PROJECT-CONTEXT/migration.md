@@ -987,6 +987,15 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/emit_plan.rv` consumes a prefix of `emit-sync` or `emit-module`
+arguments. Pass only the option words to RustV. Drain the returned prefix
+once and retain the original OS strings for file names. Keep the Rust
+seed in `bootstrap/emit_options.rs` independent. Compare accepted options,
+remaining paths and diagnostics with `make build/scanner.rs && rustc
+--edition=2021 --test tests/programs/runtime/emit_options.rs -o
+build/test-emit-options && build/test-emit-options`. Run `python3
+tools/contracts.py compiler.emit_plan --stage 2` for generated options.
+
 `compiler/driver_json.rv` reads compiler and editor messages. Preserve
 number spellings, reject duplicate decoded keys after reading the value
 and count nesting from depth zero. This differs from the public dynamic

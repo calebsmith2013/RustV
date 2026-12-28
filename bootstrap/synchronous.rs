@@ -16,33 +16,6 @@ pub(super) enum Runtime {
     Import(String),
 }
 
-// This path is inserted into two Rust use statements. Accept only
-// crate-relative identifiers. The host compiler resolves the modules.
-pub(super) fn runtime_path(path: &str) -> Result<String> {
-    #[cfg(rv_scanner)]
-    fn identifier(part: &str) -> bool {
-        super::scanner::rv_runtime_component(part.to_owned())
-    }
-    #[cfg(not(rv_scanner))]
-    fn identifier(part: &str) -> bool {
-        !matches!(part,
-            "_" | "as" | "break" | "const" | "continue" | "crate" | "else" |
-            "enum" | "extern" | "false" | "fn" | "for" | "if" | "impl" |
-            "in" | "let" | "loop" | "match" | "mod" | "move" | "mut" |
-            "pub" | "ref" | "return" | "self" | "Self" | "static" | "struct" |
-            "super" | "trait" | "true" | "type" | "unsafe" | "use" | "where" |
-            "while" | "async" | "await" | "dyn" | "abstract" | "become" | "box" |
-            "do" | "final" | "macro" | "override" | "priv" | "typeof" | "unsized" |
-            "virtual" | "yield" | "try" | "gen")
-            && part.starts_with(|c: char| c == '_' || c.is_ascii_alphabetic())
-            && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-    }
-    if path.strip_prefix("crate::").is_some_and(|rest| rest.split("::").all(identifier)) {
-        return Ok(path.to_owned());
-    }
-    Err("--use-runtime requires a crate path such as crate::model::rustv".into())
-}
-
 // Specialize only the compiler's own value helpers. Application expressions
 // and calls use the normal parser, which emits direct calls in this mode.
 fn support(export: bool) -> String {
