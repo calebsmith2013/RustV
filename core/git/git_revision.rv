@@ -217,56 +217,85 @@ fn _reflog_query(int size, int position, bool checkout, mut fn(int,int) -> optio
     none()
 }
 
-// A zero reflog position selects the current reference target. An
-// upstream selector needs a resolved local branch before consulting the
-// tracking configuration. Neither form accepts an abbreviated object ID.
-// Use a full ID for the remaining peel and parent operators.
+// Preserve the resolved branch name for a following upstream or
+// reflog lookup. An unreadable reference stops the namespace search.
+fn _selector_branch(text name, fn(text) -> result<option<(text,_RefTarget)>> read)
+                    -> result<option<(text,_RefTarget)>> {
+    let keys = if name=="" { ["HEAD"] } else { _revision_refs(name) };
+    for key in keys {
+        let value = read(key)?;
+        if is_some(value) { return ok(value); }
+    }
+    ok(none())
+}
+
+// A numeric or dated reflog position produces an object. It is no
+// longer a branch and cannot introduce another reference selector.
+fn _selector_object(text id, text rest) -> option<text> {
+    if rest!="" && !utf8.starts_with(rest,"^") && !utf8.starts_with(rest,"~") { return none(); }
+    some(id+rest)
+}
+
+// Previous checkouts and upstream selectors can return a reference.
+// Consume each selector once, without recursive expansion. A tracking
+// cycle is finite because every hop consumes another explicit marker.
 fn _revision_selector(text expression, fn() -> option<int> now,
                       fn(text) -> result<option<(text,_RefTarget)>> read,
                       fn(text) -> option<bytes> tracking,
                       fn(text,int,bool) -> option<text> history) -> option<text> {
-    if utf8.byte_len(expression)>4096 { return none(); }
+    let size = utf8.byte_len(expression);
+    if size>4096 { return none(); }
     let ok(pair) = utf8.split_once(expression,"@{") else { return some(expression); };
     let name = pair[0];
     if text_contains(name,"~") || text_contains(name,"^") || name=="@" { return none(); }
-    let ok(tail) = utf8.split_once(pair[1],"}") else { return none(); };
-    let kind = tail[0];
-    let rest = tail[1];
-    if rest!="" && !utf8.starts_with(rest,"^") && !utf8.starts_with(rest,"~") { return none(); }
-    if let some(digits) = utf8.strip_prefix(kind,"-") {
-        if name!="" || digits=="" || utf8.starts_with(digits,"+") { return none(); }
-        let position = utf8.parse_u64(digits)?;
-        let ok(some(current)) = read("HEAD") else { return none(); };
-        let from = history("HEAD",position,true)?;
-        // Previous checkouts try names before even a full hexadecimal ID.
-        for key in _revision_refs(from) {
-            let ok(value) = read(key) else { return none(); };
-            if let some((resolved,target)) = value { return some(encoding.hex(target.id)+rest); }
+    let mut cursor = utf8.byte_len(name);
+    let mut selected = none::<(text,_RefTarget)>();
+    while cursor<size && text_byte_at(expression,cursor)==64 {
+        if cursor+1>=size || text_byte_at(expression,cursor+1)!=123 { return none(); }
+        let start = cursor+2;
+        cursor=start;
+        while cursor<size && text_byte_at(expression,cursor)!=125 { cursor+=1; }
+        if cursor==size { return none(); }
+        let kind = expression[start..cursor];
+        cursor+=1;
+        let first = is_none(selected);
+        if let some(digits) = utf8.strip_prefix(kind,"-") {
+            if !first || name!="" || digits=="" || utf8.starts_with(digits,"+") { return none(); }
+            let position = utf8.parse_u64(digits)?;
+            if position==0 { return none(); }
+            let ok(some(current)) = read("HEAD") else { return none(); };
+            let from = history("HEAD",position,true)?;
+            // Previous checkouts try names before even a full hexadecimal ID.
+            let ok(branch) = _selector_branch(from,read) else { return none(); };
+            if is_none(branch) {
+                if is_err(_ref_oid(from)) && is_none(_revision_range(from)) { return none(); }
+                return _selector_object(from,expression[cursor..]);
+            }
+            selected=branch;
+            continue;
         }
-        if is_err(_ref_oid(from)) && is_none(_revision_range(from)) { return none(); }
-        return some(from+rest);
-    }
-    let upstream = kind=="u" || kind=="upstream";
-    let position = if upstream { 0 } else { _log_position(kind,now)? };
-    let keys = if name=="" { ["HEAD"] } else { _revision_refs(name) };
-    for key in keys {
-        let ok(value) = read(key) else { return none(); };
-        let some((resolved,target)) = value else { continue; };
-        if !upstream {
-            if position==0 { return some(encoding.hex(target.id)+rest); }
-            // An explicit HEAD owns its checkout log. An omitted name
-            // follows the resolved branch, including in linked worktrees.
-            let log = if name=="HEAD" { "HEAD" } else { resolved };
-            return some(history(log,position,false)?+rest);
+        if first {
+            let ok(branch) = _selector_branch(name,read) else { return none(); };
+            selected=branch;
+        }
+        let (resolved,target) = selected?;
+        if kind!="u" && kind!="upstream" {
+            let position = _log_position(kind,now)?;
+            // Only an explicit HEAD uses its own checkout log.
+            let log = if first && name=="HEAD" { "HEAD" } else { resolved };
+            let id = if position==0 { encoding.hex(target.id) } else { history(log,position,false)? };
+            return _selector_object(id,expression[cursor..]);
         }
         if !utf8.starts_with(resolved,"refs/heads/") { return none(); }
         let ok(remote) = encoding.text(tracking(resolved)?) else { return none(); };
         let ok(some((actual,tip))) = read(remote) else { return none(); };
         if actual!=remote { return none(); }
-        return some(encoding.hex(tip.id)+rest);
+        selected=some((actual,tip));
     }
-    none()
+    let (label,tip) = selected?;
+    _selector_object(encoding.hex(tip.id),expression[cursor..])
 }
+
 // A long describe name ends in a decimal distance and a hexadecimal
 // suffix. Try it only after ref lookup. As in the repository reader,
 // the first "-g" must start the suffix, even when the label has dashes.

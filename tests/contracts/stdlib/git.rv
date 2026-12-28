@@ -5372,6 +5372,49 @@ fn test_git_revision_leaves() -> result<unit> {
     })
 }
 
+fn test_git_selector_chain() -> result<unit> {
+    trials(|n| {
+        let a = "refs/heads/main";
+        let b = "refs/heads/branch-"+int_text(n);
+        let one = encoding.bytes(text.repeat("a",20));
+        let two = encoding.bytes(text.repeat("b",20));
+        let detached = text.repeat("c",40);
+        let read = |key| {
+            if key=="HEAD" || key==a { return ok(some((a,_RefTarget(one,none())))); }
+            if key==b { return ok(some((b,_RefTarget(two,none())))); }
+            if key=="refs/GONE" { return err("unreadable"); }
+            ok(none())
+        };
+        let tracking = |branch| some(encoding.bytes(if branch==a { b } else { a }));
+        let log = |name,position,checkout| {
+            if checkout && name=="HEAD" {
+                if position==1 { return some(b); }
+                if position==2 { return some(detached); }
+                if position==3 { return some("GONE"); }
+            }
+            if !checkout && name==b && position==1 { return some(encoding.hex(one)); }
+            none()
+        };
+        let select = |expr| _revision_selector(expr,|| none(),read,tracking,log);
+        for prefix in ["@{u}","main@{upstream}","@{-1}","HEAD@{u}"] {
+            test.equal(select(prefix+"@{0}^0"),some(encoding.hex(two)+"^0"));
+            test.equal(select(prefix+"@{1}"),some(encoding.hex(one)));
+            test.equal(select(prefix+"@{u}~1"),some(encoding.hex(one)+"~1"));
+            test.equal(select(prefix+"@{upstream}@{u}@{1}"),some(encoding.hex(one)));
+            test.equal(select(prefix+"@{-1}"),none::<text>());
+        }
+        let steps = n%9+1;
+        let target = if steps%2==0 { one } else { two };
+        test.equal(select(text.repeat("@{u}",steps)),some(encoding.hex(target)));
+        test.equal(select("@{-2}~2"),some(detached+"~2"));
+        for bad in ["@{-3}","@{-2}@{u}","@{u}@","@{u}@x","@{u}@{","@{0}@{0}","@{u}@{1}@{0}",
+                    "main@{u}@{invalid}",text.repeat("@{u}",1025)] {
+            test.equal(select(bad),none::<text>());
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
@@ -5623,7 +5666,7 @@ fn test_git_revision_selector() -> result<unit> {
         }
         test.equal(_revision_selector("v1@{0}",|| none(),keys,tracking,|log,position,checkout| none()),some(encoding.hex(current)));
         test.equal(_revision_selector(name,|| none(),keys,tracking,|log,position,checkout| none()),some(name));
-        for bad in ["v1@{u}","@{1}","@{-1}","HEAD@{u","@{u}not-a-step","@{u}@{0}",
+        for bad in ["v1@{u}","@{1}","@{-1}","HEAD@{u","@{u}not-a-step","@{0}@{u}",
                     "missing@{0}","@@{0}","FAIL@{0}","HEAD^@{0}","HEAD~@{u}",text.repeat("a",4097)] {
             test.equal(_revision_selector(bad,|| none(),keys,tracking,|log,position,checkout| none()),none::<text>());
         }

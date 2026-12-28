@@ -569,12 +569,19 @@ def exercise(app, work):
     git(objects, "update-ref", "refs/heads/previous", seed)
     git(objects, "config", "branch.main.remote", ".")
     git(objects, "config", "branch.main.merge", "refs/heads/previous")
+    git(objects, "config", "branch.previous.remote", ".")
+    git(objects, "config", "branch.previous.merge", "refs/heads/main")
     for branch in ("", "HEAD", "main", "refs/heads/main"):
         assert read(branch + "@{0}", "dir/é 7") == b"=plain"
         assert read(branch + "@{0}~", "dir/é 7") == b"-"
         for marker in ("@{u}", "@{upstream}"):
             assert read(branch + marker, "dir/é 7") == b"-"
             assert read(branch + marker + "^{tree}", "plain") == b"=plain"
+            assert read(branch + marker + "@{0}", "plain") == b"=plain"
+            assert read(branch + marker + "@{u}", "dir/é 7") == b"=plain"
+            assert read(branch + marker + "@{u}@{1}", "dir/é 7") == b"-"
+            assert read(branch + marker + "@{u}@{1}", "plain") == b"=plain"
+    git(objects, "config", "--remove-section", "branch.previous")
     git(objects, "config", "--remove-section", "branch.main")
     git(objects, "branch", "-D", "previous")
 
