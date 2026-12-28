@@ -157,3 +157,15 @@ fn _status_flags(int flags, option<int> stages) -> text {
     let work = _WorkState((flags & 512)!=0, (flags & 1024)!=0, (flags & 256)!=0);
     _status_code(flags==128,stages,index,work)
 }
+
+// Only a visible conflicted path needs an index query. An entry that
+// vanished before lookup uses the same fallback as an unknown stage set.
+fn _visible_status(int flags, fn() -> result<(bool,bool,bool)> stages) -> result<text> {
+    if (flags & 32768)==0 { return ok(_status_flags(flags,none())); }
+    let (ancestor,ours,theirs) = stages()?;
+    let mut bits = 0;
+    if ancestor { bits += 1; }
+    if ours { bits += 2; }
+    if theirs { bits += 4; }
+    ok(_status_flags(flags,some(bits)))
+}

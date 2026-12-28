@@ -3,7 +3,7 @@ use rust native;
 // Read the index and worktree through libgit2, with a caller-selected output bound.
 use super::{open_repository, rustv, worker, RvList, TaskFuture};
 use super::driver::{Error, Repository, Scan};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::path::PathBuf;
 
 pub type StatusPath = rustv::rv_StatusPath;
 
@@ -60,14 +60,9 @@ fn worktree_report(&Repository repo, int limit) -> result<StatusReport, Error> {
     // Budget original bytes, including paths that cannot be converted to text.
     let count = status.count() as int;
     let row = |i: int| status.row(i as usize).map_err(|e| e.to_string());
-    let conflict = libgit2_sys::GIT_STATUS_CONFLICTED as int;
     let has_conflicts = rustv::rv__status_conflicts(count, |i| row(i).map(|e| e.flags))
         .map_err(Error::new)?;
-    let conflicts = if has_conflicts {
-        repo.index()?.conflict_stages()?
-    } else {
-        BTreeMap::new()
-    };
+    let index = if has_conflicts { some(repo.index()?) } else { none() };
     let report = rustv::rv__ordered_status(
         branch,
         limit,
@@ -75,21 +70,22 @@ fn worktree_report(&Repository repo, int limit) -> result<StatusReport, Error> {
         |i, j| {
             let a = row(i)?;
             let b = row(j)?;
-            ok((a.flags, b.flags, a.path < b.path))
+            ok((a.flags, b.flags, a.path.to_bytes() < b.path.to_bytes()))
         },
         |i| {
             let entry = row(i)?;
-            ok((len(entry.path) as int, entry.previous.map(|name| len(name) as int)))
+            ok((len(entry.path.to_bytes()) as int, entry.previous.map(|name| len(name) as int)))
         },
         |i| {
             let entry = row(i)?;
-            let stages = (entry.flags & conflict != 0).then(|| {
-                u64::from(unwrap_or(conflicts.get(entry.path).copied(), 0))
-            });
+            let code = rustv::rv__visible_status(entry.flags, || {
+                let index = index.as_ref().ok_or_else(|| "missing Git conflict index".to_owned())?;
+                index.conflict_stages(entry.path).map_err(|e| e.to_string())
+            })?;
             let name = |raw: &[u8]| std::str::from_utf8(raw).ok().map(str::to_owned);
             ok(rustv::rv_StatusPath(
-                rustv::rv__status_flags(entry.flags, stages),
-                name(entry.path),
+                code,
+                name(entry.path.to_bytes()),
                 entry.previous.and_then(name),
             ))
         },

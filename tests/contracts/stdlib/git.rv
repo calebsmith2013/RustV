@@ -789,6 +789,32 @@ fn test_status_cursor_failures() -> result<unit> {
     })
 }
 
+fn test_conflict_stage_queries() -> result<unit> {
+    trials(|n| {
+        let mask = n%8;
+        let limit = [0,4,8,9,13,14,MAX_INT][n%7];
+        let report = _ordered_status("",limit,2,|a,b| ok((1,32768,a<b)),
+            |i| ok((1,none())),|i| {
+                let code = _visible_status(if i==0 { 2 } else { 32768+256 },|| {
+                    if i==0 { return err("ordinary entry queried"); }
+                    ok(((mask&1)!=0,(mask&2)!=0,(mask&4)!=0))
+                })?;
+                ok(StatusPath(code,none(),none()))
+            })?;
+        test.equal(list_len(report.changes),if limit<9 { 0 } else if limit<14 { 1 } else { 2 });
+        if limit>=9 { test.equal(report.changes[0].code,"M "); }
+        if limit>=14 { test.equal(report.changes[1].code,["UU","DD","AU","UD","UA","DU","AA","UU"][mask]); }
+        let probe = _ordered_status("",limit,1,|a,b| ok((32768,32768,false)),
+            |i| ok((1,none())),|i| {
+                let code = _visible_status(32768,|| err("index unavailable"))?;
+                ok(StatusPath(code,none(),none()))
+            });
+        if limit<9 { test.expect(!is_err(probe),"queried a hidden conflict"); }
+        else { test.expect(failed_with(probe,"index unavailable"),"lost conflict error"); }
+        ok(())
+    })
+}
+
 fn test_status_layout_and_conflicts() -> result<unit> {
     trials(|n| {
         let limit = [0,5,6,8,12,13,16,17,18,MAX_INT,n%64][n%11];

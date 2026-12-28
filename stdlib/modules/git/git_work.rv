@@ -1,7 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Collect the worktree view while all borrowed path bytes are still valid.
-use std::collections::BTreeMap;
 
 struct Worktrees {
     ffi::git_strarray names,
@@ -24,7 +23,7 @@ pub(super) enum Scan {
 pub(super) type StatusList<'r> = Handle<'r, ffi::git_status_list>;
 
 pub(super) struct Change<'a> {
-    pub(super) &'a [u8] path,
+    pub(super) &'a CStr path,
     pub(super) option<&'a [u8]> previous,
     pub(super) int flags,
 }
@@ -104,36 +103,30 @@ impl StatusList<'_> {
             .ok_or_else(|| Error::new("missing Git status path".into()))?;
         let renamed = super::rustv::rv__staged_rename(is_some(staged), row.status as int);
         let (path, previous) = if renamed {
-            (unwrap_or(unsafe { delta_path(delta.new_file.path) }, path), some(path))
+            (unwrap_or(unsafe { delta_path(delta.new_file.path) }, path), some(path.to_bytes()))
         } else { (path, none()) };
         ok(Change { path, previous, flags: row.status as int })
     }
 }
 
 // The caller keeps the backing status list alive for the returned borrow.
-unsafe fn delta_path<'a>(*const c_char value) -> option<&'a [u8]> {
-    (!value.is_null()).then(|| unsafe { CStr::from_ptr(value).to_bytes() })
+unsafe fn delta_path<'a>(*const c_char value) -> option<&'a CStr> {
+    (!value.is_null()).then(|| unsafe { CStr::from_ptr(value) })
 }
 
 impl Index<'_> {
-    // Collect the ancestor, local and incoming stage bits by original path.
-    pub(super) fn conflict_stages(&self) -> result<map<list<u8>, u8>, Error> {
-        let scan = unsafe { owned(ffi::git_index_conflict_iterator_free, |out| {
-            ffi::git_index_conflict_iterator_new(out, self.raw)
-        })? };
-        let mut stages = BTreeMap::new();
-        loop {
-            let (mut base, mut ours, mut theirs) = (ptr::null(), ptr::null(), ptr::null());
-            let rc = unsafe { ffi::git_index_conflict_next(&mut base, &mut ours, &mut theirs, scan.raw) };
-            if rc == ffi::GIT_ITEROVER as c_int { break; }
-            check(rc)?;
-            for (bit, item) in [(1, base), (2, ours), (4, theirs)] {
-                if let some(entry) = unsafe { item.as_ref() } {
-                    let path = unsafe { CStr::from_ptr(entry.path).to_bytes().to_vec() };
-                    *stages.entry(path).or_insert(0u8) |= bit;
-                }
-            }
-        }
-        ok(stages)
+    // Query the same NUL-terminated bytes borrowed from the status list.
+    // The index can ignore case, but each stage must match the exact path.
+    pub(super) fn conflict_stages(&self, &CStr path) -> result<(bool, bool, bool), Error> {
+        let (mut base, mut ours, mut theirs) = (ptr::null(), ptr::null(), ptr::null());
+        let rc = unsafe {
+            ffi::git_index_conflict_get(&mut base, &mut ours, &mut theirs, self.raw, path.as_ptr())
+        };
+        if rc == ffi::GIT_ENOTFOUND as c_int { return ok((false, false, false)); }
+        check(rc)?;
+        let exact = |item: *const ffi::git_index_entry| {
+            unsafe { item.as_ref() }.is_some_and(|entry| unsafe { CStr::from_ptr(entry.path) } == path)
+        };
+        ok((exact(base), exact(ours), exact(theirs)))
     }
 }

@@ -92,6 +92,19 @@ def exercise(app, work):
     git(clone, "reset", "--hard", "HEAD")
     git(clone, "clean", "-fd")
 
+    # Exercise each unmerged stage mask and an undecodable original path.
+    blob = git(clone, "rev-parse", "HEAD:base")
+    entries = [(mask, f"conflict-{mask}".encode("ascii")) for mask in range(1, 8)]
+    if os.name == "posix" and sys.platform != "darwin":
+        entries.append((2, b"\xff"))
+    payload = b"".join(f"100644 {blob} {stage}\t".encode("ascii") + name + b"\0"
+                       for mask, name in entries for stage in range(1, 4)
+                       if mask & (1 << (stage - 1)))
+    subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=clone, env=env,
+                   input=payload, timeout=30, check=True)
+    report()
+    git(clone, "reset", "--hard", "HEAD")
+
     probe("status", "ready")
     probe("status", "origin_mismatch", address + "/different")
     probe("fetch", "up_to_date")

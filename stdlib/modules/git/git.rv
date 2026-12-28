@@ -679,7 +679,7 @@ pub fn rv_working_files(PathBuf root) -> TaskFuture<result<RvList<text>, text>> 
             |i| status.row(i as usize).map(|entry| entry.flags).map_err(|e| e.to_string()),
             |i| {
                 let entry = status.row(i as usize).map_err(|e| e.to_string())?;
-                ok(std::str::from_utf8(entry.path).ok().map(str::to_owned))
+                ok(entry.path.to_str().ok().map(str::to_owned))
             },
         )?;
         ok(RvList::from_shared(paths.into_shared()))
