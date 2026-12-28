@@ -18,15 +18,21 @@ struct TypeEdge(int expected, int actual, Projection access);
 struct TypeConflict(int edge, int expected, int actual);
 struct InferredTypes(list<int> links, list<TypeConflict> conflicts, list<int> waiting);
 
-fn type_root(list<int> links, int id) -> int {
+// Borrow the links from either the compiler graph or this pass's
+// RustV list. Invalid edges and cycles produce the opaque ID.
+fn linked_type(int count, int id, fn(int) -> int next) -> int {
     let mut pos = id;
-    for _ in 0..list_len(links) {
-        if pos >= list_len(links) { return 0; }
-        let next = links[pos];
-        if next == pos { return pos; }
-        pos = next;
+    for _ in 0..count {
+        if pos>=count { return 0; }
+        let parent = next(pos);
+        if parent==pos { return pos; }
+        pos=parent;
     }
     0
+}
+
+fn type_root(list<int> links, int id) -> int {
+    linked_type(list_len(links),id,|i| links[i])
 }
 
 // A partial type table may end inside an argument list. Subtract only

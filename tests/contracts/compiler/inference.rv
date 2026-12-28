@@ -400,3 +400,15 @@ fn test_compiler_inference_budget() -> result<unit> {
         ok(())
     })
 }
+
+fn test_linked_type() -> result<unit> {
+    trials(|n| {
+        let size = 3+n%64;
+        test.equal(linked_type(size,1,|i| if i+1==size { i } else { i+1 }),size-1);
+        test.equal(linked_type(size,1,|i| (i+1)%size),0);
+        test.equal(linked_type(size,1,|i| MAX_INT),0);
+        test.equal(linked_type(size,MAX_INT,|i| i),0);
+        test.equal(linked_type(0,n,|i| i),0);
+        ok(())
+    })
+}

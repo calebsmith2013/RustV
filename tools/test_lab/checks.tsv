@@ -2610,3 +2610,5 @@ Integrity	compiler.declaration_index	test_constructor_diagnostics	compiler.const
 Integrity	compiler.instantiation	test_instance_parts	compiler.instance_parts compiler.iterator_signature	Build graph arguments in order and preserve the accumulator slot for iterator reducers.
 Integrity	compiler.instantiation	test_direct_instance	compiler.direct_instance	Inline only small leaf substitutions of the correct arity.
 Integrity	compiler.instantiation	test_instantiate_type	compiler.instance_parameter compiler.instantiate_type	Instantiate declarations, projections and aliases with the correct parameter bindings.
+Integrity	compiler.deferred_reads	test_replay_deferred	compiler.replay_deferred	Forward inferred field and projection results, including newly allocated terms and blocked receivers.
+Limits	compiler.inference	test_linked_type	compiler.linked_type	Follow borrowed type links with bounded invalid and cyclic lookups.

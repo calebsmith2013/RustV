@@ -155,6 +155,12 @@ pub(super) struct Solution {
     pub waiting: Vec<Id>,
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn root(links: &[Id], id: Id) -> Id {
+    super::scanner::rv_linked_type(links.len() as u64, id, |i| links[i as usize])
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn root(links: &[Id], mut id: Id) -> Id {
     for _ in 0..links.len() {
         if id >= links.len() as Id {
@@ -1554,6 +1560,7 @@ impl Graph {
         while !fields.is_empty() || !solution.waiting.is_empty() {
             // The graph owns field names and the resolver can add terms or
             // nested reads. Only their indices cross the compiler boundary.
+            #[cfg(not(rv_scanner))]
             let mut visit = |edge: usize, named: Option<(Id, &Read)>| {
                 let (receiver, field) = match named {
                     Some((id, name)) => (id, Some(name)),
@@ -1606,24 +1613,36 @@ impl Graph {
             };
             #[cfg(rv_scanner)]
             let changed = {
-                use super::scanner::{rv_deferred_reads, rv_ReadProgress as Progress};
-                let pass = rv_deferred_reads(
-                    fields.len() as u64,
-                    solution.waiting.len() as u64,
-                    |i| fields[i as usize].0 as u64,
-                    |i| solution.waiting[i as usize],
-                    |edge, field| {
-                        let named = field.map(|index| {
-                            let (_, receiver, ref name) = fields[index as usize];
-                            (receiver, name)
-                        });
-                        match visit(edge as usize, named) {
-                            None => Progress::v_Blocked,
-                            Some(UNKNOWN) => Progress::v_Missing,
-                            Some(_) => Progress::v_Resolved,
+                use super::scanner::{rv_replay_deferred, rv_type_root, rv_ReadAction as Action, RvList};
+                let links = RvList::new(std::mem::take(&mut solution.links));
+                let waiting = RvList::new(std::mem::take(&mut solution.waiting));
+                let (pass, links) = rv_replay_deferred(
+                    links, fields.len() as u64, waiting, |i| fields[i as usize].0 as u64,
+                    rv_type_root, |step| match step {
+                        Action::v_Receiver(edge, field) => match field {
+                            Some(i) => fields[i as usize].1,
+                            None => self.edges[edge as usize].actual,
+                        },
+                        Action::v_Variable(id) => (self.terms.at(id).name == "?") as u64,
+                        Action::v_Select(edge, field, source) => {
+                            let position = self.positions[edge as usize];
+                            self.projection_site = position;
+                            match field {
+                                Some(i) => resolve(self, position, source, &fields[i as usize].2),
+                                None => self.edges[edge as usize].access.select(&self.terms.at(source)),
+                            }
                         }
+                        Action::v_Retire(edge, value) => {
+                            let read = &mut self.edges[edge as usize];
+                            read.actual = value;
+                            read.access = Projection::Direct;
+                            UNKNOWN
+                        }
+                        Action::v_Size => self.terms.len() as u64,
+                        Action::v_Target(edge) => self.edges[edge as usize].expected,
                     },
                 );
+                solution.links = links.into_vec();
                 // The retained indices are increasing. Compact in place
                 // without cloning names or disturbing constraint order.
                 let pending = pass.p_pending.into_vec();

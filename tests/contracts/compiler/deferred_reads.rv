@@ -139,3 +139,36 @@ fn test_deferred_retry() -> result<unit> {
         ok(())
     })
 }
+
+fn test_replay_deferred() -> result<unit> {
+    trials(|n| {
+        // 1 is a variable. The second read needs the first read to
+        // forward its result into 1. The third consumes a newly
+        // allocated term. The last read already has a concrete target.
+        let x = n%511;
+        let mut retired = list<(int,int)>();
+        let mut visits = list<(int,option<int>,int)>();
+        let mut size = 7;
+        let (pass,links) = replay_deferred([0,1,2,3,4,1,6],5,[x+2,x+5],
+            |i| [x,x+1,x+3,x+4,x+6][i],type_root,|step| {
+                match step {
+                    ReadAction::Receiver(edge,slot) { [0,2,5,3,4,6,7][edge-x] }
+                    ReadAction::Variable(id) { if id==1 || id==3 || id==6 { 1 } else { 0 } }
+                    ReadAction::Select(edge,slot,source) {
+                        push(visits,(edge-x,slot,source));
+                        if edge==x+2 { size=8; }
+                        [0,4,7,2,0,0,5][edge-x]
+                    }
+                    ReadAction::Retire(edge,value) { push(retired,(edge-x,value)); 0 }
+                    ReadAction::Size { size }
+                    ReadAction::Target(edge) { [0,5,3,0,6,0,2][edge-x] }
+                }
+            });
+        test.equal(links,[0,4,2,7,4,1,6,7]);
+        test.equal(retired,[(1,4),(2,7),(3,2),(4,0),(6,5)]);
+        test.equal(visits,[(1,some(1),2),(2,none::<int>(),4),(3,some(2),7),(4,some(3),4),(6,some(4),7)]);
+        test.equal(pass.pending,[0]);
+        test.expect(pass.changed,"resolved a chain");
+        ok(())
+    })
+}

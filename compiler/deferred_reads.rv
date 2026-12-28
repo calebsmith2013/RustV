@@ -35,3 +35,35 @@ fn deferred_reads(int fields, int projections, fn(int) -> int field_edge,
     }
     ReadPass(changed, pending)
 }
+
+// Reads are attached to constraint edges. A named field keeps its
+// receiver separately, while an indexed projection uses the edge itself.
+copy enum ReadAction {
+    Receiver(int,option<int>), Variable(int), Select(int,option<int>,int),
+    Retire(int,int), Size, Target(int)
+}
+
+// Forward each resolved value to subsequent reads in this pass. A
+// resolver can allocate terms for a new projection. Give each one an
+// identity link before looking up the roots of the result and target.
+fn replay_deferred(mut list<int> links, int fields, list<int> waiting,
+                   fn(int) -> int field_edge, fn(list<int>,int) -> int root,
+                   mut fn(ReadAction) -> int graph) -> (ReadPass,list<int>) {
+    let pass = deferred_reads(fields,list_len(waiting),field_edge,|i| waiting[i],|edge,field| {
+        let receiver = graph(ReadAction::Receiver(edge,field));
+        let source = root(links,receiver);
+        if source==0 || graph(ReadAction::Variable(source))!=0 { return ReadProgress::Blocked; }
+        let value = graph(ReadAction::Select(edge,field,source));
+        graph(ReadAction::Retire(edge,value));
+        if value==0 { return ReadProgress::Missing; }
+        let count = graph(ReadAction::Size);
+        for i in list_len(links)..count { push(links,i); }
+        let target = root(links,graph(ReadAction::Target(edge)));
+        if target!=0 && graph(ReadAction::Variable(target))!=0 {
+            let bound = root(links,value);
+            links[target]=bound;
+        }
+        ReadProgress::Resolved
+    });
+    (pass,links)
+}
