@@ -1011,6 +1011,12 @@ Keep the grid generator in `tests/contracts/stdlib/qr.rv` independent of
 with integer ratios. Vary both perspective coefficients and compare
 the raw bytes, including payloads outside UTF-8.
 
+Run `python3 tools/contracts.py stdlib.raster_farbfeld stdlib.raster_ico stdlib.raster_hdr --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+Keep both `raster.decode` and `raster.decode_as` in each case. The
+farbfeld trial builds the 16-bit samples independently, then cuts the
+pixel at each byte. Cover the missing final component in Radiance and
+a short embedded PNG in the icon reader.
+
 Run `python3 tools/contracts.py stdlib.raster_hdr --stage 2 --from-input 0 --cases 2048 --sdk-coverage --timeout 2400`.
 Keep two distinct scanlines in `test_radiance_legacy_axes`. Each low
 repeat byte pairs with all eight orientations. Check that a literal

@@ -22,6 +22,9 @@ fn test_icons() -> result<unit> {
         let source = image_from_pixels(width,1,[draw(n,1) & 0xffffffff;width])?;
         let encoded = raster.encode(source,"ICO")?;
         test.equal(image_bytes(raster.decode_as(encoded,"ico")?),image_bytes(source));
+        test.equal(image_bytes(raster.decode(encoded)?),image_bytes(source));
+        let cut = bytes.len(encoded)-1-n%8;
+        test.expect(is_err(raster.decode(encoded[..cut])),"short embedded icon");
         ok(())
     })
 }

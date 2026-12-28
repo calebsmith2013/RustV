@@ -4320,6 +4320,12 @@ before any large allocation.
 python3 tools/contracts.py stdlib.raster stdlib.raster_png stdlib.raster_qoi --stage 2 --seed 44756 --cases 256 --sdk-coverage --timeout 1200
 ```
 
+Run `python3 tools/contracts.py stdlib.raster_farbfeld stdlib.raster_ico stdlib.raster_hdr --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+The [farbfeld test](../tests/contracts/stdlib/raster_farbfeld.rv) checks
+the exact two bytes for each color and alpha sample. The three readers
+must return the same pixels with and without a format hint. Try
+`--from-input 0 --cases 8` for every cut inside a farbfeld pixel.
+
 Run `python3 tools/contracts.py stdlib.raster_hdr --stage 2 --from-input 0 --cases 2048`
 to check both Radiance RGBE encodings. The [HDR tests](../tests/contracts/stdlib/raster_hdr.rv)
 build their own rows and compare the entire RGBA image in both axis

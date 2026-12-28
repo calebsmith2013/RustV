@@ -21,6 +21,9 @@ fn test_farbfeld() -> result<unit> {
         }
         test.equal(data,expected);
         test.equal(image_bytes(raster.decode_as(data,"ff")?),pixel);
+        test.equal(image_bytes(raster.decode(data)?),pixel);
+        let cut = 16 + n%8;
+        test.expect(is_err(raster.decode(data[..cut])),"incomplete farbfeld pixel");
         ok(())
     })
 }

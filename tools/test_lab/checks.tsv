@@ -2158,6 +2158,8 @@ Limits	stdlib.ids	test_identifier_spelling_limits	ids.object_from_bytes ids.pars
 Limits	stdlib.toml	test_toml_offset_bounds	toml.document toml.get_json toml.get_text toml.render	Check both offset signs to 23:59, normalized fractions, control escapes and signed positive exponents
 Input	stdlib.toml	test_toml_diagnostic_columns	toml.document toml.parse	Compare exact parser errors at Unicode columns after LF or CRLF lines
 Integrity	stdlib.toml	test_toml_implicit_parents	toml.document toml.get_json toml.query toml.render	Declare the first or middle implicit table and verify child order, dotted keys and duplicate rejection
+Integrity	stdlib.raster_farbfeld	test_farbfeld	raster.encode raster.decode raster.decode_as	Compare all four doubled sample bytes and reject every partial farbfeld pixel
+Limits	stdlib.raster_hdr	test_radiance	raster.encode raster.decode raster.decode_as	Compare automatic and explicit RGBE decoding and reject a missing final byte
 Integrity	stdlib.raster_hdr	test_radiance_legacy_axes	raster.decode raster.decode_as	Decode two sequential RGBE rows in every direction and check extended repeat counts, the row boundary and reset after a literal
 Limits	stdlib.raster_hdr	test_radiance_plane_packets	raster.decode raster.decode_as	Check per-channel packets through 128 literals and 127 repeats, including a missing or excessive final sample
 Input	stdlib.raster_hdr	test_radiance_headers	raster.decode_as	Verify format, orientation, resolution, repeat shift and truncated row errors
@@ -2273,6 +2275,7 @@ Limits	kernel.photo_color	test_kernel_photo_frame_sizes	kernel.native.photo_layo
 Limits	kernel.photo_color	test_kernel_photo_zero_runs	kernel.native.photo_layout kernel.native.photo_decode	Decode exact 16-coefficient JPEG zero runs and reject a run or coefficient outside the spectral band
 Integrity	kernel.photo_color	test_kernel_photo_restart_codes	kernel.native.photo_layout kernel.native.photo_decode	Reconstruct sequential and progressive scans across the restart counter wrap and reject runs crossing a restart
 Limits	kernel.photo_color	test_kernel_photo_scan_limit	kernel.native.photo_layout kernel.native.photo_decode	Check neutral pixels through 512 progressive JPEG scans and reject scan 513, incomplete refinements and runs beyond the final block
+Integrity	stdlib.raster_ico	test_icons	raster.encode raster.decode raster.decode_as	Keep every RGBA byte in one-row icons and reject truncated embedded images
 Integrity	stdlib.raster_ico	test_icon_directory_order	raster.decode raster.decode_as	Prefer depth then area, choose the later entry on a tie and validate the selected PNG and its range
 Input	stdlib.raster_ico	test_icon_core_palette	raster.decode raster.decode_as	Compare packed 1, 4 and 8 bit icon pixels against a three-byte palette and reject truncated colors or masks
 Integrity	stdlib.raster_ico	test_icon_bitfields	raster.decode raster.decode_as	Compare RGB565 colors for five header lengths, ignore row padding and reject a missing color mask

@@ -22,6 +22,10 @@ fn test_radiance() -> result<unit> {
         let tile = image_from_pixels(width,1,[color;width])?;
         let data = raster.encode(tile,"hdr")?;
         let result = raster.decode_as(data,"HDR")?;
+        let automatic = raster.decode(data)?;
+        test.equal(bytes.len(image_bytes(automatic)),4*width);
+        test.equal(image_bytes(automatic),image_bytes(result));
+        test.expect(is_err(raster.decode(data[..bytes.len(data)-1])),"missing final RGBE byte");
         let pixel = image_pixel(result,width-1,0);
         test.equal(pixel & 255,255);
         for j in 1..4 {
