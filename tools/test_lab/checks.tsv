@@ -2339,3 +2339,6 @@ Integrity	compiler.adapter_values	test_adapter_aliases	compiler.adapter_aliases	
 Integrity	compiler.unit_features	test_unit_module	compiler.unit_module	Read the initial module name before resolving project ownership.
 Integrity	compiler.unit_features	test_unit_features	compiler.unit_features	Select fixed-length and predicate passes and report exported traits from programs and interfaces.
 Integrity	compiler.where_layout	test_where_layout	compiler.where_layout	Move reordered and repeated predicates to the original parameters and preserve malformed clause offsets.
+Integrity	compiler.import_policy	test_import_form	compiler.import_form	Check target features and import forms before consuming a module name.
+Integrity	compiler.import_policy	test_import_binding	compiler.import_binding	Report duplicate native, engine and host bindings at the imported token.
+Integrity	compiler.import_policy	test_import_module	compiler.import_module	Apply target, synchronous, naming and SDK constraints in diagnostic order.

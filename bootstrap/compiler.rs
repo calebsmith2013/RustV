@@ -847,124 +847,182 @@ fn compile_file(
     while parser.at("use") {
         parser.expect("use")?;
         let kind = parser.name().map_err(|e| parse_error(&parser, e))?;
-        if libraries.abi.is_some() && kind != "native"
-            && !(kind == "std" && parser.at("math"))
-        {
-            return Err(parse_error(&parser, "native libraries support use std math and use native".into()));
-        }
-        if let Some(target) = libraries.target {
-            let restriction = match kind.as_str() {
-                "rust" => target.check("feature", "cargo"),
-                "lantern" if parser.at("engine") => target.check("module", "engine"),
-                "lantern" | "native" | "host" => target.check("module", &kind),
-                _ => None,
-            };
-            if let Some(message) = restriction {
-                return Err(parse_error(&parser, message));
-            }
-        }
-        let mut imported = kind.clone();
-        match kind.as_str() {
-            "native" if libraries.synchronous => {
-                if !parser.standard.insert("native".into()) {
-                    return Err(parse_error(&parser, "duplicate native import".into()));
-                }
-            }
-            "native" => {
-                return Err(parse_error(&parser, "use native requires build-lib, emit-header or a synchronous module".into()));
-            }
-            "host" if libraries.synchronous => {
-                if !parser.standard.insert("host".into()) {
-                    return Err(parse_error(&parser, "duplicate host import".into()));
-                }
-            }
-            "lantern" => {
-                if parser.at("engine") {
-                    if !libraries.synchronous {
-                        return Err(parse_error(&parser,
-                            "use lantern engine needs emit-sync or --lantern-host".into()));
-                    }
-                    parser.expect("engine")?;
-                    imported = "engine".into();
-                    if !parser.standard.insert("engine".into()) {
-                        return Err(parse_error(&parser, "duplicate engine import".into()));
-                    }
-                }
-                imports_lantern = true;
-            }
-            "std" | "rust" | "sdk" => {
-                let module = parser.name().map_err(|e| parse_error(&parser, e))?;
-                imported = module.clone();
-                if let Some(message) = libraries.target.and_then(|target| target.check(&kind, &module)) {
-                    return Err(parse_error(&parser, message));
-                }
-                if libraries.synchronous && (kind != "std" || !synchronous::supports(&module)) {
-                    return Err(parse_error(&parser, format!(
-                        "cannot embed `use {kind} {module};`\n  = synchronous modules support a subset of std, \
-                         use native, use lantern, use lantern engine and use host\n  = list imports with `rustv --modules --sync`"
-                    )));
-                }
-                if module == "lantern" && kind == "std" {
-                    return Err(parse_error(&parser,
-                        "duplicate or reserved module lantern\n  = import Lantern with `use lantern;`".into()));
-                }
-                if module == "lantern"
-                    || parser.external.contains(&module)
-                    || parser.standard.contains(&module)
+        #[cfg(rv_scanner)]
+        let imported = match scanner::rv_import_form(
+            kind.clone(), libraries.abi.is_some(), libraries.synchronous,
+            parser.at("math"), parser.at("engine"),
+            |group, item| libraries.target.and_then(|target| target.check(&group, &item)),
+        ).map_err(|e| parse_error(&parser, e))? {
+            Some(name) => {
+                if name == "engine" { parser.expect("engine")?; }
+                if scanner::rv_import_binding(name.clone(), parser.standard.contains(&name))
+                    .map_err(|e| parse_error(&parser, e))?
                 {
-                    return Err(parse_error(
-                        &parser,
-                        format!("duplicate or reserved module {module}"),
-                    ));
+                    parser.standard.insert(name.clone());
                 }
-                if kind == "sdk" || kind == "rust" {
-                    if libraries.frontend_only && !(kind == "sdk" && parser.declarations.typing.sdk_package(&module)) {
-                        return Err(parse_error(&parser, format!(
-                            "use {kind} {module} requires a full check. Run `rustv check` with its host dependencies"
-                        )));
-                    }
+                imports_lantern |= kind == "lantern";
+                name
+            }
+            None => {
+                let module = parser.name().map_err(|e| parse_error(&parser, e))?;
+                let mode = scanner::rv_ImportMode {
+                    p_synchronous: libraries.synchronous,
+                    p_frontend: libraries.frontend_only,
+                    p_sdk_only: libraries.sdk_only,
+                };
+                scanner::rv_import_module(
+                    kind.clone(), module.clone(), mode,
+                    libraries.target.and_then(|target| target.check(&kind, &module)),
+                    parser.standard.contains(&module) || parser.external.contains(&module),
+                    (kind == "sdk" && libraries.cargo_imports.contains(&module))
+                        || (kind == "rust" && libraries.packages.contains(&module)),
+                    || synchronous::supports(&module),
+                    || parser.declarations.typing.sdk_package(&module),
+                    || {
+                        if !is_standard_module(&module) {
+                            return Some(spelling::unknown("standard module", &module,
+                                STANDARD_MODULES.iter().map(|&(name, _)| name)));
+                        }
+                        parser.playground.as_ref().filter(|calls| !calls.modules.contains_key(&module))
+                            .map(|_| format!("use std {module} is unavailable in the playground"))
+                    },
+                ).map_err(|e| parse_error(&parser, e))?;
+                if kind == "std" {
+                    parser.standard.insert(module.clone());
+                } else {
                     if kind == "sdk" {
                         libraries.packages.insert(module.clone());
-                    } else if libraries.sdk_only {
-                        return Err(parse_error(
-                            &parser,
-                            format!("use rust {module} requires Cargo, which is disabled by --sdk-only"),
-                        ));
                     } else {
                         libraries.external = true;
                         libraries.cargo_imports.insert(module.clone());
                     }
-                    if libraries.packages.contains(&module)
-                        && libraries.cargo_imports.contains(&module)
+                    parser.external.insert(module.clone());
+                }
+                module
+            }
+        };
+        #[cfg(not(rv_scanner))]
+        let imported = {
+            if libraries.abi.is_some() && kind != "native"
+                && !(kind == "std" && parser.at("math"))
+            {
+                return Err(parse_error(&parser, "native libraries support use std math and use native".into()));
+            }
+            if let Some(target) = libraries.target {
+                let restriction = match kind.as_str() {
+                    "rust" => target.check("feature", "cargo"),
+                    "lantern" if parser.at("engine") => target.check("module", "engine"),
+                    "lantern" | "native" | "host" => target.check("module", &kind),
+                    _ => None,
+                };
+                if let Some(message) = restriction {
+                    return Err(parse_error(&parser, message));
+                }
+            }
+            let mut imported = kind.clone();
+            match kind.as_str() {
+                "native" if libraries.synchronous => {
+                    if !parser.standard.insert("native".into()) {
+                        return Err(parse_error(&parser, "duplicate native import".into()));
+                    }
+                }
+                "native" => {
+                    return Err(parse_error(&parser, "use native requires build-lib, emit-header or a synchronous module".into()));
+                }
+                "host" if libraries.synchronous => {
+                    if !parser.standard.insert("host".into()) {
+                        return Err(parse_error(&parser, "duplicate host import".into()));
+                    }
+                }
+                "lantern" => {
+                    if parser.at("engine") {
+                        if !libraries.synchronous {
+                            return Err(parse_error(&parser,
+                                "use lantern engine needs emit-sync or --lantern-host".into()));
+                        }
+                        parser.expect("engine")?;
+                        imported = "engine".into();
+                        if !parser.standard.insert("engine".into()) {
+                            return Err(parse_error(&parser, "duplicate engine import".into()));
+                        }
+                    }
+                    imports_lantern = true;
+                }
+                "std" | "rust" | "sdk" => {
+                    let module = parser.name().map_err(|e| parse_error(&parser, e))?;
+                    imported = module.clone();
+                    if let Some(message) = libraries.target.and_then(|target| target.check(&kind, &module)) {
+                        return Err(parse_error(&parser, message));
+                    }
+                    if libraries.synchronous && (kind != "std" || !synchronous::supports(&module)) {
+                        return Err(parse_error(&parser, format!(
+                            "cannot embed `use {kind} {module};`\n  = synchronous modules support a subset of std, \
+                             use native, use lantern, use lantern engine and use host\n  = list imports with `rustv --modules --sync`"
+                        )));
+                    }
+                    if module == "lantern" && kind == "std" {
+                        return Err(parse_error(&parser,
+                            "duplicate or reserved module lantern\n  = import Lantern with `use lantern;`".into()));
+                    }
+                    if module == "lantern"
+                        || parser.external.contains(&module)
+                        || parser.standard.contains(&module)
                     {
                         return Err(parse_error(
                             &parser,
-                            format!("{module} cannot use both SDK and Cargo resolution"),
+                            format!("duplicate or reserved module {module}"),
                         ));
                     }
-                    parser.external.insert(module);
-                } else {
-                    if !is_standard_module(&module) {
-                        return Err(parse_error(
-                            &parser,
-                            spelling::unknown("standard module", &module,
-                                STANDARD_MODULES.iter().map(|&(name, _)| name)),
-                        ));
+                    if kind == "sdk" || kind == "rust" {
+                        if libraries.frontend_only && !(kind == "sdk" && parser.declarations.typing.sdk_package(&module)) {
+                            return Err(parse_error(&parser, format!(
+                                "use {kind} {module} requires a full check. Run `rustv check` with its host dependencies"
+                            )));
+                        }
+                        if kind == "sdk" {
+                            libraries.packages.insert(module.clone());
+                        } else if libraries.sdk_only {
+                            return Err(parse_error(
+                                &parser,
+                                format!("use rust {module} requires Cargo, which is disabled by --sdk-only"),
+                            ));
+                        } else {
+                            libraries.external = true;
+                            libraries.cargo_imports.insert(module.clone());
+                        }
+                        if libraries.packages.contains(&module)
+                            && libraries.cargo_imports.contains(&module)
+                        {
+                            return Err(parse_error(
+                                &parser,
+                                format!("{module} cannot use both SDK and Cargo resolution"),
+                            ));
+                        }
+                        parser.external.insert(module);
+                    } else {
+                        if !is_standard_module(&module) {
+                            return Err(parse_error(
+                                &parser,
+                                spelling::unknown("standard module", &module,
+                                    STANDARD_MODULES.iter().map(|&(name, _)| name)),
+                            ));
+                        }
+                        if parser.playground.as_ref().is_some_and(|calls| !calls.modules.contains_key(&module)) {
+                            return Err(parse_error(&parser,
+                                format!("use std {module} is unavailable in the playground")));
+                        }
+                        parser.standard.insert(module);
                     }
-                    if parser.playground.as_ref().is_some_and(|calls| !calls.modules.contains_key(&module)) {
-                        return Err(parse_error(&parser,
-                            format!("use std {module} is unavailable in the playground")));
-                    }
-                    parser.standard.insert(module);
+                }
+                _ => {
+                    return Err(parse_error(
+                        &parser,
+                        "expected lantern, std, sdk or rust".into(),
+                    ))
                 }
             }
-            _ => {
-                return Err(parse_error(
-                    &parser,
-                    "expected lantern, std, sdk or rust".into(),
-                ))
-            }
-        }
+            imported
+        };
         parser.import_name(imported).map_err(|e| parse_error(&parser, e))?;
         parser.expect(";").map_err(|e| parse_error(&parser, e))?;
     }

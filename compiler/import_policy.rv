@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Resolve imports that do not need a module name. Check target features
+// before asking for another token. A missing name must never hide an
+// unsupported target or a restriction of a freestanding library.
+fn import_form(text kind, bool library, bool synchronous, bool math, bool engine,
+               fn(text,text) -> option<text> check)
+        -> result<option<text>> {
+    if library && kind!="native" && !(kind=="std" && math) {
+        return err("native libraries support use std math and use native");
+    }
+    let name = if kind=="lantern" && engine { "engine" } else { kind };
+    match kind {
+        "rust" {
+            if let some(issue) = check("feature","cargo") { return err(issue); }
+        }
+        "lantern" | "native" | "host" {
+            if let some(issue) = check("module",name) { return err(issue); }
+        }
+        _ {}
+    }
+    match kind {
+        "std" | "rust" | "sdk" { return ok(none()); }
+        "lantern" {
+            if !engine { return ok(some(name)); }
+            if !synchronous { return err("use lantern engine needs emit-sync or --lantern-host"); }
+        }
+        "native" {
+            if !synchronous { return err("use native requires build-lib, emit-header or a synchronous module"); }
+        }
+        _ {
+            if kind!="host" || !synchronous { return err("expected lantern, std, sdk or rust"); }
+        }
+    }
+    ok(some(name))
+}
+
+// Report duplicate engine imports at the engine token, after it has
+// been consumed. A plain Lantern import does not occupy a std name.
+fn import_binding(text name, bool taken) -> result<bool> {
+    if name=="lantern" { return ok(false); }
+    if taken { return err("duplicate "+name+" import"); }
+    ok(true)
+}
+
+struct ImportMode(bool synchronous, bool frontend, bool sdk_only);
+
+// Reject ambiguous resolution across files even when each file imports
+// the name just once. Consult the standard catalog only if the earlier
+// diagnostics do not apply, so spelling hints stay on the error path.
+fn import_module(text kind, text name, ImportMode mode, option<text> restriction,
+                 bool taken, bool conflict, fn() -> bool embedded, fn() -> bool package,
+                 fn() -> option<text> standard) -> result<unit> {
+    if let some(issue) = restriction { return err(issue); }
+    if mode.synchronous && (kind!="std" || !embedded()) {
+        return err("cannot embed `use "+kind+" "+name+";`\n  = synchronous modules support a subset of std, "+
+                   "use native, use lantern, use lantern engine and use host\n  = list imports with `rustv --modules --sync`");
+    }
+    if name=="lantern" && kind=="std" {
+        return err("duplicate or reserved module lantern\n  = import Lantern with `use lantern;`");
+    }
+    if name=="lantern" || taken { return err("duplicate or reserved module "+name); }
+    if kind=="std" {
+        if let some(issue) = standard() { return err(issue); }
+        return ok(());
+    }
+    if mode.frontend && !(kind=="sdk" && package()) {
+        return err("use "+kind+" "+name+" requires a full check. Run `rustv check` with its host dependencies");
+    }
+    if kind=="rust" && mode.sdk_only {
+        return err("use rust "+name+" requires Cargo, which is disabled by --sdk-only");
+    }
+    if conflict { return err(name+" cannot use both SDK and Cargo resolution"); }
+    ok(())
+}

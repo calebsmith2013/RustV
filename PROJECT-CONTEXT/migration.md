@@ -1053,6 +1053,13 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/import_policy.rv` checks import forms before reading another
+name, then validates named modules against the target and SDK. The
+scanner host in `bootstrap/compiler.rs` consumes `engine` before reporting
+a duplicate and records a package only after successful resolution.
+Compare diagnostics on all stages with `python3 tests/stages/fast_check.py`
+and `python3 tests/stages/module_targets.py`.
+
 `compiler/where_layout.rv` orders predicates by insertion point and
 original ordinal. The staged `bootstrap/clauses.rs` moves each retained
 token once, keeping the bound's original colon offset on the inserted
