@@ -816,6 +816,7 @@ Limits	stdlib.http_tus	test_tus_counter_limits	http_stream.tus_created http_stre
 Limits	kernel.png_deflate	test_kernel_png_deflate	kernel.native.png_layout kernel.native.png_decode	Compare dynamic and stored rows and reject damaged or oversized streams with valid chunk CRCs
 Limits	kernel.png_deflate	test_kernel_png_long_codes	kernel.native.png_layout kernel.native.png_decode	Check grayscale samples across all literal widths from one through 15 bits and reject a short pixel buffer
 Limits	kernel.png_deflate	test_kernel_png_end_code	kernel.native.png_layout kernel.native.png_decode	Distinguish the only end marker from the unassigned bit and check the following stored row and output guards
+Limits	kernel.png_deflate	test_kernel_png_window	kernel.native.png_layout kernel.native.png_decode	Reject a match one byte beyond a 256-byte zlib window and decode the same match in a 512-byte window
 Integrity	kernel.photo_color	test_kernel_photo_chroma	kernel.native.photo_layout kernel.native.photo_decode	Check YCbCr colors and guarded, exact-size buffers across the visible area of a subsampled frame
 Input	kernel.photo_color	test_kernel_photo_reversible	kernel.native.photo_layout kernel.native.photo_decode	Reconstruct reversible nine-bit colors and reject invalid predictors and repeated components
 Limits	kernel.photo_transform	test_kernel_photo_macroblock	kernel.native.photo_layout kernel.native.photo_decode	Check VP8 macroblock cropping, the minimum workspace and rejection of damaged picture start codes

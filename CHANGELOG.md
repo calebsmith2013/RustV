@@ -495,6 +495,8 @@
 
 - [Test Lab](docs/contract-tests.md#use-test-lab) opens full coverage reports that outgrew the 16 MiB reader. The new limit is 32 MiB.
 
+- PNG and compressed EXR readers reject DEFLATE matches beyond the window size declared in the zlib header.
+
 - SDK coverage records MySQL and PostgreSQL client certificate calls separately, even when the drivers share a RustV source file.
 
 - TOML diagnostics point to an unescaped control character inside a quoted key or value, including dotted keys, inline tables and multiline strings. Columns count Unicode characters.

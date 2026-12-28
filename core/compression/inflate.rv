@@ -198,7 +198,7 @@ fn _broken() -> InflateResult { return InflateResult(1, 0, 0); }
 fn _over_limit() -> InflateResult { return InflateResult(2, 0, 0); }
 
 // Decode literals, length and distance pairs and the end marker of a Huffman-coded block.
-fn _coded(native.View src, mut int pos, int origin, mut int written, int limit,
+fn _coded(native.View src, mut int pos, int origin, mut int written, int limit, int window,
           native.Buffer output, native.View literal, native.View distance) -> InflateResult {
     let end = 8 * native.length(src);
     let capacity = native.capacity(output);
@@ -240,7 +240,7 @@ fn _coded(native.View src, mut int pos, int origin, mut int written, int limit,
             pos += width;
         }
         if pos > end { return _truncated(); }
-        if age > written - origin { return _broken(); }
+        if age > window || age > written - origin { return _broken(); }
         if length > limit - written { return _over_limit(); }
         if written + length <= capacity { _expand(output, written, age, length); }
         written += length;
@@ -252,6 +252,13 @@ fn _coded(native.View src, mut int pos, int origin, mut int written, int limit,
 // workspace.
 export fn inflate(native.View src, int start, int origin, int limit,
                   native.Buffer output, native.Buffer work) -> InflateResult {
+    _inflate_window(src,start,origin,limit,32768,output,work)
+}
+
+// A zlib header can advertise less history than raw DEFLATE permits.
+// Apply the same distance bound when counting and when copying bytes.
+fn _inflate_window(native.View src, int start, int origin, int limit, int window,
+                   native.Buffer output, native.Buffer work) -> InflateResult {
     let size = native.length(src);
     if start >= size { return _truncated(); }
     if origin > limit || size > 0x1fffffffffffffff ||
@@ -294,7 +301,7 @@ export fn inflate(native.View src, int start, int origin, int limit,
                 _fixed_trees(sizes, literal, distance);
                 fixed = true;
             }
-            let decoded = _coded(src, pos, origin, written, limit, output,
+            let decoded = _coded(src, pos, origin, written, limit, window, output,
                                  native.view(literal), native.view(distance));
             if decoded.status != 0 { return decoded; }
             pos = decoded.end;

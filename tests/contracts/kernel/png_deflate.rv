@@ -149,3 +149,32 @@ export fn test_kernel_png_end_code(int n, native.View data, native.Buffer out,
     }
     return 0;
 }
+
+
+
+// A literal and a length-256 match yield 257 zeros. The final three
+// zeros use the last allowed distance, or reach one byte too far.
+// Each stream has a valid zlib header, Adler checksum and chunk CRC.
+export fn test_kernel_png_window(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let edge = hex"89504e470d0a1a0a0000000d4948445200000103000000010800000000ff0594a80000000d49444154081d6318e900e87f0001040001e310df5b0000000049454e44ae426082";
+    let invalid = hex"89504e470d0a1a0a0000000d4948445200000103000000010800000000ff0594a80000000d49444154081d6318e900180000010400017d1a5a960000000049454e44ae426082";
+    let wider = hex"89504e470d0a1a0a0000000d4948445200000103000000010800000000ff0594a80000000d4944415418196318e90018000001040001ca1bc7330000000049454e44ae426082";
+    let pos = 16 + _draw(n,0)%32;
+    let pixels = native.region(work,pos,1036);
+    let some(info) = native.png_layout(invalid) else { return violation(report,b"window layout"); };
+    let table = native.region(out,pos,info.scratch);
+    if native.png_decode(invalid,false,pixels,table) || !guard(pixels,0) {
+        return violation(report,b"read past advertised zlib window");
+    }
+    if !native.png_decode(edge,true,pixels,table) || !native.png_decode(wider,false,pixels,table) ||
+       !guard(native.region(work,pos-16,16),0) || !guard(native.region(work,pos+1036,16),0) {
+        return violation(report,b"valid zlib distance");
+    }
+    for i in 0..259 {
+        if native.read_uint(native.view(pixels),4*i,4,true)!=some(0xff000000) {
+            return violation(report,b"window pixels");
+        }
+    }
+    return 0;
+}
