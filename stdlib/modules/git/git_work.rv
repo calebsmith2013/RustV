@@ -170,7 +170,7 @@ fn checkout_entries(&Path root, Arc<[u8]> prefix, bool status)
         let raw = path_string(Path::new(&entry.file_name())).ok()?;
         // A report budgets the original bytes, even for undecodable
         // names. Attribute files can also change checkout normalization.
-        if status && (raw.to_str().is_err() || raw.as_bytes().eq_ignore_ascii_case(b".gitattributes")) {
+        if status && raw.as_bytes().eq_ignore_ascii_case(b".gitattributes") {
             return none();
         }
         // On Unix and MinGW a slash rule consults target metadata for
@@ -184,8 +184,9 @@ fn checkout_entries(&Path root, Arc<[u8]> prefix, bool status)
 
 impl Repository {
     // Read one set of global and per-repository excludes per listing.
-    pub(super) fn visible_files(&self, rustv::RvSet<text> names, rustv::RvSet<text> links, bool status)
-            -> option<rustv::RvList<text>> {
+    pub(super) fn visible_files(&self, rustv::RvSet<Arc<[u8]>> names,
+                                rustv::RvSet<Arc<[u8]>> links, bool status)
+            -> option<rustv::RvList<Arc<[u8]>>> {
         let root = self.workdir()?;
         let config = self.config().ok()?;
         let fold = rustv::rv__config_ignore_case(config.clone());
@@ -246,10 +247,11 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, bool permissions,
                    option<(int,int)> stamp) -> option<int> {
     let mut path = root.to_path_buf();
     let mut meta = none();
-    let mut parts = Path::new(&file.p_path).components().peekable();
+    let relative = stored_git_path(file.p_path.clone())?;
+    let mut parts = relative.components().peekable();
     while let some(component) = parts.next() {
         let std::path::Component::Normal(name) = component else { return none(); };
-        if name.to_str()?.eq_ignore_ascii_case(".git") { return none(); }
+        if name.eq_ignore_ascii_case(std::ffi::OsStr::new(".git")) { return none(); }
         path.push(name);
         match path.symlink_metadata() {
             ok(info) => meta = some(info),
@@ -293,7 +295,7 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, bool permissions,
 
 impl Repository {
     // Assemble only a complete comparison. The provider handles filters,
-    // undecodable paths, submodules and non-exact rename detection.
+    // submodules and non-exact rename detection.
     pub(super) fn checkout_report(&self, text branch, int limit, bool rename, bool permissions)
             -> option<rustv::rv_StatusReport> {
         let root = self.workdir()?;
@@ -307,8 +309,13 @@ impl Repository {
         let index = self.index_bytes().ok()?;
         let files = rustv::rv__status_index(index.clone(),
             |end| object_digest(index.as_deref().unwrap_or(&[]), end))?;
-        let head = match super::repository_snapshot(self, none()) {
-            ok(snapshot) => snapshot.p_entries,
+        let odb = self.odb();
+        let head = match self.head_snapshot(&odb) {
+            ok((_, root)) => rustv::rv__checkout_tree_entries(root, |oid| {
+                let tree = odb.read_object(Oid::from_bytes(&oid).ok()?).ok()?;
+                if tree.kind != ffi::GIT_OBJECT_TREE { return none(); }
+                some(tree.into_data())
+            })?,
             err(_) if self.head().err()?.unborn() => rustv::RvList::new(Vec::new()),
             err(_) => return none(),
         };

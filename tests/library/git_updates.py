@@ -287,6 +287,22 @@ def exercise(app, work):
                        input=rows.encode(), check=True, timeout=30)
         flagged_status(code.encode() + b" edit\0")
 
+    if os.name == "posix":
+        git(status_dir, "reset", "-q", "--hard", "HEAD")
+        raw_name = os.fsdecode(b"\xffraw")
+        (status_dir / raw_name).write_bytes(b"legacy")
+        flagged_status(b"?? <invalid>\0")
+        git(status_dir, "add", "--", raw_name)
+        flagged_status(b"A  <invalid>\0")
+        git(status_dir, "commit", "-qm", "raw path")
+        git(status_dir, "mv", "--", raw_name, "renamed")
+        flagged_status(b"R  renamed\0")
+        # The undecodable source still contributes five bytes with its NUL.
+        need = len(initial + b"R  renamed\0\xffraw\0")
+        for budget, expected in ((need - 1, b"short\0" + initial), (need, b"all\0" + initial + b"R  renamed\0")):
+            actual = subprocess.check_output([app, "report", str(budget)], cwd=status_dir, env=env, timeout=30)
+            assert actual == expected, (actual, expected)
+
     # Check the same tree as loose and packed objects, including the mode,
     # path and ID of a submodule, symlink and executable without a checkout.
     objects = work / "objects"

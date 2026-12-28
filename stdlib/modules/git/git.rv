@@ -82,7 +82,7 @@ fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Sna
     }))
 }
 
-// Share the same object reader and tree traversal with staged comparisons.
+// Keep the public snapshot's text and traversal limits independent of status.
 fn repository_snapshot(&driver::Repository repo, option<TreeLimits> limits) -> result<rustv::rv_Snapshot, text> {
     let error = |e: Error| e.to_string();
     let odb = repo.odb();
@@ -667,8 +667,9 @@ pub fn rv_working_files(PathBuf root) -> TaskFuture<result<RvList<text>, text>> 
     Box::pin(worker(move || {
         let repo = open_repository(&root).map_err(|e| e.to_string())?;
         let (names, links) = repo.indexed_names()?;
-        if let some(paths) = repo.visible_files(names.clone(), links, false) {
-            return ok(RvList::from_shared(paths.into_shared()));
+        if let some(paths) = repo.visible_files(rustv::rv__path_keys(names.clone()),
+                                                rustv::rv__path_keys(links), false) {
+            return ok(RvList::from_shared(rustv::rv__working_names(paths).into_shared()));
         }
         let status = repo.statuses(Scan::Files).map_err(|e| e.to_string())?;
         let paths = rustv::rv_working_files(

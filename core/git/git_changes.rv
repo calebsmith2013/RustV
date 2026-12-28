@@ -2,11 +2,12 @@
 // Compare the current branch, staging area and checkout independently.
 // Retain the original index metadata so an unchanged file can avoid a read.
 use std encoding;
-use std text as utf8;
+use std bytes as buf;
 
-struct _StatusFile(text path, text oid, int mode, bytes stat, int stage, bool assume, bool skip);
-struct _StageChanges(set<text> tracked, map<text,int> flags, map<text,text> previous,
-                     map<text,int> stages);
+struct _StatusEntry(bytes path, text oid, int mode);
+struct _StatusFile(bytes path, text oid, int mode, bytes stat, int stage, bool assume, bool skip);
+struct _StageChanges(set<bytes> tracked, map<bytes,int> flags, map<bytes,bytes> previous,
+                     map<bytes,int> stages);
 
 // Apply the plain-file comparison only when the checkout has no text
 // conversion or attribute overrides. A missing mode policy trusts the
@@ -21,6 +22,48 @@ fn _status_policy(_GitSettings config) -> option<bool> {
     }
     if let some(raw) = map_get(config.entries,b"core.filemode") { return _config_boolean(raw); }
     some(true)
+}
+
+// Reject traversal components and attribute overrides before the host
+// reads the checkout. Names do not need to round-trip through Unicode.
+fn _status_path(bytes key) -> bool {
+    let mut start = 0;
+    for end in 0..buf.len(key)+1 {
+        if end<buf.len(key) && byte_at(key,end)!=47 { continue; }
+        let part = key[start..end];
+        if part==b"" || part==b"." || part==b".." || _index_match(part,b".git",true) ||
+           _index_match(part,b".gitattributes",true) { return false; }
+        start=end+1;
+    }
+    true
+}
+
+// The public snapshot requires safe text paths. Status instead budgets
+// and orders raw bytes, decoding only the visible portion of the report.
+fn _checkout_tree_entries(bytes root, fn(bytes) -> option<bytes> read) -> option<list<_StatusEntry>> {
+    let mut pending = [(b"",root)];
+    let mut result = list<_StatusEntry>();
+    while let some((prefix,oid)) = list_pop(pending) {
+        let data = read(oid)?;
+        let size = buf.len(data);
+        let mut at = 0;
+        while at<size {
+            let ok(span) = _tree_span(at,size,|i| byte_at(data,i)) else { return none(); };
+            at=span.end;
+            let name = data[span.name..span.nul];
+            if name==b"." || name==b".." || buf.contains(name,47) || _index_match(name,b".git",true) {
+                return none();
+            }
+            let path = buf.concat(prefix,name);
+            let child = data[span.nul+1..at];
+            if span.mode==0o040000 {
+                push(pending,(buf.concat(path,b"/"),child));
+            } else {
+                push(result,_StatusEntry(path,encoding.hex(child),span.mode));
+            }
+        }
+    }
+    some(result)
 }
 
 // Decode ordinary, unmerged and extended index rows. Intent-to-add uses
@@ -39,16 +82,9 @@ fn _status_index(option<bytes> data, fn(int) -> text digest) -> option<list<_Sta
             valid=false;
             return;
         }
-        let ok(name) = encoding.text(key) else { valid=false; return; };
-        for part in utf8.iter_split(name,"/") {
-            if part=="" || part=="." || part==".." || utf8.ascii_lower(part)==".git" ||
-               utf8.ascii_lower(part)==".gitattributes" {
-                valid=false;
-                return;
-            }
-        }
+        if !_status_path(key) { valid=false; return; }
         let oid = encoding.hex(image[at..at+20]);
-        push(files,_StatusFile(name,oid,mode,image[at-40..at],stage,(flags&128)!=0,(extra&0x4000)!=0));
+        push(files,_StatusFile(key,oid,mode,image[at-40..at],stage,(flags&128)!=0,(extra&0x4000)!=0));
     });
     if !valid || is_err(read) { return none(); }
     some(files)
@@ -57,17 +93,17 @@ fn _status_index(option<bytes> data, fn(int) -> text digest) -> option<list<_Sta
 // Pair a deletion with an addition only if both identify the same
 // unique object. Ambiguous pairs and similarity scoring require the
 // rename reader. Pure additions and removals are independent.
-fn _staged_changes(list<Entry> head, list<_StatusFile> files, bool rename)
+fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, bool rename)
                    -> option<_StageChanges> {
-    let mut tracked = set<text>();
-    let mut old = map<text,Entry>();
+    let mut tracked = set<bytes>();
+    let mut old = map<bytes,_StatusEntry>();
     for item in head {
-        if !item.valid || item.mode==0o160000 || map_contains(old,item.path) { return none(); }
+        if item.mode==0o160000 || map_contains(old,item.path) { return none(); }
         put(old,item.path,item);
     }
-    let mut flags = map<text,int>();
+    let mut flags = map<bytes,int>();
     let mut added = list<_StatusFile>();
-    let mut stages = map<text,int>();
+    let mut stages = map<bytes,int>();
     for file in files {
         let first = set_insert(tracked,file.path);
         if file.stage!=0 {
@@ -91,8 +127,8 @@ fn _staged_changes(list<Entry> head, list<_StatusFile> files, bool rename)
             put(flags,file.path,if kind { 16 } else { 2 });
         }
     }
-    let mut previous = map<text,text>();
-    let mut removed = map<text,text>();
+    let mut previous = map<bytes,bytes>();
+    let mut removed = map<text,bytes>();
     for path in map_keys(old) {
         put(flags,path,4);
         if list_len(added)==0 { continue; }
@@ -151,21 +187,21 @@ fn _work_flags(_StatusFile file, bool permissions, int mode, int size, list<int>
 
 // Porcelain groups an untracked folder at its first component with no
 // indexed descendants. A staged deletion at the same path takes priority.
-fn _untracked_paths(set<text> tracked, list<text> visible, map<text,int> flags) -> list<text> {
-    let mut folders = set<text>();
+fn _untracked_paths(set<bytes> tracked, list<bytes> visible, map<bytes,int> flags) -> list<bytes> {
+    let mut folders = set<bytes>();
     for path in set_values(tracked) {
-        let mut end = utf8.byte_len(path);
+        let mut end = buf.len(path);
         while end>0 {
             end-=1;
-            if text_byte_at(path,end)==47 && !set_insert(folders,path[..end+1]) { break; }
+            if byte_at(path,end)==47 && !set_insert(folders,path[..end+1]) { break; }
         }
     }
-    let mut extra = set<text>();
+    let mut extra = set<bytes>();
     for path in visible {
         if set_contains(tracked,path) { continue; }
         let mut key = path;
-        for at in 0..utf8.byte_len(path) {
-            if text_byte_at(path,at)!=47 { continue; }
+        for at in 0..buf.len(path) {
+            if byte_at(path,at)!=47 { continue; }
             let prefix = path[..at+1];
             if !set_contains(folders,prefix) { key=prefix; break; }
         }
@@ -177,7 +213,7 @@ fn _untracked_paths(set<text> tracked, list<text> visible, map<text,int> flags) 
 // Changes precede untracked paths. Map and set keys are already in byte
 // order. Reuse the same record budget for staged and worktree reports.
 fn _checkout_status(text branch, int limit, _StageChanges stage, list<_StatusFile> files,
-                    list<text> visible, fn(_StatusFile) -> option<int> change) -> option<StatusReport> {
+                    list<bytes> visible, fn(_StatusFile) -> option<int> change) -> option<StatusReport> {
     let mut flags = stage.flags;
     for file in files {
         if file.stage!=0 || file.assume { continue; }
@@ -191,15 +227,20 @@ fn _checkout_status(text branch, int limit, _StageChanges stage, list<_StatusFil
     let paths = [..map_keys(flags),..extra];
     let report = status_report(branch,limit,list_len(paths),|i| {
         let path = paths[i];
-        let size = utf8.byte_len(path);
+        let size = buf.len(path);
         if let some(prior) = map_get(stage.previous,path) {
-            return ok((size,some(utf8.byte_len(prior))));
+            return ok((size,some(buf.len(prior))));
         }
         ok((size,none()))
     },|i| {
         let path = paths[i];
         let code = _status_flags(option_unwrap_or(map_get(flags,path),128),map_get(stage.stages,path));
-        ok(StatusPath(code,some(path),map_get(stage.previous,path)))
+        let mut previous = none::<text>();
+        if let some(old) = map_get(stage.previous,path) {
+            if let ok(name) = encoding.text(old) { previous=some(name); }
+        }
+        if let ok(name) = encoding.text(path) { return ok(StatusPath(code,some(name),previous)); }
+        ok(StatusPath(code,none(),previous))
     });
     let ok(value) = report else { return none(); };
     some(value)
