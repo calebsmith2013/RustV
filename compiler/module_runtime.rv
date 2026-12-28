@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Specialize the compiler's own templates only. Keep the blank lines
+// between fragments because source maps refer to generated line numbers.
+fn runtime_prelude(bool shared, text types, list<text> modules, text sorting) -> text {
+    let convert = "use std::convert::{TryFrom as _, TryInto as _};\n";
+    let visibility = if shared { "#[doc(hidden)]\npub(crate) " } else { "" };
+    let header = visibility+"mod __rustv_prelude {\nuse super::Arc;\n";
+    let functions = text_replace(sorting,"impl AsyncFn(","impl Fn(");
+    let sort = text_replace(functions,".await","");
+    let pieces = ["use std::sync::Arc;\n",convert,types,header,
+        "pub use super::{RvBox, RvList, RvMap, RvSet};\n",convert,
+        ..modules,sort,
+        "pub fn rv_print(text: String) { println!(\"{text}\"); }\n",
+        "pub fn rv_stderr(text: String) { eprintln!(\"{text}\"); }\n",
+        "}\npub use self::__rustv_prelude::*;\n"];
+    text_replace(text_join(pieces,"\n"),"pub async fn ","pub fn ")
+}
+
+// Text iterators use the sibling storage module. Imports of prelude
+// values must climb three levels from the nested segments module.
+fn runtime_text(text segments, text storage) -> text {
+    let local = text_replace(segments,"super::values::","super::");
+    let body = text_replace(local,"use rustv_std::","use super::super::super::");
+    text_join(["mod segments {\n",body,"\n}\nmod host {\n",storage,"\n}\n"],"")
+}
+
+// Embedded byte iterators use the local RustV search functions. Keep
+// lazy iteration and the SDK record aliases available without a crate.
+fn runtime_bytes(text storage, text segments, text pairs) -> text {
+    let local = text_replace(segments,"rustv_std::","super::super::super::");
+    let body = text_replace(local,"super::search::rustv::","super::");
+    text_join(["mod host {\n",storage,"\n}\nmod segments {\n",body,"\n}\n",
+        "pub use segments::{Chunks, Lines, Windows};\n",
+        "pub type SplitPair = rv_SplitPair;\n",
+        "pub type AsciiRun = rv_AsciiRun;\n",
+        "pub type AsciiRuns = rv_AsciiRuns;\n",pairs],"")
+}

@@ -1120,6 +1120,12 @@ this immutable table on first use. Keep custom module adapters outside
 the catalog and check the seed against all stages with
 `python3 tests/stages/module_targets.py`.
 
+`compiler/module_runtime.rv` prepares synchronous runtime fragments from
+the compiler's own templates. Cache the prelude separately for local and
+exported modules. Only change paths inside the iterator templates. Exercise
+imports with `python3 tests/stages/synchronous_utf16.py` and
+`python3 tests/stages/inline_modules.py`.
+
 `compiler/module_output.rv` emits the synchronous wrapper, shared
 runtime imports, embedded module adapters and entry point. The host
 appends borrowed bodies on request to avoid copying the full SDK image.

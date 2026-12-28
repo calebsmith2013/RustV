@@ -18,6 +18,30 @@ pub(super) enum Runtime {
 
 // Specialize only the compiler's own value helpers. Application expressions
 // and calls use the normal parser, which emits direct calls in this mode.
+#[cfg(rv_scanner)]
+fn support(export: bool) -> &'static str {
+    use std::sync::OnceLock;
+    static LOCAL: OnceLock<String> = OnceLock::new();
+    static SHARED: OnceLock<String> = OnceLock::new();
+    let entry = if export { &SHARED } else { &LOCAL };
+    entry.get_or_init(|| {
+        let modules = [
+            include_str!("scalar.rs"),
+            include_str!("pure.rs"),
+            include_str!("collections.rs"),
+            include_str!("sets.rs"),
+            include_str!("maps.rs"),
+            include_str!("slices.rs"),
+        ];
+        super::scanner::rv_runtime_prelude(
+            export, include_str!("value_types.rs").into(),
+            super::scanner::RvList::new(modules.into_iter().map(str::to_owned).collect()),
+            include_str!("sorting.rs").into(),
+        )
+    })
+}
+
+#[cfg(not(rv_scanner))]
 fn support(export: bool) -> String {
     let sort = include_str!("sorting.rs")
         .replace("impl AsyncFn(", "impl Fn(")
@@ -55,6 +79,16 @@ fn support(export: bool) -> String {
 // Inline the same UTF-8, iterator and decimal implementations as the native
 // library. Generated modules also build outside an SDK tree, where relative
 // #[path] imports and the runtime crate would be unavailable.
+#[cfg(rv_scanner)]
+fn text_module() -> &'static str {
+    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOST.get_or_init(|| super::scanner::rv_runtime_text(
+        include_str!("values/text_segments.rs").into(),
+        include_str!("values/text_storage.rs").into(),
+    ))
+}
+
+#[cfg(not(rv_scanner))]
 fn text_module() -> String {
     let segments = include_str!("values/text_segments.rs")
         .replace("super::values::", "super::")
@@ -65,6 +99,17 @@ fn text_module() -> String {
 
 // Share the SDK byte operations, including lazy iterators. Standalone
 // callers have no package dependencies or relative source files.
+#[cfg(rv_scanner)]
+fn bytes_module() -> &'static str {
+    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HOST.get_or_init(|| super::scanner::rv_runtime_bytes(
+        include_str!("values/byte_storage.rs").into(),
+        include_str!("values/byte_segments.rs").into(),
+        include_str!("values/byte_pairs.rs").into(),
+    ))
+}
+
+#[cfg(not(rv_scanner))]
 fn bytes_module() -> String {
     let storage = include_str!("values/byte_storage.rs");
     let segments = include_str!("values/byte_segments.rs")
@@ -719,6 +764,9 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
         return Ok(code);
     }
     let export = libraries.sync_runtime == Runtime::Export;
+    #[cfg(rv_scanner)]
+    code.push_str(support(export));
+    #[cfg(not(rv_scanner))]
     code.push_str(&support(export));
     if export {
         code.push_str("\n#[doc(hidden)]\npub(crate) mod rustv_modules {\n");
@@ -796,8 +844,8 @@ pub(super) fn module(items: &str, libraries: &Libraries, executable: bool) -> Re
                 Part::v_Code(chunk) => code.push_str(&chunk),
                 Part::v_Types => code.push_str(types),
                 Part::v_Values => code.push_str(&synchronous_values(types)),
-                Part::v_TextHost => code.push_str(&text_module()),
-                Part::v_BytesHost => code.push_str(&bytes_module()),
+                Part::v_TextHost => code.push_str(text_module()),
+                Part::v_BytesHost => code.push_str(bytes_module()),
                 Part::v_Body => code.push_str(&items),
             });
         }

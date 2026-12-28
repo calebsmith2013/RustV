@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_runtime_prelude() -> result<unit> {
+    trials(|n| {
+        let name = "v"+int_text(n);
+        let signature = "pub async fn "+name+"()";
+        let sorting = "pub async fn order(f: impl AsyncFn()) { f().await; f().await; }";
+        let convert = "use std::convert::{TryFrom as _, TryInto as _};\n\n";
+        for shared in [false,true] {
+            let visibility = if shared { "#[doc(hidden)]\npub(crate) " } else { "" };
+            let expected = "use std::sync::Arc;\n\n"+convert+"types\n"+
+                visibility+"mod __rustv_prelude {\nuse super::Arc;\n\n"+
+                "pub use super::{RvBox, RvList, RvMap, RvSet};\n\n"+convert+
+                "first\npub fn "+name+"()\nlast\n"+
+                "pub fn order(f: impl Fn()) { f(); f(); }\n"+
+                "pub fn rv_print(text: String) { println!(\"{text}\"); }\n\n"+
+                "pub fn rv_stderr(text: String) { eprintln!(\"{text}\"); }\n\n"+
+                "}\npub use self::__rustv_prelude::*;\n";
+            test.equal(runtime_prelude(shared,"types",["first",signature,"last"],sorting),expected);
+        }
+        ok(())
+    })
+}
+
+fn test_runtime_iterators() -> result<unit> {
+    trials(|n| {
+        let name = "T"+int_text(n);
+        let storage = "mod "+name+";\n";
+        let segments = "use rustv_std::"+name+";\n";
+        let local = "use super::super::super::"+name+";\n";
+        let host = "mod host {\n"+storage+"\n}\n";
+        let input = segments+"super::values::value(rustv_std::X)";
+        test.equal(runtime_text(input,storage),
+                   "mod segments {\n"+local+"super::value(rustv_std::X)\n}\n"+host);
+        let search = segments+"super::search::rustv::search(rustv_std::X)";
+        let pairs = "pub use "+name+";";
+        let want = host+"mod segments {\n"+local+"super::search(super::super::super::X)\n}\n"+
+            "pub use segments::{Chunks, Lines, Windows};\n"+
+            "pub type SplitPair = rv_SplitPair;\npub type AsciiRun = rv_AsciiRun;\n"+
+            "pub type AsciiRuns = rv_AsciiRuns;\n"+pairs;
+        test.equal(runtime_bytes(storage,search,pairs),want);
+        ok(())
+    })
+}

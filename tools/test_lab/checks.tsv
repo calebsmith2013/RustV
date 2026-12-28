@@ -2463,3 +2463,5 @@ Integrity	compiler.constant_output	test_constant_pattern	compiler.constant_patte
 Integrity	compiler.source_parts	test_constant_layout	compiler.constant_layout	Reorder folded definitions into their original files and keep expression sites across forward references.
 Integrity	compiler.source_parts	test_length_layout	compiler.length_layout	Keep untouched word ranges and the location of each enclosing array dimension.
 Integrity	compiler.record_rules	test_modifier_layout	compiler.modifier_layout	Strip record modifiers without moving field diagnostics or losing alias, default and visibility rules.
+Integrity	compiler.module_runtime	test_runtime_prelude	compiler.runtime_prelude	Keep local and shared prelude visibility, template order and generated line counts.
+Integrity	compiler.module_runtime	test_runtime_iterators	compiler.runtime_text compiler.runtime_bytes	Bind text and byte iterator templates to their embedded host and search modules.
