@@ -88,3 +88,46 @@ fn test_resolve_method() -> result<unit> {
         ok(())
     })
 }
+
+fn test_declared_receiver() -> result<unit> {
+    trials(|n| {
+        let name = "Group"+int_text(n);
+        let tokens = ["fn","apply","(","fn","(",")","-",">","Ignore","call",")","-",">",name];
+        test.equal(declared_receiver(list_len(tokens),|i| tokens[i],false,none()),some(name));
+        let alias = ["type","Alias","<","T",">","=",name,"<","T",">"];
+        test.equal(declared_receiver(list_len(alias),|i| alias[i],true,none()),some(name));
+        test.equal(declared_receiver(6,|i| alias[i],true,none()),none::<text>());
+        let partial = ["fn","read",")","-","<","word","-",">"];
+        test.equal(declared_receiver(list_len(partial),|i| partial[i],false,none()),none::<text>());
+        test.equal(declared_receiver(0,|i| "",false,none()),none::<text>());
+        let words = ["fn","new","(",")","-",">","Self"];
+        let entry = method_header(7,|i| words[i],some(name),true,n%2==0);
+        test.equal(entry.key,"@"+name+".new");
+        test.equal(entry.symbol,entry.key);
+        test.equal(entry.output,some(name));
+        test.expect(entry.exported && entry.associated==(n%2==0),"method flags");
+        let free = method_header(7,|i| words[i],none(),true,true);
+        test.equal(free.key,"new");
+        test.equal(free.symbol,"rv_new");
+        test.equal(free.output,some("Self"));
+        test.expect(!free.exported && !free.associated,"top level");
+        ok(())
+    })
+}
+
+fn test_impl_ownership() -> result<unit> {
+    trials(|n| {
+        let owner = "Owner"+int_text(n);
+        check_impl_owner(owner,"outer",some("outer"))?;
+        test.equal(check_impl_owner(owner,"outer",some("inner")),
+            err::<unit>("define methods in the same module as "+owner));
+        test.equal(check_impl_owner(owner,"outer",none()),
+            err::<unit>("impl needs a struct or enum declared in RustV, found "+owner));
+        let mut known = set<text>();
+        define_method(owner,"read",|key| set_insert(known,key))?;
+        define_method("Other","read",|key| set_insert(known,key))?;
+        test.equal(define_method(owner,"read",|key| set_insert(known,key)),
+            err::<unit>("duplicate method "+owner+".read"));
+        ok(())
+    })
+}

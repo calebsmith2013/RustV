@@ -130,3 +130,51 @@ fn resolve_method(option<text> receiver, text name, text namespace, bool associa
         }
     }
 }
+
+// The receiver of a later call can come from an alias or the outer
+// return type of a function. Ignore return arrows inside parameters.
+fn declared_receiver(int count, fn(int) -> text word, bool alias, option<text> owner) -> option<text> {
+    let mut depth = 0;
+    for i in 2..count {
+        let token = word(i);
+        if alias {
+            if token=="=" && i+1<count { return some(word(i+1)); }
+        } else if token=="(" { depth+=1; }
+        else if token==")" {
+            if depth!=0 { depth-=1; }
+        } else if token=="-" && depth==0 && i+2<count && word(i+1)==">" {
+            let result = word(i+2);
+            if result=="Self" { return some(option_unwrap_or(owner,result)); }
+            return some(result);
+        }
+    }
+    none()
+}
+
+struct MethodHeader(text key, text symbol, bool exported, bool associated, option<text> output);
+
+// Top-level symbols use the generated name but their return type is
+// indexed by the source name. Methods use the owner key for both.
+fn method_header(int count, fn(int) -> text word, option<text> owner, bool exported,
+                 bool associated) -> MethodHeader {
+    let name = word(1);
+    let output = declared_receiver(count,word,false,owner);
+    let some(receiver) = owner else { return MethodHeader(name,"rv_"+name,false,false,output); };
+    let key = method_key(receiver,name);
+    MethodHeader(key,key,exported,associated,output)
+}
+
+// An implementation must live in the module which owns the receiver.
+fn check_impl_owner(text name, text namespace, option<text> declared) -> result<unit> {
+    let some(module) = declared else {
+        return err("impl needs a struct or enum declared in RustV, found "+name);
+    };
+    if module!=namespace { return err("define methods in the same module as "+name); }
+    ok(())
+}
+
+// Declarations and definitions share a key even across source files.
+fn define_method(text owner, text name, mut fn(text) -> bool insert) -> result<unit> {
+    if !insert(method_key(owner,name)) { return err("duplicate method "+owner+"."+name); }
+    ok(())
+}

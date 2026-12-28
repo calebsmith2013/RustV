@@ -197,6 +197,17 @@ impl Methods {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn alias(&mut self, item: &[String]) {
+        let target = super::scanner::rv_declared_receiver(
+            item.len() as u64, |i| item[i as usize].clone(), true, None,
+        );
+        if let Some(target) = target {
+            self.aliases.insert(item[1].clone(), target);
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn alias(&mut self, item: &[String]) {
         if let Some(i) = item.iter().position(|t| t == "=") {
             if let Some(target) = item.get(i + 1) {
@@ -205,6 +216,21 @@ impl Methods {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn function(&mut self, item: &[String], owner: Option<&str>, public: bool, associated: bool) -> String {
+        let header = super::scanner::rv_method_header(
+            item.len() as u64, |i| item[i as usize].clone(), owner.map(str::to_owned), public, associated,
+        );
+        if let Some(owner) = owner {
+            self.owners.entry(item[1].clone()).or_default().insert(owner.to_owned());
+        }
+        if header.p_exported { self.public.insert(header.p_key.clone()); }
+        if header.p_associated { self.associated.insert(header.p_key.clone()); }
+        if let Some(output) = header.p_output { self.outputs.insert(header.p_key, output); }
+        header.p_symbol
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn function(&mut self, item: &[String], owner: Option<&str>, public: bool, associated: bool) -> String {
         let name = &item[1];
         let output_key = if let Some(owner) = owner {
@@ -234,6 +260,12 @@ impl Methods {
         if owner.is_none() { format!("rv_{name}") } else { output_key }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn implementation(&self, name: &str, namespace: &str) -> Result<()> {
+        super::scanner::rv_check_impl_owner(name.into(), namespace.into(), self.types.get(name).cloned())
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn implementation(&self, name: &str, namespace: &str) -> Result<()> {
         match self.types.get(name) {
             None => Err(format!("impl needs a struct or enum declared in RustV, found {name}")),
@@ -242,6 +274,12 @@ impl Methods {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn define(&mut self, owner: &str, name: &str) -> Result<()> {
+        super::scanner::rv_define_method(owner.into(), name.into(), |key| self.definitions.insert(key))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn define(&mut self, owner: &str, name: &str) -> Result<()> {
         if !self.definitions.insert(key(owner, name)) {
             return Err(format!("duplicate method {owner}.{name}"));
