@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_implicit_iterator() -> result<unit> {
+    trials(|n| {
+        let count = n%31+1;
+        test.equal(implicit_iterator(none()),err("missing iterator method"));
+        test.equal(implicit_iterator(some((0,0))),ok(()));
+        for args in [(0,count),(count,0),(count,count)] {
+            test.equal(implicit_iterator(some(args)),
+                       err("implicit iteration needs fn iter(self) without extra parameters or type arguments"));
+        }
+        let title = "iter(self) must return a collection or iterator";
+        let kind = "T"+int_text(n);
+        test.equal(iterator_result(none(),false),err(title));
+        test.equal(iterator_result(some(kind),false),err(title+", found `"+kind+"`"));
+        test.equal(iterator_result(some("list"),true),ok(()));
+        ok(())
+    })
+}
+
+fn test_stored_future() -> result<unit> {
+    trials(|n| {
+        let owner = "mod.R"+int_text(n);
+        let target = "@"+owner+".測定";
+        let never = |t: text| { test.expect(false,"unexpected contract"); false };
+        test.equal(stored_future(target,false,never),none::<text>());
+        test.equal(stored_future(owner,true,never),none::<text>());
+        test.equal(stored_future("@Missing",true,never),none::<text>());
+        test.equal(stored_future(target,true,|t| t==owner),none::<text>());
+        test.equal(stored_future(target,true,|t| { test.equal(t,owner); false }),
+                   some("method 測定 in a stored function needs a sendable future. Declare `trait "+owner+": send`"));
+        ok(())
+    })
+}
+
+fn test_pending_methods() -> result<unit> {
+    trials(|n| {
+        let count = n%6+1;
+        let mut pass = 0;
+        let mut actions = list<MethodTask>();
+        pending_methods(0,|s| { test.expect(false,"no calls"); MethodStatus::Done });
+        pending_methods(count+3,|step| {
+            push(actions,step);
+            match step {
+                MethodTask::Begin { pass+=1; MethodStatus::Done }
+                MethodTask::Lookup(i) {
+                    if i==count { return MethodStatus::Failed("unknown"); }
+                    if i==count+1 { return MethodStatus::Done; }
+                    if i+pass==count { return MethodStatus::Ready(i+10,"@T.get"); }
+                    MethodStatus::Waiting
+                }
+                _ { MethodStatus::Done }
+            }
+        });
+        let mut expected = list<MethodTask>();
+        for round in 0..count+1 {
+            push(expected,MethodTask::Begin);
+            for i in 0..count-round {
+                push(expected,MethodTask::Lookup(i));
+                if i+round+1==count { push(expected,MethodTask::Bind(i,i+10,"@T.get")); }
+            }
+            if round==0 {
+                push(expected,MethodTask::Lookup(count));
+                push(expected,MethodTask::Report(count,"unknown"));
+                push(expected,MethodTask::Lookup(count+1));
+            }
+            push(expected,MethodTask::Lookup(count+2));
+        }
+        test.equal(actions,expected);
+        let mut handled = 0;
+        pending_methods(1,|s| { handled+=1; MethodStatus::Done });
+        test.equal(handled,2);
+        ok(())
+    })
+}

@@ -2597,3 +2597,6 @@ Integrity	compiler.method_resolution	test_receiver_aliases	compiler.method_key c
 Integrity	compiler.method_resolution	test_receiver_path	compiler.receiver_path	Follow projections while ignoring calls in nested receiver arguments.
 Integrity	compiler.method_resolution	test_default_method	compiler.default_method	Preserve overrides and replace a default return of Self with the receiver.
 Integrity	compiler.method_resolution	test_resolve_method	compiler.resolve_method	Defer visibility checks for layout queries and reject ambiguous or inaccessible calls.
+Integrity	compiler.method_inference	test_implicit_iterator	compiler.implicit_iterator compiler.iterator_result	Reject implicit iteration with extra inputs or a non-iterable output.
+Integrity	compiler.method_inference	test_stored_future	compiler.stored_future	Check the declaring trait for a sendable future on stored calls.
+Integrity	compiler.method_inference	test_pending_methods	compiler.pending_methods	Retire bound calls once, retry in source order and stop on stalled inference.

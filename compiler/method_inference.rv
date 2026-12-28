@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// An implicit call supplies only self. It cannot infer a new parameter
+// from the body of a loop which has not been checked yet.
+fn implicit_iterator(option<(int,int)> declaration) -> result<unit> {
+    let some((variables,inputs)) = declaration else { return err("missing iterator method"); };
+    if variables!=0 || inputs!=0 {
+        return err("implicit iteration needs fn iter(self) without extra parameters or type arguments");
+    }
+    ok(())
+}
+
+// Prefer the user's type parameter name over an internal graph label.
+fn iterator_result(option<text> name, bool collection) -> result<unit> {
+    let message = "iter(self) must return a collection or iterator";
+    let some(label) = name else { return err(message); };
+    if !collection { return err(message+", found `"+label+"`"); }
+    ok(())
+}
+
+// A bound on the receiver alone does not guarantee that a stored call
+// has a sendable future. Check the declaring trait, including its parents.
+fn stored_future(text target, bool parameter, fn(text) -> bool sendable) -> option<text> {
+    if !parameter || !utf8.starts_with(target,"@") { return none(); }
+    let mut end = utf8.byte_len(target);
+    while end>1 {
+        end-=1;
+        if text_byte_at(target,end)!=46 { continue; }
+        let owner = target[1..end];
+        if sendable(owner) { return none(); }
+        return some("method "+target[end+1..]+" in a stored function needs a sendable future. Declare `trait "+owner+": send`");
+    }
+    none()
+}
+
+eq enum MethodTask { Begin, Lookup(int), Bind(int,int,text), Report(int,text) }
+eq enum MethodStatus { Waiting, Ready(int,text), Failed(text), Done }
+
+// Each pass uses a single solution. A method result can constrain the
+// receiver of an earlier call. Retry only blocked calls, stopping when a
+// whole pass makes no progress. Preserve source order within each pass.
+fn pending_methods(int count, mut fn(MethodTask) -> MethodStatus perform) {
+    let mut pending = [for i in 0..count { i }];
+    while list_len(pending)>0 {
+        perform(MethodTask::Begin);
+        let mut blocked = list<int>();
+        for index in pending {
+            match perform(MethodTask::Lookup(index)) {
+                MethodStatus::Waiting { push(blocked,index); }
+                MethodStatus::Ready(id,target) { perform(MethodTask::Bind(index,id,target)); }
+                MethodStatus::Failed(title) { perform(MethodTask::Report(index,title)); }
+                MethodStatus::Done {}
+            }
+        }
+        if list_len(blocked)==list_len(pending) { break; }
+        pending=blocked;
+    }
+}

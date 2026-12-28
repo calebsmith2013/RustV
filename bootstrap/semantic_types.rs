@@ -1010,15 +1010,31 @@ impl Types {
 
     pub fn iterator_method(&mut self, target: &str, site: usize, receiver: Id, synchronous: bool)
         -> Result<(Id, super::ir::MethodPlan), String> {
-        let header = self.model.functions.get(target).ok_or("missing iterator method")?;
-        if header.variables != 0 || !header.params.is_empty() {
-            return Err("implicit iteration needs fn iter(self) without extra parameters or type arguments".into());
+        #[cfg(rv_scanner)]
+        super::scanner::rv_implicit_iterator(self.model.functions.get(target).map(|header| {
+            (header.variables as u64, header.params.len() as u64)
+        }))?;
+        #[cfg(not(rv_scanner))]
+        {
+            let header = self.model.functions.get(target).ok_or("missing iterator method")?;
+            if header.variables != 0 || !header.params.is_empty() {
+                return Err("implicit iteration needs fn iter(self) without extra parameters or type arguments".into());
+            }
         }
         let mut instance = self.method_signature(target, site, &[], receiver);
         let value = super::ir::Value { token: site, ty: receiver };
         let method = super::ir::Method::new(site, value, &mut instance, 0, false);
         let call = method.start(&mut self.graph);
         let output = self.resolved(call.result.ty);
+        #[cfg(rv_scanner)]
+        {
+            let kind = self.graph.parts(output).map(|(name, _)| name);
+            super::scanner::rv_iterator_result(
+                self.graph.parameter_name(output).or(kind).map(str::to_owned),
+                kind.is_some_and(super::inference::iterable),
+            )?;
+        }
+        #[cfg(not(rv_scanner))]
         if let Some((name, _)) = self.graph.parts(output) {
             if !super::inference::iterable(name) {
                 let name = self.graph.parameter_name(output).unwrap_or(name);
@@ -1041,6 +1057,17 @@ impl Types {
 
     // A bound on the receiver alone cannot make an opaque trait future
     // Send. The declaring trait must require the same of all implementations.
+    #[cfg(rv_scanner)]
+    pub fn stored_method(&mut self, target: &str, site: usize, receiver: Id) {
+        let parameter = self.graph.parameter_name(receiver).is_some();
+        if let Some(title) = super::scanner::rv_stored_future(target.into(), parameter, |owner| {
+            self.rules.parents.guarantees(&owner).any(|bound| bound == "send")
+        }) {
+            self.graph.note(site, "E0277", title);
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn stored_method(&mut self, target: &str, site: usize, receiver: Id) {
         if self.graph.parameter_name(receiver).is_none() { return; }
         let Some((owner, method)) = target.strip_prefix('@').and_then(|s| s.rsplit_once('.')) else { return };
@@ -1050,6 +1077,41 @@ impl Types {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn finish_methods(&mut self, words: &[String], receivers: super::methods::ReceiverCheck<'_>) {
+        use super::scanner::{rv_pending_methods, rv_MethodStatus as Status, rv_MethodTask as Task};
+        let pending = std::mem::take(&mut self.pending_methods);
+        let mut links = None;
+        rv_pending_methods(pending.len() as u64, |task| {
+            match task {
+                Task::v_Begin => links = None,
+                Task::v_Lookup(index) => {
+                    let call = &pending[index as usize];
+                    let id = self.resolve(call.receiver, &mut links);
+                    let Some((ty, _)) = self.graph.parts(id) else { return Status::v_Done };
+                    if ty == "?" { return Status::v_Waiting; }
+                    return match receivers.resolve(&words[call.site], ty,
+                        self.graph.parameter_name(id), self.graph.parameter_bounds(id)) {
+                        Ok(target) => Status::v_Ready(id, target),
+                        Err(title) => Status::v_Failed(title),
+                    };
+                }
+                Task::v_Bind(index, id, target) => {
+                    let call = &pending[index as usize];
+                    if call.stored { self.stored_method(&target, call.site, id); }
+                    let signature = self.specialize(&target, Some(call.site), &call.slots, id);
+                    let mut parts = signature.inputs;
+                    parts.push(signature.output);
+                    let function = self.graph.term("fn", parts);
+                    self.graph.expect(call.site, call.function, function);
+                }
+                Task::v_Report(index, title) => self.graph.note(pending[index as usize].site, "E0599", title),
+            }
+            Status::v_Done
+        });
+    }
+
+    #[cfg(not(rv_scanner))]
     fn finish_methods(&mut self, words: &[String], receivers: super::methods::ReceiverCheck<'_>) {
         let mut pending = std::mem::take(&mut self.pending_methods);
         while !pending.is_empty() {
