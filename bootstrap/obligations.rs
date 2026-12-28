@@ -4,7 +4,9 @@
 use super::inference::{root, Id, Terms};
 #[cfg(not(rv_scanner))]
 use super::inference::UNKNOWN;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(not(rv_scanner))]
+use std::collections::HashSet;
 
 // Unlike a fresh call slot, a declaration parameter cannot be bound to
 // a concrete value. Keep its source name and the assumptions in scope.
@@ -49,11 +51,9 @@ pub(super) fn conflicts_with(bound: &str, candidate: &str) -> bool {
     matches!(bound_proof(bound, candidate), Proof::Conflict)
 }
 
+#[cfg(not(rv_scanner))]
 impl Parameter {
     pub fn problem(&self, needed: &str) -> Option<String> {
-        #[cfg(rv_scanner)]
-        { super::scanner::parameter_problem(&self.name, &self.bounds, needed) }
-        #[cfg(not(rv_scanner))]
         {
             for bound in &self.bounds {
                 match bound_proof(bound, needed) {
@@ -144,6 +144,20 @@ pub(super) struct Rules {
 }
 
 impl Rules {
+    #[cfg(rv_scanner)]
+    pub fn parameter_problem(&self, parameter: &Parameter, bound: &str) -> Option<String> {
+        use super::scanner::{rv_inherited_problem, RvList};
+        let custom = bound != "<=" && !super::constraints::BOUNDS.iter().any(|&(name, _)| name == bound);
+        let problem = rv_inherited_problem(
+            parameter.name.clone(), RvList::new(parameter.bounds.clone()), bound.to_owned(),
+            !self.parents.empty(), custom,
+            |name| self.parents.get(&name).map(|(direct, _)| RvList::new(direct.to_vec())),
+            |name| RvList::new(self.parents.guarantees(&name).map(str::to_owned).collect()),
+        );
+        (!problem.is_empty()).then_some(problem)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn parameter_problem(&self, parameter: &Parameter, bound: &str) -> Option<String> {
         if self.parents.empty() {
             return parameter.problem(bound);

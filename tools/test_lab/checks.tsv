@@ -2569,3 +2569,6 @@ Integrity	compiler.use_requirements	test_requirement_checks	compiler.requirement
 Integrity	compiler.obligation_graph	test_declaration_bounds	compiler.declaration_bounds	Record the distinct capabilities of equality, ordering, hashing and schema derives.
 Integrity	compiler.obligation_graph	test_implementation_slots	compiler.implementation_slots	Match reordered and repeated implementation parameters without affecting later uses.
 Integrity	compiler.obligation_graph	test_bound_failure	compiler.bound_failure	Visit each type and bound pair once, in order, and report the earliest failure inside nested elements.
+Integrity	compiler.inherited_proofs	test_bound_ancestors	compiler.bound_ancestors	Follow named bounds across shared and cyclic paths and stop on a requested match.
+Integrity	compiler.inherited_proofs	test_incompatible_bounds	compiler.incompatible_bounds	Detect a conflict with a built-in bound on either side of a trait guarantee.
+Integrity	compiler.inherited_proofs	test_inherited_problem	compiler.inherited_problem	Check inherited requirements and preserve declaration order when suggesting stronger bounds.

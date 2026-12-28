@@ -2518,11 +2518,6 @@ mod scanner {
         }
     }
 
-    pub(super) fn parameter_problem(name: &str, declared: &[String], needed: &str) -> Option<String> {
-        let problem = rv_parameter_problem(name.to_owned(), RvList::new(declared.to_vec()), needed.to_owned());
-        (!problem.is_empty()).then_some(problem)
-    }
-
     pub(super) fn check_associated(
         name: &str, required: Vec<String>, supplied: Vec<String>,
     ) -> Option<(usize, String)> {

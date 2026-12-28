@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_bound_ancestors() -> result<unit> {
+    trials(|n| {
+        let root = "Root"+int_text(n);
+        let parents = |key| {
+            if key == root { return some(["Leaf","A","B"]); }
+            if key == "A" { return some(["Leaf","B"]); }
+            if key == "B" { return some(["Leaf","A"]); }
+            none()
+        };
+        let all = bound_ancestors([root],"",parents);
+        test.equal(set_len(all),4);
+        test.expect(set_contains(all,root) && set_contains(all,"Leaf"),"root and shared ancestor");
+        test.equal(set_len(bound_ancestors([root],root,parents)),1);
+        test.equal(set_len(bound_ancestors([],"Leaf",parents)),0);
+        ok(())
+    })
+}
+
+fn test_incompatible_bounds() -> result<unit> {
+    trials(|n| {
+        let name = "Order"+int_text(n);
+        let guarantees = |key| {
+            if key == name { return ["show","ord"]; }
+            if key == "Ratio" { return ["float"]; }
+            list<text>()
+        };
+        test.expect(incompatible_bounds(name,"Ratio",guarantees),"inherited conflict");
+        test.expect(incompatible_bounds("float",name,guarantees),"plain left");
+        test.expect(incompatible_bounds(name,"float",guarantees),"plain right");
+        test.expect(!incompatible_bounds(name,"integer",guarantees),"compatible");
+        ok(())
+    })
+}
+
+fn test_inherited_problem() -> result<unit> {
+    trials(|n| {
+        let name = "Item"+int_text(n);
+        let parents = |key| {
+            if key == "Metric" { return some(["Base","integer"]); }
+            if key == "Base" { return some(["Tag"]); }
+            if key == "Ratio" { return some(["float"]); }
+            none()
+        };
+        let facts = |key| {
+            if key == "Metric" { return ["integer"]; }
+            if key == "Ratio" { return ["float"]; }
+            list<text>()
+        };
+        test.equal(inherited_problem(name,["Metric"],"Tag",true,true,parents,facts),"");
+        test.equal(inherited_problem(name,["Metric"],"hash",true,false,parents,facts),"");
+        test.equal(inherited_problem(name,["integer"],"<=",true,false,parents,facts),"");
+        test.equal(inherited_problem(name,["integer"],"eq",false,false,parents,facts),"");
+        test.equal(inherited_problem(name,["Metric"],"float",true,false,parents,facts),
+                   "the `Metric` bound on "+name+" excludes `float`");
+        test.equal(inherited_problem(name,["Ratio"],"Metric",true,true,parents,facts),
+                   "the `Ratio` bound on "+name+" excludes `Metric`");
+        test.equal(inherited_problem(name,["eq","Tag","show","hash"],"Metric",true,true,parents,facts),
+                   "declare `"+name+": show + Metric` in the type parameters");
+        test.equal(inherited_problem(name,["Metric"],"show",true,false,parents,facts),
+                   "declare `"+name+": Metric + show` in the type parameters");
+        test.equal(inherited_problem(name,[],"Metric",true,true,parents,facts),
+                   "declare `"+name+": Metric` in the type parameters");
+        test.equal(inherited_problem("Self",["Tag"],"Metric",true,true,parents,facts),
+                   "default method requires `Self: Metric`, which the trait does not guarantee");
+        ok(())
+    })
+}

@@ -112,6 +112,7 @@ impl Parents {
             .map_or_else(|| bit(name), |entry| entry.mask)
     }
 
+    #[cfg(not(rv_scanner))]
     pub fn excludes(&self, current: &str, required: &str) -> bool {
         incompatible(self.mask(current) | self.mask(required))
     }

@@ -48,3 +48,74 @@ fn parameter_problem(text name, list<text> declared, text needed) -> text {
     }
     "declare `" + name + ": " + bounds + required + "` in the type parameters"
 }
+
+
+// Stop when a requested ancestor proves the bound. For a suggestion,
+// pass an empty target and collect every weaker declaration instead.
+fn bound_ancestors(list<text> roots, text target,
+                   fn(text) -> option<list<text>> parents) -> set<text> {
+    let mut pending = roots;
+    let mut seen = set<text>();
+    while let some(name) = list_pop(pending) {
+        if !set_insert(seen,name) { continue; }
+        if name == target { break; }
+        if let some(direct) = parents(name) {
+            for base in direct { push(pending,base); }
+        }
+    }
+    seen
+}
+
+// Built-in requirements have already been propagated up each branch of
+// the graph. Include the declaration itself for a plain built-in bound.
+fn incompatible_bounds(text current, text needed, fn(text) -> list<text> guarantees) -> bool {
+    let mut left = guarantees(current);
+    let mut right = guarantees(needed);
+    push(left,current);
+    push(right,needed);
+    for a in left {
+        for b in right {
+            if let BoundProof::Conflict = bound_proof(a,b) { return true; }
+        }
+    }
+    false
+}
+
+// Test inherited guarantees before offering a change to the declaration.
+// Keep the author's names in errors and preserve their order in edits.
+fn inherited_problem(text name, list<text> declared, text needed, bool inherited, bool custom,
+                     fn(text) -> option<list<text>> parents, fn(text) -> list<text> guarantees) -> text {
+    if !inherited { return parameter_problem(name,declared,needed); }
+    if custom {
+        if set_contains(bound_ancestors(declared,needed,parents),needed) { return ""; }
+    } else {
+        for bound in declared {
+            for fact in guarantees(bound) {
+                if let BoundProof::Implied = bound_proof(fact,needed) { return ""; }
+            }
+        }
+    }
+    let problem = parameter_problem(name,declared,needed);
+    if problem == "" { return ""; }
+    for current in declared {
+        if incompatible_bounds(current,needed,guarantees) {
+            return text_join(["the `",current,"` bound on ",name," excludes `",needed,"`"],"");
+        }
+    }
+    if name == "Self" || list_len(declared) == 0 || is_none(parents(needed)) { return problem; }
+    let ancestors = bound_ancestors([needed],"",parents);
+    let facts = guarantees(needed);
+    let mut shorter = list<text>();
+    for current in declared {
+        if set_contains(ancestors,current) { continue; }
+        let mut keep = true;
+        for fact in facts {
+            if let BoundProof::Implied = bound_proof(fact,current) {
+                keep = false;
+                break;
+            }
+        }
+        if keep { push(shorter,current); }
+    }
+    parameter_problem(name,shorter,needed)
+}
