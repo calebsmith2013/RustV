@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std text;
+use std time;
+
+fn jump_to(Workspace w, Location location) -> result<Workspace> {
+    let next = open_document(w,location.file)?;
+    let id = "doc:"+location.file;
+    match offsets(value(id),location.span) {
+        ok(pair) {
+            let (a,b) = pair;
+            select_range(id,a,b);
+            status(location.name);
+        }
+        err(why) { status(why,true); }
+    }
+    ok(next)
+}
+
+fn language_action(mut Studio s, text action) -> result<Studio> {
+    if action=="restart-server" { return ok(restart_service(s)); }
+    if action=="server" {
+        s.editor = open_drawer(s.editor,"issues");
+        return ok(s);
+    }
+    if let some(raw) = text.strip_prefix(action,"issue:") {
+        let i = parse_int(raw)?;
+        if i<list_len(s.server.diagnostics) { s.editor = jump_to(s.editor,s.server.diagnostics[i])?; }
+        return ok(s);
+    }
+    let w = s.editor;
+    if w.page!="code" || language(w.file)!="rustv" { return err("Open a RustV source file first."); }
+    if !s.server.ready { return err("The language server is not ready. Restart it in Output if needed."); }
+    let lsp = sync_overlays(s.server,w,time.monotonic_ms(),true)?;
+    let method = match action {
+        "format" { "formatting" }
+        "complete" { "completion" }
+        "outline" { "documentSymbol" }
+        "attach-symbol" { "documentSymbol" }
+        "signature" { "signatureHelp" }
+        _ { action }
+    };
+    let id = "doc:"+w.file;
+    let source = value(id);
+    let (line,col,offset) = cursor(id);
+    let point = position(source,line,col)?;
+    let doc = text_document_id(document_uri(w.project,w.file)?)?;
+    let options = match action {
+        "references" { ",\"context\":{\"includeDeclaration\":true}" }
+        "format" { ",\"options\":{\"tabSize\":4,\"insertSpaces\":true}" }
+        _ { "" }
+    };
+    let params = "{\"textDocument\":"+doc+",\"position\":"+json.encode_record(point)?+options+"}";
+    s.server = lsp;
+    s.server.version+=1;
+    s.server.query = Inquiry(s.server.version,action,w.file,offset,[source]);
+    job_write(lsp.job,lsp_message("textDocument/"+method,params,s.server.version),false)?;
+    ok(s)
+}
+
+fn apply_completion(text id, text source, int offset, json.Value data) -> result<unit> {
+    let word = current_word(source,offset)?;
+    let items = completion_items(data,word)?;
+    if list_len(items)==0 { status("No completion found"); return ok(()); }
+    let mut index = 0;
+    if list_len(items)>1 {
+        let mut rows = list<(text,text)>();
+        for item in items {
+            push(rows,(item.label,item.detail));
+            if list_len(rows)>=250 { break; }
+        }
+        let some(chosen) = pick("Complete   ·   "+word.prefix,rows) else { return ok(()); };
+        index = chosen;
+    }
+    let edit = complete_word(source,word,items[index])?;
+    if edit.updated!=source {
+        if list_len(items[index].imports)==0 {
+            replace_range(id,word.start,word.end,items[index].insert);
+        } else { replace_range(id,0,text.char_count(source),edit.updated); }
+    }
+    select_range(id,edit.cursor,edit.cursor);
+    status(items[index].detail);
+    ok(())
+}
+
+fn choose_location(Workspace w, text command, json.Value data) -> result<Workspace> {
+    let records = if command=="definition" { [data] } else { json.array(data)? };
+    let mut locations = list<Location>();
+    let mut rows = list<(text,text)>();
+    for item in records {
+        let mut name = w.file;
+        if let some(uri) = jtext(item,"/uri") {
+            let some(member) = member_from_uri(w.project,uri) else { continue; };
+            name=member;
+        }
+        let some(range) = json.get(item,"range") else { continue; };
+        let span: Span = json.from_value(range)?;
+        let address = name+"   ·   "+int_text(span.start.line+1)+":"+int_text(span.start.character+1);
+        let label = option_unwrap_or(jtext(item,"/name"),address);
+        let detail = option_unwrap_or(jtext(item,"/detail"),"");
+        let context = if label==address { "" } else { address+"    "+detail };
+        push(locations,Location(label,name,span));
+        push(rows,(label,context));
+        if list_len(rows)>=500 { break; }
+    }
+    if list_len(locations)==0 { status("No matching symbol in this project"); return ok(w); }
+    if list_len(locations)==1 { return jump_to(w,locations[0]); }
+    let title = if command=="outline" { "Outline   ·   "+w.file } else { "References" };
+    let some(index) = pick(title,rows) else { return ok(w); };
+    jump_to(w,locations[index])
+}
+
+fn feature_reply(Workspace w, Inquiry request, json.Value data) -> result<Workspace> {
+    if w.file!=request.file || w.page!="code" || list_len(request.snapshot)!=1 { return ok(w); }
+    let id = "doc:"+w.file;
+    let source = value(id);
+    let (_,_,offset) = cursor(id);
+    if source!=request.snapshot[0] || offset!=request.offset { return ok(w); }
+    let command = request.command;
+    if json.is_null(data) { status("Nothing found at this position"); return ok(w); }
+    if command=="complete" { apply_completion(id,source,offset,data)?; }
+    if command=="format" {
+        let edits: list<Replacement> = json.from_value(data)?;
+        if list_len(edits)==0 { status("Already formatted"); return ok(w); }
+        if list_len(edits)!=1 { return err("Unexpected formatting response."); }
+        let (a,b) = offsets(source,edits[0].range)?;
+        replace_range(id,a,b,edits[0].newText);
+        select_range(id,offset,offset);
+        status("Formatted "+w.file);
+    }
+    if command=="hover" || command=="signature" {
+        let field = if command=="hover" { "/contents/value" } else { "/signatures/0/label" };
+        set_value("info",option_unwrap_or(jtext(data,field),"No symbol information."));
+        return ok(open_drawer(w,"info"));
+    }
+    if list_contains(["definition","outline","references"],command) { return choose_location(w,command,data); }
+    ok(w)
+}

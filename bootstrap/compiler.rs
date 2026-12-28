@@ -1337,6 +1337,7 @@ Development SDK
   rustv build [-O] --native-host FILE.rv|DIRECTORY [--test] -o OUTPUT
   rustv doctor [--quick]
   rustv lsp [--stdio] [--for MODE]
+  rustv ide [--assistant] [PROJECT | FILE.rv]
   rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]
   rustv update [--check] [--version X.Y.Z] [--from DIRECTORY] [--prefix DIRECTORY] [--no-path] [--lantern]
 
@@ -1403,6 +1404,7 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         Some("lock") => return lockfile::run(&args[1..]),
         Some("library") => return library::run(&args[1..]),
         Some("lsp") => return lsp::run(&args[1..]),
+        Some("ide") => return sdk::ide(&args[1..]),
         #[cfg(portable_sdk)]
         Some("sdk") => return components::run(&args[1..]),
         Some("doctor") => return sdk::doctor(&args[1..]),

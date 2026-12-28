@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Remember model names only in this window. A local model name must
+// never become the name requested from a different provider by accident.
+use std task;
+
+struct ModelMenu(text provider, map<text,text> names, map<text,text> levels,
+    option<task.Group<result<list<(text,text)>>>> loading);
+
+fn model_menu() -> ModelMenu { ModelMenu("Codex",map<text,text>(),map<text,text>(),none()) }
+
+fn effort_level(ModelMenu menu, text provider) -> text {
+    option_unwrap_or(map_get(menu.levels,provider),"")
+}
+
+fn show_effort(ModelMenu menu) {
+    let level = effort_level(menu,menu.provider);
+    let label = if level=="" { "Effort" } else if level=="quick" { "Quick" } else { "Effort · "+level };
+    set_value("effort",label);
+    class("effort","accent",level!="");
+    show("effort",menu.provider!="Custom");
+}
+
+fn choose_effort(mut ModelMenu menu) -> ModelMenu {
+    let mut choices = [("Default","Use the provider and model settings")];
+    let mut levels = [""];
+    if menu.provider=="Ollama" {
+        push(choices,("Quick","Request a direct response on models that support think=false"));
+        push(levels,"quick");
+    } else if menu.provider=="Codex" || menu.provider=="Claude" {
+        push(choices,("Low","Short questions and small edits"));
+        push(choices,("Medium","Everyday coding tasks"));
+        push(choices,("High","Complex changes and reviews"));
+        push(choices,("Extra high","For models that support xhigh. May take longer."));
+        levels = ["","low","medium","high","xhigh"];
+    } else { return menu; }
+    let some(index) = pick(menu.provider+"   ·   Response effort",choices) else { return menu; };
+    let mut preferences = menu.levels;
+    put(preferences,menu.provider,levels[index]);
+    menu.levels = preferences;
+    show_effort(menu);
+    menu
+}
+
+fn stop_discovery(mut ModelMenu menu) -> ModelMenu {
+    if let some(group) = menu.loading {
+        task.cancel_group(group);
+        menu.loading = none();
+        enable("models",true);
+    }
+    menu
+}
+
+fn provider_changed(mut ModelMenu menu, text next) -> ModelMenu {
+    if menu.provider==next { return menu; }
+    menu = stop_discovery(menu);
+    let mut names = menu.names;
+    put(names,menu.provider,value("model"));
+    menu.names = names;
+    menu.provider = next;
+    set_value("model",option_unwrap_or(map_get(names,next),""));
+    show("models",next=="Ollama");
+    show_effort(menu);
+    menu
+}
+
+fn discover_models(mut ModelMenu menu) -> ModelMenu {
+    if menu.provider!="Ollama" || is_some(menu.loading) { return menu; }
+    let group: task.Group<result<list<(text,text)>>> = task.group();
+    task.submit(group,"127.0.0.1:11434",|host| ollama_models(host));
+    menu.loading = some(group);
+    enable("models",false);
+    status("Looking for Ollama models…");
+    menu
+}
+
+fn model_events(mut Studio s) -> Studio {
+    let some(group) = s.models.loading else { return s; };
+    let result = task.next_timeout(group,0);
+    if let ok(pending) = result { if is_none(pending) { return s; } }
+    s.models = stop_discovery(s.models);
+    if s.editor.side!="assistant" || s.chat.job!=0 || is_some(s.book.draft) || value("provider")!="Ollama" {
+        return s;
+    }
+    match result {
+        ok(entry) {
+            let some(done) = entry else { return s; };
+            let some(response) = done else { return s; };
+            match response {
+                ok(models) {
+                    status(f"Found {list_len(models)} Ollama models");
+                    if let some(index) = pick("Choose an Ollama model",models) {
+                        set_value("model",models[index].0);
+                        focus("request");
+                    }
+                }
+                err(why) { chat_problem("Ollama at 127.0.0.1:11434   ·   "+why); }
+            }
+        }
+        err(why) { chat_problem(why); }
+    }
+    s
+}

@@ -12,6 +12,8 @@ Build a native app, run a web service or draw a game in the browser with RustV. 
 
 ## What can I build?
 
+On Linux, [RustV Studio](docs/studio.md) in **0.1.0-dev** puts the editor, visual form designer and live app preview in one window. Press **F8** to save a review note with a screenshot and share selected observations with an assistant.
+
 | Project | Start here | Explore the library |
 | --- | --- | --- |
 | A game with sprites and sound | [Play Reef Roll](docs/lantern.md#play-reef-roll), then [record a replay](docs/lantern.md#record-and-replay-a-game) | [Lantern](docs/api/lantern.md), [physics](docs/api/physics.md), [pathfinding](docs/api/navigation.md), [audio](docs/api/audio.md) |

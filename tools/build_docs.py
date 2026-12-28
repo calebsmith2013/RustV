@@ -38,6 +38,7 @@ SECTIONS = {
         ("api-types", "API types and fields"),
         ("standard", "Standard SDK"),
         ("cli", "Command-line tools"),
+        ("studio", "RustV Studio"),
         ("data", "Data processing"),
         ("learning", "Train an image classifier"),
         ("text-models", "Build text models"),

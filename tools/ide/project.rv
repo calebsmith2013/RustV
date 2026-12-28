@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The compiler still selects the actual project sources and dependencies.
+use std encoding;
+use std env;
+use std fs;
+use std process;
+use std text;
+use std toml;
+
+const SOURCE_LIMIT = 2097152;
+struct Project(path root, text title, text target, text entry, list<text> files);
+struct Document(text name, text original, text newline);
+
+fn compiler_path() -> result<path> {
+    if let some(driver) = env.path("RUSTV_IDE_COMPILER") { return fs.canonical(driver); }
+    let folder = fs.application_dir()?;
+    for name in ["rustv1","rustv"] {
+        let driver = fs.join(folder,name);
+        if fs.entry_exists(driver)? { return ok(driver); }
+    }
+    ok(path("rustv"))
+}
+
+fn language(text name) -> text {
+    let lower = text.ascii_lower(name);
+    for (extension,mode) in [(".rv","rustv"),(".html","html"),(".htm","html"),
+        (".css","css"),(".js","js"),(".json","json"),(".toml","toml"),
+        (".form","form"),(".md","markdown"),(".svg","xml"),(".txt","text"),
+        (".csv","text"),(".rvp","text"),(".tsv","text"),(".lock","toml")] {
+        if text.ends_with(lower,extension) { return mode; }
+    }
+    ""
+}
+
+// Restrict editable names to ordinary project files and web assets.
+// Never discover environment files or IDE history as source buffers.
+fn source_name(text name) -> bool {
+    if name == "" || language(name) == "" || text_contains(name,"\\") ||
+       text_contains(name,"\0") || text_contains(name,"\n") || text_contains(name,"\r") ||
+       text_contains(name,"\t") { return false; }
+    for part in text_split(name,"/") {
+        if part == "" || text.starts_with(part,".") { return false; }
+    }
+    true
+}
+
+fn source_files(path root) -> result<list<text>> {
+    let skipped = [".git",".rustv","target","build","node_modules","dist","__pycache__",".cache",".venv"];
+    let mut files = list<text>();
+    for name in fs.walk_regular(root,skipped,10)? {
+        if source_name(name) { push(files,name); }
+    }
+    ok(files)
+}
+
+// A file deep in src/ belongs to the surrounding package. Stop at a
+// checkout boundary and keep a loose source file independently runnable.
+fn containing_project(path folder) -> result<path> {
+    let mut at = folder;
+    loop {
+        if fs.entry_exists(fs.join(at,"RustV.toml"))? { return ok(at); }
+        if fs.entry_exists(fs.join(at,".git"))? { break; }
+        let some(parent) = fs.parent(at) else { break; };
+        if parent==at { break; }
+        at = parent;
+    }
+    ok(folder)
+}
+
+fn declared_entry(path root) -> result<text> {
+    let file = read_document(root,"RustV.toml")?;
+    let manifest = toml.document(file.original)?;
+    let name = option_unwrap_or(toml.get_text(manifest,toml.query("package.entry")?),"");
+    ok(option_unwrap_or(text.strip_prefix(name,"./"),name))
+}
+
+fn package_entry(path root, list<text> files) -> text {
+    if list_contains(files,"RustV.toml") {
+        if let ok(name) = declared_entry(root) {
+            if list_contains(files,name) { return name; }
+        }
+    }
+    for name in ["main.rv","src/main.rv","lib.rv","src/lib.rv","RustV.toml"] {
+        if list_contains(files,name) { return name; }
+    }
+    if list_len(files)>0 { return files[0]; }
+    ""
+}
+
+fn project(path location) -> result<Project> {
+    let resolved = fs.canonical(location)?;
+    let directory = fs.is_directory(resolved)?;
+    let root = if directory { resolved }
+        else { containing_project(option_ok_or(fs.parent(resolved),"Missing parent folder.")?)? };
+    let name = if let some(file) = fs.file_name(root) { path_text(file)? } else { fs.display(root) };
+    let files = source_files(root)?;
+    let mut entry = package_entry(root,files);
+    if !directory {
+        entry = path_text(option_ok_or(fs.relative_to(resolved,root),"Missing filename.")?)?;
+        if !list_contains(files,entry) { return err("Open a RustV source file or a project folder."); }
+    }
+    let standalone = !directory && !list_contains(files,"RustV.toml") && language(entry)=="rustv";
+    let target = if standalone { "./"+entry } else { "." };
+    ok(Project(root,name,target,entry,files))
+}
+
+fn read_document(path root, text name) -> result<Document> {
+    if !source_name(name) { return err("Unsupported project file."); }
+    let raw = encoding.text(fs.read_scoped_regular(root,name,SOURCE_LIMIT)?)?;
+    if text_contains(raw,"\0") { return err("Binary files cannot be opened as source."); }
+    let rest = text_replace(raw,"\r\n","");
+    let line = if text_contains(raw,"\r\n") && !text_contains(rest,"\n") { "\r\n" } else { "\n" };
+    ok(Document(name,raw,line))
+}
+
+fn editor_text(Document file) -> text {
+    if file.newline == "\r\n" { text_replace(file.original,"\r\n","\n") } else { file.original }
+}
+
+// Test the bytes read on open while holding the same lock as Form Studio.
+// A competing edit remains on disk. Keep the unsaved editor buffer intact.
+fn save_document(path root, Document file, text contents) -> result<Document> {
+    if !source_name(file.name) { return err("Unsupported project file."); }
+    let value = if file.newline == "\r\n" {
+        text_replace(text_replace(contents,"\r\n","\n"),"\n","\r\n")
+    } else { contents };
+    let guard = fs.lock_dir(root)?;
+    let dest = fs.checked_join(root,file.name)?;
+    let _ = fs.update_text(dest,SOURCE_LIMIT,|previous| -> result<text> {
+        if previous != some(file.original) {
+            return err(file.name+" changed on disk. Copy your changes before reloading.");
+        }
+        ok(value)
+    })?;
+    ok(Document(file.name,value,file.newline))
+}
+
+fn add_file(path root, text name) -> result<unit> {
+    if !source_name(name) { return err("Choose a relative source name such as helpers.rv."); }
+    let file = fs.checked_join(root,name)?;
+    if !fs.create_text(file,"")? { return err("A file with that name already exists."); }
+    ok(())
+}
+
+fn starter(text template, text dest) -> result<list<text>> {
+    let mut words = match template {
+        "Console" { ["new"] }
+        "Desktop form" { ["new","--form"] }
+        "Web form" { ["new","--form","--web"] }
+        "Web app" { ["new","--web"] }
+        "UI app" { ["new","--ui"] }
+        "Game" { ["new","--lantern","--template","parade","--with-tests"] }
+        "SQLite" { ["new","--sqlite"] }
+        "AI" { ["new","--ai"] }
+        "IoT" { ["new","--iot"] }
+        _ { return err("Select a RustV starter."); }
+    };
+    push(words,dest);
+    ok(words)
+}
+
+// Pass absolute paths as one argument, even if the chosen name starts
+// with a dash or contains whitespace. Never reuse an existing folder.
+fn new_project(path compiler, text template, path dest) -> result<Project> {
+    if fs.entry_exists(dest)? { return err("Select a new project directory."); }
+    let command = starter(template,path_text(dest)?)?;
+    let made = process.capture_command(compiler,command)?;
+    if !made.success { return err(made.stderr); }
+    project(dest)
+}
+
+fn source_versions(Project p) -> result<list<SourceVersion>> {
+    let mut out = list<SourceVersion>();
+    for name in p.files {
+        if !list_contains(["rustv","form","toml","css","html","js"],language(name)) { continue; }
+        let file = fs.checked_join(p.root,name)?;
+        let stamp = fs.file_stamp(file)?;
+        if stamp.size > SOURCE_LIMIT { continue; }
+        push(out,SourceVersion(name,fs.sha256_stamped(file,stamp)?));
+        if list_len(out) >= 256 { break; }
+    }
+    ok(out)
+}
+
+// A project can explicitly select another target when it does not
+// start its UI or listener in the entry file.
+fn detect_mode(text source) -> text {
+    if text_contains(source,"use lantern") || text_contains(source,"use std sdl") { return "Desktop"; }
+    if text_contains(source,"use std http") && (text_contains(source,".serve") ||
+        text_contains(source,".tcp_listen(")) { return "Web"; }
+    "Console"
+}
+
+// Accept printed loopback origins only. Don't navigate to an arbitrary
+// URL found in compiler messages, stderr or the middle of a log line.
+fn local_page(text raw) -> option<text> {
+    let value = text.trim(raw);
+    for host in ["127.0.0.1","localhost","[::1]"] {
+        let prefix = "http://"+host+":";
+        let some(after) = text.strip_prefix(value,prefix) else { continue; };
+        let port = text_split(after,"/")[0];
+        if !text.ascii_digits(port) || text.byte_len(port)>5 { return none(); }
+        let ok(n) = parse_int(port) else { return none(); };
+        if n == 0 || n > 65535 || int_text(n) != port { return none(); }
+        for mark in [" ","\t","\n","\r","\\","\0"] {
+            if text_contains(value,mark) { return none(); }
+        }
+        return some(value);
+    }
+    none()
+}

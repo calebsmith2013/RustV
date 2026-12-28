@@ -1,0 +1,24 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The application is emitted from ordinary RustV. The desktop bindings
+// stay on the main thread, with the same runtime as a standalone program.
+mod gtk;
+mod widgets;
+mod editor;
+mod jobs;
+mod surface;
+mod web;
+mod display;
+mod host;
+#[allow(nonstandard_style,unused)]
+#[forbid(unsafe_code)]
+mod studio {
+    use crate::host;
+    use rustv_std::prelude::parallel::*;
+    include!(env!("RUSTV_IDE_MODULE"));
+}
+
+fn main() -> std::process::ExitCode {
+    use rustv_std::prelude::parallel::*;
+    run_app(Box::pin(async { studio::rv_studio_main().await.exit_status() }))
+}

@@ -1,0 +1,306 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The interface is assembled from native controls. Source files,
+// compiler output and reviews are always plain text, never markup.
+use std fs;
+
+fn row(text parent, text id, int gap, text style="", bool fill=false) {
+    widget(parent,id,"row",int_text(gap),style,fill);
+}
+
+fn column(text parent, text id, int gap, text style="", bool fill=false) {
+    widget(parent,id,"column",int_text(gap),style,fill);
+}
+
+fn label(text parent, text id, text caption, text style="", bool fill=false) {
+    widget(parent,id,if fill { "label" } else { "heading" },caption,style,fill);
+}
+
+fn button(text parent, text id, text caption, text style="", text glyph="", text help="", bool fill=false) {
+    widget(parent,id,"button",caption,style,fill);
+    if glyph!="" { icon(id,glyph+"-symbolic"); }
+    if help!="" { tip(id,help); }
+}
+
+fn toolbar() {
+    row("app","top",6,"topbar");
+    label("top","logo","Rv","logo");
+    label("top","brand","Studio","brand");
+    button("top","open","Open","quiet","folder-open","Open a project folder   Ctrl+O");
+    button("top","new","New","quiet","list-add","Start a project");
+    label("top","project","","muted",true);
+    button("top","save","Save","","document-save","Save current file   Ctrl+S");
+    button("top","check","Check","","emblem-ok","Type-check the project   Ctrl+Shift+B");
+    button("top","test","Test","","system-run","Run project tests   Ctrl+Shift+T");
+    button("top","build","Build","","","Build the project   Ctrl+B");
+    label("top","rule","","divider");
+    size("rule",1i32,-1i32);
+    widget("top","target","combo","","",false);
+    choice("target",["Auto","Desktop","Web","Console"],0);
+    tip("target","Auto detects RustV web servers and Lantern windows.");
+    button("top","run","Run","primary","media-playback-start","Save all and run   F5");
+    button("top","stop","","icon stop","media-playback-stop","Stop   Shift+F5");
+    button("top","dock-toggle","","icon quiet","sidebar-show","Show or hide review and assistant   Ctrl+J");
+    enable("stop",false);
+}
+
+fn explorer() {
+    column("body","left",0,"sidebar");
+    size("left",155i32,-1i32);
+    row("left","explorer-title",2,"nav");
+    label("explorer-title","explorer-name","PROJECT","eyebrow",true);
+    button("explorer-title","refresh","","icon quiet","view-refresh","Refresh files");
+    button("explorer-title","add-file","","icon quiet","document-new","New file   Ctrl+N");
+    row("left","filter-bar",0,"inset");
+    widget("filter-bar","files-query","search","Find file    Ctrl+P","",true);
+    widget("left","tree","scroll","","",true);
+    column("tree","file-list",0);
+    column("file-list","files",0,"list");
+    column("left","extras",2,"nav border");
+    button("extras","form-designer","Form Studio","outline","applications-graphics","Run the visual layout designer");
+    button("extras","open-file","Open file","quiet","document-open","Open a single RustV file");
+    button("extras","commands","Commands","quiet","input-keyboard","Search commands   Ctrl+Shift+P    ·    Show shortcuts   F1");
+    show("form-designer",false);
+}
+
+fn welcome_view() {
+    widget("surface","welcome","scroll","","",true);
+    column("welcome","start",15,"start");
+    label("start","welcome-label","RUSTV   /   0.1.0 DEV","eyebrow");
+    label("start","welcome-title","Start a project","hero");
+    row("start","open-bar",10);
+    button("open-bar","welcome-folder","Open folder","primary","folder-open");
+    button("open-bar","welcome-file","Open source file","outline","document-open");
+    label("start","new-label","NEW FROM A STARTER","eyebrow spaced");
+    for i,(a,b,glyph,other) in [("Desktop form","Web form","applications-graphics","view-list"),
+        ("Game","UI app","applications-games","video-display"),("Web app","Console","web-browser","utilities-terminal"),
+        ("SQLite","AI","drive-harddisk","applications-science")] {
+        let line = f"starter-{i}";
+        row("start",line,12);
+        button(line,"starter:"+a,a,"card",glyph,"",true);
+        button(line,"starter:"+b,b,"card",other,"",true);
+    }
+    label("start","starter-guide","For drag-and-drop controls and validation, start with a form.","caption",true);
+}
+
+fn code_view() {
+    column("surface","code",0,"",true);
+    row("code","tabstrip",0,"tabs");
+    widget("tabstrip","tabarea","strip","","",true);
+    size("tabarea",-1i32,40i32);
+    row("tabarea","tabs",0);
+    button("tabstrip","close-file","","icon quiet","window-close","Close active tab   Ctrl+W");
+    row("code","search-bar",4,"inset");
+    widget("search-bar","find","entry","Find","",true);
+    button("search-bar","match-next","Next","outline","","Find next   F3");
+    widget("search-bar","replacement","entry","Replace with","",true);
+    button("search-bar","replace","Replace","outline");
+    button("search-bar","hide-find","","icon","window-close","Hide search");
+    widget("code","documents","stack","","",true);
+    show("search-bar",false);
+}
+
+fn preview_view() {
+    column("surface","preview",0,"",true);
+    row("preview","preview-bar",6,"inset");
+    label("preview-bar","live-tag","RUN","accent");
+    label("preview-bar","live-title","","muted",true);
+    button("preview-bar","reload","Reload","quiet","view-refresh","Refresh the web view");
+    button("preview-bar","capture","Take note","warm","camera-photo","Capture the visible app now   F8");
+    widget("preview","preview-panes","horizontal","445","canvas",true);
+    widget("preview-panes","screens","stack","","canvas",true);
+    widget("screens","live","live","","",true);
+    column("screens","waiting",10,"start",true);
+    label("waiting","wait-title","Run your project","title");
+    widget("waiting","wait-body","paragraph","Press F5 to build and launch the app.","muted",false);
+    column("screens","shell",0,"",true);
+    widget("shell","console","output","","terminal",true);
+    row("shell","stdin-bar",6,"inset");
+    widget("stdin-bar","stdin","entry","Send a line to the program","",true);
+    button("stdin-bar","send-line","Send","outline");
+    button("stdin-bar","eof","EOF","quiet","","Close standard input");
+    column("preview-panes","reference",0,"canvas",true);
+    row("reference","reference-bar",4,"inset");
+    label("reference-bar","reference-title","","accent",true);
+    button("reference-bar","end-compare","","icon quiet","window-close","Close comparison");
+    widget("reference","earlier","picture","","canvas",true);
+    widget("reference","reference-note","paragraph","","callout",false);
+    show("reference",false);
+    enable("capture",false);
+    show("reload",false);
+}
+
+fn still_view() {
+    column("surface","still",0,"",true);
+    row("still","photo-bar",6,"inset");
+    label("photo-bar","photo-number","","accent");
+    label("photo-bar","photo-title","","muted",true);
+    button("photo-bar","clear-pin","Clear pin","outline");
+    button("photo-bar","back","Back","outline","go-previous");
+    widget("still","photo","picture","","canvas",true);
+    label("still","photo-info","","caption inset",false);
+}
+
+fn drawer_view() {
+    column("middle","drawer",0);
+    size("drawer",-1i32,100i32);
+    row("drawer","drawer-title",2,"drawerbar");
+    button("drawer-title","logs-tab","Output","section active");
+    button("drawer-title","issues-tab","Problems","section");
+    button("drawer-title","info-tab","Inspector","section");
+    label("drawer-title","activity","","caption",true);
+    button("drawer-title","clear-output","","icon quiet","edit-clear-all","Clear output");
+    button("drawer-title","restart-server","","icon quiet","view-refresh","Restart language server");
+    button("drawer-title","hide-drawer","","icon quiet","window-close","Hide output   Ctrl+grave");
+    widget("drawer","drawer-pages","stack","","",true);
+    widget("drawer-pages","logs","output","","terminal",true);
+    widget("drawer-pages","issues","scroll","","",true);
+    column("issues","issues-list",0);
+    column("issues-list","diagnostics",1,"list");
+    widget("drawer-pages","info","output","","terminal",true);
+}
+
+fn workbench() {
+    widget("content","middle","vertical","650","",true);
+    column("middle","stage",0,"",true);
+    row("stage","modes",2,"subbar");
+    button("modes","edit-mode","Code","active","text-x-generic","Show editor   Ctrl+1");
+    button("modes","design-mode","Design","","applications-graphics","Edit layout.form visually");
+    button("modes","run-mode","Preview","","media-playback-start","Show app   Ctrl+2");
+    label("modes","position-title","","muted small",true);
+    button("modes","outline","Outline","quiet","","File symbols   Ctrl+Shift+O");
+    button("modes","format","Format","quiet","","Format the active RustV file   Ctrl+Shift+I");
+    button("modes","find-open","","icon quiet","edit-find","Find and replace   Ctrl+F");
+    button("modes","show-drawer","","icon quiet","utilities-terminal","Show or hide output");
+    widget("stage","surface","stack","","",true);
+    welcome_view();
+    code_view();
+    preview_view();
+    still_view();
+    drawer_view();
+    show("design-mode",false);
+}
+
+fn review_view() {
+    column("dock-pages","review",8,"pad",true);
+    row("review","history-bar",4);
+    widget("history-bar","runs","combo","","",true);
+    button("history-bar","refresh-runs","","icon quiet","view-refresh","Reload review history");
+    label("review","run-heading","Review notes","title");
+    widget("review","run-meta","paragraph","Run the project, then press F8 to capture the app with a note.","muted",false);
+    button("review","take-note","Take note    F8","warm","camera-photo");
+    enable("take-note",false);
+    column("review","composer",8);
+    label("composer","note-label","WHAT SHOULD CHANGE?","eyebrow");
+    widget("composer","note-text","memo","","memo",false);
+    size("note-text",-1i32,150i32);
+    widget("composer","pin-label","paragraph","Click the screenshot to pin a location.","caption",false);
+    row("composer","note-actions",6);
+    button("note-actions","cancel-note","Cancel","outline");
+    button("note-actions","save-note","Save note","primary","document-save","Save note and screenshot   Ctrl+Enter",true);
+    show("composer",false);
+    widget("review","note-scroll","scroll","","",true);
+    column("note-scroll","review-list",0);
+    column("review-list","notes",7);
+    button("review","copy-review","Copy review","outline","edit-copy","Copy Markdown with screenshot links");
+    button("review","ask-review","Ask assistant","outline","mail-forward","Prepare the open notes as context");
+    enable("copy-review",false);
+    enable("ask-review",false);
+}
+
+fn assistant_view() {
+    column("dock-pages","assistant",7,"assistant",true);
+    row("assistant","provider-bar",6);
+    widget("provider-bar","provider","combo","","",false);
+    choice("provider",["Codex","Claude","Ollama","Custom"],0);
+    widget("provider-bar","model","entry","Default model","",true);
+    tip("model","Override the CLI model or enter an installed Ollama model");
+    button("provider-bar","models","","icon quiet","view-list","Choose an Ollama model from 127.0.0.1");
+    show("models",false);
+    button("provider-bar","new-chat","","icon quiet","list-add","Clear this conversation, context and approvals");
+    row("assistant","agent-settings",6);
+    widget("agent-settings","agent-mode","combo","","",true);
+    choice("agent-mode",["Ask","Edit","Agent"],0);
+    tip("agent-mode","Ask a question, edit this buffer, or let the provider work in your project");
+    widget("agent-settings","approval","combo","","",true);
+    choice("approval",["Preview first","Auto send"],0);
+    row("assistant","mode-detail",0);
+    label("mode-detail","mode-caption","Ask a question about this project.","caption",true);
+    size("mode-caption",-1i32,18i32);
+    button("mode-detail","effort","Effort","quiet effort","","Response effort for this provider");
+    widget("assistant","answer","output","","response",true);
+    row("assistant","progress",6);
+    widget("progress","thinking","spinner","","accent",false);
+    label("progress","agent-stage","Ready","accent small",true);
+    label("progress","agent-elapsed","","caption");
+    button("progress","copy-code","","icon quiet","text-x-generic","Copy a code block from the last reply");
+    button("progress","copy-answer","","icon quiet","edit-copy","Copy the last response");
+    button("progress","retry-agent","","icon quiet","view-refresh","Restore the last request for editing");
+    button("progress","cancel-agent","Stop","stop compact","media-playback-stop","Cancel request");
+    for id in ["thinking","retry-agent","cancel-agent","copy-code"] { show(id,false); }
+    button("assistant","inspect-edit","Review suggested edit","warm","document-edit");
+    show("inspect-edit",false);
+    column("assistant","compose",5,"compose");
+    row("compose","references-bar",4);
+    button("references-bar","add-context","Add context","compact outline","list-add","Search files, selections and problems    @");
+    button("references-bar","quick-source","Selection","compact quiet","","Attach selection or active file    Ctrl+L");
+    label("references-bar","ref-spacer","","",true);
+    button("references-bar","templates","","icon quiet","view-list","Choose a prompt");
+    widget("compose","reference-strip","strip","","",false);
+    size("reference-strip",-1i32,38i32);
+    row("reference-strip","rail",0);
+    row("rail","chips",4);
+    show("reference-strip",false);
+    row("compose","context-checks",8);
+    widget("context-checks","include-notes","check","All notes","small",false);
+    widget("context-checks","include-images","check","Images","small",false);
+    widget("context-checks","include-history","check","History","small",false);
+    tip("include-notes","Open notes in the run selected in Review");
+    tip("include-images","Attach a screenshot for each included note");
+    tip("include-history","Include the last three exchanges with this provider and model, up to 32 KiB");
+    for name in ["include-notes","include-images","include-history"] { set_value(name,"1"); }
+    widget("compose","request","memo","","memo",false);
+    size("request",-1i32,75i32);
+    row("compose","agent-bar",4);
+    button("agent-bar","preview-agent","","icon quiet","document-print-preview","Preview outgoing context without sending");
+    label("agent-bar","ref-count","@  Reference","caption",true);
+    button("agent-bar","send-agent","Ask","primary compact","mail-send","Send   Ctrl+Enter");
+}
+
+fn side_panel() {
+    column("content","dock",0,"dock");
+    size("dock",318i32,-1i32);
+    row("dock","dockbar",3,"dockheader");
+    button("dockbar","review-tab","Review","section active","camera-photo");
+    button("dockbar","assistant-tab","Assistant","section","mail-message-new");
+    label("dockbar","side-gap","","",true);
+    button("dockbar","size-dock","","icon quiet","view-fullscreen","Expand or restore this panel");
+    button("dockbar","hide-dock","","icon quiet","window-close","Close sidebar");
+    widget("dock","dock-pages","stack","","",true);
+    review_view();
+    assistant_view();
+}
+
+fn status_bar() {
+    row("app","footer",12,"status");
+    label("footer","status","Ready","",true);
+    button("footer","agent-status","","service accent","","Open Assistant");
+    show("agent-status",false);
+    label("footer","language","","muted");
+    label("footer","position","","");
+    button("footer","server","RustV  0.1.0-dev","accent service","","Show diagnostics");
+}
+
+fn setup(path assets) -> result<unit> {
+    fs.replace_text(fs.join(assets,"rustv.lang"),embed_text("rustv.lang"))?;
+    fs.replace_text(fs.join(assets,"studio.xml"),embed_text("studio.xml"))?;
+    window("RustV Studio",embed_text("studio.css"),path_text(assets)?,1440,900)?;
+    column("window","app",0,"studio",true);
+    toolbar();
+    widget("app","body","horizontal","222","",true);
+    explorer();
+    widget("body","content","horizontal","890","",true);
+    workbench();
+    side_panel();
+    status_bar();
+    ok(())
+}

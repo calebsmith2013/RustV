@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std text;
+use std time;
+
+struct Studio(path driver, Workspace editor, Runner runner, int command, text operation,
+    Notebook book, Conversation chat, Service server, ModelMenu models);
+
+fn choose_project(Studio s, text action) -> result<option<Project>> {
+    let folder = fs.display(s.editor.project.root);
+    if let some(template) = text.strip_prefix(action,"starter:") {
+        let destination = select_path("New "+template+" project",folder,"new");
+        if destination=="" { return ok(none()); }
+        return ok(some(new_project(s.driver,template,path(destination))?));
+    }
+    let single = action=="open-file" || action=="welcome-file";
+    let title = if single { "Open a source file" } else { "Open a RustV project" };
+    let selected = select_path(title,folder,if single { "file" } else { "folder" });
+    if selected=="" { return ok(none()); }
+    ok(some(project(path(selected))?))
+}
+
+fn load_studio(mut Studio s, Project p) -> result<Studio> {
+    s = stop_all(s);
+    s.models = stop_discovery(s.models);
+    s.chat = reset_chat(s.chat);
+    s.runner = idle();
+    s.editor = switch_project(s.editor,p)?;
+    s = restart_service(show_history(s,0));
+    render_references(s);
+    ok(s)
+}
+
+fn dispatch(mut Studio s, mut text action, text data) -> result<Studio> {
+    if is_some(s.book.draft) { return draft_action(s,action,data); }
+    if action=="commands" {
+        let some(chosen) = choose_command(s) else { return ok(s); };
+        action = chosen;
+    }
+    if list_contains(["complete","definition","hover","format","references","outline","signature",
+        "server","restart-server"],action) || text.starts_with(action,"issue:") { return language_action(s,action); }
+    if chat_command(action) { return chat_action(s,action); }
+    if list_contains(["runs","refresh-runs","take-note","capture","back","copy-review","ask-review","escape"],action)
+        || action=="end-compare" || text.starts_with(action,"compare:")
+        || text.starts_with(action,"resolve:") || text.starts_with(action,"photo:") {
+        return history_action(s,action);
+    }
+    if list_contains(["run","check","test","build","form-designer","design-mode"],action) {
+        return ok(start_operation(s,action));
+    }
+    if list_contains(["stop","stdin","send-line","eof","web-blocked","web-loaded","reload"],action) {
+        return run_action(s,action,data);
+    }
+    if list_contains(["open","open-file","welcome-file","welcome-folder"],action)
+        || text.starts_with(action,"starter:") {
+        if !allow_close(s.editor) { return ok(s); }
+        if let some(p) = choose_project(s,action)? { return load_studio(s,p); }
+        return ok(s);
+    }
+    let old = s.editor.file;
+    s.editor = editor_action(s.editor,action,data)?;
+    if old!=s.editor.file { render_references(s); }
+    ok(s)
+}
+
+fn initialize_studio(path driver, path assets) -> result<Studio> {
+    setup(assets)?;
+    shortcuts();
+    ok(Studio(driver,empty_workspace(),idle(),0,"",empty_book(),empty_chat(),no_server(),model_menu()))
+}
+
+fn update_studio(mut Studio s, int now) -> Studio {
+    let previous = s.runner.run;
+    if s.runner.process_id!=0 || s.runner.display!=0 || s.command!=0 { s = tick_runner(s,now); }
+    if s.chat.job!=0 { s = chat_events(s,now); }
+    if is_some(s.models.loading) { s = model_events(s); }
+    if s.server.job!=0 { s = service_events(s,now); }
+    if previous!=s.runner.run && s.runner.run!=0 { s = show_history(s,s.runner.run); }
+    enable_capture(s);
+    s
+}
+
+fn shutdown_studio(Studio s) {
+    let _ = stop_discovery(s.models);
+    if s.chat.job!=0 { stop_job(s.chat.job); }
+    stop_server(s.server);
+    let _ = stop_all(s);
+}
+
+fn launch_studio() -> result<unit> {
+    let mut options = args();
+    if list_len(options)==1 && options[0]==path("--ollama-chat") { return local_assistant(); }
+    let assistant = list_len(options)>0 && options[0]==path("--assistant");
+    if assistant { let _ = list_remove(options,0); }
+    if list_len(options)>1 || list_len(options)==1 && options[0]==path("--help") {
+        print("Usage: rustv-ide [--assistant] [PROJECT | FILE.rv]");
+        return ok(());
+    }
+    let assets = fs.temporary()?;
+    let mut s = initialize_studio(compiler_path()?,assets.path)?;
+    let start = if list_len(options)==1 { project(options[0])? }
+        else if fs.entry_exists(path("RustV.toml"))? || fs.entry_exists(path("main.rv"))? { project(path("."))? }
+        else { s.editor.project };
+    s = load_studio(s,start)?;
+    if assistant { s = chat_action(s,"focus-chat")?; }
+    present();
+    let mut update = 0;
+    loop {
+        let (action,data) = next_event();
+        if action=="close-window" {
+            if allow_close(s.editor) && (is_none(s.book.draft)
+                || is_some(prompt("Discard note","Discard the unsaved note and exit?","Discard",none()))) { break; }
+        } else if action!="" {
+            match dispatch(s,action,data) {
+                ok(next) { s = next; }
+                err(message) {
+                    if chat_command(action) { chat_problem(message); } else { status(message,true); }
+                    log_line(message);
+                }
+            }
+            s.server = schedule(s.server,action,data);
+        }
+        let now = time.monotonic_ms();
+        s = update_studio(s,now);
+        if now>=update { show_cursor(s.editor); update=now+120; }
+        if action=="" { time.sleep(10); }
+    }
+    shutdown_studio(s);
+    ok(())
+}

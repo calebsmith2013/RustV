@@ -696,6 +696,8 @@ The default interval is 300 ms. Set `--interval` in milliseconds or use `--once`
 
 ### Editor support
 
+The Linux developer kit includes [RustV Studio](studio.md). Run `rustv ide` from the project root, `rustv ide PROJECT` for a folder or `rustv ide --assistant FILE.rv` to open a source file alongside Assistant. Studio uses this SDK’s language server and compiler.
+
 Enable inlay hints in your editor to display [inferred types](#inspect-inferred-types) beside bindings. Hover over a local variable to see its type where available. Hints use the current text of all open project files. While the checker finds an error, the editor suppresses hints for that snapshot.
 
 Start `rustv lsp --stdio` from an editor that supports the Language Server Protocol. Associate `.rv` files with the `rustv` language. The compiler reads local file URIs and UTF-16 positions. Open a project containing `main.rv`, `lib.rv` or `RustV.toml` to navigate between files. Standalone files work too.
@@ -1086,6 +1088,8 @@ integrity and application checks together. Transport and history queries
 keep the helper requirements described above.
 
 ### Install a Linux developer kit
+
+Install the [Studio desktop libraries](studio.md#install-the-linux-desktop-libraries) before building the complete kit. For the compiler and game SDK alone use `make developer-lantern`.
 
 To use the [combined SDK](#combine-lantern-and-the-linux-developer-sdk)
 outside the checkout, build the kit and its matching installer together.

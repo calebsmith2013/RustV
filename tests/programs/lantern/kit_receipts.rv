@@ -6,6 +6,7 @@ use std text;
 
 // A receipt binds the contents, name, size and owner execute bit.
 fn test_kit_receipt() -> result<unit> {
+    test.expect(list_contains(kit_roots(),"rustv-ide") && !kit_subtree("rustv-ide"),"Studio executable");
     let folder = fs.temporary()?;
     let file = fs.join(folder.path,"rustv");
     fs.create_text(file,"first")?;

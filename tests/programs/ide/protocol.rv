@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std test;
+use std text;
+
+fn test_language_coordinates() -> result<unit> {
+    let source = "snow 雪\n🌙é var\n";
+    let expected = [0,2,3,4,5,6,7,8];
+    for col,units in expected {
+        let point = position(source,1,col)?;
+        test.equal(point.character,units);
+        test.equal(source_offset(source,point)?,col+7);
+    }
+    test.equal(source_offset(source,Point(2,0))?,text.char_count(source));
+    test.expect(is_err(source_offset(source,Point(1,1))),"inside surrogate pair");
+    test.expect(is_err(source_offset(source,Point(3,0))),"outside buffer");
+    test.expect(is_err(offsets(source,Span(Point(1,2),Point(0,0)))),"reversed range");
+    let p = Project(path("/tmp/Blue #1"),"","","",["src/🌙?.rv"]);
+    let uri = file_uri(path("/tmp/Blue #1/src/🌙?.rv"))?;
+    test.equal(uri,"file:///tmp/Blue%20%231/src/%F0%9F%8C%99%3F.rv");
+    test.equal(member_from_uri(p,uri),some("src/🌙?.rv"));
+    test.equal(member_from_uri(p,"file:///tmp/Blue%20%231/src%2F%F0%9F%8C%99%3F.rv"),none());
+    test.equal(member_from_uri(p,"file:///tmp/Blue%20%231/secret.rv"),none());
+    let packet = open_packet(uri,3,"🌙")?;
+    let parts = text_split(packet,"\r\n\r\n");
+    test.equal(parts[0],"Content-Length: "+int_text(text.byte_len(parts[1])));
+    test.equal(jtext(json.parse(parts[1])?,"/params/textDocument/text"),some("🌙"));
+    ok(())
+}
+
+fn test_completion_with_import() -> result<unit> {
+    let data = json.parse("[{\"label\":\"trim\",\"detail\":\"text.trim\",\"additionalTextEdits\":[{\"range\":{\"start\":{\"line\":0,\"character\":0},\"end\":{\"line\":0,\"character\":0}},\"newText\":\"use std text;\\n\"}]},{\"label\":\"other\"}]")?;
+    let source = "text.trail";
+    let word = current_word(source,7)?;
+    test.equal(word.prefix,"tr");
+    let items = completion_items(data,word)?;
+    test.equal(list_len(items),1);
+    let edited = complete_word(source,word,items[0])?;
+    test.equal(edited.updated,"use std text;\ntext.trim");
+    test.equal(edited.cursor,text.char_count(edited.updated));
+    ok(())
+}

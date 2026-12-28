@@ -85,6 +85,19 @@ pub(super) fn file_url(path: &Path) -> Result<String> {
     Ok(format!("{scheme}{}", escape(text, true)))
 }
 
+// Use the Studio shipped with this SDK, including after relocation.
+pub(super) fn ide(args: &[OsString]) -> Result<()> {
+    let program = driver_path()?.with_file_name(format!("rustv-ide{}", env::consts::EXE_SUFFIX));
+    if !program.is_file() {
+        return Err("RustV Studio is included in the Linux developer kit. From source, run make ide and use build/lantern-developer/rustv ide.".into());
+    }
+    let status = Command::new(&program)
+        .args(args)
+        .status()
+        .map_err(|e| format!("cannot launch {}: {e}", program.display()))?;
+    std::process::exit(status.code().unwrap_or(1));
+}
+
 pub(super) fn docs(args: &[OsString]) -> Result<()> {
     const USAGE: &str = "usage: rustv docs [--print] [QUERY | --api CALL | --play LESSON | --guide CHAPTER | --gallery]";
     let mut rest = vec![];

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<language id="rustv" name="RustV" version="2.0" _section="Source">
+  <metadata>
+    <property name="globs">*.rv</property>
+    <property name="line-comment-start">//</property>
+  </metadata>
+  <styles>
+    <style id="word" name="Keyword" map-to="def:keyword"/>
+    <style id="type" name="Type" map-to="def:type"/>
+    <style id="literal" name="Value" map-to="def:constant"/>
+    <style id="call" name="Function" map-to="def:function"/>
+    <style id="string" name="String" map-to="def:string"/>
+    <style id="parameter" name="Variable" map-to="def:identifier"/>
+  </styles>
+  <definitions>
+    <context id="rustv" class="no-spell-check">
+      <include>
+        <context ref="def:c-like-comment"/>
+        <context ref="def:c-like-comment-multiline"/>
+        <context id="string" style-ref="string" class="string" class-disabled="no-spell-check">
+          <start>[bf]?"</start><end>"</end>
+          <include><context ref="def:escape"/></include>
+        </context>
+        <context id="word" style-ref="word">
+          <keyword>use</keyword><keyword>as</keyword><keyword>std</keyword><keyword>pub</keyword>
+          <keyword>fn</keyword><keyword>host</keyword><keyword>let</keyword><keyword>mut</keyword>
+          <keyword>const</keyword><keyword>copy</keyword><keyword>eq</keyword><keyword>json</keyword>
+          <keyword>struct</keyword><keyword>enum</keyword><keyword>type</keyword><keyword>impl</keyword>
+          <keyword>trait</keyword><keyword>where</keyword><keyword>return</keyword><keyword>if</keyword>
+          <keyword>else</keyword><keyword>match</keyword><keyword>loop</keyword><keyword>while</keyword>
+          <keyword>for</keyword><keyword>in</keyword><keyword>break</keyword><keyword>continue</keyword>
+          <keyword>try</keyword><keyword>defer</keyword><keyword>spawn</keyword><keyword>await</keyword>
+          <keyword>export</keyword><keyword>native</keyword><keyword>rust</keyword><keyword>mod</keyword>
+          <keyword>unsafe</keyword><keyword>async</keyword>
+        </context>
+        <context id="literal" style-ref="literal">
+          <match>\b(true|false|none|some|ok|err|[A-Z][A-Z0-9_]+|0x[0-9A-Fa-f_]+|0[bo][0-9_]+|[0-9][0-9_]*(\.[0-9_]+)?([eE][+-]?[0-9]+)?([iuf](8|16|32|64|128))?)\b</match>
+        </context>
+        <context id="type" style-ref="type">
+          <match>\b(Self|[A-Z][a-zA-Z0-9_]*|int|text|bool|bytes|unit|path|image|list|map|set|option|result|[iuf](8|16|32|64|128))\b</match>
+        </context>
+        <context id="call" style-ref="call"><match>\b[a-z_][a-zA-Z0-9_]*(?=\s*(\(|::&lt;))</match></context>
+        <context id="module" style-ref="parameter"><match>\b[a-z_][a-zA-Z0-9_]*(?=\.)</match></context>
+      </include>
+    </context>
+  </definitions>
+</language>

@@ -27,7 +27,8 @@ manifest files and runs `tests/programs/lantern/developer.rv` from the
 checkout. Keep the Git fixture local. It uses a disposable signing key,
 database, EFI application and Uno sketch.
 
-`make developer-kit` compiles an independent verifier for that build.
+`make developer-kit` stages [RustV Studio](studio.md) beside the compiler
+and compiles an independent verifier for the combined installation.
 Keep the inventory in `tools/kit/catalog.rv` in sync with the installer
 and use `tools/command_profile.rv` for the common packages. The build
 checks the compiler identity, both engine pins and file hashes before

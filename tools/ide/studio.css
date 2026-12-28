@@ -1,0 +1,122 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+@define-color base #141821;
+@define-color shelf #191e29;
+@define-color raised #232a37;
+@define-color rule #2d3545;
+@define-color fg #d9dfeb;
+@define-color dim #949fb5;
+@define-color mint #67e3c1;
+@define-color orange #ff996f;
+window, dialog, popover, menu {
+  background: @base; color: @fg; font: 13px Inter, Cantarell, sans-serif;
+}
+.studio { background: @base; }
+button, entry, combobox button, checkbutton check {
+  box-shadow: none; text-shadow: none; background-image: none;
+  border: 1px solid transparent; border-radius: 5px; min-height: 26px;
+  color: @fg; padding: 2px 10px; outline-color: @mint;
+}
+button { background-color: transparent; font-weight: 500; }
+button:hover, .item:hover, .quiet:hover { background-color: #2a3344; color: #ffffff; }
+button:active { background-color: #323d52; }
+button:disabled, button:disabled label, button:disabled image { color: #636f85; }
+button image { margin-right: 4px; }
+button.icon { padding: 2px 5px; min-width: 20px; }
+button.icon image { margin: 0; }
+button.effort { font-size: 12px; min-height: 16px; padding: 0 4px; color: #adc5f1; }
+button.primary { background: @mint; color: #092f2c; font-weight: 700; padding: 3px 14px; }
+button.primary:hover { background: #94efd7; }
+button.primary:disabled { background: @raised; color: #8490a5; }
+button.stop { color: #ff8893; }
+button.warm { background: @orange; color: #32190f; font-weight: 700; }
+button.warm:hover { background: #ffbd99; }
+button.warm:disabled { background: #30343d; color: @dim; }
+button.outline { border-color: #3e495f; background: @raised; }
+button.outline:hover { background: #30384a; }
+button.active { background: #30394a; color: #fafcff; }
+button.tab, button.section {
+  border-radius: 0; border-bottom: 2px solid transparent; color: @dim;
+  min-height: 30px; padding: 3px 12px;
+}
+button.section.active, button.tab.active {
+  color: #fafcff; background: @base; border-bottom-color: @orange;
+}
+button.tab { border-right: 1px solid @rule; font-weight: 400; }
+button.dirty { color: @orange; }
+button.item { padding: 1px 7px; font-weight: 400; }
+button.item label, button.card label { padding: 0; }
+button.item.active { background: #29374b; color: #f4f7ff; }
+button.item image { color: #94aacd; }
+button.rustv image { color: @orange; }
+button.form image { color: @mint; }
+button.card { background: @raised; border: 1px solid @rule; padding: 10px 16px; }
+button.card:hover { background: #30394a; border-color: #495572; }
+button.card image { color: @mint; margin-right: 10px; }
+entry, combobox button { background-color: #121720; border-color: #343d50; }
+entry:focus, combobox button:focus { border-color: #54ac9c; }
+entry placeholder { color: #8691a7; }
+entry selection, textview selection, menuitem:hover { background-color: #33557c; color: white; }
+checkbutton { padding: 3px 0; }
+checkbutton check { background-color: @base; min-width: 14px; min-height: 14px; padding: 1px; border-color: #495267; }
+checkbutton check:checked { color: #163930; background-color: @mint; }
+scrolledwindow, viewport, frame, stack { border: none; box-shadow: none; }
+scrollbar { background: transparent; border: none; }
+scrollbar slider { background: #404b60; border-radius: 6px; min-width: 6px; min-height: 6px; }
+scrollbar slider:hover { background: #697995; }
+paned > separator { background-image: none; background-color: @rule; min-width: 1px; min-height: 1px; }
+paned > separator:hover { background-color: @mint; }
+.topbar, .subbar, .dockheader, .tabs, .drawerbar { background: @shelf; border-bottom: 1px solid @rule; }
+.topbar { padding: 10px 14px; }
+.subbar { padding: 4px 10px; }
+.drawerbar, .dockheader { padding: 0 7px; }
+.sidebar, .dock { background: @shelf; }
+.pad { padding: 14px; }
+.inset { padding: 8px 12px; }
+.nav { padding: 9px 10px; }
+.list { padding: 5px 7px; }
+.spaced { margin: 6px 0; }
+.border { border-top: 1px solid @rule; }
+.logo { background: @orange; color: #25170f; border-radius: 7px; font-weight: 900; font-size: 17px; padding: 4px 8px; }
+.brand { font-weight: 700; color: #f5f8ff; font-size: 16px; margin-right: 8px; }
+.eyebrow { color: @dim; font-weight: 700; font-size: 11px; letter-spacing: 1px; }
+.muted, .quiet { color: @dim; }
+.caption { color: @dim; font-size: 12px; }
+.title { font-size: 16px; font-weight: 600; color: #f7f9fe; }
+.accent { color: @mint; font-weight: 600; }
+.small { font-size: 12px; }
+.error { color: #ff98a5; }
+.status { background: #202635; border-top: 1px solid #343c4e; padding: 5px 14px; font-size: 12px; }
+.code, .terminal, .mono { font-family: "DejaVu Sans Mono", monospace; }
+.code { font-size: 14px; }
+.terminal, .terminal text { background: #11151d; color: #c5d4e6; font-size: 13px; }
+.memo, .memo text, .response, .response text { background: #121720; color: @fg; }
+.memo { border: 1px solid #384052; border-radius: 4px; }
+.memo:focus { border-color: @mint; }
+.hero { font-size: 31px; font-weight: 700; letter-spacing: -1px; color: #f9fbff; }
+.start { padding: 32px 42px; }
+.question { padding: 16px; }
+.canvas { background: #0d1017; }
+.callout { padding: 9px 12px; background: #253246; color: #c3dcff; }
+.divider { background: #323a4c; margin: 4px 6px; }
+tooltip { background: #252d40; color: white; }
+.review-card { padding: 10px; border: 1px solid #354257; border-radius: 6px; background: #202939; }
+.review-card.resolved { color: @dim; background: #171c26; border-color: #2a3141; }
+.review-card button { min-height: 22px; padding: 1px 6px; }
+.suggestions row { background: @base; padding: 5px 9px; border-bottom: 1px solid @rule; }
+.suggestions row:hover { background: @raised; }
+.suggestions row:selected { background: #2c4759; }
+.suggestions row:selected .caption { color: #dde9f9; }
+button.service { padding: 0 4px; min-height: 14px; font-size: 12px; }
+.assistant { padding: 11px; }
+.assistant button.compact { padding: 1px 7px; min-height: 24px; }
+.assistant button.icon { min-height: 22px; padding: 0 4px; }
+.assistant .response { font-size: 13px; }
+.assistant .caption { font-size: 12px; }
+.assistant .compose { border-radius: 7px; border: 1px solid #3b485d; padding: 7px; background: #161c26; }
+.assistant .memo { border-radius: 4px; }
+.assistant checkbutton { padding: 0; }
+.assistant .chip { color: #b3d5fa; background: #263448; font-size: 12px; }
+.assistant .chip:hover { color: #fff; background: #304664; }
+.assistant .chip.target { color: @orange; }
+.assistant spinner { color: @mint; }
+button.section.busy { color: @mint; }

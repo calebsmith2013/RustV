@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Request context is held in memory. A project cannot grant approvals by
+// shipping a settings file. Each grant is specific to an explicit scope.
+use std fs;
+use std json;
+use std text;
+
+struct Reference(text kind, text name, text body);
+struct Exchange(text provider, text model, text request, text answer);
+struct SharedFile(text name, text original);
+eq struct DiskChange(text name, text operation, text before, text after);
+
+// The RustV language server returns the declaration in detail. Its range
+// covers the identifier, so don't infer body boundaries from nearby lines.
+fn declaration_references(text file, json.Value data) -> result<list<Reference>> {
+    let mut items = list<Reference>();
+    for record in json.array(data)? {
+        let some(name) = jtext(record,"/name") else { continue; };
+        let some(detail) = jtext(record,"/detail") else { continue; };
+        let some(start) = jint(record,"/range/start/line") else { continue; };
+        if detail=="" || text.byte_len(detail)>131072 { continue; }
+        push(items,Reference("declaration",file+f" L{start+1}   "+name,detail));
+        if list_len(items)>=2048 { break; }
+    }
+    ok(items)
+}
+
+fn note_reference(ReviewNote note) -> Reference {
+    Reference("note",f"Run #{note.run} · Note #{note.id}",f"{note.run}/{note.id}")
+}
+
+fn has_notes(list<Reference> items) -> bool {
+    for item in items { if item.kind=="note" { return true; } }
+    false
+}
+
+// Resolve pins by run and note number at send time. A pin never picks up
+// newer notes by accident, even if the selected run has changed meanwhile.
+fn selected_reviews(path store, int selected, list<Reference> items) -> result<list<Review>> {
+    let mut ids = list<int>();
+    if selected!=0 { push(ids,selected); }
+    let mut pins = list<text>();
+    for item in items {
+        if item.kind!="note" { continue; }
+        let run = parse_int(text_split(item.body,"/")[0])?;
+        if !list_contains(ids,run) { push(ids,run); }
+        push(pins,item.body);
+    }
+    let mut count = 0;
+    let mut reviews = list<Review>();
+    for id in ids {
+        let review = open_notes(load_review(store,id)?);
+        let mut notes = list<ReviewNote>();
+        for note in review.notes {
+            let pinned = list_contains(pins,f"{id}/{note.id}");
+            if pinned { count+=1; }
+            if selected==id || pinned { push(notes,note); }
+        }
+        if list_len(notes)>0 { push(reviews,Review(review.run,notes)); }
+    }
+    if count!=list_len(pins) { return err("A referenced note is resolved or missing. Remove it before sending."); }
+    ok(reviews)
+}
+
+fn follow_up(list<Exchange> history, text provider, text model) -> text {
+    let mut entries = list<text>();
+    let mut used = 0;
+    for i in 0..list_len(history) {
+        let pair = history[list_len(history)-1-i];
+        if pair.provider!=provider || pair.model!=model { break; }
+        let entry = quoted_block("Developer\n"+pair.request+"\nAssistant\n"+pair.answer);
+        used+=text.byte_len(entry);
+        if used>32768 || list_len(entries)==3 { break; }
+        push(entries,entry);
+    }
+    if list_len(entries)==0 { return ""; }
+    let mut out = "\nPrevious conversation for context, oldest first\n";
+    for i in 0..list_len(entries) { text_append(out,"\n"+entries[list_len(entries)-1-i]); }
+    out
+}
+
+fn context_scope(text provider, text model, text mode, text approval, text target, list<Reference> items,
+                 list<Review> review, bool pictures, bool history, text effort="") -> list<text> {
+    let mut key = [provider,model,mode,approval,target,effort,if history { "thread" } else { "single" }];
+    for item in items {
+        push(key,item.kind);
+        push(key,item.name);
+        // Files are live by name. Each new snapshot of selected text,
+        // diagnostics or output needs its own approval.
+        if item.kind!="file" { push(key,item.body); }
+    }
+    for run in review {
+        push(key,f"run-{run.run.id}");
+        for note in run.notes {
+            push(key,int_text(note.id));
+            push(key,note.body);
+            if pictures { push(key,note.sha256); }
+        }
+    }
+    key
+}
+
+fn context_prompt(text prompt, list<Reference> refs, text thread) -> result<text> {
+    let mut result = prompt;
+    for item in refs {
+        if text.byte_len(item.body)>131072 {
+            return err(item.name+" exceeds 128 KiB. Attach a selection instead.");
+        }
+        text_append(result,"\nReference   ·   "+item.kind+"\n"+quoted_block(item.name+"\n"+item.body));
+    }
+    text_append(result,thread);
+    if text.byte_len(result)>524288 { return err("The request exceeds 512 KiB. Remove some context."); }
+    ok(result)
+}
+
+// These bounded snapshots power a summary of on-disk changes. They do
+// not imply that the agent was the only process working in the folder.
+fn baseline(Project p) -> list<SharedFile> {
+    let mut files = list<SharedFile>();
+    let mut size = 0;
+    for name in p.files {
+        if list_len(files)>=256 { break; }
+        let ok(file) = read_document(p.root,name) else { continue; };
+        let body = editor_text(file);
+        if size+text.byte_len(body)>8388608 { break; }
+        push(files,SharedFile(name,body));
+        size+=text.byte_len(body);
+    }
+    files
+}
+
+fn disk_changes(Project p, list<SharedFile> files, list<text> current) -> list<DiskChange> {
+    let mut changes = list<DiskChange>();
+    let mut added = 0;
+    let existing = set_from(p.files);
+    let present = set_from(current);
+    for file in files {
+        if !set_contains(present,file.name) {
+            push(changes,DiskChange(file.name,"Removed",file.original,""));
+            continue;
+        }
+        let ok(doc) = read_document(p.root,file.name) else { continue; };
+        let after = editor_text(doc);
+        if file.original!=after {
+            push(changes,DiskChange(file.name,"Modified",file.original,after));
+        }
+    }
+    for name in current {
+        if set_contains(existing,name) { continue; }
+        let ok(doc) = read_document(p.root,name) else { continue; };
+        let body = editor_text(doc);
+        added+=text.byte_len(body);
+        if added>8388608 || list_len(changes)>=512 { break; }
+        push(changes,DiskChange(name,"Added","",body));
+    }
+    changes
+}
+
+struct DiffRange(int start, int end, int first, int last);
+
+// Align nearby insertions and deletions without allocating an N×M table
+// on the UI thread. If a replacement exceeds the search window, preserve
+// the entire remaining difference in a single range.
+fn next_common(list<text> old, list<text> new, int a, int b, int left, int right) -> (int,int) {
+    if a>=left || b>=right { return (left,right); }
+    for distance in 1..49 {
+        if distance>=left-a+right-b { break; }
+        for removed in 0..distance+1 {
+            let i = a+removed;
+            let j = b+distance-removed;
+            if i>=left || j>=right || old[i]!=new[j] { continue; }
+            if text.trim(old[i])!="" || i+1<left && j+1<right && old[i+1]==new[j+1] {
+                return (i,j);
+            }
+        }
+    }
+    (left,right)
+}
+
+fn diff_ranges(list<text> old, list<text> new) -> list<DiffRange> {
+    let m = list_len(old);
+    let n = list_len(new);
+    let mut start = 0;
+    while start<m && start<n && old[start]==new[start] { start+=1; }
+    let mut same = 0;
+    while same+start<m && same+start<n && old[m-same-1]==new[n-same-1] { same+=1; }
+    let mut ranges = list<DiffRange>();
+    let mut a = start;
+    let mut b = start;
+    while a<m-same || b<n-same {
+        let (i,j) = if list_len(ranges)>=127 { (m-same,n-same) }
+            else { next_common(old,new,a,b,m-same,n-same) };
+        push(ranges,DiffRange(a,i,b,j));
+        a=i;
+        b=j;
+        while a<m-same && b<n-same && old[a]==new[b] { a+=1; b+=1; }
+    }
+    ranges
+}
+
+fn change_preview(DiskChange change) -> text {
+    let old = if change.before=="" { list<text>() } else { text_split(change.before,"\n") };
+    let new = if change.after=="" { list<text>() } else { text_split(change.after,"\n") };
+    let mut out = "";
+    for h in diff_ranges(old,new) {
+        let line = if h.start==h.first { int_text(h.start+1) } else { f"{h.start+1} → {h.first+1}" };
+        text_append(out,f"@@  Line {line}    −{h.end-h.start}  +{h.last-h.first}\n");
+        if h.start>0 { text_append(out,"  "+text.take_chars(old[h.start-1],1024)+"\n"); }
+        for i in h.start..h.end {
+            if text.byte_len(out)+text.byte_len(old[i])>262144 { return out+"… preview truncated\n"; }
+            text_append(out,"− "+old[i]+"\n");
+        }
+        for j in h.first..h.last {
+            if text.byte_len(out)+text.byte_len(new[j])>262144 { return out+"… preview truncated\n"; }
+            text_append(out,"+ "+new[j]+"\n");
+        }
+        if h.end<list_len(old) { text_append(out,"  "+text.take_chars(old[h.end],1024)+"\n"); }
+    }
+    out
+}

@@ -1,5 +1,7 @@
 # Editor tools
 
+For the native RustV IDE, its language server client and project review workflow see [RustV Studio](studio.md).
+
 ## Include the review checklist
 
 The contract guide links to `tools/test_lab/checks.tsv`. `Manual.destination`

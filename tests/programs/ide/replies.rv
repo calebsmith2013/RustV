@@ -1,0 +1,17 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_reply_markup() {
+    let view = reply_view("## Preview\n- Try `main.rv` with **this** change\n\n```rustv\n"+
+        "fn main() {\n    print(\"Hi\");\n}\n```\n\nDone");
+    test.equal(list_len(view.snippets),1);
+    test.equal(view.snippets[0].language,"rustv");
+    test.equal(view.snippets[0].code,"fn main() {\n    print(\"Hi\");\n}\n");
+    let mut shown = "";
+    for part in view.spans { text_append(shown,part.body); }
+    test.expect(text_contains(shown,"Preview\n•  Try main.rv with this change") &&
+        text_contains(shown,"Done") && !text_contains(shown,"```"),"readable message");
+    test.equal(list_len(reply_view("```rustv\nunfinished").snippets),0);
+    test.equal(reply_view("**unmatched").spans[0].body,"**unmatched\n");
+}

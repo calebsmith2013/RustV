@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Every entry invokes the same handler as its toolbar or keyboard action.
+// No command interprets a search string as a shell command.
+fn choose_command(Studio s) -> option<text> {
+    let w = s.editor;
+    let mut commands = [("open","Open project","Ctrl+O"),("open-file","Open file","RustV or web asset"),
+        ("new","New project","Start from a template"),("help","Keyboard shortcuts","F1"),
+        ("toggle-explorer","Toggle explorer","Ctrl+backslash"),("dock-toggle","Toggle side panel","Ctrl+J")];
+    if w.project.target!="" {
+        for item in [("focus-chat","Assistant   ·   Open chat","Ctrl+3"),
+            ("review-tab","Review   ·   Show run history","Review notes and screenshots"),
+            ("focus-find","Find project file","Ctrl+P"),("add-file","Create a file","Ctrl+N"),
+            ("refresh","Refresh project files","Reload clean tabs"),
+            ("save-all","Save all","Ctrl+Shift+S"),("run","Run project","F5"),
+            ("edit-mode","Show code","Ctrl+1"),("run-mode","Show preview","Ctrl+2"),
+            ("issues-tab","Show problems","RustV diagnostics"),("logs-tab","Show output","Build logs"),
+            ("restart-server","Restart language server","RustV tools")] { push(commands,item); }
+        if s.command==0 {
+            for item in [("check","Check project","Ctrl+Shift+B"),("test","Test project","Ctrl+Shift+T"),
+                ("build","Build project","Ctrl+B")] { push(commands,item); }
+        }
+        if s.command!=0 || s.runner.process_id!=0 || s.runner.display!=0 {
+            push(commands,("stop","Stop project","Shift+F5"));
+        }
+        if list_contains(w.project.files,"layout.form") && list_contains(w.project.files,"designer/main.rv") {
+            push(commands,("design-mode","Design form","Open Form Studio"));
+        }
+        if s.runner.ready && w.page=="preview" {
+            push(commands,("take-note","Review   ·   Capture a note","F8"));
+        }
+        if s.chat.job==0 {
+            push(commands,("add-context","Assistant   ·   Add context","Ctrl+Shift+A"));
+            if value("provider")!="Custom" {
+                push(commands,("effort","Assistant   ·   Response effort",value("provider")));
+            }
+            if w.file!="" {
+                push(commands,("quick-source","Assistant   ·   Attach selection or file","Ctrl+L"));
+                push(commands,("quick-edit","Assistant   ·   Edit current file","Ctrl+I"));
+            }
+            if is_some(s.book.selected) {
+                push(commands,("ask-review","Assistant   ·   Ask about review notes","Prepare a request"));
+            }
+            if list_len(s.chat.changes)>0 {
+                push(commands,("inspect-edit","Assistant   ·   Review suggested edit","Choose changes to apply"));
+            }
+            if list_len(s.chat.disk)>0 {
+                push(commands,("inspect-edit","Assistant   ·   Review disk changes","Inspect or restore a file"));
+            }
+        } else {
+            push(commands,("cancel-agent","Assistant   ·   Stop request","Keep any changes on disk"));
+            if list_len(s.chat.disk)>0 {
+                push(commands,("inspect-edit","Assistant   ·   Show live changes","Watch the diff in Inspector"));
+            }
+        }
+        if w.file!="" && w.page=="code" {
+            for item in [("save","Save file","Ctrl+S"),("find-open","Find and replace","Ctrl+F"),
+                ("line","Go to line","Ctrl+G"),("reload-file","Reload file from disk","Ctrl+R")] {
+                push(commands,item);
+            }
+            if language(w.file)=="rustv" && s.server.ready {
+                for item in [("outline","Outline","Ctrl+Shift+O"),("format","Format file","Ctrl+Shift+I"),
+                    ("definition","Go to definition","F12"),("references","Find references","Shift+F12"),
+                    ("hover","Inspect symbol","Ctrl+K"),("complete","Complete word","Ctrl+Space"),
+                    ("signature","Signature help","Ctrl+Shift+Space")] { push(commands,item); }
+            }
+        }
+    }
+    let index = pick("Commands",[for item in commands { (item.1,item.2) }])?;
+    some(commands[index].0)
+}

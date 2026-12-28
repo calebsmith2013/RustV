@@ -44,6 +44,12 @@ for width, height, data in drawings:
     assert actual == bytes((i * 33 ^ i >> 5 ^ i >> 3) & 255 for i in range(len(actual)))
 
 manual = assignment("manual")
+studio = manual["pages"]["studio"]["html"]
+assert "rustv ide" in studio and "Auto apply" in studio and "Live changes" in studio
+assert "Apply selected" in studio and "Declarations" in studio and "Ctrl+Shift+P" in studio
+for name in ("rustv-studio", "rustv-studio-compare", "rustv-studio-assistant"):
+    image = f"assets/{name}.png"
+    assert image in studio and (SITE / image).read_bytes() == (ROOT / "docs" / image).read_bytes()
 assert set(manual["modules"]) == set(subprocess.check_output([DRIVER, "--modules"], text=True).splitlines())
 assert len(manual["api"]) == len({e["name"] for e in manual["api"]})
 api = {item["name"]: item for item in manual["api"]}

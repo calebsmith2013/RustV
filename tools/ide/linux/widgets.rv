@@ -1,0 +1,464 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Retained widgets with stable application IDs. Queue callbacks so an
+//! ordinary RustV handler can replace its controls without reentering GTK.
+use crate::gtk::*;
+use rustv_std::RvList;
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::ffi::CStr;
+
+#[derive(Clone)]
+pub struct Node {
+    pub text parent,
+    pub text kind,
+    pub Obj widget,
+    pub Obj slot,
+}
+
+thread_local! {
+    static NODES: RefCell<HashMap<String,Node>> = RefCell::default();
+    static EVENTS: RefCell<VecDeque<(String,String)>> = RefCell::default();
+    static KEYS: RefCell<HashMap<(u32,u32),String>> = RefCell::default();
+}
+
+pub fn lookup(&str id) -> option<Node> {
+    NODES.with_borrow(|all| all.get(id).cloned())
+}
+
+pub fn widget(&str id) -> Obj {
+    lookup(id).expect("unknown widget").widget
+}
+
+pub fn send(&str id, &str value) {
+    EVENTS.with_borrow_mut(|q| {
+        if q.len()<4096 { q.push_back((id.into(),value.into())); }
+    });
+}
+
+unsafe extern "C" fn release(Obj data, Obj _closure) {
+    drop(unsafe { Box::from_raw(data.cast::<String>()) });
+}
+
+pub unsafe fn connect(Obj obj, &CStr signal, *const () handler, &str name) {
+    let data = Box::into_raw(Box::new(name.to_owned()));
+    unsafe { g_signal_connect_data(obj,signal.as_ptr(),handler,data.cast(),some(release),0); }
+}
+
+pub unsafe fn event_id<'a>(Obj data) -> &'a str {
+    unsafe { &*data.cast::<String>() }
+}
+
+unsafe extern "C" fn action(Obj _source, Obj data) {
+    send(unsafe { event_id(data) },"");
+}
+
+unsafe extern "C" fn close(Obj _window, Obj _event, Obj _data) -> i32 {
+    send("close-window","");
+    1
+}
+
+unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
+    let (mut value,mut state) = (0,0);
+    unsafe {
+        gdk_event_get_keyval(event,&mut value);
+        gdk_event_get_state(event,&mut state);
+        state &= gtk_accelerator_get_default_mod_mask();
+        value = gdk_keyval_to_lower(value);
+    }
+    // A leading @ in the composer opens the same picker as Add context.
+    // Preserve email addresses, literal pasted text and code in the editor.
+    if value==64 && state & !1==0 && lookup("request").is_some_and(|n|unsafe {
+        n.widget==gtk_window_get_focus(_window) && crate::editor::word_boundary(n.widget)
+    }) {
+        send("add-context","");
+        return 1;
+    }
+    KEYS.with_borrow(|map| {
+        let Some(id) = map.get(&(value,state)) else { return 0; };
+        // An app owns editing shortcuts while it has focus, e.g. Ctrl+S
+        // saves a layout inside Form Studio.
+        let focus = unsafe { gtk_window_get_focus(_window) };
+        if !matches!(id.as_str(),"run"|"stop"|"take-note"|"edit-mode"|"run-mode"|"dock-toggle"|"close-window")
+            && NODES.with_borrow(|nodes|nodes.values().any(|n|n.widget==focus && matches!(n.kind.as_str(),"live"|"web"))) {
+            return 0;
+        }
+        send(id,"");
+        1
+    })
+}
+
+pub async fn rv_shortcut(text chord, text id) {
+    let (mut key,mut mask) = (0,0);
+    unsafe { gtk_accelerator_parse(c(&chord).as_ptr(),&mut key,&mut mask); }
+    assert_ne!(key,0,"unknown shortcut {chord}");
+    KEYS.with_borrow_mut(|table| { table.insert((key,mask),id); });
+}
+
+pub async fn rv_window(text title, text css, text assets, int width, int height) -> result<(),text> {
+    unsafe {
+        if gtk_init_check(NIL,NIL)==0 { return err("RustV Studio needs a desktop display.".into()); }
+        g_object_set(gtk_settings_get_default(),c"gtk-application-prefer-dark-theme".as_ptr(),1i32,NIL);
+        let provider = gtk_css_provider_new();
+        if gtk_css_provider_load_from_data(provider,c(&css).as_ptr(),-1,NIL)==0 {
+            g_object_unref(provider);
+            return err("Could not load the Studio theme.".into());
+        }
+        gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),provider,700);
+        g_object_unref(provider);
+        crate::editor::configure(&assets);
+        let window = gtk_window_new(0);
+        gtk_window_set_title(window,c(&title).as_ptr());
+        gtk_window_set_default_size(window,width as i32,height as i32);
+        gtk_window_set_position(window,1);
+        connect(window,c"delete-event",close as *const (),"");
+        connect(window,c"key-press-event",key as *const (),"");
+        NODES.with_borrow_mut(|all| all.insert("window".into(),Node {
+            parent: String::new(),kind: "window".into(),widget: window,slot: window,
+        }));
+        ok(())
+    }
+}
+
+pub async fn rv_present() { unsafe { gtk_window_present(widget("window")); } }
+
+pub async fn rv_next_event() -> (text,text) {
+    for _ in 0..64 {
+        if unsafe { g_main_context_iteration(NIL,0) } == 0 { break; }
+    }
+    EVENTS.with_borrow_mut(|q| q.pop_front()).unwrap_or_default()
+}
+
+unsafe fn attach(&Node parent, Obj child, &str id, bool expand) {
+    let p = parent.widget;
+    unsafe {
+        match parent.kind.as_str() {
+            "row" | "column" => gtk_box_pack_start(p,child,expand.into(),1,0),
+            "stack" => gtk_stack_add_named(p,child,c(id).as_ptr()),
+            "horizontal" | "vertical" => {
+                if gtk_paned_get_child1(p).is_null() { gtk_paned_pack1(p,child,expand.into(),1); }
+                else { gtk_paned_pack2(p,child,expand.into(),1); }
+            }
+            _ => gtk_container_add(p,child),
+        }
+    }
+}
+
+pub unsafe fn styled(Obj w, &str class, bool add) {
+    let style = unsafe { gtk_widget_get_style_context(w) };
+    for word in class.split_whitespace() {
+        unsafe {
+            if add { gtk_style_context_add_class(style,c(word).as_ptr()); }
+            else { gtk_style_context_remove_class(style,c(word).as_ptr()); }
+        }
+    }
+}
+
+pub async fn rv_widget(text parent, text id, text kind, text caption, text style, bool expand) {
+    let container = lookup(&parent).expect("missing parent");
+    assert!(lookup(&id).is_none(),"duplicate ID {id}");
+    let title = c(&caption);
+    unsafe {
+        let w = match kind.as_str() {
+            "row" | "column" => gtk_box_new((kind=="column").into(),caption.parse().unwrap_or(0)),
+            "horizontal" | "vertical" => {
+                let pane = gtk_paned_new((kind=="vertical").into());
+                if let ok(pos) = caption.parse() { gtk_paned_set_position(pane,pos); }
+                pane
+            }
+            "stack" => {
+                let stack = gtk_stack_new();
+                gtk_stack_set_homogeneous(stack,0);
+                stack
+            }
+            "scroll" | "strip" => {
+                let area = gtk_scrolled_window_new(NIL,NIL);
+                if kind=="scroll" { gtk_scrolled_window_set_policy(area,2,1); }
+                else { gtk_scrolled_window_set_policy(area,1,2); }
+                area
+            }
+            "spinner" => gtk_spinner_new(),
+            "button" => {
+                let button = gtk_button_new_with_label(title.as_ptr());
+                if style.split_whitespace().any(|name| name=="item") {
+                    gtk_button_set_alignment(button,0.0,0.5);
+                }
+                connect(button,c"clicked",action as *const (),&id);
+                button
+            }
+            "check" => {
+                let check = gtk_check_button_new_with_label(title.as_ptr());
+                connect(check,c"toggled",action as *const (),&id);
+                check
+            }
+            "combo" => {
+                let select = gtk_combo_box_text_new();
+                connect(select,c"changed",action as *const (),&id);
+                select
+            }
+            "entry" | "search" => {
+                let entry = gtk_entry_new();
+                gtk_entry_set_width_chars(entry,9);
+                gtk_entry_set_placeholder_text(entry,title.as_ptr());
+                connect(entry,c"activate",action as *const (),&id);
+                if kind=="search" { connect(entry,c"changed",action as *const (),"filter"); }
+                entry
+            }
+            "label" | "paragraph" | "heading" => {
+                let label = gtk_label_new(title.as_ptr());
+                gtk_label_set_xalign(label,0.0);
+                if kind=="paragraph" {
+                    gtk_label_set_line_wrap(label,1);
+                    gtk_label_set_line_wrap_mode(label,2);
+                    gtk_label_set_max_width_chars(label,32);
+                    gtk_label_set_selectable(label,1);
+                } else if kind=="label" { gtk_label_set_ellipsize(label,3); }
+                label
+            }
+            "source" | "output" | "memo" => crate::editor::view(&kind,&caption,&id),
+            "web" => crate::web::web_view(&id,&caption),
+            "picture" | "live" => crate::surface::area(&id,kind=="live"),
+            _ => panic!("unknown widget type {kind}"),
+        };
+        styled(w,&style,true);
+        let slot = if matches!(kind.as_str(),"source" | "output" | "memo") {
+            let area = gtk_scrolled_window_new(NIL,NIL);
+            gtk_scrolled_window_set_policy(area,1,1);
+            gtk_container_add(area,w);
+            area
+        } else { w };
+        attach(&container,slot,&id,expand);
+        gtk_widget_show_all(slot);
+        NODES.with_borrow_mut(|all| all.insert(id,Node {parent,kind,widget:w,slot}));
+    }
+}
+
+// Remove handles and queued signals before GTK destroys the subtree.
+pub async fn rv_remove_widget(text id) {
+    let some(root) = lookup(&id) else { return; };
+    let mut names = vec![id];
+    NODES.with_borrow_mut(|all| {
+        let mut i = 0;
+        while i < names.len() {
+            let name = names[i].clone();
+            names.extend(all.iter().filter(|(_,node)| node.parent==name).map(|(id,_)|id.clone()));
+            all.remove(&name);
+            i += 1;
+        }
+    });
+    EVENTS.with_borrow_mut(|q| q.retain(|e| !names.contains(&e.0)));
+    for name in names { crate::surface::forget(&name); }
+    unsafe { gtk_widget_destroy(root.slot); }
+}
+
+pub async fn rv_show(text id, bool visible) {
+    if let some(node) = lookup(&id) { unsafe {
+        if node.kind=="spinner" {
+            if visible { gtk_spinner_start(node.widget); } else { gtk_spinner_stop(node.widget); }
+        }
+        gtk_widget_set_visible(node.slot,visible.into());
+    } }
+}
+
+pub async fn rv_enable(text id, bool enabled) {
+    unsafe { gtk_widget_set_sensitive(widget(&id),enabled.into()); }
+}
+
+pub async fn rv_class(text id, text style, bool active) {
+    if let some(node) = lookup(&id) { unsafe { styled(node.widget,&style,active); } }
+}
+
+pub async fn rv_size(text id, i32 w, i32 h) {
+    unsafe { gtk_widget_set_size_request(lookup(&id).unwrap().slot,w,h); }
+}
+
+pub async fn rv_width(text id) -> int {
+    unsafe { gtk_widget_get_allocated_width(lookup(&id).unwrap().slot).max(0) as int }
+}
+
+pub async fn rv_tip(text id, text value) {
+    unsafe { gtk_widget_set_tooltip_text(widget(&id),c(&value).as_ptr()); }
+}
+
+pub async fn rv_icon(text id, text value) {
+    let n = lookup(&id).unwrap();
+    assert_eq!(n.kind,"button");
+    unsafe {
+        gtk_button_set_image(n.widget,gtk_image_new_from_icon_name(c(&value).as_ptr(),1));
+        gtk_button_set_always_show_image(n.widget,1);
+    }
+}
+
+pub async fn rv_focus(text id) {
+    if let some(node) = lookup(&id) {
+        unsafe {
+            gtk_widget_grab_focus(node.widget);
+            if matches!(node.kind.as_str(),"entry" | "search") { gtk_editable_select_region(node.widget,0,-1); }
+        }
+    }
+}
+
+pub async fn rv_choice(text id, RvList<text> values, int active) {
+    let n = lookup(&id).unwrap();
+    assert_eq!(n.kind,"combo");
+    unsafe {
+        gtk_combo_box_text_remove_all(n.widget);
+        for value in values.as_slice() { gtk_combo_box_text_append_text(n.widget,c(value).as_ptr()); }
+        gtk_combo_box_set_active(n.widget,active as i32);
+    }
+}
+
+pub async fn rv_set_value(text id, text value) {
+    let n = lookup(&id).unwrap_or_else(|| panic!("unknown ID {id}"));
+    let w = n.widget;
+    let arg = c(&value);
+    let p = arg.as_ptr();
+    unsafe {
+        match n.kind.as_str() {
+            "window" => gtk_window_set_title(w,p),
+            "button" => gtk_button_set_label(w,p),
+            "combo" => gtk_combo_box_set_active(w,value.parse().unwrap_or(0)),
+            "check" => gtk_toggle_button_set_active(w,(value=="1").into()),
+            "stack" => gtk_stack_set_visible_child_name(w,p),
+            "horizontal" | "vertical" => gtk_paned_set_position(w,value.parse().unwrap_or(-1)),
+            "search" | "entry" => gtk_entry_set_text(w,p),
+            "label" | "paragraph" | "heading" => gtk_label_set_text(w,p),
+            "memo" | "output" | "source" => crate::editor::fill(w,&n.kind,&value),
+            _ => panic!("invalid set_value on {id}"),
+        }
+    }
+}
+
+pub async fn rv_value(text id) -> text {
+    let n = lookup(&id).unwrap_or_else(|| panic!("unknown ID {id}"));
+    unsafe {
+        match n.kind.as_str() {
+            "entry" | "search" => string(gtk_entry_get_text(n.widget)),
+            "check" => gtk_toggle_button_get_active(n.widget).to_string(),
+            "combo" => take(gtk_combo_box_text_get_active_text(n.widget)),
+            "memo" | "output" | "source" => crate::editor::contents(n.widget),
+            _ => panic!("invalid value on {id}"),
+        }
+    }
+}
+
+pub async fn rv_copy_text(text value) {
+    unsafe {
+        let clipboard = gtk_clipboard_get(gdk_atom_intern_static_string(c"CLIPBOARD".as_ptr()));
+        gtk_clipboard_set_text(clipboard,c(&value).as_ptr(),-1);
+        gtk_clipboard_store(clipboard);
+    }
+}
+
+pub async fn rv_select_path(text title, text folder, text mode) -> text {
+    let button = if mode=="new" { c"Create" } else { c"Open" };
+    let action = match mode.as_str() { "new" => 1, "folder" => 2, _ => 0 };
+    unsafe {
+        let dialog = gtk_file_chooser_dialog_new(c(&title).as_ptr(),widget("window"),action,
+            c"Cancel".as_ptr(),-6i32,button.as_ptr(),-3i32,NIL);
+        if !folder.is_empty() { gtk_file_chooser_set_current_folder(dialog,c(&folder).as_ptr()); }
+        let value = if gtk_dialog_run(dialog)==-3 { take(gtk_file_chooser_get_filename(dialog)) }
+            else { String::new() };
+        gtk_widget_destroy(dialog);
+        value
+    }
+}
+
+pub async fn rv_prompt(text title, text message, text accept, option<text> initial) -> option<text> {
+    unsafe {
+        let dialog = gtk_dialog_new_with_buttons(c(&title).as_ptr(),widget("window"),3,
+            c"Cancel".as_ptr(),-6i32,c(&accept).as_ptr(),-3i32,NIL);
+        let body = gtk_dialog_get_content_area(dialog);
+        styled(body,"question",true);
+        let label = gtk_label_new(c(&message).as_ptr());
+        gtk_label_set_line_wrap(label,1);
+        gtk_label_set_max_width_chars(label,58);
+        gtk_box_pack_start(body,label,0,1,6);
+        let mut field = NIL;
+        if let some(default) = initial {
+            field = gtk_entry_new();
+            gtk_entry_set_text(field,c(&default).as_ptr());
+            gtk_entry_set_width_chars(field,36);
+            gtk_box_pack_start(body,field,0,1,6);
+            gtk_dialog_set_default_response(dialog,-3);
+            gtk_entry_set_activates_default(field,1);
+            gtk_widget_grab_focus(field);
+        }
+        gtk_widget_show_all(dialog);
+        let answer = if gtk_dialog_run(dialog)==-3 {
+            some(if field.is_null() { String::new() } else { string(gtk_entry_get_text(field)) })
+        } else { none() };
+        gtk_widget_destroy(dialog);
+        answer
+    }
+}
+
+pub async fn rv_inspect(text title, text description, text details, text accept) -> bool {
+    review(&title,&description,&details,&accept,"",false,&[]).0=="primary"
+}
+
+pub async fn rv_inspect_patch(text title, text description, text details, text primary, text secondary) -> text {
+    review(&title,&description,&details,&primary,&secondary,true,&[]).0
+}
+
+pub async fn rv_choose_edits(text title, text description, RvList<text> comparisons) -> (text,RvList<int>) {
+    review(&title,&description,"","Apply selected","Discard suggestion",true,comparisons.as_slice())
+}
+
+unsafe fn preview(&str details, bool diff) -> Obj {
+    unsafe {
+        let content = crate::editor::view("output","","inspection");
+        styled(content,"terminal",true);
+        crate::editor::fill(content,"output",details);
+        if diff { crate::editor::highlight_diff(content,details); }
+        content
+    }
+}
+
+fn review(&str title, &str description, &str details, &str primary, &str secondary, bool diff,
+          &[text] comparisons) -> (text,RvList<int>) {
+    unsafe {
+        let dialog = gtk_dialog_new_with_buttons(c(title).as_ptr(),widget("window"),3,
+            c"Cancel".as_ptr(),-6i32,NIL);
+        if !secondary.is_empty() {
+            styled(gtk_dialog_add_button(dialog,c(secondary).as_ptr(),1),"outline",true);
+        }
+        styled(gtk_dialog_add_button(dialog,c(primary).as_ptr(),-3),"primary",true);
+        gtk_window_set_default_size(dialog,if diff { 920 } else { 780 },560);
+        let body = gtk_dialog_get_content_area(dialog);
+        styled(body,"question",true);
+        let label = gtk_label_new(c(description).as_ptr());
+        gtk_label_set_line_wrap(label,1);
+        gtk_label_set_line_wrap_mode(label,2);
+        gtk_label_set_xalign(label,0.0);
+        gtk_label_set_max_width_chars(label,88);
+        gtk_box_pack_start(body,label,0,1,8);
+        let scroll = gtk_scrolled_window_new(NIL,NIL);
+        let mut checks = Vec::new();
+        if comparisons.is_empty() {
+            gtk_container_add(scroll,preview(details,diff));
+        } else {
+            let rows = gtk_box_new(1,4);
+            gtk_scrolled_window_set_policy(scroll,2,1);
+            for (i,part) in comparisons.iter().enumerate() {
+                let caption = format!("Change {} of {}",i+1,comparisons.len());
+                let check = gtk_check_button_new_with_label(c(&caption).as_ptr());
+                gtk_toggle_button_set_active(check,1);
+                gtk_box_pack_start(rows,check,0,1,4);
+                gtk_box_pack_start(rows,preview(part,true),0,1,2);
+                checks.push(check);
+            }
+            gtk_container_add(scroll,rows);
+        }
+        gtk_box_pack_start(body,scroll,1,1,10);
+        gtk_widget_show_all(dialog);
+        let accepted = gtk_dialog_run(dialog);
+        let mut selected = Vec::new();
+        for (i,check) in checks.into_iter().enumerate() {
+            if gtk_toggle_button_get_active(check)!=0 { selected.push(i as int); }
+        }
+        gtk_widget_destroy(dialog);
+        let action = match accepted { -3 => "primary", 1 => "secondary", _ => "" };
+        (action.into(),RvList::from_vec(selected))
+    }
+}

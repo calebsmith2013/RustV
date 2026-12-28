@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std text;
+
+fn source_reference(Workspace w) -> result<Reference> {
+    if w.file=="" { return err("Open a file to attach it."); }
+    let (snippet,a,b) = selection("doc:"+w.file);
+    if snippet=="" { return ok(Reference("file",w.file,"")); }
+    if text.byte_len(snippet)>131072 { return err("Select up to 128 KiB."); }
+    let lines = if a==b { f"L{a}" } else { f"L{a}–{b}" };
+    ok(Reference("selection",w.file+" "+lines,snippet))
+}
+
+fn issue_context(list<Location> reports) -> text {
+    let mut out = "";
+    for report in reports {
+        let point = report.span.start;
+        text_append(out,report.file+f":{point.line+1}:{point.character+1}   "+report.name+"\n");
+        if text.byte_len(out)>32768 { break; }
+    }
+    out
+}
+
+fn choose_references(Studio s) -> list<Reference> {
+    let w = s.editor;
+    let mut options = list<(text,text)>();
+    let mut items = list<Reference>();
+    if let ok(current) = source_reference(w) {
+        if current.kind=="selection" {
+            push(items,current);
+            push(options,("Selection   ·   "+current.name,brief(current.body)));
+        }
+    }
+    if w.file!="" {
+        push(items,Reference("file",w.file,""));
+        push(options,(w.file,"Current file   ·   includes unsaved edits"));
+        if w.page=="code" && language(w.file)=="rustv" && s.server.ready {
+            push(items,Reference("symbols",w.file,""));
+            push(options,("Declarations   ·   "+w.file,"Choose signatures from the RustV outline"));
+        }
+        if modified("doc:"+w.file) {
+            push(items,Reference("unsaved",w.file,""));
+            push(options,("Unsaved changes   ·   "+w.file,"Diff against the last saved version"));
+        }
+    }
+    if list_len(s.server.diagnostics)>0 {
+        let issues = issue_context(s.server.diagnostics);
+        push(items,Reference("problems","Problems",issues));
+        push(options,("Problems","Snapshot of compiler diagnostics"));
+    }
+    for (id,label) in [("logs","Output"),("console","Console")] {
+        let logs = value(id);
+        if text.trim(logs)=="" { continue; }
+        let length = text.char_count(logs);
+        let tail = if length>6000 { text.drop_chars(logs,length-6000) } else { logs };
+        push(items,Reference("output",label,tail));
+        push(options,(label,"Last 6,000 characters   ·   check for sensitive values"));
+    }
+    for i,change in s.chat.disk {
+        push(items,Reference("disk",change.name,int_text(i)));
+        push(options,("Diff   ·   "+change.name,change.operation+" on disk during the last request"));
+    }
+    if let some(review) = s.book.selected {
+        for note in review.notes {
+            if note.resolved { continue; }
+            let item = note_reference(note);
+            push(items,item);
+            push(options,(item.name+"   ·   review",brief(note.body)));
+        }
+    }
+    for file in w.project.files {
+        if file==w.file { continue; }
+        push(items,Reference("file",file,""));
+        push(options,(file,if is_some(document_index(w,file)) { "Open tab   ·   includes unsaved edits" }
+            else { "Project file   ·   "+language(file) }));
+    }
+    [for i in pick_many("Add context",options) { items[i] }]
+}
+
+fn attach_references(mut Studio s) -> result<Studio> {
+    let mut outline = false;
+    let mut pin = false;
+    for item in choose_references(s) {
+        if item.kind=="symbols" { outline=true; continue; }
+        if item.kind=="note" { pin=true; }
+        let mut reference = item;
+        if item.kind=="unsaved" {
+            let doc = s.editor.docs[option_ok_or(document_index(s.editor,item.name),"Missing tab.")?];
+            let change = DiskChange(item.name,"Unsaved",editor_text(doc),value("doc:"+item.name));
+            reference = Reference("diff","Unsaved   ·   "+item.name,change_preview(change));
+        }
+        if item.kind=="disk" {
+            let change = s.chat.disk[parse_int(item.body)?];
+            reference = Reference("diff",change.operation+"   ·   "+change.name,change_preview(change));
+        }
+        s.chat = add_reference(s.chat,reference)?;
+    }
+    if outline { s = language_action(s,"attach-symbol")?; }
+    if pin { set_value("include-notes","0"); }
+    ok(s)
+}
+
+fn attach_declarations(mut Studio s, Inquiry request, json.Value data) -> result<Studio> {
+    let file = request.file;
+    if s.chat.job!=0 || s.editor.side!="assistant" || file!=s.editor.file ||
+        list_len(request.snapshot)!=1 || request.snapshot[0]!=value("doc:"+file) {
+        status("The active file or conversation changed. Request declarations again.");
+        return ok(s);
+    }
+    let items = declaration_references(file,data)?;
+    if list_len(items)==0 { return err("No declarations in "+file+"."); }
+    let rows = [for item in items { (item.name,brief(item.body,130)) }];
+    for i in pick_many("Attach declarations",rows) { s.chat = add_reference(s.chat,items[i])?; }
+    render_references(s);
+    focus("request");
+    ok(s)
+}
+
+fn resolve_references(Workspace w, list<Reference> items, text target) -> result<list<Reference>> {
+    let mut refs = list<Reference>();
+    let mut total = 0;
+    for item in items {
+        if item.kind=="note" { continue; }
+        if item.kind=="file" && item.name==target { continue; }
+        let mut reference = item;
+        if item.kind=="file" {
+            if !list_contains(w.project.files,item.name) {
+                return err("Remove missing reference "+item.name+".");
+            }
+            reference.body = if is_some(document_index(w,item.name)) { value("doc:"+item.name) }
+                else { editor_text(read_document(w.project.root,item.name)?) };
+        }
+        total+=text.byte_len(reference.body);
+        if text.byte_len(reference.body)>131072 {
+            return err(item.name+" exceeds 128 KiB. Attach a smaller selection.");
+        }
+        if total>524288 { return err("Too much context. Remove a reference."); }
+        push(refs,reference);
+    }
+    ok(refs)
+}
+
+fn add_reference(mut Conversation chat, Reference item) -> result<Conversation> {
+    if text.byte_len(item.body)>131072 { return err("Select a smaller reference. The limit is 128 KiB."); }
+    for i,reference in chat.refs {
+        if item.name==reference.name && item.kind==reference.kind {
+            chat.refs[i] = item;
+            return ok(chat);
+        }
+    }
+    let mut refs = chat.refs;
+    if list_len(refs)>=16 { return err("Remove a reference before adding another."); }
+    push(refs,item);
+    chat.refs = refs;
+    chat.grant = [];
+    ok(chat)
+}
+
+fn ref_caption(Studio s) -> text {
+    let mut parts = list<text>();
+    if value("include-notes")=="1" {
+        if let some(history) = s.book.selected {
+            let count = list_len(open_notes(history).notes);
+            if count>0 {
+                let unit = if count==1 { "note" } else { "notes" };
+                push(parts,f"Run #{history.run.id}   ·   {count} {unit}");
+            }
+        }
+    }
+    if list_len(parts)==0 {
+        if list_len(s.chat.refs)>0 { push(parts,f"{list_len(s.chat.refs)} attached"); }
+        else { push(parts,"@  Reference"); }
+    }
+    text_join(parts,"   ·   ")
+}
+
+fn render_references(Studio s) {
+    remove_widget("chips");
+    row("rail","chips",4);
+    let edit = value("agent-mode")=="Edit";
+    if edit {
+        let name = if s.editor.file!="" { s.editor.file } else { "Open a file" };
+        button("chips","edit-target",short_name(name,24),"chip target compact","document-edit","Target buffer   ·   "+name);
+    }
+    for i,reference in s.chat.refs {
+        let icon = if reference.kind=="file" { glyph_for(reference.name) }
+            else if reference.kind=="note" { "camera-photo" } else { "edit-copy" };
+        button("chips",f"remove-context:{i}",short_name(reference.name,23)+"  ×","chip compact",icon,
+            "Remove "+reference.kind+"   ·   "+reference.name);
+    }
+    show("reference-strip",edit || list_len(s.chat.refs)!=0);
+    set_value("ref-count",ref_caption(s));
+    set_value("quick-source",if s.editor.file!="" { short_name(s.editor.file,13) } else { "Selection" });
+    enable("quick-source",s.editor.file!="" && s.chat.job==0);
+    enable("include-images",s.chat.job==0 && (value("include-notes")=="1" || has_notes(s.chat.refs)));
+}
+
+fn prompt_library() -> option<text> {
+    let items = [
+        ("Fix review notes","Address the open review notes. Use the screenshot pins, keep the change focused and explain how to verify it."),
+        ("Explain selection","Explain the selected RustV code, the inputs it expects and the state it changes."),
+        ("Fix diagnostics","Resolve the attached diagnostics with the smallest correct change."),
+        ("Test this change","Cover the behavior in the references with focused RustV tests, including a boundary case."),
+        ("Review accessibility","Review this interface for contrast, labels, keyboard navigation and focus order."),
+        ("Refactor","Simplify the attached RustV code without changing its behavior. Keep the public API stable.")
+    ];
+    let i = pick("Choose a prompt",items)?;
+    some(items[i].1)
+}

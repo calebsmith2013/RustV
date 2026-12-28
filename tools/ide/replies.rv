@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Render a small text-only subset of Markdown. No markup, URLs or
+// commands from the provider are evaluated by the toolkit.
+use std text;
+
+struct Snippet(text language, text code);
+struct Rendered(list<Signal> spans, list<Snippet> snippets);
+
+fn inline_spans(text line, text base) -> list<Signal> {
+    let mut spans = list<Signal>();
+    let words = text_split(line,"`");
+    if list_len(words)%2==0 || list_len(words)>81 { return [Signal(base,line)]; }
+    for i,part in words {
+        if i%2!=0 { push(spans,Signal("snippet",part)); continue; }
+        let bold = text_split(part,"**");
+        if list_len(bold)%2==0 || list_len(bold)>81 { push(spans,Signal(base,part)); continue; }
+        for j,item in bold {
+            if item!="" { push(spans,Signal(if j%2==0 { base } else { "title" },item)); }
+        }
+    }
+    spans
+}
+
+fn reply_view(text body) -> Rendered {
+    if text.byte_len(body)>131072 { return Rendered([Signal("",body+"\n")],[]); }
+    let mut snippets = list<Snippet>();
+    let mut parts = list<Signal>();
+    let mut code = "";
+    let mut source = false;
+    let mut mode = "";
+    for line in text_split(body,"\n") {
+        if let some(lang) = text.strip_prefix(text.trim(line),"```") {
+            if source {
+                push(parts,Signal("snippet",code));
+                if text.trim(code)!="" { push(snippets,Snippet(mode,code)); }
+                code = "";
+            } else {
+                mode = brief(lang,28);
+                if mode=="" { mode = "code"; }
+                push(parts,Signal("event",mode+"\n"));
+            }
+            source = !source;
+        } else if source {
+            text_append(code,line+"\n");
+        } else {
+            let mut style = "";
+            let mut content = line;
+            for mark in ["# ","## ","### ","#### "] {
+                if let some(label) = text.strip_prefix(content,mark) { content = label; style = "title"; break; }
+            }
+            if let some(bullet) = text.strip_prefix(content,"- ") { content = "•  "+bullet; }
+            for span in inline_spans(content+"\n",style) { push(parts,span); }
+        }
+        if list_len(parts)>2048 { return Rendered([Signal("",body+"\n")],[]); }
+    }
+    if source { push(parts,Signal("snippet",code)); }
+    let mut merged = list<Signal>();
+    let mut previous = "";
+    let mut batch = "";
+    for part in parts {
+        if previous!=part.kind && batch!="" { push(merged,Signal(previous,batch)); batch = ""; }
+        text_append(batch,part.body);
+        previous = part.kind;
+    }
+    if batch!="" { push(merged,Signal(previous,batch)); }
+    Rendered(merged,snippets)
+}

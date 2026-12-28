@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run and note directories are the record. Markdown is a renewable view.
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std io;
+use std json;
+use std raster;
+use std text;
+use std time;
+
+const NOTE_LIMIT = 8192;
+const SCREEN_LIMIT = 33554432;
+
+json struct SourceVersion(text name, text sha256);
+json struct Run(int id, text started, text project, text target, text command,
+                list<SourceVersion> sources);
+json struct Pin(int x, int y);
+json struct ReviewNote(int run, int id, text captured, int elapsed_ms, text view,
+    text file, int line, text body, int width, int height, option<Pin> pin,
+    text screenshot, text sha256, bool resolved);
+struct Review(Run run, list<ReviewNote> notes);
+struct Capture(text captured, int elapsed_ms, text view, text file, int line,
+               bytes png, int width, int height, option<Pin> pin);
+
+// Keep private project state out of source selection and Git, including
+// for projects that predate the .rustv exclusion in the starter templates.
+fn review_root(path root) -> result<path> {
+    let dir = fs.checked_join(root,".rustv/studio")?;
+    fs.create_dirs(dir)?;
+    let _ = fs.create_text(fs.join(dir,".gitignore"),"*\n")?;
+    ok(dir)
+}
+
+// A counter survives removal of an old run. A directory published just
+// before a crash also reserves its number, independently of the counter.
+fn numbered(path root, text prefix) -> result<list<int>> {
+    let mut ids = list<int>();
+    for entry in fs.entries(root)? {
+        if entry.kind != "directory" { continue; }
+        let some(file) = fs.file_name(entry.path) else { continue; };
+        let ok(name) = path_text(file) else { continue; };
+        let some(value) = text.strip_prefix(name,prefix) else { continue; };
+        if let ok(id) = parse_int(value) {
+            if id != 0 && int_text(id) == value { push(ids,id); }
+        }
+    }
+    list_sort(ids);
+    ok(ids)
+}
+
+fn next_id(list<int> ids, int previous) -> result<int> {
+    let mut last = previous;
+    if list_len(ids) > 0 && ids[list_len(ids)-1] > last { last = ids[list_len(ids)-1]; }
+    if last == ~0 { return err("All run numbers have been used."); }
+    ok(last+1)
+}
+
+fn run_dir(path store, int id) -> result<path> {
+    fs.checked_join(store,f"run-{id}")
+}
+
+fn note_image(int id) -> text { f"note-{id}/screen.png" }
+
+fn run_title(int id) -> text { f"Run #{id} review notes" }
+
+// Quote free text as a Markdown code block. A label or review can itself
+// contain fences, Markdown images, newlines or an apparent instruction.
+fn quoted_block(text value) -> text {
+    "    "+text_replace(text_replace(value,"\r",""),"\n","\n    ")+"\n"
+}
+
+fn note_location(ReviewNote note) -> text {
+    let mut location = f"{note.width} × {note.height}";
+    if let some(pin) = note.pin { text_append(location,f" · pin ({pin.x}, {pin.y})"); }
+    if note.file != "" { text_append(location,f" · editor {note.file} line {note.line}"); }
+    location
+}
+
+fn review_text(Review review) -> text {
+    let run = review.run;
+    let mut out = "# "+run_title(run.id)+"\n\n";
+    text_append(out,quoted_block(run.project+" · "+run.target+" · "+run.started+"\n"+run.command));
+    text_append(out,"\nEach pin is measured in pixels from the top left of its screenshot.\n");
+    for note in review.notes {
+        let status = if note.resolved { "Resolved" } else { "Open" };
+        text_append(out,f"\n## {status} · Note {note.id} · +{note.elapsed_ms} ms\n\n");
+        text_append(out,quoted_block(note.captured+" · "+note.view+"\n"+note_location(note)+"\n\n"+note.body));
+        text_append(out,f"\n![Run {run.id}, note {note.id}]({note.screenshot})\n");
+    }
+    if list_len(run.sources) > 0 {
+        text_append(out,"\n## Source files at launch (SHA-256)\n\n");
+        for source in run.sources { text_append(out,quoted_block(source.sha256+"  "+source.name)); }
+    }
+    out
+}
+
+fn start_run(path store, text name, text target, text command,
+             list<SourceVersion> sources) -> result<Run> {
+    let guard = fs.lock_dir(store)?;
+    let counter = fs.checked_join(store,"counter")?;
+    let previous = if fs.entry_exists(counter)? {
+        parse_int(text.trim(fs.read_text_bounded(counter,32)?))?
+    } else { 0 };
+    let id = next_id(numbered(store,"run-")?,previous)?;
+    let run = Run(id,time.now_rfc3339()?,name,target,command,sources);
+    fs.replace_text(counter,int_text(id)+"\n")?;
+    fs.build_dir(run_dir(store,id)?,|folder| -> result<unit> {
+        fs.replace_text(fs.join(folder,"run.json"),json.encode_record(run)?)?;
+        fs.replace_text(fs.join(folder,"review.md"),review_text(Review(run,[])))
+    })?;
+    ok(run)
+}
+
+fn check_pin(option<Pin> pin, int width, int height) -> result<unit> {
+    if let some(point) = pin {
+        if point.x >= width || point.y >= height { return err("Pin outside the captured image."); }
+    }
+    ok(())
+}
+
+// Reject a missing or invalid capture before allowing even a draft.
+// The caller keeps these exact bytes while the application continues.
+fn capture_frame(bytes data, text stamp, int elapsed, text view,
+                 text file, int line) -> result<Capture> {
+    if buf.len(data) > SCREEN_LIMIT { return err("The screenshot exceeds 32 MiB."); }
+    let image = raster.decode_as(data,"png")?;
+    ok(Capture(stamp,elapsed,view,file,line,data,image_width(image),image_height(image),none()))
+}
+
+fn read_note(path folder, int run, int id) -> result<ReviewNote> {
+    let file = fs.checked_join(folder,f"note-{id}/note.json")?;
+    let note: ReviewNote = json.decode(fs.read_text_bounded(file,131072)?)?;
+    if note.run != run || note.id != id || note.screenshot != note_image(id)
+        || text.byte_len(note.body) > NOTE_LIMIT || note.width == 0 || note.height == 0 {
+        return err(f"Invalid review record for run {run}, note {id}.");
+    }
+    check_pin(note.pin,note.width,note.height)?;
+    ok(note)
+}
+
+fn load_review(path store, int id) -> result<Review> {
+    let folder = run_dir(store,id)?;
+    let run: Run = json.decode(fs.read_text_bounded(fs.join(folder,"run.json"),1048576)?)?;
+    if run.id != id { return err("Run number does not match the folder."); }
+    let mut notes = list<ReviewNote>();
+    for number in numbered(folder,"note-")? { push(notes,read_note(folder,id,number)?); }
+    ok(Review(run,notes))
+}
+
+// Never follow a stored path. A changed image must not silently become
+// evidence for a different observation or get handed to a provider.
+fn read_screen(path store, ReviewNote note) -> result<bytes> {
+    let data = fs.read_scoped_regular(store,f"run-{note.run}/"+note_image(note.id),SCREEN_LIMIT)?;
+    if encoding.sha256(data) != note.sha256 { return err("The attached screenshot changed on disk."); }
+    ok(data)
+}
+
+fn refresh_context(path store, int id) -> result<Review> {
+    let guard = fs.lock_dir(run_dir(store,id)?)?;
+    let review = load_review(store,id)?;
+    fs.replace_text(fs.checked_join(run_dir(store,id)?,"review.md")?,review_text(review))?;
+    ok(review)
+}
+
+// The atomic publication boundary is the note directory, including its
+// PNG and JSON. A failed Markdown export can always be regenerated.
+fn save_note(path store, int run, Capture shot, text message) -> result<ReviewNote> {
+    let body = text.trim(message);
+    if body == "" || text.byte_len(body) > NOTE_LIMIT {
+        return err(f"Enter a review of 1 to {NOTE_LIMIT} UTF-8 bytes.");
+    }
+    check_pin(shot.pin,shot.width,shot.height)?;
+    let folder = run_dir(store,run)?;
+    let guard = fs.lock_dir(folder)?;
+    let review = load_review(store,run)?;
+    let id = next_id([for n in review.notes { n.id }],0)?;
+    let note = ReviewNote(run,id,shot.captured,shot.elapsed_ms,shot.view,shot.file,
+        shot.line,body,shot.width,shot.height,shot.pin,note_image(id),encoding.sha256(shot.png),false);
+    fs.build_dir(fs.join(folder,f"note-{id}"),|part| -> result<unit> {
+        let image = io.stage(fs.join(part,"screen.png"))?;
+        io.write(image,shot.png)?;
+        io.commit(image)?;
+        fs.replace_text(fs.join(part,"note.json"),json.encode_record(note)?)
+    })?;
+    ok(note)
+}
+
+fn resolve_note(path store, int run, int id, bool resolved) -> result<unit> {
+    let folder = run_dir(store,run)?;
+    let guard = fs.lock_dir(folder)?;
+    let mut note = read_note(folder,run,id)?;
+    note.resolved = resolved;
+    fs.replace_text(fs.checked_join(folder,f"note-{id}/note.json")?,json.encode_record(note)?)
+}

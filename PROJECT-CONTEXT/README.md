@@ -15,6 +15,7 @@ Read the files relevant to your change and keep them current as part of that cha
 | [Lantern](lantern.md) | Engine and SDL submodule pins, native game hosts, shared game helpers and replay tests |
 | [Projects and CLI](projects.md) | Source selection, manifests, CLI names and project tests |
 | [Editor tools](editor.md) | Playground traces, language server, offline API catalog, VS Code packaging and tests |
+| [RustV Studio](studio.md) | Linux IDE, native adapter, run reviews, AI requests, builds and desktop tests |
 | [Verification](verification.md) | Local build commands, target-specific tests, SDK and documentation checks |
 | [Portable linking](portable-linking.md) | Prebuilt runtime files, cross-host limitations and multi-target verification |
 

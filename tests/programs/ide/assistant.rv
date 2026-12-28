@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
+use std fs;
+use std http;
+use std io;
+use std json;
+use std task;
+use std test;
+
+fn test_provider_requests() -> result<unit> {
+    let work = fs.temporary()?;
+    let store = review_root(work.path)?;
+    let _ = start_run(store,"Demo","Desktop","rustv run",[])?;
+    let shot = sample_capture(0x9370ddff)?;
+    let _ = save_note(store,1,shot,"Resize this label.")?;
+    let _ = save_note(store,1,shot,"Previous note")?;
+    resolve_note(store,1,2,true)?;
+    let context = [load_review(store,1)?];
+    test.equal(attachment_summary([],true),"0 notes   ·   No screenshots attached");
+    test.equal(attachment_summary(context,false),"1 note   ·   No screenshots attached");
+    test.equal(attachment_summary(context,true),"1 note   ·   1 screenshot attached");
+    let ask = "Give a fix for '$(echo example)'";
+    let prompt = agent_prompt(ask,context,"main.rv","fn main() {}",true)?;
+    test.expect(text_contains(prompt,"Resize this label.") && !text_contains(prompt,"Previous note"),"open only");
+    let program = path("ide");
+    let name = ".rustv/studio/run-1/note-1/screen.png";
+    let codex = assistant_job("Codex","",prompt,store,context,true,program,none())?;
+    test.equal(codex.program,path("codex"));
+    test.equal(codex.input,prompt);
+    test.equal(codex.arguments[list_len(codex.arguments)-2..],["--","-"]);
+    test.expect(list_contains(codex.arguments,name) && list_contains(codex.arguments,"read-only"),"codex image");
+    let claude = assistant_job("Claude","model",prompt,store,context,true,program,none())?;
+    test.expect(text_contains(claude.input,name) && list_contains(claude.arguments,"Read"),"claude image");
+    let local = assistant_job("Ollama","test",prompt,store,context,true,program,none())?;
+    let payload: ChatRequest = json.decode(local.input)?;
+    test.equal(payload.model,"test");
+    test.expect(payload.stream,"stream response");
+    test.equal(payload.messages[0].images,[encoding.base64(shot.png)]);
+    test.equal(payload.messages[0].content,prompt);
+    test.expect(is_none(json.get(json.parse(local.input)?,"think")),"keep Ollama defaults");
+    let quick = assistant_job("Ollama","test",prompt,store,context,true,program,none(),false,false,"quick")?;
+    let direct: QuickChatRequest = json.decode(quick.input)?;
+    test.expect(!direct.think && direct.stream,"quick Ollama request");
+    test.equal(direct.messages[0].images,payload.messages[0].images);
+    for provider in ["Claude","Codex"] {
+        let reduced = assistant_job(provider,"",ask,store,[],false,program,none(),false,false,"low")?;
+        test.expect(list_contains(reduced.arguments,"--effort") && list_contains(reduced.arguments,"low"),"low effort");
+        test.expect(is_err(assistant_job(provider,"",ask,store,[],false,program,none(),false,false,"quick")),
+            "do not pass Ollama options to CLIs");
+    }
+    let simple = agent_prompt(ask,context,"","",false)?;
+    test.expect(!text_contains(simple,"screen.png"),"no image invitation");
+    let custom = assistant_job("Custom","",simple,store,context,false,program,some(path("/my tool")))?;
+    test.equal(custom.arguments,list<text>());
+    test.equal(custom.program,path("/my tool"));
+    test.expect(is_err(assistant_job("Custom","",prompt,store,context,false,program,none())),"no custom tool");
+    test.expect(is_err(assistant_job("Ollama","",prompt,store,context,true,program,none())),"model needed");
+    ok(())
+}
+
+fn local_chat_request(http.Request request) -> result<http.Reply> {
+    if request.method=="GET" && request.path=="/api/tags" {
+        return http.json_reply(200,json.parse("{\"models\":[{\"name\":\"local:3b\",\"details\":{\"family\":\"test\","+
+            "\"parameter_size\":\"3B\"}},{\"model\":\"remote:cloud\"},{\"name\":\"bad\\nname\"}]}")?);
+    }
+    if request.method!="POST" || request.path!="/api/chat" { return http.plain(400,"wrong operation"); }
+    let parsed: ChatRequest = json.from_value(http.request_json(request)?)?;
+    if !parsed.stream || parsed.model!="studio-fixture" || list_len(parsed.messages)!=1
+        || parsed.messages[0].role!="user" || parsed.messages[0].content!="A 🌙 review"
+        || parsed.messages[0].images!=["cGl4ZWxz"] {
+        return http.plain(400,"wrong request");
+    }
+    http.json_reply(200,json.parse("{\"message\":{\"role\":\"assistant\",\"content\":\"Ready\"}}")?)
+}
+
+fn test_ollama_exchange() -> result<unit> {
+    let server = http.listen("127.0.0.1:0",4096)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    defer task.cancel_group(jobs);
+    task.submit(jobs,server,|listener| http.serve(listener,2,local_chat_request));
+    let options = ollama_models(server.address)?;
+    test.equal(list_len(options),2);
+    test.equal(options[0],("local:3b","test   3B"));
+    test.expect(text_contains(options[1].1,"Cloud model"),"cloud model reminder");
+    let chat = ChatRequest("studio-fixture",[ChatMessage("user","A 🌙 review",[encoding.base64(b"pixels")])],true);
+    let temp = fs.temporary()?;
+    let file = fs.join(temp.path,"output");
+    let payload = json.encode_record(chat)?;
+    io.with_writer(file,|out| ollama_chat(server.address,payload,out))?;
+    let response = decode_events("Ollama","",false,fs.read_text_bounded(file,4096)?,true);
+    test.equal(response.updates[0].body,"Ready");
+    let some(done) = task.next(jobs)? else { return err("No chat request."); };
+    done
+}

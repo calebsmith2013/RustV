@@ -1,0 +1,205 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Interact with the isolated Xvfb instance of one desktop run. No Xlib
+//! global connection or error handler. Never fall back to the user's DISPLAY.
+use crate::gtk::{Obj,Str,NIL,c,g_free};
+use std::{cell::RefCell,ffi::c_char,sync::{Arc,OnceLock}};
+use std::time::{Duration,Instant};
+
+#[repr(C)]
+struct Auth { i32 name_len, *mut c_char name, i32 data_len, *mut u8 data }
+#[repr(C)]
+struct Screens { *mut u32 first, i32 count, i32 index }
+#[repr(C)]
+struct Cookie { u32 sequence }
+#[repr(C)]
+#[derive(Clone,Copy,Default)]
+struct Geometry {
+    u8 response, u8 depth, u16 sequence, u32 length, u32 root,
+    i16 x, i16 y, u16 width, u16 height, u16 border, u16 padding,
+}
+
+#[link(name="libxcb.so.1",kind="dylib",modifiers="+verbatim")]
+unsafe extern "C" {
+    fn xcb_connect_to_display_with_auth_info(display: Str, auth: *mut Auth, screen: *mut i32) -> Obj;
+    fn xcb_disconnect(server: Obj);
+    fn xcb_connection_has_error(server: Obj) -> i32;
+    fn xcb_get_setup(server: Obj) -> Obj;
+    fn xcb_setup_roots_iterator(setup: Obj) -> Screens;
+    fn xcb_query_tree(server: Obj, root: u32) -> Cookie;
+    fn xcb_query_tree_reply(server: Obj, token: Cookie, error: Obj) -> Obj;
+    fn xcb_query_tree_children_length(reply: Obj) -> i32;
+    fn xcb_query_tree_children(reply: Obj) -> *const u32;
+    fn xcb_get_window_attributes(server: Obj, window: u32) -> Cookie;
+    fn xcb_get_window_attributes_reply(server: Obj, token: Cookie, error: Obj) -> Obj;
+    fn xcb_get_geometry(server: Obj, window: u32) -> Cookie;
+    fn xcb_get_geometry_reply(server: Obj, token: Cookie, error: Obj) -> Obj;
+    fn xcb_get_image(server: Obj, format: u8, window: u32, x: i16, y: i16,
+        width: u16, height: u16, mask: u32) -> Cookie;
+    fn xcb_get_image_reply(server: Obj, token: Cookie, error: Obj) -> Obj;
+    fn xcb_get_image_data_length(reply: Obj) -> i32;
+    fn xcb_get_image_data(reply: Obj) -> *const u8;
+    fn xcb_set_input_focus(server: Obj, revert: u8, focus: u32, time: u32) -> Cookie;
+    fn xcb_flush(server: Obj) -> i32;
+}
+
+struct Reply(Obj);
+impl Drop for Reply {
+    fn drop(&mut self) { unsafe { g_free(self.0); } }
+}
+
+// libxcb-xtest is optional for people using only the web and code views.
+type Input = unsafe extern "C" fn(Obj,u8,u8,u32,u32,i16,i16,u8) -> Cookie;
+#[link(name="dl")]
+unsafe extern "C" {
+    fn dlopen(file: Str, mode: i32) -> Obj;
+    fn dlsym(handle: Obj, symbol: Str) -> Obj;
+}
+fn input_api() -> result<Input,text> {
+    static API: OnceLock<Option<Input>> = OnceLock::new();
+    API.get_or_init(|| unsafe {
+        let handle = dlopen(c"libxcb-xtest.so.0".as_ptr(),2);
+        if handle.is_null() { return None; }
+        let symbol = dlsym(handle,c"xcb_test_fake_input".as_ptr());
+        if symbol.is_null() { return None; }
+        Some(std::mem::transmute::<Obj,Input>(symbol))
+    }).ok_or_else(|| "Install libxcb-xtest0 for desktop preview input.".into())
+}
+
+struct Display {
+    Obj connection, u32 root, u32 window, Geometry bounds, Input input,
+    option<Instant> warming,
+    [bool;256] keys, [bool;256] buttons,
+}
+thread_local! { static DISPLAY: RefCell<Option<Display>> = const { RefCell::new(None) }; }
+impl Drop for Display {
+    fn drop(&mut self) { unsafe { xcb_disconnect(self.connection); } }
+}
+impl Display {
+    fn open(int number, &[u8] secret) -> result<Self,text> {
+        if number>65535 || secret.len()!=16 { return err("Invalid virtual display.".into()); }
+        let input = input_api()?;
+        let name = c(&format!(":{number}"));
+        let mut auth = Auth {name_len:18,name:c"MIT-MAGIC-COOKIE-1".as_ptr().cast_mut(),
+            data_len:16,data:secret.as_ptr().cast_mut()};
+        unsafe {
+            let connection = xcb_connect_to_display_with_auth_info(name.as_ptr(),&mut auth,std::ptr::null_mut());
+            if connection.is_null() { return err("No virtual display.".into()); }
+            let mut d = Self {connection,root:0,window:0,bounds:Geometry::default(),input,warming:none(),
+                keys:[false;256],buttons:[false;256]};
+            if xcb_connection_has_error(connection)!=0 {
+                return err("Could not connect to the private preview display.".into());
+            }
+            let screens = xcb_setup_roots_iterator(xcb_get_setup(connection));
+            if screens.count<1 { return err("The preview display has no screen.".into()); }
+            d.root = *screens.first;
+            ok(d)
+        }
+    }
+
+    fn frame(&mut self, &str id) -> result<bool,text> {
+        let server = self.connection;
+        unsafe {
+            if xcb_connection_has_error(server)!=0 { return err("Lost the preview display.".into()); }
+            let tree = Reply(xcb_query_tree_reply(server,xcb_query_tree(server,self.root),NIL));
+            if tree.0.is_null() { return ok(false); }
+            let count = xcb_query_tree_children_length(tree.0);
+            if count<=0 { return ok(false); }
+            let children = std::slice::from_raw_parts(xcb_query_tree_children(tree.0),count as usize);
+            let mut largest = 0;
+            let mut window = 0;
+            for &child in children {
+                let attr = Reply(xcb_get_window_attributes_reply(server,xcb_get_window_attributes(server,child),NIL));
+                // map_state == XCB_MAP_STATE_VIEWABLE
+                if attr.0.is_null() || *attr.0.cast::<u8>().add(26)!=2 { continue; }
+                let geo = Reply(xcb_get_geometry_reply(server,xcb_get_geometry(server,child),NIL));
+                if geo.0.is_null() { continue; }
+                let bounds = *geo.0.cast::<Geometry>();
+                let area = u32::from(bounds.width)*u32::from(bounds.height);
+                if area>=largest && area>1 && bounds.depth==24 && area<=1920*1200 {
+                    largest = area;
+                    window = child;
+                    self.bounds = bounds;
+                }
+            }
+            if window==0 { return ok(false); }
+            if self.window!=window {
+                xcb_set_input_focus(server,1,window,0);
+                self.window = window;
+                self.warming = Some(Instant::now());
+            }
+            let (w,h) = (self.bounds.width,self.bounds.height);
+            let token = xcb_get_image(server,2,window,0,0,w,h,u32::MAX);
+            let image = Reply(xcb_get_image_reply(server,token,NIL));
+            if image.0.is_null() { return ok(false); }
+            let length = xcb_get_image_data_length(image.0);
+            if length!=4*largest as i32 { return err("Expected a 24-bit Xvfb screen.".into()); }
+            let pixels = std::slice::from_raw_parts(xcb_get_image_data(image.0),length as usize);
+            // SDL may map a window before its first presentation. Avoid
+            // advertising the unpainted drawable as a reviewable frame.
+            // A deliberately solid-color application still becomes usable.
+            if let Some(started) = self.warming {
+                if started.elapsed()<Duration::from_secs(3)
+                    && pixels.chunks_exact(4).all(|p| p[..3]==pixels[..3]) {
+                    return ok(false);
+                }
+                self.warming = None;
+            }
+            crate::surface::publish(id,i32::from(w),i32::from(h),pixels)?;
+            ok(true)
+        }
+    }
+    fn send(&self, u8 kind, u8 code, i16 x, i16 y) {
+        unsafe { (self.input)(self.connection,kind,code,0,self.root,x,y,0); }
+    }
+}
+
+fn with_input(f: impl FnOnce(&mut Display)) {
+    DISPLAY.with_borrow_mut(|slot| {
+        if let Some(d) = slot {
+            if d.window==0 { return; }
+            f(d);
+            unsafe { xcb_flush(d.connection); }
+        }
+    });
+}
+
+pub fn key(u8 code, bool down) {
+    with_input(|d| {
+        d.keys[code as usize] = down;
+        d.send(if down {2} else {3},code,0,0);
+    });
+}
+pub fn pointer(&str kind, i32 x, i32 y, u32 button, i32 direction) {
+    with_input(|d| {
+        d.send(6,0,d.bounds.x.saturating_add(x as i16),d.bounds.y.saturating_add(y as i16));
+        if (kind=="down" || kind=="up") && (1..256).contains(&button) {
+            d.buttons[button as usize] = kind=="down";
+            d.send(if kind=="down" {4} else {5},button as u8,0,0);
+        } else if kind=="scroll" && (0..=3).contains(&direction) {
+            d.send(4,4+direction as u8,0,0);
+            d.send(5,4+direction as u8,0,0);
+        }
+    });
+}
+pub fn release_input() {
+    with_input(|d| {
+        for i in 0..256 {
+            if d.keys[i] { d.send(3,i as u8,0,0); d.keys[i] = false; }
+            if d.buttons[i] { d.send(5,i as u8,0,0); d.buttons[i] = false; }
+        }
+    });
+}
+
+pub async fn rv_connect_display(int number, Arc<[u8]> secret) -> result<(),text> {
+    let display = Display::open(number,&secret)?;
+    DISPLAY.with_borrow_mut(|slot| *slot = Some(display));
+    ok(())
+}
+pub async fn rv_display_frame(text id) -> result<bool,text> {
+    DISPLAY.with_borrow_mut(|slot| slot.as_mut().ok_or("No running display.")?.frame(&id))
+}
+pub async fn rv_disconnect_display() {
+    DISPLAY.with_borrow_mut(|slot| *slot = None);
+    crate::surface::forget("live");
+}

@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std json;
+use std raster;
+use std test;
+use std text;
+use std task;
+
+fn sample_capture(int color) -> result<Capture> {
+    let tile = image_from_pixels(2,1,[0x12aaffff,color])?;
+    capture_frame(raster.encode(tile,"png")?,"2026-01-01T00:01:00Z",921,"Desktop","main.rv",42)
+}
+
+fn test_review_notes_and_images() -> result<unit> {
+    let temp = fs.temporary()?;
+    let root = review_root(temp.path)?;
+    let run = start_run(root,"Notes","Desktop","rustv run .",[SourceVersion("main.rv","before")])?;
+    test.equal(run.id,1);
+    let mut shot = sample_capture(0x123456ff)?;
+    shot.pin = some(Pin(1,0));
+    test.expect(is_err(save_note(root,1,shot,"  \n")),"empty note");
+    test.expect(is_err(capture_frame(b"missing","",0,"","",0)),"invalid image");
+    let note = save_note(root,1,shot,"  Hover here.\n雪 📝\n# heading  ")?;
+    test.equal(note.body,"Hover here.\n雪 📝\n# heading");
+    test.equal(note.id,1);
+    shot.pin = some(Pin(2,0));
+    test.expect(is_err(save_note(root,1,shot,"outside")),"off-by-one pin");
+    let other = sample_capture(0x06a648ff)?;
+    let after = save_note(root,1,other,"Second note")?;
+    test.equal(after.id,2);
+    test.expect(note.sha256 != after.sha256,"frames were conflated");
+    test.equal(read_screen(root,note)?,shot.png);
+    test.equal(read_screen(root,after)?,other.png);
+    resolve_note(root,1,1,true)?;
+    let reopened = refresh_context(root,1)?;
+    test.equal(list_len(reopened.notes),2);
+    test.expect(reopened.notes[0].resolved && !reopened.notes[1].resolved,"resolution scope");
+    let guide = fs.read_text_bounded(fs.join(root,"run-1/review.md"),8192)?;
+    for wanted in ["# Run #1 review notes","pin (1, 0)","    # heading","before  main.rv",
+        "Resolved · Note 1","Open · Note 2","(note-1/screen.png)","(note-2/screen.png)"] {
+        test.expect(text_contains(guide,wanted),wanted);
+    }
+    test.equal(start_run(root,"Notes","Console","rustv run .",[])?.id,2);
+    test.equal(list_len(load_review(root,2)?.notes),0);
+    test.equal(list_len(load_review(root,1)?.notes),2);
+    fs.replace_text(fs.join(root,"run-1/note-1/screen.png"),"wrong")?;
+    test.expect(is_err(read_screen(root,note)),"replaced screenshot");
+    test.equal(read_screen(root,after)?,other.png);
+    ok(())
+}
+
+fn test_simultaneous_sessions() -> result<unit> {
+    let temp = fs.temporary()?;
+    let root = review_root(temp.path)?;
+    let ids = task.map_limit([1,2,3,4],4,|value| start_run(root,int_text(value),"Web","rustv run",[]))?;
+    for result in ids { let _ = result?; }
+    test.equal(numbered(root,"run-")?,[1,2,3,4]);
+    let shot = sample_capture(0xff235aff)?;
+    let notes = task.map_limit([1,2,3,4],4,|value| save_note(root,3,shot,int_text(value)))?;
+    for result in notes { let _ = result?; }
+    test.equal(list_len(load_review(root,3)?.notes),4);
+    fs.replace_text(fs.join(root,"counter"),"1\n")?;
+    test.equal(start_run(root,"Recover","Web","rustv run",[])?.id,5);
+    fs.replace_text(fs.join(root,"counter"),"39\n")?;
+    test.equal(start_run(root,"Resume","Web","rustv run",[])?.id,40);
+    test.expect(is_err(next_id([~0],0)),"counter overflow");
+    ok(())
+}

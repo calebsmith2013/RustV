@@ -1,0 +1,198 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! A process group owns the compiler's workers and application children.
+//! Use bounded queues in both directions. Waiting on a pipe never blocks GTK.
+use rustv_std::RvList;
+use std::{
+    cell::RefCell, collections::HashMap, io::{self, BufRead, BufReader, Read, Write},
+    os::unix::process::CommandExt, path::PathBuf, process::{Child, Command, Stdio},
+    sync::mpsc::{self, Receiver, SyncSender, TryRecvError}, thread, time::{Duration, Instant},
+};
+
+type Packet = (text,text);
+
+unsafe extern "C" { fn kill(pid: i32, sig: i32) -> i32; }
+
+struct Process {
+    Child child,
+    bool reaped,
+    bool one_shot,
+    option<(text,Instant)> draining,
+    option<SyncSender<text>> input,
+    Receiver<Packet> events,
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        if !self.reaped {
+            // The leader has not been reaped, so the group ID is still ours.
+            unsafe { kill(-(self.child.id() as i32),9); }
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+thread_local! {
+    static JOBS: RefCell<HashMap<u64,Process>> = RefCell::default();
+    static NEXT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+// Preserve characters split by pipe boundaries and show invalid text
+// lossily. In particular a prompt with no line break is visible at once.
+fn stream(impl Read mut_reader, &str channel, SyncSender<Packet> tx) -> io::Result<()> {
+    let mut reader = mut_reader;
+    let mut bytes = [0u8;8192];
+    let mut pending = Vec::new();
+    loop {
+        let count = reader.read(&mut bytes)?;
+        pending.extend_from_slice(&bytes[..count]);
+        let mut end = pending.len();
+        if count>0 {
+            for width in 1..=3.min(end) {
+                let suffix = &pending[end-width..];
+                if suffix[0]<0x80 { break; }
+                if suffix[0]>=0xc0 {
+                    if std::str::from_utf8(suffix).is_err_and(|e|e.error_len().is_none()) { end-=width; }
+                    break;
+                }
+            }
+        }
+        if end > 0 {
+            let message = String::from_utf8_lossy(&pending[..end]).replace('\0',"�");
+            if tx.send((channel.into(),message)).is_err() { break; }
+            pending.drain(..end);
+        }
+        if count==0 { break; }
+    }
+    ok(())
+}
+
+// JSON-RPC lengths are bytes. Bound both the header and payload before
+// allocating, even when a language server has failed mid-message.
+fn messages(impl Read pipe, SyncSender<Packet> tx) -> io::Result<()> {
+    let mut input = BufReader::new(pipe);
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData,"Invalid language server frame");
+    loop {
+        let mut header = String::new();
+        if input.by_ref().take(1024).read_line(&mut header)?==0 { break; }
+        let size = header.trim().strip_prefix("Content-Length: ")
+            .and_then(|n| n.parse::<usize>().ok()).filter(|n| *n>0 && *n<=8*1024*1024)
+            .ok_or_else(invalid)?;
+        let mut blank = [0;2];
+        input.read_exact(&mut blank)?;
+        if &blank!=b"\r\n" { return err(invalid()); }
+        let mut raw = vec![0;size];
+        input.read_exact(&mut raw)?;
+        let message = String::from_utf8(raw).map_err(|_|invalid())?;
+        if tx.send(("out".into(),message)).is_err() { break; }
+    }
+    ok(())
+}
+
+pub async fn rv_start_job(PathBuf program, RvList<text> arguments, PathBuf root,
+    RvList<(text,text)> environment, text mode, text input) -> result<int,text> {
+    let mut command = Command::new(&program);
+    command.args(arguments.as_slice()).current_dir(root).process_group(0)
+        .stdin(if mode=="none" { Stdio::null() } else { Stdio::piped() })
+        .stdout(Stdio::piped()).stderr(Stdio::piped());
+    for (name,value) in environment.as_slice() { command.env(name,value); }
+    let mut child = command.spawn().map_err(|e|format!("Could not start {}. {e}",program.display()))?;
+    let stdout = child.stdout.take().unwrap();
+    let stderr = child.stderr.take().unwrap();
+    let (tx,events) = mpsc::sync_channel(32);
+    let forward = tx.clone();
+    let framed = mode=="rpc";
+    thread::spawn(move || {
+        let result = if framed { messages(stdout,forward.clone()) } else { stream(stdout,"out",forward.clone()) };
+        if let err(e) = result { let _ = forward.send(("err".into(),e.to_string())); }
+    });
+    let errors = tx.clone();
+    thread::spawn(move || { let _ = stream(stderr,"err",errors); });
+    let writer = child.stdin.take().map(|mut pipe| {
+        let (up,rx) = mpsc::sync_channel::<String>(16);
+        thread::spawn(move || {
+            for data in rx {
+                if pipe.write_all(data.as_bytes()).and_then(|_|pipe.flush()).is_err() { break; }
+            }
+        });
+        if !input.is_empty() { let _ = up.send(input); }
+        up
+    });
+    let id = NEXT.with(|n| { let id = n.get()+1; n.set(id); id });
+    JOBS.with_borrow_mut(|jobs| jobs.insert(id,Process {
+        child,reaped:false,one_shot:mode=="once",draining:none(),
+        input: if mode=="once" { none() } else { writer },events,
+    }));
+    ok(id)
+}
+
+pub async fn rv_job_write(int id, text value, bool close) -> result<(),text> {
+    JOBS.with_borrow_mut(|all| {
+        let job = all.get_mut(&id).ok_or("Process has stopped.")?;
+        let pipe = job.input.as_ref().ok_or("Standard input is closed.")?;
+        if !value.is_empty() { pipe.try_send(value).map_err(|_|"Input queue is full or closed.")?; }
+        if close { job.input = none(); }
+        ok(())
+    })
+}
+
+pub async fn rv_job_event(int id) -> (text,text) {
+    JOBS.with_borrow_mut(|jobs| {
+        let Some(job) = jobs.get_mut(&id) else { return Packet::default(); };
+        let disconnected = match job.events.try_recv() {
+            ok(message) => {
+                if let some((_,last)) = &mut job.draining { *last = Instant::now(); }
+                return message;
+            }
+            err(TryRecvError::Empty) if !job.one_shot => return Packet::default(),
+            err(TryRecvError::Empty) => false,
+            err(TryRecvError::Disconnected) => true,
+        };
+        // A helper started by a CLI can inherit its output pipe. After
+        // the CLI exits, drain any final packets but don't wait forever
+        // for a separate service to close that descriptor.
+        if job.draining.is_none() {
+            let code = match job.child.try_wait() {
+                ok(some(status)) => {
+                    job.reaped = true;
+                    status.code().unwrap_or(1).to_string()
+                }
+                ok(None) => return Packet::default(),
+                err(_) => "1".into(),
+            };
+            job.draining = some((code,Instant::now()));
+        }
+        let (code,last) = job.draining.as_ref().unwrap();
+        if !disconnected && last.elapsed()<Duration::from_secs(1) { return Packet::default(); }
+        let status = code.clone();
+        jobs.remove(&id);
+        ("exit".into(),status)
+    })
+}
+
+pub async fn rv_stop_job(int id) { JOBS.with_borrow_mut(|all| all.remove(&id)); }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn frames() {
+        let (tx,rx) = mpsc::sync_channel(2);
+        messages("Content-Length: 3\r\n\r\n雪Content-Length: 2\r\n\r\n{}".as_bytes(),tx).unwrap();
+        assert_eq!(rx.recv().unwrap().1,"雪");
+        assert_eq!(rx.recv().unwrap().1,"{}");
+        for input in ["bad\n","Content-Length: 4\r\n\r\n[]","Content-Length: 99000000\r\n\r\n"] {
+            assert!(messages(input.as_bytes(),mpsc::sync_channel(2).0).is_err());
+        }
+    }
+
+    #[test]
+    fn split_utf8() {
+        let (tx,rx) = mpsc::sync_channel(8);
+        let message = format!("{}🌌雪","a".repeat(8190));
+        stream(message.as_bytes(),"out",tx).unwrap();
+        assert_eq!(rx.into_iter().map(|(_,v)|v).collect::<String>(),message);
+    }
+}

@@ -1,0 +1,372 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std text;
+
+struct Workspace(Project project, list<Document> docs, text file, text page,
+                 text side, text drawer, bool find, bool explorer);
+
+fn empty_workspace() -> Workspace {
+    Workspace(Project(path(""),"","","",[]),[],"","welcome","review","",false,true)
+}
+
+fn status(text message, bool problem=false) {
+    let summary = text_replace(text.trim(message),"\n","  ");
+    set_value("status",summary);
+    tip("status",text.take_chars(message,2048));
+    class("status","error",problem);
+}
+
+fn log_line(text message) { append_output("logs",message+"\n"); }
+
+fn open_drawer(mut Workspace w, text page) -> Workspace {
+    show("drawer",page!="");
+    if page!="" { set_value("drawer-pages",page); }
+    for name in ["logs","issues","info"] { class(name+"-tab","active",page==name); }
+    w.drawer = page;
+    w
+}
+
+fn open_side(mut Workspace w, text side) -> Workspace {
+    show("dock",side!="");
+    if side!="" { set_value("dock-pages",side); }
+    class("review-tab","active",side=="review");
+    class("assistant-tab","active",side=="assistant");
+    w.side = side;
+    w
+}
+
+fn set_page(mut Workspace w, text page) -> Workspace {
+    let name = if page=="code" && w.file=="" { "welcome" } else { page };
+    set_value("surface",name);
+    class("edit-mode","active",name=="code" || name=="welcome");
+    class("run-mode","active",name=="preview");
+    show("format",name=="code" && language(w.file)=="rustv");
+    show("outline",name=="code" && language(w.file)=="rustv");
+    show("find-open",name=="code");
+    set_value("position-title",if name=="code" { w.file } else { "" });
+    if name=="code" && w.file!="" { focus("doc:"+w.file); }
+    w.page = name;
+    w
+}
+
+fn setup_project(Workspace w) {
+    let p = w.project;
+    let available = p.target != "";
+    let design = list_contains(p.files,"layout.form") && list_contains(p.files,"designer/main.rv");
+    for id in ["check","build","run","test","target","add-file","refresh","files-query"] {
+        enable(id,available);
+    }
+    for id in ["form-designer","design-mode"] { show(id,design); }
+    set_value("project",p.title);
+    set_value("window",if available { p.title+"  ·  RustV Studio" } else { "RustV Studio" });
+    tip("project",fs.display(p.root));
+    enable("save",w.file!="");
+}
+
+fn show_cursor(Workspace w) {
+    if w.file=="" || w.page!="code" {
+        set_value("position","");
+        set_value("language","");
+        return;
+    }
+    let (line,col,_) = cursor("doc:"+w.file);
+    set_value("position",f"Ln {line+1}, Col {col+1}");
+    let mode = language(w.file);
+    set_value("language",if mode=="rustv" { "RustV" } else { mode });
+}
+
+fn short_name(text name, int width) -> text {
+    if text.char_count(name)<=width { return name; }
+    "…"+text.drop_chars(name,text.char_count(name)-width+1)
+}
+
+fn glyph_for(text name) -> text {
+    match language(name) {
+        "rustv" { "text-x-generic" }
+        "form" { "applications-graphics" }
+        "html" | "css" | "js" { "web-browser" }
+        "toml" | "json" { "preferences-system" }
+        _ { "text-x-generic" }
+    }
+}
+
+fn matches_query(list<text> files, text query) -> list<text> {
+    let needle = text.ascii_lower(text.trim(query));
+    let mut names = list<text>();
+    for file in files {
+        if needle=="" || text_contains(text.ascii_lower(file),needle) { push(names,file); }
+        if list_len(names)>=200 { break; }
+    }
+    names
+}
+
+fn render_files(Workspace w) {
+    remove_widget("files");
+    column("file-list","files",0,"list");
+    let items = matches_query(w.project.files,value("files-query"));
+    for file in items {
+        let id = "file:"+file;
+        button("files",id,short_name(file,21),"item "+language(file),glyph_for(file),file);
+        class(id,"active",file==w.file);
+    }
+    if list_len(items)==0 {
+        label("files","no-files",if w.project.target=="" { "Open a project to begin" } else { "No files found" },"caption");
+    }
+    if list_len(items)==200 { label("files","limit","Filter to see more files","caption"); }
+}
+
+fn document_index(Workspace w, text name) -> option<int> {
+    for i,file in w.docs { if file.name==name { return some(i); } }
+    none()
+}
+
+fn activate_file(mut Workspace w, text name) -> Workspace {
+    for file in w.docs {
+        class("tab:"+file.name,"active",file.name==name);
+        class("file:"+file.name,"active",file.name==name);
+    }
+    w.file = name;
+    enable("save",name!="");
+    if name!="" { set_value("documents","doc:"+name); }
+    set_page(w,"code")
+}
+
+fn open_document(mut Workspace w, text name) -> result<Workspace> {
+    if !list_contains(w.project.files,name) { return err("Refresh the project file list."); }
+    if is_none(document_index(w,name)) {
+        let file = read_document(w.project.root,name)?;
+        widget("documents","doc:"+name,"source",language(name),"code",true);
+        set_value("doc:"+name,editor_text(file));
+        button("tabs","tab:"+name,short_name(name,24),"tab "+language(name),glyph_for(name),name);
+        push(w.docs,file);
+    }
+    status(name);
+    ok(activate_file(w,name))
+}
+
+fn mark_edit(Workspace w, text name) {
+    if is_none(document_index(w,name)) { return; }
+    let dirty = modified("doc:"+name);
+    let suffix = if dirty { "  ●" } else { "" };
+    set_value("tab:"+name,short_name(name,24)+suffix);
+    class("tab:"+name,"dirty",dirty);
+}
+
+fn any_unsaved(Workspace w) -> bool {
+    for doc in w.docs { if modified("doc:"+doc.name) { return true; } }
+    false
+}
+
+fn allow_close(Workspace w) -> bool {
+    !any_unsaved(w) || is_some(prompt("Unsaved documents",
+        "Closing the project discards unsaved edits in all tabs.","Discard edits",none()))
+}
+
+fn close_document(mut Workspace w) -> Workspace {
+    let name = w.file;
+    let some(index) = document_index(w,name) else { return w; };
+    if modified("doc:"+name) && is_none(prompt("Unsaved file","Discard edits to "+name+"?","Discard",none())) {
+        return w;
+    }
+    remove_widget("doc:"+name);
+    remove_widget("tab:"+name);
+    class("file:"+name,"active",false);
+    let mut docs = w.docs;
+    let _ = list_remove(docs,index);
+    w.docs = docs;
+    let next = if list_len(docs)>0 { docs[list_len(docs)-1].name } else { "" };
+    activate_file(w,next)
+}
+
+fn save_tabs(mut Workspace w, bool all) -> (Workspace,text) {
+    let mut count = 0;
+    for i,file in w.docs {
+        let id = "doc:"+file.name;
+        if (all || file.name==w.file) && modified(id) {
+            match save_document(w.project.root,file,value(id)) {
+                ok(updated) {
+                    w.docs[i] = updated;
+                    mark_saved(id);
+                    mark_edit(w,file.name);
+                    count += 1;
+                }
+                err(why) { return (w,why); }
+            }
+        }
+    }
+    if count>0 { status(if count==1 { "Saved 1 file" } else { f"Saved {count} files" }); }
+    (w,"")
+}
+
+fn reload_document(mut Workspace w, text name, bool explicit) -> result<Workspace> {
+    let some(i) = document_index(w,name) else { return ok(w); };
+    let id = "doc:"+name;
+    if modified(id) && (!explicit || is_none(prompt("Reload from disk",
+        "Discard your edits to "+name+" and reopen the saved version?","Reload",none()))) {
+        return ok(w);
+    }
+    let file = read_document(w.project.root,name)?;
+    if explicit || file.original!=w.docs[i].original {
+        let (_,_,offset) = cursor(id);
+        w.docs[i] = file;
+        set_value(id,editor_text(file));
+        select_range(id,offset,offset);
+        mark_edit(w,name);
+        status("Reloaded "+name);
+    }
+    ok(w)
+}
+
+fn refresh_project(mut Workspace w) -> result<Workspace> {
+    if w.project.target=="" { return ok(w); }
+    w.project.files = source_files(w.project.root)?;
+    for file in w.docs {
+        if list_contains(w.project.files,file.name) { w = reload_document(w,file.name,false)?; }
+    }
+    setup_project(w);
+    render_files(w);
+    ok(w)
+}
+
+fn switch_project(Workspace old, Project p) -> result<Workspace> {
+    for doc in old.docs {
+        remove_widget("doc:"+doc.name);
+        remove_widget("tab:"+doc.name);
+    }
+    let mut w = empty_workspace();
+    w.project = p;
+    for id in ["logs","info","console","files-query","request","answer"] { set_value(id,""); }
+    introduce_chat();
+    set_value("live-title","");
+    set_value("wait-title","Run your project");
+    set_value("wait-body","Press F5 to build and launch the app.");
+    set_value("screens","waiting");
+    choice("target",["Auto","Desktop","Web","Console"],0);
+    setup_project(w);
+    render_files(w);
+    w = open_side(w,"review");
+    w = open_drawer(w,"");
+    w = set_page(w,"welcome");
+    if p.entry!="" {
+        match open_document(w,p.entry) {
+            ok(open) { w = open; }
+            err(why) { status(why,true); }
+        }
+    }
+    ok(w)
+}
+
+fn shortcuts() {
+    for (key,id) in [("<Control>s","save"),("<Control><Shift>s","save-all"),("<Control>o","open"),
+        ("<Control>n","add-file"),("<Control>w","close-file"),("<Control>q","close-window"),
+        ("<Control>p","focus-find"),("<Control>f","find-open"),("<Control>g","line"),
+        ("<Control>b","build"),("<Control><Shift>b","check"),("<Control><Shift>t","test"),
+        ("<Control><Shift>i","format"),("<Control>1","edit-mode"),("<Control>2","run-mode"),
+        ("<Control>j","dock-toggle"),("<Control>grave","show-drawer"),("<Control>Tab","next-tab"),
+        ("<Control>r","reload-file"),("<Control>space","complete"),("<Control>k","hover"),
+        ("<Control><Shift>o","outline"),("<Shift>F12","references"),("<Control><Shift>space","signature"),
+        ("<Control>backslash","toggle-explorer"),("F1","help"),("F3","match-next"),
+        ("F5","run"),("<Shift>F5","stop"),("F8","take-note"),("F12","definition"),
+        ("<Control>l","quick-source"),("<Control><Shift>a","add-context"),("<Control>3","focus-chat"),
+        ("<Control>i","quick-edit"),("<Control><Shift>p","commands"),
+        ("<Control>Return","submit"),("Escape","escape")] {
+        shortcut(key,id);
+    }
+}
+
+fn help_text() -> text {
+    text_join(["FILES     Ctrl+O  Open project     Ctrl+P  Find file     Ctrl+N  New file",
+        "          Ctrl+S  Save     Ctrl+Shift+S  Save all     Ctrl+R  Reload from disk",
+        "          Ctrl+Tab  Next tab     Ctrl+W  Close tab     Ctrl+Q  Quit",
+        "EDIT      Ctrl+F  Find and replace     F3  Next match     Ctrl+G  Go to line",
+        "          Ctrl+Space  Complete     Ctrl+K  Hover     F12  Definition     Ctrl+Shift+I  Format",
+        "          Ctrl+Shift+Space  Signature     Shift+F12  References     Ctrl+Shift+O  Outline",
+        "BUILD     Ctrl+Shift+B  Check     Ctrl+B  Build     Ctrl+Shift+T  Test",
+        "RUN       F5  Run     Shift+F5  Stop     F8  Capture a review note",
+        "PANELS    Ctrl+1  Code     Ctrl+2  Preview     Ctrl+J  Review and assistant",
+        "          Ctrl+\\  Explorer     Ctrl+grave  Output     Ctrl+Shift+P  Commands",
+        "ASSIST    Ctrl+3  Assistant     Ctrl+L  Attach selection or file",
+        "          Ctrl+Shift+A  Add context     Ctrl+I  Edit with AI     Ctrl+Enter  Send"],"\n")
+}
+
+fn editor_action(mut Workspace w, text action, text data) -> result<Workspace> {
+    if let some(name) = text.strip_prefix(action,"file:") { return open_document(w,name); }
+    if let some(name) = text.strip_prefix(action,"tab:") { return open_document(w,name); }
+    if let some(name) = text.strip_suffix(action,"-tab") {
+        if name=="assistant" || name=="review" { return ok(open_side(w,name)); }
+        if list_contains(["logs","info","issues"],name) { return ok(open_drawer(w,name)); }
+    }
+    if action=="edit-mode" { return ok(set_page(w,"code")); }
+    if action=="run-mode" { return ok(set_page(w,"preview")); }
+    if action=="close-file" { return ok(close_document(w)); }
+    if action=="changed" {
+        if let some(name) = text.strip_prefix(data,"doc:") { mark_edit(w,name); }
+    }
+    if action=="next-tab" && list_len(w.docs)>1 {
+        let next = (option_unwrap_or(document_index(w,w.file),0)+1)%list_len(w.docs);
+        return ok(activate_file(w,w.docs[next].name));
+    }
+    if action=="show-drawer" || action=="hide-drawer" {
+        return ok(open_drawer(w,if w.drawer=="" && action=="show-drawer" { "logs" } else { "" }));
+    }
+    if action=="dock-toggle" || action=="hide-dock" {
+        return ok(open_side(w,if w.side=="" && action=="dock-toggle" { "review" } else { "" }));
+    }
+    if action=="size-dock" {
+        let current = width("content");
+        let large = width("dock")*10>=current*4;
+        if current>640 {
+            set_value("content",int_text(if large { current-325 } else { current*47/100 }));
+            icon("size-dock",if large { "view-fullscreen-symbolic" } else { "view-restore-symbolic" });
+        }
+    }
+    if action=="toggle-explorer" { w.explorer = !w.explorer; show("left",w.explorer); }
+    if action=="clear-output" { set_value("logs",""); }
+    if action=="new" { return ok(set_page(w,"welcome")); }
+    if action=="refresh" { return refresh_project(w); }
+    if action=="save" || action=="save-all" {
+        let (next,error) = save_tabs(w,action=="save-all");
+        if error!="" { status(error,true); }
+        return ok(next);
+    }
+    if action=="reload-file" { return reload_document(w,w.file,true); }
+    if action=="add-file" && w.project.target!="" {
+        let some(name) = prompt("New file","Filename relative to this project","Create",some("helpers.rv")) else { return ok(w); };
+        add_file(w.project.root,name)?;
+        w = refresh_project(w)?;
+        return open_document(w,name);
+    }
+    if action=="focus-find" { w.explorer=true; show("left",true); focus("files-query"); }
+    if action=="filter" { render_files(w); }
+    if action=="files-query" {
+        let names = matches_query(w.project.files,value("files-query"));
+        if list_len(names)>0 { return open_document(w,names[0]); }
+    }
+    if action=="help" {
+        set_value("info",help_text());
+        return ok(open_drawer(w,"info"));
+    }
+    if w.file=="" || w.page!="code" { return ok(w); }
+    let id = "doc:"+w.file;
+    if action=="find-open" || action=="hide-find" {
+        w.find = action!="hide-find";
+        show("search-bar",w.find);
+        focus(if w.find { "find" } else { id });
+    }
+    if list_contains(["find","match-next","replacement","replace"],action) {
+        let next = if action=="replace" || action=="replacement" { some(value("replacement")) } else { none() };
+        if !find_next(id,value("find"),next) { status("No matching text."); }
+    }
+    if action=="line" {
+        if let some(raw) = prompt("Go to line","Line number","Go",some("")) {
+            let line = parse_int(text.trim(raw))?;
+            let rows = text_split(value(id),"\n");
+            if line==0 || line>list_len(rows) { return err("That line is outside the document."); }
+            let mut offset = 0;
+            for i in 0..line-1 { offset += text.char_count(rows[i])+1; }
+            select_range(id,offset,offset);
+            focus(id);
+        }
+    }
+    ok(w)
+}

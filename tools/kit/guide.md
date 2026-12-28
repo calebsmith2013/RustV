@@ -17,6 +17,13 @@ rustv new --web harbor
 rustv run harbor
 ```
 
+To work in RustV Studio, run `rustv ide harbor`. Choose **Run** or
+press F5, then press F8 to capture a review note with the current view.
+Use `rustv ide --assistant harbor` to start with the assistant open.
+Studio needs a Linux desktop, GTK 3, GtkSourceView 4, WebKitGTK 4.1 and
+XCB. Install Xvfb and libxcb-xtest for interactive desktop previews.
+The compiler and command-line tools can run without a graphical session.
+
 Use `rustv new --ui` for a desktop form, `--sqlite` for a database app,
 `--ai` for a classifier, `--iot` for a board simulator, `--arduino` for
 a sketch or `--os` for a UEFI program. Each option takes a new directory

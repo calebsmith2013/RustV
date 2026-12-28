@@ -1,0 +1,415 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std env;
+use std fs;
+use std process;
+use std text;
+use std time;
+
+struct Conversation(int job, text provider, text model, text mode, text approval,
+    list<Reference> refs, list<Exchange> history, list<text> grant, list<text> question,
+    list<SharedFile> shared, list<Revision> changes, list<DiskChange> disk, Progress flow, Monitor monitor);
+
+fn empty_chat() -> Conversation {
+    Conversation(0,"","","","",[],[],[],[],[],[],[],initial_progress(),no_monitor())
+}
+
+fn chat_busy(bool running) {
+    for id in ["send-agent","preview-agent","provider","model","models","effort","include-notes","agent-mode","approval",
+        "add-context","quick-source","reference-strip","include-history","new-chat"] {
+        enable(id,!running);
+    }
+    enable("include-images",!running && value("include-notes")=="1");
+    show("cancel-agent",running);
+    show("thinking",running);
+    show("agent-status",running);
+    show("retry-agent",!running);
+    show("copy-answer",!running);
+    show("copy-code",false);
+    class("assistant-tab","busy",running);
+    set_value("send-agent",if running { "Working…" } else { value("agent-mode") });
+}
+
+fn introduce_chat() {
+    set_value("answer","");
+    append_styled("answer","Work with your project\n\n","title");
+    append_styled("answer","Ask     ","author");
+    append_output("answer","Explain code or review a run.\n\n");
+    append_styled("answer","Edit     ","author");
+    append_output("answer","Get a change for this file with a diff and undo.\n\n");
+    append_styled("answer","Agent   ","change");
+    append_output("answer","Let Codex or Claude change project files on disk.\n\n");
+    append_styled("answer","Type @ to add context. Ctrl+L attaches a selection. Ctrl+Enter sends.","event");
+}
+
+fn mode_detail() {
+    let mode = value("agent-mode");
+    let policy = value("approval");
+    let provider = value("provider");
+    let description = if mode=="Agent" {
+        if provider=="Codex" {
+            if policy=="Auto review" { "Codex reviews approvals  ·  Writes to disk" }
+            else { "Workspace writes and commands" }
+        } else if provider=="Claude" { "Reads and edits files on disk" }
+        else { "Agent needs Codex or Claude" }
+    } else if mode=="Edit" {
+        if policy=="Auto apply" { "Apply valid edits to this tab  ·  No save" } else { "Review a diff before applying to this tab" }
+    } else { "Ask a question  ·  No requested edits" };
+    set_value("mode-caption",description);
+    tip("mode-caption",description);
+    class("mode-caption","accent",mode=="Edit");
+    class("mode-caption","error",mode=="Agent");
+    tip("approval",if policy=="Preview first" { "Inspect every outgoing request" }
+        else { "Approve the first request. Reuse this scope until it changes or you clear the chat." });
+    set_value("send-agent",mode);
+}
+
+fn set_approvals() {
+    let mut options = ["Preview first","Auto send"];
+    if value("agent-mode")=="Edit" { push(options,"Auto apply"); }
+    if value("agent-mode")=="Agent" && value("provider")=="Codex" { push(options,"Auto review"); }
+    choice("approval",options,0);
+    mode_detail();
+}
+
+fn reset_chat(Conversation chat) -> Conversation {
+    if chat.job!=0 { stop_job(chat.job); }
+    set_value("agent-mode","0");
+    set_approvals();
+    for id in ["include-notes","include-images","include-history"] { set_value(id,"1"); }
+    show("inspect-edit",false);
+    show("reference-strip",false);
+    set_value("request","");
+    set_value("agent-stage","Ready");
+    set_value("agent-elapsed","");
+    class("agent-stage","error",false);
+    chat_busy(false);
+    show("retry-agent",false);
+    show("copy-answer",false);
+    introduce_chat();
+    empty_chat()
+}
+
+fn chat_problem(text message) {
+    class("agent-stage","error",true);
+    set_value("agent-stage",brief(message));
+    tip("agent-stage",message);
+    append_styled("answer","\n\n"+message+"\n","problem");
+    status(message,true);
+}
+
+fn scope_message(text mode, text policy) -> text {
+    let mut info = "";
+    if mode=="Agent" {
+        info = "\nThis run can change files directly on disk. Codex can also run commands. "+
+            "Stopping a request does not undo completed work.";
+    }
+    if policy!="Preview first" {
+        text_append(info,"\nAuto send for this project and provider until the context scope changes or the chat is cleared.");
+        if policy=="Auto apply" {
+            text_append(info," Apply matching edits to this buffer without asking. Save separately.");
+        }
+        if policy=="Auto review" {
+            text_append(info," Codex will automatically review tool approval requests in workspace-write mode.");
+        }
+    }
+    info
+}
+
+fn ask(mut Studio s, bool preview) -> result<Studio> {
+    let project = s.editor.project;
+    if project.target=="" { return err("Open a project first."); }
+    let provider = value("provider");
+    let model = text.trim(value("model"));
+    let effort = effort_level(s.models,provider);
+    let store = store_path(project)?;
+    let mode = value("agent-mode");
+    let policy = value("approval");
+    let agent = mode=="Agent";
+    if agent && any_unsaved(s.editor) && !preview {
+        return err("Agent works on disk. Save your tabs first with Ctrl+Shift+S.");
+    }
+    let selected = if value("include-notes")=="1" { book_id(s.book) } else { 0 };
+    let review = selected_reviews(store,selected,s.chat.refs)?;
+    let images = value("include-images")=="1" && list_len(review)>0;
+    let edit = mode=="Edit";
+    let file = if edit { s.editor.file } else { "" };
+    if edit && file=="" { return err("Open a file to edit."); }
+    let contents = if file!="" { value("doc:"+file) } else { "" };
+    let mut question = text.trim(value("request"));
+    if question=="" {
+        if list_len(review)==0 { return err("Type a request or choose a prompt from the list."); }
+        question = if mode=="Ask" { "Review the open notes and explain how to address them." }
+            else { "Address the attached review notes with focused changes." };
+    }
+    let include_history = value("include-history")=="1";
+    let thread = if include_history { follow_up(s.chat.history,provider,model) } else { "" };
+    let refs = resolve_references(s.editor,s.chat.refs,file)?;
+    let scope = context_scope(provider,model,mode,policy,file,refs,review,images,include_history,effort);
+    let mut prompt = context_prompt(agent_prompt(question,review,file,contents,images,agent)?,refs,thread)?;
+    if edit { text_append(prompt,proposal_request()); }
+    let request = assistant_job(provider,model,prompt,store,review,images,
+        process.executable()?,env.path("RUSTV_IDE_AGENT"),agent,policy=="Auto review",effort)?;
+    let mut names = list<text>();
+    for run in review {
+        let count = list_len(run.notes);
+        push(names,f"Run #{run.run.id}   ·   {count} open");
+        if images { push(names,f"{count} PNG"); }
+    }
+    if file!="" { push(names,"Edit "+file); }
+    for item in refs { push(names,item.name); }
+    if thread!="" { push(names,"Recent chat"); }
+    let mut title = provider+if model!="" { "   ·   "+model } else { "" }+"   /   "+mode;
+    if effort!="" { text_append(title,"   ·   "+effort); }
+    let source = text_join(names,"   ·   ");
+    let details = if provider=="Claude" { request.input } else { prompt };
+    let mut summary = title+f"\n{text.byte_len(details)} bytes of text   ·   "+attachment_summary(review,images);
+    if source!="" { text_append(summary,"\n"+brief(source,250)); }
+    if provider=="Ollama" {
+        text_append(summary,"\nOllama at 127.0.0.1:11434. A cloud model may forward this request to its service.");
+    } else {
+        text_append(summary,"\nLaunch "+fs.display(request.program)+" in "+fs.display(project.root)+
+            ". The installed tool can access project files and may send data to its service.");
+    }
+    text_append(summary,scope_message(mode,policy));
+    if preview {
+        let _ = inspect("Outgoing context",summary,details,"Close preview");
+        return ok(s);
+    }
+    if policy=="Preview first" || s.chat.grant!=scope {
+        let confirm = if policy!="Preview first" { "Approve & send" }
+            else if agent { "Run agent" } else { "Send request" };
+        if !inspect("Send to "+provider+"?",summary,details,confirm) { return ok(s); }
+    }
+    let mut shared = list<SharedFile>();
+    let mut tracker = no_monitor();
+    if edit { push(shared,SharedFile(file,contents)); }
+    if agent {
+        s.editor = refresh_project(s.editor)?;
+        shared = baseline(s.editor.project);
+        match track_sources(s.editor.project,shared) {
+            ok(watch) { tracker = watch; }
+            err(why) { log_line("Live changes unavailable. "+why); }
+        }
+    }
+    let settings = if provider=="Custom" { [("RUSTV_IDE_MODEL",model),("RUSTV_IDE_MODE",mode)] }
+        else { list<(text,text)>() };
+    let job = start_job(request.program,request.arguments,project.root,settings,"once",request.input)?;
+    if list_len(s.chat.question)==0 { set_value("answer",""); }
+    let mut chat = Conversation(job,provider,model,mode,policy,s.chat.refs,s.chat.history,
+        if policy=="Preview first" { [] } else { scope },[question],shared,[],[],initial_progress(),tracker);
+    chat_busy(true);
+    show("inspect-edit",false);
+    set_value("request","");
+    class("agent-stage","error",false);
+    append_styled("answer","You   /   "+mode+"\n","user");
+    append_output("answer",question+"\n");
+    if source!="" { append_styled("answer",source+"\n","event"); }
+    append_styled("answer","\n"+title+"\n","author");
+    let now = time.monotonic_ms();
+    chat.flow = start_progress(now,provider);
+    if agent {
+        let when = if is_some(tracker.watch) { "Watching" } else { "Will compare" };
+        append_styled("answer",f"{when} {list_len(shared)} source files\n","event");
+    }
+    status(provider+" started   ·   "+mode);
+    s.chat = chat;
+    ok(s)
+}
+
+fn apply_revision(mut Studio s, bool inspect_first) -> result<Studio> {
+    if list_len(s.chat.shared)!=1 || list_len(s.chat.changes)!=1 { return ok(s); }
+    let source = s.chat.shared[0];
+    let mut edit = s.chat.changes[0];
+    let total = list_len(edit.edits);
+    let id = "doc:"+source.name;
+    if is_none(document_index(s.editor,source.name)) || value(id)!=source.original {
+        return err("The original buffer changed or closed. Ask for a fresh proposal.");
+    }
+    if inspect_first {
+        let (action,selected) = choose_edits("Review changes to "+source.name,
+            "Apply the checked changes to this tab. Ctrl+Z undoes them together. Save separately with Ctrl+S.",
+            edit.comparisons);
+        if action=="secondary" {
+            s.chat.changes = [];
+            show("inspect-edit",false);
+            append_styled("answer","Discarded the suggestion for "+source.name+".\n\n","event");
+        }
+        if action!="primary" { return ok(s); }
+        edit = selected_edits(source.original,edit,selected)?;
+    }
+    if inspect_first { s.editor = activate_file(s.editor,source.name); }
+    replace_range(id,0,text.char_count(source.original),edit.updated);
+    select_range(id,edit.offset,edit.offset);
+    s.chat.changes = [];
+    show("inspect-edit",false);
+    let applied = if total>1 { f"Applied {list_len(edit.edits)} of {total}" } else { "Applied" };
+    append_styled("answer",applied+" to "+source.name+"   ·   Ctrl+Z to undo\n\n","change");
+    status("Applied to "+source.name+"   ·   Review before saving");
+    ok(s)
+}
+
+fn inspect_disk(mut Studio s) -> result<Studio> {
+    let files = s.chat.disk;
+    if list_len(files)==0 { return ok(s); }
+    let mut items = list<(text,text)>();
+    for file in files { push(items,(file.name,file.operation+" on disk during the request")); }
+    let some(i) = pick("Changes on disk",items) else { return ok(s); };
+    let change = files[i];
+    let removed = change.operation=="Removed";
+    let accept = if removed { "Close" } else { "Open file" };
+    let restore = if change.operation=="Modified" { "Restore to editor" } else { "" };
+    let action = inspect_patch(change.name,change.operation+" on disk during the request. Other programs can also edit this file. "+
+        "Restoring a previous version affects only the open buffer.",change_preview(change),accept,restore);
+    if action=="secondary" && restore!="" {
+        return restore_version(s,change);
+    }
+    if action=="primary" && !removed {
+        s.editor = open_document(s.editor,change.name)?;
+    }
+    ok(s)
+}
+
+fn restore_version(mut Studio s, DiskChange change) -> result<Studio> {
+    let w = s.editor;
+    let id = "doc:"+change.name;
+    if change.operation!="Modified" ||
+        editor_text(read_document(w.project.root,change.name)?)!=change.after ||
+        is_some(document_index(w,change.name)) && (modified(id) || value(id)!=change.after) {
+        return err("This file has changed again. Kept the newer version.");
+    }
+    s.editor = open_document(w,change.name)?;
+    replace_range(id,0,text.char_count(change.after),change.before);
+    select_range(id,0,0);
+    status("Earlier version in "+change.name+"   ·   Ctrl+Z undoes   ·   Ctrl+S saves");
+    ok(s)
+}
+
+fn chat_command(text id) -> bool {
+    list_contains(["send-agent","cancel-agent","copy-answer","copy-code","submit","assistant-tab","agent-status",
+        "provider","models","effort","agent-mode","approval","include-notes","quick-source","add-context","edit-target",
+        "templates","retry-agent","new-chat","inspect-edit","preview-agent","focus-chat","quick-edit"],id)
+        || text.starts_with(id,"remove-context:") || text.starts_with(id,"attach-note:") || text.starts_with(id,"fix-issue:")
+}
+
+fn chat_action(mut Studio s, text action) -> result<Studio> {
+    if action=="cancel-agent" && s.chat.job!=0 {
+        stop_job(s.chat.job);
+        return ok(finish_chat(s,"cancel",time.monotonic_ms()));
+    }
+    if list_contains(["focus-chat","agent-status","assistant-tab","quick-source","add-context"],action) {
+        s.editor = open_side(s.editor,"assistant");
+        focus("request");
+    }
+    if action=="templates" {
+        if let some(template) = prompt_library() { set_value("request",template); focus("request"); }
+    }
+    if action=="inspect-edit" && s.chat.job!=0 { return ok(inspect_live(s)); }
+    if s.chat.job!=0 {
+        if list_contains(["quick-edit","quick-source","submit","add-context","send-agent"],action)
+            || text.starts_with(action,"fix-issue:") || text.starts_with(action,"attach-note:") {
+            status("Finish or stop the active request before sending or changing its context.");
+        }
+        return ok(s);
+    }
+    if action=="quick-edit" || text.starts_with(action,"fix-issue:") {
+        if let some(raw) = text.strip_prefix(action,"fix-issue:") {
+            let i = parse_int(raw)?;
+            if i>=list_len(s.server.diagnostics) { return err("That diagnostic has been resolved."); }
+            let issue = s.server.diagnostics[i];
+            s.editor = jump_to(s.editor,issue)?;
+            s.chat = add_reference(s.chat,Reference("diagnostic",issue.file+f" L{issue.span.start.line+1}",issue_context([issue])))?;
+            if text.trim(value("request"))=="" { set_value("request","Fix the attached compiler diagnostic."); }
+        } else {
+            let item = source_reference(s.editor)?;
+            if item.kind=="selection" { s.chat = add_reference(s.chat,item)?; }
+        }
+        set_value("agent-mode","1");
+        set_value("include-notes","0");
+        s.editor = open_side(s.editor,"assistant");
+        focus("request");
+    }
+    if let some(raw) = text.strip_prefix(action,"attach-note:") {
+        let number = parse_int(raw)?;
+        if let some(history) = s.book.selected {
+            for note in history.notes {
+                if note.id!=number || note.resolved { continue; }
+                s.chat = add_reference(s.chat,note_reference(note))?;
+                set_value("include-notes","0");
+                s.editor = open_side(s.editor,"assistant");
+                focus("request");
+            }
+        }
+    }
+    if action=="new-chat" { s.chat = reset_chat(s.chat); focus("request"); }
+    if action=="provider" { s.models = provider_changed(s.models,value("provider")); }
+    if action=="models" { s.models = discover_models(s.models); }
+    if action=="effort" {
+        let before = effort_level(s.models,value("provider"));
+        s.models = choose_effort(stop_discovery(s.models));
+        if before!=effort_level(s.models,value("provider")) { s.chat.grant=[]; }
+        focus("request");
+    }
+    // GTK queues one notification for each change, including programmatic
+    // ones. Consume the current pair once, even if both menus changed.
+    if (action=="provider" || action=="agent-mode") &&
+        (s.chat.provider!=value("provider") || s.chat.mode!=value("agent-mode")) {
+        s.chat.provider = value("provider");
+        s.chat.mode = value("agent-mode");
+        s.chat.approval = "Preview first";
+        s.chat.grant = [];
+        set_approvals();
+    }
+    if action=="approval" && s.chat.approval!=value("approval") {
+        s.chat.approval = value("approval");
+        s.chat.grant = [];
+        mode_detail();
+    }
+    if action=="retry-agent" && list_len(s.chat.question)>0 {
+        set_value("request",s.chat.question[0]);
+        focus("request");
+    }
+    if action=="quick-source" { s.chat = add_reference(s.chat,source_reference(s.editor)?)?; }
+    if action=="edit-target" && s.editor.file!="" { s.editor = set_page(s.editor,"code"); }
+    if action=="add-context" {
+        s = attach_references(s)?;
+        focus("request");
+    }
+    if let some(raw) = text.strip_prefix(action,"remove-context:") {
+        let mut refs = s.chat.refs;
+        let i = parse_int(raw)?;
+        if i<list_len(refs) { let _ = list_remove(refs,i); }
+        s.chat.refs = refs;
+        s.chat.grant = [];
+    }
+    if action=="inspect-edit" {
+        if list_len(s.chat.disk)>0 { return inspect_disk(s); }
+        return apply_revision(s,true);
+    }
+    if action=="copy-answer" {
+        copy_text(text_join(s.chat.flow.response,""));
+        status("Response copied");
+    }
+    if action=="copy-code" {
+        let blocks = reply_view(text_join(s.chat.flow.response,"")).snippets;
+        if list_len(blocks)==0 { return err("This response has no complete code block."); }
+        let mut selected = 0;
+        if list_len(blocks)>1 {
+            let mut choices = list<(text,text)>();
+            for i,part in blocks { push(choices,(f"{i+1}   ·   "+part.language,brief(part.code))); }
+            let some(index) = pick("Copy code",choices) else { return ok(s); };
+            selected = index;
+        }
+        copy_text(blocks[selected].code);
+        status("Code copied");
+    }
+    if action=="send-agent" || action=="preview-agent" || action=="submit" && s.editor.side=="assistant" {
+        if action!="preview-agent" && list_len(s.chat.changes)>0 && is_none(prompt(
+            "Replace proposal","Discard the unapplied suggestion and ask again?","Continue",none())) {
+            return ok(s);
+        }
+        s.models = stop_discovery(s.models);
+        return ask(s,action=="preview-agent");
+    }
+    render_references(s);
+    ok(s)
+}

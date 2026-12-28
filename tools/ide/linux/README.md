@@ -1,0 +1,19 @@
+# Linux Studio adapter
+
+[main.rv](main.rv) hosts the module emitted from the ordinary RustV sources in
+[Studio](../README.md). The adapter uses the [native RustV dialect](../../../docs/native-projects.md#build-a-native-rustv-program).
+The build supplies `RUSTV_IDE_MODULE` and embeds the module at compile time.
+
+[gtk.rv](gtk.rv) declares the GTK 3 and GtkSourceView 4 interfaces.
+[widgets.rv](widgets.rv) and [editor.rv](editor.rv) retain controls by ID
+and queue application events. [jobs.rv](jobs.rv) moves pipe I/O off the
+main thread and keeps each child in a separate process group.
+
+[display.rv](display.rv) gets the mapped window from a private X server
+and forwards scaled keyboard and pointer input. It loads XTEST only for
+a desktop preview. [web.rv](web.rv) handles a per-run WebKitGTK view
+and its snapshot callback. [surface.rv](surface.rv) shares Cairo drawing,
+PNG conversion and screenshot coordinates between views.
+
+Run `make check-ide-desktop` at the repository root. This uses a temporary
+display and projects, including a second display for the game preview.

@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A proposal can touch only the explicitly shared buffer. The provider
+// cannot choose a file path or a command, even through the JSON response.
+use std json;
+use std text;
+
+json struct Change(text before, text after);
+json struct Proposal(text summary, list<Change> edits);
+struct Revision(text summary, text updated, list<text> comparisons, int offset, list<Change> edits);
+
+fn proposal_request() -> text {
+    "\nReturn only a JSON object with a short summary and up to 16 exact replacements for the shared buffer. "+
+    "Use this shape: {\"summary\":\"...\",\"edits\":[{\"before\":\"...\",\"after\":\"...\"}]}. "+
+    "Each before text must be nonempty and match once in the original buffer. "+
+    "Use disjoint matches in file order. Preserve indentation and newlines. Do not write files.\n"
+}
+
+fn revision(text original, text answer) -> result<Revision> {
+    let mut raw = text.trim(answer);
+    if let some(body) = text.strip_prefix(raw,"```json") {
+        raw = text.trim(option_ok_or(text.strip_suffix(body,"```"),"Incomplete JSON.")?);
+    }
+    let changes: Proposal = json.decode(raw)?;
+    validate_edits(original,changes)
+}
+
+fn selected_edits(text original, Revision proposed, list<int> selected) -> result<Revision> {
+    let mut edits = list<Change>();
+    for i in selected {
+        if i>=list_len(proposed.edits) { return err("Unknown edit."); }
+        push(edits,proposed.edits[i]);
+    }
+    if list_len(edits)==0 { return err("Select a change to apply."); }
+    validate_edits(original,Proposal(proposed.summary,edits))
+}
+
+fn validate_edits(text original, Proposal changes) -> result<Revision> {
+    if list_len(changes.edits)==0 || list_len(changes.edits)>16 { return err("Expected 1 to 16 replacements."); }
+    let mut updated = "";
+    let mut comparisons = list<text>();
+    let mut start = 0;
+    let mut cursor = 0;
+    for index,edit in changes.edits {
+        let before = edit.before;
+        if before=="" || before==edit.after || text_contains(edit.after,"\0") { return err("Invalid replacement."); }
+        let at = option_ok_or(text.find(original,before),"A replacement does not match the original.")?;
+        if at<cursor || text.rfind(original,before)!=some(at) { return err("Replacements overlap or are ambiguous."); }
+        if index==0 { start = text.char_count(original[0..at]); }
+        text_append(updated,original[cursor..at]+edit.after);
+        cursor = at+text.byte_len(before);
+        let line = list_len(text_split(original[0..at],"\n"));
+        push(comparisons,f"@@  Line {line}\n− "+text_replace(before,"\n","\n− ")+
+            "\n+ "+text_replace(edit.after,"\n","\n+ "));
+    }
+    text_append(updated,original[cursor..text.byte_len(original)]);
+    if text.byte_len(updated)>SOURCE_LIMIT || updated==original { return err("No usable change to apply."); }
+    ok(Revision(changes.summary,updated,comparisons,start,changes.edits))
+}

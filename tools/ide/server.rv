@@ -1,0 +1,218 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One compiler language server per project. Closing a tab drops its
+// overlay. A reply to a previous revision never replaces the current text.
+use std fs;
+use std json;
+use std text;
+use std time;
+
+struct Tracked(text name, int version, int due);
+struct Inquiry(int id, text command, text file, int offset, list<text> snapshot);
+struct Service(int job, bool ready, int version, int next_check, list<Tracked> files,
+               list<Location> diagnostics, Inquiry query);
+
+fn no_query() -> Inquiry { Inquiry(0,"","",0,[]) }
+
+fn no_server() -> Service { Service(0,false,0,0,[],[],no_query()) }
+
+fn document_uri(Project p, text name) -> result<text> { file_uri(fs.join(p.root,name)) }
+
+fn render_issues(Workspace w, list<Location> issues) {
+    let count = list_len(issues);
+    set_value("issues-tab",if count!=0 { f"Problems  {count}" } else { "Problems" });
+    class("issues-tab","error",count>0);
+    if count!=0 {
+        set_value("server",if count==1 { "1 problem" } else { f"{count} problems" });
+        class("server","error",true);
+    } else {
+        set_value("server","RustV  ·  Ready");
+        class("server","error",false);
+    }
+    remove_widget("diagnostics");
+    column("issues-list","diagnostics",1,"list");
+    if count==0 { label("diagnostics","clear","No problems reported","caption"); }
+    for i,issue in issues {
+        let location = issue.file+"   "+int_text(issue.span.start.line+1)+":"+int_text(issue.span.start.character+1);
+        let message = location+"    "+text_replace(issue.name,"\n","  ");
+        let row_id = f"issue-row:{i}";
+        row("diagnostics",row_id,5);
+        button(row_id,f"issue:{i}",text.take_chars(message,84),"item","dialog-warning",message,true);
+        button(row_id,f"fix-issue:{i}","Fix","outline compact","document-edit","Prepare an assistant edit for this problem");
+    }
+    for file in w.docs {
+        if language(file.name)!="rustv" { continue; }
+        let id = "doc:"+file.name;
+        let mut ranges = list<(int,int)>();
+        let mut source = "";
+        for issue in issues {
+            if issue.file!=file.name { continue; }
+            if source=="" { source = value(id); }
+            if let ok(range) = offsets(source,issue.span) { push(ranges,range); }
+        }
+        underline(id,ranges);
+    }
+}
+
+fn stop_server(Service server) {
+    if server.job!=0 { stop_job(server.job); }
+}
+
+fn init_service(path driver, Project p) -> result<Service> {
+    let uri = json.encode_record(file_uri(p.root)?)?;
+    let params = "{\"capabilities\":{},\"rootUri\":"+uri+"}";
+    let id = start_job(driver,["lsp","--stdio"],p.root,[],"rpc",lsp_message("initialize",params,1))?;
+    ok(Service(id,false,1,0,[],[],no_query()))
+}
+
+fn restart_service(mut Studio s) -> Studio {
+    stop_server(s.server);
+    s.server = no_server();
+    render_issues(s.editor,[]);
+    if s.editor.project.target=="" {
+        set_value("server","RustV  0.1.0-dev");
+        return s;
+    }
+    match init_service(s.driver,s.editor.project) {
+        ok(next) { s.server = next; set_value("server","Starting language server…"); }
+        err(why) { log_line(why); set_value("server","Language server offline"); }
+    }
+    s
+}
+
+fn track_index(Service lsp, text name) -> option<int> {
+    for i,doc in lsp.files { if doc.name==name { return some(i); } }
+    none()
+}
+
+fn due_soon(mut Service lsp, int at) -> Service {
+    if lsp.next_check==0 || at<lsp.next_check { lsp.next_check = at; }
+    lsp
+}
+
+fn schedule(mut Service lsp, text action, text data) -> Service {
+    if lsp.job==0 { return lsp; }
+    let now = time.monotonic_ms();
+    if action=="changed" {
+        let some(name) = text.strip_prefix(data,"doc:") else { return lsp; };
+        if language(name)!="rustv" { return lsp; }
+        if let some(i) = track_index(lsp,name) {
+            lsp.files[i].due = now+220;
+            return due_soon(lsp,now+220);
+        }
+    }
+    return due_soon(lsp,now);
+}
+
+fn sync_overlays(mut Service lsp, Workspace w, int now, bool flush) -> result<Service> {
+    let mut retained = list<Tracked>();
+    lsp.next_check = 0;
+    for doc in lsp.files {
+        let uri = document_uri(w.project,doc.name)?;
+        if is_none(document_index(w,doc.name)) {
+            let params = "{\"textDocument\":"+text_document_id(uri)?+"}";
+            job_write(lsp.job,lsp_message("textDocument/didClose",params),false)?;
+        } else if doc.due!=0 && (now>=doc.due || flush) {
+            lsp.version+=1;
+            job_write(lsp.job,change_packet(uri,lsp.version,value("doc:"+doc.name))?,false)?;
+            push(retained,Tracked(doc.name,lsp.version,0));
+        } else {
+            push(retained,doc);
+            if doc.due!=0 { lsp = due_soon(lsp,doc.due); }
+        }
+    }
+    lsp.files = retained;
+    for doc in w.docs {
+        if language(doc.name)!="rustv" || is_some(track_index(lsp,doc.name)) { continue; }
+        let uri = document_uri(w.project,doc.name)?;
+        lsp.version+=1;
+        job_write(lsp.job,open_packet(uri,lsp.version,value("doc:"+doc.name))?,false)?;
+        push(lsp.files,Tracked(doc.name,lsp.version,0));
+    }
+    ok(lsp)
+}
+
+fn diagnostics(mut Studio s, json.Value packet) -> result<Studio> {
+    let some(uri) = jtext(packet,"/params/uri") else { return ok(s); };
+    let some(name) = member_from_uri(s.editor.project,uri) else { return ok(s); };
+    if let some(version) = jint(packet,"/params/version") {
+        let some(i) = track_index(s.server,name) else { return ok(s); };
+        let doc = s.server.files[i];
+        if version!=doc.version || doc.due!=0 { return ok(s); }
+    }
+    let mut issues = list<Location>();
+    for old in s.server.diagnostics { if old.file!=name { push(issues,old); } }
+    let some(items) = json.pointer(packet,"/params/diagnostics") else { return ok(s); };
+    for item in json.array(items)? {
+        let some(description) = jtext(item,"/message") else { continue; };
+        let some(raw) = json.get(item,"range") else { continue; };
+        let span: Span = json.from_value(raw)?;
+        if list_len(issues)>=200 { break; }
+        push(issues,Location(description,name,span));
+    }
+    s.server.diagnostics = issues;
+    render_issues(s.editor,issues);
+    ok(s)
+}
+
+fn server_message(mut Studio s, text raw) -> result<Studio> {
+    let packet = json.parse(raw)?;
+    if jtext(packet,"/method")==some("textDocument/publishDiagnostics") { return diagnostics(s,packet); }
+    let some(id) = jint(packet,"/id") else { return ok(s); };
+    if id==1 {
+        if let some(why) = jtext(packet,"/error/message") { return err(why); }
+        job_write(s.server.job,lsp_message("initialized","{}"),false)?;
+        s.server.ready = true;
+        s.server.next_check = time.monotonic_ms();
+        set_value("server","RustV  ·  Ready");
+        return ok(s);
+    }
+    if id!=s.server.query.id || is_some(s.book.draft) { return ok(s); }
+    let request = s.server.query;
+    s.server.query = no_query();
+    if let some(why) = jtext(packet,"/error/message") { status(why,true); return ok(s); }
+    if let some(data) = json.get(packet,"result") {
+        if request.command=="attach-symbol" {
+            match attach_declarations(s,request,data) {
+                ok(updated) { return ok(updated); }
+                err(why) { status(why,true); return ok(s); }
+            }
+        }
+        match feature_reply(s.editor,request,data) {
+            ok(w) { s.editor = w; s.server = due_soon(s.server,time.monotonic_ms()); }
+            err(why) { status(why,true); }
+        }
+    }
+    ok(s)
+}
+
+fn offline(mut Studio s, text why) -> Studio {
+    stop_server(s.server);
+    s.server = no_server();
+    render_issues(s.editor,[]);
+    set_value("server","Language server offline");
+    log_line("Language server   "+why);
+    s
+}
+
+fn service_events(mut Studio s, int now) -> Studio {
+    if s.server.job==0 { return s; }
+    if s.server.ready && s.server.next_check!=0 && now>=s.server.next_check {
+        match sync_overlays(s.server,s.editor,now,false) {
+            ok(lsp) { s.server=lsp; }
+            err(why) { return offline(s,why); }
+        }
+    }
+    for _ in 0..8 {
+        let (kind,data) = job_event(s.server.job);
+        if kind=="" { break; }
+        if kind=="err" { append_output("logs",data); }
+        if kind=="exit" { return offline(s,"Process exited with "+data); }
+        if kind=="out" {
+            match server_message(s,data) {
+                ok(next) { s=next; }
+                err(why) { return offline(s,why); }
+            }
+        }
+    }
+    s
+}

@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std json;
+use std test;
+use std text;
+
+fn test_declaration_context() -> result<unit> {
+    let symbols = json.parse("[{\"name\":\"spin\",\"range\":{\"start\":{\"line\":3}},"+
+        "\"detail\":\"fn spin(f32 angle) -> f32\"},{\"name\":\"bad\"}]")?;
+    let refs = declaration_references("src/main.rv",symbols)?;
+    test.equal(list_len(refs),1);
+    test.equal(refs[0].kind,"declaration");
+    test.equal(refs[0].name,"src/main.rv L4   spin");
+    test.equal(refs[0].body,"fn spin(f32 angle) -> f32");
+    let renamed = [Reference("declaration",refs[0].name,"fn spin(f32 delta) -> f32")];
+    let before = context_scope("Codex","","Ask","Auto send","",refs,[],false,true);
+    test.expect(before!=context_scope("Codex","","Ask","Auto send","",renamed,[],false,true),
+        "declaration snapshot must renew approval");
+    ok(())
+}
+
+fn test_scope_and_history() -> result<unit> {
+    let refs = [Reference("file","main.rv","fn main() {}")];
+    let grant = context_scope("Codex","model","Edit","Auto apply","main.rv",refs,[],false,true);
+    test.equal(grant,context_scope("Codex","model","Edit","Auto apply","main.rv",
+        [Reference("file","main.rv","// updated")],[],false,true));
+    for other in [
+        context_scope("Codex","model","Edit","Auto apply","main.rv",refs,[],false,true,"low"),
+        context_scope("Claude","model","Edit","Auto apply","main.rv",refs,[],false,true),
+        context_scope("Codex","other","Edit","Auto apply","main.rv",refs,[],false,true),
+        context_scope("Codex","model","Edit","Auto apply","a.rv",refs,[],false,true),
+        context_scope("Codex","model","Ask","Auto send","",refs,[],false,true),
+        context_scope("Codex","model","Agent","Auto review","",refs,[],false,true),
+        context_scope("Codex","model","Edit","Auto apply","main.rv",[],[],false,true),
+        context_scope("Codex","model","Edit","Auto apply","main.rv",refs,[],false,false)] {
+        test.expect(other!=grant,"scope changed");
+    }
+    let history = [Exchange("Codex","m","first","one"),Exchange("Codex","m","next","two")];
+    test.equal(follow_up(history,"Claude","m"),"");
+    test.equal(follow_up(history,"Codex","other"),"");
+    let prompt = context_prompt("request",refs,follow_up(history,"Codex","m"))?;
+    test.expect(text_contains(prompt,"main.rv") && text_contains(prompt,"one") && text_contains(prompt,"two"),"context");
+    ok(())
+}
+
+fn test_review_references() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let store = review_root(tmp.path)?;
+    let first = start_run(store,"Sample","Desktop","rustv run",[])?;
+    let other = start_run(store,"Sample","Desktop","rustv run",[])?;
+    let shot = sample_capture(0xfba570ff)?;
+    let a = save_note(store,first.id,shot,"Earlier background.")?;
+    let b = save_note(store,other.id,shot,"New background.")?;
+    let _ = save_note(store,other.id,shot,"Unrelated.")?;
+    let pins = [note_reference(a),note_reference(b)];
+    let selected = selected_reviews(store,0,pins)?;
+    test.equal(list_len(selected),2);
+    let prompt = agent_prompt("Compare these backgrounds",selected,"","",true)?;
+    test.expect(text_contains(prompt,"Earlier background.") && text_contains(prompt,"New background.")
+        && !text_contains(prompt,"Unrelated."),"only named notes");
+    let cmd = assistant_job("Codex","",prompt,store,selected,true,path("test"),none(),true,true)?;
+    for name in [".rustv/studio/run-1/note-1/screen.png",".rustv/studio/run-2/note-1/screen.png",
+        "--json","--approve-for-me"] { test.expect(list_contains(cmd.arguments,name),"agent flag or image"); }
+    test.expect(!list_contains(cmd.arguments,"--sandbox"),"exclusive approval flags");
+    let regular = assistant_job("Codex","",prompt,store,selected,false,path("test"),none(),true)?;
+    test.expect(list_contains(regular.arguments,"workspace-write") && !list_contains(regular.arguments,"--image"),"agent sandbox");
+    let cli = assistant_job("Claude","",prompt,store,selected,false,path("test"),none(),true)?;
+    test.expect(list_contains(cli.arguments,"stream-json") && !list_contains(cli.arguments,"Bash"),"Claude tools");
+    test.expect(is_err(assistant_job("Ollama","m",prompt,store,selected,false,path("test"),none(),true)),"no command agent");
+    let scope = context_scope("Codex","","Ask","Auto send","",[],selected,true,false);
+    test.expect(scope!=context_scope("Codex","","Ask","Auto send","",[],selected,false,false),"image scope");
+    test.equal(list_len(selected_reviews(store,other.id,pins)?[0].notes),2);
+    resolve_note(store,other.id,b.id,true)?;
+    test.expect(is_err(selected_reviews(store,0,pins)),"resolved pin");
+    ok(())
+}
+
+fn test_agent_disk_review() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let root = tmp.path;
+    let file = fs.join(root,"main.rv");
+    fs.replace_text(file,"// header\r\n// original\r\n// end\r\n")?;
+    fs.replace_text(fs.join(root,"before.rv"),"// here")?;
+    let p = project(root)?;
+    let before = baseline(p);
+    fs.replace_text(file,"// header\n// modified\n// end\n")?;
+    fs.replace_text(fs.join(root,"added.css"),"body {}")?;
+    let after = disk_changes(p,before,["main.rv","added.css"]);
+    test.equal(list_len(after),3);
+    let mut operations = list<text>();
+    for item in after {
+        push(operations,item.operation);
+        let preview = change_preview(item);
+        if item.name=="main.rv" {
+            test.expect(text_contains(preview,"− // original") && text_contains(preview,"+ // modified"),"disk diff");
+        }
+    }
+    for op in ["Modified","Added","Removed"] { test.expect(list_contains(operations,op),op); }
+    ok(())
+}
+
+fn test_diff_ranges() {
+    let inputs = [list<text>(),["a"],["a","b"],["","a","a"],["a","b","a","c","e"],
+        ["a","c","a","d","e"],["b","c","a","c","d","e"],["🌗","a","b","a","🌗","e"]];
+    for before in inputs {
+        for after in inputs {
+            let mut cursor = 0;
+            let mut lines = list<text>();
+            for h in diff_ranges(before,after) {
+                for i in cursor..h.start { push(lines,before[i]); }
+                for i in h.first..h.last { push(lines,after[i]); }
+                cursor=h.end;
+            }
+            for i in cursor..list_len(before) { push(lines,before[i]); }
+            test.equal(lines,after);
+        }
+    }
+    let preview = change_preview(DiskChange("x.rv","Modified","x\nsame\nother\nz","X\nnew\nsame\nother\nZ"));
+    test.expect(text_contains(preview,"Line 4 → 5") && !text_contains(preview,"− same") &&
+        !text_contains(preview,"+ other"),"preserve lines between independent changes");
+}

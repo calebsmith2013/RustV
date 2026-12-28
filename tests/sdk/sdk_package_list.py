@@ -324,6 +324,10 @@ class PackageList(unittest.TestCase):
 
             manifest(RELEASE)
             self.assertEqual(inspect_kit(kit, target), version)
+            with self.assertRaisesRegex(ValueError, "rustv-ide"):
+                inspect_kit(kit, target, studio=True)
+            (kit / "rustv-ide").touch()
+            self.assertEqual(inspect_kit(kit, target, studio=True), version)
             manifest(RELEASE, data=False)
             with self.assertRaisesRegex(ValueError, "--data-libs"):
                 inspect_kit(kit, target)

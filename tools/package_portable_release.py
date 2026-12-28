@@ -26,7 +26,7 @@ def sha256(path):
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
-def inspect_kit(kit, target):
+def inspect_kit(kit, target, *, studio=False):
     version = (ROOT / "VERSION").read_text().strip()
     fields = (kit / "sdk.version").read_text().splitlines()
     if not {"portable", f"host: {target}", f"target: {target}"} <= set(fields):
@@ -46,6 +46,8 @@ def inspect_kit(kit, target):
     if expected:
         raise ValueError(f"missing libraries {sorted(expected)}")
     suffix = ".exe" if "-windows-" in target else ""
+    if studio and not (kit / "rustv-ide").is_file():
+        raise ValueError("missing rustv-ide, run make stage-ide STUDIO_KIT=<kit>")
     for exe in ("rustv0", "rustv1", "rustv", "rustv-import", "toolchain/rust/bin/rustc",
                 "toolchain/rust/bin/rustdoc", "toolchain/rust/bin/cargo"):
         if not (kit / (exe + suffix)).is_file():
@@ -86,7 +88,7 @@ def add_notices(stage, workspaces=("stdlib", "tools/rust-import")):
             (notices / (name + ".txt")).write_bytes(content)
 
 
-def extras(stage, manual, version, windows):
+def extras(stage, manual, version, windows, studio=False):
     with zipfile.ZipFile(manual) as archive:
         seen = set()
         for item in archive.infolist():
@@ -108,13 +110,17 @@ def extras(stage, manual, version, windows):
         raise ValueError(f"expected the offline manual for RustV {version}")
     add_notices(stage)
     binary = ".\\rustv.exe" if windows else "./rustv"
+    editor = """Open RustV Studio with ./rustv ide or ./rustv ide PROJECT.
+See the Studio guide for GTK, WebKitGTK and Xvfb requirements.
+
+""" if studio else ""
     (stage / "hello.rv").write_text('fn main() { print("Hello, RustV!"); }\n', encoding="utf-8")
     (stage / "README.txt").write_text(f"""RustV {version}
 
 Open site/index.html for the offline playground and language reference.
 Open site/read/index.html for the printable manual.
 
-From this folder, use a terminal with a system C linker to run a program.
+{editor}From this folder, use a terminal with a system C linker to run a program.
 
     {binary} --version
     {binary} run hello.rv
@@ -149,11 +155,14 @@ Source archives and SOURCE-MANIFEST.json accompany the RustV v{version} release.
 
 
 def package(kit, manual, target, output):
-    version = inspect_kit(kit, target)
+    # The language-only and component builders also use inspect_kit.
+    # Only the complete Linux distribution promises a desktop editor.
+    studio = "-linux-" in target
+    version = inspect_kit(kit, target, studio=studio)
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output) as scratch:
         stage = Path(scratch)
-        extras(stage, manual, version, "-windows-" in target)
+        extras(stage, manual, version, "-windows-" in target, studio)
         archive_kit(kit, stage, target, output)
 
 

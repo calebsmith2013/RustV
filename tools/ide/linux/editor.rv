@@ -1,0 +1,445 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Text controls use character offsets. The LSP client converts to UTF-16.
+use crate::gtk::*;
+use crate::widgets::{connect,event_id,lookup,send,styled,widget};
+use rustv_std::RvList;
+
+pub unsafe fn configure(&str directory) {
+    let folder = c(directory);
+    unsafe {
+        let manager = gtk_source_language_manager_get_default();
+        let mut paths = vec![folder.as_ptr()];
+        let mut at = gtk_source_language_manager_get_search_path(manager);
+        // The manager frees its old strings when replacing the search path.
+        let mut owned = Vec::new();
+        while !at.is_null() && !(*at).is_null() {
+            owned.push(c(&string(*at)));
+            at = at.add(1);
+        }
+        paths.extend(owned.iter().map(|p| p.as_ptr()));
+        paths.push(std::ptr::null());
+        gtk_source_language_manager_set_search_path(manager,paths.as_ptr());
+        gtk_source_style_scheme_manager_append_search_path(
+            gtk_source_style_scheme_manager_get_default(),folder.as_ptr());
+    }
+}
+
+unsafe extern "C" fn changed(Obj _buffer, Obj data) {
+    send("changed",unsafe { event_id(data) });
+}
+
+pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
+    unsafe {
+        let w = if kind=="source" {
+            let buffer = gtk_source_buffer_new(NIL);
+            gtk_text_buffer_create_tag(buffer,c"problem".as_ptr(),c"underline".as_ptr(),4i32,NIL);
+            let syntax = gtk_source_language_manager_get_language(
+                gtk_source_language_manager_get_default(),c(language).as_ptr());
+            if !syntax.is_null() { gtk_source_buffer_set_language(buffer,syntax); }
+            let theme = gtk_source_style_scheme_manager_get_scheme(
+                gtk_source_style_scheme_manager_get_default(),c"studio".as_ptr());
+            if !theme.is_null() { gtk_source_buffer_set_style_scheme(buffer,theme); }
+            let view = gtk_source_view_new_with_buffer(buffer);
+            gtk_source_view_set_show_line_numbers(view,1);
+            gtk_source_view_set_highlight_current_line(view,1);
+            gtk_source_view_set_tab_width(view,4);
+            gtk_source_view_set_auto_indent(view,1);
+            gtk_source_view_set_insert_spaces_instead_of_tabs(view,(language!="form").into());
+            gtk_source_view_set_smart_home_end(view,1);
+            connect(buffer,c"changed",changed as *const (),id);
+            g_object_unref(buffer);
+            view
+        } else {
+            let view = gtk_text_view_new();
+            gtk_text_view_set_wrap_mode(view,3);
+            if kind=="output" {
+                gtk_text_view_set_editable(view,0);
+                gtk_text_view_set_cursor_visible(view,0);
+                let buffer = gtk_text_view_get_buffer(view);
+                for (name,color,weight) in [("user","#b4caff",600),("author","#67e3c1",700),
+                    ("event","#98a8c2",400),("tool","#99c0ed",500),("problem","#ff98a5",500),
+                    ("change","#ffb58b",600),("title","#f0f4fa",700)] {
+                    gtk_text_buffer_create_tag(buffer,c(name).as_ptr(),
+                        c"foreground".as_ptr(),c(color).as_ptr(),c"weight".as_ptr(),weight,NIL);
+                }
+                gtk_text_buffer_create_tag(buffer,c"snippet".as_ptr(),c"family".as_ptr(),
+                    c"monospace".as_ptr(),c"background".as_ptr(),c"#202937".as_ptr(),NIL);
+                for (style,ink,paper) in [("remove","#ffb6b9","#39212d"),("insert","#a0efd2","#16362f"),
+                    ("location","#b1d4ff","#233247")] {
+                    gtk_text_buffer_create_tag(buffer,c(style).as_ptr(),c"foreground".as_ptr(),c(ink).as_ptr(),
+                        c"paragraph-background".as_ptr(),c(paper).as_ptr(),NIL);
+                }
+            }
+            view
+        };
+        gtk_text_view_set_left_margin(w,12);
+        gtk_text_view_set_right_margin(w,12);
+        gtk_text_view_set_top_margin(w,10);
+        gtk_text_view_set_bottom_margin(w,10);
+        w
+    }
+}
+
+fn view_for(&str id) -> Obj {
+    let node = lookup(id).expect("missing text view");
+    assert!(matches!(node.kind.as_str(),"output"|"memo"|"source"));
+    node.widget
+}
+
+pub unsafe fn fill(Obj view, &str kind, &str value) {
+    unsafe {
+        let buffer = gtk_text_view_get_buffer(view);
+        if kind=="source" { gtk_source_buffer_begin_not_undoable_action(buffer); }
+        gtk_text_buffer_set_text(buffer,c(value).as_ptr(),-1);
+        if kind=="source" { gtk_source_buffer_end_not_undoable_action(buffer); }
+        gtk_text_buffer_set_modified(buffer,0);
+        let mut point = Iter::default();
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut point,0);
+        gtk_text_buffer_place_cursor(buffer,&point);
+    }
+}
+
+pub unsafe fn contents(Obj view) -> text {
+    let (mut a,mut b) = (Iter::default(),Iter::default());
+    unsafe {
+        let buffer = gtk_text_view_get_buffer(view);
+        gtk_text_buffer_get_bounds(buffer,&mut a,&mut b);
+        take(gtk_text_buffer_get_text(buffer,&a,&b,1))
+    }
+}
+
+pub async fn rv_set_diff(text id, text details) {
+    let view = view_for(&id);
+    unsafe {
+        fill(view,"output",&details);
+        highlight_diff(view,&details);
+    }
+}
+
+pub unsafe fn highlight_diff(Obj view, &str details) {
+    unsafe {
+        let buffer = gtk_text_view_get_buffer(view);
+        let (mut a,mut b) = (Iter::default(),Iter::default());
+        let mut offset = 0;
+        for line in details.split_inclusive('\n') {
+            let start = offset;
+            offset += line.chars().count() as i32;
+            let tag = if line.starts_with("− ") { c"remove" } else if line.starts_with("+ ") { c"insert" }
+                else if line.starts_with("@@") { c"location" } else { continue; };
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut a,start);
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut b,offset);
+            gtk_text_buffer_apply_tag_by_name(buffer,tag.as_ptr(),&a,&b);
+        }
+    }
+}
+
+pub async fn rv_modified(text id) -> bool {
+    unsafe { gtk_text_buffer_get_modified(gtk_text_view_get_buffer(view_for(&id)))!=0 }
+}
+
+pub async fn rv_mark_saved(text id) {
+    unsafe { gtk_text_buffer_set_modified(gtk_text_view_get_buffer(view_for(&id)),0); }
+}
+
+pub async fn rv_cursor(text id) -> (int,int,int) {
+    let mut iter = Iter::default();
+    unsafe {
+        let buffer = gtk_text_view_get_buffer(view_for(&id));
+        gtk_text_buffer_get_iter_at_mark(buffer,&mut iter,gtk_text_buffer_get_insert(buffer));
+        (gtk_text_iter_get_line(&iter) as int,gtk_text_iter_get_line_offset(&iter) as int,
+            gtk_text_iter_get_offset(&iter) as int)
+    }
+}
+
+pub unsafe fn word_boundary(Obj view) -> bool {
+    let mut iter = Iter::default();
+    unsafe {
+        let buffer = gtk_text_view_get_buffer(view);
+        gtk_text_buffer_get_iter_at_mark(buffer,&mut iter,gtk_text_buffer_get_insert(buffer));
+        gtk_text_iter_backward_char(&mut iter)==0 ||
+            char::from_u32(gtk_text_iter_get_char(&iter)).is_some_and(char::is_whitespace)
+    }
+}
+
+pub async fn rv_selection(text id) -> (text,int,int) {
+    let (mut a,mut b) = (Iter::default(),Iter::default());
+    unsafe {
+        let buffer = gtk_text_view_get_buffer(view_for(&id));
+        if gtk_text_buffer_get_selection_bounds(buffer,&mut a,&mut b)==0 { return ("".into(),0,0); }
+        (take(gtk_text_buffer_get_text(buffer,&a,&b,1)),gtk_text_iter_get_line(&a) as int+1,
+            gtk_text_iter_get_line(&b) as int+1)
+    }
+}
+
+unsafe fn reveal(Obj view, Obj buffer) {
+    unsafe { gtk_text_view_scroll_to_mark(view,gtk_text_buffer_get_insert(buffer),0.09,0,0.0,0.0); }
+}
+
+pub async fn rv_select_range(text id, int start, int end) {
+    let view = view_for(&id);
+    let (mut a,mut b) = (Iter::default(),Iter::default());
+    unsafe {
+        let buffer = gtk_text_view_get_buffer(view);
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut a,start as i32);
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut b,end as i32);
+        gtk_text_buffer_select_range(buffer,&b,&a);
+        reveal(view,buffer);
+    }
+}
+
+pub async fn rv_replace_range(text id, int start, int end, text value) {
+    let view = view_for(&id);
+    let (mut a,mut b) = (Iter::default(),Iter::default());
+    unsafe {
+        let buffer = gtk_text_view_get_buffer(view);
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut a,start as i32);
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut b,end as i32);
+        gtk_text_buffer_begin_user_action(buffer);
+        gtk_text_buffer_delete(buffer,&mut a,&mut b);
+        gtk_text_buffer_insert(buffer,&mut a,c(&value).as_ptr(),-1);
+        gtk_text_buffer_place_cursor(buffer,&a);
+        gtk_text_buffer_end_user_action(buffer);
+        reveal(view,buffer);
+    }
+}
+
+pub async fn rv_append_output(text id, text value) {
+    append(&id,&value,"");
+}
+
+pub async fn rv_append_styled(text id, text value, text style) {
+    append(&id,&value,&style);
+}
+
+fn append(&str id, &str value, &str style) {
+    let view = view_for(id);
+    let (mut a,mut b) = (Iter::default(),Iter::default());
+    unsafe {
+        let buffer = gtk_text_view_get_buffer(view);
+        let adj = gtk_scrollable_get_vadjustment(view);
+        let follow = adj.is_null() || gtk_adjustment_get_value(adj)+gtk_adjustment_get_page_size(adj)
+            >= gtk_adjustment_get_upper(adj)-42.0;
+        let previous = gtk_text_buffer_get_char_count(buffer);
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut b,-1);
+        gtk_text_buffer_insert(buffer,&mut b,c(value).as_ptr(),-1);
+        if !style.is_empty() {
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut a,previous);
+            gtk_text_buffer_apply_tag_by_name(buffer,c(style).as_ptr(),&a,&b);
+        }
+        let size = gtk_text_buffer_get_char_count(buffer);
+        if size>262144 {
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut a,0);
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut b,size-245760);
+            gtk_text_buffer_delete(buffer,&mut a,&mut b);
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut b,-1);
+        }
+        if follow && gtk_text_buffer_get_selection_bounds(buffer,&mut a,&mut b)==0 {
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut b,-1);
+            gtk_text_buffer_place_cursor(buffer,&b);
+            reveal(view,buffer);
+        }
+    }
+}
+
+pub async fn rv_find_next(text id, text query, option<text> replace) -> bool {
+    if query.is_empty() { return false; }
+    let view = view_for(&id);
+    let (mut at,mut start,mut end) = (Iter::default(),Iter::default(),Iter::default());
+    unsafe {
+        let buffer = gtk_text_view_get_buffer(view);
+        if let some(value) = replace {
+            if gtk_text_buffer_get_selection_bounds(buffer,&mut start,&mut end)!=0 &&
+                take(gtk_text_buffer_get_text(buffer,&start,&end,1))==query {
+                gtk_text_buffer_begin_user_action(buffer);
+                gtk_text_buffer_delete(buffer,&mut start,&mut end);
+                gtk_text_buffer_insert(buffer,&mut start,c(&value).as_ptr(),-1);
+                gtk_text_buffer_place_cursor(buffer,&start);
+                gtk_text_buffer_end_user_action(buffer);
+            }
+        }
+        gtk_text_buffer_get_iter_at_mark(buffer,&mut at,gtk_text_buffer_get_insert(buffer));
+        for _ in 0..2 {
+            if gtk_text_iter_forward_search(&at,c(&query).as_ptr(),0,&mut start,&mut end,std::ptr::null())!=0 {
+                gtk_text_buffer_select_range(buffer,&end,&start);
+                reveal(view,buffer);
+                return true;
+            }
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut at,0);
+        }
+        false
+    }
+}
+
+pub async fn rv_underline(text id, RvList<(int,int)> ranges) {
+    let (mut a,mut b) = (Iter::default(),Iter::default());
+    unsafe {
+        let buffer = gtk_text_view_get_buffer(view_for(&id));
+        gtk_text_buffer_get_bounds(buffer,&mut a,&mut b);
+        gtk_text_buffer_remove_tag_by_name(buffer,c"problem".as_ptr(),&a,&b);
+        for &(start,end) in ranges.as_slice() {
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut a,start as i32);
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut b,end.max(start+1) as i32);
+            gtk_text_buffer_apply_tag_by_name(buffer,c"problem".as_ptr(),&a,&b);
+        }
+    }
+}
+
+unsafe extern "C" fn picked(Obj list, Obj row, Obj dialog) {
+    unsafe {
+        gtk_list_box_select_row(list,row);
+        gtk_dialog_response(dialog,-3);
+    }
+}
+
+// Keep the full index for searching but materialize at most 100 rows.
+// The modal owns the callbacks only for the lifetime of gtk_dialog_run.
+struct Picker {
+    Obj list,
+    RvList<(text,text)> items,
+    Vec<usize> visible,
+    Vec<Obj> boxes,
+    Vec<bool> marked,
+}
+
+// Keep choices indexed by the full set while the filter replaces rows.
+unsafe fn save_marks(&mut Picker picker) {
+    for (box_id,index) in picker.boxes.iter().zip(picker.visible.iter()) {
+        picker.marked[*index] = unsafe { gtk_toggle_button_get_active(*box_id)!=0 };
+    }
+}
+
+unsafe extern "C" fn filter_picker(Obj field, Obj state) {
+    let picker = unsafe { &mut *state.cast::<Picker>() };
+    let list = picker.list;
+    unsafe {
+        let query = string(gtk_entry_get_text(field)).to_lowercase();
+        let words: Vec<_> = query.split_whitespace().collect();
+        save_marks(picker);
+        picker.boxes.clear();
+        for _ in 0..picker.visible.len() {
+            gtk_widget_destroy(gtk_list_box_get_row_at_index(list,0));
+        }
+        picker.visible.clear();
+        for (index,(title,detail)) in picker.items.as_slice().iter().enumerate() {
+            if !words.is_empty() {
+                let haystack = format!("{title} {detail}").to_lowercase();
+                if !words.iter().all(|word|haystack.contains(*word)) { continue; }
+            }
+            picker.visible.push(index);
+            let item = gtk_box_new(1,0);
+            for (line,style) in [(title,"accent"),(detail,"caption")] {
+                let label = gtk_label_new(c(&line.replace('\n'," ")).as_ptr());
+                gtk_label_set_ellipsize(label,3);
+                gtk_label_set_xalign(label,0.0);
+                styled(label,style,true);
+                gtk_box_pack_start(item,label,0,1,1);
+            }
+            if picker.marked.is_empty() {
+                gtk_container_add(list,item);
+            } else {
+                let row = gtk_box_new(0,6);
+                let toggle = gtk_check_button_new_with_label(c"".as_ptr());
+                gtk_toggle_button_set_active(toggle,picker.marked[index].into());
+                gtk_box_pack_start(row,toggle,0,0,3);
+                gtk_box_pack_start(row,item,1,1,0);
+                gtk_container_add(list,row);
+                picker.boxes.push(toggle);
+            }
+            if picker.visible.len()>=100 { break; }
+        }
+        gtk_widget_show_all(list);
+        gtk_list_box_select_row(list,gtk_list_box_get_row_at_index(list,0));
+    }
+}
+
+unsafe extern "C" fn navigate_picker(Obj _field, Obj event, Obj state) -> i32 {
+    let picker = unsafe { &*state.cast::<Picker>() };
+    let list = picker.list;
+    let mut key = 0;
+    unsafe {
+        gdk_event_get_keyval(event,&mut key);
+        let mut modifiers = 0;
+        gdk_event_get_state(event,&mut modifiers);
+        let toggle = key==32 && modifiers&4!=0 && !picker.marked.is_empty();
+        if key!=0xff54 && key!=0xff52 && !toggle { return 0; }
+        let row = gtk_list_box_get_selected_row(list);
+        if row.is_null() { return 1; }
+        if toggle {
+            if let Some(check) = picker.boxes.get(gtk_list_box_row_get_index(row) as usize) {
+                gtk_toggle_button_set_active(*check,(gtk_toggle_button_get_active(*check)==0).into());
+            }
+            return 1;
+        }
+        let next = gtk_list_box_row_get_index(row)+if key==0xff54 { 1 } else { -1 };
+        if next>=0 {
+            let item = gtk_list_box_get_row_at_index(list,next);
+            if !item.is_null() { gtk_list_box_select_row(list,item); }
+        }
+        1
+    }
+}
+
+pub async fn rv_pick(text title, RvList<(text,text)> items) -> option<int> {
+    selection_dialog(title,items,false).first().copied()
+}
+
+pub async fn rv_pick_many(text title, RvList<(text,text)> items) -> RvList<int> {
+    RvList::from_vec(selection_dialog(title,items,true))
+}
+
+fn selection_dialog(text title, RvList<(text,text)> items, bool multiple) -> Vec<int> {
+    if items.as_slice().is_empty() { return Vec::new(); }
+    unsafe {
+        let dialog = gtk_dialog_new_with_buttons(c(&title).as_ptr(),widget("window"),3,
+            c"Cancel".as_ptr(),-6i32,c"Select".as_ptr(),-3i32,NIL);
+        let height = 156+48*items.as_slice().len().min(9) as i32;
+        gtk_window_set_default_size(dialog,640,height);
+        gtk_dialog_set_default_response(dialog,-3);
+        let body = gtk_dialog_get_content_area(dialog);
+        styled(body,"question",true);
+        let filter = gtk_entry_new();
+        let hint = if multiple { c"Type to filter…    Ctrl+Space  Check    Enter  Attach" }
+            else { c"Type to filter…    ↑ ↓  Select    Enter  Confirm" };
+        gtk_entry_set_placeholder_text(filter,hint.as_ptr());
+        gtk_entry_set_activates_default(filter,1);
+        gtk_box_pack_start(body,filter,0,1,5);
+        if multiple {
+            let help = gtk_label_new(c"Check several across searches or choose one. Enter attaches checked items.".as_ptr());
+            gtk_label_set_xalign(help,0.0);
+            styled(help,"caption",true);
+            gtk_box_pack_start(body,help,0,1,4);
+        }
+        let scroll = gtk_scrolled_window_new(NIL,NIL);
+        gtk_scrolled_window_set_policy(scroll,2,1);
+        let list = gtk_list_box_new();
+        styled(list,"suggestions",true);
+        gtk_container_add(scroll,list);
+        gtk_box_pack_start(body,scroll,1,1,0);
+        let marked = if multiple { vec![false;items.as_slice().len()] } else { Vec::new() };
+        let mut picker = Picker { list,items,visible:Vec::new(),boxes:Vec::new(),marked };
+        let state = std::ptr::from_mut(&mut picker).cast();
+        filter_picker(filter,state);
+        g_signal_connect_data(filter,c"changed".as_ptr(),filter_picker as *const (),state,None,0);
+        g_signal_connect_data(filter,c"key-press-event".as_ptr(),navigate_picker as *const (),state,None,0);
+        g_signal_connect_data(list,c"row-activated".as_ptr(),picked as *const (),dialog,None,0);
+        gtk_widget_show_all(dialog);
+        gtk_widget_grab_focus(filter);
+        let accepted = gtk_dialog_run(dialog)==-3;
+        let row = gtk_list_box_get_selected_row(list);
+        let mut answer = Vec::new();
+        if accepted {
+            save_marks(&mut picker);
+            for (index,flag) in picker.marked.iter().enumerate() {
+                if *flag { answer.push(index as int); }
+            }
+            if answer.is_empty() && !row.is_null() {
+                if let Some(index) = picker.visible.get(gtk_list_box_row_get_index(row) as usize) {
+                    answer.push(*index as int);
+                }
+            }
+        }
+        gtk_widget_destroy(dialog);
+        answer
+    }
+}

@@ -1,0 +1,233 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use a monotonic clock even for providers that take a long time to
+// initialize. Keep the reply separate from activity and diagnostic text.
+use std text;
+
+struct Progress(int start, int last, int next, text stage, text pending, bool skipping,
+    bool failed, text usage, list<text> response, int bytes, bool writing, int reported, int delivered, int received);
+
+fn initial_progress() -> Progress { Progress(0,0,0,"","",false,false,"",[],0,false,0,0,0) }
+
+fn progress_line(text style, text message, int elapsed) {
+    append_styled("answer",clock_face(elapsed)+"    "+message+"\n",style);
+}
+
+fn start_progress(int now, text provider) -> Progress {
+    let stage = if provider=="Ollama" { "Connecting to local model" } else { "Starting "+provider };
+    set_value("agent-stage",stage);
+    tip("agent-stage",stage);
+    set_value("agent-status",provider+"   0:00");
+    set_value("agent-elapsed","0:00");
+    progress_line("event",stage,0);
+    Progress(now,now,0,stage,"",false,false,"",[],0,false,0,now,0)
+}
+
+fn display_message(text body) {
+    for part in reply_view(body).spans { append_styled("answer",part.body,part.kind); }
+}
+
+// Replace just the plain trailing stream when it matches exactly. A tool
+// event or a trimmed transcript must never remove earlier messages.
+fn end_stream(text body) {
+    let current = value("answer");
+    if body!="" && text.ends_with(current,body) && text.byte_len(body)<=131072 {
+        let last = text.char_count(current);
+        replace_range("answer",last-text.char_count(body),last,"");
+        display_message(body);
+    } else { append_output("answer","\n"); }
+}
+
+fn report(mut Progress flow, Signal update, int now, bool edit) -> Progress {
+    let kind = update.kind;
+    let message = update.body;
+    if message=="" { return flow; }
+    flow.last = now;
+    if kind!="delta" || !flow.writing { flow.next = 0; }
+    if kind=="usage" { flow.usage = message; return flow; }
+    if kind=="delta" {
+        if flow.bytes+text.byte_len(message)>1048576 {
+            if !flow.failed { append_styled("answer","\nReply exceeds 1 MiB.\n","problem"); }
+            flow.failed = true;
+            return flow;
+        }
+        flow.bytes+=text.byte_len(message);
+        let mut parts = flow.response;
+        push(parts,message);
+        flow.response = parts;
+        if !flow.writing && !edit { append_output("answer","\n"); }
+        flow.writing = true;
+        flow.stage = if edit { f"Receiving edit   ·   {flow.bytes} bytes" } else { "Receiving reply" };
+        if !edit { append_output("answer",message); }
+        return flow;
+    }
+    if kind=="message" || kind=="snapshot" {
+        let previous = text_join(flow.response,"");
+        let same = text.trim(previous)==text.trim(message);
+        if flow.writing && !edit { end_stream(previous); }
+        flow.response = [message];
+        flow.bytes = text.byte_len(message);
+        flow.writing = false;
+        flow.stage = if edit { "Checking proposed edit" } else { "Working   ·   message received" };
+        if !same && (!edit || !text.starts_with(text.trim(message),"{")
+            && !text.starts_with(text.trim(message),"```")) {
+            append_output("answer","\n");
+            display_message(message);
+        }
+        return flow;
+    }
+    if flow.writing && !edit { append_output("answer","\n"); }
+    flow.writing = false;
+    let warning = kind=="warning" || kind=="failed";
+    if kind=="failed" { flow.failed = true; }
+    let style = if warning { "problem" } else if kind=="tool" || kind=="change" { kind } else { "event" };
+    flow.stage = brief(message);
+    if warning { log_line(message); }
+    progress_line(style,brief(message,if warning { 420 } else { 165 }),now-flow.start);
+    flow
+}
+
+fn receive(mut Conversation chat, text data, int now, bool end) -> Conversation {
+    let mut flow = chat.flow;
+    if data!="" {
+        flow.delivered = now;
+        flow.received+=text.byte_len(data);
+    }
+    let edit = chat.mode=="Edit";
+    if chat.provider=="Custom" {
+        if data!="" { flow = report(flow,Signal("delta",data),now,edit); }
+    } else {
+        let events = decode_events(chat.provider,flow.pending,flow.skipping,data,end);
+        flow.pending = events.pending;
+        flow.skipping = events.skipping;
+        for update in events.updates { flow = report(flow,update,now,edit); }
+    }
+    chat.flow = flow;
+    chat
+}
+
+fn refresh_changes(mut Studio s) -> Studio {
+    let old = s.editor.project;
+    show("inspect-edit",false);
+    match source_files(old.root) {
+        ok(current) {
+            s.chat.disk = disk_changes(old,s.chat.shared,current);
+            let count = list_len(s.chat.disk);
+            if count==0 { append_styled("answer","No tracked source changes found.\n","event"); }
+            for i,item in s.chat.disk {
+                if i>=12 { append_styled("answer",f"… and {count-12} more\n","change"); break; }
+                append_styled("answer",item.operation+"   ·   "+item.name+"\n","change");
+            }
+            if count>0 {
+                set_value("inspect-edit",f"Review disk changes   ·   {count}");
+                show("inspect-edit",true);
+            }
+            match refresh_project(s.editor) {
+                ok(editor) { s.editor = editor; }
+                err(why) { append_styled("answer",why+"\n","problem"); }
+            }
+        }
+        err(why) { append_styled("answer","Could not check disk changes. "+why+"\n","problem"); }
+    }
+    if s.chat.monitor.visible && s.editor.drawer=="info" { s = inspect_live(s); }
+    s.chat.monitor = no_monitor();
+    s.chat.shared = [];
+    s
+}
+
+fn finish_chat(mut Studio s, text code, int now) -> Studio {
+    let cancelled = code=="cancel";
+    if !cancelled { s.chat = receive(s.chat,"",now,true); }
+    s.chat.job = 0;
+    chat_busy(false);
+    render_references(s);
+    let chat = s.chat;
+    let flow = chat.flow;
+    let raw = text_join(flow.response,"");
+    let empty = text.trim(raw)=="";
+    let failed = !cancelled && (code!="0" || flow.failed || empty);
+    let elapsed = clock_face(now-flow.start);
+    let stage = if cancelled { "Stopped" } else if failed { "Request failed" } else { "Complete" };
+    let detail = if flow.usage!="" { stage+"   ·   "+flow.usage } else { stage };
+    set_value("agent-stage",detail);
+    tip("agent-stage",detail);
+    set_value("agent-elapsed",elapsed);
+    class("agent-stage","error",failed);
+    show("copy-answer",!empty);
+    if !empty && chat.mode!="Edit" {
+        show("copy-code",list_len(reply_view(raw).snippets)>0);
+    }
+    if flow.writing && chat.mode!="Edit" { end_stream(raw); }
+    if chat.mode=="Agent" { s = refresh_changes(s); }
+    status(chat.provider+"   ·   "+stage+"   ·   "+elapsed,failed);
+    if cancelled {
+        append_styled("answer","Stopped after "+elapsed+"\n\n","change");
+        return s;
+    }
+    if failed {
+        let why = if code!="0" { chat.provider+" exited with "+code+". Check Output for details." }
+            else if flow.failed { "Request failed. Check the messages above." }
+            else { "No answer received. Check the provider, model and sign-in." };
+        append_styled("answer",why+"\n\n","problem");
+        return s;
+    }
+    let mut answer = raw;
+    if chat.mode=="Edit" && list_len(chat.shared)==1 {
+        match revision(chat.shared[0].original,raw) {
+            ok(change) {
+                answer = change.summary;
+                s.chat.changes = [change];
+                set_value("inspect-edit","Review edit   ·   "+short_name(chat.shared[0].name,20));
+                show("inspect-edit",true);
+                append_styled("answer","\n"+change.summary+"\n","change");
+                if chat.approval=="Auto apply" {
+                    match apply_revision(s,false) {
+                        ok(updated) { s = updated; }
+                        err(why) { chat_problem(why); }
+                    }
+                }
+            }
+            err(why) {
+                append_styled("answer","\nCould not prepare an edit. "+why+"\n","problem");
+                append_output("answer",raw+"\n");
+                status("No edit applied. "+why,true);
+                set_value("agent-stage","No edit applied");
+                class("agent-stage","error",true);
+            }
+        }
+    }
+    let mut history = s.chat.history;
+    if list_len(history)>=3 { let _ = list_remove(history,0); }
+    push(history,Exchange(chat.provider,chat.model,chat.question[0],answer));
+    s.chat.history = history;
+    append_styled("answer",elapsed+"    "+detail+"\n\n","event");
+    s
+}
+
+fn chat_events(mut Studio s, int now) -> Studio {
+    if s.chat.mode=="Agent" { s = monitor_changes(s,now); }
+    for _ in 0..16 {
+        let (kind,data) = job_event(s.chat.job);
+        if kind=="" { break; }
+        if kind=="exit" { return finish_chat(s,data,now); }
+        if kind=="out" { s.chat = receive(s.chat,data,now,false); }
+        if kind=="err" {
+            let count = s.chat.flow.reported;
+            if count<6 {
+                s.chat.flow = report(s.chat.flow,Signal("warning",text.trim(data)),now,s.chat.mode=="Edit");
+                s.chat.flow.reported+=1;
+                if count==5 { append_styled("answer","Further diagnostics appear in Output.\n","event"); }
+            } else { append_output("logs",data); }
+        }
+    }
+    let flow = s.chat.flow;
+    if now>=flow.next {
+        let elapsed = clock_face(now-flow.start);
+        let stage = activity_stage(flow.stage,now,flow.last,flow.delivered,flow.received);
+        set_value("agent-stage",stage);
+        tip("agent-stage",flow.stage);
+        set_value("agent-status",s.chat.provider+"   "+elapsed);
+        set_value("agent-elapsed",elapsed);
+        s.chat.flow.next = now+500;
+    }
+    s
+}

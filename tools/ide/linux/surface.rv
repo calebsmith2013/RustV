@@ -1,0 +1,248 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Keep each surface tied to its application view. A capture never reads
+//! the desktop, the editor or the note composer.
+use crate::gtk::*;
+use crate::widgets::{connect,event_id,lookup,send,widget};
+use std::{cell::RefCell, collections::HashMap, sync::Arc};
+
+type Png = Arc<[u8]>;
+
+#[link(name="libcairo.so.2", kind="dylib", modifiers="+verbatim")]
+unsafe extern "C" {
+    fn cairo_create(surface: Obj) -> Obj;
+    fn cairo_destroy(cr: Obj);
+    fn cairo_save(cr: Obj);
+    fn cairo_restore(cr: Obj);
+    fn cairo_translate(cr: Obj, x: f64, y: f64);
+    fn cairo_scale(cr: Obj, x: f64, y: f64);
+    fn cairo_set_source_surface(cr: Obj, image: Obj, x: f64, y: f64);
+    fn cairo_set_source_rgb(cr: Obj, r: f64, g: f64, b: f64);
+    fn cairo_arc(cr: Obj, x: f64, y: f64, radius: f64, start: f64, end: f64);
+    fn cairo_fill(cr: Obj);
+    fn cairo_paint(cr: Obj);
+    fn cairo_surface_status(surface: Obj) -> i32;
+    fn cairo_surface_destroy(surface: Obj);
+    fn cairo_surface_flush(surface: Obj);
+    fn cairo_surface_mark_dirty(surface: Obj);
+    fn cairo_image_surface_get_width(surface: Obj) -> i32;
+    fn cairo_image_surface_get_height(surface: Obj) -> i32;
+    fn cairo_image_surface_get_stride(surface: Obj) -> i32;
+    fn cairo_image_surface_get_data(surface: Obj) -> *mut u8;
+    fn cairo_image_surface_create(format: i32, width: i32, height: i32) -> Obj;
+    fn cairo_image_surface_create_from_png_stream(read: unsafe extern "C" fn(Obj,*mut u8,u32) -> i32,
+        state: Obj) -> Obj;
+    fn cairo_surface_write_to_png_stream(surface: Obj, write: unsafe extern "C" fn(Obj,*const u8,u32) -> i32,
+        state: Obj) -> i32;
+}
+
+unsafe extern "C" fn read_png(Obj state, *mut u8 dest, u32 count) -> i32 {
+    let source = unsafe { &mut *state.cast::<&[u8]>() };
+    if count as usize > source.len() { return 10; }
+    let (part,rest) = source.split_at(count as usize);
+    unsafe { std::ptr::copy_nonoverlapping(part.as_ptr(),dest,part.len()); }
+    *source = rest;
+    0
+}
+
+unsafe extern "C" fn write_png(Obj state, *const u8 data, u32 bytes) -> i32 {
+    let out = unsafe { &mut *state.cast::<Vec<u8>>() };
+    if out.len()+bytes as usize > 32*1024*1024 { return 11; }
+    out.extend_from_slice(unsafe { std::slice::from_raw_parts(data,bytes as usize) });
+    0
+}
+
+pub struct Surface(Obj);
+impl Drop for Surface {
+    fn drop(&mut self) { unsafe { cairo_surface_destroy(self.0); } }
+}
+
+impl Surface {
+    // Take the caller's one reference, including Cairo error surfaces.
+    pub unsafe fn owned(Obj raw) -> result<Self,text> {
+        if raw.is_null() { return err("No app frame available.".into()); }
+        let image = Surface(raw);
+        if unsafe { cairo_surface_status(raw) }!=0 { return err("Invalid application surface.".into()); }
+        ok(image)
+    }
+
+    pub fn blank(i32 width, i32 height) -> result<Self,text> {
+        if width<=0 || height<=0 || width>8192 || height>8192 || width*height>16777216 {
+            return err("The preview is empty or too large.".into());
+        }
+        unsafe { Self::owned(cairo_image_surface_create(1,width,height)) }
+    }
+
+    pub fn dimensions(&self) -> (i32,i32) {
+        unsafe { (cairo_image_surface_get_width(self.0),cairo_image_surface_get_height(self.0)) }
+    }
+
+    pub fn frame(&mut self, &[u8] data) -> result<(),text> {
+        unsafe {
+            let count = (cairo_image_surface_get_stride(self.0)*self.dimensions().1) as usize;
+            if count!=data.len() { return err("Unexpected display pixel layout.".into()); }
+            cairo_surface_flush(self.0);
+            std::ptr::copy_nonoverlapping(data.as_ptr(),cairo_image_surface_get_data(self.0),count);
+            cairo_surface_mark_dirty(self.0);
+        }
+        ok(())
+    }
+
+    fn load(mut &[u8] raw) -> result<Self,text> {
+        unsafe {
+            Self::owned(cairo_image_surface_create_from_png_stream(
+                read_png,std::ptr::from_mut(&mut raw).cast()))
+        }
+    }
+
+    pub fn png(&self) -> result<Png,text> {
+        let mut bytes = Vec::<u8>::new();
+        let status = unsafe {
+            cairo_surface_write_to_png_stream(self.0,write_png,std::ptr::from_mut(&mut bytes).cast())
+        };
+        if status!=0 { return err("Could not encode the current view as a PNG.".into()); }
+        ok(bytes.into())
+    }
+}
+
+struct Picture {
+    Surface surface,
+    option<(f64,f64)> pin,
+    bool live,
+}
+
+thread_local! {
+    static PICTURES: RefCell<HashMap<String,Picture>> = RefCell::default();
+}
+
+pub fn forget(&str id) { PICTURES.with_borrow_mut(|map| map.remove(id)); }
+
+fn fit(Obj view, &Picture picture) -> (f64,f64,f64) {
+    let (w,h) = picture.surface.dimensions();
+    let (vw,vh) = unsafe {
+        (gtk_widget_get_allocated_width(view) as f64,gtk_widget_get_allocated_height(view) as f64)
+    };
+    let scale = (vw/w as f64).min(vh/h as f64);
+    ((vw-scale*w as f64)*0.5,(vh-scale*h as f64)*0.5,scale)
+}
+
+unsafe extern "C" fn paint(Obj view, Obj cr, Obj data) -> i32 {
+    PICTURES.with_borrow(|pictures| {
+        let Some(picture) = pictures.get(unsafe { event_id(data) }) else { return; };
+        let (x,y,scale) = fit(view,picture);
+        unsafe {
+            cairo_save(cr);
+            cairo_translate(cr,x,y);
+            cairo_scale(cr,scale,scale);
+            cairo_set_source_surface(cr,picture.surface.0,0.0,0.0);
+            cairo_paint(cr);
+            // Paint the pin only in the viewer. The original PNG stays exact.
+            if let Some((a,b)) = picture.pin {
+                for (radius,r,g,b1) in [(10.0,0.06,0.08,0.11),(8.0,1.0,0.58,0.37),(3.0,1.0,1.0,1.0)] {
+                    cairo_set_source_rgb(cr,r,g,b1);
+                    cairo_arc(cr,a+0.5,b+0.5,radius/scale,0.0,std::f64::consts::TAU);
+                    cairo_fill(cr);
+                }
+            }
+            cairo_restore(cr);
+        }
+    });
+    1
+}
+
+unsafe extern "C" fn pointer(Obj view, Obj event, Obj data) -> i32 {
+    let (mut x,mut y) = (0.0,0.0);
+    let (mut button,mut direction) = (0,-1);
+    let name = unsafe { event_id(data) };
+    let (kind,id) = name.split_once(':').unwrap_or_default();
+    unsafe {
+        gdk_event_get_coords(event,&mut x,&mut y);
+        gdk_event_get_button(event,&mut button);
+        gdk_event_get_scroll_direction(event,&mut direction);
+        if kind=="down" { gtk_widget_grab_focus(view); }
+    }
+    PICTURES.with_borrow(|pictures| {
+        let Some(pic) = pictures.get(id) else { return; };
+        let (dx,dy,scale) = fit(view,pic);
+        let (w,h) = pic.surface.dimensions();
+        let px = ((x-dx)/scale).floor() as i32;
+        let py = ((y-dy)/scale).floor() as i32;
+        if pic.live {
+            crate::display::pointer(kind,px.clamp(0,w-1),py.clamp(0,h-1),button,direction);
+        } else if kind=="down" && (0..w).contains(&px) && (0..h).contains(&py) {
+            send("pin",&format!("{px},{py}"));
+        }
+    });
+    1
+}
+
+unsafe extern "C" fn keyboard(Obj _view, Obj event, Obj data) -> i32 {
+    let mut code = 0;
+    unsafe {
+        if gdk_event_get_keycode(event,&mut code)!=0 && code<256 {
+            crate::display::key(code as u8,event_id(data)=="press");
+        }
+    }
+    1
+}
+
+unsafe extern "C" fn blur(Obj _view, Obj _event, Obj _data) -> i32 {
+    crate::display::release_input();
+    0
+}
+
+pub unsafe fn area(&str id, bool live) -> Obj {
+    unsafe {
+        let w = gtk_drawing_area_new();
+        gtk_widget_set_can_focus(w,1);
+        gtk_widget_add_events(w,(1<<2)|(1<<8)|(1<<9)|(1<<10)|(1<<11)|(1<<14)|(1<<21));
+        connect(w,c"draw",paint as *const (),id);
+        connect(w,c"button-press-event",pointer as *const (),&format!("down:{id}"));
+        if live {
+            for (event,kind) in [(c"button-release-event","up"),(c"motion-notify-event","move"),(c"scroll-event","scroll")] {
+                connect(w,event,pointer as *const (),&format!("{kind}:{id}"));
+            }
+            connect(w,c"key-press-event",keyboard as *const (),"press");
+            connect(w,c"key-release-event",keyboard as *const (),"release");
+            connect(w,c"focus-out-event",blur as *const (),id);
+        }
+        w
+    }
+}
+
+pub async fn rv_picture(text id, Png png, option<(int,int)> point) -> result<(),text> {
+    let surface = Surface::load(&png)?;
+    let pin = point.map(|(x,y)|(x as f64,y as f64));
+    PICTURES.with_borrow_mut(|m| m.insert(id.clone(),Picture {surface,pin,live:false}));
+    unsafe { gtk_widget_queue_draw(widget(&id)); }
+    ok(())
+}
+
+pub fn publish(&str id, i32 width, i32 height, &[u8] bytes) -> result<(),text> {
+    PICTURES.with_borrow_mut(|m| {
+        if m.get(id).is_none_or(|pic|pic.surface.dimensions()!=(width,height)) {
+            m.insert(id.into(), Picture {surface:Surface::blank(width,height)?,pin:none(),live:true});
+        }
+        m.get_mut(id).unwrap().surface.frame(bytes)
+    })?;
+    unsafe { gtk_widget_queue_draw(widget(id)); }
+    ok(())
+}
+
+pub async fn rv_snapshot(text id) -> result<Png,text> {
+    let n = lookup(&id).ok_or("The preview has closed.")?;
+    let w = n.widget;
+    if unsafe { gtk_widget_get_mapped(w) }==0 { return err("Show the app before capturing it.".into()); }
+    match n.kind.as_str() {
+        "live" => PICTURES.with_borrow(|m| m.get(&id).ok_or("No desktop frame yet.")?.surface.png()),
+        "web" => crate::web::snapshot(w),
+        "output" => unsafe {
+            let image = Surface::blank(gtk_widget_get_allocated_width(n.slot),gtk_widget_get_allocated_height(n.slot))?;
+            let cr = cairo_create(image.0);
+            gtk_widget_draw(n.slot,cr);
+            cairo_destroy(cr);
+            image.png()
+        }
+        _ => err("This view cannot be captured.".into()),
+    }
+}

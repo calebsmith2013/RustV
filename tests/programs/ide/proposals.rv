@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std test;
+
+fn test_proposal_boundaries() -> result<unit> {
+    let original = "// 🌌\nfn hello() {\n    print(\"Hi\");\n}\n";
+    let proposal = Proposal("Welcome",[Change("hello","greet"),Change("Hi","Welcome")]);
+    let update = revision(original,json.encode_record(proposal)?)?;
+    test.equal(update.updated,"// 🌌\nfn greet() {\n    print(\"Welcome\");\n}\n");
+    test.equal(update.offset,8);
+    test.expect(text_contains(update.comparisons[1],"Line 3"),"line preview");
+    let greeting = selected_edits(original,update,[1])?;
+    test.equal(greeting.updated,"// 🌌\nfn hello() {\n    print(\"Welcome\");\n}\n");
+    test.equal(selected_edits(original,update,[0,1])?.updated,update.updated);
+    for picks in [list<int>(),[2],[0,0],[1,0]] {
+        test.expect(is_err(selected_edits(original,update,picks)),"empty or invalid selection");
+    }
+    for edits in [[Change("","x")],[Change("(","x")],[Change("absent","x")],
+        [Change("Hi","x"),Change("hello","y")],[Change("hello","x"),Change("ello","y")],
+        [Change("hello","bad\0byte")],[Change("hello","hello")]] {
+        test.expect(is_err(revision(original,json.encode_record(Proposal("",edits))?)),"bad proposal");
+    }
+    test.expect(is_err(revision(original,"no JSON here")),"free text");
+    ok(())
+}

@@ -157,6 +157,11 @@ jobs:
       - name: Build from the locked source mirror
         if: env.SELECTED == 'true'
         run: python tools/build_portable_sdk.py --embed-tools --embed-cargo --release-packages --data-libs --output build/kit
+      - name: Build RustV Studio with the native Linux SDK
+        if: env.SELECTED == 'true' && runner.os == 'Linux' && !inputs.language_only
+        run: |
+          sudo apt-get install --yes libgtksourceview-4-0 libwebkit2gtk-4.1-0 libxcb-xtest0 xvfb
+          make stage-ide STUDIO_KIT=build/kit
       - name: Check native audio drivers with the new SDK
         if: env.SELECTED == 'true'
         run: python tests/library/audio_device.py build/kit

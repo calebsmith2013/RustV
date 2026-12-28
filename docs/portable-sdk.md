@@ -7,6 +7,8 @@ Rust backend. Application builds never create a Cargo project.
 
 ## Use a release kit
 
+Linux release packages built from **0.1.0-dev** include [RustV Studio](studio.md). Install the desktop libraries, then use `rustv ide`. A game or desktop form also needs the [Lantern component](#add-lantern-to-a-release-kit).
+
 The RustV 0.0.9 downloads for Linux, macOS and Windows each come in x86-64
 and ARM64 editions. Choose the host that runs `rustv`. Each archive has
 the matching Rust compiler and Cargo, [SQLite](sqlite.md), [host metrics](host-metrics.md),

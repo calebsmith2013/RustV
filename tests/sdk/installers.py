@@ -174,6 +174,9 @@ def exercise(dist, target, *, language_only=False, previous=()):
         primary = kit / "rustv.exe" if windows else prefix / "bin/rustv"
         assert subprocess.check_output([primary, "--version"], text=True).strip() == f"rustv {version}"
         assert driver.is_file() and (kit / "site/index.html").is_file()
+        if "-linux-" in target and not language_only:
+            help_text = subprocess.check_output([primary, "ide", "--help"], text=True, timeout=30)
+            assert "rustv-ide" in help_text
         check_profile(primary, [kit], work, os.environ)
         subprocess.run([sys.executable, ROOT / "tests/compiler/lsp.py", primary], cwd=work,
                        check=True, timeout=180)

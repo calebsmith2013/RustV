@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_activity() {
+    let events = "{\"type\":\"thread.started\"}\n{\"type\":\"item.started\",\"item\":"+
+        "{\"type\":\"command_execution\",\"command\":\"bash -lc 'rg private'\"}}\n"+
+        "{\"type\":\"item.completed\",\"item\":{\"type\":\"reasoning\",\"text\":\"private\"}}\n"+
+        "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"Hi 🌗\"}}\n"+
+        "{\"type\":\"turn.completed\",\"usage\":{\"input_tokens\":3,\"output_tokens\":2}}";
+    let first = decode_events("Codex","",false,events[0..23],false);
+    test.equal(list_len(first.updates),0);
+    let rest = decode_events("Codex",first.pending,false,events[23..],true);
+    test.equal(rest.pending,"");
+    test.equal(list_len(rest.updates),4);
+    test.expect(text_contains(rest.updates[1].body,"rg"),"command name");
+    for item in rest.updates { test.expect(!text_contains(item.body,"private"),"omit reasoning and arguments"); }
+    test.equal(rest.updates[2].body,"Hi 🌗");
+    test.equal(rest.updates[3].kind,"usage");
+    let broken = decode_events("Codex","",true,"do not parse\n{\"type\":\"turn.failed\"}\n",false);
+    test.equal(list_len(broken.updates),1);
+    test.equal(broken.updates[0].kind,"failed");
+    test.equal(clock_face(69000),"1:09");
+    test.equal(activity_stage("Reading",16800,2000,2000,0),"Reading");
+    test.equal(activity_stage("Reading",17000,2000,2000,0),"No update for 15s");
+    test.equal(activity_stage("Reading",19000,2000,18600,2345),"Receiving data   ·   2 KiB");
+    test.equal(activity_stage("Reading",21000,19000,18500,2345),"Reading");
+    test.equal(activity_stage("Reading",41000,2000,18000,2345),"No update for 23s");
+}
+
+fn test_streaming_activity() {
+    let events = "{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"omit\"}}}\n"+
+        "{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}}\n"+
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\"}]}}\n"+
+        "{\"type\":\"result\",\"result\":\"hello\"}\n";
+    let replies = decode_events("Claude","",false,events,false);
+    test.equal(list_len(replies.updates),4);
+    test.equal(replies.updates[0].body,"hello");
+    test.equal(replies.updates[1].body,"Read");
+    test.equal(replies.updates[2].kind,"message");
+    let local = decode_events("Ollama","",false,
+        "{\"message\":{\"content\":\"ok\",\"thinking\":\"omit\"}}\n{\"error\":\"missing model\"}\n",false);
+    test.equal(list_len(local.updates),2);
+    test.equal(local.updates[0].body,"ok");
+    test.equal(local.updates[1].kind,"failed");
+}

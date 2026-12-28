@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+
+fn test_edit_and_external_changes() -> result<unit> {
+    let temp = fs.temporary()?;
+    let root = temp.path;
+    fs.create_dirs(fs.join(root,"designer"))?;
+    fs.create_dirs(fs.join(root,".rustv"))?;
+    let file = fs.join(root,"main.rv");
+    fs.replace_text(file,"// 海\r\nfn main() {}\r\n")?;
+    for name in ["events.rv","designer/main.rv","layout.form","app.css","page.html",
+        ".env","splash.png",".rustv/note.json",".env.local.json"] {
+        fs.replace_text(fs.join(root,name),"")?;
+    }
+    let p = project(root)?;
+    test.equal(p.entry,"main.rv");
+    test.equal(p.files,["app.css","designer/main.rv","events.rv","layout.form","main.rv","page.html"]);
+    let original = read_document(root,p.entry)?;
+    test.equal(editor_text(original),"// 海\nfn main() {}\n");
+    let saved = save_document(root,original,"// 🦀\nfn main() {}\n")?;
+    test.equal(fs.read_text_bounded(file,128)?,"// 🦀\r\nfn main() {}\r\n");
+    test.expect(is_err(save_document(root,original,"stale")),"stale save");
+    fs.replace_text(file,"other")?;
+    test.expect(is_err(save_document(root,saved,"lost")),"external save");
+    test.equal(fs.read_text_bounded(file,128)?,"other");
+    for name in ["../file.rv","/tmp/file.rv","a/../../foo.rv",".git/config.rv",".env.json",".rustv/secret.rv","notes\0.md","main.rv"] {
+        test.expect(is_err(add_file(root,name)),name);
+    }
+    add_file(root,"new file.rv")?;
+    test.equal(project(fs.join(root,"new file.rv"))?.target,"./new file.rv");
+    ok(())
+}
+
+fn test_runner_modes() -> result<unit> {
+    test.equal(detect_mode("use lantern as art;"),"Desktop");
+    test.equal(detect_mode("use std http;\nhttp.serve()"),"Web");
+    test.equal(detect_mode("fn main() {}"),"Console");
+    for url in ["http://127.0.0.1:8765/","http://localhost:8000/some/path","http://[::1]:80"] {
+        test.equal(local_page(url+"\r\n"),some(url));
+    }
+    for url in ["https://example.org","http://127.0.0.1","http://localhost:65536/","http://localhost:0",
+        "http://localhost:42@remote/","http://localhost:80\\@remote","x http://localhost:88/",
+        "http://127.0.0.1.example.org:80/"] { test.equal(local_page(url),none()); }
+    test.equal(starter("Web form","/home/work room")?,["new","--form","--web","/home/work room"]);
+    ok(())
+}
+
+fn test_file_project_entry() -> result<unit> {
+    let tmp = fs.temporary()?;
+    let root = fs.canonical(tmp.path)?;
+    fs.create_dirs(fs.join(root,"src"))?;
+    fs.replace_text(fs.join(root,"RustV.toml"),"[package]\nname = 'App'\nentry = './src/app.rv'\n")?;
+    fs.replace_text(fs.join(root,"src/app.rv"),"use lantern;")?;
+    let file = fs.join(root,"src/common.rv");
+    fs.replace_text(file,"")?;
+    let folder = project(root)?;
+    test.equal(folder.entry,"src/app.rv");
+    let p = project(file)?;
+    test.equal(p.root,root);
+    test.equal(p.target,".");
+    test.equal(p.entry,"src/common.rv");
+    test.equal(package_entry(p.root,p.files),"src/app.rv");
+    fs.create_dirs(fs.join(root,"src/.git"))?;
+    test.equal(project(file)?.target,"./common.rv");
+    ok(())
+}

@@ -12,7 +12,7 @@ struct Snapshot(list<KitItem> files, int size);
 fn kit_roots() -> list<text> {
     ["lantern-engine","librustv_audio.rlib","librustv_lantern.rlib",
      "librustv_modules.rlib","librustv_parquet.rlib","librustv_std.rlib",
-     "packages","rustv","rustv-arduino","rustv-import","rustv-os","rustv1",
+     "packages","rustv","rustv-arduino","rustv-ide","rustv-import","rustv-os","rustv1",
      "sdk-deps.list","sdk.version","sources","standalone.modules","stdlib-deps"]
 }
 

@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A platform supplies controls and input events. Keep application policy,
+// document lifetimes and workflow transitions in ordinary RustV.
+host fn window(text title, text css, text assets, int width, int height) -> result<unit>;
+host fn present();
+host fn widget(text parent, text id, text kind, text caption, text style, bool expand);
+host fn remove_widget(text id);
+host fn show(text id, bool visible);
+host fn enable(text id, bool enabled);
+host fn class(text id, text name, bool active);
+host fn size(text id, i32 width, i32 height);
+host fn width(text id) -> int;
+host fn tip(text id, text hint);
+host fn icon(text id, text name);
+host fn focus(text id);
+host fn choice(text id, list<text> labels, int active);
+host fn set_value(text id, text value);
+host fn value(text id) -> text;
+host fn copy_text(text contents);
+host fn select_path(text title, text folder, text mode) -> text;
+host fn prompt(text title, text message, text accept, option<text> initial) -> option<text>;
+host fn shortcut(text chord, text id);
+host fn next_event() -> (text,text);
+host fn modified(text id) -> bool;
+host fn mark_saved(text id);
+host fn cursor(text id) -> (int,int,int);
+host fn selection(text id) -> (text,int,int);
+host fn select_range(text id, int start, int end);
+host fn replace_range(text id, int start, int end, text value);
+host fn append_output(text id, text value);
+host fn append_styled(text id, text value, text style);
+host fn set_diff(text id, text details);
+host fn find_next(text id, text query, option<text> replacement) -> bool;
+
+// Jobs deliver separate output streams followed by one exit event.
+host fn start_job(path program, list<text> arguments, path root,
+    list<(text,text)> environment, text mode, text input) -> result<int>;
+host fn job_write(int id, text data, bool close) -> result<unit>;
+host fn job_event(int id) -> (text,text);
+host fn stop_job(int id);
+host fn snapshot(text id) -> result<bytes>;
+host fn picture(text id, bytes png, option<(int,int)> pin) -> result<unit>;
+host fn reload_web(text id);
+host fn connect_display(int number, bytes secret) -> result<unit>;
+host fn disconnect_display();
+host fn display_frame(text id) -> result<bool>;
+host fn inspect(text title, text description, text details, text accept) -> bool;
+host fn inspect_patch(text title, text description, text details, text primary, text secondary) -> text;
+host fn choose_edits(text title, text description, list<text> comparisons) -> (text,list<int>);
+host fn underline(text id, list<(int,int)> ranges);
+host fn pick(text title, list<(text,text)> items) -> option<int>;
+host fn pick_many(text title, list<(text,text)> items) -> list<int>;

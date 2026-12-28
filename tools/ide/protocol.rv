@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// LSP speaks UTF-16 positions, GTK uses Unicode scalar offsets and
+// Content-Length counts bytes. Keep conversions at the protocol boundary.
+use std fs;
+use std json;
+use std text;
+use std url;
+
+json struct Point(int line, int character);
+json struct Span(Point start, Point end);
+json struct Replacement(Span range, text newText);
+struct Completion(text label, text detail, text insert, list<Replacement> imports);
+struct Word(text prefix, int start, int end);
+struct Edit(text updated, int cursor);
+struct Location(text name, text file, Span span);
+
+fn file_uri(path absolute) -> result<text> {
+    let parts = text_split(path_text(absolute)?,"/");
+    ok("file://"+text_join([for part in parts { url.segment(part) }],"/"))
+}
+
+fn member_from_uri(Project p, text uri) -> option<text> {
+    let raw = text.strip_prefix(uri,"file://")?;
+    let mut parts = list<text>();
+    for segment in text_split(raw,"/") {
+        let ok(name) = url.decode_segment(segment) else { return none(); };
+        if text_contains(name,"/") { return none(); }
+        push(parts,name);
+    }
+    let ok(root) = path_text(p.root) else { return none(); };
+    let relative = text.strip_prefix(text_join(parts,"/"),if root=="/" { root } else { root+"/" })?;
+    if list_contains(p.files,relative) { return some(relative); }
+    none()
+}
+
+fn position(text source, int line, int col) -> result<Point> {
+    let rows = text_split(source,"\n");
+    if line>=list_len(rows) || col>text.char_count(rows[line]) { return err("Position outside the source."); }
+    let mut units = col;
+    for scalar in text.iter_codepoints(text.take_chars(rows[line],col)) {
+        if scalar>65535 { units+=1; }
+    }
+    ok(Point(line,units))
+}
+
+fn source_offset(text source, Point pos) -> result<int> {
+    let rows = text_split(source,"\n");
+    if pos.line>=list_len(rows) { return err("Unknown source line."); }
+    let mut start = 0;
+    for i in 0..pos.line { start += text.char_count(rows[i])+1; }
+    let mut column = 0;
+    for scalar in text.iter_codepoints(rows[pos.line]) {
+        if column==pos.character { return ok(start); }
+        column += if scalar>65535 { 2 } else { 1 };
+        start += 1;
+    }
+    if column!=pos.character { return err("Invalid UTF-16 column."); }
+    ok(start)
+}
+
+fn offsets(text source, Span span) -> result<(int,int)> {
+    let a = source_offset(source,span.start)?;
+    let b = source_offset(source,span.end)?;
+    if b<a { return err("Reversed source range."); }
+    ok((a,b))
+}
+
+fn identifier_part(int c) -> bool {
+    (c>=65 && c<=90) || (c>=97 && c<=122) || (c>=48 && c<=57) || c==95
+}
+
+fn current_word(text source, int offset) -> result<Word> {
+    let parts = option_ok_or(text.split_at_char(source,offset),"Invalid completion offset.")?;
+    let mut length = 0;
+    for c in text.iter_codepoints(parts.first) {
+        if identifier_part(c) { length+=1; } else { length=0; }
+    }
+    let mut end = offset;
+    for c in text.iter_codepoints(parts.second) {
+        if !identifier_part(c) { break; }
+        end+=1;
+    }
+    let start = offset-length;
+    ok(Word(text.drop_chars(parts.first,start),start,end))
+}
+
+fn complete_word(text source, Word word, Completion item) -> result<Edit> {
+    let mut updated = option_ok_or(text.replace_chars(source,word.start,word.end,item.insert),"Completion out of bounds.")?;
+    let mut offset = word.start+text.char_count(item.insert);
+    // RustV may suggest a single 'use' above the identifier. Apply it
+    // with the completion in the same undo transaction.
+    if list_len(item.imports)>1 { return err("Unexpected extra completion edits."); }
+    for edit in item.imports {
+        let (a,b) = offsets(source,edit.range)?;
+        if a!=b || b>word.start { return err("Invalid import location."); }
+        updated = option_ok_or(text.replace_chars(updated,a,b,edit.newText),"Import out of bounds.")?;
+        offset += text.char_count(edit.newText);
+    }
+    ok(Edit(updated,offset))
+}
+
+fn jtext(json.Value value, text key) -> option<text> {
+    json.text(json.pointer(value,key)?)
+}
+
+fn jint(json.Value value, text key) -> option<int> {
+    json.int(json.pointer(value,key)?)
+}
+
+fn completion_items(json.Value response, Word word) -> result<list<Completion>> {
+    let mut items = list<Completion>();
+    for record in json.array(response)? {
+        let some(label) = jtext(record,"/label") else { continue; };
+        if !text.starts_with(text.ascii_lower(label),text.ascii_lower(word.prefix)) { continue; }
+        let detail = option_unwrap_or(jtext(record,"/detail"),"");
+        let insert = option_unwrap_or(jtext(record,"/insertText"),label);
+        let mut imports = list<Replacement>();
+        if let some(extra) = json.get(record,"additionalTextEdits") {
+            imports = json.from_value(extra)?;
+        }
+        push(items,Completion(label,detail,insert,imports));
+    }
+    ok(items)
+}
+
+fn lsp_message(text method, text params, int id=0) -> text {
+    let sequence = if id==0 { "" } else { "\"id\":"+int_text(id)+"," };
+    let body = "{\"jsonrpc\":\"2.0\","+sequence+"\"method\":\""+method+"\",\"params\":"+params+"}";
+    f"Content-Length: {text.byte_len(body)}\r\n\r\n"+body
+}
+
+fn text_document_id(text uri) -> result<text> {
+    ok("{\"uri\":"+json.encode_record(uri)?+"}")
+}
+
+fn open_packet(text uri, int version, text contents) -> result<text> {
+    let doc = "{\"uri\":"+json.encode_record(uri)?+",\"languageId\":\"rustv\",\"version\":"+
+        int_text(version)+",\"text\":"+json.encode_record(contents)?+"}";
+    ok(lsp_message("textDocument/didOpen","{\"textDocument\":"+doc+"}"))
+}
+
+fn change_packet(text uri, int version, text contents) -> result<text> {
+    let doc = "{\"uri\":"+json.encode_record(uri)?+",\"version\":"+int_text(version)+"}";
+    let edits = "[{\"text\":"+json.encode_record(contents)?+"}]";
+    ok(lsp_message("textDocument/didChange","{\"textDocument\":"+doc+",\"contentChanges\":"+edits+"}"))
+}

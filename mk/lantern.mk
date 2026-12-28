@@ -48,9 +48,10 @@ DEVELOPER_GAME := build/lantern-developer
 KIT_COMPILER := $(DEVELOPER_GAME)/rustv
 KIT_CHECKS := tools/command_profile.rv tools/kit/catalog.rv tools/kit/prepare.rv
 KIT_INSTALL := tools/kit/catalog.rv tools/kit/install.rv
+include mk/ide.mk
 .PHONY: developer-kit developer-kit-manual check-developer-kit
 developer-kit-manual: docs
-developer-kit developer-kit-manual: developer-lantern $(KIT_CHECKS) $(KIT_INSTALL) tools/kit/embedded.rv tools/kit/guide.md
+developer-kit developer-kit-manual: ide $(KIT_CHECKS) $(KIT_INSTALL) tools/kit/embedded.rv tools/kit/guide.md
 	@set -eu; work=$$(mktemp -d build/.developer-kit.XXXXXXXX); \
 	trap 'rm -rf "$$work"' EXIT; trap 'exit 1' HUP INT TERM; \
 	cp build/toolchain.id stdlib/lantern.lock stdlib/sdl.lock VERSION LICENSE tools/kit/embedded.rv tools/kit/guide.md "$$work"; \
@@ -65,6 +66,7 @@ check-developer-kit: developer-kit
 	build/rustv-kit install $(DEVELOPER_GAME) "$$work/new kit"; \
 	mv "$$work/new kit" "$$work/moved kit"; \
 	build/rustv-kit verify "$$work/moved kit"; \
+	"$$work/moved kit/rustv" ide --help; \
 	"$$work/moved kit/rustv" test examples/shape_classifier.rv; \
 	"$$work/moved kit/rustv" run tests/programs/lantern/developer.rv -- "$$work/moved kit"; \
 	if build/rustv-kit install $(DEVELOPER_GAME) "$$work/moved kit"; then exit 1; fi; \

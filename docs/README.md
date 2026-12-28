@@ -4,6 +4,8 @@ Browse the [API guides by task](api.md) or use the [searchable API index](index.
 
 Read the [getting started guide](getting-started.md), [design principles](principles.md), [language reference](language.md), [collections walkthrough](collections.md) and [standard API](standard.md). Explore [command-line development](cli.md), [visual development](lantern.md), [art and project files](lantern-assets.md), [music with Lantern](lantern-music.md), [Lantern for the web](lantern-web.md), [RustV-SDL](sdl.md), [system interfaces](system.md), [Rust imports](rust-import.md), [C and C++ libraries](native.md) and [the native toolchain](toolchain.md). Try the [command-line recipes](ports.md), query a [SQLite snapshot](sqlite.md), or serve a page over [loopback HTTP](local-http.md). See [portable SDKs](portable-sdk.md) for cross-compilation.
 
+[Open RustV Studio](studio.md) to edit, run and review an app with screenshot-backed notes and optional AI assistance on Linux.
+
 [Build a local CSV dashboard](web-forms.md) with file uploads, charts and a resumable event feed.
 
 [Build text models](text-models.md) with byte pair tokenization, trainable embeddings and ranked sampling.

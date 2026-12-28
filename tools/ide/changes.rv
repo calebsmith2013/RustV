@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Track only directories containing the source snapshot. Watching the
+// whole tree recursively can include build caches and the review store.
+use std fs;
+use std text;
+
+struct Monitor(option<fs.Watcher> watch, int next, list<text> names, bool visible);
+
+fn no_monitor() -> Monitor { Monitor(none(),0,[],false) }
+
+fn track_sources(Project p, list<SharedFile> files) -> result<Monitor> {
+    let mut folders = [p.root];
+    for item in files {
+        if let some(parent) = fs.parent(fs.checked_join(p.root,item.name)?) {
+            if !list_contains(folders,parent) { push(folders,parent); }
+        }
+    }
+    let watch = fs.watcher()?;
+    if !fs.watch_paths(watch,list<path>(),folders)? { return err("No source folders to watch."); }
+    ok(Monitor(some(watch),0,[],false))
+}
+
+fn recent_edits(fs.Watcher watcher, Project p) -> list<text> {
+    let mut names = list<text>();
+    for _ in 0..64 {
+        let some(event) = fs.watch_next(watcher,0) else { break; };
+        if event.kind=="rescan" { continue; }
+        for item in event.paths {
+            let some(relative) = fs.relative_to(item,p.root) else { continue; };
+            let ok(name) = path_text(relative) else { continue; };
+            if source_name(name) && !list_contains(names,name) { push(names,name); }
+        }
+    }
+    names
+}
+
+fn live_diff(Project p, list<SharedFile> originals, text name) -> option<DiskChange> {
+    let mut before = "";
+    let mut found = false;
+    for file in originals {
+        if file.name==name {
+            before = file.original;
+            found = true;
+            break;
+        }
+    }
+    if !found && list_contains(p.files,name) { return none(); }
+    if let ok(doc) = read_document(p.root,name) {
+        let after = editor_text(doc);
+        if found && before==after { return none(); }
+        return some(DiskChange(name,if found { "Modified" } else { "Added" },before,after));
+    }
+    if found {
+        let ok(file) = fs.checked_join(p.root,name) else { return none(); };
+        if fs.entry_exists(file)==ok(false) { return some(DiskChange(name,"Removed",before,"")); }
+    }
+    none()
+}
+
+fn inspect_live(mut Studio s) -> Studio {
+    let mut out = "Source changes during this run   ·   unsaved editor buffers are preserved\n\n";
+    for item in s.chat.disk {
+        text_append(out,item.operation+"   ·   "+item.name+"\n"+change_preview(item)+"\n");
+        if text.byte_len(out)>262144 { text_append(out,"…\n"); break; }
+    }
+    set_diff("info",out);
+    s.editor = open_drawer(s.editor,"info");
+    s.chat.monitor.visible = true;
+    s
+}
+
+fn monitor_changes(mut Studio s, int now) -> Studio {
+    let some(watcher) = s.chat.monitor.watch else { return s; };
+    if now<s.chat.monitor.next { return s; }
+    s.chat.monitor.next = now+350;
+    let p = s.editor.project;
+    let mut queue = s.chat.monitor.names;
+    for name in recent_edits(watcher,p) {
+        if list_len(queue)<256 && !list_contains(queue,name) { push(queue,name); }
+    }
+    if list_len(queue)==0 { return s; }
+    let mut edits = s.chat.disk;
+    let mut changed = false;
+    for _ in 0..4 {
+        let some(name) = list_pop(queue) else { break; };
+        let next = live_diff(p,s.chat.shared,name);
+        let mut old: option<DiskChange> = none();
+        for i,item in edits {
+            if item.name==name {
+                old = some(item);
+                let _ = list_remove(edits,i);
+                break;
+            }
+        }
+        if old!=next { changed = true; }
+        if let some(diff) = next {
+            if list_len(edits)>=64 { continue; }
+            if is_none(old) {
+                let label = diff.operation+"   ·   "+name;
+                s.chat.flow = report(s.chat.flow,Signal("change",label),now,false);
+            }
+            push(edits,diff);
+        }
+    }
+    s.chat.monitor.names = queue;
+    s.chat.disk = edits;
+    if changed {
+        let count = list_len(edits);
+        set_value("inspect-edit",f"Live changes   ·   {count}");
+        show("inspect-edit",count!=0);
+        if s.chat.monitor.visible && s.editor.drawer=="info" {
+            return inspect_live(s);
+        }
+    }
+    s
+}

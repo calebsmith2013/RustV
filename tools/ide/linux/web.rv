@@ -1,0 +1,86 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! One ephemeral browsing context per application run. Keep the renderer
+//! separate from the IDE. Local web applications need no injected scripts.
+use crate::gtk::*;
+use crate::surface::Surface;
+use crate::widgets::{connect,event_id,lookup,send};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::{Duration,Instant}};
+
+#[link(name="libwebkit2gtk-4.1.so.0", kind="dylib", modifiers="+verbatim")]
+unsafe extern "C" {
+    fn webkit_web_context_new_ephemeral() -> Obj;
+    fn webkit_web_view_new_with_context(context: Obj) -> Obj;
+    fn webkit_web_view_load_uri(view: Obj, uri: Str);
+    fn webkit_web_view_reload(view: Obj);
+    fn webkit_navigation_policy_decision_get_navigation_action(decision: Obj) -> Obj;
+    fn webkit_navigation_action_get_request(action: Obj) -> Obj;
+    fn webkit_uri_request_get_uri(request: Obj) -> Str;
+    fn webkit_policy_decision_ignore(decision: Obj);
+    fn webkit_web_view_get_snapshot(view: Obj, region: i32, flags: u32, cancel: Obj,
+        callback: unsafe extern "C" fn(Obj,Obj,Obj), context: Obj);
+    fn webkit_web_view_get_snapshot_finish(view: Obj, result: Obj, error: *mut Obj) -> Obj;
+}
+
+unsafe extern "C" fn navigation(Obj _view, Obj decision, i32 kind, Obj data) -> i32 {
+    if kind==2 { return 0; }
+    if kind==0 {
+        let uri = unsafe {
+            let action = webkit_navigation_policy_decision_get_navigation_action(decision);
+            string(webkit_uri_request_get_uri(webkit_navigation_action_get_request(action)))
+        };
+        let origin = unsafe { event_id(data) };
+        if uri==origin || uri.starts_with(&format!("{origin}/")) { return 0; }
+    }
+    unsafe { webkit_policy_decision_ignore(decision); }
+    send("web-blocked","");
+    1
+}
+
+unsafe extern "C" fn loaded(Obj _view, i32 stage, Obj data) {
+    if stage==3 { send("web-loaded",unsafe { event_id(data) }); }
+}
+
+pub unsafe fn web_view(&str id, &str address) -> Obj {
+    let origin = address.split('/').take(3).collect::<Vec<_>>().join("/");
+    unsafe {
+        let context = webkit_web_context_new_ephemeral();
+        let view = webkit_web_view_new_with_context(context);
+        g_object_unref(context);
+        connect(view,c"decide-policy",navigation as *const (),&origin);
+        connect(view,c"load-changed",loaded as *const (),id);
+        webkit_web_view_load_uri(view,c(address).as_ptr());
+        view
+    }
+}
+
+pub async fn rv_reload_web(text id) {
+    if let Some(n) = lookup(&id).filter(|n|n.kind=="web") {
+        unsafe { webkit_web_view_reload(n.widget); }
+    }
+}
+
+// WebKit completes on the main context. Give a late callback its own
+// reference so a timeout cannot leave a dangling pointer or a stale PNG.
+type Slot = RefCell<option<result<Surface,text>>>;
+
+unsafe extern "C" fn ready(Obj view, Obj reply, Obj data) {
+    let slot = unsafe { Rc::<Slot>::from_raw(data.cast()) };
+    let mut issue = NIL;
+    let raw = unsafe { webkit_web_view_get_snapshot_finish(view,reply,&mut issue) };
+    if !issue.is_null() { unsafe { g_error_free(issue); } }
+    slot.replace(Some(unsafe { Surface::owned(raw) }));
+}
+
+pub fn snapshot(Obj view) -> result<Arc<[u8]>,text> {
+    let slot = Rc::new(Slot::default());
+    unsafe {
+        webkit_web_view_get_snapshot(view,0,1,NIL,ready,Rc::into_raw(slot.clone()).cast_mut().cast());
+    }
+    let deadline = Instant::now()+Duration::from_secs(5);
+    loop {
+        if let some(result) = slot.take() { return result?.png(); }
+        if Instant::now()>=deadline { return err("Timed out capturing the web app. Try again.".into()); }
+        if unsafe { g_main_context_iteration(NIL,0) }==0 { std::thread::sleep(Duration::from_millis(2)); }
+    }
+}

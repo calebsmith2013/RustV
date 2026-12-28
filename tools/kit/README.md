@@ -1,7 +1,8 @@
 # Linux developer kit installer
 
 Run `make developer-kit` from the repository root to build the combined
-command and game SDK and its installer. The [installation guide](../../docs/toolchain.md#install-a-linux-developer-kit)
+command and game SDK, [RustV Studio](../ide/README.md) and the installer.
+The [installation guide](../../docs/toolchain.md#install-a-linux-developer-kit)
 covers local installs, offline documentation and upgrades.
 
 ## How the two programs work

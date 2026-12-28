@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Alternate entry point for check-ide-desktop. All controls, event
+// handlers, LSP, compiler, renderer and storage are the production ones.
+use std encoding;
+use std fs;
+use std io;
+use std json;
+use std raster;
+use std text;
+use std time;
+
+fn pump(mut Studio s, int duration) -> result<Studio> {
+    let until = time.monotonic_ms()+duration;
+    loop {
+        let (action,data) = next_event();
+        if action!="" {
+            s = dispatch(s,action,data)?;
+            s.server = schedule(s.server,action,data);
+        }
+        s = update_studio(s,time.monotonic_ms());
+        if time.monotonic_ms()>=until { return ok(s); }
+        if action=="" { time.sleep(10); }
+    }
+}
+
+fn wait_ready(mut Studio s, text mode) -> result<Studio> {
+    let deadline = time.monotonic_ms()+120000;
+    loop {
+        s = pump(s,30)?;
+        if s.runner.ready && s.runner.mode==mode && s.server.ready { return pump(s,350); }
+        if time.monotonic_ms()>deadline || s.runner.phase=="" || s.server.job==0 {
+            return err("Could not launch "+mode+"\n"+value("logs"));
+        }
+    }
+}
+
+fn record_frame(mut Studio s, text message, int id, bool stop) -> result<Studio> {
+    let run = s.runner.run;
+    s = dispatch(s,"take-note","")?;
+    let frame = option_ok_or(s.book.draft,"Missing draft.")?;
+    let image = raster.decode_as(frame.png,"png")?;
+    if frame.width<120 || frame.height<80 { return err("Empty application frame."); }
+    let first = image_pixel(image,0,0);
+    let mut visible = false;
+    for i in 1..80 {
+        if first!=image_pixel(image,(i*frame.width)/80,(i*frame.height)/80) { visible=true; break; }
+    }
+    if !visible { return err("The "+s.runner.mode+" screenshot was blank."); }
+    s = dispatch(s,"pin","31,23")?;
+    if stop { s = dispatch(s,"stop","")?; }
+    set_value("note-text",message);
+    s = dispatch(s,"save-note","")?;
+    let store = store_path(s.editor.project)?;
+    let history = load_review(store,run)?;
+    if list_len(history.notes)!=id { return err("Wrong number of persisted notes."); }
+    let note = history.notes[id-1];
+    let point = option_ok_or(note.pin,"Missing pin.")?;
+    if note.body!=message || point.x!=31 || point.y!=23 ||
+        read_screen(store,note)?!=frame.png || note.sha256!=encoding.sha256(frame.png) {
+        return err("Saved note differs from the captured app.");
+    }
+    let markdown = fs.read_text_bounded(fs.join(run_dir(store,run)?,"review.md"),65536)?;
+    if !text_contains(markdown,run_title(run)) || !text_contains(markdown,note_image(id)) {
+        return err("Missing Markdown attachment.");
+    }
+    s = dispatch(s,f"photo:{id}","")?;
+    s = pump(s,60)?;
+    if s.editor.page!="still" || s.book.shown!=id { return err("Cannot reopen note."); }
+    dispatch(s,"back","")
+}
+
+fn edit_checks(mut Studio s) -> result<Studio> {
+    let id = "doc:main.rv";
+    let original = value(id);
+    replace_range(id,0,text.char_count(original),"fn main() { print(missing); }\n");
+    let deadline = time.monotonic_ms()+45000;
+    while list_len(s.server.diagnostics)==0 {
+        s = pump(s,40)?;
+        if time.monotonic_ms()>deadline { return err("No diagnostic for the modified buffer."); }
+    }
+    s = dispatch(s,"issue:0","")?;
+    let (_,_,offset) = cursor(id);
+    if offset==0 { return err("The selected issue did not move the cursor."); }
+    s = dispatch(s,"fix-issue:0","")?;
+    if value("agent-mode")!="Edit" || s.chat.refs[0].kind!="diagnostic" || s.chat.job!=0 {
+        return err("Fix did not prepare the diagnostic for review.");
+    }
+    s = dispatch(s,"new-chat","")?;
+    let version = s.server.version;
+    set_value(id,"fn main(){print(\"🌟\");}\n");
+    // Wait for the server to acknowledge the new overlay. On a loaded
+    // desktop the queued text change can arrive after a fixed delay.
+    let synced = time.monotonic_ms()+45000;
+    while s.server.version==version || list_len(s.server.diagnostics)!=0 {
+        s = pump(s,35)?;
+        if s.server.job==0 || time.monotonic_ms()>synced {
+            return err(f"Diagnostics did not clear at version {s.server.version}.\n"+value("logs"));
+        }
+    }
+    s = dispatch(s,"format","")?;
+    let formatted = time.monotonic_ms()+45000;
+    while !modified(id) || list_len(s.server.diagnostics)!=0 {
+        s=pump(s,30)?;
+        if s.server.job==0 || time.monotonic_ms()>formatted {
+            return err(f"Format failed at version {s.server.version}, query {s.server.query.id}.\n"+value("logs"));
+        }
+    }
+    if !text_contains(value(id),"    print(\"🌟\");") { return err("Invalid formatting edit."); }
+    set_value(id,original);
+    pump(s,350)
+}
+
+// The alternate entry point can serve as a local provider. Its only
+// input is the synthetic project created by this test.
+fn fixture_reply() -> result<unit> {
+    let input = encoding.text(io.read_all(io.stdin(),524288)?)?;
+    if !text_contains(input,"Console review") || !text_contains(input,"Hello, RustV!") ||
+        !text_contains(input,"exact replacements") { return err("Missing context in fixture input."); }
+    if text_contains(input,"delay the fixture") { time.sleep(20000); }
+    time.sleep(140);
+    io.write_line(json.encode_record(Proposal("Change the greeting.",[Change("Hello, RustV!","Hello, Studio!")]))?)
+}
+
+fn wait_reply(mut Studio s) -> result<Studio> {
+    let deadline = time.monotonic_ms()+30000;
+    while s.chat.job!=0 {
+        s=pump(s,25)?;
+        if time.monotonic_ms()>deadline { return err("Local provider did not finish."); }
+    }
+    ok(s)
+}
+
+fn configure_fixture(mut Studio s) -> result<Studio> {
+    set_value("provider","3");
+    set_value("agent-mode","1");
+    s = dispatch(s,"agent-mode","")?;
+    set_value("approval","2");
+    s = dispatch(s,"approval","")?;
+    s = pump(s,220)?;
+    if value("approval")!="Auto apply" || value("agent-mode")!="Edit" ||
+        value("provider")!="Custom" || value("include-history")!="1" || value("include-images")!="1" {
+        return err("The provider, mode or approval changed before send.");
+    }
+    ok(s)
+}
+
+fn assistant_checks(mut Studio s) -> result<Studio> {
+    let id = "doc:main.rv";
+    let source = value(id);
+    let root = s.editor.project.root;
+    set_value("provider","2");
+    s = dispatch(s,"provider","")?;
+    set_value("model","example:local");
+    set_value("provider","0");
+    s = dispatch(s,"provider","")?;
+    if value("model")!="" { return err("A local model carried over to a cloud provider."); }
+    set_value("provider","2");
+    s = dispatch(s,"provider","")?;
+    if value("model")!="example:local" { return err("Forgot the selected model."); }
+    set_value("model","");
+    set_value("provider","0");
+    s = dispatch(s,"provider","")?;
+    s = dispatch(s,"attach-note:1","")?;
+    if !has_notes(s.chat.refs) || value("include-notes")=="1" { return err("Missing pinned note."); }
+    s = configure_fixture(s)?;
+    let selected = selected_reviews(store_path(s.editor.project)?,0,s.chat.refs)?;
+    s.chat.grant = context_scope("Custom","","Edit","Auto apply","main.rv",[],selected,true,true);
+    set_value("request","Change the greeting");
+    s = dispatch(s,"send-agent","")?;
+    if s.chat.job==0 || !text_contains(value("answer"),"Starting Custom") { return err("Missing live activity."); }
+    s = wait_reply(s)?;
+    if !modified(id) || !text_contains(value(id),"Hello, Studio!") || editor_text(read_document(root,"main.rv")?)!=source {
+        return err("Auto apply should change only the buffer.\n"+value("answer"));
+    }
+    set_value(id,source);
+    set_value("request","Change it again");
+    s = dispatch(s,"submit","")?;
+    replace_range(id,0,0,"// new work\n");
+    s = wait_reply(s)?;
+    if value(id)!="// new work\n"+source || !text_contains(value("answer"),"changed or closed") {
+        return err("An outdated suggestion replaced newer work.");
+    }
+    s = dispatch(s,"new-chat","")?;
+    if list_len(s.chat.grant)!=0 || list_len(s.chat.refs)!=0 || list_len(s.chat.history)!=0 {
+        return err("New chat retained prior grants or context.");
+    }
+    set_value(id,source);
+    s = configure_fixture(s)?;
+    s.chat.grant = context_scope("Custom","","Edit","Auto apply","main.rv",[],selected,true,true);
+    set_value("request","delay the fixture");
+    s = dispatch(s,"send-agent","")?;
+    s = pump(s,80)?;
+    s = dispatch(s,"cancel-agent","")?;
+    if s.chat.job!=0 || !text_contains(value("answer"),"Stopped after") { return err("Failed to stop agent."); }
+    let change = DiskChange("main.rv","Modified","// earlier\n"+source,source);
+    s = restore_version(s,change)?;
+    if value(id)!=change.before || is_ok(restore_version(s,change)) { return err("Unsafe restore."); }
+    set_value(id,source);
+    s = dispatch(s,"new-chat","")?;
+    set_value("provider","0");
+    // A synthetic external writer exercises the same watcher as Agent
+    // mode. Inspect the live delta before allowing a final rescan.
+    s.chat.shared = baseline(s.editor.project);
+    s.chat.monitor = track_sources(s.editor.project,s.chat.shared)?;
+    let updated = "// update\n"+source;
+    fs.replace_text(fs.join(root,"main.rv"),updated)?;
+    let deadline = time.monotonic_ms()+10000;
+    while list_len(s.chat.disk)==0 {
+        s = monitor_changes(s,time.monotonic_ms());
+        if time.monotonic_ms()>deadline { return err("Missing live source change."); }
+        time.sleep(20);
+    }
+    s = inspect_live(s);
+    if !text_contains(value("info"),"+ // update") || value(id)!=source {
+        return err("Live diff did not preserve the editor.");
+    }
+    s = refresh_changes(s);
+    if value(id)!=updated || list_len(s.chat.disk)!=1 || is_some(s.chat.monitor.watch) {
+        return err("Failed to reconcile the clean editor after an agent change.");
+    }
+    s = dispatch(s,"new-chat","")?;
+    s.editor = open_side(s.editor,"review");
+    pump(s,200)
+}
+
+fn studio_main() -> result<unit> {
+    if list_len(args())==1 && args()[0]==path(".rustv/studio/run-1/note-1/screen.png") { return fixture_reply(); }
+    let tmp = fs.temporary()?;
+    let driver = compiler_path()?;
+    let mut s = initialize_studio(driver,tmp.path)?;
+    present();
+    let console = new_project(driver,"Console",fs.join(tmp.path,"Console app"))?;
+    s = load_studio(s,console)?;
+    s = wait_ready(dispatch(s,"run","")?,"Console")?;
+    if !text_contains(value("console"),"Hello, RustV!") { return err("Missing console output."); }
+    s = record_frame(s,"Console review",1,false)?;
+    s = edit_checks(s)?;
+    s = assistant_checks(s)?;
+    print("ok  local assistant, review context, automation, stale edits, cancellation, live changes and restore");
+    s = dispatch(s,"resolve:1","")?;
+    let review = load_review(store_path(console)?,1)?;
+    if list_len(open_notes(review).notes)!=0 { return err("Resolution was lost."); }
+    print("ok  console, LSP diagnostics and undoable formatting");
+    let form = new_project(driver,"Web form",fs.join(tmp.path,"Web form"))?;
+    s = load_studio(s,form)?;
+    s = wait_ready(dispatch(s,"run","")?,"Web")?;
+    if !text.starts_with(s.runner.view,"web:") { return err("Missing WebKit view."); }
+    s = record_frame(s,"Web form in WebKit",1,true)?;
+    s = wait_ready(dispatch(s,"design-mode","")?,"Design")?;
+    if s.runner.run!=2 || s.runner.view!="live" { return err("Wrong designer session."); }
+    s = record_frame(s,"The visual layout editor",1,true)?;
+    print("ok  web app and Form Studio, capture before stop");
+    let game = new_project(driver,"Game",fs.join(tmp.path,"Game"))?;
+    s = load_studio(s,game)?;
+    s = wait_ready(dispatch(s,"run","")?,"Desktop")?;
+    s = record_frame(s,"First frame",1,false)?;
+    s = dispatch(s,"compare:1","")?;
+    s = pump(s,500)?;
+    s = record_frame(s,"Later frame",2,true)?;
+    let history = load_review(store_path(game)?,1)?;
+    if history.notes[0].sha256==history.notes[1].sha256 { return err("Reused an old frame of an animated game."); }
+    if history.notes[0].width!=history.notes[1].width || history.notes[0].height!=history.notes[1].height {
+        return err("Comparison changed the dimensions of the captured game.");
+    }
+    s = load_studio(s,project(form.root)?)?;
+    if book_id(s.book)!=2 { return err("Run history was lost on reopen."); }
+    s = dispatch(s,"photo:1","")?;
+    if s.book.shown!=1 { return err("Could not display saved screenshot."); }
+    shutdown_studio(s);
+    print("ok  game, frame identity and saved history");
+    ok(())
+}

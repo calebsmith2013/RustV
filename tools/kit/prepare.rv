@@ -77,7 +77,7 @@ fn kit_prepare(path kit, path inputs, option<path> manual) -> result<text> {
     let mut receipt = "";
     for item in snapshot.files {
         map_set(files,item.name,item.digest);
-        if list_contains(["rustv","rustv1","rustv-import","rustv-os","rustv-arduino"],item.name) && !item.executable {
+        if list_contains(["rustv","rustv1","rustv-import","rustv-os","rustv-arduino","rustv-ide"],item.name) && !item.executable {
             return err("expected an executable "+item.name);
         }
         text_append(receipt,kit_row(item)+"\n");

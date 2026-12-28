@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<style-scheme id="studio" name="Studio" version="1.0">
+  <style name="text" foreground="#d6dce9" background="#141821"/>
+  <style name="current-line" background="#1b222f"/>
+  <style name="current-line-number" foreground="#f1f5ff" background="#1b222f" bold="true"/>
+  <style name="line-numbers" foreground="#667389" background="#141821"/>
+  <style name="selection" foreground="#ffffff" background="#33557c"/>
+  <style name="cursor" foreground="#ffad80"/>
+  <style name="bracket-match" foreground="#ffbf94" background="#51392d" bold="true"/>
+  <style name="bracket-mismatch" foreground="#ffffff" background="#81324a"/>
+  <style name="search-match" foreground="#191b23" background="#ffd375"/>
+  <style name="def:comment" foreground="#8393aa" italic="true"/>
+  <style name="def:keyword" foreground="#d1a3ff"/>
+  <style name="def:type" foreground="#7bdcca"/>
+  <style name="def:function" foreground="#8fc3ff"/>
+  <style name="def:constant" foreground="#ffac79"/>
+  <style name="def:identifier" foreground="#9fceff"/>
+  <style name="def:string" foreground="#acd695"/>
+  <style name="def:preprocessor" foreground="#e5abe0"/>
+  <style name="def:special-char" foreground="#ffd481"/>
+  <style name="def:statement" foreground="#d1a3ff"/>
+  <style name="def:error" foreground="#ff8299" underline="error"/>
+</style-scheme>
