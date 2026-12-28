@@ -4096,6 +4096,12 @@ immutable functions. Run `python3 tools/contracts.py stdlib.git --stage 2 --case
 In the two-row conflict fixture, the second row needs a complete 14-byte
 report before its index lookup can run.
 
+Keep `git_clean_update_control` in `test_fetch_decisions`,
+`test_apply_guards` and `test_git_workspace_refusals`. A dirty checkout returns before the update
+functions in `core/git/git_update.rv` run. Inputs divisible by 64
+also exercise these functions on an independent clean checkout.
+Run `python3 tools/contracts.py stdlib.git --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
 In `test_git_local_fast_forward` copy the fixture for each input. Fetch
 changes the remote-tracking reference, so sharing a checkout would lose
 the first observation of a missing upstream. In `test_git_unborn_branch`

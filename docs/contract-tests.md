@@ -1090,6 +1090,11 @@ python3 tools/contracts.py stdlib.git --stage 2 --cases 256 --seed 1268137 \
 build/contracts/test-lab --verify-checks stdlib.git build/contracts/git-review.json
 ```
 
+Replay input 0 to compare two fetch plans. One specifies the expected
+origin and one uses the configured remote. Both must report `behind`
+and leave HEAD unchanged. Applying either plan must advance HEAD and
+a third fetch must report `up_to_date`.
+
 The `test_git_workspace_refusals` trials compare matching and mismatched
 origins on a dirty checkout. A second checkout starts one commit behind.
 Each trial creates a local file after fetching, then checks that applying

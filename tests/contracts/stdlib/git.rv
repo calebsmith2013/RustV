@@ -378,24 +378,10 @@ fn test_commit_distances() -> result<unit> {
 
 fn test_git_tree_limits() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing Git fixture"); };
-    let repo = git.open(root)?;
-    let snapshot = git.head(repo)?;
-    test.equal(list_len(snapshot.entries), 2);
-    test.equal((snapshot.entries[0].path, snapshot.entries[1].path), ("d/a", "z"));
-    test.equal(snapshot.entries[0].mode, 33188);
-    test.equal(snapshot.entries[0].oid, snapshot.entries[1].oid);
-    test.expect(snapshot.entries[0].valid && snapshot.entries[1].valid, "valid names");
-    // Each entry includes its parent path. A directory counts as an entry.
-    // The two tree objects have sizes 57 and 29 bytes.
-    let bounded = git.bounded_head(repo, git.limits(3, 1, 3, 5, 57, 86))?;
-    test.equal(bounded.commit, snapshot.commit);
-    test.equal(bounded.entries[0].path, "d/a");
-    for bound in [git.limits(2, 1, 3, 5, 57, 86), git.limits(3, 0, 3, 5, 57, 86),
-                  git.limits(3, 1, 2, 5, 57, 86), git.limits(3, 1, 3, 4, 57, 86),
-                  git.limits(3, 1, 3, 5, 56, 86), git.limits(3, 1, 3, 5, 57, 85)] {
-        test.expect(is_err(git.bounded_head(repo, bound)), "over traversal limit");
-    }
     trials(|n| {
+        let repo = git.open(root)?;
+        let snapshot = git.head(repo)?;
+        test.equal(list_len(snapshot.entries),2);
         let exact = [3,1,3,5,57,86];
         let field = n%6;
         let mut caps = exact;
@@ -418,7 +404,25 @@ fn test_git_tree_limits() -> result<unit> {
             }
         }
         ok(())
-    })
+    })?;
+    let repo = git.open(root)?;
+    let snapshot = git.head(repo)?;
+    test.equal(list_len(snapshot.entries), 2);
+    test.equal((snapshot.entries[0].path, snapshot.entries[1].path), ("d/a", "z"));
+    test.equal(snapshot.entries[0].mode, 33188);
+    test.equal(snapshot.entries[0].oid, snapshot.entries[1].oid);
+    test.expect(snapshot.entries[0].valid && snapshot.entries[1].valid, "valid names");
+    // Each entry includes its parent path. A directory counts as an entry.
+    // The two tree objects have sizes 57 and 29 bytes.
+    let bounded = git.bounded_head(repo, git.limits(3, 1, 3, 5, 57, 86))?;
+    test.equal(bounded.commit, snapshot.commit);
+    test.equal(bounded.entries[0].path, "d/a");
+    for bound in [git.limits(2, 1, 3, 5, 57, 86), git.limits(3, 0, 3, 5, 57, 86),
+                  git.limits(3, 1, 2, 5, 57, 86), git.limits(3, 1, 3, 4, 57, 86),
+                  git.limits(3, 1, 3, 5, 56, 86), git.limits(3, 1, 3, 5, 57, 85)] {
+        test.expect(is_err(git.bounded_head(repo, bound)), "over traversal limit");
+    }
+    ok(())
 }
 
 fn test_git_tree_names() -> result<unit> {
@@ -454,8 +458,8 @@ fn test_git_tree_names() -> result<unit> {
 
 fn test_git_generated_budgets() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing Git fixture"); };
-    let repo = git.open(root)?;
     trials(|n| {
+        let repo = git.open(root)?;
         let plain = git.head(repo)?;
         let spare = n%256;
         let limit = git.limits(3+spare,1,3+spare,5,57+spare,86);
@@ -720,11 +724,10 @@ fn test_git_component_bounds() -> result<unit> {
 
 fn test_checkout_inspection() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
-    let repo = git.open(root)?;
-    test.equal(git.update_status(repo, "")?, "dirty");
-    test.equal(git.update_status(repo, "../history.git")?, "dirty");
-    test.equal(git.update_status(repo, "different")?, "origin_mismatch");
     trials(|n| {
+        let repo = git.open(root)?;
+        let comparison = if n%2==0 { "../history.git" } else { "origin/"+int_text(n) };
+        test.equal(git.update_status(repo,comparison)?,if n%2==0 { "dirty" } else { "origin_mismatch" });
         for pinned in [false, true] {
             let mut expected = list<_Inspect>();
             if pinned { push(expected, _Inspect::Origin); }
@@ -753,16 +756,43 @@ fn test_checkout_inspection() -> result<unit> {
             }
         }
         ok(())
-    })
+    })?;
+    let repo = git.open(root)?;
+    test.equal(git.update_status(repo, "")?, "dirty");
+    test.equal(git.update_status(repo, "../history.git")?, "dirty");
+    test.equal(git.update_status(repo, "different")?, "origin_mismatch");
+    ok(())
+}
+
+// A dirty checkout or a changed origin can return before the fetch.
+// Contrast those refusals with the same calls on a fresh local copy.
+fn git_clean_update_control(int n) -> result<unit> {
+    let some(template) = env.path("RUSTV_CONTRACT_FORWARD") else { return err("missing checkout fixture"); };
+    let some(origin) = env.get("RUSTV_CONTRACT_ORIGIN") else { return err("missing local origin"); };
+    let temp = fs.temporary()?;
+    let root = fs.join(temp.path,"clean-"+int_text(n));
+    let _ = fs.copy_tree(template,root,128,65536)?;
+    let repo = git.open(root)?;
+    let start = git.head_commit(root);
+    let pinned = git.fetch_update_at(repo,origin)?;
+    let plain = git.fetch_update(repo)?;
+    test.equal((pinned.status,plain.status),("behind","behind"));
+    test.equal(git.head_commit(root),start);
+    let selected = if draw(n,0)%2==0 { pinned } else { plain };
+    test.equal(git.apply_update(selected)?,"pulled");
+    test.expect(git.head_commit(root)!=start,"clean checkout did not advance");
+    test.equal(git.fetch_update_at(repo,origin)?.status,"up_to_date");
+    ok(())
 }
 
 fn test_fetch_decisions() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
-    let repo = git.open(root)?;
-    test.equal(git.fetch_update(repo)?.status, "dirty");
-    test.equal(git.fetch_update_at(repo, "different")?.status, "origin_mismatch");
-    test.equal(git.update(repo)?, "dirty");
     trials(|n| {
+        if n%64==0 { git_clean_update_control(n)?; }
+        let repo = git.open(root)?;
+        let changed = "remote/"+int_text(n);
+        test.equal(git.fetch_update_at(repo,changed)?.status,"origin_mismatch");
+        test.equal(git.update(repo)?,"dirty");
         let branch = "topic/" + int_text(n) + " 雪";
         test.equal(fetch_update_at("other", branch, || err("must skip")), ok(false));
         test.equal(fetch_update_at("origin", branch, || ok(branch)), ok(true));
@@ -791,14 +821,19 @@ fn test_fetch_decisions() -> result<unit> {
             }
         }
         ok(())
-    })
+    })?;
+    let repo = git.open(root)?;
+    test.equal(git.fetch_update(repo)?.status, "dirty");
+    test.equal(git.fetch_update_at(repo, "different")?.status, "origin_mismatch");
+    test.equal(git.update(repo)?, "dirty");
+    ok(())
 }
 
 fn test_apply_guards() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
-    let repo = git.open(root)?;
-    test.equal(git.apply_update(git.fetch_update(repo)?)?, "dirty");
     trials(|n| {
+        if n%64==0 { git_clean_update_control(n)?; }
+        let repo = git.open(root)?;
         let pinned = if n%2 == 0 { "../history.git" } else { f"wrong-{n}" };
         let expected = if n%2 == 0 { "dirty" } else { "origin_mismatch" };
         let previous = git.head_commit(root);
@@ -838,7 +873,10 @@ fn test_apply_guards() -> result<unit> {
         test.equal(done, ok("pulled"));
         test.equal(changes, 2);
         ok(())
-    })
+    })?;
+    let repo = git.open(root)?;
+    test.equal(git.apply_update(git.fetch_update(repo)?)?, "dirty");
+    ok(())
 }
 
 fn test_worktree_registration_order() -> result<unit> {
@@ -905,17 +943,15 @@ fn test_worktree_registration_order() -> result<unit> {
 
 fn test_checkout_names_and_sizes() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
-    let repo = git.open(root)?;
-    let snapshot = git.head(repo)?;
-    test.equal(git.blob_size(repo, snapshot.entries[0].oid)?, 6);
-    test.expect(is_err(git.blob_size(repo, snapshot.commit)), "commit is not a blob");
-    test.expect(is_err(git.blob_size(repo, "invalid")), "bad object id");
-    test.equal(git.working_files(root)?, ["untracked"]);
-    let trees = git.worktrees(root)?;
-    test.equal(list_len(trees), 1);
-    test.equal(trees[0].label, "main");
-    test.equal(trees[0].branch, some("main"));
     trials(|n| {
+        let repo = git.open(root)?;
+        let snapshot = git.head(repo)?;
+        let selected_blob = snapshot.entries[n%2].oid;
+        test.equal(git.blob_size(repo,selected_blob)?,6);
+        test.equal(git.working_files(root)?,["untracked"]);
+        let listed = git.worktrees(root)?;
+        test.equal(list_len(listed),1);
+        test.equal(listed[0].label,"main");
         let name = "feature/雪/" + int_text(n);
         let oid = "0123456789abcdef" + int_text(n);
         let queries: task.Slot<int> = task.slot();
@@ -958,18 +994,30 @@ fn test_checkout_names_and_sizes() -> result<unit> {
         test.expect(!_staged_rename(false,bits),"rename without an index entry");
         test.expect(!_staged_rename(true,bits+32768),"rename with unresolved conflict");
         ok(())
-    })
+    })?;
+    let repo = git.open(root)?;
+    let snapshot = git.head(repo)?;
+    test.equal(git.blob_size(repo, snapshot.entries[0].oid)?, 6);
+    test.expect(is_err(git.blob_size(repo, snapshot.commit)), "commit is not a blob");
+    test.expect(is_err(git.blob_size(repo, "invalid")), "bad object id");
+    test.equal(git.working_files(root)?, ["untracked"]);
+    let trees = git.worktrees(root)?;
+    test.equal(list_len(trees), 1);
+    test.equal(trees[0].label, "main");
+    test.equal(trees[0].branch, some("main"));
+    ok(())
 }
 
 // Exercise the public wrappers as well as the pure decision callbacks.
 // The worktree is dirty and its only remote is the local fixture.
 fn test_git_workspace_refusals() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
-    let repo = git.open(root)?;
-    let initial = git.head(repo)?;
-    test.equal(list_len(initial.entries), 2);
-    let note = fs.join(root, "untracked");
     trials(|n| {
+        if n%64==0 { git_clean_update_control(n)?; }
+        let repo = git.open(root)?;
+        let initial = git.head(repo)?;
+        test.equal(list_len(initial.entries), 2);
+        let note = fs.join(root, "untracked");
         let same = n % 2 == 0;
         let origin = if same { "../history.git" } else { "../history.git/雪-" + int_text(n) };
         let expected = if same { "dirty" } else { "origin_mismatch" };
@@ -1244,6 +1292,22 @@ fn test_status_layout_and_conflicts() -> result<unit> {
 
 fn test_read_object_ids_and_bounds() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
+    trials(|n| {
+        let repo = git.open(root)?;
+        let view = git.head(repo)?;
+        let oid = view.entries[0].oid;
+        let limit = [0,5,6,7,MAX_INT,n][n%6];
+        let name = if n%2 == 0 { "z" } else { "d/a" };
+        let key = if n%3 == 0 { text.upper(oid) } else { oid };
+        test.equal(git.head_commit(root),some(view.commit));
+        test.equal(git.commit(repo)?,view.commit);
+        test.equal(git.blob_size(repo,key)?,6);
+        test.equal(git.blob(repo,key)?,b"hello\n");
+        test.expect(!git.sha256_checkout(root)?,"unexpected format");
+        let expected = if limit >= 6 { some("hello\n") } else { none() };
+        test.equal(git.snapshot_text(root,some("HEAD"),name,limit),expected);
+        ok(())
+    })?;
     let repo = git.open(root)?;
     let view = git.head(repo)?;
     let oid = view.entries[0].oid;
@@ -1259,18 +1323,7 @@ fn test_read_object_ids_and_bounds() -> result<unit> {
         let err(size) = git.blob_size(repo,invalid) else { return err("invalid id accepted"); };
         test.equal(git.blob(repo,invalid),err(size));
     }
-    trials(|n| {
-        let limit = [0,5,6,7,MAX_INT,n][n%6];
-        let name = if n%2 == 0 { "z" } else { "d/a" };
-        let key = if n%3 == 0 { text.upper(oid) } else { oid };
-        test.equal(git.head_commit(root),some(view.commit));
-        test.equal(git.commit(repo)?,view.commit);
-        test.equal(git.blob(repo,key)?,b"hello\n");
-        test.expect(!git.sha256_checkout(root)?,"unexpected format");
-        let expected = if limit >= 6 { some("hello\n") } else { none() };
-        test.equal(git.snapshot_text(root,some("HEAD"),name,limit),expected);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_git_snapshot_bytes() -> result<unit> {
@@ -1343,10 +1396,10 @@ fn test_mirror_references() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing source"); };
     let some(backup) = env.path("RUSTV_CONTRACT_BACKUP_DIR") else { return err("missing backup"); };
     let some(address) = env.get("RUSTV_CONTRACT_BACKUP") else { return err("missing local URI"); };
-    let repo = git.open(root)?;
-    let main = git.commit(repo)?;
-    let obsolete = fs.join(backup,"refs/heads/obsolete");
     trials(|n| {
+        let repo = git.open(root)?;
+        let main = git.commit(repo)?;
+        let obsolete = fs.join(backup,"refs/heads/obsolete");
         // The runner supplies a separate local bare backup. Add a new
         // stale ref on each draw so replay does not rely on the first
         // transfer having had work to do.
@@ -1443,13 +1496,6 @@ fn test_git_remote_boundary() -> result<unit> {
     let grant = git.https_credentials("HTTPS://EXAMPLE.org:443/","name","🔐")?;
     let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing source"); };
     let dest = fs.join(root,"must-not-exist/checkout");
-    test.expect(failed_with(git.clone_https("file:///absent",dest,grant),
-        "remote differs from the authorized Git credential origin"),"different origin");
-    test.expect(failed_with(git.clone_public("file:///absent",dest),
-        "expected an anonymous HTTP(S) remote"),"file URL");
-    test.expect(!fs.exists(fs.join(root,"must-not-exist"))?,"staged a forbidden remote");
-    let err(issue) = git.open(dest) else { return err("absent repository"); };
-    test.expect(text.starts_with(issue,"cannot open repository " + path_text(dest)? + ": "),"open error");
     trials(|n| {
         let host = "host-" + int_text(n);
         let port = some(1+n%65535);
@@ -1483,7 +1529,15 @@ fn test_git_remote_boundary() -> result<unit> {
         test.equal(clone_public("HTTP://" + host,true),ok(false));
         test.equal(clone_https(true),ok(false));
         ok(())
-    })
+    })?;
+    test.expect(failed_with(git.clone_https("file:///absent",dest,grant),
+        "remote differs from the authorized Git credential origin"),"different origin");
+    test.expect(failed_with(git.clone_public("file:///absent",dest),
+        "expected an anonymous HTTP(S) remote"),"file URL");
+    test.expect(!fs.exists(fs.join(root,"must-not-exist"))?,"staged a forbidden remote");
+    let err(issue) = git.open(dest) else { return err("absent repository"); };
+    test.expect(text.starts_with(issue,"cannot open repository " + path_text(dest)? + ": "),"open error");
+    ok(())
 }
 
 fn test_git_clone_publication() -> result<unit> {
@@ -1577,7 +1631,7 @@ fn test_git_transfer_failures() -> result<unit> {
     let jobs: task.Group<result<unit>> = task.group();
     defer task.cancel_group(jobs);
     let address = git_absent_fixture(jobs)?;
-    trials(|n| {
+    let results = trials(|n| {
         // Reject unsupported schemes before the transfer, then reach
         // the clone operation with a local address and an absent tree.
         let directory = fs.temporary()?;
@@ -1611,7 +1665,10 @@ fn test_git_transfer_failures() -> result<unit> {
         test.equal(is_err(cloned),refuse);
         test.equal(fallback,if refuse { 0 } else { 2 });
         ok(())
-    })
+    });
+    task.cancel_group(jobs);
+    let _ = task.gather(jobs)?;
+    results
 }
 
 fn test_git_diagnostics() -> result<unit> {
@@ -1703,22 +1760,30 @@ fn test_git_sdk_arguments() -> result<unit> {
     })
 }
 
-fn test_git_pinned_transfers() -> result<unit> {
+fn git_reject_unpinned(int n) -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing repository"); };
     let repo = git.open(root)?;
     let grant = git.https_credentials("https://example.org","name","secret")?;
     let public = "expected an anonymous HTTP(S) remote";
     let denied = "remote differs from the authorized Git credential origin";
-    for bad in ["file:///absent","ssh://git@example.org/repo","https://example.org/repo?"] {
+    for bad in ["file:///absent","ssh://git@example.org/repo","https://example.org/repo?",
+                "file:///local-"+int_text(n)] {
         test.expect(failed_with(git.fetch_update_public(repo,bad),public),bad);
         test.expect(failed_with(git.fetch_external(root,repo,bad,false,true),public),bad);
         test.equal(git.update_public(repo,bad),err(public));
     }
     for bad in ["http://example.org","https://other.example.org","https://example.org:8443/repo",
-                "https://example.org/repo#","https://user@example.org/repo"] {
+                "https://example.org/repo#","https://user@example.org/repo",
+                "https://other.example.org/repo-"+int_text(n)] {
         test.expect(failed_with(git.fetch_update_https(repo,bad,grant),denied),bad);
         test.equal(git.update_https(repo,bad,grant),err(denied));
     }
+    ok(())
+}
+
+fn test_git_pinned_transfers() -> result<unit> {
+    let public = "expected an anonymous HTTP(S) remote";
+    let denied = "remote differs from the authorized Git credential origin";
     trials(|n| {
         let pair = _Remote("https","example.org",none(),true,true);
         let remote = _Remote("https","example.org",none(),false,true);
@@ -1770,7 +1835,8 @@ fn test_git_local_transport() -> result<unit> {
     let jobs: task.Group<result<unit>> = task.group();
     defer task.cancel_group(jobs);
     let address = git_absent_fixture(jobs)?;
-    trials(|n| {
+    let results = trials(|n| {
+        git_reject_unpinned(n)?;
         let temp = fs.temporary()?;
         let name = "repo-" + int_text(n);
         let dest = fs.join(temp.path,name);
@@ -1828,7 +1894,10 @@ fn test_git_local_transport() -> result<unit> {
         test.equal(git.update_status(repo,remote)?,"ready");
         test.equal(list_len(fs.entries(temp.path)?),1);
         ok(())
-    })
+    });
+    task.cancel_group(jobs);
+    let _ = task.gather(jobs)?;
+    results
 }
 
 // Use only callbacks. No repository, remote or process is involved.
