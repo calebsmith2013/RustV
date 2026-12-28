@@ -731,6 +731,9 @@ full image supplies X11, TigerVNC, D-Bus, Cairo, Pango, XKB and GIO.
 The sandbox has a private bus, owner-only viewer sockets, no TCP display
 listener and a local edit clipboard. Keep X11 and framebuffer rendering
 on the same logical canvas to preserve pointer and snapshot coordinates.
+Keep the [form example](../docs/api/desktop.md#work-with-the-form) with
+`desktop.update`. Run `python3 tools/build_docs.py` after changing API
+sections. Each section needs a program that uses its documented calls.
 
 Run `make check-desktop-renderer`, `python3 tests/sdk/package_engines.py`
 and `python3 tools/contracts.py stdlib.desktop stdlib.desktop_input`.

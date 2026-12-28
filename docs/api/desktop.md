@@ -53,11 +53,31 @@ Start a new offscreen session in a fresh owner-only directory. A pre-existing di
 
 Wait for one newline-terminated JSON event from the display. The returned text includes the newline. EOF gives `none()`. Incomplete or oversized lines beyond the 1 MiB read limit fail.
 
+## Work with the form
+
+Start the example in a directory without `welcome-screen`. Connect to its virtual display, edit the name and press **Greet**. Each action appends one greeting to the log and marks the form ready for another action.
+
+```rustv
+use std desktop;
+use std json;
+
+fn main() -> result<unit> {
+    let layout = "{\"title\":\"Welcome\",\"fields\":[[\"name\",\"Name\",\"Ada\"]],\"checks\":[],\"actions\":[[\"show\",\"Greet\"]],\"columns\":[]}";
+    let screen = desktop.virtual(sdk_path(), layout, path("welcome-screen"))?;
+    while let some(event) = desktop.next(screen)? {
+        let record = json.parse(event)?;
+        let field = option_ok_or(json.pointer(record, "/fields/name"), "missing name")?;
+        let name = option_ok_or(json.text(field), "expected a name")?;
+        desktop.update(screen, "line", "Hello, " + name, "")?;
+        desktop.update(screen, "done", "Ready", "")?;
+    }
+    ok(())
+}
+```
+
 ### `desktop.update`
 
 Send a command and two text arguments as a JSON array to the session. For example, `"line"` appends a log line and `"done"` updates status after an action. Supply an empty string for an unused argument. A failed write returns an error.
-
-## Work with the form
 
 Press Tab or Shift+Tab to move between controls. Press Space or Enter to operate a focused button. Select text with Shift and the arrow keys or drag across a field. Ctrl+A selects the field, Ctrl+Z undoes an edit and Ctrl+Y redoes it. Copy, cut and paste with Ctrl+C, Ctrl+X and Ctrl+V stay inside this form session. A field holds up to 65,536 UTF-8 bytes. The editor moves across whole graphemes, including combining accents.
 
@@ -74,15 +94,15 @@ A button sends an event such as `{"action":"show","fields":{"name":"Ada"},"check
 
 Use up to three result columns. The display retains up to 2,000 log lines within 8 MiB and 65,536 table rows within 32 MiB, including the row lookup keys. Send individual updates as complete lines of at most 1 MiB including the newline.
 
-### Choose a directory
+**Choose a directory**
 
 Add `"directory"` as the fourth entry in a field, for example `["folder","Folder",".","directory"]`. Browse sends the action `directory` with the two fields `field` and `path`. The application chooses which directories to expose. Reply with a `directories` update whose first argument is the field identifier and whose second argument contains JSON such as `{"location":"/projects","parent":false,"children":["demo","notes"]}`. Double-click a folder or press Enter to request its contents. Use this folder commits the location and Escape cancels.
 
-### Keep a tray session running
+**Keep a tray session running**
 
 Supply a `tray` object with `service` (a D-Bus service name), `id` (an icon basename), `description` and optionally `icon` (a base64 PNG up to 1024 × 1024). A virtual tray starts collapsed and publishes `bus.sock` beside `display.sock`. Close hides the form. The tray button or an `activate` update restores it. Tray actions can run concurrently. Send one `job_done` with a log message per completed action, including each directory request.
 
-Specify checks as `[key,label]` or `[key,label,onAction,offAction]` for immediate events. An optional `sheet` object gives an `open` action key, a `title` and its own `actions` array. Send `sheet_text` with multiline text as the first argument to update its contents. See the [Gitbox form](../../ports/gitbox/gui/gitbox_gtk.rv) for a working example.
+Specify checks as `[key,label]` or `[key,label,onAction,offAction]` for immediate events. An optional `sheet` object gives an `open` action key, a `title` and its own `actions` array. Send `sheet_text` with multiline text as the first argument to update its contents. See the [Gitbox form](https://github.com/ktheindifferent/RustV/blob/main/ports/gitbox/gui/gitbox_gtk.rv) for a working example.
 
 ## Select a display at launch
 
