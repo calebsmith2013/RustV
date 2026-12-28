@@ -109,6 +109,8 @@ def check(kit, work):
         ("hash.equal", 'digest.equal(b"a", b"a")'),
         ("http.listen_tls", 'web.listen_tls("127.0.0.1:0", 4096, sock.server_tls([b""], b"")?)'),
         ("net.server_tls", 'sock.server_tls([b""], b"")'),
+        ("net.server_mtls", 'sock.server_mtls([b""], b"", b"")'),
+        ("net.client_tls", 'sock.client_tls("localhost", none(), [b""], b"")'),
         ("encoding.open_aes256_gcm", 'codec.open_aes256_gcm(b"", b"", b"", b"")'),
     ]:
         source.write_text(f"use std net as sock; use std encoding as codec; use std http as web; use std hash as digest; "

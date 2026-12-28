@@ -59,7 +59,7 @@ fn _response(bytes plugin, bytes challenge, text password) -> result<bytes> {
 
 // The 32-byte SSLRequest is the fixed prefix of the handshake response.
 // Do not include user, schema or authentication data until TLS succeeds.
-fn _login(mut net.Connection stream, option<db.Remote> peer, db.Config server,
+fn _login(mut net.Connection stream, option<_DbPeer> peer, db.Config server,
           text password, int deadline) -> result<net.Connection> {
     let (greeting, next) = _packet_read(_Reader(stream, 0, deadline, 65536))?;
     let (plugin, challenge, offered) = _greeting(greeting)?;
@@ -72,9 +72,9 @@ fn _login(mut net.Connection stream, option<db.Remote> peer, db.Config server,
     let prefix = buf.join([encoding.uint_le(flags,4)?, encoding.uint_le(_DB_RESPONSE,4)?,
         encoding.uint_le(45,1)?, zeros, zeros, zeros[..7]], b"");
     let mut sequence = 1;
-    if let some(remote) = peer {
+    if let some(bound) = peer {
         _db_send(stream, _packet(prefix,sequence)?, deadline)?;
-        stream = net.tcp_start_tls(stream, remote.hostname, remote.authority, _db_remaining(deadline)?)?;
+        stream = _db_secure(stream,bound,deadline)?;
         sequence = sequence + 1;
     }
     let reader = _Reader(stream,sequence,deadline,next.remaining);

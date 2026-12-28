@@ -1529,10 +1529,11 @@ See [the driver limits](../docs/databases.md).
 
 The HTTPS server uses the same handlers and message limits as plain HTTP.
 `net.ServerTls` shares an immutable configuration through one replaceable
-reference. `stdlib/modules/net/tls_client.rv` validates the chain format and
+reference. `stdlib/modules/net/tls_identity.rv` validates the chain format and
 leaf key before taking the write lock. Clone the configuration before I/O.
-A client checks issuer trust, validity and the name. This API does not
-require client certificates. `net.tcp_server_tls` consumes the original
+`net.server_tls` accepts anonymous clients. `net.server_mtls` requires the
+configured client CA, which remains fixed on every `net.replace_tls`.
+The RustV policy uses the existing rustls provider for both verifiers. `net.tcp_server_tls` consumes the original
 revision of the transport even if negotiation fails. Keep handshakes
 inside the worker deadline in `core/http/http.rv` and the buffered server
 in `stdlib/modules/http/http_server.rv`. The two paths both use the
@@ -1543,6 +1544,15 @@ stdlib.net_tls --stage 2 --cases 32` and try
 and hosts each test server in RustV. Keep test certificates out of the SDK.
 
 `db.remote` binds one destination to the verified certificate identity.
+`net.ClientTls` keeps the original hostname and optional server CA beside
+the immutable client config. The private `_DbPeer` in `db_client.rv` checks
+both before dialing. The port is independent. `db_text_protocol.rv` adds
+`connect_mtls`, `query_mtls` and `transaction_mtls` to PostgreSQL and MySQL.
+SQL Server keeps its existing PRELOGIN path. Use the [live fixtures](../tests/stages/database/README.md#verify-client-certificates)
+for server-enforced client authentication and renewal. The disposable
+PostgreSQL 17.12, MySQL 8.4.13 and MariaDB 11.8.9 runs rejected missing
+and unrelated certificates, accepted both trusted client key pairs and
+passed the server-only regression checks on a separately allowed login.
 Run `python3 tests/compiler/stdlib_sources.py` to check the RustV sources
 for the TCP upgrade, remote configuration and both drivers' TLS operations.
 `net.tcp_start_tls` claims the shared socket at revision one before I/O.

@@ -356,7 +356,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
         translate(part, [ROOT / "stdlib/modules/platform" / (part + ".rv")], "project", "lower")
     translate("unix_host", [ROOT / "stdlib/modules/platform/unix_host.rv"], "project", "lower")
     translate("pipe_jobs", [ROOT / "stdlib/modules/platform/pipe_jobs.rv"], "project", "lower")
-    for module, names in (("net", ("net_host", "socket_io", "tcp_stream", "tls_client")), ("http", ("http_listener", "http_server"))):
+    for module, names in (("net", ("net_host", "socket_io", "tcp_stream", "tls_client", "tls_identity")), ("http", ("http_listener", "http_server"))):
         for name in names:
             translate(name, [ROOT / "stdlib/modules" / module / (name + ".rv")], "project", "lower")
     websocket = ("digest_blocks", "sha1", "websocket_upgrade", "websocket_frame")

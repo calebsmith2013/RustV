@@ -276,8 +276,12 @@ def main():
     for driver in ("mysql", "postgres", "mssql"):
         expected = {f"{driver}.{op}_tls" for op in ("connect", "query", "transaction")}
         assert expected <= set(functions[driver]["rustv"])
+    for driver in ("mysql", "postgres"):
+        expected = {f"{driver}.{op}_mtls" for op in ("connect", "query", "transaction")}
+        assert expected <= set(functions[driver]["rustv"])
     assert not functions["net"]["other"]
     assert set(functions["net"]["rustv"]) == {
+        "net.client_matches", "net.client_tls", "net.server_mtls", "net.tcp_client_tls",
         "net.server_tls", "net.replace_tls", "net.tcp_server_tls",
         "net.listener_close", "net.tcp_accept", "net.tcp_close", "net.udp_close",
         "net.ws_accept", "net.ws_connect", "net.ws_text", "net.ws_binary", "net.ws_receive", "net.ws_close",

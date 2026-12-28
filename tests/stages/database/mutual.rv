@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run against a disposable PostgreSQL, MySQL or MariaDB test account that
+// requires a client certificate as well as its usual login credentials.
+use std db;
+use std dotenv;
+use std fs;
+use std mysql;
+use std net;
+use std postgres;
+
+// Read only explicit test files. Use different issuers for the accepted
+// identity and the unrelated one, with valid matching keys in both pairs.
+fn identity(db.Remote peer, path certificate, path key) -> result<net.ClientTls> {
+    let leaf = fs.read_regular_bounded(certificate,65536)?;
+    let secret = fs.read_regular_bounded(key,65536)?;
+    net.client_tls(peer.hostname,peer.authority,[leaf],secret)
+}
+
+// Check that the server actually enforces the test policy. An unexpected
+// acceptance closes the session before returning a fixed diagnostic.
+fn rejected(result<net.Connection> attempt) -> result<unit> {
+    if let ok(stream) = attempt {
+        net.tcp_close(stream);
+        return err("server accepted a missing or unrelated client certificate");
+    }
+    ok(())
+}
+
+// Ask PostgreSQL for the identity on this exact session. Reuse the same
+// handle in a one-shot statement and a fresh two-command transaction.
+fn check_pg(db.Remote peer, text password, net.ClientTls client, net.ClientTls other) -> result<unit> {
+    rejected(postgres.connect_tls(peer,password))?;
+    rejected(postgres.connect_mtls(peer,other,password))?;
+    let stream = postgres.connect_mtls(peer,client,password)?;
+    defer postgres.close(stream);
+    let status = db.statement(
+        "SELECT (ssl AND client_dn IS NOT NULL)::text FROM pg_stat_ssl WHERE pid=pg_backend_pid()",[])?;
+    if db.scalar(postgres.execute(stream,status,5000)?)? != some("true") {
+        return err("missing PostgreSQL client identity");
+    }
+    let command = db.statement("SELECT $1::text AS label",[some("beech 🍃")])?;
+    if db.scalar(postgres.query_mtls(peer,client,password,command)?)? != some("beech 🍃") {
+        return err("PostgreSQL client query mismatch");
+    }
+    let tables = postgres.transaction_mtls(peer,client,password,[status,command])?;
+    if list_len(tables) != 2 || db.scalar(tables[0])? != some("true") ||
+       db.scalar(tables[1])? != some("beech 🍃") { return err("PostgreSQL client transaction mismatch"); }
+    ok(())
+}
+
+// The account must use REQUIRE X509. Check both rejections, the negotiated
+// transport and bound text on independent prepared statement sessions.
+fn check_mysql(db.Remote peer, text password, net.ClientTls client, net.ClientTls other) -> result<unit> {
+    rejected(mysql.connect_tls(peer,password))?;
+    rejected(mysql.connect_mtls(peer,other,password))?;
+    let stream = mysql.connect_mtls(peer,client,password)?;
+    defer mysql.close(stream);
+    let status = db.statement("SHOW SESSION STATUS LIKE 'Ssl_cipher'",[])?;
+    let cipher = db.cell(mysql.execute(stream,status,5000)?,0,"Value")?;
+    if option_unwrap_or(cipher,"") == "" { return err("missing MySQL cipher"); }
+    let command = db.statement("SELECT ? AS label",[some("beech 🍃")])?;
+    if db.scalar(mysql.query_mtls(peer,client,password,command)?)? != some("beech 🍃") {
+        return err("MySQL client query mismatch");
+    }
+    let tables = mysql.transaction_mtls(peer,client,password,[command,command])?;
+    if list_len(tables) != 2 || db.scalar(tables[0])? != some("beech 🍃") ||
+       db.scalar(tables[1])? != some("beech 🍃") { return err("MySQL client transaction mismatch"); }
+    ok(())
+}
+
+// The server must have a localhost certificate. Keep authentication inputs
+// separate from the endpoint and never include them in the test report.
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 7 {
+        return err("expected driver, settings, CA and two DER certificate and key pairs");
+    }
+    let driver = path_text(files[0])?;
+    let settings = dotenv.load(files[1])?;
+    let port = parse_int(option_unwrap_or(map_get(settings,"DB_PORT"),""))?;
+    let user = option_unwrap_or(map_get(settings,"DB_USER"),"");
+    let database = option_unwrap_or(map_get(settings,"DB_NAME"),"");
+    let password = option_ok_or(map_get(settings,"DB_PASSWORD"),"missing test password")?;
+    let root = fs.read_regular_bounded(files[2],65536)?;
+    let peer = db.remote("localhost",port,user,database,90000,some(root))?;
+    let client = identity(peer,files[3],files[4])?;
+    let other = identity(peer,files[5],files[6])?;
+    match driver {
+        "postgres" { check_pg(peer,password,client,other)?; }
+        "mysql" { check_mysql(peer,password,client,other)?; }
+        _ { return err("expected postgres or mysql"); }
+    }
+    print("Verified client certificate requirement, session, bound query and transaction");
+    ok(())
+}

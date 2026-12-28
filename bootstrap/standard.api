@@ -2215,14 +2215,17 @@ mysql	Column	mysql.Column	text	int	bool
 mysql	close	unit	net.Connection
 mysql	column	result<mysql.Column>	bytes
 mysql	connect	result<net.Connection>	db.Config	text
+mysql	connect_mtls	result<net.Connection>	db.Remote	net.ClientTls	text
 mysql	connect_tls	result<net.Connection>	db.Remote	text
 mysql	data_row	result<list<option<text>>>	bytes	list<mysql.Column>
 mysql	execute	result<db.Table>	net.Connection	db.Statement	int
 mysql	execute_packet	result<bytes>	int	list<option<text>>
 mysql	prepare_packet	result<bytes>	db.Statement
 mysql	query	result<db.Table>	db.Config	text	db.Statement
+mysql	query_mtls	result<db.Table>	db.Remote	net.ClientTls	text	db.Statement
 mysql	query_tls	result<db.Table>	db.Remote	text	db.Statement
 mysql	transaction	result<list<db.Table>>	db.Config	text	list<db.Statement>
+mysql	transaction_mtls	result<list<db.Table>>	db.Remote	net.ClientTls	text	list<db.Statement>
 mysql	transaction_tls	result<list<db.Table>>	db.Remote	text	list<db.Statement>
 navigation	astar	result<option<navigation.Route>>	navigation.Terrain	grid.Cell	grid.Cell
 navigation	clearance	navigation.Terrain	navigation.Terrain	int
@@ -2238,11 +2241,15 @@ navigation	terrain	result<navigation.Terrain>	grid.Grid<int>	bool
 navigation	visible	result<grid.Grid<bool>>	navigation.Terrain	grid.Cell	int
 navigation	walkable	bool	navigation.Terrain	grid.Cell
 navigation	waypoints	result<list<grid.Cell>>	navigation.Terrain	list<grid.Cell>
+net	client_matches	bool	net.ClientTls	text	option<bytes>
+net	client_tls	result<net.ClientTls>	text	option<bytes>	list<bytes>	bytes
 net	listener_close	unit	net.Listener
 net	replace_tls	result<unit>	net.ServerTls	list<bytes>	bytes
 net	resolve	result<list<text>>	text	int	int
+net	server_mtls	result<net.ServerTls>	list<bytes>	bytes	bytes
 net	server_tls	result<net.ServerTls>	list<bytes>	bytes
 net	tcp_accept	result<option<net.Connection>>	net.Listener	int
+net	tcp_client_tls	result<net.Connection>	net.Connection	net.ClientTls	int
 net	tcp_close	unit	net.Connection
 net	tcp_connect	result<net.Connection>	text	int
 net	tcp_connect_detailed	result<net.Connection, error.Error>	text	int
@@ -2453,13 +2460,16 @@ plot	zoom	result<plot.Window>	plot.Window	int	int	int
 postgres	close	unit	net.Connection
 postgres	columns	result<list<text>>	bytes
 postgres	connect	result<net.Connection>	db.Config	text
+postgres	connect_mtls	result<net.Connection>	db.Remote	net.ClientTls	text
 postgres	connect_tls	result<net.Connection>	db.Remote	text
 postgres	data_row	result<list<option<text>>>	bytes	int
 postgres	execute	result<db.Table>	net.Connection	db.Statement	int
 postgres	query	result<db.Table>	db.Config	text	db.Statement
+postgres	query_mtls	result<db.Table>	db.Remote	net.ClientTls	text	db.Statement
 postgres	query_tls	result<db.Table>	db.Remote	text	db.Statement
 postgres	request	result<bytes>	db.Statement
 postgres	transaction	result<list<db.Table>>	db.Config	text	list<db.Statement>
+postgres	transaction_mtls	result<list<db.Table>>	db.Remote	net.ClientTls	text	list<db.Statement>
 postgres	transaction_tls	result<list<db.Table>>	db.Remote	text	list<db.Statement>
 process	background_self	result<int>	list<path>	path	int
 process	capture_command	result<process.CapturedOutput>	path	list<text>

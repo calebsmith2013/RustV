@@ -1304,7 +1304,11 @@ Input	stdlib.regex_budget	test_regex_escape_limits	regex.compile regex.compile_b
 Integrity	stdlib.regex_budget	test_regex_unicode_runs	regex.captures regex.compile regex.replace	Check capture and replacement ranges for bounded Greek runs
 Limits	stdlib.db	test_db_remote	db.remote	Reject malformed database hostnames and invalid certificate size before lookup
 Security	stdlib.https	test_https_rotate	net.server_tls net.replace_tls http.listen_tls http.serve	Reject a mismatched replacement and verify old and new TLS sessions across certificate rotation
-Limits	stdlib.https	test_https_identity_limits	net.server_tls http.listen_tls	Reject missing, malformed or oversized server identities before binding a listener
+Security	stdlib.https	test_https_mutual	net.server_mtls net.client_tls net.client_matches net.tcp_client_tls net.tcp_server_tls net.replace_tls	Require a trusted client certificate with the right key usage before and after server certificate rotation
+Security	stdlib.https	test_https_database_upgrade	mysql.connect_mtls postgres.connect_mtls net.server_mtls net.tcp_server_tls	Check both plaintext protocol markers and read the login only after a trusted client certificate
+Security	stdlib.https	test_https_database_binding	net.client_matches mysql.connect_mtls mysql.query_mtls mysql.transaction_mtls postgres.connect_mtls postgres.query_mtls postgres.transaction_mtls	Refuse mismatched database hostnames and trust roots before opening a socket
+Security	stdlib.https	test_https_client_deadlines	net.tcp_client_tls net.tcp_write	Retire plaintext aliases on expired or invalid client handshake deadlines
+Limits	stdlib.https	test_https_identity_limits	net.server_tls net.server_mtls net.client_tls http.listen_tls	Reject malformed client and server identities, oversized chains and invalid trust roots
 Security	stdlib.https	test_https_workers	http.serve_content_tls http.serve_streams_tls	Serve encrypted responses while rejecting plaintext and isolating idle handshakes in separate workers
 Integrity	stdlib.https	test_https_uploads	http.serve_uploads_tls http.serve_uploads_with_tls	Deliver encrypted Continue, echo and rejection replies without committing rejected data
 Security	stdlib.https	test_https_deadlines	net.tcp_server_tls net.tcp_accept net.tcp_write	Retire every plaintext handle after expired or invalid server handshake deadlines

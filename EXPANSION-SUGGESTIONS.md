@@ -158,7 +158,7 @@ Build on [database drivers](docs/databases.md), [exact decimals](docs/api/decima
 | Proposed addition | First acceptance test |
 | --- | --- |
 | Versioned SQLite migration plans | Upgrade a database through two schema versions, fail halfway and reopen it. Check the original data and schema before retrying successfully. |
-| Database client certificates | Support mutual TLS for PostgreSQL and MySQL. Verify that a server requiring client authentication rejects an unrelated certificate and accepts an authorized one. Cover certificate rotation on a new session. |
+| Client CA rotation | Support an overlap window during a client CA change on long-running services. Verify the old and new roots during transition, retire the old one for new connections and keep active sessions usable. |
 | Additional SQL Server deployments | Add opt-in strict TDS 8.0, federated authentication and multi-result procedures. Check certificate and connection policies independently for each service. |
 | Typed query bindings and paged cursors | Check named parameters and nullable row fields against a fixture schema. Cancel a large query between pages and verify that another writer can proceed. |
 | Bounded table processing | Filter and join CSV and Parquet inputs larger than memory. Spill intermediate rows to temporary files and compare ordering, nulls and aggregates with a small in-memory model. |

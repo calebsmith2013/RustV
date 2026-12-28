@@ -206,52 +206,8 @@ impl<T: socket_io::AsyncRead + socket_io::AsyncWrite + Unpin + Send> rustv_std::
     }
 }
 
-// Clones share exactly one server configuration. Each handshake holds a
-// snapshot, and no configuration lock survives a network wait.
 #[cfg(not(rustv_command_sdk))]
-#[derive(Clone)]
-pub struct ServerTls {
-    Arc<std::sync::RwLock<Arc<rustls::ServerConfig>>> active,
-}
-
-#[cfg(not(rustv_command_sdk))]
-impl ServerTls {
-    // Clone only the immutable configuration for this accepted peer.
-    pub(crate) fn snapshot(&self) -> result<Arc<rustls::ServerConfig>, text> {
-        let held = self.active.read().map_err(|_| "TLS configuration unavailable")?;
-        ok(Arc::clone(&*held))
-    }
-}
-
-// Build the replacement completely before taking the write lock. The
-// provider loads the DER key and checks it against the leaf certificate.
-// Never include parser details or key material in application diagnostics.
-#[cfg(not(rustv_command_sdk))]
-pub(super) async fn rv_identity(
-    RvList<Arc<[u8]>> chain, Arc<[u8]> key, option<ServerTls> current,
-) -> result<ServerTls, text> {
-    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
-    let mut certificates = Vec::new();
-    for raw in chain.as_slice() {
-        let certificate = CertificateDer::from(raw.to_vec());
-        rustls::server::ParsedCertificate::try_from(&certificate)
-            .map_err(|_| "invalid TLS certificate")?;
-        certificates.push(certificate);
-    }
-    let secret = PrivateKeyDer::try_from(key.to_vec()).map_err(|_| "invalid TLS private key")?;
-    let provider = rustls::crypto::aws_lc_rs::default_provider();
-    let config = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
-        .with_safe_default_protocol_versions().map_err(|_| "TLS configuration unavailable")?
-        .with_no_client_auth()
-        .with_single_cert(certificates,secret)
-        .map_err(|_| "invalid TLS identity or key mismatch")?;
-    let next = Arc::new(config);
-    if let some(server) = current {
-        *server.active.write().map_err(|_| "TLS configuration unavailable")? = next;
-        return ok(server);
-    }
-    ok(ServerTls { active: Arc::new(std::sync::RwLock::new(next)) })
-}
+include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_identity.rs"));
 
 // The original slot has already been retired when a TLS byte is written.
 // Do not proceed if an old operation still owns the socket or buffered input.
@@ -263,6 +219,7 @@ pub(super) async fn rv_secure(
     int ms,
     bool framed,
     option<ServerTls> server,
+    option<ClientTls> client,
 ) -> result<Connection, text> {
     let socket = ok_or(await_rust(protocol::rv__claim(stream.inner.state)), "socket closed")?;
     let duplex = Arc::try_unwrap(socket).map_err(|_| "TLS requires an idle connection")?;
@@ -276,9 +233,15 @@ pub(super) async fn rv_secure(
             return await_rust(crate::tls_client::accept(identity.snapshot()?,socket))
                 .map_err(|_| "TLS server handshake failed".to_owned());
         }
-        let name = rustls::pki_types::ServerName::try_from(hostname)
-            .map_err(|_| "invalid TLS server name")?;
-        let config = websocket::tls(authority)?;
+        let config = if let some(bound) = client {
+            if bound.hostname != hostname || bound.authority != authority {
+                return err("TLS client destination mismatch".to_owned());
+            }
+            bound.config
+        } else {
+            websocket::tls(authority)?
+        };
+        let name = ServerName::try_from(hostname).map_err(|_| "invalid TLS server name")?;
         if framed {
             let session = rustls::ClientConnection::new(config, name).map_err(error)?;
             let mut transport = Negotiation { socket, session };

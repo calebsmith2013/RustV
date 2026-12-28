@@ -17,17 +17,17 @@ fn connect(db.Config server, text password) -> result<net.Connection> {
 
 // Open a session only after verifying the server's TLS certificate.
 fn connect_tls(db.Remote server, text password) -> result<net.Connection> {
-    _db_open(server.config, some(server), password, _db_deadline(server.config.timeout_ms)?)
+    _db_open(server.config, some(_DbPeer(server,none())), password, _db_deadline(server.config.timeout_ms)?)
 }
 
 // Share one deadline across TCP, TLS, authentication and the bound query.
 fn query_tls(db.Remote server, text password, db.Statement command) -> result<db.Table> {
-    _db_one(server.config, some(server), password, command)
+    _db_one(server.config, some(_DbPeer(server,none())), password, command)
 }
 
 // Run a validated batch on one verified session without automatic retries.
 fn transaction_tls(db.Remote server, text password, list<db.Statement> commands) -> result<list<db.Table>> {
-    _db_transaction(server.config, some(server), password, commands)
+    _db_transaction(server.config, some(_DbPeer(server,none())), password, commands)
 }
 
 // Execute a prepared statement on an idle session. A protocol failure

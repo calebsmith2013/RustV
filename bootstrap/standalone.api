@@ -7,9 +7,14 @@ http.serve_content_tls
 http.serve_streams_tls
 http.serve_uploads_tls
 http.serve_uploads_with_tls
+net.ClientTls
 net.ServerTls
+net.client_matches
+net.client_tls
 net.replace_tls
+net.server_mtls
 net.server_tls
+net.tcp_client_tls
 net.tcp_server_tls
 net.tcp_start_tds_tls
 net.tcp_start_tls

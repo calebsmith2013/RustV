@@ -41,7 +41,7 @@ SELECT ? AS label
 
 ### `mysql.connect_tls`
 
-Read the server greeting and require the SSL capability. Send the [SSLRequest packet](https://dev.mysql.com/doc/dev/mysql-server/latest/page_protocol_connection_phase_packets_protocol_ssl_request.html), verify the certificate and then send the login. With `caching_sha2_password` a server may [request full authentication](https://dev.mysql.com/doc/dev/mysql-server/latest/page_caching_sha2_authentication_exchanges.html). The client sends a NUL-terminated password only through this verified channel. Plugin switches and client certificates are unavailable. On success, use `mysql.execute` and `mysql.close` as with a local connection.
+Read the server greeting and require the SSL capability. Send the [SSLRequest packet](https://dev.mysql.com/doc/dev/mysql-server/latest/page_protocol_connection_phase_packets_protocol_ssl_request.html), verify the certificate and then send the login. With `caching_sha2_password` a server may [request full authentication](https://dev.mysql.com/doc/dev/mysql-server/latest/page_caching_sha2_authentication_exchanges.html). The client sends a NUL-terminated password only through this verified channel. Plugin switches remain unavailable. Use [`mysql.connect_mtls`](#present-a-client-certificate) to supply a client certificate. On success, use `mysql.execute` and `mysql.close` as with a local connection.
 
 ### `mysql.query_tls`
 
@@ -50,6 +50,71 @@ Run one bound statement on a fresh verified MySQL session and close it. The dead
 ### `mysql.transaction_tls`
 
 Run 1 to 128 statements on a new verified connection within a single deadline. The driver returns the result tables in order. As with `mysql.transaction`, check the outcome before retrying if the connection was lost during commit.
+
+## Present a client certificate
+
+Use a [client identity](net.md#require-client-certificates) when the
+server requires a certificate in addition to the login. Configure that
+requirement on the server. This example prepares a bound statement
+offline. Its helpers accept an identity from the caller so the same
+configuration can serve several independent sessions.
+
+```rustv
+use std db;
+use std net;
+use std mysql;
+
+fn identity(db.Remote peer, bytes leaf, bytes key) -> result<net.ClientTls> {
+    net.client_tls(peer.hostname, peer.authority, [leaf], key)
+}
+
+fn read_one(db.Remote peer, net.ClientTls client, text password, db.Statement cmd) -> result<db.Table> {
+    mysql.query_mtls(peer, client, password, cmd)
+}
+
+fn read_pair(db.Remote peer, net.ClientTls client, text password,
+             list<db.Statement> commands) -> result<list<db.Table>> {
+    mysql.transaction_mtls(peer, client, password, commands)
+}
+
+fn session(db.Remote peer, net.ClientTls client, text password, db.Statement cmd) -> result<db.Table> {
+    let stream = mysql.connect_mtls(peer, client, password)?;
+    defer mysql.close(stream);
+    mysql.execute(stream, cmd, peer.config.timeout_ms)
+}
+
+fn main() -> result<unit> {
+    let peer = db.remote("sql.example.org", 3306, "reader", "catalog", 30000, none())?;
+    let cmd = db.statement("SELECT ? AS label", [some("Birch")])?;
+    print(peer.hostname);
+    print(cmd.sql);
+    ok(())
+}
+```
+
+```text
+sql.example.org
+SELECT ? AS label
+```
+
+### `mysql.connect_mtls`
+
+Connect as with `mysql.connect_tls` and offer the client certificate
+during TLS negotiation. A different hostname or server trust policy
+fails before the connection opens. Login and database permissions still
+apply. Close the resulting session with `mysql.close`.
+
+### `mysql.query_mtls`
+
+Run one bound statement and close the session. The same deadline covers
+connection, handshake, authentication and execution. A failed handshake
+stops the operation without a retry.
+
+### `mysql.transaction_mtls`
+
+Run 1 to 128 statements in order on a fresh session using the client
+identity. As with `mysql.transaction_tls`, a lost connection during
+commit can leave the outcome unknown. Check the server before retrying.
 
 ## Query a local service
 

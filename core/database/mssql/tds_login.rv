@@ -89,9 +89,11 @@ fn _login_result(bytes data) -> result<unit> {
 }
 
 // Upgrade the transport before encoding a password or starting a session.
-fn _login(net.Connection stream, option<db.Remote> peer, db.Config server, text password, int deadline)
+fn _login(net.Connection stream, option<_DbPeer> peer, db.Config server, text password, int deadline)
         -> result<net.Connection> {
-    let some(remote) = peer else { return err("SQL Server requires TLS"); };
+    let some(bound) = peer else { return err("SQL Server requires TLS"); };
+    if is_some(bound.client) { return err("client certificates require a supported database driver"); }
+    let remote = bound.target;
     if server != remote.config || password == "" || unicode.utf16_len(password) > 128 ||
        unicode.utf16_len(remote.hostname) > 128 { return err("invalid SQL Server login"); }
     let tls = net.tcp_start_tds_tls(stream, remote.hostname, remote.authority, _db_remaining(deadline)?)?;

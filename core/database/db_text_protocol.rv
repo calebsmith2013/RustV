@@ -6,6 +6,33 @@ use std db;
 use std encoding;
 use std net;
 
+// Open an authenticated session for one server name and trust policy.
+// A database password remains independent of the client certificate.
+fn connect_mtls(db.Remote server, net.ClientTls client, text password) -> result<net.Connection> {
+    let peer = _DbPeer(server,some(client));
+    _db_open(server.config,some(peer),password,_db_deadline(server.config.timeout_ms)?)
+}
+
+// Use the original query budget for the connection, handshake and command.
+fn query_mtls(db.Remote server, net.ClientTls client, text password, db.Statement command)
+        -> result<db.Table> {
+    _db_one(server.config,some(_DbPeer(server,some(client))),password,command)
+}
+
+// Validate every command before opening a single client-authenticated session.
+fn transaction_mtls(db.Remote server, net.ClientTls client, text password, list<db.Statement> commands)
+        -> result<list<db.Table>> {
+    _db_transaction(server.config,some(_DbPeer(server,some(client))),password,commands)
+}
+
+// Both protocols negotiate their own plaintext upgrade marker first.
+// Do not retry with another identity after a TLS failure.
+fn _db_secure(net.Connection stream, _DbPeer peer, int deadline) -> result<net.Connection> {
+    let wait = _db_remaining(deadline)?;
+    if let some(client) = peer.client { return net.tcp_client_tls(stream,client,wait); }
+    net.tcp_start_tls(stream,peer.target.hostname,peer.target.authority,wait)
+}
+
 // Return the first byte after a terminated field. Reject a missing marker.
 fn _db_cstring(bytes data, int offset) -> result<(bytes, int)> {
     if offset >= buf.len(data) { return err("missing database string"); }

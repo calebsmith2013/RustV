@@ -179,8 +179,8 @@ access to the key file.
 
 The provider parses the certificates and checks the key against the
 leaf. Clients still check trust, validity dates and the server name.
-The server does not ask for a client certificate. Keep application
-authorization separate.
+This configuration accepts clients without a certificate. Use
+[`net.server_mtls`](#require-client-certificates) to require one.
 
 ### `net.replace_tls`
 
@@ -197,6 +197,84 @@ of 1 through 300000 milliseconds. This consumes the shared plaintext
 handle even on failure. Use only the returned connection, including for
 `net.tcp_finish` and `net.tcp_close`. Run each handshake in a bounded
 worker so an idle peer cannot delay subsequent accepts.
+
+## Require client certificates
+
+The server can restrict incoming connections to clients certified by
+one private CA. The client independently verifies the server. Use separate
+issuers for these roles and grant application permissions separately.
+The example takes three paths to the client's server CA, leaf and key.
+It checks the destination without opening a socket. With no arguments it
+prints a usage hint.
+
+```rustv
+use std fs;
+use std net;
+
+fn serve(bytes leaf, bytes key, bytes clients) -> result<net.ServerTls> {
+    net.server_mtls([leaf], key, clients)
+}
+
+fn upgrade(net.Connection raw, net.ClientTls client) -> result<net.Connection> {
+    net.tcp_client_tls(raw, client, 5000)
+}
+
+fn main() -> result<unit> {
+    let files = args();
+    if list_len(files) != 3 {
+        print("Supply server-ca.der client.der client-key.der");
+        return ok(());
+    }
+    let ca = fs.read_regular_bounded(files[0], 65536)?;
+    let leaf = fs.read_regular_bounded(files[1], 65536)?;
+    let key = fs.read_regular_bounded(files[2], 65536)?;
+    let client = net.client_tls("sql.example.org", some(ca), [leaf], key)?;
+    if net.client_matches(client, "sql.example.org", some(ca)) {
+        print("Configured for sql.example.org");
+    }
+    ok(())
+}
+```
+
+```text
+Supply server-ca.der client.der client-key.der
+```
+
+### `net.client_tls`
+
+Create a reusable [client identity](../api-types.md#netclienttls) bound to a
+DNS name or IP address and one server trust policy. Use `none()` for the
+bundled roots or `some(ca)` for a single DER authority of at most 65,536
+bytes. The names, issuer checks and key usage still have to pass during
+the handshake. Supply the client leaf first, followed by any intermediate
+certificates. The chain and private key have the same format and limits as
+[`net.server_tls`](#accept-tls-connections). Load a new handle to change
+the client identity.
+
+### `net.client_matches`
+
+Compare the exact hostname and optional authority bytes with the client's
+configuration. This local check performs no I/O and does not compare ports.
+Changing the case of a DNS name or switching between the bundled roots and
+a private authority fails the comparison.
+
+### `net.tcp_client_tls`
+
+Upgrade an idle plaintext connection using the bound server name. The
+timeout is 1 through 300000 milliseconds. The operation consumes the
+plaintext stream and its aliases even on failure. The peer may request the
+client chain. Have the service enforce that requirement and check the first
+application response, since a server can still reject the client after
+the local TLS handshake returns.
+
+### `net.server_mtls`
+
+Create a shared server identity with one required client CA in DER format
+of at most 65,536 bytes. A missing client certificate, an untrusted issuer
+or a server-only leaf fails the handshake. Pass this handle to
+`net.tcp_server_tls` or the [HTTPS server](http.md).
+`net.replace_tls` preserves the client policy while replacing the server
+chain and key. To change the client CA, create a new server handle.
 
 ## Exchange datagrams
 

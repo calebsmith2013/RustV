@@ -391,6 +391,7 @@ for part in ("windows_private", "windows_security"):
 assert outputs["unix_host.rs"] == ["stdlib/modules/platform/unix_host.rv"]
 assert outputs["pipe_jobs.rs"] == ["stdlib/modules/platform/pipe_jobs.rv"]
 assert outputs["tls_client.rs"] == ["stdlib/modules/net/tls_client.rv"]
+assert outputs["tls_identity.rs"] == ["stdlib/modules/net/tls_identity.rv"]
 # One receiver can implement two traits with the same method name.
 color = (contracts.ROOT / "stdlib/modules/color/adapter.rv").read_text(encoding="utf-8")
 color_names = {name: "color/" + name for name, _, _ in contract_coverage.native_functions(color)}

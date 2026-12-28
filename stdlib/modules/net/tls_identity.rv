@@ -1,0 +1,117 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// RustV checks the request size before loading an identity. The provider
+// parses DER, checks key ownership and validates peer certificate chains.
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+
+type Identity = (list<CertificateDer<'static>>, PrivateKeyDer<'static>);
+
+// Validate every certificate, including intermediates, before publication.
+// Do not copy diagnostics containing input bytes to the application.
+fn load_identity(RvList<Arc<[u8]>> chain, Arc<[u8]> key) -> result<Identity, text> {
+    let mut certificates = Vec::new();
+    for raw in chain.as_slice() {
+        let certificate = CertificateDer::from(raw.to_vec());
+        rustls::server::ParsedCertificate::try_from(&certificate)
+            .map_err(|_| "invalid TLS certificate")?;
+        certificates.push(certificate);
+    }
+    let secret = PrivateKeyDer::try_from(key.to_vec()).map_err(|_| "invalid TLS private key")?;
+    ok((certificates, secret))
+}
+
+// A private root replaces the public bundle. Never fall back if parsing
+// fails or add public roots to the server's client-authentication store.
+fn private_root(&[u8] der) -> result<rustls::RootCertStore, text> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(CertificateDer::from(der)).map_err(|_| "invalid TLS root certificate")?;
+    ok(roots)
+}
+
+// Choose the provider for this socket without changing the process default.
+pub(super) fn client_builder(option<Arc<[u8]>> authority)
+        -> result<rustls::ConfigBuilder<rustls::ClientConfig, rustls::client::WantsClientCert>, text> {
+    let roots = match authority {
+        some(der) => private_root(&der)?,
+        none() => crate::tls_client::web_roots()?,
+    };
+    let provider = rustls::crypto::aws_lc_rs::default_provider();
+    let builder = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions().map_err(error)?;
+    ok(builder.with_root_certificates(roots))
+}
+
+// The handle has no key accessor or printable representation. Its bound
+// destination is independent of the socket's numeric peer address.
+#[derive(Clone)]
+pub struct ClientTls {
+    text hostname,
+    option<Arc<[u8]>> authority,
+    Arc<rustls::ClientConfig> config,
+}
+
+// Construct one immutable configuration after validating the target.
+// Require fresh peer authentication when the handle opens another session.
+pub(super) async fn rv_client_identity(text hostname, option<Arc<[u8]>> authority,
+    RvList<Arc<[u8]>> chain, Arc<[u8]> key) -> result<ClientTls, text> {
+    ServerName::try_from(hostname.as_str()).map_err(|_| "invalid TLS server name")?;
+    let (certificates, secret) = load_identity(chain,key)?;
+    let mut config = client_builder(authority.clone())?
+        .with_client_auth_cert(certificates,secret)
+        .map_err(|_| "invalid TLS identity or key mismatch")?;
+    config.resumption = rustls::client::Resumption::disabled();
+    ok(ClientTls { hostname, authority, config: Arc::new(config) })
+}
+
+// A database can reject a different server or trust root before dialing.
+pub(super) async fn rv_client_peer(ClientTls client) -> (text, option<Arc<[u8]>>) {
+    (client.hostname, client.authority)
+}
+
+// A rotation changes the local chain and key. Clones retain the same
+// client authorization policy and see the new configuration together.
+#[derive(Clone)]
+pub struct ServerTls {
+    Arc<std::sync::RwLock<Arc<rustls::ServerConfig>>> active,
+    option<Arc<[u8]>> clients,
+}
+
+impl ServerTls {
+    // No configuration lock survives a network wait.
+    pub(crate) fn snapshot(&self) -> result<Arc<rustls::ServerConfig>, text> {
+        let held = self.active.read().map_err(|_| "TLS configuration unavailable")?;
+        ok(Arc::clone(&*held))
+    }
+}
+
+// Build and verify the complete replacement before taking the write lock.
+// A server requiring a certificate accepts only its configured client CA.
+pub(super) async fn rv_identity(
+    RvList<Arc<[u8]>> chain, Arc<[u8]> key, option<ServerTls> current,
+    option<Arc<[u8]>> clients,
+) -> result<ServerTls, text> {
+    let clients = match &current {
+        some(server) => server.clients.clone(),
+        none() => clients,
+    };
+    let (certificates, secret) = load_identity(chain,key)?;
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = rustls::ServerConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions().map_err(|_| "TLS configuration unavailable")?;
+    let builder = if let some(root) = &clients {
+        let store = Arc::new(private_root(root)?);
+        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(store,provider)
+            .build().map_err(|_| "invalid TLS client authority")?;
+        builder.with_client_cert_verifier(verifier)
+    } else {
+        builder.with_no_client_auth()
+    };
+    let config = builder.with_single_cert(certificates,secret)
+        .map_err(|_| "invalid TLS identity or key mismatch")?;
+    let next = Arc::new(config);
+    if let some(server) = current {
+        *server.active.write().map_err(|_| "TLS configuration unavailable")? = next;
+        return ok(server);
+    }
+    ok(ServerTls { active: Arc::new(std::sync::RwLock::new(next)), clients })
+}

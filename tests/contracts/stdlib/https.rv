@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// This suite only reads generated certificates in the private test
+// This suite creates and reads disposable certificates in a private test
 // directory. It never changes system trust or loads a project identity.
 use std bytes as wire;
 use std encoding;
@@ -8,6 +8,10 @@ use std fs;
 use std http;
 use std http_stream as protocol;
 use std net;
+use std db;
+use std mysql;
+use std postgres;
+use std process;
 use std task;
 use std test;
 use std text;
@@ -111,6 +115,12 @@ fn test_https_identity_limits() -> result<unit> {
     trials(|n| {
         let bad = sample_bytes(n,1+n%127);
         let too_many = [item.leaf;9];
+        test.expect(is_err(net.client_tls("",some(item.root),[item.leaf],item.key)),"client name");
+        test.expect(is_err(net.client_tls("bad name",none(),[item.leaf],item.key)),"invalid host");
+        test.expect(is_err(net.client_tls("localhost",some(long),[item.leaf],item.key)),"large root");
+        test.expect(is_err(net.client_tls("localhost",some(bad),[item.leaf],item.key)),"invalid root");
+        test.expect(is_err(net.client_tls("localhost",none(),too_many,item.key)),"client chain");
+        test.expect(is_err(net.server_mtls([item.leaf],item.key,bad)),"invalid client CA");
         test.expect(is_err(net.server_tls([],item.key)),"empty chain");
         test.expect(is_err(net.server_tls(too_many,item.key)),"too many certificates");
         test.expect(is_err(net.server_tls([b""],item.key)),"empty certificate");
@@ -248,6 +258,234 @@ fn test_https_deadlines() -> result<unit> {
         test.expect(is_err(net.tcp_write(peer,b"!",HTTPS_WAIT)),"retired alias remained writable");
         test.equal(net.tcp_read(silent,1,HTTPS_WAIT)?,some(b""));
         net.tcp_close(silent);
+        ok(())
+    })
+}
+
+// Create only short-lived test certificates under the test runner's own
+// CA. The fixture's server-only certificate tests the opposite key usage.
+fn certificate_command(list<text> argv) -> result<unit> {
+    let output = process.capture_command(path("openssl"),argv)?;
+    if !output.success { return err("could not prepare test certificate"); }
+    ok(())
+}
+
+// Use a private staging directory and pass individual arguments without
+// shell expansion. Read the test key into memory only for this test.
+fn client_fixture(text issuer) -> result<TestIdentity> {
+    let root = option_ok_or(env.get("RUSTV_CONTRACT_HTTPS"),"use the HTTPS test fixture")?;
+    let ca = root+"/"+issuer+"/";
+    let work = fs.temporary()?;
+    let prefix = path_text(work.path)?+"/";
+    let key = prefix+"client.key";
+    let csr = prefix+"client.csr";
+    let ext = prefix+"client.ext";
+    let usage = "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\nextendedKeyUsage=clientAuth\n";
+    test.expect(fs.create_text(path(ext),usage)?,"new certificate policy");
+    certificate_command(["req","-new","-newkey","rsa:2048","-nodes","-subj","/CN=fixture",
+        "-keyout",key,"-out",csr])?;
+    certificate_command(["x509","-req","-in",csr,"-CA",ca+"ca.pem","-CAkey",ca+"ca.key",
+        "-set_serial","8021","-days","1","-extfile",ext,"-outform","DER","-out",prefix+"client.der"])?;
+    certificate_command(["pkcs8","-topk8","-nocrypt","-in",key,"-outform","DER","-out",prefix+"key.der"])?;
+    ok(TestIdentity(fs.read_regular_bounded(path(ca+"authority.der"),8192)?,
+        fs.read_regular_bounded(path(prefix+"client.der"),8192)?,
+        fs.read_regular_bounded(path(prefix+"key.der"),8192)?))
+}
+
+// With TLS 1.3 a client can finish its handshake before the server reports
+// a rejected identity. The server result and first application bytes decide.
+fn mutual_exchange(net.ServerTls server, bytes root, option<net.ClientTls> client, bool allowed)
+        -> result<unit> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(listener);
+    let jobs = task.group();
+    task.submit(jobs,(listener,server),|pair| {
+        let (room,identity) = pair;
+        let raw = option_ok_or(net.tcp_accept(room,HTTPS_WAIT)?,"missing client")?;
+        match net.tcp_server_tls(raw,identity,HTTPS_WAIT) {
+            err(issue) {
+                test.equal(issue,"TLS server handshake failed");
+                test.expect(is_err(net.tcp_write(raw,b"x",HTTPS_WAIT)),"rejected plaintext alias");
+                ok(false)
+            }
+            ok(peer) {
+                defer net.tcp_close(peer);
+                net.tcp_write(peer,b"ready",HTTPS_WAIT)?;
+                net.tcp_finish(peer,HTTPS_WAIT)?;
+                ok(true)
+            }
+        }
+    });
+    let raw = net.tcp_connect(listener.address,HTTPS_WAIT)?;
+    let connection = match client {
+        some(identity) { net.tcp_client_tls(raw,identity,HTTPS_WAIT) }
+        none() { net.tcp_start_tls(raw,"127.0.0.1",some(root),HTTPS_WAIT) }
+    };
+    test.expect(is_err(net.tcp_write(raw,b"x",HTTPS_WAIT)),"plaintext alias consumed");
+    if let ok(peer) = connection {
+        let reply = net.tcp_read_exact(peer,5,HTTPS_WAIT);
+        net.tcp_close(peer);
+        if allowed { test.equal(reply?,some(b"ready")); }
+        else { test.expect(is_err(reply) || reply == ok(none()),"rejected client read data"); }
+    } else { test.expect(!allowed,"trusted client handshake"); }
+    let done = option_ok_or(task.next_timeout(jobs,HTTPS_WAIT)?,"waiting for TLS server")?;
+    let result = option_ok_or(done,"missing server result")?;
+    let accepted = result?;
+    test.equal(accepted,allowed);
+    ok(())
+}
+
+// Rotate the leaf while keeping a separate client trust store. Requiring
+// mutual TLS must survive a failed replacement and a successful one.
+fn test_https_mutual() -> result<unit> {
+    let first = https_identity("a")?;
+    let second = https_identity("b")?;
+    let client = client_fixture("b")?;
+    let other = client_fixture("a")?;
+    test.expect(is_err(net.client_tls("localhost",none(),[client.leaf],other.key)),"client key mismatch");
+    let server = net.server_mtls([first.leaf],first.key,client.root)?;
+    let before = net.client_tls("127.0.0.1",some(first.root),[client.leaf],client.key)?;
+    let after = net.client_tls("127.0.0.1",some(second.root),[client.leaf],client.key)?;
+    let unrelated = net.client_tls("127.0.0.1",some(first.root),[other.leaf],other.key)?;
+    let invalid_usage = net.client_tls("127.0.0.1",some(first.root),[second.leaf],second.key)?;
+    test.expect(net.client_matches(before,"127.0.0.1",some(first.root)),"bound client");
+    test.expect(!net.client_matches(before,"localhost",some(first.root)),"different name");
+    test.expect(!net.client_matches(before,"127.0.0.1",none()),"different trust policy");
+    mutual_exchange(server,first.root,none(),false)?;
+    mutual_exchange(server,first.root,some(after),false)?;
+    mutual_exchange(server,first.root,some(unrelated),false)?;
+    mutual_exchange(server,first.root,some(invalid_usage),false)?;
+    test.expect(is_err(net.replace_tls(server,[second.leaf],first.key)),"mismatched key");
+    mutual_exchange(server,first.root,some(before),true)?;
+    net.replace_tls(server,[second.leaf],second.key)?;
+    mutual_exchange(server,second.root,none(),false)?;
+    mutual_exchange(server,second.root,some(after),true)?;
+    // Reuse the handles in different orders. Each new handshake must
+    // verify both certificates against the policy active at that point.
+    trials(|n| {
+        let active = if n%2 == 0 { first } else { second };
+        let valid = if n%2 == 0 { before } else { after };
+        let stale = if n%2 == 0 { after } else { before };
+        net.replace_tls(server,[active.leaf],active.key)?;
+        let current = match (n/2)%3 { 0 { none() } 1 { some(stale) } _ { some(valid) } };
+        mutual_exchange(server,active.root,current,(n/2)%3 == 2)
+    })
+}
+
+// An invalid deadline must consume every alias without sending a
+// ClientHello. A silent peer also forces a bounded handshake timeout.
+fn test_https_client_deadlines() -> result<unit> {
+    let server = https_identity("a")?;
+    let client = client_fixture("b")?;
+    let identity = net.client_tls("127.0.0.1",some(server.root),[client.leaf],client.key)?;
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(listener);
+    trials(|n| {
+        let raw = net.tcp_connect(listener.address,HTTPS_WAIT)?;
+        let peer = option_ok_or(net.tcp_accept(listener,HTTPS_WAIT)?,"missing peer")?;
+        defer net.tcp_close(peer);
+        let wait = match n%3 { 0 { 0 } 1 { 300001 } _ { 2 } };
+        let err(issue) = net.tcp_client_tls(raw,identity,wait) else { return err("silent client handshake"); };
+        if wait == 2 { test.equal(issue,"network operation timed out"); }
+        else {
+            test.equal(issue,"TLS timeout out of range");
+            test.equal(net.tcp_read(peer,1,HTTPS_WAIT)?,some(b""));
+        }
+        test.expect(is_err(net.tcp_write(raw,b"!",HTTPS_WAIT)),"retired client remained writable");
+        ok(())
+    })
+}
+
+// Check all six database operations against an inconsistent destination.
+// A loopback listener detects any attempt to negotiate before validation.
+fn test_https_database_binding() -> result<unit> {
+    let server = https_identity("a")?;
+    let changed = https_identity("b")?;
+    let client = client_fixture("b")?;
+    let tls = net.client_tls("127.0.0.1",some(server.root),[client.leaf],client.key)?;
+    let room = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(room);
+    let port = parse_int(text_split(room.address,":")[1])?;
+    let command = db.statement("SELECT 1",[])?;
+    let expected = "database TLS client destination mismatch";
+    trials(|n| {
+        let host = if n%3 == 0 { "localhost" } else { "127.0.0.1" };
+        let ca = match n%3 { 0 { some(server.root) } 1 { some(changed.root) } _ { none() } };
+        let peer = db.remote(host,port,"fixture","fixture",1500,ca)?;
+        test.expect(!net.client_matches(tls,peer.hostname,peer.authority),"destination agreed");
+        let err(a) = mysql.connect_mtls(peer,tls,"") else { return err("opened MySQL"); };
+        let err(b) = postgres.connect_mtls(peer,tls,"") else { return err("opened PostgreSQL"); };
+        test.equal(a,expected);
+        test.equal(b,expected);
+        test.equal(mysql.query_mtls(peer,tls,"",command),err(expected));
+        test.equal(postgres.query_mtls(peer,tls,"",command),err(expected));
+        test.equal(mysql.transaction_mtls(peer,tls,"",[command]),err(expected));
+        test.equal(postgres.transaction_mtls(peer,tls,"",[command]),err(expected));
+        test.expect(is_none(net.tcp_accept(room,1)?),"mismatched database was contacted");
+        ok(())
+    })
+}
+
+// The private test server expects exactly the documented upgrade packet.
+// Build the rest of each expected login independently of the driver.
+fn database_packet(bytes body, int sequence) -> result<bytes> {
+    ok(wire.join([encoding.uint_le(wire.len(body),3)?,encoding.uint_le(sequence,1)?,body],b""))
+}
+
+// Offer TLS, require the client certificate and check the first encrypted
+// message. No other authentication is necessary in this loopback fixture.
+fn database_handshake((net.Listener,net.ServerTls,bool,text) settings) -> result<unit> {
+    let (listener,identity,pg,user) = settings;
+    let plain = option_ok_or(net.tcp_accept(listener,HTTPS_WAIT)?,"missing database peer")?;
+    let flags = wire.join([hex"0daa0800000000012d",hex"0000000000000000000000000000000000000000000000"],b"");
+    if pg {
+        test.equal(net.tcp_read_exact(plain,8,HTTPS_WAIT)?,some(hex"0000000804d2162f"));
+        net.tcp_write(plain,b"S",HTTPS_WAIT)?;
+    } else {
+        let hello = wire.join([b"\n8.4.0\0",hex"01000000",b"12345678\0",hex"0daa2d0200080015",
+            hex"00000000000000000000",b"abcdefghijkl\0caching_sha2_password\0"],b"");
+        net.tcp_write(plain,database_packet(hello,0)?,HTTPS_WAIT)?;
+        test.equal(net.tcp_read_exact(plain,36,HTTPS_WAIT)?,some(database_packet(flags,1)?));
+    }
+    let peer = net.tcp_server_tls(plain,identity,HTTPS_WAIT)?;
+    defer net.tcp_close(peer);
+    if pg {
+        let body = wire.join([hex"00030000",b"user\0",encoding.bytes(user),
+            b"\0database\0fixture\0client_encoding\0UTF8\0\0"],b"");
+        let size = wire.len(body)+4;
+        let data = wire.join([encoding.uint_be(size,4)?,body],b"");
+        test.equal(net.tcp_read_exact(peer,size,HTTPS_WAIT)?,some(data));
+        net.tcp_write(peer,hex"5200000008000000005a0000000549",HTTPS_WAIT)?;
+    } else {
+        let body = wire.join([flags,encoding.bytes(user),b"\0\0fixture\0caching_sha2_password\0"],b"");
+        let login = database_packet(body,2)?;
+        test.equal(net.tcp_read_exact(peer,wire.len(login),HTTPS_WAIT)?,some(login));
+        net.tcp_write(peer,database_packet(hex"00000002000000",3)?,HTTPS_WAIT)?;
+    }
+    net.tcp_finish(peer,HTTPS_WAIT)
+}
+
+// Exercise both protocol upgrades with real TLS on each replay. A changed
+// username must reach only the authenticated side of the connection.
+fn test_https_database_upgrade() -> result<unit> {
+    let server = https_identity("a")?;
+    let client = client_fixture("b")?;
+    let tls = net.client_tls("127.0.0.1",some(server.root),[client.leaf],client.key)?;
+    let identity = net.server_mtls([server.leaf],server.key,client.root)?;
+    trials(|n| {
+        let user = "user"+int_text(n);
+        let pg = n%2 == 0;
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        defer net.listener_close(listener);
+        let jobs = task.group();
+        task.submit(jobs,(listener,identity,pg,user),database_handshake);
+        let peer = db.remote("127.0.0.1",listener.port,user,"fixture",HTTPS_WAIT,some(server.root))?;
+        let attempt = if pg { postgres.connect_mtls(peer,tls,"") } else { mysql.connect_mtls(peer,tls,"") };
+        let done = option_ok_or(task.next_timeout(jobs,HTTPS_WAIT)?,"database server timeout")?;
+        let result = option_ok_or(done,"missing database exchange")?;
+        result?;
+        let stream = attempt?;
+        if pg { postgres.close(stream); } else { mysql.close(stream); }
         ok(())
     })
 }

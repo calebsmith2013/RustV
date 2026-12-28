@@ -6,7 +6,7 @@ Import [`std db`](../../docs/api/db.md) for checked identifiers, SQL templates, 
 | --- | --- |
 | [db.rv](db.rv) | Validate settings and construct parameterized statements. Check row shape and result column names. |
 | [db_client.rv](db_client.rv) | Shared [connection checks](../../docs/databases.md#choose-a-connection), deadlines, reads and result limits for all three wire clients. |
-| [db_text_protocol.rv](db_text_protocol.rv) | PostgreSQL and MySQL UTF-8 fields and transactions without TDS descriptors. |
+| [db_text_protocol.rv](db_text_protocol.rv) | PostgreSQL and MySQL UTF-8 fields, transactions and [certificate-authenticated sessions](../../docs/databases.md#authenticate-with-a-client-certificate). |
 | [sqlite_policy.rv](sqlite_policy.rv) | Check SQLite scalar bindings, operation permissions and byte and row limits for both SDK packages. |
 | [postgres](postgres/) | PostgreSQL startup, SCRAM and extended text queries. |
 | [mysql](mysql/) | MySQL and MariaDB authentication, statement preparation and binary rows. |

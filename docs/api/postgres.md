@@ -41,7 +41,7 @@ SELECT $1::text AS label
 
 ### `postgres.connect_tls`
 
-Request TLS with the [PostgreSQL SSLRequest message](https://www.postgresql.org/docs/current/protocol-message-formats.html). Only a single `S` response starts the handshake. RustV sends the startup message after verification. The SCRAM-SHA-256 rules below still apply. SCRAM-SHA-256-PLUS and client certificates are unavailable. On success, use `postgres.execute` and `postgres.close` as with a local connection.
+Request TLS with the [PostgreSQL SSLRequest message](https://www.postgresql.org/docs/current/protocol-message-formats.html). Only a single `S` response starts the handshake. RustV sends the startup message after verification. The SCRAM-SHA-256 rules below still apply. SCRAM-SHA-256-PLUS remains unavailable. Use [`postgres.connect_mtls`](#present-a-client-certificate) to supply a client certificate. On success, use `postgres.execute` and `postgres.close` as with a local connection.
 
 ### `postgres.query_tls`
 
@@ -50,6 +50,71 @@ Run one bound statement on a fresh verified PostgreSQL session and close it. The
 ### `postgres.transaction_tls`
 
 Run 1 to 128 statements on a new verified connection within a single deadline. The driver returns the result tables in order. As with `postgres.transaction`, check the outcome before retrying if the connection was lost during commit.
+
+## Present a client certificate
+
+Use a [client identity](net.md#require-client-certificates) when the
+server requires a certificate in addition to the login. Configure that
+requirement on the server. This example prepares a bound statement
+offline. Its helpers accept an identity from the caller so the same
+configuration can serve several independent sessions.
+
+```rustv
+use std db;
+use std net;
+use std postgres;
+
+fn identity(db.Remote peer, bytes leaf, bytes key) -> result<net.ClientTls> {
+    net.client_tls(peer.hostname, peer.authority, [leaf], key)
+}
+
+fn read_one(db.Remote peer, net.ClientTls client, text password, db.Statement cmd) -> result<db.Table> {
+    postgres.query_mtls(peer, client, password, cmd)
+}
+
+fn read_pair(db.Remote peer, net.ClientTls client, text password,
+             list<db.Statement> commands) -> result<list<db.Table>> {
+    postgres.transaction_mtls(peer, client, password, commands)
+}
+
+fn session(db.Remote peer, net.ClientTls client, text password, db.Statement cmd) -> result<db.Table> {
+    let stream = postgres.connect_mtls(peer, client, password)?;
+    defer postgres.close(stream);
+    postgres.execute(stream, cmd, peer.config.timeout_ms)
+}
+
+fn main() -> result<unit> {
+    let peer = db.remote("sql.example.org", 5432, "reader", "catalog", 30000, none())?;
+    let cmd = db.statement("SELECT $1::text AS label", [some("Birch")])?;
+    print(peer.hostname);
+    print(cmd.sql);
+    ok(())
+}
+```
+
+```text
+sql.example.org
+SELECT $1::text AS label
+```
+
+### `postgres.connect_mtls`
+
+Connect as with `postgres.connect_tls` and offer the client certificate
+during TLS negotiation. A different hostname or server trust policy
+fails before the connection opens. Login and database permissions still
+apply. Close the resulting session with `postgres.close`.
+
+### `postgres.query_mtls`
+
+Run one bound statement and close the session. The same deadline covers
+connection, handshake, authentication and execution. A failed handshake
+stops the operation without a retry.
+
+### `postgres.transaction_mtls`
+
+Run 1 to 128 statements in order on a fresh session using the client
+identity. As with `postgres.transaction_tls`, a lost connection during
+commit can leave the outcome unknown. Check the server before retrying.
 
 ## Read one value
 

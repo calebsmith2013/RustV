@@ -8,7 +8,7 @@ use std net;
 // Verify the server before transmitting any login fields. The negotiated
 // packet size is fixed for this connection and concurrent requests are off.
 fn connect_tls(db.Remote server, text password) -> result<net.Connection> {
-    _db_open(server.config, some(server), password, _db_deadline(server.config.timeout_ms)?)
+    _db_open(server.config, some(_DbPeer(server,none())), password, _db_deadline(server.config.timeout_ms)?)
 }
 
 // Execute one parameterized request on an idle connection. A wire error
@@ -22,13 +22,13 @@ fn close(net.Connection stream) { net.tcp_close(stream); }
 
 // Connect, execute and disconnect under one deadline.
 fn query_tls(db.Remote server, text password, db.Statement command) -> result<db.Table> {
-    _db_one(server.config, some(server), password, command)
+    _db_one(server.config, some(_DbPeer(server,none())), password, command)
 }
 
 // Commit a nonempty list of statements only after reading every result.
 // Use transaction-compatible SQL without its own transaction control.
 fn transaction_tls(db.Remote server, text password, list<db.Statement> commands) -> result<list<db.Table>> {
-    _db_transaction(server.config, some(server), password, commands)
+    _db_transaction(server.config, some(_DbPeer(server,none())), password, commands)
 }
 
 // Validate lengths and order before reading the next body. Reuse the

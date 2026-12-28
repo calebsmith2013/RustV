@@ -264,23 +264,7 @@ pub type Message = protocol::rv_Decoded;
 // Configure the TLS provider and trust roots for secure connections.
 #[cfg(not(rustv_command_sdk))]
 pub(super) fn tls(option<Arc<[u8]>> authority) -> result<Arc<rustls::ClientConfig>, text> {
-    // The full SDK can link multiple rustls providers. Choose one explicitly
-    // here without changing the process default for the application's clients.
-    let roots = if let some(der) = authority {
-        let mut roots = rustls::RootCertStore::empty();
-        roots.add(rustls::pki_types::CertificateDer::from(der.as_ref()))
-            .map_err(|_| "invalid TLS root certificate")?;
-        roots
-    } else {
-        crate::tls_client::web_roots()?
-    };
-    let provider = rustls::crypto::aws_lc_rs::default_provider();
-    let client = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
-        .with_safe_default_protocol_versions()
-        .map_err(error)?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    ok(Arc::new(client))
+    ok(Arc::new(super::host::client_builder(authority)?.with_no_client_auth()))
 }
 
 // Parse the target and initiate a client WebSocket handshake.

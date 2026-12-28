@@ -458,6 +458,7 @@ native	Writer	-	eq
 navigation	Field	-	eq
 navigation	Route	-	eq
 navigation	Terrain	-	eq
+net	ClientTls	-
 net	Connection	-
 net	Datagram	-	none
 net	DatagramSocket	-

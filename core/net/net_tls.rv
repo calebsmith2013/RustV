@@ -7,9 +7,15 @@ use std text as utf8;
 
 // Consume an idle socket and conduct a host-verified TLS handshake.
 host fn secure(net.Connection stream, text hostname, option<bytes> authority, int delay, bool framed,
-    option<net.ServerTls> server) -> result<net.Connection>;
+    option<net.ServerTls> server, option<net.ClientTls> client) -> result<net.Connection>;
 // Parse an identity and publish it to a new or existing shared configuration.
-host fn identity(list<bytes> chain, bytes key, option<net.ServerTls> current) -> result<net.ServerTls>;
+host fn identity(list<bytes> chain, bytes key, option<net.ServerTls> current,
+    option<bytes> clients) -> result<net.ServerTls>;
+// Keep the private key and the verified destination together in a provider handle.
+host fn client_identity(text hostname, option<bytes> authority, list<bytes> chain, bytes key)
+    -> result<net.ClientTls>;
+// Return only the bound server name and public trust anchor.
+host fn client_peer(net.ClientTls client) -> (text,option<bytes>);
 
 // Upgrade one idle TCP connection using verified TLS. This consumes the
 // shared plaintext handle, including all of its aliases, even on failure.
@@ -33,22 +39,32 @@ fn _start_tls(net.Connection stream, text hostname, option<bytes> authority, int
         net.tcp_close(stream);
         return err("TLS timeout out of range");
     }
-    if hostname == "" || utf8.byte_len(hostname) > 253 || text_contains(hostname, "\0") {
+    if let err(issue) = _tls_peer(hostname,authority) {
         net.tcp_close(stream);
-        return err("invalid TLS server name");
+        return err(issue);
     }
-    if let some(root) = authority {
-        if buf.len(root) == 0 || buf.len(root) > 65536 {
-            net.tcp_close(stream);
-            return err("expected one DER certificate of at most 65536 bytes");
-        }
-    }
-    secure(stream, hostname, authority, milliseconds, framed, none())
+    secure(stream,hostname,authority,milliseconds,framed,none(),none())
 }
 
-// Check allocation budgets before asking the provider to parse any DER.
-// Carry only the shared server handle beyond initialization or rotation.
-fn _tls_identity(list<bytes> chain, bytes key, option<net.ServerTls> current) -> result<net.ServerTls> {
+// Check the limits before copying a trust anchor into a provider store.
+fn _tls_root(bytes root) -> result<unit> {
+    if buf.len(root) == 0 || buf.len(root) > 65536 {
+        return err("expected one DER certificate of at most 65536 bytes");
+    }
+    ok(())
+}
+
+// The provider validates the name syntax and the certificate contents.
+fn _tls_peer(text hostname, option<bytes> authority) -> result<unit> {
+    if hostname == "" || utf8.byte_len(hostname) > 253 || text_contains(hostname,"\0") {
+        return err("invalid TLS server name");
+    }
+    if let some(root) = authority { _tls_root(root)?; }
+    ok(())
+}
+
+// Apply the same budgets to a server, a replacement and a client.
+fn _tls_identity(list<bytes> chain, bytes key) -> result<unit> {
     if list_len(chain) == 0 || list_len(chain) > 8 {
         return err("expected one to eight TLS certificates");
     }
@@ -61,19 +77,57 @@ fn _tls_identity(list<bytes> chain, bytes key, option<net.ServerTls> current) ->
         remaining -= length;
     }
     if buf.len(key) == 0 || buf.len(key) > 65536 { return err("invalid TLS key length"); }
-    identity(chain,key,current)
+    ok(())
+}
+
+// Bind the client certificate and its private key to one verified name
+// and one trust policy. Reuse the handle for later sessions to that peer.
+fn client_tls(text hostname, option<bytes> authority, list<bytes> chain, bytes key)
+        -> result<net.ClientTls> {
+    _tls_peer(hostname,authority)?;
+    _tls_identity(chain,key)?;
+    client_identity(hostname,authority,chain,key)
+}
+
+// Check the exact destination before a database driver looks up the host.
+// A missing authority selects the bundled roots and never matches a custom CA.
+fn client_matches(net.ClientTls client, text hostname, option<bytes> authority) -> bool {
+    let (name,root) = client_peer(client);
+    name == hostname && root == authority
+}
+
+// Consume the plaintext connection. A peer can ask for the configured
+// client chain during the handshake. The handle supplies the server name.
+fn tcp_client_tls(net.Connection stream, net.ClientTls client, int milliseconds)
+        -> result<net.Connection> {
+    if milliseconds == 0 || milliseconds > 300000 {
+        net.tcp_close(stream);
+        return err("TLS timeout out of range");
+    }
+    let (name,root) = client_peer(client);
+    secure(stream,name,root,milliseconds,false,none(),some(client))
 }
 
 // Load an ordered DER chain, leaf first, and its matching DER private key.
 // A server identity does not enable client-certificate authentication.
 fn server_tls(list<bytes> chain, bytes key) -> result<net.ServerTls> {
-    _tls_identity(chain,key,none())
+    _tls_identity(chain,key)?;
+    identity(chain,key,none(),none())
 }
 
-// Validate a new identity before replacing the shared configuration.
-// Sessions that already started keep their own immutable configuration.
+// Require a client certificate signed under the supplied DER authority.
+// Only a new server handle can change the client trust policy.
+fn server_mtls(list<bytes> chain, bytes key, bytes clients) -> result<net.ServerTls> {
+    _tls_root(clients)?;
+    _tls_identity(chain,key)?;
+    identity(chain,key,none(),some(clients))
+}
+
+// Validate the new server certificate before replacing it. Preserve the
+// client trust policy on rotation. Started sessions keep the old snapshot.
 fn replace_tls(net.ServerTls server, list<bytes> chain, bytes key) -> result<unit> {
-    let _ = _tls_identity(chain,key,some(server))?;
+    _tls_identity(chain,key)?;
+    let _ = identity(chain,key,some(server),none())?;
     ok(())
 }
 
@@ -85,5 +139,5 @@ fn tcp_server_tls(net.Connection stream, net.ServerTls server, int milliseconds)
         net.tcp_close(stream);
         return err("TLS timeout out of range");
     }
-    secure(stream,"",none(),milliseconds,false,some(server))
+    secure(stream,"",none(),milliseconds,false,some(server),none())
 }

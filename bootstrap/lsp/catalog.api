@@ -2176,14 +2176,17 @@ args	mysql.Column	name	type_id	unsigned
 args	mysql.close	stream
 args	mysql.column	data
 args	mysql.connect	server	password
+args	mysql.connect_mtls	server	client	password
 args	mysql.connect_tls	server	password
 args	mysql.data_row	body	fields
 args	mysql.execute	stream	command	timeout_ms
 args	mysql.execute_packet	id	parameters
 args	mysql.prepare_packet	command
 args	mysql.query	server	password	command
+args	mysql.query_mtls	server	client	password	command
 args	mysql.query_tls	server	password	command
 args	mysql.transaction	server	password	commands
+args	mysql.transaction_mtls	server	client	password	commands
 args	mysql.transaction_tls	server	password	commands
 args	navigation.astar	area	from	to
 args	navigation.clearance	area	radius
@@ -2199,11 +2202,15 @@ args	navigation.terrain	board	diagonal
 args	navigation.visible	area	origin	radius
 args	navigation.walkable	area	at
 args	navigation.waypoints	area	cells
+args	net.client_matches	client	hostname	authority
+args	net.client_tls	hostname	authority	chain	key
 args	net.listener_close	listener
 args	net.replace_tls	server	chain	key
 args	net.resolve	host	port	milliseconds
+args	net.server_mtls	chain	key	clients
 args	net.server_tls	chain	key
 args	net.tcp_accept	listener	milliseconds
+args	net.tcp_client_tls	stream	client	milliseconds
 args	net.tcp_close	stream
 args	net.tcp_connect	address	milliseconds
 args	net.tcp_connect_detailed	address	milliseconds
@@ -2425,13 +2432,16 @@ args	position_count	model	mesh	primitive
 args	postgres.close	stream
 args	postgres.columns	body
 args	postgres.connect	server	password
+args	postgres.connect_mtls	server	client	password
 args	postgres.connect_tls	server	password
 args	postgres.data_row	body	width
 args	postgres.execute	stream	command	timeout_ms
 args	postgres.query	server	password	command
+args	postgres.query_mtls	server	client	password	command
 args	postgres.query_tls	server	password	command
 args	postgres.request	command
 args	postgres.transaction	server	password	commands
+args	postgres.transaction_mtls	server	client	password	commands
 args	postgres.transaction_tls	server	password	commands
 args	pressure_metrics.current_group
 args	pressure_metrics.system	cpu	memory	io

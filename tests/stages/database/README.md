@@ -26,6 +26,32 @@ Both checks require rejection of the IP address with that CA and rejection of th
 
 For MySQL 8.4, use a new `caching_sha2_password` test account. Request a verified connection first to exercise full authentication, then repeat with the same account for the fast path. Repeat on a freshly started disposable server with `require_secure_transport=ON`. A cold connection without TLS must stop before sending a full password. The fixture uses a temporary table and needs no permanent table privileges.
 
+## Verify client certificates
+
+Use a separate disposable instance with a server certificate for
+`localhost`. Set up a test account requiring a password and a trusted
+client certificate. Use a client CA separate from the server CA.
+PostgreSQL can use a `hostssl` rule with `scram-sha-256 clientcert=verify-full`
+and a matching certificate name. MySQL and MariaDB can use `REQUIRE X509`.
+Keep the instance and its private files on the test machine.
+
+Prepare two DER client leaves with matching DER keys. Sign the first for
+client authentication with the configured client CA. Use a different,
+untrusted issuer for the second. Set `DRIVER` to `postgres` or `mysql`.
+Run the latter once for each MySQL and MariaDB instance.
+
+```sh
+build/rustv2 run tests/stages/database/mutual.rv -- "$DRIVER" "$TEST_PROJECT/.env" \
+    "$TEST_PROJECT/ca.der" "$TEST_PROJECT/client.der" "$TEST_PROJECT/client-key.der" \
+    "$TEST_PROJECT/other.der" "$TEST_PROJECT/other-key.der"
+```
+
+[mutual.rv](mutual.rv) checks rejection without a certificate and with
+the unrelated certificate. It checks the accepted session's TLS status,
+a bound Unicode query and a two-statement transaction. Repeat with a new
+client leaf and key from the trusted issuer to exercise renewal. Keep the
+existing server-only checks on accounts that allow that policy.
+
 ## Test SQL Server
 
 Use a disposable local SQL Server with SQL authentication and a certificate

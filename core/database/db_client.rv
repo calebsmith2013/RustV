@@ -9,6 +9,10 @@ use std net;
 use std text;
 use std time;
 
+// A local connection has no peer. An encrypted connection pins a remote
+// destination and can also require a specific client certificate.
+struct _DbPeer(db.Remote target, option<net.ClientTls> client);
+
 const _DB_RESPONSE = 16777216;
 const _DB_ROWS = 65536;
 const _DB_CELLS = 262144;
@@ -54,16 +58,22 @@ fn _db_field(bytes data, int offset, int length) -> result<bytes> {
 
 // Revalidate constructed records before any lookup. Names and addresses
 // never contain credentials. A TLS request has no unencrypted fallback.
-fn _db_open(db.Config server, option<db.Remote> peer, text password, int deadline)
+fn _db_open(db.Config server, option<_DbPeer> peer, text password, int deadline)
         -> result<net.Connection> {
     db.local(server.port, server.user, server.database, server.timeout_ms)?;
     if text.byte_len(password) > 4096 || text_contains(password, "\0") {
         return err("invalid database password");
     }
     let mut host = "127.0.0.1";
-    if let some(remote) = peer {
+    if let some(bound) = peer {
+        let remote = bound.target;
         db.remote(remote.hostname, server.port, server.user, server.database,
             server.timeout_ms, remote.authority)?;
+        if let some(client) = bound.client {
+            if !net.client_matches(client,remote.hostname,remote.authority) {
+                return err("database TLS client destination mismatch");
+            }
+        }
         host = remote.hostname;
         if text_contains(host, ":") { host = "[" + host + "]"; }
     }
@@ -83,7 +93,7 @@ fn _db_execute(net.Connection stream, db.Statement command, int timeout_ms) -> r
 }
 
 // Use a fresh connection for one statement and release it on every path.
-fn _db_one(db.Config server, option<db.Remote> peer, text password, db.Statement command) -> result<db.Table> {
+fn _db_one(db.Config server, option<_DbPeer> peer, text password, db.Statement command) -> result<db.Table> {
     let query = db.statement(command.sql, command.values)?;
     let deadline = _db_deadline(server.timeout_ms)?;
     let stream = _db_open(server, peer, password, deadline)?;
@@ -111,7 +121,7 @@ fn _db_charge(db.Table table, int budget) -> result<int> {
 
 // Validate all requests before contacting the database. The transaction
 // is intended for transactional statements on a single database.
-fn _db_transaction(db.Config server, option<db.Remote> peer, text password, list<db.Statement> commands) -> result<list<db.Table>> {
+fn _db_transaction(db.Config server, option<_DbPeer> peer, text password, list<db.Statement> commands) -> result<list<db.Table>> {
     if list_len(commands) == 0 || list_len(commands) > 128 { return err("expected 1 to 128 statements"); }
     for command in commands { db.statement(command.sql, command.values)?; }
     let deadline = _db_deadline(server.timeout_ms)?;

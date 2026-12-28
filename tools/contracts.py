@@ -70,7 +70,7 @@ EXTRA_MODULE_SUITES = {
     contract_adapters.COLUMNS: ("csv",),
     contract_adapters.WEB: ("bytes",),
     contract_adapters.WEB_AUTH: ("crypto",),
-    "stdlib.https": ("http", "net"),
+    "stdlib.https": ("http", "net", "mysql", "postgres"),
     "stdlib.http_cache": ("http",),
     "stdlib.http_content": ("http", "http_stream"),
     "stdlib.http_fetch": ("http",),

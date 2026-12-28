@@ -116,13 +116,13 @@ fn _pg_mechanisms(bytes data) -> result<unit> {
 // The SSLRequest precedes every StartupMessage on this path. Read just
 // the one-byte decision. A refusal or untrusted error cannot select
 // plaintext or become part of the later authenticated protocol stream.
-fn _login(mut net.Connection stream, option<db.Remote> peer, db.Config server,
+fn _login(mut net.Connection stream, option<_DbPeer> peer, db.Config server,
           text password, int deadline) -> result<net.Connection> {
-    if let some(remote) = peer {
+    if let some(bound) = peer {
         let request = _pg_message(b"", encoding.uint_be(80877103,4)?)?;
         _db_send(stream, request, deadline)?;
         if _db_read(stream, 1, deadline)? != b"S" { return err("PostgreSQL did not accept TLS"); }
-        stream = net.tcp_start_tls(stream, remote.hostname, remote.authority, _db_remaining(deadline)?)?;
+        stream = _db_secure(stream,bound,deadline)?;
     }
     if let err(issue) = _pg_start(stream, server, password, deadline) {
         net.tcp_close(stream);

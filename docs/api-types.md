@@ -2139,9 +2139,13 @@ A TCP listening socket opened by `net.tcp_listen`. Accept raw TCP or plain WebSo
 
 `text address` · `int port`
 
+### `net.ClientTls`
+
+An opaque client identity created with [`net.client_tls`](api/net.md#require-client-certificates). It binds one certificate chain and key to the exact server name and trust policy. Copies share the same configuration. Check the destination with `net.client_matches`. The handle exposes no fields.
+
 ### `net.ServerTls`
 
-A shared server identity created with [`net.server_tls`](api/net.md#accept-tls-connections). Copies see a successfully replaced certificate on subsequent handshakes. The certificate chain and key have no readable fields.
+A shared server identity created with [`net.server_tls`](api/net.md#accept-tls-connections) or [`net.server_mtls`](api/net.md#require-client-certificates). Certificate replacement preserves the client trust policy. Copies see a successfully replaced certificate on subsequent handshakes. The certificate chain and key have no readable fields.
 
 ### `net.Connection`
 

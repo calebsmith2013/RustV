@@ -2332,6 +2332,16 @@ and check which bytes the client sent before disconnecting. The MySQL
 transaction test checks fixed boundaries and bound application statements.
 It rejects status flags that would allow a batch to start outside a
 transaction or report success while the transaction is still open.
+The [mutual TLS checks](../tests/contracts/stdlib/https.rv) create
+temporary client identities. They exercise missing, untrusted and
+server-only certificates, server certificate replacement, handshake
+deadlines and database endpoint mismatches. For a live login, bound query
+and transaction use the [database fixtures](../tests/stages/database/README.md#verify-client-certificates).
+
+```sh
+python3 tools/contracts.py stdlib.https stdlib.mysql stdlib.postgres --stage 2 --cases 64 --sdk-coverage --timeout 2400
+```
+
 The [TCP checks](../tests/contracts/stdlib/net.rv) verify that old handles
 stay closed after a failed upgrade. They also pause a read partway through
 a length field or the payload. The peer must still receive a reply. A retry

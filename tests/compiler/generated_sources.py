@@ -199,7 +199,7 @@ def source_inputs():
         generated.clear()
         build_portable_sdk.generate_library(work, record, prepare_importer=prepare_importer,
                                            headless=True)
-        assert {"net_host", "tls_client", "hash_compare", "rustv-import"} | callbacks <= generated
+        assert {"net_host", "tls_client", "tls_identity", "hash_compare", "rustv-import"} | callbacks <= generated
         assert sdk_packages.VALUE_HOST.keys() <= generated
         assert sdk_packages.RUNTIME_HOST.keys() <= generated
         assert sdk_packages.MODULE_HOST.keys() <= generated
