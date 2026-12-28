@@ -119,6 +119,25 @@ fn _revision_refs(text name) -> list<text> {
     expanded
 }
 
+// Split the last complete row before end, returning its start, new
+// object ID and the tab before the message (or the final newline).
+fn _reflog_row(bytes data, int end) -> option<(int,bytes,int)> {
+    if end==0 || end>buf.len(data) || byte_at(data,end-1)!=10 { return none(); }
+    let mut start = end-1;
+    while start!=0 && byte_at(data,start-1)!=10 { start-=1; }
+    if end-start<85 || byte_at(data,start+40)!=32 || byte_at(data,start+81)!=32 {
+        return none();
+    }
+    let read = |i| byte_at(data,i);
+    if is_none(_commit_oid(start,end,read)) { return none(); }
+    let id = _commit_oid(start+41,end,read)?;
+    let mut last = start+82;
+    while last<end-1 && byte_at(data,last)!=9 { last+=1; }
+    let identity = _commit_ident(start+81,last+1,b" ",|i| if i==last { 10 } else { byte_at(data,i) });
+    if is_err(identity) { return none(); }
+    some((start,id,last))
+}
+
 // Read recent entries from the end of a complete log. Validate every
 // intervening identity before counting its row. If the provider could
 // skip a malformed entry, leave the entire lookup to that provider.
@@ -126,21 +145,36 @@ fn _reflog_at(bytes data, int position) -> option<bytes> {
     let mut end = buf.len(data);
     if end>2097152 || position>4096 || buf.contains(data,0) { return none(); }
     for index in 0..position+1 {
-        if end==0 || byte_at(data,end-1)!=10 { return none(); }
-        let mut start = end-1;
-        while start!=0 && byte_at(data,start-1)!=10 { start-=1; }
-        if end-start<85 || byte_at(data,start+40)!=32 || byte_at(data,start+81)!=32 {
-            return none();
-        }
-        let read = |i| byte_at(data,i);
-        if is_none(_commit_oid(start,end,read)) { return none(); }
-        let id = _commit_oid(start+41,end,read)?;
-        let mut last = start+82;
-        while last<end-1 && byte_at(data,last)!=9 { last+=1; }
-        let identity = _commit_ident(start+81,last+1,b" ",|i| if i==last { 10 } else { byte_at(data,i) });
-        if is_err(identity) { return none(); }
+        let (start,id,last) = _reflog_row(data,end)?;
         if index==position { return some(id); }
         end=start;
+    }
+    none()
+}
+
+
+// Previous checkouts count only moves in the checkout's HEAD log.
+// Keep the source branch name so later changes to its tip are visible.
+// Leave ambiguous, nonstandard and non-text messages to the provider.
+fn _checkout_from(bytes data, int position) -> option<text> {
+    let mut end = buf.len(data);
+    if end>2097152 || position==0 || position>4096 || buf.contains(data,0) { return none(); }
+    let mut count = 0;
+    let marker = "checkout: moving from ";
+    for i in 0..4096 {
+        let (start,id,last) = _reflog_row(data,end)?;
+        let stop = end-1;
+        end=start;
+        if last==stop { continue; }
+        let ok(msg) = encoding.text(data[last+1..stop]) else { return none(); };
+        if !text_contains(msg,marker) { continue; }
+        let movement = utf8.strip_prefix(msg,marker)?;
+        let ok(parts) = utf8.split_once(movement," to ") else { return none(); };
+        let from = parts[0];
+        if from=="@" || !_ref_name("refs/heads/"+from) || parts[1]=="" ||
+           text_contains(parts[1]," to ") { return none(); }
+        count+=1;
+        if count==position { return some(from); }
     }
     none()
 }
@@ -158,10 +192,23 @@ fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarge
     let ok(tail) = utf8.split_once(pair[1],"}") else { return none(); };
     let kind = tail[0];
     let rest = tail[1];
+    if rest!="" && !utf8.starts_with(rest,"^") && !utf8.starts_with(rest,"~") { return none(); }
+    if let some(digits) = utf8.strip_prefix(kind,"-") {
+        if name!="" || digits=="" || utf8.starts_with(digits,"+") { return none(); }
+        let position = utf8.parse_u64(digits)?;
+        let ok(some(current)) = read("HEAD") else { return none(); };
+        let from = _checkout_from(history("HEAD")?,position)?;
+        // Previous checkouts try names before even a full hexadecimal ID.
+        for key in _revision_refs(from) {
+            let ok(value) = read(key) else { return none(); };
+            if let some((resolved,target)) = value { return some(encoding.hex(target.id)+rest); }
+        }
+        if is_err(_ref_oid(from)) && is_none(_revision_range(from)) { return none(); }
+        return some(from+rest);
+    }
     let upstream = kind=="u" || kind=="upstream";
     let position = if upstream { 0 } else { utf8.parse_u64(kind)? };
     if position>4096 { return none(); }
-    if rest!="" && !utf8.starts_with(rest,"^") && !utf8.starts_with(rest,"~") { return none(); }
     let keys = if name=="" { ["HEAD"] } else { _revision_refs(name) };
     for key in keys {
         let ok(value) = read(key) else { return none(); };

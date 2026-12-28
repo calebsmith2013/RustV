@@ -224,6 +224,14 @@ def exercise(app, work):
     for expr, contents in (("HEAD", b"=plain"), ("HEAD@{1}", b"-"), ("logged@{1}", b"=plain")):
         assert subprocess.check_output([app, "read", expr, "dir/é 7", "5"], cwd=sibling,
                                        env=env, timeout=30) == contents
+    assert subprocess.check_output([app, "read", "@{-1}", "dir/é 7", "5"], cwd=sibling,
+                                   env=env, timeout=30) == b"-"
+    git(sibling, "checkout", "-q", "logged")
+    git(sibling, "checkout", "-q", "--detach", seed)
+    git(objects, "update-ref", "refs/heads/logged", tip)
+    for expr, contents in (("@{-1}", b"=plain"), ("@{-1}~", b"-"), ("@{-2}", b"=plain")):
+        assert subprocess.check_output([app, "read", expr, "dir/é 7", "5"], cwd=sibling,
+                                       env=env, timeout=30) == contents
     git(objects, "worktree", "remove", str(sibling))
     git(objects, "branch", "-D", "logged")
 
