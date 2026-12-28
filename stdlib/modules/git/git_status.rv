@@ -37,7 +37,7 @@ fn branch_line(&Repository repo) -> result<text, Error> {
             err(issue) => return err(issue.to_string()),
         };
         let message = |e: Error| e.to_string();
-        let odb = repo.odb().map_err(message)?;
+        let odb = repo.odb();
         let local = head.peel_to_commit(&odb).map_err(message)?;
         let tracking = target.peel_to_commit(&odb).map_err(message)?;
         repo.graph_ahead_behind(local, tracking).map(Some).map_err(message)
@@ -105,7 +105,7 @@ pub fn rv_status_report(PathBuf root, int limit) -> TaskFuture<result<StatusRepo
 // namespace, and the original reference supplies the object ID.
 fn local_history(&Repository repo) -> result<bool, Error> {
     let mut tips = Vec::new();
-    let odb = repo.odb()?;
+    let odb = repo.odb();
     for item in repo.references()? {
         let reference = item?;
         let name = super::driver::lossy(reference.name_bytes());

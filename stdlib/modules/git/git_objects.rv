@@ -31,7 +31,8 @@ impl Oid {
 pub(super) type Reference<'r> = Handle<'r, ffi::git_reference>;
 pub(super) type Object<'r> = Handle<'r, ffi::git_object>;
 pub(super) struct Database<'r> {
-    Handle<'r, ffi::git_odb> provider,
+    &'r Repository repository,
+    std::cell::OnceCell<result<Handle<'r, ffi::git_odb>, Error>> provider,
     PathBuf objects,
     std::cell::OnceCell<PackFiles> packs,
     std::cell::OnceCell<result<rustv::RvMap<text, Arc<[u8]>>, text>> references,
@@ -135,15 +136,25 @@ impl Repository {
         unsafe { owned(ffi::git_object_free, |out| ffi::git_revparse_single(out, self.raw, spec.as_ptr())) }
     }
 
-    // Borrow the repository's database for headers and raw object reads.
-    pub(super) fn odb(&self) -> result<Database<'_>, Error> {
-        let provider = unsafe { owned(ffi::git_odb_free, |out| ffi::git_repository_odb(out, self.raw))? };
-        ok(Database {
-            provider, objects: self.commondir().join("objects"), packs: std::cell::OnceCell::new(),
+    // Set up the RustV readers first. A direct hit does not require a
+    // native database handle or enumeration of alternate object stores.
+    pub(super) fn odb(&self) -> Database<'_> {
+        Database {
+            repository: self, provider: std::cell::OnceCell::new(),
+            objects: self.commondir().join("objects"), packs: std::cell::OnceCell::new(),
             references: std::cell::OnceCell::new(),
-        })
+        }
     }
+}
 
+impl<'r> Database<'r> {
+    // Acquire and release at most one fallback handle per traversal.
+    // Report a failed acquisition to every dependent read.
+    fn provider(&self) -> result<&Handle<'r, ffi::git_odb>, Error> {
+        self.provider.get_or_init(|| unsafe {
+            owned(ffi::git_odb_free, |out| ffi::git_repository_odb(out, self.repository.raw))
+        }).as_ref().map_err(|issue| issue.clone())
+    }
 }
 
 impl Reference<'_> {
@@ -181,7 +192,7 @@ impl Object<'_> {
             ffi::GIT_OBJECT_COMMIT => ok(()),
             ffi::GIT_OBJECT_TAG => {
                 let id = unsafe { Oid::copy(ffi::git_object_id(self.raw)) };
-                repo.odb().map_err(|e| e.to_string())?.revision(id, true)?;
+                repo.odb().revision(id, true)?;
                 ok(())
             }
             _ => err("revision must refer to a commit".into()),
@@ -475,8 +486,9 @@ impl Database<'_> {
     pub(super) fn read_object(&self, Oid id) -> result<Stored<'_>, Error> {
         if let some(value) = self.loose(id) { return ok(value); }
         if let some(value) = self.packed(id) { return ok(value); }
+        let fallback = self.provider()?;
         unsafe {
-            owned(ffi::git_odb_object_free, |out| ffi::git_odb_read(out, self.provider.raw, &id.raw()))
+            owned(ffi::git_odb_object_free, |out| ffi::git_odb_read(out, fallback.raw, &id.raw()))
                 .map(Stored::Provider)
         }
     }
@@ -493,9 +505,10 @@ impl Database<'_> {
     // Read the length and type without allocating the object's contents.
     pub(super) fn read_header(&self, Oid id) -> result<(usize, ffi::git_object_t), Error> {
         if let some(value) = self.header(id) { return ok(value); }
+        let fallback = self.provider()?;
         let mut size = 0;
         let mut kind = ffi::GIT_OBJECT_INVALID;
-        check(unsafe { ffi::git_odb_read_header(&mut size, &mut kind, self.provider.raw, &id.raw()) })?;
+        check(unsafe { ffi::git_odb_read_header(&mut size, &mut kind, fallback.raw, &id.raw()) })?;
         ok((size, kind))
     }
 }

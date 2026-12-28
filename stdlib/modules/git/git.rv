@@ -75,7 +75,7 @@ fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Sna
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
         let error = |e: Error| e.to_string();
-        let odb = repo.odb().map_err(error)?;
+        let odb = repo.odb();
         let (id, root) = repo.head_snapshot(&odb)?;
         let commit = rustv::rv_commit(Arc::from(id.as_bytes()));
         let mut tree = none();
@@ -126,7 +126,7 @@ pub fn rv_blob(Repository repo, text oid) -> TaskFuture<result<Arc<[u8]>, text>>
             oid,
             |key| {
                 let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
-                let odb = repo.odb().map_err(|e| e.to_string())?;
+                let odb = repo.odb();
                 let blob = odb.read_blob(id)?;
                 ok(Arc::from(blob.data()?))
             },
@@ -141,7 +141,7 @@ pub fn rv_blob_size(Repository repo, text oid) -> TaskFuture<result<int, text>> 
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
         rustv::rv_blob_size(oid, |key| {
             let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
-            let odb = repo.odb().map_err(|e| e.to_string())?;
+            let odb = repo.odb();
             let (size, kind) = odb.read_header(id).map_err(|e| e.to_string())?;
             ok((size as int, kind == libgit2_sys::GIT_OBJECT_BLOB))
         }, invalid_oid)
@@ -454,7 +454,7 @@ fn inspect_fetch(
         return ok(FetchedUpdate::unchanged("detached"));
     }
     let branch = head;
-    let local = branch.peel_to_commit(&repo.odb()?)?;
+    let local = branch.peel_to_commit(&repo.odb())?;
     let branch_ref = branch.name()?.to_owned();
     let remote_name = repo.upstream_remote(&branch_ref)?;
     let mut remote = repo.find_remote(&remote_name)?;
@@ -476,7 +476,7 @@ fn inspect_fetch(
         err(err) if err.missing() => none(),
         err(err) => return err(err),
     };
-    let target = upstream.as_ref().map(|reference| reference.peel_to_commit(&repo.odb()?)).transpose()?;
+    let target = upstream.as_ref().map(|reference| reference.peel_to_commit(&repo.odb())).transpose()?;
     let distance = target.map(|id| repo.graph_ahead_behind(local, id)).transpose()?;
     let unchanged = rustv::rv_fetch_update(
         distance,
@@ -586,7 +586,7 @@ pub fn rv_update_https(
 pub fn rv_commit(Repository repo) -> TaskFuture<result<text, text>> {
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
-        let odb = repo.odb().map_err(|e| e.to_string())?;
+        let odb = repo.odb();
         let (commit, _) = repo.head_snapshot(&odb)?;
         ok(rustv::rv_commit(Arc::from(commit.as_bytes())))
     }))
@@ -694,7 +694,7 @@ pub fn rv_head_commit(PathBuf root) -> TaskFuture<option<text>> {
     Box::pin(worker(move || {
         rustv::rv_head_commit(|| {
             let repo = open_repository(&root).ok()?;
-            let odb = repo.odb().ok()?;
+            let odb = repo.odb();
             let (id, _) = repo.head_snapshot(&odb).ok()?;
             some(Arc::from(id.as_bytes()))
         })

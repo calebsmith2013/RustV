@@ -166,6 +166,19 @@ def exercise(app, work):
     git(objects, "gc", "--quiet")
     for revision in ("nested-release", "nested-entries"):
         assert read(revision, "dir/é 7") == b"=plain"
+    # A shared clone stores its objects outside this checkout. Check
+    # both the header path and full reads through the same alternate.
+    shared = work / "shared objects"
+    git(work, "clone", "-q", "--shared", "--no-checkout", str(objects), str(shared))
+    assert (shared / ".git/objects/info/alternates").is_file()
+    shared_blob = git(objects, "rev-parse", "HEAD:dir/é 7")
+    for arguments, wanted in ((["size", shared_blob], b"5"),
+                                (["blob", shared_blob], b"706c61696e"),
+                                (["read", tip[:12], "dir/é 7", "5"], b"=plain")):
+        assert subprocess.check_output([app, *arguments], cwd=shared, env=env, timeout=30) == wanted
+    shared_tree = subprocess.check_output([app, "tree", tip], cwd=shared, env=env, timeout=30)
+    assert (shared_blob + " dir/é 7").encode() in shared_tree
+
     # A loose update must win over the same packed name. Removing the
     # override exposes the packed entry and its annotated tag again.
     cached = objects / ".git/refs/tags/release"

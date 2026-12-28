@@ -199,7 +199,7 @@ impl Repository {
             ok(head.target().map(|id| Arc::from(id.as_bytes())))
         }, |key| {
             let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
-            let odb = self.odb().map_err(|e| e.to_string())?;
+            let odb = self.odb();
             match odb.read_header(id) {
                 ok(_) => ok(true),
                 err(e) if e.missing() => ok(false),

@@ -100,7 +100,7 @@ impl Repository {
         };
         let grafts = rustv::rv__commit_grafts(table(self.path().join("shallow"))?,
             table(self.commondir().join("info").join("grafts"))?).map_err(Error::new)?;
-        let database = self.odb()?;
+        let database = self.odb();
         ok(move |key: Arc<[u8]>| {
             let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
             let object = database.read_object(id).map_err(|e| e.to_string())?;
