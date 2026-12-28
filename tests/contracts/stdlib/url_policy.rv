@@ -149,6 +149,20 @@ fn test_native_url_view() -> result<unit> {
     trials(|n| {
         let port = [0,443,65535,n%65536][n%4];
         let digits = int_text(port);
+        let tag = int_text(n);
+        let data = _url_view(parse("data:text/plain,"+tag+" ?#"+tag)?);
+        test.expect(data.opaque && !data.special,"opaque data URL");
+        test.equal(data.path,"text/plain,"+tag+"%20");
+        test.equal((data.query,data.fragment),(some(""),some(tag)));
+        test.equal(_url_view(parse("data:plain"+tag)?).path,"plain"+tag);
+        let local = _url_view(parse("file:///draft/../"+tag)?);
+        test.equal(local.serialized,"file:///"+tag);
+        test.equal((local.authority,local.hostname,local.port),(some(""),none(),none()));
+        let custom = _url_view(parse("room:/one/../"+tag)?);
+        test.expect(!custom.special && !custom.opaque,"hierarchical custom URL");
+        test.equal(custom.authority,none());
+        test.equal(custom.path,"/"+tag);
+        test.equal(_url_strip_tabs("\t"+tag+"\n\r"+tag),tag+tag);
         let explicit = if port==443 { "" } else { ":"+digits };
         let authority = "me:pw@xn--bcher-kva.example"+explicit;
         let base = parse("HTTPS://me:pw@Bücher.example:"+digits+"/a b")?;

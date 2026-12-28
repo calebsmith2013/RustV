@@ -2952,7 +2952,7 @@ python3 tools/contracts.py stdlib.net stdlib.net_lifetime stdlib.tls_io stdlib.n
 Run the [optional database checks](../tests/stages/database/) separately
 for real server handshakes and SQL execution.
 
-The [SQLite trials](../tests/contracts/stdlib/sqlite.rv) check 132
+The [SQLite trials](../tests/contracts/stdlib/sqlite.rv) check 192
 combinations of action, access mode, trigger origin and database origin.
 They compare signed integers and finite floating-point bindings by bit
 pattern and check the budget for a comma between two rows. These tests
@@ -3258,6 +3258,11 @@ cases check all 128 bits of both endpoints. Changing a single bit
 inside the prefix must move the address outside the block. A changed
 host bit keeps it inside. The tests also compare subnet containment
 in both directions and reject malformed decimal prefixes.
+
+The URL adapter checks how each component appears after parsing.
+A file URL with three slashes has an empty authority. A custom
+scheme followed by one slash has no authority. An opaque data URL
+must retain the final space before `?` as `%20`.
 
 The [policy tests](../tests/contracts/stdlib/url_policy.rv) pass
 the real RustV parser and transport helpers the same NFC normalization

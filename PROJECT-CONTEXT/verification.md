@@ -951,6 +951,11 @@ prefix and allows ties within one thousandth. Run the 300,000-step
 search only at input zero. Its unfixed swatch depends on host entropy.
 Check scores and checkpoint indices independently of that choice.
 
+In `test_native_url_view` compare an empty file authority with
+an absent authority. Keep the trailing space before an empty query
+in the opaque path so the parser preserves it as `%20`.
+Run `python3 tools/contracts.py stdlib.url_policy --stage 2 --replay 0`.
+
 Run `python3 tools/contracts.py stdlib.time stdlib.time_zones stdlib.url stdlib.url_inputs stdlib.url_policy --stage 2 --cases 256 --seed 449122 --sdk-coverage --timeout 1200`.
 Run `python3 tools/contracts.py stdlib.clock_virtual stdlib.clock_read stdlib.time stdlib.time_zones stdlib.test --stage 2 --seed 1339137 --cases 512 --sdk-coverage --timeout 1200`.
 Keep `stdlib.clock_virtual` in its own `--virtual-time` batch in
@@ -4919,6 +4924,12 @@ In `tests/contracts/stdlib/host_counters.rv`, `test_host_partial_observations`
 checks `core/system/host_counters.rv` with missing swap totals, a CPU
 tick sum of exactly `MAX_INT`, one extra tick and malformed core IDs.
 The first nonempty model name remains useful even without a core count.
+
+In `test_sqlite_authorizer` give upgrade its own column. A query
+allowed during schema creation may be disallowed during an upgrade.
+Check the action table separately from the numeric SQLite codes so
+the classifier and permission checks cannot hide one another.
+Run `python3 tools/contracts.py stdlib.sqlite stdlib.url_policy --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
 
 Run `python3 tools/contracts.py stdlib.sqlite stdlib.pressure_scope --stage 2 --cases 768 --seed 1325137 --sdk-coverage --timeout 1200`.
 Inspect **Direct source coverage** for `core/database/sqlite_policy.rv`

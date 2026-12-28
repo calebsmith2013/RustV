@@ -58,30 +58,31 @@ fn test_sqlite_caps() -> result<unit> {
     })
 }
 
-// Cover each action in all three modes. The built-in inputs 0, 1, 2
+// Cover each action in all four modes. The built-in inputs 0, 1, 2
 // and 7 cover all combinations of trigger and foreign-database access.
 fn test_sqlite_authorizer() -> result<unit> {
     trials(|n| {
         let indirect = (n&1) != 0;
         let foreign = (n&2) != 0;
         let direct = !indirect && !foreign;
-        for (action,read,create,write) in [
-            (_SqlAction::Read,           true,  true,  true),
-            (_SqlAction::Function(false),true,  true,  true),
-            (_SqlAction::Function(true), true,  false, false),
-            (_SqlAction::Transaction,    true,  false, false),
-            (_SqlAction::Header,         true,  false, false),
-            (_SqlAction::Create,         false, true,  false),
-            (_SqlAction::Reindex,        false, true,  false),
-            (_SqlAction::Edit(true),     false, true,  true),
-            (_SqlAction::Edit(false),    false, false, true),
-            (_SqlAction::Delete,         false, false, true),
-            (_SqlAction::Other,          false, false, false)
+        for (action,read,create,upgrade,write) in [
+            (_SqlAction::Read,           true,  true,  true,  true),
+            (_SqlAction::Select,         true,  true,  false, true),
+            (_SqlAction::Function(false),true,  true,  true,  true),
+            (_SqlAction::Function(true), true,  false, false, false),
+            (_SqlAction::Transaction,    true,  false, false, false),
+            (_SqlAction::Header,         true,  false, false, false),
+            (_SqlAction::Create,         false, true,  true,  false),
+            (_SqlAction::Reindex,        false, true,  true,  false),
+            (_SqlAction::Edit(true),     false, true,  true,  true),
+            (_SqlAction::Edit(false),    false, false, false, true),
+            (_SqlAction::Delete,         false, false, false, true),
+            (_SqlAction::Other,          false, false, false, false)
         ] {
             test.equal(_sql_allows(_SqlMode::Snapshot,action,indirect,foreign),read);
             test.equal(_sql_allows(_SqlMode::Schema,action,indirect,foreign),direct && create);
             test.equal(_sql_allows(_SqlMode::Write,action,indirect,foreign),direct && write);
-            test.equal(_sql_allows(_SqlMode::Upgrade,action,indirect,foreign),direct && create);
+            test.equal(_sql_allows(_SqlMode::Upgrade,action,indirect,foreign),direct && upgrade);
         }
         ok(())
     })
@@ -425,37 +426,57 @@ fn test_sqlite_open_and_actions() -> result<unit> {
     test.equal(write.interval,10000);
     test.equal(write.budget_ms,5000);
     test.equal(write.setup,["PRAGMA foreign_keys=ON","PRAGMA synchronous=FULL"]);
-    let _SqlAction::Read = _sql_action(20,none(),none()) else { return err("expected Read"); };
-    for code in [21,33] {
-        let action = _sql_action(code,none(),none());
-        let _SqlAction::Select = action else { return err("expected Select"); };
-        for mode in [_SqlMode::Schema,_SqlMode::Snapshot,_SqlMode::Write,_SqlMode::Upgrade] {
-            test.equal(_sql_allows(mode,action,false,false),mode!=_SqlMode::Upgrade);
-        }
-    }
-    for code in [1,2] { let _SqlAction::Create = _sql_action(code,some("t"),none()) else { return err("expected Create"); }; }
-    for code in [18,23] {
-        let _SqlAction::Edit(catalog) = _sql_action(code,some("sqlite_master"),none()) else { return err("expected Edit"); };
-        test.equal(catalog,true);
-        let _SqlAction::Edit(edited) = _sql_action(code,some("notes"),none()) else { return err("expected Edit"); };
-        test.equal(edited,false);
-        let _SqlAction::Other = _sql_action(code,none(),none()) else { return err("expected Other"); };
-    }
-    let _SqlAction::Function(extension) = _sql_action(31,none(),some("Load_Extension")) else { return err("expected Function"); };
-    test.equal(extension,true);
-    let _SqlAction::Function(builtin) = _sql_action(31,none(),some("length")) else { return err("expected Function"); };
-    test.equal(builtin,false);
-    let _SqlAction::Other = _sql_action(31,none(),none()) else { return err("expected Other"); };
-    let _SqlAction::Transaction = _sql_action(22,none(),none()) else { return err("expected Transaction"); };
-    let _SqlAction::Reindex = _sql_action(27,none(),none()) else { return err("expected Reindex"); };
-    let _SqlAction::Delete = _sql_action(9,none(),none()) else { return err("expected Delete"); };
-    let _SqlAction::Other = _sql_action(19,none(),none()) else { return err("expected Other"); };
-    let _SqlAction::Other = _sql_action(19,some("journal_mode"),none()) else { return err("expected Other"); };
-    for name in ["application_id","user_version"] {
-        let _SqlAction::Header = _sql_action(19,some(name),none()) else { return err("expected Header"); };
-        let _SqlAction::Other = _sql_action(19,some(name),some("1")) else { return err("expected Other"); };
-    }
     trials(|n| {
+        // The connection policy must agree with the requested mode.
+        let writing = n%2==1;
+        let opened = _sql_open(writing);
+        let wanted = if writing { write } else { read };
+        test.equal((opened.wait_ms,opened.interval,opened.budget_ms),
+                   (wanted.wait_ms,wanted.interval,wanted.budget_ms));
+        test.equal(opened.setup,wanted.setup);
+
+        let _SqlAction::Read = _sql_action(20,none(),none()) else { return err("expected Read"); };
+        for code in [21,33] {
+            let action = _sql_action(code,none(),none());
+            let _SqlAction::Select = action else { return err("expected Select"); };
+            for mode in [_SqlMode::Schema,_SqlMode::Snapshot,_SqlMode::Write,_SqlMode::Upgrade] {
+                test.equal(_sql_allows(mode,action,false,false),mode!=_SqlMode::Upgrade);
+            }
+        }
+        for code in [1,2] { let _SqlAction::Create = _sql_action(code,some("t"),none()) else { return err("expected Create"); }; }
+        for code in [18,23] {
+            let _SqlAction::Edit(catalog) = _sql_action(code,some("sqlite_master"),none()) else { return err("expected Edit"); };
+            test.equal(catalog,true);
+            let _SqlAction::Edit(edited) = _sql_action(code,some("notes"+int_text(n)),none()) else { return err("expected Edit"); };
+            test.equal(edited,false);
+            let _SqlAction::Other = _sql_action(code,none(),none()) else { return err("expected Other"); };
+        }
+        let _SqlAction::Function(extension) = _sql_action(31,none(),some(if n%2==0 { "Load_Extension" } else { "LOAD_EXTENSION" })) else { return err("expected Function"); };
+        test.equal(extension,true);
+        let _SqlAction::Function(builtin) = _sql_action(31,none(),some("length")) else { return err("expected Function"); };
+        test.equal(builtin,false);
+        let _SqlAction::Other = _sql_action(31,none(),none()) else { return err("expected Other"); };
+        let _SqlAction::Transaction = _sql_action(22,none(),none()) else { return err("expected Transaction"); };
+        let _SqlAction::Reindex = _sql_action(27,none(),none()) else { return err("expected Reindex"); };
+        let _SqlAction::Delete = _sql_action(9,none(),none()) else { return err("expected Delete"); };
+        let _SqlAction::Other = _sql_action(19,none(),none()) else { return err("expected Other"); };
+        let _SqlAction::Other = _sql_action(19,some("journal_mode"),none()) else { return err("expected Other"); };
+        for name in ["application_id","user_version"] {
+            let _SqlAction::Header = _sql_action(19,some(name),none()) else { return err("expected Header"); };
+            let _SqlAction::Other = _sql_action(19,some(name),some(int_text(n))) else { return err("expected Other"); };
+        }
+        // Read and write permissions follow the numeric action even for
+        // unrecognized codes. Supply an ordinary table and function name.
+        for code in 0..34 {
+            let actual = _sql_action(code,some("items"+int_text(n)),some("length"));
+            let query = code==20 || code==21 || code==31 || code==33;
+            let create = code==1 || code==2 || code==27;
+            let change = code==9 || code==18 || code==23;
+            test.equal(_sql_allows(_SqlMode::Snapshot,actual,false,false),query || code==22);
+            test.equal(_sql_allows(_SqlMode::Schema,actual,false,false),query || create);
+            test.equal(_sql_allows(_SqlMode::Write,actual,false,false),query || change);
+            test.equal(_sql_allows(_SqlMode::Upgrade,actual,false,false),create || code==20 || code==31);
+        }
         let _SqlAction::Other = _sql_action(34+n%1000,some("sqlite_master"),none()) else { return err("expected Other"); };
         ok(())
     })
