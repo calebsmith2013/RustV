@@ -584,7 +584,10 @@ Use different lengths for successive file versions to avoid relying on
 timestamp resolution. In `test_directory_copy_boundaries`, hash the
 published copy with its stamp and compare it with the digest of the
 original in-memory bytes. Grow the replacement by one byte to invalidate
-both the old stamp and the old read budget.
+both the old stamp and the old read budget. In `test_directory_copy_levels`,
+count one to three parent folders, an empty folder and one file. Reject
+the copy one entry short before publishing it. Open the missing leaf with
+`directory_tree.open` first to check the name on the SDK error path.
 
 Run `python3 tools/contracts.py stdlib.fs stdlib.fs_bounds stdlib.fs_stream stdlib.fs_lexical stdlib.filesystem --seed 1221137 --cases 128 --sdk-coverage --timeout 1200`.
 Use all five suites to verify `stdlib.fs` in Test Lab. In `test_resolved_paths`

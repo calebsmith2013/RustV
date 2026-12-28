@@ -153,6 +153,40 @@ fn test_directory_copy_boundaries() -> result<unit> {
     })
 }
 
+fn test_directory_copy_levels() -> result<unit> {
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let root = fs.join(tmp.path,"source");
+        let copy = fs.join(tmp.path,"copy");
+        let leaf = "é-" + int_text(n);
+        let depth = 1 + n%3;
+        let mut from = root;
+        let mut to = copy;
+        for i in 0..depth {
+            let part = "level" + int_text(i);
+            from = fs.join(from,part);
+            to = fs.join(to,part);
+        }
+        fs.create_dirs(from)?;
+        let absent = fs.join(from,leaf);
+        let err(message) = await_rust(directory_tree.open(absent)) else { return err("opened a missing folder"); };
+        test.expect(text_contains(message,leaf),"tree failure lost its path");
+        let body = if n%2 == 0 { "" } else { leaf };
+        let size = text.byte_len(body);
+        fs.create_text(absent,body)?;
+        fs.create_dirs(fs.join(from,"empty"))?;
+        let entries = depth + 2;
+        test.expect(is_err(fs.copy_tree(root,copy,entries-1,size)),"nested entry budget");
+        test.expect(!fs.entry_exists(copy)?,"nested failure published a partial tree");
+        let counts = fs.copy_tree(root,copy,entries,size)?;
+        test.equal((counts.files,counts.directories,counts.bytes),(1,depth+1,size));
+        test.expect(fs.is_directory(fs.join(to,"empty"))?,"lost empty folder");
+        test.equal(fs.read_text_bounded(fs.join(to,leaf),size)?,body);
+        test.equal(fs.read_text_bounded(absent,size)?,body);
+        ok(())
+    })
+}
+
 fn test_directory_lifecycle() -> result<unit> {
     let root = fs.temporary()?;
     let kept = fs.temporary_in(root.path)?;
