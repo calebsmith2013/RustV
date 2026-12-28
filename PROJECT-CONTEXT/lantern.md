@@ -109,6 +109,14 @@ also compare native NEON and scalar output with the reference under QEMU.
 
 ## Engine and SDL revisions
 
+The engine's `model_gltf` importer expands strips and fans into triangle
+lists before normal generation. Check restart sentinels after sparse
+overrides and charge both source and output storage. See
+[the model pack guide](../docs/lantern.md#use-the-engine-codecs).
+Run `python3 tests/sdk/lantern_lock.py stdlib/lantern` from RustV and
+`cargo test --locked --features gltf-import model_gltf` from the engine
+with its RustV toolchain. The SDK model helpers have a separate reader.
+
 The engine pin includes the repeating-row RustV filter and opt-in desktop
 composition. The input method hint must run before window creation on X11.
 The preview belongs to the editor until commit, loss of focus or cancellation.

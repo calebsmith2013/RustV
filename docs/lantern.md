@@ -292,7 +292,7 @@ rectangle and the horizontal caret offset from its left edge to
 `control.set_text_input_area((x, y, width, height), cursor)`. Lantern
 maps the field through the current presentation scale and clips it to
 the window. The desktop can override the placement. See the
-[native name field](https://github.com/ktheindifferent/LanternEngine/blob/8fbc7cd5182ae534b1ac62ae69d1d0d14443d0c6/docs/rustv.md#preview-a-name)
+[native name field](https://github.com/ktheindifferent/LanternEngine/blob/a5d359f6054061b3ab3afc03e35290215f584ff9/docs/rustv.md#preview-a-name)
 for a complete update helper.
 
 ### Check a game without opening a window
@@ -312,11 +312,11 @@ Run `build/ink` without the capture setting to draw in a window. For your own na
 
 ### Target Linux ARM64
 
-The [direct engine build](https://github.com/ktheindifferent/LanternEngine/blob/8fbc7cd5182ae534b1ac62ae69d1d0d14443d0c6/docs/rustv.md#cross-compile-for-arm64-linux) accepts `--linux-arm64` with `--test` or `--player`. Use the [ARM64 SDL target](https://github.com/ktheindifferent/RustV-SDL/blob/d2e78a96142d16f93a912b05be7b93ca90f02493/docs/linux-arm64.md), GNU ARM64 linker and matching target libraries for all three parts of the game. This is a source build on a Linux x86-64 host. The downloadable Linux Lantern SDK still targets x86-64.
+The [direct engine build](https://github.com/ktheindifferent/LanternEngine/blob/a5d359f6054061b3ab3afc03e35290215f584ff9/docs/rustv.md#cross-compile-for-arm64-linux) accepts `--linux-arm64` with `--test` or `--player`. Use the [ARM64 SDL target](https://github.com/ktheindifferent/RustV-SDL/blob/d2e78a96142d16f93a912b05be7b93ca90f02493/docs/linux-arm64.md), GNU ARM64 linker and matching target libraries for all three parts of the game. This is a source build on a Linux x86-64 host. The downloadable Linux Lantern SDK still targets x86-64.
 
 ### Target Win64
 
-Cross-compile the pinned Lantern Ink example on Linux x86-64 using the [Win64 build instructions](https://github.com/ktheindifferent/LanternEngine/blob/8fbc7cd5182ae534b1ac62ae69d1d0d14443d0c6/docs/rustv.md#cross-compile-for-win64). Set `RUSTV_COMPILER` to the absolute path of `build/rustv1` and `RUSTV_SDL_DIR` to the absolute path of `stdlib/rustv-sdl` before entering `stdlib/lantern`. The engine builder accepts `--win64` together with `--test` or `--player`.
+Cross-compile the pinned Lantern Ink example on Linux x86-64 using the [Win64 build instructions](https://github.com/ktheindifferent/LanternEngine/blob/a5d359f6054061b3ab3afc03e35290215f584ff9/docs/rustv.md#cross-compile-for-win64). Set `RUSTV_COMPILER` to the absolute path of `build/rustv1` and `RUSTV_SDL_DIR` to the absolute path of `stdlib/rustv-sdl` before entering `stdlib/lantern`. The engine builder accepts `--win64` together with `--test` or `--player`.
 
 The SDL binding and import library must come from one Win64 build. Ship its `SDL3.dll` beside the game. To check the first frame on the build host, run the Windows example under Wine as described in the engine guide, then return to the RustV checkout and run
 
@@ -370,7 +370,7 @@ cmake --build "$out/sdl" --target SDL3-rustv SDL3-static SDL3-cargo
 
 With one test device connected, run `adb install -r "$out/ink/game.apk"`
 and open **Lantern Ink**. Draw two strokes, tap **Replay** and then **Clear**.
-The [engine builder](https://github.com/ktheindifferent/LanternEngine/blob/8fbc7cd5182ae534b1ac62ae69d1d0d14443d0c6/docs/rustv.md#build-a-local-android-apk-with-rustv)
+The [engine builder](https://github.com/ktheindifferent/LanternEngine/blob/a5d359f6054061b3ab3afc03e35290215f584ff9/docs/rustv.md#build-a-local-android-apk-with-rustv)
 also accepts a native RustV module directory with `lib.rv`. Supply an entry
 point with `lantern_engine::android_main!`. The final four arguments give
 the label, orientation, version and version code. Append `--internet` only
@@ -1327,7 +1327,16 @@ the destination directory and renames it after the write succeeds.
 
 The [LanternEngine](https://github.com/ktheindifferent/LanternEngine) desktop and WebAssembly builds include RustV codecs. For an imported engine project, load PNG bytes with `TextureAsset::from_embedded_png` or read a file with `TextureAsset::load_png`. Use `FrameCapture::encode_png` to export pixels. The engine's glTF importer also decodes JPEG and WebP textures. This importer is separate from the SDK's model helpers below.
 
-The Linux engine supports glTF 2.0 scenes with embedded or external buffers, sparse accessors, normalized attributes, materials, skins and animations. Keep referenced assets beneath the model directory. The importer checks buffer ranges before reading attribute values. Engine projects matching primitive modes should replace `gltf::mesh::Mode` with `lantern_engine::GltfPrimitiveMode`. The engine no longer re-exports its old glTF dependency through the SDK. For browser games compiled with Emscripten, the engine calls WebGL 2 directly through its GLES interface.
+The Linux engine supports glTF 2.0 scenes with embedded or external buffers, sparse accessors, normalized attributes, materials, skins and animations. Keep referenced assets beneath the model directory. The importer checks buffer ranges before reading attribute values.
+
+Export triangle lists, strips or fans with explicit indices or vertices in
+drawing order. The engine [expands strips and fans](https://github.com/ktheindifferent/LanternEngine/blob/a5d359f6054061b3ab3afc03e35290215f584ff9/docs/model_asset_packs.md)
+before calculating missing normals. Points and lines still report an
+unsupported mode. Use `GltfPrimitiveMode::from_gl_enum(tag)` to decode a
+topology value and `mode.as_gl_enum()` to recover it. The default is
+`Triangles`.
+
+Engine projects matching primitive modes should replace `gltf::mesh::Mode` with `lantern_engine::GltfPrimitiveMode`. The engine no longer re-exports its old glTF dependency through the SDK. For browser games compiled with Emscripten, the engine calls WebGL 2 directly through its GLES interface.
 
 Synchronous host projects that previously imported the engine's transitive `png` library need to switch to the texture and capture methods above. For fixed buffers, [`native.png_space`](api/native.md#load-and-save-png-images-without-a-heap) reports the output and work sizes before writing. [`native.photo_decode`](api/native.md#decode-jpeg-and-webp-in-caller-memory) handles JPEG and WebP in a caller-supplied pixel buffer.
 
