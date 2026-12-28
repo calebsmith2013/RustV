@@ -15,6 +15,20 @@ fn test_grid_bounds() -> result<unit> {
         let board = g.generate(w, h, |x,y| y * w + x)?;
         let rows = [for y in 0..h { [for x in 0..w { y * w + x }] }];
         test.equal(g.from_rows(rows)?, board);
+        let bad_index = 1+draw(n,7)%h;
+        let mut uneven = rows[..bad_index];
+        let mut wider = rows[bad_index-1];
+        push(wider,n);
+        push(uneven,wider);
+        test.equal(g.from_rows(uneven),err(f"grid row {bad_index} needs {w} cells"));
+        let incomplete = board.cells[..w*h-1];
+        test.equal(g.rows(g.Grid(w,h,incomplete)),err("invalid grid"));
+        test.equal(g.from_cells(0,board.cells),err("grid needs one or more complete rows of positive width"));
+        if w>1 || h==1 {
+            test.expect(is_err(g.from_cells(w,incomplete)),"accepted a partial or empty row");
+        } else {
+            test.equal(g.from_cells(1,incomplete)?,g.Grid(1,h-1,incomplete));
+        }
         test.expect(g.valid(board), "generated invalid grid");
         test.equal(g.valid(g.Grid(n,h,board.cells)), n==w);
         let uniform = g.filled(w,h,n)?;

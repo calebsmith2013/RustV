@@ -38,6 +38,10 @@ fn test_iter_sources() -> result<unit> {
         test.equal(it.collect(steps), [for i in 0..=size { i }]);
         let unfolded = it.unfold(0, |x| bool_then_some(x < size, (x, x + 1)));
         test.equal(it.collect(unfolded), items);
+        // Taking zero never polls the cycle. A positive request from
+        // an empty range must stop without restarting indefinitely.
+        let empty = it.cycle(it.range(n,n));
+        test.equal(it.collect(it.take(empty,1+limit)),list<int>());
         let cyclic = it.take(it.cycle(source), 2 * size);
         test.equal(it.collect(cyclic), it.collect(it.chain(source, source)));
         test.equal(it.first(source), list_first(items));

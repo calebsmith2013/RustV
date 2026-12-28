@@ -21,6 +21,9 @@ fn test_csv_codec() -> result<unit> {
     test.expect(is_err(csv.decode_rows(b"a\nb,c\n",format)), "ragged input");
     trials(|n| {
         let padding = 1+n%16;
+        let empty = csv.row([""]);
+        test.equal(empty,"\"\"");
+        test.equal(csv.parse(empty+if n%2==0 { "\n" } else { "\r\n" })?,[[""]]);
         let value = int_text(n);
         let tabs = encoding.bytes(value+"\tA\n");
         test.equal(csv.align_tabs(tabs,1,padding)?,encoding.bytes(value+text.repeat(" ",padding)+"A\n"));
@@ -280,6 +283,13 @@ fn test_csv_indexed_limits() -> result<unit> {
         let fresh = fs.join(work.path,"rows.idx");
         let settings = csv.dialect();
         csv.create_index(file,fresh,settings)?;
+        // A trailer only describes the complete eight-byte words before it.
+        let malformed = fs.join(work.path,"partial.idx");
+        fs.create_text(malformed,text.repeat("x",8+1+n%7))?;
+        let err(reason) = csv.indexed(file,malformed,settings) else {
+            return err("accepted a partial CSV index word");
+        };
+        test.equal(reason,"invalid CSV index length");
         for reader in [csv.indexed(file,fresh,settings)?,csv.index_memory(file,settings)?] {
             let pos = draw(n,1)%3;
             test.equal(csv.index_count(reader)?,some(3));
@@ -291,6 +301,7 @@ fn test_csv_indexed_limits() -> result<unit> {
             // both the file-backed index and the in-memory index.
             let start = draw(n,0)%3;
             csv.seek(reader,start)?;
+            test.equal(csv.lookup(reader,[pos;4097]),err("CSV lookup exceeds 4096 rows"));
             let valid = n < 3;
             test.equal(is_ok(csv.seek(reader,n)),valid);
             let next = if valid { n } else { start };

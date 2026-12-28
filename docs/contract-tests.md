@@ -2183,6 +2183,13 @@ python3 tools/contracts.py compiler.scanner language.mutations stdlib.bytes stdl
 python3 tools/contracts.py stdlib.bytes --stage 2 --replay 18446744073709551615
 ```
 
+Run `python3 tools/contracts.py stdlib.bytes stdlib.grid stdlib.iter stdlib.csv --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+The byte trials allow a missing end only for an exclusive range.
+The iterator trials request a positive number of values from an empty
+cycle. The grid trials report the first row with an extra cell. The
+CSV tests vary the final index entry from one to seven bytes and
+check that a single empty field survives both line endings.
+
 Run `python3 tools/contracts.py stdlib.bytes stdlib.binary stdlib.ranges stdlib.iter stdlib.unicode stdlib.text_decimal --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
 Try replay 0 to check that taking zero items leaves the source
 iterator untouched. The [range tests](../tests/contracts/stdlib/ranges.rv)

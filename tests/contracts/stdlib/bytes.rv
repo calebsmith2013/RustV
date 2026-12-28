@@ -32,6 +32,10 @@ fn test_bytes_ranges() -> result<unit> {
             test.equal(bytes.index_range(raw, start, some(end), included), raw[start..stop]);
         }
         let split = n % (size + 1);
+        test.equal(bytes.get_range(raw,split,none(),false),some(raw[split..]));
+        test.equal(bytes.get_range(raw,split,none(),true),none());
+        test.equal(bytes.get_range(raw,split,some(size),true),none());
+        test.equal(bytes.get_range(raw,size+1,none(),false),none());
         test.equal(bytes.concat(raw[..split], raw[split..]), raw);
         test.equal(bytes.join([raw[..split], raw[split..]], b""), raw);
         // A variable can use a direct buffer read. Check the SDK entry on
@@ -130,6 +134,11 @@ fn test_bytes_text() -> result<unit> {
         if bytes.plain_utf8(data) { test.expect(is_ok(decoded), "plain implies UTF-8"); }
         let mode = ["ascii", "utf-16le", "utf-16be"][n % 3];
         let runs = bytes.ascii_runs(data, mode, 1, 0, n % 5, n % 7, false)?;
+        let unknown = mode+int_text(n);
+        let err(problem) = bytes.ascii_runs(data,unknown,1,0,n%5,n%7,false) else {
+            return err("accepted an unrecognized byte encoding");
+        };
+        test.equal(problem,"expected ascii, utf-16le or utf-16be");
         test.expect(list_len(runs.entries) <= n % 7 && runs.total >= list_len(runs.entries), "entry cap");
         for item in runs.entries {
             test.expect(item.offset < size && item.length > 0 && item.length <= size - item.offset, "run extent");
