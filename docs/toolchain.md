@@ -17,8 +17,9 @@ rustv watch check --fast ./app
 ```
 
 A single driver can check loose RustV files or discover siblings beside
-`main.rv`. For manifest and dependency lock support, keep the SDK's
-`rustv-import` tool next to the compiler. Use a full `rustv check`
+`main.rv`. The self-hosted compiler reads manifests and checks dependency
+locks directly. Keep `rustv-import` next to the seed compiler for those
+operations. Use a full `rustv check`
 before building. The source checker verifies method calls, specialized
 implementations and [captured RustV values](language.md#generic-constraints).
 The backend validates host types, the full future across suspension
@@ -250,7 +251,8 @@ Run `rustv lock` in your project and commit `RustV.lock` alongside
 `RustV.toml`. It lists the resolved paths and SHA-256 checksums for the
 local libraries, including their manifests, nested sources, declared assets,
 license files and files read by `embed_text` and `embed_bytes`. Your own application code and tests
-can change without refreshing the lock.
+can change without refreshing the lock. The standalone SDK can create
+and verify this same lock without `rustv-import`.
 
 ```sh
 rustv lock
@@ -666,7 +668,7 @@ Enable inlay hints in your editor to display [inferred types](#inspect-inferred-
 
 Start `rustv lsp --stdio` from an editor that supports the Language Server Protocol. Associate `.rv` files with the `rustv` language. The compiler reads local file URIs and UTF-16 positions. Open a project containing `main.rv`, `lib.rv` or `RustV.toml` to navigate between files. Standalone files work too.
 
-Keep the SDK together when configuring the editor. The `rustv-import` executable next to the compiler reads `RustV.toml`. Rename uses the compiler backend to check the edited project. If project symbols are missing or a rename fails, run `rustv doctor --quick` with the same executable your editor uses.
+Keep the SDK together when configuring the editor. The self-hosted compiler reads `RustV.toml` directly. Rename uses the compiler backend to check the edited project. If project symbols are missing or a rename fails, run `rustv doctor --quick` with the same executable your editor uses.
 
 Type a dot after a module name, a record or one of its fields to see available members. Type `::` after an enum name, including an explicit type such as `Status::<int>`, to list its variants. Choosing `trim` after `text.` can add the missing `use std text;` for you. At the start of an argument, completion suggests unused parameter names from the function or method and inserts the colon.
 

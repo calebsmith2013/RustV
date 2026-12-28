@@ -136,6 +136,9 @@ def check(kit, work):
     assert listing.startswith("one\nentry ") and "dependency " in listing and "other.rv" not in listing
     run(compiler, "build", project, "-o", app)
     assert run(app).stdout.strip() == "ready"
+    run(compiler, "lock", project)
+    assert (project / "RustV.lock").read_bytes().startswith(b"# RustV dependency lock v1\n")
+    run(compiler, "check", "--locked", project)
 
     callbacks = ROOT / "tests/programs/concurrency/callback_tasks.rv"
     shutil.copyfile(callbacks, source)

@@ -2,15 +2,20 @@
 //! Reproduce the resolved local dependency graph without pinning edits to
 //! the root project. File identities are relative to the root, so the whole
 //! workspace can move between machines, including across drive letters.
-use super::{assets, driver_path, launch::Work, tokens, workspace, Result};
+use super::{assets, launch::Work, tokens, workspace, Result};
+#[cfg(not(rv_prebuilt))]
+use super::driver_path;
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fs;
+#[cfg(not(rv_prebuilt))]
 use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(not(rv_prebuilt))]
 use std::process::{Command, Stdio};
 
 pub(super) const NAME: &str = "RustV.lock";
+#[cfg(not(rv_prebuilt))]
 const FORMAT: &str = "# RustV dependency lock v1\n";
 const USAGE: &str = "usage: rustv lock [--check] [PROJECT]";
 
@@ -19,18 +24,25 @@ pub(super) fn relative(root: &Path, path: &Path) -> Result<String> {
         .ancestors()
         .find(|p| path.starts_with(p))
         .ok_or("a dependency lock requires paths on the same volume")?;
-    let mut parts = vec![".."; root.strip_prefix(common).unwrap().components().count()];
-    for part in path.strip_prefix(common).unwrap().components() {
-        let name = part
-            .as_os_str()
-            .to_str()
-            .ok_or("lock paths must be UTF-8")?;
-        if name.contains('\\') || name.chars().any(char::is_control) {
-            return Err("lock paths cannot contain backslashes or control characters".into());
-        }
-        parts.push(name);
+    let parents = root.strip_prefix(common).unwrap().components().count();
+    let components = path.strip_prefix(common).unwrap().components();
+    #[cfg(rv_prebuilt)]
+    {
+        let parts = components.map(|part| part.as_os_str().to_str().map(str::to_owned)).collect();
+        super::scanner::rv_lock_relative(parents as u64, super::scanner::RvList::new(parts))
     }
-    Ok(parts.join("/"))
+    #[cfg(not(rv_prebuilt))]
+    {
+        let mut parts = vec![".."; parents];
+        for part in components {
+            let name = part.as_os_str().to_str().ok_or("lock paths must be UTF-8")?;
+            if name.contains('\\') || name.chars().any(char::is_control) {
+                return Err("lock paths cannot contain backslashes or control characters".into());
+            }
+            parts.push(name);
+        }
+        Ok(parts.join("/"))
+    }
 }
 
 fn inputs(project: &workspace::Project, root: &Path) -> Result<BTreeSet<String>> {
@@ -72,6 +84,32 @@ fn inputs(project: &workspace::Project, root: &Path) -> Result<BTreeSet<String>>
     Ok(names)
 }
 
+// Match the importer's streaming file reads. Keep names relative on the
+// wire and open them against the project root without changing cwd.
+#[cfg(rv_prebuilt)]
+fn file_digest(root: &Path, name: String) -> Result<String> {
+    let mut file = fs::File::open(root.join(&name)).map_err(|e| format!("{name}: {e}"))?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err(format!("expected a regular dependency file: {name}"));
+    }
+    let mut digest = super::sdk_digest::Sha256::new();
+    std::io::copy(&mut file, &mut digest).map_err(|e| format!("{name}: {e}"))?;
+    Ok(digest.finish())
+}
+
+#[cfg(rv_prebuilt)]
+pub(super) fn contents(project: &workspace::Project) -> Result<String> {
+    use super::scanner::{rv_lock_contents, RvList};
+    let root = project.root.canonicalize().map_err(|e| e.to_string())?;
+    let mut bindings = Vec::with_capacity(project.bindings.len());
+    for (alias, path) in &project.bindings {
+        bindings.push((alias.clone(), relative(&root, path)?));
+    }
+    let names = inputs(project, &root)?.into_iter().collect();
+    rv_lock_contents(RvList::new(bindings), RvList::new(names), |name| file_digest(&root, name))
+}
+
+#[cfg(not(rv_prebuilt))]
 pub(super) fn contents(project: &workspace::Project) -> Result<String> {
     let root = project.root.canonicalize().map_err(|e| e.to_string())?;
     let mut lock = String::from(FORMAT);
@@ -125,13 +163,19 @@ fn previous(path: &Path) -> Result<Option<String>> {
         Err(e) => Err(e.to_string()),
         Ok(meta) if meta.is_file() && meta.len() <= 16 * 1024 * 1024 => {
             let raw = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let raw = raw.replace("\r\n", "\n");
-            if !raw.starts_with(FORMAT) {
+            #[cfg(rv_prebuilt)]
+            let parsed = super::scanner::rv_lock_existing(raw);
+            #[cfg(not(rv_prebuilt))]
+            let parsed = {
+                let normalized = raw.replace("\r\n", "\n");
+                normalized.starts_with(FORMAT).then_some(normalized)
+            };
+            let Some(raw) = parsed else {
                 return Err(format!(
                     "unrecognized {}. Leave it in place or move it before creating a lock",
                     path.display()
                 ));
-            }
+            };
             Ok(Some(raw))
         }
         _ => Err(format!(
@@ -146,18 +190,20 @@ pub(super) fn verify(project: &workspace::Project) -> Result<()> {
     let saved = previous(&path)?
         .ok_or_else(|| format!("missing {}. Run rustv lock first", path.display()))?;
     let current = contents(project)?;
-    if current == saved {
-        return Ok(());
-    }
-    let old: BTreeSet<_> = saved.lines().collect();
-    let new: BTreeSet<_> = current.lines().collect();
-    let name = new
-        .difference(&old)
-        .next()
-        .or_else(|| old.difference(&new).next())
-        .and_then(|line| line.split_once("  "))
-        .map(|(_, path)| path)
-        .unwrap_or("file order");
+    #[cfg(rv_prebuilt)]
+    let Some(name) = super::scanner::rv_lock_change(saved, current) else { return Ok(()) };
+    #[cfg(not(rv_prebuilt))]
+    let name = {
+        if current == saved { return Ok(()); }
+        let old: BTreeSet<_> = saved.lines().collect();
+        let new: BTreeSet<_> = current.lines().collect();
+        new.difference(&old)
+            .next()
+            .or_else(|| old.difference(&new).next())
+            .and_then(|line| line.split_once("  "))
+            .map(|(_, path)| path)
+            .unwrap_or("file order")
+    };
     Err(format!(
         "{} is out of date for {name}. Review the dependency changes and run rustv lock",
         path.display()

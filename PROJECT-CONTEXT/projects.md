@@ -314,7 +314,7 @@ with the project.
 
 ### Local dependency locks
 
-`rustv lock` records resolved dependency paths, manifests, sources and literal asset bytes in `RustV.lock`. `bootstrap/workspace.rs` retains canonical dependency paths during discovery. `bootstrap/lockfile.rs` makes them relative and sorted, then sends a NUL-delimited request to `rustv-import --hash-files` so the seed remains dependency-free. `--locked` verifies on project resolution. Explicit source lists and unlocked builds retain their behavior. Run `python3 tests/compiler/locks.py build/rustv1` for relocation, edits and protected outputs.
+`rustv lock` records resolved dependency paths, manifests, sources and literal asset bytes in `RustV.lock`. `bootstrap/workspace.rs` retains canonical dependency paths during discovery. `compiler/project_lock.rv` formats relative paths and v1 lock rows, normalizes CRLF and selects the first changed path. `bootstrap/lockfile.rs` supplies sorted native inputs and stages updates. Self-hosted drivers stream files through `bootstrap/sdk_digest.rs` and the SDK's RustV SHA-256 implementation. Use the checked stream adapter in the source-tree compiler so it still builds before `rustv-import`. The Rust seed keeps the independent `--hash-files` protocol. `--locked` verifies on project resolution. Explicit source lists and unlocked builds retain their behavior. Run `python3 tests/compiler/locks.py build/rustv1` for relocation, edits and protected outputs.
 
 ### Offline library ZIPs
 

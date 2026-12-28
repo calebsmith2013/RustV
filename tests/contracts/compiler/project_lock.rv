@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+use std test;
+
+fn test_lock_relative() -> result<unit> {
+    test.equal(lock_relative(0,[])?, "");
+    test.equal(lock_relative(2,[])?, "../..");
+    test.equal(lock_relative(1,[some("sibling"),some("雪  ☃")])?, "../sibling/雪  ☃");
+    test.equal(lock_relative(1,[none()]),err("lock paths must be UTF-8"));
+    for bad in ["a\\b","a\nb","\u{7f}","\u{80}","\0"] {
+        test.equal(lock_relative(0,[some(bad),none()]),err("lock paths cannot contain backslashes or control characters"));
+    }
+    trials(|n| {
+        let path = "file-"+int_text(n);
+        test.equal(lock_relative(n%13,[some(path)])?,utf8.repeat("../",n%13)+path);
+        ok(())
+    })
+}
+
+fn test_lock_contents() -> result<unit> {
+    test.equal(lock_contents([],[],|name| err(name))?,"# RustV dependency lock v1\n");
+    let sources = ["1","2","3"];
+    let mut opened = list<text>();
+    let error = lock_contents([],sources,|name| {
+        push(opened,name);
+        if name=="2" { return err("read failed"); }
+        ok(name)
+    });
+    test.equal(error,err("read failed"));
+    test.equal(opened,["1","2"]);
+    trials(|n| {
+        let path = "../data/lib "+int_text(n)+".rv";
+        let value = utf8.repeat("0123abcd",8);
+        let lock = lock_contents([("a.base","../data"),("z","../z.rv")],[path],|name| ok(value))?;
+        let expected = LOCK_HEADER+"dependency a.base  ../data\ndependency z  ../z.rv\nsha256 "+value+"  "+path+"\n";
+        test.equal(lock,expected);
+        test.equal(lock_existing(text_replace(lock,"\n","\r\n")),some(expected));
+        test.equal(lock_existing("old\n"+lock),none());
+        ok(())
+    })
+}
+
+fn test_lock_changes() -> result<unit> {
+    let a = "dependency abc  ../with  spaces\n";
+    let b = "dependency xyz  ../other\n";
+    let c = "dependency old  ../old\n";
+    test.equal(_lock_first(["b","a","c"],["b"]),some("a"));
+    test.equal(_lock_first(["b","b"],["b"]),none());
+    test.equal(lock_change(a+b,b+a),some("file order"));
+    test.equal(lock_change(a,a+a),some("file order"));
+    test.equal(lock_change("invalid",a),some("../with  spaces"));
+    test.equal(lock_change(a,"bad"),some("file order"));
+    test.equal(lock_change(a+b,b),some("../with  spaces"));
+    test.equal(lock_change(a+c,b+c),some("../other"));
+    trials(|n| {
+        let file = "../tests/item  "+int_text(n);
+        let old = LOCK_HEADER+"sha256 old  "+file+"\n";
+        let new = LOCK_HEADER+"sha256 new  "+file+"\n";
+        test.equal(lock_change(old,old),none());
+        test.equal(lock_change(old,new),some(file));
+        test.equal(lock_change(new,LOCK_HEADER),some(file));
+        test.equal(lock_change(LOCK_HEADER,new),some(file));
+        ok(())
+    })
+}

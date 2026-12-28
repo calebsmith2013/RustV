@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A v1 lock uses slash-separated paths and sorted, double-space-delimited
+// rows. Root application edits deliberately do not change dependency locks.
+use std text as utf8;
+
+const LOCK_HEADER: text = "# RustV dependency lock v1\n";
+
+// Native paths can contain non-Unicode components. Reject them at the first
+// offending component in order and allow spaces inside a filename.
+fn lock_relative(int parents, list<option<text>> names) -> result<text> {
+    let mut parts = [for i in 0..parents { ".." }];
+    for item in names {
+        let some(name) = item else { return err("lock paths must be UTF-8"); };
+        if text_contains(name,"\\") || utf8.has_control(name) {
+            return err("lock paths cannot contain backslashes or control characters");
+        }
+        push(parts,name);
+    }
+    ok(text_join(parts,"/"))
+}
+
+// The host enumerates canonical bindings and unique input files in order.
+// Read one dependency at a time and fail before publishing any partial file.
+fn lock_contents(list<(text,text)> bindings, list<text> names,
+                 mut fn(text) -> result<text> digest) -> result<text> {
+    let mut out = LOCK_HEADER;
+    for (key,path) in bindings {
+        text_append(out,"dependency "+key+"  "+path+"\n");
+    }
+    for name in names {
+        let sum = digest(name)?;
+        text_append(out,"sha256 "+sum+"  "+name+"\n");
+    }
+    ok(out)
+}
+
+// Accept a CRLF checkout of a recognized v1 lock. Unknown files must stay
+// in place, even when the user is asking to regenerate the lock.
+fn lock_existing(text data) -> option<text> {
+    let normalized = text_replace(data,"\r\n","\n");
+    if !utf8.starts_with(normalized,LOCK_HEADER) { return none(); }
+    some(normalized)
+}
+
+// Return the lexically first new row. The caller tries the reverse
+// direction only when a row was deleted without any replacement.
+fn _lock_first(list<text> rows, list<text> previous) -> option<text> {
+    let mut known = set<text>();
+    for row in previous { set_insert(known,row); }
+    let mut first = none::<text>();
+    for row in rows {
+        if set_contains(known,row) { continue; }
+        if let some(old) = first {
+            if old<row { continue; }
+        }
+        first = some(row);
+    }
+    first
+}
+
+// Report the path changed by a replacement before an unrelated deletion.
+// Reordered rows or a missing trailing newline have no distinct path.
+fn lock_change(text saved, text current) -> option<text> {
+    if saved==current { return none(); }
+    let old = utf8.lines(saved);
+    let fresh = utf8.lines(current);
+    let mut changed = _lock_first(fresh,old);
+    if is_none(changed) { changed = _lock_first(old,fresh); }
+    if let some(row) = changed {
+        if let ok(parts) = utf8.split_once(row,"  ") { return some(parts[1]); }
+    }
+    some("file order")
+}

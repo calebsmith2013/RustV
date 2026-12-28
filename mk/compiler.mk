@@ -107,6 +107,8 @@ build/sdk_image.rs: build/rustv0
 build/sdk_image-stage2.rs: build/rustv1
 	$(call compile_staged,build/rustv1 --emit-embedded-sdk)
 
+build/rustv1 build/rustv2: bootstrap/sdk_digest.rs build/digests.rs
+
 build/rustv1: $(COMPILER_SOURCES) $(STAGE1) build/manifest.rs build/sdk_image.rs
 	$(call compile_stage,)
 
@@ -132,6 +134,7 @@ build/rustv2: $(COMPILER_SOURCES) $(STAGE2) build/manifest-stage2.rs build/sdk_i
 
 define compile_stage
 $(call compile_staged,RUSTV_SCANNER_RS="$(abspath build/scanner$(1).rs)" \
+RUSTV_CORE_DIR="$(abspath build)" \
 RUSTV_MANIFEST_RS="$(abspath build/manifest$(1).rs)" \
 RUSTV_SDK_IMAGE_RS="$(abspath build/sdk_image$(1).rs)" \
 rustc --edition=2021 $(2) --cfg rv_scanner --cfg rv_prebuilt bootstrap/compiler.rs)

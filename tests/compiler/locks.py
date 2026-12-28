@@ -48,6 +48,19 @@ with tempfile.TemporaryDirectory(prefix="RustV lock ") as tmp:
     assert bytes(str(work), "utf-8") not in data and b"../blue sky/lib.rv" in data
     assert hashlib.sha256(b"azure").hexdigest().encode() in data and b"main.rv" not in data
     assert b"../leaf.rv" in data and b"../blue sky/RustV.toml" in data
+    # Verify the wire format independently of both readers. The inner
+    # dependency has an unambiguous short name and the directory has a space.
+    expected = ["# RustV dependency lock v1", "dependency colors  ../blue sky",
+                "dependency ending  ../leaf.rv"]
+    for file in (dep / "RustV.toml", pic, lib, leaf):
+        digest = hashlib.sha256(file.read_bytes()).hexdigest()
+        expected.append(f"sha256 {digest}  ../{file.relative_to(tree).as_posix()}")
+    assert data == ("\n".join(expected) + "\n").encode(), data
+    lock.write_bytes(data.replace(b"\n", b"\r\n"))
+    run("lock", "--check")
+    lock.write_bytes(data.rstrip(b"\n"))
+    run("lock", "--check", error="file order")
+    lock.write_bytes(data)
     mtime = lock.stat().st_mtime_ns
     run("lock", manifest)
     assert lock.read_bytes() == data and lock.stat().st_mtime_ns == mtime

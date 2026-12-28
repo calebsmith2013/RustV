@@ -81,7 +81,7 @@ mod flow;
 mod semantic_types;
 pub(crate) mod spelling;
 mod synchronous;
-#[cfg(any(portable_sdk, bundled_driver))]
+#[cfg(any(portable_sdk, bundled_driver, all(rv_prebuilt, not(target_arch = "wasm32"))))]
 mod sdk_digest;
 #[cfg(portable_sdk)]
 mod components;

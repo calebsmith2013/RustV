@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The portable seed must build before any RustV source is available.
-//! Later stages share the SDK implementation for reuse and component checks.
+//! Later stages use the SDK implementation for locks, reuse and components.
 #[cfg(rv_scanner)]
 mod digests {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/digests.rs"));
@@ -8,9 +8,14 @@ mod digests {
 #[cfg(rv_scanner)]
 use digests::rustv as hashes;
 #[cfg(rv_scanner)]
-// The bundled Linux driver only records the raw bytes.
-#[cfg_attr(bundled_driver, allow(dead_code))]
+// Only the portable kit needs both the hexadecimal and binary forms.
+#[cfg_attr(not(portable_sdk), allow(dead_code))]
 mod stream {
+    // The source-tree compiler must still build before rustv-import. Use the
+    // checked lowering of the stream adapter, just as the importer does.
+    #[cfg(not(any(portable_sdk, bundled_driver)))]
+    include!("values/host_sha256_stream.rs");
+    #[cfg(any(portable_sdk, bundled_driver))]
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_sha256_stream.rs"));
 }
 
