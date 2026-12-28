@@ -51,6 +51,26 @@ fn _ref_oid(text value) -> result<bytes> {
 // remains authoritative for revision names and detached displays.
 eq struct _RefTarget(bytes id, option<bytes> peeled);
 
+// A reference supplied by the provider can outlive a repack or an
+// update. Only use a stored peel for the same direct name and object.
+fn _checked_peel(bytes raw, bytes id, fn(text) -> option<(text,_RefTarget)> lookup) -> option<bytes> {
+    let ok(key) = encoding.text(raw) else { return none(); };
+    if !utf8.starts_with(key,"refs/") || !_ref_name(key) { return none(); }
+    let (name,target) = lookup(key)?;
+    if name!=key || target.id!=id { return none(); }
+    target.peeled
+}
+
+// Prefer the observed object. A stored commit can still supply the tip
+// when the annotated tag itself is missing. Do not retry the same ID.
+fn _snapshot_tip(bytes id, fn() -> option<bytes> cached,
+                 mut fn(bytes) -> result<(bytes,bytes)> read) -> result<(bytes,bytes)> {
+    let first = read(id);
+    if is_ok(first) { return first; }
+    let some(next) = cached() else { return first; };
+    if next==id { return first; }
+    read(next)
+}
 // Accept the ordinary packed-refs format, including the peeled tag rows.
 // Bound storage separately from file size and reject duplicate names.
 fn _packed_refs(bytes data) -> result<map<text,_RefTarget>> {

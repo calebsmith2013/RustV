@@ -23,7 +23,7 @@ fn branch_line(&Repository repo) -> result<text, Error> {
             ok(head) => {
                 if !head.is_branch() { return ok("HEAD (no branch)".into()); }
                 head.shorthand()?;
-                (head.name()?.to_owned(), head.status_target(repo)?)
+                (head.name()?.to_owned(), head.status_target(&odb)?)
             }
             err(error) if error.unborn() => {
                 let symbolic = repo.find_reference("HEAD")?;
@@ -39,7 +39,7 @@ fn branch_line(&Repository repo) -> result<text, Error> {
                 return ok(some(target));
             }
             match repo.find_reference(&key) {
-                ok(target) => target.status_target(repo).map(Some).map_err(|e| e.to_string()),
+                ok(target) => target.status_target(&odb).map(Some).map_err(|e| e.to_string()),
                 err(issue) if issue.missing() => ok(none()),
                 err(issue) => err(issue.to_string()),
             }

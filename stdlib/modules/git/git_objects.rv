@@ -87,10 +87,8 @@ impl Repository {
     // repository error, including the unborn branch distinction.
     pub(super) fn head_snapshot(&self, &Database<'_> odb) -> result<(Oid, Arc<[u8]>), text> {
         if let ok(some((_, target))) = self.file_reference(odb, "HEAD".into()) {
-            for key in std::iter::once(target.p_id).chain(target.p_peeled) {
-                if let ok(id) = Oid::from_bytes(&key) {
-                    if let ok(snapshot) = odb.revision(id, true) { return ok(snapshot); }
-                }
+            if let ok(snapshot) = odb.snapshot_tip(target.p_id, || target.p_peeled.clone()) {
+                return ok(snapshot);
             }
         }
         self.head().map_err(|e| e.to_string())?.snapshot(odb)
@@ -179,9 +177,8 @@ impl<'r> Database<'r> {
 }
 
 impl Reference<'_> {
-    // Resolve symbolic targets once. A packed ref can already carry the
-    // final ID, even when a loose copy of the tag is unavailable.
-    fn revision(&self, &Repository repo) -> result<Oid, Error> {
+    // Capture the resolved name together with its exact object ID.
+    fn observed(&self, &Repository repo) -> result<(Arc<[u8]>, Arc<[u8]>), Error> {
         let resolved;
         let reference = if self.target().is_some() {
             self
@@ -189,15 +186,15 @@ impl Reference<'_> {
             resolved = repo.resolve(self)?;
             &resolved
         };
-        let packed = unsafe { ffi::git_reference_target_peel(reference.raw) };
-        if !packed.is_null() { return ok(unsafe { Oid::copy(packed) }); }
-        reference.target().ok_or_else(|| Error::new("missing Git reference target".into()))
+        let id = reference.target().ok_or_else(|| Error::new("missing Git reference target".into()))?;
+        ok((Arc::from(reference.name_bytes()), Arc::from(id.as_bytes())))
     }
 
-    // The provider fallback has already checked for a cached peel.
-    pub(super) fn status_target(&self, &Repository repo) -> result<rustv::rv__RefTarget, Error> {
-        let id = self.revision(repo)?;
-        ok(rustv::rv__RefTarget { p_id: Arc::from(id.as_bytes()), p_peeled: none() })
+    // Preserve the observed target even if the file changes during status.
+    pub(super) fn status_target(&self, &Database<'_> odb) -> result<rustv::rv__RefTarget, Error> {
+        let (name, id) = self.observed(odb.repository)?;
+        let peeled = odb.checked_peel(name, id.clone());
+        ok(rustv::rv__RefTarget { p_id: id, p_peeled: peeled })
     }
 
     // Use the same validated commit for branch tips and snapshots.
@@ -207,7 +204,8 @@ impl Reference<'_> {
 
     // A direct commit needs one read, including its root field.
     pub(super) fn snapshot(&self, &Database<'_> odb) -> result<(Oid, Arc<[u8]>), text> {
-        odb.revision(self.revision(odb.repository).map_err(|e| e.to_string())?, true)
+        let (name, id) = self.observed(odb.repository).map_err(|e| e.to_string())?;
+        odb.snapshot_tip(id.clone(), || odb.checked_peel(name.clone(), id.clone()))
     }
 }
 
@@ -218,10 +216,30 @@ impl Database<'_> {
         self.revision(id, true).map(|(id, _)| id)
     }
 
+    // Only a failed object read needs to consult the reference files.
+    fn checked_peel(&self, Arc<[u8]> name, Arc<[u8]> id) -> option<Arc<[u8]>> {
+        rustv::rv__checked_peel(name, id,
+            |key| self.repository.file_reference(self, key).ok().flatten())
+    }
+
+    // HEAD and iterated branch tips use the same RustV fallback order.
+    fn snapshot_tip(&self, Arc<[u8]> id, impl Fn() -> option<Arc<[u8]>> cached)
+            -> result<(Oid, Arc<[u8]>), text> {
+        let (key, root) = rustv::rv__snapshot_tip(id, cached, |key| self.read_revision(key, true))?;
+        ok((Oid::from_bytes(&key).map_err(|e| e.to_string())?, root))
+    }
+
+    // An explicit object lookup has no associated packed reference.
+    fn revision(&self, Oid id, bool require_commit) -> result<(Oid, Arc<[u8]>), text> {
+        let (target, root) = self.read_revision(Arc::from(id.as_bytes()), require_commit)?;
+        ok((Oid::from_bytes(&target).map_err(|e| e.to_string())?, root))
+    }
+
     // Borrow one object at a time, preserving the ID until the caller
     // has finished checking the kind and extracting the next field.
-    fn revision(&self, Oid id, bool require_commit) -> result<(Oid, Arc<[u8]>), text> {
-        let (target, root) = rustv::rv__revision_target(Arc::from(id.as_bytes()), require_commit,
+    fn read_revision(&self, Arc<[u8]> id, bool require_commit)
+            -> result<(Arc<[u8]>, Arc<[u8]>), text> {
+        rustv::rv__revision_target(id, require_commit,
             |raw, expected| {
                 let id = Oid::from_bytes(&raw).map_err(|e| e.to_string())?;
                 let object = self.read_object(id).map_err(|e| e.to_string())?;
@@ -229,8 +247,7 @@ impl Database<'_> {
                 let data = object.data()?;
                 rustv::rv__revision_object(expected, kind as int, len(data) as int,
                     |i| data[i as usize] as int)
-            })?;
-        ok((Oid::from_bytes(&target).map_err(|e| e.to_string())?, root))
+            })
     }
 }
 

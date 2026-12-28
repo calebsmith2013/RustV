@@ -3623,3 +3623,40 @@ fn test_git_checkout_from() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_observed_peel() -> result<unit> {
+    trials(|n| {
+        let label = "refs/tags/café-"+int_text(n);
+        let raw = encoding.bytes(label);
+        let tag = encoding.bytes(text.repeat("t",20));
+        let tip = encoding.bytes(text.repeat("b",20));
+        let root = encoding.bytes(text.repeat("c",20));
+        let packed = _RefTarget(tag,some(tip));
+        let lookup = |name| if name==label { some((label,packed)) } else { none() };
+        let pick = || _checked_peel(raw,tag,lookup);
+        test.equal(pick(),some(tip));
+        test.equal(_checked_peel(raw,root,lookup),none::<bytes>());
+        test.equal(_checked_peel(raw,tag,|key| some((key+"2",packed))),none::<bytes>());
+        test.equal(_checked_peel(raw,tag,|key| some((key,_RefTarget(tag,none())))),none::<bytes>());
+        for bad in [hex"ff",b"HEAD",b"refs/heads/../x",b"refs/tags/missing"] {
+            test.equal(_checked_peel(bad,tag,lookup),none::<bytes>());
+        }
+        let mut calls = list<bytes>();
+        test.equal(_snapshot_tip(tag,pick,|id| {
+            push(calls,id);
+            if id==tip { return ok((id,root)); }
+            err("removed")
+        }),ok((tip,root)));
+        test.equal(calls,[tag,tip]);
+        test.equal(_snapshot_tip(tip,|| none(),|id| ok((id,root))),ok((tip,root)));
+        test.equal(_snapshot_tip(tag,|| none(),|id| err("missing")),err("missing"));
+        test.equal(_snapshot_tip(tag,|| some(tag),|id| {
+            push(calls,id);
+            err("same ID")
+        }),err("same ID"));
+        test.equal(calls,[tag,tip,tag]);
+        test.equal(_snapshot_tip(tag,pick,|id| if id==tag { err("missing") } else { err("bad commit") }),
+                   err("bad commit"));
+        ok(())
+    })
+}

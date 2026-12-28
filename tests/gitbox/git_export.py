@@ -80,6 +80,17 @@ def check(driver, work):
     tip = git("rev-parse", "other")
     git("branch", "-D", "other")
     expect("not reachable")
+    # A packed tag still records the unpublished commit even when
+    # its tag object is unavailable. Restore it for the later GC pass.
+    git("pack-refs", "--all")
+    tag = git("rev-parse", "refs/tags/annotated")
+    obj = repo / ".git/objects" / tag[:2] / tag[2:]
+    saved = obj.read_bytes()
+    obj.unlink()
+    try:
+        expect("not reachable")
+    finally:
+        obj.write_bytes(saved)
     git("update-ref", "refs/remotes/peer/side", tip)
     expect("eligible")
     # Neither remote main nor a tag covers another local branch by itself.
