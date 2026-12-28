@@ -350,12 +350,16 @@ def exercise(app, work):
     git(work, "init", "-q", "-b", "main", str(store))
     pack = store / ".git/objects/pack" / f"pack-{trailer.hexdigest()}.pack"
     pack.write_bytes(data + trailer.digest())
-    git(store, "index-pack", "--strict", str(pack))
-    for body in (original, middle, final):
-        oid = blob_id(body).hex()
-        assert blob_size(store, oid) == b"256"
-        result = subprocess.check_output([app, "blob", oid], cwd=store, env=env, timeout=30)
-        assert result == body.hex().encode(), oid
+    for version in (1, 2):
+        index = pack.with_suffix(".idx")
+        index.unlink(missing_ok=True)
+        git(store, "index-pack", "--strict", f"--index-version={version}", str(pack))
+        assert index.read_bytes().startswith(b"\xfftOc") == (version == 2)
+        for body in (original, middle, final):
+            oid = blob_id(body).hex()
+            assert blob_size(store, oid) == b"256"
+            result = subprocess.check_output([app, "blob", oid], cwd=store, env=env, timeout=30)
+            assert result == body.hex().encode(), oid
 
     # Compare reachability with Git itself, including criss-cross merges,
     # redundant parents, disconnected roots and reversed commit timestamps.

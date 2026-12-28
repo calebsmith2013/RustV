@@ -2524,13 +2524,13 @@ fn test_git_delta_offsets() -> result<unit> {
             return err("cannot encode backwards offset");
         };
         let wire = bytes.join([hex"63",distance,hex"7801ab01020304"],b"");
-        let table = _PackIndex(b"",0,0,offset+bytes.len(wire));
+        let table = _PackIndex(b"",0,0,offset+bytes.len(wire),false);
         let entry = _pack_entry(table,offset,12,|at,len| none(),
             |at,len| some(wire[at-offset..at-offset+len]),
             |data,end,limit,cap| some((3,3,b"abc",0x01020304)));
         test.equal(entry,some((6,b"abc",12)));
         for invalid in [hex"63007801ff00000000",hex"63017801ff00000000",hex"7312"] {
-            let small = _PackIndex(b"",0,0,12+bytes.len(invalid));
+            let small = _PackIndex(b"",0,0,12+bytes.len(invalid),false);
             test.equal(_pack_entry(small,12,12,|at,len| none(),
                 |at,len| some(invalid[at-12..at-12+len]),|data,end,limit,cap| none()),
                 none::<(int,bytes,int)>());
@@ -2577,7 +2577,7 @@ fn test_git_delta_queries() -> result<unit> {
             if at==1056 { return some(hex"00000014"); }
             none()
         };
-        let table = _PackIndex(bytes.join([b"12345678",hex"00000001"],b""),1,0,30);
+        let table = _PackIndex(bytes.join([b"12345678",hex"00000001"],b""),1,0,30,false);
         let file = bytes.join([encoding.bytes(text.repeat("x",12)),hex"3578010000000000",
             hex"65087801001122334455"],b"");
         let pack = |at,len| some(file[at..at+len]);
@@ -2936,7 +2936,7 @@ fn test_git_abbreviation_ranges() -> result<unit> {
 
 fn test_git_pack_abbreviation() -> result<unit> {
     trials(|n| {
-        let table = _PackIndex(hex"000000000000000000000003",3,0,200);
+        let table = _PackIndex(hex"000000000000000000000003",3,0,200,false);
         let digit = int_text(n%10);
         let keys = [for name in ["000a1","000a2","000b1"] { encoding.unhex(name+text.repeat(digit,35))? }];
         let index = |at,size| {
@@ -3276,6 +3276,43 @@ fn test_git_config_booleans() -> result<unit> {
                    "-2147483649","9223372036854775808","-9223372036854775809",value+"!"] {
             test.expect(!_config_enabled(some(encoding.bytes(no))),"enabled "+no);
         }
+        ok(())
+    })
+}
+
+fn test_git_interleaved_index() -> result<unit> {
+    trials(|n| {
+        let bucket = n%256;
+        let prefix = encoding.uint_be(bucket,1)?;
+        let ids = [for i in 0..3 { bytes.concat(prefix,encoding.bytes(text.repeat(int_text(i),19))) }];
+        let mut rows = list<bytes>();
+        for i in 0..256 { push(rows,if i<bucket { hex"00000000" } else { hex"00000003" }); }
+        let trailer = encoding.bytes(text.repeat("s",20));
+        let image = bytes.join([bytes.join(rows,b""),hex"0000000c",ids[0],hex"80000001",ids[1],
+                              hex"ffffffff",ids[2],trailer,trailer],b"");
+        let index = |at,size| some(image[at..at+size]);
+        let pack = |at,size| {
+            if at==0 { return some(hex"5041434b0000000300000003"); }
+            if at==4294967296 && size==20 { return some(trailer); }
+            none()
+        };
+        let length = bytes.len(image);
+        let some(table) = _pack_index(length,4294967316,index,pack) else { return err("v1 index"); };
+        test.equal(_pack_bucket(table,bucket),some((0,3)));
+        for i in 0..3 {
+            test.equal(_pack_key(table,i),1028+24*i);
+            test.equal(_pack_offset(table,ids[i],index),some([12,2147483649,4294967295][i]));
+            test.equal(_pack_abbreviation(table,ids[i],ids[i],index)?,some(ids[i]));
+        }
+        test.expect(is_err(_pack_abbreviation(table,ids[0],ids[1],index)),"ambiguous v1 prefix");
+        test.expect(is_none(_pack_index(length+1,4294967316,index,pack)),"no extra v1 offset slots");
+        test.expect(is_none(_pack_index(length-1,4294967316,index,pack)),"short v1 table");
+        test.expect(is_none(_pack_index(1063,4294967316,index,pack)),"incomplete index trailer");
+        test.expect(is_none(_pack_index(length,4294967316,|at,size| some(image[..1024]),pack)),"short read");
+        let version = bytes.concat(hex"ff744f6300000001",image[8..1032]);
+        test.expect(is_none(_pack_index(length,4294967316,|at,size| some(version),pack)),"v1 has no signature");
+        let bad = bytes.concat(hex"0000000200000001",image[8..1032]);
+        test.expect(is_none(_pack_index(length,4294967316,|at,size| some(bad),pack)),"fanout shrank");
         ok(())
     })
 }

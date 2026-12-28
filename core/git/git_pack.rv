@@ -4,25 +4,35 @@
 use std bytes as buf;
 use std encoding;
 
-struct _PackIndex(bytes fanout, int count, int extra, int end);
+struct _PackIndex(bytes fanout, int count, int extra, int end, bool interleaved);
 
-// Pair a version-two index with its pack, checking all table boundaries,
+// Pair a version-one or version-two index with its pack, checking table boundaries,
 // both object counts and the pack identifier recorded by the index.
 fn _pack_index(int index_size, int pack_size, fn(int,int) -> option<bytes> index,
                fn(int,int) -> option<bytes> pack) -> option<_PackIndex> {
-    if index_size<1072 || pack_size<32 { return none(); }
+    if index_size<1064 || pack_size<32 { return none(); }
+    // The first 1032 bytes fit even in an empty v1 index. V1 begins
+    // with fanout itself. V2 prefixes it with a signature and version.
     let table = index(0,1032)?;
-    if buf.len(table)!=1032 || table[..8]!=hex"ff744f6300000002" { return none(); }
+    if buf.len(table)!=1032 { return none(); }
+    let interleaved = table[..4]!=hex"ff744f63";
+    if !interleaved && table[4..8]!=hex"00000002" { return none(); }
+    let start = if interleaved { 0 } else { 8 };
     let mut count = 0;
     for i in 0..256 {
-        let n = encoding.read_uint_be(table,8+4*i,4)?;
+        let n = encoding.read_uint_be(table,start+4*i,4)?;
         if n<count { return none(); }
         count=n;
     }
-    let base = 1072+28*count;
-    if index_size<base || (index_size-base)%8!=0 { return none(); }
-    let extra = (index_size-base)/8;
-    if extra>count { return none(); }
+    let mut extra = 0;
+    if interleaved {
+        if index_size!=1064+24*count { return none(); }
+    } else {
+        let base = 1072+28*count;
+        if index_size<base || (index_size-base)%8!=0 { return none(); }
+        extra=(index_size-base)/8;
+        if extra>count { return none(); }
+    }
     let header = pack(0,12)?;
     if buf.len(header)!=12 || header[..4]!=b"PACK" { return none(); }
     let version = encoding.read_uint_be(header,4,4)?;
@@ -30,16 +40,23 @@ fn _pack_index(int index_size, int pack_size, fn(int,int) -> option<bytes> index
     if encoding.read_uint_be(header,8,4)?!=count { return none(); }
     let trailer = index(index_size-40,20)?;
     if buf.len(trailer)!=20 || trailer!=pack(pack_size-20,20)? { return none(); }
-    some(_PackIndex(table,count,extra,pack_size-20))
+    some(_PackIndex(table,count,extra,pack_size-20,interleaved))
 }
 
 // The first byte selects a half-open range in the sorted object table.
 fn _pack_bucket(_PackIndex table, int bucket) -> option<(int,int)> {
     if bucket>255 { return none(); }
-    let first = if bucket==0 { 0 } else { encoding.read_uint_be(table.fanout,4+bucket*4,4)? };
-    let last = encoding.read_uint_be(table.fanout,8+bucket*4,4)?;
+    let at = bucket*4 + if table.interleaved { 0 } else { 8 };
+    let first = if bucket==0 { 0 } else { encoding.read_uint_be(table.fanout,at-4,4)? };
+    let last = encoding.read_uint_be(table.fanout,at,4)?;
     if first>last || last>table.count { return none(); }
     some((first,last))
+}
+
+// In v1 each object ID follows its four-byte offset. In v2 all
+// IDs are contiguous and the offset table follows the CRCs.
+fn _pack_key(_PackIndex table, int row) -> int {
+    if table.interleaved { 1028+row*24 } else { 1032+row*20 }
 }
 
 // Find the first key at or above the lower bound. Its successor rules
@@ -54,23 +71,23 @@ fn _pack_abbreviation(_PackIndex table, bytes low, bytes high, fn(int,int) -> op
     let mut right = end;
     while left<right {
         let mid = left+(right-left)/2;
-        let some(key) = index(1032+mid*20,20) else { return err("unreadable object index"); };
+        let some(key) = index(_pack_key(table,mid),20) else { return err("unreadable object index"); };
         if buf.len(key)!=20 { return err("short index key"); }
         if key<low { left=mid+1; } else { right=mid; }
     }
     if left==end { return ok(none()); }
-    let some(key) = index(1032+left*20,20) else { return err("unreadable object index"); };
+    let some(key) = index(_pack_key(table,left),20) else { return err("unreadable object index"); };
     if buf.len(key)!=20 || key<low { return err("bad index key"); }
     if key>high { return ok(none()); }
     if left+1<end {
-        let some(next) = index(1032+(left+1)*20,20) else { return err("unreadable object index"); };
+        let some(next) = index(_pack_key(table,left+1),20) else { return err("unreadable object index"); };
         if buf.len(next)!=20 || next<=high { return err("ambiguous object prefix"); }
     }
     ok(some(key))
 }
 
-// Search only IDs with the same leading byte. A high offset bit names a
-// separate 64-bit slot following the four-byte offset table.
+// V1 uses all 32 bits for an unsigned offset. Only v2 uses the top
+// bit to select a 64-bit slot after the four-byte offset table.
 fn _pack_offset(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index) -> option<int> {
     if buf.len(id)!=20 { return none(); }
     let (start,end) = _pack_bucket(table,byte_at(id,0))?;
@@ -78,13 +95,14 @@ fn _pack_offset(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index) 
     let mut right = end;
     while left<right {
         let mid = left+(right-left)/2;
-        let key = index(1032+mid*20,20)?;
+        let key = index(_pack_key(table,mid),20)?;
         if buf.len(key)!=20 { return none(); }
         if key<id { left=mid+1; continue; }
         if key>id { right=mid; continue; }
-        let slot = index(1032+24*table.count+4*mid,4)?;
+        let at = if table.interleaved { 1024+24*mid } else { 1032+24*table.count+4*mid };
+        let slot = index(at,4)?;
         let mut offset = encoding.read_uint_be(slot,0,4)?;
-        if offset>=0x80000000 {
+        if !table.interleaved && offset>=0x80000000 {
             let row = offset-0x80000000;
             if row>=table.extra { return none(); }
             let large = index(1032+28*table.count+8*row,8)?;
