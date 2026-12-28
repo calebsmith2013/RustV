@@ -58,3 +58,38 @@ fn project_default_name(text raw) -> text {
     }
     name
 }
+
+// Try application entry points before libraries, in repository order.
+fn project_entry(mut fn(text) -> bool regular) -> option<text> {
+    for path in ["main.rv","src/main.rv","lib.rv","src/lib.rv"] {
+        if regular(path) { return some(path); }
+    }
+    none()
+}
+
+// The driver numbers native ancestors from zero at the start directory.
+// A selected entry reports whether its parent is the start directory.
+// A worktree's .git file is a boundary just like a .git directory.
+fn project_root(int levels, bool source, bool tests, bool current,
+                mut fn(int) -> bool manifest, mut fn(int) -> bool boundary,
+                mut fn(int) -> option<bool> entry) -> option<int> {
+    if levels==0 { return none(); }
+    if current && !source && !tests && is_some(entry(0)) { return some(0); }
+    for i in 0..levels {
+        if manifest(i) { return some(i); }
+        if boundary(i) { break; }
+    }
+    if levels>1 && (tests || source) && !boundary(0) {
+        if let some(here) = entry(1) {
+            if tests || here { return some(1); }
+        }
+    }
+    if is_some(entry(0)) { return some(0); }
+    none()
+}
+
+// Hidden files are excluded by the directory walker. Recognize both
+// suffixes here also for explicit test and editor paths.
+fn project_test_file(text name) -> bool {
+    utf8.ends_with(name,"_test.rv") || utf8.ends_with(name,".test.rv")
+}

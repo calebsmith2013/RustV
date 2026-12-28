@@ -171,6 +171,12 @@ fn seed_name(raw: &str) -> String {
     }
 }
 
+#[cfg(rv_scanner)]
+fn default_entry(dir: &Path) -> Option<PathBuf> {
+    super::scanner::rv_project_entry(|name| dir.join(name).is_file()).map(|name| dir.join(name))
+}
+
+#[cfg(not(rv_scanner))]
 fn default_entry(dir: &Path) -> Option<PathBuf> {
     ["main.rv", "src/main.rv", "lib.rv", "src/lib.rv"]
         .iter()
@@ -178,6 +184,26 @@ fn default_entry(dir: &Path) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
+// Only directory indices cross the compiler boundary. Ancestors and
+// selected files can have non-Unicode names on the host.
+#[cfg(rv_scanner)]
+fn discover(start: &Path, current: bool) -> Option<&Path> {
+    let paths: Vec<_> = start.ancestors().collect();
+    let selected = super::scanner::rv_project_root(
+        paths.len() as u64, start.ends_with("src"), start.ends_with("tests"), current,
+        |i| paths[i as usize].join(MANIFEST).is_file(),
+        |i| paths[i as usize].join(".git").exists(),
+        |i| default_entry(paths[i as usize]).map(|path| path.parent() == Some(start)),
+    )?;
+    paths.get(selected as usize).copied()
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn root(start: &Path) -> Option<&Path> {
+    discover(start, false)
+}
+
+#[cfg(not(rv_scanner))]
 // Source files, tests and fixtures share a package root. Stop looking for
 // manifests at the repository boundary, including a worktree's .git file.
 pub(super) fn root(start: &Path) -> Option<&Path> {
@@ -203,10 +229,15 @@ pub(super) fn root(start: &Path) -> Option<&Path> {
 pub(super) fn current() -> Result<PathBuf> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     // A nested standalone project still works from its own directory.
+    #[cfg(not(rv_scanner))]
     if !cwd.ends_with("src") && !cwd.ends_with("tests") && default_entry(&cwd).is_some() {
         return Ok(".".into());
     }
-    if let Some(dir) = root(&cwd) {
+    #[cfg(not(rv_scanner))]
+    let selected = root(&cwd);
+    #[cfg(rv_scanner)]
+    let selected = discover(&cwd, true);
+    if let Some(dir) = selected {
         return Ok(if dir == cwd {
             ".".into()
         } else {
@@ -225,9 +256,11 @@ fn canonical(path: &Path) -> Result<PathBuf> {
 }
 
 pub(super) fn test_file(path: &Path) -> bool {
-    path.file_name()
-        .and_then(OsStr::to_str)
-        .is_some_and(|s| s.ends_with("_test.rv") || s.ends_with(".test.rv"))
+    let Some(name) = path.file_name().and_then(OsStr::to_str) else { return false };
+    #[cfg(rv_scanner)]
+    { super::scanner::rv_project_test_file(name.into()) }
+    #[cfg(not(rv_scanner))]
+    { name.ends_with("_test.rv") || name.ends_with(".test.rv") }
 }
 
 pub(super) fn siblings(dir: &Path) -> Result<Vec<PathBuf>> {

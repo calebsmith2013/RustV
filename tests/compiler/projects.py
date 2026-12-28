@@ -108,6 +108,21 @@ fn test_title() -> result<unit> {
     run("sources", cwd=isolated, error="select a .rv file or project")
     (isolated / "main.rv").write_text("fn main() {}")
     assert run("sources", cwd=isolated).startswith("separate\n")
+    # Explicitly prefer the nested application. Its tests still belong to
+    # the parent manifest until a worktree boundary intervenes.
+    inner = layout / "unit 🚀"
+    nested_tests = inner / "tests"
+    nested_tests.mkdir(parents=True)
+    (inner / "main.rv").write_text("fn main() {}")
+    assert run("sources", cwd=inner).startswith("unit__\n")
+    assert run("sources", cwd=nested_tests).startswith("nested\n")
+    (inner / ".git").write_text("gitdir: unused")
+    assert run("sources", cwd=nested_tests).startswith("unit__\n")
+    (nested_tests / ".git").mkdir()
+    run("sources", cwd=nested_tests, error="select a .rv file or project")
+    (nested_tests / "RustV.toml").write_text('[package]\nname = "cases"\n')
+    (nested_tests / "lib.rv").write_text("fn check() {}")
+    assert run("sources", cwd=nested_tests).startswith("cases\n")
     run("new", "--lantern", "--template", "garden", "song")
     game = work / "song/main.rv"
     original_game = game.read_text()

@@ -50,3 +50,56 @@ fn test_project_default_names() -> result<unit> {
         ok(())
     })
 }
+
+fn test_project_entry_order() -> result<unit> {
+    let candidates = ["main.rv","src/main.rv","lib.rv","src/lib.rv"];
+    for mask in 0..16 {
+        let mut calls = list<text>();
+        let found = project_entry(|candidate| {
+            push(calls,candidate);
+            mask & (1 << (list_len(calls)-1)) != 0
+        });
+        let mut expected = none::<text>();
+        let mut count = 0;
+        for i in 0..4 {
+            count += 1;
+            if mask & (1 << i) != 0 { expected = some(candidates[i]); break; }
+        }
+        test.equal(found,expected);
+        test.equal(calls,candidates[..count]);
+    }
+    for name in ["a.test.rv","src_雪_test.rv","_test.rv",".test.rv"] {
+        test.expect(project_test_file(name),name);
+    }
+    for name in ["test.rv","a.Test.rv","a_test.rv.bak",".test","a.test.RV"] {
+        test.expect(!project_test_file(name),name);
+    }
+    ok(())
+}
+
+fn test_project_repository_boundary() -> result<unit> {
+    let absent = none::<bool>();
+    test.equal(project_root(0,false,false,false,|i| true,|i| false,|i| some(true)),none());
+    let mut visits = list<int>();
+    let stopped = project_root(5,false,false,false,|i| {
+        push(visits,i);
+        i==3
+    },|i| i==2,|i| absent);
+    test.equal(stopped,none());
+    test.equal(visits,[0,1,2]);
+    test.equal(project_root(4,false,false,false,|i| i==1,|i| i==1,|i| some(false)),some(1));
+    test.equal(project_root(4,false,false,true,|i| i==1,|i| i==1,|i| some(false)),some(0));
+    test.equal(project_root(2,true,false,true,|i| false,|i| i==0,|i| some(true)),some(0));
+    test.equal(project_root(2,false,true,true,|i| false,|i| false,|i| some(false)),some(1));
+    test.equal(project_root(2,true,false,true,|i| false,|i| false,|i| some(false)),some(0));
+    test.equal(project_root(2,true,false,true,|i| false,|i| false,|i| some(true)),some(1));
+    trials(|n| {
+        let levels = 1+n%12;
+        let file = (n/3)%(levels+1);
+        let git = (n/7)%(levels+1);
+        let expected = if file<levels && file<=git { some(file) } else { none() };
+        let root = project_root(levels,n%3==1,n%3==2,n%2==1,|i| i==file,|i| i==git,|i| absent);
+        test.equal(root,expected);
+        ok(())
+    })
+}
