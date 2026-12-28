@@ -1460,6 +1460,13 @@ orientations after each key. At scale 1/d only multiples of d remain
 visible. Keep the chosen pixel far enough from both edges to avoid
 confusing scroll clamping with zoom rounding.
 
+In `test_webapp_json_limits` use distinct status codes for the
+sixteen allowed variants and the extra one. A duplicate could mask
+the count check. In `test_webapp_coding_weights` the extra coding
+is deliberately outside the offer list so malformed weights still
+have to be rejected before selecting an encoding.
+Run `python3 tools/contracts.py stdlib.webapp stdlib.webapp_service --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
 Run `python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
 `test_http_service_documents` sends the invalid controls on the first
 selected input. Use `trial_inputs()?[0]` so a replay or a run starting

@@ -89,6 +89,15 @@ fn test_webapp_client_boundaries() -> result<unit> {
         let exact = w.Request("POST", target, "", kind, body);
         test.equal(w.client(api, "save", entry)?, exact);
         test.equal(w.receive(api, exact)?.args, entry);
+        for bad in [w.Request("POST",target,"","text/plain",body),
+                    w.Request("POST",target,"",kind+"\n",body),
+                    w.Request("POST",target,"","",body),
+                    w.Request("GET",target,"",kind,""),
+                    w.Request("GET","/absent/"+int_text(n),"","",""),
+                    w.Request("GET","rooms/"+int_text(n),"","",""),
+                    w.Request("GET",target,"active="+int_text(n),"","")] {
+            test.expect(is_err(w.receive(api,bad)),"method, route, query or media mismatch");
+        }
         put(entry.strings, "name", title + "d");
         test.expect(is_err(w.client(api, "save", entry)), "oversized client body");
         test.expect(is_err(w.receive(api, w.Request("POST", target, "", kind, body + "d"))), "oversized service body");
@@ -171,6 +180,14 @@ fn test_webapp_service_schema() -> result<unit> {
         let limit = 1 + n % 64;
         let param = w.Param("key", w.Location::Path, w.Format::String, true, 1, limit);
         let checked = w.service([w.Endpoint(lookup, [param], 0)])?;
+        let key = w.Param("input",w.Location::Json,w.Format::String,true,1,limit);
+        let form_field = w.Param("extra",w.Location::Form,w.Format::String,true,1,limit);
+        let save = w.Route("put","PUT","/path/:key");
+        for wrong in [w.Endpoint(lookup,[],0),w.Endpoint(w.Route("tail","GET","/path/*key"),[param],0),
+                      w.Endpoint(save,[param,key,form_field],64),w.Endpoint(lookup,[param,key],64),
+                      w.Endpoint(save,[param,key],n%2),w.Endpoint(save,[param,key],1048577+n%1024)] {
+            test.expect(is_err(w.service([wrong])),"mismatched capture or body declaration");
+        }
         let title = "Room \"🌱\"\n" + int_text(n);
         let details = json.parse(w.openapi(checked, title, "1")?)?;
         let schema = "/paths/~1path~1{key}/get/parameters/0/schema/maxLength";
@@ -359,6 +376,14 @@ fn test_webapp_json_boundaries() -> result<unit> {
             test.expect(is_err(w.receive(api, w.Request("POST", "/books/1", "", media, body))), "invalid count");
             test.expect(is_err(w.decode_reply(api, "issue", w.Reply(201, media, body))), "invalid result count");
         }
+        // Request and reply share an object grammar. Vary the last
+        // member and check that neither parser accepts a partial object.
+        let prefix = "{\"title\":\"hey\",\"count\":"+value;
+        for broken in ["["+value+"]","{\"count\":"+value+"}",prefix,prefix+",}",prefix+"}{}",
+                       prefix+",\"open\" true}",prefix+",\"open\":1}",prefix+",\"id\":"+value+"}"] {
+            test.expect(is_err(w.receive(api,w.Request("POST","/books/1","",media,broken))),"bad request object");
+            test.expect(is_err(w.decode_reply(api,"issue",w.Reply(201,media,broken))),"bad reply object");
+        }
         let padded = base + "}" + text.repeat(" ", 127 - text.byte_len(base));
         test.equal(text.byte_len(padded), 128);
         test.expect(is_ok(w.decode_reply(api, "issue", w.Reply(201, media, padded))), "inclusive limit");
@@ -475,6 +500,24 @@ fn test_webapp_json_limits() -> result<unit> {
         let variant = w.Response(status, "Empty", [], 0);
         let target = w.Route("write","PATCH","/status/"+int_text(n));
         let service = w.service([w.Endpoint(target,[value],16)])?;
+        test.equal(w.receive(service,w.Request("PATCH",target.pattern,"","",""))?.args,args);
+        let count = n%129;
+        let caption = text.repeat("🌊",count)+text.repeat("x",512-4*count);
+        let labeled = w.Response(status,caption,[],0);
+        test.expect(is_ok(w.responses(service,"write",[labeled])),"512-byte description");
+        for wrong in [w.Response(status,caption+"x",[],0),w.Response(199-n%199,caption,[],0),
+                      w.Response(600+n%400,caption,[],0),w.Response(status,caption,[],1+n%512),
+                      w.Response([204,205,304][n%3],caption,[value],16),
+                      w.Response(200,caption,[value],n%2),w.Response(200,caption,[value],1048577+n%120),
+                      w.Response(200,caption,[value,value],16),w.Response(200,caption,[other],16)] {
+            test.expect(is_err(w.responses(service,"write",[wrong])),"bad response declaration");
+        }
+        let first_status = 400+n%185;
+        let mut variants = [for i in 0..16 { w.Response(first_status+i,"Empty",[],0) }];
+        let many = w.responses(service,"write",variants)?;
+        test.equal(w.reply(many,"write",first_status+15,args)?,w.Reply(first_status+15,"",""));
+        push(variants,w.Response(200,"Extra",[],0));
+        test.expect(is_err(w.responses(service,"write",variants)),"17 response variants");
         let one = w.responses(service, "write", [variant])?;
         test.equal(w.reply(one, "write", status, args)?, w.Reply(status, "", ""));
         test.expect(is_err(w.responses(service, "write", [variant, variant])), "repeated status");
@@ -689,6 +732,18 @@ fn test_webapp_document_declarations() -> result<unit> {
         test.equal(w.receive(attached,w.client(attached,"tag",args)?)?.args,args);
         test.expect(is_err(w.request_document(attached,"tag",d)),"repeated attachment");
         test.expect(is_err(w.client(outputs,"tag",args)),"original service was mutated");
+        let name = "key"+int_text(n);
+        let member = w.Member(name,true,item);
+        test.expect(is_err(w.json_object([member,member])),"duplicate property");
+        test.expect(is_err(w.json_array(item,n%512+1,n%512)),"reversed length bounds");
+        for bad in [w.Document(name,flag,n%4,1),w.Document(name,flag,1048577+n%512,1),
+                    w.Document(name,flag,size,0),w.Document(name,flag,size,65537+n%512)] {
+            test.expect(is_err(w.request_document(outputs,"tag",bad)),"invalid request budget");
+            test.expect(is_err(w.response_document(outputs,"tag",201,bad)),"invalid reply budget");
+        }
+        test.expect(is_err(w.request_document(outputs,"get",d)),"GET with a body");
+        test.expect(is_err(w.request_document(outputs,"save",d)),"body already declared");
+        test.expect(is_err(w.response_document(outputs,"tag",400+n%200,d)),"undeclared reply status");
         ok(())
     })?;
     let flag = w.json_scalar(w.Format::Boolean,0,1)?;

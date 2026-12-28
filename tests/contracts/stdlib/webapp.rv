@@ -677,6 +677,25 @@ fn test_webapp_coding_weights() -> result<unit> {
         // An unsupported coding cannot resurrect a zero-quality member.
         test.equal(w.negotiate_encoding(some(header+",deflate"),offers)?,expected);
         test.expect(is_err(w.negotiate_encoding(some(header+"0!"),offers)), "bad weight");
+
+        // Compare inclusive token and field limits using the same spelling.
+        let code = "z"+int_text(n);
+        let token = code+text.repeat("a",128-text.byte_len(code));
+        let padded = token+text.repeat(" ",8192-128);
+        test.equal(w.negotiate_encoding(some(padded),[token])?,some(token));
+        test.expect(is_err(w.negotiate_encoding(some(padded+" "),[token])),"long field");
+        test.expect(is_err(w.negotiate_encoding(some(token+"a"),offers)),"long coding");
+        let list = text.repeat(",",255)+code;
+        test.equal(w.negotiate_encoding(some(list),offers)?,some("identity"));
+        test.expect(is_err(w.negotiate_encoding(some(","+list),offers)),"too many members");
+        let different = if gzip==0 { "1" } else { "0" };
+        test.equal(w.negotiate_encoding(some(header+",gzip;q="+q[1]),offers)?,expected);
+        for suffix in ["gzip;q="+different,code+";q",code+";level="+q[0],code+";q=0;q=0","* *"] {
+            test.expect(is_err(w.negotiate_encoding(some(header+","+suffix),offers)),suffix);
+        }
+        test.equal(w.negotiate_encoding(none(),[code,"identity"])?,some(code));
+        test.equal(w.negotiate_encoding(some(""),[code,"identity"])?,some("identity"));
+        test.expect(is_err(w.negotiate_encoding(none(),[code,"Compress","x-compress"])),"alias duplicate");
         ok(())
     })
 }

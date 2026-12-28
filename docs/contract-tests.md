@@ -2672,6 +2672,12 @@ buttons over a field near each end of the coordinate range. The shared
 edge belongs to the right button. Disabling a button must leave its
 rectangle inactive even when a field is underneath.
 
+Run `python3 tools/contracts.py stdlib.webapp stdlib.webapp_service --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+The service trials mix one-byte and four-byte characters in a
+512-byte response description. Adding one byte must fail. The
+request and reply tests also send the same incomplete JSON object
+to both readers. Neither may accept the fields it has read so far.
+
 Run `python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
 Each generated POST goes to a fresh loopback listener. A single replay
 also tries an oversized list, duplicate keys and a negative code. The
