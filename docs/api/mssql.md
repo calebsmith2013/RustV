@@ -2,7 +2,8 @@
 
 Connect directly with SQL Server authentication and TDS 7.4 over verified TLS.
 For HTTP services, use [Microsoft Data API builder](https://learn.microsoft.com/en-us/azure/data-api-builder/concept/rest/overview)
-with SQL Server or Azure SQL. Both paths require the full SDK. If you already own a
+with SQL Server or Azure SQL. Both paths work in the full SDK and the
+[Linux service SDK](../toolchain.md#build-a-linux-service-sdk). If you already own a
 database connection, you can use the [TDS packet codec](#work-with-an-authenticated-tds-session).
 
 ## Query SQL Server directly

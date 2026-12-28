@@ -11,7 +11,9 @@ use crate::task_gate::Mutex;
 use super::TcpStream;
 use crate::net::socket_io::{AsyncRead, AsyncWrite};
 use socket_io::{ReadHalf, WriteHalf};
-#[cfg(not(rustv_command_sdk))]
+#[cfg(rustv_service_sdk)]
+use crate::tls_client::ServerName;
+#[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
 use rustls::pki_types::ServerName;
 
 mod codec {
@@ -262,7 +264,13 @@ impl WebSocket {
 pub type Message = protocol::rv_Decoded;
 
 // Configure the TLS provider and trust roots for secure connections.
-#[cfg(not(rustv_command_sdk))]
+#[cfg(rustv_service_sdk)]
+pub(super) async fn tls(option<Arc<[u8]>> authority) -> result<Arc<crate::tls_client::Config>,text> {
+    await_rust(rustv_std::worker(move || crate::tls_client::Config::connect(authority,false)))
+}
+
+// The full SDK retains its bundled Web PKI roots for verified TCP.
+#[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
 pub(super) fn tls(option<Arc<[u8]>> authority) -> result<Arc<rustls::ClientConfig>, text> {
     ok(Arc::new(super::host::client_builder(authority)?.with_no_client_auth()))
 }
@@ -326,7 +334,11 @@ pub(super) async fn rv_ws_open(
     #[cfg(not(rustv_command_sdk))]
     let socket: Wire = if secure {
         let name = ServerName::try_from(host.to_owned()).map_err(error)?;
-        Box::new(await_rust(crate::tls_client::connect(tls(none())?, name, tcp)).map_err(error)?)
+        #[cfg(rustv_service_sdk)]
+        let config = await_rust(tls(none()))?;
+        #[cfg(not(rustv_service_sdk))]
+        let config = tls(none())?;
+        Box::new(await_rust(crate::tls_client::connect(config, name, tcp)).map_err(error)?)
     } else {
         Box::new(tcp)
     };

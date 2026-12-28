@@ -27,6 +27,10 @@ kits to [environment values](env/README.md), the [URL adapter](url/README.md),
 Both also include the [syntax worker](syntax/README.md). The portable
 library without the full feature leaves that worker out.
 
+The [Linux service kit](openssl/README.md) adds TLS and cryptography
+to the same native command adapters. Run `make check-service-sdk` to
+exercise both providers after relocating the kit.
+
 [standalone.rv](standalone.rv) connects the same generated bodies to the
 standalone runtime. [files.rv](command/files.rv) shares process, filesystem and local stream adapters between the two builds. It uses [encoding_values.rv](encoding/encoding_values.rv) for
 scalar operations needed inside protocols and shared digests for UUIDs. The full [encoding.rv](encoding/encoding.rv)

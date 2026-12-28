@@ -80,7 +80,45 @@ mod zstandard {
 include!(concat!(env!("RUSTV_CORE_DIR"), "/json_adapter.rs"));
 
 // The command SDK uses the same conversion, digest, TCP and UDP paths as
-// hosted programs. Provider-backed operations require the full SDK.
+// hosted programs. Only the service profile links a system provider.
+#[cfg(all(rustv_service_sdk,not(target_os = "linux")))]
+compile_error!("The system service SDK needs Linux and OpenSSL 3");
+#[cfg(rustv_service_sdk)]
+mod tls_client {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/openssl_tls.rs"));
+}
+#[cfg(rustv_service_sdk)]
+pub mod crypto {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_crypto.rs"));
+}
+#[cfg(rustv_service_sdk)]
+pub mod vault {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_vault.rs"));
+}
+#[cfg(rustv_service_sdk)]
+#[allow(unused, nonstandard_style)]
+pub mod mssql {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/mssql.rs"));
+    pub type Client = rv_Client;
+    pub type Page = rv_Page;
+}
+#[cfg(rustv_service_sdk)]
+#[allow(unused, nonstandard_style)]
+pub mod mysql {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/mysql.rs"));
+    pub type Column = rv_Column;
+}
+#[cfg(rustv_service_sdk)]
+#[allow(unused, nonstandard_style)]
+pub mod postgres {
+    use crate as rustv_modules;
+    use rustv_std::prelude::*;
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/postgres.rs"));
+}
 pub mod hash {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_hash.rs"));
 }

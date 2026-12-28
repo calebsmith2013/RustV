@@ -1,64 +1,99 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// AWS-LC supplies entropy, AES-GCM and Ed25519. Message authentication
-// and key derivation share the RustV SHA-256 core with web builds.
+// Both native providers use the same RustV policy, records, authentication
+// and key derivation. Keep key handles and primitive operations private.
 mod auth {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_auth.rs"));
 }
 pub use auth::{rv_hkdf_sha256, rv_hmac_sha256, rv_verify_hmac_sha256};
 
-use aws_lc_rs::{
-    aead::{Aad, Nonce, RandomizedNonceKey, AES_256_GCM},
-    rand,
-    signature::{Ed25519KeyPair, KeyPair, UnparsedPublicKey, ED25519},
-};
 use rustv_std::worker;
 use std::sync::Arc;
+use provider::Ed25519KeyPair;
+pub(crate) use provider::{fill, open_bytes, seal_bytes};
+#[cfg(rustv_service_sdk)]
+pub(crate) use provider::equal;
 
-// Validate the key length and construct the provider's AES-256-GCM key.
-fn aes_key(&[u8] bytes) -> result<RandomizedNonceKey, text> {
-    if len(bytes) != 32 {
-        return err("AES-256-GCM needs a 32-byte key".into());
-    }
-    RandomizedNonceKey::new(&AES_256_GCM, bytes).map_err(|_| "AES-256-GCM unavailable".into())
+#[cfg(rustv_service_sdk)]
+mod provider {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/openssl_crypto.rs"));
 }
 
-// Share the provider with the vault without scheduling a second worker
-// while its transaction owns a file lock.
-pub(super) fn seal_bytes(
-    &[u8] key,
-    mut list<u8> data,
-    &[u8] associated,
-) -> result<(list<u8>, list<u8>), text> {
-    let key = aes_key(key)?;
-    let nonce = key
-        .seal_in_place_append_tag(Aad::from(associated), &mut data)
-        .map_err(|_| "AES-256-GCM encryption failed")?;
-    ok((nonce.as_ref().to_vec(), data))
-}
+#[cfg(not(rustv_service_sdk))]
+mod provider {
+    use aws_lc_rs::{
+        aead::{Aad, Nonce, RandomizedNonceKey, AES_256_GCM},
+        signature::{KeyPair, UnparsedPublicKey, ED25519},
+    };
+    use std::sync::Arc;
+    pub(crate) use aws_lc_rs::rand::fill;
+    pub(crate) use aws_lc_rs::signature::Ed25519KeyPair;
 
-// Pass the sealed data, nonce and associated data to the provider and return the authenticated plaintext.
-pub(super) fn open_bytes(
-    &[u8] key,
-    &[u8] nonce,
-    mut list<u8> data,
-    &[u8] associated,
-) -> result<list<u8>, text> {
-    if len(key) != 32 || len(nonce) != 12 || len(data) < 16 {
-        return err("invalid AES-256-GCM key, nonce or tag length".into());
+    // Validate the key length and construct the provider's AES-256-GCM key.
+    fn aes_key(&[u8] bytes) -> result<RandomizedNonceKey, text> {
+        if len(bytes) != 32 {
+            return err("AES-256-GCM needs a 32-byte key".into());
+        }
+        RandomizedNonceKey::new(&AES_256_GCM, bytes).map_err(|_| "AES-256-GCM unavailable".into())
     }
-    let key = aes_key(key)?;
-    let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| "invalid nonce")?;
-    let size = key
-        .open_in_place(nonce, Aad::from(associated), &mut data)
-        .map_err(|_| "AES-256-GCM authentication failed")?
-        .len();
-    data.truncate(size);
-    ok(data)
+
+    // Share the provider with the vault without scheduling a second worker
+    // while its transaction owns a file lock.
+    pub(crate) fn seal_bytes(
+        &[u8] key,
+        mut list<u8> data,
+        &[u8] associated,
+    ) -> result<(list<u8>, list<u8>), text> {
+        let key = aes_key(key)?;
+        let nonce = key
+            .seal_in_place_append_tag(Aad::from(associated), &mut data)
+            .map_err(|_| "AES-256-GCM encryption failed")?;
+        ok((nonce.as_ref().to_vec(), data))
+    }
+
+    // Pass the sealed data, nonce and associated data to the provider and return the authenticated plaintext.
+    pub(crate) fn open_bytes(
+        &[u8] key,
+        &[u8] nonce,
+        mut list<u8> data,
+        &[u8] associated,
+    ) -> result<list<u8>, text> {
+        if len(key) != 32 || len(nonce) != 12 || len(data) < 16 {
+            return err("invalid AES-256-GCM key, nonce or tag length".into());
+        }
+        let key = aes_key(key)?;
+        let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| "invalid nonce")?;
+        let size = key
+            .open_in_place(nonce, Aad::from(associated), &mut data)
+            .map_err(|_| "AES-256-GCM authentication failed")?
+            .len();
+        data.truncate(size);
+        ok(data)
+    }
+
+    // Keep newly acquired secret material in an immutable provider handle.
+    pub(super) fn keypair(option<Arc<[u8]>> seed) -> option<(Arc<Ed25519KeyPair>, Arc<[u8]>)> {
+        let key = match seed {
+            some(seed) => Ed25519KeyPair::from_seed_unchecked(&seed).ok()?,
+            none() => Ed25519KeyPair::generate().ok()?,
+        };
+        let public = Arc::from(key.public_key().as_ref());
+        some((Arc::new(key), public))
+    }
+
+    // Sign in one operation using the provider's Ed25519 implementation.
+    pub(super) fn sign(&Ed25519KeyPair key, &[u8] data) -> option<Arc<[u8]>> {
+        key.try_sign(data).ok().map(|s| Arc::from(s.as_ref()))
+    }
+
+    // Check a detached signature and reject any provider error.
+    pub(super) fn verify(&[u8] public, &[u8] data, &[u8] proof) -> bool {
+        is_ok(UnparsedPublicKey::new(&ED25519, public).verify(data, proof))
+    }
 }
 
 // The synchronous vault and the async SDK both use the provider above.
-// Only the latter schedules workers. Keep secret key storage in AWS-LC.
+// Only the latter schedules workers. The key stays with its provider.
 #[allow(unused, nonstandard_style)]
 mod sdk {
     use crate as rustv_modules;
@@ -74,7 +109,7 @@ mod sdk {
         pub(super) async fn rv_fill_random(int count) -> option<Bytes> {
             worker(move || {
                 let mut data = list![0; count as usize];
-                rand::fill(&mut data).ok()?;
+                fill(&mut data).ok()?;
                 some(Arc::from(data))
             })
             .await
@@ -103,25 +138,20 @@ mod sdk {
         pub(super) async fn rv_keypair(
             option<Bytes> seed,
         ) -> option<(Arc<Ed25519KeyPair>, Bytes)> {
-            let key = match seed {
-                some(seed) => Ed25519KeyPair::from_seed_unchecked(&seed).ok()?,
-                none() => Ed25519KeyPair::generate().ok()?,
-            };
-            let public = Arc::from(key.public_key().as_ref());
-            some((Arc::new(key), public))
+            provider::keypair(seed)
         }
 
         // Return a signature if the provider signs the input successfully.
         pub(super) async fn rv_signature(
             Arc<Ed25519KeyPair> key, Bytes data,
         ) -> option<Bytes> {
-            await_rust(worker(move || key.try_sign(&data).ok().map(|s| Arc::from(s.as_ref()))))
+            await_rust(worker(move || provider::sign(&key,&data)))
         }
 
         // Ask the provider to verify the supplied Ed25519 signature over the data.
         pub(super) async fn rv_verify_signature(Bytes public, Bytes data, Bytes proof) -> bool {
             worker(move || {
-                is_ok(UnparsedPublicKey::new(&ED25519, public).verify(&data, &proof))
+                provider::verify(&public,&data,&proof)
             })
             .await
         }

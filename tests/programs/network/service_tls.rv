@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run against the relocated service kit with disposable DER files.
+// All sockets bind to loopback. No machine trust settings are changed.
+use std bytes;
+use std crypto;
+use std encoding;
+use std env;
+use std fs;
+use std hash;
+use std net;
+use std task;
+use std test;
+use std text;
+
+const WAIT = 15000;
+struct Fixture(bytes root, bytes leaf, bytes key);
+
+// Read only the test runner's generated identity, with a fixed size cap.
+fn identity() -> result<Fixture> {
+    let dir = path(option_ok_or(env.get("RUSTV_SERVICE_TEST"),"use make check-service-sdk")?);
+    ok(Fixture(fs.read_regular_bounded(fs.join(dir,"ca.der"),8192)?,
+        fs.read_regular_bounded(fs.join(dir,"server.der"),8192)?,
+        fs.read_regular_bounded(fs.join(dir,"server-pkcs8.der"),8192)?))
+}
+
+// The provider must consume the entire DER value. A failed replacement
+// cannot change the identity seen by a future handshake.
+fn test_exact_der() -> result<unit> {
+    let cert = identity()?;
+    let server = net.server_tls([cert.leaf],cert.key)?;
+    let bad = bytes.concat(cert.leaf,b"\0");
+    let extra = bytes.concat(cert.key,b"more");
+    test.expect(is_err(net.replace_tls(server,[bad],cert.key)),"trailing certificate bytes");
+    test.expect(is_err(net.server_tls([cert.leaf],extra)),"trailing private key bytes");
+    test.expect(is_err(net.server_mtls([cert.leaf],cert.key,bytes.concat(cert.root,b"x"))),"trailing CA bytes");
+    for name in ["*.example.net",".example.net","127.0.1","first..last","-label.local","host:443"] {
+        test.expect(is_err(net.client_tls(name,some(cert.root),[cert.leaf],cert.key)),"invalid peer name");
+    }
+    ok(())
+}
+
+// A name in the common name field alone does not match the IP address
+// recorded in the certificate's subject alternative name.
+fn test_identity_boundary() -> result<unit> {
+    let cert = identity()?;
+    let server = net.server_tls([cert.leaf],cert.key)?;
+    for hostname in ["localhost","127.0.0.2","127.0.0.1"] {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let jobs: task.Group<result<unit>> = task.group();
+        task.submit(jobs,(listener,server),|pair| {
+            let (room,owner) = pair;
+            let raw = option_ok_or(net.tcp_accept(room,WAIT)?,"missing test client")?;
+            if let ok(peer) = net.tcp_server_tls(raw,owner,WAIT) { net.tcp_close(peer); }
+            ok(())
+        });
+        let raw = net.tcp_connect(listener.address,WAIT)?;
+        let authority = if hostname=="127.0.0.1" { none() } else { some(cert.root) };
+        test.expect(is_err(net.tcp_start_tls(raw,hostname,authority,WAIT)),"untrusted server");
+        test.expect(is_err(net.tcp_write(raw,b"test",WAIT)),"retired plaintext writer");
+        let done = option_ok_or(task.next_timeout(jobs,WAIT)?,"test server stalled")?;
+        option_ok_or(done,"no test server")??;
+        net.listener_close(listener);
+    }
+    ok(())
+}
+
+// Make both directions span several TLS records. Compare a valid half
+// close with a socket that disappears without a TLS close notification.
+fn test_transfer() -> result<unit> {
+    let cert = identity()?;
+    let server = net.server_tls([cert.leaf],cert.key)?;
+    test.expect(is_err(net.replace_tls(server,[cert.leaf],b"bad")),"invalid replacement");
+    for clean in [true,false] {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        let jobs: task.Group<result<unit>> = task.group();
+        task.submit(jobs,(listener,server,clean),|item| {
+            let (room,owner,finish) = item;
+            let raw = option_ok_or(net.tcp_accept(room,WAIT)?,"missing client")?;
+            let peer = net.tcp_server_tls(raw,owner,WAIT)?;
+            defer net.tcp_close(peer);
+            let frame = option_ok_or(net.tcp_receive_frame(peer,262144,WAIT)?,"missing data")?;
+            test.equal(net.tcp_read(peer,1,WAIT)?,some(b""));
+            net.tcp_send_frame(peer,frame,WAIT)?;
+            if finish { net.tcp_finish(peer,WAIT)?; }
+            ok(())
+        });
+        let raw = net.tcp_connect(listener.address,WAIT)?;
+        let peer = net.tcp_start_tls(raw,"127.0.0.1",some(cert.root),WAIT)?;
+        let payload = encoding.bytes(text.repeat("xy\0",43693));
+        net.tcp_send_frame(peer,payload,WAIT)?;
+        net.tcp_finish(peer,WAIT)?;
+        test.equal(net.tcp_receive_frame(peer,262144,WAIT)?,some(payload));
+        let last = net.tcp_read(peer,1,WAIT);
+        if clean { test.equal(last?,some(b"")); }
+        else { test.expect(is_err(last),"truncated close accepted"); }
+        let done = option_ok_or(task.next_timeout(jobs,WAIT)?,"test server stalled")?;
+        option_ok_or(done,"no test server")??;
+        net.tcp_close(peer);
+        net.listener_close(listener);
+    }
+    ok(())
+}
+
+// Exercise empty, one-byte and multi-record messages with both provider
+// entry points. A change to the public context invalidates the envelope.
+fn test_provider() -> result<unit> {
+    let key = crypto.random_bytes(32)?;
+    let signer = crypto.signing_key()?;
+    let public = crypto.public_key(signer);
+    let context = b"ledger";
+    for data in [b"",b"\0",encoding.bytes(text.repeat("sample",32769))] {
+        let box = crypto.seal(key,data,context)?;
+        let restored = encoding.open_aes256_gcm(key,box.nonce,box.data,context)?;
+        test.expect(hash.equal(data,restored),"message changed");
+        test.expect(!hash.equal(data,bytes.concat(restored,b"x")),"unequal lengths");
+        test.expect(is_err(crypto.open(key,box.nonce,box.data,b"other")),"wrong context");
+        let signed = crypto.sign(signer,data)?;
+        test.expect(crypto.verify(public,data,signed),"missing signature");
+        test.expect(!crypto.verify(public,b"changed",signed),"changed message");
+    }
+    ok(())
+}

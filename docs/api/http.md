@@ -3,7 +3,9 @@
 Import `use std http;` to send requests and serve HTTP on the native SDK.
 The [standalone command SDK](../toolchain.md#build-a-standalone-command-sdk)
 also supports HTTP clients and servers over plain TCP. It rejects an HTTPS
-request before connecting. For encrypted connections use the full SDK.
+request before connecting. For encrypted connections use the full SDK
+or the [Linux service SDK](../toolchain.md#build-a-linux-service-sdk).
+The service SDK uses OpenSSL 3 for TLS and supports client and server operations.
 
 In a matching 0.1.0 portable kit,
 [add the HTTP client](../portable-sdk.md#add-the-http-client) to send HTTP and HTTPS
@@ -613,7 +615,7 @@ Return an HTTP 200 JSON reply with the service's OpenAPI document. Expose it onl
 
 ## Submit a file
 
-Use the full SDK for the multipart and event helpers in this section. This example sends a file to a one-request server on an ephemeral loopback port.
+Use the service or full SDK for the multipart and event helpers in this section. This example sends a file to a one-request server on an ephemeral loopback port.
 
 ```rustv
 use std http;

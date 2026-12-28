@@ -901,7 +901,8 @@ build/standalone-sdk/rustv run examples/web/print_quote.rv
 
 For an interactive local app, exchange [WebSocket messages](api/net.md#exchange-websocket-messages)
 with an explicit `ws://` address. These sockets send plaintext. HTTPS and
-`wss://` requests fail before the command opens a connection. Use the full SDK for TLS
+`wss://` requests fail before the command opens a connection. Use the full SDK
+or the [Linux service SDK](#build-a-linux-service-sdk) for TLS
 and for the provider functions `encoding.open_aes256_gcm` and `hash.equal`. The command compiler identifies these
 operations at the call site, including calls made through an import alias.
 
@@ -909,7 +910,7 @@ Try the [source indexer](../tests/programs/runtime/command_data.rv)
 with `build/standalone-sdk/rustv run tests/programs/runtime/command_data.rv`.
 It reads process information, normalizes a name and URL, finds a function
 with `std syntax` and prepares a bound PostgreSQL query with `std db`.
-Live database connections require the full SDK.
+Use the full SDK or the [Linux service SDK](#build-a-linux-service-sdk) to connect to database servers.
 
 [Local record processing](../tests/programs/runtime/command_records.rv)
 can combine typed CSV, JSON snapshots, TOML, streams, saved values and
@@ -959,13 +960,53 @@ The [test clock](#control-time-in-tests) covers sleeps, retries, group waits
 and channel deadlines. Record and replay with the same kit. Time spent
 waiting for real devices, files and services can vary between runs.
 
-For native extensions, server database drivers and services outside that list,
-run `make compiler` and use `build/rustv`. Both kits
-can coexist in the same checkout.
+### Build a Linux service SDK
+
+Use the service kit to build database clients, HTTPS services and encrypted
+socket applications on Linux. Start with a normal RustV bootstrap toolchain.
+The kit uses the system OpenSSL 3 libraries (`libssl.so.3` and
+`libcrypto.so.3`) and the system CA bundle. Install `libsqlite3.so.0` for
+the SQLite packages. Keep those libraries available on the deployment host.
+You can build and move the service kit without Cargo or a crate registry.
+
+```sh
+make service-sdk
+kit=build/service-sdk/rustv
+"$kit" --modules
+"$kit" capabilities --json net.server_tls
+"$kit" check --fast --for installed tests/stages/database/mutual.rv
+make check-service-sdk
+```
+
+The check moves a copy of the compiler and its libraries, creates temporary
+TLS identities and runs client and server tests on loopback. It needs Python 3
+and the `openssl` command. Checking the database example needs no login.
+
+The service kit includes the [command modules](#build-a-standalone-command-sdk)
+and [packages](#use-packages-in-a-standalone-command). It also provides the
+following native features.
+
+| Task | RustV modules |
+| --- | --- |
+| Query a database over TLS | [PostgreSQL](api/postgres.md), [MySQL and MariaDB](api/mysql.md), [SQL Server](api/mssql.md) |
+| Use HTTPS, secure WebSockets and TLS sockets | [http](api/http.md), [net](api/net.md) |
+| Authenticate data or store local secrets | [crypto](api/crypto.md), [vault](api/vault.md), [hash](api/hash.md), [encoding](api/encoding.md) |
+
+Use the host name on the service certificate. The kit requires TLS 1.2
+or newer and checks the peer name against the certificate's alternative names.
+For a [private database](databases.md#choose-a-connection), pass the DER
+authority to `db.remote`. A supplied authority is the only trust anchor
+for that connection. For HTTPS you can set `SSL_CERT_FILE` to a PEM bundle
+before starting the application. This replaces the default file for HTTPS
+requests in that process. Raw TLS and secure WebSockets use the system
+bundle by default. Restart the process after updating that bundle.
+
+Use `make compiler` and `build/rustv` for native extensions, Git and Git LFS.
+The full, command and service kits have separate output directories.
 
 ### Use packages in a standalone command
 
-The command and standalone Lantern kits include fourteen packages. Import
+The command, service and standalone Lantern kits include fourteen packages. Import
 them with `use sdk`. The compiler links the packages the program requests.
 The files live under `packages/` next to the compiler. Move that directory
 with the rest of the kit.

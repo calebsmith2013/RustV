@@ -7,7 +7,9 @@ use super::requests::{rv__Exchange as Exchange, rv__initial_response};
 use rustv_std::{budget::{now, Instant}, RvAction};
 use super::{policy, rv__Wire as Wire, CLOSED, TIMEOUT};
 use crate::http_stream as codec;
-#[cfg(not(rustv_command_sdk))]
+#[cfg(rustv_service_sdk)]
+use crate::tls_client::ServerName;
+#[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
 use rustls::pki_types::ServerName;
 use std::{
     collections::VecDeque,
@@ -32,7 +34,13 @@ struct Peer {
 }
 
 // Initialize and reuse the TLS client configuration.
-#[cfg(not(rustv_command_sdk))]
+#[cfg(rustv_service_sdk)]
+fn connector() -> result<Arc<crate::tls_client::Config>,text> {
+    crate::tls_client::Config::connect(none(),true)
+}
+
+// Use the full SDK platform verifier with its own provider configuration.
+#[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
 fn connector() -> result<Arc<rustls::ClientConfig>, text> {
     static CLIENT: OnceLock<result<Arc<rustls::ClientConfig>, text>> = OnceLock::new();
     CLIENT

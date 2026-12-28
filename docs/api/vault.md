@@ -1,5 +1,7 @@
 # Manage named values in a private vault
 
+Build vault applications with the full SDK or the
+[Linux service SDK](../toolchain.md#build-a-linux-service-sdk).
 Use an owner-only directory for each Linux vault. RustV stores the encrypted entries in that directory and a separate master key in `rustv/vault` under the user’s data home. Keep both available across runs. The examples use disposable values in a dedicated directory and never print their contents.
 
 Names must be 1 to 1,024 UTF-8 bytes and contain no control characters.

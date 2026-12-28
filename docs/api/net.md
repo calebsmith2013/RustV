@@ -4,7 +4,8 @@ Use `std net` in native programs. Each example below runs both ends on your mach
 
 The [standalone command SDK](../toolchain.md#build-a-standalone-command-sdk)
 supports name resolution, TCP, UDP and plain WebSockets (`ws://`).
-Use the full SDK for TLS upgrades, server identities and `wss://` endpoints.
+Use the full SDK or the [Linux service SDK](../toolchain.md#build-a-linux-service-sdk)
+for TLS upgrades, server identities and `wss://` endpoints.
 Plain sockets do not encrypt traffic.
 
 ## Send a byte over TCP

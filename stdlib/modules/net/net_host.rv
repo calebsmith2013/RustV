@@ -160,7 +160,7 @@ pub(super) async fn read_flight<T: socket_io::AsyncRead + Unpin>(
 #[cfg(not(rustv_command_sdk))]
 struct Negotiation<T> {
     T socket,
-    rustls::ClientConnection session,
+    ClientConnection session,
 }
 
 #[cfg(not(rustv_command_sdk))]
@@ -182,6 +182,9 @@ impl<T: socket_io::AsyncRead + socket_io::AsyncWrite + Unpin + Send> rustv_std::
                 let data = await_rust(read_flight(&mut self.socket, size))?;
                 ok((data, false))
             }
+            #[cfg(rustv_service_sdk)]
+            Operation::v_Exchange(data) => self.session.exchange(&data),
+            #[cfg(not(rustv_service_sdk))]
             Operation::v_Exchange(data) => {
                 let mut input = &data[..];
                 let mut out = Vec::new();
@@ -206,7 +209,11 @@ impl<T: socket_io::AsyncRead + socket_io::AsyncWrite + Unpin + Send> rustv_std::
     }
 }
 
-#[cfg(not(rustv_command_sdk))]
+#[cfg(rustv_service_sdk)]
+include!(concat!(env!("RUSTV_CORE_DIR"), "/openssl_identity.rs"));
+#[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
+use rustls::ClientConnection;
+#[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
 include!(concat!(env!("RUSTV_CORE_DIR"), "/tls_identity.rs"));
 
 // The original slot has already been retired when a TLS byte is written.
@@ -239,11 +246,14 @@ pub(super) async fn rv_secure(
             }
             bound.config
         } else {
-            websocket::tls(authority)?
+            #[cfg(rustv_service_sdk)]
+            { await_rust(websocket::tls(authority))? }
+            #[cfg(not(rustv_service_sdk))]
+            { websocket::tls(authority)? }
         };
         let name = ServerName::try_from(hostname).map_err(|_| "invalid TLS server name")?;
         if framed {
-            let session = rustls::ClientConnection::new(config, name).map_err(error)?;
+            let session = ClientConnection::new(config, name).map_err(error)?;
             let mut transport = Negotiation { socket, session };
             await_rust(protocol::rv__framed_handshake(&mut transport))?;
             return crate::tls_client::authenticated(transport.session, transport.socket);

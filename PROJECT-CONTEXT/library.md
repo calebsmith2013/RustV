@@ -1558,6 +1558,11 @@ for server-enforced client authentication and renewal. The disposable
 PostgreSQL 17.12, MySQL 8.4.13 and MariaDB 11.8.9 runs rejected missing
 and unrelated certificates, accepted both trusted client key pairs and
 passed the server-only regression checks on a separately allowed login.
+The [Linux service kit](../docs/toolchain.md#build-a-linux-service-sdk) also
+passed these checks. The SQL Server fixture passed on SQL Server 2022
+Developer 16.0.4335.5 over TDS 7.4. Use `build/service-sdk/rustv` in the live
+commands. The kit uses system OpenSSL 3. Test `stdlib.net_tls` against
+the full SDK's independent Rustls peer for both wire formats.
 Run `python3 tests/compiler/stdlib_sources.py` to check the RustV sources
 for the TCP upgrade, remote configuration and both drivers' TLS operations.
 `net.tcp_start_tls` claims the shared socket at revision one before I/O.

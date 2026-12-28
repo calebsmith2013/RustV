@@ -443,6 +443,7 @@ impl Libraries {
             p_abi: self.abi.is_some(),
             p_host_declarations: self.host_declarations,
             p_host_functions: self.has_host_functions,
+            p_services: self.target.is_some_and(capabilities::Target::services),
         };
         let modules = self.standard.iter().map(|name| {
             (name.clone(), synchronous::supports(name))
@@ -459,7 +460,7 @@ impl Libraries {
         let standalone = eligible && (!self.lantern || visual) && self.standalone_imports();
         let parallel = self.has_spawn || self.lantern || !self.packages.is_empty() || self.standard.iter().any(|name| {
             matches!(name.as_str(), "task" | "parallel" | "stats" | "io" | "fs" | "net" | "http" |
-                    "hash" | "desktop" | "document")
+                    "hash" | "desktop" | "document") || self.service_import(name)
         });
         code.push_str(if owns_main && (parallel || !standalone) {
             "use rustv_std::prelude::parallel::*;\n"
@@ -495,6 +496,12 @@ impl Libraries {
     }
 
     #[cfg(not(rv_scanner))]
+    fn service_import(&self, name: &str) -> bool {
+        self.target.is_some_and(capabilities::Target::services) &&
+            matches!(name, "crypto" | "mysql" | "mssql" | "postgres" | "vault")
+    }
+
+    #[cfg(not(rv_scanner))]
     fn standalone_imports(&self) -> bool {
         self.standard.iter().all(|name| {
             matches!(name.as_str(), "task" | "stats" | "parallel" | "time" | "env" |
@@ -504,7 +511,7 @@ impl Libraries {
                      "compression" | "csv" | "storage" | "process" | "io" | "fs" | "json" |
                      "terminal" | "toml" | "wav" | "audio" | "parquet" | "qr" | "raster" | "sdl" | "test" |
                      "archive" | "cli" | "docopt" | "dotenv" | "regex" | "service" | "streams" | "system") ||
-                synchronous::supports(name)
+                self.service_import(name) || synchronous::supports(name)
         })
     }
 

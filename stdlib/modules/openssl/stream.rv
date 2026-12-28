@@ -1,0 +1,333 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Pump a bounded amount of encrypted data per reactor visit. No foreign
+// callback holds a RustV slice or an executor reference across a yield.
+use crate::net::socket_io::{AsyncRead, AsyncWrite};
+use std::future::poll_fn;
+use std::pin::Pin;
+use std::task::{Context, Poll, ready};
+
+const RECORD: usize = 16384;
+const MAX_FLIGHT: usize = 1048576;
+const POLL_STEPS: usize = 32;
+
+pub(crate) struct Session {
+    *mut Ssl raw,
+    *mut Bio input,
+    *mut Bio output,
+    bool verify,
+    bool ready,
+}
+// A session can migrate between workers. A poll needs exclusive access.
+// Only the owning session touches its memory BIOs, never two tasks at once.
+unsafe impl Send for Session {}
+impl Drop for Session {
+    // SSL_free takes care of both BIOs, including partial initialization.
+    fn drop(&mut self) { unsafe { SSL_free(self.raw) } }
+}
+
+// Keep provider diagnostics out of RustV errors, including TLS alerts.
+fn protocol_error() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData,"TLS protocol or certificate verification failed")
+}
+
+impl Session {
+    // Both BIOs start empty and return a retry result until bytes arrive.
+    // Attach each allocation immediately so a later failure unwinds safely.
+    fn start(&Config config) -> io::Result<Self> {
+        let raw = unsafe { SSL_new(config.raw) };
+        if raw.is_null() { return err(protocol_error()); }
+        let mut session = Session {
+            raw, input: null_mut(), output: null_mut(), verify: config.verify, ready: false,
+        };
+        unsafe {
+            let method = BIO_s_mem();
+            if method.is_null() { return err(protocol_error()); }
+            session.input = BIO_new(method);
+            if session.input.is_null() { return err(protocol_error()); }
+            SSL_set0_rbio(raw,session.input);
+            session.output = BIO_new(method);
+            if session.output.is_null() { return err(protocol_error()); }
+            SSL_set0_wbio(raw,session.output);
+        }
+        ok(session)
+    }
+
+    // Configure both identity checking and, for a DNS name, SNI. OpenSSL
+    // returns zero on success for the optional ALPN call.
+    pub(crate) fn new(Arc<Config> config, ServerName peer) -> io::Result<Self> {
+        if config.server || !config.verify { return err(protocol_error()); }
+        let session = Self::start(&config)?;
+        let ssl = session.raw;
+        let name = peer.canonical.as_ptr();
+        unsafe {
+            SSL_set_connect_state(ssl);
+            SSL_set_hostflags(ssl,SAN_ONLY | WHOLE_WILDCARDS);
+            if peer.ip {
+                let param = SSL_get0_param(ssl);
+                if param.is_null() || X509_VERIFY_PARAM_set1_ip_asc(param,name)!=1 {
+                    return err(protocol_error());
+                }
+            } else if SSL_set1_host(ssl,name)!=1 ||
+                SSL_ctrl(ssl,SNI,0,name.cast_mut().cast())!=1 {
+                return err(protocol_error());
+            }
+            if config.http && SSL_set_alpn_protos(ssl,HTTP_ALPN.as_ptr(),len(HTTP_ALPN) as c_uint)!=0 {
+                return err(protocol_error());
+            }
+        }
+        ok(session)
+    }
+
+    // Only a server configuration can accept an incoming connection.
+    fn server(Arc<Config> config) -> io::Result<Self> {
+        if !config.server { return err(protocol_error()); }
+        let session = Self::start(&config)?;
+        unsafe { SSL_set_accept_state(session.raw) };
+        ok(session)
+    }
+
+    // Refuse excessive buffered input before copying a new fragment.
+    fn feed(&mut self, &[u8] bytes) -> io::Result<()> {
+        if is_empty(bytes) { return ok(()); }
+        let mut count = 0;
+        unsafe {
+            if len(bytes)>MAX_FLIGHT || BIO_ctrl_pending(self.input)>MAX_FLIGHT-len(bytes) ||
+                BIO_write_ex(self.input,bytes.as_ptr().cast(),len(bytes),&mut count)!=1 ||
+                count!=len(bytes) { return err(protocol_error()); }
+        }
+        ok(())
+    }
+
+    // Drain one complete buffered flight to a caller-owned queue. The
+    // writer must keep its cursor until every copied byte has been sent.
+    fn emit(&mut self, &mut list<u8> bytes) -> io::Result<()> {
+        let size = unsafe { BIO_ctrl_pending(self.output) };
+        if size>MAX_FLIGHT { return err(protocol_error()); }
+        bytes.resize(size,0);
+        if size==0 { return ok(()); }
+        let mut count = 0;
+        if unsafe { BIO_read_ex(self.output,bytes.as_mut_ptr().cast(),size,&mut count) }!=1 ||
+            count!=size { return err(protocol_error()); }
+        ok(())
+    }
+
+    // Look up an error on the same thread, with no intervening OpenSSL
+    // operation. A memory BIO never needs transport write readiness.
+    fn handshake(&mut self) -> io::Result<bool> {
+        if self.ready { return ok(true); }
+        unsafe {
+            ERR_clear_error();
+            let rc = SSL_do_handshake(self.raw);
+            if rc!=1 {
+                if SSL_get_error(self.raw,rc)==WANT_READ { return ok(false); }
+                return err(protocol_error());
+            }
+            if SSL_is_init_finished(self.raw)!=1 || (self.verify &&
+                (SSL_get_verify_result(self.raw)!=0 || SSL_get0_peer_certificate(self.raw).is_null())) {
+                return err(protocol_error());
+            }
+        }
+        self.ready = true;
+        ok(true)
+    }
+
+    // A TDS handshake is framed by the RustV PRELOGIN state machine.
+    // No plaintext or extra TLS record may cross the switch to raw I/O.
+    pub(crate) fn exchange(&mut self, &[u8] data) -> result<(Arc<[u8]>,bool),text> {
+        let failed = "TLS handshake or certificate verification failed";
+        self.feed(data).map_err(|_| failed)?;
+        let done = self.handshake().map_err(|_| failed)?;
+        if done && unsafe { SSL_has_pending(self.raw)!=0 || BIO_ctrl_pending(self.input)!=0 } {
+            return err("unexpected data during TLS handshake".into());
+        }
+        let mut wire = Vec::new();
+        self.emit(&mut wire).map_err(|_| failed)?;
+        ok((wire.into(),done))
+    }
+
+    // Return an authenticated prefix, a clean peer close, or the need
+    // for another protected input record. Never map raw EOF to success.
+    fn read(&mut self, &mut [u8] bytes) -> io::Result<option<usize>> {
+        let mut count = 0;
+        unsafe {
+            ERR_clear_error();
+            let rc = SSL_read_ex(self.raw,bytes.as_mut_ptr().cast(),len(bytes),&mut count);
+            if rc==1 { return ok(some(count)); }
+            match SSL_get_error(self.raw,rc) {
+                WANT_READ => ok(none()),
+                PEER_CLOSED => ok(some(0)),
+                _ => err(protocol_error()),
+            }
+        }
+    }
+
+    // Accept at most one plaintext record. With memory BIOs and no
+    // renegotiation a successful write consumes this complete prefix.
+    fn write(&mut self, &[u8] bytes) -> io::Result<usize> {
+        let size = len(bytes).min(RECORD);
+        let mut count = 0;
+        unsafe {
+            ERR_clear_error();
+            if SSL_write_ex(self.raw,bytes.as_ptr().cast(),size,&mut count)!=1 ||
+                count!=size { return err(protocol_error()); }
+        }
+        ok(count)
+    }
+
+    // Zero means our notification was generated and the peer has not
+    // replied yet. The owning reader may still drain peer data.
+    fn close(&mut self) -> io::Result<()> {
+        unsafe {
+            ERR_clear_error();
+            if SSL_shutdown(self.raw)<0 { return err(protocol_error()); }
+        }
+        ok(())
+    }
+}
+
+// A split transport still owns just one TLS session. The head index
+// survives pending writes and short writes without resubmitting plaintext.
+pub(crate) struct Stream<T> {
+    T transport,
+    Session session,
+    list<u8> encrypted,
+    usize head,
+    bool closing,
+    bool eof,
+}
+
+impl<T> Stream<T> {
+    // Keep a bounded reusable output queue per connection.
+    fn new(Session session, T transport) -> Self {
+        Stream { transport, session, encrypted: Vec::new(), head: 0, closing: false, eof: false }
+    }
+}
+
+// Yield cooperatively after a long run of very short reads or writes.
+fn resume<T>(&mut Context<'_> cx) -> Poll<io::Result<T>> {
+    cx.waker().wake_by_ref();
+    Poll::Pending
+}
+
+impl<T: AsyncRead + AsyncWrite + Unpin> Stream<T> {
+    // Exhaust the current queue before taking any more provider output.
+    fn drain(&mut self, &mut Context<'_> cx) -> Poll<io::Result<()>> {
+        for _ in 0..POLL_STEPS {
+            if self.head==len(self.encrypted) {
+                self.session.emit(&mut self.encrypted)?;
+                self.head = 0;
+                if is_empty(self.encrypted) { return Poll::Ready(ok(())); }
+            }
+            let output = &self.encrypted[self.head..];
+            let n = ready!(Pin::new(&mut self.transport).poll_write(cx,output))?;
+            if n==0 { return Poll::Ready(err(io::ErrorKind::WriteZero.into())); }
+            if n>len(output) { return Poll::Ready(err(protocol_error())); }
+            self.head += n;
+        }
+        resume(cx)
+    }
+
+    // Read into an initialized buffer. Raw EOF before close_notify always
+    // means truncation. The caller checks the TLS engine before polling.
+    fn receive(&mut self, &mut Context<'_> cx) -> Poll<io::Result<()>> {
+        let mut buffer = [0u8; RECORD];
+        let n = ready!(Pin::new(&mut self.transport).poll_read(cx,&mut buffer))?;
+        if n==0 { return Poll::Ready(err(io::ErrorKind::UnexpectedEof.into())); }
+        if n>len(buffer) { return Poll::Ready(err(protocol_error())); }
+        Poll::Ready(self.session.feed(&buffer[..n]))
+    }
+
+    // Do not expose the stream until the final authenticated handshake
+    // bytes have made it through the underlying transport.
+    fn negotiate(&mut self, &mut Context<'_> cx) -> Poll<io::Result<()>> {
+        for _ in 0..POLL_STEPS {
+            let done = self.session.handshake()?;
+            ready!(self.drain(cx))?;
+            ready!(Pin::new(&mut self.transport).poll_flush(cx))?;
+            if done { return Poll::Ready(ok(())); }
+            ready!(self.receive(cx))?;
+        }
+        resume(cx)
+    }
+}
+
+// The caller has already drained the framed TDS flights to the wire.
+pub(crate) fn authenticated<T>(Session session, T transport) -> result<Stream<T>,text> {
+    if !session.ready || unsafe { BIO_ctrl_pending(session.output)!=0 } {
+        return err("TLS session was not authenticated".into());
+    }
+    ok(Stream::new(session,transport))
+}
+
+// Authenticate one server before returning a stream to the client.
+pub(crate) async fn connect<T: AsyncRead + AsyncWrite + Unpin>(
+    Arc<Config> config, ServerName peer, T transport,
+) -> io::Result<Stream<T>> {
+    let mut stream = Stream::new(Session::new(config,peer)?,transport);
+    await_rust(poll_fn(|cx| stream.negotiate(cx)))?;
+    ok(stream)
+}
+
+// Snapshot the caller's identity before the first network wait.
+pub(crate) async fn accept<T: AsyncRead + AsyncWrite + Unpin>(
+    Arc<Config> config, T transport,
+) -> io::Result<Stream<T>> {
+    let mut stream = Stream::new(Session::server(config)?,transport);
+    await_rust(poll_fn(|cx| stream.negotiate(cx)))?;
+    ok(stream)
+}
+
+impl<T: AsyncRead + AsyncWrite + Unpin> AsyncRead for Stream<T> {
+    // Decrypt buffered records first, including those received with the
+    // last handshake flight. A clean close is sticky for later reads.
+    fn poll_read(self: Pin<&mut Self>, &mut Context<'_> cx, &mut [u8] target)
+        -> Poll<io::Result<usize>> {
+        let stream = self.get_mut();
+        if stream.eof || is_empty(target) { return Poll::Ready(ok(0)); }
+        for _ in 0..POLL_STEPS {
+            if let some(n) = stream.session.read(target)? {
+                stream.eof = n==0;
+                return Poll::Ready(ok(n));
+            }
+            ready!(stream.drain(cx))?;
+            ready!(stream.receive(cx))?;
+        }
+        resume(cx)
+    }
+}
+
+impl<T: AsyncRead + AsyncWrite + Unpin> AsyncWrite for Stream<T> {
+    // Never return Pending after accepting the caller's bytes. The next
+    // write, flush or shutdown drains the remaining encrypted prefix.
+    fn poll_write(self: Pin<&mut Self>, &mut Context<'_> cx, &[u8] bytes)
+        -> Poll<io::Result<usize>> {
+        let stream = self.get_mut();
+        if stream.closing { return Poll::Ready(err(io::ErrorKind::BrokenPipe.into())); }
+        if is_empty(bytes) { return Poll::Ready(ok(0)); }
+        ready!(stream.drain(cx))?;
+        let n = stream.session.write(bytes)?;
+        if let Poll::Ready(err(error)) = stream.drain(cx) { return Poll::Ready(err(error)); }
+        Poll::Ready(ok(n))
+    }
+
+    // Flush TLS records first, then the underlying transport.
+    fn poll_flush(self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<io::Result<()>> {
+        let stream = self.get_mut();
+        ready!(stream.drain(cx))?;
+        Pin::new(&mut stream.transport).poll_flush(cx)
+    }
+
+    // Send close_notify exactly once before shutting down the write side.
+    fn poll_shutdown(self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<io::Result<()>> {
+        let stream = self.get_mut();
+        if !stream.closing {
+            ready!(stream.drain(cx))?;
+            stream.session.close()?;
+            stream.closing = true;
+        }
+        ready!(stream.drain(cx))?;
+        ready!(Pin::new(&mut stream.transport).poll_flush(cx))?;
+        Pin::new(&mut stream.transport).poll_shutdown(cx)
+    }
+}

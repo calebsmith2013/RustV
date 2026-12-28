@@ -57,6 +57,22 @@ The game helper in `tools/native_project.rv` sends ordinary helpers through
 the adjacent compiler's synchronous emitter. It rejects links, duplicate
 destinations, existing output trees and modules larger than 16 MiB.
 
+## Linux service SDK
+
+`make service-sdk` selects `rustv_service_sdk` in `mk/standalone.mk` and
+emits the same module roots as the command build with five extra modules.
+The [provider bindings](../stdlib/modules/openssl/README.md) reuse the
+native reactor, TDS framing and public RustV policies. They link system
+OpenSSL 3 directly. The full SDK still uses its bundled providers, and
+the command and Lantern builds do not link the service libraries.
+
+Use `make check-service-sdk` to verify exported calls, HTTPS, identity
+matching, certificate parsing and record transport with an isolated kit.
+Run the [live database checks](../tests/stages/database/README.md) with
+`build/service-sdk/rustv` for server integration. Keep the certificate
+authorities and all server settings outside the source tree. The kit
+eliminates Cargo at build time. System shared libraries remain dependencies.
+
 ## Native SDK packages
 
 The command kit builds fourteen packages from the same native entry points

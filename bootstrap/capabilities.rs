@@ -203,6 +203,11 @@ impl Target {
         self.column == 2
     }
 
+    // Service kits ship the TLS and credential providers together.
+    pub(super) fn services(self) -> bool {
+        self.command.is_some_and(|modules| modules.contains("crypto"))
+    }
+
     fn issue(self, rule: Rule, kind: &str, name: &str) -> String {
         if let Some(modules) = self.command {
             let module = name.split('.').next().unwrap_or_default();
@@ -215,7 +220,9 @@ impl Target {
             } else {
                 !standard || modules.contains(module)
             };
-            let excluded = include_str!("standalone.api").lines().any(|item| item == name);
+            // The Linux service kit provides all protected operations as one unit.
+            let excluded = !self.services()
+                && include_str!("standalone.api").lines().any(|item| item == name);
             #[cfg(rv_scanner)]
             let allowed = super::scanner::rv_command_access(
                 kind.into(), name.into(), standard, present, excluded, package, self.lantern,

@@ -505,6 +505,14 @@ or the test interface. Check metadata takes priority over the test rlib.
 The portable compiler checks the selected file in each target pack.
 `bootstrap/capabilities.rs` indexes `standalone.modules` once per process
 for `--modules`, installed capabilities and command checks.
+The optional Linux service build adds all providers together. The presence
+of `crypto` in that inventory enables the calls in `bootstrap/standalone.api`
+and sets `ProgramMode.services`. Keep both checks in sync. If the second
+check is missing, a successful installed target check can still select the
+full SDK at link time. Both the seed and `native_headers` must choose the
+parallel runtime for the provider, vault and three database modules.
+Verify mixed imports in `tests/contracts/compiler/entrypoints.rv` and the
+actual relocated compiler with `make check-service-sdk`.
 `check_native_kit` still checks the native imports before selecting libraries.
 Keep stage zero independent.
 Run `python3 tools/contracts.py compiler.entrypoints --stage 2 --from-input 0 --cases 256`

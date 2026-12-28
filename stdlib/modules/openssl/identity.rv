@@ -1,0 +1,64 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Only immutable, fully checked contexts can reach an active connection.
+// The host retains the chain, trust policy and destination as one unit.
+use crate::tls_client::{Config, ServerName, Session as ClientConnection};
+
+#[derive(Clone)]
+pub struct ClientTls {
+    text hostname,
+    option<Arc<[u8]>> authority,
+    Arc<Config> config,
+}
+
+// Parse and verify the identity before opening any socket. Loading system
+// roots can perform disk I/O so run the builder on a worker.
+pub(super) async fn rv_client_identity(text hostname, option<Arc<[u8]>> authority,
+    RvList<Arc<[u8]>> chain, Arc<[u8]> key) -> result<ClientTls,text> {
+    ServerName::try_from(hostname.clone())?;
+    let root = authority.clone();
+    let config = await_rust(rustv_std::worker(move ||
+        Config::client_identity(root.as_deref(),chain.as_slice(),&key)
+    ))?;
+    ok(ClientTls { hostname, authority, config })
+}
+
+// Report only the fixed destination and public authority.
+pub(super) async fn rv_client_peer(ClientTls client) -> (text,option<Arc<[u8]>>) {
+    (client.hostname,client.authority)
+}
+
+#[derive(Clone)]
+pub struct ServerTls {
+    Arc<std::sync::RwLock<Arc<Config>>> active,
+    option<Arc<[u8]>> clients,
+}
+
+impl ServerTls {
+    // No configuration lock survives the first network operation.
+    pub(crate) fn snapshot(&self) -> result<Arc<Config>,text> {
+        let guard = self.active.read().map_err(|_| "TLS configuration unavailable")?;
+        ok(Arc::clone(&*guard))
+    }
+}
+
+// A replacement preserves the original client trust policy. Build it to
+// completion before taking the short lock shared with listener snapshots.
+pub(super) async fn rv_identity(
+    RvList<Arc<[u8]>> chain, Arc<[u8]> key, option<ServerTls> current,
+    option<Arc<[u8]>> clients,
+) -> result<ServerTls,text> {
+    let clients = match &current {
+        some(server) => server.clients.clone(),
+        none() => clients,
+    };
+    let root = clients.clone();
+    let next = await_rust(rustv_std::worker(move ||
+        Config::server_identity(root.as_deref(),chain.as_slice(),&key)
+    ))?;
+    if let some(server) = current {
+        *server.active.write().map_err(|_| "TLS configuration unavailable")? = next;
+        return ok(server);
+    }
+    ok(ServerTls { active: Arc::new(std::sync::RwLock::new(next)), clients })
+}

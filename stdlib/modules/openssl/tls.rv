@@ -1,0 +1,343 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// System TLS for the Linux service kit. OpenSSL owns record processing,
+// chain validation and keys. Two memory BIOs let the existing RustV
+// reactor retain sole ownership of sockets, deadlines and cancellation.
+use std::ffi::{c_char, c_int, c_long, c_uint, c_ulong, c_void, CString};
+use std::ptr::null_mut;
+use std::sync::{Arc, OnceLock};
+use std::io;
+
+#[repr(C)]
+struct SslCtx { [u8;0] opaque }
+#[repr(C)]
+struct Ssl { [u8;0] opaque }
+#[repr(C)]
+struct Bio { [u8;0] opaque }
+#[repr(C)]
+struct X509 { [u8;0] opaque }
+#[repr(C)]
+struct Private { [u8;0] opaque }
+#[repr(C)]
+struct Store { [u8;0] opaque }
+#[repr(C)]
+struct Param { [u8;0] opaque }
+type Verify = unsafe extern "C" fn(c_int, *mut c_void) -> c_int;
+
+// OpenSSL 3 public constants from ssl.h, tls1.h and x509v3.h. Use the
+// exported functions in place of C macros. Never examine object layouts.
+const MIN_VERSION: c_int = 123;
+const TLS12: c_long = 0x0303;
+const CACHE_MODE: c_int = 44;
+const CHAIN_CERT: c_int = 14;
+const SNI: c_int = 55;
+const NO_TICKETS: u64 = 1 << 14;
+const NO_COMPRESSION: u64 = 1 << 17;
+const NO_RENEGOTIATION: u64 = 1 << 30;
+const PEER: c_int = 1;
+const REQUIRE_PEER: c_int = 2;
+const PARTIAL_CHAIN: c_ulong = 0x80000;
+const WHOLE_WILDCARDS: c_uint = 0x4;
+const SAN_ONLY: c_uint = 0x20;
+const WANT_READ: c_int = 2;
+const PEER_CLOSED: c_int = 6;
+const HTTP_ALPN: &[u8] = b"\x08http/1.1";
+
+#[link(name = "libcrypto.so.3", kind = "dylib", modifiers = "+verbatim")]
+unsafe extern "C" {
+    // Start each SSL operation with an empty thread-local error queue.
+    fn ERR_clear_error();
+    // Read one DER certificate and advance the cursor beyond it.
+    fn d2i_X509(*mut *mut X509 previous, *mut *const u8 input, c_long size) -> *mut X509;
+    // Release the reference returned by the decoder.
+    fn X509_free(*mut X509 certificate);
+    // Parse a single DER private key using the provider's format detector.
+    fn d2i_AutoPrivateKey(*mut *mut Private previous, *mut *const u8 input, c_long size) -> *mut Private;
+    // Release a decoded identity after the context takes its own reference.
+    fn EVP_PKEY_free(*mut Private key);
+    // Add just the caller's chosen trust anchor.
+    fn X509_STORE_add_cert(*mut Store store, *mut X509 certificate) -> c_int;
+    // Allow a directly trusted intermediate for explicit private stores.
+    fn X509_STORE_set_flags(*mut Store store, c_ulong flags) -> c_int;
+    // Obtain the system CA file compiled into OpenSSL.
+    fn X509_get_default_cert_file() -> *const c_char;
+    // Check IP literals against the certificate's iPAddress SAN.
+    fn X509_VERIFY_PARAM_set1_ip_asc(*mut Param param, *const c_char address) -> c_int;
+    // Select an in-memory byte FIFO.
+    fn BIO_s_mem() -> *const c_void;
+    // Allocate one independent empty BIO.
+    fn BIO_new(*const c_void method) -> *mut Bio;
+    // Return the exact byte count buffered in the memory BIO.
+    fn BIO_ctrl_pending(*mut Bio bio) -> usize;
+    // Drain at most capacity encrypted bytes into a live output slice.
+    fn BIO_read_ex(*mut Bio bio, *mut c_void out, usize capacity, *mut usize count) -> c_int;
+    // Copy a received TLS fragment into the read BIO.
+    fn BIO_write_ex(*mut Bio bio, *const c_void data, usize size, *mut usize count) -> c_int;
+}
+
+#[link(name = "libssl.so.3", kind = "dylib", modifiers = "+verbatim")]
+unsafe extern "C" {
+    // Select the version-negotiating TLS implementation.
+    fn TLS_method() -> *const c_void;
+    // Create an empty configuration.
+    fn SSL_CTX_new(*const c_void method) -> *mut SslCtx;
+    // Release the reference owned by the configuration handle.
+    fn SSL_CTX_free(*mut SslCtx ctx);
+    // Apply a documented option or add an owned intermediate certificate.
+    fn SSL_CTX_ctrl(*mut SslCtx ctx, c_int command, c_long arg, *mut c_void data) -> c_long;
+    // Disable renegotiation, compression and tickets.
+    fn SSL_CTX_set_options(*mut SslCtx ctx, u64 options) -> u64;
+    // Disable TLS 1.3 server tickets too.
+    fn SSL_CTX_set_num_tickets(*mut SslCtx ctx, usize count) -> c_int;
+    // Use the built-in verification callback with no overrides.
+    fn SSL_CTX_set_verify(*mut SslCtx ctx, c_int mode, option<Verify> callback);
+    // Load a public CA file into this context only.
+    fn SSL_CTX_load_verify_file(*mut SslCtx ctx, *const c_char file) -> c_int;
+    // Borrow the context's initially empty store for a private trust anchor.
+    fn SSL_CTX_get_cert_store(*const SslCtx ctx) -> *mut Store;
+    // Retain the leaf certificate.
+    fn SSL_CTX_use_certificate(*mut SslCtx ctx, *mut X509 cert) -> c_int;
+    // Retain the corresponding key.
+    fn SSL_CTX_use_PrivateKey(*mut SslCtx ctx, *mut Private key) -> c_int;
+    // Confirm key ownership before publishing the configuration.
+    fn SSL_CTX_check_private_key(*const SslCtx ctx) -> c_int;
+    // Create one exclusive connection from a frozen configuration.
+    fn SSL_new(*mut SslCtx ctx) -> *mut Ssl;
+    // Destroy the connection and all attached BIOs.
+    fn SSL_free(*mut Ssl ssl);
+    // Transfer ownership of the incoming memory BIO.
+    fn SSL_set0_rbio(*mut Ssl ssl, *mut Bio bio);
+    // Transfer ownership of the outgoing memory BIO.
+    fn SSL_set0_wbio(*mut Ssl ssl, *mut Bio bio);
+    // Configure the expected DNS identity, independently of SNI.
+    fn SSL_set1_host(*mut Ssl ssl, *const c_char name) -> c_int;
+    // Restrict name matching to subject alternative names.
+    fn SSL_set_hostflags(*mut Ssl ssl, c_uint flags);
+    // Borrow this connection's certificate verification parameters.
+    fn SSL_get0_param(*mut Ssl ssl) -> *mut Param;
+    // Supply SNI only for DNS names.
+    fn SSL_ctrl(*mut Ssl ssl, c_int command, c_long arg, *mut c_void data) -> c_long;
+    // Offer exactly the HTTP/1.1 protocol to an HTTPS peer.
+    fn SSL_set_alpn_protos(*mut Ssl ssl, *const u8 data, c_uint size) -> c_int;
+    // Select the client handshake.
+    fn SSL_set_connect_state(*mut Ssl ssl);
+    // Select the server handshake.
+    fn SSL_set_accept_state(*mut Ssl ssl);
+    // Advance the handshake using the attached BIOs.
+    fn SSL_do_handshake(*mut Ssl ssl) -> c_int;
+    // Check that the handshake reached its final state.
+    fn SSL_is_init_finished(*const Ssl ssl) -> c_int;
+    // Borrow the authenticated peer's certificate without extending its lifetime.
+    fn SSL_get0_peer_certificate(*const Ssl ssl) -> *mut X509;
+    // Read the peer verification result. Zero alone does not prove a peer exists.
+    fn SSL_get_verify_result(*const Ssl ssl) -> c_long;
+    // Interpret the immediately preceding I/O result on this thread.
+    fn SSL_get_error(*const Ssl ssl, c_int result) -> c_int;
+    // Check for pending application or partially consumed wire data.
+    fn SSL_has_pending(*const Ssl ssl) -> c_int;
+    // Read at most size authenticated plaintext bytes.
+    fn SSL_read_ex(*mut Ssl ssl, *mut c_void data, usize size, *mut usize read) -> c_int;
+    // Submit a bounded plaintext message.
+    fn SSL_write_ex(*mut Ssl ssl, *const c_void data, usize size, *mut usize written) -> c_int;
+    // Emit the local close notification.
+    fn SSL_shutdown(*mut Ssl ssl) -> c_int;
+}
+
+// The raw pointers below are owned references, except for BIOs which are
+// owned by SSL immediately after allocation. Keep every failed path local.
+struct Certificate(*mut X509);
+impl Drop for Certificate {
+    // Release an untransferred certificate exactly once.
+    fn drop(&mut self) { unsafe { X509_free(self.0) } }
+}
+struct Key(*mut Private);
+impl Drop for Key {
+    // Release only our reference to the private key.
+    fn drop(&mut self) { unsafe { EVP_PKEY_free(self.0) } }
+}
+
+// Accept exactly one certificate, with no second record or trailing bytes.
+fn certificate(&[u8] bytes) -> option<Certificate> {
+    let size = c_long::try_from(len(bytes)).ok()?;
+    if size==0 { return none(); }
+    let mut cursor = bytes.as_ptr();
+    let value = unsafe { d2i_X509(null_mut(),&mut cursor,size) };
+    if value.is_null() { return none(); }
+    let cert = Certificate(value);
+    if cursor!=bytes.as_ptr_range().end { return none(); }
+    some(cert)
+}
+
+// Require an exact DER private key independently of the certificate parser.
+fn private_key(&[u8] bytes) -> option<Key> {
+    let size = c_long::try_from(len(bytes)).ok()?;
+    if size==0 { return none(); }
+    let mut cursor = bytes.as_ptr();
+    let value = unsafe { d2i_AutoPrivateKey(null_mut(),&mut cursor,size) };
+    if value.is_null() { return none(); }
+    let key = Key(value);
+    if cursor!=bytes.as_ptr_range().end { return none(); }
+    some(key)
+}
+
+// Freeze the context before publication. Only private methods with an
+// exclusive reference can change settings. SSL_new holds its own reference.
+pub(crate) struct Config {
+    *mut SslCtx raw,
+    bool server,
+    bool verify,
+    bool http,
+}
+// OpenSSL 3 permits sharing a fully initialized SSL_CTX with SSL_new.
+// Context mutation ends before an Arc can be obtained.
+unsafe impl Send for Config {}
+unsafe impl Sync for Config {}
+impl Drop for Config {
+    // Decrement the reference after the last RustV owner is gone.
+    fn drop(&mut self) { unsafe { SSL_CTX_free(self.raw) } }
+}
+
+impl Config {
+    // Preserve the provider's security level and require TLS 1.2 or newer.
+    // A server requesting a certificate also requires the peer to send it.
+    fn new(bool server, bool verify, bool http) -> result<Config,text> {
+        let raw = unsafe {
+            ERR_clear_error();
+            let method = TLS_method();
+            if method.is_null() { return err("TLS unavailable".into()); }
+            SSL_CTX_new(method)
+        };
+        if raw.is_null() { return err("TLS unavailable".into()); }
+        let config = Config { raw, server, verify, http };
+        let flags = NO_TICKETS | NO_COMPRESSION | NO_RENEGOTIATION;
+        let mode = if !verify { 0 } else if server { PEER|REQUIRE_PEER } else { PEER };
+        unsafe {
+            if SSL_CTX_ctrl(raw,MIN_VERSION,TLS12,null_mut())!=1 ||
+                SSL_CTX_set_options(raw,flags)&flags!=flags ||
+                SSL_CTX_set_num_tickets(raw,0)!=1 {
+                return err("TLS configuration unavailable".into());
+            }
+            SSL_CTX_ctrl(raw,CACHE_MODE,0,null_mut());
+            SSL_CTX_set_verify(raw,mode,none());
+        }
+        ok(config)
+    }
+
+    // Start with an empty store. A private root never extends the public
+    // set, and a private-root error can never select the public set.
+    fn trust(&mut self, &[u8] der) -> result<(),text> {
+        let cert = certificate(der).ok_or("invalid TLS root certificate")?;
+        unsafe {
+            let store = SSL_CTX_get_cert_store(self.raw);
+            if store.is_null() || X509_STORE_add_cert(store,cert.0)!=1 ||
+                X509_STORE_set_flags(store,PARTIAL_CHAIN)!=1 {
+                return err("invalid TLS root certificate".into());
+            }
+        }
+        ok(())
+    }
+
+    // Install the leaf, caller-ordered intermediates and private key as one
+    // unpublished unit. A bad replacement cannot alter a running server.
+    fn identity(&mut self, &[Arc<[u8]>] chain, &[u8] secret) -> result<(),text> {
+        if is_empty(chain) { return err("invalid TLS certificate".into()); }
+        for (index,der) in chain.iter().enumerate() {
+            let cert = certificate(der).ok_or("invalid TLS certificate")?;
+            if index==0 {
+                if unsafe { SSL_CTX_use_certificate(self.raw,cert.0) }!=1 {
+                    return err("invalid TLS certificate".into());
+                }
+            } else {
+                if unsafe { SSL_CTX_ctrl(self.raw,CHAIN_CERT,0,cert.0.cast()) }!=1 {
+                    return err("invalid TLS certificate chain".into());
+                }
+                // SSL_CTX_add_extra_chain_cert consumes the reference on success.
+                std::mem::forget(cert);
+            }
+        }
+        let key = private_key(secret).ok_or("invalid TLS private key")?;
+        if unsafe { SSL_CTX_use_PrivateKey(self.raw,key.0)!=1 || SSL_CTX_check_private_key(self.raw)!=1 } {
+            return err("invalid TLS identity or key mismatch".into());
+        }
+        ok(())
+    }
+
+    // HTTPS respects the process's CA file. Verified TCP, SQL and WSS use
+    // the system file compiled into OpenSSL unless given a private root.
+    fn system(&mut self) -> result<(),text> {
+        use std::os::unix::ffi::OsStrExt;
+        let file = if self.http { std::env::var_os("SSL_CERT_FILE") } else { none() };
+        let path = file.as_ref().map(|v| CString::new(v.as_bytes()))
+            .transpose().map_err(|_| "invalid TLS certificate file")?;
+        let name = match path.as_ref() {
+            some(path) => path.as_ptr(),
+            none() => unsafe { X509_get_default_cert_file() },
+        };
+        if name.is_null() || unsafe { SSL_CTX_load_verify_file(self.raw,name) }!=1 {
+            return err("TLS trust store unavailable".into());
+        }
+        ok(())
+    }
+
+    // Build a client configuration independently from all other sessions.
+    fn client(option<&[u8]> root, bool http) -> result<Config,text> {
+        let mut config = Self::new(false,true,http)?;
+        match root {
+            some(root) => config.trust(root)?,
+            none() => config.system()?,
+        }
+        ok(config)
+    }
+
+    // Cache only the public default. An explicit authority has its own store.
+    pub(crate) fn connect(option<Arc<[u8]>> root, bool http) -> result<Arc<Config>,text> {
+        static TCP: OnceLock<result<Arc<Config>,text>> = OnceLock::new();
+        static HTTPS: OnceLock<result<Arc<Config>,text>> = OnceLock::new();
+        if let some(root) = root { return Self::client(some(&root),http).map(Arc::new); }
+        let shared = if http { &HTTPS } else { &TCP };
+        shared.get_or_init(|| Self::client(none(),http).map(Arc::new)).clone()
+    }
+
+    // A client identity and its trust root live on a dedicated context.
+    pub(crate) fn client_identity(option<&[u8]> root, &[Arc<[u8]>] chain, &[u8] key)
+        -> result<Arc<Config>,text> {
+        let mut config = Self::client(root,false)?;
+        config.identity(chain,key)?;
+        ok(Arc::new(config))
+    }
+
+    // Require a client chain only when the caller supplies its authority.
+    pub(crate) fn server_identity(option<&[u8]> clients, &[Arc<[u8]>] chain, &[u8] key)
+        -> result<Arc<Config>,text> {
+        let mut config = Self::new(true,is_some(clients),false)?;
+        if let some(root) = clients { config.trust(root)?; }
+        config.identity(chain,key)?;
+        ok(Arc::new(config))
+    }
+}
+
+pub(crate) struct ServerName {
+    CString canonical,
+    bool ip,
+}
+
+impl TryFrom<text> for ServerName {
+    type Error = text;
+    // Avoid wildcard inputs, empty names and ambiguous dotted numbers.
+    // IP literals are verified as addresses and never sent in SNI.
+    fn try_from(text host) -> result<Self,text> {
+        let ip = host.parse::<std::net::IpAddr>().is_ok();
+        let name = if ip { &host[..] } else { host.strip_suffix('.').unwrap_or(&host) };
+        if !ip && (is_empty(name) || len(name)>253 ||
+            name.bytes().all(|b| b.is_ascii_digit() || b==b'.') ||
+            name.split('.').any(|label| is_empty(label) || len(label)>63 ||
+                label.starts_with('-') || label.ends_with('-') ||
+                !label.bytes().all(|b| b.is_ascii_alphanumeric() || b==b'-'))) {
+            return err("invalid TLS server name".into());
+        }
+        let canonical = CString::new(name).map_err(|_| "invalid TLS server name")?;
+        ok(ServerName { canonical, ip })
+    }
+}
+
+include!(concat!(env!("RUSTV_CORE_DIR"), "/openssl_stream.rs"));

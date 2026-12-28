@@ -1,7 +1,15 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Local commands that need neither a host executor nor an external crate.
 # Keep this graph independent from the native and portable release kits.
+# Native service applications can opt in to Linux system libraries.
+# Keep their linked objects and manifest separate from the command kit.
+ifeq ($(RUSTV_SERVICE_SDK),1)
+STANDALONE := build/service-sdk
+STANDALONE_PROFILE := rustv_service_sdk
+else
 STANDALONE := build/standalone-sdk
+STANDALONE_PROFILE := rustv_command_sdk
+endif
 STANDALONE_DEPS := $(STANDALONE)/stdlib-deps
 STANDALONE_FLAGS := --edition=2021 --crate-type=rlib -Cdebuginfo=0 -Copt-level=1
 STANDALONE_SHARED := $(patsubst shared_module!(%);,%,$(filter shared_module!%,$(file <stdlib/modules/shared_modules.rv)))
@@ -30,6 +38,17 @@ build/http_command.rs: core/http/http.rv core/http/http_store.rv core/http/http_
 # The full hash target also links the constant-time comparison provider.
 build/hash_command.rs: $(HASH_VALUES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(HASH_VALUES))
+
+ifeq ($(RUSTV_SERVICE_SDK),1)
+STANDALONE_MODULES := $(sort $(STANDALONE_MODULES) crypto mssql mysql postgres vault)
+STANDALONE_GENERATED := $(filter-out net_command http_command hash_command,$(STANDALONE_GENERATED))
+STANDALONE_GENERATED += net http hash hash_compare crypto mssql mysql postgres vault \
+    openssl_crypto openssl_tls openssl_stream openssl_identity
+# Provider sources are required only by this profile. A full SDK uses its
+# own TLS and cryptography providers on all supported platforms.
+build/openssl_%.rs: stdlib/modules/openssl/%.rv build/rustv-native $(GENERATOR_RULES)
+	$(call emit_source,build/rustv-native $<,,,stdout)
+endif
 
 # File and record adapters use the same codecs as the full target.
 STANDALONE_GENERATED += io io_read io_write io_frame io_input_blocks io_output_blocks read_prefix fs_write \
@@ -92,6 +111,13 @@ $(STANDALONE)/packages/libwindows_metrics.rlib: build/windows_metrics_sample.rs 
     build/windows_counters.rs
 $(STANDALONE)/packages/libzip_writer.rlib: build/zip_members.rs build/zip_writer.rs build/compression.rs
 
+.PHONY: service-sdk check-service-sdk
+service-sdk:
+	$(MAKE) RUSTV_SERVICE_SDK=1 standalone-sdk
+
+check-service-sdk: service-sdk
+	python3 tests/sdk/standalone.py build/service-sdk --service
+
 .PHONY: standalone-sdk standalone-libraries check-standalone-sdk
 standalone-sdk: $(STANDALONE)/rustv $(STANDALONE)/sdk.version
 
@@ -131,7 +157,7 @@ $(STANDALONE)/librustv_modules.rlib: $(STANDALONE)/librustv_std.rlib $(STANDALON
     $(addprefix build/,$(addsuffix .rs,$(STANDALONE_GENERATED)))
 	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" RUSTV_GLOB_RS="$(abspath build/glob.rs)" \
 	    RUSTV_TIME_RS="$(abspath build/time.rs)" rustc $(STANDALONE_FLAGS) \
-	    --crate-name rustv_modules --cfg rustv_command_sdk --cfg 'feature="full"' --cfg 'feature="graphics"' \
+	    --crate-name rustv_modules --cfg $(STANDALONE_PROFILE) --cfg 'feature="full"' --cfg 'feature="graphics"' \
 	    --extern rustv_std=$(STANDALONE)/librustv_std.rlib \
 	    --extern rustv_temp=$(STANDALONE_DEPS)/librustv_temp.rlib \
 	    -L dependency=$(STANDALONE_DEPS) build/standalone.rs)

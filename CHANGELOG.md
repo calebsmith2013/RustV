@@ -9,6 +9,7 @@
 
 ### Added
 
+- Build [Linux service applications](docs/toolchain.md#build-a-linux-service-sdk) without Cargo using `make service-sdk`. The kit includes PostgreSQL, MySQL, MariaDB, SQL Server, HTTPS, TLS sockets, secure WebSockets, cryptography and the Linux vault. Install the system OpenSSL 3 libraries and a CA bundle on the deployment host.
 - Upgrade an existing SQLite file through several [schema versions](docs/api/sqlite_store.md#upgrade-a-database-in-steps) with `sqlite_store.migration` and `sqlite_store.migrate`. All steps share one transaction and one resource budget. A failed upgrade leaves the original version, tables and rows intact.
 - [Build a standalone game SDK](docs/lantern.md#build-a-standalone-game-sdk) with `make compiler-lantern-standalone`. Games and desktop apps can use RustV-SDL, Lantern, the command libraries and native records without third-party Rust libraries. The compiler reports whether the engine is installed and checks SDK packages and provider calls separately.
 - [Build a native RustV tool](docs/native-projects.md#build-a-native-rustv-program) with `rustv build --native-host FILE.rv -o TOOL`. A directory can mix native modules with synchronous RustV siblings. Add `--test` before `-o` to compile tests. This path needs only the compiler, importer and standard SDK.

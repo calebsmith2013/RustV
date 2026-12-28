@@ -18,8 +18,8 @@ path = "../../tests/programs/concurrency/task_pool.rs"
 required-features = ["host-runtime"]
 
 [lints.rust]
-# Only the command SDK sets this flag, directly on its rustc invocation.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)'] }
+# The standalone profiles set these flags directly on their rustc invocations.
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)', 'cfg(rustv_service_sdk)'] }
 
 [features]
 default = ["full", "serde-records"]

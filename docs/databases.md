@@ -4,14 +4,18 @@ Choose a driver by the service and transport available to your program. RustV su
 
 ## Choose a connection
 
+Use the full SDK or the [Linux service SDK](toolchain.md#build-a-linux-service-sdk)
+for PostgreSQL, MySQL, MariaDB and SQL Server. The standalone command kit
+can prepare statements and use SQLite locally.
+
 | Use case | Import | Requirements |
 | --- | --- | --- |
 | Build SQL, bind text and read results | [`use std db;`](api/db.md) | No connection needed. |
 | PostgreSQL over TLS or trusted loopback | [`use std postgres;`](api/postgres.md) | Protocol 3.0, UTF-8, SCRAM-SHA-256 or explicitly configured passwordless access. |
 | MySQL or MariaDB over TLS or trusted loopback | [`use std mysql;`](api/mysql.md) | Protocol 4.1, prepared statements, a supported plugin and a compatible server authentication state. |
-| SQL Server over verified TLS | [`use std mssql;`](api/mssql.md#query-sql-server-directly) | Full SDK, SQL Server authentication, TDS 7.4 and a server certificate valid for your endpoint. |
-| SQL Server or Azure SQL through REST | [`use std mssql;`](api/mssql.md) | Full SDK and a configured Data API builder service. Use HTTPS for bearer credentials. |
-| TDS 7.4 requests and replies | [`use std mssql;`](api/mssql.md#work-with-an-authenticated-tds-session) | Full SDK and an application-owned, authenticated session with its own transport. |
+| SQL Server over verified TLS | [`use std mssql;`](api/mssql.md#query-sql-server-directly) | SQL Server authentication, TDS 7.4 and a server certificate valid for your endpoint. |
+| SQL Server or Azure SQL through REST | [`use std mssql;`](api/mssql.md) | A configured Data API builder service. Use HTTPS for bearer credentials. |
+| TDS 7.4 requests and replies | [`use std mssql;`](api/mssql.md#work-with-an-authenticated-tds-session) | An application-owned, authenticated session with its own transport. |
 | SQLite reads, writes and [schema upgrades](api/sqlite_store.md#upgrade-a-database-in-steps) | [`use sdk sqlite;`](api/sqlite.md), [`use sdk sqlite_store;`](api/sqlite_store.md) | An installed SDK package and a file path. Follow the package's value format. |
 
 Use verified TLS whenever possible. The PostgreSQL and MySQL `connect`, `query` and `transaction` calls use unencrypted TCP on `127.0.0.1`. Reserve these for a trusted local service on a host where other processes cannot impersonate that endpoint. A local address alone does not authenticate the server.

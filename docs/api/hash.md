@@ -4,7 +4,7 @@ A BLAKE3 state is an immutable snapshot. Bind the returned state after every upd
 
 In-memory operations work on native targets, compiled WebAssembly and the playground. Readers, file access and worker pools require a native target.
 
-The [standalone command SDK](../toolchain.md#build-a-standalone-command-sdk) includes the digest, checksum, reader and file APIs. Use the full native SDK for `hash.equal`, which calls the comparison provider.
+The [standalone command SDK](../toolchain.md#build-a-standalone-command-sdk) includes the digest, checksum, reader and file APIs. Use the full native SDK or the [Linux service SDK](../toolchain.md#build-a-linux-service-sdk) for `hash.equal`, which calls the comparison provider.
 
 ## Hash a message in pieces
 

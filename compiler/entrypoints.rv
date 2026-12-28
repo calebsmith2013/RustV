@@ -6,7 +6,7 @@ use std text as utf8;
 struct ProgramMode(bool complete, bool has_main, bool children, bool tests, bool module_only,
                    bool cargo, bool external, bool packages, bool imports, bool lantern,
                    bool synchronous, bool web, bool playground, bool abi,
-                   bool host_declarations, bool host_functions);
+                   bool host_declarations, bool host_functions, bool services);
 
 // SDK packages and Lantern can run under RustV even when they need the full SDK.
 fn native_program(ProgramMode program) -> bool {
@@ -49,7 +49,9 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
         // Pools and table summaries can launch work without a spawn
         // expression. Poll the parent on the same clock as its children.
         // File streams, sockets and display engines can depend on workers.
-        if name=="task" || name=="stats" || name=="parallel" || name=="io" || name=="fs" ||
+        let protected = program.services && (name=="crypto" || name=="vault" ||
+                name=="postgres" || name=="mysql" || name=="mssql");
+        if protected || name=="task" || name=="stats" || name=="parallel" || name=="io" || name=="fs" ||
                 name=="net" || name=="http" || name=="hash" || name=="desktop" || name=="document" {
             parallel = true;
         }

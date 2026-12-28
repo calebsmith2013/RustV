@@ -25,7 +25,7 @@ COMMAND = """fn main() -> result<int> {
 """
 
 
-def check(kit, work):
+def check(kit, work, service=False):
     # Copy the four base libraries by name. Adding another search path to the
     # normal SDK must never hide a transitive dependency in this test.
     sdk = work / "kit"
@@ -61,6 +61,11 @@ def check(kit, work):
     blocked = {line for line in (ROOT / "bootstrap/standalone.api").read_text().splitlines()
                if line and not line.startswith("#")}
     assert {"desktop", "document", "encoding", "hash", "http", "net"} <= set(modules)
+    if service:
+        assert {"crypto", "mssql", "mysql", "postgres", "vault"} <= set(modules)
+        blocked.clear()
+    else:
+        assert "crypto" not in modules
     exports = []
     extra = {"audio", "parquet"}
     assert extra <= set(modules)
@@ -98,7 +103,25 @@ def check(kit, work):
         elif module in {"git", "mysql", "postgres", "lantern", "vault"}:
             assert not available, name
     assert "2 passed" in run(compiler, "test", ROOT / "tests/programs/network/standalone.rv").stdout
-    assert "3 passed" in run(compiler, "test", ROOT / "tests/programs/network/standalone_http.rv").stdout
+    if service:
+        import ssl
+        from http_component import fetch
+        assert sys.platform == "linux" and shutil.which("openssl")
+        # Verify an independent HTTPS peer before testing protected streams.
+        # The temporary CA belongs to this process and this kit alone.
+        folder = work / "certificates"
+        folder.mkdir(mode=0o700)
+        fetch(compiler, folder)
+        for stem in ("ca", "server"):
+            pem = (folder / (stem + ".pem")).read_text(encoding="ascii")
+            (folder / (stem + ".der")).write_bytes(ssl.PEM_cert_to_DER_cert(pem))
+        run("openssl", "pkcs8", "-topk8", "-nocrypt", "-outform", "DER",
+            "-in", folder / "server.key", "-out", folder / "server-pkcs8.der")
+        result = run(compiler, "test", ROOT / "tests/programs/network/service_tls.rv",
+                     env=dict(isolated, RUSTV_SERVICE_TEST=str(folder)))
+        assert "4 passed" in result.stdout, result
+    else:
+        assert "3 passed" in run(compiler, "test", ROOT / "tests/programs/network/standalone_http.rv").stdout
     run(compiler, "build", ROOT / "examples/web/print_quote.rv", "-o", app)
     assert run(app).stdout.splitlines() == [
         "300 cents", "No copies", "Split the order into batches of 1000 or fewer."
@@ -115,6 +138,11 @@ def check(kit, work):
     ]:
         source.write_text(f"use std net as sock; use std encoding as codec; use std http as web; use std hash as digest; "
                           f"fn main() -> result<unit> {{ let value = {expression}; ok(()) }}", encoding="utf-8")
+        if service:
+            assert visible[operation]
+            run(compiler, "check", source)
+            run(compiler, "check", "--fast", "--for", "installed", source)
+            continue
         assert not visible[operation]
         for flags in [(), ("--fast", "--for", "installed")]:
             issue = run(compiler, "check", *flags, source, status=1)
@@ -412,7 +440,9 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
     run(compiler, "build", source, "-o", app)
     assert run(app, status=7).stdout == "RUSTV\n"
 
-    for module in ("crypto", "mysql", "postgres", "git"):
+    for module in ("crypto", "mssql", "mysql", "postgres", "git", "lfs", "vault"):
+        if module in modules:
+            continue
         for body in ("", "spawn sleep(1);"):
             source.write_text(f"use std {module}; fn main() {{ {body} }}", encoding="utf-8")
             issue = run(compiler, "check", source, status=1)
@@ -422,4 +452,5 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="Standalone SDK ", dir=ROOT / "build") as folder:
-        check(Path(sys.argv[1]).resolve(), Path(folder))
+        assert sys.argv[2:] in ([], ["--service"])
+        check(Path(sys.argv[1]).resolve(), Path(folder), service=bool(sys.argv[2:]))

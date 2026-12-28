@@ -40,7 +40,7 @@ fn key(bool create) -> io::Result<[u8; 32]> {
             .map_err(|_| io::Error::other("invalid vault key")),
         err(e) if e.kind() == io::ErrorKind::NotFound && create => {
             let mut bytes = [0; 32];
-            aws_lc_rs::rand::fill(&mut bytes)
+            crate::crypto::fill(&mut bytes)
                 .map_err(|_| io::Error::other("random source unavailable"))?;
             let mut file = rustv_temp::NamedFile::new_in(&root)?;
             crate::io::write_buffer(&mut file, &bytes)?;

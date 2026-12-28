@@ -2,6 +2,10 @@
 
 Use `std crypto` for HMAC-SHA256 and HKDF-SHA256 in native programs, compiled WebAssembly and the playground. The RustV implementation uses the same SHA-256 as `encoding.sha256`. Native programs also have random bytes, AES-GCM and Ed25519 through AWS-LC. Data, keys, tags and signatures are byte strings. Use [`encoding`](encoding.md) to convert text and bytes. The native encryption and signing examples generate fresh keys.
 
+The [Linux service SDK](../toolchain.md#build-a-linux-service-sdk) uses system
+OpenSSL 3 for random bytes, AES-GCM and Ed25519. You can build native
+applications with the same API in the full SDK.
+
 ## Seal a message
 
 This program encrypts a score with a fresh key. It also authenticates the name of the save slot. Changing the slot name makes the check fail. The slot name stays separate from the encrypted bytes.

@@ -5,7 +5,8 @@ Choose a representation at the edge of your program. Keep raw data as [bytes](by
 [Synchronous modules](../embedded.md#scope) can use the UTF-8, UTF-16, integer, hexadecimal and Base64 conversions. Digests and authenticated decryption require other targets.
 
 The [standalone command SDK](../toolchain.md#build-a-standalone-command-sdk)
-also supports digests. Use the full SDK for `encoding.open_aes256_gcm`.
+also supports digests. Use the full SDK or the [Linux service SDK](../toolchain.md#build-a-linux-service-sdk)
+for `encoding.open_aes256_gcm`.
 
 ## Send text through a binary field
 
