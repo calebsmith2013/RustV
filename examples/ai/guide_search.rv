@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Index a small outdoor guide, then query it from a separate process.
+// Replace the word counts with a trained encoder for semantic retrieval.
+use std tensor as t;
+use std safetensors as safe;
+use std text;
+use std io;
+use std fs;
+
+// Keep the feature order identical when indexing and searching.
+fn vocabulary() -> list<text> {
+    ["forest","trail","coast","water","climb","museum","train","lake"]
+}
+
+// A term count is one coordinate. The caller supplies whitespace-delimited
+// words. The example intentionally leaves unrecognized words out.
+fn features(text description) -> result<t.Tensor> {
+    let vocabulary_words = vocabulary();
+    let mut counts = [for _ in vocabulary_words { 0f64 }];
+    let mut known = false;
+    for word in text.iter_words(text.lower(description)) {
+        for i,term in vocabulary_words {
+            if word==term { counts[i] += 1f64; known = true; }
+        }
+    }
+    if !known { return err("try one or more of "+text_join(vocabulary_words,", ")); }
+    t.create([list_len(counts)],counts)
+}
+
+// A shared identifier names two different places. The collection is part
+// of the key and restricts the candidate set before ranking.
+fn guide() -> result<t.VectorIndex> {
+    let mut items = list<t.Embedding>();
+    for (group,name,words) in [
+        ("walks","cedar","forest trail lake"),
+        ("walks","falls","trail water climb"),
+        ("walks","pier","coast water"),
+        ("visits","pier","museum coast train"),
+        ("visits","island","museum lake water"),
+        ("visits","canopy","forest trail")
+    ] {
+        push(items,t.Embedding(t.VectorKey(group,name),features(words)?));
+    }
+    t.index_vectors(t.vector_index(list_len(vocabulary()))?,items)
+}
+
+// Without arguments, run entirely in memory. An explicit export writes
+// a snapshot. Queries read the snapshot with a limit for this small demo.
+fn main() -> result<unit> {
+    let argv = args();
+    if list_len(argv)==2 && argv[0]==path("export") {
+        io.save_file(argv[1],safe.encode_index(guide()?)?)?;
+        print("Saved 6 places");
+        return ok(());
+    }
+    let mut index = t.vector_index(list_len(vocabulary()))?;
+    let mut words = "forest trail";
+    let mut group = some("walks");
+    if list_len(argv)==0 {
+        index = safe.decode_index(safe.encode_index(guide()?)?)?;
+    } else if (list_len(argv)==3 || list_len(argv)==4) && argv[0]==path("search") {
+        index = safe.decode_index(fs.read_regular_bounded(argv[1],1048576)?)?;
+        words = path_text(argv[2])?;
+        group = if list_len(argv)==4 { some(path_text(argv[3])?) } else { none() };
+    } else {
+        return err("use export FILE or search FILE WORDS [COLLECTION]");
+    }
+    let results = t.nearest(index,features(words)?,group,3)?;
+    for hit in results {
+        let label = hit.key;
+        print(f"{label.collection}/{label.id} {hit.cosine:.3}");
+    }
+    if list_len(results)==0 { print("No matching collection"); }
+    ok(())
+}

@@ -2,6 +2,39 @@
 
 Text prediction starts with a mapping from bytes to numbers. A [byte pair tokenizer](api/tokenizer.md) learns common pieces from representative samples. A model uses the resulting IDs to look up rows in a trainable matrix. Keep your training vocabulary with your weights. Rebuilding the vocabulary on the text you want to predict can change what a row means.
 
+## Search a local guide
+
+The [guide example](../examples/ai/guide_search.rv) turns a short description
+into eight word counts. These counts give each place a direction you can
+compare with a query. Start with a snapshot, then open it from a fresh process.
+
+```sh
+rustv build examples/ai/guide_search.rv -o guide
+./guide export trails.safetensors
+./guide search trails.safetensors "forest trail"
+./guide search trails.safetensors "forest trail" walks
+```
+
+Export replaces the named output. Searching with the collection `walks`
+excludes the matching museum visit. The results are ordered by cosine.
+
+```text
+walks/cedar 0.816
+walks/falls 0.408
+walks/pier 0.000
+```
+
+Try `"train coast"` in `visits`. The demo lowercases words, splits on
+whitespace and ignores unknown terms. A query with no known term has
+no direction, so the program reports the vocabulary. The file stores
+vectors and keys. The program supplies the meaning of each component.
+
+To search learned embeddings, use the same encoder, feature order and
+preprocessing for both documents and queries. Rebuild the index when
+you change the encoder. Equal widths alone cannot identify a model.
+See [how to update individual rows](api/tensor.md#search-local-embeddings)
+and [how to inspect the snapshot](api/safetensors.md#save-a-vector-index).
+
 ## Convert a file to token IDs
 
 The [tokens program](../examples/ai/tokens.rv) writes one unsigned little-endian 16-bit ID per token. The data file has no header. Keep the vocabulary beside it. This representation makes it easy to read a batch of IDs by index. It can be larger than the input.

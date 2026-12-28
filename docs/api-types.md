@@ -1363,6 +1363,22 @@ One [sparse coordinate](api/tensor.md#aggregate-sparse-features) with `int row`,
 
 A [compressed row matrix](api/tensor.md#aggregate-sparse-features) with positive dimensions and private row offsets, sorted column indices and finite nonzero values. `tensor.sparse_entries` returns its canonical coordinates.
 
+### `tensor.VectorKey`
+
+A document identity with `text collection` and `text id`. Ordered by collection and then ID.
+
+### `tensor.Embedding`
+
+A `tensor.VectorKey key` paired with the original rank-one `tensor.Tensor vector`.
+
+### `tensor.Neighbor`
+
+One [search match](api/tensor.md#search-local-embeddings) with `tensor.VectorKey key` and `f64 cosine`.
+
+### `tensor.VectorIndex`
+
+A fixed-width set of keyed vectors and their unit directions. Inspect it with `tensor.vector_shape` and [save the original rows](api/safetensors.md#save-a-vector-index).
+
 ### `tensor.Quantized`
 
 A [packed matrix](api/tensor.md#store-weights-in-four-or-eight-bits) with one scale per group of columns. Use `tensor.quantized_shape` for the original dimensions and `tensor.quantized_codes` and `tensor.quantized_scales` for the stored values.

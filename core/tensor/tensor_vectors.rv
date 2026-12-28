@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exact cosine search for local embeddings. Keep application identifiers
+// distinct across collections and preserve the original vectors for export.
+use std math;
+use std text;
+
+// Names compare by collection first and by document ID second.
+eq struct VectorKey(text collection, text id);
+// The input and export format for a single document.
+eq struct Embedding(VectorKey key, Tensor vector);
+// A search result carries its stable key and a score in [-1, 1].
+eq struct Neighbor(VectorKey key, f64 cosine);
+// Cache directions so a query only needs one normalization, even after edits.
+eq struct _Direction(Tensor original, list<f64> unit);
+// Only the operations below construct a searchable set of finite, nonzero rows.
+eq struct VectorIndex(private int width, private map<(text,text),_Direction> rows);
+
+// Reserve a single embedding width for the lifetime of this index.
+fn vector_index(int width) -> result<VectorIndex> {
+    if width==0 || width>65536 { return err("embedding width outside 1..65536"); }
+    ok(VectorIndex(width,map<(text,text),_Direction>()))
+}
+
+// Report the number of indexed rows and the number of features per row.
+fn vector_shape(VectorIndex index) -> (int,int) { (map_len(index.rows),index.width) }
+
+// Use a tuple as the ordered map key on both native and browser targets.
+// A delimiter in either identifier is ordinary text.
+fn _vector_pair(VectorKey key) -> (text,text) { (key.collection,key.id) }
+
+// Bound the UTF-8 storage used for both identifiers and collection filters.
+fn _vector_name(text name) -> bool { name!="" && text.byte_len(name)<=255 }
+
+// Scale before squaring to handle very large numbers and subnormals.
+// No nonzero direction can disappear because at least one scaled value is ±1.
+fn _unit_vector(Tensor vector, int width) -> result<list<f64>> {
+    if vector.dims!=[width] { return err("expected one vector of the index width"); }
+    let mut peak = 0f64;
+    for value in vector.values { peak = math.max64(peak,math.abs64(value)); }
+    if peak==0f64 { return err("zero vector has no cosine direction"); }
+    let mut total = 0f64;
+    for value in vector.values {
+        let v = value / peak;
+        total += v * v;
+    }
+    let norm = math.sqrt64(total);
+    ok([for value in vector.values { (value / peak) / norm }])
+}
+
+// Insert or replace a batch. Reject repeated keys within the same batch.
+// On failure the caller's index, including rows replaced earlier, stays intact.
+fn index_vectors(mut VectorIndex index, list<Embedding> items) -> result<VectorIndex> {
+    if list_len(items)>65536 || list_len(items)>16777216/index.width {
+        return err("too many embeddings in one batch");
+    }
+    let mut seen = set<(text,text)>();
+    for item in items {
+        let key = item.key;
+        if !_vector_name(key.collection) || !_vector_name(key.id) {
+            return err("embedding names must contain 1..255 UTF-8 bytes");
+        }
+        let pair = _vector_pair(key);
+        if set_contains(seen,pair) { return err("duplicate embedding key"); }
+        set_insert(seen,pair);
+        if !map_contains(index.rows,pair) {
+            let count = map_len(index.rows)+1;
+            if count>65536 || count>16777216/index.width { return err("embedding index is full"); }
+        }
+        let unit = _unit_vector(item.vector,index.width)?;
+        put(index.rows,pair,_Direction(item.vector,unit));
+    }
+    ok(index)
+}
+
+// Delete an exact batch. A missing or repeated key rejects the entire change.
+fn remove_vectors(mut VectorIndex index, list<VectorKey> keys) -> result<VectorIndex> {
+    if list_len(keys)>map_len(index.rows) { return err("unknown embedding key"); }
+    for key in keys {
+        if is_none(map_take(index.rows,_vector_pair(key))) { return err("unknown embedding key"); }
+    }
+    ok(index)
+}
+
+// Look up the original vector without changing its length or components.
+fn find_vector(VectorIndex index, VectorKey key) -> option<Tensor> {
+    let some(row) = map_get(index.rows,_vector_pair(key)) else { return none(); };
+    some(row.original)
+}
+
+// Export in stable key order, independently of insertion order.
+fn embeddings(VectorIndex index) -> list<Embedding> {
+    let mut items = list<Embedding>();
+    for pair,row in index.rows {
+        let (collection,id) = pair;
+        push(items,Embedding(VectorKey(collection,id),row.original));
+    }
+    items
+}
+
+// Accumulate a dot product with compensation for cancellation. Clamp final
+// roundoff at the unit sphere so results can safely be passed to acos.
+fn _vector_score(list<f64> left, list<f64> right) -> f64 {
+    let mut sum = 0f64;
+    let mut correction = 0f64;
+    for i,component in left {
+        let term = component * right[i];
+        let next = sum + term;
+        if math.abs64(sum)>=math.abs64(term) { correction += (sum-next)+term; }
+        else { correction += (term-next)+sum; }
+        sum = next;
+    }
+    math.max64(-1f64, math.min64(1f64, sum+correction))
+}
+
+// A larger cosine wins. Identical scores prefer the smaller key.
+fn _nearer(Neighbor a, Neighbor b) -> bool {
+    a.cosine>b.cosine || a.cosine==b.cosine && _vector_pair(a.key)<_vector_pair(b.key)
+}
+
+// Keep the weakest retained match at the root. Repair only the occupied
+// prefix when sorting the final matches into descending order in place.
+fn _sink_neighbor(mut list<Neighbor> heap, int end) -> list<Neighbor> {
+    let mut pos = 0;
+    while pos*2+1<end {
+        let mut child = pos*2+1;
+        if child+1<end && _nearer(heap[child],heap[child+1]) { child += 1; }
+        if !_nearer(heap[pos],heap[child]) { break; }
+        list_swap(heap,pos,child);
+        pos = child;
+    }
+    heap
+}
+
+// Score every eligible vector. Apply the collection filter before top-k
+// selection so unrelated rows can never crowd a match out of the result.
+fn nearest(VectorIndex index, Tensor query, option<text> collection, int limit)
+        -> result<list<Neighbor>> {
+    if limit==0 || limit>4096 { return err("neighbor limit outside 1..4096"); }
+    if let some(name) = collection {
+        if !_vector_name(name) { return err("invalid embedding collection"); }
+    }
+    let direction = _unit_vector(query,index.width)?;
+    let mut heap = list<Neighbor>();
+    for pair,row in index.rows {
+        let (group,id) = pair;
+        if let some(name) = collection {
+            if group!=name { continue; }
+        }
+        let found = Neighbor(VectorKey(group,id),_vector_score(direction,row.unit));
+        let mut pos = list_len(heap);
+        if pos<limit {
+            push(heap,found);
+            while pos>0 {
+                let parent = (pos-1)/2;
+                if !_nearer(heap[parent],heap[pos]) { break; }
+                list_swap(heap,parent,pos);
+                pos = parent;
+            }
+        } else if _nearer(found,heap[0]) {
+            heap[0] = found;
+            heap = _sink_neighbor(heap,limit);
+        }
+    }
+    let mut end = list_len(heap);
+    while end>1 {
+        end -= 1;
+        list_swap(heap,0,end);
+        heap = _sink_neighbor(heap,end);
+    }
+    ok(heap)
+}

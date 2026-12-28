@@ -518,6 +518,7 @@ fn compile_imports(
                 inputs.push((Path::new("core/tensor/tensor_views.rv"), include_str!("../core/tensor/tensor_views.rv")));
                 inputs.push((Path::new("core/tensor/tensor_sparse.rv"), include_str!("../core/tensor/tensor_sparse.rv")));
                 inputs.push((Path::new("core/tensor/tensor_attention.rv"), include_str!("../core/tensor/tensor_attention.rv")));
+                inputs.push((Path::new("core/tensor/tensor_vectors.rv"), include_str!("../core/tensor/tensor_vectors.rv")));
             }
             if name == "autodiff" {
                 inputs.push((Path::new("core/tensor/autodiff_ops.rv"), include_str!("../core/tensor/autodiff_ops.rv")));

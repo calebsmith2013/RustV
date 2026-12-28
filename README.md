@@ -278,6 +278,7 @@ These applications use the compiler and libraries on `main`. Build them from the
 | [Waypoint and Carry](docs/web-forms.md#resume-with-waypoint-and-carry) | Pause a file transfer, restart the server and resume from its last committed byte. |
 | [Fieldbook](docs/web-forms.md) | Plot sensor readings from several CSV files, validate uploads and resume an event feed in a local RustV server. |
 | [Horizon Press](examples/web/horizon_press.rv) | Run `build/rustv1 run examples/web/horizon_press.rv` with the full SDK, then open the printed address to design a landscape and download its PNG. |
+| [Local vector search](docs/api/tensor.md#search-local-embeddings) | [Rank places](docs/text-models.md#search-a-local-guide), filter by collection and reopen a saved index without a database service. |
 | [Causal transformers](docs/api/transformer.md) | [Train a flag predictor](docs/text-models.md#try-a-trained-model), inspect probabilities in Lantern and [compare compressed checkpoints](docs/text-models.md#compare-weight-formats). |
 | [Byte pair tokenizer](docs/api/tokenizer.md) | Train a vocabulary and [convert files](examples/ai/tokens.rv) to 16-bit token IDs and back. |
 | [Sprite sheets](docs/api/atlas.md) | Cut artwork, pack a texture and [draw trimmed animation frames](docs/lantern.md#draw-a-trimmed-frame). |

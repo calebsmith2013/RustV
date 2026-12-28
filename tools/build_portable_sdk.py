@@ -228,6 +228,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             sources.append(ROOT / "core/tensor/tensor_views.rv")
             sources.append(ROOT / "core/tensor/tensor_sparse.rv")
             sources.append(ROOT / "core/tensor/tensor_attention.rv")
+            sources.append(ROOT / "core/tensor/tensor_vectors.rv")
         if name == "autodiff":
             sources.append(ROOT / "core/tensor/autodiff_ops.rv")
             sources.append(ROOT / "core/tensor/autodiff_recurrent.rv")

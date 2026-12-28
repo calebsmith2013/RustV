@@ -61,9 +61,9 @@ An operation can move from a Rust crate into RustV without changing how an appli
 | [`syntax`](api/syntax.md) | [Parse source code](#source-syntax-trees), find nodes by grammar kind and read fields such as a function's name. |
 | [`numeric`](api/numeric.md) | Calculate with complex numbers and polynomials and integrate sampled functions at double precision. |
 | [`autodiff`](api/autodiff.md) | Differentiate tensor graphs, continue [GRU and LSTM streams](api/autodiff.md#carry-state-across-a-stream), train with clipped Adam updates and resume an [image classifier](learning.md). |
-| [`safetensors`](api/safetensors.md) | Inspect a model directory, exchange weights in four floating-point formats and decode one batch of rows. |
+| [`safetensors`](api/safetensors.md) | Exchange weights in four floating-point formats, decode a batch of rows or [save a vector index](api/safetensors.md#save-a-vector-index). |
 | [`neural`](api/neural.md) | Train and save dense networks with backpropagation and Adam. Fit scalers, evaluate predictions and resume checkpoints. |
-| [`tensor`](api/tensor.md) | Reshape dense data, broadcast arithmetic, reduce axes, pack weights and compute batched products, image filters and scaled dot-product attention. |
+| [`tensor`](api/tensor.md) | Reshape dense data, [rank embeddings](api/tensor.md#search-local-embeddings), pack weights and compute batched products, image filters and scaled dot-product attention. |
 | [`vision`](api/vision.md) | Prepare image tensors, remap masks, find connected regions and compare predicted boxes. |
 | [`tokenizer`](api/tokenizer.md) | Train and save a byte pair vocabulary, map tokens to byte ranges and decode UTF-8 incrementally. |
 | [`transformer`](api/transformer.md) | Train small causal decoders, compress their weights and continue generation with a reusable cache. |

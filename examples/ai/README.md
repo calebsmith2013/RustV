@@ -1,5 +1,9 @@
 # Models and inference
 
+Run `rustv run examples/ai/guide_search.rv` to [rank places](guide_search.rv)
+using word counts and cosine similarity. [Save the guide and reopen it](../../docs/text-models.md#search-a-local-guide)
+in a new process, or supply your own vectors to the same index.
+
 Run `rustv run examples/ai/dispatch.rv` to train a [parcel sorter](dispatch.rv)
 on two short routes. Both requests [share the first three words](../../docs/api/transformer.md#share-a-prompt-between-requests).
 The example checks every score against a separate decoder and reuses a

@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std tensor as t;
+use std safetensors as safe;
+use std bytes as buf;
+use std math;
+use std test;
+use std text;
+
+// In increasing angle from the positive x axis. Sorting the integer
+// positions gives an independent ranking without a heap or a normalization.
+fn compass(int n) -> (f64,f64) {
+    [(1f64,0f64),(2f64,1f64),(1f64,1f64),(1f64,2f64),(0f64,1f64),
+     (-1f64,2f64),(-1f64,1f64),(-2f64,1f64),(-1f64,0f64)][n]
+}
+
+// Compare all matches and a collection-restricted prefix with a full sort.
+fn check_neighbors(t.VectorIndex index, map<(text,text),int> expected, int limit) -> result<unit> {
+    let query = t.create([2],[17f64,0f64])?;
+    for filter in [none(),some("city"),some("park"),some("absent")] {
+        let mut order = list<(int,text,text)>();
+        for key,angle in expected {
+            let (group,id) = key;
+            if is_none(filter) || filter==some(group) { push(order,(angle,group,id)); }
+        }
+        list_sort(order);
+        let near = t.nearest(index,query,filter,limit)?;
+        test.equal(list_len(near),if list_len(order)<limit { list_len(order) } else { limit });
+        for i,hit in near {
+            let (angle,group,id) = order[i];
+            let (x,y) = compass(angle);
+            test.equal(hit.key,t.VectorKey(group,id));
+            test.close64(hit.cosine,x/math.sqrt64(x*x+y*y),1e-13f64);
+        }
+    }
+    ok(())
+}
+
+// Ties cross both collection and batch boundaries. Keep one snapshot live
+// while replacing and deleting rows in the next version.
+fn test_vector_ranking() -> result<unit> {
+    trials(|n| {
+        let count = 2 + draw(n,0)%39;
+        let mut items = list<t.Embedding>();
+        let mut expected = map<(text,text),int>();
+        for i in 0..count {
+            let group = if i%2==0 { "park" } else { "city" };
+            let key = t.VectorKey(group,"doc"+int_text((count-1-i)/2));
+            let angle = draw(n,1+i)%9;
+            let (x,y) = compass(angle);
+            let scale = math.real(1 << (i%4));
+            push(items,t.Embedding(key,t.create([2],[x*scale,y*scale])?));
+            put(expected,(key.collection,key.id),angle);
+        }
+        let first = t.index_vectors(t.vector_index(2)?,items)?;
+        let limit = 1+n%(count+3);
+        check_neighbors(first,expected,limit)?;
+        let initial = expected;
+        let key = items[0].key;
+        let newer = t.create([2],[-7f64,0f64])?;
+        let replaced = t.index_vectors(first,[t.Embedding(key,newer)])?;
+        put(expected,(key.collection,key.id),8);
+        test.equal(t.find_vector(replaced,key),some(newer));
+        test.equal(t.find_vector(first,key),some(items[0].vector));
+        let removed = items[1].key;
+        let edited = t.remove_vectors(replaced,[removed])?;
+        map_take(expected,(removed.collection,removed.id));
+        test.equal(t.find_vector(edited,removed),none());
+        test.equal(t.vector_shape(edited),(count-1,2));
+        check_neighbors(edited,expected,limit)?;
+        let saved = safe.encode_index(edited)?;
+        let restored = safe.decode_index(saved)?;
+        test.equal(t.embeddings(restored),t.embeddings(edited));
+        check_neighbors(restored,expected,limit)?;
+        check_neighbors(first,initial,limit)
+    })
+}
+
+// A failed batch must keep every previous value. Limits include both
+// endpoints of the supported width and each identifier's byte budget.
+fn test_vector_limits() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%12;
+        let empty = t.vector_index(width)?;
+        let good = t.filled([width],1f64)?;
+        let key = t.VectorKey("河","entry"+int_text(n));
+        let item = t.Embedding(key,good);
+        let index = t.index_vectors(empty,[item])?;
+        let second = t.VectorKey("河","other");
+        let next = t.Embedding(second,good);
+        test.expect(is_err(t.index_vectors(index,[next,next])),"repeated key");
+        test.expect(is_err(t.remove_vectors(index,[key,second])),"unknown key");
+        let both = t.index_vectors(index,[next])?;
+        test.expect(is_err(t.remove_vectors(both,[key,key])),"repeated deletion");
+        test.expect(is_err(t.remove_vectors(both,[key,t.VectorKey("none","absent")])),"partial deletion");
+        test.equal(t.find_vector(both,key),some(good));
+        test.equal(t.vector_shape(t.remove_vectors(both,[key,second])?),(0,width));
+        for bad in [t.filled([width],0f64)?,t.filled([width+1],1f64)?,t.filled([1,width],1f64)?] {
+            test.expect(is_err(t.index_vectors(index,[next,t.Embedding(key,bad)])),"invalid stored vector");
+            test.expect(is_err(t.nearest(empty,bad,none(),1)),"invalid empty query");
+        }
+        let full = text.repeat("河",85);
+        let valid = t.VectorKey(full,full);
+        let names = t.index_vectors(empty,[t.Embedding(valid,good)])?;
+        test.equal(t.nearest(names,good,some(full),4096)?[0].key,valid);
+        for label in ["",full+"x"] {
+            for invalid in [t.VectorKey(label,"id"),t.VectorKey("set",label)] {
+                test.expect(is_err(t.index_vectors(index,[t.Embedding(invalid,good)])),"name length");
+            }
+            test.expect(is_err(t.nearest(index,good,some(label),1)),"filter length");
+        }
+        for size in [0,65537+n%76,MAX_INT] {
+            test.expect(is_err(t.vector_index(size)),"width");
+            test.expect(is_err(t.nearest(index,good,none(),size)),"limit");
+        }
+        test.expect(is_err(t.nearest(index,good,none(),4097)),"neighbor cap");
+        let wide = t.vector_index(65536)?;
+        test.expect(is_err(t.index_vectors(wide,[item;257])),"batch exceeds element budget");
+        test.equal(t.embeddings(index),[item]);
+        ok(())
+    })
+}
+
+// Preserve orientation and raw magnitudes at the extremes of finite f64.
+fn test_vector_scales() -> result<unit> {
+    trials(|n| {
+        let small = math.from_bits64(1+n%1024);
+        let large = math.from_bits64(0x7fefffffffffffff-n%1024);
+        let axis = t.create([2],[small,0f64])?;
+        let mut items = list<t.Embedding>();
+        for i,pair in [[large,0f64],[small,small],[0f64,large],[-small,0f64]] {
+            push(items,t.Embedding(t.VectorKey("角",int_text(i)),t.create([2],pair)?));
+        }
+        let index = t.index_vectors(t.vector_index(2)?,items)?;
+        let reply = t.nearest(index,axis,none(),4)?;
+        test.equal(list_len(reply),4);
+        let scores = [1f64,1f64/math.sqrt64(2f64),0f64,-1f64];
+        for i,hit in reply {
+            test.equal(hit.key,items[i].key);
+            test.close64(hit.cosine,scores[i],1e-14f64);
+        }
+        let file = safe.encode_index(index)?;
+        let loaded = safe.decode_index(file)?;
+        test.equal(t.embeddings(loaded),items);
+        list_reverse(items);
+        test.equal(safe.encode_index(t.index_vectors(t.vector_index(2)?,items)?)?,file);
+        let dense = safe.read(safe.parse(file)?,"vectors")?;
+        test.equal(t.shape(dense),[4,2]);
+        test.equal(math.bits64(t.data(dense)[0]),math.bits64(large));
+        test.equal(math.bits64(t.data(dense)[2]),math.bits64(small));
+        ok(())
+    })
+}
+
+// Assemble independent SafeTensors inputs so the writer and reader cannot
+// hide the same layout error from each other.
+fn index_fixture(list<int> dims, bytes keys, bytes values, text format) -> result<bytes> {
+    let matrix = safe.Source("vectors","F64",dims,values);
+    let ids = safe.Source("keys","U8",[buf.len(keys)],keys);
+    safe.build([ids,matrix],map["format"=>format])
+}
+
+// Validate length prefixes, exact shape, row order and the version tag at
+// the on-disk boundary, including very large widths on zero-height inputs.
+fn test_vector_archives() -> result<unit> {
+    trials(|n| {
+        let version = "rustv-vector-index/1";
+        let width = 1+n%65536;
+        let empty = index_fixture([0,width],b"",b"",version)?;
+        let fresh = safe.decode_index(empty)?;
+        test.equal(t.vector_shape(fresh),(0,width));
+        test.equal(safe.encode_index(fresh)?,empty);
+        let key = b"\x01\x01ab";
+        let other = b"\x01\x01ac";
+        let one = hex"000000000000f03f";
+        let two = buf.concat(one,one);
+        let valid = index_fixture([2,1],buf.concat(key,other),two,version)?;
+        let items = t.embeddings(safe.decode_index(valid)?);
+        test.equal(items[0].key,t.VectorKey("a","b"));
+        test.equal(items[1].key,t.VectorKey("a","c"));
+        test.equal(t.data(items[0].vector),[1f64]);
+        let cut = draw(n,0)%buf.len(valid);
+        test.expect(is_err(safe.decode_index(valid[..cut])),"truncated archive");
+        for keys in [buf.concat(key,key),buf.concat(other,key),key,buf.concat(key,b"\x01\x09bc"),
+                     buf.concat(key,hex"0101ff80"),buf.concat(key,b"\x00\x02bc"),
+                     buf.concat(key,b"\x02\x00bc"),buf.join([key,other,b"x"],b"")] {
+            let malformed = index_fixture([2,1],keys,two,version)?;
+            test.expect(is_err(safe.decode_index(malformed)),"malformed key table");
+        }
+        for dims in [[0,0],[0,65537],[65537,0]] {
+            test.expect(is_err(safe.decode_index(index_fixture(dims,b"",b"",version)?)),"empty shape");
+        }
+        let bad_tag = index_fixture([1,1],key,one,version+int_text(n))?;
+        test.expect(is_err(safe.decode_index(bad_tag)),"changed format");
+        test.expect(is_err(safe.decode_index(index_fixture([1],key,one,version)?)),"wrong matrix rank");
+        for value in [hex"0000000000000000",hex"000000000000f07f",hex"000000000000f87f"] {
+            test.expect(is_err(safe.decode_index(index_fixture([1,1],key,value,version)?)),"bad direction");
+        }
+        let info = map["format"=>version];
+        let ids = safe.Source("keys","U8",[4],key);
+        let wrong = safe.Source("vectors","F32",[1,2],one);
+        test.expect(is_err(safe.decode_index(safe.build([wrong,ids],info)?)),"wrong dtype");
+        test.expect(is_err(safe.decode_index(safe.build([ids],info)?)),"missing matrix");
+        ok(())
+    })
+}

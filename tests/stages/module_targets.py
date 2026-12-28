@@ -39,7 +39,7 @@ PARTS = {
     "safetensors": ("json_literal",),
     "sensors": ("sensors_trace",),
     "stats": ("stats_series",),
-    "tensor": ("tensor_quantized", "tensor_spatial", "tensor_views", "tensor_sparse", "tensor_attention"),
+    "tensor": ("tensor_quantized", "tensor_spatial", "tensor_views", "tensor_sparse", "tensor_attention", "tensor_vectors"),
     "transformer": ("transformer_lora", "transformer_batch"),
     "tracing": ("json_string",),
     "text": ("byte_search", "text_case", "text_views", "text_segments", "text_ranges", "text_storage",

@@ -4,6 +4,11 @@ Look up the import in [the API index](../../../docs/api/README.md)
 and find its suite with `python3 tools/contracts.py --list`. A large
 module can have several suites for distinct protocols or input types.
 
+Run `python3 tools/contracts.py stdlib.tensor_vectors --stage 2` for
+[local vector search](tensor_vectors.rv). Compare the ranked prefix with
+an independent sort after each edit, then load valid and malformed
+SafeTensors archives assembled separately from the index writer.
+
 Run [finite.rv](finite.rv) to check every input within eight declared
 domains, including all ordered pairs of bytes, six-sample encoder traces,
 sparse flash updates, permuted tensor coordinates and Unicode carets. The [verification guide](../../../docs/contract-tests.md#verify-exhaustive-checks)

@@ -3011,7 +3011,9 @@ call	result.zip_with	FPSWB	-
 call	rust_result	F----	-
 call	safetensors.Source	FPSWB	-
 call	safetensors.build	FPSWB	-
+call	safetensors.decode_index	FPSWB	-
 call	safetensors.encode	FPSWB	-
+call	safetensors.encode_index	FPSWB	-
 call	safetensors.entries	FPSWB	-
 call	safetensors.metadata	FPSWB	-
 call	safetensors.parse	FPSWB	-
@@ -3402,7 +3404,10 @@ call	temp_space.directory_path	FP---	package
 call	temp_space.file	FP---	package
 call	temp_space.file_path	FP---	package
 call	tensor.Conv2d	FPSWB	-
+call	tensor.Embedding	FPSWB	-
 call	tensor.Entry	FPSWB	-
+call	tensor.Neighbor	FPSWB	-
+call	tensor.VectorKey	FPSWB	-
 call	tensor.add	FPSWB	-
 call	tensor.affine_grid2d	FPSWB	-
 call	tensor.affine_grid2d_backward	FPSWB	-
@@ -3421,12 +3426,15 @@ call	tensor.depthwise2d	FPSWB	-
 call	tensor.dequantize	FPSWB	-
 call	tensor.divide	FPSWB	-
 call	tensor.embedding	FPSWB	-
+call	tensor.embeddings	FPSWB	-
 call	tensor.filled	FPSWB	-
+call	tensor.find_vector	FPSWB	-
 call	tensor.from_quantized	FPSWB	-
 call	tensor.from_rows	FPSWB	-
 call	tensor.gather	FPSWB	-
 call	tensor.grid_sample2d	FPSWB	-
 call	tensor.grid_sample2d_backward	FPSWB	-
+call	tensor.index_vectors	FPSWB	-
 call	tensor.indices	FPSWB	-
 call	tensor.layer_norm	FPSWB	-
 call	tensor.log_softmax	FPSWB	-
@@ -3438,6 +3446,7 @@ call	tensor.max_pool2d	FPSWB	-
 call	tensor.maximum	FPSWB	-
 call	tensor.mean	FPSWB	-
 call	tensor.multiply	FPSWB	-
+call	tensor.nearest	FPSWB	-
 call	tensor.nonzeros	FPSWB	-
 call	tensor.paged_attention	FPSWB	-
 call	tensor.permute	FPSWB	-
@@ -3452,6 +3461,7 @@ call	tensor.quantized_rows	FPSWB	-
 call	tensor.quantized_scales	FPSWB	-
 call	tensor.quantized_shape	FPSWB	-
 call	tensor.rank	FPSWB	-
+call	tensor.remove_vectors	FPSWB	-
 call	tensor.reshape	FPSWB	-
 call	tensor.sample	FPSWB	-
 call	tensor.shape	FPSWB	-
@@ -3473,6 +3483,8 @@ call	tensor.sparse_weights	FPSWB	-
 call	tensor.subtract	FPSWB	-
 call	tensor.sum	FPSWB	-
 call	tensor.top_k	FPSWB	-
+call	tensor.vector_index	FPSWB	-
+call	tensor.vector_shape	FPSWB	-
 call	tensor.view	FPSWB	-
 call	tensor.view_at	FPSWB	-
 call	tensor.view_backward	FPSWB	-

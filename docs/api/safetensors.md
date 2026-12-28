@@ -105,3 +105,58 @@ Decode a nonempty half-open range `[start, end)` on the first axis. The leading 
 ### `safetensors.tensors`
 
 Read every entry into one map. Each entry must be convertible and the total is limited to 33,554,432 elements.
+
+## Save a vector index
+
+Store the bytes in a file or application database. On load, the vectors
+recover their original magnitudes and the index recomputes the directions
+for [cosine search](tensor.md#search-local-embeddings).
+
+```rustv playground
+use std tensor as t;
+use std safetensors as safe;
+
+fn main() -> result<unit> {
+    let east = t.create([2],[3f64,0f64])?;
+    let north = t.create([2],[0f64,4f64])?;
+    let west = t.create([2],[-1f64,0f64])?;
+    let point = t.VectorKey("trail","bridge");
+    let index = t.index_vectors(t.vector_index(2)?,[
+        t.Embedding(t.VectorKey("town","station"),east),
+        t.Embedding(t.VectorKey("trail","falls"),west),
+        t.Embedding(point,north)
+    ])?;
+    let saved = safe.encode_index(index)?;
+    let restored = safe.decode_index(saved)?;
+    let hits = t.nearest(restored,east,some("trail"),2)?;
+    print(hits[0].key.id);
+    print(hits[1].key.id);
+    let edited = t.remove_vectors(restored,[point])?;
+    let (rows,width) = t.vector_shape(edited);
+    print(f"{rows} by {width}");
+    ok(())
+}
+```
+
+```text
+bridge
+falls
+2 by 2
+```
+
+### `safetensors.encode_index`
+
+Write a deterministic SafeTensors snapshot tagged with the metadata
+field `format` set to `rustv-vector-index/1`. The `vectors` entry is an
+`F64` matrix with shape `[rows, width]` in ascending key order. Empty
+indexes use zero rows. The one-dimensional `U8` entry `keys` stores
+two unsigned bytes per row giving the collection and ID byte lengths,
+then their UTF-8 bytes in that order.
+
+### `safetensors.decode_index`
+
+Read the complete snapshot and rebuild the index. The reader checks the
+format, entry count, shapes, byte lengths, UTF-8 and strict key ordering.
+Rows must fit the [index limits](tensor.md#search-local-embeddings) and have a
+finite, nonzero direction. A truncated file, an extra key or an invalid
+row fails the whole load.

@@ -383,6 +383,7 @@ def rustv_sources():
     yield "tensor", ROOT / "core/tensor/tensor_views.rv"
     yield "tensor", ROOT / "core/tensor/tensor_sparse.rv"
     yield "tensor", ROOT / "core/tensor/tensor_attention.rv"
+    yield "tensor", ROOT / "core/tensor/tensor_vectors.rv"
     yield "ui", ROOT / "core/ui/ui_view.rv"
     yield "ui", ROOT / "core/ui/ui_overlay.rv"
     yield "ui", ROOT / "core/ui/ui_canvas.rv"

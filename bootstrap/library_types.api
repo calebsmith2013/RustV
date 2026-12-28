@@ -612,10 +612,14 @@ task	Slot	T
 temp_space	Directory	-
 temp_space	File	-
 tensor	Conv2d	-	eq
+tensor	Embedding	-	eq
 tensor	Entry	-	eq
+tensor	Neighbor	-	eq
 tensor	Quantized	-	eq
 tensor	Sparse	-	eq
 tensor	Tensor	-	eq
+tensor	VectorIndex	-	eq
+tensor	VectorKey	-	eq
 tensor	View	-	eq
 terminal	Colors	-	none
 terminal	Size	-	none

@@ -330,7 +330,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/net.rs build/net-stage2.rs
 	build/rustv2 emit-module --sdk-module neural core/neural/neural.rv -o build/neural-stage2.rs
 	cmp build/neural.rs build/neural-stage2.rs
-	build/rustv2 emit-module --sdk-module tensor core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv core/tensor/tensor_views.rv core/tensor/tensor_sparse.rv core/tensor/tensor_attention.rv -o build/tensor-stage2.rs
+	build/rustv2 emit-module --sdk-module tensor core/tensor/tensor.rv core/tensor/tensor_quantized.rv core/tensor/tensor_spatial.rv core/tensor/tensor_views.rv core/tensor/tensor_sparse.rv core/tensor/tensor_attention.rv core/tensor/tensor_vectors.rv -o build/tensor-stage2.rs
 	cmp build/tensor.rs build/tensor-stage2.rs
 	build/rustv2 emit-module --sdk-module numeric core/numeric/numeric.rv -o build/numeric-stage2.rs
 	cmp build/numeric.rs build/numeric-stage2.rs

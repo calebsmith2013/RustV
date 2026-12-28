@@ -2602,7 +2602,9 @@ args	result.zip_with	left	right	combine
 args	rust_result	value
 args	safetensors.Source	name	dtype	shape	data
 args	safetensors.build	sources	attributes
+args	safetensors.decode_index	file
 args	safetensors.encode	values	dtype	attributes
+args	safetensors.encode_index	index
 args	safetensors.entries	archive
 args	safetensors.metadata	archive
 args	safetensors.parse	file
@@ -2993,7 +2995,10 @@ args	temp_space.directory_path	directory
 args	temp_space.file
 args	temp_space.file_path	file
 args	tensor.Conv2d	stride_y	stride_x	dilation_y	dilation_x	top	bottom	left	right	groups
+args	tensor.Embedding	key	vector
 args	tensor.Entry	row	column	value
+args	tensor.Neighbor	key	cosine
+args	tensor.VectorKey	collection	id
 args	tensor.add	a	b
 args	tensor.affine_grid2d	transforms	height	width	align_corners
 args	tensor.affine_grid2d_backward	upstream	align_corners
@@ -3012,12 +3017,15 @@ args	tensor.depthwise2d	x	filters	stride	padding
 args	tensor.dequantize	matrix
 args	tensor.divide	a	b
 args	tensor.embedding	table	ids
+args	tensor.embeddings	index
 args	tensor.filled	dims	value
+args	tensor.find_vector	index	key
 args	tensor.from_quantized	codes	scales	columns	bits	group
 args	tensor.from_rows	rows
 args	tensor.gather	x	axis	indices
 args	tensor.grid_sample2d	x	grid	align_corners	border
 args	tensor.grid_sample2d_backward	x	grid	upstream	align_corners	border
+args	tensor.index_vectors	index	items
 args	tensor.indices	dims	ids
 args	tensor.layer_norm	x	epsilon
 args	tensor.log_softmax	x	axis
@@ -3029,6 +3037,7 @@ args	tensor.max_pool2d	x	window	stride
 args	tensor.maximum	x	axis
 args	tensor.mean	x	axis
 args	tensor.multiply	a	b
+args	tensor.nearest	index	query	collection	limit
 args	tensor.nonzeros	matrix
 args	tensor.paged_attention	query	keys	values	causal
 args	tensor.permute	x	axes
@@ -3043,6 +3052,7 @@ args	tensor.quantized_rows	matrix	rows
 args	tensor.quantized_scales	matrix
 args	tensor.quantized_shape	matrix
 args	tensor.rank	x
+args	tensor.remove_vectors	index	keys
 args	tensor.reshape	x	dims
 args	tensor.sample	logits	k	p	temperature	draws
 args	tensor.shape	x
@@ -3064,6 +3074,8 @@ args	tensor.sparse_weights	pattern
 args	tensor.subtract	a	b
 args	tensor.sum	x	axis
 args	tensor.top_k	x	k
+args	tensor.vector_index	width
+args	tensor.vector_shape	index
 args	tensor.view	source
 args	tensor.view_at	window	indices
 args	tensor.view_backward	window	upstream	max_bytes

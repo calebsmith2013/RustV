@@ -402,3 +402,72 @@ fn encode(map<text, tensor.Tensor> values, text dtype, map<text, text> attribute
     for name, item in values { push(sources, source(name, item, dtype)?); }
     build(sources, attributes)
 }
+
+// Keep vectors as a conventional F64 matrix. Each key in the U8 sidecar
+// starts with two byte lengths, followed by the collection and document ID.
+// A zero-height shape preserves the width of an empty index.
+fn encode_index(tensor.VectorIndex index) -> result<bytes> {
+    let (rows,width) = tensor.vector_shape(index);
+    let mut names = list<bytes>();
+    let mut data = list<bytes>();
+    for item in tensor.embeddings(index) {
+        let group = encoding.bytes(item.key.collection);
+        let id = encoding.bytes(item.key.id);
+        let sizes = buf.from_octets([buf.len(group),buf.len(id)]);
+        push(names,option_ok_or(sizes,"invalid embedding key lengths")?);
+        push(names,group);
+        push(names,id);
+        push(data,source("vector",item.vector,"F64")?.data);
+    }
+    let keys = buf.join(names,b"");
+    let vectors = Source("vectors","F64",[rows,width],buf.join(data,b""));
+    let ids = Source("keys","U8",[buf.len(keys)],keys);
+    build([vectors,ids],map["format"=>"rustv-vector-index/1"])
+}
+
+// Validate both UTF-8 fields against the remaining payload before slicing.
+fn _read_key(bytes names, int at) -> result<(tensor.VectorKey,int)> {
+    let end = buf.len(names);
+    if at+2>end { return err("missing embedding key lengths"); }
+    let middle = at+2+names[at];
+    let stop = middle+names[at+1];
+    if names[at]==0 || names[at+1]==0 || stop>end { return err("invalid embedding key length"); }
+    let group = encoding.text(names[at+2..middle])?;
+    let id = encoding.text(names[middle..stop])?;
+    ok((tensor.VectorKey(group,id),stop))
+}
+
+// Load a snapshot in key order. Check the declared dimensions and index
+// budget before decoding any row, then normalize through the public builder.
+fn decode_index(bytes file) -> result<tensor.VectorIndex> {
+    let archive = parse(file)?;
+    if map_get(archive.attributes,"format")!=some("rustv-vector-index/1") ||
+            list_len(archive.items)!=2 { return err("expected a vector index snapshot"); }
+    let matrix = option_ok_or(stat(archive,"vectors"),"missing vector matrix")?;
+    let ids = option_ok_or(stat(archive,"keys"),"missing vector keys")?;
+    if matrix.dtype!="F64" || list_len(matrix.shape)!=2 ||
+            ids.dtype!="U8" || list_len(ids.shape)!=1 { return err("invalid vector index layout"); }
+    let rows = matrix.shape[0];
+    let width = matrix.shape[1];
+    let empty = tensor.vector_index(width)?;
+    if rows>65536 || matrix.count>16777216 || ids.size<4*rows || ids.size>512*rows {
+        return err("invalid vector index size");
+    }
+    let names = raw(archive,"keys")?;
+    let mut items = list<tensor.Embedding>();
+    let mut at = 0;
+    for i in 0..rows {
+        let (key,next) = _read_key(names,at)?;
+        if i>0 {
+            let last = items[i-1].key;
+            if (key.collection,key.id)<=(last.collection,last.id) {
+                return err("unordered or duplicate embedding key");
+            }
+        }
+        let vector = _read(archive,matrix,[width],i*width,width)?;
+        push(items,tensor.Embedding(key,vector));
+        at = next;
+    }
+    if at!=ids.size { return err("trailing vector key bytes"); }
+    tensor.index_vectors(empty,items)
+}

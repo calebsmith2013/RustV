@@ -136,6 +136,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.tensor_quantized": ("tensor",),
     "stdlib.tensor_views": ("tensor",),
     "stdlib.tensor_sparse": ("tensor",),
+    "stdlib.tensor_vectors": ("tensor", "safetensors"),
     "stdlib.autodiff_sparse": ("tensor", "autodiff"),
     "stdlib.spatial": ("tensor", "autodiff"),
     "stdlib.image_models": ("tensor", "autodiff"),

@@ -76,7 +76,7 @@ The [tensor](docs/api/tensor.md) and [autodiff](docs/api/autodiff.md) libraries 
 | Stream replies from a bounded inference service | Use the [paged decoder](docs/api/transformer.md#share-a-prompt-between-requests) with connection deadlines and per-client limits. Show that a slow reader can cancel without blocking another prompt or holding its pages. |
 | Model import with an explicit supported operator set | Import a small ONNX classifier and compare selected intermediate tensors with saved reference values. Reject an unsupported operator with its graph location. |
 | Image annotation and evaluation | Correct proposed boxes and masks with the shared UI. Keep train and test inputs disjoint and report per-class precision, recall and overlap on a fixture set. |
-| Local vector search for application data | Index document embeddings, filter by collection and persist the index. Compare the nearest matches against an exact search after insertions and deletions. |
+| Search beyond memory | Read a partitioned index in bounded batches and compare each result with the [in-memory cosine ranking](docs/api/tensor.md#search-local-embeddings). Reopen it after adding and replacing partitions. |
 | Accelerated execution behind the tensor API | Run matrix products and image filters through a second backend, compare with the portable CPU implementation and report unsupported operations and transfer costs. |
 
 ## Operating systems

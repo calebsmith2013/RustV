@@ -7,6 +7,7 @@ Exchange model weights. Import with `use std safetensors;`.
 | Task | Start with |
 | --- | --- |
 | Inspect a mixed archive | `safetensors.source`, `safetensors.build`, `safetensors.parse` |
+| [Save a vector index](../../docs/api/safetensors.md#save-a-vector-index) | `safetensors.encode_index`, `safetensors.decode_index` |
 | Load a batch of rows | `safetensors.encode`, `safetensors.read_slice`, `safetensors.tensors` |
 
 ## Source files
@@ -19,10 +20,10 @@ The [shared module list](../../stdlib/modules/shared_modules.rv) connects this s
 
 ## Tests
 
-[`stdlib.safetensors`](../../tests/contracts/stdlib/safetensors.rv)
+[`stdlib.safetensors`](../../tests/contracts/stdlib/safetensors.rv) · [`stdlib.tensor_vectors`](../../tests/contracts/stdlib/tensor_vectors.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.safetensors --stage 2
+python3 tools/contracts.py stdlib.safetensors stdlib.tensor_vectors --stage 2
 ```

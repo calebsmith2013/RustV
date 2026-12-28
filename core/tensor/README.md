@@ -14,6 +14,7 @@ Compute with tensors. Import with `use std tensor;`.
 | Apply a calibration | `tensor.filled`, `tensor.broadcast`, `tensor.add` |
 | Classify a batch | `tensor.matmul`, `tensor.layer_norm`, `tensor.softmax` |
 | Use class IDs | `tensor.indices`, `tensor.embedding`, `tensor.sparse_cross_entropy` |
+| [Find related documents](../../docs/api/tensor.md#search-local-embeddings) | `tensor.vector_index`, `tensor.index_vectors`, `tensor.nearest` |
 | Rank and sample classes | `tensor.top_k`, `tensor.sample` |
 | Attend to previous tokens | `tensor.attention`, [`tensor.paged_attention`](../../docs/api/tensor.md#attend-across-cache-pages) |
 | Warp a batch of images | `tensor.affine_grid2d`, `tensor.grid_sample2d`, `tensor.grid_sample2d_backward`, `tensor.affine_grid2d_backward` |
@@ -25,16 +26,16 @@ Compute with tensors. Import with `use std tensor;`.
 
 ## Source files
 
-[`tensor.rv`](tensor.rv) [`tensor_views.rv`](tensor_views.rv) [`tensor_sparse.rv`](tensor_sparse.rv) [`autodiff_ops.rv`](autodiff_ops.rv) [`autodiff_recurrent.rv`](autodiff_recurrent.rv) [`tensor_quantized.rv`](tensor_quantized.rv) [`tensor_spatial.rv`](tensor_spatial.rv) [`tensor_attention.rv`](tensor_attention.rv)
+[`tensor.rv`](tensor.rv) [`tensor_views.rv`](tensor_views.rv) [`tensor_sparse.rv`](tensor_sparse.rv) [`tensor_vectors.rv`](tensor_vectors.rv) [`autodiff_ops.rv`](autodiff_ops.rv) [`autodiff_recurrent.rv`](autodiff_recurrent.rv) [`tensor_quantized.rv`](tensor_quantized.rv) [`tensor_spatial.rv`](tensor_spatial.rv) [`tensor_attention.rv`](tensor_attention.rv)
 
 The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 
 ## Tests
 
-[`stdlib.tensor`](../../tests/contracts/stdlib/tensor.rv) · [`stdlib.paged_decoder`](../../tests/contracts/stdlib/paged_decoder.rv) · [`stdlib.tensor_views`](../../tests/contracts/stdlib/tensor_views.rv) · [`stdlib.tensor_sparse`](../../tests/contracts/stdlib/tensor_sparse.rv) · [`stdlib.image_models`](../../tests/contracts/stdlib/image_models.rv) · [`stdlib.autodiff_sparse`](../../tests/contracts/stdlib/autodiff_sparse.rv) · [`stdlib.tensor_quantized`](../../tests/contracts/stdlib/tensor_quantized.rv) · [`stdlib.quantized`](../../tests/contracts/stdlib/quantized.rv)
+[`stdlib.tensor`](../../tests/contracts/stdlib/tensor.rv) · [`stdlib.tensor_vectors`](../../tests/contracts/stdlib/tensor_vectors.rv) · [`stdlib.paged_decoder`](../../tests/contracts/stdlib/paged_decoder.rv) · [`stdlib.tensor_views`](../../tests/contracts/stdlib/tensor_views.rv) · [`stdlib.tensor_sparse`](../../tests/contracts/stdlib/tensor_sparse.rv) · [`stdlib.image_models`](../../tests/contracts/stdlib/image_models.rv) · [`stdlib.autodiff_sparse`](../../tests/contracts/stdlib/autodiff_sparse.rv) · [`stdlib.tensor_quantized`](../../tests/contracts/stdlib/tensor_quantized.rv) · [`stdlib.quantized`](../../tests/contracts/stdlib/quantized.rv)
 
 Run from the repository root after building stage 2.
 
 ```sh
-python3 tools/contracts.py stdlib.tensor stdlib.tensor_views stdlib.tensor_sparse stdlib.image_models stdlib.autodiff_sparse stdlib.tensor_quantized stdlib.quantized --stage 2
+python3 tools/contracts.py stdlib.tensor stdlib.tensor_views stdlib.tensor_vectors stdlib.tensor_sparse stdlib.image_models stdlib.autodiff_sparse stdlib.tensor_quantized stdlib.quantized --stage 2
 ```

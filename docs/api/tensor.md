@@ -297,6 +297,104 @@ Take the nonempty interval from `start` up to, and excluding, `end` along one ax
 
 Join one or more tensors on the chosen axis. The other dimensions must match exactly.
 
+## Search local embeddings
+
+An app can find related documents by comparing their feature vectors.
+Supply vectors from the same model with one value per feature. This
+example uses two-dimensional directions so you can check the scores by
+hand. The matching film stays out of the shelf results. Removing the
+atlas from a new index leaves the earlier one intact.
+
+```rustv playground
+use std tensor as t;
+
+fn main() -> result<unit> {
+    let query = t.create([2],[1f64,0f64])?;
+    let book = t.VectorKey("shelf","atlas");
+    let atlas = t.Embedding(book,t.create([2],[4f64,3f64])?);
+    let chart = t.Embedding(t.VectorKey("shelf","map"),query);
+    let clip = t.Embedding(t.VectorKey("film","atlas"),query);
+    let index = t.index_vectors(t.vector_index(2)?,[atlas,chart,clip])?;
+    let matches = t.nearest(index,query,some("shelf"),2)?;
+    let exact = t.Neighbor(chart.key,1f64);
+    if matches[0]==exact { print("Exact direction"); }
+    for hit in matches { print(f"{hit.key.id} {hit.cosine:.1}"); }
+    let next = t.remove_vectors(index,[book])?;
+    let (count,width) = t.vector_shape(next);
+    print(f"{count} rows, {width} features");
+    if is_some(t.find_vector(index,book)) { print("Original still contains atlas"); }
+    print(int_text(list_len(t.embeddings(next))));
+    ok(())
+}
+```
+
+```text
+Exact direction
+map 1.0
+atlas 0.8
+2 rows, 2 features
+Original still contains atlas
+2
+```
+
+### `tensor.VectorKey`
+
+Identify one document by its collection and ID. Each name must occupy
+1 to 255 UTF-8 bytes. Matching is exact and case-sensitive. Two
+collections may use the same ID.
+
+### `tensor.Embedding`
+
+Associate a key with a rank-one tensor. A vector must be nonzero and
+have the configured width. A matrix with one row still has rank two.
+Use `tensor.reshape` to turn it into a vector.
+
+### `tensor.Neighbor`
+
+Read the matched `key` and its `cosine`. Scores range from −1 for opposing
+directions to 1 for matching directions. Perpendicular directions score 0.
+
+### `tensor.vector_index`
+
+Create an empty index with a fixed width of 1 to 65,536 features.
+An index holds at most 65,536 rows and 16,777,216 components. It keeps
+both the original vectors and their unit directions in memory.
+
+### `tensor.index_vectors`
+
+Return an index with the supplied rows inserted or replaced. A key may
+appear once per batch. A repeated key or invalid row fails the entire
+update. Batch multiple edits together to share the cost of copying a
+live snapshot.
+
+### `tensor.nearest`
+
+Pass the index, a query vector, `some(collection)` or `none()` and a
+limit from 1 to 4,096. An unknown collection produces an empty list.
+Search visits the rows in the index, scores every eligible row and keeps
+at most the requested number of candidates. Results use descending
+cosine, then ascending collection and ID for exact ties. The search is
+exhaustive. Its cost grows with the number of stored vectors.
+
+### `tensor.find_vector`
+
+Return the original vector for a key, or `none()` if absent. The
+returned components retain their original magnitudes.
+
+### `tensor.remove_vectors`
+
+Return an index without the supplied keys. A missing or repeated key
+rejects the batch.
+
+### `tensor.vector_shape`
+
+Read the pair `(row count, feature width)`. An empty index keeps its width.
+
+### `tensor.embeddings`
+
+Export the original rows in key order. To save them together as bytes,
+use [SafeTensors](safetensors.md#save-a-vector-index).
+
 ## Apply a calibration
 
 Combine different shapes by aligning their trailing dimensions. Each pair must agree or include a one. An absent leading axis behaves like a one. Arithmetic uses a zero stride to reuse the same value across a larger axis.

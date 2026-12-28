@@ -2624,7 +2624,9 @@ result	zip3	<A,B,C,E>	result<(A, B, C), E>	result<A, E>	result<B, E>	result<C, E
 result	zip_with	<T,U,V,E>	result<V, E>	result<T, E>	result<U, E>	fn(T, U) -> V
 safetensors	Source	safetensors.Source	text	text	list<int>	bytes
 safetensors	build	result<bytes>	list<safetensors.Source>	map<text, text>
+safetensors	decode_index	result<tensor.VectorIndex>	bytes
 safetensors	encode	result<bytes>	map<text, tensor.Tensor>	text	map<text, text>
+safetensors	encode_index	result<bytes>	tensor.VectorIndex
 safetensors	entries	list<safetensors.Entry>	safetensors.Archive
 safetensors	metadata	map<text, text>	safetensors.Archive
 safetensors	parse	result<safetensors.Archive>	bytes
@@ -3021,7 +3023,10 @@ task	wait_cancelled	unit	task.Cancellation
 task	wait_cancelled_timeout	bool	task.Cancellation	int
 task	worker_index	option<int>	task.Pool
 tensor	Conv2d	tensor.Conv2d	int	int	int	int	int	int	int	int	int
+tensor	Embedding	tensor.Embedding	tensor.VectorKey	tensor.Tensor
 tensor	Entry	tensor.Entry	int	int	f64
+tensor	Neighbor	tensor.Neighbor	tensor.VectorKey	f64
+tensor	VectorKey	tensor.VectorKey	text	text
 tensor	add	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	affine_grid2d	result<tensor.Tensor>	tensor.Tensor	int	int	bool
 tensor	affine_grid2d_backward	result<tensor.Tensor>	tensor.Tensor	bool
@@ -3040,12 +3045,15 @@ tensor	depthwise2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	int	int
 tensor	dequantize	tensor.Tensor	tensor.Quantized
 tensor	divide	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	embedding	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
+tensor	embeddings	list<tensor.Embedding>	tensor.VectorIndex
 tensor	filled	result<tensor.Tensor>	list<int>	f64
+tensor	find_vector	option<tensor.Tensor>	tensor.VectorIndex	tensor.VectorKey
 tensor	from_quantized	result<tensor.Quantized>	bytes	tensor.Tensor	int	int	int
 tensor	from_rows	result<tensor.Tensor>	list<list<f64>>
 tensor	gather	result<tensor.Tensor>	tensor.Tensor	int	list<int>
 tensor	grid_sample2d	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor	bool	bool
 tensor	grid_sample2d_backward	result<(tensor.Tensor, tensor.Tensor)>	tensor.Tensor	tensor.Tensor	tensor.Tensor	bool	bool
+tensor	index_vectors	result<tensor.VectorIndex>	tensor.VectorIndex	list<tensor.Embedding>
 tensor	indices	result<tensor.Tensor>	list<int>	list<int>
 tensor	layer_norm	result<tensor.Tensor>	tensor.Tensor	f64
 tensor	log_softmax	result<tensor.Tensor>	tensor.Tensor	int
@@ -3057,6 +3065,7 @@ tensor	max_pool2d	result<tensor.Tensor>	tensor.Tensor	int	int
 tensor	maximum	result<tensor.Tensor>	tensor.Tensor	int
 tensor	mean	result<tensor.Tensor>	tensor.Tensor	int
 tensor	multiply	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
+tensor	nearest	result<list<tensor.Neighbor>>	tensor.VectorIndex	tensor.Tensor	option<text>	int
 tensor	nonzeros	int	tensor.Sparse
 tensor	paged_attention	result<tensor.Tensor>	tensor.Tensor	list<tensor.Tensor>	list<tensor.Tensor>	bool
 tensor	permute	result<tensor.Tensor>	tensor.Tensor	list<int>
@@ -3071,6 +3080,7 @@ tensor	quantized_rows	result<tensor.Tensor>	tensor.Quantized	list<int>
 tensor	quantized_scales	tensor.Tensor	tensor.Quantized
 tensor	quantized_shape	list<int>	tensor.Quantized
 tensor	rank	int	tensor.Tensor
+tensor	remove_vectors	result<tensor.VectorIndex>	tensor.VectorIndex	list<tensor.VectorKey>
 tensor	reshape	result<tensor.Tensor>	tensor.Tensor	list<int>
 tensor	sample	result<list<int>>	tensor.Tensor	int	f64	f64	list<f64>
 tensor	shape	list<int>	tensor.Tensor
@@ -3092,6 +3102,8 @@ tensor	sparse_weights	result<tensor.Tensor>	tensor.Sparse
 tensor	subtract	result<tensor.Tensor>	tensor.Tensor	tensor.Tensor
 tensor	sum	result<tensor.Tensor>	tensor.Tensor	int
 tensor	top_k	result<list<int>>	tensor.Tensor	int
+tensor	vector_index	result<tensor.VectorIndex>	int
+tensor	vector_shape	(int, int)	tensor.VectorIndex
 tensor	view	tensor.View	tensor.Tensor
 tensor	view_at	option<f64>	tensor.View	list<int>
 tensor	view_backward	result<tensor.Tensor>	tensor.View	tensor.Tensor	int

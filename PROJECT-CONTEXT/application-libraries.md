@@ -20,6 +20,23 @@ Keep the compressed coordinates separate from trainable weights. A zero in a rep
 
 Run `python3 tools/contracts.py stdlib.tensor_views stdlib.tensor_sparse stdlib.autodiff_sparse --stage 2 --cases 512`. Compare the playable examples in [the tensor guide](../docs/api/tensor.md) with the same source on the native SDK.
 
+### Local vector search
+
+[The index](../core/tensor/tensor_vectors.rv) stores raw rows and unit
+directions. Scale by the largest absolute component before squaring so
+subnormals and the largest finite values keep their direction. Filter
+before the bounded heap. Keep the weakest candidate at its root and use
+the full collection and ID as the tie break. The index permits 65,536
+features, 65,536 keys and at most 16,777,216 stored components before
+normalization. A query visits every row.
+
+[SafeTensors](../core/safetensors/safetensors.rv) stores the original
+matrix plus a length-prefixed key table in the same sorted order. Check
+the dimensions before reading rows, including height zero. The version
+tag describes the file layout. Applications track their own model version.
+Run `python3 tools/contracts.py stdlib.tensor_vectors --stage 2 --cases 256 --sdk-coverage --timeout 1800`
+and [export and query in separate processes](../docs/text-models.md#search-a-local-guide).
+
 ## Sprite editor
 
 [Cutline](../docs/web-forms.md#pack-sprites-in-cutline) builds the export
