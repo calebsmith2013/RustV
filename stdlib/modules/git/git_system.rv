@@ -52,8 +52,6 @@ pub const GIT_STATUS_OPT_RENAMES_HEAD_TO_INDEX: c_uint = 128;
 
 // The engine creates and releases all opaque objects. RustV stores only pointers.
 #[repr(C)]
-pub struct git_config { [u8;0] opaque }
-#[repr(C)]
 pub struct git_cred { [u8;0] opaque }
 #[repr(C)]
 pub struct git_index { [u8;0] opaque }
@@ -87,15 +85,6 @@ pub struct git_error {
 }
 #[repr(C)]
 pub struct git_oid { pub [u8;GIT_OID_SHA1_SIZE] id }
-#[repr(C)]
-pub struct git_config_entry {
-    pub *const c_char name,
-    pub *const c_char value,
-    pub *const c_char backend_type,
-    pub *const c_char origin_path,
-    pub c_uint include_depth,
-    pub c_int level,
-}
 #[repr(C)]
 pub struct git_strarray {
     pub *mut *mut c_char strings,
@@ -244,8 +233,6 @@ const _: () = {
     assert!(size_of::<git_error>()==16 && align_of::<git_error>()==8);
     assert!(offset_of!(git_error,klass)==8);
     assert!(size_of::<git_oid>()==20 && align_of::<git_oid>()==1);
-    assert!(size_of::<git_config_entry>()==40 && align_of::<git_config_entry>()==8);
-    assert!(offset_of!(git_config_entry,value)==8 && offset_of!(git_config_entry,level)==36);
     assert!(size_of::<git_strarray>()==16 && align_of::<git_strarray>()==8);
     assert!(offset_of!(git_strarray,count)==8);
     assert!(size_of::<git_remote_head>()==64 && align_of::<git_remote_head>()==8);
@@ -296,13 +283,6 @@ unsafe extern "C" {
         *const git_clone_options settings) -> c_int;
     // Set the default checkout and fetch options for a clone.
     pub fn git_clone_init_options(*mut git_clone_options opts, c_uint version) -> c_int;
-    // Release the owned config handle.
-    pub fn git_config_free(*mut git_config cfg);
-    // Read an entry without collapsing a bare key into an empty value.
-    pub fn git_config_get_entry(*mut *mut git_config_entry out, *const git_config cfg, *const c_char name) -> c_int;
-    // Release the entry and its string storage.
-    pub fn git_config_entry_free(*mut git_config_entry entry);
-    // Open one configuration file without loading other levels.
     // Ask the engine for an SSH agent credential.
     pub fn git_cred_ssh_key_from_agent(*mut *mut git_cred out, *const c_char username) -> c_int;
     // Ask the engine for an SSH file credential.
@@ -398,8 +378,6 @@ unsafe extern "C" {
     pub fn git_remote_url(*const git_remote remote) -> *const c_char;
     // Borrow the shared metadata directory for linked worktrees.
     pub fn git_repository_commondir(*const git_repository repo) -> *const c_char;
-    // Open an immutable snapshot of the repository's configuration.
-    pub fn git_repository_config_snapshot(*mut *mut git_config out, *mut git_repository repo) -> c_int;
     // Release the owned repository handle.
     pub fn git_repository_free(*mut git_repository repo);
     // Open the repository's object database.

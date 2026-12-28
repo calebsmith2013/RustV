@@ -3078,14 +3078,149 @@ fn test_git_configured_tracking() -> result<unit> {
 }
 
 
+fn test_git_wildmatch() -> result<unit> {
+    trials(|n| {
+        let number = encoding.bytes(int_text(n));
+        test.equal(_wild_fold(65,true),97);
+        test.equal(_wild_fold(65,false),65);
+        test.equal(_wild_token(b"\\*",0,42,false),some(2));
+        test.equal(_wild_token(b"\\",0,92,true),none::<int>());
+        test.equal(_wild_set(b"a-c]",0,98,false),some(4));
+        test.equal(_wild_set(b"A-C]",0,98,true),some(4));
+        test.equal(_wild_set(b"a-c]",0,47,false),none::<int>());
+        for (kind,c) in [(b"alnum",51),(b"alpha",67),(b"blank",9),(b"cntrl",127),(b"digit",55),
+                         (b"graph",64),(b"lower",104),(b"print",32),(b"punct",93),(b"space",12),
+                         (b"upper",65),(b"xdigit",97)] {
+            test.equal(_wild_class(kind,c,false),some(true));
+            test.equal(_wild_class(kind,255,false),some(false));
+        }
+        test.equal(_wild_class(b"upper",97,true),some(true));
+        test.equal(_wild_class(b"oops",65,true),none::<bool>());
+        for (mask,value) in [(b"",b""),(b"*",b""),(b"**/main",b"main"),(b"**/main",b"/a/b/main"),
+                (b"**/*e*/ok",b"one/two/end/ok"),(b"a/**/b/**/c",b"a/b/inner/c"),
+                (b"***",b"/sub/file"),(b"**\\/x",b"branch/x"),(b"\\?\\*",b"?*"),
+                (b"*file.*",b".file.tmp"),(b"[^x]?",b"ok"),(b"[]-]",b"]"),(b"[!0-8]",b"9"),
+                (b"[[:digit:]a-f]*",number),(b"[[:xdigit:]]",b"a"),(b"[a-\\c]",b"b"),
+                (b"*b?d",b"b-bcd"),(b"??",hex"c3a9"),(b"?",hex"fd")] {
+            test.expect(_wildmatch(mask,value,false),"lost a byte match");
+        }
+        for (mask,value) in [(b"?",b"/"),(b"[!a]",b"/"),(b"*",b"/"),(b"?",hex"c3a9"),
+                (b"*/ok",b"one/two/ok"),(b"pre**post",b"pre/post"),(b"**/main",b"remain"),
+                (b"a/**",b"a"),(b"**\\/x",b"x"),(b"a\\",b"a"),(b"[a",b"a"),
+                (b"[-",b"-"),(b"[]",b"]"),(b"[\\",b"a"),(b"[a-\\",b"b"),
+                (b"[[:digit:]",b"1"),(b"[![:missing:]]",b"x"),(b"[0-9]",b"a")] {
+            test.expect(!_wildmatch(mask,value,false),"unexpected byte match");
+        }
+        test.expect(_wildmatch(b"**/SRC/[A-Z]*",b"dir/src/Main",true),"case folding");
+        test.expect(!_wildmatch(b"**/SRC/[A-Z]*",b"dir/src/Main",false),"case sensitivity");
+        let path = bytes.join([b"refs/heads",number,b"x",number],b"/");
+        test.expect(_wildmatch(bytes.concat(b"**/x/",number),path,false),"path suffix");
+        ok(())
+    })
+}
+
+fn test_git_config_condition() -> result<unit> {
+    trials(|n| {
+        let topic = encoding.bytes("work/"+int_text(n)+"/one");
+        let head = bytes.join([b"ref: refs/heads/",topic,b"\r\n"],b"");
+        test.equal(_config_branch(head),some(topic));
+        test.equal(_config_branch(b"ref: refs/tags/v1"),none::<bytes>());
+        test.equal(_config_branch(b"ref: refs/heads/\n"),none::<bytes>());
+        let file = b"/home/Me/config";
+        let root = some(b"/home/Me/");
+        let area = _ConfigScope(b"/home/Me/Sub/.git/",some(topic),root,false);
+        let detached = _ConfigScope(b"/home/Me/Sub/.git",none(),none(),false);
+        test.equal(_config_pattern(b"~/work/",file,root,false),some(b"/home/Me/work/"));
+        test.equal(_config_pattern(b"./Sub",file,root,false),some(b"/home/Me/Sub"));
+        test.equal(_config_pattern(b"C:/A",file,root,true),some(b"C:/A"));
+        test.equal(_config_pattern(b"Sub",file,root,false),some(b"**/Sub"));
+        test.equal(_config_pattern(b"~/work",file,none(),false),none::<bytes>());
+        for test_case in [b"gitdir:./Sub/",b"gitdir:~/Sub/",b"gitdir/i:sub/",b"gitdir:Sub/.git",
+                          b"gitdir:/home/**/.git",b"onbranch:work/",b"onbranch:**/one",
+                          bytes.concat(b"onbranch:",topic)] {
+            test.expect(_config_condition(area,file,test_case),"skipped a matching condition");
+        }
+        for test_case in [b"gitdir:./Other/",b"gitdir:sub/",b"onbranch:*",b"onbranch:work/*",
+                          b"onbranch:WORK/",b"other:**",b"gitdir:",b"undefined"] {
+            test.expect(!_config_condition(area,file,test_case),"unexpected conditional include");
+        }
+        test.expect(!_config_condition(detached,file,b"onbranch:**"),"detached HEAD");
+        ok(())
+    })
+}
+
+fn test_git_config_snapshot() -> result<unit> {
+    trials(|n| {
+        let branch = "Part."+int_text(n)+"/Topic";
+        let key = "branch."+branch+".remote";
+        let section = encoding.bytes("[branch \""+branch+"\"]\n");
+        let system = path("system");
+        let user = path("global");
+        let common = path("config");
+        let checkout = path("config.worktree");
+        let extra = path("include");
+        let home = path("home");
+        let scope = _ConfigScope(b"/dir/project/.git",some(encoding.bytes(branch)),some(b"/dir"),false);
+        let format = |p| b"/dir/config";
+        let resolve = |p,link,expand| {
+            if p==common && link==b"extra" && !expand { return ok(extra); }
+            if p==extra && link==b"home" && expand { return ok(home); }
+            err("unexpected include")
+        };
+        let base = bytes.concat(section,b"remote=sys\nmerge=refs/heads/main\n[core]\nignorecase\n");
+        let child = bytes.concat(section,b"remote=included\n[includeIf \"gitdir:./project/\"]\npath=~/home\n");
+        let include = b"[includeIf \"onbranch:Part.*/Topic\"]\npath=extra\n[includeIf \"onbranch:no\"]\npath=bad\n";
+        let reader = |p,data| {
+            if p==system { return ok(some(base)); }
+            if p==user { return ok(some(bytes.concat(section,b"remote=user\n[extensions]\nworktreeConfig=true\n"))); }
+            if p==common { return ok(some(data)); }
+            if p==extra { return ok(some(child)); }
+            if p==home { return ok(some(b"[status]\nrenames=false\n")); }
+            if p==checkout { return ok(some(bytes.concat(section,b"remote=local\n[core]\nignoreCase=\n"))); }
+            err("bad root")
+        };
+        let merged = |data| _repo_settings(scope,[system,user],common,checkout,|p| reader(p,data),resolve,format);
+        let ordinary = merged(b"")?;
+        test.expect(_config_ignore_case(ordinary),"lost a bare true key");
+        test.equal(_setting_text(ordinary,key),ok(some("user")));
+        test.equal(_setting_text(ordinary,"branch."+branch+".merge"),ok(some("refs/heads/main")));
+        test.equal(_setting_bytes(ordinary,"core.ignorecase"),some(b""));
+        test.equal(_setting_bytes(ordinary,"branch.part."+int_text(n)+"/topic.remote"),none::<bytes>());
+        let conditional = merged(include)?;
+        test.equal(_setting_bytes(conditional,key),some(b"included"));
+        test.equal(_setting_text(conditional,"status.renames"),ok(some("false")));
+        let overrides = merged(bytes.concat(include,b"[extensions]\nworktreeConfig=yes\n"))?;
+        test.equal(_setting_bytes(overrides,key),some(b"local"));
+        test.expect(!_config_ignore_case(overrides),"worktree empty must override the bare key");
+        let reset = merged(bytes.concat(section,b"remote\n[extensions]\nworktreeConfig\nworktreeConfig=0\n"))?;
+        test.equal(_setting_text(reset,key),ok(some("")));
+        let binary = merged(bytes.join([section,b"remote=",hex"ff"],b""))?;
+        test.equal(_setting_bytes(binary,key),some(hex"ff"));
+        test.expect(is_err(_setting_text(binary,key)),"accepted malformed text");
+        test.equal(_setting_text(binary,"status.renames"),ok(none::<text>()));
+        test.expect(_config_relevant(encoding.bytes(key)) && !_config_relevant(b"branch.main.description"),"filter");
+        let empty = _repo_settings(scope,[],common,checkout,|p| ok(none()),resolve,format)?;
+        test.expect(!_config_ignore_case(empty),"missing key");
+        let mut keys = list<bytes>();
+        _config_each(common,|p| reader(p,include),resolve,|file,rule| rule!=b"onbranch:no",
+                     |name,value| { push(keys,name); })?;
+        test.equal(keys,[b"includeif.onbranch:Part.*/Topic.path",encoding.bytes(key),
+                         b"includeif.gitdir:./project/.path",b"status.renames",b"includeif.onbranch:no.path"]);
+        ok(())
+    })
+}
+
 fn test_git_config_lexing() -> result<unit> {
     trials(|n| {
         let name = "Feature/"+int_text(n)+"é";
         let row = encoding.bytes("[Branch \""+name+"\"]");
-        test.equal(_config_section(bytes.concat(row,b" # branch"),0),ok(("branch."+name,bytes.len(row))));
-        test.equal(_config_section(b"[Branch.BugFix]",0),ok(("branch.bugfix",15)));
+        test.equal(_config_section(bytes.concat(row,b" # branch"),0),ok((encoding.bytes("branch."+name),bytes.len(row))));
+        test.equal(_config_section(b"[Branch.BugFix]",0),ok((b"branch.bugfix",15)));
+        test.expect(is_err(_config_section(b"[branch\"main\"]",0)),"missing subsection space");
+        test.equal(_config_section(bytes.join([b"[branch \"",hex"ff",b"\"]"],b""),0),
+                   ok((bytes.concat(b"branch.",hex"ff"),12)));
         let escaped = b"[remote \"a\\\"b\\\\c\"]";
-        test.equal(_config_section(escaped,0),ok(("remote.a\"b\\c",bytes.len(escaped))));
+        test.equal(_config_section(escaped,0),ok((b"remote.a\"b\\c",bytes.len(escaped))));
         test.equal(_config_space(b"\t  x",0,4),3);
         test.expect(_config_keychar(90) && !_config_keychar(47),"wrong key alphabet");
         test.equal(_config_line(b"\"#\" ; rest\nx",0,false),(3,11,false));

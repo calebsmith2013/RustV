@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def exercise(app, work):
     upstream = work / "source"
     clone = work / "clone"
-    env = dict(os.environ, HOME=str(work), GIT_CONFIG_NOSYSTEM="1",
+    env = dict(os.environ, HOME=str(work), XDG_CONFIG_HOME=str(work / "xdg"), GIT_CONFIG_NOSYSTEM="1",
                GIT_CONFIG_GLOBAL=os.devnull, GIT_ALLOW_PROTOCOL="file",
                GIT_AUTHOR_NAME="Fixture", GIT_COMMITTER_NAME="Fixture",
                GIT_AUTHOR_EMAIL="fixture@example.test", GIT_COMMITTER_EMAIL="fixture@example.test")
@@ -148,6 +148,36 @@ def exercise(app, work):
     git(group, "config", "branch.main.merge", "refs/heads/other")
     assert branch_line(group) == "## main...other"
     git(group, "config", "--remove-section", "branch.main")
+    # Common, user and worktree files must stay separate. A later level
+    # can override just the merge name and inherit the remote from XDG.
+    xdg = work / "xdg/git/config"
+    xdg.parent.mkdir(parents=True)
+    xdg.write_bytes(b'[branch "main"]\nremote=.\nmerge=refs/heads/other\n')
+    assert branch_line(group) == "## main...other"
+    user = work / ".gitconfig"
+    user.write_bytes(b'[includeIf "onbranch:ma[ij]n"]\npath=~/branches\n')
+    (work / "branches").write_bytes(b'[branch "main"]\nmerge=refs/heads/via\n')
+    assert branch_line(group) == "## main...via"
+    assert branch_line(attached) == "## other"
+    common = group / ".git/config"
+    saved = common.read_bytes()
+    linked_config = reverse.parent / "config.worktree"
+    linked_config.write_bytes(b'[branch "other"]\nremote=.\nmerge=refs/heads/via\n')
+    (group / ".git/tracking").write_bytes(b'[branch "other"]\nremote=.\nmerge=refs/heads/main\n')
+    common.write_bytes(saved + b'\n[branch "main"]\nmerge=refs/heads/other\n'
+                       b'[includeIf "gitdir/i:./WORKTREES/"]\npath=tracking\n')
+    assert branch_line(group) == "## main...other"
+    assert branch_line(attached) == "## other...main"
+    common.write_bytes(common.read_bytes() + b'[extensions]\nworktreeConfig=true\n')
+    assert branch_line(attached) == "## other...via"
+    assert branch_line(group) == "## main...other"
+    assert branch_line(detached) == "## HEAD (no branch)"
+    common.write_bytes(saved)
+    linked_config.unlink()
+    user.unlink()
+    xdg.unlink()
+    assert branch_line(group) == "## main"
+    assert branch_line(attached) == "## other"
     # Linked worktrees have a local HEAD and shared branch references.
     for path in (group, attached, detached):
         head = git(path, "rev-parse", "HEAD")

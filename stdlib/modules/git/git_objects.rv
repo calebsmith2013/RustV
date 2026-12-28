@@ -298,7 +298,7 @@ impl Repository {
         let data = self.index_bytes().ok()??;
         let path = tree_path(path).ok()?;
         let config = self.config().ok()?;
-        let insensitive = config.ignore_case();
+        let insensitive = rustv::rv__config_ignore_case(config);
         rustv::rv__index_lookup(data.clone(), Arc::from(path.as_bytes()), insensitive,
             |end| object_digest(&data, end)).ok()?
     }

@@ -141,6 +141,8 @@ Return sorted, deduplicated UTF-8 paths from the index and nonignored untracked 
 
 Inspect the index and worktree with a caller-selected byte limit. The report includes `branch`, `changes` and `truncated`. Changes have a status `code`, optional `path` and optional `previous` name. The budget counts the bytes of `git status --porcelain=v1 -bz`, including the header, separators and NUL terminators. A rename fits only when both names fit. Invalid UTF-8 names still count toward the limit and appear as `none()`. The branch string is always returned, even if the header alone exceeds the limit.
 
+Branch tracking and rename settings follow system, XDG, global and repository configuration in order. When the shared repository configuration enables `extensions.worktreeConfig`, the active worktree's `config.worktree` comes last. Includes are processed where they appear. The `gitdir`, `gitdir/i` and `onbranch` conditions use this checkout's Git directory and HEAD.
+
 ## Compare staged and committed text
 
 Use `none()` to read the stage-zero index and `some("HEAD")` for a commit. Inspect the description and tags when the SDK Git engine is available. This example looks at `README.md` within a one-megabyte budget.

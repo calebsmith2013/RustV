@@ -24,7 +24,7 @@ fn stored_git_path(Arc<[u8]> link) -> option<PathBuf> {
     some(PathBuf::from(name))
 }
 
-// Read a standalone config without requiring an open repository.
+// Read a Git configuration file without opening a database.
 // Exclude devices and pipes. Include directives can name symlinks.
 pub(super) fn config_bytes(PathBuf file) -> result<option<Arc<[u8]>>, text> {
     match file.metadata() {
@@ -50,6 +50,69 @@ pub(super) fn config_include(PathBuf file, Arc<[u8]> raw, bool home) -> result<P
         return ok(dir.join(path));
     }
     ok(file.parent().ok_or("missing Git configuration directory")?.join(path))
+}
+
+// Preserve Unix path bytes. Git for Windows matches normalized slashes.
+fn config_name(PathBuf file) -> Arc<[u8]> {
+    #[cfg(windows)]
+    let raw = Arc::from(file.to_string_lossy().replace('\\', "/").as_bytes());
+    #[cfg(not(windows))]
+    let raw = Arc::from(file.as_os_str().as_encoded_bytes());
+    raw
+}
+
+// Resolve file locations, without opening a configuration database.
+// git_repository_open does not apply the OPEN_FROM_ENV overrides.
+#[cfg(not(windows))]
+fn config_locations() -> result<(option<PathBuf>, list<PathBuf>), Error> {
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            fn getuid() -> u32;
+            fn geteuid() -> u32;
+        }
+        if unsafe { getuid() != geteuid() } {
+            return err(Error::new("cannot read user configuration with a different effective UID".into()));
+        }
+    }
+    let home = std::env::var_os("HOME").filter(|dir| !dir.is_empty()).map(PathBuf::from);
+    let xdg = std::env::var_os("XDG_CONFIG_HOME").filter(|dir| !dir.is_empty())
+        .map(PathBuf::from).or_else(|| home.as_ref().map(|base| base.join(".config")));
+    let mut files = vec![PathBuf::from("/etc/gitconfig")];
+    if let some(dir) = xdg { files.push(dir.join("git/config")); }
+    if let some(dir) = &home { files.push(dir.join(".gitconfig")); }
+    ok((home, files))
+}
+
+// The system file on Windows depends on the registered installation
+// and PATH. Ask the platform provider for its path, not its contents.
+#[cfg(windows)]
+fn config_locations() -> result<(option<PathBuf>, list<PathBuf>), Error> {
+    let env = |name: &str| std::env::var_os(name).filter(|dir| !dir.is_empty()).map(PathBuf::from);
+    let profile = std::env::var_os("HOMEDRIVE").and_then(|mut drive| {
+        drive.push(std::env::var_os("HOMEPATH")?);
+        some(PathBuf::from(drive))
+    });
+    let homes = [env("HOME"), profile, env("USERPROFILE")].into_iter()
+        .flatten().filter(|dir| dir.is_dir()).collect::<Vec<_>>();
+    let mut files = Vec::new();
+    if let some(dir) = env("PROGRAMDATA") { files.push(dir.join("Git/config")); }
+    let mut buf = ffi::git_buf { ptr: ptr::null_mut(), reserved: 0, size: 0 };
+    unsafe {
+        if ffi::git_config_find_system(&mut buf) == 0 && !buf.ptr.is_null() {
+            files.push(path_buf(buf.ptr));
+        }
+        ffi::git_buf_dispose(&mut buf);
+    }
+    let xdg = [env("XDG_CONFIG_HOME"), env("APPDATA"), env("LOCALAPPDATA")].into_iter().flatten()
+        .chain(homes.iter().map(|dir| dir.join(".config")));
+    if let some(file) = xdg.map(|dir| dir.join("git/config")).find(|file| file.is_file()) {
+        files.push(file);
+    }
+    if let some(file) = homes.iter().map(|dir| dir.join(".gitconfig")).find(|file| file.is_file()) {
+        files.push(file);
+    }
+    ok((homes.first().cloned(), files))
 }
 
 // Resolve the checkout pointer relative to its registration.

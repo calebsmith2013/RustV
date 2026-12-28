@@ -3,7 +3,6 @@ use rust native;
 // Reference iteration, graph queries and updates against one live repository.
 pub(super) type References<'r> = Handle<'r, ffi::git_reference_iterator>;
 pub(super) type Transaction<'r> = Handle<'r, ffi::git_transaction>;
-pub(super) type Config<'r> = Handle<'r, ffi::git_config>;
 
 impl Repository {
     // Resolve HEAD, preserving unborn-branch errors.
@@ -48,11 +47,7 @@ impl Repository {
     pub(super) fn upstream_name(&self, &str branch) -> result<option<Arc<[u8]>>, Error> {
         let config = self.config()?;
         rustv::rv__tracking_ref(branch.to_owned(), |key| {
-            match config.get_bytes(&key) {
-                ok(raw) => ok(some(Arc::from(raw))),
-                err(issue) if issue.missing() => ok(none()),
-                err(issue) => err(issue.to_string()),
-            }
+            ok(rustv::rv__setting_bytes(config.clone(), key))
         }, |name| {
             match self.find_remote(name) {
                 ok(remote) => remote.fetch_specs().map_err(|issue| issue.to_string()),
@@ -75,13 +70,8 @@ impl Repository {
     // Query the merged repository configuration on each new fetch.
     pub(super) fn upstream_remote(&self, &str branch) -> result<text, Error> {
         let config = self.config()?;
-        rustv::rv__fetch_remote(branch.to_owned(), |key| {
-            match config.get_string(&key) {
-                ok(value) => ok(some(value)),
-                err(issue) if issue.missing() => ok(none()),
-                err(issue) => err(issue.to_string()),
-            }
-        }).map_err(Error::new)
+        rustv::rv__fetch_remote(branch.to_owned(), |key| rustv::rv__setting_text(config.clone(), key))
+            .map_err(Error::new)
     }
 
     // Snapshot the two override tables once per graph traversal. As in the
@@ -116,8 +106,17 @@ impl Repository {
     }
 
     // Freeze the merged configuration for one inspection. Reopen it after a fetch.
-    pub(super) fn config(&self) -> result<Config<'_>, Error> {
-        unsafe { owned(ffi::git_config_free, |out| ffi::git_repository_config_snapshot(out, self.raw)) }
+    pub(super) fn config(&self) -> result<rustv::rv__GitSettings, Error> {
+        let (home, files) = config_locations()?;
+        let dir = self.path();
+        let scope = rustv::rv__ConfigScope {
+            p_directory: config_name(dir.clone()),
+            p_branch: worktree_pointer(dir.clone(), "HEAD".into()).and_then(rustv::rv__config_branch),
+            p_home: home.map(config_name),
+            p_windows: cfg!(windows),
+        };
+        rustv::rv__repo_settings(scope, rustv::RvList::new(files), self.commondir().join("config"),
+            dir.join("config.worktree"), config_bytes, config_include, config_name).map_err(Error::new)
     }
 
     // Hold locks on HEAD and both observed references until the final check.
@@ -205,38 +204,6 @@ impl<'r> Reference<'r> {
     pub(super) fn target(&self) -> option<Oid> {
         let p = unsafe { ffi::git_reference_target(self.raw) };
         (!p.is_null()).then(|| unsafe { Oid::copy(p) })
-    }
-}
-
-impl Config<'_> {
-    // Copy the value while the entry is owned. A null value means a
-    // bare key. An absent key instead produces a lookup error.
-    fn value(&self, &str key) -> result<option<list<u8>>, Error> {
-        let key = string(key)?;
-        let entry = unsafe { owned(ffi::git_config_entry_free, |out| {
-            ffi::git_config_get_entry(out, self.raw, key.as_ptr())
-        })? };
-        let raw = unsafe { (*entry.raw).value };
-        ok((!raw.is_null()).then(|| unsafe { CStr::from_ptr(raw) }.to_bytes().to_vec()))
-    }
-
-    // String settings, including raw branch names, treat bare keys as empty.
-    fn get_bytes(&self, &str key) -> result<list<u8>, Error> {
-        ok(self.value(key)?.unwrap_or_default())
-    }
-
-    // The index compares bytes exactly when the policy cannot be read.
-    fn ignore_case(&self) -> bool {
-        match self.value("core.ignorecase") {
-            ok(value) => rustv::rv__config_enabled(value.map(Arc::from)),
-            err(_) => false,
-        }
-    }
-
-    // Text settings must be valid UTF-8.
-    pub(super) fn get_string(&self, &str key) -> result<text, Error> {
-        let value = self.get_bytes(key)?;
-        String::from_utf8(value).map_err(|e| Error::new(e.utf8_error().to_string()))
     }
 }
 

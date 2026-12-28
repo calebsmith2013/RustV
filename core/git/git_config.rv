@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Read a single setting before the repository can be opened. The file
-// may refer to other files and need not use UTF-8 for unrelated values.
+// Standalone and repository settings share a byte-oriented parser.
+// Preserve non-UTF-8 values and names until a caller requests text.
 use std bytes as buf;
 use std encoding;
 use std text as utf8;
@@ -23,16 +23,17 @@ fn _config_space(bytes data, mut int at, int end) -> int {
 
 // Return the canonical section and the start of any same-line setting.
 // Dotted subsections fold to lower case. Quoted ones preserve spelling.
-fn _config_section(bytes data, int begin) -> result<(text,int)> {
+fn _config_section(bytes data, int begin) -> result<(bytes,int)> {
     let size = buf.len(data);
     let mut at = begin+1;
     while at<size && (_config_keychar(byte_at(data,at)) || byte_at(data,at)==46) { at+=1; }
     if at==begin+1 || at==size { return err("invalid Git config section"); }
-    let name = utf8.ascii_lower(encoding.text(data[begin+1..at])?);
+    let name = encoding.bytes(utf8.ascii_lower(encoding.text(data[begin+1..at])?));
     if byte_at(data,at)==93 { return ok((name,at+1)); }
+    let before = at;
     let end = option_unwrap_or(buf.find_byte(data,at,10),size);
     at=_config_space(data,at,end);
-    if at==end || byte_at(data,at)!=34 { return err("expected quoted Git config subsection"); }
+    if at==before || at==end || byte_at(data,at)!=34 { return err("expected quoted Git config subsection"); }
     at+=1;
     let mut parts = list<bytes>();
     let mut start = at;
@@ -42,7 +43,7 @@ fn _config_section(bytes data, int begin) -> result<(text,int)> {
         if c==34 {
             if at+1>=end || byte_at(data,at+1)!=93 { break; }
             push(parts,data[start..at]);
-            return ok((name+"."+buf.utf8_lossy(buf.join(parts,b"")),at+2));
+            return ok((buf.join([name,buf.join(parts,b"")],b"."),at+2));
         }
         if c==92 {
             push(parts,data[start..at]);
@@ -135,14 +136,74 @@ fn _config_pair(bytes data, int begin) -> result<(text,option<bytes>,int)> {
     ok((name,some(buf.join(parts,b"")),next))
 }
 
-// Read a standalone config in file order. An include inherits neither
-// its parent's section nor a repository for evaluating includeIf. Save
-// the parent's cursor and resume it when the included file is exhausted.
-// The provider's ten levels count the root and ignore absent includes.
-fn _file_setting(path root, text wanted, fn(path) -> result<option<bytes>> read,
-                 fn(path,bytes,bool) -> result<path> resolve) -> result<option<text>> {
-    let mut pending = [(root,b"",0,"")];
-    let mut answer = none::<bytes>();
+// A checkout supplies its own Git directory, not the shared repository
+// directory. Read HEAD as bytes even for an unborn local branch.
+struct _ConfigScope(bytes directory, option<bytes> branch, option<bytes> home, bool windows);
+
+// Ignore detached IDs and symbolic references outside refs/heads.
+fn _config_branch(bytes head) -> option<bytes> {
+    let name = buf.strip_prefix(head,b"ref: refs/heads/")?;
+    let mut end = buf.len(name);
+    while end!=0 {
+        let c = byte_at(name,end-1);
+        if c!=32 && (c<9 || c>13) { break; }
+        end-=1;
+    }
+    if end==0 { return none(); }
+    some(name[0..end])
+}
+
+// Expand the literal initial path component before interpreting globs.
+// A relative condition without ./ matches at any directory depth.
+fn _config_pattern(bytes pattern, bytes file, option<bytes> home, bool windows) -> option<bytes> {
+    let size = buf.len(pattern);
+    if size==0 { return none(); }
+    let absolute = byte_at(pattern,0)==47 ||
+        (windows && (byte_at(pattern,0)==92 || (size>=3 && byte_at(pattern,1)==58 &&
+            (byte_at(pattern,2)==47 || byte_at(pattern,2)==92))));
+    if absolute { return some(pattern); }
+    if size>=2 && (byte_at(pattern,1)==47 || (windows && byte_at(pattern,1)==92)) {
+        if byte_at(pattern,0)==46 {
+            let dir = buf.rsplit_once(file,b"/")?;
+            return some(buf.join([dir.first,pattern[2..]],b"/"));
+        }
+        if byte_at(pattern,0)==126 {
+            let some(base) = home else { return none(); };
+            return some(buf.join([option_unwrap_or(buf.strip_suffix(base,b"/"),base),pattern[2..]],b"/"));
+        }
+    }
+    some(buf.concat(b"**/",pattern))
+}
+
+// Recognize the repository-aware conditions. A trailing slash includes
+// every descendant. The gitdir/i flag applies only to the path test.
+fn _config_condition(_ConfigScope scope, bytes file, bytes condition) -> bool {
+    let some(parts) = buf.split_once(condition,b":") else { return false; };
+    let mut pattern = parts.second;
+    let fold = parts.first==b"gitdir/i";
+    let mut subject = scope.directory;
+    if parts.first==b"onbranch" {
+        let some(name) = scope.branch else { return false; };
+        subject=name;
+    } else if parts.first==b"gitdir" || fold {
+        subject=option_unwrap_or(buf.strip_suffix(subject,b"/"),subject);
+        let some(full) = _config_pattern(pattern,file,scope.home,scope.windows) else { return false; };
+        pattern=full;
+    } else { return false; }
+    if buf.ends_with(pattern,b"/") || (scope.windows && buf.ends_with(pattern,b"\\")) {
+        pattern=buf.concat(pattern,b"**");
+    }
+    _wildmatch(pattern,subject,fold)
+}
+
+// Walk an ordered configuration stream. Preserve subsection bytes and
+// the distinction between missing, bare and explicitly empty values.
+// Resume at the original section and offset after an included file.
+fn _config_each(path root, fn(path) -> result<option<bytes>> read,
+                fn(path,bytes,bool) -> result<path> resolve,
+                fn(path,bytes) -> bool enabled,
+                mut fn(bytes,option<bytes>) -> unit visit) -> result<unit> {
+    let mut pending = [(root,b"",0,b"")];
     while let some((file,stored,offset,prior)) = list_pop(pending) {
         let mut data = stored;
         let mut at = offset;
@@ -172,21 +233,86 @@ fn _file_setting(path root, text wanted, fn(path) -> result<option<bytes>> read,
             }
             let (key,value,next) = _config_pair(data,at)?;
             at=next;
-            if section+"."+key==wanted { answer=some(option_unwrap_or(value,b"")); }
-            if section!="include" || key!="path" { continue; }
+            let name = encoding.bytes(key);
+            visit(if buf.len(section)==0 { name } else { buf.join([section,name],b".") },value);
+            if key!="path" { continue; }
             let some(link) = value else { continue; };
             if buf.len(link)==0 { continue; }
+            if section!=b"include" {
+                let some(rule) = buf.strip_prefix(section,b"includeif.") else { continue; };
+                if !enabled(file,rule) { continue; }
+            }
             let home = buf.starts_with(link,b"~/");
             let child = resolve(file,if home { link[2..] } else { link },home)?;
             push(pending,(file,data,at,section));
-            push(pending,(child,b"",0,""));
+            push(pending,(child,b"",0,b""));
             break;
         }
     }
+    ok(())
+}
+
+// Standalone files have no repository for evaluating includeIf.
+fn _file_setting(path root, text wanted, fn(path) -> result<option<bytes>> read,
+                 fn(path,bytes,bool) -> result<path> resolve) -> result<option<text>> {
+    let name = encoding.bytes(wanted);
+    let mut answer = none::<bytes>();
+    _config_each(root,read,resolve,|file,rule| false,|key,value| {
+        if key==name { answer=some(option_unwrap_or(value,b"")); }
+    })?;
     let some(raw) = answer else { return ok(none()); };
     let ok(value) = encoding.text(raw) else { return ok(none()); };
     ok(some(value))
 }
+
+// Retain only settings used for branch tracking, index comparison and
+// rename reporting. Other entries may contain unrelated private values.
+struct _GitSettings(map<bytes,option<bytes>> entries);
+
+// A branch name may contain dots or slashes. Match the exact suffix.
+fn _config_relevant(bytes key) -> bool {
+    if key==b"status.renames" || key==b"diff.renames" || key==b"core.ignorecase" { return true; }
+    buf.starts_with(key,b"branch.") && (buf.ends_with(key,b".remote") || buf.ends_with(key,b".merge"))
+}
+
+// Merge the default files from lowest to highest precedence, then the
+// common repository config. Only that level can enable config.worktree.
+fn _repo_settings(_ConfigScope scope, list<path> defaults, path local_file, path worktree,
+                  fn(path) -> result<option<bytes>> read, fn(path,bytes,bool) -> result<path> resolve,
+                  fn(path) -> bytes native_name) -> result<_GitSettings> {
+    let mut values = map<bytes,option<bytes>>();
+    let mut extra = false;
+    let levels = [..defaults,local_file];
+    let count = list_len(levels);
+    for i in 0..count+1 {
+        if i==count && !extra { break; }
+        let file = if i==count { worktree } else { levels[i] };
+        _config_each(file,read,resolve,|parent,rule| _config_condition(scope,native_name(parent),rule),|key,value| {
+            if i+1==count && key==b"extensions.worktreeconfig" { extra=_config_enabled(value); }
+            if _config_relevant(key) { put(values,key,value); }
+        })?;
+    }
+    ok(_GitSettings(values))
+}
+
+// String settings, including raw branch names, treat bare keys as empty.
+fn _setting_bytes(_GitSettings config, text key) -> option<bytes> {
+    let value = map_get(config.entries,encoding.bytes(key))?;
+    some(option_unwrap_or(value,b""))
+}
+
+// Text settings must be valid UTF-8. A malformed value must stop a fetch.
+fn _setting_text(_GitSettings config, text key) -> result<option<text>> {
+    let some(raw) = _setting_bytes(config,key) else { return ok(none()); };
+    ok(some(encoding.text(raw)?))
+}
+
+// With no index policy, compare bytes exactly.
+fn _config_ignore_case(_GitSettings config) -> bool {
+    let some(value) = map_get(config.entries,b"core.ignorecase") else { return false; };
+    _config_enabled(value)
+}
+
 // A numeric Git boolean accepts a signed decimal, leading-zero octal or
 // hexadecimal value. Apply the binary suffix in a 64-bit word before the
 // signed 32-bit check. A malformed value leaves case folding disabled.
