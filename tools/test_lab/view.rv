@@ -206,13 +206,16 @@ fn case_row(text name, option<Check> item, bool archived, option<bool> property,
         let helper = escape(option_unwrap_or(site.helper,""));
         f"<i hidden class='case-site' data-entry='{escape(site.name)}' data-line='{site.line}' data-helper='{helper}'></i>"
     }];
+    // A failure before the first input can also report zero attempts.
+    // Only a known test plan can identify a fixed example.
+    let fixed = if property == some(false) { " data-fixed" } else { "" };
     let mut heading = f"<code>{title}</code>" + text_join(locations,"");
     let some(check) = item else {
         if let some(planned) = property {
             let label = if planned { "Property" } else { "Fixed example" };
             heading = f"<span class='test-name'>{heading}<small>{label}</small></span>";
         }
-        return f"<li>{icon("dot")}{heading}</li>";
+        return f"<li{fixed}>{icon("dot")}{heading}</li>";
     };
     if let some(n) = check.inputs {
         let label = if n == 0 && property == some(true) { "No property inputs" }
@@ -238,7 +241,7 @@ fn case_row(text name, option<Check> item, bool archived, option<bool> property,
         }
     }
     if check.passed {
-        return f"<li class='passed'>{icon("check")}{heading}</li>";
+        return f"<li class='passed'{fixed}>{icon("check")}{heading}</li>";
     }
     let mut detail = f"<pre>{escape(check.detail)}</pre>";
     if let some(input) = check.trial {
@@ -246,7 +249,7 @@ fn case_row(text name, option<Check> item, bool archived, option<bool> property,
         if archived { detail += f"<code>Input {n}</code>"; }
         else { detail += f"<button class='replay' data-trial='{n}'>{icon("repeat")} Replay {n}</button>"; }
     }
-    f"<li class='failed'>{icon("cross")}<div>{heading}{detail}</div></li>"
+    f"<li class='failed'{fixed}>{icon("cross")}<div>{heading}{detail}</div></li>"
 }
 
 // Use the same plan and hit validation as --verify-suites. Outdated
@@ -1111,6 +1114,11 @@ fn render(Report catalog, list<Report> history, int index, option<Report> baseli
     if let some(kit) = shown.winhttp { push(out,platform_panel(kit,shown.stage,catalog.winhttp,false)); }
     if let some(kit) = shown.android_http { push(out,platform_panel(kit,shown.stage,catalog.android_http,true)); }
     let mut panels = list<text>();
+    push(out,"<section id='case-review' aria-label='Review matching test cases' hidden>" +
+        "<output aria-live='polite'></output><div>" +
+        "<button type='button' id='case-prev' aria-label='Previous matching case'>" + icon("right") + "</button>" +
+        "<button type='button' id='case-next'>Next case</button>" +
+        "<button type='button' id='case-copy'>" + icon("copy") + "Copy list</button></div></section>");
     push(out,"<div class='review'><section class='table-card'><div class='scroll'><table>" +
              "<thead><tr><th><input id='select-all' type='checkbox' aria-label='Select visible suites'></th>" +
              "<th>Suite</th><th class='area'>Area</th><th class='nums'>Tests</th><th class='nums ref'>Calls</th>" +

@@ -587,6 +587,7 @@ def verify_safety_trials(work, original):
         page = (work / "build/contracts/index.html").read_text(encoding="utf-8")
         assert page.count("class='case-gap'") == 2 and "class='call-gap'" not in page
         assert page.count("data-phase='missed'") == 2 and "0 reached" in page
+        assert "id='case-review'" in page and "<li class='passed' data-fixed>" not in page
         if "--browser" in sys.argv:
             (work / "case-gaps.html").write_text(page, encoding="utf-8")
         # A property can fail before its first input or have no result.
@@ -607,6 +608,8 @@ def verify_safety_trials(work, original):
         data = json.loads(unescape(page.split("<div id='index-data' hidden>", 1)[1].split("</div>", 1)[0]))
         checks = {item["check"]: item for item in data["checks"]}
         assert checks[fixed]["plan"] == "fixed" and checks[fixed]["status"] == "passed"
+        assert page.count("<li class='passed' data-fixed>") == 1
+        assert "<li class='failed' data-fixed>" not in page and "<li data-fixed>" not in page
         assert checks[missing]["plan"] == "generated" and checks[missing]["status"] == "pending"
         assert checks[early]["plan"] == "generated" and checks[early]["status"] == "failed"
         assert not any(checks[key]["measured"] for key in (fixed, missing, early))

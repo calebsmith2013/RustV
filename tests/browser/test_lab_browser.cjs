@@ -51,6 +51,20 @@ async function reviewCatalog(page) {
 async function reviewInputPlans(page) {
     await page.goto(pathToFileURL("safety-plans.html").href);
     assert.equal(await page.textContent("#mode"), "Saved report");
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async text => { window.copied = text; }}
+    }));
+    assert.ok(await page.isHidden("#case-review"));
+    await page.selectOption("#status", "examples");
+    assert.equal(await page.textContent("#case-review output"), "1 fixed example");
+    assert.ok(await page.isDisabled("#case-prev"));
+    await page.click("#case-next");
+    assert.equal(await page.textContent(".inspector li:focus code"), "test_postgres_transactions");
+    await page.click("#case-copy");
+    assert.equal(await page.evaluate(() => window.copied), "stdlib.postgres/test_postgres_transactions");
+    await page.selectOption("#status", "properties");
+    assert.ok(await page.isHidden("#case-review"));
+    await page.selectOption("#status", "all");
     await page.click('#lab-nav [data-pane="safety"]');
     const rows = page.locator("#index-items .index-row");
     await page.selectOption("#index-plan", "fixed");
@@ -692,6 +706,26 @@ async function testCoverage(page) {
     assert.equal(await page.textContent("#suite-count"), "0");
     await page.selectOption("#status", "case-gaps");
     assert.equal(await page.textContent("#suite-count"), "1");
+    assert.equal(await page.textContent("#case-review output"), "2 cases with missed calls");
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", {
+        value: {writeText: async text => { window.copied = text; }}
+    }));
+    await page.click("#case-next");
+    const focused = page.locator(".inspector li:focus code").first();
+    assert.equal(await focused.textContent(), "test_postgres_authentication");
+    await page.click("#case-prev");
+    assert.equal(await focused.textContent(), "test_postgres_session");
+    assert.equal(await page.textContent("#case-review output"), "2 of 2 cases with missed calls");
+    await page.click("#case-next");
+    assert.equal(await focused.textContent(), "test_postgres_authentication");
+    await page.click("#case-copy");
+    assert.equal(await page.evaluate(() => window.copied),
+        "stdlib.postgres/test_postgres_authentication\tpostgres.connect\n" +
+        "stdlib.postgres/test_postgres_session\tpostgres.execute");
+    await page.fill("#search-box", "no-results-here");
+    assert.ok(await page.isHidden("#case-review"));
+    await page.fill("#search-box", "");
+    assert.equal(await page.textContent("#case-review output"), "2 cases with missed calls");
     const missed = page.locator(".inspector:visible .entries[open] .chips[data-phase=missed]");
     assert.deepEqual(await missed.locator(".lookup").allTextContents(), ["postgres.connect", "postgres.execute"]);
     for (const [n, phase, location] of [[0, "unmeasured", "Source only"], [1, "outside", "Outside trials"]]) {
@@ -703,6 +737,12 @@ async function testCoverage(page) {
     }
     for (const width of [1280, 390, 320]) {
         await page.setViewportSize({width, height: 640});
+        assert.ok(await page.locator("#case-review").evaluate(el => {
+            const box = el.getBoundingClientRect();
+            return el.scrollWidth <= el.clientWidth + 1 &&
+                box.top >= document.querySelector("#toolbar").getBoundingClientRect().bottom &&
+                box.bottom <= document.querySelector(".review").getBoundingClientRect().top;
+        }), width);
         assert.ok(await missed.evaluateAll(nodes => nodes.every(node => {
             const block = node.closest(".entries");
             return block.scrollWidth <= block.clientWidth + 1;
@@ -711,6 +751,7 @@ async function testCoverage(page) {
     await page.setViewportSize({width: 1280, height: 800});
     await page.selectOption("#status", "all");
     assert.equal(await missed.count(), 0);
+    assert.ok(await page.isHidden("#case-review"));
     await page.goto(pathToFileURL("linked.html").href);
     await inspect(page, "bytes.len");
     // The bytes fixture names two sites. Other source suites can register

@@ -150,6 +150,13 @@ have reached it. Select the highlighted name for the call site and the
 results from other tests. Reports without trial hit lists or source
 references cannot show these gaps.
 
+With **Has examples** or **Case gaps** selected, use **Next case** or
+the back arrow to step through matching tests across the visible suites.
+**View case** opens a single match. **Copy list** gives you one
+`suite/test` per line with any missed function names in separate
+tab-delimited columns. You can paste this list into a spreadsheet.
+Reviewing cases leaves the checkboxes for your next run unchanged.
+
 Search for a module, function or test name. Select a row to inspect its
 test cases and direct calls. Check the boxes for the suites to run.
 Selections survive filtering. **Run all** runs the entire catalog when

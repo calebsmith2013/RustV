@@ -143,6 +143,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (r.row.hidden !== hide) r.row.hidden = hide;
     }
     const shown = rows.filter(r => !r.row.hidden);
+    prepareCaseReview(shown, status);
     $('#suite-count').textContent = shown.length;
     $('#empty').hidden = shown.length > 0;
     $('.scroll').scrollTop = 0;
@@ -150,6 +151,60 @@ document.addEventListener('DOMContentLoaded', () => {
             shown.find(r => r.state === 'failed') ||
             shown.find(r => r.state === 'passed') || shown[0]);
     selection();
+  }
+  // Index the cases in the displayed suites, including detached panels.
+  // A saved report may contain archived suites that cannot be scheduled.
+  function prepareCaseReview(shown, status) {
+    const bar = $('#case-review');
+    if (!bar) return;
+    const fixed = status === 'examples';
+    bar.hidden = !shown.length || (!fixed && status !== 'case-gaps');
+    if (bar.hidden) {
+      bar.querySelector('output').textContent = '';
+      for (const button of bar.querySelectorAll('button')) button.onclick = null;
+      return;
+    }
+    const cases = [];
+    for (const row of shown) {
+      for (const item of row.panel.querySelectorAll(':scope > ul > li')) {
+        if (fixed ? !item.hasAttribute('data-fixed') : !item.querySelector('.case-gap')) continue;
+        const missed = Array.from(item.querySelectorAll('[data-phase="missed"] .lookup'), b => b.textContent);
+        const name = row.name + '/' + item.querySelector('code').textContent;
+        cases.push({row, item, line: [name, ...missed].join('\t')});
+      }
+    }
+    if (!cases.length) {
+      bar.hidden = true;
+      return;
+    }
+    const total = cases.length;
+    const label = fixed ? (total === 1 ? 'fixed example' : 'fixed examples')
+                        : (total === 1 ? 'case with missed calls' : 'cases with missed calls');
+    const output = bar.querySelector('output');
+    const summary = total + ' ' + label;
+    output.textContent = summary;
+    let position = -1;
+    function visit(step) {
+      if (position < 0 || cases[position].row.name !== active) {
+        const start = cases.findIndex(entry => entry.row.name === active);
+        position = step > 0 ? Math.max(0, start) : (Math.max(0, start) + total - 1) % total;
+      } else {
+        position = (position + step + total) % total;
+      }
+      const {row, item} = cases[position];
+      inspect(row);
+      const details = item.querySelector('.entries');
+      if (!fixed && details) details.open = true;
+      output.textContent = (position + 1) + ' of ' + summary;
+      item.tabIndex = -1;
+      item.focus({preventScroll: true});
+      item.scrollIntoView({block: 'nearest'});
+    }
+    $('#case-prev').disabled = total === 1;
+    $('#case-prev').onclick = () => visit(-1);
+    $('#case-next').textContent = total === 1 ? 'View case' : 'Next case';
+    $('#case-next').onclick = () => visit(1);
+    $('#case-copy').onclick = () => copy(cases.map(entry => entry.line).join('\n'), 'Test list copied');
   }
   // Read only exact, case-sensitive names. Paths can describe private
   // helpers, and a short name can be a prefix of many other operations.

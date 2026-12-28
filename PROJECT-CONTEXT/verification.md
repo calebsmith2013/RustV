@@ -3532,6 +3532,12 @@ A missing phase in an older report is unknown. An empty measured list
 can have gaps even when the case has no entries to expand. In `lab.js`
 keep links to missing functions out of the execution counts. Test with
 `python3 tests/test_lab.py --browser`.
+In `prepareCaseReview` include the detached detail panels of all
+visible suites, including archived cases. The **Copy list** text uses
+one `suite/test` per line followed by tab-separated missed functions.
+Keep this list independent of the suites selected for execution. Run
+`python3 tests/test_lab.py --browser` to check keyboard focus, wrapping
+between suites and the narrow layout.
 Keep the function headings and **Review trial gaps** in `view.rv`
 consistent with the trial filters in `lab.js`.
 
