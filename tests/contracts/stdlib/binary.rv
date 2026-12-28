@@ -451,3 +451,111 @@ fn test_binary_short_fields() -> result<unit> {
         ok(())
     })
 }
+
+fn test_binary_tenth_group() -> result<unit> {
+    trials(|n| {
+        // Nine complete groups leave exactly one bit of the word.
+        let prefix = sample_bytes(n,1+n%11);
+        let start = bytes.len(prefix);
+        let groups = [for i in 0..9 { 128+((n>>(i*7))&127) }];
+        let top = n | (1<<63);
+        let half = top/2;
+        let signed = math.i64_from_bits(if top%2==0 { half } else { MAX_INT-half });
+        for last in [0,1,2,127,128,255,n%256] {
+            let code = option_ok_or(bytes.from_octets([..groups,last]),"groups")?;
+            let wire = bytes.join([prefix,code,b"!"],b"");
+            let input = bin.Reader(wire,start,start+10);
+            if last==1 {
+                let raw = read_binary(bin.varint(input))?;
+                let zig = read_binary(bin.signed(input))?;
+                test.equal((raw.value,raw.rest.offset,raw.rest.end),(top,start+10,start+10));
+                test.equal((zig.value,zig.rest.offset,zig.rest.end),(signed,start+10,start+10));
+                test.equal(bin.pack_varint(top),code);
+                test.equal(bin.pack_signed(signed),code);
+                for k in 0..10 {
+                    let cut = bin.Reader(wire,start,start+k);
+                    test.expect(binary_error(bin.varint(cut),start+k,"short"),"unsigned prefix");
+                    test.expect(binary_error(bin.signed(cut),start+k,"short"),"signed prefix");
+                }
+            } else {
+                let why = if last==0 { "overlong" } else { "overflow" };
+                test.expect(binary_error(bin.varint(input),start+9,why),"unsigned last group");
+                test.expect(binary_error(bin.signed(input),start+9,why),"signed last group");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_binary_sign_bit() -> result<unit> {
+    trials(|n| {
+        let width = 1+n%8;
+        let max = MAX_INT>>(8*(8-width));
+        let hi = math.i64_from_bits(max/2);
+        let lo = math.i64_from_bits(MAX_INT-max/2);
+        let start = draw(n,0)%17;
+        let prefix = sample_bytes(n,start);
+        for little in [false,true] {
+            let msb = if little { width-1 } else { 0 };
+            for (value,edge,rest) in [(lo,128,0),(hi,127,255),(-1i64,255,255)] {
+                let octets = [for i in 0..width { if i==msb { edge } else { rest } }];
+                let wanted = option_ok_or(bytes.from_octets(octets),"field")?;
+                let raw = math.i64_bits(value)&max;
+                test.equal(read_binary(bin.pack_twos(value,width,little))?,wanted);
+                test.equal(read_binary(bin.pack_uint(raw,width,little))?,wanted);
+                let wire = bytes.join([prefix,wanted,b"!"],b"");
+                let field = bin.Reader(wire,start,start+width);
+                let a = read_binary(bin.twos(field,width,little))?;
+                let b = read_binary(bin.uint(field,width,little))?;
+                test.equal((a.value,a.rest.offset),(value,start+width));
+                test.equal((b.value,b.rest.offset),(raw,start+width));
+                let end = start+width-1;
+                let short = bin.Reader(wire,start,end);
+                test.expect(binary_error(bin.twos(short,width,little),end,"short"),"short signed");
+                test.expect(binary_error(bin.uint(short,width,little),end,"short"),"short unsigned");
+            }
+            if width<8 {
+                test.expect(binary_error(bin.pack_twos(lo-1i64,width,little),0,"overflow"),"signed low");
+                test.expect(binary_error(bin.pack_twos(hi+1i64,width,little),0,"overflow"),"signed high");
+                test.expect(binary_error(bin.pack_uint(max+1,width,little),0,"overflow"),"unsigned high");
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_binary_layout_sizes() -> result<unit> {
+    trials(|n| {
+        let width = 2+n%15;
+        let block = bin.bytes_layout(width);
+        let count = MAX_INT/width;
+        let large = read_binary(bin.list_layout(block,count))?;
+        test.equal(large.width,MAX_INT-MAX_INT%width);
+        test.expect(binary_error(bin.list_layout(block,count+1),0,"overflow"),"element product");
+        let tail = bin.bytes_layout(MAX_INT%width);
+        let whole = read_binary(bin.pair_layout(large,tail))?;
+        test.equal(whole.width,MAX_INT);
+        test.expect(binary_error(bin.pair_layout(whole,bin.bytes_layout(1)),0,"overflow"),"field sum");
+        let data = sample_bytes(n,width+2);
+        let view = bin.Reader(data,1,width+1);
+        test.expect(binary_error(bin.read_layout(view,whole),width+1,"short"),"oversized layout");
+        let empty = bin.bytes_layout(0);
+        test.expect(binary_error(bin.decoder(empty),0,"width"),"empty record");
+        let marker = bin.Mapping(|v: bytes| bytes.concat(b"!",v),|v: bytes| v[1..]);
+        let tagged = bin.map_layout(block,marker);
+        let pair = read_binary(bin.pair_layout(empty,tagged))?;
+        let framed = read_binary(bin.read_layout(view,pair))?;
+        let payload = data[1..width+1];
+        test.equal(framed.value,(b"",bytes.concat(b"!",payload)));
+        test.equal((framed.rest.offset,framed.rest.end),(width+1,width+1));
+        test.equal(read_binary(bin.write_layout(pair,framed.value))?,payload);
+        test.expect(binary_error(bin.write_layout(pair,(b"!",framed.value.1)),0,"layout"),"nonempty marker");
+        let stream = read_binary(bin.decoder(pair))?;
+        let before = bin.feed(stream,payload[..width-1]);
+        test.equal(list_len(before.items),0);
+        let after = bin.feed(before,payload[width-1..]);
+        test.equal(after.items,[framed.value]);
+        test.equal(after.pending.offset,width);
+        ok(())
+    })
+}

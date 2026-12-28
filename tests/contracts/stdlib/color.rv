@@ -447,3 +447,89 @@ fn test_color_mix_coordinates() -> result<unit> {
         ok(())
     })
 }
+
+fn test_color_neutral_endpoints() -> result<unit> {
+    trials(|n| {
+        let tone = n & 255;
+        let word = tone * 0x010101;
+        let level = math.real(tone) / 255f64;
+        let neutral = c.gray(level);
+        let color = c.from_rgb(word);
+        test.equal(c.packed(neutral),word);
+        test.equal(c.packed(c.gray(level - 1f64)),0);
+        test.equal(c.packed(c.gray(level + 1f64)),0xffffff);
+        test.equal(c.packed(c.complement(color)),word);
+        test.equal(c.packed(c.grayscale(color)),word);
+        test.equal(c.packed(c.darken(neutral,-1f64)),0xffffff);
+        test.equal(c.packed(c.lighten(neutral,-1f64)),0);
+        test.equal(c.packed(c.saturate(color,-1f64)),word);
+        test.equal(c.packed(c.desaturate(c.saturate(color,2f64),2f64)),word);
+        // Gray 117 and 118 straddle the foreground luminance threshold.
+        let ink = if tone < 118 { 0xffffff } else { 0 };
+        test.equal(c.packed(c.text_color(color)),ink);
+        let ratio = c.contrast(color,c.from_rgb(ink));
+        test.equal(c.contrast(c.from_rgb(ink),color),ratio);
+        test.expect(ratio > 4.5f64 && ratio <= 21f64,"foreground contrast");
+        test.equal(c.contrast(color,color),1f64);
+        // White over opaque black gives the source alpha in each channel.
+        let white = c.from_rgba(0xffffff00 | tone);
+        test.equal(c.packed_rgba(c.composite(c.from_rgb(0),white)),(word << 8) | 255);
+        for mode in ["prot","deuter","trit"] {
+            test.equal(c.packed_rgba(c.simulate(c.from_rgba(tone),mode)?),tone);
+        }
+        ok(())
+    })
+}
+
+fn test_color_palette_limits() -> result<unit> {
+    let names = c.named();
+    trials(|n| {
+        let sample = names[n % list_len(names)].value;
+        let all = c.nearest(sample,MAX_INT);
+        test.expect(list_len(all) > 0 && list_len(all) <= list_len(names),"palette length");
+        test.equal(list_len(c.nearest(sample,0)),0);
+        test.equal(c.nearest(sample,1)[0].name,all[0].name);
+        test.equal(all[0].value,sample);
+        let mut previous = 0;
+        for i, item in all {
+            let score = math.saturating_int64(c.distance(item.value,sample,"ciede2000")? * 1000f64);
+            test.expect(score >= previous,"palette distance decreased");
+            if i > 0 { test.expect(item.value != all[i-1].value,"adjacent aliases"); }
+            previous = score;
+        }
+        let fixed = [sample,sample];
+        let both = c.distinct(2,"ciede2000",fixed,true)?;
+        test.equal(both.colors,fixed);
+        test.equal(both.minimum,0f64);
+        test.equal(list_len(both.history),0);
+        for bad in [0,1,257,MAX_INT] {
+            test.expect(is_err(c.distinct(bad,"ciede2000",[],false)),"palette size");
+        }
+        let word = c.packed_rgba(c.random("gray")?);
+        test.equal(word,(word >> 24) * 0x01010100 + 255);
+        let bad = "gray\0" + sample_text(n);
+        test.equal(c.random(bad),err("unknown random color strategy: " + bad));
+        ok(())
+    })
+}
+
+fn test_color_terminal_slots() -> result<unit> {
+    trials(|n| {
+        // One sweep through 0..216 covers the full six-level cube.
+        let slot = n % 216;
+        let levels = [0,95,135,175,215,255];
+        let cube = c.rgb(levels[slot / 36],levels[slot / 6 % 6],levels[slot % 6]);
+        let front = 16 + slot;
+        // Choose ramp endpoints and their neighbors away from cube ties.
+        let (tone,back) = [(8,232),(18,233),(228,254),(238,255)][n % 4];
+        let gray = c.from_rgb(tone * 0x010101);
+        test.equal(c.ansi_index(cube),front);
+        test.equal(c.ansi_index(gray),back);
+        test.equal(c.ansi(gray,false),f"\x1b[38;5;{back}m");
+        let content = if n % 2 == 0 { "" } else { "\0" + sample_text(n) };
+        let prefix = f"\x1b[38;5;{front};48;5;{back}m";
+        test.equal(c.paint(content,some(cube),some(gray),"8bit",false,false,false),
+            ok(prefix + content + "\x1b[0m"));
+        ok(())
+    })
+}

@@ -2279,6 +2279,13 @@ changes. `make check-contracts CONTRACT_FLAGS=--require-all` also fails on
 helpers, compiler lines or branch outcomes missed by input trials. Keep the native
 platform and emulator checks for behavior outside the slice adapter.
 
+Run `python3 tools/contracts.py stdlib.binary stdlib.cli stdlib.color --stage 2 --from-input 0 --cases 256 --sdk-coverage --timeout 2400`.
+Use a consecutive sweep to check every final varint byte and all 216
+fixed cube colors. The terminal tests deliberately avoid gray ramp
+entries tied with a lower cube index. In `test_cli_last_choice`, split
+the switches around a choice argument so the count has to accumulate
+across both groups and stop at 255.
+
 Run `python3 tools/contracts.py stdlib.binary --stage 2 --cases 512 --seed 1051537 --sdk-coverage`.
 In `test_binary_restored_limit`, replay 0 for a one-byte frame restored
 with a zero limit. Keep the successful control using the original decoder.

@@ -839,3 +839,111 @@ fn test_cli_path_hints() -> result<unit> {
         ok(())
     })
 }
+
+fn test_cli_template_ends() -> result<unit> {
+    trials(|n| {
+        let tag = int_text(n);
+        let label = "版"+tag;
+        let author = if n%2==0 { "" } else { "雪{version}"+tag };
+        let brief = if n%3==0 { "" } else { "short{author}" };
+        let long = "long{after-help}"+tag;
+        let footer = "end{about}";
+        let spec = cli.display_name(cli.command("desk","7",brief,[]),label);
+        let root = cli.fixed_width(cli.author(cli.after_help(cli.long_about(spec,long),footer),author),0);
+        let template = "{name}|{author-section}|{about-with-newline}|{after-help}|{version}|{unknown}|{name";
+        let line = if author=="" { "" } else { "\n"+author+"\n" };
+        for (word,description) in [("-h",brief),("--help",long)] {
+            let about = if description=="" { "" } else { description+"\n" };
+            let expected = label+"|"+line+"|"+about+"|"+footer+"|7|{unknown}|{name\n";
+            let err(d) = cli.parse(cli.help_template(root,template),[path(word)]) else {
+                return err("help required");
+            };
+            test.equal((d.message,d.status,d.stderr),(expected,0,false));
+            // Report returns the whole status without exiting the process.
+            let mut receipt = d;
+            receipt.message = "";
+            receipt.stderr = word=="-h";
+            for status in [0,1,255,256,n,MAX_INT] {
+                receipt.status = status;
+                test.equal(cli.report(receipt),status);
+            }
+        }
+        ok(())
+    })
+}
+
+fn test_cli_last_choice() -> result<unit> {
+    trials(|n| {
+        let count = 2+n%15;
+        let names = [for i in 0..count { "ink"+int_text(i) }];
+        let hints = [for i in 0..count { "Note"+int_text(i) }];
+        let last = names[count-1];
+        let field = cli.choices(cli.value("color","c","NAME","Ink"),names);
+        let detail = cli.describe_choices(field,hints);
+        let mapped = cli.ignore_case(cli.choice_alias(detail,last,"final"));
+        let mode = cli.hide_choices(cli.hide_default(cli.default_value(mapped,last)));
+        let seen = cli.visible_alias(cli.alias(mode,"former",""),"shade","s");
+        let count_arg = cli.summary(cli.short_only(cli.count("level","v","Details")),"Brief");
+        let spec = cli.command("draw","","",[seen,count_arg]);
+        for (word,note) in [("-h","Brief"),("--help","Details")] {
+            let err(help) = cli.parse(spec,[path(word)]) else { return err("no help"); };
+            test.expect(text_contains(help.message,note) && text_contains(help.message,"shade"),"visible alias");
+            for hidden in [last,"Note0","former","--level"] {
+                test.expect(!text_contains(help.message,hidden),"unexpected field "+hidden);
+            }
+        }
+        let defaults = cli_matches(spec,[])?;
+        test.equal(cli.get(defaults,"color"),some(last));
+        test.expect(!cli.has(defaults,"color"),"default supplied");
+        let total = 254+n%4;
+        let cut = draw(n,0)%(total-1)+1;
+        let first = path("-"+text.repeat("v",cut));
+        let rest = path("-"+text.repeat("v",total-cut));
+        let alias = ["--former=FINAL","--shade=Final","-sFINAL","-cfinal"][n%4];
+        let result = cli_matches(spec,[first,path(alias),rest])?;
+        test.equal(cli.occurrences(result,"level"),if total<255 { total } else { 255 });
+        test.expect(cli.has(result,"color") && !cli.has(result,"shade"),"alias storage");
+        test.equal(cli.get(result,"color"),some(last));
+        test.equal(cli.get(result,"former"),none());
+        cli_reject(spec,[path("--color=ink"+int_text(count))])?;
+        cli_reject(spec,[path("--level")])?;
+        ok(())
+    })
+}
+
+fn test_cli_output_bounds() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let first = cli.flag("zeta","z","Last");
+        let last = cli.path_hint(cli.value("alpha","a","FILE","First"));
+        let arg = cli.hidden(cli.flag("absent"+suffix,"","Omitted"));
+        let child = cli.hidden_command(cli.command("child"+suffix,"","Unlisted",[]));
+        let root = cli.alphabetical(cli.subcommand(cli.command("task","","",[first,arg,last]),child));
+        let shell = ["bash","elvish","fish","powershell","zsh"][n%5];
+        let narrow = cli.help_width(root,1);
+        let widest = cli.help_width(root,4096);
+        let page = cli.manpage(widest)?;
+        let script = cli.completion(widest,shell)?;
+        test.equal(cli.manpage(narrow)?,page);
+        test.equal(cli.completion(narrow,shell)?,script);
+        for output in [page,script] {
+            test.expect(text_contains(output,"alpha") && text_contains(output,"zeta"),"visible end options");
+            test.expect(!text_contains(output,"absent"+suffix) && !text_contains(output,"child"+suffix),
+                        "hidden option or subcommand");
+        }
+        for width in [0,4097,MAX_INT] {
+            let invalid = cli.help_width(root,width);
+            let reason = "expected a help width between 1 and 4096";
+            test.equal(cli.manpage(invalid),err(reason));
+            test.equal(cli.completion(invalid,shell),err(reason));
+        }
+        let err(help) = cli.parse(cli.fixed_width(root,4096),[path("--help")]) else {
+            return err("missing help");
+        };
+        let some(a) = text.find(help.message,"--alpha") else { return err("first option"); };
+        let some(z) = text.find(help.message,"--zeta") else { return err("last option"); };
+        test.expect(a<z && !text_contains(help.message,"Omitted") && !text_contains(help.message,"Unlisted"),
+                    "visible order");
+        ok(())
+    })
+}

@@ -1432,6 +1432,11 @@ The tests compare complete diagnostics when an option is misspelled or
 belongs to a child command. They also try the suggested `--` escape and
 check that the parser returns the original filename.
 
+The [CLI tests](../tests/contracts/stdlib/cli.rv) also check how short
+and long help handle empty sections and an unmatched brace. They check
+the last available choice, report the full exit status and keep hidden
+options out of the manual and all five shell completion formats.
+
 Compare diagnostics from the parser, manual generator and shell completion
 generators and verify all 57 command-line functions in Test Lab.
 
@@ -3656,6 +3661,11 @@ check a fractional opacity that rounds to one. The terminal trials
 combine foreground, background, bold, italic and underline, check the
 exact escape sequence and require a final reset after the original text.
 
+The same run checks all 216 colors of the fixed terminal cube, both
+ends of its gray ramp and the choice of white or black text at gray
+levels 117 and 118. For each opacity byte, white over opaque black
+must give that byte in every output channel.
+
 The gradient tests sample exact stops and their closest floating-point
 neighbors, then compare the results with a linear search through the
 original stops. They also check the range of each channel, neutral colors,
@@ -4159,6 +4169,13 @@ byte orders must fit exactly in the remaining space after padding.
 A failed write must preserve the earlier writer.
 
 ## Check binary streams
+
+Run `python3 tools/contracts.py stdlib.binary --stage 2 --from-input 0 --cases 256`
+to try every possible tenth byte of a 64-bit variable-length integer.
+Only `1` finishes a canonical ten-byte encoding. The tests check every
+shorter prefix, both byte orders for fixed-width integers, and the first
+record delivered when its final byte arrives. They compute the maximum
+layout size without allocating that much memory.
 
 Run `python3 tools/contracts.py stdlib.binary --stage 2 --cases 512 --seed 1051537 --sdk-coverage`.
 The [binary tests](../tests/contracts/stdlib/binary.rv) split malformed
