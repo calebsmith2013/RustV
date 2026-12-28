@@ -93,3 +93,41 @@ fn type_difference(int expected, int actual, bool require_known,
     }
     none()
 }
+
+// Diagnostic edits require a complete proof of type equality. The
+// displayed names may use an outline when rendering exhausts its budget.
+enum ConflictEdit { Keep, Remove(int), Propagate }
+struct ConflictSite((int,int) roots, (int,int) parts, bool direct, bool pair,
+                    option<int> discarded, option<int> semicolon, option<int> payload);
+
+// A discarded expression takes precedence over a propagation suggestion.
+// Never propose ? for a nested mismatch inside a record or result.
+fn conflict_edit(ConflictSite site, bool is_result, fn(int,int) -> bool same) -> ConflictEdit {
+    if let some(id) = site.discarded {
+        if let some(at) = site.semicolon {
+            if id!=0 && same(site.roots.0,id) { return ConflictEdit::Remove(at); }
+        }
+        return ConflictEdit::Keep;
+    }
+    if is_result && site.roots==site.parts {
+        if let some(id) = site.payload {
+            if same(id,site.parts.0) { return ConflictEdit::Propagate; }
+        }
+    }
+    ConflictEdit::Keep
+}
+
+// Direct record conflicts show both complete types if they fit. An
+// indirect projection points to the two leaves that actually disagree.
+fn conflict_report(ConflictSite site, text left, text right, fn(int) -> bool record,
+                   fn(int) -> option<text> full, fn(int) -> text outline,
+                   fn(int,int) -> bool same) -> (text,ConflictEdit) {
+    let (a,b) = site.roots;
+    let is_result = right=="result";
+    let nested = site.direct && ((record(a) && record(b)) || (is_result && b!=site.parts.1));
+    let outer = if nested { site.roots } else { site.parts };
+    let (expected,found) = conflict_labels(outer,site.parts,full,outline);
+    let title = mismatch_title(expected,found,left=="?" || right=="?",
+                               left=="sdk.Future",right=="sdk.Future",site.pair,is_some(site.discarded));
+    (title,conflict_edit(site,is_result,same))
+}

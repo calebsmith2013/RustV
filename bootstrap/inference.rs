@@ -1397,15 +1397,6 @@ impl Graph {
     }
 
     #[cfg(rv_scanner)]
-    fn mismatch_names(&self, links: &[Id], outer: (Id, Id), inner: (Id, Id)) -> (String, String) {
-        super::scanner::rv_conflict_labels(
-            outer, inner,
-            |id| self.render(Some(links), id),
-            |id| self.outline(Some(links), id),
-        )
-    }
-
-    #[cfg(rv_scanner)]
     pub fn mismatch(&self, expected: Id, actual: Id) -> Option<(String, String)> {
         let fields = self.compare_types(expected, actual, None)?;
         Some(super::scanner::rv_conflict_labels(
@@ -1669,46 +1660,62 @@ impl Graph {
                 let constraint = &self.edges[edge];
                 let a = root(&links, constraint.expected);
                 let b = root(&links, constraint.actual);
-                let recursive = self.terms.at(left).name == "?" || self.terms.at(right).name == "?";
-                let result = self.terms.at(right).name == "result";
-                let outer = if matches!(constraint.access, Projection::Direct)
-                    && (self.records.contains(&a) && self.records.contains(&b) || result && b != right)
-                {
-                    (a, b)
-                } else {
-                    (left, right)
-                };
-                let (expected, found) = self.mismatch_names(&links, outer, (left, right));
                 let call = self
                     .calls
                     .get(&edge)
                     .map(|&(site, declaration)| (starts[site], declaration));
-                let discarded = self.implicit_units.get(&edge);
-                let hint = if let Some(&id) = discarded {
-                    self.positions[edge].checked_sub(1)
-                        .filter(|&pos| words[pos] == ";" && id != UNKNOWN && self.same_type(&links, a, id))
-                        .map(|pos| Hint::RemoveSemicolon(starts[pos]))
-                } else if result && (a, b) == (left, right)
-                    && self.terms.at(right).args.first()
-                        .is_some_and(|&payload| self.same_type(&links, payload, left))
-                {
-                    Some(Hint::Propagate)
-                } else {
-                    None
+                #[cfg(rv_scanner)]
+                let (title, hint) = {
+                    use super::scanner::{rv_conflict_report, rv_ConflictEdit as Edit, rv_ConflictSite};
+                    let site = rv_ConflictSite {
+                        p_roots: (a, b), p_parts: (left, right),
+                        p_direct: matches!(constraint.access, Projection::Direct),
+                        p_pair: self.map_pairs.contains(&left),
+                        p_discarded: self.implicit_units.get(&edge).copied(),
+                        p_semicolon: self.positions[edge].checked_sub(1)
+                            .filter(|&pos| words[pos] == ";").map(|pos| starts[pos] as u64),
+                        p_payload: self.terms.at(right).args.first().copied(),
+                    };
+                    let (title, edit) = rv_conflict_report(
+                        site, self.terms.at(left).name.into(), self.terms.at(right).name.into(),
+                        |id| self.records.contains(&id),
+                        |id| self.render(Some(&links), id),
+                        |id| self.outline(Some(&links), id),
+                        |x, y| self.same_type(&links, x, y),
+                    );
+                    let hint = match edit {
+                        Edit::v_Keep => None,
+                        Edit::v_Propagate => Some(Hint::Propagate),
+                        Edit::v_Remove(offset) => Some(Hint::RemoveSemicolon(offset as usize)),
+                    };
+                    (title, hint)
                 };
-                Some(Issue {
-                    call,
-                    offset,
-                    code: "E0308",
-                    hint,
-                    #[cfg(rv_scanner)]
-                    title: super::scanner::rv_mismatch_title(
-                        expected, found, recursive, self.terms.at(left).name == "sdk.Future",
-                        self.terms.at(right).name == "sdk.Future", self.map_pairs.contains(&left),
-                        discarded.is_some(),
-                    ),
-                    #[cfg(not(rv_scanner))]
-                    title: if recursive {
+                #[cfg(not(rv_scanner))]
+                let (title, hint) = {
+                    let recursive = self.terms.at(left).name == "?" || self.terms.at(right).name == "?";
+                    let result = self.terms.at(right).name == "result";
+                    let outer = if matches!(constraint.access, Projection::Direct)
+                        && (self.records.contains(&a) && self.records.contains(&b) || result && b != right)
+                    {
+                        (a, b)
+                    } else {
+                        (left, right)
+                    };
+                    let (expected, found) = self.mismatch_names(&links, outer, (left, right));
+                    let discarded = self.implicit_units.get(&edge);
+                    let hint = if let Some(&id) = discarded {
+                        self.positions[edge].checked_sub(1)
+                            .filter(|&pos| words[pos] == ";" && id != UNKNOWN && self.same_type(&links, a, id))
+                            .map(|pos| Hint::RemoveSemicolon(starts[pos]))
+                    } else if result && (a, b) == (left, right)
+                        && self.terms.at(right).args.first()
+                            .is_some_and(|&payload| self.same_type(&links, payload, left))
+                    {
+                        Some(Hint::Propagate)
+                    } else {
+                        None
+                    };
+                    let title = if recursive {
                         "cannot infer a finite type because this type would contain itself".into()
                     } else if expected.parse::<u32>().is_ok() && found.parse::<u32>().is_ok() {
                         format!("expected array length {expected}, found {found}")
@@ -1722,8 +1729,10 @@ impl Graph {
                         format!("expected `{expected}`, found `unit` because this block can finish without a value")
                     } else {
                         format!("expected `{expected}`, found `{found}`")
-                    },
-                })
+                    };
+                    (title, hint)
+                };
+                Some(Issue { call, offset, code: "E0308", hint, title })
             })
             .collect();
         // A local or the result of a generic call may acquire its source

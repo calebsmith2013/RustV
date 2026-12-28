@@ -1,0 +1,62 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_conflict_edit() -> result<unit> {
+    trials(|n| {
+        let key = n%31+10;
+        let direct = (key,2);
+        let mut site = ConflictSite(direct,direct,true,false,none(),none(),some(key));
+        let same = |a,b| a==b;
+        let ConflictEdit::Propagate = conflict_edit(site,true,same) else { return err("result payload"); };
+        let ConflictEdit::Keep = conflict_edit(site,false,same) else { return err("plain value"); };
+        site.roots=(1,2);
+        let ConflictEdit::Keep = conflict_edit(site,true,same) else { return err("nested value"); };
+        site.roots=direct;
+        site.payload=none();
+        let ConflictEdit::Keep = conflict_edit(site,true,same) else { return err("missing payload"); };
+        site.payload=some(3);
+        let ConflictEdit::Keep = conflict_edit(site,true,same) else { return err("wrong payload"); };
+        site.payload=some(key);
+        site.discarded=some(key);
+        let ConflictEdit::Keep = conflict_edit(site,true,same) else { return err("no semicolon"); };
+        site.semicolon=some(n);
+        let ConflictEdit::Remove(at) = conflict_edit(site,true,same) else { return err("matching expression"); };
+        test.equal(at,n);
+        for id in [0,1] {
+            site.discarded=some(id);
+            let ConflictEdit::Keep = conflict_edit(site,true,same) else { return err("ineligible edit"); };
+        }
+        ok(())
+    })
+}
+
+fn test_conflict_report() -> result<unit> {
+    trials(|n| {
+        let label = "Item"+int_text(n);
+        let names = ["_",label,"Other","int","text","result<int>"];
+        let full = |id| some(names[id]);
+        let outline = |id| "_";
+        let same = |a,b| a==b;
+        let mut site = ConflictSite((1,2),(3,4),true,false,none(),none(),none());
+        let records = |id| id==1 || id==2;
+        let whole = "expected `"+label+"`, found `Other`";
+        let parts = "expected `int`, found `text`";
+        test.equal(conflict_report(site,"int","text",records,full,outline,same).0,whole);
+        test.equal(conflict_report(site,"int","text",|id| id==1,full,outline,same).0,parts);
+        site.direct=false;
+        test.equal(conflict_report(site,"int","text",records,full,outline,same).0,parts);
+        site.direct=true;
+        site.parts=(3,5);
+        test.equal(conflict_report(site,"int","result",|id| false,full,outline,same).0,whole);
+        site.roots=(3,5);
+        site.payload=some(3);
+        let (title,hint) = conflict_report(site,"int","result",records,full,outline,same);
+        test.equal(title,"expected `int`, found `result<int>`");
+        let ConflictEdit::Propagate = hint else { return err("propagate"); };
+        for (left,right) in [("?","int"),("int","?")] {
+            test.equal(conflict_report(site,left,right,records,full,outline,same).0,
+                       "cannot infer a finite type because this type would contain itself");
+        }
+        ok(())
+    })
+}

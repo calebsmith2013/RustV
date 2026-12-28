@@ -2575,3 +2575,5 @@ Integrity	compiler.inherited_proofs	test_inherited_problem	compiler.inherited_pr
 Integrity	compiler.trait_graph	test_incompatible_mask	compiler.incompatible_mask	Separate floating-point guarantees from hashing, ordering and integer requirements.
 Integrity	compiler.trait_graph	test_trait_conflict	compiler.trait_conflict	Keep constraints on different type parameters separate and identify the conflicting token.
 Integrity	compiler.trait_graph	test_link_traits	compiler.link_traits	Follow diamond and chain inheritance, report a cycle path and stop at the first incompatible declaration.
+Integrity	compiler.conflict_advice	test_conflict_edit	compiler.conflict_edit	Require matching payloads and complete type equality for semicolon and propagation suggestions.
+Integrity	compiler.conflict_advice	test_conflict_report	compiler.conflict_report	Display a whole record or the mismatched leaves and distinguish recursive types from nested results.
