@@ -2438,14 +2438,6 @@ mod scanner {
         Arc::unwrap_or_clone(rv_flow_fallthrough(RvList::new(actions)).0)
     }
 
-    pub(super) fn inherited_bounds(parents: Vec<Vec<usize>>, masks: Vec<u64>) -> (Vec<u64>, Vec<usize>) {
-        let rows = parents.into_iter().map(|row| {
-            RvList::new(row.into_iter().map(|n| n as u64).collect())
-        }).collect();
-        let (facts, cycle) = rv_inherited_bounds(RvList::new(rows), RvList::new(masks));
-        (facts.into_vec(), cycle.0.iter().map(|&n| n as usize).collect())
-    }
-
     pub(super) fn solve_layout(count: usize, slots: usize, rules: Vec<super::semantic_types::layout::Rule>)
         -> (Vec<usize>, Vec<bool>)
     {

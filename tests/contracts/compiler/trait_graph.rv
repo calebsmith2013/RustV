@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_incompatible_mask() -> result<unit> {
+    trials(|n| {
+        let bit = |key| match key {
+            "float" { 1 }
+            "hash" { 2 }
+            "integer" { 4 }
+            "ord" { 8 }
+            _ { 0 }
+        };
+        for mask in 0..16 {
+            test.equal(incompatible_mask(mask | (n&0xfff0),bit),mask%2==1 && mask>1);
+        }
+        ok(())
+    })
+}
+
+fn test_trait_conflict() -> result<unit> {
+    trials(|n| {
+        let bit = |key| if key=="float" { 4 } else if key=="hash" { 1 } else { 2 };
+        let slot = n%31;
+        let mask = |i| if i==42 { 4 } else if i==43 { 1 } else { 8 };
+        test.equal(trait_conflict([],mask,bit),none::<(int,int)>());
+        test.equal(trait_conflict([(slot,42),(slot+1,43)],mask,bit),none::<(int,int)>());
+        test.equal(trait_conflict([(slot,42),(slot,1),(slot,43),(slot,42)],mask,bit),some((slot,43)));
+        test.equal(trait_conflict([(slot,1),(slot+1,43),(slot+1,42)],mask,bit),some((slot+1,42)));
+        ok(())
+    })
+}
+
+fn test_link_traits() -> result<unit> {
+    trials(|n| {
+        let bit = |key| if key=="float" { 1 } else if key=="integer" { 2 } else { 4 };
+        let name = "Leaf"+int_text(n);
+        let rows = [TraitEdges("A",["integer"],2),TraitEdges(name,["A","C","show"],8),
+                    TraitEdges("C",["A"],0),TraitEdges("D",[name,"A"],16)];
+        test.equal(link_traits([],bit),(list<int>(),0,""));
+        test.equal(link_traits(rows,bit),([2,10,2,26],0,""));
+        let mut invalid = rows;
+        invalid[1].mask=1;
+        test.equal(link_traits(invalid,bit),([2],1,"float cannot be combined with integer, ord or hash for "+name));
+        let mut cycle = rows;
+        cycle[2].direct = [name];
+        test.equal(link_traits(cycle,bit),(list<int>(),1,"trait inheritance cycle: "+name+" -> C -> "+name));
+        let mut chain = [rows[0]];
+        let mut last = "A";
+        for i in 0..n%73 {
+            let key = "Node"+int_text(i);
+            push(chain,TraitEdges(key,[last],0));
+            last=key;
+        }
+        let (masks,_,issue) = link_traits(chain,bit);
+        test.equal(issue,"");
+        test.equal(masks,[2;list_len(chain)]);
+        ok(())
+    })
+}

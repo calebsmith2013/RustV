@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only built-ins use bits. A declaration can have any number of named
+// parents. Read rows in the same order as their source locations.
+struct TraitEdges(text name, list<text> direct, int mask);
+
+fn incompatible_mask(int mask, fn(text) -> int bit) -> bool {
+    (mask & bit("float"))!=0 && (mask & (bit("integer") | bit("ord") | bit("hash")))!=0
+}
+
+// A parameter can combine guarantees from independent hierarchies.
+// Keep each slot distinct and point at the first incompatible token.
+fn trait_conflict(list<(int,int)> bounds, fn(int) -> int mask, fn(text) -> int bit) -> option<(int,int)> {
+    let mut previous = 0;
+    let mut combined = 0;
+    for (slot,at) in bounds {
+        if slot!=previous {
+            previous=slot;
+            combined=0;
+        }
+        combined |= mask(at);
+        if incompatible_mask(combined,bit) { return some((slot,at)); }
+    }
+    none()
+}
+
+// Map only local declarations to graph edges. The bounds parser owns
+// unknown names. On a cycle preserve the concrete path through the graph.
+// Return the same valid prefix of masks if a numeric conflict intervenes.
+fn link_traits(list<TraitEdges> declarations, fn(text) -> int bit) -> (list<int>,int,text) {
+    let mut indices = map<text,int>();
+    for i,item in declarations { put(indices,item.name,i); }
+    let mut parents = list<list<int>>();
+    let mut masks = list<int>();
+    for item in declarations {
+        let mut bases = list<int>();
+        for name in item.direct {
+            if let some(index) = map_get(indices,name) { push(bases,index); }
+        }
+        push(parents,bases);
+        push(masks,item.mask);
+    }
+    let (facts,cycle) = inherited_bounds(parents,masks);
+    if list_len(cycle)>0 {
+        let path = [for index in cycle { declarations[index].name }];
+        return ([],cycle[0],"trait inheritance cycle: "+text_join(path," -> "));
+    }
+    for i,mask in facts {
+        if incompatible_mask(mask,bit) {
+            return (facts[..i],i,"float cannot be combined with integer, ord or hash for "+declarations[i].name);
+        }
+    }
+    (facts,0,"")
+}

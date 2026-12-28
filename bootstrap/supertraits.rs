@@ -27,6 +27,7 @@ fn bit(name: &str) -> u64 {
         .map_or(0, |i| 1 << i)
 }
 
+#[cfg(not(rv_scanner))]
 fn incompatible(mask: u64) -> bool {
     mask & bit("float") != 0 && mask & (bit("integer") | bit("ord") | bit("hash")) != 0
 }
@@ -37,9 +38,6 @@ fn builtins(mask: u64) -> impl Iterator<Item = &'static str> {
         .enumerate()
         .filter_map(move |(i, &(name, _))| (mask & (1 << i) != 0).then_some(name))
 }
-
-#[cfg(rv_scanner)]
-use super::scanner::inherited_bounds;
 
 #[cfg(not(rv_scanner))]
 fn inherited_bounds(parents: Vec<Vec<usize>>, mut masks: Vec<u64>) -> (Vec<u64>, Vec<usize>) {
@@ -146,6 +144,16 @@ impl Parents {
 
     // A generic parameter can combine unrelated traits that hide
     // incompatible numeric guarantees. Check one parameter at a time.
+    #[cfg(rv_scanner)]
+    pub fn conflict(&self, header: &[String]) -> Option<(usize, usize)> {
+        if self.empty() { return None; }
+        super::scanner::rv_trait_conflict(
+            super::generics::read_header(header).p_bounds,
+            |at| self.mask(&header[at as usize]), |name| bit(&name),
+        ).map(|(slot, at)| (slot as usize, at as usize))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn conflict(&self, header: &[String]) -> Option<(usize, usize)> {
         if self.empty() {
             return None;
@@ -163,6 +171,21 @@ impl Parents {
         None
     }
 
+    #[cfg(rv_scanner)]
+    pub fn link(&mut self) -> Option<(Definition, String)> {
+        if self.empty() { return None; }
+        use super::scanner::{rv_link_traits, rv_TraitEdges, RvList};
+        let rows = self.0.iter().map(|(name, entry)| rv_TraitEdges {
+            p_name: name.clone(), p_direct: RvList::new(entry.direct.clone()), p_mask: entry.mask,
+        }).collect();
+        let (masks, index, error) = rv_link_traits(RvList::new(rows), |name| bit(&name));
+        for (entry, mask) in Rc::make_mut(&mut self.0).values_mut().zip(masks.into_vec()) {
+            entry.mask = mask;
+        }
+        (!error.is_empty()).then(|| (self.0.values().nth(index as usize).unwrap().site, error))
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn link(&mut self) -> Option<(Definition, String)> {
         if self.empty() {
             return None;
