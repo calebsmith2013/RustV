@@ -5196,6 +5196,25 @@ Fixed assertions outside properties still run. You can also use
 to run a self-contained module directly. Add `compiler/*.rv` when testing
 compiler code.
 
+## Control compiler fuzz runs
+
+Use `--jobs` to set the number of workers. The runner keeps at most
+twice that many cases in flight and reports results in seed order. If a
+case fails, it cancels queued work and lets active checks finish.
+`--native` retains distinct accepted programs for a final type check.
+The fuzzer never executes those programs.
+
+On a busy machine, use `--timeout` to set a limit of 1 to 3600 seconds
+for each compiler command. The defaults are 10 seconds for frontend
+checks and code generation and 60 seconds for a native type check.
+A timeout fails the run. Replay the reported seed separately with the
+same mode and `--cases 1`.
+
+```sh
+python3 tests/compiler/compiler_fuzz.py --fields --native --jobs 2 --seed 3065000 --cases 5000 --timeout 120
+python3 tests/compiler/compiler_fuzz.py --fields --native --jobs 1 --seed 3069502 --cases 1
+```
+
 ## Check token offsets
 
 ```sh

@@ -1359,6 +1359,14 @@ over two minutes and 3 GiB during native compilation. The small functions
 leave only dispatch in that match. Keep fixed sweeps outside the trial
 markers so a single failing input replays independently.
 
+Run `python3 tests/compiler/fuzz_runner.py` before long generated runs.
+Keep pending work in `compiler_fuzz.py` bounded by the worker count.
+Older Python versions eagerly submit every seed to `Executor.map`.
+Results still have to arrive in order for the first seed of each
+accepted program to represent its group. `--timeout` overrides both
+frontend and native command limits. Keep the default deadlines for a
+single-case replay and repeat the interrupted block before counting it.
+
 Run `python3 tests/compiler/compiler_fuzz.py --inference --native --seed 900000 --cases 384`
 for generated type holes and concrete conflicts. Build the expected
 spans from the UTF-8 source before invoking a stage. Keep the 63, 64,

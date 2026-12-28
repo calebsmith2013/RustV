@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Replayable frontend differential tests on small generated RustV programs."""
 import argparse
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
@@ -1105,7 +1106,7 @@ def generate_shapes(seed):
 
 
 def exercise(root, drivers, seed, declarations=False, floats=False, records=False, arguments=False, modules=(),
-             shapes=False, constructors=False, calls=False, imports=False, generator=None):
+             shapes=False, constructors=False, calls=False, imports=False, generator=None, timeout=10):
     expected = None
     if generator:
         text, expected = generator(seed)
@@ -1138,7 +1139,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
     try:
         for driver in drivers:
             proc = subprocess.run([driver, "check", "--fast", "--lib", "--json", path, *modules],
-                                  capture_output=True, timeout=10, env=dict(os.environ, PATH=""))
+                                  capture_output=True, timeout=timeout, env=dict(os.environ, PATH=""))
             assert proc.returncode in (0, 1) and not proc.stderr, (driver, proc)
             response = json.loads(proc.stdout)
             rows = response["diagnostics"]
@@ -1185,7 +1186,7 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
                 # Compare lowering in addition to the frontend diagnostics.
                 emit = ["emit-sync", "--inline"] if floats else ["emit-module"]
                 subprocess.run([driver, *emit, path, *modules, "-o", output],
-                               check=True, capture_output=True, timeout=10)
+                               check=True, capture_output=True, timeout=timeout)
                 code = output.read_bytes()
                 output.unlink()
                 assert emitted is None or emitted == code, (driver, emitted[-160:], code[-160:])
@@ -1198,21 +1199,21 @@ def exercise(root, drivers, seed, declarations=False, floats=False, records=Fals
     return text if response["ok"] else None
 
 
-def check_native(root, driver, seed, text, modules=()):
+def check_native(root, driver, seed, text, modules=(), timeout=60):
     # Never execute a generated program. The native type checker is an
     # independent check on programs accepted by every frontend stage.
     path = root / f"accepted-{seed}.rv"
     path.write_bytes(text.encode())
     try:
         result = subprocess.run([driver, "check", "--lib", path, *modules],
-                                encoding="utf-8", errors="replace", capture_output=True, timeout=60)
+                                encoding="utf-8", errors="replace", capture_output=True, timeout=timeout)
         if result.returncode:
             raise AssertionError(f"{text}{driver} rejected an accepted case\n{result.stderr}")
     finally:
         path.unlink()
 
 
-def check_sample_groups(root, driver, programs, modules=()):
+def check_sample_groups(root, driver, programs, modules=(), timeout=60):
     # Only identical imports can be shared. In particular, "api" can
     # stand for different libraries in different generated programs.
     groups = {}
@@ -1226,7 +1227,29 @@ def check_sample_groups(root, driver, programs, modules=()):
             batch = group[index:index + 16]
             body = imports + "".join(f"{comment}\nfn sample_{i}{sample}"
                                      for i, (_, comment, sample) in enumerate(batch))
-            check_native(root, driver, batch[0][0], body, modules)
+            check_native(root, driver, batch[0][0], body, modules, timeout)
+
+
+def case_results(pool, seeds, run, jobs):
+    """Return results in seed order with at most two cases per worker in flight."""
+    # Executor.map eagerly submits the entire range on older Python versions.
+    # Keep only one more wave ready, even when a slow first case holds up reporting.
+    pending = deque()
+    seeds = iter(seeds)
+    try:
+        while True:
+            while len(pending) < 2 * jobs:
+                seed = next(seeds, None)
+                if seed is None:
+                    break
+                pending.append((seed, pool.submit(run, seed)))
+            if not pending:
+                return
+            seed, future = pending.popleft()
+            yield seed, future.result()
+    finally:
+        for _, future in pending:
+            future.cancel()
 
 
 def main():
@@ -1255,20 +1278,27 @@ def main():
     cli.add_argument("--seed", type=int, default=1000)
     cli.add_argument("--cases", type=int, default=192)
     cli.add_argument("--jobs", type=int, default=3)
+    cli.add_argument("--timeout", type=int, metavar="SECONDS",
+                     help="limit each compiler command to 1–3600 seconds (default 10, native checks 60)")
     cli.add_argument("drivers", type=Path, nargs="*", default=DEFAULT_DRIVERS)
     args = cli.parse_args()
     if min(args.cases, args.jobs) < 1:
         cli.error("cases and jobs must be positive")
+    if args.timeout is not None and not 1 <= args.timeout <= 3600:
+        cli.error("timeout must be between 1 and 3600 seconds")
+    native_timeout = args.timeout or 60
     with TemporaryDirectory(prefix="RustV compiler cases ") as tmp, ThreadPoolExecutor(args.jobs) as pool:
         seeds = range(args.seed, args.seed + args.cases)
         root = Path(tmp)
         modules = import_modules(root) if args.imports else field_modules(root) if args.fields else ()
-        results = pool.map(lambda seed: exercise(root, args.drivers, seed, args.declarations, args.floats,
-                                                 args.records, args.arguments, modules, args.shapes, args.constructors,
-                                                 args.calls, args.imports, args.generator), seeds)
+        def run(seed):
+            return exercise(root, args.drivers, seed, args.declarations, args.floats, args.records,
+                            args.arguments, modules, args.shapes, args.constructors, args.calls,
+                            args.imports, args.generator, timeout=args.timeout or 10)
+
         total = 0
         distinct = {}
-        for seed, text in zip(seeds, results):
+        for seed, text in case_results(pool, seeds, run, args.jobs):
             if text is None:
                 continue
             total += 1
@@ -1277,7 +1307,7 @@ def main():
                 # pristine samples. Keep the first seed for reproduction.
                 distinct.setdefault(text.partition("\n")[2], (seed, text))
         if args.arguments or modules or args.shapes or args.constructors or args.calls or args.generator:
-            check_sample_groups(root, args.drivers[-1], distinct.values(), modules)
+            check_sample_groups(root, args.drivers[-1], distinct.values(), modules, native_timeout)
         elif args.floats or args.records:
             # Each case declares a single item. Use unique names within
             # a batch and retain all seed comments for replay.
@@ -1292,10 +1322,10 @@ def main():
                 else:
                     body = "".join(text.replace("fn sample(", f"fn sample_{j}(", 1)
                                    for j, (_, text) in enumerate(group))
-                check_native(root, args.drivers[-1], group[0][0], body)
+                check_native(root, args.drivers[-1], group[0][0], body, timeout=native_timeout)
         else:
             for seed, text in distinct.values():
-                check_native(root, args.drivers[-1], seed, text)
+                check_native(root, args.drivers[-1], seed, text, timeout=native_timeout)
     cases = "case" if args.cases == 1 else "cases"
     stages = "stage" if len(args.drivers) == 1 else "stages"
     print(f"{args.cases} {cases} from seed {args.seed} across {len(args.drivers)} {stages}, "

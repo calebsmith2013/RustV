@@ -458,6 +458,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	python3 tests/compiler/type_report.py
 	python3 tests/stages/source_diagnostics.py
 	python3 tests/stages/recovery.py
+	python3 tests/compiler/fuzz_runner.py
 	python3 tests/compiler/compiler_fuzz.py --native
 	python3 tests/compiler/compiler_fuzz.py --native --declarations
 	python3 tests/compiler/compiler_fuzz.py --native --floats
