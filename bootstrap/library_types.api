@@ -195,7 +195,7 @@ git	StatusPath	-	none
 git	StatusReport	-	none
 git	TreeLimits	-
 git	VersionRefs	-	none
-git	WorktreeInfo	-
+git	WorktreeInfo	-	none
 glob	Paths	-
 graph	Graph	K:ord	none
 graph	Routes	K:ord	none

@@ -15,8 +15,9 @@ def main():
     api = docs_api.collect(records=records)
     docs_api.target_profiles(api)
     names = {item["name"] for item in api}
-    for name in ("git.StatusReport", "git.StatusPath"):
+    for name in ("git.StatusReport", "git.StatusPath", "git.WorktreeInfo"):
         assert records[name] and name not in names, name
+    assert records["git.WorktreeInfo"] == ["path root", "text label", "option<text> branch"]
     catalog = {item["name"] for item in api
                if item["platform"] == "standard" and item["name"].split(".")[-1][0].islower()}
     found = []
