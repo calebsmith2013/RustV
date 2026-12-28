@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Match repository excludes and per-directory .gitignore files on the
+// original path bytes. Only visible UTF-8 names cross the SDK boundary.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+eq struct _IgnoreRule(bytes pattern, bool relative, bool directory, bool restore);
+struct _IgnoreScope(int start, list<_IgnoreRule> rules);
+
+// A literal exclusion can cancel an earlier pathname or basename. The
+// repository reader drops a literal exception that cannot match any
+// earlier rule in its own file. Wildcard exceptions always remain active.
+fn _ignore_restore(list<_IgnoreRule> rules, bytes pattern, bool fold) -> bool {
+    if buf.contains_any(pattern,b"*?[") { return true; }
+    for rule in rules {
+        if buf.contains_any(rule.pattern,b"*?[") {
+            if _wild_pattern(rule.pattern,pattern,fold,rule.relative) { return true; }
+            continue;
+        }
+        if rule.restore { continue; }
+        if _index_match(rule.pattern,pattern,fold) { return true; }
+        let left = buf.len(rule.pattern);
+        let right = buf.len(pattern);
+        if left==right { continue; }
+        let shorter = if left<right { rule.pattern } else { pattern };
+        let longer = if left<right { pattern } else { rule.pattern };
+        let split = buf.len(longer)-buf.len(shorter);
+        if byte_at(longer,split-1)==47 && !buf.contains(shorter,47) &&
+           _index_match(shorter,longer[split..],fold) { return true; }
+    }
+    false
+}
+
+// Leading spaces are significant. A backslash can protect whitespace
+// at the end of a line, or a leading comment or negation character.
+// Keep quoting for the shared byte matcher.
+fn _ignore_rules(bytes data, bool fold) -> option<list<_IgnoreRule>> {
+    let mut rules = list<_IgnoreRule>();
+    let size = buf.len(data);
+    if buf.contains(data,0) { return none(); }
+    let mut at = if buf.starts_with(data,hex"efbbbf") { 3 } else { 0 };
+    while at<size {
+        let mut start = at;
+        let mut end = option_unwrap_or(buf.find_byte(data,start,10),size);
+        at=end+1;
+        if start==end || byte_at(data,start)==35 { continue; }
+        if byte_at(data,end-1)==13 { end-=1; }
+        while end>start && (byte_at(data,end-1)==32 || byte_at(data,end-1)==9) {
+            let mut first = end-1;
+            while first>start && byte_at(data,first-1)==92 { first-=1; }
+            if (end-1-first)%2==1 { break; }
+            end-=1;
+        }
+        if start==end { continue; }
+        let restore = byte_at(data,start)==33;
+        if restore { start+=1; }
+        let absolute = start<end && byte_at(data,start)==47;
+        if absolute { start+=1; }
+        let directory = start<end && byte_at(data,end-1)==47;
+        if directory { end-=1; }
+        if start==end { continue; }
+        let pattern = data[start..end];
+        if byte_at(pattern,buf.len(pattern)-1)==92 || buf.contains_any(pattern,hex"0b0c") { return none(); }
+        if restore && !_ignore_restore(rules,pattern,fold) { continue; }
+        push(rules,_IgnoreRule(pattern,absolute || buf.contains(pattern,47),directory,restore));
+    }
+    some(rules)
+}
+
+// The nearest directory wins. Match a slash-containing pattern at its
+// declaring directory and any other pattern at a component boundary.
+fn _ignored(list<_IgnoreScope> scopes, bytes key, bytes name, bool directory,
+            bool fold, bool inherited) -> bool {
+    let mut i = list_len(scopes);
+    while i>0 {
+        i-=1;
+        let scope = scopes[i];
+        let relative = key[scope.start..];
+        let mut j = list_len(scope.rules);
+        while j>0 {
+            j-=1;
+            let rule = scope.rules[j];
+            if rule.directory && !directory { continue; }
+            let value = if rule.relative { relative } else { name };
+            if _wildmatch(rule.pattern,value,fold) { return !rule.restore; }
+        }
+    }
+    inherited
+}
+
+// Find the first XDG ignore file, independently of which directory
+// contains git/config. Resolve a configured path from the process.
+fn _global_ignore(option<bytes> setting, option<bytes> home, list<bytes> bases,
+                  fn(bytes) -> bool exists) -> option<bytes> {
+    if let some(file) = setting {
+        if buf.len(file)==0 { return none(); }
+        if buf.starts_with(file,b"~/") { return some(buf.concat(home?,file[1..])); }
+        return some(file);
+    }
+    for base in bases {
+        let file = buf.concat(base,b"/git/ignore");
+        if exists(file) { return some(file); }
+    }
+    none()
+}
+
+// Keep tracked files even if deleted or ignored. Visit the remaining
+// directories iteratively with just their ancestor scopes. Nested
+// repositories and index/file type changes need the full status reader.
+fn _visible_files(mut set<text> names, bool fold, bytes global, bytes local,
+                  mut fn(bytes) -> option<(bytes,list<(bytes,bool,bool)>)> read) -> option<list<text>> {
+    let mut scopes = list<_IgnoreScope>();
+    for data in [global,local] {
+        let rules = _ignore_rules(data,fold)?;
+        if list_len(rules)>0 { push(scopes,_IgnoreScope(0,rules)); }
+    }
+    let mut known = set<text>();
+    // An ignored subtree containing indexed paths still gets visited.
+    // Its own rules can restore an untracked sibling of a tracked path.
+    let mut parents = set<text>();
+    for entry in set_values(names) {
+        let path = if fold { utf8.ascii_lower(entry) } else { entry };
+        if fold { set_insert(known,path); }
+        let mut end = utf8.byte_len(path);
+        while end>0 {
+            end-=1;
+            if text_byte_at(path,end)==47 && !set_insert(parents,path[..end]) { break; }
+        }
+    }
+    let mut work = [(b"",list_len(scopes),false)];
+    while let some((prefix,depth,excluded)) = list_pop(work) {
+        list_truncate(scopes,depth);
+        let (data,entries) = read(prefix)?;
+        let rules = _ignore_rules(data,fold)?;
+        if list_len(rules)>0 { push(scopes,_IgnoreScope(buf.len(prefix),rules)); }
+        let inherited = if prefix==b"" { _ignored(scopes,b"",b"",true,fold,false) } else { excluded };
+        for (name,dir,link_dir) in entries {
+            if _index_match(name,b".git",true) {
+                if prefix!=b"" && name==b".git" { return none(); }
+                continue;
+            }
+            if name==b"" || name==b"." || name==b".." || buf.contains(name,47) { return none(); }
+            let key = buf.concat(prefix,name);
+            let ok(file) = encoding.text(key) else { continue; };
+            let path = if fold { utf8.ascii_lower(file) } else { file };
+            if set_contains(names,file) || (fold && set_contains(known,path)) {
+                if dir { return none(); }
+                continue;
+            }
+            let ignored = _ignored(scopes,key,name,dir || link_dir,fold,inherited);
+            if dir {
+                if !ignored || set_contains(parents,path) {
+                    push(work,(buf.concat(key,b"/"),list_len(scopes),ignored));
+                }
+            } else if !ignored { set_insert(names,file); }
+        }
+    }
+    some(set_values(names))
+}

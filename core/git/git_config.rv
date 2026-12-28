@@ -265,13 +265,14 @@ fn _file_setting(path root, text wanted, fn(path) -> result<option<bytes>> read,
     ok(some(value))
 }
 
-// Retain only settings used for branch tracking, index comparison and
+// Retain only settings used for branch tracking, index comparison, excludes and
 // rename reporting. Other entries may contain unrelated private values.
 struct _GitSettings(map<bytes,option<bytes>> entries, set<bytes> remotes,
                     list<(bytes,option<bytes>)> rules);
 
 // A branch name may contain dots or slashes. Match the exact suffix.
 fn _config_relevant(bytes key) -> bool {
+    if key==b"core.excludesfile" { return true; }
     if key==b"status.renames" || key==b"diff.renames" || key==b"core.ignorecase" { return true; }
     if key==b"fetch.prune" || (buf.starts_with(key,b"remote.") && buf.ends_with(key,b".prune")) { return true; }
     buf.starts_with(key,b"branch.") && (buf.ends_with(key,b".remote") || buf.ends_with(key,b".merge"))

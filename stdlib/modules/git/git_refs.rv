@@ -179,7 +179,7 @@ impl Repository {
 
     // Freeze the merged configuration for one inspection. Reopen it after a fetch.
     pub(super) fn config(&self) -> result<rustv::rv__GitSettings, Error> {
-        let (home, files) = config_locations()?;
+        let (home, files, _) = config_locations()?;
         let dir = self.path();
         let scope = rustv::rv__ConfigScope {
             p_directory: config_name(dir.clone()),

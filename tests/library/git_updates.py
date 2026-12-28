@@ -197,6 +197,28 @@ def exercise(app, work):
         response = subprocess.check_output([app, "tree", head], cwd=path, env=env, timeout=30)
         assert response.rstrip().endswith(b" start"), (path, response)
 
+    # Tracked files remain visible after deletion and under ignored folders.
+    listing = work / "listing"
+    git(work, "init", "-q", "-b", "main", str(listing))
+    (listing / "cache").mkdir()
+    commit(listing, "cache/saved")
+    commit(listing, "gone")
+    (listing / "gone").unlink()
+    (listing / ".gitignore").write_bytes(b"cache/\n!cache/*.keep\n**/temp/*\n*.out\n!log.out\n/root\n")
+    (listing / ".git/info").mkdir(exist_ok=True)
+    (listing / ".git/info/exclude").write_bytes(b"skip.*\n")
+    custom = work / "extra ignores"
+    custom.write_bytes(b"*.bin\n")
+    git(listing, "config", "core.excludesFile", str(custom))
+    (listing / "src/temp").mkdir(parents=True)
+    (listing / "src/.gitignore").write_bytes(b"/part\n!*.out\n")
+    for name in ("cache/scratch", "cache/new.keep", "log.out", "test.out", "src/note.out", "src/temp/a",
+                 "src/root", "src/part", "root", "skip.py", "src/input.bin", "src/doc"):
+        (listing / name).write_bytes(b"file")
+    expected = (b".gitignore\0cache/new.keep\0cache/saved\0gone\0log.out\0"
+                b"src/.gitignore\0src/doc\0src/note.out\0src/root\0")
+    assert subprocess.check_output([app, "names", "-"], cwd=listing, env=env, timeout=30) == expected
+
     # Check the same tree as loose and packed objects, including the mode,
     # path and ID of a submodule, symlink and executable without a checkout.
     objects = work / "objects"

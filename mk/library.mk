@@ -599,7 +599,7 @@ build/audio.rs: core/audio/audio.rv core/audio/audio_device.rv build/rustv0 $(GE
 NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_lexical.rs build/fs_paths.rs build/fs_write.rs \
     build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/system.rs build/vault.rs build/wav.rs \
     build/watch_queue.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
-GIT_TREE := core/git/git_tree.rv core/git/git_worktrees.rv core/git/git_transport.rv core/git/git_update.rv core/git/git_status.rv core/git/git_ancestry.rv core/git/git_commit.rv core/git/git_index.rv core/git/git_tag.rv core/git/git_wildmatch.rv core/git/git_config.rv core/git/git_locations.rv core/git/git_reference.rv core/git/git_revision.rv core/git/git_messages.rv core/time/calendar.rv core/git/git_dates.rv core/git/git_storage.rv core/git/git_pack.rv
+GIT_TREE := core/git/git_tree.rv core/git/git_worktrees.rv core/git/git_transport.rv core/git/git_update.rv core/git/git_status.rv core/git/git_ancestry.rv core/git/git_commit.rv core/git/git_index.rv core/git/git_ignore.rv core/git/git_tag.rv core/git/git_wildmatch.rv core/git/git_config.rv core/git/git_locations.rv core/git/git_reference.rv core/git/git_revision.rv core/git/git_messages.rv core/time/calendar.rv core/git/git_dates.rv core/git/git_storage.rv core/git/git_pack.rv
 build/git_tree.rs: $(GIT_TREE) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GIT_TREE))
 

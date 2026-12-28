@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Git matches branch names and directories as bytes. Even a negated
-// bracket expression or a single star must stay within one component.
+// Git matches branch names, directories and exclude rules as bytes.
 use std bytes as buf;
 
 // A case-insensitive Git directory comparison folds ASCII only.
@@ -33,9 +32,9 @@ fn _wild_class(bytes name, int c, bool fold) -> option<bool> {
 
 // Read one bracket expression, allowing a literal closing bracket in
 // the first position. Return the cursor after the expression on success.
-fn _wild_set(bytes pattern, mut int at, int c, bool fold) -> option<int> {
+fn _wild_set(bytes pattern, mut int at, int c, bool fold, bool pathname) -> option<int> {
     let size = buf.len(pattern);
-    if at>=size || c==47 { return none(); }
+    if at>=size || (pathname && c==47) { return none(); }
     let invert = byte_at(pattern,at)==33 || byte_at(pattern,at)==94;
     if invert { at+=1; }
     let mut hit = false;
@@ -77,15 +76,15 @@ fn _wild_set(bytes pattern, mut int at, int c, bool fold) -> option<int> {
 }
 
 // Match one non-star token. A backslash quotes exactly the next byte.
-fn _wild_token(bytes pattern, int at, int c, bool fold) -> option<int> {
+fn _wild_token(bytes pattern, int at, int c, bool fold, bool pathname) -> option<int> {
     let token = byte_at(pattern,at);
-    if token==91 { return _wild_set(pattern,at+1,c,fold); }
+    if token==91 { return _wild_set(pattern,at+1,c,fold,pathname); }
     if token==92 {
         if at+1<buf.len(pattern) && byte_at(pattern,at+1)==c { return some(at+2); }
         return none();
     }
     if token==63 {
-        if c!=47 { return some(at+1); }
+        if !pathname || c!=47 { return some(at+1); }
     } else if _wild_fold(token,fold)==c { return some(at+1); }
     none()
 }
@@ -93,7 +92,7 @@ fn _wild_token(bytes pattern, int at, int c, bool fold) -> option<int> {
 // Retry a star one byte farther into this component, then retry a
 // complete **/ one directory farther down. Neither deep paths nor many
 // consecutive stars grow the call stack.
-fn _wildmatch(bytes pattern, bytes value, bool fold) -> bool {
+fn _wild_pattern(bytes pattern, bytes value, bool fold, bool pathname) -> bool {
     let width = buf.len(pattern);
     let size = buf.len(value);
     let mut at = 0;
@@ -107,7 +106,7 @@ fn _wildmatch(bytes pattern, bytes value, bool fold) -> bool {
         if at<width && byte_at(pattern,at)==42 {
             let start = at;
             while at<width && byte_at(pattern,at)==42 { at+=1; }
-            if at-start>=2 && (start==0 || byte_at(pattern,start-1)==47) {
+            if pathname && at-start>=2 && (start==0 || byte_at(pattern,start-1)==47) {
                 if at==width { return true; }
                 if byte_at(pattern,at)==47 {
                     at+=1;
@@ -131,13 +130,13 @@ fn _wildmatch(bytes pattern, bytes value, bool fold) -> bool {
             continue;
         }
         if at<width && pos<size {
-            if let some(next) = _wild_token(pattern,at,_wild_fold(byte_at(value,pos),fold),fold) {
+            if let some(next) = _wild_token(pattern,at,_wild_fold(byte_at(value,pos),fold),fold,pathname) {
                 at=next;
                 pos+=1;
                 continue;
             }
         }
-        if star!=0 && retry<size && byte_at(value,retry)!=47 {
+        if star!=0 && retry<size && (!pathname || byte_at(value,retry)!=47) {
             retry+=1;
             pos=retry;
             at=star;
@@ -151,4 +150,10 @@ fn _wildmatch(bytes pattern, bytes value, bool fold) -> bool {
         star=0;
     }
     false
+}
+
+// Match a pathname. Even a negated bracket expression or a single
+// star must stay within one component.
+fn _wildmatch(bytes pattern, bytes value, bool fold) -> bool {
+    _wild_pattern(pattern,value,fold,true)
 }

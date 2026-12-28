@@ -3235,23 +3235,25 @@ fn test_git_defaults() -> result<unit> {
             _ { none() }
         };
         let unix = _git_defaults(false,none(),none(),env,|dir,name| join(dir,name),|dir| false,|file| false);
-        test.equal(unix,(some(user),[path("/etc/gitconfig"),path("xdg/git/config"),join(user,".gitconfig")]));
+        test.equal(unix,(some(user),[path("/etc/gitconfig"),path("xdg/git/config"),join(user,".gitconfig")],[xdg]));
         let only_home = |key| if key=="HOME" { some(user) } else { none() };
         test.equal(_git_defaults(false,none(),none(),only_home,join,|dir| true,|file| true),
-            (some(user),[path("/etc/gitconfig"),join(user,".config/git/config"),join(user,".gitconfig")]));
+            (some(user),[path("/etc/gitconfig"),join(user,".config/git/config"),join(user,".gitconfig")],[join(user,".config")]));
         test.equal(_git_defaults(false,none(),none(),|key| none(),join,|dir| false,|file| false),
-            (none::<path>(),[path("/etc/gitconfig")]));
+            (none::<path>(),[path("/etc/gitconfig")],list<path>()));
         let data = path("data/Git/config");
         let one = _git_defaults(true,some(system),none(),env,join,|dir| true,|file| true);
-        test.equal(one,(some(user),[data,system,path("xdg/git/config"),join(user,".gitconfig")]));
+        let bases = [xdg,path("app"),path("local"),join(user,".config"),join(global,".config")];
+        test.equal(one,(some(user),[data,system,path("xdg/git/config"),join(user,".gitconfig")],bases));
         let drive = path("drive");
         let files = [path("local/git/config"),join(global,".gitconfig")];
         let fallback = _git_defaults(true,none(),some(drive),env,join,|dir| dir!=user,|file| list_contains(files,file));
-        test.equal(fallback,(some(drive),files));
+        test.equal(fallback,(some(drive),files,
+            [xdg,path("app"),path("local"),join(drive,".config"),join(global,".config")]));
         let defaulted = _git_defaults(true,none(),none(),only_home,join,|dir| true,|file| true);
-        test.equal(defaulted,(some(user),[join(user,".config/git/config"),join(user,".gitconfig")]));
+        test.equal(defaulted,(some(user),[join(user,".config/git/config"),join(user,".gitconfig")],[join(user,".config")]));
         test.equal(_git_defaults(true,none(),none(),|key| none(),join,|dir| false,|file| false),
-            (none::<path>(),list<path>()));
+            (none::<path>(),list<path>(),list<path>()));
         ok(())
     })
 }
@@ -3261,11 +3263,11 @@ fn test_git_wildmatch() -> result<unit> {
         let number = encoding.bytes(int_text(n));
         test.equal(_wild_fold(65,true),97);
         test.equal(_wild_fold(65,false),65);
-        test.equal(_wild_token(b"\\*",0,42,false),some(2));
-        test.equal(_wild_token(b"\\",0,92,true),none::<int>());
-        test.equal(_wild_set(b"a-c]",0,98,false),some(4));
-        test.equal(_wild_set(b"A-C]",0,98,true),some(4));
-        test.equal(_wild_set(b"a-c]",0,47,false),none::<int>());
+        test.equal(_wild_token(b"\\*",0,42,false,true),some(2));
+        test.equal(_wild_token(b"\\",0,92,true,true),none::<int>());
+        test.equal(_wild_set(b"a-c]",0,98,false,true),some(4));
+        test.equal(_wild_set(b"A-C]",0,98,true,true),some(4));
+        test.equal(_wild_set(b"a-c]",0,47,false,true),none::<int>());
         for (kind,c) in [(b"alnum",51),(b"alpha",67),(b"blank",9),(b"cntrl",127),(b"digit",55),
                          (b"graph",64),(b"lower",104),(b"print",32),(b"punct",93),(b"space",12),
                          (b"upper",65),(b"xdigit",97)] {
@@ -4194,6 +4196,101 @@ fn test_git_reflog_date() -> result<unit> {
                         "2017-07-14T10:40+01:4a","2017-07-14T10:40-01:00x","2017-07-14T0é:00Z"] {
             test.equal(_reflog_date(invalid),none::<int>());
         }
+        ok(())
+    })
+}
+
+fn test_git_ignore_lines() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let top = encoding.bytes(id);
+        let data = bytes.join([hex"efbbbf",b"# skip\r\n",top,b"\t \n!missing\n",
+            b"/build/\r\n!build/\n\\!wow\n\\#hash\ntrailing\\ \n*.tmp\n!dir/a.tmp"],b"");
+        test.equal(_ignore_rules(data,false),some([
+            _IgnoreRule(top,false,false,false),_IgnoreRule(b"build",true,true,false),
+            _IgnoreRule(b"build",false,true,true),_IgnoreRule(b"\\!wow",false,false,false),
+            _IgnoreRule(b"\\#hash",false,false,false),_IgnoreRule(b"trailing\\ ",false,false,false),
+            _IgnoreRule(b"*.tmp",false,false,false),_IgnoreRule(b"dir/a.tmp",true,false,true)
+        ]));
+        test.equal(_ignore_rules(b"junk\0",true),none::<list<_IgnoreRule>>());
+        test.equal(_ignore_rules(b"\n\t  \r\n# hi\n/\n!\n",false),some(list<_IgnoreRule>()));
+        test.equal(_ignore_rules(b"/path/K\n!k\n",true),some([
+            _IgnoreRule(b"path/K",true,false,false),_IgnoreRule(b"k",false,false,true)
+        ]));
+        test.equal(_ignore_rules(b"a*??\n!a/12",false),some([
+            _IgnoreRule(b"a*??",false,false,false),_IgnoreRule(b"a/12",true,false,true)
+        ]));
+        test.expect(_wild_pattern(b"a?12",b"a/12",false,false),"wildcard ignore component");
+        test.expect(_wild_pattern(b"a[!x]12",b"a/12",false,false),"wildcard ignore component");
+        test.expect(!_wild_pattern(b"a*12",b"a/12",false,true),"wildcard ignore component");
+        let bases = [b"base",top,b"other"];
+        let extra = bytes.concat(top,b"/git/ignore");
+        test.equal(_global_ignore(some(top),none(),bases,|f| true),some(top));
+        test.equal(_global_ignore(some(b"~/list"),some(top),bases,|f| false),some(bytes.concat(top,b"/list")));
+        test.equal(_global_ignore(none(),some(top),bases,|f| f==extra),some(extra));
+        test.equal(_global_ignore(none(),none(),bases,|f| true),some(b"base/git/ignore"));
+        test.equal(_global_ignore(none(),none(),bases,|f| false),none::<bytes>());
+        test.equal(_global_ignore(some(b""),some(top),bases,|f| true),none::<bytes>());
+        ok(())
+    })
+}
+
+fn test_git_ignore_scopes() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n)+".rv";
+        let name = encoding.bytes(suffix);
+        let mut tracked = set<text>();
+        set_insert(tracked,"gone");
+        set_insert(tracked,"cache/old");
+        set_insert(tracked,"Saved");
+        let mut seen = list<bytes>();
+        let files = _visible_files(tracked,true,b"*.bin\n*.cfg",b"/root\nskip.*",|dir| {
+            push(seen,dir);
+            if dir==b"" {
+                return some((b"cache/\n*.out\n!log.out\n**/obj/*\n!*.cfg\n",[
+                    (b".git",true,false),(b"cache",true,false),(b"root",false,false),(b"Saved",false,false),
+                    (b"cfg",true,false),(b"saved",false,false),(b"log.out",false,false),(b"dir",true,false),
+                    (b"bad.OUT",false,false),(b"skip.md",false,false),(b"yes.CFG",false,false),(hex"fe",false,false)
+                ]));
+            }
+            if dir==b"cache/" {
+                return some((b"!*.keep\n",[(b"old",false,false),(b"scratch",false,false),(b"a.keep",false,false)]));
+            }
+            if dir==b"dir/" {
+                return some((b"*.rv\n!*.out\n",[(name,false,false),(b"ok.out",false,false),
+                    (b"root",false,false),(b"obj",true,false),(b"bad.bin",false,false)]));
+            }
+            if dir==b"dir/obj/" { return some((b"",[(b"file",false,false)])); }
+            if dir==b"cfg/" { return some((b"",[(name,false,false),(b"cache",false,false),(b"nested.out",false,false)])); }
+            none()
+        });
+        test.equal(seen,[b"",b"dir/",b"dir/obj/",b"cfg/",b"cache/"]);
+        test.equal(files,some(["Saved","cache/a.keep","cache/old","cfg/"+suffix,"cfg/cache","dir/ok.out",
+                               "dir/root","gone","log.out","yes.CFG"]));
+        test.equal(_visible_files(tracked,false,b"",b"",|dir| none()),none::<list<text>>());
+        for invalid in [b"",b"..",b".",b"bad/name",b"gone"] {
+            test.equal(_visible_files(tracked,false,b"",b"",|dir| some((b"",[(invalid,true,false)]))),
+                       none::<list<text>>());
+        }
+        let links = _visible_files(tracked,false,b"",b"",|dir| {
+            if dir!=b"" { return none(); }
+            some((b"*\n!*/\n",[(name,false,true),(b"missing",false,false)]))
+        });
+        test.equal(links,some([suffix,"Saved","cache/old","gone"]));
+        let inherited = _visible_files(tracked,false,b"",b"",|dir| {
+            if dir==b"" {
+                return some((b"*/\n!*.rv\n",[(b"skip",false,false),(name,false,false),
+                    (b"cache",true,false),(b".GIT",true,false)]));
+            }
+            if dir==b"cache/" { return some((b"",[(name,false,false),(b"new",false,false)])); }
+            none()
+        });
+        test.equal(inherited,some([suffix,"Saved","cache/"+suffix,"cache/old","gone"]));
+        let nested = _visible_files(tracked,false,b"",b"",|dir| {
+            let key = if dir==b"" { b"sub" } else { b".git" };
+            some((b"",[(key,true,false)]))
+        });
+        test.equal(nested,none::<list<text>>());
         ok(())
     })
 }

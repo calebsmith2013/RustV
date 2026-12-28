@@ -115,7 +115,7 @@ fn config_platform() -> (option<PathBuf>, option<PathBuf>) {
 }
 
 // git_repository_open does not use the OPEN_FROM_ENV configuration overrides.
-fn config_locations() -> result<(option<PathBuf>, rustv::RvList<PathBuf>), Error> {
+fn config_locations() -> result<(option<PathBuf>, rustv::RvList<PathBuf>, rustv::RvList<PathBuf>), Error> {
     #[cfg(unix)]
     {
         unsafe extern "C" {
@@ -149,6 +149,50 @@ fn registration_file(PathBuf dir, text file) -> result<bool, text> {
         ok(meta) => ok(meta.is_file()),
         err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => ok(false),
         err(e) => err(e.to_string()),
+    }
+}
+
+// A symlink in the checkout is a leaf. Never follow a .gitignore link
+// or reinterpret an incomplete listing as an empty directory.
+fn checkout_entries(&Path root, Arc<[u8]> prefix)
+        -> option<(Arc<[u8]>, rustv::RvList<(Arc<[u8]>, bool, bool)>)> {
+    let dir = root.join(stored_git_path(prefix)?);
+    if !dir.symlink_metadata().ok()?.is_dir() { return none(); }
+    let ignores = ref_file(dir.clone(), ".gitignore", 2097152).ok()?.unwrap_or_else(|| Arc::from([]));
+    let mut entries = Vec::new();
+    for item in std::fs::read_dir(dir).ok()? {
+        let entry = item.ok()?;
+        let kind = entry.file_type().ok()?;
+        if !kind.is_file() && !kind.is_dir() && !kind.is_symlink() { return none(); }
+        let raw = path_string(Path::new(&entry.file_name())).ok()?;
+        // On Unix and MinGW a slash rule consults target metadata for
+        // symlinks. Enumeration still treats the link itself as a leaf.
+        let link_dir = !cfg!(all(windows, target_env = "msvc")) &&
+            kind.is_symlink() && entry.path().is_dir();
+        entries.push((Arc::from(raw.as_bytes()), kind.is_dir(), link_dir));
+    }
+    some((ignores, rustv::RvList::new(entries)))
+}
+
+impl Repository {
+    // Read one set of global and per-repository excludes per listing.
+    pub(super) fn visible_files(&self, rustv::RvSet<text> names) -> option<rustv::RvList<text>> {
+        let root = self.workdir()?;
+        let config = self.config().ok()?;
+        let fold = rustv::rv__config_ignore_case(config.clone());
+        let setting = rustv::rv__setting_bytes(config, "core.excludesfile".into());
+        let (home, _, dirs) = config_locations().ok()?;
+        let bases = rustv::RvList::new(dirs.into_vec().into_iter().map(config_name).collect());
+        let file = rustv::rv__global_ignore(setting, home.map(config_name), bases,
+            |file| stored_git_path(file).is_some_and(|path| path.is_file()));
+        let global = match file {
+            some(path) => optional_file(stored_git_path(path)?, "expected Git excludes file").ok()?,
+            none() => none(),
+        };
+        let local = ref_file(self.commondir(), "info/exclude", 2097152).ok()?;
+        rustv::rv__visible_files(names, fold,
+            global.unwrap_or_else(|| Arc::from([])), local.unwrap_or_else(|| Arc::from([])),
+            |prefix| checkout_entries(&root, prefix))
     }
 }
 
