@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Keep large, immutable runtime fragments and the compiled application
+// borrowed by the host. RustV chooses their placement in both interfaces.
+eq enum NativePart {
+    Code(text), Runtime, Memory, Slices, Bytes, Arrays, Kernels, Math, Program, Bindings
+}
+
+// The freestanding build has neither an allocator nor the hosted math
+// library. Only an exact reference to the square root needs its alias.
+fn native_scalar_source(text scalars, bool root) -> result<text> {
+    let ok(parts) = utf8.split_once(scalars,"// Floating-point operations provided by std or libm.")
+        else { return err("missing hosted math boundary"); };
+    let mut source = text_replace(parts[0],"pub async fn ","pub fn ");
+    if root { source+="\nuse self::rustv_modules::math::rv__sqrt_single as rv_sqrt;\n"; }
+    ok(source)
+}
+
+// Validate exported records before requesting this plan. Only the slice
+// API re-exports those records from the inner implementation. Keep the C
+// memory contract outside the module that forbids unsafe code.
+fn native_layout(bool slices, bool kernels, bool root, bool math, list<text> records,
+                 text scalars, text bounds) -> result<list<NativePart>> {
+    let mut parts = list<NativePart>();
+    if slices {
+        push(parts,NativePart::Code("#[forbid(unsafe_code)]\n#[allow(unused, nonstandard_style)]\n"+
+            "#[allow(clippy::style, clippy::complexity, clippy::excessive_precision)]\n"+
+            "pub mod rustv {\nmod inner {\nuse core as std;\n"+
+            "use core::convert::{TryFrom as _, TryInto as _};\n"));
+    } else {
+        push(parts,NativePart::Runtime);
+        push(parts,NativePart::Memory);
+        push(parts,NativePart::Code("\n#[forbid(unsafe_code)]\nmod rustv {\nuse core as std;\n"));
+    }
+    push(parts,NativePart::Code(native_scalar_source(scalars,root)?));
+    if slices {
+        push(parts,NativePart::Code("\npub mod rustv_modules { pub mod native {\n"+
+                                    "use core as std;\nuse core::convert::TryFrom as _;\n"));
+        push(parts,NativePart::Slices);
+    } else {
+        push(parts,NativePart::Code("\nmod rustv_modules { pub mod native { pub use crate::memory::*;\nuse core as std;\n"));
+    }
+    push(parts,NativePart::Bytes);
+    push(parts,NativePart::Arrays);
+    if kernels { push(parts,NativePart::Kernels); }
+    push(parts,NativePart::Code("\n} pub mod math {\n"+text_replace(bounds,"async fn ","fn ")));
+    if root || math { push(parts,NativePart::Math); }
+    let path = if slices { "use core::convert::TryFrom as _;" } else { "use core as std;" };
+    push(parts,NativePart::Code("\n"+path+"\n} }\n"));
+    push(parts,NativePart::Program);
+    let mut close = "\n}\n";
+    if slices {
+        close+="use inner::rustv_modules::native;\n";
+        for name in records { close+="pub use inner::"+name+";\n"; }
+    }
+    push(parts,NativePart::Code(close));
+    push(parts,NativePart::Bindings);
+    if slices { push(parts,NativePart::Code("}\n")); }
+    ok(parts)
+}
+
+// Native aliases follow catalog order. Photo and PNG records are only
+// available when their implementation was included by the kernel plan.
+fn native_kernel_frame(text catalog, bool png, bool photo, bool verified) -> (text,text) {
+    let mut before = "\n";
+    if verified { before+="// RustV kernel sources verified\n"; }
+    before+="use super::super::{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvSequence, RvWriteIndex,\n";
+    before+="        rv_is_some, rv_is_none, rv_is_ok, rv_is_err, rv_option_unwrap_or, rv_option_ok_or, rv_bool_then_some};\n";
+    let mut after = "";
+    for line in utf8.iter_lines(catalog) {
+        let some(row) = utf8.strip_prefix(line,"record\tnative.") else { continue; };
+        let name = text_split(row,"\t")[0];
+        if !png && (name=="Png" || name=="PngSpace") { continue; }
+        if !photo && name=="Photo" { continue; }
+        after+="\npub type "+name+" = rv_"+name+";";
+    }
+    (before,after+"\n")
+}

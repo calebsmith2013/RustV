@@ -2484,3 +2484,6 @@ Integrity	compiler.source_parts	test_length_layout	compiler.length_layout	Keep u
 Integrity	compiler.record_rules	test_modifier_layout	compiler.modifier_layout	Strip record modifiers without moving field diagnostics or losing alias, default and visibility rules.
 Integrity	compiler.module_runtime	test_runtime_prelude	compiler.runtime_prelude	Keep local and shared prelude visibility, template order and generated line counts.
 Integrity	compiler.module_runtime	test_runtime_iterators	compiler.runtime_text compiler.runtime_bytes	Bind text and byte iterator templates to their embedded host and search modules.
+Integrity	compiler.native_output	test_native_scalar_source	compiler.native_scalar_source	Keep the hosted math boundary and select the square root alias only when referenced.
+Integrity	compiler.native_output	test_native_layout	compiler.native_layout	Check C and slice module order, record exports and optional math and kernels.
+Integrity	compiler.native_output	test_native_kernel_frame	compiler.native_kernel_frame	Filter PNG and photo aliases in catalog order and keep the verification marker.

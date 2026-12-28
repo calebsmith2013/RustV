@@ -8,6 +8,7 @@ use super::scanner;
 use std::collections::BTreeMap;
 #[cfg(not(rv_scanner))]
 use std::collections::BTreeSet;
+#[cfg(not(rv_scanner))]
 use std::fmt::Write;
 
 type Fields = Vec<(String, String)>;
@@ -19,6 +20,15 @@ const BUFFER: &str = "rustv_modules::native::Buffer";
 // C and borrowed-slice interfaces cannot depend on a string allocator.
 const SCALAR_MATH: &str = include_str!("values/bounds_host.rs");
 
+// Match a lowered identifier, never a longer function or field name.
+fn uses_square_root(items: &str) -> bool {
+    items.match_indices("rv_sqrt").any(|(at, name)| {
+        let ident = |ch: char| ch.is_alphanumeric() || ch == '_';
+        !items[..at].ends_with(ident) && !items[at + name.len()..].starts_with(ident)
+    })
+}
+
+#[cfg(not(rv_scanner))]
 // Both native interfaces use core alone. Include the RustV square root
 // for calls and function references, even without an explicit math import.
 fn scalar_prelude(code: &mut String, items: &str) -> bool {
@@ -26,10 +36,7 @@ fn scalar_prelude(code: &mut String, items: &str) -> bool {
         .split_once("// Floating-point operations provided by std or libm.")
         .expect("missing hosted math boundary");
     code.push_str(&portable.replace("pub async fn ", "pub fn "));
-    let uses_root = items.match_indices("rv_sqrt").any(|(at, name)| {
-        let ident = |ch: char| ch.is_alphanumeric() || ch == '_';
-        !items[..at].ends_with(ident) && !items[at + name.len()..].starts_with(ident)
-    });
+    let uses_root = uses_square_root(items);
     if uses_root {
         code.push_str("\nuse self::rustv_modules::math::rv__sqrt_single as rv_sqrt;\n");
     }
@@ -322,6 +329,39 @@ impl Interface {
 
     /// A Rust caller can supply slices instead of using a C ABI. Only the
     /// exported functions and their value records cross the module boundary.
+    #[cfg(rv_scanner)]
+    pub fn slices(&self, items: &str) -> Result<String> {
+        self.program(items, true)
+    }
+
+    #[cfg(rv_scanner)]
+    fn program(&self, items: &str, slices: bool) -> Result<String> {
+        use scanner::rv_NativePart as Part;
+        let (_, records) = self.declarations()?;
+        let parts = scanner::rv_native_layout(
+            slices, items.contains("rustv_modules::native::"), uses_square_root(items),
+            items.contains("rustv_modules::math::"), scanner::RvList::new(records),
+            include_str!("scalar.rs").into(), SCALAR_MATH.into(),
+        )?;
+        let mut code = String::with_capacity(items.len());
+        for part in parts.into_vec() {
+            match part {
+                Part::v_Code(source) => code.push_str(&source),
+                Part::v_Runtime => code.push_str(include_str!("abi_runtime.rs")),
+                Part::v_Memory => code.push_str(include_str!("abi_memory.rs")),
+                Part::v_Slices => code.push_str(include_str!("abi_slices.rs")),
+                Part::v_Bytes => code.push_str(include_str!("abi_bytes.rs")),
+                Part::v_Arrays => code.push_str(include_str!("abi_arrays.rs")),
+                Part::v_Kernels => code.push_str(&super::synchronous::native_algorithms(slices, items)?),
+                Part::v_Math => code.push_str(&super::synchronous::math_algorithms(false)?),
+                Part::v_Program => code.push_str(items),
+                Part::v_Bindings => code.push_str(&scanner::rv_native_bindings(self.exports(), slices)),
+            }
+        }
+        Ok(code)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn slices(&self, items: &str) -> Result<String> {
         let (_, records) = self.declarations()?;
         // Preserve the RustV expression tree and explicit returns just as
@@ -353,9 +393,6 @@ impl Interface {
         for name in records {
             writeln!(code, "pub use inner::{name};").unwrap();
         }
-        #[cfg(rv_scanner)]
-        code.push_str(&scanner::rv_native_bindings(self.exports(), true));
-        #[cfg(not(rv_scanner))]
         for (name, (params, output)) in &self.functions {
             let mut signature = Vec::new();
             let mut args = Vec::new();
@@ -393,6 +430,12 @@ impl Interface {
     /// Interface validation must precede emitting externally visible symbols.
     /// Host memory crosses the boundary only in explicit native parameters.
     /// These wrappers are unsafe to invoke without the C memory contract.
+    #[cfg(rv_scanner)]
+    pub fn library(&self, items: &str) -> Result<String> {
+        self.program(items, false)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn library(&self, items: &str) -> Result<String> {
         self.header()?;
         let mut code = include_str!("abi_runtime.rs").to_owned();
@@ -415,9 +458,6 @@ impl Interface {
         code.push_str("\nuse core as std;\n} }\n");
         code.push_str(items);
         code.push_str("\n}\n");
-        #[cfg(rv_scanner)]
-        code.push_str(&scanner::rv_native_bindings(self.exports(), false));
-        #[cfg(not(rv_scanner))]
         for (name, (params, output)) in &self.functions {
             let declarations = params
                 .iter()

@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_native_scalar_source() -> result<unit> {
+    trials(|n| {
+        let name = "op"+int_text(n);
+        let code = "pub async fn "+name+"() {}\n";
+        let boundary = "// Floating-point operations provided by std or libm.";
+        let want = "pub fn "+name+"() {}\n";
+        let source = code+boundary+"\nfn hosted() {}";
+        test.equal(native_scalar_source(source,false),ok(want));
+        test.equal(native_scalar_source(source,true),
+                   ok(want+"\nuse self::rustv_modules::math::rv__sqrt_single as rv_sqrt;\n"));
+        test.equal(native_scalar_source(code,true),err("missing hosted math boundary"));
+        ok(())
+    })
+}
+
+fn test_native_layout() -> result<unit> {
+    trials(|n| {
+        let name = "rv_Q"+int_text(n);
+        let scalar = "S// Floating-point operations provided by std or libm.";
+        let bounds = "pub async fn bound() {}";
+        for slices in [false,true] {
+            for flags in 0..8 {
+                let kernels = (flags&1)!=0;
+                let root = (flags&2)!=0;
+                let math = (flags&4)!=0;
+                let ok(parts) = native_layout(slices,kernels,root,math,["rv_P",name],scalar,bounds)
+                    else { return err("native plan"); };
+                let mut source = "";
+                let mut order = list<NativePart>();
+                for part in parts {
+                    match part {
+                        NativePart::Code(s) { source+=s; }
+                        _ { push(order,part); }
+                    }
+                }
+                let mut want = if slices { [NativePart::Slices] } else { [NativePart::Runtime,NativePart::Memory] };
+                push(want,NativePart::Bytes);
+                push(want,NativePart::Arrays);
+                if kernels { push(want,NativePart::Kernels); }
+                if math || root { push(want,NativePart::Math); }
+                push(want,NativePart::Program);
+                push(want,NativePart::Bindings);
+                test.equal(order,want);
+                test.equal(text_contains(source,"use crate::memory::*;"),!slices);
+                test.equal(text_contains(source,"pub use inner::rv_P;\npub use inner::"+name+";\n"),slices);
+                test.equal(text_contains(source,"as rv_sqrt;"),root);
+                test.expect(text_contains(source,"pub fn bound() {}"),"synchronous bounds");
+            }
+        }
+        test.expect(is_err(native_layout(false,false,false,false,[],"","")),"failed scalar load");
+        ok(())
+    })
+}
+
+fn test_native_kernel_frame() -> result<unit> {
+    trials(|n| {
+        let name = "Cell"+int_text(n);
+        let catalog = "record\tother." + name + "\nrecord\tnative.Png\tint height\r\n"+
+            "record\tnative.PngSpace\nrecord\tnative.Photo\nrecord\tnative."+name+"\tbool live\n";
+        for flags in 0..8 {
+            let png = (flags&1)!=0;
+            let photo = (flags&2)!=0;
+            let checked = (flags&4)!=0;
+            let (prefix,suffix) = native_kernel_frame(catalog,png,photo,checked);
+            test.equal(text_contains(prefix,"// RustV kernel sources verified\n"),checked);
+            test.expect(text_contains(prefix,"rv_bool_then_some};\n"),"kernel prelude");
+            let mut want = "";
+            if png { want+="\npub type Png = rv_Png;\npub type PngSpace = rv_PngSpace;"; }
+            if photo { want+="\npub type Photo = rv_Photo;"; }
+            test.equal(suffix,want+"\npub type "+name+" = rv_"+name+";\n");
+        }
+        ok(())
+    })
+}

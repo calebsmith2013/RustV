@@ -273,7 +273,7 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
     }
     // The slice contract harness compiles from a frozen tree. Do not
     // attribute code embedded by an older compiler to an edited file.
-    let verified = if contract {
+    if contract {
         for (path, source) in &sources {
             if fs::read(path).ok().as_deref() != Some(source.as_bytes()) {
                 return Err(format!(
@@ -282,27 +282,36 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
                 ));
             }
         }
-        "// RustV kernel sources verified\n"
-    } else {
-        ""
-    };
-    let mut items = compile_sources(&sources, &mut libraries)?;
-    // Constructors already have generated names. Parameter and return
-    // types need aliases too. Derive them from the same public records as
-    // the type checker, leaving the eight borrowed spans to the ABI.
-    for name in include_str!("records.api").lines()
-        .filter_map(|line| line.strip_prefix("record\tnative."))
-        .filter_map(|record| record.split('\t').next())
-    {
-        if !png && matches!(name, "Png" | "PngSpace") || !photo && name == "Photo" {
-            continue;
-        }
-        items.push_str(&format!("\npub type {name} = rv_{name};"));
     }
-    // A predicate on a simple place lowers to a borrow. A predicate on
-    // a computed value calls the same scalar prelude as the kernel.
-    Ok(format!("\n{verified}use super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvSequence, RvWriteIndex,
+    let items = compile_sources(&sources, &mut libraries)?;
+    #[cfg(rv_scanner)]
+    {
+        let (header, aliases) = super::scanner::rv_native_kernel_frame(
+            include_str!("records.api").into(), png, photo, contract,
+        );
+        Ok(format!("{header}{items}{aliases}"))
+    }
+    #[cfg(not(rv_scanner))]
+    {
+        let verified = if contract { "// RustV kernel sources verified\n" } else { "" };
+        let mut items = items;
+        // Constructors already have generated names. Parameter and return
+        // types need aliases too. Derive them from the same public records as
+        // the type checker, leaving the eight borrowed spans to the ABI.
+        for name in include_str!("records.api").lines()
+            .filter_map(|line| line.strip_prefix("record\tnative."))
+            .filter_map(|record| record.split('\t').next())
+        {
+            if !png && matches!(name, "Png" | "PngSpace") || !photo && name == "Photo" {
+                continue;
+            }
+            items.push_str(&format!("\npub type {name} = rv_{name};"));
+        }
+        // A predicate on a simple place lowers to a borrow. A predicate on
+        // a computed value calls the same scalar prelude as the kernel.
+        Ok(format!("\n{verified}use super::super::{{rustv_modules, RvPropagate, RvAdd, RvInteger, RvNumber, RvArray, RvSequence, RvWriteIndex,
         rv_is_some, rv_is_none, rv_is_ok, rv_is_err, rv_option_unwrap_or, rv_option_ok_or, rv_bool_then_some}};\n{items}\n"))
+    }
 }
 
 #[cfg(rv_scanner)]
