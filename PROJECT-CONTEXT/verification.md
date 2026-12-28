@@ -1413,6 +1413,13 @@ Run
 for world capacity, contact, clock and query checks. The clock oracle
 uses exact multiples of 1/1024 second for integer ticks and remainders.
 Run `python3 tools/contracts.py stdlib.physics --stage 2 --cases 256 --seed 1080129 --sdk-coverage --timeout 1200`.
+In `test_physics_capacity` reserve bodies 0 and 1 for the original
+joints. Remove a different body before attaching the replacement.
+After disconnecting one old joint and attaching a new one, removing
+the replacement should leave exactly 4,095 joints. Keep the original
+world intact across draws. In `test_physics_rejections`, retry the
+valid operations on the original state after rejecting a nonfinite
+coordinate or material property.
 In `test_physics_tick_limits`, keep the large worlds on replays 0 to 2.
 The first scene has 1,448 × 1,447 / 2 + 948 horizontal comparisons.
 A moving group of 128 sensors meets 64 stations per gate in the other
@@ -1621,6 +1628,12 @@ Check `count - 1 <= MAX_INT - first` before adding an offset. Store
 range. Validate reported failures and first hits against the selected
 range. In the preview compute successive values with BigInt. A replay
 copied from any range needs only the input value.
+
+Use `python3 tools/contracts.py stdlib.tokenizer --stage 2 --cases 256 --seed 1643137 --sdk-coverage`.
+Keep the full vocabulary outside the trial callback and inspect a
+generated two-byte token and a 4,096-byte token on each draw. In
+`test_tokenizer_training` a run of length k contributes k−1 candidate
+pairs but produces at most floor(k/2) merged tokens.
 
 Run `python3 tools/contracts.py stdlib.color stdlib.csv stdlib.datagrid stdlib.disk stdlib.fat stdlib.http_stream stdlib.net stdlib.neural stdlib.physics stdlib.sensor_trace stdlib.strokes stdlib.tensor stdlib.tokenizer stdlib.webapp --stage 2 --seed 1393137 --from-draw 0 --cases 96 --sdk-coverage --timeout 2400`.
 These checks used to reach some named functions only in setup or on

@@ -1925,6 +1925,10 @@ ticks with an integer clock, check adjacent floating-point values at input
 limits and verify cast order when two objects are hit at the same time.
 They fill a world to 4,096 bodies and 4,096 joints, remove entries and
 refill both slots. Run `python3 tools/contracts.py stdlib.physics --cases 512`.
+Each input also checks the contact point in a rotated block’s local
+coordinates, the speed at a disc’s edge after an impulse, and the
+effect of changing a sensor mask. Removing either of two resting
+bodies must end their contact exactly once.
 For a quick check, use `python3 tools/contracts.py stdlib.physics --stage 2 --cases 3 --seed 1080129`.
 In `test_physics_tick_limits`, replay 0 checks 1,048,576 overlapping
 horizontal ranges, 1 checks 8,192 simultaneous sensor contacts and 2
@@ -4573,6 +4577,13 @@ against explicit slots, noise at a period of 2³² and digest windows at
 the last addressable byte. The [tokenizer tests](../tests/contracts/stdlib/tokenizer.rv)
 feed the first byte of a restricted UTF-8 sequence, reject a continuation
 and resume from the same prefix with the nearest valid byte.
+
+Run `python3 tools/contracts.py stdlib.tokenizer --stage 2 --cases 256 --seed 1643137`.
+The tests truncate serialized dictionaries, split text between tokens
+and retry a rejected feed on the same decoder. They check which bytes
+each merged token spans. The capacity tests also read generated IDs
+from a 65,536-entry vocabulary and inspect the halves of a 4,096-byte
+piece in a vocabulary holding 16 MiB of bytes.
 
 The [source tests](../tests/contracts/stdlib/source.rv) check which names
 can be used as fields. Replay input `0` to check the last accepted byte

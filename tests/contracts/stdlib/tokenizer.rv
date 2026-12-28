@@ -30,7 +30,29 @@ fn test_tokenizer_training() -> result<unit> {
         s[1].id != 256 || s[1].start != 6 || s[1].end != 8 || tok.piece(ab,259) != some(b"abcabc") {
         return err("rank priority or offset");
     }
-    ok(())
+    trials(|n| {
+        // Each run contributes length-1 overlapping pairs, even when a
+        // non-overlapping pass can replace only half as many of them.
+        let length = 2+n%63;
+        let letter = 97+draw(n,0)%26;
+        let word = text.repeat(option_ok_or(text.from_codepoint(letter),"letter")?,length);
+        let bytes_in = encoding.bytes(word);
+        let chosen = tok.train([bytes_in],257,length-1)?;
+        test.equal(tok.merges(chosen),[(letter,letter)]);
+        test.equal(chosen,tok.vocabulary([(letter,letter)])?);
+        test.equal(tok.size(tok.train([bytes_in],257,length)?),256);
+        let ids = tok.encode(chosen,bytes_in)?;
+        test.equal(list_len(ids),(length+1)/2);
+        test.equal(tok.decode_text(chosen,ids)?,word);
+        let ranges = tok.spans(chosen,bytes_in)?;
+        test.equal(list_len(ranges),list_len(ids));
+        for i, range in ranges {
+            let width = if 2*i+1 < length { 2 } else { 1 };
+            test.equal((range.start,range.end),(2*i,2*i+width));
+            test.equal(tok.piece(chosen,range.id),some(bytes_in[range.start..range.end]));
+        }
+        ok(())
+    })
 }
 
 fn test_tokenizer_dictionary() -> result<unit> {
@@ -69,7 +91,32 @@ fn test_tokenizer_dictionary() -> result<unit> {
     if is_ok(tok.vocabulary(pairs)) || is_ok(tok.decode(full,[for _ in 0..4097 { 267 }])) {
         return err("oversized piece or decode");
     }
-    ok(())
+    trials(|n| {
+        let octet = draw(n,0)%256;
+        let levels = 1+n%12;
+        let mut rules = list<(int,int)>();
+        let mut id = octet;
+        for i in 0..levels {
+            push(rules,(id,id));
+            id = 256+i;
+        }
+        let dictionary = tok.vocabulary(rules)?;
+        let file = tok.write(dictionary);
+        test.equal(buf.len(file),16+4*levels);
+        test.equal(tok.read(file)?,dictionary);
+        let cut = draw(n,1)%buf.len(file);
+        test.expect(is_err(tok.read(file[..cut])),"incomplete dictionary");
+        let expansion = option_ok_or(tok.piece(dictionary,id),"missing expansion")?;
+        test.equal(buf.len(expansion),1<<levels);
+        test.equal(tok.encode(dictionary,expansion)?,[id]);
+        test.equal(tok.decode(dictionary,[id])?,expansion);
+        if octet < 128 {
+            test.equal(tok.decode_text(dictionary,[id])?,encoding.text(expansion)?);
+        } else {
+            test.expect(is_err(tok.decode_text(dictionary,[id])),"repeated non-ASCII byte");
+        }
+        ok(())
+    })
 }
 
 fn test_tokenizer_streams() -> result<unit> {
@@ -90,7 +137,21 @@ fn test_tokenizer_streams() -> result<unit> {
     // A failed feed leaves the supplied prefix usable.
     let (end,tail) = tok.feed(vocab,first,[257])?;
     if tail != "🌱" { return err("recovering a decoder"); }
-    tok.finish(end)
+    tok.finish(end)?;
+    trials(|n| {
+        let input = sample_text(n)+"🌱é";
+        let model = tok.vocabulary([(0xf0,0x9f),(0x8c,0xb1),(0xc3,0xa9)])?;
+        let tokens = tok.encode_text(model,input)?;
+        let split = draw(n,0)%(list_len(tokens)+1);
+        let (prefix,head) = tok.feed(model,tok.decoder(),tokens[..split])?;
+        test.expect(is_err(tok.feed(model,prefix,[259+n%256])),"unknown token");
+        let (resumed,empty) = tok.feed(model,prefix,[])?;
+        let (complete,body) = tok.feed(model,resumed,tokens[split..])?;
+        tok.finish(complete)?;
+        test.equal(empty,"");
+        test.equal(head+body,input);
+        ok(())
+    })
 }
 
 // Deliberately slow encoder. Replay every learned rule over the entire
@@ -314,7 +375,24 @@ fn test_tokenizer_input_capacity() -> result<unit> {
     test.expect(is_err(tok.train([data,b"x"],256,1)),"combined training byte limit");
     test.equal(tok.train([b"";65536],65536,1)?,base);
     test.expect(is_err(tok.train([b"";65537],256,1)),"one extra sample");
-    ok(())
+    trials(|n| {
+        let size = 1+n%129;
+        let sample = text.repeat("é",size);
+        let raw = encoding.bytes(sample);
+        let bare = tok.vocabulary([])?;
+        let compressed = tok.train([raw],257,size)?;
+        test.equal(tok.encode_text(compressed,sample)?,[256;size]);
+        let unmerged = tok.encode(bare,raw)?;
+        test.equal(list_len(unmerged),2*size);
+        test.equal(tok.decode(bare,unmerged)?,raw);
+        let ranges = tok.spans(compressed,raw)?;
+        test.equal(list_len(ranges),size);
+        let index = draw(n,0)%size;
+        test.equal((ranges[index].id,ranges[index].start,ranges[index].end),(256,2*index,2*index+2));
+        // Separate the two bytes of every scalar at a sample boundary.
+        test.equal(tok.train([raw[..1],raw[1..2]],257,1)?,bare);
+        ok(())
+    })
 }
 
 fn test_tokenizer_output_capacity() -> result<unit> {
@@ -335,7 +413,21 @@ fn test_tokenizer_output_capacity() -> result<unit> {
     test.equal(tok.piece(full,65536),none());
     test.equal(tok.encode(full,hex"feff")?,[65535]);
     test.expect(is_err(tok.vocabulary([..pairs,(255,0)])),"identifier beyond 16 bits");
-    ok(())
+    trials(|n| {
+        let index = draw(n,0)%65280;
+        let id = 256+index;
+        let pair = option_ok_or(buf.from_octets([index/256,index%256]),"two-byte expansion")?;
+        test.equal(tok.piece(full,id),some(pair));
+        test.equal(tok.encode(full,pair)?,[id]);
+        test.equal(tok.decode(full,[id])?,pair);
+        let outside = tok.size(full)+n%1024;
+        test.equal(tok.piece(full,outside),none());
+        test.expect(is_err(tok.decode(full,[id,outside])),"invalid tail token");
+        let runs = 1+draw(n,1)%8;
+        let zero = tok.vocabulary([(0,0)])?;
+        test.equal(tok.decode_text(zero,[256;runs])?,text.repeat("\0",2*runs));
+        ok(())
+    })
 }
 
 fn test_tokenizer_vocabulary_capacity() -> result<unit> {
@@ -362,14 +454,31 @@ fn test_tokenizer_vocabulary_capacity() -> result<unit> {
     rules[128*11-1] = (266,127);
     test.expect(is_err(tok.vocabulary(rules)),"vocabulary larger than 16 MiB");
     test.equal(tok.merges(model)[128*11-1],(1662,1662));
-    ok(())
+    trials(|n| {
+        let index = draw(n,0)%3968;
+        let id = 256+128*11+index;
+        let value = option_ok_or(tok.piece(model,id),"missing full-size piece")?;
+        let left = index/64;
+        let right = index%64;
+        test.equal(buf.len(value),4096);
+        test.equal((value[0],value[2047],value[2048],value[4095]),(left,left,right,right));
+        test.equal(tok.merges(model)[id-256],(266+11*left,266+11*right));
+        test.equal(tok.piece(model,tok.size(model)+n%256),none());
+        let mut chain = [(left,left)];
+        for i in 0..11 { push(chain,(256+i,256+i)); }
+        let limit = tok.vocabulary(chain)?;
+        test.equal(tok.size(limit),268);
+        push(chain,(267,right));
+        test.expect(is_err(tok.vocabulary(chain)),"piece exceeds 4096 bytes");
+        ok(())
+    })
 }
 
 // Each lead byte here restricts the second byte. Feed the invalid
 // continuation alone, then resume the same state at the valid edge.
 fn test_tokenizer_prefix_edges() -> result<unit> {
-    let base = tok.vocabulary([])?;
     trials(|n| {
+        let base = tok.vocabulary([])?;
         let last = 128+draw(n,0)%64;
         for (lead,bad,good) in [(224,159,160),(237,160,159),(240,143,144),(244,144,143)] {
             let (waiting,prefix) = tok.feed(base,tok.decoder(),[65,lead])?;
