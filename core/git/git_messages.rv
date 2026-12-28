@@ -5,19 +5,83 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
-// Accept the regular expression syntax shared by both Git profiles.
-// Escapes, character classes, end anchors and extended group syntax
-// differ across matchers. Leave such patterns to the repository parser.
+// Keep byte classes in the common Git syntax. In particular, nested
+// brackets and doubled set operators have different meanings in the
+// RustV regex engine. A leading or trailing dash is a literal.
+fn _message_class(bytes raw, mut int at) -> option<int> {
+    let size = buf.len(raw);
+    if at<size && byte_at(raw,at)==94 { at+=1; }
+    let start = at;
+    while at<size {
+        let c = byte_at(raw,at);
+        if c==93 {
+            if at==start { return none(); }
+            return some(at+1);
+        }
+        if c<32 || c>126 || c==91 || c==92 || c==123 || c==125 { return none(); }
+        if at>start && (c==38 || c==45 || c==126) && byte_at(raw,at-1)==c { return none(); }
+        at+=1;
+    }
+    none()
+}
+
+// Recognize the unambiguous decimal counts allowed by Git's global
+// message search. A local search stops at its first closing brace.
+fn _message_repeat(bytes raw, mut int at) -> option<int> {
+    let mut digits = 0;
+    let mut count = 0;
+    let mut first = none::<int>();
+    while at<buf.len(raw) {
+        let c = byte_at(raw,at);
+        at+=1;
+        if c==125 {
+            if let some(minimum) = first {
+                if digits>0 && count<minimum { return none(); }
+            } else if digits==0 { return none(); }
+            return some(at);
+        }
+        if c==44 && is_none(first) && digits>0 {
+            first=some(count);
+            count=0;
+            digits=0;
+            continue;
+        }
+        if c<48 || c>57 || digits==3 { return none(); }
+        count=count*10+(c-48);
+        if count>255 { return none(); }
+        digits+=1;
+    }
+    none()
+}
+
+// Leave end anchors, escaped letters, possessive repetitions and
+// extended group syntax to the repository parser.
 fn _message_pattern(text pattern) -> bool {
     if pattern=="" || text_contains(pattern,"(?") || text_contains(pattern,"(*") { return false; }
     let raw = encoding.bytes(pattern);
-    for i in 0..buf.len(raw) {
+    let mut i = 0;
+    while i<buf.len(raw) {
         let c = byte_at(raw,i);
-        if c==0 || c==36 || c==91 || c==92 || c==93 || c==123 || c==125 { return false; }
-        if c==43 && i>0 {
-            let before = byte_at(raw,i-1);
-            if before==42 || before==43 || before==63 { return false; }
+        if c==0 || c==36 || c==93 || c==125 { return false; }
+        if c==91 {
+            let some(end) = _message_class(raw,i+1) else { return false; };
+            i=end;
+            continue;
         }
+        if c==123 {
+            if i==0 { return false; }
+            let some(end) = _message_repeat(raw,i+1) else { return false; };
+            i=end;
+            continue;
+        }
+        if c==92 {
+            i+=1;
+            if i==buf.len(raw) || !buf.contains(b"\\.[]()^$|?*+-",byte_at(raw,i)) { return false; }
+        } else if c==43 && i>0 {
+            let before = byte_at(raw,i-1);
+            if before==42 || before==43 || before==63 || before==125 { return false; }
+        }
+        i+=1;
     }
     true
 }
