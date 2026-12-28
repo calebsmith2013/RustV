@@ -163,3 +163,71 @@ fn test_http_service_origins() -> result<unit> {
         ok(())
     })
 }
+
+fn order_service() -> result<w.Service> {
+    let units = w.Param("units", w.Location::Json, w.Format::Unsigned, true, 0, ~0);
+    let label = w.Param("label", w.Location::Json, w.Format::String, true, 1, 32);
+    let reason = w.Param("reason", w.Location::Json, w.Format::String, true, 1, 32);
+    let api = w.service([w.Endpoint(w.Route("order", "POST", "/order"), [units, label], 128)])?;
+    w.responses(api, "order", [
+        w.Response(201, "Created", [label, units], 128),
+        w.Response(204, "No change", [], 0),
+        w.Response(422, "Invalid item", [reason], 64)
+    ])
+}
+
+fn order_handler(http.Request request) -> result<http.Reply> {
+    let api = order_service()?;
+    let ok(call) = http.bind_service(api, request) else { return http.plain(400, "invalid order"); };
+    if map_get(call.args.numbers, "units") == some(0) {
+        return http.service_reply(api, call.name, 204, w.arguments());
+    }
+    if map_get(call.args.strings, "label") == some("retired") {
+        let mut args = w.arguments();
+        put(args.strings, "reason", "item unavailable");
+        return http.service_reply(api, call.name, 422, args);
+    }
+    http.service_reply(api, call.name, 201, call.args)
+}
+
+fn order_run(http.Listener listener) -> result<unit> { http.serve(listener, 0, order_handler) }
+
+fn test_http_service_json() -> result<unit> {
+    let api = order_service()?;
+    let server = http.listen("127.0.0.1:0", 4096)?;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, order_run);
+    let transport = http.client(2, 15000)?;
+    let origin = "http://" + server.address;
+    let empty = w.Arguments(map["label" => "sample"], map["units" => 0], map<text, bool>());
+    let call = http.service_call(api, origin, "order", empty)?;
+    let done = http.send(transport, call, 256)?;
+    test.equal(done.status, 204);
+    test.equal(http.header(done, "content-type"), none());
+    test.equal(http.service_result(api, "order", done)?, w.arguments());
+    test.expect(is_err(http.service_reply(api, "order", 201, w.arguments())), "missing response fields");
+    test.expect(is_err(http.service_reply(api, "order", 202, empty)), "unexpected status");
+    let invalid = http.set_header(call, "Content-Type", "text/plain")?;
+    let rejected = http.send(transport, invalid, 256)?;
+    test.equal(rejected.status, 400);
+    test.expect(is_err(http.service_result(api, "order", rejected)), "undeclared failure");
+    let retired = w.Arguments(map["label" => "retired"], map["units" => 1], map<text, bool>());
+    let item = http.send(transport, http.service_call(api, origin, "order", retired)?, 256)?;
+    test.equal(item.status, 422);
+    let error = http.service_result(api, "order", item)?;
+    test.equal(map_get(error.strings, "reason"), some("item unavailable"));
+    let checks = trials(|n| {
+        let count = if n == 0 { ~0 } else { n };
+        let label = "Desk \"📒\" " + int_text(n);
+        let args = w.Arguments(map["label" => label], map["units" => count], map<text, bool>());
+        let ordered = http.service_call(api, origin, "order", args)?;
+        let message = http.send(transport, ordered, 256)?;
+        test.equal(message.status, 201);
+        test.equal(http.header(message, "content-type"), some("application/json"));
+        test.equal(http.service_result(api, "order", message)?, args);
+        test.expect(is_err(http.service_result(api, "missing", message)), "schema belongs to a different operation");
+        ok(())
+    });
+    task.cancel_group(jobs);
+    checks
+}

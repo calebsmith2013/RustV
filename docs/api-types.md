@@ -667,7 +667,7 @@ The `sse.Decoder next` and all complete `list<sse.Event> events` from the read, 
 
 ### `webapp.Location`
 
-A parameter comes from a `Path` segment, `Query` pair or URL-encoded `Form` field. Use one location per name.
+A parameter comes from a `Path` segment, `Query` pair, URL-encoded `Form` field or `Json` object member. Use one location per name.
 
 ### `webapp.Format`
 
@@ -679,7 +679,7 @@ A unique `text name`, `webapp.Location location`, `webapp.Format format`, `bool 
 
 ### `webapp.Endpoint`
 
-A `webapp.Route route` and `list<webapp.Param> params` share an encoded `int body_limit` in bytes. Set the limit to zero for endpoints without a form.
+A `webapp.Route route` and `list<webapp.Param> params` share an encoded `int body_limit` in bytes. Set the limit to zero for endpoints without a body. Choose one body format per endpoint.
 
 ### `webapp.Service`
 
@@ -696,6 +696,14 @@ A transport-independent `text method`, `text path`, raw `text query`, content ty
 ### `webapp.Call`
 
 A resolved endpoint's `text name` and typed `webapp.Arguments args`. Obtain a validated call with `webapp.receive` or `http.bind_service`.
+
+### `webapp.Response`
+
+A [response schema](api/webapp.md#validate-json-requests-and-responses) pairs a final `int status` with a nonblank `text description`, an ordered `list<webapp.Param> fields` and an encoded `int body_limit` in bytes. An empty field list and zero limit require an empty reply.
+
+### `webapp.Reply`
+
+A final `int status`, content type `text media` and UTF-8 `text body` carry a response before transport or after reading it. Use `webapp.reply` to validate outgoing arguments and `webapp.decode_reply` to check incoming data.
 
 ### `webapp.Route`
 

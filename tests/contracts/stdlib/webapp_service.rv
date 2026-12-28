@@ -260,3 +260,185 @@ fn test_webapp_service_binding() -> result<unit> {
         ok(())
     })
 }
+
+fn library_api() -> result<w.Service> {
+    let path = w.Param("id", w.Location::Path, w.Format::Unsigned, true, 1, ~0);
+    let query = w.Param("preview", w.Location::Query, w.Format::Boolean, false, 0, 1);
+    let title = w.Param("title", w.Location::Json, w.Format::String, true, 1, 32);
+    let count = w.Param("count", w.Location::Json, w.Format::Unsigned, true, 0, ~0);
+    let open = w.Param("open", w.Location::Json, w.Format::Boolean, false, 0, 1);
+    let spec = w.Endpoint(w.Route("issue", "POST", "/books/:id"), [path, query, title, count, open], 128);
+    let reason = w.Param("reason", w.Location::Json, w.Format::String, true, 1, 24);
+    w.responses(w.service([spec])?, "issue", [
+        w.Response(201, "Created \"book\"", [count, title, open], 128),
+        w.Response(204, "No change", [], 0),
+        w.Response(422, "Rejected", [reason], 48)
+    ])
+}
+
+fn test_webapp_json_exchange() -> result<unit> {
+    let api = library_api()?;
+    let description = w.openapi(api, "Book desk", "1")?;
+    let doc = json.parse(description)?;
+    let op = "/paths/~1books~1{id}/post";
+    let schema = "/content/application~1json/schema";
+    let input = op + "/requestBody";
+    let created = op + "/responses/201";
+    test.equal(json.int(option_ok_or(json.pointer(doc, input + "/x-rustv-max-bytes"), "limit")?), some(128));
+    test.equal(json.text(option_ok_or(json.pointer(doc, input + schema + "/required/0"), "field")?), some("title"));
+    test.equal(json.text(option_ok_or(json.pointer(doc, created + "/description"), "label")?), some("Created \"book\""));
+    let maximum = created + schema + "/properties/count/maximum";
+    test.equal(json.int(option_ok_or(json.pointer(doc, maximum), "maximum")?), some(~0));
+    let reason = op + "/responses/422" + schema + "/properties/reason/type";
+    test.equal(json.text(option_ok_or(json.pointer(doc, reason), "type")?), some("string"));
+    for part in ["/responses/204/content", "/responses/default", "/parameters/2",
+        "/requestBody" + schema + "/properties/id", "/requestBody" + schema + "/properties/preview"] {
+        test.expect(is_none(json.pointer(doc, op + part)), "keep the schema in its own location");
+    }
+    test.equal(w.service_media([("Content-Encoding", " Identity "), ("cOntent-type", "Application/JSON; charset=UTF-8")])?, "application/json");
+    test.equal(w.service_media([])?, "");
+    let source = " \t{ \"\\u0074itle\" : \"a\\uD83C\\uDF31\\/\", \"count\" : 0 \n} ";
+    let decoded = w.receive(api, w.Request("POST", "/books/42", "", "application/json; charset=UTF-8", source))?;
+    test.equal(decoded.args, w.Arguments(map["title" => "a🌱/"], map["id" => 42, "count" => 0], map<text, bool>()));
+    let empty = w.reply(api, "issue", 204, w.arguments())?;
+    test.equal(empty, w.Reply(204, "", ""));
+    test.equal(w.decode_reply(api, "issue", empty)?, w.arguments());
+    let error = w.Arguments(map["reason" => "out of print"], map<text, int>(), map<text, bool>());
+    test.equal(w.decode_reply(api, "issue", w.reply(api, "issue", 422, error)?)?, error);
+    trials(|n| {
+        let id = 1 + n % 2000;
+        let title = "🌱\"\\+" + int_text(n);
+        let flag = n % 2 == 0;
+        let args = w.Arguments(map["title" => title], map["id" => id, "count" => n], map["preview" => flag, "open" => !flag]);
+        let request = w.client(api, "issue", args)?;
+        test.equal(request.media, "application/json");
+        test.equal(request.query, if flag { "preview=true" } else { "preview=false" });
+        test.expect(text_contains(request.body, "\"count\":" + int_text(n) + ","), "exact integer");
+        test.equal(w.receive(api, request)?, w.Call("issue", args));
+        let result = w.Arguments(map["title" => title], map["count" => n], map["open" => flag]);
+        let message = w.reply(api, "issue", 201, result)?;
+        test.equal(message.media, "application/json");
+        test.equal(w.decode_reply(api, "issue", message)?, result);
+        ok(())
+    })
+}
+
+fn test_webapp_json_boundaries() -> result<unit> {
+    let api = library_api()?;
+    let media = "application/json";
+    let base = "{\"title\":\"hey\",\"count\":1";
+    for raw in ["", "{}", "[]", "null", "42", "true", "{\"title\":\"hey\"}", base, base + "}{}",
+        base + ",}", base + ",\"\\u0074itle\":\"x\"}", base + ",\"id\":1}", base + ",\"preview\":false}",
+        base + ",\"open\":\"true\"}", base + ",\"open\":True}", base + ",\"open\":1}",
+        base + ",\"open\":null}", base + ",\"other\":[]}", base + ",\"count\":3}",
+        "{\"count\":4,\"title\":\"\\uD800\"}", "{\"count\":4,\"title\":\"\\u0000\"}",
+        "{\"count\":4,\"title\":{\"label\":true}}", "{\"count\":4,\"title\":[]}",
+        "{\"count\":4,\"title\":\"\"}", "{\"count\":4,\"title\":\"" + text.repeat("🌊", 33) + "\"}"] {
+        test.expect(is_err(w.receive(api, w.Request("POST", "/books/1", "", media, raw))), "invalid request object");
+        test.expect(is_err(w.decode_reply(api, "issue", w.Reply(201, media, raw))), "invalid response object");
+    }
+    for fields in [[("Content-Type", "")], [("content-type", media), ("Content-Type", media)],
+        [("content-encoding", "identity"), ("Content-Encoding", "identity")], [("content-encoding", "gzip")],
+        [("content-type", media + "; charset=latin1")], [("content-encoding", " identity, identity")]] {
+        test.expect(is_err(w.service_media(fields)), "ambiguous or unsupported service headers");
+    }
+    for kind in ["", "text/plain", "application/x-www-form-urlencoded", media + "; charset=latin1"] {
+        test.expect(is_err(w.receive(api, w.Request("POST", "/books/1", "", kind, base + "}"))), "request type");
+        test.expect(is_err(w.decode_reply(api, "issue", w.Reply(201, kind, base + "}"))), "reply type");
+    }
+    for status in [200, 204, 422] {
+        test.expect(is_err(w.decode_reply(api, "issue", w.Reply(status, media, base + "}"))), "wrong status");
+    }
+    test.expect(is_err(w.decode_reply(api, "issue", w.Reply(204, media, ""))), "media on empty response");
+    test.expect(is_err(w.decode_reply(api, "issue", w.Reply(204, "", " "))), "data on empty response");
+    test.expect(is_err(w.reply(api, "issue", 202, w.arguments())), "undeclared status");
+    test.expect(is_err(w.reply(api, "issue", 201, w.arguments())), "missing reply fields");
+    let mut wrong = w.Arguments(map["title" => "hey"], map["count" => 1], map["title" => true]);
+    test.expect(is_err(w.reply(api, "issue", 201, wrong)), "wrong map for reply field");
+    test.expect(is_err(w.reply(api, "issue", 204, wrong)), "arguments on bodyless response");
+    put(wrong.numbers, "id", 1);
+    test.expect(is_err(w.client(api, "issue", wrong)), "wrong map for input field");
+    trials(|n| {
+        let value = int_text(n);
+        for bad in ["0" + value, "-" + value, "+" + value, value + "e0", value + ".0", "\"" + value + "\"",
+            "18446744073709551616" + value, value + ",\"\\u0063ount\":" + value] {
+            let body = "{\"title\":\"hey\",\"count\":" + bad + "}";
+            test.expect(is_err(w.receive(api, w.Request("POST", "/books/1", "", media, body))), "invalid count");
+            test.expect(is_err(w.decode_reply(api, "issue", w.Reply(201, media, body))), "invalid result count");
+        }
+        let padded = base + "}" + text.repeat(" ", 127 - text.byte_len(base));
+        test.equal(text.byte_len(padded), 128);
+        test.expect(is_ok(w.decode_reply(api, "issue", w.Reply(201, media, padded))), "inclusive limit");
+        let bigger = padded + text.repeat(" ", 1 + n % 80);
+        test.expect(is_err(w.receive(api, w.Request("POST", "/books/1", "", media, bigger))), "oversized request");
+        test.expect(is_err(w.decode_reply(api, "issue", w.Reply(201, media, bigger))), "oversized reply");
+        ok(())
+    })
+}
+
+fn test_webapp_json_limits() -> result<unit> {
+    let value = w.Param("value", w.Location::Json, w.Format::String, false, 0, 8);
+    let other = w.Param("form", w.Location::Form, w.Format::Unsigned, true, 0, 1);
+    let write = w.Route("write", "PATCH", "/status");
+    let only = w.Endpoint(write, [value], 16);
+    let api = w.service([only, w.Endpoint(w.Route("head", "HEAD", "/status"), [], 0)])?;
+    let success = w.Response(200, "Status", [value], 16);
+    let empty = w.Response(204, "Empty", [], 0);
+    let ready = w.responses(api, "write", [success, empty])?;
+    test.expect(is_err(w.service([w.Endpoint(write, [value, other], 128)])), "mixed body types");
+    for method in ["GET", "DELETE", "HEAD", "OPTIONS", "TRACE"] {
+        test.expect(is_err(w.service([w.Endpoint(w.Route("item", method, "/"), [value], 16)])), "unexpected request body");
+    }
+    for limit in [0, 1, 1048577, ~0] {
+        test.expect(is_err(w.service([w.Endpoint(write, [value], limit)])), "request budget");
+        test.expect(is_err(w.responses(api, "write", [w.Response(200, "Ok", [value], limit)])), "response budget");
+    }
+    test.expect(is_err(w.responses(api, "missing", [success])), "unknown endpoint");
+    test.expect(is_err(w.responses(api, "head", [success])), "no HEAD payload");
+    test.expect(is_err(w.responses(api, "write", [])), "no status");
+    test.expect(is_err(w.responses(api, "write", [success, success])), "duplicate status");
+    test.expect(is_err(w.responses(ready, "write", [empty])), "replace existing schema");
+    test.expect(is_err(w.reply(api, "write", 200, w.arguments())), "no attached responses");
+    for invalid in [w.Response(199, "Early", [], 0), w.Response(600, "High", [], 0),
+        w.Response(200, " ", [value], 16), w.Response(200, text.repeat("🌊", 129), [value], 16),
+        w.Response(200, "Mixed", [other], 16), w.Response(200, "Duplicate", [value, value], 32),
+        w.Response(200, "Unused budget", [], 2), w.Response(204, "Empty", [value], 16),
+        w.Response(205, "Reset", [value], 16), w.Response(304, "Cached", [value], 16)] {
+        test.expect(is_err(w.responses(api, "write", [invalid])), "invalid schema");
+    }
+    let args = w.arguments();
+    test.equal(w.client(ready, "write", args)?.body, "{}");
+    test.equal(w.receive(ready, w.Request("PATCH", "/status", "", "", ""))?.args, args);
+    test.equal(w.reply(ready, "write", 200, args)?.body, "{}");
+    let exact = w.Arguments(map["value" => "🌊"], map<text, int>(), map<text, bool>());
+    test.equal(w.client(ready, "write", exact)?.body, "{\"value\":\"🌊\"}");
+    test.equal(w.reply(ready, "write", 200, exact)?.body, "{\"value\":\"🌊\"}");
+    let list = [for i in 0..33 { w.Endpoint(w.Route("get" + int_text(i), "GET", "/x" + int_text(i)), [], 0) }];
+    let mut statuses = w.service(list)?;
+    let mut objects = statuses;
+    let mut codes = [for i in 0..16 { w.Response(400 + i, "Rejected", [], 0) }];
+    let mut fields = [for i in 0..64 { w.Param("f" + int_text(i), w.Location::Json, w.Format::Boolean, false, 0, 1) }];
+    for i in 0..32 {
+        let name = "get" + int_text(i);
+        statuses = w.responses(statuses, name, codes)?;
+        objects = w.responses(objects, name, [w.Response(200, "Record", fields, 4096)])?;
+    }
+    test.expect(is_err(w.responses(statuses, "get32", [empty])), "service status cap");
+    test.expect(is_err(w.responses(objects, "get32", [success])), "service property cap");
+    push(codes, empty);
+    push(fields, value);
+    test.expect(is_err(w.responses(api, "write", codes)), "endpoint status cap");
+    test.expect(is_err(w.responses(api, "write", [w.Response(200, "Values", fields, 4096)])), "property cap");
+    trials(|n| {
+        let escaped = text.repeat("\"", 3 + n % 6);
+        let invalid = w.Arguments(map["value" => escaped], map<text, int>(), map<text, bool>());
+        test.expect(is_err(w.client(ready, "write", invalid)), "escaped request bytes");
+        test.expect(is_err(w.reply(ready, "write", 200, invalid)), "escaped reply bytes");
+        let status = 200 + n % 400;
+        let variant = w.Response(status, "Empty", [], 0);
+        let one = w.responses(api, "write", [variant])?;
+        test.equal(w.reply(one, "write", status, args)?, w.Reply(status, "", ""));
+        test.expect(is_err(w.responses(api, "write", [variant, variant])), "repeated status");
+        ok(())
+    })
+}

@@ -643,7 +643,8 @@ fn _reply_head(int code, text media, list<(text,text)> fields, bool streamed,
     }
     push(lines,if buffered { "connection: close" } else { "Connection: close" });
     let kind = if buffered { "content-type: " } else { "Content-Type: " };
-    push(lines,kind+media);
+    // An empty service reply declares no representation to describe.
+    if media != "" { push(lines,kind+media); }
     for (name,value) in fields { push(lines,name+": "+value); }
     if streamed { push(lines,"Transfer-Encoding: chunked"); }
     else if code != 204 && code != 304 {

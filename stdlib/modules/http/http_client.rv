@@ -178,7 +178,7 @@ mod requests {
 pub use requests::{
     rv_bytes_body, rv_form_body, rv_get, rv_get_public_bytes, rv_get_retry, rv_get_retry_all,
     rv_get_text, rv_header, rv_header_values, rv_json_body, rv_link, rv_open, rv_query,
-    rv_read_json, rv_request, rv_send, rv_set_header, rv_stream_header, rv_text_body,
+    rv_read_json, rv_request, rv_send, rv_service_result, rv_set_header, rv_stream_header, rv_text_body,
 };
 pub type Call = requests::rv_Call;
 pub type Response = requests::rv_Response;

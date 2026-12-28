@@ -269,6 +269,7 @@ endif
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/http_stream.rv tests/contracts/stdlib/http_content.rv tests/contracts/stdlib/http_tus.rv tests/contracts/stdlib/http_store.rv
 	build/rustv1 check examples/web/fieldbook.rv
 	build/rustv1 run examples/web/room_desk.rv
+	build/rustv1 run examples/web/print_quote.rv
 	build/rustv1 check examples/web/relay.rv
 	build/rustv1 check examples/web/observe.rv
 	build/rustv1 check examples/web/download.rv

@@ -14,6 +14,7 @@ HTTP clients and local servers. Import with `use std http;`.
 | Read a binary response | `http.bytes_body`, `http.header_values`, `http.read_bytes` |
 | Serve a local route | `http.listen`, `http.serve`, `http.request_header` |
 | [Serve HTTPS](../../docs/api/http.md#serve-an-https-route) | `http.listen_tls`, `http.serve_content_tls`, `http.serve_streams_tls`, `http.serve_uploads_tls`, `http.serve_uploads_with_tls` |
+| [Connect a typed JSON service](../../docs/api/http.md#connect-a-service) | `http.service_call`, `http.bind_service`, `http.service_reply`, `http.service_result` |
 | Dispatch a request | `http.dispatch`, `http.route_reply`, `http.query_pairs` |
 | Submit a file | `http.multipart_body`, `http.upload` |
 | Read an event stream | `http.event_reply`, `http.event_stream`, `http.read_events` |

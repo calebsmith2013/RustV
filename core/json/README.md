@@ -25,6 +25,8 @@ Parse, query and serialize JSON. Import with `use std json;`.
 
 The [SDK adapter](../../stdlib/modules/json/api.rv) links the implementation to the native runtime.
 
+[`json_literal.rv`](json_literal.rv) decodes a bounded quoted string at a byte offset for [web services](../webapp/README.md) and [model weight headers](../safetensors/README.md). These readers preserve the spelling of integer tokens and reject repeated decoded names.
+
 ## Tests
 
 [`stdlib.json`](../../tests/contracts/stdlib/json.rv) · [`stdlib.json_limits`](../../tests/contracts/stdlib/json_limits.rv) · [`stdlib.json_roundtrip`](../../tests/contracts/stdlib/json_roundtrip.rv)

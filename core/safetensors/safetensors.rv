@@ -48,91 +48,15 @@ fn _entry(text name, text dtype, list<int> shape, int offset, int size) -> resul
     ok(Entry(name, dtype, shape, offset, size, count))
 }
 
-// Look ahead one byte, returning 256 beyond the header.
-fn _peek(bytes data, int at) -> int {
-    if at < buf.len(data) { data[at] } else { 256 }
-}
-
-// Advance past JSON whitespace in the header.
-fn _space(bytes data, mut int at) -> int {
-    while at < buf.len(data) {
-        let c = data[at];
-        if c != 32 && c != 9 && c != 10 && c != 13 { break; }
-        at += 1;
-    }
-    at
-}
-
 // Require the next delimiter and move to the following token.
 fn _expect(bytes data, int at, int byte) -> result<int> {
     if _peek(data, at) != byte { return err(f"invalid tensor header at byte {at}"); }
     ok(_space(data, at + 1))
 }
 
-// Decode four hexadecimal digits of a JSON Unicode escape.
-fn _hex4(bytes data, int at) -> result<int> {
-    let mut value = 0;
-    for i in at..at + 4 {
-        let c = _peek(data, i);
-        value *= 16;
-        if c >= 48 && c <= 57 { value += c - 48; }
-        else if c >= 65 && c <= 70 { value += c - 55; }
-        else if c >= 97 && c <= 102 { value += c - 87; }
-        else { return err("invalid unicode escape"); }
-    }
-    ok(value)
-}
-
-// Decode a string escape and return the next header position.
-fn _escape(bytes data, int at) -> result<(text, int)> {
-    let c = _peek(data, at);
-    let mut next = at + 1;
-    let mut scalar = c;
-    if c == 98 { scalar = 8; }
-    else if c == 102 { scalar = 12; }
-    else if c == 110 { scalar = 10; }
-    else if c == 114 { scalar = 13; }
-    else if c == 116 { scalar = 9; }
-    else if c == 117 {
-        scalar = _hex4(data, next)?;
-        next += 4;
-        if scalar >= 0xd800 && scalar <= 0xdbff {
-            if _peek(data, next) != 92 || _peek(data, next + 1) != 117 {
-                return err("missing low surrogate");
-            }
-            let low = _hex4(data, next + 2)?;
-            if low < 0xdc00 || low > 0xdfff { return err("invalid low surrogate"); }
-            scalar = 65536 + (scalar - 0xd800) * 1024 + low - 0xdc00;
-            next += 6;
-        }
-    } else if c != 34 && c != 47 && c != 92 { return err("invalid string escape"); }
-    let value = option_ok_or(text.from_codepoint(scalar), "invalid Unicode scalar")?;
-    ok((value, next))
-}
-
-// Parse a quoted header string with escape handling.
+// Keep the tensor header diagnostics while sharing JSON escape handling.
 fn _string(bytes data, int at, int limit) -> result<(text, int)> {
-    if _peek(data, at) != 34 { return err("expected a JSON string"); }
-    let mut parts = list<text>();
-    let mut first = at + 1;
-    let mut i = first;
-    while i < buf.len(data) {
-        let c = data[i];
-        if i - at > limit * 6 + 1 || c < 32 { return err("invalid JSON string"); }
-        if c == 34 || c == 92 {
-            if first < i { push(parts, encoding.text(data[first..i])?); }
-            if c == 34 {
-                let result = text_join(parts, "");
-                if text.byte_len(result) > limit { return err("tensor header string too long"); }
-                return ok((result, _space(data, i + 1)));
-            }
-            let (value, next) = _escape(data, i + 1)?;
-            push(parts, value);
-            i = next;
-            first = next;
-        } else { i += 1; }
-    }
-    err("unterminated tensor header string")
+    _json_literal(data, at, limit, "tensor header")
 }
 
 // Parse a list of unsigned numbers for dimensions or data offsets.

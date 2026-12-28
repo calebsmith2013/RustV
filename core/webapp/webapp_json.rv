@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Bind flat, typed JSON objects without a floating-point conversion. The
+// same field declarations drive clients, handlers and OpenAPI descriptions.
+use std bytes as buf;
+use std encoding;
+use std text;
+
+eq struct Response(int status, text description, list<Param> fields, int body_limit);
+eq struct Reply(int status, text media, text body);
+
+// A service endpoint has either a JSON body, a form or no body.
+fn _has_json(list<Param> params) -> bool {
+    for p in params {
+        if p.location == Location::Json { return true; }
+    }
+    false
+}
+
+// Count all typed maps. Supplying the same name with two types must fail.
+fn _argument_count(Arguments args) -> int {
+    map_len(args.numbers) + map_len(args.strings) + map_len(args.flags)
+}
+
+// A string must be quoted. Other tokens are at most 20 bytes, the length
+// of the largest int. _bind_param checks the exact spelling and bounds.
+fn _member_value(bytes data, int at, Param p) -> result<(text,int)> {
+    if p.format == Format::String {
+        return _json_literal(data,at,p.maximum*4,"JSON field");
+    }
+    let mut end = at;
+    while end < buf.len(data) {
+        let c = data[end];
+        if c == 44 || c == 125 || c == 32 || c == 9 || c == 10 || c == 13 { break; }
+        if end-at == 20 { return err("JSON field token too long"); }
+        end += 1;
+    }
+    if end == at { return err("missing JSON field value"); }
+    ok((encoding.text(data[at..end])?,_space(data,end)))
+}
+
+// Reject unknown, duplicate and misplaced names after decoding escapes.
+// Never put an untrusted field name or value in a diagnostic.
+fn _object_arguments(list<Param> params, text raw) -> result<Arguments> {
+    let mut lookup = map<text,int>();
+    for i,p in params {
+        if p.location == Location::Json { put(lookup,p.name,i); }
+    }
+    let data = encoding.bytes(raw);
+    let mut at = _space(data,0);
+    if _peek(data,at) != 123 { return err("expected a JSON object"); }
+    at = _space(data,at+1);
+    let mut args = arguments();
+    let mut seen = set<text>();
+    while _peek(data,at) != 125 {
+        let (key,colon) = _json_literal(data,at,128,"JSON name")?;
+        if _peek(data,colon) != 58 { return err("expected a colon after the JSON name"); }
+        let i = option_ok_or(map_get(lookup,key),"unknown JSON field")?;
+        if set_contains(seen,key) { return err("duplicate JSON field"); }
+        set_insert(seen,key);
+        let p = params[i];
+        let (value,end) = _member_value(data,_space(data,colon+1),p)?;
+        args = _bind_param(args,p,value)?;
+        at = end;
+        if _peek(data,at) == 125 { break; }
+        if _peek(data,at) != 44 { return err("expected a JSON field separator"); }
+        at = _space(data,at+1);
+        if _peek(data,at) == 125 { return err("trailing comma in JSON object"); }
+    }
+    if _space(data,at+1) != buf.len(data) { return err("trailing JSON data"); }
+    for p in params {
+        if p.location == Location::Json && p.required && !set_contains(seen,p.name) {
+            return err("missing parameter " + p.name);
+        }
+    }
+    ok(args)
+}
+
+// Encode in declaration order. Count names, separators and escaped values
+// in the byte limit before joining the final object.
+fn _object_body(list<Param> params, Arguments args, int limit) -> result<(text,int)> {
+    let mut pieces = list<text>();
+    let mut size = 2;
+    for p in params {
+        if p.location != Location::Json { continue; }
+        if let some(value) = _provided(args,p) {
+            if text.byte_len(value) > limit { return err("JSON body exceeds limit"); }
+            _bind_param(arguments(),p,value)?;
+            let raw = if p.format == Format::String { _json_string(value) } else { value };
+            let member = _json_string(p.name) + ":" + raw;
+            if list_len(pieces) != 0 { size += 1; }
+            size += text.byte_len(member);
+            if size > limit { return err("JSON body exceeds limit"); }
+            push(pieces,member);
+        } else if p.required { return err("missing parameter " + p.name); }
+    }
+    ok(("{" + text_join(pieces,",") + "}",list_len(pieces)))
+}
+
+// Check a final status and its payload contract before installing it.
+// Empty fields and a zero limit declare a response with no body.
+fn _check_response(text method, Response spec) -> result<unit> {
+    let status = spec.status;
+    if status < 200 || status > 599 { return err("expected a final response status"); }
+    if text.byte_len(spec.description) > 512 || text.trim(spec.description) == "" {
+        return err("expected a response description of at most 512 bytes");
+    }
+    if list_len(spec.fields) == 0 {
+        if spec.body_limit != 0 { return err("an empty response needs a zero byte limit"); }
+        return ok(());
+    }
+    if method == "HEAD" || status == 204 || status == 205 || status == 304 {
+        return err("this response cannot carry a JSON body");
+    }
+    if spec.body_limit < 2 || spec.body_limit > 1048576 || list_len(spec.fields) > 64 {
+        return err("expected 1 to 64 response fields and a limit of 2 to 1048576 bytes");
+    }
+    let mut names = set<text>();
+    for p in spec.fields {
+        if p.location != Location::Json || !_schema_param(p) || set_contains(names,p.name) {
+            return err("invalid or duplicate response field");
+        }
+        set_insert(names,p.name);
+    }
+    ok(())
+}
+
+// Attach each endpoint's complete status list once. Bound both per-route
+// work and the total number of definitions in the exported document.
+fn responses(mut Service api, text name, list<Response> variants) -> result<Service> {
+    let i = option_ok_or(map_get(api.table.by_name,name),"unknown service endpoint")?;
+    if map_contains(api.replies,name) { return err("responses already declared"); }
+    if list_len(variants) == 0 || list_len(variants) > 16 {
+        return err("expected 1 to 16 responses per endpoint");
+    }
+    let mut seen = set<int>();
+    for spec in variants {
+        if set_contains(seen,spec.status) { return err("duplicate response status"); }
+        _check_response(api.endpoints[i].route.method,spec)?;
+        set_insert(seen,spec.status);
+        api.variants += 1;
+        api.fields += list_len(spec.fields);
+        if api.variants > 512 || api.fields > 2048 { return err("too many service responses or fields"); }
+    }
+    put(api.replies,name,variants);
+    ok(api)
+}
+
+// Select the exact status. An error response cannot use a success schema.
+fn _response_for(Service api, text name, int status) -> result<Response> {
+    let variants = option_ok_or(map_get(api.replies,name),"no responses for endpoint")?;
+    for spec in variants {
+        if spec.status == status { return ok(spec); }
+    }
+    err("undeclared response status")
+}
+
+// Build an empty or UTF-8 JSON reply from exactly the declared fields.
+fn reply(Service api, text name, int status, Arguments args) -> result<Reply> {
+    let spec = _response_for(api,name,status)?;
+    let supplied = _argument_count(args);
+    if spec.body_limit == 0 {
+        if supplied != 0 { return err("unexpected response arguments"); }
+        return ok(Reply(status,"",""));
+    }
+    let (body,used) = _object_body(spec.fields,args,spec.body_limit)?;
+    if used != supplied { return err("unused or mistyped response argument"); }
+    ok(Reply(status,"application/json",body))
+}
+
+// Select the response schema before reading fields. The transport must
+// enforce its own limits before buffering a remote body.
+fn decode_reply(Service api, text name, Reply message) -> result<Arguments> {
+    let spec = _response_for(api,name,message.status)?;
+    if text.byte_len(message.body) > spec.body_limit { return err("response body exceeds limit"); }
+    if spec.body_limit == 0 {
+        if message.media != "" { return err("unexpected response content type"); }
+        return ok(arguments());
+    }
+    if content_type(message.media)? != "application/json" { return err("expected JSON response"); }
+    _object_arguments(spec.fields,message.body)
+}
+
+// Preserve the default description for services with no response declarations.
+fn _response_schema(list<Response> replies) -> text {
+    if list_len(replies) == 0 { return "{\"default\":{\"description\":\"Application response\"}}"; }
+    let mut entries = list<text>();
+    for spec in replies {
+        let mut item = _json_string(int_text(spec.status)) + ":{\"description\":" + _json_string(spec.description);
+        if spec.body_limit != 0 {
+            text_append(item,"," + _content_schema(spec.fields,"application/json",spec.body_limit));
+        }
+        push(entries,item+"}");
+    }
+    "{" + text_join(entries,",") + "}"
+}

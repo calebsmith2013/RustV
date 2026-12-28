@@ -225,7 +225,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/multipart.rs build/multipart-stage2.rs
 	build/rustv2 emit-module --sdk-module physics core/physics/physics.rv core/physics/physics_contacts.rv core/physics/physics_solver.rv -o build/physics-stage2.rs
 	cmp build/physics.rs build/physics-stage2.rs
-	build/rustv2 emit-module --sdk-module safetensors core/safetensors/safetensors.rv -o build/safetensors-stage2.rs
+	build/rustv2 emit-module --sdk-module safetensors core/safetensors/safetensors.rv core/json/json_literal.rv -o build/safetensors-stage2.rs
 	cmp build/safetensors.rs build/safetensors-stage2.rs
 	build/rustv2 emit-module --sdk-module autodiff core/autodiff/autodiff.rv core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv core/autodiff/autodiff_lora.rv -o build/autodiff-stage2.rs
 	cmp build/autodiff.rs build/autodiff-stage2.rs
@@ -257,7 +257,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/devices.rs build/devices-stage2.rs
 	build/rustv2 emit-module --sdk-module html core/html/html.rv -o build/html-stage2.rs
 	cmp build/html.rs build/html-stage2.rs
-	build/rustv2 emit-module --sdk-module webapp core/webapp/webapp.rv core/webapp/webapp_service.rv core/webapp/webapp_coding.rv core/json/json_string.rv -o build/webapp-stage2.rs
+	build/rustv2 emit-module --sdk-module webapp core/webapp/webapp.rv core/webapp/webapp_service.rv core/webapp/webapp_coding.rv core/webapp/webapp_json.rv core/json/json_string.rv core/json/json_literal.rv -o build/webapp-stage2.rs
 	cmp build/webapp.rs build/webapp-stage2.rs
 	build/rustv2 emit-module --sdk-module ui core/ui/ui.rv core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv core/ui/ui_input.rv -o build/ui-stage2.rs
 	cmp build/ui.rs build/ui-stage2.rs

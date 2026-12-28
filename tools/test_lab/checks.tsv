@@ -273,6 +273,10 @@ Limits	stdlib.datagrid_edits	test_grid_edit_limits	datagrid.edits datagrid.revis
 Integrity	stdlib.webapp_service	test_webapp_client_roundtrip	webapp.routes webapp.arguments webapp.client webapp.receive	Preserve typed path, query and form values across escaping and dispatch
 Input	stdlib.webapp_service	test_webapp_client_boundaries	webapp.client webapp.receive	Reject ambiguous, out-of-range, misplaced and malformed parameters
 Integrity	stdlib.webapp_service	test_webapp_service_schema	webapp.service webapp.openapi	Check method grouping, capture names and form declarations against parsed API descriptions
+Integrity	stdlib.webapp_service	test_webapp_json_exchange	webapp.responses webapp.client webapp.receive webapp.service_media webapp.reply webapp.decode_reply webapp.openapi	Preserve exact integers and Unicode through JSON and select distinct success, error and empty response schemas
+Input	stdlib.webapp_service	test_webapp_json_boundaries	webapp.service_media webapp.receive webapp.reply webapp.decode_reply	Reject ambiguous headers, duplicate decoded keys, incompatible types and undeclared statuses
+Limits	stdlib.webapp_service	test_webapp_json_limits	webapp.service webapp.responses webapp.client webapp.reply	Enforce per-operation and aggregate status and property limits including escaped wire sizes
+Integrity	stdlib.http_service	test_http_service_json	http.service_call http.bind_service http.service_reply http.service_result	Validate JSON replies on loopback including exact integers, typed failures and an empty 204 response
 Integrity	stdlib.http_service	test_http_service_exchange	http.service_call http.bind_service http.service_description	Exchange typed requests and descriptions on loopback and reject malformed bodies
 Input	stdlib.http_service	test_http_service_headers	http.bind_service	Reject duplicate content types and ambiguous body encodings on an actual connection
 Input	stdlib.http_service	test_http_service_origins	http.service_call	Refuse embedded credentials, path and fragment delimiters, controls and noncanonical origins

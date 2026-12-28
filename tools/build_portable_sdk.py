@@ -216,7 +216,10 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
         if name == "webapp":
             sources.append(ROOT / "core/webapp/webapp_service.rv")
             sources.append(ROOT / "core/webapp/webapp_coding.rv")
+            sources.append(ROOT / "core/webapp/webapp_json.rv")
             sources.append(ROOT / "core/json/json_string.rv")
+        if name in ("safetensors", "webapp"):
+            sources.append(ROOT / "core/json/json_literal.rv")
         if name == "ui":
             sources.append(ROOT / "core/ui/ui_view.rv")
             sources.append(ROOT / "core/ui/ui_overlay.rv")

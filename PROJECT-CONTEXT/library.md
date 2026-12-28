@@ -1584,16 +1584,21 @@ when the user requests HTML. `core/html/html.rv` keeps fragments opaque and
 renders the standard form model. Both modules use all five targets.
 
 `core/webapp/webapp_service.rv` shares one checked operation schema
-across all targets. Compile it with `core/json/json_string.rv` for
-OpenAPI string escaping. Decode keys before duplicate checks and never
-combine fields from separate locations. The full SDK bridges this
-schema to `http.Call` and `http.Request` in `core/http/http.rv`. Keep
-the bare origin under application control and the loopback checks in
-`tests/contracts/stdlib/http_service.rv`. The schema describes inputs,
-leaving responses and authorization to the application.
+across all targets. Include `webapp_json.rv`, `core/json/json_string.rv`
+and `core/json/json_literal.rv` for flat JSON objects and OpenAPI.
+The literal reader also decodes SafeTensors names. Decode keys before
+duplicate checks. Bind unsigned decimal tokens directly to preserve all
+64 bits. JSON fields cannot shadow form, query or path values.
+`webapp.responses` attaches final status schemas once per endpoint.
+Keep authentication and the bare origin under application control.
 
-Run `python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2`
-and `build/rustv1 run examples/web/room_desk.rv`. Exercise the browser
+`core/http/http.rv` connects service calls, incoming requests and replies.
+`core/http/http_client.rv` shares response binding with the portable HTTP
+component. Both use `service_media` before decoding a body. Omit a blank
+Content-Type when serializing a bodyless reply in `core/http_stream`.
+Run `python3 tools/contracts.py stdlib.webapp_service stdlib.http_service stdlib.safetensors --stage 2`,
+`build/rustv1 run examples/web/print_quote.rv` and
+`build/rustv1 run examples/web/room_desk.rv`. Exercise the browser
 form with [Room Desk](../docs/web-forms.md#try-a-typed-booking-form).
 
 `core/webapp/webapp_coding.rv` shares the token, weight and whitespace

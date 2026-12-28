@@ -1321,6 +1321,8 @@ http	serve_uploads_with	result<http_stream.Summary>	net.Listener	int	http_stream
 http	serve_uploads_with_tls	result<http_stream.Summary>	net.Listener	net.ServerTls	int	http_stream.Limits	task.Cancellation	http_stream.UploadHandler	http_stream.Rejections
 http	service_call	result<http.Call>	webapp.Service	text	text	webapp.Arguments
 http	service_description	result<http.Reply>	webapp.Service	text	text
+http	service_reply	result<http.Reply>	webapp.Service	text	int	webapp.Arguments
+http	service_result	result<webapp.Arguments>	webapp.Service	text	http.Response
 http	set_header	result<http.Call>	http.Call	text	text
 http	stream_header	option<text>	http.Stream	text
 http	text_body	http.Call	http.Call	text
@@ -3505,7 +3507,9 @@ webapp	Arguments	webapp.Arguments	map<text, text>	map<text, int>	map<text, bool>
 webapp	Call	webapp.Call	text	webapp.Arguments
 webapp	Endpoint	webapp.Endpoint	webapp.Route	list<webapp.Param>	int
 webapp	Param	webapp.Param	text	webapp.Location	webapp.Format	bool	int	int
+webapp	Reply	webapp.Reply	int	text	text
 webapp	Request	webapp.Request	text	text	text	text	text
+webapp	Response	webapp.Response	int	text	list<webapp.Param>	int
 webapp	Route	webapp.Route	text	text	text
 webapp	arguments	webapp.Arguments
 webapp	bind_form	result<forms.Form>	forms.Form	text
@@ -3513,6 +3517,7 @@ webapp	build_path	result<text>	webapp.Router	text	map<text, text>
 webapp	byte_range	webapp.ByteRange	text	int
 webapp	client	result<webapp.Request>	webapp.Service	text	webapp.Arguments
 webapp	content_type	result<text>	text
+webapp	decode_reply	result<webapp.Arguments>	webapp.Service	text	webapp.Reply
 webapp	dispatch	result<webapp.Match>	webapp.Router	text	text
 webapp	encode_form	result<text>	forms.Form
 webapp	encode_query	result<text>	list<(text, text)>
@@ -3523,10 +3528,13 @@ webapp	openapi	result<text>	webapp.Service	text	text
 webapp	parameter	result<text>	webapp.Match	text
 webapp	query	result<list<(text, text)>>	text
 webapp	receive	result<webapp.Call>	webapp.Service	webapp.Request
+webapp	reply	result<webapp.Reply>	webapp.Service	text	int	webapp.Arguments
+webapp	responses	result<webapp.Service>	webapp.Service	text	list<webapp.Response>
 webapp	router	result<webapp.Router>	list<webapp.Route>
 webapp	routes	webapp.Router	webapp.Service
 webapp	segments	result<list<text>>	text
 webapp	service	result<webapp.Service>	list<webapp.Endpoint>
+webapp	service_media	result<text>	list<(text, text)>
 webapp	single	result<option<text>>	list<(text, text)>	text
 webapp	values	list<text>	list<(text, text)>	text
 wire	crc16	int	bytes

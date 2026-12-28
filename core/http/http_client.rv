@@ -8,6 +8,7 @@ use std json;
 use std text;
 use std time;
 use std url;
+use std webapp;
 
 struct Call(private text method, private url.Value address, private map<text,text> headers,
     private option<(bytes,text)> content);
@@ -155,6 +156,13 @@ fn _first(list<(text,text)> entries, text name) -> option<text> {
     let key = text.ascii_lower(name);
     for (field,value) in entries { if field==key { return some(value); } }
     none()
+}
+
+// Bind the exact status and body, rejecting ambiguous representation
+// headers before choosing a response schema. Bound reads with send first.
+fn service_result(webapp.Service api, text name, Response response) -> result<webapp.Arguments> {
+    let media = webapp.service_media(response.fields)?;
+    webapp.decode_reply(api,name,webapp.Reply(response.status,media,response.body))
 }
 
 // Look up one response header by name, ignoring case.

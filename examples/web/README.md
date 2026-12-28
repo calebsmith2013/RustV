@@ -1,5 +1,10 @@
 # Web applications
 
+[Print Quote](print_quote.rv) tries a price, an empty order and a batch
+limit against a local JSON service. Run `rustv run examples/web/print_quote.rv`
+for the round trip or add `-- serve` for a live OpenAPI document. See
+[typed JSON replies](../../docs/api/webapp.md#validate-json-requests-and-responses).
+
 [Room Desk](room_desk.rv) shares a request description between an HTML
 form, a typed client and a local server. Run without arguments to check
 two date ranges or pass `serve` to open the interactive example. Use

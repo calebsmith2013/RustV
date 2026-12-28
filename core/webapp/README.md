@@ -1,6 +1,6 @@
 # webapp
 
-Route requests and decode form data. Import with `use std webapp;`.
+Route requests and validate form or JSON data. Import with `use std webapp;`.
 
 [API guide](../../docs/api/webapp.md) · [module index](../../docs/api/README.md)
 
@@ -10,10 +10,11 @@ Route requests and decode form data. Import with `use std webapp;`.
 | Keep repeated query values | `webapp.query`, `webapp.values`, `webapp.single` |
 | Choose a representation | `webapp.content_type`, `webapp.negotiate`, `webapp.negotiate_encoding`, `webapp.byte_range` |
 | Share a typed endpoint with a client | `webapp.service`, `webapp.client`, `webapp.receive` |
+| [Check JSON requests and replies](../../docs/api/webapp.md#validate-json-requests-and-responses) | `webapp.responses`, `webapp.reply`, `webapp.decode_reply` |
 
 ## Source files
 
-[`webapp.rv`](webapp.rv) [`webapp_service.rv`](webapp_service.rv) [`webapp_coding.rv`](webapp_coding.rv) [`json_string.rv`](../json/json_string.rv)
+[`webapp.rv`](webapp.rv) [`webapp_service.rv`](webapp_service.rv) [`webapp_coding.rv`](webapp_coding.rv) [`webapp_json.rv`](webapp_json.rv) [`json_string.rv`](../json/json_string.rv) [`json_literal.rv`](../json/json_literal.rv)
 
 The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 

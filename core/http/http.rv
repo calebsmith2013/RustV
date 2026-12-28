@@ -68,6 +68,12 @@ fn service_call(webapp.Service api, text origin, text name, webapp.Arguments arg
     http.set_header(http.bytes_body(call, encoding.bytes(target.body)), "Content-Type", target.media)
 }
 
+// Validate a status-specific response before sending any headers or body.
+fn service_reply(webapp.Service api, text name, int status, webapp.Arguments args) -> result<http.Reply> {
+    let response = webapp.reply(api,name,status,args)?;
+    http.reply(response.status,response.media,encoding.bytes(response.body))
+}
+
 // Publish the service description as JSON, with no credentials or request data.
 fn service_description(webapp.Service api, text title, text version) -> result<http.Reply> {
     let document = webapp.openapi(api, title, version)?;
@@ -621,19 +627,7 @@ fn request_header(Request request, text name) -> option<text> {
 // select different decoders at the listener and application boundaries.
 fn bind_service(webapp.Service api, Request request) -> result<webapp.Call> {
     if buf.len(request.body) > 1048576 { return err("service body exceeds one MiB"); }
-    let mut media = "";
-    let mut coded = false;
-    for (name, value) in request.fields {
-        if name == "content-type" {
-            if media != "" || text.trim(value) == "" { return err("invalid service content type"); }
-            media = value;
-        } else if name == "content-encoding" {
-            if coded || text.ascii_lower(text.trim(value)) != "identity" {
-                return err("unsupported service content encoding");
-            }
-            coded = true;
-        }
-    }
+    let media = webapp.service_media(request.fields)?;
     webapp.receive(api, webapp.Request(request.method, request.path, request.query,
         media, encoding.text(request.body)?))
 }

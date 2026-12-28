@@ -486,7 +486,11 @@ fn compile_imports(
             if name == "webapp" {
                 inputs.push((Path::new("core/webapp/webapp_service.rv"), include_str!("../core/webapp/webapp_service.rv")));
                 inputs.push((Path::new("core/webapp/webapp_coding.rv"), include_str!("../core/webapp/webapp_coding.rv")));
+                inputs.push((Path::new("core/webapp/webapp_json.rv"), include_str!("../core/webapp/webapp_json.rv")));
                 inputs.push((Path::new("core/json/json_string.rv"), include_str!("../core/json/json_string.rv")));
+            }
+            if matches!(name, "safetensors" | "webapp") {
+                inputs.push((Path::new("core/json/json_literal.rv"), include_str!("../core/json/json_literal.rv")));
             }
             if name == "ui" {
                 inputs.push((Path::new("core/ui/ui_view.rv"), include_str!("../core/ui/ui_view.rv")));

@@ -1224,6 +1224,8 @@ call	http.serve_uploads_with	F----	-
 call	http.serve_uploads_with_tls	F----	-
 call	http.service_call	F----	-
 call	http.service_description	F----	-
+call	http.service_reply	F----	-
+call	http.service_result	FP---	http
 call	http.set_header	FP---	http
 call	http.stream_header	FP---	http
 call	http.text_body	FP---	http
@@ -3875,7 +3877,9 @@ call	webapp.Arguments	FPSWB	-
 call	webapp.Call	FPSWB	-
 call	webapp.Endpoint	FPSWB	-
 call	webapp.Param	FPSWB	-
+call	webapp.Reply	FPSWB	-
 call	webapp.Request	FPSWB	-
+call	webapp.Response	FPSWB	-
 call	webapp.Route	FPSWB	-
 call	webapp.arguments	FPSWB	-
 call	webapp.bind_form	FPSWB	-
@@ -3883,6 +3887,7 @@ call	webapp.build_path	FPSWB	-
 call	webapp.byte_range	FPSWB	-
 call	webapp.client	FPSWB	-
 call	webapp.content_type	FPSWB	-
+call	webapp.decode_reply	FPSWB	-
 call	webapp.dispatch	FPSWB	-
 call	webapp.encode_form	FPSWB	-
 call	webapp.encode_query	FPSWB	-
@@ -3893,10 +3898,13 @@ call	webapp.openapi	FPSWB	-
 call	webapp.parameter	FPSWB	-
 call	webapp.query	FPSWB	-
 call	webapp.receive	FPSWB	-
+call	webapp.reply	FPSWB	-
+call	webapp.responses	FPSWB	-
 call	webapp.router	FPSWB	-
 call	webapp.routes	FPSWB	-
 call	webapp.segments	FPSWB	-
 call	webapp.service	FPSWB	-
+call	webapp.service_media	FPSWB	-
 call	webapp.single	FPSWB	-
 call	webapp.values	FPSWB	-
 call	whitespace_width	FPSWB	-

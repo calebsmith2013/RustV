@@ -679,7 +679,9 @@ webapp	Location	-
 webapp	Match	-	eq
 webapp	Param	-	eq
 webapp	RangeKind	-
+webapp	Reply	-	eq
 webapp	Request	-	eq
+webapp	Response	-	eq
 webapp	Route	-	eq
 webapp	Router	-	eq
 webapp	Service	-	eq

@@ -4,11 +4,12 @@
 use std text;
 use std url;
 
-copy enum Location { Path, Query, Form }
+copy enum Location { Path, Query, Form, Json }
 copy enum Format { String, Unsigned, Boolean }
 eq struct Param(text name, Location location, Format format, bool required, int minimum, int maximum);
 eq struct Endpoint(Route route, list<Param> params, int body_limit);
-eq struct Service(private Router table, private list<Endpoint> endpoints);
+eq struct Service(private Router table, private list<Endpoint> endpoints,
+    private map<text,list<Response>> replies, private int variants, private int fields);
 eq struct Arguments(map<text, text> strings, map<text, int> numbers, map<text, bool> flags);
 eq struct Request(text method, text path, text query, text media, text body);
 eq struct Call(text name, Arguments args);
@@ -45,6 +46,7 @@ fn _check_endpoint(Endpoint spec, list<_Part> pattern) -> result<unit> {
     let mut names = set<text>();
     let mut fields = set<text>();
     let mut form = false;
+    let mut object = false;
     for p in spec.params {
         if !_schema_param(p) || set_contains(names, p.name) {
             return err("invalid or duplicate parameter declaration");
@@ -52,6 +54,7 @@ fn _check_endpoint(Endpoint spec, list<_Part> pattern) -> result<unit> {
         set_insert(names, p.name);
         if p.location == Location::Path { set_insert(fields, p.name); }
         if p.location == Location::Form { form = true; }
+        if p.location == Location::Json { object = true; }
     }
     for part in pattern {
         if part.rank == 1 { return err("use a named segment instead of a tail in a service"); }
@@ -61,6 +64,16 @@ fn _check_endpoint(Endpoint spec, list<_Part> pattern) -> result<unit> {
         }
     }
     if set_len(fields) != 0 { return err("unexpected path declaration"); }
+    if object {
+        if form { return err("a service body cannot mix JSON and form fields"); }
+        if verb != "POST" && verb != "PUT" && verb != "PATCH" {
+            return err("JSON fields require POST, PUT or PATCH");
+        }
+        if spec.body_limit < 2 || spec.body_limit > 1048576 {
+            return err("set a JSON body limit of 2 to 1048576 bytes");
+        }
+        return ok(());
+    }
     if form && verb != "POST" && verb != "PUT" && verb != "PATCH" {
         return err("form fields require POST, PUT or PATCH");
     }
@@ -92,7 +105,7 @@ fn service(list<Endpoint> endpoints) -> result<Service> {
         }
         put(templates, shape, path);
     }
-    ok(Service(table, endpoints))
+    ok(Service(table, endpoints, map<text,list<Response>>(), 0, 0))
 }
 
 // Reuse ordinary dispatch to handle OPTIONS, Allow, 404 and 405 before binding.
@@ -148,8 +161,28 @@ fn _parameter_map(list<(text, text)> pairs, list<Param> params, Location locatio
     ok(values)
 }
 
+// Check uncompressed service headers without collapsing repeated fields.
+// Content-Type is optional only when no body is declared or supplied.
+fn service_media(list<(text,text)> fields) -> result<text> {
+    let mut media = "";
+    let mut coded = false;
+    for (name,value) in fields {
+        let key = text.ascii_lower(name);
+        if key == "content-type" {
+            if media != "" || _ows(value) == "" { return err("invalid service content type"); }
+            media = content_type(value)?;
+        } else if key == "content-encoding" {
+            if coded || text.byte_len(value) > 8192 || text.ascii_lower(_ows(value)) != "identity" {
+                return err("unsupported service content encoding");
+            }
+            coded = true;
+        }
+    }
+    ok(media)
+}
+
 // Validate a request with an absolute path, a separate raw query and UTF-8
-// form body. Transport handlers should enforce the byte limit while reading.
+// body. Transport handlers should enforce the byte limit while reading.
 fn receive(Service api, Request request) -> result<Call> {
     let matched = dispatch(api.table, request.method, request.path)?;
     if matched.status != Status::Found { return err("unmatched service request"); }
@@ -159,21 +192,34 @@ fn receive(Service api, Request request) -> result<Call> {
         return err("invalid service query");
     }
     if text.byte_len(request.body) > spec.body_limit { return err("service body exceeds limit"); }
-    if spec.body_limit == 0 {
-        if request.media != "" { return err("unexpected service content type"); }
-    } else if request.body != "" || request.media != "" {
-        if content_type(request.media)? != "application/x-www-form-urlencoded" {
-            return err("expected URL-encoded form");
-        }
-    }
     let fields = _parameter_map(query(request.query)?, spec.params, Location::Query)?;
-    let body = _parameter_map(query(request.body)?, spec.params, Location::Form)?;
     let mut args = arguments();
+    let mut body = map<text,text>();
+    if _has_json(spec.params) {
+        if request.media == "" && request.body == "" {
+            // A body with only optional members can be omitted altogether.
+            args = _object_arguments(spec.params,"{}")?;
+        } else {
+            if content_type(request.media)? != "application/json" { return err("expected JSON"); }
+            args = _object_arguments(spec.params,request.body)?;
+        }
+    } else {
+        if spec.body_limit == 0 {
+            if request.media != "" { return err("unexpected service content type"); }
+        } else if request.body != "" || request.media != "" {
+            if content_type(request.media)? != "application/x-www-form-urlencoded" {
+                return err("expected URL-encoded form");
+            }
+        }
+        body = _parameter_map(query(request.body)?, spec.params, Location::Form)?;
+    }
     for p in spec.params {
+        if p.location == Location::Json { continue; }
         let input = match p.location {
             Location::Path { map_get(matched.params, p.name) }
             Location::Query { map_get(fields, p.name) }
             Location::Form { map_get(body, p.name) }
+            Location::Json { none() }
         };
         if let some(value) = input {
             args = _bind_param(args, p, value)?;
@@ -202,6 +248,7 @@ fn client(Service api, text name, Arguments args) -> result<Request> {
     let mut used = 0;
     let mut length = 0;
     for p in spec.params {
+        if p.location == Location::Json { continue; }
         if let some(value) = _provided(args, p) {
             _bind_param(arguments(), p, value)?;
             used += 1;
@@ -212,12 +259,20 @@ fn client(Service api, text name, Arguments args) -> result<Request> {
             else { push(body, (p.name, value)); }
         } else if p.required { return err("missing parameter " + p.name); }
     }
-    if used != map_len(args.numbers) + map_len(args.strings) + map_len(args.flags) {
-        return err("unused or mistyped service argument");
+    let mut media = "";
+    let mut payload = "";
+    if _has_json(spec.params) {
+        let (data,count) = _object_body(spec.params,args,spec.body_limit)?;
+        media = "application/json";
+        payload = data;
+        used += count;
+    } else if spec.body_limit > 0 {
+        media = "application/x-www-form-urlencoded";
+        payload = encode_query(body)?;
     }
-    let media = if spec.body_limit > 0 { "application/x-www-form-urlencoded" } else { "" };
+    if used != _argument_count(args) { return err("unused or mistyped service argument"); }
     let request = Request(spec.route.method, build_path(api.table, name, path)?,
-        encode_query(fields)?, media, encode_query(body)?);
+        encode_query(fields)?, media, payload);
     if text.byte_len(request.query) > 8192 { return err("invalid service query"); }
     if text.byte_len(request.body) > spec.body_limit { return err("service body exceeds limit"); }
     ok(request)
@@ -234,40 +289,50 @@ fn _parameter_schema(Param p) -> text {
         ",\"maxLength\":" + int_text(p.maximum) + ",\"pattern\":\"^[^\\u0000-\\u001f\\u007f-\\u009f\\u2028\\u2029]*$\"}"
 }
 
-// Describe URL parameters separately from a closed URL-encoded form schema.
-fn _operation(Endpoint spec) -> text {
-    let mut parameters = list<text>();
+// Share a closed object schema between form fields, JSON inputs and responses.
+fn _content_schema(list<Param> params, text media, int limit) -> text {
     let mut props = list<text>();
     let mut needed = list<text>();
-    for p in spec.params {
+    for p in params {
+        if p.location == Location::Path || p.location == Location::Query { continue; }
         let key = _json_string(p.name);
-        let schema = _parameter_schema(p);
-        if p.location == Location::Form {
-            push(props, key + ":" + schema);
-            if p.required { push(needed, key); }
+        push(props, key + ":" + _parameter_schema(p));
+        if p.required { push(needed, key); }
+    }
+    "\"x-rustv-max-bytes\":" + int_text(limit) +
+        ",\"content\":{" + _json_string(media) + ":{\"schema\":{\"type\":\"object\"," +
+        "\"additionalProperties\":false,\"properties\":{" + text_join(props, ",") +
+        "},\"required\":[" + text_join(needed, ",") + "]}}}"
+}
+
+// Keep URL parameters separate from the selected request body and status codes.
+fn _operation(Endpoint spec, list<Response> replies) -> text {
+    let mut parameters = list<text>();
+    let mut body_required = false;
+    for p in spec.params {
+        if p.location == Location::Form || p.location == Location::Json {
+            if p.required { body_required = true; }
         } else {
             let place = if p.location == Location::Path { "path" } else { "query" };
             let required = if p.required { "true" } else { "false" };
-            push(parameters, "{\"name\":" + key + ",\"in\":\"" + place +
-                "\",\"required\":" + required + ",\"schema\":" + schema + "}");
+            push(parameters, "{\"name\":" + _json_string(p.name) + ",\"in\":\"" + place +
+                "\",\"required\":" + required + ",\"schema\":" + _parameter_schema(p) + "}");
         }
     }
     let mut out = _json_string(text.ascii_lower(spec.route.method)) +
         ":{\"operationId\":" + _json_string(spec.route.name) +
         ",\"parameters\":[" + text_join(parameters, ",") + "]";
-    if list_len(props) > 0 {
-        let required = if list_len(needed) > 0 { "true" } else { "false" };
-        text_append(out, ",\"requestBody\":{\"required\":" + required +
-            ",\"x-rustv-max-bytes\":" + int_text(spec.body_limit) +
-            ",\"content\":{\"application/x-www-form-urlencoded\":{\"schema\":{\"type\":\"object\"," +
-            "\"additionalProperties\":false,\"properties\":{" + text_join(props, ",") +
-            "},\"required\":[" + text_join(needed, ",") + "]}}}}");
+    if spec.body_limit > 0 {
+        let media = if _has_json(spec.params) { "application/json" } else { "application/x-www-form-urlencoded" };
+        let required = if body_required { "true" } else { "false" };
+        text_append(out, ",\"requestBody\":{\"required\":" + required + "," +
+            _content_schema(spec.params,media,spec.body_limit) + "}");
     }
-    out + ",\"responses\":{\"default\":{\"description\":\"Application response\"}}}"
+    out + ",\"responses\":" + _response_schema(replies) + "}"
 }
 
-// Export a deterministic OpenAPI 3.1.1 request description. Applications
-// supply their own responses and authentication at the transport boundary.
+// Export a deterministic OpenAPI 3.1.1 document. Applications supply
+// authentication at the transport boundary.
 fn openapi(Service api, text title, text version) -> result<text> {
     if text.byte_len(title) > 512 || text.byte_len(version) > 128 ||
        text.trim(title) == "" || text.trim(version) == "" {
@@ -277,7 +342,8 @@ fn openapi(Service api, text title, text version) -> result<text> {
     for i, spec in api.endpoints {
         let key = _template(api.table.patterns[i], true);
         let mut operations = option_unwrap_or(map_take(groups, key), list<text>());
-        push(operations, _operation(spec));
+        let replies = option_unwrap_or(map_get(api.replies,spec.route.name),list<Response>());
+        push(operations, _operation(spec,replies));
         put(groups, key, operations);
     }
     let mut paths = list<text>();

@@ -1224,6 +1224,8 @@ args	http.serve_uploads_with	listener	max_connections	limits	stop	service	reject
 args	http.serve_uploads_with_tls	listener	identity	max_connections	limits	stop	service	rejected
 args	http.service_call	api	origin	name	args
 args	http.service_description	api	title	version
+args	http.service_reply	api	name	status	args
+args	http.service_result	api	name	response
 args	http.set_header	call	name	value
 args	http.stream_header	stream	name
 args	http.text_body	call	body
@@ -3499,7 +3501,9 @@ args	webapp.Arguments	strings	numbers	flags
 args	webapp.Call	name	args
 args	webapp.Endpoint	route	params	body_limit
 args	webapp.Param	name	location	format	required	minimum	maximum
+args	webapp.Reply	status	media	body
 args	webapp.Request	method	path	query	media	body
+args	webapp.Response	status	description	fields	body_limit
 args	webapp.Route	name	method	pattern
 args	webapp.arguments
 args	webapp.bind_form	form	body
@@ -3507,6 +3511,7 @@ args	webapp.build_path	table	name	parameters
 args	webapp.byte_range	header	length
 args	webapp.client	api	name	args
 args	webapp.content_type	header
+args	webapp.decode_reply	api	name	message
 args	webapp.dispatch	table	method	path
 args	webapp.encode_form	form
 args	webapp.encode_query	pairs
@@ -3517,10 +3522,13 @@ args	webapp.openapi	api	title	version
 args	webapp.parameter	route	name
 args	webapp.query	input
 args	webapp.receive	api	request
+args	webapp.reply	api	name	status	args
+args	webapp.responses	api	name	variants
 args	webapp.router	routes
 args	webapp.routes	api
 args	webapp.segments	path
 args	webapp.service	endpoints
+args	webapp.service_media	fields
 args	webapp.single	pairs	key
 args	webapp.values	pairs	key
 args	whitespace_width	data	index

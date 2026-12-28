@@ -75,7 +75,9 @@ build/uefi.rs: core/uefi/uefi_serial.rv core/uefi/uefi_ata.rv core/uefi/uefi_vir
     core/uefi/uefi_events.rv core/uefi/uefi_fault.rv core/uefi/uefi_link.rv
 build/forms.rs: core/forms/forms_review.rv core/forms/forms_design.rv core/forms/forms_pages.rv core/forms/forms_draft.rv
 build/datagrid.rs: core/datagrid/datagrid_edits.rv
-build/webapp.rs: core/webapp/webapp_service.rv core/webapp/webapp_coding.rv core/json/json_string.rv
+build/safetensors.rs: core/json/json_literal.rv
+build/webapp.rs: core/webapp/webapp_service.rv core/webapp/webapp_coding.rv core/webapp/webapp_json.rv \
+    core/json/json_string.rv core/json/json_literal.rv
 build/ui.rs: core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv core/ui/ui_input.rv
 build/autodiff.rs: core/tensor/autodiff_ops.rv core/tensor/autodiff_recurrent.rv core/autodiff/autodiff_lora.rv
 build/transformer.rs: core/transformer/transformer_lora.rv

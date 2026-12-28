@@ -17,6 +17,8 @@ Frame HTTP requests and streamed replies. Import with `use std http_stream;`.
 | Resume a download | `http_stream.download`, `http_stream.field`, `http_stream.begin` |
 | Mix response types | `http_stream.fixed`, `http_stream.chunks` |
 
+An empty media type omits the Content-Type header. This allows [typed services](../../docs/api/http.md#connect-a-service) to send an empty response without declaring a representation.
+
 ## Source files
 
 [`http_stream.rv`](http_stream.rv)

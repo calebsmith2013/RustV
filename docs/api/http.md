@@ -539,7 +539,9 @@ use std http;
 fn catalog() -> result<w.Service> {
     let route = w.Route("item", "GET", "/items/:id");
     let id = w.Param("id", w.Location::Path, w.Format::Unsigned, true, 1, 999);
-    w.service([w.Endpoint(route, [id], 0)])
+    let item = w.Param("title", w.Location::Json, w.Format::String, true, 1, 80);
+    let service = w.service([w.Endpoint(route, [id], 0)])?;
+    w.responses(service, "item", [w.Response(200, "Item", [item], 512)])
 }
 
 fn detail(http.Request request) -> result<http.Reply> {
@@ -555,7 +557,14 @@ fn detail(http.Request request) -> result<http.Reply> {
         return http.plain(400, "Bad parameters");
     };
     let id = option_ok_or(map_get(call.args.numbers, "id"), "missing id")?;
-    http.plain(200, f"Item {id}")
+    let mut fields = w.arguments();
+    put(fields.strings, "title", f"Item {id}");
+    http.service_reply(api, call.name, 200, fields)
+}
+
+fn read_title(http.Response reply) -> result<text> {
+    let fields = http.service_result(catalog()?, "item", reply)?;
+    option_ok_or(map_get(fields.strings, "title"), "missing title")
 }
 
 fn main() -> result<unit> {
@@ -574,6 +583,24 @@ Prepare a reusable `http.Call` from a checked service, trusted origin, endpoint 
 ### `http.bind_service`
 
 Validate a request against the service. Reject repeated or ambiguous content fields, non-identity content encodings, invalid UTF-8, and bodies beyond the declared limit. Also set a byte limit on the listener to bound reads before the handler runs. Dispatch first for automatic OPTIONS, 404 and 405 handling.
+
+### `http.service_reply`
+
+Build a validated HTTP reply from the service, endpoint name, final status
+and typed arguments. First [declare the allowed responses](webapp.md#validate-json-requests-and-responses)
+with `webapp.responses`. A bodyless response omits the Content-Type header.
+[Print Quote](../../examples/web/print_quote.rv) serves a price, a 204
+response or a message explaining an order limit.
+
+### `http.service_result`
+
+Decode a buffered client response using the service, endpoint name and
+received `http.Response`. Call `http.send` with a read limit large enough
+for the declared responses. Inspect `response.status` to interpret the
+returned arguments. A declared 422 error can decode successfully. An
+unknown status, incompatible body or conflicting representation headers
+produce an error. This helper is also available in the portable HTTP
+component.
 
 ### `http.service_description`
 

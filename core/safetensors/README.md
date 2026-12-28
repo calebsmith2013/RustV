@@ -11,7 +11,9 @@ Exchange model weights. Import with `use std safetensors;`.
 
 ## Source files
 
-[`safetensors.rv`](safetensors.rv)
+[`safetensors.rv`](safetensors.rv) [`json_literal.rv`](../json/json_literal.rv)
+
+The shared string reader checks JSON escapes and Unicode surrogate pairs in archive headers.
 
 The [shared module list](../../stdlib/modules/shared_modules.rv) connects this source to the native SDK and compiled web programs.
 

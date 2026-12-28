@@ -40,7 +40,7 @@ Start with the [UI model](docs/api/ui.md), [form validation](docs/api/forms.md),
 | --- | --- |
 | Browser transfer queue with persistent receipts | Pause two uploads, close the tab, restart Waypoint and reselect the files. Resume at the receiver's confirmed offsets and reject a different file with the same name. |
 | Download manager with persistent range state | Interrupt a download and change the remote file. Discard stale ranges and publish only a complete, consistent result. |
-| Typed JSON endpoints and response schemas | Extend request descriptions to JSON records, response types and error payloads. Check the generated OpenAPI file against success and failure replies. |
+| Nested service records and lists | Extend [typed JSON endpoints](docs/api/webapp.md#validate-json-requests-and-responses) to nested records and bounded arrays. Keep integers exact and enforce depth and total item limits on encoding and decoding. |
 | Composable request filters and trace context | Attach a request ID, deadline and body limit to a group of routes. Match the logs for a completed stream, a rejected request and a disconnected client. |
 | Graceful server shutdown | Stop accepting connections while a file is in flight. Finish accepted work up to a deadline, cancel remaining tasks and reclaim partial upload resources. |
 | Live event streams with bounded history | Connect two browsers to a running sensor. Stall one, resume it by event ID and show a clear reset if its cursor has fallen out of history. |

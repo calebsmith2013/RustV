@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run a local quote client and server together, or use "serve" to keep
+// the server open. The same schema describes requests and replies.
+use std webapp as w;
+use std http;
+use std io;
+use std task;
+
+// Bound the arithmetic as well as the bytes read by the listener.
+fn quotes() -> result<w.Service> {
+    let copies = w.Param("copies", w.Location::Json, w.Format::Unsigned, true, 0, 10000);
+    let color = w.Param("color", w.Location::Json, w.Format::Boolean, true, 0, 1);
+    let cents = w.Param("cents", w.Location::Json, w.Format::Unsigned, true, 1, 50000);
+    let reason = w.Param("reason", w.Location::Json, w.Format::String, true, 1, 80);
+    let route = w.Route("quote", "POST", "/quote");
+    let api = w.service([w.Endpoint(route, [copies, color], 128)])?;
+    w.responses(api, "quote", [
+        w.Response(200, "Print price in cents", [cents], 32),
+        w.Response(204, "No copies requested", [], 0),
+        w.Response(422, "Order needs to be split", [reason], 128)
+    ])
+}
+
+// Choose an application outcome after checking the incoming JSON.
+fn price(http.Request request) -> result<http.Reply> {
+    let api = quotes()?;
+    if request.method == "GET" && request.path == "/openapi.json" {
+        return http.service_description(api, "Print quotes", "1");
+    }
+    let route = http.dispatch(request, w.routes(api))?;
+    if route.status != w.Status::Found { return http.route_reply(route); }
+    let ok(call) = http.bind_service(api, request) else { return http.plain(400, "Invalid quote request"); };
+    let count = option_ok_or(map_get(call.args.numbers, "copies"), "copies")?;
+    let color = option_ok_or(map_get(call.args.flags, "color"), "color")?;
+    let mut answer = w.arguments();
+    if count == 0 { return http.service_reply(api, call.name, 204, answer); }
+    if count > 1000 {
+        put(answer.strings, "reason", "Split the order into batches of 1000 or fewer.");
+        return http.service_reply(api, call.name, 422, answer);
+    }
+    let rate = if color { 50 } else { 10 };
+    put(answer.numbers, "cents", count * rate);
+    http.service_reply(api, call.name, 200, answer)
+}
+
+// A known failure status has its own fields. An unexpected status,
+// media type or value is an error before the client uses any fields.
+fn sample(http.Listener server) -> result<unit> {
+    let api = quotes()?;
+    let transport = http.client(2, 15000)?;
+    let origin = "http://" + server.address;
+    let jobs: task.Group<result<unit>> = task.group();
+    task.submit(jobs, server, |listener| http.serve(listener, 3, price));
+    for count in [6, 0, 1001] {
+        let mut request = w.arguments();
+        put(request.numbers, "copies", count);
+        put(request.flags, "color", true);
+        let call = http.service_call(api, origin, "quote", request)?;
+        let reply = http.send(transport, call, 128)?;
+        let data = http.service_result(api, "quote", reply)?;
+        if reply.status == 200 {
+            let cents = option_ok_or(map_get(data.numbers, "cents"), "cents")?;
+            if count != 6 || cents != 300 { return err("wrong quote"); }
+            print(f"{cents} cents");
+        } else if reply.status == 204 {
+            if count != 0 { return err("missing quote"); }
+            print("No copies");
+        } else {
+            if count <= 1000 { return err("unexpected print limit"); }
+            print(option_ok_or(map_get(data.strings, "reason"), "reason")?);
+        }
+    }
+    let next = option_ok_or(task.next_timeout(jobs, 15000)?, "listener did not stop")?;
+    option_ok_or(next, "missing listener")?
+}
+
+// Bind only to loopback and let the OS choose an available port.
+fn main() -> result<unit> {
+    let inputs = args();
+    if list_len(inputs) == 0 { return sample(http.listen("127.0.0.1:0", 4096)?); }
+    if list_len(inputs) != 1 || path_text(inputs[0])? != "serve" { return err("usage: print_quote [serve]"); }
+    let server = http.listen("127.0.0.1:0", 4096)?;
+    io.write_line("http://" + server.address + "/openapi.json")?;
+    http.serve(server, 0, price)
+}

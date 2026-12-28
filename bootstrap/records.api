@@ -588,7 +588,9 @@ record	webapp.Call	text name	webapp.Arguments args
 record	webapp.Endpoint	webapp.Route route	list<webapp.Param> params	int body_limit
 record	webapp.Match	webapp.Status status	text name	map<text, text> params	list<text> allowed
 record	webapp.Param	text name	webapp.Location location	webapp.Format format	bool required	int minimum	int maximum
+record	webapp.Reply	int status	text media	text body
 record	webapp.Request	text method	text path	text query	text media	text body
+record	webapp.Response	int status	text description	list<webapp.Param> fields	int body_limit
 record	webapp.Route	text name	text method	text pattern
 record	webapp.Router
 record	webapp.Service

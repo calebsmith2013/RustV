@@ -245,11 +245,11 @@ documented
 
 ### `webapp.Param`
 
-Declare a name, location (`Path`, `Query` or `Form`), format, required flag and inclusive limits. `String` limits count Unicode scalars up to 262,144. Use a positive minimum for a path string. `Unsigned` uses canonical unsigned decimal, including zero when permitted. `Boolean` requires bounds `0` and `1` and accepts only `true` or `false`.
+Declare a name, location (`Path`, `Query`, `Form` or `Json`), format, required flag and inclusive limits. `String` limits count Unicode scalars up to 262,144. Use a positive minimum for a path string. `Unsigned` uses canonical unsigned decimal, including zero when permitted. `Boolean` requires bounds `0` and `1` and accepts only `true` or `false`.
 
 ### `webapp.Endpoint`
 
-Pair a named route with up to 64 distinct parameters and a body limit in bytes. Set the limit to zero when there are no form fields. URL-encoded forms accept 1 to 1,048,576 encoded bytes of capacity on POST, PUT and PATCH.
+Pair a named route with up to 64 distinct parameters and a body limit in bytes. Set the limit to zero for a bodyless endpoint. POST, PUT and PATCH accept either URL-encoded form fields with a limit of 1 to 1,048,576 bytes or [JSON fields](#validate-json-requests-and-responses) with a limit of 2 to 1,048,576 bytes. Each may accompany path and query fields.
 
 ### `webapp.service`
 
@@ -285,4 +285,102 @@ Pair the resolved operation name with its typed arguments. Constructing a value 
 
 ### `webapp.openapi`
 
-Generate a compact [OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html) JSON description of the declared request shapes. Provide a title and version up to 512 and 128 bytes respectively. The `x-rustv-max-bytes` extension records the form byte budget. The service still enforces wire rules such as canonical decimal spelling and duplicate rejection. Supply response schemas, authentication and deployment information separately.
+Generate a compact [OpenAPI 3.1.1](https://spec.openapis.org/oas/v3.1.1.html) JSON description of the declared requests and replies. Provide a title and version up to 512 and 128 bytes respectively. The `x-rustv-max-bytes` extension records each form or JSON byte budget. The service still enforces wire rules such as canonical decimal spelling and duplicate rejection. Endpoints without declared responses use a default response description. Supply authentication and deployment information separately.
+
+## Validate JSON requests and responses
+
+The same service can describe an object on the way in and a different
+object for each response status. This example keeps the entire exchange
+in memory. [Print Quote](../../examples/web/print_quote.rv) uses the
+[HTTP helpers](http.md#connect-a-service) over a real local connection.
+
+```rustv playground
+use std webapp as w;
+
+fn main() -> result<unit> {
+    let copies = w.Param("copies", w.Location::Json, w.Format::Unsigned, true, 1, 1000);
+    let cents = w.Param("cents", w.Location::Json, w.Format::Unsigned, true, 1, 50000);
+    let reason = w.Param("reason", w.Location::Json, w.Format::String, true, 1, 80);
+    let post = w.Endpoint(w.Route("quote", "POST", "/quote"), [copies], 64);
+    let api = w.responses(w.service([post])?, "quote", [
+        w.Response(200, "Price", [cents], 64),
+        w.Response(422, "Unavailable", [reason], 128)
+    ])?;
+    let mut order = w.arguments();
+    put(order.numbers, "copies", 6);
+    let request = w.client(api, "quote", order)?;
+    print(request.body);
+
+    let call = w.receive(api, request)?;
+    let quantity = option_ok_or(map_get(call.args.numbers, "copies"), "copies")?;
+    let mut price = w.arguments();
+    put(price.numbers, "cents", quantity * 50);
+    let message = w.reply(api, call.name, 200, price)?;
+    let media = w.service_media([("Content-Type", message.media)])?;
+    let data = w.decode_reply(api, "quote", w.Reply(200, media, message.body))?;
+    let amount = option_ok_or(map_get(data.numbers, "cents"), "cents")?;
+    print(f"{amount} cents");
+    let wrong = w.Reply(422, message.media, message.body);
+    if is_err(w.decode_reply(api, "quote", wrong)) { print("wrong fields"); }
+    ok(())
+}
+```
+
+```text
+{"copies":6}
+300 cents
+wrong fields
+```
+
+Use `Location::Json` for top-level string, unsigned integer and Boolean
+members. JSON strings and field names support Unicode escapes. Duplicate
+decoded keys, unknown fields, nested values, arrays, nulls and controls in
+strings fail validation. Numbers must be unquoted canonical decimal
+integers within the declared bounds. They retain all 64 bits. A Boolean
+is a literal `true` or `false`. Use the [JSON module](json.md) directly for
+other shapes.
+
+A request containing only optional JSON fields can omit the body and
+media type together. The client emits `{}` in this case. An explicit
+`application/json` body must always be an object. Body limits include
+braces, escaped strings, separators and whitespace.
+
+### `webapp.Response`
+
+Declare a final status from 200 through 599, a nonblank description of
+at most 512 UTF-8 bytes, a list of up to 64 distinct JSON fields and a
+wire size limit of 2 through 1,048,576 bytes. For an empty reply supply
+`[]` and `0`. HEAD endpoints and statuses 204, 205 and 304 require the empty
+form.
+
+### `webapp.responses`
+
+Attach an endpoint's complete list of 1 to 16 distinct response statuses
+once and use the returned service. The service allows up to 512 status
+declarations and 2,048 reply fields, separate from the request limits.
+
+### `webapp.reply`
+
+Check the arguments for a declared endpoint and final status. Return a
+JSON reply in field declaration order or an empty reply. Empty replies
+require an empty argument set. Extra and mistyped arguments fail.
+
+### `webapp.Reply`
+
+Keep the status, media type and UTF-8 response body together. Use empty
+strings for the media type and body of an empty reply. Constructing this
+record directly skips validation.
+
+### `webapp.service_media`
+
+Read a list of header name and value pairs, keeping repetitions intact.
+Return the normalized media type or `""` if absent. Reject repeated or
+empty content types, repeated content encodings and any encoding other
+than identity. The body decoder checks the resulting media type.
+
+### `webapp.decode_reply`
+
+Select the exact status for the named endpoint and validate the media
+type, wire length and object members. Inspect the status to distinguish
+a declared error response from a success response. An unexpected status
+is an error. Enforce an independent transport limit before buffering data.
