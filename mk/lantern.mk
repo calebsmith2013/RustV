@@ -42,6 +42,35 @@ check-developer-lantern:
 	$(MAKE) RUSTV_SERVICE_SDK=1 RUSTV_SYSTEM_GIT=1 check-lantern-standalone
 	build/lantern-developer/rustv run tests/programs/lantern/developer.rv -- build/lantern-developer
 
+# Build the verifier separately from the kit. Its expected hashes and the
+# project license travel with it, even when the installation is relocated.
+DEVELOPER_GAME := build/lantern-developer
+KIT_COMPILER := $(DEVELOPER_GAME)/rustv
+KIT_CHECKS := tools/command_profile.rv tools/kit/catalog.rv tools/kit/prepare.rv
+KIT_INSTALL := tools/kit/catalog.rv tools/kit/install.rv
+.PHONY: developer-kit developer-kit-manual check-developer-kit
+developer-kit-manual: docs
+developer-kit developer-kit-manual: developer-lantern $(KIT_CHECKS) $(KIT_INSTALL) tools/kit/embedded.rv tools/kit/guide.md
+	@set -eu; work=$$(mktemp -d build/.developer-kit.XXXXXXXX); \
+	trap 'rm -rf "$$work"' EXIT; trap 'exit 1' HUP INT TERM; \
+	cp build/toolchain.id stdlib/lantern.lock stdlib/sdl.lock VERSION LICENSE tools/kit/embedded.rv tools/kit/guide.md "$$work"; \
+	$(KIT_COMPILER) run $(KIT_CHECKS) -- $(DEVELOPER_GAME) "$$work" $(if $(filter developer-kit-manual,$@),build/site); \
+	$(KIT_COMPILER) build -O $(KIT_INSTALL) "$$work/embedded.rv" -o "$$work/rustv-kit"; \
+	mv -f "$$work/rustv-kit" build/$(if $(filter developer-kit-manual,$@),rustv-kit-manual,rustv-kit)
+
+check-developer-kit: developer-kit
+	$(KIT_COMPILER) test $(KIT_CHECKS) tests/programs/lantern/kit_receipts.rv
+	@set -eu; work=$$(mktemp -d build/.developer-install.XXXXXXXX); \
+	trap 'rm -rf "$$work"' EXIT; trap 'exit 1' HUP INT TERM; \
+	build/rustv-kit install $(DEVELOPER_GAME) "$$work/new kit"; \
+	mv "$$work/new kit" "$$work/moved kit"; \
+	build/rustv-kit verify "$$work/moved kit"; \
+	"$$work/moved kit/rustv" test examples/shape_classifier.rv; \
+	"$$work/moved kit/rustv" run tests/programs/lantern/developer.rv -- "$$work/moved kit"; \
+	if build/rustv-kit install $(DEVELOPER_GAME) "$$work/moved kit"; then exit 1; fi; \
+	printf '\n' >> "$$work/moved kit/sdk.version"; \
+	if build/rustv-kit verify "$$work/moved kit"; then exit 1; fi
+
 .PHONY: compiler-lantern-standalone check-lantern-standalone
 build/$(GAME_PROFILE)-visual/librustv_lantern.rlib: build/lantern.rs $(STANDALONE)/librustv_std.rlib \
     $(STANDALONE)/librustv_modules.rlib mk/lantern.mk
@@ -79,7 +108,7 @@ compare-native-builder: standalone-sdk build/rustv-native build/rustv-import
 
 compiler-lantern-standalone: standalone-sdk lantern-bindings build/$(GAME_PROFILE)-visual/librustv_lantern.rlib \
     build/$(GAME_PROFILE)-native/rustv1 build/$(GAME_PROFILE)-native/rustv-import \
-    tools/lantern_commands.rv tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py \
+    tools/command_profile.rv tools/lantern_commands.rv tools/build_lantern.py tools/rustv_sdl.py tools/game_sources.py \
     stdlib/lantern.lock stdlib/sdl.lock
 	python3 tools/build_lantern.py "$(LANTERN_SOURCE)" --standalone "$(STANDALONE)" \
 	    --command-profile "$(GAME_PROFILE)" $(LANTERN_BINDING_TESTS)
@@ -88,7 +117,7 @@ check-lantern-standalone: LANTERN_BINDING_TESTS := --test
 check-lantern-standalone: compiler-lantern-standalone check-native-builder
 	$(COMMAND_GAME)/rustv run tests/programs/interop/native_host.rv -- $(COMMAND_GAME)/rustv1
 	$(COMMAND_GAME)/rustv run tests/programs/lantern/sdk_profile.rv -- $(COMMAND_GAME) $(GAME_PROFILE)
-	$(COMMAND_GAME)/rustv test tools/lantern_commands.rv tests/programs/lantern/command_install.rv
+	$(COMMAND_GAME)/rustv test tools/command_profile.rv tools/lantern_commands.rv tests/programs/lantern/command_install.rv
 	$(COMMAND_GAME)/rustv run tests/programs/packages/standalone.rv
 	$(COMMAND_GAME)/rustv test examples/database/lending.rv
 	@set -eu; store=$$(mktemp -d); trap 'rm -rf "$$store"' EXIT; \

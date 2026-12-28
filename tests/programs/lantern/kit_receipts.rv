@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Verify installer inputs independently of a full developer build.
+use std fs;
+use std test;
+use std text;
+
+// A receipt binds the contents, name, size and owner execute bit.
+fn test_kit_receipt() -> result<unit> {
+    let folder = fs.temporary()?;
+    let file = fs.join(folder.path,"rustv");
+    fs.create_text(file,"first")?;
+    let original = kit_item(file,"rustv")?;
+    let snapshot = Snapshot([original],5);
+    let receipt = kit_row(original)+"\n";
+    kit_compare(snapshot,receipt)?;
+    for changed in [KitItem("rustv1",5,false,original.digest),
+                    KitItem("rustv",5,true,original.digest),
+                    KitItem("rustv",6,false,original.digest)] {
+        test.expect(is_err(kit_compare(Snapshot([changed],5),receipt)),"wrong file facts");
+    }
+    test.expect(is_err(kit_compare(snapshot,receipt+receipt)),"missing file");
+    test.expect(is_err(kit_compare(snapshot,"")),"unlisted file");
+    fs.replace_text(file,"other")?;
+    let same_size = kit_item(file,"rustv")?;
+    test.expect(is_err(kit_compare(Snapshot([same_size],5),receipt)),"changed bytes");
+    ok(())
+}
+
+// Reject unlisted private files before writing an index. Only the
+// generated manual is allowed to carry the static hosting marker.
+fn test_kit_tree() -> result<unit> {
+    let work = fs.temporary()?;
+    for name in ["",".","..","../a",".env",".env.local","a\\b","x/y","x\n","x\r","x\t","x\0"] {
+        test.expect(!kit_name(name),"invalid kit name");
+    }
+    test.expect(kit_name("program δ.rv"),"Unicode with spaces");
+    let nested = fs.join(work.path,"z");
+    fs.create_dirs(nested)?;
+    test.expect(is_err(kit_tree(work.path,"sources/")),"empty directory");
+    fs.create_text(fs.join(nested,"b"),"")?;
+    fs.create_text(fs.join(work.path,"a"),"")?;
+    test.equal(kit_tree(work.path,"sources/")?,["a","z/b"]);
+    fs.create_text(fs.join(work.path,".nojekyll"),"")?;
+    test.expect(is_err(kit_tree(work.path,"sources/")),"hosting marker in source");
+    test.equal(kit_tree(work.path,"site/")?,[".nojekyll","a","z/b"]);
+    fs.create_text(fs.join(work.path,".env"),"")?;
+    test.expect(is_err(kit_tree(work.path,"site/")),"private file in manual");
+    ok(())
+}
+
+// The SDK loader uses a digest prefix for the SDL archive name.
+// Verify the ordered dependency set and both missing and duplicate cases.
+fn test_kit_manifest() -> result<unit> {
+    let version = sdl_identity("sdl = \"3.4.14\"\nrevision = \"abcd\"\n")?;
+    test.equal(version,"RustV-SDL 3.4.14 abcd\n");
+    test.expect(is_err(sdl_identity("upstream = \"abcd\"\n")),"incomplete lock");
+    let mut files = map<text,text>();
+    let name = "lantern-engine/libsdl3_sys-0123456789abcdef.rlib";
+    let digest = "0123456789abcdef123456789abcdef0123456789abcdef0123456789abcdef0";
+    for input in command_files() { map_set(files,input,digest); }
+    for extra in ["librustv_lantern.rlib","rustv-import","rustv-os","rustv-arduino",
+                  "lantern-engine/liblantern_engine.rlib","lantern-engine/librustv_visual.rlib"] {
+        map_set(files,extra,digest);
+    }
+    test.expect(is_err(kit_manifest(files,"","","")),"missing SDL");
+    map_set(files,name,digest);
+    let (library,deps) = kit_manifest(files,"driver\n","abcd\n",version)?;
+    test.expect(text_contains(library,"LanternEngine abcd\n"+version),"missing version");
+    test.expect(text_contains(library,digest+"  "+name+"\n"),"missing SDL receipt");
+    test.equal(list_len(text.lines(deps)),6);
+    map_set(files,name,"fedcba9876543210");
+    test.expect(is_err(kit_manifest(files,"","","")),"renamed SDL");
+    map_set(files,"lantern-engine/libsdl3_sys-fedcba9876543210.rlib","fedcba9876543210");
+    map_set(files,name,digest);
+    test.expect(is_err(kit_manifest(files,"","","")),"ambiguous SDL");
+    ok(())
+}

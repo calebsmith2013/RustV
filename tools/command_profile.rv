@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Share one inventory between local builds and relocatable developer tools.
+use std text;
+
+// Copy only these published command inputs. A manifest can identify a
+// changed library, but can never supply the path of an additional file.
+fn command_files() -> list<text> {
+    let mut names = ["stdlib-deps/librustv_sys.rlib", "stdlib-deps/librustv_temp.rlib",
+     "librustv_std.rlib", "librustv_modules.rlib",
+     "stdlib-deps/librustv_audio_device.rlib", "librustv_audio.rlib",
+     "stdlib-deps/libsnap.rlib", "stdlib-deps/libzstd.rlib",
+     "librustv_parquet.rlib", "stdlib-deps/librustv_sqlite.rlib"];
+    for item in text.lines(embed_text("command-packages.txt")) {
+        push(names,"packages/lib"+item+".rlib");
+    }
+    push(names,"standalone.modules");
+    names
+}
+
+// Validate the fixed capability groups before selecting the build directory.
+// A service SDK includes all five additional modules. Only the developer
+// kit can also load repository modules and install the two board tools.
+fn command_profile(text profile, list<text> modules) -> result<unit> {
+    if !list_contains(["standalone","service","developer"],profile) {
+        return err("unknown Lantern command profile");
+    }
+    for name in ["crypto","mssql","mysql","postgres","vault"] {
+        if list_contains(modules,name)!=(profile!="standalone") {
+            return err(f"unexpected service module selection for {name}");
+        }
+    }
+    for name in ["git","lfs"] {
+        if list_contains(modules,name)!=(profile=="developer") {
+            return err(f"unexpected repository module selection for {name}");
+        }
+    }
+    ok(())
+}

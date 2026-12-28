@@ -1,0 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The build copies this source beside a receipt produced by prepare.rv.
+// The verifier never reads its expected hashes from the installed tree.
+fn expected_files() -> text { embed_text("kit.index") }
+
+// Install the project license with the compiler.
+fn kit_license() -> text { embed_text("LICENSE") }
+
+// Make the offline startup guide available without the full manual.
+fn kit_guide() -> text { embed_text("guide.md") }
+
+// Display the version that produced this installer.
+fn kit_version() -> text { embed_text("VERSION") }

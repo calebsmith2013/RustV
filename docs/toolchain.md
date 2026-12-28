@@ -1085,6 +1085,47 @@ directory. Use `make check-developer-lantern` to run the device, SDK
 integrity and application checks together. Transport and history queries
 keep the helper requirements described above.
 
+### Install a Linux developer kit
+
+To use the [combined SDK](#combine-lantern-and-the-linux-developer-sdk)
+outside the checkout, build the kit and its matching installer together.
+Choose a new directory in a location you own. This example sets the
+search path for the current terminal.
+
+```sh
+make developer-kit
+kit="$HOME/rustv-developer"
+build/rustv-kit install build/lantern-developer "$kit"
+build/rustv-kit verify "$kit"
+export PATH="$kit:$PATH"
+rustv --version
+rustv new --lantern --list
+```
+
+To include a local copy of the manual and playground, use this build
+and pass the generated site as the final argument.
+
+```sh
+make developer-kit-manual
+kit="$HOME/rustv-with-manual"
+build/rustv-kit-manual install build/lantern-developer "$kit" build/site
+build/rustv-kit-manual verify "$kit"
+"$kit/rustv" docs
+```
+
+The installer checks the copied files before making the directory
+available. It leaves existing destinations alone. Keep projects and
+build products outside the installation. To move it, move the entire
+directory and rerun `verify` with its new path. For an upgrade, install
+into a fresh directory and update your search path.
+
+Build from a trusted checkout and keep a copy of the original installer.
+It contains the expected file names, sizes, SHA-256 hashes and owner
+execute bits for that particular build. Verification compares files with
+that record. You still need the matching host Rust compiler, linker and
+[system libraries](#build-a-linux-developer-sdk). Building applications
+with the supplied standard packages does not require Cargo.
+
 ### Use packages in a standalone command
 
 The command, service, developer and standalone Lantern kits include fourteen packages. Import

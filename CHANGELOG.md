@@ -9,6 +9,7 @@
 
 ### Added
 
+- [Install and verify a local Linux developer kit](docs/toolchain.md#install-a-linux-developer-kit) with `make developer-kit`. Run `make developer-kit-manual` to include the offline manual and playground. The installer checks the copied files before publishing the new directory and leaves existing destinations untouched.
 - Start [seven applications offline](docs/toolchain.md#start-an-application-offline) with `rustv new` and `--web`, `--ui`, `--ai`, `--sqlite`, `--iot`, `--os` or `--arduino`. Each project includes editable RustV source and its own guide. The five host applications include runnable tests.
 - Use the [Linux developer SDK](docs/toolchain.md#build-a-linux-developer-sdk) for Git operations with system libgit2 1.9. Run `make developer-sdk` on 64-bit Linux. [Build the combined kit](docs/toolchain.md#combine-lantern-and-the-linux-developer-sdk) with `make developer-lantern` to add Lantern, RustV-SDL, Arduino and UEFI tools. History queries and Git LFS checkouts still need the matching full SDK engine directory.
 - Build [Linux service applications](docs/toolchain.md#build-a-linux-service-sdk) without Cargo using `make service-sdk`. The kit includes PostgreSQL, MySQL, MariaDB, SQL Server, HTTPS, TLS sockets, secure WebSockets, cryptography and the Linux vault. Install the system OpenSSL 3 libraries and a CA bundle on the deployment host. The [provider tests](docs/contract-tests.md#check-the-linux-service-and-git-providers) exercise short TLS transfers in memory and verify libgit2 startup against nine simulated outcomes.

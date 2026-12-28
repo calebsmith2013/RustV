@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Install a local Linux developer kit into a fresh private directory.
+use std fs;
+use std text;
+use std process;
+
+// An offline manual is part of the indexed build when supplied.
+fn includes_manual(text receipt) -> bool {
+    text_contains(receipt,"\tsite/")
+}
+
+// Verify all library and source bytes, the owner execute bit and the
+// extra installer files before the destination becomes visible.
+fn verify_kit(path root, text receipt) -> result<(int,int)> {
+    let site = if includes_manual(receipt) { some(fs.join(root,"site")) } else { none() };
+    let snapshot = kit_snapshot(root,site,true)?;
+    kit_compare(snapshot,receipt)?;
+    let helper = kit_item(fs.join(root,"rustv-kit"),"rustv-kit")?;
+    let original = kit_item(process.executable()?,"rustv-kit")?;
+    if !helper.executable || helper.digest!=original.digest { return err("installer differs"); }
+    if fs.read_text_bounded(fs.join(root,"LICENSE"),1048576)?!=kit_license() ||
+       fs.read_text_bounded(fs.join(root,"README.md"),1048576)?!=kit_guide() {
+        return err("developer license or guide differs");
+    }
+    ok((list_len(snapshot.files),snapshot.size))
+}
+
+// Directories and individual files go into the same unpublished tree.
+// Check the finished copies against the trusted, embedded file list.
+fn stage_kit(path source, path stage, option<path> manual, text receipt) -> result<unit> {
+    let mut space = 2147483648;
+    for name in kit_roots() {
+        let from = fs.join(source,name);
+        let target = fs.join(stage,name);
+        if kit_subtree(name) {
+            kit_tree(from,name+"/")?;
+            let report = fs.copy_tree(from,target,32768,space)?;
+            space -= report.bytes;
+        } else {
+            space -= fs.copy_file(from,target,space)?;
+        }
+    }
+    if let some(site) = manual {
+        kit_tree(site,"site/")?;
+        fs.copy_tree(site,fs.join(stage,"site"),32768,space)?;
+    }
+    if !fs.create_text(fs.join(stage,"LICENSE"),kit_license())? ||
+       !fs.create_text(fs.join(stage,"README.md"),kit_guide())? {
+        return err("unexpected file in staging directory");
+    }
+    fs.copy_file(process.executable()?,fs.join(stage,"rustv-kit"),134217728)?;
+    verify_kit(stage,receipt)?;
+    ok(())
+}
+
+// Publish only after verification. A failed installation cannot replace
+// an earlier release, an existing directory or a linked destination.
+fn install_kit(path source, path destination, option<path> manual, text receipt) -> result<unit> {
+    if fs.link_kind(source)?!="directory" { return err("expected a local developer kit"); }
+    if includes_manual(receipt)!=(manual!=none()) { return err("manual selection differs from the indexed build"); }
+    if fs.entry_exists(destination)? { return err("choose a new installation directory"); }
+    fs.build_dir(destination,|stage| -> result<unit> {
+        stage_kit(source,stage,manual,receipt)
+    })
+}
+
+// Keep installation and verification independent of Cargo, shell
+// quoting, system search paths and the source checkout.
+fn main() -> result<unit> {
+    let options = args();
+    let version = text.trim(kit_version());
+    if list_len(options)==2 && options[0]==path("verify") {
+        let (count,total) = verify_kit(options[1],expected_files())?;
+        print(f"Verified RustV {version} · {count} SDK files · {total} bytes");
+        return ok(());
+    }
+    if (list_len(options)==3 || list_len(options)==4) && options[0]==path("install") {
+        let manual = if list_len(options)==4 { some(options[3]) } else { none() };
+        install_kit(options[1],options[2],manual,expected_files())?;
+        print("Installed RustV "+version+" in "+fs.display(options[2]));
+        return ok(());
+    }
+    err("usage: rustv-kit install SOURCE NEW_DIRECTORY [MANUAL] | rustv-kit verify DIRECTORY")
+}

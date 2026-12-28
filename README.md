@@ -54,7 +54,7 @@ Fly with the arrow keys. Edit `main.rv` and save to reload the game. [Try changi
 
 For a local command or service, [build the standalone SDK](docs/toolchain.md#build-a-standalone-command-sdk) with `make standalone-sdk`. It builds without Cargo and includes fourteen [built-in packages](docs/toolchain.md#use-packages-in-a-standalone-command) for directory traversal, file metadata, temporary storage, compression, machine metrics, loopback HTTP and [SQLite applications](examples/database/README.md).
 
-For a Linux application that combines graphics, TLS, database clients and local Git access, [build the developer kit with Lantern](docs/toolchain.md#combine-lantern-and-the-linux-developer-sdk) using `make developer-lantern`. It also includes the Arduino and UEFI image compilers.
+For a Linux application that combines graphics, TLS, database clients and local Git access, [build the developer kit with Lantern](docs/toolchain.md#combine-lantern-and-the-linux-developer-sdk) using `make developer-lantern`. It also includes the Arduino and UEFI image compilers. Use `make developer-kit` to [install a verified local copy](docs/toolchain.md#install-a-linux-developer-kit) with an optional offline manual.
 
 For a local desktop game, [build the standalone Lantern SDK](docs/lantern.md#build-a-standalone-game-sdk). It combines RustV-SDL, the Lantern engine and the standard command libraries. Try `build/lantern-standalone/rustv run examples/lantern/print_studio.rv` to edit a form, undo changes and export a draft.
 

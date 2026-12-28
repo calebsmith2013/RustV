@@ -8,6 +8,10 @@ Use `make check-render-fixtures` for the offline rendering tests.
 signature, checks pixels and compiles UEFI and Uno images. Run
 `make check-developer-lantern` from a Git checkout with a commit.
 
+[`kit_receipts.rv`](kit_receipts.rv) checks the developer installer's file
+list, tree rules and SDL identity. `make check-developer-kit` also moves a
+real installation and runs applications with it.
+
 [`command_install.rv`](command_install.rv) checks that the standalone game installer matches each library to the command SDK. Run `make check-lantern-standalone` to exercise it in the installed kit.
 
 Programs and replays for rendering, camera movement, collision and controls. Some require a Lantern SDK and a host device fixture.

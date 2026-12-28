@@ -19,12 +19,23 @@ Keep the profile in all three paths in `mk/lantern.mk` and
 `tools/build_lantern.py`. The importer, visual archive and installed kit
 each depend on the command libraries. Sharing a target would let a newer
 archive from a different profile survive a switch back to an older kit.
-`tools/lantern_commands.rv` checks the capability groups before selecting
-a helper directory and compares the staged inventory with the input.
+`tools/command_profile.rv` checks the capability groups before the installer
+selects a helper directory. `tools/lantern_commands.rv` compares the
+staged inventory with the input.
 `make check-developer-lantern` exercises that installer, verifies all 32
 manifest files and runs `tests/programs/lantern/developer.rv` from the
 checkout. Keep the Git fixture local. It uses a disposable signing key,
 database, EFI application and Uno sketch.
+
+`make developer-kit` compiles an independent verifier for that build.
+Keep the inventory in `tools/kit/catalog.rv` in sync with the installer
+and use `tools/command_profile.rv` for the common packages. The build
+checks the compiler identity, both engine pins and file hashes before
+embedding the expected list. The copy must match it before publication.
+Use `make check-developer-kit` for relocation and rejection checks.
+`make developer-kit-manual` includes the generated site explicitly so
+moving the installation cannot leave a link to the checkout. See
+[the installer notes](../tools/kit/README.md) for the trust boundary.
 
 `make compiler-lantern-standalone` links the command libraries and
 `build/standalone-visual/librustv_lantern.rlib`, then stages the native

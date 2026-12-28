@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Run in the source tree against a trusted, freshly built developer kit.
+use std fs;
+use std text;
+
+// Only accept an actual file in the inventory. An extra row in a
+// version file can never name an input outside the kit.
+fn kit_digest(map<text,text> files, text name) -> result<text> {
+    let some(digest) = map_get(files,name) else { return err("missing developer file "+name); };
+    ok(digest)
+}
+
+// Extract the two pinned SDL fields from the distributed source lock.
+fn sdl_identity(text lock) -> result<text> {
+    let mut version = "";
+    let mut revision = "";
+    for line in text.lines(lock) {
+        let pair = text_split(line,"\"");
+        if list_len(pair)==3 && pair[2]=="" {
+            if pair[0]=="sdl = " { version = pair[1]; }
+            if pair[0]=="revision = " { revision = pair[1]; }
+        }
+    }
+    if version=="" || revision=="" { return err("incomplete RustV-SDL lock"); }
+    ok("RustV-SDL "+version+" "+revision+"\n")
+}
+
+// Recreate the ordered library manifest from the files on disk.
+// The command kit, standalone game installer and receipt use one list.
+fn kit_manifest(map<text,text> files, text toolchain, text lantern, text sdl) -> result<(text,text)> {
+    let mut names = command_files();
+    for tool in ["librustv_lantern.rlib","rustv-import","rustv-os","rustv-arduino"] {
+        push(names,tool);
+    }
+    let mut version = toolchain;
+    let mut deps = "";
+    for name in names {
+        text_append(version,kit_digest(files,name)?+"  build/"+name+"\n");
+        if text.starts_with(name,"stdlib-deps/") { text_append(deps,name+"\n"); }
+    }
+    text_append(version,"LanternEngine "+lantern+sdl);
+    let mut binding = "";
+    for name,digest in files {
+        if text.starts_with(name,"lantern-engine/libsdl3_sys-") {
+            if binding!="" || name!="lantern-engine/libsdl3_sys-"+text.take_chars(digest,16)+".rlib" {
+                return err("expected one matching SDL binding");
+            }
+            binding = name;
+        }
+    }
+    if binding=="" { return err("missing SDL binding"); }
+    for name in ["lantern-engine/liblantern_engine.rlib","lantern-engine/librustv_visual.rlib",binding] {
+        text_append(version,kit_digest(files,name)?+"  "+name+"\n");
+    }
+    ok((version,deps))
+}
+
+// A separately generated manual must describe the selected release.
+fn kit_manual(path site, text version) -> result<unit> {
+    let home = fs.read_text_bounded(fs.join(site,"read/index.html"),4194304)?;
+    if !text_contains(home,"<span class=\"version\">"+version+"</span>") {
+        return err("manual version does not match RustV "+version);
+    }
+    for name in ["index.html","compiled/playground.json"] {
+        if fs.file_stamp(fs.join(site,name))?.size==0 { return err("empty manual file "+name); }
+    }
+    ok(())
+}
+
+// Revalidate compiler identity, lookup tables and both engine pins
+// before embedding the hashes. Host-specific build paths stay out.
+fn kit_prepare(path kit, path inputs, option<path> manual) -> result<text> {
+    let selection = fs.read_text_bounded(fs.join(kit,"standalone.modules"),65536)?;
+    command_profile("developer",text.lines(selection))?;
+    let snapshot = kit_snapshot(kit,manual,false)?;
+    let mut files = map<text,text>();
+    let mut receipt = "";
+    for item in snapshot.files {
+        map_set(files,item.name,item.digest);
+        if list_contains(["rustv","rustv1","rustv-import","rustv-os","rustv-arduino"],item.name) && !item.executable {
+            return err("expected an executable "+item.name);
+        }
+        text_append(receipt,kit_row(item)+"\n");
+    }
+    if kit_digest(files,"rustv")?!=kit_digest(files,"rustv1")? { return err("drivers differ"); }
+    let lamp = text.trim(fs.read_text_bounded(fs.join(inputs,"lantern.lock"),4096)?)+"\n";
+    let lock = fs.read_text_bounded(fs.join(inputs,"sdl.lock"),4096)?;
+    let sdl = sdl_identity(lock)?;
+    if fs.read_text_bounded(fs.join(kit,"lantern-engine/REVISION"),4096)?!=lamp ||
+       fs.read_text_bounded(fs.join(kit,"lantern-engine/SDL"),4096)?!=sdl ||
+       fs.read_text_bounded(fs.join(kit,"sources/rustv-sdl/sdl.lock"),4096)?!=lock {
+        return err("developer engine pins do not match");
+    }
+    let compiler = fs.read_text_bounded(fs.join(inputs,"toolchain.id"),16384)?;
+    let (version,deps) = kit_manifest(files,compiler,lamp,sdl)?;
+    if fs.read_text_bounded(fs.join(kit,"sdk.version"),65536)?!=version ||
+       fs.read_text_bounded(fs.join(kit,"sdk-deps.list"),65536)?!=deps {
+        return err("developer library manifest does not match");
+    }
+    if let some(site) = manual {
+        kit_manual(site,text.trim(fs.read_text_bounded(fs.join(inputs,"VERSION"),128)?))?;
+    }
+    ok(receipt)
+}
+
+// Generate the input for a matching installer. An existing receipt
+// belongs to another build, so never replace it here.
+fn main() -> result<unit> {
+    let options = args();
+    if list_len(options)<2 || list_len(options)>3 { return err("expected KIT INPUTS [MANUAL]"); }
+    let manual = if list_len(options)==3 { some(options[2]) } else { none() };
+    let receipt = kit_prepare(options[0],options[1],manual)?;
+    if !fs.create_text(fs.join(options[1],"kit.index"),receipt)? { return err("existing kit index"); }
+    print(f"Indexed {list_len(text.lines(receipt))} developer files");
+    ok(())
+}

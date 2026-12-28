@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Inventory a freshly built Linux developer kit or an installed copy.
+// Only the build step reads a release manifest to select a kit.
+use std fs;
+use std text;
+
+struct KitItem(text name, int size, bool executable, text digest);
+struct Snapshot(list<KitItem> files, int size);
+
+// The root contains only the compiler and its published runtime inputs.
+// Keep the build's optional site link out of the runtime inventory.
+fn kit_roots() -> list<text> {
+    ["lantern-engine","librustv_audio.rlib","librustv_lantern.rlib",
+     "librustv_modules.rlib","librustv_parquet.rlib","librustv_std.rlib",
+     "packages","rustv","rustv-arduino","rustv-import","rustv-os","rustv1",
+     "sdk-deps.list","sdk.version","sources","standalone.modules","stdlib-deps"]
+}
+
+// Only these runtime directories are present in a command and game build.
+fn kit_subtree(text name) -> bool {
+    list_contains(["lantern-engine","packages","sources","stdlib-deps"],name)
+}
+
+// Accept only single, visible names. The generated manual needs one
+// special file for static hosting. Tabs and line breaks delimit records.
+fn kit_name(text name) -> bool {
+    name!="" && !text.starts_with(name,".") && !text_contains(name,"/") &&
+    !text_contains(name,"\\") && !text_contains(name,"\n") &&
+    !text_contains(name,"\r") && !text_contains(name,"\t") && !text_contains(name,"\0")
+}
+
+// Include the owner execute bit which fs.copy_file preserves on Unix.
+fn kit_item(path file, text name) -> result<KitItem> {
+    let stamp = fs.file_stamp(file)?;
+    if stamp.size>1073741824 { return err("kit file exceeds 1 GiB: "+name); }
+    let some(mode) = fs.permissions(file)? else { return err("Unix file permissions required"); };
+    let digest = fs.sha256_stamped(file,stamp)?;
+    ok(KitItem(name,stamp.size,(mode & 0o100)!=0,digest))
+}
+
+// Inspect the tree explicitly so a link, a device or an unlisted
+// directory cannot disappear from the inventory. Sort names across
+// directories before hashing to keep the receipt independent of the host.
+fn kit_tree(path root, text prefix) -> result<list<text>> {
+    if fs.link_kind(root)?!="directory" { return err("expected directory "+fs.display(root)); }
+    let mut todo = [(root,"",0)];
+    let mut names = list<text>();
+    let mut count = 0;
+    while let some((folder,relative,depth)) = list_pop(todo) {
+        let children = fs.entries(folder)?;
+        if list_len(children)==0 { return err("empty kit directory "+prefix+relative); }
+        for entry in children {
+            count += 1;
+            if count>32768 || depth>64 { return err("kit tree exceeds entry or depth limit"); }
+            let some(base) = fs.file_name(entry.path) else { return err("missing kit file name"); };
+            let name = path_text(base)?;
+            let file = relative+name;
+            if !kit_name(name) && !(prefix=="site/" && file==".nojekyll" && entry.kind=="file") {
+                return err("invalid kit entry below "+fs.display(folder));
+            }
+            if entry.kind=="directory" {
+                push(todo,(entry.path,file+"/",depth+1));
+            } else if entry.kind=="file" {
+                push(names,file);
+            } else { return err("unsupported kit entry "+prefix+file); }
+        }
+    }
+    list_sort(names);
+    ok(names)
+}
+
+// Runtime files and the optional manual are separate inputs. A manual
+// is always supplied explicitly, never through a build-directory link.
+fn kit_snapshot(path root, option<path> manual, bool installed) -> result<Snapshot> {
+    if fs.link_kind(root)?!="directory" { return err("expected developer kit directory"); }
+    let mut names = list<text>();
+    let mut required = kit_roots();
+    if installed {
+        for extra in ["LICENSE","README.md","rustv-kit"] { push(required,extra); }
+        if manual!=none() { push(required,"site"); }
+    }
+    let mut actual = list<text>();
+    for entry in fs.entries(root)? {
+        let some(base) = fs.file_name(entry.path) else { return err("missing file name"); };
+        let name = path_text(base)?;
+        if !installed && name=="site" { continue; }
+        if !list_contains(required,name) { return err("unexpected kit entry "+name); }
+        push(actual,name);
+        if installed && name=="site" {
+            if entry.kind!="directory" { return err("expected local manual directory"); }
+            continue;
+        }
+        if installed && (name=="rustv-kit" || name=="README.md" || name=="LICENSE") {
+            if entry.kind!="file" { return err("expected a regular file: "+name); }
+            continue;
+        }
+        if kit_subtree(name) {
+            let files = kit_tree(entry.path,name+"/")?;
+            if list_len(files)==0 { return err("empty kit directory "+name); }
+            for file in files { push(names,name+"/"+file); }
+        } else if entry.kind=="file" { push(names,name); }
+        else { return err("expected a regular file: "+name); }
+    }
+    for name in required {
+        if !list_contains(actual,name) { return err("missing kit entry "+name); }
+    }
+    list_sort(names);
+    let mut total = 0;
+    let mut files = list<KitItem>();
+    for name in names {
+        let item = kit_item(fs.join(root,name),name)?;
+        total += item.size;
+        if total>2147483648 { return err("kit exceeds 2 GiB"); }
+        push(files,item);
+    }
+    if let some(site) = manual {
+        for name in kit_tree(site,"site/")? {
+            let item = kit_item(fs.join(site,name),"site/"+name)?;
+            total += item.size;
+            if total>2147483648 { return err("kit exceeds 2 GiB"); }
+            push(files,item);
+        }
+    }
+    ok(Snapshot(files,total))
+}
+
+// Encode only relative names and file facts, independent of the install path.
+fn kit_row(KitItem item) -> text {
+    let mode = if item.executable { "x" } else { "-" };
+    item.digest+"\t"+mode+"\t"+int_text(item.size)+"\t"+item.name
+}
+
+// Compare in order so the first missing, additional or changed file
+// produces a useful diagnostic. The receipt supplies no paths to open.
+fn kit_compare(Snapshot snapshot, text receipt) -> result<unit> {
+    let rows = text.lines(receipt);
+    let mut i = 0;
+    for item in snapshot.files {
+        if i>=list_len(rows) || rows[i]!=kit_row(item) {
+            return err("kit differs at "+item.name);
+        }
+        i += 1;
+    }
+    if i!=list_len(rows) { return err("incomplete developer kit"); }
+    ok(())
+}

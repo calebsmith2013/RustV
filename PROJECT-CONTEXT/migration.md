@@ -112,7 +112,7 @@ cross-platform and packaging tests cover a replacement.
 
 The command kit builds fourteen packages from the same native entry points
 with `rustc` and the local runtime. `tools/command-packages.txt` fixes the
-order in `mk/standalone.mk` and `tools/lantern_commands.rv`. The installer
+order in `mk/standalone.mk` and `tools/command_profile.rv`. The installer
 reads no path from the identity file. `local_http`, `sqlite` and
 `sqlite_store` require the module library. `pressure_metrics` uses the
 system adapter on Linux. `temp_space` and `sqlite_store` use the

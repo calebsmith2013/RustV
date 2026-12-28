@@ -438,7 +438,8 @@ def build(repository, test=False, *, profile=None, standalone=None, command_prof
         lantern_package.platform_http_sources(staging / "sources/winhttp", stage=True)
         if standalone is not None:
             # Keep the command profile independent of the hosted SDK and its package manifest.
-            subprocess.run([standalone / "rustv", "run", ROOT / "tools/lantern_commands.rv", "--",
+            subprocess.run([standalone / "rustv", "run", ROOT / "tools/command_profile.rv",
+                            ROOT / "tools/lantern_commands.rv", "--",
                             standalone, BUILD, staging, command_profile], cwd=ROOT, check=True)
             base_version = (staging / "sdk.version").read_text()
         else:

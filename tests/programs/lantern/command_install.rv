@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Use with tools/lantern_commands.rv in the standalone Lantern kit.
+// Use with tools/command_profile.rv and tools/lantern_commands.rv in the standalone Lantern kit.
 use std test;
 
 // Verify the relocation without committing a path from the source SDK.
