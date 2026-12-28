@@ -451,9 +451,8 @@ impl Libraries {
         let mut code = String::from("#![forbid(unsafe_code)]\n");
         let eligible = !module_only && self.native_entry_mode();
         let owns_main = eligible && !self.test_harness;
-        let standalone = eligible && (!self.lantern || visual) && self.packages.is_empty()
-            && self.standalone_imports();
-        let parallel = self.has_spawn || self.lantern || self.standard.iter().any(|name| {
+        let standalone = eligible && (!self.lantern || visual) && self.standalone_imports();
+        let parallel = self.has_spawn || self.lantern || !self.packages.is_empty() || self.standard.iter().any(|name| {
             matches!(name.as_str(), "task" | "parallel" | "stats" | "io" | "fs" | "net" | "http" |
                     "hash" | "desktop" | "document")
         });
@@ -1840,7 +1839,7 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
     })?;
     #[cfg(not(rv_scanner))]
     if !standalone && !native && host.is_none() && lib.join("standalone.modules").is_file() {
-        return Err("this program requires the full RustV SDK. Run make compiler and use build/rustv. The standalone SDK supports local commands and tests without packages or host services.".into());
+        return Err("this program requires the full RustV SDK. Run make compiler and use build/rustv. The standalone SDK supports local commands, tests and installed SDK packages.".into());
     }
     code.push_str(&items);
     code.push_str(&helper);

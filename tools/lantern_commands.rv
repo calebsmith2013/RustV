@@ -7,11 +7,16 @@ use std text;
 // Copy only these published command inputs. A manifest can identify a
 // changed library, but can never supply the path of an additional file.
 fn command_files() -> list<text> {
-    ["stdlib-deps/librustv_sys.rlib", "stdlib-deps/librustv_temp.rlib",
+    let mut names = ["stdlib-deps/librustv_sys.rlib", "stdlib-deps/librustv_temp.rlib",
      "librustv_std.rlib", "librustv_modules.rlib",
      "stdlib-deps/librustv_audio_device.rlib", "librustv_audio.rlib",
      "stdlib-deps/libsnap.rlib", "stdlib-deps/libzstd.rlib",
-     "librustv_parquet.rlib", "standalone.modules"]
+     "librustv_parquet.rlib"];
+    for item in text.lines(embed_text("command-packages.txt")) {
+        push(names,"packages/lib"+item+".rlib");
+    }
+    push(names,"standalone.modules");
+    names
 }
 
 // Match each copied file once. Preserve the compiler identity and make
@@ -50,6 +55,7 @@ fn main() -> result<unit> {
     let toolchain = fs.read_text_bounded(fs.join(build,"toolchain.id"),16384)?;
     let version = fs.read_text_bounded(fs.join(kit,"sdk.version"),65536)?;
     fs.create_dirs(fs.join(stage,"stdlib-deps"))?;
+    fs.create_dirs(fs.join(stage,"packages"))?;
     let mut copies = list<(text,text)>();
     let mut deps = "";
     for name in command_files() {

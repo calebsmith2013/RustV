@@ -2,6 +2,7 @@
 
 Programs that import SDK packages to inspect directories, files and system metrics or to compress data.
 
+- [Standalone SDK](standalone.rv) checks seven packages together. Run `build/standalone-sdk/rustv run tests/programs/packages/standalone.rv` after `make standalone-sdk`. It uses a temporary directory and a single loopback request.
 - [`clock_metrics.rv`](clock_metrics.rv) and the [Linux clock layout check](clock_layout.c)
 - [`directory_reader.rv`](directory_reader.rv)
 - [`file_metadata.rv`](file_metadata.rv)

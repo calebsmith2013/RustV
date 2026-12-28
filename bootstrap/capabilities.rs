@@ -207,22 +207,31 @@ impl Target {
         if let Some(modules) = self.command {
             let module = name.split('.').next().unwrap_or_default();
             let standard = inventory()["std"].contains_key(module);
-            let present = !standard || modules.contains(module);
-            let excluded = include_str!("standalone.api").lines().any(|item| item == name);
             let package = rule.requirement == "package";
+            let present = if package {
+                inventory()["sdk"].contains_key(module) && has_package(module)
+            } else if kind == "feature" && name == "sdk-packages" {
+                inventory()["sdk"].keys().any(|item| has_package(item))
+            } else {
+                !standard || modules.contains(module)
+            };
+            let excluded = include_str!("standalone.api").lines().any(|item| item == name);
             #[cfg(rv_scanner)]
             let allowed = super::scanner::rv_command_access(
                 kind.into(), name.into(), standard, present, excluded, package, self.lantern,
             );
             #[cfg(not(rv_scanner))]
             let allowed = match kind {
-                "feature" => !matches!(name, "cargo" | "host-functions" | "sdk-packages"),
+                "feature" if name == "sdk-packages" => present,
+                "feature" => !matches!(name, "cargo" | "host-functions"),
+                "sdk" | "call" if package => !standard && present && !excluded && !name.starts_with("lantern."),
                 "sdk" => false,
                 "module" if name == "lantern" => !package && self.lantern,
                 "std" | "call" => !package && !excluded && present && (self.lantern || module != "lantern"),
                 _ => !package,
             };
             if !allowed { return "command".into(); }
+            if package { return access(rule, self, true); }
         }
         let installed = match rule.requirement {
             "http" => self.http,

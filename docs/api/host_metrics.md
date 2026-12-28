@@ -1,6 +1,6 @@
 # Read memory and CPU counters
 
-Use `use sdk host_metrics;` in the standard SDK. For a [portable SDK](../portable-sdk.md) add `--package host_metrics` when preparing the kit. A missing measurement returns `none()` for that reading or field.
+Use `use sdk host_metrics;` in the standard SDK or [standalone kit](../toolchain.md#use-packages-in-a-standalone-command). For a [portable SDK](../portable-sdk.md) add `--package host_metrics` when preparing the kit. A missing measurement returns `none()` for that reading or field.
 
 ## Size a worker pool
 

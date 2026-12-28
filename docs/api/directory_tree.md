@@ -1,6 +1,6 @@
 # Traverse a directory tree
 
-Use `use sdk directory_tree;` in a full SDK or a portable SDK built with `--package directory_tree`. Walk nested directories in bounded batches without following symbolic links. The root entry is included at depth zero. The operating system determines traversal order.
+Use `use sdk directory_tree;` in the [standalone kit](../toolchain.md#use-packages-in-a-standalone-command), a full SDK or a portable SDK built with `--package directory_tree`. Walk nested directories in bounded batches without following symbolic links. The root entry is included at depth zero. The operating system determines traversal order.
 
 ## List nested entries
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Link commands with the relocated base kit, then add Parquet and audio."""
+"""Relocate the base kit, then add packages, Parquet and audio."""
 from pathlib import Path
 import json
 import os
@@ -334,6 +334,50 @@ fn test_inactive() { test.expect(is_err(test.advance(10)), "real clock"); }
         source.write_text(imports + " fn main() {}", encoding="utf-8")
         issue = run(compiler, "check", source, status=1)
         assert "full RustV SDK" in issue.stderr, issue
+
+    # Install only the published archives. The JSON catalog and source
+    # checker must track actual files after relocation, including partial
+    # installations and package calls behind aliases.
+    names = (ROOT / "tools/command-packages.txt").read_text().splitlines()
+    assert names == sorted(set(names)) and len(names) == 12
+    published = {p.name for p in (kit / "packages").glob("lib*.rlib")}
+    assert {f"lib{name}.rlib" for name in names} <= published
+
+    def check_packages(installed):
+        entries = json.loads(run(compiler, "capabilities", "--json").stdout)["entries"]
+        rows = {r["name"] for r in entries if r["kind"] == "sdk" and r["installed"]}
+        assert rows == installed, rows
+        feature, = [r for r in entries if r["kind"] == "feature" and r["name"] == "sdk-packages"]
+        assert feature["installed"] == bool(installed)
+        calls = [r for r in entries if r["kind"] == "call" and r["requires"] == "package"]
+        assert {r["name"].split(".")[0] for r in calls if r["installed"]} == installed
+        for row in calls:
+            assert row["installed"] == (row["name"].split(".")[0] in installed), row
+
+    check_packages(set())
+    (sdk / "packages").mkdir()
+    install(["packages/libgzip.rlib"])
+    check_packages({"gzip"})
+    run(compiler, "run", ROOT / "tests/programs/packages/gzip.rv")
+    command = ROOT / "tests/programs/packages/standalone.rv"
+    issue = run(compiler, "check", "--fast", "--for", "installed", command, status=1)
+    assert "standalone SDK" in issue.stderr, issue.stderr
+    install([f"packages/lib{name}.rlib" for name in names if name != "gzip"])
+    check_packages(set(names))
+    for flags in [(), ("--fast", "--for", "installed")]:
+        run(compiler, "check", *flags, command)
+    run(compiler, "build", command, "-o", app)
+    assert run(app).stdout == "Verified directory, gzip, ZIP and HTTP packages\n"
+    metrics = run(compiler, "test", ROOT / "tests/contracts/support.rv",
+                  ROOT / "tests/contracts/stdlib/sdk_metrics.rv", env=dict(isolated, RUSTV_CASES="4"))
+    assert "3 passed" in metrics.stdout, metrics
+    source.write_text('use sdk gzip as pack; fn main() -> result<unit> { '
+                      'let data = await_rust(pack.compress(b"abc", 3))?; ok(()) }', encoding="utf-8")
+    run(compiler, "run", source)
+    for name in ("sqlite", "sqlite_store", "gitbox_storage"):
+        source.write_text(f"use sdk {name}; fn main() {{}}", encoding="utf-8")
+        issue = run(compiler, "check", source, status=1)
+        assert "standalone SDK" in issue.stderr and name in issue.stderr, issue.stderr
 
     # Exercise page I/O before installing the audio target. Empty WAV
     # files exercise the reader without opening a physical audio device.

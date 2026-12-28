@@ -1,6 +1,6 @@
 # Read and write ZIP archives
 
-Import `use sdk zip_writer;` in the standard SDK or a [portable SDK](../portable-sdk.md#select-sdk-packages)
+Import `use sdk zip_writer;` in the [standalone kit](../toolchain.md#use-packages-in-a-standalone-command), the standard SDK or a [portable SDK](../portable-sdk.md#select-sdk-packages)
 prepared with `--package zip_writer`. The package reads and writes archives
 in memory. It never opens the named files.
 

@@ -48,11 +48,47 @@ STANDALONE_LIBS := $(STANDALONE_DEPS)/librustv_sys.rlib $(STANDALONE_DEPS)/libru
 STANDALONE_LIBS += $(STANDALONE_DEPS)/librustv_audio_device.rlib $(STANDALONE)/librustv_audio.rlib \
     $(STANDALONE_DEPS)/libsnap.rlib $(STANDALONE_DEPS)/libzstd.rlib $(STANDALONE)/librustv_parquet.rlib
 
+# First-party packages use the same RustV entry points as the full SDK.
+# Only the listener links the module library. Other packages use the
+# standard runtime and, when needed, RustV's system or temp adapter.
+COMMAND_PACKAGE_NAMES := $(strip $(file <tools/command-packages.txt))
+COMMAND_PACKAGES := $(addprefix $(STANDALONE)/packages/lib,$(addsuffix .rlib,$(COMMAND_PACKAGE_NAMES)))
+$(STANDALONE)/packages:
+	mkdir -p "$@"
+
+$(COMMAND_PACKAGES): $(STANDALONE)/packages/lib%.rlib: build/pkg_%.rs $(STANDALONE)/librustv_std.rlib \
+    mk/standalone.mk build/toolchain.id | $(STANDALONE)/packages
+	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" rustc $(STANDALONE_FLAGS) \
+	    --crate-name $* --extern rustv_std=$(STANDALONE)/librustv_std.rlib \
+	    -L dependency=$(STANDALONE) -L dependency=$(STANDALONE_DEPS) $(PACKAGE_LINK) $<)
+
+$(STANDALONE)/packages/libclock_metrics.rlib: build/clock_state.rs
+$(STANDALONE)/packages/libdirectory_reader.rlib: build/directory_batch.rs build/entry_stamp.rs build/read_prefix.rs
+$(STANDALONE)/packages/libdirectory_tree.rlib: build/host_tree_walk.rs build/tree_walk.rs
+$(STANDALONE)/packages/libfile_metadata.rlib: build/entry_stamp.rs build/file_time.rs
+$(STANDALONE)/packages/libgzip.rlib: build/gzip_memory.rs build/compression.rs
+$(STANDALONE)/packages/libhost_metrics.rlib: build/host_counters.rs build/sample_text.rs build/read_prefix.rs \
+    build/host_metrics_linux.rs build/host_metrics_macos.rs build/host_metrics_observed.rs \
+    build/host_metrics_unsupported.rs build/host_metrics_windows.rs
+$(STANDALONE)/packages/liblocal_http.rlib: private PACKAGE_LINK := --extern rustv_modules=$(STANDALONE)/librustv_modules.rlib
+$(STANDALONE)/packages/liblocal_http.rlib: build/local_listener.rs build/local_page.rs \
+    $(STANDALONE)/librustv_modules.rlib
+$(STANDALONE)/packages/libpressure_metrics.rlib: private PACKAGE_LINK := --extern rustv_sys=$(STANDALONE_DEPS)/librustv_sys.rlib
+$(STANDALONE)/packages/libpressure_metrics.rlib: build/pressure_metrics_linux.rs build/pressure_metrics_scope.rs \
+    build/pressure_scope.rs build/sample_text.rs build/read_prefix.rs $(STANDALONE_DEPS)/librustv_sys.rlib
+$(STANDALONE)/packages/libtemp_space.rlib: private PACKAGE_LINK := --extern rustv_temp=$(STANDALONE_DEPS)/librustv_temp.rlib
+$(STANDALONE)/packages/libtemp_space.rlib: $(STANDALONE_DEPS)/librustv_temp.rlib
+$(STANDALONE)/packages/libvolume_metrics.rlib: build/volume_roots.rs build/volume_metrics_linux.rs \
+    build/volume_metrics_macos.rs build/volume_metrics_windows.rs
+$(STANDALONE)/packages/libwindows_metrics.rlib: build/windows_metrics_sample.rs build/windows_metrics_windows.rs \
+    build/windows_counters.rs
+$(STANDALONE)/packages/libzip_writer.rlib: build/zip_members.rs build/zip_writer.rs build/compression.rs
+
 .PHONY: standalone-sdk standalone-libraries check-standalone-sdk
 standalone-sdk: $(STANDALONE)/rustv $(STANDALONE)/sdk.version
 
 # Cross builds can check the target libraries without installing a host driver.
-standalone-libraries: $(STANDALONE_LIBS) $(STANDALONE)/standalone.modules
+standalone-libraries: $(STANDALONE_LIBS) $(COMMAND_PACKAGES) $(STANDALONE)/standalone.modules
 $(STANDALONE_LIBS): mk/standalone.mk
 
 check-standalone-sdk: standalone-sdk
@@ -130,9 +166,9 @@ $(STANDALONE)/standalone.modules: mk/standalone.mk stdlib/modules/shared_modules
 	@set -eu; out=$$(mktemp "$(@D)/.modules.XXXXXXXX"); trap 'rm -f "$$out"' EXIT; \
 	    printf '%s\n' $(STANDALONE_MODULES) > "$$out"; chmod 644 "$$out"; mv -f "$$out" "$@"
 
-$(STANDALONE)/sdk.version: $(STANDALONE_LIBS) $(STANDALONE)/standalone.modules build/toolchain.id
+$(STANDALONE)/sdk.version: $(STANDALONE_LIBS) $(COMMAND_PACKAGES) $(STANDALONE)/standalone.modules build/toolchain.id tools/command-packages.txt
 	@set -eu; out=$$(mktemp "$(@D)/.version.XXXXXXXX"); trap 'rm -f "$$out"' EXIT; \
-	    (cat build/toolchain.id; sha256sum $(STANDALONE_LIBS) $(STANDALONE)/standalone.modules) > "$$out"; \
+	    (cat build/toolchain.id; sha256sum $(STANDALONE_LIBS) $(COMMAND_PACKAGES) $(STANDALONE)/standalone.modules) > "$$out"; \
 	    chmod 644 "$$out"; mv -f "$$out" "$@"
 
 $(STANDALONE)/rustv: build/rustv1 $(STANDALONE)/sdk.version

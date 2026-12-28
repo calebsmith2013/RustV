@@ -2,7 +2,7 @@
 
 For in-memory data in native and browser programs, [`std compression`](compression.md) provides gzip, raw Snappy and Zstandard. The following SDK interface remains available for existing applications.
 
-Import `use sdk gzip;` with the standard SDK or a [portable SDK](../portable-sdk.md#extend-an-installed-sdk-offline)
+Import `use sdk gzip;` with the [standalone kit](../toolchain.md#use-packages-in-a-standalone-command), the standard SDK or a [portable SDK](../portable-sdk.md#extend-an-installed-sdk-offline)
 prepared with `--package gzip`. Compression and decompression run on the
 SDK's blocking pool. Use `await_rust` for both operations.
 

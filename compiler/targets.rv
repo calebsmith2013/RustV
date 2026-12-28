@@ -27,8 +27,16 @@ fn target_access(text modes, int column, text component, bool graphics, bool lan
 // import. Check the engine before accepting the module or a member.
 fn command_access(text kind, text name, bool standard, bool present, bool excluded,
                   bool package, bool lantern) -> bool {
-    if kind == "feature" { return name != "cargo" && name != "host-functions" && name != "sdk-packages"; }
-    if kind == "sdk" || package { return false; }
+    if kind == "feature" {
+        if name == "sdk-packages" { return present; }
+        return name != "cargo" && name != "host-functions";
+    }
+    // A package call and its import require the same installed library.
+    // Standard module and provider permissions stay independent.
+    if kind == "sdk" || package {
+        return package && !standard && present && !excluded &&
+            (kind == "sdk" || kind == "call") && !utf8.starts_with(name,"lantern.");
+    }
     if kind == "module" && name == "lantern" { return lantern; }
     if kind != "std" && kind != "call" { return true; }
     if excluded || (standard && !present) { return false; }

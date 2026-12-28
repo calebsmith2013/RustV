@@ -398,7 +398,9 @@ still uses the bootstrap toolchain.
 The same compiler accepts `use lantern;` applications and native scenes
 built with `--lantern-host`. Run `make check-lantern-standalone` for the
 device, drawing, input and save tests. The [full development kit](#build-the-development-sdk)
-also provides SDK packages, TLS and live database clients.
+also provides SQLite, TLS and live database clients.
+
+The standalone game kit includes all twelve [command packages](toolchain.md#use-packages-in-a-standalone-command). Try `build/lantern-standalone/rustv run tests/programs/packages/standalone.rv` after moving it. The example reads and compresses a private note, checks the ZIP size and serves its status over loopback.
 
 ### Use a matching checkout
 

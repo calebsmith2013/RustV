@@ -7,7 +7,11 @@
 RustV-SDL and Lantern components in `build/lantern-standalone`.
 `tools/lantern_commands.rv` copies a fixed file list, compares the staged
 checksums with the command build and writes the relative SDK identity.
-Keep that list in sync with `STANDALONE_LIBS` in `mk/standalone.mk`.
+Keep the base list in sync with `STANDALONE_LIBS` in `mk/standalone.mk`.
+Both installers use `tools/command-packages.txt` for the package files.
+Keep their paths out of `sdk-deps.list` because the driver links only
+requested packages. `tests/programs/lantern/sdk_profile.rv` verifies all
+26 files including twelve packages. No host library manifest is needed.
 Use `make check-lantern-standalone` for the installer, device, profile,
 preview, forms and native scene checks. For a separate base check use
 `make check-standalone-sdk`. Its driver must still reject Lantern imports.

@@ -24,14 +24,16 @@ fn test_compiler_program_mode() -> result<unit> {
             test.expect(!native_program(library),"no standalone entry for module checks");
         }
     }
-    // A package requires a full SDK even when Lantern is present. Neither
-    // may override an embedding host, foreign code or a test runner.
+    // An installed package needs workers. It cannot substitute for a
+    // missing Lantern binding, or override an embedding host.
     for option in 0..17 {
         let mut combination = program_options(option);
         combination.packages = true;
         combination.lantern = true;
         let (code,_,small) = native_headers(combination,[],false,false);
-        test.expect(!small,"combined imports need the full kit");
+        test.expect(!small,"missing Lantern binding");
+        let (_,_,visual) = native_headers(combination,[],false,true);
+        test.equal(visual,native_program(combination));
         test.equal(text_contains(code,"parallel::"),option==0 || option==3 || option==8 || option==10);
     }
     trials(|n| {
@@ -51,7 +53,7 @@ fn test_compiler_program_mode() -> result<unit> {
         if visual { text_append(expected,"use rustv_visual as lantern;\n"); }
         else if choice==10 { text_append(expected,"use rustv_lantern as lantern;\n"); }
         test.equal(header,expected);
-        test.equal(standalone,choice==0 || choice==3 || choice==4 || visual);
+        test.equal(standalone,choice==0 || choice==3 || choice==4 || choice==8 || visual);
         test.equal(helper,"");
         ok(())
     })
@@ -200,13 +202,13 @@ fn test_compiler_import_order() -> result<unit> {
                 first = some(helper);
             }
         }
-        // A test runner accepts command-only imports. Other modes in this
-        // range need the full SDK. Always scan for the path helper.
+        // A test runner and an installed package can both use command
+        // imports. Always scan for the path helper.
         let mode = program_options(4+n%6);
         let imports = [partial,adapter,parallel,("process",false)];
         let (code,helper,selected) = native_headers(mode,imports,false,false);
         let expected = if mode.packages { child } else { shared };
-        test.equal((code,selected),(expected,mode.tests));
+        test.equal((code,selected),(expected,mode.tests || mode.packages));
         test.expect(text_contains(helper,"RUSTV_SDK") && text_contains(helper,"RUSTV_BUILD_SDK"),
                     "stopped scanning imports early");
         ok(())

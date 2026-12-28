@@ -32,6 +32,22 @@ The compiler checks target support in `compiler/targets.rv` with a Rust seed in 
 
 ## Native SDK packages
 
+The command kit builds twelve packages from the same native entry points
+with `rustc` and the local runtime. `tools/command-packages.txt` fixes the
+order in `mk/standalone.mk` and `tools/lantern_commands.rv`. The installer
+reads no path from the identity file. Only `local_http` requires the
+module library, `pressure_metrics` uses the system adapter on Linux and
+`temp_space` uses the temporary-file adapter. Keep these dependencies and
+the nested source inputs explicit for incremental and cross-target builds.
+
+An installed package must be in the public catalog and present next to
+the command compiler. Check imports, calls and `sdk-packages` with the
+same file inventory in `bootstrap/capabilities.rs` and `compiler/targets.rv`.
+`compiler/entrypoints.rv` selects workers for package programs. Run
+`make check-standalone-sdk` for the empty, gzip-only and complete kits,
+and `python3 tools/contracts.py compiler.dispatch compiler.entrypoints --stage 2 --from-input 0 --cases 256`
+for target and scheduler decisions.
+
 `tools/sdk_packages.py` discovers packages with `lib.rv` in the workspace.
 `mk/library.mk` and `tools/build_portable_sdk.py` lower those files to
 `pkg_NAME.rs` for `bootstrap/native_package.rs`. The prefix prevents a

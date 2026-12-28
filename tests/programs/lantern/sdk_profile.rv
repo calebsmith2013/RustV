@@ -49,6 +49,13 @@ fn check_libraries(path root, bool command) -> result<int> {
             "librustv_std.rlib","lantern-engine/liblantern_engine.rlib","lantern-engine/librustv_visual.rlib"] {
         if !set_contains(files,required) { return err(f"missing library {required}"); }
     }
+    if command {
+        for package in ["clock_metrics","directory_reader","directory_tree","file_metadata",
+                "gzip","host_metrics","local_http","pressure_metrics","temp_space",
+                "volume_metrics","windows_metrics","zip_writer"] {
+            if !set_contains(files,"packages/lib"+package+".rlib") { return err(f"missing package {package}"); }
+        }
+    }
     if !sdl { return err("missing RustV-SDL library"); }
     ok(count)
 }
@@ -86,7 +93,9 @@ fn main() -> result<unit> {
     check_mobile_sources(root)?;
     let count = check_libraries(root,command)?;
     if command {
-        if count != 14 || fs.entry_exists(fs.join(root,"packages"))? { return err("unexpected command dependencies"); }
+        if count != 26 || fs.entry_exists(fs.join(root,"packages/host-libraries.txt"))? {
+            return err("unexpected command dependencies");
+        }
         let deps = fs.read_text_bounded(fs.join(root,"sdk-deps.list"),65536)?;
         let expected = ["stdlib-deps/librustv_sys.rlib","stdlib-deps/librustv_temp.rlib",
             "stdlib-deps/librustv_audio_device.rlib","stdlib-deps/libsnap.rlib",

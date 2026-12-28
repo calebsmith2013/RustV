@@ -807,7 +807,7 @@ Use the [Lantern Web SDK](lantern-web.md) to compile a game to WebAssembly. `rus
 
 Run `make standalone-sdk` to build commands that only need the RustV
 runtime and its local adapters. Use the same Rust toolchain that built
-the kit. The build uses the Rust importer to translate SDK sources.
+the kit. The build uses the RustV importer to translate SDK sources.
 The finished kit links no third-party Rust crates.
 
 ```sh
@@ -956,9 +956,39 @@ The [test clock](#control-time-in-tests) covers sleeps, retries, group waits
 and channel deadlines. Record and replay with the same kit. Time spent
 waiting for real devices, files and services can vary between runs.
 
-For SDK packages, native extensions and services outside that list,
+For native extensions, live database drivers and services outside that list,
 run `make compiler` and use `build/rustv`. Both kits
 can coexist in the same checkout.
+
+### Use packages in a standalone command
+
+The command and standalone Lantern kits include twelve packages. Import
+them with `use sdk`. The compiler links the packages the program requests.
+The files live under `packages/` next to the compiler. Move that directory
+with the rest of the kit.
+
+| Task | Available packages |
+| --- | --- |
+| Inspect files and walk folders | [file_metadata](api/file_metadata.md), [directory_reader](api/directory_reader.md), [directory_tree](api/directory_tree.md) |
+| Manage temporary files | [temp_space](api/temp_space.md) |
+| Compress data and write archives | [gzip](api/gzip.md), [zip_writer](api/zip_writer.md) |
+| Serve status pages on loopback | [local_http](api/local_http.md) |
+| Read system metrics | [host_metrics](api/host_metrics.md), [clock_metrics](api/clock_metrics.md), [pressure_metrics](api/pressure_metrics.md), [volume_metrics](api/volume_metrics.md), [windows_metrics](api/windows_metrics.md) |
+
+The [example](../tests/programs/packages/standalone.rv) creates a temporary
+note, checks its size and contents, tests a bounded archive and serves a
+single local status request. It cleans up without reading project files.
+
+```sh
+kit=build/standalone-sdk/rustv
+"$kit" capabilities --json local_http.listen
+"$kit" check --fast --for installed tests/programs/packages/standalone.rv
+"$kit" run tests/programs/packages/standalone.rv
+```
+
+A missing library removes its capabilities from the installed profile.
+`--for full` checks the full SDK interface independently. SQLite, SQLite
+storage and Gitbox storage still require additional providers.
 
 ## Requiring precompiled dependencies
 

@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Exercise seven first-party packages from a relocated command SDK.
+// Limit all file access to a new temporary directory and use loopback.
+use sdk temp_space;
+use sdk directory_reader;
+use sdk directory_tree;
+use sdk file_metadata;
+use sdk gzip;
+use sdk zip_writer;
+use sdk local_http;
+use std bytes;
+use std encoding;
+use std fs;
+use std net;
+use std text;
+
+// Check the same private file through metadata, a cursor and a tree walk.
+fn read_note(path root, text body) -> result<bytes> {
+    let note = fs.join(root,"note.txt");
+    if !fs.create_text(note,body)? { return err("temporary file already exists"); }
+    let size = text.byte_len(body);
+    let entry = option_ok_or(await_rust(file_metadata.inspect(note))?,"missing note")?;
+    if entry.kind != "file" || entry.size != size { return err("unexpected file metadata"); }
+    let cursor = await_rust(directory_reader.open(root))?;
+    let names = await_rust(directory_reader.next_paths(cursor,2))?;
+    if names.skipped != 0 || names.paths != [note] { return err("directory contents"); }
+    let tree = await_rust(directory_tree.open(root))?;
+    let batch = await_rust(directory_tree.next(tree,4))?;
+    if batch.skipped != 0 || list_len(batch.entries) != 2 ||
+            batch.entries[1].path != note || batch.entries[1].depth != 1 {
+        return err("tree contents");
+    }
+    if is_ok(await_rust(directory_reader.read_regular(note,size-1))) { return err("file limit"); }
+    let data = await_rust(directory_reader.read_regular(note,size))?;
+    if data.data != encoding.bytes(body) { return err("note changed"); }
+    ok(data.data)
+}
+
+// A bounded download contains one member. A duplicate must fail even
+// when both entries refer to the exact same bytes.
+fn archive_note(bytes note) -> result<int> {
+    let compressed = await_rust(gzip.compress(note,6))?;
+    if await_rust(gzip.decompress(compressed,bytes.len(note)))? != note { return err("gzip content"); }
+    let file = zip_writer.entry("note.txt",note);
+    if is_ok(await_rust(zip_writer.create([file,file],1024))) { return err("duplicate member"); }
+    let archive = await_rust(zip_writer.create([file],1024))?;
+    let size = bytes.len(archive);
+    if size < 22 || size > 1024 || archive[..4] != hex"504b0304" { return err("ZIP header"); }
+    if is_ok(await_rust(zip_writer.create([file],size-1))) { return err("ZIP limit"); }
+    ok(size)
+}
+
+// The package starts its own tasks. This program has no spawn expression.
+// Require a real reply across a socket before shutting down the listener.
+fn local_status(local_http.Listener site, int size) -> result<unit> {
+    let host = f"127.0.0.1:{site.port}";
+    let peer = net.tcp_connect(host,10000)?;
+    defer net.tcp_close(peer);
+    net.tcp_write(peer,encoding.bytes(f"GET /status HTTP/1.1\r\nHost: {host}\r\n\r\n"),10000)?;
+    let request = option_ok_or(await_rust(local_http.next(site,10000))?,"request timed out")?;
+    if request.method != "GET" || request.path != "/status" { return err("unexpected request"); }
+    let status = f"ZIP ready · {size} bytes";
+    let page = local_http.page(200,"text",status)?;
+    local_http.reply(request,page)?;
+    if is_ok(local_http.reply(request,page)) { return err("duplicate reply"); }
+    let mut response = b"";
+    loop {
+        let chunk = option_ok_or(net.tcp_read(peer,4096,10000)?,"response timed out")?;
+        if bytes.len(chunk) == 0 { break; }
+        if bytes.len(response)+bytes.len(chunk) > 8192 { return err("oversized reply"); }
+        response = bytes.concat(response,chunk);
+    }
+    let content = encoding.text(response)?;
+    if !text.starts_with(content,"HTTP/1.1 200 ") || !text.ends_with(content,"\r\n\r\n"+status) {
+        return err("local status reply");
+    }
+    ok(())
+}
+
+// Retain the temporary handle until the last read and stop the service
+// on both success and error.
+fn main() -> result<unit> {
+    let folder = await_rust(temp_space.directory())?;
+    let data = read_note(temp_space.directory_path(folder),"Birch · 雪")?;
+    let size = archive_note(data)?;
+    let site = await_rust(local_http.listen(0))?;
+    let result = local_status(site,size);
+    await_rust(local_http.shutdown(site))?;
+    result?;
+    print("Verified directory, gzip, ZIP and HTTP packages");
+    ok(())
+}

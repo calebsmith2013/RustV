@@ -25,7 +25,10 @@ fn test_command_game_location() -> result<unit> {
 // a hosted library just because it appears in the command version file.
 fn test_command_game_files() {
     let files = command_files();
-    test.equal(list_len(files),10);
+    test.equal(list_len(files),22);
+    test.expect(list_contains(files,"packages/liblocal_http.rlib"),"local server");
+    test.expect(list_contains(files,"packages/libzip_writer.rlib"),"archive writer");
+    test.expect(!list_contains(files,"packages/libsqlite.rlib"),"SQLite needs a provider");
     test.expect(list_contains(files,"standalone.modules"),"capability manifest");
     test.expect(list_contains(files,"librustv_std.rlib"),"runtime");
     test.expect(list_contains(files,"librustv_modules.rlib"),"commands");

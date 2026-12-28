@@ -1,6 +1,6 @@
 # Create temporary files and directories
 
-Import `use sdk temp_space;` in a full SDK or a portable SDK built with `--package temp_space`. Each returned handle owns cleanup. Keep it alive while using its path. RustV attempts to remove the file or directory when the last handle is dropped.
+Import `use sdk temp_space;` in the [standalone kit](../toolchain.md#use-packages-in-a-standalone-command), a full SDK or a portable SDK built with `--package temp_space`. Each returned handle owns cleanup. Keep it alive while using its path. RustV attempts to remove the file or directory when the last handle is dropped.
 
 The system supplies fresh randomness for each name. An existing entry
 causes a retry, up to 128 attempts. Failure to obtain randomness or another

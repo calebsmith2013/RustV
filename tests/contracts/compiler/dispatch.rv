@@ -579,7 +579,7 @@ fn test_compiler_crate_limits() -> result<unit> {
 }
 
 fn test_command_capabilities() -> result<unit> {
-    for name in ["cargo", "host-functions", "sdk-packages"] {
+    for name in ["cargo", "host-functions"] {
         test.expect(!command_access("feature",name,false,true,false,false,false),"host-only feature");
     }
     test.expect(command_access("feature","spawn",false,true,false,false,false),"ordinary tasks");
@@ -603,7 +603,7 @@ fn test_command_capabilities() -> result<unit> {
         let name = "mod" + int_text(n);
         let engine = (n&16)!=0;
         let feature = ["cargo","host-functions","sdk-packages"][n%3];
-        test.expect(!command_access("feature",feature,false,true,false,false,engine),"standalone feature");
+        test.equal(command_access("feature",feature,false,available,false,false,engine),feature=="sdk-packages" && available);
         test.expect(command_access("feature",feature+"-"+name,false,true,false,false,engine),"whole feature name");
         test.expect(!command_access("sdk",name,false,true,false,false,engine),"SDK package");
         test.equal(command_access("module","lantern",false,true,false,package,engine),engine && !package);
@@ -612,10 +612,13 @@ fn test_command_capabilities() -> result<unit> {
                        "Use the full RustV SDK. Run make compiler and use build/rustv.";
         test.equal(target_problem(n%6,false,"call",name,"command"),some(expected));
         let ok = !package && !excluded && (!module || available);
-        test.equal(command_access("call",name+".value",module,available,excluded,package,false),ok);
+        let installed = package && available && !excluded && !module;
+        test.equal(command_access("feature","sdk-packages",false,available,false,false,false),available);
+        test.equal(command_access("sdk",name,module,available,excluded,package,false),installed);
+        test.equal(command_access("call",name+".value",module,available,excluded,package,false),ok || installed);
         test.equal(command_access("std",name,module,available,excluded,package,false),ok);
         test.equal(command_access("call","lantern."+name,module,available,excluded,package,true),ok);
-        test.equal(command_access("call",name+".value",module,available,excluded,package,true),ok);
+        test.equal(command_access("call",name+".value",module,available,excluded,package,true),ok || installed);
         test.expect(!command_access("call","lantern."+name,module,available,excluded,package,false),"lantern field");
         test.expect(command_access("call","lantern_"+name+".value",false,true,false,false,false),"exact prefix");
         ok(())

@@ -38,6 +38,7 @@ check-lantern-standalone: LANTERN_BINDING_TESTS := --test
 check-lantern-standalone: compiler-lantern-standalone
 	build/lantern-standalone/rustv run tests/programs/lantern/sdk_profile.rv -- build/lantern-standalone standalone
 	build/lantern-standalone/rustv test tools/lantern_commands.rv tests/programs/lantern/command_install.rv
+	build/lantern-standalone/rustv run tests/programs/packages/standalone.rv
 	@set -eu; store=$$(mktemp -d); trap 'rm -rf "$$store"' EXIT; \
 	    unset RUSTV_LANTERN_REPLAY RUSTV_LANTERN_PREVIEW_FILE RUSTV_LANTERN_RECORD; \
 	    RUSTV_STORAGE_DIR="$$store" RUSTV_DESK_TEST="$$store" build/lantern-standalone/rustv test \
