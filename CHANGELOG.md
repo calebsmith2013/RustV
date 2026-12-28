@@ -503,6 +503,7 @@
 
 ### Fixed
 
+- The Linux [SDK engine checks](tests/stages/engine_calls.py) reuse the private tool directory created by the display fixture. `make check-standard` can reach document conversion and screenshot tests again.
 - Native and portable SDK source generation now includes the system SQLite declarations alongside the driver. The standalone kit uses these declarations when linking SQLite.
 - [SDK coverage](docs/contract-tests.md#measure-bundled-sdk-packages) can rebuild native adapters in an isolated test run. SDK reports distinguish `json.parse` and `glb.parse` in the same source file and retain the receiver names of nested methods. Test Lab records changes to the RustV adapter generator and its bootstrap shim.
 

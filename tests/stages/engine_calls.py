@@ -18,7 +18,6 @@ def exercise(work, app):
     usr = sdk / "engines/usr"
     install(sdk)
     tools = usr / "bin"
-    tools.mkdir()
     inventory = usr / "share/rustv-engine-packages.tsv"
     inventory.parent.mkdir()
     inventory.write_bytes(b"demo\t1\n")

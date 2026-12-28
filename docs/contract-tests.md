@@ -1283,6 +1283,10 @@ arguments. Any single replay runs all three modes. The fixture checks
 the command, exchanges events and sends a fixed capture payload.
 It never opens a display device.
 
+On Linux, `python3 tests/stages/engine_calls.py` checks each compiler
+stage against a temporary SDK. It checks a missing converter, output
+limits, timeouts and whether a failed screenshot leaves the old file intact.
+
 The [desktop tests](../tests/contracts/stdlib/desktop_input.rv) use
 in-memory replacements for the clipboard and notification services. They
 check the exact text passed on, host errors, NUL characters, blank titles

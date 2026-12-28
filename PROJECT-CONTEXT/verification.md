@@ -4687,6 +4687,11 @@ four public calls against a missing converter pack. The
 ZIP signatures at offset zero, a 120,000 ms timeout ceiling and the
 separate length check for MOBI and AZW.
 
+Run `python3 tests/stages/engine_calls.py` on Linux after building all
+three stages. `tools/contract_engines.py` creates `engines/usr/bin`
+with a display stub. Reuse that directory when adding converter stubs so
+the initial probe can still check the missing document tools.
+
 Run `python3 tools/contracts.py stdlib.desktop --stage 2 --cases 128 --seed 934100 --sdk-coverage`
 for the six public display calls. On Linux `tools/contract_engines.py`
 installs a private loader for the runner. Keep the device paths as
