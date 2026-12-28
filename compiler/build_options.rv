@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+struct BuildPrefix(int consumed, bool optimized, bool sdk_only, bool locked);
+struct InputMode(bool native, bool synchronous, bool host_declarations);
+
+// The resolver still needs --locked. Return it separately so the driver
+// can keep a single copy next to the source list, even after -O.
+fn build_prefix(int count, bool buffered, fn(int) -> text word) -> BuildPrefix {
+    let mut used = 0;
+    let mut optimized = false;
+    let mut sdk = buffered;
+    let mut locked = false;
+    while used<count {
+        let flag = word(used);
+        if flag=="--locked" && !locked {
+            locked = true;
+        } else if (flag=="--optimize" || flag=="-O") && !optimized {
+            optimized = true;
+        } else if flag=="--sdk-only" && !sdk {
+            sdk = true;
+        } else {
+            break;
+        }
+        used+=1;
+    }
+    BuildPrefix(used,optimized,sdk,locked)
+}
+
+// Validate the expanded command line. The host supplies only words that
+// begin with a hyphen. The output path can itself look like an option.
+fn input_mode(text command, int count, bool slices, bool host,
+              fn(int) -> text flag) -> option<InputMode> {
+    if count<4 || flag(count-2)!="-o" { return none::<InputMode>(); }
+    for i in 1..count-2 {
+        let name = flag(i);
+        if name=="--sdk-only" || name=="--optimize" || name=="-O" {
+            return none::<InputMode>();
+        }
+    }
+    let native = slices || command=="build-lib" || command=="emit-header";
+    let sync = host || command=="emit-sync";
+    if !native && command!="build" && command!="check" &&
+       command!="emit-sync" && command!="emit-module" {
+        return none::<InputMode>();
+    }
+    some(InputMode(native,native || sync,!native && (sync || command=="emit-module")))
+}

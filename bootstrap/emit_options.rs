@@ -119,3 +119,83 @@ pub(super) fn take(args: &mut Vec<OsString>) -> Result<Options> {
         sdk_module, source_map, for_cargo, inline, slices, export_runtime, runtime_owner,
     })
 }
+
+#[derive(Debug, PartialEq)]
+pub(super) struct Mode {
+    pub native: bool,
+    pub synchronous: bool,
+    pub host_declarations: bool,
+}
+
+// Editor snapshots never execute a project's Cargo scripts. Pass this
+// initial --sdk-only state through, even when there is no build prefix.
+pub(super) fn take_build(args: &mut Vec<OsString>, buffered: bool) -> (bool, bool) {
+    if !args.first().is_some_and(|arg| arg == "build") {
+        return (false, buffered);
+    }
+    #[cfg(rv_scanner)]
+    {
+        let prefix = super::scanner::rv_build_prefix((args.len() - 1) as u64, buffered,
+            |i| args[i as usize + 1].to_str().unwrap_or_default().to_owned());
+        // Keep the final consumed slot for the resolver's --locked.
+        args.drain(1..1 + prefix.p_consumed as usize - usize::from(prefix.p_locked));
+        if prefix.p_locked {
+            args[1] = "--locked".into();
+        }
+        (prefix.p_optimized, prefix.p_sdk_only)
+    }
+    #[cfg(not(rv_scanner))]
+    {
+        let (mut optimize, mut sdk_only) = (false, buffered);
+        let mut locked = false;
+        while let Some(flag) = args.get(1).and_then(|arg| arg.to_str()) {
+            match flag {
+                "--locked" if !locked => locked = true,
+                "-O" | "--optimize" if !optimize => optimize = true,
+                "--sdk-only" if !sdk_only => sdk_only = true,
+                _ => break,
+            }
+            args.remove(1);
+        }
+        if locked {
+            args.insert(1, "--locked".into());
+        }
+        (optimize, sdk_only)
+    }
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn input_mode(args: &[OsString], slices: bool, host: bool) -> Option<Mode> {
+    let command = args.first().and_then(|s| s.to_str()).unwrap_or_default();
+    let mode = super::scanner::rv_input_mode(command.into(), args.len() as u64, slices, host, |i| {
+        let arg = &args[i as usize];
+        if arg.as_encoded_bytes().starts_with(b"-") {
+            arg.to_str().unwrap_or_default().to_owned()
+        } else {
+            String::new()
+        }
+    })?;
+    Some(Mode {
+        native: mode.p_native,
+        synchronous: mode.p_synchronous,
+        host_declarations: mode.p_host_declarations,
+    })
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn input_mode(args: &[OsString], slices: bool, host: bool) -> Option<Mode> {
+    let application = args.first().is_some_and(|arg| arg == "build" || arg == "check");
+    let native = slices || args.first().is_some_and(|arg| arg == "build-lib" || arg == "emit-header");
+    if args.len() < 4
+        || args[args.len() - 2] != "-o"
+        || args[1..args.len() - 2].iter().any(|arg| arg == "--sdk-only" || arg == "--optimize" || arg == "-O")
+        || !(native || application || args[0] == "emit-sync" || args[0] == "emit-module")
+    {
+        return None;
+    }
+    Some(Mode {
+        native,
+        synchronous: native || host || args[0] == "emit-sync",
+        host_declarations: !native && (host || args[0] == "emit-module" || args[0] == "emit-sync"),
+    })
+}

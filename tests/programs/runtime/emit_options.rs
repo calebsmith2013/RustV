@@ -63,6 +63,55 @@ fn preserve_os_strings() {
     let raw = OsString::from_vec(vec![b'f', 255, b'.', b'r', b'v']);
     for (mode, flag) in [("emit-sync", "--inline"), ("emit-sync", "--use-runtime"),
                          ("emit-module", "--sdk-module"), ("build", "--sdk-only")] {
+        compare_build(&[mode.into(), flag.into(), raw.clone(), "-o".into(), raw.clone()]);
         compare(&[mode.into(), flag.into(), raw.clone(), "-o".into(), raw.clone()]);
+    }
+}
+
+fn compare_build(args: &[OsString]) {
+    let mode = args.first().and_then(|s| s.to_str()).unwrap_or_default();
+    for buffered in [false, true] {
+        let mut expected = args.to_vec();
+        let flags = emit_options::take_build(&mut expected, buffered);
+        let mut rest = args.to_vec();
+        if mode == "build" {
+            let prefix = scanner::rv_build_prefix((args.len() - 1) as u64, buffered,
+                |i| args[i as usize + 1].to_str().unwrap_or_default().to_owned());
+            assert_eq!(flags, (prefix.p_optimized, prefix.p_sdk_only), "{args:?}");
+            rest.drain(1..1 + prefix.p_consumed as usize - usize::from(prefix.p_locked));
+            if prefix.p_locked {
+                rest[1] = "--locked".into();
+            }
+        } else {
+            assert_eq!(flags, (false, buffered));
+        }
+        assert_eq!(expected, rest, "{args:?}");
+        for (slices, host) in [(false, false), (mode == "emit-sync", mode == "build")] {
+            let shape = scanner::rv_input_mode(mode.into(), rest.len() as u64, slices, host,
+                |i| rest[i as usize].to_str().unwrap_or_default().to_owned())
+                .map(|m| emit_options::Mode {
+                    native: m.p_native, synchronous: m.p_synchronous, host_declarations: m.p_host_declarations,
+                });
+            assert_eq!(emit_options::input_mode(&expected, slices, host), shape, "{rest:?}");
+        }
+    }
+}
+
+#[test]
+fn compare_build_inputs() {
+    let words = ["--locked", "-O", "--optimize", "--sdk-only", "a.rv", "-o", "", "--other"];
+    compare_build(&[]);
+    for mode in ["build", "check", "build-lib", "emit-header", "emit-sync", "emit-module", "unknown"] {
+        compare_build(&[mode.into()]);
+        for a in words {
+            compare_build(&[mode.into(), a.into()]);
+            for b in words {
+                compare_build(&[mode.into(), a.into(), b.into()]);
+                for c in words {
+                    compare_build(&[mode.into(), a.into(), b.into(), c.into()]);
+                    compare_build(&[mode.into(), a.into(), b.into(), c.into(), "main.rv".into(), "-o".into(), a.into()]);
+                }
+            }
+        }
     }
 }

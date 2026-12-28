@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_build_prefix() -> result<unit> {
+    let empty = build_prefix(0,true,|i| {
+        test.expect(false,"empty build prefix accessed");
+        ""
+    });
+    test.equal((empty.consumed,empty.sdk_only),(0,true));
+    trials(|n| {
+        let opt = if n%2==0 { "-O" } else { "--optimize" };
+        let order = [[opt,"--locked","--sdk-only"],[opt,"--sdk-only","--locked"],
+                     ["--locked",opt,"--sdk-only"],["--locked","--sdk-only",opt],
+                     ["--sdk-only",opt,"--locked"],["--sdk-only","--locked",opt]];
+        let args = order[n/2%6];
+        let plan = build_prefix(5,false,|i| {
+            test.expect(i<=3,"read past the first source");
+            if i<3 { args[i] } else { "a.rv" }
+        });
+        test.equal(plan.consumed,3);
+        test.expect(plan.optimized && plan.locked && plan.sdk_only,"lost build flag");
+        let duplicate = build_prefix(3,false,|i| if i==0 { opt } else { "-O" });
+        test.equal(duplicate.consumed,1);
+        let editor = build_prefix(3,true,|i| args[i]);
+        test.equal(args[editor.consumed],"--sdk-only");
+        test.expect(editor.sdk_only,"disabled editor isolation");
+        ok(())
+    })
+}
+
+fn test_build_modes() -> result<unit> {
+    for size in 0..4 {
+        test.expect(is_none(input_mode("build",size,false,false,|i| {
+            test.expect(false,"inspected a short argument list");
+            "-o"
+        })),"accepted incomplete build");
+    }
+    trials(|n| {
+        let commands = ["build","check","build-lib","emit-header","emit-sync","emit-module"];
+        let mode = commands[n%6];
+        let slices = mode=="emit-sync" && (n/6)%2==1;
+        let host = mode=="build" && (n/6)%2==1;
+        let files = 1+n/12%21;
+        let some(plan) = input_mode(mode,files+3,slices,host,|i| {
+            test.expect(i>0 && i<=files+1,"inspected an output file or command");
+            if i==files+1 { "-o" } else { "" }
+        }) else { return err("valid source list rejected"); };
+        let abi = mode=="build-lib" || mode=="emit-header" || slices;
+        test.equal(plan.native,abi);
+        test.equal(plan.synchronous,abi || mode=="emit-sync" || host);
+        test.equal(plan.host_declarations,host || mode=="emit-module" || (mode=="emit-sync" && !slices));
+        let misplaced = ["-O","--optimize","--sdk-only"][n/6%3];
+        let offset = 1+n%files;
+        test.expect(is_none(input_mode(mode,files+3,slices,host,|i| {
+            if i==files+1 { "-o" } else if i==offset { misplaced } else { "" }
+        })),"accepted misplaced flag");
+        test.expect(is_none(input_mode(mode,4,slices,host,|i| "--output")),"accepted missing -o");
+        test.expect(is_none(input_mode("other",4,false,false,|i| "-o")),"accepted unknown command");
+        ok(())
+    })
+}

@@ -1465,23 +1465,7 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         None
     };
     let application = checking || args.first().is_some_and(|arg| arg == "build");
-    // Editor snapshots never execute a project's Cargo scripts.
-    let (mut optimize, mut sdk_only) = (false, buffers.is_some());
-    if args.first().is_some_and(|arg| arg == "build") {
-        let mut locked = false;
-        while let Some(flag) = args.get(1).and_then(|arg| arg.to_str()) {
-            match flag {
-                "--locked" if !locked => locked = true,
-                "-O" | "--optimize" if !optimize => optimize = true,
-                "--sdk-only" if !sdk_only => sdk_only = true,
-                _ => break,
-            }
-            args.remove(1);
-        }
-        if locked {
-            args.insert(1, "--locked".into());
-        }
-    }
+    let (optimize, sdk_only) = emit_options::take_build(&mut args, buffers.is_some());
     #[cfg(not(target_arch = "wasm32"))]
     if args.first().is_some_and(|a| a == "build")
         && args.get(1).is_some_and(|a| a == "--native-host" || a == "--lantern-host" || a == "--sdl-host")
@@ -1535,17 +1519,14 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
     let emit_options::Options {
         sdk_module, source_map, for_cargo, inline, slices, export_runtime, runtime_owner,
     } = emit_options::take(&mut args)?;
-    let native = slices || args.first().is_some_and(|arg| arg == "build-lib" || arg == "emit-header");
-    if args.len() < 4
-        || args[args.len() - 2] != "-o"
-        || args[1..args.len() - 2].iter().any(|arg| arg == "--sdk-only" || arg == "--optimize" || arg == "-O")
-        || !(native || application || args[0] == "emit-sync" || args[0] == "emit-module")
-    {
+    let Some(emit_options::Mode { native, synchronous, host_declarations }) =
+        emit_options::input_mode(&args, slices, host.is_some())
+    else {
         return Err(
             "usage: rustv1 build [--sdk-only] [-O|--optimize] [--lantern-host HOST.rv|DIRECTORY|HOST.rs [--test]] SOURCE.rv|SOURCE.rs [SOURCE ...] -o OUTPUT | build --native-host|--sdl-host|--lantern-host FILE.rv|DIRECTORY [--test] -o OUTPUT | check [--lib] PROJECT | run [-O] SOURCE... [-- ARG...] | preview [--frame N] SOURCE... -o IMAGE.png | new --lantern DIRECTORY | emit-module SOURCE.rv [SOURCE ...] -o OUTPUT | emit-sync [--inline|--slices|--export-runtime|--use-root-runtime|--use-runtime PATH]|emit-header|build-lib SOURCE.rv [SOURCE ...] -o OUTPUT"
                 .into(),
         );
-    }
+    };
     let input = Path::new(&args[1]);
     let output = Path::new(args.last().unwrap());
     #[cfg(not(target_arch = "wasm32"))]
@@ -1561,7 +1542,6 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         }
         check_output(file, output)?;
     }
-    let synchronous = native || host.is_some() || args[0] == "emit-sync";
     let mut libraries = Libraries {
         ownership: buffers.map(|b| &b.ownership).or_else(|| harness.as_ref().map(|h| &h.ownership))
             .cloned().unwrap_or_default(),
@@ -1577,7 +1557,7 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         },
         for_cargo,
         abi: native.then(|| abi::Interface::new(slices)),
-        host_declarations: !native && (host.is_some() || args[0] == "emit-module" || args[0] == "emit-sync"),
+        host_declarations,
         ..Default::default()
     };
     #[cfg(not(target_arch = "wasm32"))]

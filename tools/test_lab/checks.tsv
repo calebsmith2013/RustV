@@ -2098,3 +2098,5 @@ Integrity	stdlib.modbus_gateway	test_gateway_fragments	modbus.gateway_step modbu
 Input	compiler.emit_plan	test_emit_mode_flags	compiler._emit_bit compiler.emit_plan	Stop at the first source file and preserve duplicate option diagnostics
 Integrity	compiler.emit_plan	test_emit_runtime_paths	compiler._runtime_owner compiler.emit_plan	Check path components, sharing conflicts and runtime import operands
 Input	compiler.emit_plan	test_sdk_module_labels	compiler._module_label compiler.emit_plan	Restrict SDK module labels to the existing ASCII alphabet
+Input	compiler.build_options	test_build_prefix	compiler.build_prefix	Preserve locked builds, optimization flags and editor isolation
+Input	compiler.build_options	test_build_modes	compiler.input_mode	Validate source and output arguments and select ABI, host and synchronous modes
