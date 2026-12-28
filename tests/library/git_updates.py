@@ -30,6 +30,25 @@ def exercise(app, work):
         git(folder, "commit", "-qm", name)
         return git(folder, "rev-parse", "HEAD")
 
+    # Probe config before opening the repository. The installed engine
+    # may only support SHA-1. Include files still use its config reader.
+    alternate = work / "repo format"
+    config = alternate / ".git/config"
+    config.parent.mkdir(parents=True)
+    def storage_format():
+        return subprocess.check_output([app, "format"], cwd=alternate, text=True,
+                                       env=env, timeout=30).strip()
+
+    assert storage_format() == "classic"
+    config.write_bytes(b'[core]\r\n\tbare = false\r\n[remote "origin"]\r\n\turl = "a;#b"\r\n'
+                       b'[Extensions]\r\n\tobjectFormat = "SHA256" ; object IDs\r\n')
+    assert storage_format() == "sha256"
+    config.write_text("[extensions]\nobjectFormat = sha1\n", encoding="utf-8")
+    assert storage_format() == "classic"
+    (config.parent / "fmt").write_text("[extensions]\nobjectFormat = sha256\n", encoding="utf-8")
+    config.write_text("[include]\npath = fmt\n", encoding="utf-8")
+    assert storage_format() == "sha256"
+
     # Resolve linked checkouts from both the primary and a linked root.
     # A stale sibling must never hide the remaining valid registrations.
     group = work / "checkouts"

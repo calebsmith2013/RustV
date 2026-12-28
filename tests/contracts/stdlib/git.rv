@@ -3074,3 +3074,59 @@ fn test_git_configured_tracking() -> result<unit> {
         ok(())
     })
 }
+
+
+fn test_git_config_lexing() -> result<unit> {
+    trials(|n| {
+        let name = "Feature/"+int_text(n)+"é";
+        let row = "[Branch \""+name+"\"]  # branch";
+        test.equal(_config_section(row,0),some("branch."+name));
+        test.equal(_config_section("[Branch.BugFix]",0),some("branch.bugfix"));
+        test.equal(_config_section("[remote \"a\\\"b\\\\c\"]",0),some("remote.a\"b\\c"));
+        test.equal(_config_space("\t  x",0),3);
+        test.expect(_config_letter(90) && !_config_letter(48),"wrong key alphabet");
+        test.expect(_config_end(";comment",0) && _config_end("",0),"unexpected config content");
+        test.equal(_config_pair("objectFormat \t= sha256 # trailing",0),some(("objectformat","sha256")));
+        test.equal(_config_pair("prop-1 ; flag",0),some(("prop-1","")));
+        test.equal(_config_value("before \"quoted ; # \" after  ;comment",0),some("before quoted ; #  after"));
+        test.equal(_config_value("\"a\\nb\\tc\\\"d\\\\e\"#comment",0),some("a\nb\tc\"d\\e"));
+        test.equal(_config_value("\"a\\\\\" # b",0),none::<text>());
+        test.equal(_config_value("\\b",0),text.from_codepoint(8));
+        test.equal(_config_value("a\" b \"c",0),some("a b c"));
+        for unsupported in ["[","[]","[x] extra","[x y ]","[remote \"bad]","[a?b]","[include]",
+                             "[includeIf \"onbranch:main\"]","[x \"abc\\t\"]","[x \"a\""] {
+            test.equal(_config_section(unsupported,0),none::<text>());
+        }
+        for unsupported in ["key with text","1key=x","a=\\","a=\\q","a=\"open"] {
+            test.equal(_config_pair(unsupported,0),none::<(text,text)>());
+        }
+        ok(())
+    })
+}
+
+fn test_git_config_file() -> result<unit> {
+    trials(|n| {
+        let name = "Release-"+int_text(n);
+        let source = "[core]\r\n\tbare\r\n[branch \""+name+"\"]\r\nmerge=refs/heads/"+name+"\r\n"+
+                     "[extensions]\n objectFORMAT=sha1\n ; note\n\n[EXTENSIONS]\n objectFormat=\"sha256\" # ok";
+        let data = bytes.concat(hex"efbbbf",encoding.bytes(source));
+        test.equal(_file_setting(data,"extensions.objectformat"),ok(some("sha256")));
+        test.equal(_file_setting(data,"branch."+name+".merge"),ok(some("refs/heads/"+name)));
+        test.equal(_file_setting(data,"core.bare"),ok(some("")));
+        test.equal(_file_setting(data,"core.filemode"),ok(none::<text>()));
+        test.equal(_file_setting(b"","extensions.objectformat"),ok(none::<text>()));
+        for invalid in [b"[include]\npath=another",b"[core]\nkey=bad\\",b"[bad",b"[x]\nkey=\0",hex"ff",b"value\ra=b"] {
+            let broken = bytes.join([data,b"\n",invalid],b"");
+            test.expect(is_err(_file_setting(broken,"extensions.objectformat")),"accepted partial config");
+        }
+        test.expect(is_err(_file_setting(b"bare","bare")),"accepted a missing section");
+        if n==0 {
+            let cap = encoding.bytes(text.repeat("#",65536));
+            test.equal(_file_setting(cap,"a.b"),ok(none::<text>()));
+            test.expect(is_err(_file_setting(bytes.concat(cap,b"x"),"a.b")),"accepted a long line");
+            let big = bytes.join([for i in 0..16 { cap }],b"\n");
+            test.expect(is_err(_file_setting(big,"a.b")),"accepted a large config");
+        }
+        ok(())
+    })
+}

@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read bounded, self-contained Git configuration files. Includes,
+// continued lines and unfamiliar syntax need the full config provider.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+// Keep the syntax ASCII while allowing arbitrary Unicode in values.
+fn _config_letter(int c) -> bool {
+    (c>=65 && c<=90) || (c>=97 && c<=122)
+}
+
+// Do not fold other Unicode whitespace into Git's separators.
+fn _config_space(text row, mut int at) -> int {
+    while at<utf8.byte_len(row) {
+        let c = text_byte_at(row,at);
+        if c!=32 && c!=9 { break; }
+        at+=1;
+    }
+    at
+}
+
+// A comment starts outside a quoted value. The ordinary section parser
+// uses the same rule after its closing bracket.
+fn _config_end(text row, int at) -> bool {
+    if at==utf8.byte_len(row) { return true; }
+    let c = text_byte_at(row,at);
+    c==35 || c==59
+}
+
+// Quoted subsections preserve case. Fold the old dotted syntax just
+// like the base section. Never guess which included files apply.
+fn _config_section(text row, int begin) -> option<text> {
+    let size = utf8.byte_len(row);
+    let mut pos = begin+1;
+    let start = pos;
+    while pos<size {
+        let c = text_byte_at(row,pos);
+        if !_config_letter(c) && (c<48 || c>57) && c!=45 && c!=46 { break; }
+        pos+=1;
+    }
+    if pos==start || pos==size { return none(); }
+    let mut name = utf8.ascii_lower(row[start..pos]);
+    let base = text_split(name,".")[0];
+    if base=="include" || base=="includeif" { return none(); }
+    if text_byte_at(row,pos)!=93 {
+        pos=_config_space(row,pos);
+        if pos==size || text_byte_at(row,pos)!=34 { return none(); }
+        pos+=1;
+        let mut field = pos;
+        let mut pieces = list<text>();
+        while pos<size && text_byte_at(row,pos)!=34 {
+            if text_byte_at(row,pos)==92 {
+                push(pieces,row[field..pos]);
+                pos+=1;
+                if pos==size { return none(); }
+                let escape = text_byte_at(row,pos);
+                if escape!=34 && escape!=92 { return none(); }
+                field=pos;
+            }
+            pos+=1;
+        }
+        if pos==size { return none(); }
+        push(pieces,row[field..pos]);
+        name+="."+text_join(pieces,"");
+        pos+=1;
+        if pos==size || text_byte_at(row,pos)!=93 { return none(); }
+    }
+    if !_config_end(row,_config_space(row,pos+1)) { return none(); }
+    some(name)
+}
+
+// Keep spaces inside quotes and between value fragments, dropping only
+// the final unquoted padding and comment. Preserve an explicit empty value.
+fn _config_value(text row, int begin) -> option<text> {
+    let size = utf8.byte_len(row);
+    let mut pos = begin;
+    let mut start = pos;
+    let mut end = pos;
+    let mut quoted = false;
+    let mut pieces = list<text>();
+    while pos<size {
+        let c = text_byte_at(row,pos);
+        if c==11 || c==12 { return none(); }
+        if !quoted && (c==35 || c==59) { break; }
+        if c==34 || c==92 {
+            push(pieces,row[start..pos]);
+            if c==34 {
+                // Some providers keep a following comment when a quoted
+                // value ends with an escaped backslash. Defer this case.
+                if pos>begin && text_byte_at(row,pos-1)==92 { return none(); }
+                quoted=!quoted;
+            } else {
+                pos+=1;
+                if pos==size { return none(); }
+                let escaped = match text_byte_at(row,pos) {
+                    34 { "\"" }
+                    92 { "\\" }
+                    110 { "\n" }
+                    116 { "\t" }
+                    98 { utf8.from_codepoint(8)? }
+                    _ { return none(); }
+                };
+                push(pieces,escaped);
+            }
+            start=pos+1;
+            end=start;
+        } else if quoted || (c!=32 && c!=9) {
+            end=pos+1;
+        }
+        pos+=1;
+    }
+    if quoted { return none(); }
+    push(pieces,row[start..end]);
+    some(text_join(pieces,""))
+}
+
+// A bare boolean key has the empty string representation when read as
+// text. Reject any other text between the key and the equals sign.
+fn _config_pair(text row, int start) -> option<(text,text)> {
+    if !_config_letter(text_byte_at(row,start)) { return none(); }
+    let size = utf8.byte_len(row);
+    let mut pos = start+1;
+    while pos<size {
+        let c = text_byte_at(row,pos);
+        if !_config_letter(c) && (c<48 || c>57) && c!=45 { break; }
+        pos+=1;
+    }
+    let key = utf8.ascii_lower(row[start..pos]);
+    let at = _config_space(row,pos);
+    if _config_end(row,at) { return some((key,"")); }
+    if text_byte_at(row,at)!=61 { return none(); }
+    some((key,_config_value(row,_config_space(row,at+1))?))
+}
+
+// Match a canonical setting in file order. Validate later rows too so
+// a malformed tail cannot turn an incomplete answer into a success.
+fn _file_setting(bytes image, text wanted) -> result<option<text>> {
+    if buf.len(image)>1048576 { return err("large Git configuration"); }
+    let source = encoding.text(option_unwrap_or(buf.strip_prefix(image,hex"efbbbf"),image))?;
+    if text_contains(source,"\0") { return err("binary Git configuration"); }
+    let mut section = "";
+    let mut value = none::<text>();
+    for line in utf8.iter_lines(source) {
+        if utf8.byte_len(line)>65536 || text_contains(line,"\r") { return err("unsupported config line"); }
+        let start = _config_space(line,0);
+        if _config_end(line,start) { continue; }
+        if text_byte_at(line,start)==91 {
+            let some(name) = _config_section(line,start) else { return err("unsupported config section"); };
+            section=name;
+            continue;
+        }
+        if section=="" { return err("missing config section"); }
+        let some((key,item)) = _config_pair(line,start) else { return err("unsupported config value"); };
+        if section+"."+key==wanted { value=some(item); }
+    }
+    ok(value)
+}

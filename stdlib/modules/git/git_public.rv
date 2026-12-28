@@ -152,6 +152,13 @@ pub fn rv_sha256_checkout(PathBuf path) -> TaskFuture<result<bool, text>> {
     Box::pin(worker(move || {
         let config = path.join(".git/config");
         super::rustv::rv_sha256_checkout(config.is_file(), || {
+            // Use the file reader even if this engine cannot open the
+            // repository's object format. Includes need provider context.
+            if let ok(some(raw)) = super::driver::ref_file(path.join(".git"), "config", 1048576) {
+                if let ok(value) = rustv::rv__file_setting(raw, "extensions.objectformat".into()) {
+                    return ok(value);
+                }
+            }
             let cfg = super::driver::Config::open(&config).map_err(|e| e.to_string())?;
             ok(cfg.get_string("extensions.objectformat").ok())
         })

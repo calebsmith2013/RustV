@@ -6,8 +6,11 @@ use std text;
 
 fn main() -> result<unit> {
     let argv = args();
-    let repo = git.open(path("."))?;
     let mode = path_text(argv[0])?;
+    if mode == "format" {
+        return io.write_line(if git.sha256_checkout(path("."))? { "sha256" } else { "classic" });
+    }
+    let repo = git.open(path("."))?;
     let address = path_text(argv[1])?;
     if mode == "mirror" { return git.mirror(repo,address); }
     if mode == "worktrees" {

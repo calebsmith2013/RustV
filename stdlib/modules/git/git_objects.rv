@@ -44,7 +44,7 @@ pub(super) enum Stored<'r> {
 
 // Never traverse a link on the direct path. The provider retains its
 // diagnostics and alternate storage policies when a read is unsupported.
-fn ref_file(mut PathBuf path, &str name, int limit) -> result<option<Arc<[u8]>>, text> {
+pub(super) fn ref_file(mut PathBuf path, &str name, int limit) -> result<option<Arc<[u8]>>, text> {
     for part in Path::new(name).components() {
         if !matches!(part, std::path::Component::Normal(_)) {
             return err("invalid reference component".into());
