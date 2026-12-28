@@ -258,20 +258,59 @@ fn test_lab_check_verification() -> result<unit> {
     let mut run = plan;
     run.passed = some(true);
     run.results = some(map["first" => single, "pair" => both]);
-    test.equal(compiler_trial_calls(run),ok(3));
+    test.equal(case_trial_calls(run),ok(3));
     let mut sample = single;
     sample.trial_hits = some([]);
     let mut partial = run;
     partial.results = some(map["first" => sample, "pair" => both]);
-    test.equal(compiler_trial_calls(partial),
+    test.equal(case_trial_calls(partial),
                err("No trial hit for compiler.a in compiler.demo/first at demo.rv:1"));
     sample.inputs = some(0);
     partial.results = some(map["first" => sample, "pair" => both]);
-    test.equal(compiler_trial_calls(partial),err("No input trials for compiler.demo/first"));
+    test.equal(case_trial_calls(partial),err("No input trials for compiler.demo/first"));
     sample = both;
     sample.trial_hits = none();
     partial.results = some(map["first" => single, "pair" => sample]);
-    test.equal(compiler_trial_calls(partial),err("Missing trial hits for compiler.demo/pair"));
+    test.equal(case_trial_calls(partial),err("Missing trial hits for compiler.demo/pair"));
+    // A private helper has no exported site. Its input count still matters.
+    let mut local = Suite("language.demo", "local.rv", ["local"], [], none(), none(), none(),
+                          some(["local"]), some(map["local" => list<CaseSite>()]), none());
+    let mut index = catalog;
+    index.suites = [plan,local];
+    index.boundary_inputs = some(["0","1"]);
+    let mut measured = index;
+    measured.seconds = some(1.0f64);
+    measured.suites = [run];
+    test.expect(is_err(verify_inputs(index,measured,false)), "missing required suite");
+    test.equal(verify_inputs(index,measured,true),
+               ok("Input trials  1 suite, 2 cases, 6 inputs, 3 references reached"));
+    measured.suites = [run,run];
+    test.expect(is_err(verify_inputs(index,measured,true)), "duplicate suite");
+    let mut quiet = Check(true, none(), "", some([]), some(3), some([]), none());
+    local.passed = some(true);
+    local.results = some(map["local" => quiet]);
+    measured.suites = [local,run];
+    test.equal(verify_inputs(index,measured,false),
+               ok("Input trials  2 suites, 3 cases, 9 inputs, 3 references reached"));
+    quiet.inputs = some(2);
+    local.results = some(map["local" => quiet]);
+    measured.suites = [local,run];
+    test.expect(is_err(verify_inputs(index,measured,true)), "short input sequence");
+    quiet.inputs = some(0);
+    local.properties = some([]);
+    local.results = some(map["local" => quiet]);
+    index.suites = [plan,local];
+    sample = both;
+    sample.trial_hits = some([]);
+    partial.results = some(map["first" => single, "pair" => sample]);
+    measured.suites = [local,partial];
+    let err(gaps) = verify_inputs(index,measured,false) else { return err("missing input gaps"); };
+    test.expect(text_contains(gaps,"No input trials for language.demo/local") &&
+                text_contains(gaps,"No trial hit for compiler.a in compiler.demo/pair at demo.rv:2") &&
+                text_contains(gaps,"No trial hit for compiler.b in compiler.demo/pair at demo.rv:3"),
+                "fixed case and all missed sites");
+    measured.source_id = none();
+    test.equal(verify_inputs(index,measured,true),err("A report for the current source is required."));
     let mut shown = catalog;
     shown.seconds = some(1.0f64);
     shown.suites = [run];

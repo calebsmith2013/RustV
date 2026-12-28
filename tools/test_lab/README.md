@@ -47,6 +47,11 @@ function without a review fails verification. See the
 [command guide](../../docs/contract-tests.md#verify-reviewed-checks)
 for running and saving a suitable report.
 
+Run `build/contracts/test-lab --verify-inputs [--focused] REPORT.json`
+to [check every test case](../../docs/contract-tests.md#verify-every-test-case)
+for an input sequence and every referenced function for a hit during
+that test’s trials. Use `--focused` for selected suites.
+
 Run `build/contracts/test-lab --verify-compiler REPORT.json` for a
 [measured compiler run](../../docs/contract-tests.md#verify-compiler-trials).
 Choose **Review trial gaps** in the report to see which lines and

@@ -325,6 +325,26 @@ def verify_review_command(work, original):
                 case: dict(passed=True, inputs=3, hits=names, trial_hits=names.copy(), detail="")
                 for case, names in cases[suite["name"]].items()
             }
+        def inputs(*flags, selected=suites, error=None):
+            report.write_text(json.dumps(dict(catalog, suites=selected)), encoding="utf-8")
+            result = subprocess.run([LAB, "--verify-inputs", *flags, report], cwd=work,
+                                    capture_output=True, text=True, timeout=45)
+            if error:
+                assert result.returncode and error in result.stderr, result
+            else:
+                checked = sum(len(s["cases"]) for s in selected)
+                reached = sum(len(sites) for s in selected for sites in s["references"].values())
+                assert result.returncode == 0, result
+                assert f"{checked} cases, {3 * checked} inputs, {reached} references reached" in result.stdout
+            assert (page.read_bytes() if page.exists() else None) == before
+
+        inputs()
+        inputs("--focused", selected=suites[:1])
+        inputs(selected=suites[:1], error="suite selection")
+        inputs("--unknown", error="Usage")
+        missing = subprocess.run([LAB, "--verify-inputs", "--focused"], cwd=work,
+                                 capture_output=True, text=True, timeout=45)
+        assert missing.returncode and "Usage" in missing.stderr, missing
         count = len(compiler_names)
         # An area review can be complete while an outcome ran only in
         # a fixed example. The focused compiler gate must name the gap.
@@ -351,6 +371,7 @@ def verify_review_command(work, original):
                 assert f"{calls} references reached during their trials" in result.stdout
                 row = next(s for s in selected if s["name"] == subject)["results"][extra]
                 row["trial_hits"] = []
+                inputs("--focused", selected=selected, error=f"No trial hit for {target} in {subject}/{extra}")
                 report.write_text(json.dumps(dict(catalog, coverage=coverage)), encoding="utf-8")
                 denied = subprocess.run([LAB, "--verify-compiler", report], cwd=work,
                                         capture_output=True, text=True, timeout=45)

@@ -621,6 +621,30 @@ Use `--verify-suites` as well to check which tests made the calls
 promised by the reviewed assertions. Neither command replaces the
 release check.
 
+### Verify every test case
+
+To find fixed examples and functions reached only during setup, save
+a measured run and check it against the same checkout.
+
+```sh
+python3 tools/contracts.py stdlib.watch_queue stdlib.watch_snapshot --stage 2 \
+    --cases 256 --sdk-coverage --timeout 1800 --report build/contracts/watch.json
+build/contracts/test-lab --verify-inputs --focused build/contracts/watch.json
+```
+
+Use `--focused` for a selection. Omit it to require every suite in the
+catalog. Test Lab checks the source, suite plans, results and input
+counts. Each test must run at least one complete input sequence. Each
+named function it references, including calls through test helpers,
+must appear in that test’s trial hits. The count is per test and
+function. A private helper test can run inputs without referencing a
+public function.
+
+A failed check lists the test names and the source lines of missed
+calls. Open the report in Test Lab and choose **Case gaps** to review
+them. This checks the inputs recorded in the report. A replay covers
+one input. Use a full run for release verification.
+
 ### Verify compiler trials
 
 To check the compiler while working on a single stage, run the whole

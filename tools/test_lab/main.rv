@@ -104,6 +104,14 @@ fn main() -> result<unit> {
         print(review_progress(area, catalog, report, manifest)?);
         return ok(());
     }
+    if count >= 1 && argv[0] == path("--verify-inputs") {
+        let focused = count >= 2 && argv[1] == path("--focused");
+        if count != (if focused { 3 } else { 2 }) {
+            return err("Usage: test-lab --verify-inputs [--focused] REPORT.json");
+        }
+        print(verify_inputs(catalog,read_report(argv[count-1])?,focused)?);
+        return ok(());
+    }
     if count == 2 && argv[0] == path("--verify-compiler") {
         print(verify_compiler(catalog,read_report(argv[1])?,manifest)?);
         return ok(());
@@ -184,7 +192,7 @@ fn main() -> result<unit> {
     if count > 0 && argv[0] == path("--open") {
         history = open_history(argv[1..])?;
     } else if count > 0 {
-        return err("Usage: test-lab [--open REPORT.json... | --export-catalog | --export REPORT.json [--baseline PRIOR.json] | --export-stages [--focused] DIRECTORY REPORT.json REPORT.json REPORT.json | --verify-coverage AREA FUNCTION... REPORT.json | --verify-domains REPORT.json | --verify-suites SUITE... REPORT.json | --suites-for AREA... | --verify-checks AREA... REPORT.json | --verify-catalog | --verify-compiler REPORT.json | --verify-full REPORT.json [REPORT.json REPORT.json] | --verify-release REPORT.json [REPORT.json REPORT.json] | --verify-stage-calls [--focused] REPORT.json REPORT.json REPORT.json | --review-progress AREA [REPORT.json]]");
+        return err("Usage: test-lab [--open REPORT.json... | --export-catalog | --export REPORT.json [--baseline PRIOR.json] | --export-stages [--focused] DIRECTORY REPORT.json REPORT.json REPORT.json | --verify-coverage AREA FUNCTION... REPORT.json | --verify-domains REPORT.json | --verify-suites SUITE... REPORT.json | --suites-for AREA... | --verify-checks AREA... REPORT.json | --verify-catalog | --verify-inputs [--focused] REPORT.json | --verify-compiler REPORT.json | --verify-full REPORT.json [REPORT.json REPORT.json] | --verify-release REPORT.json [REPORT.json REPORT.json] | --verify-stage-calls [--focused] REPORT.json REPORT.json REPORT.json | --review-progress AREA [REPORT.json]]");
     } else if let ok(last) = read_report(path("build/contracts/last.json")) {
         push(history,last);
     }

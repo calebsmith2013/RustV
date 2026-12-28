@@ -456,22 +456,58 @@ fn verify_suites(list<text> selected, Report catalog, Report report, text manife
 // suite_input_counts has already matched the plan and checked sequence
 // lengths. A reviewed hit elsewhere cannot stand in for a case's own
 // references, including calls made through a shared test helper.
-fn compiler_trial_calls(Suite run) -> result<int> {
-    let some(rows) = run.results else { return err("Missing compiler results for "+run.name); };
-    let some(links) = run.references else { return err("Missing compiler references for "+run.name); };
+fn inspect_trial_calls(Suite run) -> result<(int,list<text>)> {
+    let some(rows) = run.results else { return err("Missing results for "+run.name); };
+    let some(links) = run.references else { return err("Missing references for "+run.name); };
     let mut total = 0;
+    let mut gaps = list<text>();
     for name in run.cases {
         let label = run.name+"/"+name;
         let some(row) = map_get(rows,name) else { return err("Missing result for "+label); };
-        if option_unwrap_or(row.inputs,0)==0 { return err("No input trials for "+label); }
         let some(sites) = map_get(links,name) else { return err("Missing references for "+label); };
-        let some(hits) = row.trial_hits else { return err("Missing trial hits for "+label); };
-        for site in missed_case_sites(sites,hits) {
-            return err(f"No trial hit for {site.name} in {label} at {run.source}:{site.line}");
+        if option_unwrap_or(row.inputs,0)==0 {
+            push(gaps,"No input trials for "+label);
+            continue;
         }
-        total += list_len(sites);
+        let some(hits) = row.trial_hits else {
+            push(gaps,"Missing trial hits for "+label);
+            continue;
+        };
+        let missed = missed_case_sites(sites,hits);
+        for site in missed {
+            push(gaps,f"No trial hit for {site.name} in {label} at {run.source}:{site.line}");
+        }
+        total += list_len(sites)-list_len(missed);
     }
+    ok((total,gaps))
+}
+
+fn case_trial_calls(Suite run) -> result<int> {
+    let (total,gaps) = inspect_trial_calls(run)?;
+    if list_len(gaps)>0 { return err(gaps[0]); }
     ok(total)
+}
+
+// A focused run may omit suites but must exercise every case in each
+// selected suite. A case with no public references still needs inputs.
+fn verify_inputs(Report catalog, Report report, bool focused) -> result<text> {
+    let expected = if focused { list<Suite>() } else { catalog.suites };
+    let (plan,counts) = measured_selection(catalog,report,expected)?;
+    let mut inputs = 0;
+    for count in counts { inputs += count; }
+    let mut calls = 0;
+    let mut issues = list<text>();
+    for run in report.suites {
+        let (total,gaps) = inspect_trial_calls(run)?;
+        calls += total;
+        list_extend(issues,gaps);
+    }
+    let scope = suite_count_label(list_len(plan));
+    let cases = list_len(counts);
+    let summary = f"Input trials  {scope}, {cases} cases, {inputs} inputs, {calls} references reached";
+    if list_len(issues)==0 { return ok(summary); }
+    let gaps = list_len(issues);
+    err(summary+f", {gaps} gaps\n"+text_join(issues,"\n"))
 }
 
 // Check every compiler case, including those without a manifest row.
@@ -491,7 +527,7 @@ fn verify_compiler(Report catalog, Report report, text manifest) -> result<text>
         if !text.starts_with(plan.name,"compiler.") { continue; }
         let some(run) = map_get(runs,plan.name) else { return err("Missing suite " + plan.name); };
         suite_input_counts(plan,run,width)?;
-        calls += compiler_trial_calls(run)?;
+        calls += case_trial_calls(run)?;
         cases += list_len(run.cases);
         checked += 1;
     }

@@ -3613,6 +3613,15 @@ the same temporary file, never a previous `last.json`. Reproduce with
 A source edit during the run can invalidate this check even when the
 snapshot itself passed.
 
+Use `build/contracts/test-lab --verify-inputs --focused REPORT.json` for a
+measured selection. Omit `--focused` to require every suite. Run
+`make check-contracts` after changing `inspect_trial_calls`. It checks
+every case after `measured_selection` validates the plan and counts.
+A test of private helpers may have zero named sites. It still needs a
+measured input sequence. Keep this stricter diagnostic separate from
+`--verify-full`, which permits fixed examples and checks coverage across
+tests. The compiler check shares the same per-case comparison.
+
 Use `build/contracts/test-lab --verify-compiler build/contracts/compiler-only.json`
 after `python3 tools/contracts.py compiler --stage 2 --measure-stdlib --timeout 1200 --report build/contracts/compiler-only.json`.
 In `tools/test_lab/verify.rv`, check the suite plans as well as the
