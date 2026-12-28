@@ -4601,6 +4601,12 @@ features enabled. Do not infer this choice from an old library in
 Use `python3 tests/library/tls_client.py` for the fragmented TLS exchange
 and its independent 15 second deadline.
 
+Run `python3 tools/contracts.py stdlib.net stdlib.https --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+`net_upgrade_probe` checks the entire exchange on both the original
+listener and a replacement. A poll of an empty or closed listener
+alone skips the upgrade. Keep the timed wait on the first UDP input,
+including a replay, and the immediate poll on every input.
+
 Run `python3 tools/contracts.py stdlib.net --stage 2 --cases 128`.
 Pair each generated port with both a literal IPv4 address and that address
 followed by a NUL and decimal suffix. The literal takes the RustV fast path.

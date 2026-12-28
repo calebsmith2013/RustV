@@ -2791,6 +2791,13 @@ a length field or the payload. The peer must still receive a reply. A retry
 using the other read mode must recover the original bytes and leave the next
 frame intact, even after a receive limit one byte too small.
 
+Run `python3 tools/contracts.py stdlib.net stdlib.https --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Input 0 exercises a complete WebSocket upgrade, a text message and
+a close frame on loopback. A timed UDP read and an immediate poll
+must both return no data before an empty datagram arrives. In
+`test_https_mutual`, compare inputs 0, 2 and 4 for an absent, stale
+and matching client identity after replacement.
+
 Run `python3 tools/contracts.py stdlib.net --stage 2 --cases 256 --seed 1643137 --timeout 1200`
 to repeat the loopback exchanges. The port reuse check closes aliases,
 binds the original address again and verifies that the old handles remain

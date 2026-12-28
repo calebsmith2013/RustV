@@ -10,6 +10,28 @@ use std task;
 
 const SOCKET_MS = 10000;
 
+// An empty or closed listener never reaches the upgrade parser.
+// Check the same listener with a completed loopback exchange.
+fn net_upgrade_probe(net.Listener room, int n) -> result<unit> {
+    let jobs = task.group();
+    defer task.cancel_group(jobs);
+    task.submit(jobs,room,|listener| -> result<text> {
+        let some(socket) = net.ws_accept(listener,SOCKET_MS)? else { return err("upgrade timeout"); };
+        let some(first) = net.ws_receive(socket,SOCKET_MS)? else { return err("missing text"); };
+        test.equal(first.kind,"text");
+        let some(last) = net.ws_receive(socket,SOCKET_MS)? else { return err("missing close"); };
+        test.equal(last.kind,"close");
+        ok(first.text)
+    });
+    let label = "local " + int_text(n);
+    let link = net.ws_connect(f"ws://{room.address}/check/{n}",SOCKET_MS)?;
+    net.ws_text(link,label,SOCKET_MS)?;
+    net.ws_close(link,SOCKET_MS)?;
+    let some(done) = task.next(jobs)? else { return err("missing upgrade result"); };
+    test.equal(done?,label);
+    ok(())
+}
+
 fn test_net_addresses() -> result<unit> {
     for value in ["127.0.0.1", "127.0.0.1:65536", "[::1%]:0", "[127.0.0.1]:0", "[::1]:-1"] {
         test.expect(is_err(net.tcp_listen(value)), "expected numeric TCP address");
@@ -21,25 +43,26 @@ fn test_net_addresses() -> result<unit> {
     test.equal(net.resolve("2001:0db8:0:0:0:0:0:7", 42, 0)?, ["[2001:db8::7]:42"]);
     test.equal(net.resolve("::ffff:7f00:1", 0, 0)?, ["[::ffff:127.0.0.1]:0"]);
     test.expect(is_err(net.resolve("bad\0name", 80, SOCKET_MS)), "invalid system name");
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    test.expect(is_none(net.tcp_accept(room, 5)?), "empty TCP listener");
-    test.expect(is_none(net.ws_accept(room, 5)?), "empty WebSocket listener");
-    test.expect(is_err(net.tcp_connect("127.0.0.1:0", SOCKET_MS)), "invalid peer");
-    test.expect(is_err(net.tcp_connect("bad\0name:80", SOCKET_MS)), "invalid host");
-    let client = net.tcp_connect(room.address, SOCKET_MS)?;
-    let some(server) = net.tcp_accept(room, SOCKET_MS)? else { return err("accept"); };
-    test.equal(client.peer, room.address);
-    test.equal(server.peer, client.address);
-    net.listener_close(room);
-    test.expect(is_err(net.tcp_accept(room, SOCKET_MS)), "closed listener");
-    let err(bad) = net.tcp_read_detailed(server, 0, SOCKET_MS) else { return err("accepted zero"); };
-    test.equal(error.kind(bad), some("invalid_input"));
-    test.expect(is_err(net.tcp_read(server, ~0, SOCKET_MS)), "wrapped read size");
-    net.tcp_close(client);
-    net.tcp_close(server);
-    let err(done) = net.tcp_read_detailed(server, 1, SOCKET_MS) else { return err("closed read"); };
-    test.equal(error.kind(done), some("closed"));
     trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        if n%32==0 { net_upgrade_probe(room,n)?; }
+        test.expect(is_none(net.tcp_accept(room, if n==0 { 5 } else { 0 })?), "empty TCP listener");
+        test.expect(is_none(net.ws_accept(room, if n==0 { 5 } else { 0 })?), "empty WebSocket listener");
+        test.expect(is_err(net.tcp_connect("127.0.0.1:0", SOCKET_MS)), "invalid peer");
+        test.expect(is_err(net.tcp_connect("bad\0name:80", SOCKET_MS)), "invalid host");
+        let client = net.tcp_connect(room.address, SOCKET_MS)?;
+        let some(server) = net.tcp_accept(room, SOCKET_MS)? else { return err("accept"); };
+        test.equal(client.peer, room.address);
+        test.equal(server.peer, client.address);
+        net.listener_close(room);
+        test.expect(is_err(net.tcp_accept(room, SOCKET_MS)), "closed listener");
+        let err(bad) = net.tcp_read_detailed(server, 0, SOCKET_MS) else { return err("accepted zero"); };
+        test.equal(error.kind(bad), some("invalid_input"));
+        test.expect(is_err(net.tcp_read(server, ~0, SOCKET_MS)), "wrapped read size");
+        net.tcp_close(client);
+        net.tcp_close(server);
+        let err(done) = net.tcp_read_detailed(server, 1, SOCKET_MS) else { return err("closed read"); };
+        test.equal(error.kind(done), some("closed"));
         let port = n%65536;
         let overflow = if n==MAX_INT { n } else { 65536+port };
         let host = if n%2==0 { "127.0.0.1" } else { "[::1]" };
@@ -65,11 +88,11 @@ fn test_net_addresses() -> result<unit> {
 }
 
 fn test_net_tcp_frames() -> result<unit> {
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    let ok(client) = net.tcp_connect_detailed(room.address, SOCKET_MS) else { return err("connect"); };
-    let some(server) = net.tcp_accept(room, SOCKET_MS)? else { return err("accept"); };
-    net.listener_close(room);
-    let checked = trials(|n| {
+    trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let ok(client) = net.tcp_connect_detailed(room.address, SOCKET_MS) else { return err("connect"); };
+        let some(server) = net.tcp_accept(room, SOCKET_MS)? else { return err("accept"); };
+        net.listener_close(room);
         let length = n % 513;
         let payload = sample_bytes(n, length);
         net.tcp_send_frame(client, payload, SOCKET_MS)?;
@@ -82,37 +105,38 @@ fn test_net_tcp_frames() -> result<unit> {
         net.tcp_write(server, bytes.concat(header, payload), SOCKET_MS)?;
         test.equal(net.tcp_read_exact(client, 4, SOCKET_MS)?, some(header));
         test.equal(net.tcp_read_exact(client, length, SOCKET_MS)?, some(payload));
+        net.tcp_finish(client, SOCKET_MS)?;
+        test.equal(net.tcp_read(server, 1, SOCKET_MS)?, some(b""));
+        net.tcp_close(client);
+        net.tcp_close(server);
         ok(())
-    });
-    checked?;
-    net.tcp_finish(client, SOCKET_MS)?;
-    test.equal(net.tcp_read(server, 1, SOCKET_MS)?, some(b""));
-    net.tcp_close(client);
-    net.tcp_close(server);
-    ok(())
+    })
 }
 
 fn test_net_datagrams() -> result<unit> {
-    let left = net.udp_bind("127.0.0.1:0")?;
-    let right = net.udp_bind("127.0.0.1:0")?;
-    test.expect(!is_some(net.udp_receive(right, 5)?), "empty inbox timed out");
-    net.udp_send(left, right.address, b"", SOCKET_MS)?;
-    let some(empty) = net.udp_receive(right, SOCKET_MS)? else { return err("lost empty packet"); };
-    test.equal(empty.peer, left.address);
-    test.equal(empty.data, b"");
-    let checked = trials(|n| {
+    let first_input = trial_inputs()?[0];
+    trials(|n| {
+        let left = net.udp_bind("127.0.0.1:0")?;
+        let right = net.udp_bind("127.0.0.1:0")?;
+        // Test an actual wait as well as an immediate poll, even on replay.
+        if n==first_input {
+            test.expect(is_none(net.udp_receive(right,125)?),"unexpected datagram during wait");
+        }
+        test.expect(is_none(net.udp_receive(right,0)?),"unexpected datagram during poll");
+        net.udp_send(left, right.address, b"", SOCKET_MS)?;
+        let some(empty) = net.udp_receive(right, SOCKET_MS)? else { return err("lost empty packet"); };
+        test.equal(empty.peer, left.address);
+        test.equal(empty.data, b"");
         let payload = sample_bytes(n, n % 257);
         net.udp_send(left, right.address, payload, SOCKET_MS)?;
         let some(packet) = net.udp_receive(right, SOCKET_MS)? else { return err("lost datagram"); };
         test.equal(packet.peer, left.address);
         test.equal(packet.data, payload);
+        net.udp_close(left);
+        net.udp_close(right);
+        test.expect(is_err(net.udp_receive(right, SOCKET_MS)), "closed UDP handle");
         ok(())
-    });
-    net.udp_close(left);
-    net.udp_close(right);
-    checked?;
-    test.expect(is_err(net.udp_receive(right, SOCKET_MS)), "closed UDP handle");
-    ok(())
+    })
 }
 
 fn test_net_ports_and_half_close() -> result<unit> {
@@ -120,6 +144,7 @@ fn test_net_ports_and_half_close() -> result<unit> {
     let udp = net.udp_bind("127.0.0.1:0")?;
     net.udp_close(udp);
     trials(|n| {
+        net.udp_close(udp);
         let port = n & 65535;
         let out = if n==MAX_INT { n } else { 65536 + port };
         test.equal(net.resolve("127.0.0.1",port,SOCKET_MS)?,[f"127.0.0.1:{port}"]);
@@ -202,6 +227,7 @@ fn test_net_last_reference() -> result<unit> {
         test.equal((replacement.address,replacement.port),(copy.address,copy.port));
         let err(old) = net.ws_accept(copy,0) else { return err("revived listener"); };
         test.equal(old,"socket closed");
+        if n%32==0 { net_upgrade_probe(replacement,n)?; }
         net.listener_close(replacement);
 
         let udp = net.udp_bind("127.0.0.1:0")?;
@@ -298,8 +324,9 @@ fn test_net_pending_close() -> result<unit> {
 // Every failed upgrade consumes the old plaintext handle. Test invalid
 // settings and a buffered frame without opening an external connection.
 fn test_net_start_tls() -> result<unit> {
-    let listener = net.tcp_listen("127.0.0.1:0")?;
     trials(|n| {
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        defer net.listener_close(listener);
         let stream = net.tcp_connect(listener.address,SOCKET_MS)?;
         let other = stream;
         let server = option_ok_or(net.tcp_accept(listener,SOCKET_MS)?,"missing client")?;
@@ -326,20 +353,18 @@ fn test_net_start_tls() -> result<unit> {
         test.equal(net.tcp_read(server,1,SOCKET_MS)?,some(b""));
         net.tcp_close(server);
         ok(())
-    })?;
-    net.listener_close(listener);
-    ok(())
+    })
 }
 
 // Abandon one read with a partial header or body. The other direction
 // must remain usable, and a retry with a different limit or read mode
 // must recover the original bytes without consuming the next frame.
 fn test_net_split_retry() -> result<unit> {
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    let client = net.tcp_connect(room.address,SOCKET_MS)?;
-    let some(server) = net.tcp_accept(room,SOCKET_MS)? else { return err("accept"); };
-    net.listener_close(room);
-    let checked = trials(|n| {
+    trials(|n| {
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        let client = net.tcp_connect(room.address,SOCKET_MS)?;
+        let some(server) = net.tcp_accept(room,SOCKET_MS)? else { return err("accept"); };
+        net.listener_close(room);
         let size = 1+draw(n,1)%512;
         let payload = sample_bytes(n,size);
         let prefix = option_ok_or(bytes.from_octets([0,0,size>>8,size&255]),"prefix")?;
@@ -369,9 +394,8 @@ fn test_net_split_retry() -> result<unit> {
             test.equal(net.tcp_receive_frame(server,size,SOCKET_MS)?,some(payload));
         }
         test.equal(net.tcp_receive_frame(server,2,SOCKET_MS)?,some(hex"a55a"));
+        net.tcp_close(client);
+        net.tcp_close(server);
         ok(())
-    });
-    net.tcp_close(client);
-    net.tcp_close(server);
-    checked
+    })
 }

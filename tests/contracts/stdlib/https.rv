@@ -142,8 +142,8 @@ fn test_https_identity_limits() -> result<unit> {
 // The second receives a complete TLS response with no plaintext fallback.
 fn test_https_workers() -> result<unit> {
     let item = https_identity("a")?;
-    let identity = net.server_tls([item.leaf],item.key)?;
     trials(|n| {
+        let identity = net.server_tls([item.leaf],item.key)?;
         let listener = net.tcp_listen("127.0.0.1:0")?;
         defer net.listener_close(listener);
         let limits = protocol.Limits(2,128,HTTPS_WAIT,HTTPS_WAIT,60000);
@@ -184,8 +184,8 @@ fn test_https_workers() -> result<unit> {
 // bytes, and a custom rejection must complete without starting a sink.
 fn test_https_uploads() -> result<unit> {
     let item = https_identity("a")?;
-    let identity = net.server_tls([item.leaf],item.key)?;
     trials(|n| {
+        let identity = net.server_tls([item.leaf],item.key)?;
         let listener = net.tcp_listen("127.0.0.1:0")?;
         defer net.listener_close(listener);
         let limits = protocol.Limits(1,65536,HTTPS_WAIT,HTTPS_WAIT,60000);
@@ -244,11 +244,11 @@ fn test_https_uploads() -> result<unit> {
 // An invalid or expired TLS deadline must still retire the accepted slot.
 // No alias can continue in plaintext. Never contact a non-loopback address.
 fn test_https_deadlines() -> result<unit> {
-    let item = https_identity("a")?;
-    let identity = net.server_tls([item.leaf],item.key)?;
-    let listener = net.tcp_listen("127.0.0.1:0")?;
-    defer net.listener_close(listener);
     trials(|n| {
+        let item = https_identity(if n%2==0 { "a" } else { "b" })?;
+        let identity = net.server_tls([item.leaf],item.key)?;
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        defer net.listener_close(listener);
         let silent = net.tcp_connect(listener.address,HTTPS_WAIT)?;
         let peer = option_ok_or(net.tcp_accept(listener,HTTPS_WAIT)?,"missing peer")?;
         let wait = match n%3 { 0 { 0 } 1 { 300001 } _ { 2 } };
@@ -374,6 +374,13 @@ fn test_https_mutual() -> result<unit> {
         let active = if n%2 == 0 { first } else { second };
         let valid = if n%2 == 0 { before } else { after };
         let stale = if n%2 == 0 { after } else { before };
+        test.expect(net.client_matches(valid,"127.0.0.1",some(active.root)),"active binding rejected");
+        test.expect(!net.client_matches(stale,"127.0.0.1",some(active.root)),"stale binding revived");
+        if n%32==0 {
+            let fresh = net.server_mtls([active.leaf],active.key,client.root)?;
+            let trusted = net.client_tls("127.0.0.1",some(active.root),[client.leaf],client.key)?;
+            mutual_exchange(fresh,active.root,some(trusted),true)?;
+        }
         net.replace_tls(server,[active.leaf],active.key)?;
         let current = match (n/2)%3 { 0 { none() } 1 { some(stale) } _ { some(valid) } };
         mutual_exchange(server,active.root,current,(n/2)%3 == 2)
@@ -383,12 +390,12 @@ fn test_https_mutual() -> result<unit> {
 // An invalid deadline must consume every alias without sending a
 // ClientHello. A silent peer also forces a bounded handshake timeout.
 fn test_https_client_deadlines() -> result<unit> {
-    let server = https_identity("a")?;
-    let client = client_fixture("b")?;
-    let identity = net.client_tls("127.0.0.1",some(server.root),[client.leaf],client.key)?;
-    let listener = net.tcp_listen("127.0.0.1:0")?;
-    defer net.listener_close(listener);
     trials(|n| {
+        let server = https_identity(if n%2==0 { "a" } else { "b" })?;
+        let client = client_fixture(if n%2==0 { "b" } else { "a" })?;
+        let identity = net.client_tls("127.0.0.1",some(server.root),[client.leaf],client.key)?;
+        let listener = net.tcp_listen("127.0.0.1:0")?;
+        defer net.listener_close(listener);
         let raw = net.tcp_connect(listener.address,HTTPS_WAIT)?;
         let peer = option_ok_or(net.tcp_accept(listener,HTTPS_WAIT)?,"missing peer")?;
         defer net.tcp_close(peer);
@@ -410,13 +417,13 @@ fn test_https_database_binding() -> result<unit> {
     let server = https_identity("a")?;
     let changed = https_identity("b")?;
     let client = client_fixture("b")?;
-    let tls = net.client_tls("127.0.0.1",some(server.root),[client.leaf],client.key)?;
-    let room = net.tcp_listen("127.0.0.1:0")?;
-    defer net.listener_close(room);
-    let port = parse_int(text_split(room.address,":")[1])?;
-    let command = db.statement("SELECT 1",[])?;
-    let expected = "database TLS client destination mismatch";
     trials(|n| {
+        let tls = net.client_tls("127.0.0.1",some(server.root),[client.leaf],client.key)?;
+        let room = net.tcp_listen("127.0.0.1:0")?;
+        defer net.listener_close(room);
+        let port = parse_int(text_split(room.address,":")[1])?;
+        let command = db.statement("SELECT 1",[])?;
+        let expected = "database TLS client destination mismatch";
         let host = if n%3 == 0 { "localhost" } else { "127.0.0.1" };
         let ca = match n%3 { 0 { some(server.root) } 1 { some(changed.root) } _ { none() } };
         let peer = db.remote(host,port,"fixture","fixture",1500,ca)?;
@@ -478,9 +485,9 @@ fn database_handshake((net.Listener,net.ServerTls,bool,text) settings) -> result
 fn test_https_database_upgrade() -> result<unit> {
     let server = https_identity("a")?;
     let client = client_fixture("b")?;
-    let tls = net.client_tls("127.0.0.1",some(server.root),[client.leaf],client.key)?;
-    let identity = net.server_mtls([server.leaf],server.key,client.root)?;
     trials(|n| {
+        let tls = net.client_tls("127.0.0.1",some(server.root),[client.leaf],client.key)?;
+        let identity = net.server_mtls([server.leaf],server.key,client.root)?;
         let user = "user"+int_text(n);
         let pg = n%2 == 0;
         let listener = net.tcp_listen("127.0.0.1:0")?;
