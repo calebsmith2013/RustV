@@ -305,11 +305,6 @@ impl Requirement {
         }
     }
 
-    #[cfg(rv_scanner)]
-    fn structural(self, term: &Term) -> bool {
-        super::scanner::rv_structural_operand(self.operation(), term.name.to_owned())
-    }
-
     #[cfg(not(rv_scanner))]
     fn structural(self, term: &Term) -> bool {
         matches!(self, Self::Equality | Self::Comparison)
@@ -340,13 +335,6 @@ impl Requirement {
             Self::Payload { .. } => Use::v_Payload,
             Self::Call(count) => Use::v_Call(count as u64),
         }
-    }
-
-    #[cfg(rv_scanner)]
-    fn problem(self, term: &Term) -> Option<String> {
-        super::scanner::rv_operand_problem(
-            self.operation(), term.name.into(), term.args.len() as u64, view_index(term.name).is_some(),
-        )
     }
 
     #[cfg(not(rv_scanner))]
@@ -723,6 +711,14 @@ impl Graph {
         self.scalars[slot]
     }
 
+    #[cfg(rv_scanner)]
+    pub fn is_copy_scalar(&self, id: Id) -> bool {
+        self.terms.nodes.get(id as usize).is_some_and(|term| {
+            super::scanner::rv_copy_scalar(term.name.to_string())
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn is_copy_scalar(&self, id: Id) -> bool {
         self.terms.nodes.get(id as usize).is_some_and(|term| {
             matches!(term.name.as_ref(), "int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32" | "f32" | "f64" | "bool" | "unit")
@@ -1301,6 +1297,14 @@ impl Graph {
         // Keep unknown host types opaque and skip known compatible values.
         if id != UNKNOWN {
             let term = &self.terms.at(id);
+            #[cfg(rv_scanner)]
+            if super::scanner::rv_pending_operand(
+                requirement.operation(), term.name.to_owned(), term.args.len() as u64,
+                view_index(term.name).is_some(), self.parameters.contains_key(&id), self.inferred.is_some(),
+            ) {
+                self.requirements.push((pos, id, requirement));
+            }
+            #[cfg(not(rv_scanner))]
             if term.name == "?" || self.parameters.contains_key(&id) || requirement.problem(term).is_some()
                 || self.inferred.is_some() && requirement.structural(term)
             {
@@ -1318,6 +1322,29 @@ impl Graph {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn expression(
+        &mut self,
+        words: &[String],
+        locals: &super::locals::Locals,
+        start: usize,
+        end: usize,
+    ) -> Id {
+        use super::scanner::{rv_expression_type, rv_integer_suffix, rv_ExpressionType};
+        match rv_expression_type(
+            words.len() as u64, start as u64, end as u64,
+            |i| self.values.get(i as usize).map(|&(limit, id)| (limit as u64, id)),
+            |i| words[i as usize].clone(),
+            |i| super::literals::is_float(&words[i as usize]),
+            rv_integer_suffix,
+            |word| locals.ty(&word).copied().unwrap_or(UNKNOWN),
+        ) {
+            rv_ExpressionType::v_Term(id) => id,
+            rv_ExpressionType::v_Atom(name) => self.atom(&name),
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn expression(
         &mut self,
         words: &[String],

@@ -32,12 +32,6 @@ impl Integer {
         Some(Self { name, bits, signed })
     }
 
-    #[cfg(rv_scanner)]
-    pub fn literal(token: &str) -> Self {
-        let suffix = super::scanner::rv_integer_suffix(token.into());
-        Self::named(&suffix).unwrap_or(Self::WORD)
-    }
-
     #[cfg(not(rv_scanner))]
     pub fn literal(token: &str) -> Self {
         let Some(at) = token.rfind(['i', 'u']) else {

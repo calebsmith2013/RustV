@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_copy_scalar() -> result<unit> {
+    trials(|n| {
+        for kind in ["unit","bool","int","i64","u32","i32","u16","i16","u8","i8","f32","f64"] {
+            test.expect(copy_scalar(kind),"copyable scalar");
+        }
+        for kind in ["?","bytes","text","path","list","T"+int_text(n)] {
+            test.expect(!copy_scalar(kind),"non-scalar");
+        }
+        ok(())
+    })
+}
+
+fn test_pending_operand() -> result<unit> {
+    trials(|n| {
+        test.expect(pending_operand(ValueUse::Add,"?",0,false,false,false),"open slot");
+        test.expect(pending_operand(ValueUse::Add,"int",0,false,true,false),"parameter");
+        test.expect(!pending_operand(ValueUse::Add,"int",0,false,false,true),"known number");
+        test.expect(pending_operand(ValueUse::Number,"text",0,false,false,false),"invalid operand");
+        test.expect(pending_operand(ValueUse::Compare,"R",n,false,false,true),"nested comparison");
+        test.expect(!pending_operand(ValueUse::Compare,"int",n,false,false,true),"scalar comparison");
+        test.expect(!pending_operand(ValueUse::Iteration(false),"custom",1,true,false,false),"view");
+        ok(())
+    })
+}
+
+fn test_expression_type() -> result<unit> {
+    trials(|n| {
+        let variable = "v"+int_text(n);
+        let local = |word| if word==variable { n } else { 0 };
+        let saved = |i| none::<(int,int)>();
+        let terms = ["true","false","\"test\"","0xff64","3u8","1e3","2f64","1.0f32",variable,"()"];
+        let types = ["bool","bool","text","int","u8","f32","f64","f32"];
+        let token = |i| terms[i];
+        let decimal = |i| i>=5 && i<=7;
+        for i in 0..list_len(types) {
+            test.equal(expression_type(10,i,i+1,saved,token,decimal,integer_suffix,local),
+                       ExpressionType::Atom(types[i]));
+        }
+        let wanted = ExpressionType::Term(n);
+        test.equal(expression_type(10,8,9,saved,token,decimal,integer_suffix,local),wanted);
+        test.equal(expression_type(10,7,9,|i| some((9,n)),token,decimal,integer_suffix,local),wanted);
+        let pair = ["(",")","-","4i32"];
+        let read = |i| pair[i];
+        test.equal(expression_type(4,0,2,saved,read,decimal,integer_suffix,local),ExpressionType::Atom("unit"));
+        test.equal(expression_type(4,2,4,saved,read,decimal,integer_suffix,local),ExpressionType::Atom("i32"));
+        test.equal(expression_type(4,2,4,|i| some((i+1,n)),read,decimal,integer_suffix,local),wanted);
+        for (start,end) in [(4,4),(5,4),(0,4),(0,5),(1,3),(n,0)] {
+            test.equal(expression_type(4,start,end,saved,read,decimal,integer_suffix,local),ExpressionType::Term(0));
+        }
+        ok(())
+    })
+}

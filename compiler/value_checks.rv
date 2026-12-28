@@ -2,6 +2,8 @@
 // Concrete operands use these checks both when recording a requirement
 // and after inference resolves it. Parameter bounds and element-wise
 // comparison are separate checks on the type graph.
+use std text as utf8;
+
 copy enum ValueUse {
     Display, Sign, Radix, Precision, Compare, Add, Append, Number, Signed, Integer,
     Range, Iteration(bool), Index, ArrayIndex, Slice, Tuple(int), Payload, Call(int)
@@ -235,4 +237,53 @@ fn operand_report(ValueUse operation, OperandSite site, fn(text) -> option<optio
     }
     let title = operand_title(operation,site.kind,site.arity,problem?,describe(culprit));
     some((operand_failure(operation,site.kind),title))
+}
+
+// Values that never need a move check when used in an update.
+fn copy_scalar(text kind) -> bool {
+    integer_type(kind) || kind=="f32" || kind=="f64" || kind=="bool" || kind=="unit"
+}
+
+// Open variables and generic parameters may acquire useful constraints
+// later. For concrete values, revisit only a problem or a structural check.
+fn pending_operand(ValueUse operation, text kind, int arity, bool view, bool parameter,
+                   bool inferred) -> bool {
+    kind=="?" || parameter || is_some(operand_problem(operation,kind,arity,view)) ||
+        (inferred && structural_operand(operation,kind))
+}
+
+eq enum ExpressionType { Term(int), Atom(text) }
+
+// A cached expression must cover the whole requested range. On a miss,
+// recognize only a single literal, a local, a unit or one negated token.
+// Negation can expose a second cached expression on the right.
+fn expression_type(int size, mut int start, int end,
+                   fn(int) -> option<(int,int)> remembered, fn(int) -> text token,
+                   fn(int) -> bool floating, fn(text) -> text suffix, fn(text) -> int local)
+                   -> ExpressionType {
+    if end>size || start>end { return ExpressionType::Term(0); }
+    while true {
+        if let some((limit,id)) = remembered(start) {
+            if limit==end { return ExpressionType::Term(id); }
+        }
+        if end-start!=2 { break; }
+        let first = token(start);
+        if first=="(" && token(start+1)==")" { return ExpressionType::Atom("unit"); }
+        if first!="-" { return ExpressionType::Term(0); }
+        start+=1;
+    }
+    if end-start!=1 { return ExpressionType::Term(0); }
+    let word = token(start);
+    if word=="true" || word=="false" { return ExpressionType::Atom("bool"); }
+    let c = text_byte_at(word,0);
+    if c==34 { return ExpressionType::Atom("text"); }
+    if c>=48 && c<=57 {
+        if floating(start) {
+            if utf8.ends_with(word,"f64") { return ExpressionType::Atom("f64"); }
+            return ExpressionType::Atom("f32");
+        }
+        let ty = suffix(word);
+        return ExpressionType::Atom(if ty=="" { "int" } else { ty });
+    }
+    ExpressionType::Term(local(word))
 }
