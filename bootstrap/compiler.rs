@@ -618,11 +618,15 @@ fn compile_units<S: AsRef<str>>(
     let mut items = String::new();
     let mut checks = Vec::new();
     let mut conflicts = Vec::new();
-    let declared = |f: &constants::Source| match f.words.as_slice() {
+    #[cfg(rv_scanner)]
+    let mut namespaces = files.iter_mut().map(|file| {
+        scanner::with_words(&mut file.words, scanner::rv_unit_module)
+    }).collect::<Vec<_>>();
+    #[cfg(not(rv_scanner))]
+    let mut namespaces = files.iter().map(|f| match f.words.as_slice() {
         [keyword, name, ..] if keyword == "module" => name.clone(),
         _ => String::new(),
-    };
-    let mut namespaces = files.iter().map(declared).collect::<Vec<_>>();
+    }).collect::<Vec<_>>();
     let scope = libraries.ownership.modules(sources.iter().zip(&namespaces)
         .take(application_files).map(|((path,_), name)| (*path, name.as_str())));
     let owners = sources.iter().map(|(p,_)| libraries.ownership.owner(p)).collect::<Vec<_>>();
@@ -639,18 +643,30 @@ fn compile_units<S: AsRef<str>>(
             let source = source.as_ref();
             source_error(report, input, source, file.starts.get(token).copied().unwrap_or(source.len()), message)
         })?;
-        let mut predicates = false;
-        for window in file.words.windows(3) {
-            predicates |= window[0] == "where";
-            fixed_types |= window[0] == "array" && window[1] == "<"
-                || matches!(window[0].as_str(), "<" | ",") && window[1] == "const";
-            if index >= application_files && window[0] == "trait" {
-                declarations.contracts.exported.insert(modules::symbol(module, &window[1]));
-            } else if window[0] == "pub" && window[1] == "trait" {
-                declarations.contracts.exported.insert(modules::symbol(module, &window[2]));
+        #[cfg(rv_scanner)]
+        let (fixed, predicates) = scanner::with_words(&mut file.words, |words| {
+            scanner::rv_unit_features(words, index >= application_files, |name| {
+                declarations.contracts.exported.insert(modules::symbol(module, &name));
+            })
+        });
+        #[cfg(not(rv_scanner))]
+        let (fixed, predicates) = {
+            let mut fixed = false;
+            let mut predicates = false;
+            for window in file.words.windows(3) {
+                predicates |= window[0] == "where";
+                fixed |= window[0] == "array" && window[1] == "<"
+                    || matches!(window[0].as_str(), "<" | ",") && window[1] == "const";
+                if index >= application_files && window[0] == "trait" {
+                    declarations.contracts.exported.insert(modules::symbol(module, &window[1]));
+                } else if window[0] == "pub" && window[1] == "trait" {
+                    declarations.contracts.exported.insert(modules::symbol(module, &window[2]));
+                }
             }
-        }
-        if predicates || file.words.iter().rev().take(2).any(|t| t == "where") {
+            (fixed, predicates || file.words.iter().rev().take(2).any(|t| t == "where"))
+        };
+        fixed_types |= fixed;
+        if predicates {
             clauses::lower(index, file).map_err(|(_, token, message)| {
                 let (input, source) = &sources[index];
                 let source = source.as_ref();

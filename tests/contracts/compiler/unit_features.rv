@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_unit_module() -> result<unit> {
+    trials(|n| {
+        let name = "library"+int_text(n);
+        test.equal(unit_module(["module",name,";"]),name);
+        test.equal(unit_module(["module",name]),name);
+        test.equal(unit_module(["other",name]),"");
+        test.equal(unit_module(["module"]),"");
+        test.equal(unit_module([]),"");
+        ok(())
+    })
+}
+
+fn test_unit_features() -> result<unit> {
+    trials(|n| {
+        let name = "Trait"+int_text(n);
+        let hidden = "Local"+int_text(n);
+        let words = ["trait",hidden,"{","}","pub","trait",name,"{","}"];
+        let mut local = list<text>();
+        let app = unit_features(words,false,|id| { push(local,id); });
+        test.equal(app,(false,false));
+        test.equal(local,[name]);
+        let mut visible = set<text>();
+        let api = unit_features(words,true,|id| { set_insert(visible,id); });
+        test.equal(api,(false,false));
+        test.expect(set_contains(visible,name) && set_contains(visible,hidden),"missing interface trait");
+        let unused = |id| { test.expect(false,"unexpected trait"); };
+        for fixed in [["array","<","int"],["<","const","N"],[",","const","M"]] {
+            let prefix = [for i in 0..n%7 { "other" }];
+            test.equal(unit_features([..prefix,..fixed],false,unused),(true,false));
+            test.equal(unit_features([..fixed,"where"],true,unused),(true,true));
+            test.equal(unit_features([..prefix,"where","T",..fixed],true,unused),(true,true));
+        }
+        for incomplete in [["where"],["where","T"],["pub","where",";"]] {
+            test.equal(unit_features(incomplete,false,unused),(false,true));
+        }
+        for plain in [[],["array","<"],["pub","trait"],["array","(",")"],["<","T",",","U",">"]] {
+            test.equal(unit_features(plain,true,unused),(false,false));
+        }
+        ok(())
+    })
+}

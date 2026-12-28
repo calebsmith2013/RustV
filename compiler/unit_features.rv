@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read the declared name before project ownership qualifies it. The
+// binder handles missing or malformed declarations at their source span.
+fn unit_module(list<text> words) -> text {
+    if list_len(words)>=2 && words[0]=="module" { return words[1]; }
+    ""
+}
+
+// Select preprocessing passes without parsing declarations twice. Read
+// even a final where keyword so a truncated predicate is diagnosed. A
+// three-token lookahead matches the seed's fixed type and export scan.
+fn unit_features(list<text> words, bool interface, mut fn(text) -> unit export) -> (bool,bool) {
+    let size = list_len(words);
+    let mut fixed = false;
+    let mut predicates = false;
+    for i in 0..size {
+        if words[i]=="where" { predicates=true; }
+        if size-i<3 { continue; }
+        match words[i] {
+            "array" { if words[i+1]=="<" { fixed=true; } }
+            "<" | "," { if words[i+1]=="const" { fixed=true; } }
+            "trait" { if interface { export(words[i+1]); } }
+            "pub" { if words[i+1]=="trait" { export(words[i+2]); } }
+            _ {}
+        }
+    }
+    (fixed,predicates)
+}

@@ -1053,6 +1053,12 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/unit_features.rv` reads the unqualified module name, selects
+the fixed-length and predicate passes and visits exported traits. Use
+`scanner::with_words` to share and restore the token vector. Keep the
+three-token lookahead independent of the trailing `where` check. Run
+`python3 tests/stages/const_lengths.py` and `python3 tests/stages/traits.py`.
+
 `compiler/adapter_values.rv` adapts the built-in value templates and groups
 SDK aliases from `bootstrap/library_types.api`. The staged driver caches
 this immutable table on first use. Keep custom module adapters outside
