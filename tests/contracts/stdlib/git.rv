@@ -4245,7 +4245,7 @@ fn test_git_ignore_scopes() -> result<unit> {
         set_insert(tracked,"cache/old");
         set_insert(tracked,"Saved");
         let mut seen = list<bytes>();
-        let files = _visible_files(_path_keys(tracked),set<bytes>(),true,b"*.bin\n*.cfg",b"/root\nskip.*",|dir| {
+        let files = _visible_files(_path_keys(tracked),set<bytes>(),true,false,b"*.bin\n*.cfg",b"/root\nskip.*",|dir| {
             push(seen,dir);
             if dir==b"" {
                 return some((b"cache/\n*.out\n!log.out\n**/obj/*\n!*.cfg\n",[
@@ -4266,19 +4266,20 @@ fn test_git_ignore_scopes() -> result<unit> {
             none()
         });
         test.equal(seen,[b"",b"dir/",b"dir/obj/",b"cfg/",b"cache/"]);
-        test.equal(_working_names(option_unwrap_or(files,[])),["Saved","cache/a.keep","cache/old","cfg/"+suffix,"cfg/cache","dir/ok.out",
+        let some(listed_files) = files else { return err("missing checkout"); };
+        test.equal(_working_names(listed_files.paths),["Saved","cache/a.keep","cache/old","cfg/"+suffix,"cfg/cache","dir/ok.out",
                                "dir/root","gone","log.out","yes.CFG"]);
-        test.equal(_visible_files(_path_keys(tracked),set<bytes>(),false,b"",b"",|dir| none()),none::<list<bytes>>());
+        test.expect(is_none(_visible_files(_path_keys(tracked),set<bytes>(),false,false,b"",b"",|dir| none())),"missing directory");
         for invalid in [b"",b"..",b".",b"bad/name"] {
-            test.equal(_visible_files(_path_keys(tracked),set<bytes>(),false,b"",b"",|dir| some((b"",[(invalid,true,false)]))),
-                       none::<list<bytes>>());
+            test.expect(is_none(_visible_files(_path_keys(tracked),set<bytes>(),false,false,b"",b"",|dir| some((b"",[(invalid,true,false)])))),"invalid entry");
         }
-        let links = _visible_files(_path_keys(tracked),set<bytes>(),false,b"",b"",|dir| {
+        let links = _visible_files(_path_keys(tracked),set<bytes>(),false,false,b"",b"",|dir| {
             if dir!=b"" { return none(); }
             some((b"*\n!*/\n",[(name,false,true),(b"missing",false,false)]))
         });
-        test.equal(_working_names(option_unwrap_or(links,[])),[suffix,"Saved","cache/old","gone"]);
-        let inherited = _visible_files(_path_keys(tracked),set<bytes>(),false,b"",b"",|dir| {
+        let some(listed_links) = links else { return err("missing checkout"); };
+        test.equal(_working_names(listed_links.paths),[suffix,"Saved","cache/old","gone"]);
+        let inherited = _visible_files(_path_keys(tracked),set<bytes>(),false,false,b"",b"",|dir| {
             if dir==b"" {
                 return some((b"*/\n!*.rv\n",[(b"skip",false,false),(name,false,false),
                     (b"cache",true,false),(b".GIT",true,false)]));
@@ -4286,12 +4287,14 @@ fn test_git_ignore_scopes() -> result<unit> {
             if dir==b"cache/" { return some((b"",[(name,false,false),(b"new",false,false)])); }
             none()
         });
-        test.equal(_working_names(option_unwrap_or(inherited,[])),[suffix,"Saved","cache/"+suffix,"cache/old","gone"]);
-        let nested = _visible_files(_path_keys(tracked),set<bytes>(),false,b"",b"",|dir| {
+        let some(listed_inherited) = inherited else { return err("missing checkout"); };
+        test.equal(_working_names(listed_inherited.paths),[suffix,"Saved","cache/"+suffix,"cache/old","gone"]);
+        let nested = _visible_files(_path_keys(tracked),set<bytes>(),false,false,b"",b"",|dir| {
             let key = if dir==b"" { b"sub" } else { b".git" };
             some((b"",[(key,true,false)]))
         });
-        test.equal(_working_names(option_unwrap_or(nested,[])),["Saved","cache/old","gone"]);
+        let some(listed_nested) = nested else { return err("missing checkout"); };
+        test.equal(_working_names(listed_nested.paths),["Saved","cache/old","gone"]);
         ok(())
     })
 }
@@ -4305,7 +4308,7 @@ fn test_git_nested_files() -> result<unit> {
         let mut links = set<text>();
         set_insert(links,"module");
         let mut opened = list<bytes>();
-        let paths = _visible_files(_path_keys(tracked),_path_keys(links),true,b"",b"",|dir| {
+        let paths = _visible_files(_path_keys(tracked),_path_keys(links),true,false,b"",b"",|dir| {
             push(opened,dir);
             if dir==b"" {
                 return some((b"",[(b"MODULE",true,false),(b"changed",true,false),
@@ -4320,7 +4323,8 @@ fn test_git_nested_files() -> result<unit> {
             if dir==b"nested/b/" { return some((b"",[(name,false,false)])); }
             none()
         });
-        test.equal(_working_names(option_unwrap_or(paths,[])),["changed","changed/"+key,"inner/"+key,"inner/keep","module","nested/"]);
+        let some(listed_paths) = paths else { return err("missing checkout"); };
+        test.equal(_working_names(listed_paths.paths),["changed","changed/"+key,"inner/"+key,"inner/keep","module","nested/"]);
         test.equal(opened,[b"",b"empty/",b"nested/",b"nested/b/",b"inner/",b"changed/"]);
         let zero = encoding.bytes(text.repeat("\0",60));
         let fixed = bytes.join([zero[..24],encoding.uint_be(0o160000,4)?,zero[28..]],b"");
@@ -4346,8 +4350,7 @@ fn test_git_status_index() -> result<unit> {
             test.equal(_status_policy(config(entries)),some((false,false,value!=b"false")));
         }
         for (name,value) in [(b"core.autocrlf",b"bad"),(b"core.symlinks",b"bad"),
-                              (b"core.attributesfile",b"attrs"),(b"core.filemode",b"junk"),
-                              (b"core.ignorecase",b"1")] {
+                              (b"core.attributesfile",b"attrs"),(b"core.filemode",b"junk")] {
             let mut changed = entries;
             put(changed,name,some(value));
             test.equal(_status_policy(config(changed)),none::<(bool,bool,bool)>());
@@ -4464,7 +4467,7 @@ fn test_git_checkout_status() -> result<unit> {
         let files = [_StatusFile(b"b","changed",0o100644,b"",0,false,false),_StatusFile(b"c","a",0o100644,b"",0,false,false),
                      _StatusFile(b"d/t","t",0o100644,b"",0,false,false)];
         let some(stage) = _staged_changes(head,files,true) else { return err("stage"); };
-        let paths = [b"b",b"c",b"d/s/y",b"d/s/z",b"d/t",b"d/u",b"i/j",b"x",encoding.bytes("é")];
+        let paths = _CheckoutNames([b"b",b"c",b"d/s/y",b"d/s/z",b"d/t",b"d/u",b"i/j",b"x",encoding.bytes("é")],map<bytes,bytes>(),false);
         test.equal(_untracked_paths(stage.tracked,paths,stage.flags),[b"d/s/",b"d/u",b"i/",encoding.bytes("é")]);
         let work = |file| if file.path==b"b" { some(512) } else if file.path==b"c" { some(256) } else { some(0) };
         let some(report) = _checkout_status(branch,1000,stage,files,paths,work) else { return err("report"); };
@@ -4498,7 +4501,8 @@ fn test_git_unmerged_index() -> result<unit> {
             }
             let some(stage) = _staged_changes(base,files,true) else { return err("stages"); };
             test.equal(map_get(stage.stages,name),some(bits));
-            let some(report) = _checkout_status("main",1000,stage,files,[name,b"other"],|file| none())
+            let some(report) = _checkout_status("main",1000,stage,files,
+                _CheckoutNames([name,b"other"],map<bytes,bytes>(),false),|file| none())
                 else { return err("no worktree query for unmerged entries"); };
             test.equal(list_len(report.changes),1);
             test.equal(report.changes[0].path,some(encoding.text(name)?));
@@ -4545,14 +4549,16 @@ fn test_git_raw_paths() -> result<unit> {
         }
         let file = _StatusFile(b"new",encoding.hex(id),0o100644,b"",0,false,false);
         let some(stage) = _staged_changes([entries[1]],[file],true) else { return err("raw rename"); };
-        let some(report) = _checkout_status("main",1000,stage,[file],[raw],|entry| some(0))
+        let some(report) = _checkout_status("main",1000,stage,[file],
+            _CheckoutNames([raw],map<bytes,bytes>(),false),|entry| some(0))
             else { return err("raw report"); };
         test.equal(report.changes[0].code,"R ");
         test.equal(report.changes[0].previous,none::<text>());
         test.equal(report.changes[1].code,"??");
         test.equal(report.changes[1].path,none::<text>());
         let limit = 8+7+bytes.len(key);
-        let some(short) = _checkout_status("main",limit,stage,[file],[raw],|entry| some(0))
+        let some(short) = _checkout_status("main",limit,stage,[file],
+            _CheckoutNames([raw],map<bytes,bytes>(),false),|entry| some(0))
             else { return err("raw budget"); };
         test.equal(list_len(short.changes),0);
         test.equal(short.truncated,true);
@@ -4591,6 +4597,36 @@ fn test_git_automatic_lines() -> result<unit> {
             let length = bytes.len(value);
             test.equal(_clean_size(length,|want| some(value),|| some(false)),some(length-1));
         }
+        ok(())
+    })
+}
+
+fn test_git_status_spelling() -> result<unit> {
+    trials(|n| {
+        let tail = encoding.bytes(int_text(n));
+        let key = bytes.concat(b"Dir/Item",tail);
+        let actual = bytes.concat(b"dir/item",tail);
+        let file = _StatusFile(key,"hash",0o100644,b"",0,false,false);
+        let some(stage) = _staged_changes([], [file],false) else { return err("staged"); };
+        let some(names) = _visible_files(stage.tracked,set<bytes>(),true,true,b"*.OUT",b"",|prefix| {
+            if prefix==b"" { return some((b"",[(b"dir",true,false)])); }
+            some((b"",[(bytes.concat(b"item",tail),false,false),(b"extra",false,false),(b"log.out",false,false)]))
+        }) else { return err("case insensitive"); };
+        test.equal(map_get(names.spelling,key),some(actual));
+        let some(report) = _checkout_status("main",1000,stage,[file],names,|entry| {
+            if entry.path!=actual { return none(); }
+            some(256)
+        }) else { return err("spelling"); };
+        test.equal(list_len(report.changes),2);
+        test.equal(report.changes[0].code,"AM");
+        test.equal(report.changes[0].path,some(encoding.text(key)?));
+        test.equal(report.changes[1].path,some("dir/extra"));
+        let mut ambiguous = stage.tracked;
+        set_insert(ambiguous,actual);
+        test.expect(is_none(_visible_files(ambiguous,set<bytes>(),true,true,b"",b"",|dir| some((b"",[])))),
+                    "ambiguous index");
+        test.expect(is_none(_visible_files(stage.tracked,set<bytes>(),true,true,b"",b"",|dir|
+            some((b"",[(b"X",false,false),(b"x",false,false)])))),"ambiguous checkout");
         ok(())
     })
 }

@@ -186,7 +186,7 @@ impl Repository {
     // Read one set of global and per-repository excludes per listing.
     pub(super) fn visible_files(&self, rustv::RvSet<Arc<[u8]>> names,
                                 rustv::RvSet<Arc<[u8]>> links, bool status)
-            -> option<rustv::RvList<Arc<[u8]>>> {
+            -> option<rustv::rv__CheckoutNames> {
         let root = self.workdir()?;
         let config = self.config().ok()?;
         let fold = rustv::rv__config_ignore_case(config.clone());
@@ -207,7 +207,7 @@ impl Repository {
             none() => none(),
         };
         let local = ref_file(self.commondir(), "info/exclude", 2097152).ok()?;
-        rustv::rv__visible_files(names, links, fold,
+        rustv::rv__visible_files(names, links, fold, status,
             global.unwrap_or_else(|| Arc::from([])), local.unwrap_or_else(|| Arc::from([])),
             |prefix| checkout_entries(&root, prefix, status))
     }

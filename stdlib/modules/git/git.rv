@@ -669,7 +669,7 @@ pub fn rv_working_files(PathBuf root) -> TaskFuture<result<RvList<text>, text>> 
         let (names, links) = repo.indexed_names()?;
         if let some(paths) = repo.visible_files(rustv::rv__path_keys(names.clone()),
                                                 rustv::rv__path_keys(links), false) {
-            return ok(RvList::from_shared(rustv::rv__working_names(paths).into_shared()));
+            return ok(RvList::from_shared(rustv::rv__working_names(paths.p_paths).into_shared()));
         }
         let status = repo.statuses(Scan::Files).map_err(|e| e.to_string())?;
         let paths = rustv::rv_working_files(

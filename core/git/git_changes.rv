@@ -12,7 +12,7 @@ struct _StageChanges(set<bytes> tracked, map<bytes,int> flags, map<bytes,bytes> 
 // A missing mode policy trusts the execute bit by default. Both true and
 // input normalize automatic text on the way into the object database.
 fn _status_policy(_GitSettings config) -> option<(bool,bool,bool)> {
-    if _config_ignore_case(config) || map_contains(config.entries,b"core.attributesfile") { return none(); }
+    if map_contains(config.entries,b"core.attributesfile") { return none(); }
     let mut automatic = false;
     if let some(raw) = map_get(config.entries,b"core.autocrlf") {
         let input = _index_match(option_unwrap_or(raw,b""),b"input",true);
@@ -238,9 +238,10 @@ fn _work_flags(_StatusFile file, bool permissions, int mode, int size, list<int>
 
 // Porcelain groups an untracked folder at its first component with no
 // indexed descendants. A staged deletion at the same path takes priority.
-fn _untracked_paths(set<bytes> tracked, list<bytes> visible, map<bytes,int> flags) -> list<bytes> {
+fn _untracked_paths(set<bytes> tracked, _CheckoutNames visible, map<bytes,int> flags) -> list<bytes> {
     let mut folders = set<bytes>();
-    for path in set_values(tracked) {
+    for file in set_values(tracked) {
+        let path = if visible.fold { _fold_path(file) } else { file };
         let mut end = buf.len(path);
         while end>0 {
             end-=1;
@@ -248,13 +249,13 @@ fn _untracked_paths(set<bytes> tracked, list<bytes> visible, map<bytes,int> flag
         }
     }
     let mut extra = set<bytes>();
-    for path in visible {
+    for path in visible.paths {
         if set_contains(tracked,path) { continue; }
+        let lookup = if visible.fold { _fold_path(path) } else { path };
         let mut key = path;
         for at in 0..buf.len(path) {
             if byte_at(path,at)!=47 { continue; }
-            let prefix = path[..at+1];
-            if !set_contains(folders,prefix) { key=prefix; break; }
+            if !set_contains(folders,lookup[..at+1]) { key=path[..at+1]; break; }
         }
         if !map_contains(flags,key) { set_insert(extra,key); }
     }
@@ -264,11 +265,14 @@ fn _untracked_paths(set<bytes> tracked, list<bytes> visible, map<bytes,int> flag
 // Changes precede untracked paths. Map and set keys are already in byte
 // order. Reuse the same record budget for staged and worktree reports.
 fn _checkout_status(text branch, int limit, _StageChanges stage, list<_StatusFile> files,
-                    list<bytes> visible, fn(_StatusFile) -> option<int> change) -> option<StatusReport> {
+                    _CheckoutNames visible, fn(_StatusFile) -> option<int> change) -> option<StatusReport> {
     let mut flags = stage.flags;
     for file in files {
         if file.stage!=0 || file.assume { continue; }
-        let work = change(file)?;
+        // Read the worktree spelling but keep the index path for both columns.
+        let mut actual = file;
+        if let some(spelling) = map_get(visible.spelling,file.path) { actual.path=spelling; }
+        let work = change(actual)?;
         if work!=0 {
             let index = option_unwrap_or(map_get(flags,file.path),0);
             put(flags,file.path,index | work);

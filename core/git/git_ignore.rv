@@ -130,11 +130,16 @@ fn _working_names(list<bytes> names) -> list<text> {
     paths
 }
 
+// Record actual checkout names only when they differ from the index.
+// A case-sensitive volume can hold multiple aliases. A report needs an
+// unambiguous mapping, while working_files only needs the visible names.
+struct _CheckoutNames(list<bytes> paths, map<bytes,bytes> spelling, bool fold);
+
 // Keep tracked files even after deletion. When a normal file becomes
 // a directory, also list any untracked files now beneath it. A tracked
 // gitlink always represents the complete submodule at that path.
-fn _visible_files(mut set<bytes> names, set<bytes> links, bool fold, bytes global, bytes local,
-                  mut fn(bytes) -> option<(bytes,list<(bytes,bool,bool)>)> read) -> option<list<bytes>> {
+fn _visible_files(mut set<bytes> names, set<bytes> links, bool fold, bool status, bytes global, bytes local,
+                  mut fn(bytes) -> option<(bytes,list<(bytes,bool,bool)>)> read) -> option<_CheckoutNames> {
     let mut scopes = list<_IgnoreScope>();
     for data in [global,local] {
         let rules = _ignore_rules(data,fold)?;
@@ -144,13 +149,17 @@ fn _visible_files(mut set<bytes> names, set<bytes> links, bool fold, bytes globa
     for entry in set_values(links) {
         set_insert(modules,if fold { _fold_path(entry) } else { entry });
     }
-    let mut known = set<bytes>();
+    let mut known = map<bytes,bytes>();
+    let mut spelling = map<bytes,bytes>();
     // An ignored subtree containing indexed paths still gets visited.
     // Its own rules can restore an untracked sibling of a tracked path.
     let mut parents = set<bytes>();
     for entry in set_values(names) {
         let path = if fold { _fold_path(entry) } else { entry };
-        if fold { set_insert(known,path); }
+        if fold {
+            if status && map_contains(known,path) { return none(); }
+            put(known,path,entry);
+        }
         let mut end = buf.len(path);
         while end>0 {
             end-=1;
@@ -183,14 +192,21 @@ fn _visible_files(mut set<bytes> names, set<bytes> links, bool fold, bytes globa
                 break;
             }
         }
+        let mut seen = set<bytes>();
         for (name,dir,link_dir) in entries {
             if _index_match(name,b".git",true) { continue; }
             if name==b"" || name==b"." || name==b".." || buf.contains(name,47) { return none(); }
             let key = buf.concat(prefix,name);
-            let file = key;
-            let path = if fold { _fold_path(file) } else { file };
+            let path = if fold { _fold_path(key) } else { key };
+            if fold && status && !set_insert(seen,path) { return none(); }
             if set_contains(modules,path) { continue; }
-            if !dir && (set_contains(names,file) || (fold && set_contains(known,path))) { continue; }
+            if !dir && set_contains(names,key) { continue; }
+            if !dir && fold {
+                if let some(original) = map_get(known,path) {
+                    if status { put(spelling,original,key); }
+                    continue;
+                }
+            }
             let ignored = _ignored(scopes,key,name,dir || link_dir,fold,inherited);
             if dir {
                 if !ignored || set_contains(parents,path) {
@@ -201,9 +217,9 @@ fn _visible_files(mut set<bytes> names, set<bytes> links, bool fold, bytes globa
                     set_insert(names,folder);
                     break;
                 }
-                set_insert(names,file);
+                set_insert(names,key);
             }
         }
     }
-    some(set_values(names))
+    some(_CheckoutNames(set_values(names),spelling,fold))
 }

@@ -318,6 +318,14 @@ def exercise(app, work):
     (status_dir / "edit").write_bytes(content.replace(b"end", b"new"))
     flagged_status(b" M edit\0")
 
+    # Use checkout spelling for reads but the staged spelling in output.
+    git(status_dir, "reset", "-q", "--hard", "HEAD")
+    git(status_dir, "config", "core.ignorecase", "true")
+    (status_dir / "before").rename(status_dir / "BEFORE")
+    flagged_status(b"")
+    (status_dir / "BEFORE").write_bytes(b"changed")
+    flagged_status(b" M before\0")
+
     # Check the same tree as loose and packed objects, including the mode,
     # path and ID of a submodule, symlink and executable without a checkout.
     objects = work / "objects"
