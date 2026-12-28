@@ -51,7 +51,33 @@ fn test_inotify_batch_boundaries_and_removal() -> result<unit> {
     test.equal(_kind(DELETE), "remove");
     test.equal(_kind(MOVE_SELF), "rename");
     test.equal(_kind(0), "other");
-    ok(())
+    trials(|n| {
+        let channel = host.Source(task.channel_of(8)?,task.channel_of(16)?,task.channel_of(8)?);
+        let mut watched = map<path,bool>();
+        put(watched,path("dir"),true);
+        put(watched,path("single"),false);
+        let registered = register(channel,watched)?;
+        let leaf = "edit" + int_text(n);
+        let moved = n%2 == 0;
+        let stop = if moved { MOVE_SELF } else { DELETE_SELF };
+        let batch = [Event(3,MODIFY,0,path(leaf)),Event(1,stop,0,empty),
+            Event(1,CREATE,0,path(leaf)),Event(2,MODIFY,0,path(leaf)),
+            Event(3,MODIFY,0,path(leaf)),Event(5,ATTRIB,0,empty)];
+        let split = draw(n,0)%(list_len(batch)+1);
+        task.send(channel.input.sender,batch[..split])?;
+        task.send(channel.input.sender,batch[split..])?;
+        listen(channel,registered)?;
+        next_change(channel,"modify",[path("dir/old/child/"+leaf)])?;
+        next_change(channel,if moved { "rename" } else { "remove" },[path("dir")])?;
+        next_change(channel,"rescan",[])?;
+        next_change(channel,"modify",[path("single")])?;
+        test.expect(is_none(task.try_receive(channel.output.receiver)?),"edit after recursive detach");
+        for id in [1,2,3] {
+            test.equal(task.try_receive(channel.retired.receiver)?,some(id));
+        }
+        test.equal(task.try_receive(channel.retired.receiver)?,none());
+        ok(())
+    })
 }
 
 fn test_inotify_reconfigure_and_errors() -> result<unit> {
@@ -72,7 +98,32 @@ fn test_inotify_reconfigure_and_errors() -> result<unit> {
     test.expect(is_err(next_change(source, "create", [])), "unexpected create");
     task.close(source.input.receiver);
     test.expect(is_err(listen(source, nodes)), "read failure");
-    ok(())
+    trials(|n| {
+        let channel = host.Source(task.channel_of(8)?,task.channel_of(16)?,task.channel_of(8)?);
+        let shallow_nodes = _include(channel,map<int,Target>(),path("dir"),false,true)?;
+        let expanded = _include(channel,shallow_nodes,path("dir"),true,true)?;
+        let recursive = n%2 == 0;
+        let selected = if recursive { expanded } else { shallow_nodes };
+        let leaf = "file" + int_text(n);
+        let event = if draw(n,0)%2 == 0 { CREATE } else { MOVED_TO };
+        let kind = if event == CREATE { "create" } else { "rename" };
+        task.send(channel.input.sender,[Event(1,event|DIRECTORY,0,path("blocked")),
+            Event(1,MODIFY,0,path(leaf))])?;
+        if recursive {
+            test.equal(listen(channel,selected),err("unreadable folder"));
+            test.expect(is_none(task.try_receive(channel.output.receiver)?),"incomplete batch delivered");
+        } else {
+            listen(channel,selected)?;
+            next_change(channel,kind,[path("dir/blocked")])?;
+            next_change(channel,"modify",[path("dir/"+leaf)])?;
+        }
+        // Retry with the unmodified registration after any descent error.
+        task.send(channel.input.sender,[Event(1,CREATE,0,path(leaf))])?;
+        listen(channel,selected)?;
+        next_change(channel,"create",[path("dir/"+leaf)])?;
+        test.expect(is_none(task.try_receive(channel.output.receiver)?),"stale retry");
+        ok(())
+    })
 }
 
 fn test_inotify_generated_moves() -> result<unit> {

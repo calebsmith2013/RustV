@@ -5540,6 +5540,13 @@ or `3` in `test_watch_queue_sequences` to start with 255 through 258
 events. Later bursts mix both readers with repeated overflows. A full
 queue must request a rescan without building the discarded event.
 
+The [snapshot tests](../tests/contracts/stdlib/watch_snapshot.rv) mix
+modifications and renames. Use `--replay 2` for exactly 256 edits and
+`--replay 3` for a single rescan in place of 257 edits. The platform
+fixtures split a Linux event batch around removal of a watched tree,
+change nested macOS registrations and truncate the second name in a
+Windows rename. These simulations run on every host.
+
 Run `python3 tools/contracts.py stdlib.bsd_watch --stage 2 --from-input 0 --cases 49`
 for the [BSD watcher checks](../tests/contracts/stdlib/bsd_watch.rv).
 The same inputs exercise two simulated kernel interfaces on any host.

@@ -531,7 +531,45 @@ fn test_temp_ownership() -> result<unit> {
         err("replaced")
     }), err("replaced"));
     test.equal(checks, 1);
-    ok(())
+    trials(|n| {
+        let destination = path("file-"+int_text(n));
+        let issue = "busy "+int_text(draw(n,0));
+        let mut steps = list<int>();
+        let denied = publish_dir(true,destination,|step| {
+            match step {
+                _DirStep::Verify { push(steps,1); ok(none()) }
+                _DirStep::Publish(to) { test.equal(to,destination); push(steps,2); err(issue) }
+                _ { err("wrong step during publish") }
+            }
+        });
+        test.equal(denied,err(issue));
+        let mut live = true;
+        if n%2 == 0 {
+            let retained = keep_dir(live,|step| {
+                match step {
+                    _DirStep::Verify { push(steps,1); ok(none()) }
+                    _DirStep::Keep { push(steps,3); ok(some(destination)) }
+                    _ { err("wrong retry action") }
+                }
+            })?;
+            test.equal(retained,destination);
+        } else {
+            discard_dir(live,|step| {
+                match step {
+                    _DirStep::Verify { push(steps,1); ok(none()) }
+                    _DirStep::Discard { push(steps,4); ok(none()) }
+                    _ { err("wrong cleanup action") }
+                }
+            })?;
+        }
+        live = false;
+        test.equal(publish_dir(live,destination,|step| {
+            push(steps,5);
+            ok(none())
+        }),err(gone));
+        test.equal(steps,[1,2,1,if n%2 == 0 { 3 } else { 4 }]);
+        ok(())
+    })
 }
 
 fn test_stamp_removal() -> result<unit> {
@@ -563,7 +601,34 @@ fn test_stamp_removal() -> result<unit> {
         test.equal(outcome, if fail == 0 { ok(()) } else { err(message) });
         test.equal((opened, inspected, removed, synced), (true, last >= 2, last >= 4, last >= 5));
     }
-    ok(())
+    trials(|n| {
+        let item = path("stamp-"+int_text(n));
+        let expected = file_stamp(item,true,|| ok((n,draw(n,0))))?;
+        let mut changed = false;
+        let mut flushes = 0;
+        for mismatch in [true,false] {
+            let observed = if mismatch { (n,draw(n,0)^1) } else { expected };
+            let outcome = remove_stamped(item,|folder| {
+                test.equal(folder,path("dir"));
+                ok(())
+            },|| ok(expected == observed),|| {
+                test.expect(!changed,"duplicate remove");
+                changed = true;
+                ok(())
+            },|| {
+                flushes += 1;
+                ok(())
+            });
+            if mismatch {
+                test.equal(outcome,err("stamp-"+int_text(n)+" changed before removal"));
+                test.equal((changed,flushes),(false,0));
+            } else {
+                outcome?;
+                test.equal((changed,flushes),(true,1));
+            }
+        }
+        ok(())
+    })
 }
 
 fn test_entry_order() -> result<unit> {
@@ -578,7 +643,32 @@ fn test_entry_order() -> result<unit> {
     test.equal(found, [(path("a"), "link"), (path("b"), "directory"),
                        (path("c"), "file"), (path("d"), "other")]);
     test.equal(entries(|| err("read")), err("read"));
-    ok(())
+    trials(|n| {
+        let count = 1+draw(n,0)%32;
+        let shift = draw(n,1)%count;
+        // The host can yield equal paths with distinct file kinds. Sort
+        // the whole pair and preserve duplicates regardless of rotation.
+        let mut rows = list<(path,bool,bool,bool)>();
+        let mut expected = list<(path,text)>();
+        for k in 0..count {
+            let name = path(int_text(100+k)+"-"+int_text(n));
+            push(rows,(name,true,true,true));
+            push(rows,(name,false,false,true));
+            push(rows,(name,false,true,true));
+            push(rows,(name,false,false,true));
+            for kind in ["directory","file","file","link"] { push(expected,(name,kind)); }
+        }
+        let mut next = 0;
+        let sorted = entries(|| {
+            if next == list_len(rows) { return ok(none()); }
+            let index = (next+shift*4)%list_len(rows);
+            next += 1;
+            ok(some(rows[index]))
+        })?;
+        test.equal(sorted,expected);
+        test.equal(next,4*count);
+        ok(())
+    })
 }
 
 fn test_staged_identity() -> result<unit> {

@@ -24,7 +24,27 @@ fn test_apple_root_filters() -> result<unit> {
     for flag in [1, 2, 4, 32, 128] {
         test.equal(changes(roots, path("unrelated"), flag | 0x100), ["rescan"]);
     }
-    ok(())
+    trials(|n| {
+        let watched = path("root"+int_text(n));
+        let sibling = path("root"+int_text(n)+"2");
+        let inner = fs.join(watched,"d");
+        let leaf = fs.join(inner,"file");
+        let mut table = map<path,bool>();
+        put(table,watched,true);
+        put(table,inner,false);
+        let flags = CREATED | MODIFIED;
+        test.equal(changes(table,leaf,flags),["create","modify"]);
+        test.equal(changes(table,fs.join(sibling,"file"),flags),list<text>());
+        // Demote the parent to shallow and drop the nearer subscription.
+        put(table,watched,false);
+        test.equal(changes(table,leaf,flags),["create","modify"]);
+        map_take(table,inner);
+        test.equal(changes(table,leaf,flags),list<text>());
+        test.equal(changes(table,inner,flags),["create","modify"]);
+        let loss = [1,2,4,32,128][draw(n,0)%5];
+        test.equal(changes(table,leaf,flags|HISTORY_DONE|loss),["rescan"]);
+        ok(())
+    })
 }
 
 fn test_apple_combined_notifications() -> result<unit> {

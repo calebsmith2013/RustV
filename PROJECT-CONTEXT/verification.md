@@ -2272,6 +2272,14 @@ uses one FIFO to check the two lists in `core/fs/watch_queue.rv`.
 Check the pending count after every operation, including the wake flag
 when a reader needs to signal another waiter.
 
+Run `python3 tools/contracts.py stdlib.watch_queue stdlib.fsevents stdlib.watch_windows stdlib.inotify stdlib.watch_snapshot stdlib.fs_policy --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+These six suites call implementation functions directly. Compare their
+measured bodies with `--verify-stage-calls --focused`. Do not treat
+private helpers as public exports. In `test_snapshot_bounded_batches`
+count each paired rename once even though both maps contain the file.
+Keep the independent file watch live after retiring a directory tree in
+`test_inotify_batch_boundaries_and_removal`.
+
 Run `make check-watch-events` for the native queue, snapshot and
 platform checks. The standalone crate in `tests/programs/storage/watch_events.rv`
 includes the generated task cache and gate because the semaphore's

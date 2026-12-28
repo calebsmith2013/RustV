@@ -57,7 +57,30 @@ fn test_windows_notification_bounds() -> result<unit> {
                  hex"fcffffff010000000200000001000000"] {
         test.expect(is_err(notices(data, none())), "invalid directory notification");
     }
-    ok(())
+    trials(|n| {
+        let count = 1+draw(n,0)%32;
+        let length = 2*count;
+        let units = bytes.join([hex"6100";count],b"");
+        let start = 12+length;
+        let last = hex"0000000005000000020000006200";
+        let from = bytes.join([encoding.uint_le(start,4)?,hex"04000000",
+            encoding.uint_le(length,4)?,units],b"");
+        // The second record starts immediately after the last UTF-16 unit.
+        let packet = bytes.concat(from,last);
+        let (rows,pending) = notices(packet,none())?;
+        test.equal(list_len(rows),2);
+        test.equal(rows[1].previous,some([97u16;count]));
+        test.equal((rows[1].name,pending),([98u16],none()));
+        for offset in [start-2,start-1,start+1,bytes.len(packet),0xfffffffe] {
+            let data = bytes.concat(encoding.uint_le(offset,4)?,packet[4..]);
+            test.expect(is_err(notices(data,none())),"invalid second record offset");
+        }
+        let short = start+draw(n,1)%bytes.len(last);
+        test.expect(is_err(notices(packet[..short],none())),"partial rename target");
+        let odd = bytes.join([packet[..8],encoding.uint_le(length-1,4)?,packet[12..]],b"");
+        test.expect(is_err(notices(odd,none())),"partial code unit");
+        ok(())
+    })
 }
 
 fn test_windows_generated_chains() -> result<unit> {

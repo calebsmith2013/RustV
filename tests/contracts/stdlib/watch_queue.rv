@@ -21,7 +21,34 @@ fn test_watch_queue_boundaries() -> result<unit> {
     let (kept,rest,ready) = watch_next(full);
     test.equal(kept,some("1"));
     test.expect(ready && _pending(rest) == 255,"snapshot changed");
-    ok(())
+    trials(|n| {
+        let consumed = draw(n,0)%257;
+        let mut queue = full;
+        for i in 0..consumed {
+            let (event,following,has_next) = watch_next(queue);
+            test.equal(event,some(int_text(i+1)));
+            test.equal(has_next,i+1 < 256);
+            queue = following;
+        }
+        for i in 0..consumed {
+            queue = _enqueue(queue,|| "added "+int_text(i),|reason| reason);
+        }
+        test.equal(_pending(queue),256);
+        let overflowed = _enqueue(queue,|| {
+            test.expect(false,"event evaluated with no space");
+            "unreachable"
+        },|reason| reason);
+        let suffix = int_text(n);
+        let next = _enqueue(overflowed,|| suffix,|reason| reason);
+        let (alert,remaining,woken) = watch_next(next);
+        test.equal((alert,woken),(some("file event queue overflow"),true));
+        let (saved,drained,waiting) = watch_next(remaining);
+        test.equal((saved,waiting,_pending(drained)),(some(suffix),false,0));
+        let (head,unchanged,available) = watch_next(queue);
+        test.equal(head,some(if consumed == 256 { "added 0" } else { int_text(consumed+1) }));
+        test.equal((_pending(unchanged),available),(255,true));
+        ok(())
+    })
 }
 
 fn test_watch_mixed_readers() -> result<unit> {
