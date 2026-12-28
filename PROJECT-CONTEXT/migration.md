@@ -39,6 +39,14 @@ breaks the dependency from the standalone build to the importer, Cargo
 and the vendor mirror. The full SDK still builds the project importer
 for arbitrary Rust projects and mapped diagnostics.
 
+The playground target also passes `build/rustv-native` to the build
+helper in `tools/build_web_frontend.py`. A clean source tree has no
+`build/rustv-import` yet. Keep the full compiler's `project lower` path
+for separately installed web kits. With a prepared Wasm sysroot,
+run `make build/rustv-frontend.wasm` before `make compiler`. Then run
+`make compiler-lantern-web` and `python3 tests/sdk/worker_build.py` to
+check the installed libraries and source integrity.
+
 Use `make check-native-builder` for stage agreement, syntax and directory
 checks. `make compare-native-builder` compares every tracked native
 projection with the independent importer, including the two submodules.

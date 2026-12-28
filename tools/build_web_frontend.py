@@ -53,11 +53,11 @@ def worker_provider():
     return folder
 
 
-def worker_builder(work, source, compiler, backend):
+def worker_builder(work, source, lower, backend):
     """Lower a checked RustV native profile driver with the selected toolchain."""
     source_file = work / "driver.rs"
     with source_file.open("xb") as output:
-        subprocess.run([compiler, "project", "lower", source], stdout=output, check=True)
+        subprocess.run([*lower, source], stdout=output, check=True)
     executable = work / ("builder.exe" if os.name == "nt" else "builder")
     subprocess.run([backend, "--edition=2024", source_file, "-o", executable], check=True)
     return executable
@@ -90,9 +90,10 @@ def direct_worker(destination, target_root, compiler, generated, *, lantern=None
     provider = worker_provider()
     compiler = compiler.absolute()
     worker_sources(compiler)
+    lower = [compiler, "project", "lower"]
     with tempfile.TemporaryDirectory(dir=BUILD) as directory:
         work = Path(directory)
-        builder = worker_builder(work, ROOT / "web/sdk_build.rv", compiler, backend)
+        builder = worker_builder(work, ROOT / "web/sdk_build.rv", lower, backend)
         out = work / "runtime"
         command = [builder, backend, target_root, generated, provider, out]
         libraries = [out / "librustv_web.rlib", out / "libconstant_time_eq.rlib"]
@@ -103,7 +104,7 @@ def direct_worker(destination, target_root, compiler, generated, *, lantern=None
             engine = work / "engine"
             tools = work / "tools"
             tools.mkdir()
-            driver = worker_builder(tools, tree / "src/sdk_build.rv", compiler, backend)
+            driver = worker_builder(tools, tree / "src/sdk_build.rv", lower, backend)
             subprocess.run([driver, compiler, backend, "--worker", rustv_sdl.DIRECT / "bindings/native",
                             target_root, engine], cwd=tree, check=True)
             rustv_sdl.direct_files()
@@ -187,11 +188,11 @@ def main():
     backend = shutil.which("rustc")
     if not backend:
         raise RuntimeError("the browser compiler needs a Rust backend")
-    compiler = BUILD / ("rustv0.exe" if os.name == "nt" else "rustv0")
+    lower = [BUILD / ("rustv-native.exe" if os.name == "nt" else "rustv-native")]
     provider = worker_provider()
     with tempfile.TemporaryDirectory(dir=BUILD) as directory:
         work = Path(directory)
-        builder = worker_builder(work, ROOT / "web/sdk_build.rv", compiler, backend)
+        builder = worker_builder(work, ROOT / "web/sdk_build.rv", lower, backend)
         out = work / "frontend"
         subprocess.run([builder, backend, root, BUILD, provider, out, "--playground"],
                        cwd=ROOT, check=True)
