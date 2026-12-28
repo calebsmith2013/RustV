@@ -527,6 +527,8 @@ def workspace(root, project):
     staged = edits.replace(b"'src/../engine'", b'"engine"').replace(b"'src/../build'", b'"build"')
     assert output.read_bytes() == staged + b'\r\n[workspace]\r\nexclude = ["build", "engine"]\r\n'
     assert probe_manifest.read_bytes() == edits
+    # Ordinary RustV sources should not create a native translation index.
+    assert not (output.parent.parent / ".rustv-native-v1").exists()
     existing = "\n[workspace.dependencies]\nx.path='src/../engine'\n"
     probe_manifest.write_bytes((package + existing).encode())
     project("stage", probe)

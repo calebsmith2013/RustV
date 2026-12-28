@@ -9,8 +9,8 @@ use std::{
     collections::BTreeSet,
     env, fs,
     io::{self, Write},
-    path::Path,
-    sync::Mutex,
+    path::{Path, PathBuf},
+    sync::{Mutex, OnceLock},
 };
 
 // Project names cannot start with a dot. The table stays outside all Cargo
@@ -47,14 +47,42 @@ struct Snapshot {
     usize reused,
 }
 
+// Ordinary RustV sources use a separate compiler. Delay reading and
+// fingerprinting this binary until a worker actually sees a native file.
+// Share both successful and unavailable caches across all sibling projects.
 pub(super) struct Index {
+    PathBuf root,
+    OnceLock<option<Native>> native,
+}
+
+impl Index {
+    pub fn new(&Path root) -> Self {
+        Self { root: root.to_owned(), native: OnceLock::new() }
+    }
+
+    pub fn lower(&self, &str source, option<&Path> old) -> result<text, text> {
+        match self.native.get_or_init(|| Native::open(&self.root)) {
+            some(index) => index.lower(source, old),
+            none() => syntax::lower(source),
+        }
+    }
+
+    pub fn save(self, &Path root) -> io::Result<usize> {
+        match self.native.into_inner().flatten() {
+            some(index) => index.save(root),
+            none() => ok(0),
+        }
+    }
+}
+
+struct Native {
     Hash compiler,
     set<Hash> valid,
     Mutex<Snapshot> fresh,
 }
 
-impl Index {
-    pub fn open(&Path root) -> option<Self> {
+impl Native {
+    fn open(&Path root) -> option<Self> {
         // Do not depend on version strings or installation paths. Two
         // development builds can have the same version but different syntax.
         let mut binary = fs::File::open(env::current_exe().ok()?).ok()?;
@@ -68,7 +96,7 @@ impl Index {
         })
     }
 
-    pub fn lower(&self, &str source, option<&Path> old) -> result<text, text> {
+    fn lower(&self, &str source, option<&Path> old) -> result<text, text> {
         // The workspace has already checked the entire old tree for links.
         if let some(path) = old.filter(|_| !is_empty(self.valid)) {
             if let ok(text) = fs::read_to_string(path) {
@@ -87,7 +115,7 @@ impl Index {
         ok(text)
     }
 
-    pub fn save(self, &Path root) -> io::Result<usize> {
+    fn save(self, &Path root) -> io::Result<usize> {
         let fresh = self.fresh.into_inner().unwrap();
         if !is_empty(fresh.entries) {
             let mut file = io::BufWriter::new(fs::File::create_new(root.join(FILE))?);

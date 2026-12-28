@@ -323,14 +323,14 @@ impl Stage {
         private_dir(&fresh).map_err(|e| format!("{}: {e}", fresh.display()))?;
         let result = (|| -> result<(), text> {
             fs::write(fresh.join(MARKER), FORMAT).map_err(|e| e.to_string())?;
-            let index = super::cache::Index::open(&live);
+            let index = super::cache::Index::new(&live);
             for (source, relative) in &layout {
                 let last = live.join(relative);
                 let output = fresh.join(relative);
                 convert(
                     source,
                     some(&output),
-                    Conversion::Stage(exists.then_some(last.as_path()), index.as_ref()),
+                    Conversion::Stage(exists.then_some(last.as_path()), some(&index)),
                     false,
                 )?;
                 // Stop Cargo before it tries to parse the .rv-only ancestor
@@ -361,10 +361,7 @@ impl Stage {
                     }
                 }
             }
-            let reused = match index {
-                some(index) => index.save(&fresh).map_err(|e| e.to_string())?,
-                none() => 0,
-            };
+            let reused = index.save(&fresh).map_err(|e| e.to_string())?;
             if exists {
                 fs::rename(&live, &old).map_err(|e| e.to_string())?;
             }
