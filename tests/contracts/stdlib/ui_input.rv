@@ -27,9 +27,9 @@ fn input_coordinates(editing.Line line) -> (text, int, int) {
 // A visible input-method candidate stays outside the draft. Deliver a
 // conversion alongside Return to catch duplicate text and stray submits.
 fn test_ui_preedit_delivery() -> result<unit> {
-    let editor = u.select_range(u.focus(input_panel()?,some("name"))?,3,1)?;
-    let source = u.model(editor);
     trials(|n| {
+        let editor = u.select_range(u.focus(input_panel()?,some("name"))?,3,1)?;
+        let source = u.model(editor);
         let candidate = ["とうきょう","🌱春","e\u{301}té","אבג"][n%4];
         let size = text.char_count(candidate);
         let index = (n / 4) % (size + 1);
@@ -93,7 +93,8 @@ fn test_ui_candidate() -> result<unit> {
         let parts = ["a", "Ω", "🌱", "z"];
         let left = n % 4;
         let right = left + 1 + draw(n, 0) % (4 - left);
-        let selected = u.select_range(start, right, left)?;
+        let panel = u.focus(input_panel()?, some("name"))?;
+        let selected = u.select_range(panel, right, left)?;
         let token = u.compose(selected)?;
         let front = text_join(parts[..left], "");
         let back = text_join(parts[right..], "");
@@ -103,11 +104,16 @@ fn test_ui_candidate() -> result<unit> {
             (front + "🌱e\u{0301}" + back, left + 3, left + 1));
         test.expect(is_err(u.preedit(temp, "🌱e\u{0301}", 4, 0)), "offset beyond candidate");
         test.equal(u.commit_composition(selected, temp, "")?, selected);
-        let reversed = u.select_range(start, left, right)?;
+        let reversed = u.select_range(panel, left, right)?;
         test.expect(is_err(u.commit_composition(reversed, temp, "x")), "selection direction changed");
         let inserted = text_join(["界"; 1 + right - left], "");
         test.expect(is_err(u.commit_composition(selected, temp, inserted + "a")), "field limit");
-        let accepted = u.commit_composition(selected, temp, inserted)?;
+        let changed = forms.edit(u.model(selected), "city", int_text(n%500))?;
+        let new_panel = u.replace(selected, changed, u.controls(selected))?;
+        test.expect(is_err(u.commit_composition(new_panel, temp, inserted)), "draft changed");
+        let target = u.step(selected, u.pointer(n%140, 20+draw(n,1)%20, false, false, false))?;
+        let accepted = u.commit_composition(target, temp, inserted)?;
+        test.equal(u.hovered(accepted), some("city"));
         test.equal(forms.value(u.model(accepted), "name")?, front + inserted + back);
         let line = option_ok_or(u.selection(accepted), "missing cursor")?;
         test.equal(input_coordinates(line), (front + inserted + back, right + 1, right + 1));
@@ -139,11 +145,13 @@ fn test_ui_composition_bounds() -> result<unit> {
     let number = u.focus(p, some("n"))?;
     test.expect(is_ok(u.commit_composition(number, u.compose(number)?, "2345678901234567890")), "number draft");
     trials(|n| {
+        let editor = u.focus(input_panel()?, some("name"))?;
+        let draft = u.compose(editor)?;
         let edge = n % 6;
-        test.equal(is_ok(u.select_range(p, edge, 0)), edge <= 4);
-        test.equal(is_ok(u.preedit(input, "a🌱", edge, 0)), edge <= 2);
-        test.equal(is_ok(u.preedit(input, "a🌱", 0, n)), n <= 2);
-        let chosen = u.select_range(p, n % 5, (n / 5) % 5)?;
+        test.equal(is_ok(u.select_range(editor, edge, 0)), edge <= 4);
+        test.equal(is_ok(u.preedit(draft, "a🌱", edge, 0)), edge <= 2);
+        test.equal(is_ok(u.preedit(draft, "a🌱", 0, n)), n <= 2);
+        let chosen = u.select_range(editor, n % 5, (n / 5) % 5)?;
         let token = u.preedit(u.compose(chosen)?, "🌱", 1, 1)?;
         let (lo, hi) = u.composition_span(token);
         let a = n % 5;
@@ -157,34 +165,34 @@ fn test_ui_composition_bounds() -> result<unit> {
 }
 
 fn test_ui_accessibility() -> result<unit> {
-    let p = input_panel()?;
-    let nodes = u.accessibility(p);
-    test.equal(list_len(nodes), 7);
-    test.equal(nodes[0], u.AccessNode("name", u.Role::Field, some(forms.Kind::Input), "Name",
-        "Public", "aΩ🌱z", true, false, false, none(), layout.Rect(0, 0, 140, 20)));
-    test.equal(nodes[1].issue, none());
-    test.equal(nodes[2].value, "Red");
-    test.equal(nodes[6].kind, none());
-    test.equal(nodes[6].label, "Submit");
-    let visited = u.focus_issue(p)?;
-    test.equal(u.focused(visited), some("city"));
-    test.equal(u.access_changes(p, visited), ["city"]);
-    let current = u.accessibility(visited);
-    test.expect(current[1].focused && current[1].required && is_some(current[1].issue), "invalid field");
-    let typed = u.step(visited, u.typing("Paris"))?;
-    test.equal(u.focus_issue(typed)?, typed);
-    test.equal(u.access_changes(visited, typed), ["city"]);
-    let off = u.replace(visited, forms.enable(u.model(visited), "city", false)?, u.controls(visited))?;
-    test.equal(u.focus_issue(off)?, off);
-    let muted = u.accessibility(off);
-    test.expect(!muted[1].enabled && !muted[1].focused && is_none(muted[1].issue), "disabled field");
-    let hover = u.step(off, u.pointer(1, 5, false, false, false))?;
-    test.equal(u.access_changes(off, hover), list<text>());
-    let mut items = u.controls(off);
-    items[6] = u.button("cancel", "Cancel", nodes[6].bounds);
-    let revised = u.replace(off, u.model(off), items)?;
-    test.equal(u.access_changes(off, revised), ["cancel", "save"]);
     trials(|n| {
+        let p = input_panel()?;
+        let nodes = u.accessibility(p);
+        test.equal(list_len(nodes), 7);
+        test.equal(nodes[0], u.AccessNode("name", u.Role::Field, some(forms.Kind::Input), "Name",
+            "Public", "aΩ🌱z", true, false, false, none(), layout.Rect(0, 0, 140, 20)));
+        test.equal(nodes[1].issue, none());
+        test.equal(nodes[2].value, "Red");
+        test.equal(nodes[6].kind, none());
+        test.equal(nodes[6].label, "Submit");
+        let visited = u.focus_issue(p)?;
+        test.equal(u.focused(visited), some("city"));
+        test.equal(u.access_changes(p, visited), ["city"]);
+        let current = u.accessibility(visited);
+        test.expect(current[1].focused && current[1].required && is_some(current[1].issue), "invalid field");
+        let typed = u.step(visited, u.typing("Paris"))?;
+        test.equal(u.focus_issue(typed)?, typed);
+        test.equal(u.access_changes(visited, typed), ["city"]);
+        let off = u.replace(visited, forms.enable(u.model(visited), "city", false)?, u.controls(visited))?;
+        test.equal(u.focus_issue(off)?, off);
+        let muted = u.accessibility(off);
+        test.expect(!muted[1].enabled && !muted[1].focused && is_none(muted[1].issue), "disabled field");
+        let hover = u.step(off, u.pointer(n%140, draw(n,0)%20, false, false, false))?;
+        test.equal(u.access_changes(off, hover), list<text>());
+        let mut items = u.controls(off);
+        items[6] = u.button("cancel", "Cancel "+int_text(n), nodes[6].bounds);
+        let revised = u.replace(off, u.model(off), items)?;
+        test.equal(u.access_changes(off, revised), ["cancel", "save"]);
         let value = "市" + int_text(n % 100000);
         let focused = u.focus_issue(p)?;
         let before = u.accessibility(focused);
@@ -203,35 +211,36 @@ fn test_ui_accessibility() -> result<unit> {
 // Exercise the same actions through clicks, Tab, Enter and accessibility.
 // Re-enabling a captured button must not complete an old press.
 fn test_ui_enabled_controls() -> result<unit> {
-    let data = forms.create([forms.input("field","Code","ab",12)])?;
-    let items = [
-        u.control("field",layout.Rect(0,0,100,20)),
-        u.submit("submit","Save",layout.Rect(0,20,100,20)),
-        u.button("more","More",layout.Rect(0,40,100,20)),
-        u.reset("clear","Reset",layout.Rect(0,60,100,20))
-    ];
-    let base = u.panel(data,items)?;
-    let enter = u.key(u.Key::Enter);
-    let tab = u.key(u.Key::Tab);
-    test.expect(!u.enabled(base,"missing") && is_err(u.enable(base,"missing",false)),"unknown control");
-    let typed = u.step(u.focus(base,some("field"))?,u.typing("c"))?;
-    let block = u.enable(typed,"submit",false)?;
-    test.equal(u.focused(block),some("field"));
-    test.equal(u.action(u.step(block,enter)?),none());
-    test.equal(u.focused(u.step(block,tab)?),some("more"));
-    test.equal(u.access_changes(typed,block),["submit"]);
-    test.expect(!u.accessibility(block)[1].enabled,"disabled submit");
-    let hidden = u.enable(block,"field",false)?;
-    test.expect(!forms.enabled(u.model(hidden),"field"),"form disabled");
-    test.equal(forms.value(u.model(hidden),"field")?,"abc");
-    test.equal(u.focused(hidden),none());
-    test.equal(u.action(u.step(hidden,enter)?),none());
-    let renewed = u.replace(hidden,data,items)?;
-    test.expect(u.enabled(renewed,"field") && !u.enabled(renewed,"submit"),"replace policy");
-    let group = u.enable(u.enable(hidden,"more",false)?,"clear",false)?;
-    test.equal(u.focused(u.step(group,tab)?),none());
-    test.equal(u.action(u.step(u.enable(block,"submit",true)?,enter)?),some("submit"));
     trials(|n| {
+        let data = forms.create([forms.input("field","Code","ab",12)])?;
+        let items = [
+            u.control("field",layout.Rect(0,0,100,20)),
+            u.submit("submit","Save",layout.Rect(0,20,100,20)),
+            u.button("more","More",layout.Rect(0,40,100,20)),
+            u.reset("clear","Reset",layout.Rect(0,60,100,20))
+        ];
+        let base = u.panel(data,items)?;
+        let enter = u.key(u.Key::Enter);
+        let tab = u.key(u.Key::Tab);
+        test.expect(!u.enabled(base,"missing") && is_err(u.enable(base,"missing",false)),"unknown control");
+        let suffix = ["c","Ω","界"][n%3];
+        let typed = u.step(u.focus(base,some("field"))?,u.typing(suffix))?;
+        let block = u.enable(typed,"submit",false)?;
+        test.equal(u.focused(block),some("field"));
+        test.equal(u.action(u.step(block,enter)?),none());
+        test.equal(u.focused(u.step(block,tab)?),some("more"));
+        test.equal(u.access_changes(typed,block),["submit"]);
+        test.expect(!u.accessibility(block)[1].enabled,"disabled submit");
+        let hidden = u.enable(block,"field",false)?;
+        test.expect(!forms.enabled(u.model(hidden),"field"),"form disabled");
+        test.equal(forms.value(u.model(hidden),"field")?,"ab"+suffix);
+        test.equal(u.focused(hidden),none());
+        test.equal(u.action(u.step(hidden,enter)?),none());
+        let renewed = u.replace(hidden,data,items)?;
+        test.expect(u.enabled(renewed,"field") && !u.enabled(renewed,"submit"),"replace policy");
+        let group = u.enable(u.enable(hidden,"more",false)?,"clear",false)?;
+        test.equal(u.focused(u.step(group,tab)?),none());
+        test.equal(u.action(u.step(u.enable(block,"submit",true)?,enter)?),some("submit"));
         let index = 1 + draw(n,0) % 3;
         let item = items[index];
         let key = item.name;
@@ -384,6 +393,8 @@ fn test_ui_display_mapping() -> result<unit> {
         let style = [u.Theme::Light,u.Theme::Dark,u.Theme::HighContrast][n%3];
         let d = u.display(screen,style,percent,motion)?;
         let info = u.display_info(d);
+        let typed = u.typing("Ω"+int_text(n));
+        test.equal(u.display_event(d,typed),typed);
         test.equal(info.screen,screen);
         test.equal(info.theme,style);
         test.equal(info.percent,percent);
@@ -429,37 +440,37 @@ fn test_ui_display_reflow() -> result<unit> {
     let plan = forms.design("Booking","Save",fields,[rule])?;
     let large = u.display(layout.Rect(5,7,600,348),u.Theme::Dark,100,false)?;
     let tiny = u.display(layout.Rect(17,23,240,168),u.Theme::HighContrast,200,true)?;
-    let custom = u.view(input_panel()?,[])?;
-    test.expect(is_err(u.resize_form(custom,tiny)),"custom view needs its own layout");
-    let start = u.display_form(plan,large)?;
-    let blocked = display_click(large,start,"@submit")?;
-    let selected = u.view_step(blocked,u.key(u.Key::All))?;
-    let disabled = u.view_enable(selected,"@reset",false)?;
-    let p = u.view_panel(disabled);
-    test.equal(u.focused(p),some("repeat"));
-    test.equal(forms.message(u.model(p),"repeat"),some("Check both names"));
-    let before = option_ok_or(u.selection(p),"selection")?;
-    test.expect(before.anchor!=before.caret,"expected selected text");
-    let zoomed = u.resize_form(disabled,tiny)?;
-    let after = u.view_panel(zoomed);
-    test.equal(u.model(after),u.model(p));
-    test.equal(input_coordinates(option_ok_or(u.selection(after),"missing selection")?),input_coordinates(before));
-    test.equal(u.focused(after),some("repeat"));
-    test.expect(!u.enabled(after,"@reset"),"lost disabled button");
-    let at = option_ok_or(u.viewport(zoomed,"@fields"),"pane")?;
-    test.expect(at.window.y>0,"reveal invalid field");
-    let fixed = u.view_step(zoomed,u.typing("April"))?;
-    let ready = u.view_step(fixed,u.key(u.Key::Tab))?;
-    test.equal(u.focused(u.view_panel(ready)),some("@submit"));
-    let accepted = display_click(tiny,ready,"@submit")?;
-    test.equal(u.action(u.view_panel(accepted)),some("@submit"));
-    test.equal(u.action(u.view_panel(u.resize_form(accepted,large)?)),none());
-    let held = u.view_step(start,u.pointer(10,320,true,true,false))?;
-    test.expect(u.view_captured(held),"held button");
-    let moved = u.resize_form(held,tiny)?;
-    test.expect(!u.view_captured(moved),"release on resize");
-    test.equal(u.action(u.view_panel(u.view_step(moved,u.pointer(10,10,false,false,true))?)),none());
     trials(|n| {
+        let custom = u.view(input_panel()?,[])?;
+        test.expect(is_err(u.resize_form(custom,tiny)),"custom view needs its own layout");
+        let start = u.display_form(plan,large)?;
+        let blocked = display_click(large,start,"@submit")?;
+        let selected = u.view_step(blocked,u.key(u.Key::All))?;
+        let disabled = u.view_enable(selected,"@reset",false)?;
+        let p = u.view_panel(disabled);
+        test.equal(u.focused(p),some("repeat"));
+        test.equal(forms.message(u.model(p),"repeat"),some("Check both names"));
+        let before = option_ok_or(u.selection(p),"selection")?;
+        test.expect(before.anchor!=before.caret,"expected selected text");
+        let zoomed = u.resize_form(disabled,tiny)?;
+        let after = u.view_panel(zoomed);
+        test.equal(u.model(after),u.model(p));
+        test.equal(input_coordinates(option_ok_or(u.selection(after),"missing selection")?),input_coordinates(before));
+        test.equal(u.focused(after),some("repeat"));
+        test.expect(!u.enabled(after,"@reset"),"lost disabled button");
+        let at = option_ok_or(u.viewport(zoomed,"@fields"),"pane")?;
+        test.expect(at.window.y>0,"reveal invalid field");
+        let fixed = u.view_step(zoomed,u.typing("April"))?;
+        let ready = u.view_step(fixed,u.key(u.Key::Tab))?;
+        test.equal(u.focused(u.view_panel(ready)),some("@submit"));
+        let accepted = display_click(tiny,ready,"@submit")?;
+        test.equal(u.action(u.view_panel(accepted)),some("@submit"));
+        test.equal(u.action(u.view_panel(u.resize_form(accepted,large)?)),none());
+        let held = u.view_step(start,u.pointer(10+n%21,320,true,true,false))?;
+        test.expect(u.view_captured(held),"held button");
+        let moved = u.resize_form(held,tiny)?;
+        test.expect(!u.view_captured(moved),"release on resize");
+        test.equal(u.action(u.view_panel(u.view_step(moved,u.pointer(10,10,false,false,true))?)),none());
         let d = u.display(layout.Rect(3,5,240+n%500,168+n%220),u.Theme::Light,100+n%101,false)?;
         // A fresh form and an untouched form resized to the same display
         // should agree even when the buttons move into the scrolling pane.
@@ -508,6 +519,11 @@ fn test_ui_display_pages() -> result<unit> {
         // edited second page through a round trip to the compact window.
         let fresh = u.display_form(plan,d)?;
         test.equal(u.form_position(u.view_panel(fresh)),(0,2));
+        let scrolled_view = u.view_move(fresh,"@fields",n,n)?;
+        let pane = option_ok_or(u.viewport(scrolled_view,"@fields"),"missing fields")?;
+        test.equal(pane.window.x,if n<pane.limit.width { n } else { pane.limit.width });
+        test.equal(pane.window.y,if n<pane.limit.height { n } else { pane.limit.height });
+        test.equal(u.view_move(scrolled_view,"@fields",0,0)?,fresh);
         test.equal(u.placements(fresh),u.placements(u.resize_form(view,d)?));
         test.equal(forms.value(u.model(u.view_panel(fresh)),"room")?,"B");
         let editing = u.view_focus(view,some("room"))?;

@@ -2628,6 +2628,13 @@ python3 tools/contracts.py stdlib.forms_review stdlib.ui_input stdlib.datagrid_e
 python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2 --cases 512
 ```
 
+Run `python3 tools/contracts.py stdlib.ui_input --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+The [panel trials](../tests/contracts/stdlib/ui_input.rv) type a
+multibyte character, check disabled actions in the accessibility
+tree and move a form through a resize with a pending edit. Replay
+`18446744073709551615` to request the largest scroll offset on
+both axes. Each offset must stop at the pane's own limit.
+
 Run `python3 tools/contracts.py stdlib.datagrid_edits stdlib.ui_view --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
 The [edit tests](../tests/contracts/stdlib/datagrid_edits.rv) resume a
 draft under both sort directions. Replay the largest input to move the

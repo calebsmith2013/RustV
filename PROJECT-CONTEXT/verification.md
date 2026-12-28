@@ -1483,6 +1483,12 @@ in setup can pass every assertion while missing the reviewed calls.
 Run `python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2 --cases 256 --sdk-coverage --timeout 1800 --report build/contracts/service.json`
 and `build/contracts/test-lab --verify-suites stdlib.webapp_service stdlib.http_service build/contracts/service.json`.
 
+In `test_ui_candidate` use a new panel for each trial. A changed
+draft must invalidate the candidate, while hovering over a different
+field must allow the original edit. Keep the press and resize inside
+`test_ui_display_reflow` to check capture on the generated inputs.
+Run `python3 tools/contracts.py stdlib.ui_input --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
 Run `python3 tools/contracts.py stdlib.ui_input stdlib.https --stage 2 --seed 1393137 --from-draw 0 --cases 96 --sdk-coverage --timeout 1200`.
 `test_ui_control_edges` constructs the panel inside each trial so both
 the schema and the hit tests use the generated geometry. In
