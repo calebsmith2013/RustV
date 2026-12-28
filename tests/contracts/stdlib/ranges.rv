@@ -29,6 +29,15 @@ fn test_range_endpoints() -> result<unit> {
         test.equal(r.gather(data,[r.Span(point,width)])?,data[point..]);
         test.expect(is_err(r.gather(data,[r.Span(point,width+1)])),"end outside input");
         let size = draw(n, 1) % 16;
+        fuzz_limit(MAX_INT-n,|amount| {
+            let got = r.from_length(n,amount);
+            if amount>MAX_INT-n { test.equal(got,none()); }
+            else {
+                test.equal(got,some(r.Span(n,n+amount)));
+                test.equal(r.length(option_ok_or(got,"missing span")?),amount);
+            }
+            ok(())
+        })?;
         let made = r.from_length(n, size);
         let far = r.Span(MAX_INT-1,MAX_INT);
         let spans = [r.Span(0,1),far];

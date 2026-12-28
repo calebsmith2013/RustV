@@ -65,6 +65,22 @@ fn sample_text(int value) -> text {
     out
 }
 
+// Check a limit and its representable neighbors in ascending order.
+// Only the numeric value is passed to the callback. A large limit does
+// not require allocating a buffer or iterating up to that limit.
+fn fuzz_limit(int limit, mut fn(int) -> result<unit> check) -> result<unit> {
+    let mut values = list<int>();
+    if limit > 0 { push(values,limit-1); }
+    push(values,limit);
+    if limit < MAX_INT { push(values,limit+1); }
+    for candidate in values {
+        if let err(reason) = check(candidate) {
+            return err(f"limit {limit} at {candidate} failed ({reason})");
+        }
+    }
+    ok(())
+}
+
 // Keep mutations small enough to run inside a single replayable trial.
 // The edit offset refers to the original byte string, including the
 // position just after the last byte for insertions.

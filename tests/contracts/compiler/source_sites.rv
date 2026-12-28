@@ -35,6 +35,23 @@ fn test_compiler_site_boundaries() -> result<unit> {
             push(offsets,text.byte_len(source));
             push(expected,(line,column));
         }
+        // Stop immediately before the last letter, at the newline,
+        // or just after it. No read past the largest offset is needed.
+        let marked = source+"A\nZ";
+        let newline = text.byte_len(source)+1;
+        fuzz_limit(newline,|stop| {
+            let place = if stop>newline { (line+1,1) }
+                else if stop==newline { (line,column+1) } else { (line,column) };
+            let actual = source_positions(3,|i| {
+                test.expect(i<3,"source slot outside table");
+                if i==1 { 0 } else { stop }
+            },|i| {
+                test.expect(i<stop,"source read past last site");
+                text_byte_at(marked,i)
+            });
+            test.equal(actual,[place,(1,1),place]);
+            ok(())
+        })?;
         let last = list_len(offsets)-1;
         let mut order = [last,0,last];
         for i in 0..last {

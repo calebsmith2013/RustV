@@ -2,6 +2,31 @@
 use std bytes;
 use std test;
 
+fn test_limit_neighbors() -> result<unit> {
+    trials(|n| {
+        let mut seen = list<int>();
+        fuzz_limit(n,|value| {
+            push(seen,value);
+            ok(())
+        })?;
+        if n == 0 { test.equal(seen,[0,1]); }
+        else if n == MAX_INT { test.equal(seen,[MAX_INT-1,MAX_INT]); }
+        else { test.equal(seen,[n-1,n,n+1]); }
+
+        let stop = draw(n,0)%list_len(seen);
+        let mut count = 0;
+        let failure = fuzz_limit(n,|value| {
+            test.equal(value,seen[count]);
+            count += 1;
+            if count>stop { return err("selected neighbor"); }
+            ok(())
+        });
+        test.equal(count,stop+1);
+        test.equal(failure,err(f"limit {n} at {seen[stop]} failed (selected neighbor)"));
+        ok(())
+    })
+}
+
 fn test_mutation_bounds_and_replay() -> result<unit> {
     let longest = sample_bytes(63,4096);
     test.expect(is_err(byte_mutations(bytes.concat(longest,b"!"),0)),"oversize mutation seed");

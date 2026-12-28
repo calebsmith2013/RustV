@@ -1766,6 +1766,13 @@ checks that timed groups partition the saved suites and fit in the total
 run time. Check grouping with `python3 tests/contract_runner.py` and
 rerun controls with `python3 tests/test_lab.py --browser`.
 
+Keep `fuzz_limit` independent of the size of its argument. Guard
+the subtraction and addition before invoking the callback, including
+at zero and `MAX_INT`. The mutation trials check order, uniqueness,
+early exit and the diagnostic. The compiler test makes the read
+callback enforce the largest requested source offset.
+Run `python3 tools/contracts.py language.mutations compiler.source_sites stdlib.adapters stdlib.binary stdlib.ranges --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
 `fuzz_bytes` in `tests/contracts/support.rv` derives each edit from the
 current trial input so replay needs no new runner state. Return an
 error from its callback to include the edit name and original offset.

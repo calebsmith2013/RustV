@@ -74,10 +74,15 @@ fn test_adapter_utf8_windows() -> result<unit> {
         }
         // Both sentinels are invalid. Only the specified range can be decoded.
         let packet = buf.join([hex"ff",data,hex"ff"],b"");
-        test.equal(_utf8_text(packet,1,1+length),ok(spelling));
         test.equal(_utf8_text(packet,1,1),ok(""));
-        test.equal(_utf8_text(packet,1,2+length),
-            err("invalid utf-8 sequence of 1 bytes from index "+int_text(1+length)));
+        fuzz_limit(length,|span| {
+            let expected = if span==0 { ok("") }
+                else if span<length { err("incomplete utf-8 byte sequence from index 1") }
+                else if span==length { ok(spelling) }
+                else { err("invalid utf-8 sequence of 1 bytes from index "+int_text(1+length)) };
+            test.equal(_utf8_text(packet,1,1+span),expected);
+            ok(())
+        })?;
         ok(())
     })
 }

@@ -2208,6 +2208,19 @@ They traverse each window and chunk sequence twice. Other cases check
 overlaps, empty separators and one-based line ranges, including a final
 carriage return with and without a newline.
 
+Use `fuzz_limit(limit,|value| check(value))` inside `trials` to
+check a numeric boundary. For a limit of eight the callback receives
+7, 8 and 9 in that order. At zero it receives only 0 and 1. At
+`MAX_INT` it stops at the maximum. The helper passes numbers to
+your callback, so you can check large lengths without allocating
+buffers of those sizes. Return an error to stop at the first failure
+and include both the limit and the candidate in the diagnostic.
+
+Run `python3 tools/contracts.py language.mutations compiler.source_sites stdlib.adapters stdlib.binary stdlib.ranges --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+These tests check a newline in the compiler's source map, the last
+byte of a UTF-8 scalar, the largest integer that fits each binary
+field width and the space left after a range's starting offset.
+
 Inside a `trials` callback, call `fuzz_bytes(original,n,|data| check(data))`.
 The [RustV helper](../tests/contracts/support.rv) inserts a delimiter,
 inserts malformed UTF-8 and appends arbitrary bytes. With a nonempty

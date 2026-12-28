@@ -65,6 +65,19 @@ fn test_binary_integers() -> result<unit> {
         let little = n & 1 == 0;
         let limit = MAX_INT >> (64 - width * 8);
         test.equal(is_ok(bin.pack_uint(n, width, little)), n <= limit);
+        fuzz_limit(limit,|candidate| {
+            let result = bin.pack_uint(candidate,width,little);
+            if candidate>limit {
+                test.expect(is_err(result),"truncated high bit");
+            } else {
+                let data = read_binary(result)?;
+                test.equal(bytes.len(data),width);
+                let item = read_binary(bin.uint(bin.reader(data),width,little))?;
+                test.equal(item.value,candidate);
+                test.expect(is_ok(bin.finish(item.rest)),"unread field bytes");
+            }
+            ok(())
+        })?;
         let encoded = read_binary(bin.pack_uint(n & limit, width, little))?;
         test.equal(bytes.len(encoded), width);
         let mut model = 0;
