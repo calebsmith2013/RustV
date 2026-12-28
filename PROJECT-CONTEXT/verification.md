@@ -718,6 +718,13 @@ count one to three parent folders, an empty folder and one file. Reject
 the copy one entry short before publishing it. Open the missing leaf with
 `directory_tree.open` first to check the name on the SDK error path.
 
+Run `python3 tools/contracts.py stdlib.fs stdlib.filesystem --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+In `test_watch_roots`, the empty polls check for stale events. Keep the
+real edits on inputs 0 through 2 so both watch readers consume events
+after retrying a missing root. In `test_staged_update_conflict`, both
+writers use equal byte lengths. Even returning the original text from
+the callback must detect the intervening replacement.
+
 Run `python3 tools/contracts.py stdlib.fs stdlib.fs_bounds stdlib.fs_stream stdlib.fs_lexical stdlib.filesystem --seed 1221137 --cases 128 --sdk-coverage --timeout 1200`.
 Use all five suites to verify `stdlib.fs` in Test Lab. In `test_resolved_paths`
 keep the zero byte after an existing file name so truncation is observable.

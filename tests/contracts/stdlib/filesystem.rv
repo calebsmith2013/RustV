@@ -84,6 +84,36 @@ fn test_directory_tree_limits() -> result<unit> {
     test.expect(is_err(fs.copy_tree(root, copy, MAX_INT, MAX_INT)), "overwrote destination");
     test.equal(fs.read_text_bounded(fs.join(copy, "file"), 3)?, "abc");
     trials(|n| {
+        // Reuse the deep tree for cursor checks. In a separate tree,
+        // compare the entry and byte counts to a scoped copy.
+        let scratch = fs.temporary()?;
+        let local = fs.join(scratch.path,"input");
+        let inner = fs.join(local,"folder");
+        let dest = fs.join(scratch.path,"copy");
+        fs.create_dirs(inner)?;
+        let key = "item"+int_text(n);
+        let relative = "folder/"+key;
+        let leaf = fs.join(inner,key);
+        let data = "雪"+int_text(draw(n,0));
+        let width = text.byte_len(data);
+        test.expect(fs.create_text(leaf,data)?,"input file");
+        test.equal(fs.walk_regular(local,[],0)?,list<text>());
+        test.equal(fs.walk_regular(local,[],1)?,[relative]);
+        test.equal(fs.scoped_file_info(local,relative)?.size,width);
+        test.equal(fs.read_scoped_regular(local,relative,width)?,encoding.bytes(data));
+        let other = fs.join(scratch.path,key);
+        test.expect(is_err(fs.copy_file(leaf,other,width-1)),"short copy");
+        test.expect(!fs.entry_exists(other)?,"partial file");
+        test.equal(fs.copy_file(leaf,other,width)?,width);
+        test.equal(fs.read_regular_bounded(other,width)?,encoding.bytes(data));
+        let info = fs.file_stamp(other)?;
+        let at = draw(n,1)%(width+1);
+        let payload = encoding.bytes(data);
+        test.equal(fs.read_range_stamped(other,info,at,width-at)?,payload[at..]);
+        test.equal(fs.sha256_stamped(other,info)?,encoding.sha256(payload));
+        let copied = fs.copy_tree(local,dest,2,width)?;
+        test.equal((copied.files,copied.directories,copied.bytes),(1,1,width));
+        test.equal(fs.read_text_bounded(fs.join(fs.join(dest,"folder"),key),width)?,data);
         let cursor = await_rust(directory_tree.open(root))?;
         let mut actual = map<path, (int, text)>();
         let size = if n % 3 == 0 { 4096 } else { n % 9 + 1 };
@@ -188,6 +218,30 @@ fn test_directory_copy_levels() -> result<unit> {
 }
 
 fn test_directory_lifecycle() -> result<unit> {
+    trials(|n| {
+        let scope = fs.temporary()?;
+        let ready = fs.temporary_in(scope.path)?;
+        let winner = fs.join(scope.path,"winner-"+int_text(n));
+        let data = "new "+sample_text(n);
+        let limit = text.byte_len(data);
+        test.expect(fs.create_text(fs.join(ready.path,"row"),data)?,"winner contents");
+        // The other directory becomes visible while this callback still
+        // owns a private directory. Its partial output must be discarded.
+        let result = fs.build_dir(winner,|private| {
+            test.expect(fs.create_text(fs.join(private,"partial"),"unfinished")?,"partial file");
+            fs.publish_dir(ready,winner)
+        });
+        test.expect(is_err(result),"competing directory overwritten");
+        test.expect(fs.is_directory(winner)? && !fs.entry_exists(ready.path)?,"moved directory");
+        test.expect(is_err(fs.keep_dir(ready)) && is_err(fs.discard_dir(ready)),"published handle reused");
+        test.equal(list_len(fs.entries(scope.path)?),1);
+        test.equal(list_len(fs.entries(winner)?),1);
+        test.expect(!fs.entry_exists(fs.join(winner,"partial"))?,"leaked partial file");
+        test.equal(fs.read_text_bounded(fs.join(winner,"row"),limit)?,data);
+        fs.discard_dir(scope)?;
+        test.expect(!fs.entry_exists(winner)?,"orphaned directory");
+        ok(())
+    })?;
     let root = fs.temporary()?;
     let kept = fs.temporary_in(root.path)?;
     let alias = kept;
@@ -221,6 +275,30 @@ fn test_directory_lifecycle() -> result<unit> {
 }
 
 fn test_file_stamp_removal() -> result<unit> {
+    trials(|n| {
+        let scope = fs.temporary()?;
+        let target = fs.join(scope.path,"record-"+int_text(n));
+        let sub = fs.join(scope.path,"group");
+        fs.create_dirs(sub)?;
+        let other = fs.join(sub,"copy");
+        let source = "雪"+sample_text(n);
+        let size = text.byte_len(source);
+        test.expect(fs.create_text(target,source)? && fs.create_text(other,source+"!")?,"initial pair");
+        let a = fs.file_stamp(target)?;
+        let b = fs.file_stamp(other)?;
+        test.equal((a.size,b.size),(size,size+1));
+        test.expect(is_err(fs.remove_stamped(other,a)) && is_err(fs.remove_stamped(target,b)),"wrong file stamp");
+        fs.replace_text(target,source+"++")?;
+        test.expect(is_err(fs.remove_stamped(target,a)),"obsolete stamp");
+        test.equal(fs.read_text_bounded(target,size+2)?,source+"++");
+        test.equal(fs.read_text_bounded(other,size+1)?,source+"!");
+        fs.remove_stamped(other,b)?;
+        test.equal(list_len(fs.entries(sub)?),0);
+        test.expect(!fs.entry_exists(other)? && fs.entry_exists(target)?,"incorrect removal");
+        fs.remove_stamped(target,fs.file_stamp(target)?)?;
+        test.equal(list_len(fs.entries(scope.path)?),1);
+        ok(())
+    })?;
     let root = fs.temporary()?;
     let name = fs.join(root.path, "z");
     let folder = fs.join(root.path, "a");
@@ -243,6 +321,36 @@ fn test_file_stamp_removal() -> result<unit> {
 }
 
 fn test_staged_update_conflict() -> result<unit> {
+    trials(|n| {
+        let scope = fs.temporary()?;
+        let item = fs.join(scope.path,"data");
+        test.expect(!fs.entry_exists(item)?,"update target already exists");
+        let base = sample_text(n);
+        let original = base+"X";
+        let winner = base+"Y";
+        let limit = text.byte_len(original);
+        test.expect(fs.create_text(item,original)?,"initial file");
+        let prepared = fs.stage_text(item,base+"Z",some(fs.file_stamp(item)?))?;
+        let update = fs.update_text(item,limit,|value| {
+            test.equal(value,some(original));
+            // The byte count stays unchanged, including on a no-op update.
+            fs.replace_text(item,winner)?;
+            ok(if n%2 == 0 { original } else { base+"!" })
+        });
+        test.expect(is_err(update),"ignored competing write");
+        test.expect(fs.entry_exists(item)?,"conflict removed the target");
+        test.expect(is_err(fs.publish_staged(prepared)),"stale publication");
+        test.equal(fs.publish_staged(prepared),err("staged output already consumed"));
+        test.equal(fs.read_text_bounded(item,limit)?,winner);
+        test.expect(is_err(fs.update_text(item,limit,|_| ok(winner+"!"))),"accepted extra output byte");
+        test.equal(fs.update_text(item,limit,|value| {
+            test.equal(value,some(winner));
+            ok(original)
+        })?,true);
+        test.equal(fs.read_text_bounded(item,limit)?,original);
+        test.equal(list_len(fs.entries(scope.path)?),1);
+        ok(())
+    })?;
     let root = fs.temporary()?;
     let file = fs.join(root.path, "target");
     let fresh = fs.stage_text(file, "pending", none())?;

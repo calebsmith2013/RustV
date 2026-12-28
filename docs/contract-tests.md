@@ -3327,6 +3327,13 @@ The separate `stdlib.fs` tests use real file watches. On Linux, a full
 inotify watch quota can cause a watch to fail with a space error even
 when the test directory has free disk space.
 
+Run `python3 tools/contracts.py stdlib.fs stdlib.filesystem --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Replay input 0 in `test_watch_roots` to clear a watch, reject a missing
+root and try again. Both readers must receive an edit. In
+`test_staged_update_conflict`, input 0 returns the old value and input
+1 supplies a new one. Neither may replace a competing update. The next
+write must reject one byte over the limit and accept the exact size.
+
 Run `python3 tools/contracts.py stdlib.filesystem --stage 2 --seed 916357 --cases 128 --sdk-coverage --timeout 1200`
 for real files under temporary directories. The tests compare a walk at
 depth zero with a nested walk, then try scoped reads and copies one byte

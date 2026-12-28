@@ -6,6 +6,32 @@ use std fs;
 use std test;
 
 fn test_watch_roots() -> result<unit> {
+    trials(|n| {
+        let scope = fs.temporary()?;
+        let base = fs.join(scope.path,"root"+int_text(n));
+        let nest = fs.join(base,"nested");
+        let absent = fs.join(nest,"file"+int_text(draw(n,0)));
+        fs.create_dirs(nest)?;
+        let source = fs.watcher()?;
+        test.expect(is_none(fs.watch_next(source,0)) && !fs.watch_change(source,0),"unarmed event");
+        let ordered = if n%2 == 0 { [nest,base,nest] } else { [base,nest,base] };
+        test.expect(fs.watch_paths(source,[],ordered)?,"duplicate shallow roots");
+        test.expect(fs.watch_paths(source,[base],[absent,nest])?,"covered descendant");
+        test.expect(!fs.watch_paths(source,[],[])?,"clear active roots");
+        test.expect(!fs.watch_change(source,0) && is_none(fs.watch_next(source,0)),"stale event");
+        test.expect(is_err(fs.watch_paths(source,[absent],[])),"absent explicit root");
+        test.expect(fs.watch_paths(source,[nest],[base])?,"retry after missing root");
+        // An empty poll never consumes a queue entry. Deliver two real
+        // edits on boundary inputs so both reader modes see the new roots.
+        if n <= 2 {
+            fs.create_dirs(absent)?;
+            test.expect(is_some(fs.watch_next(source,5000)),"no edit after retry");
+            fs.create_dirs(fs.join(base,"second"))?;
+            test.expect(fs.watch_change(source,5000),"no second edit after retry");
+        }
+        test.expect(!fs.watch_paths(source,[],[])?,"final clear");
+        ok(())
+    })?;
     let tmp = fs.temporary()?;
     let parent = fs.join(tmp.path, "edits");
     let child = fs.join(parent, "nested");
@@ -25,15 +51,15 @@ fn test_watch_roots() -> result<unit> {
 // The model uses node indices, independent of platform path ordering.
 // "a" and "aa" share a text prefix but have disjoint descendants.
 fn test_watch_root_combinations() -> result<unit> {
-    let temp = fs.temporary()?;
-    let a = fs.join(temp.path,"a");
-    let inner = fs.join(a,"inner");
-    let aa = fs.join(temp.path,"aa");
-    let nodes = [a,inner,fs.join(inner,"leaf"),fs.join(a,"other"),aa,fs.join(aa,"inner")];
-    let ancestors = [0,1,3,1,0,16];
-    for node in nodes { fs.create_dirs(node)?; }
-    let watcher = fs.watcher()?;
     trials(|n| {
+        let temp = fs.temporary()?;
+        let a = fs.join(temp.path,"a");
+        let inner = fs.join(a,"inner");
+        let aa = fs.join(temp.path,"aa");
+        let nodes = [a,inner,fs.join(inner,"leaf"),fs.join(a,"other"),aa,fs.join(aa,"inner")];
+        let ancestors = [0,1,3,1,0,16];
+        for node in nodes { fs.create_dirs(node)?; }
+        let watcher = fs.watcher()?;
         let recursive = n & 63;
         let shallow = (n >> 6) & 63;
         let mut tree = list<path>();
@@ -57,12 +83,43 @@ fn test_watch_root_combinations() -> result<unit> {
         }
         test.equal(_watch_roots(tree,local),expected);
         test.equal(fs.watch_paths(watcher,tree,local)?,map_len(expected) != 0);
+        if n <= 3 {
+            for node in nodes {
+                if map_contains(expected,node) {
+                    fs.create_dirs(fs.join(node,"edit"))?;
+                    test.expect(fs.watch_change(watcher,5000),"no edit for selected root");
+                    break;
+                }
+            }
+        }
         test.expect(!fs.watch_paths(watcher,[],[])?,"old registrations");
         ok(())
     })
 }
 
 fn test_fs_native_names_and_directories() -> result<unit> {
+    trials(|n| {
+        let prefix = int_text(draw(n,0));
+        let suffix = int_text(draw(n,1));
+        let space = fs.temporary()?;
+        let group = fs.join(space.path,prefix);
+        test.equal(fs.link_kind(group)?,"missing");
+        fs.create_dirs(group)?;
+        let local = fs.join(space.path,"note");
+        test.expect(fs.create_text(local,suffix)?,"note file");
+        test.equal(fs.link_kind(local)?,"file");
+        if let some(mode) = fs.permissions(local)? { test.expect(mode <= 511,"extra permission bits"); }
+        test.equal(fs.child_directories(space.path)?,[group]);
+        let listing = fs.directory(space.path)?;
+        test.equal(listing.location,path_text(fs.canonical(space.path)?)?);
+        test.equal(listing.children,[prefix]);
+        test.expect(fs.is_directory(fs.application_dir()?)?,"executable directory lost");
+        let file = fs.checked_join(space.path,prefix + "/" + suffix)?;
+        test.equal(file,fs.join(group,suffix));
+        test.equal(fs.sibling(file,prefix,".rv")?,fs.join(group,prefix + suffix + ".rv"));
+        test.expect(is_err(fs.checked_join(space.path,prefix + "/../" + suffix)), "embedded parent");
+        ok(())
+    })?;
     let tmp = fs.temporary()?;
     let base = tmp.path;
     let dir = fs.application_dir()?;
@@ -97,18 +154,42 @@ fn test_fs_native_names_and_directories() -> result<unit> {
         test.expect(is_err(fs.sibling(note,token,"")), "directory in prefix");
         test.expect(is_err(fs.sibling(note,"",token)), "directory in suffix");
     }
-    trials(|n| {
-        let prefix = int_text(draw(n,0));
-        let suffix = int_text(draw(n,1));
-        let file = fs.checked_join(base,"a/" + suffix)?;
-        test.equal(file,fs.join(fs.join(base,"a"),suffix));
-        test.equal(fs.sibling(file,prefix,".rv")?,fs.join(fs.join(base,"a"),prefix + suffix + ".rv"));
-        test.expect(is_err(fs.checked_join(base,prefix + "/../" + suffix)), "embedded parent");
-        ok(())
-    })
+    ok(())
 }
 
 fn test_fs_bounded_and_stamped() -> result<unit> {
+    trials(|n| {
+        let start = 65500 + draw(n,0) % 80;
+        let count = draw(n,1) % 80;
+        let scope = fs.temporary()?;
+        let large = fs.join(scope.path,"range");
+        let marker = 65532+draw(n,4)%9;
+        let body = text.repeat("a",marker)+"BC"+text.repeat("z",160);
+        test.expect(fs.create_text(large,body)?,"range fixture");
+        let stamp = fs.file_stamp(large)?;
+        let expected = encoding.bytes(body[start..start+count]);
+        test.equal(fs.read_range_stamped(large,stamp,start,count)?,expected);
+        test.equal(fs.find_stamped(large,stamp,b"BC")?,some(marker));
+        test.expect(is_err(fs.read_range_stamped(large,stamp,stamp.size,1)),"range beyond end");
+        let target = fs.join(scope.path,"sample");
+        let part = text.repeat("x",draw(n,2)%128);
+        let value = part + "雪";
+        let data = encoding.bytes(value);
+        let width = text.byte_len(value);
+        test.expect(fs.create_text(target,value)?,"initial contents");
+        let version = fs.file_stamp(target)?;
+        test.equal(fs.find_stamped(target,version,hex"e99baa")?,some(width-3));
+        test.equal(fs.read_stamped(target,version,width)?,data);
+        test.equal(fs.read_regular_bounded(target,width)?,data);
+        test.equal(fs.read_bounded(target,width)?,data);
+        test.equal(fs.read_text_bounded(target,width)?,value);
+        let cap = width-1-draw(n,3)%3;
+        let err(cause) = fs.read_bounded_detailed(target,cap) else { return err("short cap"); };
+        test.equal(error.kind(error.root(cause)),some("limit_exceeded"));
+        fs.replace_text(target,part)?;
+        test.expect(is_err(fs.read_stamped(target,version,width)),"stale bounded read");
+        ok(())
+    })?;
     let tmp = fs.temporary()?;
     let name = fs.join(tmp.path,"bounded");
     let maximum = 0xffffffffffffffff;
@@ -149,16 +230,36 @@ fn test_fs_bounded_and_stamped() -> result<unit> {
     test.equal(fs.read_stamped(name,saved,saved.size)?,encoding.bytes(payload));
     let ok(bytes_read) = fs.read_bounded_detailed(name,saved.size) else { return err("exact read"); };
     test.equal(bytes_read,encoding.bytes(payload));
-    trials(|n| {
-        let start = 65500 + draw(n,0) % 80;
-        let count = draw(n,1) % 80;
-        let expected = encoding.bytes(payload[start..start+count]);
-        test.equal(fs.read_range_stamped(name,saved,start,count)?,expected);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_fs_atomic_writes() -> result<unit> {
+    trials(|n| {
+        let scope = fs.temporary()?;
+        let dest = fs.join(scope.path,"output-"+int_text(n));
+        let original = "λ" + sample_text(n);
+        let size = text.byte_len(original);
+        let mode = 0o600 | (draw(n,0)&0o077);
+        test.expect(fs.create_text(dest,original)?,"initial creation");
+        test.expect(!fs.create_text(dest,"later")?,"second creation");
+        test.expect(is_err(fs.replace_text_with_mode(dest,"later",0o1000|mode)),"extra mode bit");
+        test.equal(fs.read_text_bounded(dest,size)?,original);
+        fs.replace_text_with_mode(dest,"setup",mode)?;
+        if let some(actual) = fs.permissions(dest)? {
+            test.equal(actual & mode,actual);
+            test.expect(is_err(fs.replace_text_exact(dest,"later",some(0o1000|mode))),"invalid exact mode");
+            test.equal(fs.read_text_bounded(dest,5)?,"setup");
+        }
+        fs.replace_text_exact(dest,original,some(mode))?;
+        fs.replace_text_preserving_mode(dest,original+"!")?;
+        if let some(actual) = fs.permissions(dest)? { test.equal(actual,mode); }
+        test.expect(is_err(fs.read_text_bounded(dest,size)),"extra byte");
+        test.equal(fs.read_text_bounded(dest,size+1)?,original+"!");
+        fs.replace_text(dest,original)?;
+        if let some(actual) = fs.permissions(dest)? { test.equal(actual & 0o177,0); }
+        test.expect(fs.is_directory(scope.path)?,"temporary directory replaced");
+        ok(())
+    })?;
     let temp = fs.temporary()?;
     let file = fs.join(temp.path,"writing");
     let missing = fs.join(fs.join(temp.path,"missing"), "unwritten");
@@ -196,6 +297,23 @@ fn _hold_file(path name) -> result<unit> {
 }
 
 fn test_file_lock_lifetime() -> result<unit> {
+    trials(|n| {
+        let scope = fs.temporary()?;
+        let held = fs.join(scope.path,"lease-"+int_text(n));
+        let data = sample_text(n)+"λ";
+        let limit = text.byte_len(data);
+        _hold_file(held)?;
+        fs.replace_text(held,data)?;
+        _hold_file(held)?;
+        test.expect(fs.exists(held)?,"missing after unlock");
+        let digest = fs.digest(held)?;
+        test.equal(digest.size,limit);
+        test.equal(digest.sha1,encoding.sha1(encoding.bytes(data)));
+        test.equal(fs.read_text_bounded(held,limit)?,data);
+        test.expect(is_err(fs.read_text_bounded(held,limit-1)),"cut character accepted");
+        test.expect(is_err(fs.lock_dir(held)) && is_err(fs.lock(scope.path)),"wrong lock target");
+        ok(())
+    })?;
     let tmp = fs.temporary()?;
     let name = fs.join(tmp.path,"lease");
     _hold_file(name)?;
@@ -237,6 +355,27 @@ fn test_resolved_paths() -> result<unit> {
 }
 
 fn test_missing_directory_prefixes() -> result<unit> {
+    trials(|n| {
+        let scope = fs.temporary()?;
+        let depth = 1+draw(n,0)%5;
+        let mut current = scope.path;
+        let mut nodes = list<path>();
+        for i in 0..depth {
+            current = fs.join(current,"雪"+int_text(i)+"-"+int_text(n%1000));
+            push(nodes,current);
+        }
+        fs.create_dirs(current)?;
+        for dir in nodes {
+            test.expect(fs.is_directory(dir)?,"ancestor missing");
+            fs.create_dirs(dir)?;
+        }
+        let target = fs.join(nodes[draw(n,1)%depth],"item");
+        let data = int_text(n);
+        test.expect(fs.create_text(target,data)?,"block a prefix");
+        test.expect(is_err(fs.create_dirs(fs.join(target,"child/leaf"))),"non-directory prefix");
+        test.equal(fs.read_text_bounded(target,text.byte_len(data))?,data);
+        ok(())
+    })?;
     let tmp = fs.temporary()?;
     fs.create_dirs(path(""))?;
     let nested = fs.join(tmp.path,"α//./雪/leaf");
