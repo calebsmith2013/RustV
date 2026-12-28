@@ -1,14 +1,38 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
 use std encoding;
 use std raster;
 use std test;
 
+fn svg_bytes(text body) -> bytes {
+    encoding.bytes("<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'>" + body + "</svg>")
+}
+
 fn svg_scene(text body) -> result<image> {
-    let data = encoding.bytes("<svg xmlns='http://www.w3.org/2000/svg' width='8' height='4'>" + body + "</svg>");
-    raster.decode_svg(data)
+    raster.decode_svg(svg_bytes(body))
 }
 
 fn test_svg_rectangles_and_views() -> result<unit> {
+    trials(|n| {
+        let x = draw(n,0) % 8;
+        let y = draw(n,1) % 4;
+        let w = 1 + draw(n,2) % 10;
+        let h = 1 + draw(n,3) % 6;
+        let group = "<g transform='translate(" + int_text(x) + "," + int_text(y) + ")' fill='#e54'>";
+        let path = "<path d='m0,0h" + int_text(w) + "v" + int_text(h) + "h-" + int_text(w) + "z'/></g>";
+        let data = svg_bytes(group + path);
+        let image = raster.decode_as(data,"svg")?;
+        test.equal(image_bytes(image),image_bytes(raster.decode_svg(data)?));
+        test.equal(image_width(image),8);
+        test.equal(image_height(image),4);
+        for j in 0..4 {
+            for i in 0..8 {
+                let inside = i >= x && i < x + w && j >= y && j < y + h;
+                test.equal(image_pixel(image,i,j), if inside { 0xee5544ff } else { 0 });
+            }
+        }
+        ok(())
+    })?;
     let view = raster.decode_as(b"<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 0 6 3' width='12' height='6'><rect x='0' y='0' width='2' height='2' fill='red'/></svg>", "SvG")?;
     test.equal(image_width(view), 12);
     test.equal(image_height(view), 6);
@@ -19,27 +43,27 @@ fn test_svg_rectangles_and_views() -> result<unit> {
     test.equal(image_pixel(nested,3,2), 0x0000ffff);
     test.equal(image_pixel(nested,4,2), 0);
     test.equal(image_pixel(nested,3,3), 0);
-    trials(|n| {
-        let x = draw(n,0) % 8;
-        let y = draw(n,1) % 4;
-        let w = 1 + draw(n,2) % 10;
-        let h = 1 + draw(n,3) % 6;
-        let group = "<g transform='translate(" + int_text(x) + "," + int_text(y) + ")' fill='#e54'>";
-        let path = "<path d='m0,0h" + int_text(w) + "v" + int_text(h) + "h-" + int_text(w) + "z'/></g>";
-        let image = svg_scene(group + path)?;
-        for j in 0..4 {
-            for i in 0..8 {
-                let inside = i >= x && i < x + w && j >= y && j < y + h;
-                test.equal(image_pixel(image,i,j), if inside { 0xee5544ff } else { 0 });
-            }
-        }
-        ok(())
-    })
+    ok(())
 }
 
 fn test_svg_style_references_and_isolation() -> result<unit> {
     let css = "<style>g .box { fill: red } #b { fill: blue }</style>";
     let defs = "<defs><rect id='b' class='box' width='4' height='4' fill='green'/></defs>";
+    trials(|n| {
+        let start = draw(n,0)%10;
+        let width = 1 + draw(n,1)%8;
+        let base = "<rect class='box' width='" + int_text(width) + "' height='4'/>";
+        let stamp = "<use href='#b' x='" + int_text(start) + "'/>";
+        let layers = "<g opacity='.5'>" + base + stamp + "</g>";
+        let rendered = raster.decode_svg(svg_bytes(css + defs + layers))?;
+        // A group is blended once, including where the two shapes coincide.
+        for x in 0..8 {
+            let expected = if x >= start && x < start+4 { 0x0000ff80 }
+                else if x < width { 0xff000080 } else { 0 };
+            for y in 0..4 { test.equal(image_pixel(rendered,x,y),expected); }
+        }
+        ok(())
+    })?;
     let group = "<g opacity='.5'><rect class='box' width='5' height='4'/><use href='#b' x='2'/></g>";
     let image = svg_scene(css + defs + group)?;
     test.equal(image_pixel(image,0,1), 0xff000080);
@@ -54,12 +78,29 @@ fn test_svg_style_references_and_isolation() -> result<unit> {
 }
 
 fn test_svg_gradient_pattern_and_mask() -> result<unit> {
-    let gradient = "<linearGradient id='p'><stop stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient>";
     let rect = "<rect width='8' height='4' fill='url(#p)'/>";
+    let pattern = "<pattern id='p' patternUnits='userSpaceOnUse' width='2' height='2'><rect width='1' height='2' fill='red'/></pattern>";
+    trials(|n| {
+        let left = draw(n,0)%8;
+        let span = 1 + draw(n,1)%9;
+        let rows = 1 + draw(n,2)%4;
+        let region = "<clipPath id='c'><rect x='" + int_text(left) + "' width='" +
+            int_text(span) + "' height='4'/></clipPath>";
+        let cover = "<mask id='m'><rect width='8' height='" + int_text(rows) + "' fill='white'/></mask>";
+        let body = "<g clip-path='url(#c)' mask='url(#m)'>" + rect + "</g>";
+        let rendered = raster.decode_svg(svg_bytes(pattern + region + cover + body))?;
+        for x in 0..8 {
+            for y in 0..4 {
+                let on = x%2 == 0 && x >= left && x < left+span && y < rows;
+                test.equal(image_pixel(rendered,x,y),if on { 0xff0000ff } else { 0 });
+            }
+        }
+        ok(())
+    })?;
+    let gradient = "<linearGradient id='p'><stop stop-color='red'/><stop offset='1' stop-color='blue'/></linearGradient>";
     let image = svg_scene(gradient + rect)?;
     test.equal(image_pixel(image,0,0), 0xef0010ff);
     test.equal(image_pixel(image,7,3), 0x1000efff);
-    let pattern = "<pattern id='p' patternUnits='userSpaceOnUse' width='2' height='2'><rect width='1' height='2' fill='red'/></pattern>";
     let tiled = svg_scene(pattern + rect)?;
     for i in 0..8 { test.equal(image_pixel(tiled,i,3), if i % 2 == 0 { 0xff0000ff } else { 0 }); }
     let clip = "<clipPath id='c' clipPathUnits='objectBoundingBox'><rect x='.25' width='.5' height='1'/></clipPath>";
@@ -74,6 +115,23 @@ fn test_svg_gradient_pattern_and_mask() -> result<unit> {
 }
 
 fn test_svg_paths_and_strokes() -> result<unit> {
+    trials(|n| {
+        let line = 1+draw(n,0)%8;
+        let gap = 1+draw(n,1)%5;
+        let row = 1+draw(n,2)%3;
+        let start = draw(n,3)%3;
+        let path = "<path d='M" + int_text(start) + " " + int_text(row) +
+            "h8' stroke-width='2' stroke='red' stroke-dasharray='" + int_text(line) +
+            " " + int_text(gap) + "'/>";
+        let rendered = raster.decode_svg(svg_bytes(path))?;
+        for x in 0..8 {
+            for y in 0..4 {
+                let on = x >= start && (x-start)%(line+gap) < line && y+1 >= row && y <= row;
+                test.equal(image_pixel(rendered,x,y),if on { 0xff0000ff } else { 0 });
+            }
+        }
+        ok(())
+    })?;
     let ring = svg_scene("<path fill-rule='evenodd' d='M0 0H8V4H0zM2 1h4v2h-4z'/>")?;
     test.equal(image_pixel(ring,0,2), 0x000000ff);
     test.equal(image_pixel(ring,3,2), 0);
@@ -100,6 +158,23 @@ fn svg_effect(text effect) -> result<image> {
 }
 
 fn test_svg_filter_inputs() -> result<unit> {
+    trials(|n| {
+        let dx = draw(n,0)%13;
+        let dy = draw(n,1)%11;
+        let sx = if dx < 6 { "-" + int_text(6-dx) } else { int_text(dx-6) };
+        let sy = if dy < 5 { "-" + int_text(5-dy) } else { int_text(dy-5) };
+        let spec = "<filter id='f' filterUnits='userSpaceOnUse' x='0' y='0' width='8' height='4'>";
+        let step = "<feOffset dx='" + sx + "' dy='" + sy + "'/></filter>";
+        let fill = "<rect x='3' width='2' height='4' filter='url(#f)' fill='red'/>";
+        let rendered = raster.decode_svg(svg_bytes(spec + step + fill))?;
+        for x in 0..8 {
+            for y in 0..4 {
+                let on = x+6 >= 3+dx && x+6 < 5+dx && y+5 >= dy && y+5 < dy+4;
+                test.equal(image_pixel(rendered,x,y),if on { 0xff0000ff } else { 0 });
+            }
+        }
+        ok(())
+    })?;
     let shifted = svg_effect("<feOffset dx='-2' result='shift'/><feMerge><feMergeNode in='shift'/><feMergeNode in='SourceGraphic'/></feMerge>")?;
     for i in 0..8 {
         test.equal(image_pixel(shifted,i,2), if i >= 1 && i <= 4 { 0xff0000ff } else { 0 });
@@ -126,6 +201,20 @@ fn test_svg_filter_inputs() -> result<unit> {
 }
 
 fn test_svg_rejects_invalid_documents() -> result<unit> {
+    trials(|n| {
+        let id = "shape" + int_text(n);
+        let prefix = "<g id='" + id + "'>";
+        let end = "</g>";
+        let link = "<use href='#" + id + "'/>";
+        let normal = svg_bytes(prefix + "<rect width='1' height='1'/>" + end);
+        let limit = draw(n,0)%buf.len(normal);
+        test.expect(is_err(raster.decode_svg(normal[..limit])),"incomplete SVG");
+        test.expect(is_err(raster.decode_svg(svg_bytes(prefix + link + end))),"group references itself");
+        let complete = raster.decode_svg(normal)?;
+        test.equal(image_pixel(complete,0,0),255);
+        test.equal(image_pixel(complete,1,0),0);
+        ok(())
+    })?;
     for data in [b"<svg>",b"<svg/><svg/>",b"<svg><g></svg>",b"<svg a='1' a='2'/>",
                  b"<svg x='&#0;'/>",b"<svg x='&missing;'/>",b"<svg width='0'/>",
                  b"<svg height='16385'/>",b"<svg width='1e40' height='100000'/>",

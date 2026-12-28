@@ -1121,6 +1121,14 @@ In `test_svg_mask_depth`, each mask uses two layers. Six reach the
 fallback paths in `_sv_arc`. Close each path one row below its chord
 to check the resulting line against a rectangle.
 
+Run `python3 tools/contracts.py stdlib.raster_svg --stage 2 --seed 1643137 --cases 256 --sdk-coverage` on each stage.
+Keep the generated SVG scenes first in each case. Starting the decoder
+in a fixed example can move `Driver.run` outside the measured inputs.
+Use integer edges and pixel-aligned strokes so every sample is either
+inside or outside the shape. For offsets in `test_svg_filter_inputs`,
+compare shifted coordinates on the same positive scale to avoid an
+unsigned subtraction at the top and left of the viewport.
+
 Run `python3 tools/contracts.py stdlib.raster_svg stdlib.raster_svg_input stdlib.raster_svg_geometry stdlib.raster_svg_filters stdlib.raster_svg_pixels --stage 2 --seed 734515 --cases 256 --sdk-coverage --timeout 1200`.
 Run `python3 tools/contracts.py stdlib.raster_svg_filters stdlib.raster_svg_geometry stdlib.raster_jpeg stdlib.raster_webp stdlib.raster_vp8 --stage 2 --seed 1335137 --cases 256 --sdk-coverage --timeout 1200`.
 In `test_svg_filter_color_matrix`, compare scaled integer channel values,

@@ -4427,6 +4427,13 @@ python3 tools/contracts.py stdlib.raster_svg stdlib.raster_svg_input stdlib.rast
 python3 tools/contracts.py stdlib.raster_svg_input stdlib.raster_svg_filters stdlib.raster_svg_pixels --replay 0
 ```
 
+The [small scenes](../tests/contracts/stdlib/raster_svg.rv) compare
+every pixel on an 8 by 4 canvas. Where two opaque shapes overlap inside
+one half-opacity group, the result must still have alpha 128. A filter
+that shifts the whole shape past an edge must leave the canvas clear.
+A missing closing tag and a group that refers back to itself must both
+fail before the complete document is decoded again.
+
 The [reader tests](../tests/contracts/stdlib/raster_svg_input.rv)
 construct SVGZ members, change XML bytes and distinguish encoded
 characters from literal whitespace in IDs. The color test compares
