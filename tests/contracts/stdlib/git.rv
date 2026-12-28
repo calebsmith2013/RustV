@@ -2499,3 +2499,72 @@ fn test_git_revision_parents() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_reference_names() -> result<unit> {
+    trials(|n| {
+        let tail = int_text(n);
+        for name in ["HEAD","refs/tags/étude"+tail,"refs/remotes/test/HEAD","refs/heads/a.b"] {
+            test.expect(_ref_name(name),"rejected name "+name);
+        }
+        for bad in ["","head","../HEAD","refs/","refs//a","refs/b/","refs/heads/.hidden",
+                    "refs/../a","refs/heads/a..b","refs/a.lock/b","refs/x.","refs/a@{b}",
+                    "refs/a\\b","refs/a b","refs/x:y","refs/a^","refs/y~1","refs/w\n"] {
+            test.expect(!_ref_name(bad),"accepted name "+bad);
+        }
+        ok(())
+    })
+}
+
+fn test_git_packed_references() -> result<unit> {
+    trials(|n| {
+        let label = "refs/tags/read-"+int_text(n);
+        let first = text.repeat("ab",20);
+        let second = text.repeat("03",20);
+        let header = "# pack-refs with: peeled fully-peeled sorted \n";
+        let row = first+" "+label+"\n";
+        let plain = second+" refs/heads/main\n";
+        let refs = _packed_refs(encoding.bytes(header+plain+row+"^"+second+"\n"))?;
+        let original = encoding.unhex(first)?;
+        let other = encoding.unhex(second)?;
+        test.equal(_ref_oid(first),ok(original));
+        test.equal(map_get(refs,label),some(original));
+        test.equal(map_get(refs,"refs/heads/main"),some(other));
+        test.equal(map_get(refs,"missing"),none::<bytes>());
+        for bad in ["^"+first+"\n",row+"^"+first+"\n^"+second+"\n",row+row,row+"^1",
+                    first+" HEAD\n",first+" refs/a..b\n","nonsense",first+"1 "+label] {
+            if let ok(table) = _packed_refs(encoding.bytes(bad)) { return err("accepted "+bad); }
+        }
+        ok(())
+    })
+}
+
+fn test_git_reference_chains() -> result<unit> {
+    trials(|n| {
+        let label = "refs/heads/a"+int_text(n);
+        let id = encoding.bytes(text.repeat("b",20));
+        let mut calls = list<(text,bool)>();
+        let found = _resolve_ref("HEAD",|name,local| {
+            push(calls,(name,local));
+            if name=="HEAD" { return ok(some(b"ref: refs/worktree/now\r\n")); }
+            if name=="refs/worktree/now" { return ok(some(encoding.bytes("ref: "+label+"\n"))); }
+            ok(none())
+        },|name| ok(some(id)));
+        test.equal(found,ok(some(id)));
+        test.equal(calls,[("HEAD",true),("refs/worktree/now",true),(label,false)]);
+        let loose = encoding.bytes(encoding.hex(id)+"\n");
+        test.equal(_resolve_ref(label,|name,own| ok(some(loose)),|name| err("shadowed")),ok(some(id)));
+        test.equal(_resolve_ref(label,|name,own| ok(none()),|name| ok(none())),ok(none::<bytes>()));
+        for bad in [b"ref: HEAD",b"ref: ../outside",b"123",hex"ff"] {
+            let issue = _resolve_ref("HEAD",|name,own| ok(some(bad)),|name| ok(some(id)));
+            if let ok(accepted) = issue { return err("accepted invalid loose reference"); }
+        }
+        let mut count = 0;
+        let too_deep = _resolve_ref("HEAD",|name,own| {
+            count+=1;
+            ok(some(encoding.bytes("ref: refs/heads/"+int_text(count))))
+        },|name| ok(none()));
+        test.equal(count,6);
+        test.equal(too_deep,err("too many symbolic references"));
+        ok(())
+    })
+}

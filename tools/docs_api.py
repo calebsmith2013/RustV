@@ -350,6 +350,7 @@ def rustv_sources():
     yield "git", ROOT / "core/git/git_commit.rv"
     yield "git", ROOT / "core/git/git_index.rv"
     yield "git", ROOT / "core/git/git_tag.rv"
+    yield "git", ROOT / "core/git/git_reference.rv"
     yield "git", ROOT / "core/git/git_revision.rv"
     yield "git", ROOT / "core/git/git_storage.rv"
     yield "git", ROOT / "core/git/git_pack.rv"

@@ -49,6 +49,12 @@ def exercise(app, work):
             item, = [row for row in rows if os.path.samefile(row[0], path)]
             assert item[1:] == [label, label], item
 
+    # Linked worktrees have a local HEAD and shared branch references.
+    for path in (group, attached, detached):
+        head = git(path, "rev-parse", "HEAD")
+        response = subprocess.check_output([app, "tree", head], cwd=path, env=env, timeout=30)
+        assert response.rstrip().endswith(b" start"), (path, response)
+
     # Check the same tree as loose and packed objects, including the mode,
     # path and ID of a submodule, symlink and executable without a checkout.
     objects = work / "objects"
@@ -110,6 +116,17 @@ def exercise(app, work):
     git(objects, "gc", "--quiet")
     for revision in ("nested-release", "nested-entries"):
         assert read(revision, "dir/é 7") == b"=plain"
+    # A loose update must win over the same packed name. Removing the
+    # override exposes the packed entry and its annotated tag again.
+    cached = objects / ".git/refs/tags/release"
+    assert not cached.exists()
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    cached.write_bytes(seed.encode() + b"\n")
+    assert read("release", "dir/é 7") == b"-"
+    cached.unlink()
+    assert read("release", "dir/é 7") == b"=plain"
+    git(objects, "symbolic-ref", "refs/remotes/test/HEAD", "refs/heads/main")
+    assert read("test", "plain") == b"=plain"
     (objects / ".git/HEAD").write_bytes(b"ref: refs/tags/nested-release\n")
     output = subprocess.check_output([app, "tree", tip], cwd=objects, env=env, timeout=30)
     assert output.decode("utf-8").splitlines() == expected

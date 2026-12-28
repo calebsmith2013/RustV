@@ -34,11 +34,64 @@ pub(super) struct Database<'r> {
     Handle<'r, ffi::git_odb> provider,
     PathBuf objects,
     std::cell::OnceCell<list<Pack>> packs,
+    std::cell::OnceCell<result<rustv::RvMap<text, Arc<[u8]>>, text>> references,
 }
 
 pub(super) enum Stored<'r> {
     Decoded(ffi::git_object_t, Arc<[u8]>, usize),
     Provider(Handle<'r, ffi::git_odb_object>),
+}
+
+// Never traverse a link on the direct path. The provider retains its
+// diagnostics and alternate storage policies when a read is unsupported.
+fn ref_file(mut PathBuf path, &str name, int limit) -> result<option<Arc<[u8]>>, text> {
+    for part in Path::new(name).components() {
+        if !matches!(part, std::path::Component::Normal(_)) {
+            return err("invalid reference component".into());
+        }
+        path.push(part);
+        match path.symlink_metadata() {
+            err(e) if e.kind() == std::io::ErrorKind::NotFound => return ok(none()),
+            err(e) => return err(e.to_string()),
+            ok(info) if info.is_dir() => continue,
+            ok(info) if info.is_file() && info.len() <= limit => (),
+            _ => return err("unsupported reference file".into()),
+        }
+    }
+    if !path.is_file() { return err("expected reference file".into()); }
+    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+    let mut raw = Vec::new();
+    crate::io::read_prefix(file, limit + 1, &mut raw).map_err(|e| e.to_string())?;
+    if len(raw) as int > limit { return err("large reference file".into()); }
+    ok(some(Arc::from(raw)))
+}
+
+impl Repository {
+    // Load the packed table at most once for the current database.
+    fn file_reference(&self, &Database<'_> odb, text name) -> result<option<Arc<[u8]>>, text> {
+        rustv::rv__resolve_ref(name, |key, local| {
+            let root = if local { self.path() } else { self.commondir() };
+            ref_file(root, &key, 8192)
+        }, |key| {
+            let refs = odb.references.get_or_init(|| {
+                let data = ref_file(self.commondir(), "packed-refs", 2097152)?;
+                rustv::rv__packed_refs(data.unwrap_or_else(|| Arc::from([])))
+            });
+            let table = refs.as_ref().map_err(|e| e.clone())?;
+            ok(rustv::rv_map_get(table.clone(), key))
+        })
+    }
+
+    // A missing or unreadable direct HEAD must retain the original
+    // repository error, including the unborn branch distinction.
+    pub(super) fn head_snapshot(&self, &Database<'_> odb) -> result<(Oid, Arc<[u8]>), text> {
+        if let ok(some(key)) = self.file_reference(odb, "HEAD".into()) {
+            if let ok(id) = Oid::from_bytes(&key) {
+                if let ok(snapshot) = odb.revision(id, true) { return ok(snapshot); }
+            }
+        }
+        self.head().map_err(|e| e.to_string())?.snapshot(odb)
+    }
 }
 
 impl Repository {
@@ -61,7 +114,8 @@ impl Repository {
     // Load grafts only for expressions that actually need parents.
     pub(super) fn revision_root(&self, &Database<'_> odb, &str name, bool commit) -> option<Arc<[u8]>> {
         let read = std::cell::OnceCell::new();
-        rustv::rv__revision_root(name.to_owned(), commit, |key| self.reference_id(key),
+        rustv::rv__revision_root(name.to_owned(), commit,
+            |key| self.file_reference(odb, key.clone()).or_else(|_| self.reference_id(key)),
             |bytes, require| {
                 let id = Oid::from_bytes(&bytes).ok()?;
                 let (id, root) = odb.revision(id, require).ok()?;
@@ -85,6 +139,7 @@ impl Repository {
         let provider = unsafe { owned(ffi::git_odb_free, |out| ffi::git_repository_odb(out, self.raw))? };
         ok(Database {
             provider, objects: self.commondir().join("objects"), packs: std::cell::OnceCell::new(),
+            references: std::cell::OnceCell::new(),
         })
     }
 

@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+// Direct file lookups accept HEAD and normal components under refs.
+// Treat an unsupported spelling as a request for provider resolution.
+fn _ref_name(text name) -> bool {
+    if name=="HEAD" { return true; }
+    if !utf8.starts_with(name,"refs/") || utf8.byte_len(name)>4096 || utf8.ends_with(name,".") ||
+       text_contains(name,"..") || text_contains(name,"@{") || utf8.has_control(name) ||
+       utf8.contains_any(name,[32,42,58,63,91,92,94,126]) { return false; }
+    for part in utf8.iter_split(name,"/") {
+        if part=="" || utf8.starts_with(part,".") || utf8.ends_with(part,".lock") { return false; }
+    }
+    true
+}
+
+// A symbolic ref stores its target name, a direct one a full object ID.
+// Keep the original ID even for annotated tags in the packed table.
+fn _ref_oid(text value) -> result<bytes> {
+    if utf8.byte_len(value)!=40 { return err("invalid reference ID"); }
+    encoding.unhex(value)
+}
+
+// Accept the ordinary packed-refs format, including the peeled tag rows.
+// Bound storage separately from file size and reject duplicate names.
+fn _packed_refs(bytes data) -> result<map<text,bytes>> {
+    if buf.len(data)>2097152 { return err("large packed reference table"); }
+    let source = encoding.text(data)?;
+    let mut ids = map<text,bytes>();
+    let mut peel = false;
+    let mut count = 0;
+    for row in utf8.iter_lines(source) {
+        if utf8.starts_with(row,"#") { peel=false; continue; }
+        if let some(extra) = utf8.strip_prefix(row,"^") {
+            if !peel { return err("unexpected peeled ID"); }
+            _ref_oid(extra)?;
+            peel=false;
+            continue;
+        }
+        let ok(pair) = utf8.split_once(row," ") else { return err("invalid packed reference"); };
+        let name = pair[1];
+        if name=="HEAD" || !_ref_name(name) || is_some(map_get(ids,name)) || count>=32768 {
+            return err("unsupported packed reference");
+        }
+        put(ids,name,_ref_oid(pair[0])?);
+        count+=1;
+        peel=true;
+    }
+    ok(ids)
+}
+
+// Loose files take precedence over packed refs, including when the
+// loose file is malformed. Follow at most five symbolic links. Recheck
+// which directory owns each target when crossing a worktree boundary.
+fn _resolve_ref(mut text name, mut fn(text,bool) -> result<option<bytes>> loose,
+                fn(text) -> result<option<bytes>> packed) -> result<option<bytes>> {
+    let mut seen = set<text>();
+    for depth in 0..6 {
+        if !_ref_name(name) || !set_insert(seen,name) { return err("unsupported reference"); }
+        let local = name=="HEAD" || utf8.starts_with(name,"refs/bisect/") ||
+                    utf8.starts_with(name,"refs/worktree/") || utf8.starts_with(name,"refs/rewritten/");
+        let some(data) = loose(name,local)? else { return packed(name); };
+        let raw = encoding.text(data)?;
+        let line = option_unwrap_or(utf8.strip_suffix(raw,"\n"),raw);
+        let value = option_unwrap_or(utf8.strip_suffix(line,"\r"),line);
+        if let some(target) = utf8.strip_prefix(value,"ref: ") {
+            name=target;
+            continue;
+        }
+        return ok(some(_ref_oid(value)?));
+    }
+    err("too many symbolic references")
+}

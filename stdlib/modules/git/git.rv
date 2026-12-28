@@ -73,9 +73,8 @@ fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Sna
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
         let error = |e: Error| e.to_string();
-        let head = repo.head().map_err(error)?;
         let odb = repo.odb().map_err(error)?;
-        let (id, root) = head.snapshot(&odb)?;
+        let (id, root) = repo.head_snapshot(&odb)?;
         let commit = rustv::rv_commit(Arc::from(id.as_bytes()));
         let mut tree = none();
         let mut position = 0;
@@ -590,10 +589,8 @@ pub fn rv_update_https(
 pub fn rv_commit(Repository repo) -> TaskFuture<result<text, text>> {
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
-        let commit = repo
-            .head()
-            .and_then(|r| r.peel_to_commit(&repo.odb()?))
-            .map_err(|e| e.to_string())?;
+        let odb = repo.odb().map_err(|e| e.to_string())?;
+        let (commit, _) = repo.head_snapshot(&odb)?;
         ok(rustv::rv_commit(Arc::from(commit.as_bytes())))
     }))
 }
@@ -700,7 +697,8 @@ pub fn rv_head_commit(PathBuf root) -> TaskFuture<option<text>> {
     Box::pin(worker(move || {
         rustv::rv_head_commit(|| {
             let repo = open_repository(&root).ok()?;
-            let id = repo.head().ok()?.peel_to_commit(&repo.odb().ok()?).ok()?;
+            let odb = repo.odb().ok()?;
+            let (id, _) = repo.head_snapshot(&odb).ok()?;
             some(Arc::from(id.as_bytes()))
         })
     }))
