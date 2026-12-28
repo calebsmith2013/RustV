@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Read common revision expressions over raw commits and trees. Reflogs,
+// Read common revision expressions over raw commits and trees. Dates,
 // incomplete object inventories and diagnostics stay with the provider.
+use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
@@ -118,12 +119,38 @@ fn _revision_refs(text name) -> list<text> {
     expanded
 }
 
+// Read recent entries from the end of a complete log. Validate every
+// intervening identity before counting its row. If the provider could
+// skip a malformed entry, leave the entire lookup to that provider.
+fn _reflog_at(bytes data, int position) -> option<bytes> {
+    let mut end = buf.len(data);
+    if end>2097152 || position>4096 || buf.contains(data,0) { return none(); }
+    for index in 0..position+1 {
+        if end==0 || byte_at(data,end-1)!=10 { return none(); }
+        let mut start = end-1;
+        while start!=0 && byte_at(data,start-1)!=10 { start-=1; }
+        if end-start<85 || byte_at(data,start+40)!=32 || byte_at(data,start+81)!=32 {
+            return none();
+        }
+        let read = |i| byte_at(data,i);
+        if is_none(_commit_oid(start,end,read)) { return none(); }
+        let id = _commit_oid(start+41,end,read)?;
+        let mut last = start+82;
+        while last<end-1 && byte_at(data,last)!=9 { last+=1; }
+        let identity = _commit_ident(start+81,last+1,b" ",|i| if i==last { 10 } else { byte_at(data,i) });
+        if is_err(identity) { return none(); }
+        if index==position { return some(id); }
+        end=start;
+    }
+    none()
+}
 // A zero reflog position selects the current reference target. An
 // upstream selector needs a resolved local branch before consulting the
 // tracking configuration. Neither form accepts an abbreviated object ID.
 // Use a full ID for the remaining peel and parent operators.
 fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarget)>> read,
-                      fn(text) -> option<bytes> tracking) -> option<text> {
+                      fn(text) -> option<bytes> tracking,
+                      fn(text) -> option<bytes> history) -> option<text> {
     if utf8.byte_len(expression)>4096 { return none(); }
     let ok(pair) = utf8.split_once(expression,"@{") else { return some(expression); };
     let name = pair[0];
@@ -131,13 +158,21 @@ fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarge
     let ok(tail) = utf8.split_once(pair[1],"}") else { return none(); };
     let kind = tail[0];
     let rest = tail[1];
-    if kind!="0" && kind!="u" && kind!="upstream" { return none(); }
+    let upstream = kind=="u" || kind=="upstream";
+    let position = if upstream { 0 } else { utf8.parse_u64(kind)? };
+    if position>4096 { return none(); }
     if rest!="" && !utf8.starts_with(rest,"^") && !utf8.starts_with(rest,"~") { return none(); }
     let keys = if name=="" { ["HEAD"] } else { _revision_refs(name) };
     for key in keys {
         let ok(value) = read(key) else { return none(); };
         let some((resolved,target)) = value else { continue; };
-        if kind=="0" { return some(encoding.hex(target.id)+rest); }
+        if !upstream {
+            if position==0 { return some(encoding.hex(target.id)+rest); }
+            // An explicit HEAD owns its checkout log. An omitted name
+            // follows the resolved branch, including in linked worktrees.
+            let log = if name=="HEAD" { "HEAD" } else { resolved };
+            return some(encoding.hex(_reflog_at(history(log)?,position)?)+rest);
+        }
         if !utf8.starts_with(resolved,"refs/heads/") { return none(); }
         let ok(remote) = encoding.text(tracking(resolved)?) else { return none(); };
         let ok(some((actual,tip))) = read(remote) else { return none(); };

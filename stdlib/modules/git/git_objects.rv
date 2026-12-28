@@ -120,7 +120,11 @@ impl Repository {
         let read = std::cell::OnceCell::new();
         let revision = rustv::rv__revision_selector(name.to_owned(),
             |key| self.file_reference(odb, key),
-            |branch| self.upstream_name(&branch).ok().flatten())?;
+            |branch| self.upstream_name(&branch).ok().flatten(),
+            |log| {
+                let base = if log == "HEAD" { self.path() } else { self.commondir() };
+                ref_file(base, &format!("logs/{log}"), 2097152).ok().flatten()
+            })?;
         rustv::rv__revision_root(revision, commit,
             |key| self.file_reference(odb, key.clone()).map(|found| found.map(|(_, tip)| tip.p_id))
                 .or_else(|_| self.reference_id(key)),

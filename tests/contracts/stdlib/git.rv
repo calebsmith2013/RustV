@@ -3522,24 +3522,58 @@ fn test_git_revision_selector() -> result<unit> {
         let tracking = |label| if label==branch { some(encoding.bytes(remote)) } else { none() };
         for prefix in ["","HEAD",name,branch] {
             for rest in ["","~1","^0","^{tree}"] {
-                test.equal(_revision_selector(prefix+"@{0}"+rest,keys,|label| none()),
+                test.equal(_revision_selector(prefix+"@{0}"+rest,keys,|label| none(),|log| none()),
                            some(encoding.hex(current)+rest));
                 for kind in ["u","upstream"] {
-                    test.equal(_revision_selector(prefix+"@{"+kind+"}"+rest,keys,tracking),
+                    test.equal(_revision_selector(prefix+"@{"+kind+"}"+rest,keys,tracking,|log| none()),
                                some(encoding.hex(previous)+rest));
                 }
             }
         }
-        test.equal(_revision_selector("v1@{0}",keys,tracking),some(encoding.hex(current)));
-        test.equal(_revision_selector(name,keys,tracking),some(name));
+        test.equal(_revision_selector("v1@{0}",keys,tracking,|log| none()),some(encoding.hex(current)));
+        test.equal(_revision_selector(name,keys,tracking,|log| none()),some(name));
         for bad in ["v1@{u}","@{1}","@{-1}","HEAD@{u","@{u}not-a-step","@{u}@{0}",
                     "missing@{0}","@@{0}","FAIL@{0}","HEAD^@{0}","HEAD~@{u}",text.repeat("a",4097)] {
-            test.equal(_revision_selector(bad,keys,tracking),none::<text>());
+            test.equal(_revision_selector(bad,keys,tracking,|log| none()),none::<text>());
         }
-        test.equal(_revision_selector("@{u}",keys,|label| none()),none::<text>());
+        test.equal(_revision_selector("@{u}",keys,|label| none(),|log| none()),none::<text>());
         for other in [hex"ff",b"MISSING",b"HEAD"] {
-            test.equal(_revision_selector("@{upstream}",keys,|label| some(other)),none::<text>());
+            test.equal(_revision_selector("@{upstream}",keys,|label| some(other),|log| none()),none::<text>());
         }
+        ok(())
+    })
+}
+
+fn test_git_reflog_at() -> result<unit> {
+    trials(|n| {
+        let old = text.repeat("00",20);
+        let name = text.repeat("ab",20);
+        let next = text.repeat("3C",20);
+        let a = encoding.unhex(name)?;
+        let b = encoding.unhex(next)?;
+        let seconds = if n<=9223372036854775807 { int_text(n) }
+            else { "-"+int_text(n-9223372036854775807) };
+        let who = " Author <a@b> "+seconds+" +0000";
+        let first = old+" "+name+who+"\n";
+        let second = name+" "+next+who+"\tcommit: example\n";
+        let both = encoding.bytes(first+second);
+        test.equal(_reflog_at(both,0),some(b));
+        test.equal(_reflog_at(both,1),some(a));
+        test.equal(_reflog_at(both,2),none::<bytes>());
+        test.equal(_reflog_at(both,4097),none::<bytes>());
+        for line in ["x\n",old+" "+name+" no email\n",old+" "+name+who,
+                     old+" "+name+who+"\tmsg\0\n",name+" "+name+" Name <x> 9223372036854775808 +0000\n",
+                     "g"+old[1..]+" "+next+who+"\n",old+" "+name[..39]+"Z"+who+"\n",
+                     old+"."+next+who+"\n",name+" "+next+"."+who+"\n"] {
+            test.equal(_reflog_at(encoding.bytes(first+line),1),none::<bytes>());
+        }
+        let keys = |key| ok(some(("refs/heads/main",_RefTarget(b,none()))));
+        let log = |key| some(if key=="HEAD" { encoding.bytes(second+first) } else { both });
+        test.equal(_revision_selector("HEAD@{1}",keys,|s| none(),log),some(encoding.hex(b)));
+        test.equal(_revision_selector("@{1}^",keys,|s| none(),log),some(name+"^"));
+        test.equal(_revision_selector("main@{1}^{tree}",keys,|s| none(),log),some(name+"^{tree}"));
+        test.equal(_revision_selector("main@{0}",keys,|s| none(),|s| none()),some(encoding.hex(b)));
+        test.equal(_revision_selector("main@{4097}",keys,|s| none(),log),none::<text>());
         ok(())
     })
 }

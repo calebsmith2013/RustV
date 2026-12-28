@@ -207,6 +207,26 @@ def exercise(app, work):
     git(objects, "config", "--remove-section", "branch.main")
     git(objects, "branch", "-D", "previous")
 
+    # A branch reflog records the previous tip. A linked checkout has
+    # its own HEAD log and still shares named branch history.
+    for expr in ("main@{1}", "refs/heads/main@{1}", "@{1}"):
+        assert read(expr, "plain") == b"=plain"
+        assert read(expr, "dir/é 7") == b"-"
+    git(objects, "update-ref", "--create-reflog", "refs/heads/logged", seed)
+    git(objects, "update-ref", "refs/heads/logged", tip)
+    git(objects, "update-ref", "refs/heads/logged", seed)
+    assert read("logged@{1}", "dir/é 7") == b"=plain"
+    assert read("logged@{1}~", "dir/é 7") == b"-"
+    assert read("logged@{2}", "plain") == b"=plain"
+    sibling = work / "log sibling"
+    git(objects, "worktree", "add", "-q", "--detach", str(sibling), seed)
+    git(sibling, "checkout", "-q", "--detach", tip)
+    for expr, contents in (("HEAD", b"=plain"), ("HEAD@{1}", b"-"), ("logged@{1}", b"=plain")):
+        assert subprocess.check_output([app, "read", expr, "dir/é 7", "5"], cwd=sibling,
+                                       env=env, timeout=30) == contents
+    git(objects, "worktree", "remove", str(sibling))
+    git(objects, "branch", "-D", "logged")
+
     # A packed commit, a tree and a loose annotated tag. Odd nibble
     # counts and uppercase spellings must preserve the same selection.
     tag = git(objects, "rev-parse", "release")
