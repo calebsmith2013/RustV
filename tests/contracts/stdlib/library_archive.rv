@@ -438,3 +438,51 @@ fn test_library_catalog() -> result<unit> {
         ok(())
     })
 }
+
+fn test_library_callbacks() -> result<unit> {
+    let mut called = false;
+    let invalid = library_pack_files(["../outside"],|name,remaining| {
+        called = true;
+        ok(b"")
+    });
+    test.expect(is_err(invalid) && !called,"reject an invalid path before reading it");
+    let failed = library_pack_files(["package/file"],|name,remaining| {
+        err("cannot read "+name)
+    });
+    let err(message) = failed else { return err("ignored read failure"); };
+    test.equal(message,"cannot read package/file");
+    trials(|n| {
+        let (_,limit,_) = library_limits();
+        let part = sample_bytes(n,draw(n,5)%128);
+        let descriptor = e.bytes("name = \"number"+int_text(n)+"\"");
+        let names = ["package/src/RustV.toml","package/RustV.lock",
+                     "dep-0001/RustV.toml","package/RustV.toml"];
+        let mut used = 0;
+        let (archive,pin) = library_pack_files(names,|name,remaining| {
+            test.equal(remaining,limit-used);
+            let raw = if name==names[0] { part } else if name==names[1] { b"" }
+                      else if name==names[2] { descriptor } else { b"[package]" };
+            used += buf.len(raw);
+            ok(raw)
+        })?;
+        test.equal(pin,e.sha256(archive));
+        let mut seen = list<text>();
+        let (actual,entries) = library_open(archive,some(pin),|source| {
+            push(seen,source);
+            ok(())
+        })?;
+        test.equal(actual,pin);
+        test.equal(seen,[e.text(descriptor)?,"[package]"]);
+        test.equal(list_len(entries),5);
+        test.equal(entries[3],(names[0],part));
+        let (filename,_) = entries[4];
+        test.equal(filename,"SHA256SUMS");
+        let rejected = library_open(archive,none(),|source| {
+            if source=="[package]" { return err("unreadable project"); }
+            ok(())
+        });
+        let err(problem) = rejected else { return err("ignored manifest failure"); };
+        test.equal(problem,"unreadable project");
+        ok(())
+    })
+}

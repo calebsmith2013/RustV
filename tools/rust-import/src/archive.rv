@@ -59,42 +59,34 @@ fn contents(
     ok(())
 }
 
-fn bounded(impl Read reader, &mut int remaining) -> result<list<u8>> {
+fn bounded(impl Read reader, int remaining) -> result<list<u8>> {
     let mut data = Vec::new();
     reader
-        .take(*remaining + 1)
+        .take(remaining + 1)
         .read_to_end(&mut data)
         .map_err(error)?;
-    *remaining = remaining
-        .checked_sub(len(data) as int)
-        .ok_or("archive size limit exceeded")?;
     ok(data)
 }
 
 fn pack(&Path root, &Path output) -> result<text> {
     let mut files = BTreeMap::new();
-    let (count, mut remaining, _) = rustv::rv_library_limits();
+    let (count, _, _) = rustv::rv_library_limits();
     contents(root, root, &mut files, count as usize - 1)?;
-    let mut entries = Vec::with_capacity(len(files));
-    for (name, path) in files {
-        let data = bounded(File::open(path).map_err(error)?, &mut remaining)?;
-        push(entries, rustv::rv_entry(name, data.into()));
-    }
-    let archive = rustv::rv_library_pack(rustv::RvList::new(entries))?;
+    let names = rustv::RvList::new(files.keys().cloned().collect());
+    let (archive, digest) = rustv::rv_library_pack_files(names, |name, limit| {
+        let file = File::open(&files[&name]).map_err(error)?;
+        bounded(file, limit).map(Into::into)
+    })?;
     let mut file = File::create_new(output).map_err(error)?;
     file.write_all(&archive).map_err(error)?;
-    ok(rustv::rv_sha256(archive))
+    ok(digest)
 }
 
 // Reject paths leaving the extracted project *before* the driver starts
 // resolving manifests. Every edge names a sibling in this archive.
-fn check_manifest(&[u8] data) -> result<()> {
-    if len(data) > 65536 {
-        return err("library manifest exceeds 64 KiB".into());
-    }
-    let text = std::str::from_utf8(data).map_err(error)?;
-    manifest::parse(text)?;
-    let table = text.parse::<toml::Table>().map_err(error)?;
+fn check_manifest(text source) -> result<()> {
+    manifest::parse(&source)?;
+    let table = source.parse::<toml::Table>().map_err(error)?;
     let package = table
         .get("package")
         .and_then(toml::Value::as_table)
@@ -120,25 +112,17 @@ fn check_manifest(&[u8] data) -> result<()> {
 }
 
 fn unpack(&Path input, &Path root, option<&str> expected) -> result<text> {
-    let (_, _, mut budget) = rustv::rv_library_limits();
+    let (_, _, budget) = rustv::rv_library_limits();
     let file = File::open(input).map_err(error)?;
     if !file.metadata().map_err(error)?.is_file() {
         return err("expected a library ZIP file".into());
     }
-    let data = bounded(file, &mut budget)?;
-    let (actual, entries) = rustv::rv_library_unpack(data.into(), expected.map(str::to_owned))?;
-    let mut files = Vec::with_capacity(len(entries));
-    for entry in entries.into_vec() {
-        let name = std::str::from_utf8(&entry.p_name).map_err(error)?;
-        if matches!(name.split_once('/'), Some((_, "RustV.toml"))) {
-            check_manifest(&entry.p_data)?;
-        }
-        push(files, (name.to_owned(), entry.p_data));
-    }
+    let data = bounded(file, budget)?;
+    let (actual, files) = rustv::rv_library_open(data.into(), expected.map(str::to_owned), check_manifest)?;
     // Extract only regular files into a new directory under private staging.
     // Never invoke a system unzip command or restore ZIP metadata.
     fs::create_dir(root).map_err(error)?;
-    for (name, bytes) in files {
+    for (name, bytes) in files.into_vec() {
         let path = root.join(name);
         fs::create_dir_all(path.parent().unwrap()).map_err(error)?;
         File::create_new(path)

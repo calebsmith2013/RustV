@@ -131,3 +131,38 @@ fn library_unpack(bytes data, option<text> expected) -> result<(text, list<ZipFi
     if _checksums(table) != sums { return err("library contents differ from SHA256SUMS"); }
     ok((actual, files))
 }
+
+// Give each file reader the remaining byte allowance. A reader can return
+// one extra byte to report overflow without loading an arbitrarily large file.
+fn library_pack_files(list<text> names, mut fn(text, int) -> result<bytes> read) -> result<(bytes, text)> {
+    if list_len(names) >= LIBRARY_FILES { return err("library exceeds 4096 files"); }
+    let mut remaining = LIBRARY_BYTES;
+    let mut entries = list<ZipFile>();
+    for name in names {
+        if !library_name(name) { return err("invalid or duplicate archive path " + name); }
+        let data = read(name, remaining)?;
+        if buf.len(data) > remaining { return err("archive size limit exceeded"); }
+        remaining -= buf.len(data);
+        push(entries, entry(name, data));
+    }
+    let archive = library_pack(entries)?;
+    ok((archive, sha256(archive)))
+}
+
+// Check every package manifest before returning the first file for extraction.
+// The seed and the self-hosted compiler supply independent schema readers.
+fn library_open(bytes data, option<text> pin, mut fn(text) -> result<unit> validate)
+    -> result<(text, list<(text, bytes)>)> {
+    let (actual, entries) = library_unpack(data, pin)?;
+    let mut files = list<(text, bytes)>();
+    for file in entries {
+        let name = encoding.text(file.name)?;
+        let path = text_split(name, "/");
+        if list_len(path) == 2 && path[1] == "RustV.toml" {
+            if buf.len(file.data) > 65536 { return err("library manifest exceeds 64 KiB"); }
+            validate(encoding.text(file.data)?)?;
+        }
+        push(files, (name, file.data));
+    }
+    ok((actual, files))
+}

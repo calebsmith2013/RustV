@@ -321,9 +321,11 @@ seed and self-hosted manifests byte-identical. Check
 `python3 tools/contracts.py compiler.library_plan` and
 `python3 tests/library/library_archive.py`. The lock is generated
 in the staged layout. The `rustv-import` helper in
-`tools/rust-import/src/archive.rv` handles file access, manifest parsing
-and TOML edits. `core/compression/library_archive.rv` validates paths, enforces limits
-and builds the checksum list. It compiles with the SDK ZIP reader, writer
+`tools/rust-import/src/archive.rv` supplies file access, the seed manifest
+reader and TOML edits. `core/compression/library_archive.rv` validates paths,
+enforces the remaining byte budget for each read and builds the checksum list.
+`library_open` checks all top-level manifests before returning files to extract.
+Run `python3 tools/contracts.py stdlib.library_archive` to check both callbacks. It compiles with the SDK ZIP reader, writer
 and SHA-256 code in `build/library_archive.rs`. The shared `stdlib/packages/zip_writer/member.rv`
 adapter calls RustV DEFLATE and CRC kernels. The same generated digest
 state serves the streaming file hash and project cache.
