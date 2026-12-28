@@ -2677,11 +2677,14 @@ fn test_git_revision_plan() -> result<unit> {
         let some(plan) = _revision_plan(name+"~0^"+int_text(pos)+"~~2^{}^{commit}^{tree}") else {
             return err("rejected revision steps");
         };
-        test.equal((plan.name,plan.commit,plan.tree),(name,true,true));
+        test.equal((plan.name,plan.tag,plan.commit,plan.tree),(name,false,true,true));
+        let some(tagged) = _revision_plan(name+"^{tag}^{tag}^{}^2") else { return err("repeated tag"); };
+        test.equal((tagged.tag,tagged.commit,tagged.parents),(true,true,[2]));
         test.equal(plan.parents,[pos,1,1,1]);
         let some(root) = _revision_plan("HEAD^{tree}") else { return err("rejected tree"); };
         test.equal((root.commit,root.tree,root.parents),(false,true,list<int>()));
         for invalid in ["","~","@^",":a","a:x","x y","a..b","x@{0}","x^{}x","x^{",
+                        "a^{}^{tag}","b^0^{tag}","b~^{tag}","a^{commit}^{tag}","b^{tree}^{tag}",
                         "a^{blob}","b^/","c^{tree}~","a^{tree}^{commit}","a~4000~100","x^99999"] {
             test.expect(is_none(_revision_plan(invalid)),"unexpected direct revision "+invalid);
         }
@@ -2731,6 +2734,11 @@ fn test_git_revision_parents() -> result<unit> {
         });
         test.equal(root,some((b"base",b"previous")));
         test.equal(visited,[b"tip",b"other"]);
+        test.equal(_revision_root(name+"^{tag}",false,lookup,short,peel,|id| none()),some((b"tip",b"today")));
+        test.equal(_revision_root(name+"^{tag}^1",true,lookup,short,peel,|id| some([b"base"])),
+            some((b"base",b"previous")));
+        test.equal(_revision_root(name+"^{tag}",false,|key| ok(some(b"tip")),short,peel,|id| none()),
+            none::<(bytes,bytes)>());
         test.equal(_revision_root(name+"^0",true,lookup,short,peel,|id| none()),some((b"tip",b"today")));
         test.equal(_revision_root(name+"^{tree}",true,lookup,short,peel,|id| none()),none::<(bytes,bytes)>());
         for invalid in ["HEAD^","HEAD~2","HEAD^2"] {

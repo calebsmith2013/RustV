@@ -5,7 +5,7 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
-struct _RevisionPlan(text name, bool commit, bool tree, list<int> parents);
+struct _RevisionPlan(text name, bool tag, bool commit, bool tree, list<int> parents);
 
 // A caret selects one numbered parent. A tilde follows the first parent
 // repeatedly. Both zero forms peel to a commit without moving. Bound the
@@ -13,7 +13,7 @@ struct _RevisionPlan(text name, bool commit, bool tree, list<int> parents);
 fn _revision_plan(text expression) -> option<_RevisionPlan> {
     let end = utf8.byte_len(expression);
     if end==0 || end>4096 { return none(); }
-    if expression=="@" { return some(_RevisionPlan("HEAD",false,false,[])); }
+    if expression=="@" { return some(_RevisionPlan("HEAD",false,false,false,[])); }
     let data = encoding.bytes(expression);
     let mut at = 0;
     while at<end {
@@ -26,6 +26,8 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
     let name = expression[..at];
     if name=="@" || text_contains(name,"@{") || text_contains(name,"..") { return none(); }
     let mut parents = list<int>();
+    let mut tag = false;
+    let mut peeled = false;
     let mut commit = false;
     let mut tree = false;
     while at<end {
@@ -38,6 +40,12 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
             if at==end { return none(); }
             at+=1;
             let kind = expression[start..at];
+            if kind=="{tag}" {
+                if peeled { return none(); }
+                tag=true;
+                continue;
+            }
+            peeled=true;
             if kind=="{}" { continue; }
             if kind=="{tree}" { tree=true; continue; }
             if kind!="{commit}" || tree { return none(); }
@@ -45,6 +53,7 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
             continue;
         }
         if tree { return none(); }
+        peeled=true;
         commit=true;
         let start = at;
         let mut count = 0;
@@ -65,7 +74,7 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
         }
         if list_len(parents)>4096 { return none(); }
     }
-    some(_RevisionPlan(name,commit,tree,parents))
+    some(_RevisionPlan(name,tag,commit,tree,parents))
 }
 
 // Express an odd or even number of hex digits as an inclusive byte range.
@@ -287,6 +296,9 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
     if plan.tree && require_commit { return none(); }
     let origin = _revision_base(plan.name,lookup,abbreviated)?;
     let (tip,root) = peel(origin,require_commit || plan.commit)?;
+    // Only a tag can change the ID during a successful peel. A tag
+    // cycle fails in the object reader, before it can return a tip.
+    if plan.tag && tip==origin { return none(); }
     if list_len(plan.parents)==0 { return some((tip,root)); }
     let mut id = tip;
     for pos in plan.parents {

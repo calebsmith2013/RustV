@@ -360,12 +360,14 @@ def exercise(app, work):
     directory_snapshots()
     assert read("nested-plain", "plain") == b"-"
     for revision in ("main", "refs/heads/main", "HEAD^0", "HEAD~0", "nested-release^{}",
+                     "release^{tag}", "nested-release^{tag}^{tag}^{}", "entries^{tag}^{tree}",
                      "nested-release^{commit}", "release^{commit}^{tree}", "entries^{tree}"):
         assert read(revision, "dir/é 7") == b"=plain", revision
-    for revision in ("main^", "HEAD^1", "HEAD~", "HEAD~1", "nested-release^1^{tree}"):
+    for revision in ("main^", "HEAD^1", "HEAD~", "HEAD~1", "nested-release^1^{tree}", "release^{tag}~"):
         assert read(revision, "plain") == b"=plain", revision
         assert read(revision, "dir/é 7") == b"-", revision
-    for revision in ("main^2", "HEAD~~", "HEAD^2", "HEAD^{tree}^", "entries^{commit}"):
+    for revision in ("main^2", "HEAD~~", "HEAD^2", "HEAD^{tree}^", "entries^{commit}", "main^{tag}",
+                     "nested-release^{}^{tag}", "release^{commit}^{tag}", "release^0^{tag}"):
         assert read(revision, "plain") == b"-", revision
     for revision in ("HEAD", tree, "release", "entries", "nested-release", "nested-entries", "HEAD^{tree}", "-"):
         assert read(revision, "dir/é 7") == b"=plain"
