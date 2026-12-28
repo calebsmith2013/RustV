@@ -4,15 +4,20 @@
 use std bytes as buf;
 use std encoding;
 
+// Recognize zlib with a 32 KiB DEFLATE window and no dictionary.
+fn _git_zlib_header(bytes input) -> bool {
+    if buf.len(input)<6 || byte_at(input,0)!=120 { return false; }
+    let flags = byte_at(input,1);
+    (flags&32)==0 && (0x7800+flags)%31==0
+}
+
 // Check a zlib frame around raw DEFLATE. The shared inflater can measure
 // beyond a short destination without allocating the declared object size.
 // Only the default 32 KiB window is valid for this fast path.
 fn _git_zlib(bytes packed, int limit,
              mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate) -> option<bytes> {
     let size = buf.len(packed);
-    if size<6 || byte_at(packed,0)!=120 { return none(); }
-    let flags = byte_at(packed,1);
-    if (flags&32)!=0 || (0x7800+flags)%31!=0 { return none(); }
+    if !_git_zlib_header(packed) { return none(); }
     let end = size-4;
     let expected = encoding.read_uint_be(packed,end,4)?;
     let mut initial = if size>21845 { 65536 } else { size*3 };

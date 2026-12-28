@@ -169,6 +169,13 @@ def exercise(app, work):
             issue = read_blob(git(objects, "rev-parse", spec))
             assert issue.startswith(b"error the requested type does not match the type in the ODB"), issue
 
+    # Force complete pack entries independently of the delta choices
+    # made by the version of Git running this test.
+    git(objects, "repack", "-adf", "--window=0")
+    for n, data in enumerate(samples):
+        oid = git(objects, "rev-parse", f"HEAD:sample-{n}")
+        assert read_blob(oid) == data.hex().encode()
+
     # Compare reachability with Git itself, including criss-cross merges,
     # redundant parents, disconnected roots and reversed commit timestamps.
     graph = work / "histories"

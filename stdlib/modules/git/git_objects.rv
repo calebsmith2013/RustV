@@ -33,10 +33,11 @@ pub(super) type Object<'r> = Handle<'r, ffi::git_object>;
 pub(super) struct Database<'r> {
     Handle<'r, ffi::git_odb> provider,
     PathBuf objects,
+    std::cell::OnceCell<list<Pack>> packs,
 }
 
 pub(super) enum Stored<'r> {
-    Loose(ffi::git_object_t, Arc<[u8]>, usize),
+    Decoded(ffi::git_object_t, Arc<[u8]>, usize),
     Provider(Handle<'r, ffi::git_odb_object>),
 }
 
@@ -50,7 +51,9 @@ impl Repository {
     // Borrow the repository's database for headers and raw object reads.
     pub(super) fn odb(&self) -> result<Database<'_>, Error> {
         let provider = unsafe { owned(ffi::git_odb_free, |out| ffi::git_repository_odb(out, self.raw))? };
-        ok(Database { provider, objects: self.commondir().join("objects") })
+        ok(Database {
+            provider, objects: self.commondir().join("objects"), packs: std::cell::OnceCell::new(),
+        })
     }
 
 }
@@ -184,6 +187,81 @@ impl Repository {
     }
 }
 
+// Hold the two file handles for this database operation. A repack cannot
+// substitute another file between reading its table and its contents.
+struct Pack {
+    std::fs::File index,
+    std::fs::File pack,
+    rustv::rv__PackIndex table,
+}
+
+// Read just the requested table row or compressed window. Database
+// handles belong to a single worker under the repository lock.
+fn pack_range(&std::fs::File file, int at, int size) -> option<Arc<[u8]>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut stream = file;
+    stream.seek(SeekFrom::Start(at)).ok()?;
+    let mut data = crate::compression::buffer(size).ok()?;
+    stream.read_exact(&mut data).ok()?;
+    some(Arc::from(data))
+}
+
+// Feed the canonical header and reconstructed payload separately.
+fn packed_digest(Arc<[u8]> header, Arc<[u8]> data) -> text {
+    use crate::encoding::digests::rustv as digest;
+    let state = digest::rv__sha1_feed(digest::rv__sha1_start(), len(header) as int,
+        |i| header[i as usize] as int);
+    digest::rv__sha1_hex(digest::rv__sha1_feed(state, len(data) as int, |i| data[i as usize] as int))
+}
+
+impl Pack {
+    // Open a regular pack and index together. The RustV reader checks
+    // both sizes and the pack trailer before trusting the fanout table.
+    fn open(&Path path) -> option<Self> {
+        if path.extension()? != "idx" || !path.symlink_metadata().ok()?.is_file() { return none(); }
+        let data = path.with_extension("pack");
+        if !data.symlink_metadata().ok()?.is_file() { return none(); }
+        let index = std::fs::File::open(path).ok()?;
+        let pack = std::fs::File::open(data).ok()?;
+        let table = rustv::rv__pack_index(index.metadata().ok()?.len(), pack.metadata().ok()?.len(),
+            |at, size| pack_range(&index, at, size),
+            |at, size| pack_range(&pack, at, size),
+        )?;
+        some(Self { index, pack, table })
+    }
+
+    // Read and verify one object selected by its complete binary ID.
+    fn object(&self, Arc<[u8]> id) -> option<Stored<'_>> {
+        let (kind, data) = rustv::rv__packed_object(self.table.clone(), id,
+            |at, size| pack_range(&self.index, at, size),
+            |at, size| pack_range(&self.pack, at, size),
+            inflate_object, packed_digest,
+        )?;
+        some(Stored::Decoded(kind as ffi::git_object_t, data, 0))
+    }
+}
+
+impl Database<'_> {
+    // Open packs only on the first loose miss. Bound the number of files
+    // held open and let the provider handle additional packs.
+    fn packed(&self, Oid id) -> option<Stored<'_>> {
+        let packs = self.packs.get_or_init(|| {
+            let mut files = Vec::new();
+            if let ok(entries) = std::fs::read_dir(self.objects.join("pack")) {
+                for entry in entries.flatten() {
+                    if let some(pack) = Pack::open(&entry.path()) {
+                        push(files, pack);
+                        if len(files) == 16 { break; }
+                    }
+                }
+            }
+            files
+        });
+        let key = Arc::<[u8]>::from(id.as_bytes());
+        packs.iter().find_map(|pack| pack.object(key.clone()))
+    }
+}
+
 // Allocate the destination selected by RustV. An undersized first pass
 // returns only the measured length, never the partial contents.
 fn inflate_object(Arc<[u8]> packed, int end, int limit, int capacity)
@@ -219,7 +297,7 @@ impl Database<'_> {
             inflate_object,
             |data| object_digest(&data, len(data) as int),
         )?;
-        some(Stored::Loose(kind as ffi::git_object_t, data, offset as usize))
+        some(Stored::Decoded(kind as ffi::git_object_t, data, offset as usize))
     }
 }
 
@@ -235,6 +313,7 @@ impl Database<'_> {
     // Read an immutable object from either loose or packed storage.
     pub(super) fn read_object(&self, Oid id) -> result<Stored<'_>, Error> {
         if let some(value) = self.loose(id) { return ok(value); }
+        if let some(value) = self.packed(id) { return ok(value); }
         unsafe {
             owned(ffi::git_odb_object_free, |out| ffi::git_odb_read(out, self.provider.raw, &id.raw()))
                 .map(Stored::Provider)
@@ -263,7 +342,7 @@ impl Stored<'_> {
     // Expose the same object type for decoded and provider-backed data.
     pub(super) fn kind(&self) -> ffi::git_object_t {
         match self {
-            Self::Loose(kind, _, _) => *kind,
+            Self::Decoded(kind, _, _) => *kind,
             Self::Provider(handle) => unsafe { ffi::git_odb_object_type(handle.raw) },
         }
     }
@@ -272,7 +351,7 @@ impl Stored<'_> {
     // object is valid even when the engine supplies a null data pointer.
     pub(super) fn data(&self) -> result<&[u8], text> {
         let handle = match self {
-            Self::Loose(_, data, start) => return ok(&data[*start..]),
+            Self::Decoded(_, data, start) => return ok(&data[*start..]),
             Self::Provider(handle) => handle,
         };
         let size = unsafe { ffi::git_odb_object_size(handle.raw) };

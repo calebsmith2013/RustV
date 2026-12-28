@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read pack indexes by range. A large table of object IDs need never
+// enter memory to find one object in a narrow prefix bucket.
+use std bytes as buf;
+use std encoding;
+
+struct _PackIndex(bytes fanout, int count, int extra, int end);
+
+// Pair a version-two index with its pack, checking all table boundaries,
+// both object counts and the pack identifier recorded by the index.
+fn _pack_index(int index_size, int pack_size, fn(int,int) -> option<bytes> index,
+               fn(int,int) -> option<bytes> pack) -> option<_PackIndex> {
+    if index_size<1072 || pack_size<32 { return none(); }
+    let table = index(0,1032)?;
+    if buf.len(table)!=1032 || table[..8]!=hex"ff744f6300000002" { return none(); }
+    let mut count = 0;
+    for i in 0..256 {
+        let n = encoding.read_uint_be(table,8+4*i,4)?;
+        if n<count { return none(); }
+        count=n;
+    }
+    let base = 1072+28*count;
+    if index_size<base || (index_size-base)%8!=0 { return none(); }
+    let extra = (index_size-base)/8;
+    if extra>count { return none(); }
+    let header = pack(0,12)?;
+    if buf.len(header)!=12 || header[..4]!=b"PACK" { return none(); }
+    let version = encoding.read_uint_be(header,4,4)?;
+    if version!=2 && version!=3 { return none(); }
+    if encoding.read_uint_be(header,8,4)?!=count { return none(); }
+    let trailer = index(index_size-40,20)?;
+    if buf.len(trailer)!=20 || trailer!=pack(pack_size-20,20)? { return none(); }
+    some(_PackIndex(table,count,extra,pack_size-20))
+}
+
+// Search only IDs with the same leading byte. A high offset bit names a
+// separate 64-bit slot following the four-byte offset table.
+fn _pack_offset(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index) -> option<int> {
+    if buf.len(id)!=20 { return none(); }
+    let bucket = byte_at(id,0);
+    let mut left = if bucket==0 { 0 } else { encoding.read_uint_be(table.fanout,4+bucket*4,4)? };
+    let mut right = encoding.read_uint_be(table.fanout,8+bucket*4,4)?;
+    if right>table.count { return none(); }
+    while left<right {
+        let mid = left+(right-left)/2;
+        let key = index(1032+mid*20,20)?;
+        if buf.len(key)!=20 { return none(); }
+        if key<id { left=mid+1; continue; }
+        if key>id { right=mid; continue; }
+        let slot = index(1032+24*table.count+4*mid,4)?;
+        let mut offset = encoding.read_uint_be(slot,0,4)?;
+        if offset>=0x80000000 {
+            let row = offset-0x80000000;
+            if row>=table.extra { return none(); }
+            let large = index(1032+28*table.count+8*row,8)?;
+            offset = encoding.read_uint_be(large,0,8)?;
+        }
+        if offset<12 || offset>=table.end { return none(); }
+        return some(offset);
+    }
+    none()
+}
+
+// Pack headers put the first four size bits below the kind and then
+// append seven bits per byte. Stop before any shift can overflow.
+fn _pack_header(bytes data, int limit) -> option<(int,int,int)> {
+    if buf.len(data)==0 { return none(); }
+    let mut octet = byte_at(data,0);
+    let kind = (octet>>4)&7;
+    if kind==0 || kind==5 { return none(); }
+    let mut size = octet&15;
+    let mut at = 1;
+    let mut shift = 4;
+    while octet>=128 {
+        if at==buf.len(data) || shift>57 { return none(); }
+        octet = byte_at(data,at);
+        size=size | ((octet&127)<<shift);
+        at+=1;
+        shift+=7;
+    }
+    if size>limit { return none(); }
+    some((kind,size,at))
+}
+
+// The compressed stream can end before the supplied window. Verify its
+// own trailer without treating bytes of the next object as a checksum.
+fn _pack_stream(bytes wire, int length,
+                mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate) -> option<bytes> {
+    if !_git_zlib_header(wire) { return none(); }
+    let end = buf.len(wire)-4;
+    let (stop,written,data,check) = inflate(wire,end,length,length)?;
+    if stop<2 || stop>end || written!=length || buf.len(data)!=length { return none(); }
+    if check!=encoding.read_uint_be(wire,stop,4)? { return none(); }
+    some(data)
+}
+
+// Recreate the canonical object header for the final identity check.
+fn _packed_identity(int kind, bytes data, bytes id, fn(bytes,bytes) -> text digest) -> bool {
+    let label = if kind==1 { "commit " } else if kind==2 { "tree " }
+        else if kind==3 { "blob " } else if kind==4 { "tag " } else { return false; };
+    let prefix = encoding.bytes(label+int_text(buf.len(data))+"\0");
+    digest(prefix,data)==encoding.hex(id)
+}
+
+// Read a complete, undeltified object. Limit speculative reads at the
+// end of a pack and leave uncommon compression layouts to the provider.
+fn _packed_object(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index,
+                  fn(int,int) -> option<bytes> pack,
+                  mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate,
+                  fn(bytes,bytes) -> text digest) -> option<(int,bytes)> {
+    let offset = _pack_offset(table,id,index)?;
+    let left = table.end-offset;
+    let head = pack(offset,if left<9 { left } else { 9 })?;
+    let (kind,size,at) = _pack_header(head,8388608)?;
+    if kind>4 || at>=left { return none(); }
+    let window = size+size/16+256;
+    let wire = pack(offset+at,if left-at<window { left-at } else { window })?;
+    let data = _pack_stream(wire,size,inflate)?;
+    if !_packed_identity(kind,data,id,digest) { return none(); }
+    some((kind,data))
+}
