@@ -70,6 +70,19 @@ fn test_lantern_animation() -> result<unit> {
         let ticks = n % 8192;
         let clip = art.Animation(int_text(n), [n, ticks], 2.0, false);
         let first = art.animator([clip, cycle])?;
+        let playing = art.play_animation(first,"cycle")?;
+        let end = art.advance_animation(first,1.0)?;
+        if !end.finished || art.queue_animation(end,clip.name)?!=first ||
+            art.queue_animation(end,"cycle")?!=playing ||
+            is_ok(art.queue_animation(end,"missing"+int_text(n))) ||
+            is_ok(art.animator([art.Animation(clip.name,[n],-math.from_int(1+n%32),true)])) {
+            return err("queued clip after completion or invalid rate");
+        }
+        let replaced = art.queue_animation(art.queue_animation(first,"cycle")?,clip.name)?;
+        let returned = art.advance_animation(replaced,1.25)?;
+        if returned.frame!=n || returned.position!=0.5f64 || is_some(returned.next) {
+            return err("replaced queue or carried time");
+        }
         if first.frame != n || first.clip != clip || first.position != 0.0f64 ||
             first.looped || first.finished || is_some(first.next) ||
             is_ok(art.animator([clip, cycle, clip])) || art.advance_animation(first, 0.5)?.frame != ticks {

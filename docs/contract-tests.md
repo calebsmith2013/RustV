@@ -2967,6 +2967,9 @@ for real server handshakes and SQL execution.
 
 The [SQLite trials](../tests/contracts/stdlib/sqlite.rv) check 192
 combinations of action, access mode, trigger origin and database origin.
+The first four edge inputs cover both flags for each of 12 actions in
+snapshot, schema, upgrade and write mode. A separate test passes numeric
+action codes 0 through 33 into the classifier.
 They compare signed integers and finite floating-point bindings by bit
 pattern and check the budget for a comma between two rows. These tests
 run against the shared RustV policy code without opening a database.
@@ -5647,6 +5650,13 @@ If they differ, run `make compiler build/rustv2` and repeat the test.
 The same rebuild updates older compilers that lack this check.
 
 ## Check Lantern without a display
+
+Run `python3 tools/contracts.py lantern.clock lantern.textures lantern.timelines --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+The clock trials check the last valid beat before overflow, including a
+step of 1,024 beats. Texture trials vary which pixel returns a value
+outside the RGBA range and verify that the original pixels are intact.
+The animation tests queue a second clip and check which frame appears
+when a later choice replaces it.
 
 Run `python3 tools/contracts.py lantern.particles --stage 2 --from-draw 0 --cases 512 --seed 1499137`
 to check spark counts and radii, particle colors and clock limits. The

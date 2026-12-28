@@ -4241,6 +4241,15 @@ an earlier test SDK unable to load its modules when Cargo rewrote a
 dependency. The runner regression replaces and removes artifacts after
 copying. The tests themselves can still run concurrently.
 
+Use one beat per second in `test_lantern_beat_clock` so the
+increment is exact. Vary the starting counter around the largest
+value that still allows the full step. In `test_lantern_palette`
+request index 15 with 15, 16 and 17 entries. Only the middle
+palette has the entry and stays within the size limit.
+Run the generated palette samples before the fixed 512-pixel
+examples so the first image worker starts inside a trial.
+Run `python3 tools/contracts.py lantern.clock lantern.textures lantern.timelines --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+
 Run `python3 tools/contracts.py lantern.particles --stage 2 --from-draw 0 --cases 512 --seed 1499137 --sdk-coverage`.
 In `test_lantern_emitter_limits`, use adjacent f32 values around 2^64
 cycles and check that a rounded phase stays below one. Velocity v and

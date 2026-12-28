@@ -35,6 +35,21 @@ fn test_lantern_day_cycle() -> result<unit> {
             positioned != art.WorldClock(expected_config, n, math.widen(wrapped_start)) {
             return err("initial hour, twilight clamp or explicit day position");
         }
+        let hour = math.from_int(n%24);
+        let span = 1 + draw(n,1)%23;
+        let end = math.from_int((n%24+span)%24);
+        let expected_twilight = math.from_int(if span<12 { span } else { 24-span });
+        let short = art.world_clock(art.WorldClockConfig(0.001,0.0,hour,end,24.0));
+        if short.config != art.WorldClockConfig(0.001,0.0,hour,end,expected_twilight) ||
+            art.world_clock(art.WorldClockConfig(nan,limit,hour,hour,nan)).config != base ||
+            art.world_clock(art.WorldClockConfig(-1.0,nan,nan,limit,limit)).config != base ||
+            art.clock_position(clock,n,math.widen(nan)) != clock ||
+            art.clock_restore(clock,-math.real(n%1024+1)) != clock {
+            return err("non-finite clock or twilight crossed a shorter interval");
+        }
+        // A tiny negative hour can round up to exactly 24 on wrap.
+        let edge_hour = art.clock_position(clock,n,-math.from_bits64(1)).hour;
+        if math.bits64(edge_hour) != math.bits64(24.0f64)-1 { return err("hour outside day"); }
         let advanced = art.clock_advance(clock, elapsed);
         let instant = 23*8 + ticks;
         let expected = math.real(instant % 192) / 8.0f64;
@@ -72,6 +87,29 @@ fn test_lantern_beat_clock() -> result<unit> {
         let split = draw(n, 0) % (total + 1);
         let bpm = 60 * (1 + draw(n, 1) % 8);
         let clock = art.metronome(bpm)?;
+        let gain = 1+n%1024;
+        // With one beat per second these increments are exact.
+        fuzz_limit(MAX_INT-gain,|prior| {
+            let tick = art.advance_beats(art.BeatClock(60,prior,0.0f64,0),math.from_int(gain));
+            if prior>MAX_INT-gain {
+                if is_ok(tick) { return err("wrapped beat count"); }
+            } else {
+                let advanced = tick?;
+                if advanced.beat!=prior+gain || advanced.pulses!=gain || advanced.phase!=0.0f64 {
+                    return err("lost beats near counter limit");
+                }
+            }
+            ok(())
+        })?;
+        for invalid in [-0.5f64,1.0f64,math.widen(bad)] {
+            if is_ok(art.advance_beats(art.BeatClock(bpm,n,invalid,0),0.0)) {
+                return err("invalid beat phase accepted");
+            }
+        }
+        if is_ok(art.advance_beats(clock,-math.from_int(gain))) ||
+            is_ok(art.advance_beats(clock,math.from_bits(0x7f7fffff))) {
+            return err("invalid or unrepresentable step");
+        }
         let first = art.advance_beats(clock, math.from_int(split) / 16.0)?;
         let last = art.advance_beats(first, math.from_int(total - split) / 16.0)?;
         let ticks = total * (bpm / 60);

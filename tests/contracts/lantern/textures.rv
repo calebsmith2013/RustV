@@ -6,6 +6,41 @@ use std fs;
 use std text;
 
 fn test_lantern_palette() -> result<unit> {
+    trials(|n| {
+        let count = n % 16 + 1;
+        let mut colors = list<int>();
+        let marks = "0123456789ABCDEF";
+        for i in 0..count { push(colors, draw(n, i) & 0xffffff); }
+        let img = art.pixel_art([marks[..count], text.repeat(".", count)], colors)?;
+        fuzz_limit(16,|slots| {
+            let palette_values = [for i in 0..slots { draw(n,30+i)&0xffffff }];
+            let selected = art.pixel_art(["F"],palette_values);
+            if slots==16 {
+                if art.texture_pixel(selected?,0,0)!=palette_values[15]*256+255 {
+                    return err("last palette entry");
+                }
+            } else if is_ok(selected) { return err("missing index or oversized palette"); }
+            ok(())
+        })?;
+        let mut broken = colors;
+        broken[draw(n,17)%count] = 0x1000000+n%256;
+        if is_ok(art.pixel_art(["."],broken)) || is_ok(art.pixel_art([],colors)) ||
+            is_ok(art.pixel_art([marks[..count],marks[..count-1]],colors)) ||
+            is_ok(art.pixel_art([text.repeat(".",513+n%32)],colors)) {
+            return err("unrepresentable palette or row");
+        }
+        if image_width(img) != count || image_height(img) != 2 || bytes.len(image_bytes(img)) != 8 * count {
+            return err("palette output extent");
+        }
+        for x in 0..count {
+            if art.texture_pixel(img, x, 0) != (colors[x] * 256 + 255) || art.texture_pixel(img, x, 1) != 0 {
+                return err("palette index or transparent row");
+            }
+        }
+        ok(())
+    })?;
+    // Start the image worker during the generated checks. The large
+    // fixed examples can run after the palette trials have finished.
     let maximal = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 0xaabbcc, 11, 12, 13, 14, 0xffffff];
     let sample = art.pixel_art(["aAfF. "], maximal)?;
     if image_bytes(sample) != hex"aabbccffaabbccffffffffffffffffff0000000000000000" ||
@@ -25,22 +60,7 @@ fn test_lantern_palette() -> result<unit> {
     }
     push(tall, "0");
     if is_ok(art.pixel_art(tall, [0])) { return err("accepted 513 rows"); }
-    trials(|n| {
-        let count = n % 16 + 1;
-        let mut colors = list<int>();
-        let marks = "0123456789ABCDEF";
-        for i in 0..count { push(colors, draw(n, i) & 0xffffff); }
-        let img = art.pixel_art([marks[..count], text.repeat(".", count)], colors)?;
-        if image_width(img) != count || image_height(img) != 2 || bytes.len(image_bytes(img)) != 8 * count {
-            return err("palette output extent");
-        }
-        for x in 0..count {
-            if art.texture_pixel(img, x, 0) != (colors[x] * 256 + 255) || art.texture_pixel(img, x, 1) != 0 {
-                return err("palette index or transparent row");
-            }
-        }
-        ok(())
-    })
+    ok(())
 }
 
 fn test_lantern_pixels() -> result<unit> {
@@ -59,6 +79,15 @@ fn test_lantern_pixels() -> result<unit> {
         let color = n & 0xffff;
         let source = art.pattern(w, h, |x,y| (x << 24) | (y << 16) | color)?;
         let original = image_bytes(source);
+        let bad_x = draw(n,1)%w;
+        let bad_y = draw(n,2)%h;
+        let high = 0x100000000 + (n&0xffff);
+        if is_ok(art.pattern(w,h,|x,y| { if x==bad_x && y==bad_y { high } else { color } })) ||
+            is_ok(art.shade(source,|x,y,p| { if x==bad_x && y==bad_y { high } else { p } })) ||
+            is_ok(art.pattern(513+n%32,h,|x,y| color)) ||
+            is_ok(art.shade(wide,|x,y,p| p)) || image_bytes(source)!=original {
+            return err("invalid image extent, channel overflow or partial output");
+        }
         let result = art.shade(source, |x,y,p| (p ^ 0xff) + x * 256 + y * 65536)?;
         if image_width(result) != w || image_height(result) != h || bytes.len(original) != w * h * 4 ||
             image_bytes(source) != original { return err("shade size or source mutation"); }
