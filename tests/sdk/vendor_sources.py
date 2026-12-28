@@ -117,12 +117,15 @@ with tempfile.TemporaryDirectory() as td:
     assert "regex" not in {name for name, _, _ in listed}
     assert not {"regex", "regex-automata", "regex-syntax", "aho-corasick"} & {
         p["name"] for p in vendor_sdk.packages(ROOT / "playground")}
-    # The Rust importer keeps its own TOML dependencies.
+    # All SDK readers and editors now use RustV, including the seed helper.
+    toml = {"toml", "toml_edit", "toml_parser", "toml_writer", "toml_datetime", "serde_spanned", "winnow"}
+    assert toml.isdisjoint(p["name"] for p in vendor_sdk.packages(ROOT / "tools/rust-import"))
     assert {"toml", "toml_edit", "nom"}.isdisjoint(name for name, _, _ in listed)
     assert resolved.isdisjoint({"toml", "toml_edit", "nom", "cexpr"})
     assert {"toml", "toml_edit", "toml_parser", "toml_writer"}.isdisjoint(
         p["name"] for p in vendor_sdk.packages(ROOT / "playground"))
     archives = set(vendor_sdk.registry())
+    assert not any(p.name.startswith(tuple(name + "-" for name in toml)) for p in archives)
     # Desktop imports and the compiled browser engine share the RustV
     # decoders. A transitive dependency in either lock would undo that.
     for lock in (ROOT / "web/Cargo.lock", vendor_sdk.VENDOR / "graphics.lock"):

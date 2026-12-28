@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Connect the RustV TOML reader to the compiler's manifest schema, without
+// treating quoted booleans as flags or date tokens as strings.
+fn manifest_document(text source) -> result<ManifestTree> {
+    let doc = document(source)?;
+    let mut nodes = list<ManifestNode>();
+    for item in doc.nodes {
+        let tag = item.kind;
+        let kind = if _table(tag) || tag==INLINE || tag==INNER {
+            ManifestKind::Table
+        } else if _sequence(tag) {
+            ManifestKind::Array
+        } else if tag==STRING {
+            ManifestKind::StringValue
+        } else if tag==LITERAL && (item.value=="true" || item.value=="false") {
+            ManifestKind::Boolean
+        } else {
+            ManifestKind::Other
+        };
+        push(nodes,ManifestNode(item.parent,item.key,kind,item.value));
+    }
+    manifest_tree(nodes)
+}
+
+// The seed driver reads the same field stream as the self-hosted driver.
+fn read_manifest(text source, bool group, fn(text) -> text quote) -> result<text> {
+    let tree = manifest_document(source)?;
+    if group { return program_manifest(tree,quote); }
+    project_manifest(tree,quote)
+}
+
+// Library ZIP entries have stricter dependency rules than local manifests.
+fn archive_manifest(text source, fn(text) -> text quote) -> result<unit> {
+    archived_manifest(manifest_document(source)?,quote)
+}

@@ -85,30 +85,7 @@ fn pack(&Path root, &Path output) -> result<text> {
 // Reject paths leaving the extracted project *before* the driver starts
 // resolving manifests. Every edge names a sibling in this archive.
 fn check_manifest(text source) -> result<()> {
-    manifest::parse(&source)?;
-    let table = source.parse::<toml::Table>().map_err(error)?;
-    let package = table
-        .get("package")
-        .and_then(toml::Value::as_table)
-        .ok_or("missing package")?;
-    if !["name", "entry", "sources"]
-        .iter()
-        .all(|key| package.contains_key(*key))
-    {
-        return err("expected a complete library manifest".into());
-    }
-    if let some(deps) = table.get("dependencies").and_then(toml::Value::as_table) {
-        for path in deps.values() {
-            let name = path
-                .as_str()
-                .and_then(|p| p.strip_prefix("../dep-"))
-                .ok_or("dependency must stay inside the archive")?;
-            if len(name) != 4 || !name.bytes().all(|c| c.is_ascii_digit()) {
-                return err("invalid archived dependency".into());
-            }
-        }
-    }
-    ok(())
+    crate::documents::rustv::rv_archive_manifest(source, |key| format!("{key:?}"))
 }
 
 fn unpack(&Path input, &Path root, option<&str> expected) -> result<text> {
@@ -133,12 +110,12 @@ fn unpack(&Path input, &Path root, option<&str> expected) -> result<text> {
 }
 
 fn attach(&Path path, &str key, &str target, bool replace) -> result<()> {
-    if !manifest::package_name(key) {
+    if !crate::documents::rustv::rv__manifest_name(key.to_owned()) {
         return err("invalid dependency key".into());
     }
     let raw = fs::read_to_string(path).map_err(error)?;
     let text = crate::documents::rustv::rv_attach_dependency(raw, key.to_owned(), target.to_owned(), replace)?;
-    manifest::parse(&text)?;
+    manifest::records(text.clone(), false)?;
     print!("{text}");
     ok(())
 }

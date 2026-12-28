@@ -125,7 +125,7 @@ available target headers. Only the exact native binary runs.
 
 ### Native workspaces
 
-`tools/rust-import/src/manifest.rv` accepts a virtual `[workspace]` with explicit `members` for native RustV commands. Cargo migration retains its separate `siblings` and `mounts` protocol.
+`compiler/project_manifest.rv` accepts a virtual `[workspace]` with explicit `members` for native RustV commands. Cargo migration retains its separate `siblings` and `mounts` protocol.
 `tools/rust-import/workspace.rv` reads the declarations and checks directory
 names. `src/project_workspace.rv` in that tool resolves the native paths and
 checks existing directories. For Cargo manifests, `stage_manifest` walks
@@ -164,7 +164,8 @@ uses a separate TOML file with explicit inputs. Keep ordinary RustV.toml
 discovery and the Cargo migration workspace independent. The installed
 driver uses `program_manifest` in `compiler/project_manifest.rv` to check
 fields, relative paths and portable program names. The seed uses
-`tools/rust-import/src/manifest.rv`. Both return NUL-delimited records
+`tools/rust-import/src/manifest.rv` for I/O and the same RustV schema
+via `tools/rust-import/schema.rv`. Both return NUL-delimited records
 to `bootstrap/programs.rs`. Only the portable driver dispatches
 the native builds. Reuse the existing compile and target paths for all
 programs and pass per-program options without changing process variables.
@@ -187,7 +188,7 @@ alias handling and failures before publication.
 
 - `bootstrap/workspace.rs` resolves directories, defaults and local dependencies. Explicit file lists keep their historical meaning. Tools that edit a package should use its owned files and leave dependency files alone.
 - `workspace::root` asks `project_root` in `compiler/project_fields.rv` to select an ancestor by index. The driver owns the native path components, regular-file probes and Git boundary checks. A nested application can be run directly from its folder. From `src` and `tests` the enclosing manifest takes precedence through the nearest Git boundary. Without a manifest, pair `tests/` and the selected `src/` entry with their parent so relative fixtures work in the terminal and editor. Ordinary standalone projects still work from their own directory. Test with `tests/compiler/projects.py` and `tests/compiler/lsp.py`, including a worktree-style `.git` file.
-- Normal stage one and two builds embed the document reader from `core/toml`. `compiler/project_manifest.rv` validates the application and workspace schemas. `compiler/project_fields.rv` reads the NUL-delimited field stream and derives default names. `bootstrap/workspace.rs` owns native paths and the 64 KiB read limit. The Rust seed and scanner-only builds keep `rustv-import --manifest` as an independent reference. Run `python3 tools/contracts.py compiler.project_manifest compiler.project_fields`, `python3 tests/compiler/projects.py build/rustv1` and `make check-standalone-sdk`. Plain application manifests work in a relocated command kit without the importer.
+- Normal stage one and two builds embed the document reader from `core/toml`. `compiler/project_manifest.rv` validates the application and workspace schemas. `compiler/project_fields.rv` reads the NUL-delimited field stream and derives default names. `bootstrap/workspace.rs` owns native paths and the 64 KiB read limit. The Rust seed and scanner-only builds invoke `rustv-import --manifest` with the same document reader and schema. Run `python3 tools/contracts.py compiler.project_manifest compiler.project_fields`, `python3 tests/compiler/projects.py build/rustv1` and `make check-standalone-sdk`. Plain application manifests work in a relocated command kit without the importer.
 - `bootstrap/launch.rs` launches builds without a shell. `bootstrap/starters.rs` writes new projects with exclusive file creation and cleans up only files created in the failed attempt.
 - The checkout wrapper and the SDK command `rustv` select stage one. Keep `rustv1` working for old scripts. The separate Python prototype uses its original geometry subset.
 - Run `python3 tests/compiler/projects.py build/rustv1`, `python3 tests/sdk/launch.py build` and `python3 tests/sdk/native_project.py build/rustv1` for application projects, starter creation and Cargo workspace compatibility.
@@ -205,7 +206,7 @@ to compare the generated source sets for each profile.
 ### Native importer bootstrap
 
 The [RustV importer](../tools/rust-import/README.md) uses Cargo for its
-native syntax and TOML dependencies. Its [seed](../bootstrap/importer/README.md)
+native syntax dependencies. The RustV TOML sources are listed in `IMPORT_DOCUMENTS` in `mk/inputs.mk`. Its [seed](../bootstrap/importer/README.md)
 lowers the modules listed in `tools/rust-import/build.rv` into a private
 `OUT_DIR` before the helper is available. Keep the RustV syntax sources
 readable by the preceding seed. The generated archive and compression

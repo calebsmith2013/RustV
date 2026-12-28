@@ -108,7 +108,9 @@ def generate_runtime(translate, prepare_importer):
     # importer has its own runtime, independent of the compiler scanner.
     translate("import_manifest", [*manifest_sources(),
                                   ROOT / "tools/rust-import/pack.rv",
-                                  ROOT / "tools/rust-import/workspace.rv"], "emit-sync")
+                                  ROOT / "tools/rust-import/workspace.rv",
+                                  ROOT / "compiler/project_manifest.rv",
+                                  ROOT / "tools/rust-import/schema.rv"], "emit-sync")
     translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     prepare_importer()

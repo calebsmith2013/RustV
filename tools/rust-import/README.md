@@ -7,7 +7,10 @@ the executable alongside the matching compiler.
 [build.rv](build.rv) lists the native modules to translate.
 [entry.rv](entry.rv) includes the generated crate root. Cargo uses
 [bootstrap copies](../../bootstrap/importer/README.md) for the first build.
-The [manifest](Cargo.toml) declares the locked syntax and TOML dependencies.
+The [manifest](Cargo.toml) declares the native syntax dependencies.
+[schema.rv](schema.rv) and the [compiler](../../compiler/project_manifest.rv)
+read application, workspace, library and multi-program manifests with the
+[RustV TOML reader](../../core/toml/toml_document.rv).
 
 From the repository root, build and check the helper offline.
 

@@ -134,6 +134,8 @@ def source_inputs():
             if name == "import_manifest":
                 assert ROOT / "tools/rust-import/pack.rv" in sources
                 assert ROOT / "tools/rust-import/workspace.rv" in sources
+                assert ROOT / "compiler/project_manifest.rv" in sources
+                assert ROOT / "tools/rust-import/schema.rv" in sources
             if options == ("project", "lower"):
                 assert "rustv-import" in generated, name
             assert name not in generated, name

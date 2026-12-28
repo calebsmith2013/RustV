@@ -391,8 +391,10 @@ in sync. `toml_tables.rv` applies field changes together in the original
 coordinates. Restoration copies a child's assignments and absolute
 headers, adjusting dotted prefixes when the parent changed form. The importer now edits dependency paths with `tools/rust-import/dependency.rv`
 and the same string editor. Keep JSON conversion in `toml_tables.rv` so
-the importer can compile the text editor independently. The `toml_edit`
-crate is retired. The seed still uses `toml` to validate manifests.
+the importer can compile the text editor independently. The seed helper now embeds `compiler/project_manifest.rv` with
+`tools/rust-import/schema.rv` to validate the same input as the driver.
+Neither `toml_edit` nor `toml` is needed in any offline SDK lock.
+Check `make check-import-seed` and `python3 tests/sdk/vendor_sources.py`.
 `toml_value.rv` and `toml_codec.rv` read and write ordered records via
 `core/runtime/record_values.rv`. The reader accepts positive unsigned integers
 for dynamic and typed values. It keeps dates tagged and non-finite
