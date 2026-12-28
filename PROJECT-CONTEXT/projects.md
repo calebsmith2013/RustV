@@ -332,6 +332,9 @@ and permits only explicit packages and numbered sibling dependencies.
 `tools/rust-import/src/archive.rv` supplies the seed reader. `tools/rust-import/dependency.rv` uses the RustV TOML editor
 to preserve the receiving project's dependency form and surrounding comments.
 The importer embeds `build/import_manifest.rs` without the compiler scanner.
+The compiler reuses the same RustV source in `build/manifest.rs`. Verify
+import, replacement and a locked build without the helper using
+`make check-standalone-sdk`.
 `tools/rust-import/pack.rv` converts `--pack-toml` input through the same
 RustV document reader. Keep debug float spelling in the native callback so
 `2.0` stays a decimal. Run the importer's `pack_toml` tests and check

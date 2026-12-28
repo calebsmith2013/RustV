@@ -150,6 +150,19 @@ def check(kit, work):
     assert len(pin) == 64
     verified = run(compiler, "library", "verify", archive, "--sha256", pin)
     assert pin in verified.stdout
+    recipient = work / "receiver"
+    recipient.mkdir()
+    (recipient / "main.rv").write_text('fn main() { print(greeting()); }', encoding="utf-8")
+    received = recipient / "RustV.toml"
+    received.write_bytes(b"# local settings\r\n[package]\r\nname = 'show'\r\n")
+    run(compiler, "library", "import", archive, "--sha256", pin, "--as", "words", recipient)
+    assert received.read_bytes().endswith(b'[dependencies]\r\nwords = "vendor/words-1.0.0/package"\r\n')
+    before = received.read_bytes()
+    run(compiler, "library", "import", archive, "--as", "words", recipient, status=1)
+    assert received.read_bytes() == before
+    run(compiler, "library", "import", archive, "--as", "words", "--replace", recipient)
+    run(compiler, "build", "--locked", recipient, "-o", app)
+    assert run(app).stdout.strip() == "ready"
 
     callbacks = ROOT / "tests/programs/concurrency/callback_tasks.rv"
     shutil.copyfile(callbacks, source)

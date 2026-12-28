@@ -135,10 +135,9 @@ COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tu
 
 # RustV components translated during bootstrap.
 COMPONENTS := $(sort $(wildcard compiler/*.rv))
-MANIFEST_READER := core/toml/toml.rv core/time/calendar.rv core/toml/toml_scalars.rv \
-    core/toml/toml_input.rv core/toml/toml_document.rv
-MANIFEST_EDITOR := $(MANIFEST_READER) core/toml/toml_edit.rv tools/rust-import/dependency.rv
-IMPORT_DOCUMENTS := $(MANIFEST_EDITOR) tools/rust-import/pack.rv
+MANIFEST_SOURCES := core/toml/toml.rv core/time/calendar.rv core/toml/toml_scalars.rv \
+    core/toml/toml_input.rv core/toml/toml_document.rv core/toml/toml_edit.rv tools/rust-import/dependency.rv
+IMPORT_DOCUMENTS := $(MANIFEST_SOURCES) tools/rust-import/pack.rv
 STAGE1 := build/scanner.rs
 STAGE2 := build/scanner-stage2.rs
 

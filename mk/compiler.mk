@@ -93,11 +93,11 @@ $(STAGE2): $(COMPONENTS) build/rustv1
 	$(call compile_staged,build/rustv1 emit-sync --inline $(COMPONENTS))
 
 # Reuse the scanner's synchronous text runtime and the SDK's TOML parser.
-build/manifest.rs: $(MANIFEST_READER) build/rustv0
-	$(call compile_staged,build/rustv0 emit-sync --use-runtime crate::scanner $(MANIFEST_READER))
+build/manifest.rs: $(MANIFEST_SOURCES) build/rustv0
+	$(call compile_staged,build/rustv0 emit-sync --use-runtime crate::scanner $(MANIFEST_SOURCES))
 
-build/manifest-stage2.rs: $(MANIFEST_READER) build/rustv1
-	$(call compile_staged,build/rustv1 emit-sync --use-runtime crate::scanner $(MANIFEST_READER))
+build/manifest-stage2.rs: $(MANIFEST_SOURCES) build/rustv1
+	$(call compile_staged,build/rustv1 emit-sync --use-runtime crate::scanner $(MANIFEST_SOURCES))
 
 # The two stages independently lower the complete embedded library. Its
 # bodies are part of the compiler binary, never read from a user project.

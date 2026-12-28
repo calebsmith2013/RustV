@@ -89,8 +89,8 @@ def source_emitter(seed, generated, env):
 
 def manifest_sources():
     return [core_source(name) for name in (
-        "toml", "calendar", "toml_scalars", "toml_input", "toml_document",
-    )]
+        "toml", "calendar", "toml_scalars", "toml_input", "toml_document", "toml_edit",
+    )] + [ROOT / "tools/rust-import/dependency.rv"]
 
 
 def generate_frontend(translate):
@@ -106,8 +106,7 @@ def generate_runtime(translate, prepare_importer):
     """Build the same executor, prelude and callbacks even for the core-only SDK."""
     # Generate the importer inputs before the first project lower. The
     # importer has its own runtime, independent of the compiler scanner.
-    translate("import_manifest", [*manifest_sources(), core_source("toml_edit"),
-                                  ROOT / "tools/rust-import/dependency.rv",
+    translate("import_manifest", [*manifest_sources(),
                                   ROOT / "tools/rust-import/pack.rv"], "emit-sync")
     translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")

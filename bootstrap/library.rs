@@ -6,7 +6,7 @@
 mod files;
 
 use super::{
-    assets, driver_path, frontend,
+    assets, frontend,
     json::quote,
     launch::{option, Work},
     lockfile, tokens,
@@ -18,6 +18,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(rv_prebuilt))]
 use std::process::Command;
 
 pub(super) const USAGE: &str = "rustv library export [--locked] [PROJECT] -o FILE.zip
@@ -29,9 +30,10 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+#[cfg(not(rv_prebuilt))]
 fn helper(args: &[&OsStr]) -> Result<String> {
     let tool =
-        driver_path()?.with_file_name(format!("rustv-import{}", std::env::consts::EXE_SUFFIX));
+        super::driver_path()?.with_file_name(format!("rustv-import{}", std::env::consts::EXE_SUFFIX));
     let out = Command::new(tool)
         .arg("--archive")
         .args(args)
@@ -414,16 +416,23 @@ fn install(
     let original = manifest(&path)?;
     let backup = work.0.join("original.toml");
     fs::write(&backup, original.as_deref().unwrap_or_default()).map_err(error)?;
-    let mut command = vec![
-        OsStr::new("attach"),
-        backup.as_os_str(),
-        key.as_os_str(),
-        OsStr::new(&target),
-    ];
-    if replace {
-        command.push(OsStr::new("--replace"));
-    }
-    let updated = helper(&command)?;
+    #[cfg(rv_prebuilt)]
+    let updated = super::scanner::attach_dependency(
+        original.as_deref().unwrap_or_default(), &key, target, replace,
+    )?;
+    #[cfg(not(rv_prebuilt))]
+    let updated = {
+        let mut command = vec![
+            OsStr::new("attach"),
+            backup.as_os_str(),
+            key.as_os_str(),
+            OsStr::new(&target),
+        ];
+        if replace {
+            command.push(OsStr::new("--replace"));
+        }
+        helper(&command)?
+    };
     let candidate = work.0.join(MANIFEST);
     fs::write(&candidate, &updated).map_err(error)?;
     let vendor = root.join("vendor");

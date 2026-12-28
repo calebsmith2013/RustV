@@ -42,7 +42,7 @@ check-codecs: build/test-snappy build/zstandard.rs build/block_io.rs $(CODEC_ADA
 check-bootstrap: check-codecs
 check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs build/sound.rs build/light_pass.rs build/lantern_api.rs bootstrap-report check-project-tools
 	cmp build/manifest.rs build/manifest-stage2.rs
-	build/rustv2 emit-sync --use-runtime crate::scanner $(MANIFEST_READER) -o build/manifest-stage3.rs
+	build/rustv2 emit-sync --use-runtime crate::scanner $(MANIFEST_SOURCES) -o build/manifest-stage3.rs
 	cmp build/manifest-stage2.rs build/manifest-stage3.rs
 	cmp build/sdk_image.rs build/sdk_image-stage2.rs
 	build/rustv2 --emit-embedded-sdk -o build/sdk_image-stage3.rs

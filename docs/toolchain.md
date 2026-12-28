@@ -272,8 +272,9 @@ the relative paths. The lock tracks local dependencies only. Keep
 
 ### Share a library offline
 
-The standalone SDK can export and verify libraries. Importing a library
-also edits the receiving project's TOML file and needs `rustv-import`.
+You can export, verify and import libraries with the standalone SDK.
+When you use `--replace`, the compiler updates the existing dependency
+path and preserves the surrounding comments and table layout.
 
 A RustV library ZIP carries source for one version of a package and all its
 local dependencies. Give your library a version in `RustV.toml`. For

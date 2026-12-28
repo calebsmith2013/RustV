@@ -2277,6 +2277,25 @@ mod scanner {
         rv_manifest_tree(RvList::new(nodes))
     }
 
+    // Validate the caller's alias and the complete edited project before
+    // publishing any staged files. The seed uses the same RustV editor.
+    #[cfg(rv_prebuilt)]
+    pub(super) fn attach_dependency(
+        data: &[u8],
+        name: &std::ffi::OsStr,
+        target: String,
+        replace: bool,
+    ) -> Result<String, String> {
+        let name = name.to_str().ok_or("expected UTF-8 archive option")?.to_owned();
+        if !rv__manifest_name(name.clone()) {
+            return Err("invalid dependency key".into());
+        }
+        let source = std::str::from_utf8(data).map_err(|e| e.to_string())?.to_owned();
+        let edited = manifest::rustv::rv_attach_dependency(source, name, target, replace)?;
+        manifest_fields(edited.clone(), false)?;
+        Ok(edited)
+    }
+
     #[cfg(rv_prebuilt)]
     pub(super) fn archived_manifest(data: String) -> Result<(), String> {
         let tree = manifest_nodes(data)?;
