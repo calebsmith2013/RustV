@@ -311,6 +311,22 @@ def exercise(app, work):
         for width in (9, 12, 39):
             assert read(key[:width].upper(), "dir/é 7") == b"=plain"
     assert read(tip[:11] + "^0", "dir/é 7") == b"=plain"
+    # Describe suffixes are a last resort. A branch matching the entire
+    # label overrides the abbreviated ID, even after packing refs.
+    git(objects, "tag", "base-point", seed)
+    described = git(objects, "describe", "--tags", "--long", "--match", "base-point", "HEAD")
+    assert read(described, "dir/é 7") == b"=plain"
+    assert read(described + "^", "dir/é 7") == b"-"
+    assert read("v1-1-g" + tip.upper(), "dir/é 7") == b"=plain"
+    assert read("v1-1-g" + tip[:11] + ":dir", "é 7") == b"=plain"
+    git(objects, "branch", described, seed)
+    assert read(described, "dir/é 7") == b"-"
+    git(objects, "pack-refs", "--all")
+    assert read(described, "dir/é 7") == b"-"
+    git(objects, "branch", "-D", described)
+    git(objects, "tag", "-d", "base-point")
+    assert read(described, "dir/é 7") == b"=plain"
+
     def directory_snapshots():
         for base in ("HEAD", "HEAD^0", "HEAD^{tree}", tree, "release", "nested-entries", tip[:11]):
             assert read(base + ":", "dir/é 7") == b"=plain"

@@ -3956,6 +3956,41 @@ fn test_git_delta_batches() -> result<unit> {
     })
 }
 
+fn test_git_described_id() -> result<unit> {
+    trials(|n| {
+        let distance = int_text(n);
+        let label = "pré-release-v1-"+distance+"-g";
+        let base = text.repeat("FA23",10);
+        let suffix = base[..4+n%37];
+        let id = encoding.unhex(base)?;
+        test.equal(_described_id(label+suffix),some(suffix));
+        test.equal(_described_id("v1-000-gabcd"),some("abcd"));
+        test.equal(_described_id("x-0-gdead"),some("dead"));
+        for name in ["x-1-gABC",label+base+"9","-4-g0000","tag-g0000","x--gaabb",
+                     "v1-git-4-gABCD","x-14-g000G","α-2-gab_cd","x-2-g:abc","x-2-g0000-dirty"] {
+            test.equal(_described_id(name),none::<text>());
+        }
+        let missing = |key| ok(none::<bytes>());
+        let exact = _revision_base(label+base,missing,|dir,low,high| none());
+        test.equal(exact,some(id));
+        let short = label+base[..5+n%34];
+        let found = _revision_base(short,missing,|dir,low,high| {
+            test.equal(dir,"fa");
+            test.expect(low<=id && id<=high,"object outside prefix");
+            some(id)
+        });
+        test.equal(found,some(id));
+        let other = encoding.bytes(text.repeat("x",20));
+        let direct = _revision_base(short,|key| {
+            if key=="refs/heads/"+short { return ok(some(other)); }
+            ok(none())
+        },|dir,low,high| some(id));
+        test.equal(direct,some(other));
+        test.equal(_revision_base(short,|key| err("cannot read"),|dir,low,high| some(id)),none::<bytes>());
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

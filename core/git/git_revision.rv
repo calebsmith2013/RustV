@@ -228,6 +228,30 @@ fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarge
     }
     none()
 }
+// A long describe name ends in a decimal distance and a hexadecimal
+// suffix. Try it only after ref lookup. As in the repository reader,
+// the first "-g" must start the suffix, even when the label has dashes.
+fn _described_id(text name) -> option<text> {
+    let ok(parts) = utf8.split_once(name,"-g") else { return none(); };
+    let label = parts[0];
+    let id = parts[1];
+    let width = utf8.byte_len(id);
+    if width<4 || width>40 { return none(); }
+    let end = utf8.byte_len(label);
+    let mut at = end;
+    while at>0 {
+        let c = text_byte_at(label,at-1);
+        if c<48 || c>57 { break; }
+        at-=1;
+    }
+    if at<2 || at==end || text_byte_at(label,at-1)!=45 { return none(); }
+    for i in 0..width {
+        let c = text_byte_at(id,i);
+        if (c<48 || c>57) && (c<65 || c>70) && (c<97 || c>102) { return none(); }
+    }
+    some(id)
+}
+
 // Exact IDs precede names. Look up a short name in Git's namespace
 // order. An inaccessible ref must never be silently shadowed by another.
 fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
@@ -239,7 +263,12 @@ fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
         let ok(found) = lookup(key) else { return none(); };
         if is_some(found) { return found; }
     }
-    let (dir,low,high) = _revision_range(name)?;
+    let suffix = option_unwrap_or(_described_id(name),name);
+    if utf8.byte_len(suffix)==40 {
+        let ok(id) = encoding.unhex(suffix) else { return none(); };
+        return some(id);
+    }
+    let (dir,low,high) = _revision_range(suffix)?;
     abbreviated(dir,low,high)
 }
 
