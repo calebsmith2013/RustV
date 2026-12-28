@@ -2086,6 +2086,11 @@ and the pinned mixer. The slice kernel processes only whole words and
 returns early for zero gain. The public API requires complete samples.
 Run `make check-standard` for the two partial-sample cases in `tests/programs/media/sdl.rv`.
 
+Run `python3 tools/contracts.py stdlib.sdl --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`
+by itself. Check that all 73 calls are made during the referring
+case’s trials. The other SDL suites can cover a missing call in a
+combined report. Keep the seven adapter cases in `tools/test_lab/checks.tsv`.
+
 Run `stdlib.sdl` and the seven `stdlib.sdl_*` suites listed in
 [SDL input and output limits](../docs/contract-tests.md#check-sdl-input-and-output-limits)
 with `--stage 2 --cases 512 --seed 732951 --sdk-coverage --timeout 1200`.

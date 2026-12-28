@@ -4678,7 +4678,12 @@ public calls. They compare streamed and whole-buffer conversions, direct
 and indexed pixels, independent drawing operations, clocks and shared
 stream cursors. They use memory buffers and never open a device.
 
-`python3 tools/contracts.py stdlib.sdl --stage 2 --cases 128`
+Run `python3 tools/contracts.py stdlib.sdl --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`
+to check all 73 calls in the adapter suite alone. Trials compare UTC
+dates with midnight, swap stereo channels twice, check full-volume
+mixing against clipped sample sums, repack RGB565 words and choose the
+first matching palette entry. In Test Lab use **Case gaps** to check
+whether any call ran only during setup.
 
 ```sh
 python3 tools/contracts.py kernel --stage 2 --cases 1024

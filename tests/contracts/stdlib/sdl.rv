@@ -14,7 +14,15 @@ fn test_sdl_calendar_and_ticks() -> result<unit> {
     test.expect(is_err(sdl.ticks_ms(0, 1, 0)), "zero frequency");
     trials(|n| {
         let stamp = math.i64_from_bits(n);
-        test.equal(sdl.timestamp(sdl.utc(stamp))?, stamp);
+        let current = sdl.utc(stamp);
+        test.equal(sdl.timestamp(current)?, stamp);
+        let midnight = sdl.date(current.year,current.month,current.day)?;
+        let today = sdl.day_info(current)?;
+        let first = sdl.day_info(midnight)?;
+        test.equal((today.days_since_epoch,today.weekday,today.day_of_year),
+                   (first.days_since_epoch,first.weekday,first.day_of_year));
+        test.expect(is_err(sdl.date(current.year,current.month,first.days_in_month+1)),
+                    "day past end of month");
         test.equal(sdl.from_filetime(sdl.to_filetime(stamp)), (stamp / 100i64) * 100i64);
         let elapsed = draw(n, 0) % 100000000;
         let stop = math.wrapping_add(n, elapsed);
@@ -40,6 +48,11 @@ fn test_sdl_inputs_and_checksums() -> result<unit> {
     trials(|n| {
         let axis = math.i64_from_bits(n & 65535) - 32768i64;
         test.equal(sdl.gamepad_value("LeftX", "a1~", axis)?, -1i64 - axis);
+        let index = draw(n,0)%4;
+        let button = ["South","East","West","North"][index];
+        let xbox = ["A","B","X","Y"][index];
+        test.equal(sdl.gamepad_label("xboxone",button)?,xbox);
+        test.expect(is_err(sdl.gamepad_label("xboxone",button+int_text(n))),"button suffix");
         let sides = 1 + draw(n, 1) % 100;
         let roll = sdl.roll(n, sides)?;
         test.expect(roll.value < sides, "bounded roll");
@@ -48,6 +61,11 @@ fn test_sdl_inputs_and_checksums() -> result<unit> {
         let both = bytes.concat(left, right);
         test.equal(sdl.crc16(sdl.crc16(0, left), right), sdl.crc16(0, both));
         test.equal(sdl.crc32(sdl.crc32(0, left), right), sdl.crc32(0, both));
+        let at = draw(n,4)%(bytes.len(both)+1);
+        let joined = bytes.join([both[..at],b"",both[at..]],b"");
+        let sum = sdl.murmur3(joined,n);
+        test.equal(sum,sdl.murmur3(both,n&0xffffffff));
+        test.expect(sum<=0xffffffff,"32-bit checksum");
         let x = math.from_int(n & 255) / 255.0;
         test.expect(math.abs(sdl.srgb_from_linear(sdl.srgb_to_linear(x)) - x) < 0.00002, "sRGB");
         let light = x * 1000.0;
@@ -96,6 +114,17 @@ fn test_sdl_wave_and_stream() -> result<unit> {
         let frames = 1 + n % 79;
         let raw = sample_bytes(n, frames * 2);
         test.equal(sdl.audio_frames(raw, pair)?, frames);
+        let swapped = sdl.remap_audio(raw,pair,[1i64,0i64])?;
+        test.equal(sdl.remap_audio(swapped,pair,[1i64,0i64])?,raw);
+        let mixed = sdl.mix(raw,swapped,"u8",1.0)?;
+        test.equal(mixed,sdl.mix(swapped,raw,"u8",1.0)?);
+        test.equal(bytes.len(mixed),frames*2);
+        for i in 0..frames {
+            let sum = raw[2*i]+raw[2*i+1];
+            let sample = if sum<128 { 0 } else if sum>383 { 255 } else { sum-128 };
+            test.equal((mixed[2*i],mixed[2*i+1]),(sample,sample));
+        }
+        test.expect(is_err(sdl.remap_audio(raw,pair,[0i64,2i64])),"invalid stereo lane");
         let file = sdl.save_wav(raw, pair)?;
         let wave = sdl.load_wav(file)?;
         test.equal(wave.frames, frames);
@@ -121,6 +150,13 @@ fn test_sdl_pixel_rows() -> result<unit> {
     trials(|n| {
         let width = 1 + n % 17;
         let pitch = 4 * width;
+        let word = n&65535;
+        let color = sdl.unpack("rgb565",word)?;
+        test.equal(sdl.pack("rgb565",color)?,word);
+        test.equal(color&255,255);
+        let format = ["rgba32","bgra32"][n%2];
+        let spec = sdl.pixel_spec(format,"srgb")?;
+        test.equal(sdl.pixel_bytes(width,2,spec)?,2*pitch);
         test.equal(sdl.pixel_pitch(width, rgba)?, pitch);
         test.equal(sdl.pixel_bytes(width, 2, rgba)?, 2 * pitch);
         let line = sample_bytes(n, pitch);
@@ -147,6 +183,11 @@ fn test_sdl_palettes() -> result<unit> {
     trials(|n| {
         let width = 1 + n % 19;
         let height = 1 + draw(n, 1) % 4;
+        let selected = draw(n,2)%4;
+        let color = palette[selected];
+        test.equal(sdl.closest(palette,color)?,selected);
+        let other = palette[(selected+1)%4];
+        test.equal(sdl.closest([other,color,color],color)?,1);
         let order = if (n & 1) == 1 { "msb" } else { "lsb" };
         let spec = sdl.index_spec(2, order)?;
         let data = [for i in 0..width * height { draw(n, i) % 4 }];
