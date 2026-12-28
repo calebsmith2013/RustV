@@ -110,7 +110,32 @@ fn test_pcm_level_frames() -> result<unit> {
     let peak = p.levels(click,1,1)?[0];
     test.equal(peak.high,1.0);
     test.close64(peak.rms,math.sqrt64(1f64/12001f64),1e-12f64);
-    ok(())
+    trials(|n| {
+        let channels = 2+draw(n,0)%7;
+        let frames = 1+draw(n,1)%81;
+        let size = frames*channels;
+        let mut samples = [for i in 0..size { 0.0 }];
+        let index = n%size;
+        let sample = if n%2==0 { 0.75 } else { -0.75 };
+        samples[index] = sample;
+        let levels = p.levels(samples,channels,65536)?;
+        test.equal(list_len(levels),frames);
+        for i, level in levels {
+            test.equal((level.first,level.end),(i,i+1));
+            let active = i==index/channels;
+            test.equal(level.low,if active && sample<0.0 { sample } else { 0.0 });
+            test.equal(level.high,if active && sample>0.0 { sample } else { 0.0 });
+            let rms = if active { 0.75f64/math.sqrt64(math.real(channels)) } else { 0f64 };
+            test.close64(level.rms,rms,1e-12f64);
+        }
+        let joined = p.levels(samples,channels,1)?;
+        test.equal(list_len(joined),1);
+        test.close64(joined[0].rms,0.75f64/math.sqrt64(math.real(size)),1e-12f64);
+        test.expect(is_err(p.levels(samples[..size-1],channels,1)),"partial frame");
+        samples[index] = math.from_bits(0x7f800000+(draw(n,2)%0x800000));
+        test.expect(is_err(p.levels(samples,channels,1)),"nonfinite channel");
+        ok(())
+    })
 }
 
 fn test_pcm_level_partitions() -> result<unit> {

@@ -22,7 +22,26 @@ fn test_dsp_custom_sections() -> result<unit> {
     test.close64(h.magnitude,1f64,1e-14f64);
     let dc = d.prime(filter,[9f64,8f64])?;
     test.equal(d.process(dc,[0f64,0f64])?.samples,[9f64,8f64]);
-    ok(())
+    trials(|n| {
+        let neg = n%2==1;
+        let scale = if neg { -2f64 } else { 4f64 };
+        let section = d.biquad([0f64,scale,0f64],[scale,0f64,0f64])?;
+        test.equal(d.coefficients(section),[0f64,1f64,0f64,1f64,0f64,0f64]);
+        let count = 1+draw(n,0)%16;
+        let base = d.cascade([section],count)?;
+        test.equal(d.channels(base),count);
+        test.equal(d.sections(base),[section]);
+        let samples = [for i in 0..3*count { math.real(draw(n,i+1)%128)-64f64 }];
+        let initial = [for i in 0..count { math.real(i)+0.5f64 }];
+        let result_block = d.process(d.prime(base,initial)?,samples)?;
+        test.equal(result_block.samples,[..initial,..samples[..2*count]]);
+        test.equal(d.reset(result_block.next),base);
+        let response = d.response([section],8f64,4f64)?;
+        test.close64(response.real,-1f64,1e-14f64);
+        test.close64(response.imaginary,0f64,1e-14f64);
+        test.expect(is_err(d.prime(base,initial[..count-1])),"partial starting frame");
+        ok(())
+    })
 }
 
 fn test_dsp_designs() -> result<unit> {
@@ -53,6 +72,17 @@ fn test_dsp_designs() -> result<unit> {
         test.close64(d.response([stage],rate,cut)?.magnitude,math.pow64(10f64,0.3f64),1e-12f64);
     }
     trials(|n| {
+        let center = 3000f64+math.real(n%15001);
+        for section in [d.low_pass(rate,center,q)?,d.high_pass(rate,center,q)?] {
+            test.close64(d.response([section],rate,center)?.magnitude,q,1e-12f64);
+        }
+        for i, section in [d.notch(rate,center,2f64)?,d.band_pass(rate,center,2f64)?,
+            d.all_pass(rate,center,2f64)?,d.low_shelf(rate,center,1f64,0f64)?,
+            d.high_shelf(rate,center,1f64,0f64)?,d.peaking(rate,center,1f64,0f64)?] {
+            let h = d.response([section],rate,center)?;
+            let gain = if i==0 { 0f64 } else { 1f64 };
+            test.close64(h.magnitude,gain,1e-12f64);
+        }
         let hz = math.real(draw(n,2)%24001);
         test.close64(d.response([all],rate,hz)?.magnitude,1f64,1e-13f64);
         let h = d.response([up,down],rate,hz)?;
@@ -88,8 +118,9 @@ fn test_dsp_butterworth_response() -> result<unit> {
 }
 
 fn test_dsp_interleaved_streams() -> result<unit> {
-    let stages = [d.low_pass(200f64,27f64,1f64)?,d.notch(200f64,50f64,4f64)?];
     trials(|n| {
+        let corner = 20f64 + math.real(n%16);
+        let stages = [d.low_pass(200f64,corner,1f64)?,d.notch(200f64,50f64,4f64)?];
         let channels = 1 + draw(n,1)%8;
         let count = 1 + draw(n,2)%43;
         let split = (draw(n,3)%(count+1))*channels;
@@ -132,7 +163,6 @@ fn test_dsp_interleaved_streams() -> result<unit> {
 
 fn test_dsp_offline_passes() -> result<unit> {
     let low = d.butterworth_low_pass(200f64,20f64,3)?;
-    let high = d.butterworth_high_pass(200f64,20f64,3)?;
     let one = d.biquad([1f64,0f64,0f64],[1f64,0f64,0f64])?;
     let large = math.from_bits64(0x7fefffffffffffff);
     test.equal(d.zero_phase([one],1,[large,large,large],2)?,[large,large,large]);
@@ -148,8 +178,13 @@ fn test_dsp_offline_passes() -> result<unit> {
         let length = 1+draw(n,1)%37;
         let pad = draw(n,2)%length;
         let wave = [for i in 0..length*2 { if i%2 == 0 { 0.75f64 } else { -1.25f64 } }];
-        let smooth = d.zero_phase(low,2,wave,pad)?;
-        let residual = d.zero_phase(high,2,wave,pad)?;
+        let cutoff = 16f64+math.real(n%20);
+        let a = d.butterworth_low_pass(200f64,cutoff,3)?;
+        let b = d.butterworth_high_pass(200f64,cutoff,3)?;
+        let identity = d.biquad([1f64,0f64,0f64],[1f64,0f64,0f64])?;
+        test.equal(d.zero_phase([identity],2,wave,pad)?,wave);
+        let smooth = d.zero_phase(a,2,wave,pad)?;
+        let residual = d.zero_phase(b,2,wave,pad)?;
         for i, x in wave {
             test.close64(smooth[i],x,1e-12f64);
             test.close64(residual[i],0f64,1e-12f64);
@@ -200,7 +235,29 @@ fn test_dsp_invalid_limits() -> result<unit> {
     test.expect(is_err(d.process(gain,[2f64])) && is_err(d.process_pcm(gain,[1.0])) &&
         is_err(d.process(future,[2f64])), "overflowed output or delayed state");
     test.equal(d.process(future,[0f64])?.samples,[0f64]);
-    ok(())
+    trials(|n| {
+        let channels = 2+draw(n,0)%63;
+        let identity = d.biquad(one,one)?;
+        let filter = d.cascade([identity],channels)?;
+        let short = [for i in 0..channels-1 { math.real(i) }];
+        test.expect(is_err(d.process(filter,short)),"incomplete input frame");
+        test.expect(is_err(d.process_pcm(filter,[for x in short { math.narrow(x) }])),"incomplete PCM");
+        test.expect(is_err(d.prime(filter,short)),"partial prime");
+        let values = [..short,0f64];
+        test.equal(d.process(filter,values)?.samples,values);
+        test.expect(is_err(d.zero_phase([identity],channels,values,1+n%64)),"pad exceeds signal");
+        let rate = 2f64*math.real(4+n%65533);
+        let edge = rate/2f64;
+        test.expect(is_err(d.response([identity],rate,edge+1f64)),"above Nyquist");
+        test.expect(is_err(d.butterworth_low_pass(rate,edge,1)),"cutoff at Nyquist");
+        test.expect(is_err(d.butterworth_high_pass(rate,edge/2f64,33+draw(n,1)%64)),"order");
+        test.expect(is_err(d.low_pass(rate,0f64,1f64)) && is_err(d.high_pass(rate,edge,1f64)) &&
+            is_err(d.peaking(rate,edge,1f64,0f64)) && is_err(d.notch(rate,edge,2f64)) &&
+            is_err(d.band_pass(rate,edge,2f64)) && is_err(d.all_pass(rate,edge,1f64)) &&
+            is_err(d.low_shelf(rate,edge,1f64,1f64)) && is_err(d.high_shelf(rate,edge,1f64,1f64)),
+            "accepted an endpoint frequency");
+        ok(())
+    })
 }
 
 // The center frequency, gain and slope all vary. Checking the endpoints

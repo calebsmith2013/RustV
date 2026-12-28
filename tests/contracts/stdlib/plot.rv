@@ -30,6 +30,8 @@ fn test_plot_window() -> result<unit> {
         let i = draw(n,2)%200;
         let some(px) = p.column(origin,400,360+i) else { return err("missing projected sample"); };
         test.equal(p.index_at(origin,400,px),some(360+i));
+        test.equal(p.pan(origin,200,0,i)?.first,360-i);
+        test.equal(p.select(origin,200,i,0)?,p.window(1000,360,i+1)?);
         let delta = draw(n,3)%300;
         test.equal(p.shift(p.shift(origin,true,delta),false,delta),origin);
         ok(())
@@ -60,6 +62,14 @@ fn test_plot_coordinates() -> result<unit> {
     return trials(|n| {
         let height = 2 + draw(n,0)%65535;
         let y = draw(n,1)%height;
+        let base = 1f64+math.real(n%1024);
+        let range = p.linear(-base,base)?;
+        let decades = p.logarithmic(base,base*100f64)?;
+        for scale in [range,decades] {
+            let ticks = p.marks(scale,height,1)?;
+            test.equal(list_len(ticks),2);
+            test.equal((ticks[0].pixel,ticks[1].pixel),(height-1,0));
+        }
         for s in [axis,log,extreme] {
             let some(v) = p.value_at(s,height,y) else { return err("cursor reading"); };
             test.equal(p.row(s,height,v),some(y));
@@ -103,7 +113,25 @@ fn test_plot_statistics() -> result<unit> {
     test.close64(tiny.mean,1f64/3f64,1e-15f64);
     let shifted = p.summarize(p.trace([1e15f64,1e15f64+1f64],[])?,p.window(2,0,2)?)?;
     test.close64(shifted.deviation,0.5f64,1e-15f64);
-    ok(())
+    trials(|n| {
+        let gap = 1f64+math.real(draw(n,0)%4096);
+        let marker = math.real(n%64000);
+        let values = [marker+gap*3f64,marker+gap,marker-gap,marker+gap,marker-gap,marker-gap*3f64];
+        let trace = p.trace(values,[2,4])?;
+        test.equal(p.length(trace),6);
+        test.equal(p.sample(trace,5),some(values[5]));
+        test.equal(p.sample(trace,6),none());
+        let window = p.window(6,1,4)?;
+        let stats = p.summarize(trace,window)?;
+        test.equal((stats.minimum,stats.maximum,stats.count),(2,1,4));
+        test.equal((stats.low,stats.high),(marker-gap,marker+gap));
+        test.close64(stats.mean,marker,1e-10f64);
+        test.close64(stats.deviation,gap,1e-10f64);
+        test.close64(stats.rms,math.sqrt64(marker*marker+gap*gap),1e-9f64);
+        let margin = gap*1.5f64;
+        test.equal(p.fit(trace,window,0.25f64)?,p.linear(marker-margin,marker+margin)?);
+        ok(())
+    })
 }
 
 fn test_plot_projection() -> result<unit> {
@@ -218,7 +246,28 @@ fn test_plot_rejections() -> result<unit> {
             is_err(p.crossings(data,w,x,0f64,true)) &&
             is_err(p.crossings(data,w,1f64,x,false)) && p.row(axis,4,x) == none(),"nonfinite");
     }
-    ok(())
+    trials(|n| {
+        let width = 2+draw(n,0)%65535;
+        let count = 2+n%31;
+        let signal = p.trace([for i in 0..count { 1f64+math.real(i) }],[])?;
+        let view = p.window(count,0,count)?;
+        let other = p.window(count+1,0,count)?;
+        let log = p.logarithmic(1f64,math.real(count))?;
+        test.equal(p.row(log,width,1f64),some(width-1));
+        test.expect(is_err(p.marks(log,width,width)),"more ticks than pixels");
+        test.expect(is_err(p.pan(view,width,width,0)),"drag starts past boundary");
+        test.expect(is_err(p.select(view,width,0,width)),"selection past boundary");
+        test.expect(is_err(p.zoom(view,width,width,1)),"zoom past boundary");
+        test.expect(is_err(p.trace([1f64,2f64],[count])),"break outside trace");
+        let hi = math.real(count);
+        test.expect(is_err(p.linear(hi,hi)),"flat linear scale");
+        test.expect(is_err(p.logarithmic(hi,1f64)),"reversed log scale");
+        test.expect(is_err(p.fit(signal,view,2f64)),"excessive margin");
+        test.expect(is_err(p.project(signal,other,log,width,2)),"different sample count");
+        test.expect(is_err(p.crossings(signal,other,1f64,0f64,true)),"unrelated crossing window");
+        test.expect(is_err(p.summarize(signal,other)),"unrelated statistics window");
+        ok(())
+    })
 }
 
 // Integer samples keep the unscaled sums and products exact in f64.

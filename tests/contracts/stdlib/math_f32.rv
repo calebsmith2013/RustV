@@ -311,7 +311,24 @@ fn test_f32_angle_boundaries() -> result<unit> {
             }
         }
     }
-    ok(())
+    trials(|n| {
+        let factor = m.from_bits64(0x3fe45f306dc9c883);
+        let half = m.real(n%76)+0.5f64;
+        let pivot = m.bits(m.narrow(half/factor));
+        let radius = 1+draw(n,0)%256;
+        let left = m.from_bits(pivot-radius);
+        let right = m.from_bits(pivot+radius);
+        test.expect(m.widen(left)*factor<half && half<m.widen(right)*factor,"same quadrant pair");
+        for x in [left,right] {
+            let (s,c) = m.sin_cos(x);
+            let (opposite,other) = m.sin_cos(-x);
+            test.equal(m.bits(opposite),m.bits(-s));
+            test.equal(m.bits(other),m.bits(c));
+            test.expect(f32_ulp(s,m.sin64(m.widen(x)),0.57f64),"sine near a reduction boundary");
+            test.expect(f32_ulp(c,m.cos64(m.widen(x)),0.57f64),"cosine near a reduction boundary");
+        }
+        ok(())
+    })
 }
 
 // Sample both sides of every zero that falls in the short reduction
@@ -336,7 +353,25 @@ fn test_f32_quarter_turns() -> result<unit> {
     test.equal(m.bits(m.cos(m.from_bits(0x42687a55))), 0xb552257c);
     test.equal(m.bits(m.cos(m.from_bits(0x4280ce28))), 0x34fdd672);
     test.equal(m.bits(m.sin(m.from_bits(0x42e87a55))), 0xb5d2257c);
-    ok(())
+    trials(|n| {
+        let index = 1+n%76;
+        let pivot = m.real(index)*(m.pi64()*0.5f64);
+        let center = m.bits(m.narrow(pivot));
+        let offset = 1+draw(n,0)%64;
+        let before = m.from_bits(center-offset);
+        let after = m.from_bits(center+offset);
+        let first = if index%2==0 { m.sin(before) } else { m.cos(before) };
+        let last = if index%2==0 { m.sin(after) } else { m.cos(after) };
+        test.expect(first*last<0.0,"quarter turn did not cross zero");
+        for x in [before,after] {
+            let value = if draw(n,1)%2==0 { x } else { -x };
+            let (s,c) = m.sin_cos(value);
+            test.equal((m.bits(s),m.bits(c)),(m.bits(m.sin(value)),m.bits(m.cos(value))));
+            test.expect(f32_ulp(s,m.sin64(m.widen(value)),0.57f64),"quarter turn sine");
+            test.expect(f32_ulp(c,m.cos64(m.widen(value)),0.57f64),"quarter turn cosine");
+        }
+        ok(())
+    })
 }
 
 // Probe the retained low bit and a carry to the next exponent, including
@@ -354,7 +389,20 @@ fn test_f32_rounding_carries() -> result<unit> {
             }
         }
     }
-    ok(())
+    trials(|n| {
+        let exponent = 1+draw(n,0)%254;
+        let tail = [0,1,0x7ffffe,0x7fffff,draw(n,1)%0x800000][n%5];
+        let word = (exponent<<23)|tail;
+        let tie = ((exponent+896)<<52)|(tail<<29)|0x10000000;
+        let offset = 1+draw(n,2)%0x10000000;
+        for sign in [0,0x80000000] {
+            let bits = (sign<<32)|tie;
+            test.equal(m.bits(m.narrow(m.from_bits64(bits-offset))),sign|word);
+            test.equal(m.bits(m.narrow(m.from_bits64(bits))),sign|(word+word%2));
+            test.equal(m.bits(m.narrow(m.from_bits64(bits+offset))),sign|(word+1));
+        }
+        ok(())
+    })
 }
 
 // Probe every exponential table entry, subnormal outputs and broad rotations.

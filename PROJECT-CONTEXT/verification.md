@@ -4570,6 +4570,14 @@ wider arithmetic for signed division and the low byte for wrapping results.
 Run `python3 tools/contracts.py stdlib.math --stage 2 --from-input 0 --cases 2098`
 for every finite positive binary power, including subnormal exponents.
 
+Run `python3 tools/contracts.py stdlib.math_f32 stdlib.dsp stdlib.pcm stdlib.plot stdlib.stats --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+In `test_f32_rounding_carries`, set the first discarded bit of a
+binary64 significand to make an exact tie. Check the low bit of the
+retained fraction before carrying into the exponent. Keep the offset
+within half a binary32 step. In `test_pcm_level_frames`, one nonzero
+sample gives an independent RMS reference for both its own frame and
+the whole signal. Include every channel in the denominator.
+
 Run `python3 tools/contracts.py stdlib.math --stage 2 --seed 1017553 --cases 1024 --sdk-coverage --timeout 1200`.
 Keep `stdlib.math_f32` in `EXTRA_MODULE_SUITES`. These trials name the
 single-precision functions and reach them directly. Testing a double

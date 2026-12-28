@@ -1464,6 +1464,13 @@ Zero and the endpoints must match exactly. Values just outside the
 domain must return NaN. Use `--replay 0` to include both signed zeros
 and the endpoints.
 
+Run `python3 tools/contracts.py stdlib.math_f32 stdlib.dsp stdlib.pcm stdlib.plot stdlib.stats --stage 2 --cases 256 --seed 1643137`
+to check both sides of a quarter turn, the response of a one-sample
+delay and the levels of an impulse in one audio channel. The plot
+tests check the first index of repeated high and low values, even
+when larger peaks fall just outside the window. The statistics tests
+swap the requested column order before submitting a short row.
+
 Run `python3 tools/contracts.py stdlib.math stdlib.math_f32 --stage 2 --seed 1051537 --cases 512 --sdk-coverage --timeout 1200`.
 The [single-precision trials](../tests/contracts/stdlib/math_f32.rv)
 compare the result with a series evaluated in double precision near zero.

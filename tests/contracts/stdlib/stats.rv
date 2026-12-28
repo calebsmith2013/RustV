@@ -86,6 +86,10 @@ fn test_stats_finite_data() -> result<unit> {
         let x = math.real(n % 4096) - 2048f64;
         let d = math.real(draw(n, 0) % 100 + 1);
         let sample = [x+d, x-2f64*d, x, x+2f64*d, x-d];
+        test.equal(s.sum(sample)?,5f64*x);
+        test.equal(s.moving_mean(sample,5)?,[x]);
+        test.equal(s.moving_mean(sample,6)?,list<f64>());
+        test.expect(is_err(s.moving_mean(sample,0)),"zero window");
         test.close64(s.mean(sample)?, x, 1e-10f64);
         test.equal(s.quantile(sample,0.5f64)?, x);
         test.equal(s.ranks(sample)?, [4f64,1f64,3f64,5f64,2f64]);
@@ -177,7 +181,28 @@ fn test_stats_column_order() -> result<unit> {
         test.equal(data[1].mean, some(7f64));
         test.equal(data[1].median, some(7f64));
     }
-    ok(())
+    trials(|n| {
+        let first = n%2;
+        let selected = s.table([first,1-first],false,true,true)?;
+        let count = 1+draw(n,0)%64;
+        let rows = [for i in 0..count {
+            if i%2==0 { [b"5",b"a"] } else { [b"9",b"b"] }
+        }];
+        s.accumulate(selected,rows)?;
+        test.expect(is_err(s.accumulate(selected,[[b"1"]])),"missing second column");
+        let columns = s.describe(selected,[0,1,2,n][draw(n,1)%4])?;
+        test.equal(list_len(columns),2);
+        let numeric = columns[first];
+        test.equal(numeric.count,count);
+        let mean = 5f64+4f64*math.real(count/2)/math.real(count);
+        test.close64(option_ok_or(numeric.mean,"numeric mean")?,mean,1e-12f64);
+        test.equal(numeric.median,some(if count%2==0 { 7f64 } else { 5f64 }));
+        let words = columns[1-first];
+        test.equal(words.count,count);
+        test.equal(words.mean,none());
+        test.equal(words.distinct,some(if count==1 { 1 } else { 2 }));
+        ok(())
+    })
 }
 
 fn test_stats_combined_table() -> result<unit> {
