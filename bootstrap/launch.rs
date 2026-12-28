@@ -10,7 +10,7 @@ use std::process::Command;
 mod snapshot_file;
 #[path = "work.rs"]
 mod work;
-pub(super) use work::Work;
+pub(super) use work::{FileComparison, Work};
 #[path = "starters.rs"]
 mod starters;
 #[path = "exercises.rs"]

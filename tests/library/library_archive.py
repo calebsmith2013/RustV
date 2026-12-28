@@ -221,6 +221,36 @@ fn test_config() -> bool { test_cfg.label() == "north" }
     run("library", "import", update, "--as", "north", "--replace", moved)
     assert (moved / "vendor/weather-1.2.0/package/src/lib.rv").exists()
     assert "north\n43\n" == run("run", "--locked", moved)
+    # The original version is now outside the current lock. Reuse must
+    # check the whole tree before changing either project file.
+    previous = moved / "vendor/weather-1.2.0"
+    asset = previous / "package/display.bin"
+    saved = [(moved / name).read_bytes() for name in ("RustV.toml", "RustV.lock")]
+
+    def reject_reuse():
+        run("library", "import", archive, "--as", "north", "--replace", moved,
+            error="already exists with different contents")
+        assert saved == [(moved / name).read_bytes() for name in ("RustV.toml", "RustV.lock")]
+        assert not list(moved.glob(".rustv-*"))
+
+    contents = asset.read_bytes()
+    asset.write_bytes(bytes([contents[0] ^ 1]) + contents[1:])
+    reject_reuse()
+    asset.unlink()
+    reject_reuse()
+    asset.write_bytes(contents)
+    extra = previous / "package/src/unexpected"
+    extra.mkdir()
+    reject_reuse()
+    extra.rmdir()
+    if os.name != "nt":
+        for original in (asset, previous / "package/src", previous):
+            spare = root / "saved-entry"
+            original.rename(spare)
+            original.symlink_to(spare, target_is_directory=spare.is_dir())
+            reject_reuse()
+            original.unlink()
+            spare.rename(original)
     run("library", "import", archive, "--as", "north", "--replace", moved)
     assert "north\n42\n" == run("run", "--locked", moved)
     assert not list(moved.glob(".rustv-*"))

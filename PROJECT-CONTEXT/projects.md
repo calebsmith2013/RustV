@@ -337,7 +337,13 @@ with the project.
 `bootstrap/library.rs` stages one `package/` and one `dep-NNNN/` per
 canonical dependency, ordered by dependency route. `compiler/library_plan.rv`
 checks versions, recognizes license names, assigns folders, writes the manifest
-text and checks the selected files against the checksum inventory. Keep the
+text and checks the selected files against the checksum inventory.
+`library_reusable` walks the verified tree, checking each installed parent
+before its children. Keep the entry counts, regular file checks and byte
+comparison. `bootstrap/work.rs` shares the same bounded comparison with
+portable link reuse. Do not append a separator before checking a vendor
+directory for a symlink. Test a return to an older version after editing
+the inactive copy in `tests/library/library_archive.py`. Keep the
 seed and self-hosted manifests byte-identical. Check
 `python3 tools/contracts.py compiler.library_plan` and
 `python3 tests/library/library_archive.py`. The lock is generated

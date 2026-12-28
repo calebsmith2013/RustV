@@ -74,3 +74,22 @@ fn library_inventory(text sums, list<text> expected) -> bool {
     }
     i==list_len(expected)
 }
+
+// Walk the verified archive, never the contents of an existing vendor
+// directory. Check each parent before probing its children. Matching all
+// names and types plus the entry count also rules out unexpected files.
+fn library_reusable(fn(text) -> result<list<(text,bool)>> children,
+                    fn(text,int) -> result<bool> directory,
+                    mut fn(text) -> result<bool> identical) -> result<bool> {
+    let mut pending = [""];
+    while let some(parent) = list_pop(pending) {
+        let entries = children(parent)?;
+        if !directory(parent,list_len(entries))? { return ok(false); }
+        for (name,folder) in entries {
+            let path = if parent=="" { name } else { parent+"/"+name };
+            if folder { push(pending,path); }
+            else if !identical(path)? { return ok(false); }
+        }
+    }
+    ok(true)
+}

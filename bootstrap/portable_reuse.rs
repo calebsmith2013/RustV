@@ -30,20 +30,7 @@ fn identical(staged: &Path, dest: &Path) -> io::Result<bool> {
             return Ok(false);
         }
     }
-    let mut expected = File::open(staged)?;
-    let mut current = File::open(dest)?;
-    let mut left = vec![0; 64 * 1024];
-    let mut right = vec![0; left.len()];
-    loop {
-        let n = expected.read(&mut left)?;
-        if n == 0 {
-            return Ok(current.read(&mut right[..1])? == 0);
-        }
-        current.read_exact(&mut right[..n])?;
-        if left[..n] != right[..n] {
-            return Ok(false);
-        }
-    }
+    super::launch::FileComparison::default().equal(File::open(staged)?, File::open(dest)?)
 }
 
 /// Called only after every output is staged. The stage owns any skipped

@@ -138,3 +138,35 @@ fn test_library_inventory_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_library_reuse() -> result<unit> {
+    trials(|n| {
+        let folder = library_folder(n%9999+1);
+        let file = "雪"+int_text(n)+".rv";
+        let expected = folder+"/src/"+file;
+        let mut seen = list<text>();
+        let same = library_reusable(|path| {
+            if path=="" { return ok([("SHA256SUMS",false),(folder,true)]); }
+            if path==folder { return ok([("src",true)]); }
+            if path==folder+"/src" { return ok([(file,false)]); }
+            err("unexpected directory")
+        },|path,count| ok(count==if path=="" { 2 } else { 1 }),|path| {
+            push(seen,path);
+            ok(true)
+        });
+        test.equal(same,ok(true));
+        test.equal(seen,["SHA256SUMS",expected]);
+        let issue = "read "+file;
+        test.equal(library_reusable(|dir| err(issue),|dir,count| err("count"),
+            |path| err("file")),err(issue));
+        test.equal(library_reusable(|dir| ok([(file,false)]),|dir,count| err(issue),
+            |path| err("file")),err(issue));
+        test.equal(library_reusable(|dir| ok([(file,false)]),|dir,count| ok(false),
+            |path| err("skipped")),ok(false));
+        test.equal(library_reusable(|dir| ok([(file,false)]),|dir,count| ok(true),
+            |path| err(issue)),err(issue));
+        test.equal(library_reusable(|dir| ok([(file,false),("later",false)]),|dir,count| ok(true),
+            |path| if path==file { ok(false) } else { err("unneeded") }),ok(false));
+        ok(())
+    })
+}

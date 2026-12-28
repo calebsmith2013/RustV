@@ -366,33 +366,68 @@ fn manifest(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
-// A second alias or a return to an earlier version may reuse a copy only
-// when its complete contents still match the verified archive.
+// The selected tree is a fresh extraction of the verified archive. Only
+// its portable names can enter the walk. Consult the destination one level
+// at a time and reject extra entries without listing an entire large tree.
 fn identical(dir: &Path, selected: &Path) -> Result<bool> {
-    if !dir.symlink_metadata().map_err(error)?.is_dir() {
-        return Ok(false);
-    }
-    if fs::read_dir(dir).map_err(error)?.count() != fs::read_dir(selected).map_err(error)?.count() {
-        return Ok(false);
-    }
-    for item in fs::read_dir(selected).map_err(error)? {
-        let item = item.map_err(error)?;
-        let path = dir.join(item.file_name());
-        let Ok(meta) = path.symlink_metadata() else {
-            return Ok(false);
-        };
-        if item.file_type().map_err(error)?.is_dir() {
-            if !identical(&path, &item.path())? {
-                return Ok(false);
-            }
-        } else if !meta.is_file()
-            || meta.len() != item.metadata().map_err(error)?.len()
-            || fs::read(path).map_err(error)? != fs::read(item.path()).map_err(error)?
-        {
+    let entries = |parent: &str| -> Result<Vec<(String, bool)>> {
+        fs::read_dir(selected.join(parent)).map_err(error)?.map(|entry| {
+            let entry = entry.map_err(error)?;
+            let name = entry.file_name().into_string().map_err(|_| "invalid library file name")?;
+            Ok((name, entry.file_type().map_err(error)?.is_dir()))
+        }).collect()
+    };
+    let directory = |parent: &str, count: usize| -> Result<bool> {
+        // Appending an empty component can make symlink_metadata follow
+        // the final symlink on Unix. Preserve the original root path.
+        let path = if parent.is_empty() { dir.to_owned() } else { dir.join(parent) };
+        if !path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
             return Ok(false);
         }
+        let mut found = 0;
+        for entry in fs::read_dir(path).map_err(error)? {
+            entry.map_err(error)?;
+            found += 1;
+            if found > count { return Ok(false); }
+        }
+        Ok(found == count)
+    };
+    let mut buffers = super::launch::FileComparison::default();
+    let mut same = |name: &str| -> Result<bool> {
+        let file = dir.join(name);
+        let source = selected.join(name);
+        let Ok(meta) = file.symlink_metadata() else { return Ok(false) };
+        if !meta.is_file() || meta.len() != source.metadata().map_err(error)?.len() {
+            return Ok(false);
+        }
+        buffers.equal(fs::File::open(source).map_err(error)?, fs::File::open(file).map_err(error)?)
+            .map_err(error)
+    };
+    #[cfg(rv_scanner)]
+    {
+        super::scanner::rv_library_reusable(
+            |parent| entries(&parent).map(super::scanner::RvList::new),
+            |parent, count| directory(&parent, count as usize),
+            |name| same(&name),
+        )
     }
-    Ok(true)
+    #[cfg(not(rv_scanner))]
+    {
+        let mut pending = vec![String::new()];
+        while let Some(parent) = pending.pop() {
+            let children = entries(&parent)?;
+            if !directory(&parent, children.len())? { return Ok(false); }
+            for (name, folder) in children {
+                let path = if parent.is_empty() { name } else { format!("{parent}/{name}") };
+                if folder {
+                    pending.push(path);
+                } else if !same(&path)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
 }
 
 fn install(

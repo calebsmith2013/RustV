@@ -2,10 +2,42 @@
 //! Private build directories shared by the compiler commands.
 use std::{
     fs,
-    io::{self, ErrorKind},
+    io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+// Compare staged content without allocating a pair of file-sized buffers.
+// Reuse one allocation across all the files in an imported library.
+#[derive(Default)]
+pub(crate) struct FileComparison(Vec<u8>);
+
+impl FileComparison {
+    pub(crate) fn equal(&mut self, mut expected: impl Read, mut current: impl Read) -> io::Result<bool> {
+        const BLOCK: usize = 64 * 1024;
+        self.0.resize(2 * BLOCK, 0);
+        let (left, right) = self.0.split_at_mut(BLOCK);
+        loop {
+            let size = match expected.read(left) {
+                Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                other => other?,
+            };
+            if size == 0 {
+                return match current.read(&mut right[..1]) {
+                    Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+                    other => Ok(other? == 0),
+                };
+            }
+            match current.read_exact(&mut right[..size]) {
+                Err(e) if e.kind() == ErrorKind::UnexpectedEof => return Ok(false),
+                other => other?,
+            }
+            if left[..size] != right[..size] {
+                return Ok(false);
+            }
+        }
+    }
+}
 
 // A unique directory also contains the compiler's temporary outputs. Never
 // reuse another process's directory or place a binary beside a user's sources.
@@ -194,6 +226,22 @@ mod tests {
         drop(other);
         assert!(!path.try_exists().unwrap());
         assert_eq!(fs::read(keep).unwrap(), b"keep");
+    }
+
+    #[test]
+    fn compare_staged_content() {
+        let mut compare = FileComparison::default();
+        let data = vec![0x31; 2 * 65536 + 1];
+        assert!(compare.equal(&[][..], &[][..]).unwrap());
+        assert!(compare.equal(&data[..], &data[..]).unwrap());
+        for size in [0, 1, 65535, 65536, 65537, data.len() - 1] {
+            assert!(!compare.equal(&data[..size], &data[..]).unwrap());
+            assert!(!compare.equal(&data[..], &data[..size]).unwrap());
+            let mut changed = data.clone();
+            changed[size] ^= 1;
+            assert!(!compare.equal(&data[..], &changed[..]).unwrap());
+        }
+        assert!(compare.equal(&data[..65536], &data[..65536]).unwrap());
     }
 
     #[cfg(windows)]

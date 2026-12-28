@@ -2048,3 +2048,4 @@ Limits	compiler.library_plan	test_library_version_limits	compiler.library_versio
 Limits	compiler.library_plan	test_library_names_and_lists	compiler.library_notice compiler.library_folder compiler._library_list compiler.library_manifest	Match notice stems and check exact directory padding, empty lists, field quoting and dependency order
 Integrity	compiler.library_plan	test_library_selected_files	compiler.library_inventory	Keep spaces inside filenames and detect reordered, missing or surplus checksum records
 Limits	compiler.library_plan	test_library_inventory_limits	compiler.library_inventory	Match every complete prefix and reject missing, extra, changed and duplicated payload paths
+Integrity	compiler.library_plan	test_library_reuse	compiler.library_reusable	Reject a changed or unexpected library entry and propagate directory or file comparison errors
