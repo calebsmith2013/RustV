@@ -244,8 +244,8 @@ impl Pack {
 impl Database<'_> {
     // Open packs only on the first loose miss. Bound the number of files
     // held open and let the provider handle additional packs.
-    fn packed(&self, Oid id) -> option<Stored<'_>> {
-        let packs = self.packs.get_or_init(|| {
+    fn pack_files(&self) -> &[Pack] {
+        self.packs.get_or_init(|| {
             let mut files = Vec::new();
             if let ok(entries) = std::fs::read_dir(self.objects.join("pack")) {
                 for entry in entries.flatten() {
@@ -256,9 +256,45 @@ impl Database<'_> {
                 }
             }
             files
-        });
+        })
+    }
+
+    // Search only headers and tables until a pack contains this ID.
+    fn packed(&self, Oid id) -> option<Stored<'_>> {
         let key = Arc::<[u8]>::from(id.as_bytes());
-        packs.iter().find_map(|pack| pack.object(key.clone()))
+        self.pack_files().iter().find_map(|pack| pack.object(key.clone()))
+    }
+}
+
+// A Git loose header or the pair of lengths in a delta fits in 32 bytes.
+// The inflater reports only initialized bytes and may stop mid-block.
+fn header_prefix(Arc<[u8]> data) -> option<Arc<[u8]>> {
+    use crate::compression::deflate;
+    let mut work = crate::compression::buffer(deflate::rv_inflate_workspace()).ok()?;
+    let mut out = [0; 32];
+    let size = deflate::rv_inflate_prefix(&data, 2, &mut out, &mut work);
+    if size == 0 { return none(); }
+    some(Arc::from(&out[..size as usize]))
+}
+
+impl Database<'_> {
+    // Return only metadata. Payload consumers always use read_object.
+    fn header(&self, Oid id) -> option<(usize, ffi::git_object_t)> {
+        let key = Arc::<[u8]>::from(id.as_bytes());
+        let loose = rustv::rv__loose_size(key.clone(), |dir, name, limit| {
+            let path = self.objects.join(dir).join(name);
+            if !path.symlink_metadata().ok()?.is_file() { return none(); }
+            let file = std::fs::File::open(path).ok()?;
+            let mut packed = Vec::new();
+            crate::io::read_prefix(file, limit, &mut packed).ok()?;
+            some(Arc::from(packed))
+        }, header_prefix);
+        let (kind, size) = loose.or_else(|| self.pack_files().iter().find_map(|file| {
+            rustv::rv__packed_size(file.table.clone(), key.clone(),
+                |at, size| pack_range(&file.index, at, size),
+                |at, size| pack_range(&file.pack, at, size), header_prefix)
+        }))?;
+        some((usize::try_from(size).ok()?, kind as ffi::git_object_t))
     }
 }
 
@@ -331,6 +367,7 @@ impl Database<'_> {
 
     // Read the length and type without allocating the object's contents.
     pub(super) fn read_header(&self, Oid id) -> result<(usize, ffi::git_object_t), Error> {
+        if let some(value) = self.header(id) { return ok(value); }
         let mut size = 0;
         let mut kind = ffi::GIT_OBJECT_INVALID;
         check(unsafe { ffi::git_odb_read_header(&mut size, &mut kind, self.provider.raw, &id.raw()) })?;

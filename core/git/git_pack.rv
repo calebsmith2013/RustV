@@ -167,10 +167,8 @@ fn _apply_delta(bytes source, bytes patch, int limit) -> option<bytes> {
 
 // Offset deltas use the same backwards count as a version-four index.
 // Reference deltas identify a base by ID and may point forward in the pack.
-fn _pack_entry(_PackIndex table, int offset, int limit, fn(int,int) -> option<bytes> index,
-               fn(int,int) -> option<bytes> pack,
-               mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate)
-        -> option<(int,bytes,int)> {
+fn _pack_location(_PackIndex table, int offset, int limit, fn(int,int) -> option<bytes> index,
+                  fn(int,int) -> option<bytes> pack) -> option<(int,int,int,int)> {
     if offset<12 || offset>=table.end { return none(); }
     let left = table.end-offset;
     let head = pack(offset,if left<9 { left } else { 9 })?;
@@ -190,6 +188,45 @@ fn _pack_entry(_PackIndex table, int offset, int limit, fn(int,int) -> option<by
         base=_pack_offset(table,pack(at,20)?,index)?;
         at+=20;
     }
+    if at>=table.end { return none(); }
+    some((kind,size,at,base))
+}
+
+// Only the requested delta's two size fields need decompression.
+// The base links supply its kind. Stop on cycles and cap the number
+// of links just as for full object reads.
+fn _packed_size(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index,
+                fn(int,int) -> option<bytes> pack,
+                fn(bytes) -> option<bytes> prefix) -> option<(int,int)> {
+    let mut offset = _pack_offset(table,id,index)?;
+    let mut seen = set<int>();
+    let mut length = none::<int>();
+    let limit = 0x0fffffffffffffff;
+    for depth in 0..65 {
+        if !set_insert(seen,offset) { return none(); }
+        let (kind,size,at,base) = _pack_location(table,offset,limit,index,pack)?;
+        if base==0 { return some((kind,option_unwrap_or(length,size))); }
+        if depth==0 {
+            let available = table.end-at;
+            let wire = pack(at,if available<1024 { available } else { 1024 })?;
+            if !_git_zlib_header(wire) { return none(); }
+            let header = prefix(wire)?;
+            let (original,next) = _delta_size(header,0,limit)?;
+            let (result_size,end) = _delta_size(header,next,limit)?;
+            if end>size { return none(); }
+            length=some(result_size);
+        }
+        offset=base;
+    }
+    none()
+}
+
+// A full read checks the compressed stream against the declared length.
+fn _pack_entry(_PackIndex table, int offset, int limit, fn(int,int) -> option<bytes> index,
+               fn(int,int) -> option<bytes> pack,
+               mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate)
+        -> option<(int,bytes,int)> {
+    let (kind,size,at,base) = _pack_location(table,offset,limit,index,pack)?;
     let window = size+size/16+256;
     let wire = pack(at,if table.end-at<window { table.end-at } else { window })?;
     some((kind,_pack_stream(wire,size,inflate)?,base))

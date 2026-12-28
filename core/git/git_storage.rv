@@ -35,7 +35,7 @@ fn _git_zlib(bytes packed, int limit,
 
 // A loose header is a kind, one space, the canonical decimal byte
 // length and a NUL. The body is binary and can itself contain NULs.
-fn _loose_header(bytes image) -> option<(int,int)> {
+fn _loose_fields(bytes image) -> option<(int,int,int)> {
     let size = buf.len(image);
     if size<6 { return none(); }
     let (kind,start) = if size>=9 && image[..7]==b"commit " { (1,7) }
@@ -47,14 +47,35 @@ fn _loose_header(bytes image) -> option<(int,int)> {
     for at in start..size {
         let c = byte_at(image,at);
         if c==0 {
-            if at==start || length!=size-at-1 { return none(); }
-            return some((kind,at+1));
+            if at==start { return none(); }
+            return some((kind,length,at+1));
         }
         if c<48 || c>57 || (at>start && length==0) { return none(); }
         length = length*10+(c-48);
-        if length>size { return none(); }
+        // Bound the next decimal step before multiplication can overflow.
+        if length>0x0fffffffffffffff { return none(); }
     }
     none()
+}
+
+// A loose object's declared length is independent of its compressed
+// length. A full read also checks the actual number of body bytes.
+fn _loose_header(bytes image) -> option<(int,int)> {
+    let (kind,length,at) = _loose_fields(image)?;
+    if length!=buf.len(image)-at { return none(); }
+    some((kind,at))
+}
+
+// A size-only query needs at most the kind, the decimal size and a NUL.
+// Keep the compressed prefix small and leave payload validation to reads.
+fn _loose_size(bytes id, fn(text,text,int) -> option<bytes> open,
+               fn(bytes) -> option<bytes> prefix) -> option<(int,int)> {
+    if buf.len(id)!=20 { return none(); }
+    let hex = encoding.hex(id);
+    let wire = open(hex[..2],hex[2..],1024)?;
+    if !_git_zlib_header(wire) { return none(); }
+    let (kind,size,at) = _loose_fields(prefix(wire)?)?;
+    some((kind,size))
 }
 
 // Probe only complete hexadecimal paths. Verify the original header and

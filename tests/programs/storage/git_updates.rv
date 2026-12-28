@@ -46,6 +46,12 @@ fn main() -> result<unit> {
         }
         return io.write_text("-");
     }
+    if mode == "size" {
+        match git.blob_size(repo,address) {
+            ok(size) { return io.write_text(int_text(size)); }
+            err(issue) { return io.write_line("error " + issue); }
+        }
+    }
     if mode == "blob" {
         match git.blob(repo,address) {
             ok(data) { return io.write_text(encoding.hex(data)); }

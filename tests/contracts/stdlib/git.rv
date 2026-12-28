@@ -2268,6 +2268,7 @@ fn test_git_pack_offsets() -> result<unit> {
             return err("valid index rejected");
         };
         test.equal((info.count,info.extra,info.end),(3,1,48));
+        test.equal(_packed_size(info,ids[0],index,pack,|wire| none()),some((3,3)));
         for i in 0..3 {
             test.equal(_pack_offset(info,ids[i],index),some([12,20,32][i]));
         }
@@ -2383,6 +2384,48 @@ fn test_git_delta_offsets() -> result<unit> {
             test.equal(_pack_entry(small,12,12,|at,len| none(),
                 |at,len| some(invalid[at-12..at-12+len]),|data,end,limit,cap| none()),
                 none::<(int,bytes,int)>());
+        }
+        ok(())
+    })
+}
+
+fn test_git_header_queries() -> result<unit> {
+    trials(|n| {
+        let length = 1048576+n;
+        let value = encoding.bytes("blob "+int_text(length)+"\0");
+        let id = encoding.bytes(text.repeat("A",20));
+        let open = |dir,name,limit| {
+            test.equal((dir,name,limit),("41",text.repeat("41",19),1024));
+            some(hex"780100ff0000")
+        };
+        test.equal(_loose_size(id,open,|wire| some(value)),some((3,length)));
+        test.equal(_loose_header(value),none::<(int,int)>());
+        test.equal(_loose_size(b"",open,|wire| some(value)),none::<(int,int)>());
+        test.equal(_loose_size(id,|d,f,cap| some(b"xxxxxx"),|wire| some(value)),none::<(int,int)>());
+        for invalid in [b"blob 00\0",b"blob 18446744073709551616\0",b"tree 9",b"blob a\0"] {
+            test.equal(_loose_size(id,open,|wire| some(invalid)),none::<(int,int)>());
+        }
+        ok(())
+    })
+}
+
+fn test_git_delta_queries() -> result<unit> {
+    trials(|n| {
+        let id = encoding.bytes(text.repeat("\0",20));
+        let index = |at,len| {
+            if at==1032 { return some(id); }
+            if at==1056 { return some(hex"00000014"); }
+            none()
+        };
+        let table = _PackIndex(bytes.join([b"12345678",hex"00000001"],b""),1,0,30);
+        let file = bytes.join([encoding.bytes(text.repeat("x",12)),hex"3578010000000000",
+            hex"65087801001122334455"],b"");
+        let pack = |at,len| some(file[at..at+len]);
+        let some(header) = bytes.from_octets([5,128 | (n%128),2]) else { return err("bad size"); };
+        test.equal(_pack_location(table,20,32,index,pack),some((6,5,22,12)));
+        test.equal(_packed_size(table,id,index,pack,|wire| some(header)),some((3,256+n%128)));
+        for invalid in [b"",hex"01",hex"0280",hex"028080808000"] {
+            test.equal(_packed_size(table,id,index,pack,|wire| some(invalid)),none::<(int,int)>());
         }
         ok(())
     })

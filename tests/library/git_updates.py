@@ -152,6 +152,9 @@ def exercise(app, work):
     git(objects, "add", *[f"sample-{n}" for n in range(len(samples))])
     git(objects, "commit", "-qm", "byte samples")
 
+    def blob_size(root, oid):
+        return subprocess.check_output([app, "size", oid], cwd=root, env=env, timeout=30)
+
     def read_blob(oid):
         return subprocess.check_output([app, "blob", oid], cwd=objects, env=env, timeout=30)
 
@@ -161,6 +164,7 @@ def exercise(app, work):
         for n, data in enumerate(samples):
             name = f"sample-{n}"
             oid = git(objects, "rev-parse", f"HEAD:{name}")
+            assert blob_size(objects, oid) == str(len(data)).encode(), (name, packed)
             assert read_blob(oid) == data.hex().encode(), (name, packed)
             assert read("HEAD", name, len(data)) == ("=" + data.decode("utf-8", "replace")).encode()
             if data:
@@ -203,6 +207,7 @@ def exercise(app, work):
     git(store, "index-pack", "--strict", str(pack))
     for body in (original, middle, final):
         oid = blob_id(body).hex()
+        assert blob_size(store, oid) == b"256"
         result = subprocess.check_output([app, "blob", oid], cwd=store, env=env, timeout=30)
         assert result == body.hex().encode(), oid
 
