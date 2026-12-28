@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Exercise every part of the watcher that can run on the build host.
 #[path = "watch_linux.rs"]
@@ -30,6 +31,7 @@ mod snapshot {
 // Model a watch timeout on either side of delivery. Check the actual
 // wakeup before polling the next reader, which could otherwise find an
 // event left in the queue and hide a lost notification.
+// Deliver a pending notification to the next reader after cancellation.
 #[test]
 fn cancelled_reader_passes_the_notification_to_the_next_reader() {
     use std::{
@@ -64,7 +66,7 @@ fn cancelled_reader_passes_the_notification_to_the_next_reader() {
                 assert!(cancelled.as_mut().poll(&mut first_cx).is_pending());
                 assert!(waiting.as_mut().poll(&mut next_cx).is_pending());
 
-                let report = || events.push(Change::rescan("once".into()));
+                let report = || push(events, Change::rescan("once".into()));
                 if delivered {
                     report();
                     assert_eq!(first.0.load(Ordering::SeqCst), 1);

@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Native spelling is stronger than Path equality. Compare the returned
 //! units, including repeated separators and names outside Unicode.
@@ -9,7 +10,8 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-fn ready<T>(operation: impl Future<Output = T>) -> T {
+// Require lexical path operations to finish on their first poll.
+fn ready<T>(impl Future<Output = T> operation) -> T {
     let mut cx = Context::from_waker(Waker::noop());
     let Poll::Ready(value) = std::pin::pin!(operation).poll(&mut cx) else {
         panic!("lexical path operation unexpectedly waited for I/O")
@@ -17,7 +19,8 @@ fn ready<T>(operation: impl Future<Output = T>) -> T {
     value
 }
 
-fn check(name: &Path, base: &Path) {
+// Compare each path component and join with the host spelling.
+fn check(&Path name, &Path base) {
     let path = name.to_path_buf();
     let other = base.to_path_buf();
     let parent = ready(fs::rv_parent(path.clone()));
@@ -37,22 +40,23 @@ fn check(name: &Path, base: &Path) {
     let joined = base.join(name);
     assert_eq!(ready(fs::rv_join_path(other.clone(), path.clone())).as_os_str(),
                joined.as_os_str(), "join {base:?} and {name:?}");
-    if let Some(word) = name.to_str() {
+    if let some(word) = name.to_str() {
         assert_eq!(ready(fs::rv_join(other.clone(), word.into())).as_os_str(),
                    joined.as_os_str(), "text join {base:?} and {word:?}");
     }
     assert_eq!(ready(fs::rv_with_file_name(other.clone(), path.clone())).as_os_str(),
                base.with_file_name(name).as_os_str(), "replace file name of {base:?} with {name:?}");
     let mut expected = base.as_os_str().to_owned();
-    expected.push(name);
+    push(expected, name);
     assert_eq!(ready(fs::rv_append_os(other, path)).as_os_str(), expected.as_os_str());
 }
 
+// Build a name containing raw platform units where available.
 fn raw_name() -> OsString {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;
-        OsString::from_vec(vec![0xff, b'.', 0x80])
+        OsString::from_vec(list![0xff, b'.', 0x80])
     }
     #[cfg(windows)]
     {
@@ -63,6 +67,7 @@ fn raw_name() -> OsString {
     OsString::from("雪.λ")
 }
 
+// Check path components across native and Unicode names.
 #[test]
 fn native_components_and_joins() {
     let names = [
@@ -74,15 +79,16 @@ fn native_components_and_joins() {
         r"\\?\C:\a/b", r"\\?\UNC\host\share", r"\\?\UNC\host\share\a\..", r"\\?\opaque\path",
     ];
     let invalid = raw_name();
-    let mut paths: Vec<PathBuf> = names.iter().map(PathBuf::from).collect();
-    paths.push(PathBuf::from(&invalid));
-    paths.push(Path::new("raw").join(&invalid));
-    paths.push(Path::new(&invalid).join("leaf"));
+    let mut paths: list<PathBuf> = names.iter().map(PathBuf::from).collect();
+    push(paths, PathBuf::from(&invalid));
+    push(paths, Path::new("raw").join(&invalid));
+    push(paths, Path::new(&invalid).join("leaf"));
     for base in &paths {
         for name in &paths { check(name, base); }
     }
 }
 
+// Preserve spelling when separators and dot components repeat.
 #[test]
 fn repeated_separators_and_dots() {
     let units = [".", "/", "\\", "x"];
@@ -99,6 +105,7 @@ fn repeated_separators_and_dots() {
     }
 }
 
+// Exercise valid and unrepresentable path text.
 #[test]
 fn native_text_views() {
     for path in [raw_name(), OsString::from("a\0β/😄"), OsString::new()] {
@@ -109,7 +116,7 @@ fn native_text_views() {
         use std::os::unix::ffi::OsStringExt;
         for a in 0..=255 {
             for b in 0..=255 {
-                check_text(&OsString::from_vec(vec![a, b, 0x80, b'/', 0xf0, 0x90]));
+                check_text(&OsString::from_vec(list![a, b, 0x80, b'/', 0xf0, 0x90]));
             }
         }
     }
@@ -122,7 +129,8 @@ fn native_text_views() {
     }
 }
 
-fn check_text(value: &OsString) {
+// Compare native and text projections of the same name.
+fn check_text(&OsString value) {
     let path = PathBuf::from(value);
     assert_eq!(ready(fs::rv_display(path.clone())), path.display().to_string(), "{value:?}");
     assert_eq!(ready(fs::rv_to_text(path.clone())).as_deref(), value.to_str(), "{value:?}");
@@ -130,18 +138,19 @@ fn check_text(value: &OsString) {
 
 // Only the child receives these values. Other parallel tests can keep
 // reading their own environment without global mutation.
+// Check values inherited by a child process.
 #[test]
 fn inherited_environment() {
     use rustv_modules::env;
     const CHILD: &str = "RUSTV_TEST_ENV_PARENT_PID";
-    if let Some(parent) = std::env::var_os(CHILD) {
+    if let some(parent) = std::env::var_os(CHILD) {
         let pid = ready(env::rv_process_id());
         assert_eq!(pid, u64::from(std::process::id()));
         assert_ne!(parent, OsString::from(pid.to_string()));
         assert_eq!(ready(env::rv_os()), std::env::consts::OS);
         assert_eq!(ready(env::rv_temp_dir()).as_os_str(), std::env::temp_dir().as_os_str());
         for key in ["RV_MISSING", "RV_EMPTY", "RV_RAW", "RV_É", "RV_DUP", "RV_DUP=a"] {
-            let expect = if key == "RV_DUP=a" { None } else { std::env::var_os(key) };
+            let expect = if key == "RV_DUP=a" { none() } else { std::env::var_os(key) };
             let raw = ready(env::rv_path(key.to_owned()));
             assert_eq!(raw.as_deref().map(Path::as_os_str), expect.as_deref());
             assert_eq!(ready(env::rv_get(key.to_owned())).as_deref(), expect.as_deref().and_then(|s| s.to_str()));
@@ -164,7 +173,7 @@ fn inherited_environment() {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;
-        child.env("RV_RAW", OsString::from_vec(vec![b'/', 0xff, b'/', b'/']));
+        child.env("RV_RAW", OsString::from_vec(list![b'/', 0xff, b'/', b'/']));
     }
     #[cfg(windows)]
     {
@@ -175,7 +184,7 @@ fn inherited_environment() {
     {
         use std::os::unix::ffi::OsStringExt;
         for value in [
-            OsString::from_vec(vec![b'/', 0xfe, b'/', b'/']),
+            OsString::from_vec(list![b'/', 0xfe, b'/', b'/']),
             OsString::from("tmp //dir/相対/"),
             OsString::new(),
         ] {
@@ -186,6 +195,7 @@ fn inherited_environment() {
     assert!(child.status().unwrap().success());
 }
 
+// Check each component before accepting a file below the scope.
 #[cfg(unix)]
 #[test]
 fn scoped_reads_check_all_components_before_returning_a_file() {

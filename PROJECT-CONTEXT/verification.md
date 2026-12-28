@@ -92,6 +92,16 @@ snapshot and replay sources with the kit being checked. Copy both generated
 replay files into its temporary directory. The format module includes
 `replay_keys.rs` by name.
 
+The same builder prepares filesystem and concurrency probes. Run
+`make check-native-paths check-watch-events check-task-host` with a
+hosted SDK. The executor test uses the Cargo test entry point in
+`bootstrap/native_test.rs` through `bootstrap/native_host_test.rs` so Cargo
+sees distinct roots for both test targets. It includes the generated program from
+`build/rustv_modules_test_task_pool_host.rs` and shares
+`poll_pair.rv` with the TLS client. Run `python3 tests/library/tls_client.py`,
+`python3 tests/stages/io_scopes.py` and `python3 tests/stages/queue_storage.py`
+independently. Each script lowers its RustV probes into temporary files.
+
 ## Runtime and value bindings
 
 Use `python3 tools/contracts.py stdlib.runtime_dispatch stdlib.serial_dispatch --stage 2 --sdk-coverage`
@@ -397,7 +407,7 @@ The elapsed median exceeded the 25% goal. One run fell below it. Machine load af
 
 Run `python3 tests/stages/runtime_selection.py` after changing the native entry point. Source-built POSIX drivers expose the selected prelude to a temporary backend. Real programs verify timers, file writes, console streams, exit status and child joins on each stage. `make bench-startup` times fresh processes with fixed inputs. Use `python3 tools/bench_native.py --startup --reference previous/build/rustv1` for paired measurements, including the exact output of each process.
 
-Use `python3 tools/bench_native.py --updates --reference PREVIOUS --rounds 12 --count 16000 --seed 314159` to measure queue insertion alongside list and text updates. PREVIOUS needs its original adjacent libraries. The priority case cycles through 31 keys. Both new cases read every resulting item into a sum. The clone counter in `tests/programs/concurrency/queue_storage.rs` uses a uniquely owned synchronous input and checks item copies separately from timing.
+Use `python3 tools/bench_native.py --updates --reference PREVIOUS --rounds 12 --count 16000 --seed 314159` to measure queue insertion alongside list and text updates. PREVIOUS needs its original adjacent libraries. The priority case cycles through 31 keys. Both new cases read every resulting item into a sum. The clone counter in `tests/programs/concurrency/queue_storage.rv` uses a uniquely owned synchronous input and checks item copies separately from timing.
 
 [Program heap measurements](../docs/toolchain.md#measure-heap-use-in-native-programs) share the DHAT v2 reader and Linux `perf` counter in `tools/profile_counters.py` with compiler profiling. A counted process needs one unscaled user instruction count with full coverage. `tools/bench_frontend.py` and `tools/profile_frontend.py` remove any previous output before each translation. For comparable results, use the same harness for both revisions. Run `python3 tools/bench_native.py --heap --updates --rounds 2 --count 1024 --seed 73 --keep build/updates-heap` to check compiler output against an unprofiled warmup. Also try `--heap --startup` and `--heap --count 1000` for short commands and the RustV, Rust and C kernels. The global peak sums live bytes at the same instant across all sites. `python3 tests/compiler/frontend_profile.py` and `python3 tests/sdk/native_measurements.py` exercise malformed profiles, zero counts and program output without Valgrind.
 
@@ -2240,7 +2250,7 @@ Check the pending count after every operation, including the wake flag
 when a reader needs to signal another waiter.
 
 Run `make check-watch-events` for the native queue, snapshot and
-platform checks. The standalone crate in `tests/programs/storage/watch_events.rs`
+platform checks. The standalone crate in `tests/programs/storage/watch_events.rv`
 includes the generated task cache and gate because the semaphore's
 `enter` and `release` methods are private to their parent module. Keep
 `stdlib/modules/fs/watch_poll.rv` on the same `task_clock::timeout`
@@ -2254,7 +2264,7 @@ path cannot hide changes. `test_fs_verbatim_components` checks offsets
 in `core/fs/fs_lexical.rv` on any host. `test_fs_wide_boundaries`
 checks every read against the logical end, including when the backing
 list still contains additional code units. `make check-standard` runs
-`tests/programs/storage/native_paths.rs` against the host adapter.
+`tests/programs/storage/native_paths.rv` against the host adapter.
 
 The `stdlib.palette` fixture uses individual
 deterministic proposals because the complete optimizer draws host entropy
@@ -4351,7 +4361,7 @@ on each profile. Both paths check early deadlines, FIFO dispatch and
 worker isolation.
 
 `make check-task-host` runs the embedding unit tests and
-`tests/programs/concurrency/task_pool.rs` through Cargo with the host
+`tests/programs/concurrency/task_pool.rv` through Cargo with the host
 features enabled. Do not infer this choice from an old library in
 `build/stdlib-deps`. `tools/contract_coverage.py` also selects
 `rustv_std/shared-runtime` so the measured SDK exercises both paths.

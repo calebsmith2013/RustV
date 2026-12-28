@@ -1955,7 +1955,7 @@ after interruptions and gives shutdown priority over a ready descriptor.
 and classifies missing children. Check masks and field offsets with
 `cc -std=c11 -fsyntax-only tests/programs/runtime/inotify_layout.c`.
 `stdlib/modules/fs/inotify.rv` owns the three Linux calls. The shared
-`unix_poll.rv` preserves both readiness results. `watch_linux.rs` polls
+`unix_poll.rv` preserves both readiness results. `stdlib/modules/fs/watch_linux.rv` polls
 a shutdown socket with the inotify descriptor and installs a replacement
 only after all its roots register. Mark a lost watch stale so the next
 request with the same roots registers again. Run `make check-standard` for the live move, native
@@ -2012,7 +2012,7 @@ before waiting and before scanning, replaces the watch only after changes
 and reports overflow once. `watch_poll.rs` owns the thread, descriptor
 lifetimes and metadata calls. Run
 `python3 tools/contracts.py stdlib.watch_snapshot --stage 2` for
-synthetic changes. `make check-standard` runs `tests/programs/storage/watch_events.rs`
+synthetic changes. `make check-standard` runs `tests/programs/storage/watch_events.rv`
 for the shared queue, snapshot changes, BSD vnode hints and Linux moves.
 `python3 tests/library/file_streams.py` exercises recursive roots, replacement
 and file filters against the active backend on every host.
@@ -2039,16 +2039,16 @@ Type-first fields supply the record layout too. Run
 `python3 tools/standard_signatures.py` and `python3 tests/compiler/stdlib_sources.py`
 after moving an adapter. `stdlib/modules/task/task_cache.rv`
 drops displaced native values after releasing their guards, which lets
-a destructor safely access its owner. `tests/programs/concurrency/task_pool.rs` covers reentry
+a destructor safely access its owner. `tests/programs/concurrency/task_pool.rv` covers reentry
 and `tests/contracts/stdlib/task.rv` compares operations to a list model.
 
 `core/runtime/task_schedule.rv` uses `_sweep` for queue selection and for waiting
 on a token and its ancestors. `task_channels.rv` owns the pinned futures. The synchronous RustV `_pair_status` maps the winning branch to the three terminal flags. A successful read leaves every flag clear. Keep the test recorder’s static labels at the host boundary.
 Return immediately on the first ready input to preserve losing values.
-A closed receiver never gets polled again. `task_pool.rs` catches unwinds
+A closed receiver never gets polled again. `stdlib/modules/task/task_pool.rv` catches unwinds
 on the polling thread, including after a suspension. Keep the first error
 until all accepted jobs retire, even if it arrives after sealing.
-Exercise deep cancellation chains and suspended panics with `tests/programs/concurrency/task_pool.rs`.
+Exercise deep cancellation chains and suspended panics with `tests/programs/concurrency/task_pool.rv`.
 
 `core/runtime/task_schedule.rv` clips retry delays before doubling. The inline
 `__rustv_attempts!` macro keeps lending callbacks in the caller's future
@@ -2061,7 +2061,7 @@ the state and schedule files. Supply limits and callbacks directly to
 check revision exhaustion, saturated delays, cache link ownership and
 secondary errors while draining without sleeping or creating giant pools.
 
-`stdlib/modules/task/task_signal.rv` owns one atomic flag per token. Register under the listener lock after checking the flag and detach the list only after setting it. Wakers can re-enter the token, so release replaced wakers and signal detached ones outside the lock. `tests/programs/concurrency/task_pool.rs` checks long lineages and `tests/programs/runtime/tasks/task_signal.rv` covers concurrent registration, publication and abandonment.
+`stdlib/modules/task/task_signal.rv` owns one atomic flag per token. Register under the listener lock after checking the flag and detach the list only after setting it. Wakers can re-enter the token, so release replaced wakers and signal detached ones outside the lock. `tests/programs/concurrency/task_pool.rv` checks long lineages and `tests/programs/runtime/tasks/task_signal.rv` covers concurrent registration, publication and abandonment.
 
 `stdlib/modules/task/task_channels.rv` stores the earliest absolute deadline in each cancellation token. Poll the clock before messages, including at the exact boundary, and rotate the first receiver per left inbox for `select_pair`. Awaiting `task.next_until` can be cancelled without consuming the group result. Check cancellation again in `io_writer.rs` immediately before persisting the temporary file. An OS replacement already in progress must report its actual result.
 
@@ -2086,7 +2086,7 @@ its child count reaches zero. Test a completed scope and repeated wakes
 in `tests/contracts/stdlib/task_policy.rv`. In the native adapter keep every
 wait outside both locks. `stdlib/modules/task/task_pool.rv` runs a fixed set of scheduler tasks with one pending queue slot per worker. The empty semaphore counts one wake per accepted job up to the queue capacity. Recheck the queue after every wake because cancellation can discard an unstarted job. Shutdown closes both semaphores, so workers drain accepted jobs without waiting for more wakes. File watchers and scope drains use a single stored wake and release it outside their state locks. Under the queue lock check shutdown and the scope seal before committing an index. On failure, signal cancellation and remove waiting siblings. Drop user futures outside the lock. The owner drains child guards before returning an ordinary success or error. Dropping the owner signals cancellation. A worker cannot wait on or submit to the same pool.
 
-`core/parallel/parallel.rv` batches a lazy input with `iter.split_at` and a scope per batch. A failed batch emits one error and ends the stream. Tails capture completed results so abandoned iterations leave no background jobs. Selection can consume more than one batch to find a match. Pairwise reduction needs a finite input. Run `python3 tests/stages/task_channels.py` and `python3 tests/stages/parallel.py` on the SDK. The `tests/programs/concurrency/task_pool.rs` recipe in `mk/check/standard.mk` checks reuse by task ID, bounded submission, drop, concurrent close, panics and sibling cancellation with barriers and notifications.
+`core/parallel/parallel.rv` batches a lazy input with `iter.split_at` and a scope per batch. A failed batch emits one error and ends the stream. Tails capture completed results so abandoned iterations leave no background jobs. Selection can consume more than one batch to find a match. Pairwise reduction needs a finite input. Run `python3 tests/stages/task_channels.py` and `python3 tests/stages/parallel.py` on the SDK. The `tests/programs/concurrency/task_pool.rv` recipe in `mk/check/standard.mk` checks reuse by task ID, bounded submission, drop, concurrent close, panics and sibling cancellation with barriers and notifications.
 
 `stdlib/runtime/trace.rv` scopes source frames to individual future polls. Holding a thread-local guard across an await would corrupt another task's diagnostics. Use `trace::child` when scheduling a RustV job so its original spawn location and parent travel with it. Wait guards record the current operation only in an opted-in registry. Windows readers can block replacement and opens can race deletion. `bootstrap/snapshot_file.rs` retries only the open or rename for up to 255 ms. Keep file contents and parsing outside that retry. The live snapshot test holds a reader across three update periods. Run `rustc --edition=2021 --test bootstrap/snapshot_file.rs -o build/test-snapshot-file` and `build/test-snapshot-file`. `bootstrap/source_sites.rs` emits basename-only tables in executable builds. Arithmetic sites in `compiler/expressions.rv` and its independent seed in `bootstrap/expression_ir.rs` use zero to keep ordinary module output unchanged. Run `python3 tests/stages/runtime_sites.py` to compare checked overflow, bounds, spawned panics, raw output and a stalled sender. Compare the default runtime with an earlier SDK using `python3 tools/bench_tasks.py --reference previous/rustv1`.
 

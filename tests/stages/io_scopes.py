@@ -40,7 +40,10 @@ def cancellation(work):
     # Drop a pending future from a Rust host, after the callback creates a copy.
     build = ROOT / "build"
     app = work / ("cancel" + SUFFIX)
-    subprocess.run(["rustc", "--edition=2021", ROOT / "tests/programs/storage/io_cancel.rs",
+    probe = ROOT / "tests/programs/storage/io_cancel.rv"
+    source = work / "io_cancel.rs"
+    source.write_bytes(subprocess.check_output([STAGES[0], "project", "lower", probe], timeout=90))
+    subprocess.run(["rustc", "--edition=2021", source,
                     "--extern", f"rustv_modules={build}/librustv_modules.rlib",
                     "--extern", f"rustv_std={build}/librustv_std.rlib",
                     "-L", build, "-L", build / "stdlib-deps", "-o", app], check=True, timeout=90)

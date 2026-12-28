@@ -302,7 +302,7 @@ The generic header case exercises 256 functions with bounds, aliases and callbac
 
 Compare `7151f97` to `334a053` with `python3 tools/bench_native.py --updates --rounds 12 --count 16000 --seed 314159 --reference previous/build/rustv1`. Two runs on a shared x86-64 Linux host produced matching checksums. Both queues used less process CPU in all 24 pairs. Deque appends saved 98.8% and 98.9% at the median, priority queues saved 82.4% and 80.3%. The six list, text and callback cases ranged from 5.5% slower to 3.1% faster.
 
-Times varied with machine load. The reference priority queue took 169 ms in one run and 36 ms in the other. For a second measure build [updates.rv](../tools/kernels/updates.rv) with each compiler using `build -O`. Run `perf stat -r 3 -e instructions:u -- ./updates deque 16000 314159` on one CPU and repeat for `priority`. User instructions fell from 24.25 to 1.52 million for deque appends and from 115.62 to 18.76 million for the priority queue. The six other cases changed by less than 0.1%. [Storage tests](../tests/programs/concurrency/queue_storage.rs) count element copies independently.
+Times varied with machine load. The reference priority queue took 169 ms in one run and 36 ms in the other. For a second measure build [updates.rv](../tools/kernels/updates.rv) with each compiler using `build -O`. Run `perf stat -r 3 -e instructions:u -- ./updates deque 16000 314159` on one CPU and repeat for `priority`. User instructions fell from 24.25 to 1.52 million for deque appends and from 115.62 to 18.76 million for the priority queue. The six other cases changed by less than 0.1%. [Storage tests](../tests/programs/concurrency/queue_storage.rv) count element copies independently.
 
 ### Indexed reads on 2026-12-15
 

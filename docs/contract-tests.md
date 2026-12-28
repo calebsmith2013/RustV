@@ -5507,7 +5507,7 @@ They cover seven file kinds in snapshots of up to 513 entries. Only
 eligible files and directories in a snapshot of at most 512 entries
 should produce a path hint. Failed registration falls back to polling.
 
-Run `make check-watch-events` to exercise the [native watcher tests](../tests/programs/storage/watch_events.rs).
+Run `make check-watch-events` to exercise the [native watcher tests](../tests/programs/storage/watch_events.rv).
 They cancel a waiting reader before or after a notification arrives.
 The next reader must wake and receive the notification exactly once.
 Both readers try individual and coalesced reads.

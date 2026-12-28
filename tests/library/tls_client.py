@@ -18,7 +18,11 @@ from http_component import tls_peer
 def build(app):
     directory = ROOT / "build"
     deps = (directory / "sdk-deps.list").read_text().splitlines()
-    command = ["rustc", "--edition=2021", ROOT / "tests/programs/concurrency/tls_client.rs",
+    for name in ("poll_pair", "tls_client"):
+        probe = ROOT / "tests/programs/concurrency" / (name + ".rv")
+        source = app.parent / (name + ".rs")
+        source.write_bytes(subprocess.check_output([directory / "rustv1", "project", "lower", probe], timeout=90))
+    command = ["rustc", "--edition=2021", app.parent / "tls_client.rs",
                "-L", f"dependency={directory}", "-L", f"dependency={directory / 'stdlib-deps'}",
                "--extern", f"rustv_std={directory / 'librustv_std.rlib'}",
                "--extern", f"rustv_modules={directory / 'librustv_modules.rlib'}", "-o", app]

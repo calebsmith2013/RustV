@@ -12,7 +12,7 @@ behavior and [the adapter index](../README.md) for shared build inputs.
 
 [Linux calls](inotify.rv) connect the [inotify reader](watch_linux.rv)
 to the system. See [the event policy](../../../core/fs/inotify.rv)
-and [live tests](../../../tests/programs/storage/watch_linux.rs).
+and [live tests](../../../tests/programs/storage/watch_linux.rv).
 
 On the BSDs, [the snapshot policy](../../../core/fs/watch_snapshot.rv)
 controls registrations and rescans. [The watcher](watch_bsd.rv) owns

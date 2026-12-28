@@ -20,8 +20,12 @@ check-audio-device: build/test-audio-device tests/programs/media/alsa.conf
 	cd tests/programs/media && ALSA_CONFIG_PATH=./alsa.conf ../../../build/test-audio-device
 
 # Exercise embedding without adding a Rust executor to the installed SDK.
+build/rustv_modules_test_task_pool_host.rs: tests/programs/concurrency/task_pool.rv build/rustv-native $(GENERATOR_RULES) mk/check/standard.mk
+	$(call emit_source,build/rustv-native $<,,,stdout)
+
 .PHONY: check-task-host
-check-task-host: build/vendor.toml $(CORE_MODULES) $(SDK_SUPPORT)
+check-task-host: build/vendor.toml $(CORE_MODULES) $(SDK_SUPPORT) \
+    build/rustv_modules_test_task_pool_host.rs build/tests/concurrency/poll_pair.rs
 	RUSTV_CORE_DIR="$(abspath build)" cargo test --locked --offline --config build/vendor.toml \
 	    --manifest-path stdlib/Cargo.toml --target-dir build/cargo -p rustv_std --features shared-runtime --lib
 	RUSTV_CORE_DIR="$(abspath build)" RUSTV_GLOB_RS="$(abspath build/glob.rs)" \
@@ -52,8 +56,8 @@ check-parquet-host: build/test-parquet-writer
 	$<
 
 .PHONY: check-watch-events
-check-watch-events: compiler
-	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test tests/programs/storage/watch_events.rs $(STD_FLAGS) \
+check-watch-events: compiler build/tests/storage/watch_events.rs build/tests/storage/watch_linux.rs
+	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --test build/tests/storage/watch_events.rs $(STD_FLAGS) \
 	    --extern rustv_modules=build/librustv_modules.rlib -o build/test-watch-events
 	build/test-watch-events
 
@@ -63,8 +67,13 @@ check-stamp: compiler build/tests/media/stamp.rs
 	build/test-stamp
 
 check-standard: check-stamp
+.PHONY: check-native-paths
+check-native-paths: compiler build/tests/storage/native_paths.rs
+	rustc --edition=2021 --test build/tests/storage/native_paths.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-native-paths
+	build/test-native-paths
+
 .PHONY: check-standard check-interop
-check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 check-render-slices check-audio-device check-parquet-host check-watch-events
+check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 check-render-slices check-audio-device check-parquet-host check-watch-events check-native-paths
 	python3 tests/stages/seeded.py
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/compression.rv
 	@set -eu; for stage in 0 1; do \
@@ -117,8 +126,6 @@ check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 check-render-
 	build/test-streams
 	build/rustv1 build tests/programs/media/sdl_time.rv -o build/test-sdl-time
 	build/test-sdl-time
-	rustc --edition=2021 --test tests/programs/storage/native_paths.rs $(STD_FLAGS) --extern rustv_modules=build/librustv_modules.rlib -o build/test-native-paths
-	build/test-native-paths
 	python3 tests/sdk/lantern_package.py
 	python3 tests/compiler/generated_sources.py
 	python3 tests/sdk/vendor_sources.py

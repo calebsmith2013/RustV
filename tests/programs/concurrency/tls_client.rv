@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Exercise the SDK adapter with the production rustls verifier and a
 // test-only root. Interrupt and suspend both halves of a real TCP stream.
@@ -29,62 +30,68 @@ use rustv_modules::net::{
 use wire::{AsyncRead, AsyncWrite};
 
 struct Fragmented {
-    stream: TcpStream,
-    reads: usize,
-    writes: usize,
-    zero: bool,
+    TcpStream stream,
+    usize reads,
+    usize writes,
+    bool zero,
 }
 
-fn pause(counter: &mut usize, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+// Yield at a controlled polling boundary.
+fn pause(&mut usize counter, &mut Context<'_> cx) -> Poll<io::Result<()>> {
     *counter += 1;
     match *counter {
-        1 => Poll::Ready(Err(io::ErrorKind::Interrupted.into())),
+        1 => Poll::Ready(err(io::ErrorKind::Interrupted.into())),
         n if n % 5 == 2 => {
             cx.waker().wake_by_ref();
             Poll::Pending
         }
-        _ => Poll::Ready(Ok(())),
+        _ => Poll::Ready(ok(())),
     }
 }
 
 impl AsyncRead for Fragmented {
+    // Read short fragments and allow the peer to yield.
     fn poll_read(
         mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        target: &mut [u8],
+        &mut Context<'_> cx,
+        &mut [u8] target,
     ) -> Poll<io::Result<usize>> {
         std::task::ready!(pause(&mut self.reads, cx))?;
-        let size = 211.min(target.len());
+        let size = 211.min(len(target));
         Pin::new(&mut self.stream).poll_read(cx, &mut target[..size])
     }
 }
 
 impl AsyncWrite for Fragmented {
+    // Simulate a short write or a stream that accepts no further bytes.
     fn poll_write(
         mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        bytes: &[u8],
+        &mut Context<'_> cx,
+        &[u8] bytes,
     ) -> Poll<io::Result<usize>> {
         if self.zero {
-            return Poll::Ready(Ok(0));
+            return Poll::Ready(ok(0));
         }
         std::task::ready!(pause(&mut self.writes, cx))?;
-        Pin::new(&mut self.stream).poll_write(cx, &bytes[..bytes.len().min(127)])
+        Pin::new(&mut self.stream).poll_write(cx, &bytes[..len(bytes).min(127)])
     }
 
-    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    // Exercise asynchronous flushing on the wrapped stream.
+    fn poll_flush(mut self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<io::Result<()>> {
         std::task::ready!(pause(&mut self.writes, cx))?;
         Pin::new(&mut self.stream).poll_flush(cx)
     }
 
-    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+    // Verify shutdown can resume after suspension.
+    fn poll_shutdown(mut self: Pin<&mut Self>, &mut Context<'_> cx) -> Poll<io::Result<()>> {
         std::task::ready!(pause(&mut self.writes, cx))?;
         Pin::new(&mut self.stream).poll_shutdown(cx)
     }
 }
 
+// Exercise the chosen TLS client operation against the local test peer.
 async fn run() {
-    let args: Vec<_> = std::env::args().collect();
+    let args: list<_> = std::env::args().collect();
     let mode = args[1].as_str();
     let mut roots = RootCertStore::empty();
     roots.add(std::fs::read(&args[2]).unwrap().into()).unwrap();
@@ -94,14 +101,14 @@ async fn run() {
         .unwrap()
         .with_root_certificates(roots)
         .with_no_client_auth();
-    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    config.alpn_protocols = list![b"http/1.1".to_vec()];
     let host = if mode == "wrong" {
         "other.example.test"
     } else {
         "127.0.0.1"
     };
     let server = ServerName::try_from(host).unwrap();
-    let stream = TcpStream::connect(args[3].clone()).await.unwrap();
+    let stream = await_rust(TcpStream::connect(args[3].clone())).unwrap();
     stream.set_nodelay(true).unwrap();
     let socket = Fragmented {
         stream,
@@ -109,7 +116,7 @@ async fn run() {
         writes: 0,
         zero: mode == "zero",
     };
-    let result = client::connect(Arc::new(config), server, socket).await;
+    let result = await_rust(client::connect(Arc::new(config), server, socket));
     match mode {
         "wrong" => {
             let error = result.err().expect("wrong subject accepted");
@@ -121,24 +128,24 @@ async fn run() {
         _ => {
             let (mut reader, mut writer) = wire::split(result.unwrap());
             let write = async {
-                let body: Vec<_> = (0..131_091).map(|n| (n % 251) as u8).collect();
+                let body: list<_> = (0..131_091).map(|n| (n % 251) as u8).collect();
                 for part in body.chunks(68_000) {
                     let mut sent = 0;
-                    while sent < part.len() {
-                        let n = wire::send(&mut writer, &part[sent..]).await.unwrap();
+                    while sent < len(part) {
+                        let n = await_rust(wire::send(&mut writer, &part[sent..])).unwrap();
                         assert!(n > 0);
                         sent += n;
                     }
-                    wire::flush(&mut writer).await.unwrap();
+                    await_rust(wire::flush(&mut writer)).unwrap();
                 }
             };
             let read = async {
                 let mut body = Vec::new();
                 let result = loop {
-                    match wire::append(&mut reader, &mut body).await {
-                        Ok(0) => break Ok(body.len()),
-                        Ok(_) => {}
-                        Err(error) => break Err(error),
+                    match await_rust(wire::append(&mut reader, &mut body)) {
+                        ok(0) => break ok(len(body)),
+                        ok(_) => {}
+                        err(error) => break err(error),
                     }
                 };
                 if mode == "unclean" {
@@ -146,20 +153,21 @@ async fn run() {
                 } else {
                     assert_eq!(result.unwrap(), 98_347);
                 }
-                let expected: Vec<_> = (0..98_347).map(|i| (i % 239) as u8).collect();
+                let expected: list<_> = (0..98_347).map(|i| (i % 239) as u8).collect();
                 assert_eq!(body.len(), expected.len());
                 assert!(body == expected);
             };
-            poll_pair::both(write, read).await;
+            await_rust(poll_pair::both(write, read));
             if mode != "unclean" {
-                wire::shutdown(&mut writer).await.unwrap();
-                let issue = wire::send(&mut writer, b"late").await.unwrap_err();
+                await_rust(wire::shutdown(&mut writer)).unwrap();
+                let issue = await_rust(wire::send(&mut writer, b"late")).unwrap_err();
                 assert_eq!(issue.kind(), io::ErrorKind::BrokenPipe);
             }
         }
     }
 }
 
+// Run the peer scenario on the host executor.
 fn main() -> std::process::ExitCode {
     rustv_std::prelude::parallel::run_app(Box::pin(async {
         rustv_modules::task_clock::timeout(Duration::from_secs(15), run())

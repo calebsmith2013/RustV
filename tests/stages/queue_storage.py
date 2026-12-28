@@ -16,7 +16,9 @@ with TemporaryDirectory(prefix="RustV queue storage ") as directory:
         subprocess.run([driver, "emit-sync", SOURCE, "-o", output], check=True, timeout=90)
         modules.add(output.read_bytes())
     assert len(modules) == 1
-    output.write_bytes(modules.pop() + b"\n" + (Path(__file__).resolve().parents[1] / "programs/concurrency/queue_storage.rs").read_bytes())
+    probe = ROOT / "tests/programs/concurrency/queue_storage.rv"
+    host = subprocess.check_output([STAGES[0], "project", "lower", probe], timeout=90)
+    output.write_bytes(modules.pop() + b"\n" + host)
     app = work / ("queue" + SUFFIX)
     subprocess.run(["rustc", "--edition=2021", "-Dwarnings", output, "-o", app],
                    check=True, timeout=120)

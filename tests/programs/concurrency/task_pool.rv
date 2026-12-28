@@ -1,5 +1,6 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Exercise lifecycle races without sleep-based assertions.
+// Exercise lifecycle races without sleep-based assertions.
 use rustv_modules::task::*;
 use std::{
     collections::BTreeMap,
@@ -12,9 +13,11 @@ use std::{
 };
 use tokio::sync::{Barrier, Notify};
 
+#[path = "tests/concurrency/poll_pair.rs"]
 mod poll_pair;
 
-fn run(job: impl Future<Output = ()>) {
+// Drive a borrowed future on the calling thread.
+fn run(impl Future<Output = ()> job) {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -22,7 +25,8 @@ fn run(job: impl Future<Output = ()>) {
         .block_on(job);
 }
 
-fn run_parallel(job: impl Future<Output = ()>) {
+// Run worker lifecycle checks on a three-thread executor.
+fn run_parallel(impl Future<Output = ()> job) {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(3)
         .enable_all()
@@ -31,18 +35,20 @@ fn run_parallel(job: impl Future<Output = ()>) {
         .block_on(job);
 }
 
-async fn reach_capacity(mut caller: std::pin::Pin<&mut impl Future>, full: &Notify) {
+// Wait for the capacity signal while the caller is pending.
+async fn reach_capacity(mut std::pin::Pin<&mut impl Future> caller, &Notify full) {
     let mut signal = std::pin::pin!(full.notified());
-    std::future::poll_fn(|cx| {
+    await_rust(std::future::poll_fn(|cx| {
         assert!(caller.as_mut().poll(cx).is_pending(), "submitted past capacity");
         signal.as_mut().poll(cx)
-    }).await;
+    }));
 }
 
+// Keep cancelled waits from polling a ready, thread-local payload.
 #[test]
 fn cancelled_wait_never_polls_a_ready_non_send_payload() {
     run(async {
-        let token = rv_cancellation().await;
+        let token = await_rust(rv_cancellation());
         let flag = std::rc::Rc::new(std::cell::Cell::new(false));
         let job = async {
             flag.set(true);
@@ -51,12 +57,13 @@ fn cancelled_wait_never_polls_a_ready_non_send_payload() {
         assert!(rv_cancel(token.clone()).await);
         assert!(until(&token, job).await.is_none());
         assert!(!flag.get());
-        let live = rv_cancellation().await;
-        let result = until(&live, async { std::rc::Rc::clone(&flag) }).await.unwrap();
+        let live = await_rust(rv_cancellation());
+        let result = await_rust(until(&live, async { std::rc::Rc::clone(&flag) })).unwrap();
         assert!(std::rc::Rc::ptr_eq(&flag, &result));
     });
 }
 
+// Compare available CPU capacity with the host.
 #[test]
 fn process_capacity() {
     crate::run(async {
@@ -70,12 +77,12 @@ fn process_capacity() {
 mod policy {
     #![allow(unused_braces, unused_parens, nonstandard_style, dead_code)]
     mod host {
-        pub(super) async fn rv_available_cpus() -> Option<u64> {
-            None
+        pub(super) async fn rv_available_cpus() -> option<int> {
+            none()
         }
     }
     use rustv_std::prelude::*;
-    include!("../../../build/task.rs");
+    include!("task.rs");
 
     #[test]
     fn unavailable_and_oversized_requests() {
@@ -97,17 +104,19 @@ mod policy {
     }
 }
 
-async fn bounded(test: impl Future<Output = ()>) {
+// Fail if the operation outlives the test deadline.
+async fn bounded(impl Future<Output = ()> test) {
     tokio::time::timeout(Duration::from_secs(15), test)
         .await
         .expect("pool stalled");
 }
 
+// Check worker reuse and submission order.
 #[test]
 fn persistent_workers_and_order() {
     crate::run_parallel(async {
         bounded(async {
-            let pool = rv_pool(4).await.unwrap();
+            let pool = await_rust(rv_pool(4)).unwrap();
             let mut identities = BTreeMap::new();
             for iteration in 0..100 {
                 let barrier = Arc::new(Barrier::new(4));
@@ -116,12 +125,12 @@ fn persistent_workers_and_order() {
                         let gate = barrier.clone();
                         let pool = pool.clone();
                         rv_fork(scope.clone(), n, move |n| async move {
-                            gate.wait().await;
-                            Ok((n, rv_worker_index(pool).await.unwrap(), tokio::task::id()))
+                            await_rust(gate.wait());
+                            ok((n, await_rust(rv_worker_index(pool)).unwrap(), tokio::task::id()))
                         })
                         .await?;
                     }
-                    Ok(())
+                    ok(())
                 })
                 .await
                 .unwrap();
@@ -137,7 +146,7 @@ fn persistent_workers_and_order() {
                     assert_eq!(identities, current);
                 }
             }
-            rv_close_pool(pool).await.unwrap();
+            await_rust(rv_close_pool(pool)).unwrap();
         })
         .await;
     });
@@ -150,11 +159,12 @@ impl Drop for CountDrop {
     }
 }
 
+// Wait for accepted jobs when a worker fails or panics.
 #[test]
 fn drain_on_failure_and_panic() {
     crate::run(async {
         bounded(async {
-            let pool = rv_pool(2).await.unwrap();
+            let pool = await_rust(rv_pool(2)).unwrap();
             for panic in [false, true] {
                 let gate = Arc::new(Barrier::new(2));
                 let drops = Arc::new(AtomicUsize::new(0));
@@ -164,24 +174,24 @@ fn drain_on_failure_and_panic() {
                         scope.clone(),
                         CountDrop(drops.clone()),
                         move |guard| async move {
-                            a.wait().await;
-                            pending::<()>().await;
+                            await_rust(a.wait());
+                            await_rust(pending::<()>());
                             drop(guard);
-                            Ok(1)
+                            ok(1)
                         },
                     )
                     .await?;
                     let b = gate.clone();
                     rv_fork(scope, (), move |_| async move {
-                        b.wait().await;
+                        await_rust(b.wait());
                         if panic {
                             panic!("failed job");
                         }
-                        Err("child error".into())
+                        err("child error".into())
                     })
                     .await?;
                     // A failing child interrupts even an indefinitely blocked body.
-                    pending().await
+                    await_rust(pending())
                 })
                 .await;
                 assert_eq!(
@@ -195,22 +205,23 @@ fn drain_on_failure_and_panic() {
                 assert_eq!(drops.load(Ordering::SeqCst), 1);
             }
             let okay = rv_scope(pool.clone(), async |scope| {
-                rv_fork(scope, 5, |n| async move { Ok(n + 1) }).await
+                await_rust(rv_fork(scope, 5, |n| async move { ok(n + 1) }))
             })
             .await
             .unwrap();
             assert_eq!(okay.as_slice(), &[6]);
-            rv_close_pool(pool).await.unwrap();
+            await_rust(rv_close_pool(pool)).unwrap();
         })
         .await;
     });
 }
 
+// Check cancellation of both active and queued jobs.
 #[test]
 fn dropping_caller_cancels_queued_and_running_work() {
     crate::run(async {
         bounded(async {
-            let pool = rv_pool(1).await.unwrap();
+            let pool = await_rust(rv_pool(1)).unwrap();
             let drops = Arc::new(AtomicUsize::new(0));
             let entered = Arc::new(Notify::new());
             let full = Notify::new();
@@ -221,13 +232,13 @@ fn dropping_caller_cancels_queued_and_running_work() {
                     CountDrop(drops.clone()),
                     move |guard| async move {
                         started.notify_one();
-                        pending::<()>().await;
+                        await_rust(pending::<()>());
                         drop(guard);
-                        Ok(())
+                        ok(())
                     },
                 )
                 .await?;
-                entered.notified().await;
+                await_rust(entered.notified());
                 rv_fork(
                     scope.clone(),
                     CountDrop(drops.clone()),
@@ -238,42 +249,43 @@ fn dropping_caller_cancels_queued_and_running_work() {
                 )
                 .await?;
                 full.notify_one();
-                rv_fork(scope, (), |_| async { Ok(()) }).await?;
+                await_rust(rv_fork(scope, (), |_| async { ok(()) }))?;
                 panic!("unbounded submission");
             }));
-            reach_capacity(caller.as_mut(), &full).await;
+            await_rust(reach_capacity(caller.as_mut(), &full));
             drop(caller);
-            rv_close_pool(pool).await.unwrap();
+            await_rust(rv_close_pool(pool)).unwrap();
             assert_eq!(drops.load(Ordering::SeqCst), 2);
         })
         .await;
     });
 }
 
+// Drain accepted jobs and wake callers waiting for admission.
 #[test]
 fn closing_drains_accepted_jobs_and_rejects_waiters() {
     crate::run(async {
         bounded(async {
-            let pool = rv_pool(1).await.unwrap();
+            let pool = await_rust(rv_pool(1)).unwrap();
             let block = Arc::new(Notify::new());
             let full = Notify::new();
             let mut caller = Box::pin(rv_scope(pool.clone(), async |scope| {
                 let start = block.clone();
                 rv_fork(scope.clone(), 1, move |n| async move {
-                    start.notified().await;
-                    Ok(n)
+                    await_rust(start.notified());
+                    ok(n)
                 })
                 .await?;
-                rv_fork(scope.clone(), 2, |n| async move { Ok(n) }).await?;
+                await_rust(rv_fork(scope.clone(), 2, |n| async move { ok(n) }))?;
                 full.notify_one();
-                let failed = rv_fork(scope, 3, |n| async move { Ok(n) }).await;
+                let failed = await_rust(rv_fork(scope, 3, |n| async move { ok(n) }));
                 assert_eq!(failed.err().as_deref(), Some("worker pool is closed"));
                 block.notify_one();
-                Ok(())
+                ok(())
             }));
-            reach_capacity(caller.as_mut(), &full).await;
+            await_rust(reach_capacity(caller.as_mut(), &full));
             let closes = poll_pair::both(rv_close_pool(pool.clone()), rv_close_pool(pool));
-            let (values, (first, second)) = poll_pair::both(caller, closes).await;
+            let (values, (first, second)) = await_rust(poll_pair::both(caller, closes));
             assert_eq!(values.unwrap().as_slice(), &[1, 2]);
             first.unwrap();
             second.unwrap();
@@ -285,6 +297,7 @@ fn closing_drains_accepted_jobs_and_rejects_waiters() {
 // A native payload can call back into the cache during Drop. Allow a
 // helper to observe the cache before each destructor returns. A timeout
 // bounds the failure if a regression drops the old value under the lock.
+// Allow cleanup to access the cache again.
 #[test]
 fn cache_payload_cleanup_can_reenter() {
     crate::run(async {
@@ -298,13 +311,13 @@ fn cache_payload_cleanup_can_reenter() {
                     let keys = runtime.block_on(rv_cache_keys(cache));
                     let _ = finished.send(keys);
                 });
-                if done.recv_timeout(Duration::from_secs(5)).is_ok() {
+                if is_ok(done.recv_timeout(Duration::from_secs(5))) {
                     self.1.fetch_add(1, Ordering::Relaxed);
                 }
             }
         }
         let ready = Arc::new(AtomicUsize::new(0));
-        let cache = rv_cache(1).await;
+        let cache = await_rust(rv_cache(1));
         for key in ["a", "a", "b"] {
             rv_cache_put(
                 cache.clone(),
@@ -313,15 +326,15 @@ fn cache_payload_cleanup_can_reenter() {
             )
             .await;
         }
-        rv_cache_remove(cache.clone(), "b".into()).await;
+        await_rust(rv_cache_remove(cache.clone(), "b".into()));
         rv_cache_put(
             cache.clone(),
             "c".into(),
             Probe(cache.clone(), ready.clone()),
         )
         .await;
-        rv_cache_clear(cache).await;
-        let disabled = rv_cache(0).await;
+        await_rust(rv_cache_clear(cache));
+        let disabled = await_rust(rv_cache(0));
         rv_cache_put(
             disabled.clone(),
             "off".into(),
@@ -333,6 +346,7 @@ fn cache_payload_cleanup_can_reenter() {
     });
 }
 
+// Stop retry delays from overflowing at the upper bound.
 #[test]
 fn saturating_retry_steps() {
     assert!(retry_start(0, 1, 1).is_err());
@@ -345,19 +359,20 @@ fn saturating_retry_steps() {
     assert_eq!(retry_next(max, max, max, max), None);
 }
 
+// Collect owned results and finish outstanding work on error.
 #[test]
 fn gather_moves_non_clone_results_and_drains_errors() {
     crate::run(async {
-        struct Ticket(u64);
-        let first = rv_group().await;
-        rv_submit(first.clone(), 7, |n| async move { Ticket(n) }).await;
-        let ready = tokio::spawn(rv_gather(first)).await.unwrap().unwrap();
+        struct Ticket(int);
+        let first = await_rust(rv_group());
+        await_rust(rv_submit(first.clone(), 7, |n| async move { Ticket(n) }));
+        let ready = await_rust(tokio::spawn(rv_gather(first))).unwrap().unwrap();
         assert_eq!(ready.as_slice()[0].0, 7);
 
-        let second = rv_group::<Result<Ticket, String>>().await;
-        rv_submit(second.clone(), (), |()| pending()).await;
+        let second = await_rust(rv_group::<result<Ticket, text>>());
+        await_rust(rv_submit(second.clone(), (), |()| pending()));
         rv_submit(second.clone(), (), |()| async {
-            Err("first failure".into())
+            err("first failure".into())
         })
         .await;
         let outcome = tokio::time::timeout(
@@ -369,21 +384,22 @@ fn gather_moves_non_clone_results_and_drains_errors() {
         .unwrap();
         assert!(matches!(outcome, Err(e) if e == "first failure"));
         assert_eq!(rv_pending(second.clone()).await, 0);
-        rv_submit(second.clone(), 9, |n| async move { Ok(Ticket(n)) }).await;
+        await_rust(rv_submit(second.clone(), 9, |n| async move { ok(Ticket(n)) }));
         assert_eq!(rv_try_gather(second).await.unwrap().as_slice()[0].0, 9);
     });
 }
 
+// Check registration and cleanup across nested cancellation.
 #[test]
 fn deep_cancellation_registers_and_drops_direct_waits() {
     crate::run(async {
         bounded(async {
-            let root = rv_cancellation().await;
-            let middle = rv_child(root.clone()).await;
-            let sibling = rv_child(root.clone()).await;
+            let root = await_rust(rv_cancellation());
+            let middle = await_rust(rv_child(root.clone()));
+            let sibling = await_rust(rv_child(root.clone()));
             let mut leaf = middle.clone();
             for _ in 0..4096 {
-                leaf = rv_child(leaf).await;
+                leaf = await_rust(rv_child(leaf));
             }
             for _ in 0..4 {
                 let mut pending = std::pin::pin!(rv_wait_cancelled(leaf.clone()));
@@ -400,25 +416,26 @@ fn deep_cancellation_registers_and_drops_direct_waits() {
             })
             .await;
             assert!(rv_cancel(middle).await);
-            registered.await;
+            await_rust(registered);
             assert!(rv_is_cancelled(leaf.clone()).await);
-            rv_wait_cancelled(leaf).await;
+            await_rust(rv_wait_cancelled(leaf));
             assert!(!rv_is_cancelled(sibling.clone()).await);
             assert!(rv_cancel(root).await);
-            rv_wait_cancelled(sibling).await;
+            await_rust(rv_wait_cancelled(sibling));
         })
         .await;
     });
 }
 
+// Release capacity after a suspended job panics.
 #[test]
 fn a_panicking_body_releases_the_pool_after_suspending() {
     crate::run(async {
         bounded(async {
-            let pool = rv_pool(1).await.unwrap();
-            let failed: Result<rustv_std::RvList<u64>, _> = rv_scope(pool.clone(), async |scope| {
-                rv_fork(scope, 1, |_| async { pending().await }).await?;
-                tokio::task::yield_now().await;
+            let pool = await_rust(rv_pool(1)).unwrap();
+            let failed: result<rustv_std::RvList<int>, _> = rv_scope(pool.clone(), async |scope| {
+                await_rust(rv_fork(scope, 1, |_| async { await_rust(pending()) }))?;
+                await_rust(tokio::task::yield_now());
                 panic!("failed body")
             })
             .await;
@@ -426,28 +443,29 @@ fn a_panicking_body_releases_the_pool_after_suspending() {
             let mut observed = 0;
             let result = rv_scope(pool.clone(), async |scope| {
                 observed += 1;
-                rv_fork(scope, observed, |n| async move { Ok(n) }).await
+                await_rust(rv_fork(scope, observed, |n| async move { ok(n) }))
             })
             .await
             .unwrap();
             assert_eq!(result.as_slice(), &[1]);
             assert_eq!(observed, 1);
-            rv_close_pool(pool).await.unwrap();
+            await_rust(rv_close_pool(pool)).unwrap();
         })
         .await;
     });
 }
 
+// Avoid consuming unrelated values when a selection contains duplicates.
 #[test]
 fn selecting_closed_and_duplicate_queues_preserves_other_values() {
     crate::run(async {
         use rustv_std::RvList;
         bounded(async {
-            let closed = rv_channel_of::<u64>(1).await.unwrap();
+            let closed = await_rust(rv_channel_of::<int>(1)).unwrap();
             drop(closed.p_sender);
-            let a = rv_channel_of(2).await.unwrap();
-            let b = rv_channel_of(2).await.unwrap();
-            let inputs = RvList::from_vec(vec![
+            let a = await_rust(rv_channel_of(2)).unwrap();
+            let b = await_rust(rv_channel_of(2)).unwrap();
+            let inputs = RvList::from_vec(list![
                 closed.p_receiver,
                 a.p_receiver.clone(),
                 b.p_receiver.clone(),
@@ -464,10 +482,10 @@ fn selecting_closed_and_duplicate_queues_preserves_other_values() {
                 })
                 .await;
             }
-            rv_send(a.p_sender, 11).await.unwrap();
-            rv_send(b.p_sender, 42).await.unwrap();
-            let one = rv_select(inputs.clone()).await.unwrap();
-            let two = rv_select(inputs.clone()).await.unwrap();
+            await_rust(rv_send(a.p_sender, 11)).unwrap();
+            await_rust(rv_send(b.p_sender, 42)).unwrap();
+            let one = await_rust(rv_select(inputs.clone())).unwrap();
+            let two = await_rust(rv_select(inputs.clone())).unwrap();
             assert_ne!(one.p_value, two.p_value);
             for hit in [one, two] {
                 assert!(matches!((hit.p_index, hit.p_value), (1 | 3, 11) | (2, 42)));
@@ -480,7 +498,8 @@ fn selecting_closed_and_duplicate_queues_preserves_other_values() {
 
 // Fail on the first suspension, even if the runtime could drive a
 // zero-duration timer to completion on its next turn.
-async fn first_poll<T>(job: impl Future<Output = T>) -> T {
+// Require the submitted operation to complete on its first poll.
+async fn first_poll<T>(impl Future<Output = T> job) -> T {
     let mut job = std::pin::pin!(job);
     std::future::poll_fn(|cx| match job.as_mut().poll(cx) {
         std::task::Poll::Ready(value) => std::task::Poll::Ready(value),
@@ -489,6 +508,7 @@ async fn first_poll<T>(job: impl Future<Output = T>) -> T {
     .await
 }
 
+// Check immediate expiry and cancellation of pending sends.
 #[test]
 fn immediate_timeout_and_cancelled_send() {
     crate::run(async {
@@ -504,9 +524,9 @@ fn immediate_timeout_and_cancelled_send() {
         assert_eq!(polls.get(), 1);
         assert_eq!(first_poll(rv_timeout(5, 0, async |n| n + 1)).await, Some(6));
 
-        let token = rv_cancellation().await;
+        let token = await_rust(rv_cancellation());
         assert!(!first_poll(rv_wait_cancelled_timeout(token.clone(), 0)).await);
-        let queue = rv_channel_of(1).await.unwrap();
+        let queue = await_rust(rv_channel_of(1)).unwrap();
         assert!(rv_cancel(token.clone()).await);
         assert!(first_poll(rv_wait_cancelled_timeout(token.clone(), 0)).await);
         assert_eq!(rv_send_until(queue.p_sender.clone(), 10, token).await, Ok(false));
@@ -519,129 +539,135 @@ fn immediate_timeout_and_cancelled_send() {
     });
 }
 
+// Keep queued values intact across unsuccessful reads.
 #[test]
 fn zero_polls_and_cancelled_reads_preserve_queue_contents() {
     crate::run(async {
         use rustv_std::RvList;
-        struct Message(u64);
-        let queue = rv_channel_of::<Message>(2).await.unwrap();
+        struct Message(int);
+        let queue = await_rust(rv_channel_of::<Message>(2)).unwrap();
         let receiver = queue.p_receiver;
-        let inputs = RvList::from_vec(vec![receiver.clone(), receiver.clone()]);
+        let inputs = RvList::from_vec(list![receiver.clone(), receiver.clone()]);
         assert!(first_poll(rv_receive_timeout(receiver.clone(), 0)).await.is_none());
         assert!(first_poll(rv_select_timeout(inputs.clone(), 0)).await.is_none());
 
-        let token = rv_cancellation().await;
-        rv_cancel(token.clone()).await;
-        rv_send(queue.p_sender.clone(), Message(17)).await.unwrap();
-        rv_send(queue.p_sender, Message(23)).await.unwrap();
+        let token = await_rust(rv_cancellation());
+        await_rust(rv_cancel(token.clone()));
+        await_rust(rv_send(queue.p_sender.clone(), Message(17))).unwrap();
+        await_rust(rv_send(queue.p_sender, Message(23))).unwrap();
         assert!(rv_receive_until(receiver.clone(), token.clone()).await.is_none());
         assert!(rv_select_until(inputs.clone(), token).await.is_none());
-        let selected = first_poll(rv_select_timeout(inputs.clone(), 0)).await.unwrap();
+        let selected = await_rust(first_poll(rv_select_timeout(inputs.clone(), 0))).unwrap();
         assert!(selected.p_index <= 1);
         assert_eq!(selected.p_value.0, 17);
-        let next = first_poll(rv_receive_timeout(receiver.clone(), 0)).await.unwrap();
+        let next = await_rust(first_poll(rv_receive_timeout(receiver.clone(), 0))).unwrap();
         assert_eq!(next.0, 23);
         assert!(first_poll(rv_select_timeout(inputs, 0)).await.is_none());
         assert!(rv_receive_until(receiver, rv_cancellation().await).await.is_none());
     });
 }
 
+// Read available items without advancing time.
 #[test]
 fn immediate_reads_of_ready_queues_do_not_need_a_timer_tick() {
     crate::run(async {
-        let queue = rv_channel_of(1).await.unwrap();
-        let inputs = rustv_std::RvList::from_vec(vec![queue.p_receiver.clone()]);
+        let queue = await_rust(rv_channel_of(1)).unwrap();
+        let inputs = rustv_std::RvList::from_vec(list![queue.p_receiver.clone()]);
         for index in 0..512 {
             assert!(rv_try_send(queue.p_sender.clone(), index).await.unwrap());
             let item = if index % 2 == 0 {
-                first_poll(rv_receive_timeout(queue.p_receiver.clone(), 0)).await
+                await_rust(first_poll(rv_receive_timeout(queue.p_receiver.clone(), 0)))
             } else {
-                first_poll(rv_select_timeout(inputs.clone(), 0)).await.map(|hit| hit.p_value)
+                await_rust(first_poll(rv_select_timeout(inputs.clone(), 0))).map(|hit| hit.p_value)
             };
             assert_eq!(item, Some(index));
         }
     });
 }
 
+// Retain a job across an interrupted join and recognize an empty group.
 #[test]
 fn interrupted_join_keeps_the_job_and_distinguishes_an_empty_group() {
     crate::run(async {
-        struct Message(u64);
-        let group = rv_group::<Message>().await;
-        let empty = first_poll(rv_next_timeout(group.clone(), 0)).await.unwrap();
+        struct Message(int);
+        let group = await_rust(rv_group::<Message>());
+        let empty = await_rust(first_poll(rv_next_timeout(group.clone(), 0))).unwrap();
         assert!(matches!(empty, Some(None)));
         let gate = Arc::new(Notify::new());
         rv_submit(group.clone(), gate.clone(), |ready| async move {
-            ready.notified().await;
+            await_rust(ready.notified());
             Message(42)
         })
         .await;
-        let pending = first_poll(rv_next_timeout(group.clone(), 0)).await.unwrap();
+        let pending = await_rust(first_poll(rv_next_timeout(group.clone(), 0))).unwrap();
         assert!(pending.is_none());
-        let token = rv_cancellation().await;
-        rv_cancel(token.clone()).await;
+        let token = await_rust(rv_cancellation());
+        await_rust(rv_cancel(token.clone()));
         gate.notify_one();
         assert!(rv_next_until(group.clone(), token).await.unwrap().is_none());
         assert_eq!(rv_pending(group.clone()).await, 1);
-        let done = rv_next_until(group.clone(), rv_cancellation().await).await.unwrap();
+        let done = await_rust(rv_next_until(group.clone(), await_rust(rv_cancellation()))).unwrap();
         assert_eq!(done.unwrap().unwrap().0, 42);
         assert_eq!(rv_pending(group).await, 0);
     });
 }
 
+// Preserve empty-group status on repeated polls.
 #[test]
 fn repeated_empty_group_polls_stay_distinct_from_a_timeout() {
     crate::run(async {
-        let empty = rv_group::<u64>().await;
+        let empty = await_rust(rv_group::<int>());
         for _ in 0..512 {
             assert_eq!(first_poll(rv_next_timeout(empty.clone(), 0)).await, Ok(Some(None)));
         }
     });
 }
 
+// Store payloads that cannot be cloned.
 #[test]
 fn slot_storage_accepts_payloads_without_clone() {
     crate::run(async {
-        struct Owned(u64);
+        struct Owned(int);
         let store = Slot::<Owned>::default();
         let snapshot = ReadSlot {
             p_revision: 0,
-            p_value: Some(Owned(41)),
+            p_value: some(Owned(41)),
         };
         let original = snapshot.p_value.unwrap();
         assert_eq!(original.0, 41);
         assert!(rv_slot_publish(store.clone(), snapshot.p_revision, original).await);
         assert!(!rv_slot_publish(store, 0, Owned(42)).await);
 
-        let shared = rv_slot::<String>().await;
-        let initial = rv_slot_read(shared.clone()).await;
+        let shared = await_rust(rv_slot::<text>());
+        let initial = await_rust(rv_slot_read(shared.clone()));
         assert_eq!((initial.p_revision, initial.p_value), (0, None));
         assert!(rv_slot_publish(shared.clone(), 0, "first".into()).await);
-        let first = rv_slot_read(shared.clone()).await;
+        let first = await_rust(rv_slot_read(shared.clone()));
         assert!(rv_slot_publish(shared, 1, "next".into()).await);
         assert_eq!((first.p_revision, first.p_value.as_deref()), (1, Some("first")));
     });
 }
 
+// Verify result and removal accounting as slots are reused.
 #[test]
 fn group_reuse_keeps_results_and_accounts_for_every_removal() {
     crate::run(async {
-        struct Message(u64);
-        let group = rv_group::<Message>().await;
+        struct Message(int);
+        let group = await_rust(rv_group::<Message>());
         let done = Arc::new(Notify::new());
-        rv_cancel_group(group.clone()).await;
-        rv_submit(group.clone(), done.clone(), |finished| async move {
+        await_rust(rv_cancel_group(group.clone()));
+        await_rust(rv_submit(group.clone(), done.clone(), |finished| async move {
             finished.notify_one();
             Message(11)
-        }).await;
+        }));
         // The single-threaded executor finishes the poll before resuming us.
-        done.notified().await;
-        rv_submit(group.clone(), (), |_| pending()).await;
-        rv_cancel_group(group.clone()).await;
-        rv_cancel_group(group.clone()).await;
+        await_rust(done.notified());
+        await_rust(rv_submit(group.clone(), (), |_| pending()));
+        await_rust(rv_cancel_group(group.clone()));
+        await_rust(rv_cancel_group(group.clone()));
         assert_eq!(rv_pending(group.clone()).await, 2);
-        rv_submit(group.clone(), (), |_| pending()).await;
-        rv_cancel_group(group.clone()).await;
+        await_rust(rv_submit(group.clone(), (), |_| pending()));
+        await_rust(rv_cancel_group(group.clone()));
         assert_eq!(rv_pending(group.clone()).await, 3);
         let results = tokio::time::timeout(Duration::from_secs(5), rv_gather(group.clone()))
             .await.unwrap().unwrap();
@@ -649,25 +675,26 @@ fn group_reuse_keeps_results_and_accounts_for_every_removal() {
         assert_eq!(results.as_slice()[0].0, 11);
         assert_eq!(rv_pending(group.clone()).await, 0);
 
-        rv_submit(group.clone(), (), |_| async { panic!("job error") }).await;
+        await_rust(rv_submit(group.clone(), (), |_| async { panic!("job error") }));
         assert!(rv_next(group.clone()).await.is_err());
         assert_eq!(rv_pending(group.clone()).await, 0);
-        rv_submit(group.clone(), 23, |id| async move { Message(id) }).await;
+        await_rust(rv_submit(group.clone(), 23, |id| async move { Message(id) }));
         assert_eq!(rv_next(group.clone()).await.unwrap().unwrap().0, 23);
         assert_eq!(rv_pending(group).await, 0);
     });
 }
 
+// Reuse the captured value and interrupt the retry delay.
 #[test]
 fn retry_reuses_its_capture_and_cancels_the_delay() {
     crate::run(async {
         let mut seen = Vec::new();
         let value = rv_retry(3, 0, 0, async |n| {
-            seen.push(n);
+            push(seen, n);
             if n < 3 {
-                Err("again".into())
+                err("again".into())
             } else {
-                Ok(n)
+                ok(n)
             }
         })
         .await;
@@ -691,8 +718,8 @@ fn retry_reuses_its_capture_and_cancels_the_delay() {
         .await
         .unwrap();
         assert_eq!(direct, (value, seen));
-        let cancelled = rv_cancellation().await;
-        rv_cancel(cancelled.clone()).await;
+        let cancelled = await_rust(rv_cancellation());
+        await_rust(rv_cancel(cancelled.clone()));
         let mut called = false;
         let skipped = rustv_modules::__rustv_attempts!(cancelled, 2, 1, 10, async |_| {
             called = true;
@@ -702,7 +729,7 @@ fn retry_reuses_its_capture_and_cancels_the_delay() {
         assert_eq!(skipped, Ok(None));
         assert!(!called);
 
-        let token = rv_cancellation().await;
+        let token = await_rust(rv_cancellation());
         let stop = token.clone();
         let mut count = 0;
         let work = rv_retry_until(token, 5, 60000, 60000, async |_| {
@@ -716,7 +743,7 @@ fn retry_reuses_its_capture_and_cancels_the_delay() {
                 std::task::Poll::Ready(())
             })
             .await;
-            rv_cancel(stop).await;
+            await_rust(rv_cancel(stop));
             assert_eq!(retry.await, Ok(None));
         }
         assert_eq!(count, 1);

@@ -12,4 +12,9 @@ Programs for channel behavior, cancellation, deadlines and controlled clocks.
 - [`task_stats.rv`](task_stats.rv) runs parallel table summaries without an explicit task import.
 - [`streams.rv`](streams.rv)
 
+The [task pool](task_pool.rv) and [TLS client](tls_client.rv) use
+[poll_pair.rv](poll_pair.rv) to drive two borrowed futures on one
+executor. [Queue storage](queue_storage.rv) counts payload copies across
+deque operations. These programs use native RustV to test host behavior.
+
 [Program index](../README.md) · [Test drivers](../../README.md)

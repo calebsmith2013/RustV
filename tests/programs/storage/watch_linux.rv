@@ -1,3 +1,4 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Live edits through the public filesystem API and native path values.
 #![cfg(any(target_os = "linux", target_os = "android"))]
@@ -13,13 +14,15 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn paths(items: &[&Path]) -> RvList<PathBuf> {
+// Copy the expected paths into a RustV list.
+fn paths(&[&Path] items) -> RvList<PathBuf> {
     RvList::from_vec(items.iter().map(|name| name.to_path_buf()).collect())
 }
 
-async fn next(w: &Watcher, name: &Path) -> Change {
+// Read a notification for the expected path.
+async fn next(&Watcher w, &Path name) -> Change {
     for _ in 0..32 {
-        let Some(change) = rv_watch_next(w.clone(), 3000).await else {
+        let some(change) = await_rust(rv_watch_next(w.clone(), 3000)) else {
             break;
         };
         assert_ne!(change.p_kind, "rescan", "{}", change.p_message);
@@ -30,10 +33,11 @@ async fn next(w: &Watcher, name: &Path) -> Change {
     panic!("missing notification for {name:?}");
 }
 
+// Check nested changes before and after moving a watched directory.
 #[test]
 fn update_recursion_and_follow_directory_moves() {
     block_on(async {
-        let temp = rv_temporary().await.unwrap();
+        let temp = await_rust(rv_temporary()).unwrap();
         let tree = temp.p_path.join("tree");
         let old = tree.join("old");
         let away = temp.p_path.join("outside");
@@ -41,14 +45,14 @@ fn update_recursion_and_follow_directory_moves() {
         fs::create_dir(&away).unwrap();
         symlink(&away, tree.join("link")).unwrap();
 
-        let w = rv_watcher().await.unwrap();
+        let w = await_rust(rv_watcher()).unwrap();
         assert!(rv_watch_paths(w.clone(), paths(&[&tree]), paths(&[]))
             .await
             .unwrap());
         let raw = old.join(OsStr::from_bytes(b"raw-\xff"));
         fs::write(&raw, b"first").unwrap();
-        next(&w, &raw).await;
-        rv_watch_change(w.clone(), 20).await;
+        await_rust(next(&w, &raw));
+        await_rust(rv_watch_change(w.clone(), 20));
         fs::read(&raw).unwrap();
         fs::write(away.join("hidden"), b"do not follow links").unwrap();
         assert!(!rv_watch_change(w.clone(), 50).await);
@@ -58,30 +62,30 @@ fn update_recursion_and_follow_directory_moves() {
         assert_eq!(next(&w, &new).await.p_kind, "create");
         let leaf = new.join("item");
         fs::write(&leaf, b"added").unwrap();
-        next(&w, &leaf).await;
+        await_rust(next(&w, &leaf));
 
         let renamed = tree.join("renamed");
         fs::rename(&new, &renamed).unwrap();
-        let event = next(&w, &renamed).await;
+        let event = await_rust(next(&w, &renamed));
         assert_eq!(event.p_kind, "rename");
         assert_eq!(event.p_paths.as_slice(), [new, renamed.clone()]);
         let file = renamed.join("item");
         fs::write(&file, b"updated").unwrap();
-        next(&w, &file).await;
+        await_rust(next(&w, &file));
 
         let moved = away.join("moved");
         fs::rename(&renamed, &moved).unwrap();
-        next(&w, &renamed).await;
-        rv_watch_change(w.clone(), 20).await;
+        await_rust(next(&w, &renamed));
+        await_rust(rv_watch_change(w.clone(), 20));
         fs::write(moved.join("item"), b"quiet").unwrap();
         assert!(!rv_watch_change(w.clone(), 50).await);
 
         fs::create_dir(moved.join("nested")).unwrap();
         fs::rename(&moved, &renamed).unwrap();
-        next(&w, &renamed).await;
+        await_rust(next(&w, &renamed));
         let leaf = renamed.join("nested/data");
         fs::write(&leaf, b"back").unwrap();
-        next(&w, &leaf).await;
+        await_rust(next(&w, &leaf));
 
         // A rejected replacement must leave the current subscription live.
         let missing = temp.p_path.join("missing");
@@ -95,7 +99,7 @@ fn update_recursion_and_follow_directory_moves() {
         assert!(rv_watch_paths(w.clone(), paths(&[]), paths(&[&tree]))
             .await
             .unwrap());
-        rv_watch_change(w.clone(), 20).await;
+        await_rust(rv_watch_change(w.clone(), 20));
         fs::write(&leaf, b"quiet").unwrap();
         assert!(!rv_watch_change(w.clone(), 50).await);
         assert!(!rv_watch_paths(w, paths(&[]), paths(&[])).await.unwrap());

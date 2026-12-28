@@ -14,7 +14,7 @@ path = "../../bootstrap/native_test.rs"
 # Integration with a caller-owned executor is a separate test target.
 [[test]]
 name = "task_pool_host"
-path = "../../tests/programs/concurrency/task_pool.rs"
+path = "../../bootstrap/native_host_test.rs"
 required-features = ["host-runtime"]
 
 [lints.rust]

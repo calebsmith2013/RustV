@@ -16,7 +16,7 @@ sequence and statistics support available before the importer exists.
 | --- | --- |
 | Native project syntax | [Importer seed](importer/README.md) and [RustV importer](../tools/rust-import/src/README.md) |
 | Native library entry points | [Cargo include](native_library.rs) loads the generated file named after each package from `RUSTV_CORE_DIR`. The package manifest sets its lint policy. |
-| Native integration tests | [Cargo test entry](native_test.rs) loads `<package>_test_<target>.rs` from the same directory. |
+| Native integration tests | [Cargo test entry](native_test.rs) loads `<package>_test_<target>.rs` from the same directory. The optional [host test root](native_host_test.rs) uses this entry point under a distinct Cargo target. |
 | Built-in functions | [Core API](../docs/api/core.md), [compiler registry](compiler.rs), [generated signatures](standard.api) |
 | Module availability | [Synchronous imports](synchronous.rs), [target table](capabilities.api), [command SDK exclusions](standalone.api) |
 | Native RustV SDK packages | [Shared bootstrap entry point](native_package.rs) and [package sources](../stdlib/packages/README.md) |
