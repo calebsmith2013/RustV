@@ -1914,6 +1914,34 @@ impl Graph {
                 }
             }
         }
+        #[cfg(rv_scanner)]
+        if !self.bounds.is_empty() {
+            let mut calls = self.calls.iter();
+            let reports = super::scanner::rv_bound_reports(
+                self.bounds.len() as u64, 64usize.saturating_sub(issues.len()) as u64,
+                |i| {
+                    let (site, id, bound, _) = &self.bounds[i as usize];
+                    (*site as u64, *id, bound.clone())
+                },
+                |id, bound| rules.failure(&self.terms, &links, &self.parameters, &self.instances, id, &bound),
+                |id| self.parameters.contains_key(&id),
+                |id| self.describe(&links, id),
+                || calls.next().map(|(&edge, &(site, _))| {
+                    (edge as u64, site as u64, self.edges[edge].expected, self.positions[edge] as u64)
+                }),
+            );
+            for (i, pos, title) in reports.into_vec() {
+                let (site, _, _, definition) = &self.bounds[i as usize];
+                issues.push(Issue {
+                    offset: starts[pos as usize],
+                    call: definition.map(|def| (starts[*site], def)),
+                    hint: None,
+                    code: "E0277",
+                    title,
+                });
+            }
+        }
+        #[cfg(not(rv_scanner))]
         for (site, id, bound, definition) in &self.bounds {
             if issues.len() >= 64 { break; }
             let Some((part, bound, reason)) = rules.failure(&self.terms, &links, &self.parameters, &self.instances, *id, bound) else {

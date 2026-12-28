@@ -2582,3 +2582,5 @@ Integrity	compiler.operand_reports	test_structural_operand	compiler.structural_o
 Integrity	compiler.operand_reports	test_operand_failure	compiler.operand_failure	Assign error classes to call arity, missing fields, indexing and other requirements.
 Integrity	compiler.operand_reports	test_comparison_report	compiler.comparison_report	Identify failing nested fields and limit derive suggestions to equality on declarations.
 Integrity	compiler.operand_reports	test_operand_report	compiler.operand_report	Check inferred array indices, signed formatting, parameter bounds and propagation destinations.
+Integrity	compiler.bound_diagnostics	test_bound_title	compiler.bound_title	Distinguish parameter explanations, trait failures and nested concrete types.
+Integrity	compiler.bound_diagnostics	test_bound_reports	compiler.bound_reports	Prioritize the first matching argument edge and preserve proof order within the diagnostic budget.

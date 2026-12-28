@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A parameter failure already identifies the declaration. Concrete
+// failures can point to a nested part of the requested type.
+fn bound_title(int part, text bound, text reason, bool parameter, fn(int) -> text describe) -> text {
+    if parameter { return reason; }
+    let found = describe(part);
+    if reason=="the trait bound" {
+        return "the trait bound `"+found+": "+bound+"` is not satisfied";
+    }
+    reason+", found `"+found+"`"
+}
+
+// Check obligations in declaration order up to the remaining diagnostic
+// budget. The call table is unordered. For each failing obligation use
+// its earliest matching argument edge, falling back to the call token.
+// No call table scan is needed when all the proofs succeed.
+fn bound_reports(int count, int capacity, fn(int) -> (int,int,text) read,
+                 fn(int,text) -> option<(int,text,text)> failure,
+                 fn(int) -> bool parameter, fn(int) -> text describe,
+                 mut fn() -> option<(int,int,int,int)> next_call) -> list<(int,int,text)> {
+    let mut pending = list<(int,int,int,text)>();
+    let mut needed = set<(int,int)>();
+    for i in 0..count {
+        if list_len(pending)>=capacity { break; }
+        let (site,id,required) = read(i);
+        let some((part,bound,reason)) = failure(id,required) else { continue; };
+        let title = bound_title(part,bound,reason,parameter(part),describe);
+        push(pending,(i,site,id,title));
+        set_insert(needed,(site,id));
+    }
+    let mut reports = list<(int,int,text)>();
+    if list_len(pending)==0 { return reports; }
+    let mut matches = map<(int,int),(int,int)>();
+    while let some((edge,site,id,pos)) = next_call() {
+        let key = (site,id);
+        if !set_contains(needed,key) { continue; }
+        if let some((prior,token)) = map_get(matches,key) {
+            if prior<=edge { continue; }
+        }
+        put(matches,key,(edge,pos));
+    }
+    for (i,site,id,title) in pending {
+        let (_,pos) = option_unwrap_or(map_get(matches,(site,id)),(0,site));
+        push(reports,(i,pos,title));
+    }
+    reports
+}

@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_bound_title() -> result<unit> {
+    trials(|n| {
+        let name = "T"+int_text(n);
+        let describe = |id| "T"+int_text(id);
+        test.equal(bound_title(n,"eq","missing bound",true,describe),"missing bound");
+        test.equal(bound_title(n,"eq","the trait bound",false,describe),
+                   "the trait bound `"+name+": eq` is not satisfied");
+        test.equal(bound_title(n,"show","requires formatting",false,describe),
+                   "requires formatting, found `"+name+"`");
+        ok(())
+    })
+}
+
+fn test_bound_reports() -> result<unit> {
+    trials(|n| {
+        let requests = [(n,1,"ok"),(n,2,"eq"),(n,3,"number"),(n,2,"ord"),(n,4,"ok")];
+        let read = |index| requests[index];
+        let failure = |id,key| {
+            if key=="ok" { return none::<(int,text,text)>(); }
+            if id==3 { return some((30,key,"missing number")); }
+            some((20,key,"the trait bound"))
+        };
+        let parameter = |part| part==30;
+        let show = |part| "item"+int_text(part);
+        let mut edges = [(8,n,2,99),(1,n,2,85),(0,n,4,11),(0,n ^ 1,2,10),(2,n,2,13)];
+        test.equal(bound_reports(5,0,read,failure,parameter,show,|| list_pop(edges)),list<(int,int,text)>());
+        test.equal(bound_reports(1,1,read,failure,parameter,show,|| list_pop(edges)),list<(int,int,text)>());
+        let first = "the trait bound `item20: eq` is not satisfied";
+        let last = "the trait bound `item20: ord` is not satisfied";
+        test.equal(bound_reports(5,3,read,failure,parameter,show,|| list_pop(edges)),
+                   [(1,85,first),(2,n,"missing number"),(3,85,last)]);
+        test.equal(list_len(edges),0);
+        test.equal(bound_reports(5,1,read,failure,parameter,show,|| none()),[(1,n,first)]);
+        ok(())
+    })
+}
