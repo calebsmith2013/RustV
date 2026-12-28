@@ -16,7 +16,19 @@ fn finite_domains() -> list<Domain> {
                36*36*25,["layout.contains","layout.hit"]),
         Domain("test_finite_header_ascii","HTTP fields",
                "All 128 ASCII characters at one interior position in client and server header names and values.",
-               128*4,["http.set_header","http.with_header"])
+               128*4,["http.set_header","http.with_header"]),
+        Domain("test_finite_encoder_steps","Rotary encoders",
+               "All six-sample traces over both encoder lines at 1, 2 or 4 edges per step.",
+               4096*3,["devices.encoder","devices.rotate"]),
+        Domain("test_finite_flash_pages","Flash updates",
+               "Four bytes at the top of 32-bit memory, each absent, zero or erased in both images. Page widths are 1, 2 and 4.",
+               81*81*3,["firmware.image","firmware.changed_pages"]),
+        Domain("test_finite_tensor_indices","Tensor coordinates",
+               "Every axis order for three dimensions of size 1 through 3. Try all coordinates from 0 through 3 and two wrong ranks.",
+               27*6*66,["tensor.permute","tensor.at","tensor.with_value"]),
+        Domain("test_finite_caret_offsets","Unicode carets",
+               "All strings up to three scalars over A, β, 雪 and 🌱 with six offsets, four rows and six columns.",
+               85*6*4*6,["ui.lines","ui.line_index"])
     ]
 }
 

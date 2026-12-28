@@ -45,7 +45,7 @@ EXTRA_MODULE_SUITES = {
     "stdlib.compression": ("hash", "compression"),
     "stdlib.csv_records": ("csv",),
     "stdlib.filesystem": ("fs",),
-    "stdlib.finite": ("bytes", "http", "layout", "modbus"),
+    "stdlib.finite": ("bytes", "devices", "firmware", "forms", "http", "layout", "math", "modbus", "tensor", "ui"),
     "stdlib.fs_bounds": ("fs",),
     "stdlib.fs_lexical": ("fs",),
     "stdlib.watch_queue": ("fs",),

@@ -191,7 +191,7 @@ fn test_lab_finite_domains() -> result<unit> {
     }
     let file = "tests/contracts/stdlib/finite.rv";
     let plan = Suite("stdlib.finite",file,cases,names,none(),none(),none(),some(cases),some(sites),none());
-    let mut catalog = json.decode::<Report>("{\"suites\":[],\"stdlib\":7,\"compiler\":0,\"missing\":[],\"stage\":2,\"seed\":\"42\",\"trials\":1}")?;
+    let mut catalog = json.decode::<Report>("{\"suites\":[],\"stdlib\":16,\"compiler\":0,\"missing\":[],\"stage\":2,\"seed\":\"42\",\"trials\":1}")?;
     catalog.source_id = some(text.repeat("a",64));
     catalog.file_ids = some(map[file => text.repeat("b",64)]);
     catalog.boundary_inputs = some(["0","1"]);
@@ -202,7 +202,9 @@ fn test_lab_finite_domains() -> result<unit> {
     let mut shown = catalog;
     shown.suites = [run];
     shown.seconds = some(1.0f64);
-    test.equal(verify_domains(catalog,shown,reviews),ok(163984));
+    test.equal(list_len(domains),8);
+    test.equal(list_len(names),16);
+    test.equal(verify_domains(catalog,shown,reviews),ok(218887));
     test.expect(is_err(verify_domains(catalog,catalog,reviews)),"empty catalog");
     test.expect(is_err(verify_domains(catalog,shown,reviews[1..])),"missing review");
     let mut altered = reviews;

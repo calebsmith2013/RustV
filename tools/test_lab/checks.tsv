@@ -2353,6 +2353,10 @@ Integrity	stdlib.finite	test_finite_utf8_pairs	bytes.valid_utf8 bytes.plain_utf8
 Limits	stdlib.finite	test_finite_exception_pairs	modbus.exception	Accept nonzero function and exception numbers in range and preserve both payloads
 Integrity	stdlib.finite	test_finite_hit_order	layout.contains layout.hit	Select the last painted rectangle and exclude the right and bottom edges
 Input	stdlib.finite	test_finite_header_ascii	http.set_header http.with_header	Validate interior ASCII characters in request and response field names and values
+Integrity	stdlib.finite	test_finite_encoder_steps	devices.encoder devices.rotate	Count full turns in either direction, cancel reversed edges and drop partial steps after a skipped phase
+Integrity	stdlib.finite	test_finite_flash_pages	firmware.image firmware.changed_pages	Emit only changed firmware pages and preserve every neighbor outside the patch at the upper address limit
+Limits	stdlib.finite	test_finite_tensor_indices	tensor.permute tensor.at tensor.with_value	Reject invalid coordinates and ranks, map permuted reads correctly and keep writes isolated from the input
+Limits	stdlib.finite	test_finite_caret_offsets	ui.lines ui.line_index	Use Unicode scalar offsets, clamp to the selected row and reject overflow after rebasing a memo line
 Integrity	stdlib.modbus_gateway	test_gateway_routes	modbus.gateway modbus.gateway_queue modbus.gateway_sent modbus.gateway_status modbus.gateway_step	Route overlapping transaction IDs to the correct TCP sessions
 Integrity	stdlib.modbus_gateway	test_gateway_recovery	modbus.gateway_failed modbus.gateway_resume modbus.gateway_sent modbus.gateway_step	Pause failed writes until both the port owner and quiet timer allow another exchange
 Integrity	stdlib.modbus_gateway	test_gateway_disconnect	modbus.gateway_disconnect modbus.gateway_queue modbus.gateway_step	Keep a disconnected request on the bus without publishing its result to a new session

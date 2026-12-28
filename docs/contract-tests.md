@@ -450,7 +450,7 @@ build/contracts/test-lab --verify-domains "$run/result.json"
 build/contracts/test-lab --export "$run/result.json"
 ```
 
-The [four tests](../tests/contracts/stdlib/finite.rv) check 163,984
+The [eight tests](../tests/contracts/stdlib/finite.rv) check 218,887
 combinations. Each loop checks its final count. A mismatch, failed
 assertion or early error fails the case.
 
@@ -460,6 +460,15 @@ assertion or early error fails the case.
 | One function byte and one exception byte | 65,536 | `modbus.exception` accepts functions 1 through 127 and numbers 1 through 255. The reply preserves both and sets the high bit of the function. |
 | Two ordered rectangles and one point on a 5 × 5 grid | 32,400 | For each rectangle, x and y run from 0 through 2 and width and height from 1 through 2. `layout.contains` agrees with painted pixels. `layout.hit` selects the last painted rectangle. |
 | One interior character in a header name or value for a client or server | 512 | `http.set_header` and `http.with_header` apply the field rules at that position for all 128 ASCII characters. No request leaves the process. |
+| Six samples of two encoder lines at 1, 2 or 4 edges per step | 12,288 | `devices.rotate` counts steps in either direction, cancels reversed edges and reports a jump across two phases. |
+| Two sparse images at addresses `0xfffffffc` through `0xffffffff` and page widths 1, 2 or 4 | 19,683 | Each byte can be absent, zero or 255. With 255 as the fill, `firmware.changed_pages` emits only modified pages in address order and preserves untouched bytes. |
+| Tensor shapes from 1 × 1 × 1 through 3 × 3 × 3 in all six axis orders | 10,692 | Try every coordinate triple with entries 0 through 3, an empty index and a four-zero index. Reads and writes agree on bounds. An update preserves the original tensor. |
+| Two memo lines with 85 possible second lines, six start offsets, four rows and six columns | 12,240 | The first line is 月. The second contains up to three scalars drawn from A, β, 雪 and 🌱. `ui.line_index` counts scalars, clamps to line ends and returns `none()` on overflow. |
+
+The memo check first reads both lines from a form. It then sets the
+second line's start to 2, 7 or one of the four largest unsigned integers.
+Rows are 0, 1, 2 and the maximum integer. Columns run from 0 through 4
+and also include the maximum integer.
 
 Each generated Modbus trial also checks a legal pair against zero and
 out-of-range values for each field. The HTTP trial builds a new request
@@ -468,7 +477,7 @@ characters locally.
 
 The loops run before the generated inputs, including on a replay.
 Changing `--cases` affects only the generated trials. The verifier requires
-the current source files, all four reviews, a complete passing suite and a
+the current source files, all eight reviews, a complete passing suite and a
 recorded trial hit on each listed function in its own case. A passing
 report covers the stated bounds on that build. Longer byte strings, other
 geometries and complete HTTP messages need separate tests.

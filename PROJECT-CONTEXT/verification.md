@@ -3488,10 +3488,17 @@ duplicate suites and inconsistent counts.
 Run `python3 tools/contracts.py stdlib.finite --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1200`.
 Use a returned Modbus buffer for the SDK length check. On a local,
 `compiler/reads.rv` can lower `bytes.len` to a borrowed read. Build the
-request and reply inside the header trials too. All eleven references
-should have a measured hit in the case that names them.
+request and reply inside the header trials too. Each function reference
+should have a measured hit in the case that names it.
 
-Keep the four loop bounds in `tests/contracts/stdlib/finite.rv` and
+The four additional checks use independent models. For rotary motion,
+cancel reversed Gray code edges. For flash, compare a dense four-byte
+overlay with sparse pages. For tensors, encode the original coordinates
+in each value and verify both the view and its update. For UI, rebase
+the second row of a real memo near the largest representable offset.
+The catalog links sixteen functions across the eight checks.
+
+Keep the eight loop bounds in `tests/contracts/stdlib/finite.rv` and
 `tools/test_lab/domains.rv` together. The latter lists the exact reviewed
 targets, so a missing checklist row cannot lower the required count.
 Each test checks its own iteration total before the usual property.

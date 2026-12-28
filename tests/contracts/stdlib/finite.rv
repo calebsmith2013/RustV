@@ -6,6 +6,12 @@ use std bytes as buf;
 use std http;
 use std layout;
 use std modbus;
+use std devices;
+use std firmware;
+use std forms;
+use std math;
+use std tensor;
+use std ui;
 
 // A two-byte string is either two ASCII scalars or one shortest-form scalar.
 // The plain-text filter rejects selected single-byte controls only.
@@ -150,5 +156,233 @@ fn test_finite_header_ascii() -> result<unit> {
         let response = http.plain(200,int_text(n))?;
         finite_header(local,response,n%128)?;
         finite_header(local,response,128+draw(n,1)%1920)
+    })
+}
+
+// Read six samples of the two encoder lines. The oracle cancels opposite
+// edges and drops both partial counts when the transition skips a phase.
+fn finite_encoder(int sequence, int edges) -> result<unit> {
+    let mut code = sequence;
+    let mut last = code % 4;
+    let mut state = devices.encoder((last&2)!=0,(last&1)!=0,edges)?;
+    let forward = [1,3,0,2];
+    let reverse = [2,0,3,1];
+    let mut up = 0;
+    let mut down = 0;
+    for index in 1..6 {
+        code /= 4;
+        let next = code % 4;
+        let missed = (next ^ last) == 3;
+        if missed {
+            up = 0;
+            down = 0;
+        } else if forward[last] == next {
+            if down>0 { down-=1; } else { up+=1; }
+        } else if reverse[last] == next {
+            if up>0 { up-=1; } else { down+=1; }
+        }
+        let direction = if up==edges { devices.Turn::Forward }
+            else if down==edges { devices.Turn::Reverse }
+            else { devices.Turn::Still };
+        if up==edges { up=0; }
+        if down==edges { down=0; }
+        let step = devices.rotate(state,(next&2)!=0,(next&1)!=0);
+        if step.turn!=direction || step.missed!=missed {
+            return err(f"encoder {sequence}, resolution {edges}, sample {index}");
+        }
+        last = next;
+        state = step.encoder;
+    }
+    ok(())
+}
+
+// Include a complete turn from every phase and every possible next sample.
+fn test_finite_encoder_steps() -> result<unit> {
+    let mut visited = 0;
+    for edges in [1,2,4] {
+        for sequence in 0..4096 {
+            finite_encoder(sequence,edges)?;
+            visited+=1;
+        }
+    }
+    test.equal(visited,12288);
+    trials(|n| {
+        let resolutions = [1,2,4];
+        finite_encoder(n%4096,resolutions[draw(n,0)%3])?;
+        test.equal(is_ok(devices.encoder(false,true,n)),n==1 || n==2 || n==4);
+        ok(())
+    })
+}
+
+// The four digits in base three mean absent, programmed or erased.
+// Keep a dense independent model. An absent patch digit preserves a
+// previously programmed byte while an explicit erase replaces it.
+fn finite_flash(int code, int start) -> result<(firmware.Memory,list<int>)> {
+    let mut digits = code;
+    let mut cells = list<int>();
+    let mut parts = list<firmware.Region>();
+    for i in 0..4 {
+        let digit = digits%3;
+        digits /= 3;
+        let value = if digit==0 { 256 } else if digit==1 { 0 } else { 255 };
+        push(cells,value);
+        if value!=256 {
+            let data = option_ok_or(buf.from_octets([value]),"flash byte")?;
+            push(parts,firmware.Region(start+i,data));
+        }
+    }
+    ok((firmware.image(parts,none())?,cells))
+}
+
+// Define all original and replacement byte combinations at the top
+// of the 32-bit address space. Check page order and untouched neighbors.
+fn finite_patch(int old, int patch, int start) -> result<int> {
+    let mut visited = 0;
+    let (original,before) = finite_flash(old,start)?;
+    let (update,after) = finite_flash(patch,start)?;
+    for width in [1,2,4] {
+        visited+=1;
+        let mut expected = list<firmware.Region>();
+        for page in 0..(4/width) {
+            let mut values = list<int>();
+            let mut changed = false;
+            for i in 0..width {
+                let index = page*width+i;
+                let previous = if before[index]==256 { 255 } else { before[index] };
+                let new = if after[index]==256 { previous } else { after[index] };
+                if new!=previous { changed=true; }
+                push(values,new);
+            }
+            if changed {
+                let data = option_ok_or(buf.from_octets(values),"flash page")?;
+                push(expected,firmware.Region(start+page*width,data));
+            }
+        }
+        if firmware.changed_pages(original,update,width,255)?!=expected {
+            return err(f"firmware {old}, patch {patch}, page {width}");
+        }
+    }
+    ok(visited)
+}
+
+// The highest possible page ends exactly at the exclusive address limit.
+fn test_finite_flash_pages() -> result<unit> {
+    let mut visited = 0;
+    for old in 0..81 {
+        for patch in 0..81 {
+            visited += finite_patch(old,patch,0xfffffffc)?;
+        }
+    }
+    test.equal(visited,19683);
+    trials(|n| {
+        test.equal(finite_patch(n%81,draw(n,0)%81,draw(n,1)&0xfffffffc)?,3);
+        ok(())
+    })
+}
+
+// A cell stores its original coordinates as decimal digits. Recover them
+// with the inverse permutation, independently of tensor stride arithmetic.
+fn finite_tensor(int shape, int order) -> result<int> {
+    let mut visited = 0;
+    let dims = [1+shape%3,1+(shape/3)%3,1+shape/9];
+    let axes = [[0,1,2],[0,2,1],[1,0,2],[1,2,0],[2,0,1],[2,1,0]];
+    let pick = axes[order];
+    let mut data = list<f64>();
+    for a in 0..dims[0] {
+        for b in 0..dims[1] {
+            for c in 0..dims[2] { push(data,math.real(a*100+b*10+c)); }
+        }
+    }
+    let source = tensor.create(dims,data)?;
+    let view = tensor.permute(source,pick)?;
+    let sizes = [dims[pick[0]],dims[pick[1]],dims[pick[2]]];
+    test.equal(tensor.shape(view),sizes);
+    for index in 0..66 {
+        visited+=1;
+        let point = if index==64 { list<int>() } else if index==65 { [0,0,0,0] }
+            else { [index%4,(index/4)%4,index/16] };
+        let read = tensor.at(view,point);
+        let write = tensor.with_value(view,point,999f64);
+        if index>=64 || point[0]>=sizes[0] || point[1]>=sizes[1] || point[2]>=sizes[2] {
+            if is_some(read) || is_ok(write) { return err(f"tensor accepted {shape}, {order}, {index}"); }
+        } else {
+            let mut cell = [0,0,0];
+            for axis,choice in pick { cell[choice] = point[axis]; }
+            let expected = some(math.real(100*cell[0]+10*cell[1]+cell[2]));
+            let updated = write?;
+            if read!=expected || tensor.at(view,point)!=expected || tensor.at(updated,point)!=some(999f64) {
+                return err(f"tensor value {shape}, {order}, {index}");
+            }
+        }
+    }
+    test.equal(tensor.data(source),data);
+    ok(visited)
+}
+
+// Exercise every axis order, each valid cell, every immediate edge and
+// both rank errors for all positive three-axis shapes up to 3 × 3 × 3.
+fn test_finite_tensor_indices() -> result<unit> {
+    let mut visited = 0;
+    for shape in 0..27 {
+        for order in 0..6 {
+            visited += finite_tensor(shape,order)?;
+        }
+    }
+    test.equal(visited,10692);
+    trials(|n| {
+        test.equal(finite_tensor(n%27,draw(n,0)%6)?,66);
+        ok(())
+    })
+}
+
+// Enumerate strings of length zero through three over one scalar of
+// each UTF-8 width. The enumeration bounds give the length directly.
+fn finite_caret(int code, int start) -> result<int> {
+    let mut visited = 0;
+    let alphabet = ["A","β","雪","🌱"];
+    let mut value = "";
+    let mut digits = code;
+    while digits>0 {
+        digits-=1;
+        value+=alphabet[digits%4];
+        digits/=4;
+    }
+    let length = if code==0 { 0 } else if code<5 { 1 } else if code<21 { 2 } else { 3 };
+    let model = forms.create([forms.memo("m","Message","月\n"+value,5)])?;
+    let panel = ui.panel(model,[ui.control("m",layout.Rect(1,1,100,10))])?;
+    let mut lines = ui.lines(panel,"m",4,2)?;
+    if list_len(lines)!=2 || lines[0].value!="月" || lines[1].value!=value || lines[1].start!=2 {
+        return err(f"memo rows {code}");
+    }
+    // A caller can rebase a memo row in a much larger document.
+    lines[1].start = start;
+    for row in [0,1,2,MAX_INT] {
+        for col in [0,1,2,3,4,MAX_INT] {
+            visited+=1;
+            let width = if row==0 { 1 } else { length };
+            let skip = if row>1 || col>width { width } else { col };
+            let base = if row==0 { 0 } else { start };
+            let expected = if base>MAX_INT-skip { none() } else { some(base+skip) };
+            if ui.line_index(lines,col,row)!=expected {
+                return err(f"caret {code}, offset {start}, row {row}, column {col}");
+            }
+        }
+    }
+    ok(visited)
+}
+
+// Include offsets that make the clamped result overflow by one or two.
+fn test_finite_caret_offsets() -> result<unit> {
+    let mut visited = 0;
+    for start in [2,7,MAX_INT-3,MAX_INT-2,MAX_INT-1,MAX_INT] {
+        for code in 0..85 {
+            visited += finite_caret(code,start)?;
+        }
+    }
+    test.equal(visited,12240);
+    trials(|n| {
+        test.equal(ui.line_index(list<ui.Line>(),n,n),none());
+        test.equal(finite_caret(draw(n,1)%85,n)?,24);
+        ok(())
     })
 }
