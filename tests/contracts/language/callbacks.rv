@@ -33,6 +33,30 @@ fn test_callback_snapshot() -> result<unit> {
     })
 }
 
+// A declared function wins over a local in a direct call or bare
+// callback slot. A parenthesized value selects the stored closure.
+fn callback_choice(int first, int second) -> int { first ^ second }
+
+fn callback_pair(int n, fn(int,int) -> int combine) -> int {
+    combine(n,MAX_INT)
+}
+
+fn callback_single(int n, fn(int) -> int callback_choice) -> int {
+    callback_choice(n)
+}
+
+fn test_callback_name_resolution() -> result<unit> {
+    trials(|n| {
+        let mask = draw(n,0) % 65536;
+        let callback_choice = |value| value ^ mask;
+        test.equal(callback_choice(n,MAX_INT),n ^ MAX_INT);
+        test.equal(callback_pair(n,callback_choice),n ^ MAX_INT);
+        test.equal((callback_choice)(n),n ^ mask);
+        test.equal(callback_single(n,(callback_choice)),n ^ mask);
+        ok(())
+    })
+}
+
 // Forward both callbacks through a second mutable call. Each successful
 // read leads to exactly one write. A failed read ends the walk immediately.
 fn capture_step(int index, mut fn(int) -> result<int,int> read, mut fn(int) -> unit write)

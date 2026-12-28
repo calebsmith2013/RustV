@@ -207,6 +207,15 @@ fn test_compiler_callback_sources() -> result<unit> {
             else { return err("an associated function supplied a receiver"); };
         test.expect(!callback_once(["{",name,name,"}"],0,1,name),"callback used twice");
         test.expect(callback_value([name], 0, true, false, false), "local closure");
+        for end in [",",")"] {
+            let start = n%8;
+            let mut tokens = ["(";start];
+            push(tokens,name);
+            push(tokens,end);
+            test.expect(callback_value(tokens,start,true,false,true),"local callback");
+            test.expect(!callback_value(tokens,start,true,true,true),"declaration wins a bare slot");
+            test.expect(callback_value(["(",name,")",end],0,true,true,true),"explicit local");
+        }
         test.expect(callback_value([name, "(", ")"], 0, false, true, true), "factory");
         test.equal(closure_input("custom", name, [], false), name);
         let arity = n % 5;

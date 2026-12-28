@@ -18,31 +18,31 @@ fn test_glb_chunks() -> result<unit> {
     let header = hex"676c5446020000002c000000040000004a534f4e7b7d20200c00000042494e00";
     let body = hex"0000803f000000800000c07f";
     let file = bytes.concat(header,body);
-    let read = |i| bytes.index(file,i);
+    let read_octet = |i| bytes.index(file,i);
     let parse = |a,b| {
         if a!=20 || b!=24 { return err("bad JSON range"); }
         ok(doc)
     };
-    let model = glb_model(44,MAX_INT,read,parse)?;
+    let model = glb_model(44,MAX_INT,read_octet,parse)?;
     let part = model.meshes[0][0];
     test.equal(part.positions.count,1);
     test.equal(glb_index_count(part),1);
-    test.equal(glb_index(part,0,read),ok(0));
-    test.equal(glb_position(part,0,0,read),ok(1.0));
-    test.equal(math.bits(glb_position(part,0,1,read)?),0x80000000);
-    test.equal(math.bits(glb_position(part,0,2,read)?),0x7fc00000);
-    test.expect(is_err(glb_position(part,1,0,read)),"read beyond vertex");
+    test.equal(glb_index(part,0,read_octet),ok(0));
+    test.equal(glb_position(part,0,0,read_octet),ok(1.0));
+    test.equal(math.bits(glb_position(part,0,1,read_octet)?),0x80000000);
+    test.equal(math.bits(glb_position(part,0,2,read_octet)?),0x7fc00000);
+    test.expect(is_err(glb_position(part,1,0,read_octet)),"read beyond vertex");
     test.expect(is_none(glb_texture(model,part)),"phantom material");
-    test.equal(glb_channel(part,0,2,2,read),ok(1.0));
-    test.equal(glb_channel(part,0,0,1,read),ok(0.0));
-    test.expect(is_err(glb_channel(part,0,1,2,read)),"UV axis");
+    test.equal(glb_channel(part,0,2,2,read_octet),ok(1.0));
+    test.equal(glb_channel(part,0,0,1,read_octet),ok(0.0));
+    test.expect(is_err(glb_channel(part,0,1,2,read_octet)),"UV axis");
     trials(|n| {
         let size = n%44;
         test.expect(is_err(_glb_chunks(size,MAX_INT,|i| {
-            test.expect(i<size,"header read beyond end");
-            read(i)
+            test.expect(i<size,"header read_octet beyond end");
+            read_octet(i)
         },parse)),"truncated file");
-        let broken = _glb_chunks(44,MAX_INT,|i| if i==12 { (n%250)+20 } else { read(i) },parse);
+        let broken = _glb_chunks(44,MAX_INT,|i| if i==12 { (n%250)+20 } else { read_octet(i) },parse);
         test.expect(is_err(broken),"long JSON chunk");
         ok(())
     })
@@ -77,12 +77,12 @@ fn test_glb_channels() -> result<unit> {
         let uv = _GlbAttribute(_GlbView(0,4,1),2,2);
         let rgb = _GlbAttribute(_GlbView(4,3,1),1,3);
         let part = _GlbPart(_GlbView(7,12,1),some(_GlbView(0,2,1)),some(uv),none(),some(rgb),some(0));
-        let read = |i| if i%2==0 { bits%256 } else { bits/256 };
-        test.equal(glb_channel(part,0,0,1,read)?,math.from_int(bits)/65535.0);
-        test.equal(glb_channel(part,0,2,0,read)?,math.from_int(bits%256)/255.0);
-        test.equal(glb_channel(part,0,2,3,read)?,1.0);
-        test.equal(glb_index(part,0,read),ok(bits));
-        test.equal(glb_index(part,1,read),err("index outside primitive"));
+        let read_octet = |i| if i%2==0 { bits%256 } else { bits/256 };
+        test.equal(glb_channel(part,0,0,1,read_octet)?,math.from_int(bits)/65535.0);
+        test.equal(glb_channel(part,0,2,0,read_octet)?,math.from_int(bits%256)/255.0);
+        test.equal(glb_channel(part,0,2,3,read_octet)?,1.0);
+        test.equal(glb_index(part,0,read_octet),ok(bits));
+        test.equal(glb_index(part,1,read_octet),err("index outside primitive"));
         // Even a full-width input must leave room for the whole range.
         let first = if n>MAX_INT-8 { MAX_INT-8 } else { n };
         let image = _GlbImage(first,first+8,1,n%2==0);

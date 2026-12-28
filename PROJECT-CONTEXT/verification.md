@@ -2277,6 +2277,13 @@ in the parent and check their texture bytes after a child rejects a
 damaged file. Keep both loads inside the trial so Test Lab can verify
 the two loaders. Run `python3 tools/contracts.py lantern --stage 2 --cases 96 --seed 1294137 --sdk-coverage --timeout 1200 --report build/contracts/lantern-review.json`
 then `build/contracts/test-lab --verify-checks lantern build/contracts/lantern-review.json`.
+Run `python3 tools/contracts.py stdlib.glb stdlib.hash language.callbacks compiler.calls --stage 2 --cases 32 --timeout 900`
+to check callback resolution. The hash companion declares a three-argument
+`read`. Use `read_octet` for GLB's one-argument locals so the two suites
+compile together. `test_callback_name_resolution` checks the bare name,
+parenthesized value and callback parameter. `test_compiler_callback_sources`
+checks token offsets and both delimiters of a bare argument.
+
 Run `python3 tools/contracts.py stdlib.glb --stage 2 --cases 256 --seed 1643137`
 for the direct GLB tests in `tests/contracts/stdlib/glb.rv`. The generated
 file has three vertices with a 20-byte stride, a separate index array

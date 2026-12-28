@@ -5267,6 +5267,11 @@ python3 tools/contracts.py stdlib.glb --stage 2 --seed 1643137 --cases 256
 ```
 
 The first command covers each combination of index width and padding.
+Run `python3 tools/contracts.py language.callbacks compiler.calls --stage 2 --replay 7`
+to compare a declared function with a local closure of the same name.
+A bare callback argument picks the declaration. Parentheses select the
+stored value. A callback parameter takes precedence inside its own function.
+
 The [GLB tests](../tests/contracts/stdlib/glb.rv) build a triangle with
 interleaved positions, texture coordinates and colors. They compare
 position bits, normalized samples and the byte range of the embedded
