@@ -7,6 +7,7 @@
 #[derive(Default)]
 pub(super) struct Parameters<'a> {
     pub names: Vec<&'a str>,
+    #[cfg(not(rv_scanner))]
     pub length: Option<usize>,
     pub bounds: Vec<(usize, usize, &'a str)>,
     pub applied: Vec<(usize, usize)>,
@@ -40,7 +41,6 @@ pub(super) fn borrowed<'a>(
 ) -> Parameters<'a> {
     Parameters {
         names: row.p_names.as_slice().iter().map(|&i| words[i as usize].as_str()).collect(),
-        length: row.p_length.map(|i| i as usize),
         bounds: row.p_bounds.as_slice().iter().map(|&(slot, i)|
             (slot as usize, i as usize, words[i as usize].as_str())).collect(),
         applied: row.p_applied.as_slice().iter().map(|&(slot, i)| (slot as usize, i as usize)).collect(),

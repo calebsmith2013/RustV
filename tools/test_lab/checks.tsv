@@ -2602,3 +2602,5 @@ Integrity	compiler.method_inference	test_stored_future	compiler.stored_future	Ch
 Integrity	compiler.method_inference	test_pending_methods	compiler.pending_methods	Retire bound calls once, retry in source order and stop on stalled inference.
 Integrity	compiler.method_resolution	test_declared_receiver	compiler.declared_receiver compiler.method_header	Register outer return types, aliases and owner-specific method flags.
 Integrity	compiler.method_resolution	test_impl_ownership	compiler.check_impl_owner compiler.define_method	Reject foreign implementation blocks and repeated definitions on one owner.
+Integrity	compiler.generics	test_declaration_scope	compiler.declaration_scope	Order method and receiver parameters, lengths, trait bounds and applied constraints.
+Integrity	compiler.generics	test_declaration_layout	compiler.declaration_close compiler.declaration_layout	Keep nested arrows out of the outer declaration and exclude method receivers from explicit arguments.

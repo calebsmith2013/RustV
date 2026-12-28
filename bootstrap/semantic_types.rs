@@ -693,6 +693,65 @@ impl Types {
         true
     }
 
+    #[cfg(rv_scanner)]
+    pub fn declare(
+        &mut self,
+        target: &str,
+        item: &[String],
+        open: usize,
+        owner: Option<(&[String], &[String])>,
+        definition: (usize, usize),
+    ) {
+        use super::scanner::{rv_declaration_layout, rv_declaration_scope, rv_DeclaredOutput as Output, RvList};
+        let Some(layout) = rv_declaration_layout(
+            open as u64, item.len() as u64, owner.is_some(), super::declarations::punctuation(item),
+            |i| item[i as usize].clone(),
+            |close| RvList::new(signatures::parameters(item, open, close as usize).into_iter()
+                .map(|p| (p.start as u64, p.name as u64)).collect()),
+        ) else { return; };
+        let local = &item[2..open];
+        let outer = owner.map(|(params, _)| params);
+        let scope = rv_declaration_scope(
+            super::generics::read_header(local), outer.map(super::generics::read_header),
+            |parent, i| (if parent { outer.unwrap() } else { local })[i as usize].clone(),
+        );
+        let names: Vec<_> = scope.p_names.as_slice().iter().map(String::as_str).collect();
+        let read = |words: &[String]| Shape::read(words, &names, Some(&self.imports));
+        let variables = scope.p_variables as usize;
+        let member = owner.map(|(_, receiver)| Box::new(Member {
+            parameters: scope.p_enclosing as usize,
+            receiver: Shape::read(receiver, &names[..variables + scope.p_enclosing as usize], Some(&self.imports)),
+        }));
+        let applications = scope.p_applied.into_vec().into_iter().map(|(parent, slot, at)| {
+            let words = if parent { outer.unwrap() } else { local };
+            trait_types::application(words, slot as usize, at as usize, &names, &self.imports)
+        }).collect();
+        let params = layout.p_parameters.into_vec().into_iter()
+            .map(|(start, end)| read(&item[start as usize..end as usize])).collect();
+        let kind = if matches!(layout.p_output, Output::v_Record) { "record" }
+            else if member.is_some() { "method" } else { "function" };
+        let output = match layout.p_output {
+            Output::v_Record => Shape::Named(item[1].clone(), (0..variables).map(Shape::Parameter).collect()),
+            Output::v_Explicit(at) => read(&item[at as usize..]),
+            Output::v_Unit => Shape::Scalar("unit"),
+            Output::v_Opaque => Shape::Opaque,
+        };
+        self.model.functions.insert(target.into(), Declared {
+            definition: Definition { file: definition.0, offset: definition.1, kind },
+            header: std::rc::Rc::new(Header {
+                lengths: scope.p_lengths.as_slice().iter().map(|&i| i as usize).collect(),
+                parameter_names: scope.p_names.into_vec().into_iter().take(scope.p_visible as usize).collect(),
+                variables,
+                bounds: scope.p_bounds.into_vec().into_iter().map(|(i, name)| (i as usize, name)).collect(),
+                applications,
+                member,
+                params,
+                output,
+            }),
+        });
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn declare(
         &mut self,
         target: &str,

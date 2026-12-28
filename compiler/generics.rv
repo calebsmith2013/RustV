@@ -113,3 +113,77 @@ fn header_parameters(GenericHeader header, fn(int) -> text word,
     }
     ids
 }
+
+// Function slots precede slots from the enclosing implementation. The
+// receiver's own shape can only see explicit variables. Self is in scope
+// for the parameter types, applied constraints and result.
+struct DeclarationScope(int variables, int enclosing, int visible, list<text> names,
+                        list<int> lengths, list<(int,text)> bounds, list<(bool,int,int)> applied);
+
+fn declaration_scope(GenericHeader own, option<GenericHeader> outer,
+                     fn(bool,int) -> text word) -> DeclarationScope {
+    let mut names = list<text>();
+    let mut lengths = list<int>();
+    let mut bounds = list<(int,text)>();
+    let mut applied = list<(bool,int,int)>();
+    let mut headers = [own];
+    if let some(parent) = outer { push(headers,parent); }
+    for i, header in headers {
+        let offset = list_len(names);
+        for pos in header.names { push(names,word(i!=0,pos)); }
+        if let some(slot) = header.length { push(lengths,offset+slot); }
+        for (slot,pos) in header.bounds { push(bounds,(offset+slot,word(i!=0,pos))); }
+        for (slot,pos) in header.applied { push(applied,(i!=0,offset+slot,pos)); }
+    }
+    let variables = list_len(own.names);
+    let enclosing = list_len(names)-variables;
+    if is_some(outer) { push(names,"Self"); }
+    let mut visible = 0;
+    while visible<list_len(names) && names[visible]!="Self" { visible+=1; }
+    DeclarationScope(variables,enclosing,visible,names,lengths,bounds,applied)
+}
+
+eq enum DeclaredOutput { Record, Unit, Opaque, Explicit(int) }
+eq struct DeclarationLayout(list<(int,int)> parameters, DeclaredOutput output);
+
+// Match the outer parameter list even when a callback signature or a
+// default expression introduces its own parentheses. The parser reports
+// incomplete declarations. Keep their inference entries absent.
+fn declaration_close(int open, int size, fn(int) -> int mark) -> option<int> {
+    if open<2 { return none(); }
+    let mut depth = 0;
+    for i in open..size {
+        let c = mark(i);
+        if c==40 { depth+=1; }
+        if c==41 && depth!=0 { depth-=1; }
+        if depth==0 { return some(i); }
+    }
+    none()
+}
+
+// Parameter ranges exclude mutability and the binding name. Only a
+// method can have an implicit receiver. Record constructors return their
+// fully applied type, even with no fields.
+fn declaration_layout(int open, int size, bool member, fn(int) -> int mark,
+                      fn(int) -> text word, fn(int) -> list<(int,int)> spans)
+                      -> option<DeclarationLayout> {
+    let close = declaration_close(open,size,mark)?;
+    let first = open+1;
+    let receiver = member && first<size && (word(first)=="self" ||
+        (word(first)=="mut" && first+1<size && word(first+1)=="self"));
+    let mut parameters = list<(int,int)>();
+    for index, span in spans(close) {
+        let (begin,end) = span;
+        let mut start = begin;
+        if start<end && word(start)=="mut" { start+=1; }
+        if index==0 && receiver { continue; }
+        push(parameters,(start,end));
+    }
+    let mut output = DeclaredOutput::Opaque;
+    if word(0)=="struct" { output=DeclaredOutput::Record; }
+    else if close+1==size { output=DeclaredOutput::Unit; }
+    else if close+2<size && mark(close+1)==45 && mark(close+2)==62 {
+        output=DeclaredOutput::Explicit(close+3);
+    }
+    some(DeclarationLayout(parameters,output))
+}

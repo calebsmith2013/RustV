@@ -68,13 +68,17 @@ pub(super) fn applications(
     applied_bounds(words, &generics::parameters(words).applied, names, imports, offset)
 }
 
+pub(super) fn application(
+    words: &[String], slot: usize, at: usize, names: &[&str], imports: &Imports,
+) -> Application {
+    let (args, associated) = arguments(&words[at + 1..], names, imports);
+    Application { slot, name: words[at].clone(), args, associated }
+}
+
 pub(super) fn applied_bounds(
     words: &[String], locations: &[(usize, usize)], names: &[&str], imports: &Imports, offset: usize,
 ) -> Vec<Application> {
-    locations.iter().map(|&(slot, at)| {
-        let (args, associated) = arguments(&words[at + 1..], names, imports);
-        Application { slot: offset + slot, name: words[at].clone(), args, associated }
-    }).collect()
+    locations.iter().map(|&(slot, at)| application(words, offset + slot, at, names, imports)).collect()
 }
 
 impl Types {
