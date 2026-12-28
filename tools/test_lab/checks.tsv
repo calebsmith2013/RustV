@@ -2123,3 +2123,6 @@ Input	compiler.emit_plan	test_sdk_module_labels	compiler._module_label compiler.
 Input	compiler.build_options	test_build_prefix	compiler.build_prefix	Preserve locked builds, optimization flags and editor isolation
 Input	compiler.build_options	test_build_modes	compiler.input_mode	Validate source and output arguments and select ABI, host and synchronous modes
 Integrity	stdlib.git	test_git_staged_contents	git.snapshot_text git.working_files git.status_report	Distinguish HEAD, local and staged files and report conflicts once per raw path
+Input	compiler.check_plan	test_check_flags	compiler._check_switch compiler._check_for	Preserve the order of native paths and diagnose the first invalid target before duplicates
+Input	compiler.check_plan	test_check_inputs	compiler.check_plan	Compare plain and structured check flags and forward workspace filters in order
+Input	compiler.check_plan	test_check_diagnostics	compiler.check_plan	Keep existing errors for duplicate switches, missing targets and incomplete JSON checks

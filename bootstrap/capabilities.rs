@@ -15,7 +15,7 @@ const LABELS: [&str; 5] = [
     "compiled WebAssembly",
     "the playground",
 ];
-const USAGE: &str = "usage: rustv capabilities [--json] [NAME]\n       rustv check --fast --for installed|full|portable|sync|web|playground [PROJECT | SOURCE...]";
+pub(super) const USAGE: &str = "usage: rustv capabilities [--json] [NAME]\n       rustv check --fast --for installed|full|portable|sync|web|playground [PROJECT | SOURCE...]";
 
 #[derive(Clone, Copy)]
 struct Rule {
@@ -177,6 +177,24 @@ impl Target {
         }
     }
 
+    // The language server accepts the same target pair without applying
+    // the other check flags to its transport arguments.
+    #[cfg(all(rv_scanner, not(target_arch = "wasm32")))]
+    pub(super) fn take(args: &mut Vec<OsString>) -> Result<Option<Self>> {
+        use super::{launch, scanner};
+        let indices = scanner::RvList::from_vec((0..args.len() as u64).collect());
+        let mut target = None;
+        let (keep, _) = scanner::rv__check_for(
+            launch::option_words(args), indices, USAGE.into(), |i| {
+                target = Some(Self::named(args[i as usize].to_str().ok_or(USAGE)?)?);
+                Ok(())
+            },
+        )?;
+        *args = keep.as_slice().iter().map(|&i| std::mem::take(&mut args[i as usize])).collect();
+        Ok(target)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn take(args: &mut Vec<OsString>) -> Result<Option<Self>> {
         let Some(i) = args.iter().position(|s| s == "--for") else {
             return Ok(None);

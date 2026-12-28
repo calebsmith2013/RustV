@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+struct CheckPlan(bool fast, bool library, bool workspace, list<int> inputs);
+
+// Remove only the first matching switch. The second stays in the input
+// list for the project or workspace parser to diagnose.
+fn _check_switch(list<text> flags, list<int> indices, text name) -> (list<int>,bool) {
+    for at in 0..list_len(indices) {
+        if flags[indices[at]]==name {
+            return ([for i in 0..list_len(indices) if i!=at { indices[i] }],true);
+        }
+    }
+    (indices,false)
+}
+
+// Ask the host to look up the first target before testing for a duplicate.
+// The operand can itself be a switch or a non-UTF-8 argument.
+fn _check_for(list<text> flags, list<int> indices, text usage,
+              mut fn(int) -> result<unit> select) -> result<(list<int>,bool)> {
+    let mut rest = list<int>();
+    let mut found = false;
+    let mut at = 0;
+    while at<list_len(indices) {
+        let i = indices[at];
+        if flags[i]=="--for" {
+            if found || at+1==list_len(indices) { return err(usage); }
+            select(indices[at+1])?;
+            found = true;
+            at+=2;
+        } else {
+            push(rest,i);
+            at+=1;
+        }
+    }
+    ok((rest,found))
+}
+
+// Preserve each interface's diagnostic order. Ordinary checks strip
+// --lib first. Structured checks consume the target and require a fast
+// check before interpreting --lib. Both forward workspace options intact.
+fn check_plan(list<text> flags, bool json, text target_usage,
+              mut fn(int) -> result<unit> select) -> result<CheckPlan> {
+    let all = [for i in 0..list_len(flags) { i }];
+    let (initial,plain_lib) = if json { (all,false) } else { _check_switch(flags,all,"--lib") };
+    let (remaining,target) = _check_for(flags,initial,target_usage,select)?;
+    let (sources,explicit) = _check_switch(flags,remaining,"--fast");
+    let fast = explicit || target;
+    let mut inputs = sources;
+    let mut library = plain_lib;
+    if json {
+        let (rest,enabled) = _check_switch(flags,sources,"--json");
+        if !fast || !enabled {
+            return err("use rustv check --fast --json for structured source diagnostics");
+        }
+        let (paths,module) = _check_switch(flags,rest,"--lib");
+        inputs = paths;
+        library = module;
+    }
+    let mut workspace = false;
+    let mut invalid = false;
+    for i in inputs {
+        let flag = flags[i];
+        if flag=="--workspace" { workspace = true; }
+        if flag!="--locked" && utf8.starts_with(flag,"-") { invalid = true; }
+    }
+    if invalid && !workspace {
+        if json { return err("usage: rustv check --fast --json [--lib] [--locked] [PROJECT | SOURCE...]"); }
+        return err("usage: rustv1 check [--fast] [--lib] [--locked] [--incremental-dir DIR] PROJECT");
+    }
+    ok(CheckPlan(fast,library,workspace,inputs))
+}

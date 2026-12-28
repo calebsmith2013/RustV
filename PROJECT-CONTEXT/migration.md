@@ -1013,6 +1013,17 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/check_plan.rv` orders `check` options for plain and JSON
+diagnostics. A plain check takes `--lib` before `--for`. A JSON check
+takes the target first and requires either `--fast` or a target.
+`bootstrap/check_options.rs` keeps the original OS strings and looks
+up targets, including installed SDK features. The language server calls
+`_check_for` with its transport arguments to remove only the target pair. Pass workspace switches on
+to `Group::load` before diagnosing unknown project flags. Compare both
+interfaces with `python3 tests/stages/fast_check.py` and `python3
+tests/stages/source_diagnostics.py`. Run `python3 tools/contracts.py
+compiler.check_plan --stage 2` to cover duplicate and missing operands.
+
 `compiler/emit_plan.rv` consumes a prefix of `emit-sync` or `emit-module`
 arguments. `compiler/build_options.rv` selects the `build` prefix, validates
 the expanded argument list and chooses synchronous, host and ABI modes.

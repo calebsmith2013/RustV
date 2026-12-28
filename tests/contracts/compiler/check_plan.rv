@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_check_flags() -> result<unit> {
+    trials(|n| {
+        let path = "file-"+int_text(n);
+        let flag = if n%2==0 { "--fast" } else { "--lib" };
+        let words = [flag,"--for",path,flag,"--locked"];
+        test.equal(_check_switch(words,[4,0,3,1],flag),([4,3,1],true));
+        test.equal(_check_switch(words,[4,2],flag),([4,2],false));
+        test.equal(_check_switch(words,[],flag),([],false));
+        let mut target = none::<int>();
+        let selected = _check_for(words,[3,1,2,0],"usage",|i| { target=some(i); ok(()) })?;
+        test.equal(target,some(2));
+        test.equal(selected,([3,0],true));
+        test.equal(_check_for(words,[3,4],"usage",|i| err("unexpected")),ok(([3,4],false)));
+        test.equal(_check_for(words,[4,1],"usage",|i| err("unexpected")),err("usage"));
+        test.equal(_check_for(words,[1,2,1,2],"usage",|i| ok(())),err("usage"));
+        test.equal(_check_for(words,[1,2,1,2],"usage",|i| err("bad target")),err("bad target"));
+        ok(())
+    })
+}
+
+fn test_check_inputs() -> result<unit> {
+    trials(|n| {
+        let word = "source-"+int_text(n);
+        let mut flags = [word,"--locked","","--workspace","--package",word];
+        let mut inputs = [0,1,2,3,4,5];
+        let workspace = n%2==0;
+        if !workspace { flags=[word,"--locked",""]; inputs=[0,1,2]; }
+        let lib = n%3==0;
+        let fast = n%5==0;
+        let target = n%7==0;
+        if lib { push(flags,"--lib"); }
+        if fast { push(flags,"--fast"); }
+        if target { push(flags,"--for"); push(flags,"sync"); }
+        let plan = check_plan(flags,false,"usage",|i| {
+            test.equal(flags[i],"sync");
+            ok(())
+        })?;
+        test.equal((plan.fast,plan.library,plan.workspace,plan.inputs),(fast || target,lib,workspace,inputs));
+        push(flags,"--json");
+        if !fast && !target { push(flags,"--fast"); }
+        let structured = check_plan(flags,true,"usage",|i| ok(()))?;
+        test.equal((structured.fast,structured.library,structured.workspace,structured.inputs),(true,lib,workspace,inputs));
+        let bare = check_plan([],false,"usage",|i| err("unused"))?;
+        test.equal((bare.fast,bare.library,bare.workspace,bare.inputs),(false,false,false,[]));
+        ok(())
+    })
+}
+
+fn check_option_error(result<CheckPlan> value, text expected) -> result<unit> {
+    let err(issue) = value else { return err("accepted invalid check options"); };
+    test.equal(issue,expected);
+    ok(())
+}
+
+fn test_check_diagnostics() -> result<unit> {
+    trials(|n| {
+        let target = "bad-"+int_text(n);
+        let normal = "usage: rustv1 check [--fast] [--lib] [--locked] [--incremental-dir DIR] PROJECT";
+        let json = "usage: rustv check --fast --json [--lib] [--locked] [PROJECT | SOURCE...]";
+        let hint = "use rustv check --fast --json for structured source diagnostics";
+        for word in ["--lib","--fast","-","--unknown"] {
+            check_option_error(check_plan([word,word],false,"usage",|i| ok(())),normal)?;
+            check_option_error(check_plan([word,word,"--fast","--json"],true,"usage",|i| ok(())),json)?;
+        }
+        check_option_error(check_plan(["--json"],true,"usage",|i| ok(())),hint)?;
+        check_option_error(check_plan(["--fast"],true,"usage",|i| ok(())),hint)?;
+        check_option_error(check_plan(["--for"],false,"usage",|i| ok(())),"usage")?;
+        let pair = ["--for","--lib",target];
+        check_option_error(check_plan(pair,false,"usage",|i| err(pair[i])),target)?;
+        check_option_error(check_plan(pair,true,"usage",|i| err(pair[i])),"--lib")?;
+        check_option_error(check_plan(["--for","sync","--for","--json"],true,"usage",|i| ok(())),"usage")?;
+        check_option_error(check_plan(["--for","--json"],true,"usage",|i| ok(())),hint)?;
+        check_option_error(check_plan(["--fast","--json","--json"],true,"usage",|i| ok(())),json)?;
+        ok(())
+    })
+}

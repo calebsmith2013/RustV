@@ -301,6 +301,20 @@ fn flag(args: &mut Vec<OsString>, key: &str) -> Result<bool> {
 }
 
 #[cfg(rv_scanner)]
+pub(super) fn option_words(args: &[OsString]) -> super::scanner::RvList<String> {
+    // Only switches need a spelling. An opaque argument starting with a
+    // dash must still receive the same diagnostic as an unknown option.
+    let flags = args.iter().map(|s| {
+        if s.as_encoded_bytes().starts_with(b"-") {
+            s.to_str().unwrap_or("-").to_owned()
+        } else {
+            String::new()
+        }
+    }).collect();
+    super::scanner::RvList::from_vec(flags)
+}
+
+#[cfg(rv_scanner)]
 pub(super) fn option(args: &mut Vec<OsString>, key: &str) -> Result<Option<OsString>> {
     let at = super::scanner::rv_launch_value(args.len() as u64, key.into(), |i| args[i as usize] == key)?;
     Ok(at.map(|index| {

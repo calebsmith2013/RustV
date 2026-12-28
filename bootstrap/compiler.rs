@@ -21,6 +21,8 @@ mod source_diagnostics;
 #[cfg(not(target_arch = "wasm32"))]
 mod launch;
 #[cfg(not(target_arch = "wasm32"))]
+mod check_options;
+#[cfg(not(target_arch = "wasm32"))]
 mod game_host;
 #[cfg(not(target_arch = "wasm32"))]
 mod workspace;
@@ -1436,26 +1438,21 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
     };
     #[cfg(not(target_arch = "wasm32"))]
     let mut project = None;
+    #[cfg(not(target_arch = "wasm32"))]
+    let module_only;
+    #[cfg(target_arch = "wasm32")]
     let module_only = checking && args.iter().skip(1).any(|arg| arg == "--lib");
     #[cfg(not(target_arch = "wasm32"))]
     let _scratch = if checking {
-        if module_only {
-            args.remove(args.iter().position(|arg| arg == "--lib").unwrap());
+        let check_options::Options {
+            inputs: mut sources, library, fast, workspace, target,
+        } = check_options::take(args.split_off(1), false)?;
+        module_only = library;
+        if workspace {
+            return workspace::Group::load(&sources)?.check(fast, module_only, cache_dir, target);
         }
-        let target = capabilities::Target::take(&mut args)?;
-        let fast = args.iter().position(|arg| arg == "--fast");
-        if let Some(index) = fast {
-            args.remove(index);
-        }
-        if workspace::Group::requested(&args[1..]) {
-            return workspace::Group::load(&args[1..])?.check(fast.is_some() || target.is_some(), module_only, cache_dir, target);
-        }
-        if args[1..].iter().any(|arg| arg != "--locked" && arg.as_encoded_bytes().starts_with(b"-")) {
-            return Err("usage: rustv1 check [--fast] [--lib] [--locked] [--incremental-dir DIR] PROJECT".into());
-        }
-        let mut sources = args.split_off(1);
         project = workspace::expand(&mut sources, None)?;
-        if fast.is_some() || target.is_some() {
+        if fast {
             if cache_dir.is_some() {
                 return Err("--incremental-dir applies to full checks. Omit it for --fast".into());
             }
@@ -1469,6 +1466,7 @@ A directory loads RustV.toml and the .rv files beside the entry point. Without a
         args.push(scratch.0.join("check.rmeta").into());
         Some(scratch)
     } else {
+        module_only = false;
         None
     };
     let application = checking || args.first().is_some_and(|arg| arg == "build");

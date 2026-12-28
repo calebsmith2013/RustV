@@ -148,6 +148,15 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
         assert bad["diagnostics"][0] == issue, bad
         assert not any(x["errors"] for x in (initial, fixed, local))
         assert "unknown check target" in query("check", "--for", "mobile", app, success=False).stderr.decode()
+        for options in [("--for",), ("--for", "mobile", "--for", "full"),
+                        ("--for", "sync", "--for", "full"), ("--for", "--fast")]:
+            direct = query("check", *options, success=False)
+            server = query("lsp", "--check-stream", *options, success=False)
+            assert direct.stderr == server.stderr and b"usage: rustv capabilities" in direct.stderr, options
+        invalid = query("check", "--for", "--lib", "mobile", success=False)
+        assert b'unknown check target "mobile"' in invalid.stderr
+        structured = query("check", "--json", "--for", "--lib", "mobile", success=False)
+        assert 'unknown check target "--lib"' in json.loads(structured.stdout)["diagnostics"][0]["message"]
         assert "unknown capability" in query("capabilities", "no.such.call", success=False).stderr.decode()
         assert not (root / "missing").exists()
 print("Target inventories, aliases, features, source positions, shadowing and editor recovery passed without an SDK")

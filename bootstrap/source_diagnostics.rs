@@ -217,16 +217,13 @@ impl Report {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn check(files: &[std::ffi::OsString]) -> Result<()> {
-    use super::{frontend, watch::take, workspace};
-    let mut args = files.to_vec();
+    use super::{check_options, frontend, workspace};
     let report = Report::default();
     let result = (|| {
-        let target = super::capabilities::Target::take(&mut args)?;
-        if (!take(&mut args, "--fast") && target.is_none()) || !take(&mut args, "--json") {
-            return Err("use rustv check --fast --json for structured source diagnostics".into());
-        }
-        let library = take(&mut args, "--lib");
-        if workspace::Group::requested(&args) {
+        let check_options::Options {
+            inputs: mut args, library, target, workspace, ..
+        } = check_options::take(files.to_vec(), true)?;
+        if workspace {
             let group = workspace::Group::load(&args)?;
             let mut failed = false;
             for project in &group.projects {
@@ -250,14 +247,6 @@ fn check(files: &[std::ffi::OsString]) -> Result<()> {
                 return Err("workspace check failed".into());
             }
             return Ok(());
-        }
-        if args
-            .iter()
-            .any(|a| a != "--locked" && a.as_encoded_bytes().starts_with(b"-"))
-        {
-            return Err(
-                "usage: rustv check --fast --json [--lib] [--locked] [PROJECT | SOURCE...]".into(),
-            );
         }
         let packages = workspace::expand(&mut args, None)?
             .map(|p| p.packages)
