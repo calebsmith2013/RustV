@@ -29,7 +29,7 @@ function gameBindings(vm, def) {
     });
     def("lantern.window", "text int int", (title, width, height) =>
         new RecordValue("lantern.Window", Object.entries({
-            title, width, height, scale: 1n, fps: 60n, fullscreen: false, text_input: false,
+            title, width, height, scale: 1n, fps: 60n, fullscreen: false, text_input: false, preedit: false,
             capture_mouse: false, audio: false, volume: Math.fround(0.7),
             adaptive: false, borderless: false, min_width: 0n, min_height: 0n,
             drag_width: 0n, drag_height: 0n, resize_border: 0n,
@@ -113,6 +113,7 @@ function gameBindings(vm, def) {
     def("lantern.stop", "lantern.Voice", voice => { voice.id.active = false; return null; });
     def("lantern.set_text_input", "lantern.Input bool", (event, enabled) =>
         effect(event, {kind: "text", enabled}));
+    def("lantern.set_text_input_area", "lantern.Input int int int int int", () => ok(false));
     def("lantern.copy_selection", "lantern.Input text", () => ok(false));
 }
 
@@ -284,6 +285,7 @@ class LanternLoop {
             right_released: !!raw.rightReleased || (!raw.right && this.right),
             gamepad: !!raw.pad, audio: this.options.audio, fullscreen: false, captured: false,
             maximized: false, minimized: false, resized: this.number === 1,
+            preedit_enabled: false, preedit: "", preedit_anchor: 0n, preedit_caret: 0n, preedit_changed: false,
             text: this.replay ? raw.text || "" :
                 this.text && typeof raw.text === "string" ?
                     (raw.text.length <= 1024 ? raw.text : [...raw.text.slice(0, 2048)].slice(0, 1024).join("")) : "",

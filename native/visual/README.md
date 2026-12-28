@@ -8,6 +8,7 @@ and [the application helpers](../lantern/README.md) for panels and input.
 | Task | Sources |
 | --- | --- |
 | Create windows, track frame handles and run a game | [lantern.rv](lantern.rv), [widgets.rv](widgets.rv) |
+| Position a desktop input method and keep previews out of recordings | [lantern.rv](lantern.rv), [effects.rv](effects.rv), [replay.rv](replay.rv) |
 | Draw shapes, sprites and text | [polygons.rv](polygons.rv), [sprites.rv](sprites.rv), [typeface.rv](typeface.rv) |
 | Apply lighting at the physical display resolution | [lighting.rv](lighting.rv), [light_pass.rv](light_pass.rv) |
 | Decode sound and queue frame effects | [clips.rv](clips.rv), [effects.rv](effects.rv) |

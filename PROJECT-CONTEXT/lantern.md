@@ -234,6 +234,21 @@ Run `python3 tests/sdk/docs.py` to check the worker across consecutive frames. I
 
 ## Native visual bindings
 
+Desktop input methods opt in through `window.preedit` before SDL opens
+a window. Native methods shadow the committed-only fallbacks in
+`native/visual/lantern.rv` on the current engine. The installed contact
+probe in `tests/programs/lantern/device/contacts_device.rv` sends an edit,
+keeps it for an extra frame, checks the scaled SDL area and injects a
+different commit during playback. The recording format stays unchanged.
+It can include committed text and physical keys. The browser owns its
+preview in the text box.
+
+`native/lantern/panel.rv` measures the row in local coordinates before
+clipping to a placement. Project both the visible rectangle and its
+prefix to preserve fractional display edges. `lantern_effects.rv` checks
+the pixels and model for a scrolled field, a second conversion and focus
+loss. Run `make check-developer-lantern` or `make check-lantern` on Linux.
+
 `native/visual/*.rv` are native RustV source modules. The [build rules](../mk/playground.mk)
 lower them with `rustv-import --project lower` into `build/visual/`.
 The desktop and web hosts use the same output. When refreshing a verified

@@ -82,6 +82,8 @@ enum Effect {
     #[cfg(all(not(target_arch = "wasm32"), lantern_clipboard))]
     Copy(text),
     TextInput(bool),
+    #[cfg(not(target_arch = "wasm32"))]
+    TextArea((i32, i32, i32, i32), i32),
 }
 
 struct Batch {
@@ -165,6 +167,8 @@ impl Commands {
                 Effect::Copy(text) => control.set_clipboard_text(text),
                 #[cfg(not(target_arch = "wasm32"))]
                 Effect::TextInput(enabled) => control.set_text_input(enabled),
+                #[cfg(not(target_arch = "wasm32"))]
+                Effect::TextArea(bounds, cursor) => super::place_editor(control, bounds, cursor),
                 #[cfg(target_arch = "wasm32")]
                 Effect::TextInput(enabled) => *text_input = enabled,
             }
@@ -374,6 +378,28 @@ pub async fn rv_capture_mouse(rv_Input input, bool enabled) -> result<(), text> 
 // Enable or disable committed text input for the window.
 pub async fn rv_set_text_input(rv_Input input, bool enabled) -> result<(), text> {
     push(input.commands, Effect::TextInput(enabled))
+}
+
+// Queue a field rectangle and horizontal caret offset in logical pixels.
+// Browser text boxes and committed-only editors use system placement.
+pub async fn rv_set_text_input_area(rv_Input input, int x, int y, int width, int height, int cursor) -> result<bool, text> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        if !input.p_preedit_enabled { return ok(false); }
+        let limit = i32::MAX as int;
+        if width == 0 || height == 0 || cursor > width || width > limit || height > limit
+            || x > limit - width || y > limit - height {
+            return err("invalid input method area".into());
+        }
+        let bounds = (x as i32, y as i32, width as i32, height as i32);
+        push(input.commands, Effect::TextArea(bounds, cursor as i32))?;
+        ok(true)
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = (input, x, y, width, height, cursor);
+        ok(false)
+    }
 }
 
 /// Queue a clipboard write only during the user's copy or cut command.

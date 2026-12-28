@@ -28,7 +28,7 @@ fn _view_caret(ui.View v, ui.Event event) -> result<option<int>> {
 
 // Update a scrollable form from one Lantern frame.
 fn view_input(ui.View v, lantern.Input e) -> result<ui.View> {
-    _view_input(v,e,_panel_commands(ui.view_panel(v),e)?)
+    _view_input(v,e,_panel_commands(ui.view_panel(v),e)?,none())
 }
 
 // Translate the same click, wheel and capture positions used by draw_display.
@@ -36,11 +36,36 @@ fn view_input(ui.View v, lantern.Input e) -> result<ui.View> {
 fn display_input(ui.View v, ui.Display display, lantern.Input e) -> result<ui.View> {
     if e.focus_lost { return ui.view_step(v,ui.key(ui.Key::Escape)); }
     let event = _panel_commands(ui.view_panel(v),e)?;
-    _view_input(v,e,ui.display_event(display,event))
+    _view_input(v,e,ui.display_event(display,event),some(display))
+}
+
+// Apply a provisional selection to the focused editor, then measure
+// its visible row after any scrolling, wrapping and scale conversion.
+fn _view_preview(mut ui.View v, lantern.Input e, option<ui.Display> display) -> result<ui.View> {
+    if !_preview_target(ui.view_panel(v), e) { return ok(v); }
+    if e.preedit_changed {
+        v = ui.view_preedit(v, e.preedit, e.preedit_anchor, e.preedit_caret)?;
+    }
+    let p = ui.view_panel(v);
+    for pose in ui.placements(v) {
+        if ui.focused(p) == some(pose.item.name) {
+            _candidate_area(e, p, pose.item, pose.visible, pose.left, pose.top, display)?;
+            break;
+        }
+    }
+    ok(v)
 }
 
 // Keep clipboard, slider and keyboard behavior identical at every scale.
-fn _view_input(mut ui.View v, lantern.Input e, mut ui.Event event) -> result<ui.View> {
+fn _view_input(mut ui.View v, lantern.Input e, mut ui.Event event, option<ui.Display> display) -> result<ui.View> {
+    if e.focus_lost {
+        return ui.view_preedit(ui.view_step(v, ui.key(ui.Key::Escape))?, "", 0, 0);
+    }
+    if e.left_pressed && is_some(ui.pending_composition(ui.view_panel(v))) {
+        v = ui.view_step(v, ui.typing(event.committed))?;
+        event.committed = "";
+        v = ui.view_preedit(v, "", 0, 0)?;
+    }
     if e.left_pressed || e.left || e.left_released {
         event.caret = _view_caret(v, event)?;
     } else if e.wheel != 0.0 && event.inside {
@@ -48,15 +73,14 @@ fn _view_input(mut ui.View v, lantern.Input e, mut ui.Event event) -> result<ui.
         v = ui.view_scroll(v, event.x, event.y, event.shift, e.wheel > 0.0, if pixels == 0 { 1 } else { pixels });
     }
     v = ui.view_step_inset(v, event, 9)?;
-    if event.key == ui.Key::Idle && event.committed == "" && !e.left_pressed && !e.left_released {
+    if !_converting(e) && event.key == ui.Key::Idle && event.committed == "" && !e.left_pressed && !e.left_released {
         if lantern.pressed(e, "PageUp") || lantern.repeated(e, "PageUp") {
-            return ok(ui.view_page(v, event.shift, true));
-        }
-        if lantern.pressed(e, "PageDown") || lantern.repeated(e, "PageDown") {
-            return ok(ui.view_page(v, event.shift, false));
+            v = ui.view_page(v, event.shift, true);
+        } else if lantern.pressed(e, "PageDown") || lantern.repeated(e, "PageDown") {
+            v = ui.view_page(v, event.shift, false);
         }
     }
-    ok(v)
+    _view_preview(v, e, display)
 }
 
 // Translate a clipped placement into on-screen control drawing coordinates.
@@ -132,9 +156,16 @@ fn draw_display(lantern.Frame page, ui.View view, ui.Display display) -> result<
 // Use the renderer's current text grid and slider padding. While a
 // menu is open, clipboard shortcuts cannot edit the field below it.
 fn desktop_input(mut ui.Desktop d, lantern.Input e, int millis) -> result<ui.Desktop> {
-    let v = ui.front(d).view;
+    let mut v = ui.front(d).view;
+    if e.focus_lost { return ok(ui.set_front(d, ui.view_preedit(v, "", 0, 0)?)); }
     let menu = is_some(ui.popup(d));
     let mut event = if menu { _panel_event(e) } else { _panel_commands(ui.view_panel(v),e)? };
+    if !menu && e.left_pressed && is_some(ui.pending_composition(ui.view_panel(v))) {
+        v = ui.view_step(v, ui.typing(event.committed))?;
+        event.committed = "";
+        v = ui.view_preedit(v, "", 0, 0)?;
+        d = ui.set_front(d, v);
+    }
     if e.left_pressed || e.left || e.left_released {
         if !menu { event.caret = _view_caret(v,event)?; }
     } else if e.wheel != 0.0 && event.inside {
@@ -142,7 +173,12 @@ fn desktop_input(mut ui.Desktop d, lantern.Input e, int millis) -> result<ui.Des
         d = ui.desktop_scroll(d,event.x,event.y,event.shift,e.wheel > 0.0,if pixels == 0 { 1 } else { pixels });
     }
     d = ui.dispatch_inset(d,event,millis,9)?;
-    if event.key == ui.Key::Idle && event.committed == "" && !e.left_pressed && !e.left_released {
+    if !menu && !is_some(ui.popup(d)) && !is_some(ui.closed(d)) && e.preedit_enabled {
+        let active = ui.front(d).view;
+        let updated = _view_preview(active, e, none())?;
+        if updated != active { d = ui.set_front(d, updated); }
+    }
+    if !_converting(e) && event.key == ui.Key::Idle && event.committed == "" && !e.left_pressed && !e.left_released {
         if lantern.pressed(e,"PageUp") || lantern.repeated(e,"PageUp") {
             return ok(ui.desktop_page(d,event.shift,true));
         }

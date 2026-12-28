@@ -644,6 +644,7 @@ pub struct rv_Window {
     pub int p_fps,
     pub bool p_fullscreen,
     pub bool p_text_input,
+    pub bool p_preedit,
     pub bool p_capture_mouse,
     pub bool p_audio,
     pub f32 p_volume,
@@ -667,6 +668,7 @@ pub async fn rv_window(text title, int width, int height) -> rv_Window {
         p_fps: 60,
         p_fullscreen: false,
         p_text_input: false,
+        p_preedit: false,
         p_capture_mouse: false,
         p_audio: false,
         p_volume: 0.7,
@@ -711,6 +713,11 @@ pub struct rv_Input {
     pub bool p_minimized,
     pub bool p_resized,
     pub text p_text,
+    pub bool p_preedit_enabled,
+    pub text p_preedit,
+    pub int p_preedit_anchor,
+    pub int p_preedit_caret,
+    pub bool p_preedit_changed,
     u128 down,
     u128 pressed,
     u128 repeated,
@@ -981,6 +988,51 @@ pub async fn rv_first_pressed(rv_Input input) -> option<text> {
     }
 }
 
+// Engines before the first composition events still support committed text.
+// Inherent engine methods take precedence over these compatibility defaults.
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+struct MissingEdit {
+    text text,
+    usize start,
+    usize length,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+trait LegacyInput {
+    // Older inputs have no active preview.
+    fn text_editing(&self) -> option<&MissingEdit> { none() }
+    // A committed-only input cannot change a preview.
+    fn text_editing_changed(&self) -> bool { false }
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl LegacyInput for Input {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+trait LegacyEditor {
+    // Keep the system preview when the engine lacks an application hint.
+    fn request_text_editing() -> bool { false }
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl LegacyEditor for Engine {}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[allow(dead_code)]
+trait LegacyPlacement {
+    // Older engines leave positioning to the desktop.
+    fn set_text_input_area(&mut self, (i32, i32, i32, i32) _bounds, i32 _cursor) {}
+}
+#[cfg(not(target_arch = "wasm32"))]
+impl LegacyPlacement for EngineControl {}
+
+// Deliver desktop placement through the same callback boundary as input.
+#[cfg(not(target_arch = "wasm32"))]
+fn place_editor(&mut EngineControl control, (i32, i32, i32, i32) bounds, i32 cursor) {
+    control.set_text_input_area(bounds, cursor);
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 struct App<S, F> {
     option<S> state,
@@ -989,6 +1041,7 @@ struct App<S, F> {
     int number,
     f64 elapsed,
     bool text_input,
+    bool preedit,
     bool audio,
     bool adaptive,
     u128 keys,
@@ -1036,6 +1089,7 @@ where
         let (focused, lost, gained) = lantern_engine::rustv_contacts::read_focus();
         let pad = gamepad::Gamepad::snapshot(input, self.buttons);
         let commands = effects::Commands::new(self.audio, &self.voices);
+        let editing = if self.preedit { input.text_editing() } else { none() };
         let mut event = rv_Input {
             p_frame: self.number,
             p_dt: dt,
@@ -1067,6 +1121,11 @@ where
             p_resized: resized,
             p_audio: self.audio,
             p_text: input.text_input().to_owned(),
+            p_preedit_enabled: self.preedit,
+            p_preedit: editing.map(|edit| edit.text.clone()).unwrap_or_default(),
+            p_preedit_anchor: editing.map_or(0, |edit| edit.start as int),
+            p_preedit_caret: editing.map_or(0, |edit| (edit.start + edit.length) as int),
+            p_preedit_changed: self.preedit && input.text_editing_changed(),
             down,
             pressed,
             repeated,
@@ -1317,6 +1376,7 @@ where
         number: 0,
         elapsed: 0.0,
         text_input: window.p_text_input,
+        preedit: window.p_preedit && Engine::request_text_editing(),
         audio: window.p_audio,
         adaptive: window.p_adaptive && live,
         keys: 0,

@@ -1,7 +1,88 @@
 use lantern;
 use std wav;
+use std forms;
+use std layout;
+use std ui;
 
 struct Probe(path mode, lantern.Sound clip, option<lantern.Voice> voice, option<lantern.Input> old);
+
+// Feed a draft into each editor without changing the saved selection.
+// Check the actual underline, focus cancellation and a commit immediately
+// followed by another conversion in the same frame.
+fn check_conversions(mut lantern.Input event) -> result<unit> {
+    let data = forms.create([forms.input("name", "Name", "AΩZ", 16)])?;
+    let field = ui.control("name", layout.Rect(0, 0, 140, 60));
+    let selected = ui.select_range(ui.focus(ui.panel(data, [field])?, some("name"))?, 1, 2)?;
+    let frame = lantern.frame(140, 60)?;
+    let style = lantern.panel_style(true);
+    if event.preedit_enabled || event.preedit_changed || event.preedit != "" {
+        return err("previews must be opt-in");
+    }
+    if lantern.set_text_input_area(event, 0, 0, 80, 18, 0)? {
+        return err("placement queued without application previews");
+    }
+    event.preedit_enabled = true;
+    event.focused = true;
+    event.focus_lost = false;
+    event.preedit_changed = true;
+    event.preedit = "na🌙";
+    event.preedit_anchor = 1;
+    event.preedit_caret = 3;
+    let p = lantern.panel_input(selected, event)?;
+    if ui.model(p) != data || ui.lines(p, "name", 16, 1)?[0].value != "Ana🌙Z" {
+        return err("panel preview replaced the draft");
+    }
+    lantern.draw_panel(frame, p, style)?;
+    if lantern.pixel(frame, 18, 38) != some(style.accent * 256 + 255) {
+        return err("missing conversion underline");
+    }
+    let screen = layout.Rect(0, 0, 320, 180);
+    let display = ui.display(screen, ui.Theme::Dark, 200, false)?;
+    let start = ui.view(selected, [])?;
+    let view = lantern.view_input(start, event)?;
+    let scaled = lantern.display_input(start, display, event)?;
+    // Crop the left edge in a pane, then draw at twice the logical size.
+    let pane = ui.Pane("body", "", layout.Rect(2, 2, 112, 80),
+        layout.Size(220, 60), ["name"]);
+    let scroll = ui.view_scroll(ui.view(selected, [pane])?, 8, 8, true, false, 16);
+    let cropped = lantern.display_input(scroll, display, event)?;
+    let pose = ui.placements(cropped)[0];
+    if pose.left != 16 || pose.top != 0 { return err("unexpected scroll position"); }
+    let canvas = lantern.frame(320, 180)?;
+    lantern.draw_display(canvas, cropped, display)?;
+    if lantern.pixel(canvas, 8, 80) != some(style.accent * 256 + 255) {
+        return err("scaled input underline did not follow the clipped row");
+    }
+    let desktop = lantern.desktop_input(ui.desktop(start, screen, 24)?, event, 10)?;
+    for current in [view, scaled, cropped, ui.front(desktop).view] {
+        let shown = ui.view_panel(current);
+        let some(active) = ui.pending_composition(shown) else { return err("view lost the conversion"); };
+        let line = ui.composition_line(active);
+        if ui.model(shown) != data || ui.composition_span(active) != (1, 4) ||
+            line.value != "Ana🌙Z" || line.anchor != 2 || line.caret != 4 {
+            return err("view changed the selection or preview");
+        }
+    }
+
+    event.preedit = "お";
+    event.preedit_anchor = 1;
+    event.preedit_caret = 1;
+    event.text = "名";
+    let updated = lantern.view_input(view, event)?;
+    let editor = ui.view_panel(updated);
+    if forms.value(ui.model(editor), "name")? != "A名Z" ||
+        ui.lines(editor, "name", 16, 1)?[0].value != "A名おZ" {
+        return err("commit before a second preview");
+    }
+    event.focus_lost = true;
+    event.focused = false;
+    let blurred = lantern.desktop_input(desktop, event, 20)?;
+    let after = ui.view_panel(ui.front(blurred).view);
+    if is_some(ui.pending_composition(after)) || ui.model(after) != data {
+        return err("focus loss wrote provisional text");
+    }
+    ok(())
+}
 
 fn update(lantern.Frame frame, lantern.Input event, Probe state) -> result<option<Probe>> {
     let mut next = state;
@@ -45,7 +126,10 @@ fn update(lantern.Frame frame, lantern.Input event, Probe state) -> result<optio
         let some(previous) = state.old else { return err("lost input"); };
         if let ok(x) = lantern.set_text_input(previous, false) { return err("stale command accepted"); }
         lantern.set_text_input(event, false)?;
-        if state.mode == path("silent") { return ok(none()); }
+        if state.mode == path("silent") {
+            check_conversions(event)?;
+            return ok(none());
+        }
     }
     if event.frame == 9 && (state.mode == path("sample") || state.mode == path("pcm") || state.mode == path("song")) {
         let some(handle) = state.voice else { return err("missing voice"); };

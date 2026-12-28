@@ -121,6 +121,12 @@ pub(super) fn apply_step(
     event.p_mouse_dy = step.p_dy;
     event.p_wheel = step.p_wheel;
     event.p_text = step.p_payload;
+    // A live input method must not supply provisional text during replay.
+    event.p_preedit_enabled = false;
+    clear(event.p_preedit);
+    event.p_preedit_anchor = 0;
+    event.p_preedit_caret = 0;
+    event.p_preedit_changed = false;
     event.p_left = step.p_left;
     event.p_right = step.p_right;
     event.p_left_pressed = step.p_left_pressed;

@@ -3033,7 +3033,7 @@ A font and layout configuration returned by `lantern.typeface`. Measure with `la
 The initial configuration for `lantern.run`. Use `lantern.window` to set a title and logical dimensions. Adjust scale, frame rate, input and audio on a mutable copy before starting the loop.
 
 - **Presentation** · `text title` · `int width` · `int height` · `int scale` · `int fps` · `bool fullscreen`
-- **Input and sound** · `bool text_input` · `bool capture_mouse` · `bool audio` · `f32 volume`
+- **Input and sound** · `bool text_input` · `bool preedit` · `bool capture_mouse` · `bool audio` · `f32 volume`
 - **Desktop layout** · `bool adaptive` · `bool borderless` · `int min_width` · `int min_height`
 - **Drag and resize** · `int drag_width` · `int drag_height` · `int resize_border`
 
@@ -3112,6 +3112,7 @@ Use `mouse_x` and `mouse_y` for a hover effect. When `clicked` is true, use `cli
 - **Click** · `bool clicked` · `f32 click_x` · `f32 click_y`
 - **Mouse buttons** · `bool left` · `bool right` · `bool left_pressed` · `bool left_released` · `bool right_pressed` · `bool right_released`
 - **Devices and text** · `bool gamepad` · `bool audio` · `text text`
+- **[Input method](api/lantern.md#preview-an-input-method)** · `bool preedit_enabled` · `text preedit` · `int preedit_anchor` · `int preedit_caret` · `bool preedit_changed`
 - **Window** · `bool fullscreen` · `bool maximized` · `bool minimized` · `bool resized`
 - **[Focus](lantern.md#pause-when-the-player-leaves)** · `bool focused` · `bool focus_lost` · `bool focus_gained`
 

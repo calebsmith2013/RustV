@@ -25,7 +25,7 @@ Start with the [UI model](docs/api/ui.md), [scalable forms](docs/api/ui.md#scale
 | Proposed addition | First acceptance test |
 | --- | --- |
 | Choose a local draft | Pick a JSON file in a desktop window and in a browser. Preview a multi-part draft in one step. Reject oversized files before reading them into memory. Keep the form intact on cancellation. |
-| Platform input method events | Feed a native composition into `ui.preedit` and position the candidate window over a scrolled selection. Check cancellation on focus loss. |
+| Inline suggestions for several writing systems | Build on [native composition events](docs/api/lantern.md#preview-an-input-method). Measure candidate strings with a selected font stack, switch scripts in one field and keep the popup inside the visible portion of a scrolling view. |
 | Multiline editing with shaped text and bidirectional selection | Mix Arabic, Latin, emoji and combining marks. Select a wrapped range by pointer and keyboard and copy the same logical text. |
 | Platform accessibility bridges | Send `ui.access_changes` to a native bridge and complete a booking by keyboard and screen reader, including a modal dialog. |
 | Window and document management | Open two documents, drag files between windows and cancel a close with unsaved changes. Restore each window's view independently. |

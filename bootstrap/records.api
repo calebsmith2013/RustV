@@ -236,7 +236,7 @@ record	lantern.Emitter	lantern.Vec2 origin	lantern.Vec2 area	lantern.Vec2 veloci
 record	lantern.Gesture	int count	f32 x	f32 y	f32 dx	f32 dy	f32 zoom	f32 rotation
 record	lantern.GridPoint	int x	int y
 record	lantern.GridRoutes	int width	int height	lantern.GridPoint goal	list<int> distances
-record	lantern.Input	int frame	f32 dt	f32 elapsed	f32 mouse_x	f32 mouse_y	f32 mouse_dx	f32 mouse_dy	f32 wheel	bool left	bool right	bool clicked	f32 click_x	f32 click_y	bool left_pressed	bool left_released	bool right_pressed	bool right_released	bool gamepad	bool focused	bool focus_lost	bool focus_gained	bool audio	bool fullscreen	bool captured	bool maximized	bool minimized	bool resized	text text
+record	lantern.Input	int frame	f32 dt	f32 elapsed	f32 mouse_x	f32 mouse_y	f32 mouse_dx	f32 mouse_dy	f32 wheel	bool left	bool right	bool clicked	f32 click_x	f32 click_y	bool left_pressed	bool left_released	bool right_pressed	bool right_released	bool gamepad	bool focused	bool focus_lost	bool focus_gained	bool audio	bool fullscreen	bool captured	bool maximized	bool minimized	bool resized	text text	bool preedit_enabled	text preedit	int preedit_anchor	int preedit_caret	bool preedit_changed
 record	lantern.Light	lantern.Vec2 center	f32 radius	int color	f32 intensity
 record	lantern.LineLayout	text visible	int start	int caret_x	int left	int right
 record	lantern.Menu	lantern.TileGrid layout	list<text> labels	int selected	option<int> choice
@@ -275,7 +275,7 @@ record	lantern.Vec3	f32 x	f32 y	f32 z
 record	lantern.VertexColor	f32 r	f32 g	f32 b	f32 a
 record	lantern.WalkMotion	lantern.Vec3 velocity	bool grounded
 record	lantern.WalkSettings	f32 speed	f32 ground_acceleration	f32 air_acceleration	f32 jump_speed	f32 gravity
-record	lantern.Window	text title	int width	int height	int scale	int fps	bool fullscreen	bool text_input	bool capture_mouse	bool audio	f32 volume	bool adaptive	bool borderless	int min_width	int min_height	int drag_width	int drag_height	int resize_border
+record	lantern.Window	text title	int width	int height	int scale	int fps	bool fullscreen	bool text_input	bool preedit	bool capture_mouse	bool audio	f32 volume	bool adaptive	bool borderless	int min_width	int min_height	int drag_width	int drag_height	int resize_border
 record	lantern.WorldClock	lantern.WorldClockConfig config	int day_index	f64 hour
 record	lantern.WorldClockConfig	f32 real_seconds_per_day	f32 start_hour	f32 sunrise_hour	f32 sunset_hour	f32 twilight_hours
 record	layout.Rect	int x	int y	int width	int height

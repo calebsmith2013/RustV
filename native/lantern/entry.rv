@@ -11,6 +11,10 @@ struct TextEntry(text value, int cursor);
 // input only while focused. Tab, Escape and Return stay with the caller.
 fn edit_line(lantern.Input event, editing.Line previous, int limit) -> result<editing.Line> {
     let mut line = previous;
+    if _converting(event) {
+        if event.text != "" { line = editing.insert(line, event.text, limit); }
+        return ok(line);
+    }
     let extend = lantern.down(event, "LeftShift") || lantern.down(event, "RightShift");
     let shortcut = (lantern.down(event, "LeftCtrl") || lantern.down(event, "RightCtrl") ||
                     lantern.down(event, "LeftGui") || lantern.down(event, "RightGui")) &&
@@ -49,26 +53,28 @@ fn edit_text(lantern.Input event, TextEntry entry, int limit) -> TextEntry {
     let mut value = text.take_chars(entry.value, limit);
     let mut count = text.char_count(value);
     let mut cursor = if entry.cursor > count { count } else { entry.cursor };
-    if lantern.pressed(event, "Home") {
-        cursor = 0;
-    } else if lantern.pressed(event, "End") {
-        cursor = count;
-    } else if lantern.pressed(event, "Left") || lantern.repeated(event, "Left") {
-        if cursor > 0 { cursor -= 1; }
-    } else if lantern.pressed(event, "Right") || lantern.repeated(event, "Right") {
-        if cursor < count { cursor += 1; }
-    }
-
-    if lantern.pressed(event, "Backspace") || lantern.repeated(event, "Backspace") {
-        if cursor > 0 {
-            value = option_unwrap_or(text.replace_chars(value, cursor - 1, cursor, ""), value);
-            cursor -= 1;
-            count -= 1;
+    if !_converting(event) {
+        if lantern.pressed(event, "Home") {
+            cursor = 0;
+        } else if lantern.pressed(event, "End") {
+            cursor = count;
+        } else if lantern.pressed(event, "Left") || lantern.repeated(event, "Left") {
+            if cursor > 0 { cursor -= 1; }
+        } else if lantern.pressed(event, "Right") || lantern.repeated(event, "Right") {
+            if cursor < count { cursor += 1; }
         }
-    } else if lantern.pressed(event, "Delete") || lantern.repeated(event, "Delete") {
-        if cursor < count {
-            value = option_unwrap_or(text.replace_chars(value, cursor, cursor + 1, ""), value);
-            count -= 1;
+
+        if lantern.pressed(event, "Backspace") || lantern.repeated(event, "Backspace") {
+            if cursor > 0 {
+                value = option_unwrap_or(text.replace_chars(value, cursor - 1, cursor, ""), value);
+                cursor -= 1;
+                count -= 1;
+            }
+        } else if lantern.pressed(event, "Delete") || lantern.repeated(event, "Delete") {
+            if cursor < count {
+                value = option_unwrap_or(text.replace_chars(value, cursor, cursor + 1, ""), value);
+                count -= 1;
+            }
         }
     }
 

@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Feed the installed SDL queue, then check the game callback and replay.
 //! Run in its own process. SDL and lantern.run both expect the main thread.
-use rustv_visual::{rv_Frame, rv_Input, rv_contacts, rv_gesture, rv_run, rv_window};
+use rustv_visual::{rv_Frame, rv_Input, rv_contacts, rv_gesture, rv_run, rv_set_text_input_area, rv_window};
 use sdl3_sys::{events::*, pen::*, stdinc::SDL_free, touch::*, video::*};
 
 // Read the live logical window and its dimensions for normalized input.
@@ -55,8 +55,27 @@ fn touch(SDL_WindowID which, SDL_EventType kind, SDL_TouchID device, f32 x, f32 
     });
 }
 
-// Compare each recorded or replayed frame with the expected contact and gesture state.
-async fn update(rv_Frame _, rv_Input event, bool replay) -> result<option<bool>, text> {
+// Check the logical grid against the rectangle SDL actually received.
+fn check_area() {
+    // SAFETY: this callback owns the only live window. SDL writes the
+    // rectangle and offset into local storage for the duration of the call.
+    unsafe {
+        let mut count = 0;
+        let windows = SDL_GetWindows(&mut count);
+        assert!(!windows.is_null() && count == 1);
+        let win = *windows;
+        SDL_free(windows.cast());
+        let mut r = sdl3_sys::rect::SDL_Rect::default();
+        let mut offset = 0;
+        assert!(sdl3_sys::keyboard::SDL_GetTextInputArea(win, &mut r, &mut offset));
+        assert_eq!((r.x, r.y, r.w, r.h, offset), (30, 36, 216, 54, 42));
+    }
+}
+
+// Compare the live device callback with the same frames from the recording.
+async fn update(rv_Frame _, rv_Input event, (bool, option<rv_Input>) state_in)
+    -> result<option<(bool, option<rv_Input>)>, text> {
+    let (replay, previous) = state_in;
     let points = await_rust(rv_contacts(event.clone()));
     let gesture = await_rust(rv_gesture(event.clone()));
     let (win, w, h) = window();
@@ -241,10 +260,57 @@ async fn update(rv_Frame _, rv_Input event, bool replay) -> result<option<bool>,
             }
         }
         10 => {}
-        11 => return ok(none()),
+        11 => {
+            let enabled = event.p_preedit_enabled;
+            let placed = await_rust(rv_set_text_input_area(event.clone(), 10, 12, 72, 18, 14)).unwrap();
+            assert_eq!(placed, enabled);
+            if enabled {
+                let old = previous.unwrap();
+                let stale = await_rust(rv_set_text_input_area(old, 0, 0, 1, 1, 0));
+                assert!(stale.is_err());
+                for (x, w, caret) in [(0, 0, 0), (0, 72, 73), (u64::MAX, 1, 0)] {
+                    let invalid = await_rust(rv_set_text_input_area(event.clone(), x, 0, w, 18, caret));
+                    assert!(invalid.is_err());
+                }
+            }
+            // Live SDL traffic during playback must not enter the recording.
+            r#push(SDL_Event { edit: SDL_TextEditingEvent {
+                r#type: SDL_EVENT_TEXT_EDITING, windowID: win,
+                text: c"あ🌙い".as_ptr(), start: 1, length: 1, ..Default::default()
+            } });
+        }
+        12 | 13 => {
+            assert!(event.p_text.is_empty());
+            if event.p_preedit_enabled {
+                assert!(!replay);
+                check_area();
+                assert_eq!(event.p_preedit, "あ🌙い");
+                assert_eq!((event.p_preedit_anchor, event.p_preedit_caret), (1, 2));
+                assert_eq!(event.p_preedit_changed, event.p_frame == 12);
+            } else {
+                assert!(event.p_preedit.is_empty() && !event.p_preedit_changed);
+            }
+            if event.p_frame == 13 {
+                let commit = if replay { c"live" } else { c"東京" };
+                r#push(SDL_Event { text: SDL_TextInputEvent {
+                    r#type: SDL_EVENT_TEXT_INPUT, windowID: win,
+                    text: commit.as_ptr(), ..Default::default()
+                } });
+            }
+        }
+        14 => {
+            assert_eq!(event.p_text, "東京");
+            assert!(event.p_preedit.is_empty());
+            assert_eq!(event.p_preedit_changed, event.p_preedit_enabled);
+        }
+        15 => {
+            assert!(event.p_text.is_empty() && event.p_preedit.is_empty());
+            assert!(!event.p_preedit_changed);
+            return ok(none());
+        }
         _ => panic!("unexpected frame"),
     }
-    ok(some(replay))
+    ok(some((replay, some(event))))
 }
 
 // Start a separate event loop for recording or replay under the dummy driver.
@@ -252,8 +318,15 @@ fn main() {
     rustv_std::block_on(async {
         let mut config = await_rust(rv_window("Contact test".into(), 160, 90));
         config.p_scale = 3;
+        config.p_text_input = true;
+        config.p_preedit = true;
         let play = is_some(std::env::var_os("RUSTV_LANTERN_REPLAY"));
-        await_rust(rv_run(config, play, update)).unwrap();
+        await_rust(rv_run(config, (play, none()), update)).unwrap();
+        if play {
+            let file = std::env::var_os("RUSTV_LANTERN_REPLAY").unwrap();
+            let tape = std::fs::read_to_string(file).unwrap();
+            assert!(!tape.contains("あ🌙い"));
+        }
         println!("Lantern contact checks passed (replay={play})");
     });
 }

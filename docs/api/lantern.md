@@ -2815,6 +2815,7 @@ fn main() -> result<unit> {
     let button = ui.submit("ok","Confirm",layout.Rect(16,86,220,32));
     let mut window = lantern.window("Guest",252,134);
     window.text_input = true;
+    window.preedit = true;
     lantern.run(window,ui.panel(form,[input,button])?,update)
 }
 ```
@@ -2834,6 +2835,81 @@ Build a palette from control background, text, secondary text, border, hover, ac
 ### `lantern.draw_panel`
 
 Draw every control in order with the built-in comfortable face. Field bounds include the caption, input and a line for a hint or warning. Reserve at least 56 by 54 logical pixels for fields and 24 by 22 for buttons. Each side can be at most 8,192 with right and bottom edges at most 16,384. Use wider boxes for longer labels. Choice controls cycle forward when clicked, or backward on the left third. Text uses fixed-width scalar positions. For a custom font or complex shaping, pair `ui.step` with your own drawing and hit testing.
+
+## Preview an input method
+
+Set both `window.text_input` and `window.preedit` before starting
+[the form above](#edit-a-form-in-a-window). Try converting a name in
+the focused field. The panel underlines the temporary text at the
+selection. The draft stays unchanged until the input method commits.
+Scrolling or scaling a view moves the candidate area with the caret.
+Losing window focus cancels the preview.
+
+`lantern.panel_input`, `view_input`, `display_input` and `desktop_input`
+handle the conversion. Avoid sending `event.text` to the same field
+again. The fixed panel face has limited glyph coverage. For a custom
+editor choose a [font stack](#draw-a-proportional-label-in-a-cell) that covers the
+language you need and measure its advances.
+
+For a custom editor, read `event.preedit_enabled` to see whether Lantern
+accepted the request. The browser and older engines use the system
+preview. In a native editor, apply committed `event.text` first. Then
+draw `event.preedit` at the current insertion point. The offsets
+`event.preedit_anchor` and `event.preedit_caret` count Unicode scalars
+in that preview. `event.preedit_changed` stays true for one update on a
+change or cancellation. An empty preview ends the conversion. Ignore
+navigation and submit keys while the input method is handling them.
+
+A recording stores committed text and key events. It omits preview
+strings. Playback ignores any live composition. Use test data when
+sharing a recording.
+
+This small label appends to the end of a name. It gives the input
+method a row of 28 cells. Press Return after confirming a conversion
+to print the name and close the window. Escape closes it without saving.
+
+```rustv playground
+use lantern;
+use std text;
+
+fn append_name(lantern.Frame page, lantern.Input e, text saved) -> result<option<text>> {
+    let name = text.take_chars(saved + e.text, 28);
+    let start = text.char_count(name);
+    let part = text.take_chars(e.preedit, 28 - start);
+    let n = text.char_count(part);
+    let pos = if e.preedit_caret < n { e.preedit_caret } else { n };
+    let _ = lantern.set_text_input_area(e, 12, 16, 196, 18, (start + pos) * 7)?;
+    lantern.clear(page, 0x112536);
+    lantern.label(page, 12.0, 16.0, name + part, 0xf8e3ad, lantern.typeface("comfortable", 1))?;
+    let editing = e.preedit != "" || e.preedit_changed;
+    if !editing && lantern.pressed(e, "Escape") { return ok(none()); }
+    if !editing && lantern.pressed(e, "Return") {
+        print(name);
+        return ok(none());
+    }
+    ok(some(name))
+}
+
+fn main() -> result<unit> {
+    let mut w = lantern.window("Guest name", 220, 50);
+    w.text_input = true;
+    w.preedit = true;
+    lantern.run(w, "", append_name)
+}
+```
+
+### `lantern.set_text_input_area`
+
+Call `lantern.set_text_input_area(event, x, y, width, height, offset)?`
+from the current update. Pass the visible text row in logical pixels
+and the horizontal caret offset from its left edge. The offset may
+equal the row width. Empty or overflowing rectangles and larger
+offsets return an error on an enabled desktop editor.
+
+The result is true when Lantern queues the request. The desktop can
+override the position. If `event.preedit_enabled` is false the function
+returns false and leaves placement to the system. The form helpers
+already queue placement for a focused, visible editor.
 
 ## Scroll in a window
 
@@ -2870,6 +2946,7 @@ fn main() -> result<unit> {
     let pane = ui.Pane("body", "", l.Rect(10, 10, 238, 136), l.Size(224, 192), ["title", "notes"]);
     let mut w = lantern.window("Notebook", 258, 200);
     w.text_input = true;
+    w.preedit = true;
     lantern.run(w, ui.view(p, [pane])?, frame)
 }
 ```
@@ -2920,6 +2997,7 @@ fn main() -> result<unit> {
     let view = ui.display_form(plan,d)?;
     let mut w = lantern.window("Studio visit",464,400);
     w.text_input = true;
+    w.preedit = true;
     lantern.run(w,Visit(view,d),frame)
 }
 ```

@@ -1789,6 +1789,7 @@ call	lantern.set	FP-WB	lantern
 call	lantern.set_fullscreen	FP-W-	lantern
 call	lantern.set_maximized	FP-W-	lantern
 call	lantern.set_text_input	FP-WB	lantern
+call	lantern.set_text_input_area	FP-WB	lantern
 call	lantern.shade	FP-WB	graphics
 call	lantern.sheet	FP-WB	lantern
 call	lantern.sketch	FP-WB	lantern

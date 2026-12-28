@@ -1789,6 +1789,7 @@ args	lantern.set	frame	x	y	rgb
 args	lantern.set_fullscreen	input	enabled
 args	lantern.set_maximized	input	enabled
 args	lantern.set_text_input	input	enabled
+args	lantern.set_text_input_area	input	x	y	width	height	cursor
 args	lantern.shade	source	fragment
 args	lantern.sheet	sprite	columns	rows
 args	lantern.sketch	title	width	height	draw

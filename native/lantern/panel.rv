@@ -112,6 +112,50 @@ fn _panel_point(ui.Panel previous, mut ui.Event input) -> result<ui.Event> {
     ok(input)
 }
 
+// A conversion can consume arrows, Space, Return or a shortcut.
+// Only the committed text belongs to the editor during these frames.
+fn _converting(lantern.Input e) -> bool {
+    e.preedit_changed || e.preedit != ""
+}
+
+// A field owns its preview only while it is the same active editor.
+// A press can change the target or begin selecting a new range.
+fn _preview_target(ui.Panel p, lantern.Input e) -> bool {
+    e.preedit_enabled && e.focused && !e.focus_lost && !e.left_pressed &&
+        is_some(ui.selection(p)) && !is_some(ui.captured(p))
+}
+
+// Place the system candidate list at the visible part of the caret row.
+// Project the left edge and the caret with exactly the same rounding as
+// draw_display. The layout can be cropped on any side by a scrolling pane.
+fn _candidate_area(lantern.Input e, ui.Panel p, ui.Control item, layout.Rect seen,
+    int left, int crop, option<ui.Display> display) -> result<unit> {
+    let some(f) = forms.field(ui.model(p), item.name) else { return ok(()); };
+    let r = item.bounds;
+    let local = layout.Rect(0, 0, r.width, r.height);
+    let (columns, rows, top) = _panel_geometry(local, f.kind == forms.Kind::Memo)?;
+    let clip = layout.Rect(left, crop, seen.width, seen.height);
+    for i, line in ui.lines(p, item.name, columns, rows)? {
+        let some(caret) = line.caret else { continue; };
+        let row = layout.Rect(9, top + i * 18, columns * 7, 18);
+        let some(part) = layout.intersect(clip, row) else { return ok(()); };
+        let mut box = layout.Rect(seen.x + (part.x - left), seen.y + (part.y - crop),
+            part.width, part.height);
+        let mut offset = math.saturating_sub(row.x + caret * 7, part.x);
+        if offset > box.width { offset = box.width; }
+        if let some(scale) = display {
+            let some(mapped) = ui.display_box(scale, box) else { return ok(()); };
+            let prefix = layout.Rect(box.x, box.y, offset, box.height);
+            offset = 0;
+            if let some(piece) = ui.display_box(scale, prefix) { offset = piece.width; }
+            box = mapped;
+        }
+        let _ = lantern.set_text_input_area(e, box.x, box.y, box.width, box.height, offset)?;
+        return ok(());
+    }
+    ok(())
+}
+
 // Translate the frame's pointer, keys and committed text into a UI event.
 fn _panel_event(lantern.Input e) -> ui.Event {
     // A fast click can finish at a different position from this frame's
@@ -130,6 +174,10 @@ fn _panel_event(lantern.Input e) -> ui.Event {
         e.left_pressed, e.left, e.left_released);
     event.inside = x >= 0.0 && y >= 0.0;
     event.shift = lantern.down(e, "LeftShift") || lantern.down(e, "RightShift");
+    if _converting(e) {
+        event.committed = e.text;
+        return event;
+    }
     let shortcut = (lantern.down(e, "LeftCtrl") || lantern.down(e, "RightCtrl") ||
         lantern.down(e, "LeftGui") || lantern.down(e, "RightGui")) &&
         !lantern.down(e, "LeftAlt") && !lantern.down(e, "RightAlt");
@@ -164,11 +212,30 @@ fn _panel_commands(ui.Panel previous, lantern.Input e) -> result<ui.Event> {
 
 // Convert one frame of pointer, keyboard, committed text and clipboard input into a UI step.
 fn panel_input(ui.Panel previous, lantern.Input e) -> result<ui.Panel> {
-    let mut event = _panel_commands(previous, e)?;
-    if e.left_pressed || e.left || e.left_released {
-        event = _panel_point(previous, event)?;
+    if e.focus_lost { return ui.step(previous, ui.key(ui.Key::Escape)); }
+    let mut p = previous;
+    let mut event = _panel_commands(p, e)?;
+    if e.left_pressed && is_some(ui.pending_composition(p)) {
+        // Finish the old selection before hit testing the committed draft.
+        p = ui.step(p, ui.typing(event.committed))?;
+        event.committed = "";
+        p = ui.panel_preedit(p, "", 0, 0)?;
     }
-    ui.step(previous, event)
+    if e.left_pressed || e.left || e.left_released {
+        event = _panel_point(p, event)?;
+    }
+    p = ui.step(p, event)?;
+    if !_preview_target(p, e) { return ok(p); }
+    if e.preedit_changed {
+        p = ui.panel_preedit(p, e.preedit, e.preedit_anchor, e.preedit_caret)?;
+    }
+    for item in ui.controls(p) {
+        if ui.focused(p) == some(item.name) {
+            _candidate_area(e, p, item, item.bounds, 0, 0, none())?;
+            break;
+        }
+    }
+    ok(p)
 }
 
 // Limit visible characters and replace control codes with spaces.
@@ -256,12 +323,23 @@ fn _panel_button(lantern.Frame page, ui.Control item, ui.Panel p, PanelStyle sty
 fn _panel_edit(lantern.Frame page, ui.Panel p, ui.Control item, forms.Field f, PanelStyle style, int ink, f32 left, f32 origin) -> result<unit> {
     let (cols, rows, top) = _panel_geometry(item.bounds, f.kind == forms.Kind::Memo)?;
     let x = left + 9.0;
+    let preview = if ui.focused(p) == some(item.name) { ui.pending_composition(p) } else { none() };
     for i, line in ui.lines(p, item.name, cols, rows)? {
         let y = origin + math.from_int(top - item.bounds.y + i * 18);
         if line.left < line.right {
             lantern.rect(page, x + math.from_int(line.left * 7), y, (line.right - line.left) * 7, 18, style.selection)?;
         }
         _panel_text(page, x, y, line.value, ink, cols * 7, false)?;
+        if let some(state) = preview {
+            let (first, end) = ui.composition_span(state);
+            let a = math.saturating_sub(first, line.start);
+            let b = math.saturating_sub(end, line.start);
+            let width = text.char_count(line.value);
+            let stop = if b > width { width } else { b };
+            if a < stop {
+                lantern.rect(page, x + math.from_int(a * 7), y + 17.0, (stop - a) * 7, 1, style.accent)?;
+            }
+        }
         if let some(caret) = line.caret {
             lantern.rect(page, x + math.from_int(caret * 7) - 1.0, y, 1, 18, style.accent)?;
         }

@@ -1872,6 +1872,7 @@ lantern	set	result<unit>	lantern.Frame	f32	f32	int
 lantern	set_fullscreen	result<unit>	lantern.Input	bool
 lantern	set_maximized	result<unit>	lantern.Input	bool
 lantern	set_text_input	result<unit>	lantern.Input	bool
+lantern	set_text_input_area	result<bool>	lantern.Input	int	int	int	int	int
 lantern	shade	result<image>	image	fn(int, int, int) -> int
 lantern	sheet	result<list<lantern.Sprite>>	lantern.Sprite	int	int
 lantern	sketch	result<unit>	text	int	int	mut fn(lantern.Frame, lantern.Input) -> result<unit>
