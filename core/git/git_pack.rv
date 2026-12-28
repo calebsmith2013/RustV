@@ -102,20 +102,127 @@ fn _packed_identity(int kind, bytes data, bytes id, fn(bytes,bytes) -> text dige
     digest(prefix,data)==encoding.hex(id)
 }
 
-// Read a complete, undeltified object. Limit speculative reads at the
-// end of a pack and leave uncommon compression layouts to the provider.
+// Delta sizes are little-endian groups of seven bits. Reject a value
+// above the remaining budget before slicing either input.
+fn _delta_size(bytes data, mut int at, int limit) -> option<(int,int)> {
+    let mut length = 0;
+    let mut shift = 0;
+    while at<buf.len(data) && shift<=57 {
+        let c = byte_at(data,at);
+        at+=1;
+        length=length | ((c&127)<<shift);
+        if length>limit { return none(); }
+        if c<128 { return some((length,at)); }
+        shift+=7;
+    }
+    none()
+}
+
+// A high bit denotes a copy from the base. The low seven bits select
+// the four offset and three size octets. A zero size copies 64 KiB.
+fn _delta_part(bytes source, bytes patch, mut int at, int left) -> option<(bytes,int)> {
+    let end = buf.len(patch);
+    if at>=end { return none(); }
+    let op = byte_at(patch,at);
+    at+=1;
+    if op==0 { return none(); }
+    if op<128 {
+        if op>end-at || op>left { return none(); }
+        return some((patch[at..at+op],at+op));
+    }
+    let mut start = 0;
+    let mut count = 0;
+    for i in 0..7 {
+        if (op&(1<<i))==0 { continue; }
+        if at==end { return none(); }
+        let c = byte_at(patch,at);
+        at+=1;
+        if i<4 { start=start | (c<<(8*i)); }
+        else { count=count | (c<<(8*(i-4))); }
+    }
+    if count==0 { count=65536; }
+    if start>buf.len(source) || count>buf.len(source)-start || count>left { return none(); }
+    some((source[start..start+count],at))
+}
+
+// A patch must describe exactly one object and consume every opcode.
+// Limit the number of fragments as well as the reconstructed length.
+fn _apply_delta(bytes source, bytes patch, int limit) -> option<bytes> {
+    let (previous,from) = _delta_size(patch,0,buf.len(source))?;
+    if previous!=buf.len(source) { return none(); }
+    let (size,start) = _delta_size(patch,from,limit)?;
+    let mut parts = list<bytes>();
+    let mut left = size;
+    let mut at = start;
+    while at<buf.len(patch) {
+        if list_len(parts)>=65536 { return none(); }
+        let (part,next) = _delta_part(source,patch,at,left)?;
+        left-=buf.len(part);
+        at=next;
+        push(parts,part);
+    }
+    if left!=0 { return none(); }
+    some(buf.join(parts,b""))
+}
+
+// Offset deltas use the same backwards count as a version-four index.
+// Reference deltas identify a base by ID and may point forward in the pack.
+fn _pack_entry(_PackIndex table, int offset, int limit, fn(int,int) -> option<bytes> index,
+               fn(int,int) -> option<bytes> pack,
+               mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate)
+        -> option<(int,bytes,int)> {
+    if offset<12 || offset>=table.end { return none(); }
+    let left = table.end-offset;
+    let head = pack(offset,if left<9 { left } else { 9 })?;
+    let (kind,size,start) = _pack_header(head,limit)?;
+    if start>=left { return none(); }
+    let mut at = offset+start;
+    let mut base = 0;
+    if kind==6 {
+        let available = table.end-at;
+        let prefix = pack(at,if available<10 { available } else { 10 })?;
+        let (pos,used) = _index_strip(prefix,0,buf.len(prefix),offset)?;
+        if pos<12 || pos==offset { return none(); }
+        base=pos;
+        at+=used;
+    } else if kind==7 {
+        if table.end-at<20 { return none(); }
+        base=_pack_offset(table,pack(at,20)?,index)?;
+        at+=20;
+    }
+    let window = size+size/16+256;
+    let wire = pack(at,if table.end-at<window { table.end-at } else { window })?;
+    some((kind,_pack_stream(wire,size,inflate)?,base))
+}
+
+// Collect deltas until a complete base is available, then replay them
+// in reverse order. Charge each decoded stream and intermediate object
+// to the same budget and reject cycles before reopening an entry.
 fn _packed_object(_PackIndex table, bytes id, fn(int,int) -> option<bytes> index,
                   fn(int,int) -> option<bytes> pack,
                   mut fn(bytes,int,int,int) -> option<(int,int,bytes,int)> inflate,
                   fn(bytes,bytes) -> text digest) -> option<(int,bytes)> {
-    let offset = _pack_offset(table,id,index)?;
-    let left = table.end-offset;
-    let head = pack(offset,if left<9 { left } else { 9 })?;
-    let (kind,size,at) = _pack_header(head,8388608)?;
-    if kind>4 || at>=left { return none(); }
-    let window = size+size/16+256;
-    let wire = pack(offset+at,if left-at<window { left-at } else { window })?;
-    let data = _pack_stream(wire,size,inflate)?;
-    if !_packed_identity(kind,data,id,digest) { return none(); }
-    some((kind,data))
+    let mut offset = _pack_offset(table,id,index)?;
+    let mut stack = list<bytes>();
+    let mut seen = set<int>();
+    let mut budget = 33554432;
+    loop {
+        if list_len(stack)>64 || !set_insert(seen,offset) { return none(); }
+        let limit = if budget<8388608 { budget } else { 8388608 };
+        let (kind,body,base) = _pack_entry(table,offset,limit,index,pack,inflate)?;
+        budget-=buf.len(body);
+        if base!=0 {
+            push(stack,body);
+            offset=base;
+            continue;
+        }
+        let mut data = body;
+        while let some(patch) = list_pop(stack) {
+            let cap = if budget<8388608 { budget } else { 8388608 };
+            data=_apply_delta(data,patch,cap)?;
+            budget-=buf.len(data);
+        }
+        if !_packed_identity(kind,data,id,digest) { return none(); }
+        return some((kind,data));
+    }
 }

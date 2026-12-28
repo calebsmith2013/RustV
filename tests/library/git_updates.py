@@ -176,6 +176,36 @@ def exercise(app, work):
         oid = git(objects, "rev-parse", f"HEAD:sample-{n}")
         assert read_blob(oid) == data.hex().encode()
 
+    # Build a known mixed chain. The offset delta reaches back more than
+    # 127 bytes, then a reference delta selects that intermediate object.
+    import hashlib
+    import zlib
+
+    def blob_id(data):
+        return hashlib.sha1(b"blob 256\0" + data).digest()
+
+    original = bytes(range(256))
+    middle = original[:35] + b"hello" + original[40:]
+    final = b"Z" + middle[1:]
+    base_entry = b"\xb0\x10" + zlib.compress(original, 0)
+    distance = len(base_entry)
+    assert 128 <= distance < 16512
+    backwards = bytes([0x80 | ((distance >> 7) - 1), distance & 127])
+    change = b"\x80\x02\x80\x02\x90\x23\x05hello\x91\x28\xd8"
+    first = b"\x6f" + backwards + zlib.compress(change)
+    second = b"\x79" + blob_id(middle) + zlib.compress(b"\x80\x02\x80\x02\x01Z\x91\x01\xff")
+    data = b"PACK\0\0\0\x02\0\0\0\x03" + base_entry + first + second
+    trailer = hashlib.sha1(data)
+    store = work / "packed"
+    git(work, "init", "-q", "-b", "main", str(store))
+    pack = store / ".git/objects/pack" / f"pack-{trailer.hexdigest()}.pack"
+    pack.write_bytes(data + trailer.digest())
+    git(store, "index-pack", "--strict", str(pack))
+    for body in (original, middle, final):
+        oid = blob_id(body).hex()
+        result = subprocess.check_output([app, "blob", oid], cwd=store, env=env, timeout=30)
+        assert result == body.hex().encode(), oid
+
     # Compare reachability with Git itself, including criss-cross merges,
     # redundant parents, disconnected roots and reversed commit timestamps.
     graph = work / "histories"
