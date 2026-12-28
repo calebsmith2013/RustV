@@ -467,6 +467,8 @@
 
 ### Fixed
 
+- TOML diagnostics point to an unescaped control character inside a quoted key or value, including dotted keys, inline tables and multiline strings. Columns count Unicode characters.
+
 - Portable SDK builds collect target libraries from a separate `CARGO_BUILD_BUILD_DIR` as well as the final output directory.
 
 - Portable SDK builds now load the temporary-file entropy test from the selected target’s generated sources, even on a clean checkout.

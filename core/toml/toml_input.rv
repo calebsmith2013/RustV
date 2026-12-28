@@ -35,7 +35,7 @@ fn _gap(list<int> chars, mut int i) -> int {
 }
 
 // Decode literal or basic TOML strings including multiline forms.
-fn _string(list<int> chars, int start) -> option<(text, int)> {
+fn _string(list<int> chars, int start) -> result<(text, int), int> {
     let quote = chars[start];
     let multi = _at(chars, start + 1) == quote && _at(chars, start + 2) == quote;
     let mut i = start + 1;
@@ -47,17 +47,17 @@ fn _string(list<int> chars, int start) -> option<(text, int)> {
     while i < list_len(chars) {
         let c = chars[i];
         if c == quote {
-            if !multi { return some((value, i + 1)); }
+            if !multi { return ok((value, i + 1)); }
             let first = i;
             while i < list_len(chars) && chars[i] == quote { i += 1; }
-            if i - first > 5 { return none(); }
+            if i - first > 5 { return err(start); }
             if i - first >= 3 {
                 for j in first..(i - 3) { text_push_codepoint(value, quote); }
-                return some((value, i));
+                return ok((value, i));
             }
             for j in first..i { text_push_codepoint(value, quote); }
         } else if multi && (c == 10 || c == 13) {
-            i = _newline(chars, i)?;
+            i = option_ok_or(_newline(chars, i),i)?;
             if c == 13 { text_push_codepoint(value, 13); }
             text_push_codepoint(value, 10);
         } else if c == 92 && quote == 34 {
@@ -69,29 +69,32 @@ fn _string(list<int> chars, int start) -> option<(text, int)> {
                     continue;
                 }
             }
-            let (decoded, next) = _escape(chars, i)?;
-            if !text_push_codepoint(value, decoded) { return none(); }
+            let (decoded, next) = option_ok_or(_escape(chars, i),start)?;
+            if !text_push_codepoint(value, decoded) { return err(start); }
             i = next;
         } else {
-            if (c < 32 && c != 9) || c == 127 { return none(); }
+            if (c < 32 && c != 9) || c == 127 { return err(i); }
             text_push_codepoint(value, c);
             i += 1;
         }
     }
-    none()
+    err(start)
 }
 
 // Read the components of a dotted key path.
-fn _keys(list<int> chars, mut int i) -> option<(list<text>, int)> {
+fn _keys(list<int> chars, mut int i, text message) -> result<(list<text>, int)> {
     let mut names = list<text>();
     loop {
-        let (part, after) = _name(chars, _space(chars, i))?;
+        let (part, after) = match _key_at(chars, _space(chars, i)) {
+            ok(pair) { pair }
+            err(bad) { return err(_error(chars, bad, message)); }
+        };
         match part {
             _Step::Name(name) { push(names, name); }
-            _Step::Index(index) { return none(); }
+            _Step::Index(index) { return err(_error(chars, i, message)); }
         }
         i = _space(chars, after);
-        if _at(chars, i) != 46 { return some((names, i)); }
+        if _at(chars, i) != 46 { return ok((names, i)); }
         i += 1;
     }
 }

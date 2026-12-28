@@ -380,7 +380,7 @@ with `python3 tests/sdk/vendor_sources.py` before retiring archives.
 ### TOML documents
 
 `core/toml/toml.rv` owns the query path and key syntax. `toml_input.rv` and
-`toml_scalars.rv` read scalars and names. `toml_document.rv` keeps
+`toml_scalars.rv` read scalars and names. Keep invalid string and key positions in Unicode scalar indices through `_key_at`, `_string` and `_atom`. The query adapter still returns an option. Check multiline, dotted and inline cases with `python3 tools/contracts.py stdlib.toml`. `toml_document.rv` keeps
 ordered children and a separate lookup index. Links allow late parent
 headers and an iterative JSON walk. `toml_edit.rv` cuts spans in original
 Unicode scalar coordinates, then parses each new document. A dotted name

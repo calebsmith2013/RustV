@@ -48,8 +48,14 @@ fn _escape(list<int> chars, int start) -> option<(int, int)> {
 
 // Parse a quoted or bare name within a TOML query.
 fn _name(list<int> chars, int start) -> option<(_Step, int)> {
+    let ok(parsed) = _key_at(chars,start) else { return none(); };
+    some(parsed)
+}
+
+// A document needs the offending scalar index. A query only checks validity.
+fn _key_at(list<int> chars, int start) -> result<(_Step, int), int> {
     let n = list_len(chars);
-    if start >= n { return none(); }
+    if start >= n { return err(start); }
     let quote = chars[start];
     let mut name = "";
     let mut i = start;
@@ -58,8 +64,8 @@ fn _name(list<int> chars, int start) -> option<(_Step, int)> {
             text_push_codepoint(name, chars[i]);
             i += 1;
         }
-        if i == start { return none(); }
-        return some((_Step::Name(name), i));
+        if i == start { return err(start); }
+        return ok((_Step::Name(name), i));
     }
     // Only double quotes interpret escapes. Tabs are valid inside
     // either kind of quoted key. Other raw controls are forbidden.
@@ -67,15 +73,15 @@ fn _name(list<int> chars, int start) -> option<(_Step, int)> {
     while i < n {
         let c = chars[i];
         i += 1;
-        if c == quote { return some((_Step::Name(name), i)); }
-        if (c < 32 && c != 9) || c == 127 { return none(); }
+        if c == quote { return ok((_Step::Name(name), i)); }
+        if (c < 32 && c != 9) || c == 127 { return err(i - 1); }
         if quote == 34 && c == 92 {
-            let (value, next) = _escape(chars, i)?;
-            if !text_push_codepoint(name, value) { return none(); }
+            let (value, next) = option_ok_or(_escape(chars, i),start)?;
+            if !text_push_codepoint(name, value) { return err(start); }
             i = next;
         } else { text_push_codepoint(name, c); }
     }
-    none()
+    err(start)
 }
 
 // Parse a numeric array subscript and its closing bracket.

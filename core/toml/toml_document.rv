@@ -123,11 +123,11 @@ fn _header(mut _Reader doc, list<text> names, bool series, int start, int end) -
 }
 
 // Read a scalar or string and advance past the token.
-fn _atom(list<int> chars, int start, bool unsigned) -> option<(int, text, int)> {
+fn _atom(list<int> chars, int start, bool unsigned) -> result<(int, text, int), int> {
     let c = chars[start];
     if c == 34 || c == 39 {
         let (body, after) = _string(chars, start)?;
-        return some((STRING, body, after));
+        return ok((STRING, body, after));
     }
     let mut i = start;
     while i < list_len(chars) {
@@ -140,17 +140,17 @@ fn _atom(list<int> chars, int start, bool unsigned) -> option<(int, text, int)> 
         if ch <= 32 || ch == 44 || ch == 93 || ch == 125 || ch == 35 { break; }
         i += 1;
     }
-    if i == start { return none(); }
+    if i == start { return err(start); }
     if c == 116 || c == 102 {
         let name = _piece(chars, start, i);
-        if name == "true" || name == "false" { return some((LITERAL, name, i)); }
-        return none();
+        if name == "true" || name == "false" { return ok((LITERAL, name, i)); }
+        return err(start);
     }
     if (i - start >= 5 && chars[start + 2] == 58) ||
         (i - start >= 10 && chars[start + 4] == 45 && chars[start + 7] == 45) {
-        return some((DATE, _datetime(chars, start, i)?, i));
+        return ok((DATE, option_ok_or(_datetime(chars, start, i),start)?, i));
     }
-    some((LITERAL, _number(chars, start, i, unsigned)?, i))
+    ok((LITERAL, option_ok_or(_number(chars, start, i, unsigned),start)?, i))
 }
 
 // Parse a complete value without recursion. Only arrays and inline tables
@@ -180,9 +180,7 @@ fn _value(mut _Reader doc, mut int parent, mut text key, mut int mark,
             }
             mark = i;
             if table {
-                let some((keys, next)) = _keys(chars, i) else {
-                    return err(_error(chars, i, "expected an inline table key"));
-                };
+                let (keys, next) = _keys(chars, i, "expected an inline table key")?;
                 let equal = _gap(chars, next);
                 if _at(chars, equal) != 61 { return err(_error(chars, equal, "expected =")); }
                 doc = _parent(doc, parent, keys, false, true, mark)?;
@@ -203,8 +201,9 @@ fn _value(mut _Reader doc, mut int parent, mut text key, mut int mark,
             doc = _add(doc, parent, key, kind, mark, i, i, "");
             i += 1;
         } else {
-            let some((kind, value, next)) = _atom(chars, i, unsigned) else {
-                return err(_error(chars, i, "invalid TOML value"));
+            let (kind, value, next) = match _atom(chars, i, unsigned) {
+                ok(item) { item }
+                err(bad) { return err(_error(chars, bad, "invalid TOML value")); }
             };
             doc = _add(doc, parent, key, kind, mark, i, next, value);
             i = next;
@@ -229,9 +228,7 @@ fn _read(text source, bool unsigned) -> result<Document> {
         let header = chars[i] == 91;
         let series = header && _at(chars, i + 1) == 91;
         if header { i += if series { 2 } else { 1 }; }
-        let some((keys, next)) = _keys(chars, i) else {
-            return err(_error(chars, i, "expected a key"));
-        };
+        let (keys, next) = _keys(chars, i, "expected a key")?;
         let mut item = 0;
         if header {
             if _at(chars, next) != 93 || (series && _at(chars, next + 1) != 93) {

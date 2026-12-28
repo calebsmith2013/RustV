@@ -142,7 +142,7 @@ fn _inline(json.Value value) -> result<text> {
                 raw = text_replace(raw, "\u{7f}", "\\u007f");
                 i += 1;
                 if _at(chars, i) == 58 {
-                    let some((key, after)) = _string(utf8.codepoints(raw), 0)
+                    let ok((key, after)) = _string(utf8.codepoints(raw), 0)
                         else { return err("invalid JSON key"); };
                     text_append(out, _key_text(key));
                 } else { text_append(out, raw); }

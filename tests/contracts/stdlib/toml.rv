@@ -502,6 +502,10 @@ fn test_toml_offset_bounds() -> result<unit> {
 }
 
 fn test_toml_diagnostic_columns() -> result<unit> {
+    let err(multi) = toml.document("title = \"\"\"first\r\n雪\u{7f}here\"\"\"") else {
+        return err("multiline control accepted");
+    };
+    test.equal(multi,"TOML parse error at line 2, column 2\ninvalid TOML value");
     let cases = [
         ("","=1","expected a key"),
         ("[[section","]","expected a closing bracket"),
@@ -511,6 +515,13 @@ fn test_toml_diagnostic_columns() -> result<unit> {
         ("v={","=2}","expected an inline table key"),
         ("v={\"空\" ","3}","expected ="),
         ("v=","","expected a value"),
+        ("v=\"雪🙂","\u{7f}\"","invalid TOML value"),
+        ("v=['雪","\u{01}']","invalid TOML value"),
+        ("a={nested=\"a","\u{08}\"}","invalid TOML value"),
+        ("\"雪","\u{7f}\" = 1","expected a key"),
+        ("a.'item","\u{0c}' = 1","expected a key"),
+        ("[parent.\"雪","\u{7f}\"]","expected a key"),
+        ("v={\"nested","\u{02}\" = 1}","expected an inline table key"),
         ("v=","truth","invalid TOML value"),
         ("v=","falsey","invalid TOML value"),
         ("v=","0xg","invalid TOML value"),
