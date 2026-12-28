@@ -79,10 +79,9 @@ fn _commit_ident(int start, int size, bytes word, fn(int) -> int read) -> result
     ok(end+1)
 }
 
-// Read the mandatory tree, parent list, one or more authors and committer.
-// A replacement hides parents only after the stored commit passes validation.
-fn _commit_headers(bool commit, int size, fn(int) -> int read, option<list<bytes>> replacement)
-        -> result<(bytes,list<bytes>)> {
+// Read the root once a typed revision lookup has already checked a
+// commit. Never materialize the tree just to obtain its identifier.
+fn _commit_root(bool commit, int size, fn(int) -> int read) -> result<bytes> {
     _expect_kind(commit)?;
     if size<46 || !_commit_word(0,size,b"tree ",read) || read(45)!=10 {
         return err(_git_report(11,-1i64,"failed to parse bad commit object"));
@@ -90,11 +89,19 @@ fn _commit_headers(bool commit, int size, fn(int) -> int read, option<list<bytes
     let some(root) = _commit_oid(5,size,read) else {
         return err(_git_report(11,-1i64,"failed to parse bad commit object"));
     };
+    ok(root)
+}
+
+// Validate the entire ancestry header through the committer. Direct
+// snapshots and grafted commits can discard each parent as it is read.
+fn _commit_fields(bool commit, int size, fn(int) -> int read, bool collect)
+        -> result<(bytes,list<bytes>)> {
+    let root = _commit_root(commit,size,read)?;
     let mut at = 46;
     let mut parents = list<bytes>();
     while size-at>=48 && _commit_word(at,size,b"parent ",read) && read(at+47)==10 {
         let some(id) = _commit_oid(at+7,size,read) else { break; };
-        if is_none(replacement) {
+        if collect {
             _parent_count(list_len(parents)+1)?;
             push(parents,id);
         }
@@ -105,6 +112,14 @@ fn _commit_headers(bool commit, int size, fn(int) -> int read, option<list<bytes
         at = _commit_ident(at,size,b"author ",read)?;
     }
     _commit_ident(at,size,b"committer ",read)?;
+    ok((root,parents))
+}
+
+// Read the mandatory tree, parent list, one or more authors and committer.
+// A replacement hides parents only after the stored commit passes validation.
+fn _commit_headers(bool commit, int size, fn(int) -> int read, option<list<bytes>> replacement)
+        -> result<(bytes,list<bytes>)> {
+    let (root,parents) = _commit_fields(commit,size,read,is_none(replacement))?;
     if let some(ids) = replacement {
         _parent_count(list_len(ids))?;
         return ok((root,ids));

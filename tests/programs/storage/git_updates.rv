@@ -20,6 +20,12 @@ fn main() -> result<unit> {
         match git.head(repo) {
             err(why) { return io.write_line("error "+why); }
             ok(snapshot) {
+                if address!="-" {
+                    if snapshot.commit!=address || git.commit(repo)?!=address ||
+                       git.head_commit(path("."))!=some(address) {
+                        return err("snapshot commit mismatch");
+                    }
+                }
                 for leaf in snapshot.entries {
                     io.write_line(int_text(leaf.mode)+" "+leaf.oid+" "+leaf.path)?;
                 }

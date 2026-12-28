@@ -76,6 +76,13 @@ def exercise(app, work):
     tree = git(objects, "rev-parse", "HEAD^{tree}")
     git(objects, "tag", "-a", "-m", "release", "release", "HEAD")
     git(objects, "tag", "-a", "-m", "tree", "entries", tree)
+    # A resolved HEAD can be detached or point to an annotated tag. Report
+    # the commit ID in each case, and walk the same root tree each time.
+    tip = git(objects, "rev-parse", "HEAD")
+    for target in (tip, "ref: refs/tags/release", "ref: refs/heads/main"):
+        (objects / ".git/HEAD").write_bytes((target + "\n").encode("ascii"))
+        output = subprocess.check_output([app, "tree", tip], cwd=objects, env=env, timeout=30)
+        assert output.decode("utf-8").splitlines() == expected, (target, output, expected)
     (objects / "plain").write_bytes(b"\xffA\0")
     git(objects, "add", "plain")
 

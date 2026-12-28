@@ -73,13 +73,10 @@ fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Sna
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
         let error = |e: Error| e.to_string();
-        let head = repo
-            .head()
-            .and_then(|r| r.peel_to_commit())
-            .map_err(error)?;
-        let commit = rustv::rv_commit(Arc::from(head.id.as_bytes()));
-        let root = Arc::from(head.root.as_bytes());
+        let head = repo.head().map_err(error)?;
         let odb = repo.odb().map_err(error)?;
+        let (id, root) = head.snapshot(&odb)?;
+        let commit = rustv::rv_commit(Arc::from(id.as_bytes()));
         let mut tree = none();
         let mut position = 0;
         // A borrowed raw object never escapes the worker. No subtree
@@ -456,7 +453,7 @@ fn inspect_fetch(
         return ok(FetchedUpdate::unchanged("detached"));
     }
     let branch = head;
-    let local = branch.peel_to_commit()?.id;
+    let local = branch.peel_to_commit()?;
     let branch_ref = branch.name()?.to_owned();
     let configured = match repo.upstream_remote(&branch_ref) {
         ok(name) => some(name),
@@ -483,9 +480,7 @@ fn inspect_fetch(
         err(err) if err.missing() => none(),
         err(err) => return err(err),
     };
-    let target = upstream.as_ref().map(|reference| {
-        reference.peel_to_commit().map(|commit| commit.id)
-    }).transpose()?;
+    let target = upstream.as_ref().map(|reference| reference.peel_to_commit()).transpose()?;
     let distance = target.map(|id| repo.graph_ahead_behind(local, id)).transpose()?;
     let unchanged = rustv::rv_fetch_update(
         distance,
@@ -599,7 +594,7 @@ pub fn rv_commit(Repository repo) -> TaskFuture<result<text, text>> {
             .head()
             .and_then(|r| r.peel_to_commit())
             .map_err(|e| e.to_string())?;
-        ok(rustv::rv_commit(Arc::from(commit.id.as_bytes())))
+        ok(rustv::rv_commit(Arc::from(commit.as_bytes())))
     }))
 }
 
@@ -706,7 +701,7 @@ pub fn rv_head_commit(PathBuf root) -> TaskFuture<option<text>> {
     Box::pin(worker(move || {
         rustv::rv_head_commit(|| {
             let repo = open_repository(&root).ok()?;
-            let id = repo.head().ok()?.peel_to_commit().ok()?.id;
+            let id = repo.head().ok()?.peel_to_commit().ok()?;
             some(Arc::from(id.as_bytes()))
         })
     }))

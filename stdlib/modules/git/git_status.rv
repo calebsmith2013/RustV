@@ -38,7 +38,7 @@ fn branch_line(&Repository repo) -> result<text, Error> {
     let distance = match repo.find_reference(full_name) {
         ok(target) => {
             let (ahead, behind) = repo
-                .graph_ahead_behind(head.peel_to_commit()?.id, target.peel_to_commit()?.id)?;
+                .graph_ahead_behind(head.peel_to_commit()?, target.peel_to_commit()?)?;
             some((ahead, behind))
         }
         err(error) if error.missing() => none(),
@@ -118,7 +118,7 @@ fn local_history(&Repository repo) -> result<bool, Error> {
             .map_err(Error::new)?;
         let tip = reference.peel_to_commit().map_err(|error| Error::new(format!(
             "refusing cleanup because a Git reference cannot be verified as a commit: {error}"
-        )))?.id;
+        )))?;
         tips.push((std::sync::Arc::from(tip.as_bytes()), remote));
     }
     rustv::rv__has_unpublished(rustv::RvList::from_vec(tips), repo.parent_reader()?)

@@ -1818,6 +1818,12 @@ fn test_commit_header_reader() -> result<unit> {
         test.equal(_commit_oid(5,size,read),some(id));
         test.expect(_commit_word(0,size,b"tree ",read),"stored tree field");
         test.equal(_commit_ident(142,size,b"author ",read)?,142+text.byte_len(author));
+        test.equal(_commit_root(true,size,|i| {
+            test.expect(i<46,"typed revision read past the tree field");
+            byte_at(data,i)
+        })?,id);
+        test.equal(_commit_fields(true,size,read,false)?,(id,list<bytes>()));
+        test.equal(_commit_fields(true,size,read,true)?,(id,[other,id]));
         test.equal(_commit_headers(true,size+4096,read,none())?,(id,[other,id]));
         test.equal(_commit_headers(true,size,read,some([other]))?,(id,[other]));
         ok(())

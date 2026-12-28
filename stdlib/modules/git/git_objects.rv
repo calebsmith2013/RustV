@@ -28,11 +28,6 @@ impl Oid {
     fn raw(self) -> ffi::git_oid { ffi::git_oid { id: self.bytes } }
 }
 
-pub(super) struct Commit {
-    pub(super) Oid id,
-    pub(super) Oid root,
-}
-
 pub(super) type Reference<'r> = Handle<'r, ffi::git_reference>;
 pub(super) type Object<'r> = Handle<'r, ffi::git_object>;
 pub(super) type Database<'r> = Handle<'r, ffi::git_odb>;
@@ -59,15 +54,27 @@ impl Repository {
 
 impl Reference<'_> {
     // Resolve symbolic references and tags, requiring a commit at the end.
-    pub(super) fn peel_to_commit(&self) -> result<Commit, Error> {
+    pub(super) fn peel_to_commit(&self) -> result<Oid, Error> {
         let object = unsafe { owned(ffi::git_object_free, |out| {
             ffi::git_reference_peel(out, self.raw, ffi::GIT_OBJECT_COMMIT)
         })? };
-        // The successful typed peel guarantees both IDs refer to this commit.
-        unsafe {
-            let raw = object.raw.cast::<ffi::git_commit>();
-            ok(Commit { id: Oid::copy(ffi::git_commit_id(raw)), root: Oid::copy(ffi::git_commit_tree_id(raw)) })
+        ok(unsafe { Oid::copy(ffi::git_object_id(object.raw)) })
+    }
+
+    // Read a direct commit once. For symbolic references and tags resolve
+    // the final commit first, then request only its root field.
+    pub(super) fn snapshot(&self, &Database<'_> odb) -> result<(Oid, Arc<[u8]>), text> {
+        if let some(id) = self.target() {
+            let object = odb.read_object(id).map_err(|e| e.to_string())?;
+            if unsafe { ffi::git_odb_object_type(object.raw) } == ffi::GIT_OBJECT_COMMIT {
+                let data = object.data()?;
+                let (root, _) = rustv::rv__commit_fields(true, len(data) as int,
+                    |i| data[i as usize] as int, false)?;
+                return ok((id, root));
+            }
         }
+        let id = self.peel_to_commit().map_err(|e| e.to_string())?;
+        ok((id, odb.commit_root(id)?))
     }
 }
 
@@ -82,7 +89,7 @@ impl Object<'_> {
 
     // A revision can directly name a tree, a commit or a nested tag.
     // A commit already has its root ID. Avoid materializing the root tree.
-    pub(super) fn root_id(&self) -> option<Oid> {
+    pub(super) fn root_id(&self, &Database<'_> odb) -> option<Arc<[u8]>> {
         unsafe {
             let peeled;
             let object = if ffi::git_object_type(self.raw) == ffi::GIT_OBJECT_TAG {
@@ -94,8 +101,8 @@ impl Object<'_> {
                 self.raw
             };
             match ffi::git_object_type(object) {
-                ffi::GIT_OBJECT_COMMIT => some(Oid::copy(ffi::git_commit_tree_id(object.cast()))),
-                ffi::GIT_OBJECT_TREE => some(Oid::copy(ffi::git_object_id(object))),
+                ffi::GIT_OBJECT_COMMIT => odb.commit_root(Oid::copy(ffi::git_object_id(object))).ok(),
+                ffi::GIT_OBJECT_TREE => some(Arc::from(Oid::copy(ffi::git_object_id(object)).as_bytes())),
                 _ => none(),
             }
         }
@@ -130,6 +137,14 @@ impl Index<'_> {
 }
 
 impl Database<'_> {
+    // Read the fixed-size root field of a previously resolved commit.
+    fn commit_root(&self, Oid id) -> result<Arc<[u8]>, text> {
+        let object = self.read_object(id).map_err(|e| e.to_string())?;
+        let commit = unsafe { ffi::git_odb_object_type(object.raw) } == ffi::GIT_OBJECT_COMMIT;
+        let data = object.data()?;
+        rustv::rv__commit_root(commit, len(data) as int, |i| data[i as usize] as int)
+    }
+
     // Read an immutable object from either loose or packed storage.
     pub(super) fn read_object(&self, Oid id) -> result<Stored<'_>, Error> {
         unsafe { owned(ffi::git_odb_object_free, |out| ffi::git_odb_read(out, self.raw, &id.raw())) }
@@ -162,7 +177,11 @@ impl Stored<'_> {
         let raw = unsafe { ffi::git_odb_object_data(self.raw) };
         if size > isize::MAX as usize || raw.is_null() {
             let kind = unsafe { ffi::git_odb_object_type(self.raw) };
-            let why = if kind == ffi::GIT_OBJECT_BLOB { "invalid Git blob size" } else { "invalid Git tree size" };
+            let why = match kind {
+                ffi::GIT_OBJECT_BLOB => "invalid Git blob size",
+                ffi::GIT_OBJECT_COMMIT => "invalid Git commit size",
+                _ => "invalid Git tree size",
+            };
             return err(why.into());
         }
         ok(unsafe { slice::from_raw_parts(raw.cast(), size) })
