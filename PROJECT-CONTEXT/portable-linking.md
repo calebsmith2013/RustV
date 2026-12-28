@@ -297,9 +297,12 @@ An external SDK root originally supplied RustV libraries while rustc
 still expected the target's Rust standard library in the host installation.
 The development command [`targets --export`](../docs/portable-sdk.md#export-prebuilt-targets)
 copies installed prebuilt packs and their target libraries into a new
-directory. `bootstrap/target_export.rs` includes the standard library
-under `target-std/lib/rustlib/<target>/lib` and adds the `target-std`
-manifest line. Keep the full target directory, including self-contained
+directory. `compiler/portable_export.rv` selects target inputs and notices.
+`bootstrap/target_export.rs` copies the standard library under
+`target-std/lib/rustlib/<target>/lib` and stages the export for publication.
+Add `target-std` only on first export. Preserve detached manifests byte for
+byte so `tools/native_pack.py` computes the same target identity after
+re-export. Test both drivers with `python3 tests/sdk/target_export.py KIT`. Keep the full target directory, including self-contained
 runtime objects. The compiler, LLD and input importer stay in the host kit.
 
 `compiler/portable_packs.rv` also consumes `rustv-import --programs`

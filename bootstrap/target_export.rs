@@ -16,7 +16,11 @@ pub(super) fn libraries(root: &Path, target: &str) -> Result<PathBuf> {
         let file = entry.map_err(|e| e.to_string())?;
         let name = file.file_name();
         let name = name.to_string_lossy();
-        if name.starts_with("libstd-") && name.ends_with(".rlib") && file.path().is_file() {
+        #[cfg(rv_scanner)]
+        let standard = crate::scanner::rv_sdk_export_standard(name.into_owned());
+        #[cfg(not(rv_scanner))]
+        let standard = name.starts_with("libstd-") && name.ends_with(".rlib");
+        if standard && file.path().is_file() {
             return Ok(lib);
         }
     }
@@ -65,11 +69,12 @@ fn copy_pack(pack: &Pack, rust: &Path, out: &Path) -> Result<()> {
             let file = entry?;
             let name = file.file_name();
             let s = name.to_string_lossy();
-            if matches!(
-                s.as_ref(),
-                "VERSION" | "stdlib-deps" | "packages" | "runtime"
-            ) || (s.starts_with("librustv_") && (s.ends_with(".rlib") || s.ends_with(".rmeta")))
-            {
+            #[cfg(rv_scanner)]
+            let selected = crate::scanner::rv_sdk_export_entry(s.into_owned());
+            #[cfg(not(rv_scanner))]
+            let selected = matches!(s.as_ref(), "VERSION" | "stdlib-deps" | "packages" | "runtime")
+                || (s.starts_with("librustv_") && (s.ends_with(".rlib") || s.ends_with(".rmeta")));
+            if selected {
                 copy(&file.path(), &dest.join(name))?;
             }
         }
@@ -80,14 +85,22 @@ fn copy_pack(pack: &Pack, rust: &Path, out: &Path) -> Result<()> {
                 .join(&pack.target)
                 .join("lib"),
         )?;
-        let mut metadata = String::new();
-        for line in manifest.lines() {
-            if line == "portable" && local.is_none() {
-                metadata.push_str("target-std\n");
+        #[cfg(rv_scanner)]
+        let metadata = crate::scanner::rv_sdk_export_manifest(manifest);
+        #[cfg(not(rv_scanner))]
+        let metadata = if local.is_some() {
+            manifest
+        } else {
+            let mut output = String::new();
+            for line in manifest.lines() {
+                if line == "portable" {
+                    output.push_str("target-std\n");
+                }
+                output.push_str(line);
+                output.push('\n');
             }
-            metadata.push_str(line);
-            metadata.push('\n');
-        }
+            output
+        };
         fs::write(dest.join("sdk.version"), metadata)
     };
     install().map_err(|e| format!("exporting {}: {e}", pack.target))?;
@@ -115,10 +128,17 @@ pub(super) fn export(kit: &Path, out: &Path, names: &[String]) -> Result<()> {
     for pack in &packs {
         copy_pack(pack, &rust, &root)?;
     }
-    for name in ["LICENSE", "LICENSE.color.txt", "LICENSE.math.txt", "LICENSE.syntax.txt", "LICENSE.unicode.txt", "LICENSE.roots.txt", "LICENSE.zones.txt", "runtime-notices", "licenses"] {
-        let source = kit.join(name);
+    #[cfg(rv_scanner)]
+    let files = crate::scanner::rv_sdk_export_notices().into_vec();
+    #[cfg(not(rv_scanner))]
+    let files = [
+        "LICENSE", "LICENSE.color.txt", "LICENSE.math.txt", "LICENSE.syntax.txt",
+        "LICENSE.unicode.txt", "LICENSE.roots.txt", "LICENSE.zones.txt", "runtime-notices", "licenses",
+    ];
+    for name in files {
+        let source = kit.join(&name);
         if source.try_exists().map_err(|e| e.to_string())? {
-            copy(&source, &root.join(name)).map_err(|e| format!("{name}: {e}"))?;
+            copy(&source, &root.join(&name)).map_err(|e| format!("{name}: {e}"))?;
         }
     }
     let notices = rust.join("share/doc/rust");

@@ -795,6 +795,18 @@ fn installed_packs(kit: &Path, names: &[String]) -> Result<Vec<Pack>> {
     // Export only the requested packs, even if another target is incomplete.
     // As with doctor, ignore a project-specific RUSTV_TARGET_DIR.
     let targets = kit.join("targets");
+    #[cfg(rv_scanner)]
+    let root = {
+        let multiple = targets.is_dir();
+        super::scanner::rv_sdk_export_targets(
+            super::scanner::RvList::new(names.to_vec()),
+            multiple,
+            |name| targets.join(name).join("sdk.version").is_file(),
+            || field(&read(&kit.join("sdk.version"))?, "target: "),
+        )?;
+        if multiple { targets } else { kit.to_owned() }
+    };
+    #[cfg(not(rv_scanner))]
     let root = if targets.is_dir() {
         for name in names {
             if !targets.join(name).join("sdk.version").is_file() {

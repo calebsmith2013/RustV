@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_export_selection() -> result<unit> {
+    trials(|n| {
+        let target = "target-"+int_text(n);
+        let unknown = "missing-"+int_text(n);
+        let chosen = [target,unknown,"later"];
+        let mut queried = list<text>();
+        let expected = "target not installed: "+unknown;
+        test.equal(sdk_export_targets(chosen,true,|name| {
+            push(queried,name);
+            name==target
+        },|| err("single kit")),err(expected));
+        test.equal(queried,[target,unknown]);
+        test.equal(sdk_export_targets([target],true,|name| name==target,|| err("single kit")),ok(()));
+        test.equal(sdk_export_targets([],false,|name| false,|| err("unexpected manifest")),ok(()));
+        test.equal(sdk_export_targets([target],false,|name| false,|| err("bad kit")),err("bad kit"));
+        test.equal(sdk_export_targets([target],false,|name| false,|| ok(target)),ok(()));
+        test.equal(sdk_export_targets(chosen,false,|name| true,|| ok(target)),err(expected));
+        ok(())
+    })
+}
+
+fn test_export_entries_and_notices() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let library = "librustv_app"+suffix;
+        for name in ["VERSION","stdlib-deps","packages","runtime",library+".rlib",library+".rmeta"] {
+            test.expect(sdk_export_entry(name),name);
+            test.expect(!sdk_export_entry(name+suffix),"unexpected suffix");
+        }
+        for name in ["rustv1","toolchain","examples","sdk.version","target-std","components",
+                     "libother.rlib","librustv.a","x"+library+".rlib",library+".so"] {
+            test.expect(!sdk_export_entry(name),name);
+        }
+        test.expect(sdk_export_standard("libstd-"+suffix+".rlib"),"standard library");
+        for name in ["libstd.rlib","libstd-"+suffix+".rmeta","libstd-"+suffix+".rlib.old",library+".rlib"] {
+            test.expect(!sdk_export_standard(name),name);
+        }
+        test.equal(sdk_export_notices(),["LICENSE","LICENSE.color.txt","LICENSE.math.txt","LICENSE.syntax.txt",
+                   "LICENSE.unicode.txt","LICENSE.roots.txt","LICENSE.zones.txt","runtime-notices","licenses"]);
+        ok(())
+    })
+}
+
+fn test_export_manifest_bytes() -> result<unit> {
+    trials(|n| {
+        let target = "target: custom-"+int_text(n);
+        let separator = if n%2==0 { "\r\n" } else { "\n" };
+        let end = if n/2%2==0 { "" } else { separator };
+        let source = text_join([target,"portable","prebuilt-runtime"],separator)+end;
+        let once = sdk_export_manifest(source);
+        test.equal(once,target+"\ntarget-std\nportable\nprebuilt-runtime\n");
+        test.equal(sdk_export_manifest(once),once);
+        let prior = "target-std"+separator+source;
+        test.equal(sdk_export_manifest(prior),prior);
+        ok(())
+    })
+}

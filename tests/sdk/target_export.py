@@ -124,8 +124,14 @@ def exercise(sdk, work):
         (incomplete / "sdk.version").write_text("", encoding="utf-8")
         run(driver, "targets", "--export", output, failure="missing SDK field")
         assert not output.exists()
+        # A detached manifest is also a native project build input. Its
+        # byte identity must survive re-export, including the final line.
+        file = local / "sdk.version"
+        detached = b"\r\n".join(file.read_bytes().splitlines())
+        file.write_bytes(detached)
         run(driver, *export)
         assert run(driver, "targets", "--sdk-root", output).stdout.splitlines() == [target]
+        assert (pack / "sdk.version").read_bytes() == detached
         assert (pack / "sdk.version").read_text(encoding="utf-8").splitlines().count("target-std") == 1
         assert std.is_file()
         shutil.rmtree(work / (stage + "-cache"))
@@ -133,7 +139,6 @@ def exercise(sdk, work):
         shutil.rmtree(incomplete)
 
         # A failure while staging an installed pack leaves no published tree.
-        file = local / "sdk.version"
         file.write_text(file.read_text(encoding="utf-8").replace("prebuilt-runtime", "other"),
                         encoding="utf-8")
         run(driver, "targets", "--export", work / "failed", failure="--prebuilt-runtime")
