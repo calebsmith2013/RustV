@@ -55,6 +55,12 @@ async function reviewInputPlans(page) {
         value: {writeText: async text => { window.copied = text; }}
     }));
     assert.ok(await page.isHidden("#case-review"));
+    const release = page.locator("#release-evidence");
+    await release.locator("summary").click();
+    await release.getByRole("button", {name: "Review fixed examples"}).click();
+    assert.equal(await page.textContent(".inspector li:focus code"), "test_postgres_transactions");
+    assert.equal(await page.inputValue("#status"), "examples");
+    await page.selectOption("#status", "all");
     await page.selectOption("#status", "examples");
     assert.equal(await page.textContent("#case-review output"), "1 fixed example");
     assert.ok(await page.isDisabled("#case-prev"));
@@ -704,6 +710,16 @@ async function testCoverage(page) {
     await page.goto(pathToFileURL("case-gaps.html").href);
     await page.selectOption("#status", "gaps");
     assert.equal(await page.textContent("#suite-count"), "0");
+    await page.fill("#search-box", "no-results-here");
+    const checks = page.locator("#release-evidence");
+    await checks.locator("summary").click();
+    assert.match(await checks.innerText(), /No trial hit for postgres.connect/);
+    assert.equal(await checks.getByRole("button", {name: "Review fixed examples"}).count(), 0);
+    await checks.getByRole("button", {name: "Review missed calls"}).click();
+    assert.equal(await page.inputValue("#search-box"), "");
+    assert.equal(await page.inputValue("#status"), "case-gaps");
+    assert.equal(await page.textContent(".inspector li:focus code"), "test_postgres_authentication");
+    await page.selectOption("#status", "all");
     await page.selectOption("#status", "case-gaps");
     assert.equal(await page.textContent("#suite-count"), "1");
     assert.equal(await page.textContent("#case-review output"), "2 cases with missed calls");
@@ -978,12 +994,13 @@ async function testPaths(page) {
     assert.match(await system.first().textContent(), /Win64 only/);
     await page.goto(pathToFileURL("trials.html").href);
     const release = page.locator("#release-evidence");
-    assert.equal(await release.locator("li").count(), 6);
-    assert.match(await release.locator("summary").textContent(), /Stage [012] · 2 of 6 passed/);
+    assert.equal(await release.locator("li").count(), 7);
+    assert.match(await release.locator("summary").textContent(), /Stage [012] · 2 of 7 passed/);
     await release.locator("summary").focus();
     await page.keyboard.press("Enter");
     assert.equal(await release.locator("li .badge.passed").count(), 2);
-    assert.equal(await release.locator("li .badge.pending").count(), 4);
+    assert.equal(await release.locator("li .badge.pending").count(), 5);
+    assert.match(await release.innerText(), /Inputs per test/);
     assert.match(await release.innerText(), /--sdk-coverage/);
     const priorSize = page.viewportSize();
     for (const width of [390, 1366]) {

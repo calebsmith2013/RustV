@@ -50,7 +50,11 @@ for running and saving a suitable report.
 Run `build/contracts/test-lab --verify-inputs [--focused] REPORT.json`
 to [check every test case](../../docs/contract-tests.md#verify-every-test-case)
 for an input sequence and every referenced function for a hit during
-that test’s trials. Use `--focused` for selected suites.
+that test’s trials. Use `--focused` for selected suites. The same check
+runs for every stage in `--verify-release`. On live and saved reports,
+**Release checks** shows **Inputs per test** for the displayed suites.
+Choose **Review fixed examples** or **Review missed calls** when a gap
+appears to open the corresponding tests.
 
 Run `build/contracts/test-lab --verify-compiler REPORT.json` for a
 [measured compiler run](../../docs/contract-tests.md#verify-compiler-trials).

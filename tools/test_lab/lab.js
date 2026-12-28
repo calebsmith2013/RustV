@@ -152,6 +152,25 @@ document.addEventListener('DOMContentLoaded', () => {
             shown.find(r => r.state === 'passed') || shown[0]);
     selection();
   }
+  function prepareReleaseReview() {
+    const actions = $('#release-input-actions');
+    if (!actions) return;
+    actions.replaceChildren();
+    function link(status, label) {
+      const button = element('button', 'secondary', label);
+      button.type = 'button';
+      button.onclick = () => {
+        showPane('suites');
+        $('#search-box').value = '';
+        $('#status').value = status;
+        filter('all');
+        if (!$('#case-review').hidden) $('#case-next').click();
+      };
+      actions.append(button);
+    }
+    if (rows.some(row => row.caseGaps)) link('case-gaps', 'Review missed calls');
+    if (rows.some(row => row.kind === 'examples')) link('examples', 'Review fixed examples');
+  }
   // Index the cases in the displayed suites, including detached panels.
   // A saved report may contain archived suites that cannot be scheduled.
   function prepareCaseReview(shown, status) {
@@ -1084,6 +1103,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     loadDirectory();
     locations.clear();
+    prepareReleaseReview();
     prepareInputs();
     for (const section of all('.by-function')) prepareCoverage(section);
     for (const section of all('#source-coverage, #entry-coverage')) prepareSources(section);

@@ -3763,6 +3763,11 @@ stages. Run `make build/contracts/test-lab` and
 `python3 tests/test_lab.py --browser` to check offline pages. The
 `check_kit_release` fixtures in `tests/programs/runtime/test_lab_index.rv`
 exercise partial ranges, stale files, separate client modes and coverage.
+Use `verify_inputs(catalog,report,true)` for **Inputs per test** so a
+focused report can identify missing calls in its selection. The
+independent full suite check requires every suite for release. A hit
+from a different case, even in the same suite, cannot fill the gap.
+Check the two review buttons with `python3 tests/test_lab.py --browser`.
 
 Keep `complete_measurement` in `tools/test_lab/model.rv` consistent with
 `coverage_gaps` in `tools/contracts.py`. A catalog or failed run can have

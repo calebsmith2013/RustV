@@ -607,6 +607,11 @@ def verify_safety_trials(work, original):
         subprocess.run([LAB, "--export", source], cwd=work, check=True, capture_output=True, timeout=45)
         page = (work / "build/contracts/index.html").read_text(encoding="utf-8")
         assert page.count("class='case-gap'") == 2 and "class='call-gap'" not in page
+        review = page.split("<details id='release-evidence'>", 1)[1].split("</details>", 1)[0]
+        assert "Inputs per test" in review and "2 gaps" in review
+        assert "No trial hit for postgres.connect" in review
+        assert "No trial hit for postgres.execute" not in review
+        assert "id='release-input-actions'" in review
         assert page.count("data-phase='missed'") == 2 and "0 reached" in page
         assert "id='case-review'" in page and "<li class='passed' data-fixed>" not in page
         if "--browser" in sys.argv:
@@ -1061,7 +1066,8 @@ def export(work):
     assert "The bars exclude 1 native function with entry probes only." in html
     assert "Win64 source kit · 2 inputs passed" in html and f"--replay {LIMIT}" in html
     checklist = html.split("<details id='release-evidence'>", 1)[1].split("</details>", 1)[0]
-    assert checklist.count("<li>") == 6
+    assert checklist.count("<li>") == 7
+    assert "Inputs per test" in checklist
     assert "Release verification requires --sdk-coverage." in checklist
     assert checklist.count("Release verification requires boundary and generated inputs.") == 2
     assert "Expected a full check report." in checklist

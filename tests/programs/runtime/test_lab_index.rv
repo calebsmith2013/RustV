@@ -661,6 +661,16 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
     // The CLI validates these totals before passing a report to the
     // release verifier. Supply all four areas to check that gate here.
     let mut template = load(path("one"))?;
+    // Ordinary full reports permit examples. A release needs inputs in
+    // every case, including language tests with no public references.
+    let mut language = template.suites[4];
+    let some(existing) = language.results else { return err("missing language results"); };
+    let mut results = existing;
+    put(results,"test_fixed",Check(true,none(),"",some(list<text>()),some(4),some(list<text>()),none()));
+    language.results = some(results);
+    language.properties = some(language.cases);
+    plan.suites[4].properties = language.properties;
+    template.suites[4] = language;
     template.coverage = some(Coverage(2,2,2,2,[],none(),some(2),some(2)));
     template.trial_calls = some(TrialCalls(4,4,[]));
     template.library = some(Library(1,1,0,0,[],[],none()));
@@ -684,7 +694,46 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
     let parsed = checked_rules(rules)?;
     let original = evidence(path("one"))?;
     let complete = release_items(plan,original,parsed);
-    test.equal(list_len(complete),6);
+    test.equal(list_len(complete),7);
+    test.equal(complete[6].label,"Inputs per test");
+    test.expect(text_contains(summary,"6 cases, 28 inputs, 4 references reached"),"release trial summary");
+    let mut examples = plan;
+    examples.suites[4].properties = catalog.suites[4].properties;
+    let fixed_language = load(path("one"))?.suites[4];
+    let fixed: fn(path) -> result<Report> = |file| {
+        let mut report = evidence(file)?;
+        report.suites[4] = fixed_language;
+        ok(report)
+    };
+    let fixed_rows = release_items(examples,fixed(path("one"))?,parsed);
+    test.expect(fixed_rows[5].passed && !fixed_rows[6].passed,"fixed example received release credit");
+    let err(note) = verify_release(examples,paths,rules,fixed) else { return err("accepted a fixed case"); };
+    test.expect(text_contains(note,"No input trials for language.demo/test_fixed"),"missing case name");
+    let mut shared = plan;
+    let mut both_calls = plan.suites[0];
+    both_calls.cases = ["test_call","test_again"];
+    both_calls.properties = some(both_calls.cases);
+    both_calls.references = some(map["test_call" => [CaseSite("demo.lower",3,none())],
+                                "test_again" => [CaseSite("demo.lower",7,none())]]);
+    shared.suites[0] = both_calls;
+    let setup: fn(path) -> result<Report> = |file| {
+        let mut report = evidence(file)?;
+        let mut sample = both_calls;
+        let first = Check(true,none(),"",some(["demo.lower"]),some(4),some(["demo.lower"]),none());
+        let mut again = first;
+        if file == path("two") { again.trial_hits = some(list<text>()); }
+        sample.passed = some(true);
+        sample.results = some(map["test_call"=>first,"test_again"=>again]);
+        report.suites[0] = sample;
+        ok(report)
+    };
+    test.expect(is_ok(verify_files(shared,paths,rules,setup)),"control should pass the ordinary full check");
+    let err(gap) = verify_release(shared,paths,rules,setup) else { return err("borrowed another case's hit"); };
+    test.expect(text_contains(gap,"Stage 2") && text_contains(gap,"stdlib.demo/test_again at demo.rv:7"),
+                "missing stage or source location");
+    let rows = release_items(shared,setup(path("two"))?,parsed);
+    test.expect(rows[5].passed && !rows[6].passed && text_contains(rows[6].detail,"test_again"),
+                "release panel missed an unreviewed reference");
     for item in complete { test.expect(item.passed,item.label+" "+item.detail); }
     test.expect(text_contains(complete[3].detail,"Win64 executable"),"missing executable label");
     test.expect(text_contains(complete[4].detail,"host JVM"),"missing JVM label");

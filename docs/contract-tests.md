@@ -766,12 +766,18 @@ must use the same mode, seed and number of draws across stages.
 
 ### Verify a full run or compare three stages
 
-Open **Release checks** on a live or saved report to see the six checks
-for the displayed stage. First confirm that its source files and input
-definitions match the catalog used to render the page. Then check the
-input range, SDK measurements, Windows client, Android JNI and the full
-suite. Choose a complete run to include boundary inputs and generated
-trials. A replay can reproduce a failure but cannot meet the range check.
+Open **Release checks** on a live or saved report to see seven checks
+for the displayed stage. Confirm that the sources and input definitions
+match the catalog. Check the input range, SDK measurements, Windows
+client, Android JNI and full suite. A replay can reproduce a failure
+but cannot meet the range check.
+
+**Inputs per test** counts the cases and named calls in the selected
+suites. If it finds a gap, choose **Review fixed examples** or **Review
+missed calls** to open the first matching test. **Next case** moves
+through the remaining matches. Your suite selection stays in place.
+The [same check](#verify-every-test-case) applies to every case in
+each report passed to `--verify-release`.
 
 A host simulation covers the portable Windows client. A Win64 executable
 also exercises the Windows implementation. The JNI run uses a host JVM.

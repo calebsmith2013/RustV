@@ -730,7 +730,7 @@ fn release_items(Report catalog, Report report, list<Rule> rules) -> list<Releas
     let source = release_item("Source and inputs",release_sources(catalog,report));
     let mut items = [source];
     if !source.passed {
-        for label in ["Input range","SDK measurements","Windows client","Android JNI","Full test suite"] {
+        for label in ["Input range","SDK measurements","Windows client","Android JNI","Full test suite","Inputs per test"] {
             push(items,ReleaseItem(label,false,"Check again with a current report."));
         }
         return items;
@@ -740,6 +740,9 @@ fn release_items(Report catalog, Report report, list<Rule> rules) -> list<Releas
     push(items,release_item("Windows client",release_client(catalog,report,false)));
     push(items,release_item("Android JNI",release_client(catalog,report,true)));
     push(items,release_item("Full test suite",release_suite(catalog,report,rules)));
+    // A focused run can still show which of its own cases need work.
+    // The full suite check above requires the complete release inventory.
+    push(items,release_item("Inputs per test",verify_inputs(catalog,report,true)));
     items
 }
 
@@ -749,7 +752,8 @@ fn verify_release(Report catalog, list<path> files, text manifest,
     let some(android) = catalog.android_http else { return err("Missing Android JNI catalog."); };
     let mut previous = none::<PlatformRun>();
     let mut mobile = none::<PlatformRun>();
-    verify_files(catalog,files,manifest,|file| {
+    let mut details = list<text>();
+    let summary = verify_files(catalog,files,manifest,|file| {
         let report = load(file)?;
         let win = verified_kit(windows,report,false)?;
         let jni = verified_kit(android,report,true)?;
@@ -757,10 +761,16 @@ fn verify_release(Report catalog, list<path> files, text manifest,
         release_coverage(report)?;
         release_plan("Win64",win,previous)?;
         release_plan("Android JNI",jni,mobile)?;
+        let stage = report.stage;
+        match verify_inputs(catalog,report,true) {
+            ok(note) { push(details,f"Stage {stage}  {note}"); }
+            err(problem) { return err(f"Stage {stage}  {problem}"); }
+        }
         previous = some(win);
         mobile = some(jni);
         ok(report)
-    })
+    })?;
+    ok(summary+"\n"+text_join(details,"\n"))
 }
 
 fn stage_file(int stage) -> text {

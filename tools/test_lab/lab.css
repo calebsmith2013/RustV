@@ -350,6 +350,16 @@ progress::-moz-progress-bar { background: var(--tone,var(--green)); }
 :is(#finite-domains, #release-evidence) footer span { flex: 1 1 260px; }
 #release-evidence .badge.pending { color: #76500e; background: #fff0cc; }
 #release-evidence footer { overflow-wrap: anywhere; }
+#release-evidence ul { grid-template-columns: repeat(3,minmax(0,1fr)); }
+#release-evidence li:last-child { grid-column: 1 / -1; }
+#release-evidence .release-location { color: var(--ink); }
+#release-input-actions:not(:empty) { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+@media (max-width: 860px) {
+  #release-evidence ul { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 610px) {
+  #release-evidence ul { grid-template-columns: minmax(0,1fr); }
+}
 .trial-summary { margin-top: 15px; padding: 14px; background: white; border: 1px solid var(--rule); border-radius: 10px; }
 .trial-summary h3 { margin: 0; font-size: 14px; }
 .trial-summary > div { display: grid; gap: 14px 24px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr)); margin-top: 12px; }

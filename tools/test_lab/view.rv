@@ -976,10 +976,22 @@ fn release_panel(Report catalog, Report shown, list<Rule> rules) -> text {
     for item in items {
         let badge = if item.passed { "<span class='badge passed'>Passed</span>" }
                     else { "<span class='badge pending'>Unverified</span>" };
-        let brief = text.take_chars(item.detail,240);
-        let suffix = if brief == item.detail { "" } else { "…" };
+        let lines = text_split(item.detail,"\n");
+        let summary = text.take_chars(lines[0],240);
+        let suffix = if summary == lines[0] { "" } else { "…" };
         push(out,f"<li><header><strong>{escape(item.label)}</strong>{badge}</header>" +
-            f"<p>{escape(brief)}{suffix}</p></li>");
+            f"<p>{escape(summary)}{suffix}</p>");
+        if item.label == "Inputs per test" {
+            // The CLI prints every gap. Offer one location here and let
+            // the reviewer step through the matching cases in the report.
+            if list_len(lines)>1 {
+                let first = text.take_chars(lines[1],320);
+                let end = if first==lines[1] { "" } else { "…" };
+                push(out,f"<p class='release-location'>{escape(first)}{end}</p>");
+            }
+            push(out,"<div id='release-input-actions'></div>");
+        }
+        push(out,"</li>");
     }
     push(out,"</ul><footer><span>These checks apply to the selected stage. " +
         "Run <code>make check-release-contracts</code> for a measured stage 2 report. " +
