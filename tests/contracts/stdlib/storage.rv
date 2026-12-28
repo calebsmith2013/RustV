@@ -134,6 +134,26 @@ fn test_storage_damaged_snapshots() -> result<unit> {
     let app = "trial-damage";
     storage.save(app,"seed","create private file")?;
     let name = fs.checked_join(path(root),"rustv-saves/app-trial-damage.json")?;
+    // A damaged file is also possible after an outside editor exceeds a
+    // budget. Check bytes after all operations, including a versioned write.
+    let full = text.repeat("🍵",8192);
+    let mut fields = list<text>();
+    for i in 0..129 { push(fields,"\"k" + int_text(i) + "\":\"\""); }
+    let exact = "{\"score\":\"" + full + "\"}";
+    let too_large = "{\"score\":\"" + full + "!\"}";
+    let too_many = "{" + text_join(fields,",") + "}";
+    for broken in [too_large,too_many] {
+        fs.replace_text_preserving_mode(name,broken)?;
+        let issue = "invalid saved data for " + app;
+        test.equal(storage.load(app,"score"),err(issue));
+        test.equal(storage.backup(app),err(issue));
+        test.equal(storage.save_versioned(app,"other",1,"null"),err(issue));
+        test.equal(storage.remove(app,"score"),err(issue));
+        test.equal(fs.read_text_bounded(name,text.byte_len(broken))?,broken);
+    }
+    fs.replace_text_preserving_mode(name,exact)?;
+    test.equal(storage.load(app,"score")?,some(full));
+    test.equal(fs.read_text_bounded(name,text.byte_len(exact))?,exact);
     trials(|n| {
         let value = int_text(n);
         let slot = "{\"score\":\"" + value + "\"";

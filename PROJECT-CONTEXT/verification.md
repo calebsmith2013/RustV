@@ -530,6 +530,9 @@ Aggregate byte limits still report their specific errors.
 
 In `test_storage_damaged_snapshots` let the host create its private file, then preserve its mode on each
 replacement so a permissions error cannot mask a decoding error.
+Read the damaged file back after a backup, versioned write and removal.
+Check both 129 slots and a decoded 32,769-byte value, then replace the
+file with a 32,768-byte value to verify recovery on the same path.
 
 Run `python3 tools/contracts.py stdlib.storage stdlib.storage_session --stage 2 --cases 64 --seed 985101`
 and `python3 tests/contract_runner.py`. In `tools/contracts.py` keep both

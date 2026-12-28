@@ -1845,6 +1845,11 @@ fn main() {
         assert len(src) == len(excerpt) and any(excerpt)
         assert all(not line or line == src[i] for i, line in enumerate(excerpt))
         assert all(not line.startswith("host fn ") for line in excerpt)
+        if module == "storage":
+            # Snapshot readers compile without namespace locks or versioned saves.
+            names = {line[3:].split("(", 1)[0] for line in excerpt if line.startswith("fn ")}
+            assert {"_restore", "_backup", "_save_file"} <= names
+            assert not names.intersection({"backup", "pack_versioned", "backup_versioned"})
         if module in ("websocket_upgrade", "websocket_frame"):
             assert all("native." not in line and line != "use native;" for line in excerpt)
             target = "fn header(" if module == "websocket_frame" else "fn request("
