@@ -318,12 +318,17 @@ fn test_http_service_documents() -> result<unit> {
         let mut args = w.arguments();
         put(args.strings,"order",json.encode_record(BatchOrder(codes))?);
         let request = http.service_call(api,origin,"batch",args)?;
-        let reply = http.send(transport,request,96)?;
+        // Replacing the bytes must preserve the declared JSON type.
+        // Send one of the two values and check which body reached the peer.
+        let swapped = [~0,n,0];
+        let updated = http.text_body(request,json.encode_record(BatchOrder(swapped))?);
+        let original = n%2==0;
+        let reply = http.send(transport,if original { request } else { updated },96)?;
         test.equal(reply.status,200);
         test.equal(http.header(reply,"content-type"),some("application/json"));
         let result = http.service_result(api,"batch",reply)?;
         let body = option_ok_or(map_get(result.strings,"accepted"),"missing response")?;
-        test.equal(json.decode::<list<int>>(body)?,codes);
+        test.equal(json.decode::<list<int>>(body)?,if original { codes } else { swapped });
         ok(())
     });
     task.cancel_group(jobs);

@@ -306,19 +306,26 @@ fn test_webapp_json_exchange() -> result<unit> {
     let error = w.Arguments(map["reason" => "out of print"], map<text, int>(), map<text, bool>());
     test.equal(w.decode_reply(api, "issue", w.reply(api, "issue", 422, error)?)?, error);
     trials(|n| {
+        let service = library_api()?;
+        let version = "v" + int_text(n);
+        let declared = json.parse(w.openapi(service,"Book desk",version)?)?;
+        test.equal(json.text(option_ok_or(json.pointer(declared,"/info/version"),"version")?),some(version));
         let id = 1 + n % 2000;
         let title = "🌱\"\\+" + int_text(n);
         let flag = n % 2 == 0;
         let args = w.Arguments(map["title" => title], map["id" => id, "count" => n], map["preview" => flag, "open" => !flag]);
-        let request = w.client(api, "issue", args)?;
+        let request = w.client(service, "issue", args)?;
+        let headers = [("Content-Type",request.media+"; charset=UTF-8"),
+            ("X-Book",int_text(id)),("Content-Encoding",text.repeat(" ",n%9)+"Identity")];
+        test.equal(w.service_media(headers)?, "application/json");
         test.equal(request.media, "application/json");
         test.equal(request.query, if flag { "preview=true" } else { "preview=false" });
         test.expect(text_contains(request.body, "\"count\":" + int_text(n) + ","), "exact integer");
-        test.equal(w.receive(api, request)?, w.Call("issue", args));
+        test.equal(w.receive(service, request)?, w.Call("issue", args));
         let result = w.Arguments(map["title" => title], map["count" => n], map["open" => flag]);
-        let message = w.reply(api, "issue", 201, result)?;
+        let message = w.reply(service, "issue", 201, result)?;
         test.equal(message.media, "application/json");
-        test.equal(w.decode_reply(api, "issue", message)?, result);
+        test.equal(w.decode_reply(service, "issue", message)?, result);
         ok(())
     })
 }
@@ -360,6 +367,15 @@ fn test_webapp_json_boundaries() -> result<unit> {
     test.expect(is_err(w.client(api, "issue", wrong)), "wrong map for input field");
     trials(|n| {
         let value = int_text(n);
+        let identity = text.repeat(" ",8184)+"identity";
+        let fields = [("Content-Encoding",identity),("Content-Type",media)];
+        test.equal(w.service_media(fields)?,media);
+        test.equal(w.service_media([("content-encoding",identity+" ")]),
+            err("unsupported service content encoding"));
+        test.equal(w.service_media([("Content-Type",media),("content-type",value)]),
+            err("invalid service content type"));
+        let bad_reply = w.Arguments(map["title"=>value],map["count"=>n],map["title"=>false]);
+        test.expect(is_err(w.reply(api,"issue",201,bad_reply)),"field in two reply maps");
         for bad in ["0" + value, "-" + value, "+" + value, value + "e0", value + ".0", "\"" + value + "\"",
             "18446744073709551616" + value, value + ",\"\\u0063ount\":" + value] {
             let body = "{\"title\":\"hey\",\"count\":" + bad + "}";
@@ -436,9 +452,11 @@ fn test_webapp_json_limits() -> result<unit> {
         test.expect(is_err(w.reply(ready, "write", 200, invalid)), "escaped reply bytes");
         let status = 200 + n % 400;
         let variant = w.Response(status, "Empty", [], 0);
-        let one = w.responses(api, "write", [variant])?;
+        let target = w.Route("write","PATCH","/status/"+int_text(n));
+        let service = w.service([w.Endpoint(target,[value],16)])?;
+        let one = w.responses(service, "write", [variant])?;
         test.equal(w.reply(one, "write", status, args)?, w.Reply(status, "", ""));
-        test.expect(is_err(w.responses(api, "write", [variant, variant])), "repeated status");
+        test.expect(is_err(w.responses(service, "write", [variant, variant])), "repeated status");
         ok(())
     })
 }
@@ -489,13 +507,18 @@ fn test_webapp_documents() -> result<unit> {
     let raw = w.Request("POST","/orders/1","","application/json; charset=utf-8",mixed);
     test.equal(map_get(w.receive(api,raw)?.args.strings,"order"),some(mixed));
     trials(|n| {
+        let service = shipment_api()?;
+        let title = "Shipments "+int_text(n);
+        let rendered = json.parse(w.openapi(service,title,"v1")?)?;
+        test.equal(json.text(option_ok_or(json.pointer(rendered,"/info/title"),"title")?),some(title));
+        test.equal(json.int(option_ok_or(json.pointer(rendered,output+"/maxItems"),"response size")?),some(3));
         let line = ShipmentLine(n,"λ\"🌱",n%2==0);
         let body = json.encode_record(Shipment([line,ShipmentLine(~0,"two",false)]))?;
         let args = w.Arguments(map["order"=>body],map["id"=>n],map["dry"=>true]);
-        let req = w.client(api,"ship",args)?;
+        let req = w.client(service,"ship",args)?;
         test.equal(req.body,body);
         test.equal(req.query,"dry=true");
-        let call = w.receive(api,req)?;
+        let call = w.receive(service,req)?;
         test.equal(call.args,args);
         let shipment = json.decode::<Shipment>(option_ok_or(map_get(call.args.strings,"order"),"body")?)?;
         test.equal(shipment.lines[0].code,n);
@@ -503,11 +526,11 @@ fn test_webapp_documents() -> result<unit> {
         let ids = [n,~0];
         let codes = json.encode_record(ids)?;
         let result = w.Arguments(map["codes"=>codes],map<text,int>(),map<text,bool>());
-        let reply = w.reply(api,"ship",201,result)?;
+        let reply = w.reply(service,"ship",201,result)?;
         test.equal(reply,w.Reply(201,"application/json",codes));
-        let answer = w.decode_reply(api,"ship",reply)?;
+        let answer = w.decode_reply(service,"ship",reply)?;
         test.equal(json.decode::<list<int>>(option_ok_or(map_get(answer.strings,"codes"),"codes")?)?,ids);
-        test.equal(w.decode_reply(api,"ship",w.reply(api,"ship",204,w.arguments())?)?,w.arguments());
+        test.equal(w.decode_reply(service,"ship",w.reply(service,"ship",204,w.arguments())?)?,w.arguments());
         ok(())
     })
 }
@@ -550,6 +573,8 @@ fn test_webapp_document_boundaries() -> result<unit> {
         test.expect(is_err(w.reply(api,"ship",201,result)),"bad reply");
         test.expect(is_err(w.decode_reply(api,"ship",w.Reply(201,"application/json",array))),"bad answer");
         let order = "{\"lines\":[{\"label\":\"x\",\"code\":"+value+"}]}";
+        let data = w.Arguments(map["order"=>order],map["id"=>1],map<text,bool>());
+        test.expect(is_err(w.client(api,"ship",data)),"invalid outgoing document");
         test.expect(is_err(w.receive(api,w.Request("POST","/orders/1","","application/json",order))),"bad number");
         ok(())
     })
@@ -601,6 +626,13 @@ fn test_webapp_document_limits() -> result<unit> {
         let body = "["+text_join(elements,",")+"]";
         let fits = w.Document("values",values,text.byte_len(body),count+1);
         w.validate_document(fits,body)?;
+        let key = "k"+int_text(n);
+        let wrapper = w.json_object([w.Member(key,true,values)])?;
+        let nested_body = "{\""+key+"\":"+body+"}";
+        let bytes = text.byte_len(nested_body);
+        w.validate_document(w.Document("wrapped",wrapper,bytes,count+2),nested_body)?;
+        test.expect(is_err(w.validate_document(w.Document("wrapped",wrapper,bytes,count+1),nested_body)),
+            "object not charged to value budget");
         test.expect(is_err(w.validate_document(w.Document("values",values,512,count),body)),"one value short");
         test.expect(is_err(w.validate_document(fits," "+body)),"one byte over");
         ok(())
@@ -655,6 +687,19 @@ fn test_webapp_document_declarations() -> result<unit> {
     for i in 0..8 { group = w.request_document(group,"r"+int_text(i),w.Document("request",full,1024,128))?; }
     test.expect(is_err(w.request_document(group,"r8",doc)),"aggregate service schema limit");
     trials(|n| {
+        // The declaration and wire value agree at both ends of the
+        // unsigned range. A second attachment cannot replace it.
+        let item = w.json_scalar(w.Format::Unsigned,n,n)?;
+        let object = w.json_object([w.Member("value",true,item)])?;
+        let list_shape = w.json_array(object,1,1)?;
+        let raw = "[{\"value\":"+int_text(n)+"}]";
+        let reply_doc = w.Document("row",list_shape,text.byte_len(raw),3);
+        let service = w.response_document(outputs,"tag",201,reply_doc)?;
+        let values = w.Arguments(map["row"=>raw],map<text,int>(),map<text,bool>());
+        let reply = w.reply(service,"tag",201,values)?;
+        test.equal(reply,w.Reply(201,"application/json",raw));
+        test.equal(w.decode_reply(service,"tag",reply)?,values);
+        test.expect(is_err(w.response_document(service,"tag",201,reply_doc)),"second response document");
         let size = n%1048573+4;
         let d = w.Document("body",flag,size,1);
         let attached = w.request_document(outputs,"tag",d)?;

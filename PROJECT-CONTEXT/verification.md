@@ -1246,7 +1246,11 @@ Run `python3 tools/contracts.py stdlib.webapp_service --stage 2 --seed 1441137 -
 directions. Keep the 8,192-byte query in input zero. Check raw and
 encoded number signs on all draws. `test_webapp_service_declarations`
 uses the same path across methods and counts UTF-8 bytes before
-escaping an OpenAPI title or version.
+escaping an OpenAPI title or version. Build the request and response
+schemas during trials in `test_webapp_documents`. Constructing them only
+in setup can pass every assertion while missing the reviewed calls.
+Run `python3 tools/contracts.py stdlib.webapp_service stdlib.http_service --stage 2 --cases 256 --sdk-coverage --timeout 1800 --report build/contracts/service.json`
+and `build/contracts/test-lab --verify-suites stdlib.webapp_service stdlib.http_service build/contracts/service.json`.
 
 Run `python3 tools/contracts.py stdlib.ui_input stdlib.https --stage 2 --seed 1393137 --from-draw 0 --cases 96 --sdk-coverage --timeout 1200`.
 `test_ui_control_edges` constructs the panel inside each trial so both

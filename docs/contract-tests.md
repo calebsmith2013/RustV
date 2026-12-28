@@ -2253,6 +2253,14 @@ buttons over a field near each end of the coordinate range. The shared
 edge belongs to the right button. Disabling a button must leave its
 rectangle inactive even when a field is underneath.
 
+The [service trials](../tests/contracts/stdlib/webapp_service.rv)
+compare generated titles and versions with the OpenAPI output. They
+check content encoding at 8,192 and 8,193 bytes and count each enclosing
+object and array against the document budget. In
+[`test_http_service_documents`](../tests/contracts/stdlib/http_service.rv),
+replay `0` and `1` to send the original and replacement JSON bodies
+over loopback. The reply must reflect the selected body.
+
 In `test_webapp_service_binding`, a number sign in a query value must
 travel as `%23`. The receiver rejects a raw fragment delimiter. Replay
 `0` to check an 8,192-byte query and one extra byte after encoding.
