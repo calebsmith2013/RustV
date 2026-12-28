@@ -2845,6 +2845,153 @@ Clear the whole payload slot and retire the token. Release succeeds
 only after completion. Reuse produces a new sequence. When the counter
 reaches its maximum, drain the table before starting a new epoch.
 
+## Keep files in RAM
+
+Use a fixed workspace for temporary configuration, logs or generated
+files. The [bootable example](../../examples/os/ram_files.rv) publishes a
+new settings file while a reader still has the old one open. This smaller
+routine needs a fresh workspace of 656 bytes and a separate output
+buffer of at least five bytes. A successful run leaves `hello` in the
+output. Discard the temporary workspace when the routine returns.
+
+```rustv
+use native;
+
+export fn scratch(native.Buffer memory, native.Buffer out) -> int {
+    let some(bytes) = native.ram_bytes(2,4,64) else { return 1; };
+    if native.capacity(memory)<bytes || native.capacity(out)<5 ||
+            native.overlaps(native.view(memory),native.view(out)) { return 2; }
+    let state = native.region(memory,0,bytes);
+    let tree = native.view(state);
+    native.fill_u8(state,0,48,0);
+    if !native.ram_init(state,2,4,64,1) { return 3; }
+    let some(root) = native.ram_root(state) else { return 4; };
+    let some(file) = native.ram_create(state,root,b"draft",false) else { return 5; };
+    if !native.ram_write(state,file,0,b"hello!") || !native.ram_resize(state,file,5) { return 6; }
+    if !native.ram_move(state,root,b"draft",root,b"ready") { return 7; }
+    if !native.ram_replace(state,root,b"ready",root,b"note") { return 8; }
+    let some(item) = native.ram_next(tree,root,0,out) else { return 9; };
+    if item!=native.RamEntry(1,4,5,false,false) { return 10; }
+    let some(reader) = native.ram_open(state,root,b"/note") else { return 11; };
+    if !native.ram_close(state,file) || !native.ram_unlink(state,root,b"note") { return 12; }
+    if native.ram_info(tree,reader)!=some(native.RamInfo(5,false,false)) { return 13; }
+    if native.ram_read(tree,reader,0,out)!=some(5) { return 14; }
+    if !native.ram_close(state,reader) || !native.ram_close(state,root) { return 15; }
+    0
+}
+```
+
+Keep the volume private to one owner. Serialize access and pass the
+same region to every operation. A view reflects later edits. Supply
+disjoint buffers for reads, writes, listing and new names. This is
+temporary in-memory state. Never mount untrusted bytes as a file tree.
+
+### `native.ram_bytes`
+
+Plan space for 1 to 4,096 non-root nodes, 1 to 4,096 simultaneous
+handles and 1 to 16,777,216 bytes per file. Directories use one node
+each. Reserve 48 bytes plus 24 per handle, 128 per node including
+the root, and a full file payload per non-root node. A total over
+128 MiB returns `none()`. No operation needs a heap.
+
+### `native.ram_init`
+
+Give new storage a zeroed 48-byte header and choose a nonzero epoch.
+Use distinct epochs for all volumes whose handles might meet. To reuse
+a volume, close every handle and pass a larger epoch with the original
+storage. This clears both old and new extents. A rejected reset leaves
+the original contents intact. Never zero a live header to force a reset.
+
+### `native.ram_root`
+
+Open the permanent root directory. Each successful open consumes one
+handle slot and a fresh ticket. If all slots are occupied, close one.
+If tickets run out, drain the volume and start a new epoch.
+
+### `native.ram_create`
+
+Create and open a single child under a live directory. Set `directory`
+for a new directory. Supply 1 to 88 UTF-8 bytes. Names are case-sensitive
+and cannot be `.` or `..` or contain a slash, backslash, ASCII control
+or DEL. Existing names, invalid input and full tables return `none()`
+without reserving a slot.
+
+### `native.ram_open`
+
+Resolve a path from a live directory. A leading slash starts at the
+root. A final slash requires a directory. Use `.` for the current
+directory and `..` for the parent. Empty paths, repeated slashes and
+attempts to climb above the root fail. The limits are 4,096 bytes and
+64 components, counting dot components.
+
+### `native.ram_info`
+
+Read the latest size, directory flag and link status. A stale or
+closed handle returns `none()`. A file may still be accessible to
+existing handles after removal.
+
+### `native.RamInfo`
+
+A snapshot with byte length `size`, `directory` and `linked`. Directory
+size is always zero. Call `native.ram_info` again after changes.
+
+### `native.ram_next`
+
+Visit immediate children in slot order. Start with cursor zero and
+pass back each returned `next` until `done`. An 88-byte buffer fits any
+name. A short buffer returns `none()` without touching the output.
+Restart at zero after adding, removing or moving a name.
+
+### `native.RamEntry`
+
+Read the first `name_bytes` bytes of the output without a terminator.
+The entry also reports `size`, `directory`, `next` and `done`. An end
+entry carries no name and leaves the output untouched.
+
+### `native.ram_read`
+
+Copy at most the output capacity starting at a byte offset. Expect a
+short count near EOF and `some(0)` at EOF. Offsets beyond EOF, directory
+handles and overlapping storage return `none()`.
+
+### `native.ram_write`
+
+Write the complete input at a byte offset or return `false` without
+modifying the file. A nonempty write beyond EOF fills the gap with
+zeroes. An empty write within capacity leaves the length unchanged.
+
+### `native.ram_resize`
+
+Set file length within its capacity. Growth reads as zeroes. Shrinking
+clears discarded bytes immediately. Directory sizes cannot change.
+
+### `native.ram_move`
+
+Rename one child, optionally changing its parent. Give source and
+destination directory handles and single names. The destination must
+be unused, except that moving an entry onto itself succeeds. A
+directory cannot move inside itself. Open handles follow the move.
+
+### `native.ram_replace`
+
+Publish a prepared regular file under another name. With serialized
+access, a rejected change preserves both names and their contents.
+An existing destination must be a file. Its open readers keep the
+previous contents until the last close. A missing destination also
+works. The operation takes no additional handle or node.
+
+### `native.ram_unlink`
+
+Remove one name. A directory must be empty and closed. An open file
+loses its name immediately. Its bytes remain available through its
+handles until the last close. Another file can take the same name.
+
+### `native.ram_close`
+
+Release one open ticket. Copies of that handle become stale together.
+Independent opens keep their own tickets. Closing the last handle to
+an unlinked file clears the node and payload before reuse.
+
 ## Read a VirtIO block queue
 
 The [x64 file reader](../kernels.md#read-a-virtio-disk) uses a returning callback. The kernel gets no raw pointers. A memory-backed transport can exercise the same split-ring format by providing physical addresses as integers. Read and write multibyte fields in little-endian order on every host. This example stages a read, simulates one device completion, validates it and asks to stop. Use the block transport's DMA fences and notifications on a real device.

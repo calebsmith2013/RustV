@@ -4,8 +4,10 @@
 [the Finch sources](finch.rv) and [project file](finch.rvp) with
 [the browser program](browser.rv) and [its project file](browser.rvp).
 [Device buffers](device_buffers.rv) simulates a late completion and
-out-of-order delivery in a booted kernel. Run `make check-os-standalone`
-to build the command SDK and exercise this example with QEMU.
+out-of-order delivery in a booted kernel. [RAM files](ram_files.rv)
+replaces a settings file while an earlier reader still uses it.
+Run `make check-os-standalone` to build the command SDK and exercise
+both examples with QEMU.
 [Disk survey](disk_survey.rv) and [the boot card](boot_card.rv)
 exercise image handling and startup information. [Pulse](pulse.rv) uses
 [returning timer and keyboard interrupts](../../docs/kernels.md#sleep-between-interrupts)

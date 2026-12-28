@@ -448,6 +448,9 @@ native	Png	-	eq
 native	PngSpace	-	eq
 native	Point	-	eq
 native	Pointer	-	eq
+native	RamEntry	-	eq
+native	RamHandle	-	eq
+native	RamInfo	-	eq
 native	Redirection	-	eq
 native	RegisterAccess	-	eq
 native	SerialEvent	-	eq

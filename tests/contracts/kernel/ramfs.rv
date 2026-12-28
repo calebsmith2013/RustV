@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Compare a guarded volume with a byte-for-byte copy after failed edits.
+fn ram_unchanged(native.View live, native.Buffer copy, int size) -> bool {
+    native.equal(live,native.slice(native.view(copy),0,size))
+}
+
+// An unlinked file and its replacement can coexist. Each successful open
+// has a distinct ticket. The last close scrubs a slot before reallocation.
+export fn test_kernel_ramfs_lifetime(int n, native.View data, native.Buffer out,
+        native.Buffer work, native.Buffer report) -> int {
+    let width = 1+n%256;
+    let some(size) = native.ram_bytes(2,5,width) else { return violation(report,b"layout"); };
+    let state = native.region(out,0,size);
+    let live = native.view(state);
+    native.fill_u8(state,0,size,0);
+    let epoch = 1+(n&0xffff);
+    if !native.ram_init(state,2,5,width,epoch) { return violation(report,b"mount"); }
+    let some(root) = native.ram_root(state) else { return violation(report,b"root"); };
+    let some(first) = native.ram_create(state,root,b"a",false) else { return violation(report,b"create"); };
+    let some(other) = native.ram_open(state,root,b"/a") else { return violation(report,b"reopen"); };
+    if first==other || !native.ram_write(state,first,width-1,b"x") ||
+            !native.ram_unlink(state,root,b"a") || is_some(native.ram_open(state,root,b"a")) ||
+            native.ram_info(live,other)!=some(native.RamInfo(width,false,false)) {
+        return violation(report,b"unlinked open file");
+    }
+    let some(second) = native.ram_create(state,root,b"a",false) else { return violation(report,b"replace"); };
+    if !native.ram_write(state,second,0,b"y") || !native.ram_close(state,first) ||
+            native.ram_close(state,first) || is_some(native.ram_info(live,first)) ||
+            native.ram_read(live,other,width-1,work)!=some(1) || native.u8(native.view(work),0)!=120 ||
+            is_some(native.ram_create(state,root,b"full",false)) {
+        return violation(report,b"independent close");
+    }
+    if !native.ram_close(state,other) || native.ram_write(state,first,0,b"z") {
+        return violation(report,b"stale write");
+    }
+    let some(reused) = native.ram_create(state,root,b"b",false) else { return violation(report,b"reuse"); };
+    if !native.ram_resize(state,reused,width) || native.ram_read(live,reused,0,work)!=some(width) ||
+            native.ram_close(state,other) || native.ram_init(state,2,5,width,epoch+1) {
+        return violation(report,b"reclaimed slot");
+    }
+    for i in 0..width {
+        if native.u8(native.view(work),i)!=0 { return violation(report,b"old payload"); }
+    }
+    if native.ram_read(live,second,0,work)!=some(1) || native.u8(native.view(work),0)!=121 ||
+            !native.ram_close(state,reused) || !native.ram_close(state,second) || !native.ram_close(state,root) ||
+            native.ram_init(state,2,5,width,epoch) || !native.ram_init(state,2,5,width,epoch+1) {
+        return violation(report,b"epoch rule");
+    }
+    let some(next) = native.ram_root(state) else { return violation(report,b"remount"); };
+    if next==root || is_some(native.ram_info(live,root)) || native.ram_close(state,root) ||
+            is_some(native.ram_open(state,next,b"a")) || !guard(out,size) {
+        return violation(report,b"stale epoch");
+    }
+    0
+}
+
+// Rename between live directories, keeping descendant handles attached.
+// Slot traversal returns exact UTF-8 names and a stable end cursor.
+export fn test_kernel_ramfs_paths(int n, native.View data, native.Buffer out,
+        native.Buffer work, native.Buffer report) -> int {
+    let some(size) = native.ram_bytes(6,9,48) else { return violation(report,b"layout"); };
+    let state = native.region(out,0,size);
+    native.fill_u8(state,0,size,0);
+    let live = native.view(state);
+    if !native.ram_init(state,6,9,48,7) { return violation(report,b"mount"); }
+    let some(root) = native.ram_root(state) else { return violation(report,b"root"); };
+    let some(left) = native.ram_create(state,root,b"left",true) else { return violation(report,b"left"); };
+    let some(right) = native.ram_create(state,root,b"right",true) else { return violation(report,b"right"); };
+    let some(child) = native.ram_create(state,left,b"child",true) else { return violation(report,b"child"); };
+    let name = if n%2==0 { b"bird" } else { hex"e69c88" };
+    let some(file) = native.ram_create(state,child,name,false) else { return violation(report,b"file"); };
+    if native.ram_move(state,root,b"left",child,b"loop") ||
+            native.ram_move(state,root,b"left",root,b"right") ||
+            !native.ram_move(state,left,b"child",right,b"nest") ||
+            is_some(native.ram_open(state,left,b"child")) ||
+            is_some(native.ram_open(state,root,b"../right")) ||
+            is_some(native.ram_open(state,left,b"//right")) ||
+            is_some(native.ram_open(state,root,b"right//nest")) ||
+            is_some(native.ram_open(state,file,b".")) || native.ram_unlink(state,root,b"right") {
+        return violation(report,b"bounded traversal");
+    }
+    let some(moved) = native.ram_open(state,child,b".././nest/") else { return violation(report,b"new parent"); };
+    let some(absolute) = native.ram_open(state,left,b"/right/nest") else { return violation(report,b"absolute"); };
+    let some(same) = native.ram_open(state,moved,name) else { return violation(report,b"same child"); };
+    let value = 1+n%48;
+    if !native.ram_resize(state,same,value) || native.ram_info(live,file)!=some(native.RamInfo(value,false,true)) ||
+            is_some(native.ram_next(live,absolute,0,native.region(work,0,native.length(name)-1))) ||
+            native.u8(native.view(work),0)!=0xa5 { return violation(report,b"short list buffer"); }
+    let some(item) = native.ram_next(live,absolute,0,work) else { return violation(report,b"list"); };
+    if item.done || item.directory || item.size!=value || item.name_bytes!=native.length(name) ||
+            !native.equal(native.slice(native.view(work),0,item.name_bytes),name) ||
+            native.ram_next(live,absolute,item.next,work)!=some(native.RamEntry(6,0,0,false,true)) ||
+            is_some(native.ram_next(live,child,~0,work)) { return violation(report,b"cursor"); }
+    if !native.ram_close(state,moved) || !native.ram_close(state,absolute) || !native.ram_close(state,child) ||
+            native.ram_unlink(state,right,b"nest") { return violation(report,b"nonempty directory"); }
+    let some(nest) = native.ram_open(state,right,b"nest") else { return violation(report,b"open nest"); };
+    if !native.ram_move(state,nest,name,left,b"copy") || native.ram_unlink(state,right,b"nest") ||
+            !native.ram_close(state,nest) || !native.ram_unlink(state,right,b"nest") ||
+            is_some(native.ram_open(state,left,b"copy/")) || !guard(out,size) {
+        return violation(report,b"nonempty directory or trailing slash");
+    }
+    0
+}
+
+// Exercise short reads, an unwritten prefix and truncation under changing
+// capacities. A rejected operation must preserve the entire volume.
+export fn test_kernel_ramfs_bounds(int n, native.View data, native.Buffer out,
+        native.Buffer work, native.Buffer report) -> int {
+    let width = 5+_draw(n,3)%507;
+    let some(size) = native.ram_bytes(1,3,width) else { return violation(report,b"bounds"); };
+    let state = native.region(out,0,size);
+    let live = native.view(state);
+    native.fill_u8(state,0,size,0);
+    if !native.ram_init(state,1,3,width,11) { return violation(report,b"init"); }
+    let some(root) = native.ram_root(state) else { return violation(report,b"root"); };
+    let some(file) = native.ram_create(state,root,b"f",false) else { return violation(report,b"file"); };
+    let offset = _draw(n,4)%(width-3);
+    if !native.ram_write(state,file,width,b"") || native.ram_info(live,file)!=some(native.RamInfo(0,false,true)) ||
+            !native.ram_write(state,file,offset,b"abcd") ||
+            native.ram_read(live,file,offset+4,work)!=some(0) ||
+            native.ram_read(live,file,offset+1,native.region(work,0,2))!=some(2) ||
+            !native.equal(native.slice(native.view(work),0,2),b"bc") || !guard(work,2) ||
+            native.ram_read(live,file,0,work)!=some(offset+4) || !guard(work,offset+4) {
+        return violation(report,b"short read");
+    }
+    for i in 0..offset {
+        if native.u8(native.view(work),i)!=0 { return violation(report,b"hole"); }
+    }
+    if !native.equal(native.slice(native.view(work),offset,4),b"abcd") ||
+            !native.copy(work,0,live,0,size) || native.ram_write(state,file,width-1,b"no") ||
+            native.ram_write(state,file,~0,b"") || native.ram_write(state,file,0,native.slice(live,0,1)) ||
+            native.ram_write(state,root,0,b"no") || native.ram_resize(state,file,width+1) ||
+            native.ram_resize(state,root,0) || is_some(native.ram_read(live,file,0,state)) ||
+            is_some(native.ram_read(live,file,offset+5,work)) || is_some(native.ram_read(live,root,0,work)) ||
+            is_some(native.ram_next(live,root,0,state)) || !ram_unchanged(live,work,size) {
+        return violation(report,b"rejected span");
+    }
+    if !native.ram_resize(state,file,offset+2) || !native.ram_resize(state,file,width) ||
+            native.ram_read(live,file,offset,work)!=some(width-offset) ||
+            !native.equal(native.slice(native.view(work),0,2),b"ab") || !guard(out,size) {
+        return violation(report,b"regrowth");
+    }
+    for i in 2..width-offset {
+        if native.u8(native.view(work),i)!=0 { return violation(report,b"residual byte"); }
+    }
+    0
+}
+
+// A full descriptor table or a malformed component must not reserve a
+// node. The byte snapshot also covers counter, generation and name edits.
+export fn test_kernel_ramfs_rejections(int n, native.View data, native.Buffer out,
+        native.Buffer work, native.Buffer report) -> int {
+    let some(size) = native.ram_bytes(2,2,72) else { return violation(report,b"limits"); };
+    let state = native.region(out,0,size);
+    let live = native.view(state);
+    native.fill_u8(state,0,size,0);
+    native.put_u8(state,8+_draw(n,2)%40,1);
+    if !native.copy(work,0,live,0,size) || native.ram_init(state,2,2,72,3) ||
+            !ram_unchanged(live,work,size) { return violation(report,b"dirty header"); }
+    native.fill_u8(state,0,48,0);
+    if is_some(native.ram_bytes(0,1,1)) || is_some(native.ram_bytes(4097,1,1)) ||
+            is_some(native.ram_bytes(1,0,1)) || is_some(native.ram_bytes(1,4097,1)) ||
+            is_some(native.ram_bytes(1,1,0)) || is_some(native.ram_bytes(1,1,16777217)) ||
+            is_some(native.ram_bytes(8,1,16777216)) || is_some(native.ram_bytes(~0,~0,~0)) ||
+            native.ram_init(state,2,2,72,0) || native.ram_init(state,2,2,73,1) ||
+            !native.ram_init(state,2,2,72,3) { return violation(report,b"geometry"); }
+    let some(root) = native.ram_root(state) else { return violation(report,b"root"); };
+    native.fill_u8(work,size,89,65+n%26);
+    let name = native.slice(native.view(work),size,88);
+    if !native.copy(work,0,live,0,size) ||
+            is_some(native.ram_create(state,root,b"",false)) || is_some(native.ram_create(state,root,b".",false)) ||
+            is_some(native.ram_create(state,root,b"..",false)) || is_some(native.ram_create(state,root,b"a/b",true)) ||
+            is_some(native.ram_create(state,root,b"a\\b",false)) ||
+            is_some(native.ram_create(state,root,b"a\0b",false)) ||
+            is_some(native.ram_create(state,root,hex"7f",false)) ||
+            is_some(native.ram_create(state,root,hex"ff",false)) ||
+            is_some(native.ram_create(state,root,native.slice(native.view(work),size,89),false)) ||
+            is_some(native.ram_create(state,root,native.slice(live,0,8),false)) ||
+            !ram_unchanged(live,work,size) { return violation(report,b"bad name"); }
+    let some(file) = native.ram_create(state,root,name,false) else { return violation(report,b"88 bytes"); };
+    if !native.copy(work,0,live,0,size) || is_some(native.ram_open(state,root,name)) ||
+            is_some(native.ram_create(state,root,b"other",false)) || is_some(native.ram_root(state)) ||
+            native.ram_move(state,root,name,root,b"/bad") || native.ram_move(state,root,name,root,native.slice(live,0,1)) ||
+            native.ram_init(state,2,2,72,4) || !ram_unchanged(live,work,size) {
+        return violation(report,b"no room");
+    }
+    if !native.ram_write(state,file,71,b"Z") || !native.ram_close(state,file) ||
+            !native.put_u64(state,40,~0) || !native.copy(work,0,live,0,size) ||
+            is_some(native.ram_open(state,root,name)) || is_some(native.ram_create(state,root,b"overflow",false)) ||
+            !ram_unchanged(live,work,size) || !native.ram_close(state,root) ||
+            !native.ram_init(state,1,1,1,4) || !guard(out,size) {
+        return violation(report,b"counter and reset");
+    }
+    let some(tiny) = native.ram_bytes(1,1,1) else { return violation(report,b"small"); };
+    for i in tiny..size {
+        if native.u8(live,i)!=0 { return violation(report,b"old volume tail"); }
+    }
+    0
+}
+
+// Publishing the staged file must succeed with both tables full. Readers
+// bound to the old file keep their data until the final close.
+export fn test_kernel_ramfs_replace(int n, native.View data, native.Buffer out,
+        native.Buffer work, native.Buffer report) -> int {
+    let width = 3+_draw(n,0)%125;
+    let some(size) = native.ram_bytes(3,4,width) else { return violation(report,b"replace size"); };
+    let state = native.region(out,0,size);
+    let live = native.view(state);
+    native.fill_u8(state,0,size,0);
+    if !native.ram_init(state,3,4,width,1) { return violation(report,b"replace mount"); }
+    let some(root) = native.ram_root(state) else { return violation(report,b"root"); };
+    let some(dir) = native.ram_create(state,root,b"cfg",true) else { return violation(report,b"directory"); };
+    let some(old) = native.ram_create(state,dir,b"f",false) else { return violation(report,b"old"); };
+    let some(newer) = native.ram_create(state,root,b"stage",false) else { return violation(report,b"stage"); };
+    if !native.ram_write(state,old,width-3,b"old") || !native.ram_write(state,newer,0,b"new") ||
+            !native.copy(work,0,live,0,size) || native.ram_replace(state,root,b"stage",root,b"cfg") ||
+            native.ram_replace(state,root,b"cfg",dir,b"f") || native.ram_replace(state,root,b"stage",dir,b"..") ||
+            native.ram_replace(state,root,b"gone",dir,b"f") || native.ram_move(state,root,b"stage",dir,b"f") ||
+            !native.ram_replace(state,dir,b"f",dir,b"f") || !ram_unchanged(live,work,size) {
+        return violation(report,b"refused publication");
+    }
+    if !native.ram_replace(state,root,b"stage",dir,b"f") ||
+            native.ram_info(live,old)!=some(native.RamInfo(width,false,false)) ||
+            native.ram_info(live,newer)!=some(native.RamInfo(3,false,true)) ||
+            native.ram_read(live,old,width-3,work)!=some(3) ||
+            !native.equal(native.slice(native.view(work),0,3),b"old") ||
+            !native.ram_close(state,newer) || is_some(native.ram_open(state,root,b"stage")) {
+        return violation(report,b"reader lifetime");
+    }
+    let some(current) = native.ram_open(state,root,b"/cfg/f") else { return violation(report,b"new name"); };
+    if native.ram_read(live,current,0,work)!=some(3) || !native.equal(native.slice(native.view(work),0,3),b"new") ||
+            !native.ram_close(state,old) || !native.ram_close(state,current) ||
+            !native.ram_replace(state,dir,b"f",root,b"last") {
+        return violation(report,b"publish to empty name");
+    }
+    let some(third) = native.ram_create(state,root,b"third",false) else { return violation(report,b"third"); };
+    if !native.ram_replace(state,root,b"third",root,b"last") ||
+            native.ram_info(live,third)!=some(native.RamInfo(0,false,true)) ||
+            is_none(native.ram_create(state,root,b"spare",false)) || !guard(out,size) {
+        return violation(report,b"reclaim closed target");
+    }
+    0
+}

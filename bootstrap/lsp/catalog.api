@@ -3644,6 +3644,8 @@ call	native.Png	native.Png	int width	int height	int depth	int color	bool interla
 call	native.PngSpace	native.PngSpace	int output	int scratch
 call	native.Point	native.Point	int x	int y
 call	native.Pointer	native.Pointer	int x	int y	int buttons
+call	native.RamEntry	native.RamEntry	int next	int name_bytes	int size	bool directory	bool done
+call	native.RamInfo	native.RamInfo	int size	bool directory	bool linked
 call	native.Redirection	native.Redirection	int selector	int low	int high
 call	native.RegisterAccess	native.RegisterAccess	int address	int width	bool little	bool writing	int value
 call	native.SerialEvent	native.SerialEvent	bool opened	bool more	option<int> data	int errors
@@ -3909,6 +3911,20 @@ call	native.put_u8	bool	native.Buffer output	int offset	int value
 call	native.put_uint	bool	native.Buffer data	int offset	int value	int width	bool little
 call	native.put_utf16	int	native.Buffer output	int offset	int codepoint	bool little
 call	native.put_utf8	int	native.Buffer output	int offset	int codepoint
+call	native.ram_bytes	option<int>	int nodes	int handles	int capacity
+call	native.ram_close	bool	native.Buffer state	native.RamHandle handle
+call	native.ram_create	option<native.RamHandle>	native.Buffer state	native.RamHandle dir	native.View name	bool directory
+call	native.ram_info	option<native.RamInfo>	native.View data	native.RamHandle handle
+call	native.ram_init	bool	native.Buffer state	int nodes	int handles	int capacity	int epoch
+call	native.ram_move	bool	native.Buffer state	native.RamHandle from	native.View name	native.RamHandle to	native.View target
+call	native.ram_next	option<native.RamEntry>	native.View data	native.RamHandle dir	int cursor	native.Buffer name
+call	native.ram_open	option<native.RamHandle>	native.Buffer state	native.RamHandle dir	native.View path
+call	native.ram_read	option<int>	native.View data	native.RamHandle handle	int offset	native.Buffer output
+call	native.ram_replace	bool	native.Buffer state	native.RamHandle from	native.View name	native.RamHandle to	native.View target
+call	native.ram_resize	bool	native.Buffer state	native.RamHandle handle	int size
+call	native.ram_root	option<native.RamHandle>	native.Buffer state
+call	native.ram_unlink	bool	native.Buffer state	native.RamHandle dir	native.View name
+call	native.ram_write	bool	native.Buffer state	native.RamHandle handle	int offset	native.View input
 call	native.read_bits	option<int>	native.View data	int offset	int first	int count	bool lsb_first
 call	native.read_key	option<native.KeyEvent>	native.Buffer keys	native.IoEvent event
 call	native.read_mouse	option<native.MouseEvent>	native.Buffer state	native.IoEvent event

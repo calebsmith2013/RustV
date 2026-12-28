@@ -1,0 +1,406 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A small writable tree entirely in a caller-owned memory region. One
+// owner serializes access. Keep its metadata private to the filesystem.
+use native;
+
+// Copies of a handle share a ticket. Each separate open gets its own ticket.
+copy struct RamHandle(private int epoch, private int slot, private int ticket,
+    private int node, private int birth);
+// A live handle can still identify an unlinked file until its last close.
+copy struct RamInfo(int size, bool directory, bool linked);
+// The output name occupies the first name_bytes of the supplied buffer.
+copy struct RamEntry(int next, int name_bytes, int size, bool directory, bool done);
+// A checked view of the header and the computed base of the payload area.
+copy struct _Ram(int epoch, int nodes, int handles, int capacity, int serial, int data);
+
+// Reserve 48 bytes of header, 24 per open and 128 per node including
+// the root. Only the non-root nodes reserve a fixed file payload.
+fn ram_bytes(int nodes, int handles, int capacity) -> option<int> {
+    if nodes==0 || nodes>4096 || handles==0 || handles>4096 ||
+            capacity==0 || capacity>16777216 { return none(); }
+    let bytes = 48+24*handles+128*(nodes+1)+capacity*nodes;
+    if bytes>134217728 { return none(); }
+    some(bytes)
+}
+
+// Map one node to its metadata. The root occupies node zero and its
+// parent is itself. User paths cannot traverse above that directory.
+fn _ram_at(_Ram fs, int node) -> int { 48+24*fs.handles+128*node }
+
+// Read the bounded layout again before deriving any offsets. The first
+// node is permanent, has generation one and has no name or payload.
+fn _ram_layout(native.View data) -> option<_Ram> {
+    if native.length(data)<48 || !native.equal(native.slice(data,0,8),b"RVRAM001") { return none(); }
+    let epoch = native.u64(data,8);
+    let nodes = native.u64(data,16);
+    let handles = native.u64(data,24);
+    let capacity = native.u64(data,32);
+    let serial = native.u64(data,40);
+    let bytes = ram_bytes(nodes,handles,capacity)?;
+    if epoch==0 || serial==0 || native.length(data)<bytes { return none(); }
+    let fs = _Ram(epoch,nodes,handles,capacity,serial,bytes-capacity*nodes);
+    let at = _ram_at(fs,0);
+    if native.u64(data,at)!=1 || native.u64(data,at+8)!=0 || native.u64(data,at+16)!=2 ||
+            native.u64(data,at+24)!=0 || native.u64(data,at+32)!=0 { return none(); }
+    some(fs)
+}
+
+// Start with a zero header. An existing filesystem must have drained all
+// handles and advance its epoch. Rejected requests leave every byte alone.
+fn ram_init(native.Buffer state, int nodes, int handles, int capacity, int epoch) -> bool {
+    let some(size) = ram_bytes(nodes,handles,capacity) else { return false; };
+    if epoch==0 || size>native.capacity(state) { return false; }
+    let data = native.view(state);
+    let mut clear = size;
+    if native.u64(data,0)==0 {
+        for i in 8..48 { if native.u8(data,i)!=0 { return false; } }
+    } else {
+        let some(old) = _ram_layout(data) else { return false; };
+        if epoch<=old.epoch { return false; }
+        // A smaller replacement still owns the old volume during reset.
+        // Wipe its tail before releasing the unused part to the caller.
+        let end = old.data+old.capacity*old.nodes;
+        if end>clear { clear = end; }
+        for i in 0..old.handles { if native.u64(data,48+24*i)!=0 { return false; } }
+    }
+    native.fill_u8(state,0,clear,0);
+    native.put_u64(state,8,epoch);
+    native.put_u64(state,16,nodes);
+    native.put_u64(state,24,handles);
+    native.put_u64(state,32,capacity);
+    native.put_u64(state,40,1);
+    let root = 48+24*handles;
+    native.put_u64(state,root,1);
+    native.put_u64(state,root+16,2);
+    native.copy(state,0,b"RVRAM001",0,8)
+}
+
+// Names are single, exact UTF-8 components. Reserve dot names for path
+// walking and keep separators, NUL and ASCII controls out of listings.
+fn _ram_name(native.View name) -> bool {
+    let size = native.length(name);
+    if size==0 || size>88 || native.equal(name,b".") || native.equal(name,b"..") ||
+            is_none(native.utf8_count(name)) { return false; }
+    for i in 0..size {
+        let c = native.u8(name,i);
+        if c<32 || c==127 || c==47 || c==92 { return false; }
+    }
+    true
+}
+
+// Kinds are 0 vacant, 1 linked file, 2 directory and 3 unlinked file.
+// Only linked nodes have a usable parent and a name.
+fn _ram_kind(native.View data, _Ram fs, int node) -> option<int> {
+    if node>fs.nodes { return none(); }
+    if node==0 { return some(2); }
+    let at = _ram_at(fs,node);
+    let birth = native.u64(data,at);
+    let parent = native.u64(data,at+8);
+    let kind = native.u64(data,at+16);
+    let size = native.u64(data,at+24);
+    let count = native.u64(data,at+32);
+    if kind==0 {
+        if birth!=0 || parent!=0 || size!=0 || count!=0 { return none(); }
+        return some(0);
+    }
+    if birth<2 || birth>fs.serial || kind>3 || size>fs.capacity { return none(); }
+    if kind==3 {
+        if parent!=0 || count!=0 { return none(); }
+    } else {
+        if parent>fs.nodes || parent==node || native.u64(data,_ram_at(fs,parent)+16)!=2 ||
+                count==0 || count>88 || kind==2 && size!=0 { return none(); }
+    }
+    some(kind)
+}
+
+// Both the handle generation and the generation of its node must match.
+// Checking the generation in stored metadata also detects a reused slot.
+fn _ram_check(native.View data, _Ram fs, RamHandle handle) -> option<RamInfo> {
+    if handle.epoch!=fs.epoch || handle.slot>=fs.handles ||
+            handle.ticket<=1 || handle.ticket>fs.serial { return none(); }
+    let record = 48+24*handle.slot;
+    if native.u64(data,record)!=handle.ticket || native.u64(data,record+8)!=handle.node ||
+            native.u64(data,record+16)!=handle.birth { return none(); }
+    let kind = _ram_kind(data,fs,handle.node)?;
+    let at = _ram_at(fs,handle.node);
+    if kind==0 || native.u64(data,at)!=handle.birth { return none(); }
+    some(RamInfo(native.u64(data,at+24),kind==2,kind!=3))
+}
+
+// Select an empty descriptor before changing the tree. Never wrap a ticket.
+fn _ram_vacant(native.View data, _Ram fs) -> option<int> {
+    if fs.serial==~0 { return none(); }
+    for i in 0..fs.handles {
+        if native.u64(data,48+24*i)==0 { return some(i); }
+    }
+    none()
+}
+
+// Commit one descriptor and advance the ticket exactly once.
+fn _ram_publish(native.Buffer state, _Ram fs, int slot, int node) -> RamHandle {
+    let birth = native.u64(native.view(state),_ram_at(fs,node));
+    let at = 48+24*slot;
+    native.put_u64(state,40,fs.serial+1);
+    native.put_u64(state,at,fs.serial+1);
+    native.put_u64(state,at+8,node);
+    native.put_u64(state,at+16,birth);
+    RamHandle(fs.epoch,slot,fs.serial+1,node,birth)
+}
+
+// Open the root of a mounted RAM filesystem.
+fn ram_root(native.Buffer state) -> option<RamHandle> {
+    let data = native.view(state);
+    let fs = _ram_layout(data)?;
+    let slot = _ram_vacant(data,fs)?;
+    some(_ram_publish(state,fs,slot,0))
+}
+
+// Obtain a fresh size and link status from a live descriptor.
+fn ram_info(native.View data, RamHandle handle) -> option<RamInfo> {
+    let fs = _ram_layout(data)?;
+    _ram_check(data,fs,handle)
+}
+
+// Search only immediate linked children. Zero is reserved for a miss,
+// leaving none available to signal malformed metadata or a bad component.
+fn _ram_child(native.View data, _Ram fs, int parent, native.View name) -> option<int> {
+    if !_ram_name(name) { return none(); }
+    for i in 1..fs.nodes+1 {
+        let kind = _ram_kind(data,fs,i)?;
+        let at = _ram_at(fs,i);
+        if (kind==1 || kind==2) && native.u64(data,at+8)==parent &&
+                native.equal(name,native.slice(data,at+40,native.u64(data,at+32))) {
+            return some(i);
+        }
+    }
+    some(0)
+}
+
+// Resolve a bounded absolute or relative path. A final slash requires
+// a directory. Reject repeated separators and traversal above the root.
+fn _ram_walk(native.View data, _Ram fs, RamHandle dir, native.View path) -> option<int> {
+    let base = _ram_check(data,fs,dir)?;
+    let n = native.length(path);
+    if !base.directory || n==0 || n>4096 { return none(); }
+    let mut node = dir.node;
+    let mut start = 0;
+    if native.u8(path,0)==47 { node = 0; start = 1; }
+    let mut parts = 0;
+    while start<n {
+        if parts>=64 || _ram_kind(data,fs,node)!=some(2) { return none(); }
+        let mut end = start;
+        while end<n && native.u8(path,end)!=47 { end += 1; }
+        let name = native.slice(path,start,end-start);
+        if native.equal(name,b"..") {
+            if node==0 { return none(); }
+            node = native.u64(data,_ram_at(fs,node)+8);
+        } else if !native.equal(name,b".") {
+            node = _ram_child(data,fs,node,name)?;
+            if node==0 { return none(); }
+        }
+        start = end+1;
+        parts += 1;
+    }
+    let kind = _ram_kind(data,fs,node)?;
+    if kind!=2 && (kind!=1 || native.u8(path,n-1)==47) { return none(); }
+    some(node)
+}
+
+// Open an existing file or directory relative to a directory handle.
+fn ram_open(native.Buffer state, RamHandle dir, native.View path) -> option<RamHandle> {
+    let data = native.view(state);
+    let fs = _ram_layout(data)?;
+    let node = _ram_walk(data,fs,dir,path)?;
+    let slot = _ram_vacant(data,fs)?;
+    some(_ram_publish(state,fs,slot,node))
+}
+
+// Create and open one new child. Reserve both tables before touching either.
+fn ram_create(native.Buffer state, RamHandle dir, native.View name, bool directory) -> option<RamHandle> {
+    let data = native.view(state);
+    let fs = _ram_layout(data)?;
+    let parent = _ram_check(data,fs,dir)?;
+    if !parent.directory || native.overlaps(data,name) ||
+            _ram_child(data,fs,dir.node,name)!=some(0) { return none(); }
+    let slot = _ram_vacant(data,fs)?;
+    for i in 1..fs.nodes+1 {
+        let at = _ram_at(fs,i);
+        if native.u64(data,at)==0 {
+            native.put_u64(state,at,fs.serial+1);
+            native.put_u64(state,at+8,dir.node);
+            native.put_u64(state,at+16,if directory { 2 } else { 1 });
+            native.put_u64(state,at+32,native.length(name));
+            native.copy(state,at+40,name,0,native.length(name));
+            return some(_ram_publish(state,fs,slot,i));
+        }
+    }
+    none()
+}
+
+// List one immediate child in slot order. Start at zero. A short output
+// fails without consuming the cursor or changing any output bytes.
+fn ram_next(native.View data, RamHandle dir, int cursor, native.Buffer name) -> option<RamEntry> {
+    let fs = _ram_layout(data)?;
+    let parent = _ram_check(data,fs,dir)?;
+    if !parent.directory || cursor>fs.nodes || native.overlaps(data,native.view(name)) { return none(); }
+    for i in cursor+1..fs.nodes+1 {
+        let kind = _ram_kind(data,fs,i)?;
+        let at = _ram_at(fs,i);
+        if (kind==1 || kind==2) && native.u64(data,at+8)==dir.node {
+            let count = native.u64(data,at+32);
+            let raw = native.slice(data,at+40,count);
+            if native.capacity(name)<count || !_ram_name(raw) { return none(); }
+            native.copy(name,0,raw,0,count);
+            return some(RamEntry(i,count,native.u64(data,at+24),kind==2,false));
+        }
+    }
+    some(RamEntry(fs.nodes,0,0,false,true))
+}
+
+// Test for remaining live references, optionally excluding one open
+// slot. Passing the handle count as skip includes every descriptor.
+fn _ram_busy(native.View data, _Ram fs, int node, int skip) -> bool {
+    for i in 0..fs.handles {
+        let at = 48+24*i;
+        if i!=skip && native.u64(data,at)!=0 && native.u64(data,at+8)==node { return true; }
+    }
+    false
+}
+
+// Clear the complete node and payload before making its slot reusable.
+// The caller has verified a non-root node with no remaining references.
+fn _ram_free(native.Buffer state, _Ram fs, int node) -> bool {
+    native.fill_u8(state,fs.data+(node-1)*fs.capacity,fs.capacity,0);
+    native.fill_u8(state,_ram_at(fs,node),128,0)
+}
+
+// Invalidate one ticket. Closing the last handle to an unlinked file
+// releases its node as well. A second close cannot affect a newer open.
+fn ram_close(native.Buffer state, RamHandle handle) -> bool {
+    let data = native.view(state);
+    let some(fs) = _ram_layout(data) else { return false; };
+    let some(info) = _ram_check(data,fs,handle) else { return false; };
+    if !info.linked && !_ram_busy(data,fs,handle.node,handle.slot) {
+        _ram_free(state,fs,handle.node);
+    }
+    native.fill_u8(state,48+24*handle.slot,24,0)
+}
+
+// Detach a file after all validation. An open file has no parent from now
+// on, so its former directory can be removed while the file is still live.
+fn _ram_detach(native.Buffer state, _Ram fs, int node, bool busy) -> bool {
+    if !busy { return _ram_free(state,fs,node); }
+    let at = _ram_at(fs,node);
+    native.put_u64(state,at+16,3);
+    native.put_u64(state,at+8,0);
+    return native.fill_u8(state,at+32,96,0);
+}
+
+// Remove a name. Empty directories require all their handles to be
+// closed. Open files retain their data until the last descriptor closes.
+fn ram_unlink(native.Buffer state, RamHandle dir, native.View name) -> bool {
+    let data = native.view(state);
+    let some(fs) = _ram_layout(data) else { return false; };
+    let some(parent) = _ram_check(data,fs,dir) else { return false; };
+    if !parent.directory { return false; }
+    let some(node) = _ram_child(data,fs,dir.node,name) else { return false; };
+    if node==0 { return false; }
+    let at = _ram_at(fs,node);
+    let busy = _ram_busy(data,fs,node,fs.handles);
+    if native.u64(data,at+16)==2 {
+        if busy { return false; }
+        for i in 1..fs.nodes+1 {
+            if native.u64(data,_ram_at(fs,i)+8)==node { return false; }
+        }
+    }
+    _ram_detach(state,fs,node,busy)
+}
+
+// Validate both ends and walk the destination's ancestors before editing
+// either node. Replacement is restricted to regular files.
+fn _ram_move(native.Buffer state, RamHandle from, native.View name, RamHandle to,
+        native.View target, bool replace) -> bool {
+    let data = native.view(state);
+    let some(fs) = _ram_layout(data) else { return false; };
+    let some(a) = _ram_check(data,fs,from) else { return false; };
+    let some(b) = _ram_check(data,fs,to) else { return false; };
+    if !a.directory || !b.directory || native.overlaps(data,target) { return false; }
+    let some(node) = _ram_child(data,fs,from.node,name) else { return false; };
+    if node==0 { return false; }
+    if replace && _ram_kind(data,fs,node)!=some(1) { return false; }
+    if from.node==to.node && native.equal(name,target) { return true; }
+    let some(old) = _ram_child(data,fs,to.node,target) else { return false; };
+    if old!=0 && (!replace || _ram_kind(data,fs,old)!=some(1)) { return false; }
+    let mut ancestor = to.node;
+    let mut depth = 0;
+    while ancestor!=0 {
+        if node==ancestor || depth>=fs.nodes || _ram_kind(data,fs,ancestor)!=some(2) { return false; }
+        ancestor = native.u64(data,_ram_at(fs,ancestor)+8);
+        depth += 1;
+    }
+    // All writes now have disjoint and checked ranges. A separate copy of
+    // the old name is unnecessary because the input target cannot alias state.
+    if old!=0 { _ram_detach(state,fs,old,_ram_busy(data,fs,old,fs.handles)); }
+    let at = _ram_at(fs,node);
+    native.put_u64(state,at+8,to.node);
+    native.put_u64(state,at+32,native.length(target));
+    native.fill_u8(state,at+40,88,0);
+    native.copy(state,at+40,target,0,native.length(target))
+}
+
+// Rename a linked file or directory without replacing another entry.
+fn ram_move(native.Buffer state, RamHandle from, native.View name, RamHandle to,
+        native.View target) -> bool {
+    _ram_move(state,from,name,to,target,false)
+}
+
+// Publish a prepared file under its final name in one serialized operation.
+// Readers of a previous version keep their handle until the last close.
+fn ram_replace(native.Buffer state, RamHandle from, native.View name, RamHandle to,
+        native.View target) -> bool {
+    _ram_move(state,from,name,to,target,true)
+}
+
+// Read a short final span or zero bytes at EOF. Reject a destination
+// overlapping the filesystem, including another node's metadata.
+fn ram_read(native.View data, RamHandle handle, int offset, native.Buffer output) -> option<int> {
+    let fs = _ram_layout(data)?;
+    let info = _ram_check(data,fs,handle)?;
+    if info.directory || offset>info.size || native.overlaps(data,native.view(output)) { return none(); }
+    let room = native.capacity(output);
+    let left = info.size-offset;
+    let count = if room<left { room } else { left };
+    let pos = fs.data+(handle.node-1)*fs.capacity+offset;
+    if count>0 && !native.copy(output,0,data,pos,count) { return none(); }
+    some(count)
+}
+
+// Commit a complete span or nothing. A nonempty write past EOF zeroes
+// the gap. An empty span never extends a file.
+fn ram_write(native.Buffer state, RamHandle handle, int offset, native.View input) -> bool {
+    let data = native.view(state);
+    let some(fs) = _ram_layout(data) else { return false; };
+    let some(info) = _ram_check(data,fs,handle) else { return false; };
+    let count = native.length(input);
+    if info.directory || offset>fs.capacity || count>fs.capacity-offset ||
+            native.overlaps(data,input) { return false; }
+    if count==0 { return true; }
+    let start = fs.data+(handle.node-1)*fs.capacity;
+    if offset>info.size { native.fill_u8(state,start+info.size,offset-info.size,0); }
+    native.copy(state,start+offset,input,0,count);
+    if offset+count>info.size { native.put_u64(state,_ram_at(fs,handle.node)+24,offset+count); }
+    true
+}
+
+// Truncation clears removed bytes immediately. Extending a file also
+// zeroes the new span without changing any existing byte below it.
+fn ram_resize(native.Buffer state, RamHandle handle, int size) -> bool {
+    let data = native.view(state);
+    let some(fs) = _ram_layout(data) else { return false; };
+    let some(info) = _ram_check(data,fs,handle) else { return false; };
+    if info.directory || size>fs.capacity { return false; }
+    let start = fs.data+(handle.node-1)*fs.capacity;
+    if size>info.size { native.fill_u8(state,start+info.size,size-info.size,0); }
+    if size<info.size { native.fill_u8(state,start+size,info.size-size,0); }
+    native.put_u64(state,_ram_at(fs,handle.node)+24,size)
+}

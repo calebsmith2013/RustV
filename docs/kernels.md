@@ -594,6 +594,25 @@ On a real device the transport must establish and protect the mapping.
 Wait for the device and synchronize memory before calling
 `native.dma_finish`. A cancelled request can remain in flight.
 
+## Replace a file in RAM
+
+[RAM files](../examples/os/ram_files.rv) builds a temporary directory
+tree after leaving firmware. The kernel creates `/etc/mode`, writes
+`quiet` and opens it for reading. It prepares `/pending` with `verbose`
+and calls [`native.ram_replace`](api/native.md#keep-files-in-ram).
+An existing reader still sees `quiet`. Opening `../etc/mode` from
+`/etc` returns the new contents. Closing the original handle clears
+the unlinked file and releases its storage.
+
+```sh
+build/rustv-os examples/os/ram_files.rv --emulator -o build/ram-files.efi
+```
+
+Run `make check-os-standalone` to exercise this example and the device
+buffers example under QEMU. The file example returns status 31 and
+trace `EK`. It uses the kernel workspace only. Nothing persists on
+the EFI volume after a reboot.
+
 ## Read a VirtIO disk
 
 The [file reader](../examples/os/disk_file.rv) can open the same GPT partition and FAT file over either ATA or a transitional VirtIO block device. Compile the VirtIO entry and attach the EFI volume as a modern-only device so the guest probes just the data disk.

@@ -151,6 +151,22 @@ paths. Physical hardware remains unverified.
 
 Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/initrd.rv` and `python3 tools/contracts.py kernel.initrd --stage 2 --cases 256`. `make check-os` boots `tests/programs/kernel/native_initrd.rv` with a standalone archive and again with checksums, paging and the minimum stack. For interoperability run `cpio -it < build/files.cpio` after the guide commands. To check the other direction, create an uncompressed GNU cpio archive with `-o -H newc` or `-o -H crc` and run `build/inspect --initrd FILE`.
 
+## Writable RAM filesystem
+
+[The volume](../core/native/native_ramfs.rv) reserves handle slots, node
+records and fixed file payloads in one private buffer. The synchronous
+prelude embeds it in `bootstrap/synchronous.rs`. All operations assume
+one owner serializes access. Epoch, ticket and node birth separate
+reused slots. New epochs must also distinguish unrelated volumes. A
+volume is private runtime state, unsuitable for parsing external files.
+Keep the checks for both names ahead of detaching a replacement target.
+
+Run `python3 tools/contracts.py kernel.ramfs --stage 2 --cases 256`
+with `build/rustv-native` or the project importer present to lower the
+test host. Run `make check-os-standalone` for two UEFI boots. The
+[RAM example](../examples/os/ram_files.rv) checks that a reader
+opened before replacement sees its original data.
+
 ## Firmware snapshots
 
 `core/native/native_acpi.rv` reads borrowed ACPI tables. `core/native/native_tables.rv` uses `native.acpi_request` to validate one source and destination at a time. The collector in `examples/os/compile.rv` and the bounded copy loop in `core/uefi/uefi.rv` run after boot services exit and before page setup. The handoff uses the zero-filled 512 KiB reservation immediately before the memory map so that the existing boot header, named archive and page permissions stay compatible. The adapter permits at most 520 calls for two passes over up to 256 entries plus the root reads. A failed root or skipped child is recoverable. Only firmware ranges validated against the final map can be copied. Keep raw addresses out of the RustV pointer API.

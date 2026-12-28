@@ -1323,14 +1323,19 @@ fn boot_filesystem(path sdk, path root, path volume, path target, path log) -> r
     boot(volume,log,true,42,"EPK")
 }
 
-// Run the freestanding simulation after leaving firmware. Only the RustV
-// kernel sees the device registers. QEMU provides the exit port and trace.
+// Run both workspace examples after leaving firmware. The kernels simulate
+// device registers and a file tree. QEMU provides the exit port and trace.
 fn device_checks(path sdk, path esp, path target, path log) -> result<unit> {
     let source = path("examples/os/device_buffers.rv");
     if command(sdk,[source,path("--emulator"),path("-o"),target])?!=0 {
         return err("device buffer compilation failed");
     }
-    boot(esp,log,false,29,"EK")
+    boot(esp,log,false,29,"EK")?;
+    let files = path("examples/os/ram_files.rv");
+    if command(sdk,[files,path("--emulator"),path("-o"),target])?!=0 {
+        return err("RAM filesystem compilation failed");
+    }
+    boot(esp,log,false,31,"EK")
 }
 
 fn main() -> result<unit> {

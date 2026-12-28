@@ -396,6 +396,9 @@ record	native.Png	int width	int height	int depth	int color	bool interlaced	bool 
 record	native.PngSpace	int output	int scratch
 record	native.Point	int x	int y
 record	native.Pointer	int x	int y	int buttons
+record	native.RamEntry	int next	int name_bytes	int size	bool directory	bool done
+record	native.RamHandle
+record	native.RamInfo	int size	bool directory	bool linked
 record	native.Redirection	int selector	int low	int high
 record	native.RegisterAccess	int address	int width	bool little	bool writing	int value
 record	native.SerialEvent	bool opened	bool more	option<int> data	int errors

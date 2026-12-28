@@ -3585,6 +3585,18 @@ Read `int sequence`, `int slot`, `int address`, `int length` and `bool device_wr
 
 Read `bool abandoned`, `bool finished` and `int transferred`. Wait for `finished` even after abandonment.
 
+### `native.RamHandle`
+
+An opaque open ticket for a [RAM filesystem](api/native.md#keep-files-in-ram). Copies share a lifetime. Obtain another independent handle with `native.ram_open`.
+
+### `native.RamInfo`
+
+A snapshot of `int size`, `bool directory` and `bool linked` for an open file or directory. A removed file can remain open.
+
+### `native.RamEntry`
+
+A directory cursor and a name written into caller storage. Read `int next`, `int name_bytes`, `int size`, `bool directory` and `bool done`. Stop before reading the name when `done` is true.
+
 ### `native.VirtioQueue`
 
 Byte offsets `int available`, `int used`, `int header` and `int payload` in a [split queue](api/native.md#read-a-virtio-block-queue). `int bytes` includes the requested payload. Use the layout returned by `native.virtio_queue`.
