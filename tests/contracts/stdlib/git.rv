@@ -3351,3 +3351,64 @@ fn test_git_binary_loose() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_alternate_rows() -> result<unit> {
+    trials(|n| {
+        let tail = encoding.bytes("repo #"+int_text(n));
+        let raw = bytes.join([b"\r\n# absolute\r/a path\r\n\n#x\n../d\r",hex"2fff",b"\n",tail],b"");
+        test.equal(_alternate_rows(raw),some([b"/a path",b"../d",hex"2fff",tail]));
+        test.equal(_alternate_rows(b""),some(list<bytes>()));
+        test.equal(_alternate_rows(b"a\0b"),none::<list<bytes>>());
+        let edge = encoding.bytes(text.repeat("x",4096));
+        test.equal(_alternate_rows(edge),some([edge]));
+        test.equal(_alternate_rows(bytes.concat(edge,b"x")),none::<list<bytes>>());
+        test.equal(_alternate_rows(encoding.bytes(text.repeat("a\n",65))),none::<list<bytes>>());
+        test.equal(_alternate_rows(encoding.bytes(text.repeat("#",65537))),none::<list<bytes>>());
+        ok(())
+    })
+}
+
+fn test_git_alternate_stores() -> result<unit> {
+    trials(|n| {
+        let root = path("origin"+int_text(n));
+        let first = path("first");
+        let second = path("second");
+        let branch = path("branch");
+        let read_links = |dir| {
+            if dir==root { return some(b"/one\n/two\n/one"); }
+            if dir==first { return some(b"../branch\r\n"); }
+            if dir==branch { return some(b"/cycle"); }
+            some(b"")
+        };
+        let resolve_link = |dir,key,relative| {
+            test.equal(relative,key==b"../branch");
+            if key==b"../branch" { test.equal(dir,first); return some(branch); }
+            if key==b"/one" { return some(first); }
+            if key==b"/two" { return some(second); }
+            some(root)
+        };
+        test.equal(_alternate_stores(root,read_links,resolve_link),some([first,branch,second]));
+        test.equal(_alternate_stores(root,|dir| some(b""),resolve_link),some(list<path>()));
+        test.equal(_alternate_stores(root,|dir| none(),resolve_link),none::<list<path>>());
+        test.equal(_alternate_stores(root,read_links,|dir,key,rel| none()),none::<list<path>>());
+        let names = [for i in 0..18 { encoding.bytes(int_text(i)) }];
+        let many = bytes.join(names,b"\n");
+        let resolve_name = |dir,key,rel| {
+            let ok(name) = encoding.text(key) else { return none(); };
+            some(path(name))
+        };
+        test.equal(_alternate_stores(root,|dir| some(if dir==root { many } else { b"" }),resolve_name),
+                   none::<list<path>>());
+        let repeated = encoding.bytes(text.repeat("1\n",33));
+        test.equal(_alternate_stores(root,|dir| some(repeated),resolve_name),none::<list<path>>());
+        let sequence = [for i in 0..7 { path("p"+int_text(i)) }];
+        let steps = |dir| {
+            for i in 0..6 {
+                if sequence[i]==dir { return some(encoding.bytes("p"+int_text(i+1))); }
+            }
+            none()
+        };
+        test.equal(_alternate_stores(sequence[0],steps,resolve_name),some(sequence[1..]));
+        ok(())
+    })
+}

@@ -12,8 +12,8 @@ fn worktree_pointer(PathBuf dir, text file) -> option<Arc<[u8]>> {
     some(Arc::from(raw))
 }
 
-// Keep paths native on Unix. Windows Git stores UTF-8 links on disk.
-fn worktree_parent(PathBuf dir, Arc<[u8]> link) -> option<PathBuf> {
+// Keep Git links and object paths native on Unix. Windows uses UTF-8.
+fn stored_git_path(Arc<[u8]> link) -> option<PathBuf> {
     #[cfg(unix)]
     let name = {
         use std::os::unix::ffi::OsStrExt;
@@ -21,7 +21,12 @@ fn worktree_parent(PathBuf dir, Arc<[u8]> link) -> option<PathBuf> {
     };
     #[cfg(not(unix))]
     let name = std::str::from_utf8(&link).ok()?;
-    dir.join(name).parent().map(Path::to_path_buf)
+    some(PathBuf::from(name))
+}
+
+// Resolve the checkout pointer relative to its registration.
+fn worktree_parent(PathBuf dir, Arc<[u8]> link) -> option<PathBuf> {
+    dir.join(stored_git_path(link)?).parent().map(Path::to_path_buf)
 }
 
 // An absent marker is ordinary. Other filesystem failures must not

@@ -222,12 +222,26 @@ def exercise(app, work):
     git(work, "clone", "-q", "--shared", "--no-checkout", str(objects), str(shared))
     assert (shared / ".git/objects/info/alternates").is_file()
     shared_blob = git(objects, "rev-parse", "HEAD:dir/é 7")
-    for arguments, wanted in ((["size", shared_blob], b"5"),
-                                (["blob", shared_blob], b"706c61696e"),
-                                (["read", tip[:12], "dir/é 7", "5"], b"=plain")):
-        assert subprocess.check_output([app, *arguments], cwd=shared, env=env, timeout=30) == wanted
-    shared_tree = subprocess.check_output([app, "tree", tip], cwd=shared, env=env, timeout=30)
-    assert (shared_blob + " dir/é 7").encode() in shared_tree
+    def check_shared():
+        for arguments, wanted in ((["size", shared_blob], b"5"),
+                                    (["blob", shared_blob], b"706c61696e"),
+                                    (["read", tip[:12], "dir/é 7", "5"], b"=plain")):
+            assert subprocess.check_output([app, *arguments], cwd=shared, env=env, timeout=30) == wanted
+        shared_tree = subprocess.check_output([app, "tree", tip], cwd=shared, env=env, timeout=30)
+        assert (shared_blob + " dir/é 7").encode() in shared_tree
+
+    check_shared()
+    # Resolve links from the containing object directory, including
+    # nested shared stores, a back edge, CRLF and a missing final LF.
+    files = shared / ".git/objects"
+    relay = work / "relay store"
+    (relay / "info").mkdir(parents=True)
+    (relay / "pack").mkdir()
+    back = os.path.relpath(files, relay)
+    source = os.path.relpath(objects / ".git/objects", relay)
+    (relay / "info/alternates").write_bytes(os.fsencode(f"# nested\r\n{back}\r\n{source}"))
+    (files / "info/alternates").write_bytes(os.fsencode(os.path.relpath(relay, files)))
+    check_shared()
 
     # A loose update must win over the same packed name. Removing the
     # override exposes the packed entry and its annotated tag again.

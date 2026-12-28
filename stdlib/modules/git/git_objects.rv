@@ -33,8 +33,8 @@ pub(super) type Object<'r> = Handle<'r, ffi::git_object>;
 pub(super) struct Database<'r> {
     &'r Repository repository,
     std::cell::OnceCell<result<Handle<'r, ffi::git_odb>, Error>> provider,
-    PathBuf objects,
-    std::cell::OnceCell<PackFiles> packs,
+    ObjectStore primary,
+    std::cell::OnceCell<option<list<ObjectStore>>> alternates,
     std::cell::OnceCell<result<rustv::RvMap<text, rustv::rv__RefTarget>, text>> references,
 }
 
@@ -145,7 +145,8 @@ impl Repository {
     pub(super) fn odb(&self) -> Database<'_> {
         Database {
             repository: self, provider: std::cell::OnceCell::new(),
-            objects: self.commondir().join("objects"), packs: std::cell::OnceCell::new(),
+            primary: ObjectStore::new(self.commondir().join("objects"), 16),
+            alternates: std::cell::OnceCell::new(),
             references: std::cell::OnceCell::new(),
         }
     }
@@ -359,8 +360,21 @@ struct PackFiles {
     bool complete,
 }
 
-impl Database<'_> {
-    // Open the first sixteen supported packs once for this operation.
+// One storage directory owns loose buckets and a lazy pack inventory.
+// All directories together share the per-operation limit of 16 packs.
+struct ObjectStore {
+    PathBuf objects,
+    usize capacity,
+    std::cell::OnceCell<PackFiles> packs,
+}
+
+impl ObjectStore {
+    // Leave the pack directory unopened on an ordinary loose-object hit.
+    fn new(PathBuf objects, usize capacity) -> Self {
+        Self { objects, capacity, packs: std::cell::OnceCell::new() }
+    }
+
+    // Remember incomplete inventories for abbreviated queries.
     fn pack_inventory(&self) -> &PackFiles {
         self.packs.get_or_init(|| {
             let mut inventory = PackFiles { files: Vec::new(), complete: true };
@@ -375,7 +389,7 @@ impl Database<'_> {
                 let ok(item) = item else { inventory.complete = false; continue; };
                 let path = item.path();
                 if path.extension().and_then(|v| v.to_str()) != some("idx") { continue; }
-                if len(inventory.files) == 16 { inventory.complete = false; break; }
+                if len(inventory.files) == self.capacity { inventory.complete = false; break; }
                 match Pack::open(&path) {
                     some(pack) => push(inventory.files, pack),
                     none() => inventory.complete = false,
@@ -385,14 +399,50 @@ impl Database<'_> {
         })
     }
 
-    // The file reader does not know objects from alternate databases.
+    // Try the loose bucket first, then this directory's packs.
+    fn object(&self, Oid id) -> option<Stored<'_>> {
+        self.loose(id).or_else(|| self.packed(id))
+    }
+}
+
+impl Database<'_> {
+    // Resolve only explicit absolute paths or links based at the current
+    // object directory. Leave other storage conventions to the provider.
+    fn alternates(&self) -> option<&[ObjectStore]> {
+        self.alternates.get_or_init(|| {
+            if std::env::var_os("GIT_ALTERNATE_OBJECT_DIRECTORIES").is_some() { return none(); }
+            let root = self.primary.objects.canonicalize().ok()?;
+            let paths = rustv::rv__alternate_stores(root, |dir| {
+                let data = ref_file(dir, "info/alternates", 65536).ok()?;
+                some(data.unwrap_or_else(|| Arc::from([])))
+            }, |dir, raw, relative| {
+                let name = stored_git_path(raw)?;
+                if !relative && !name.is_absolute() { return none(); }
+                let path = dir.join(name);
+                if !path.is_dir() { return none(); }
+                path.canonicalize().ok()
+            })?;
+            let mut stores = Vec::new();
+            let mut left = 16 - len(self.primary.pack_inventory().files);
+            for path in paths.into_vec() {
+                let store = ObjectStore::new(path, left);
+                let packs = store.pack_inventory();
+                if !packs.complete { return none(); }
+                left -= len(packs.files);
+                push(stores, store);
+            }
+            some(stores)
+        }).as_deref()
+    }
+
+    // A prefix can be ambiguous across stores. Defer that case.
     // A missing loose bucket is ordinary, any other I/O failure defers.
     fn abbreviation(&self, text dir, Arc<[u8]> low, Arc<[u8]> high) -> option<Arc<[u8]>> {
         if std::env::var_os("GIT_ALTERNATE_OBJECT_DIRECTORIES").is_some()
-            || self.objects.join("info/alternates").try_exists().ok()? { return none(); }
-        let inventory = self.pack_inventory();
+            || self.primary.objects.join("info/alternates").try_exists().ok()? { return none(); }
+        let inventory = self.primary.pack_inventory();
         if !inventory.complete { return none(); }
-        let mut loose = match std::fs::read_dir(self.objects.join(&dir)) {
+        let mut loose = match std::fs::read_dir(self.primary.objects.join(&dir)) {
             ok(entries) => some(entries),
             err(e) if e.kind() == std::io::ErrorKind::NotFound => none(),
             err(_) => return none(),
@@ -406,7 +456,9 @@ impl Database<'_> {
                 |at, size| pack_range(&pack.index, at, size))
         })
     }
+}
 
+impl ObjectStore {
     // Search only headers and tables until a pack contains this ID.
     fn packed(&self, Oid id) -> option<Stored<'_>> {
         let key = Arc::<[u8]>::from(id.as_bytes());
@@ -425,7 +477,7 @@ fn header_prefix(Arc<[u8]> data) -> option<Arc<[u8]>> {
     some(Arc::from(&out[..size as usize]))
 }
 
-impl Database<'_> {
+impl ObjectStore {
     // Return only metadata. Payload consumers always use read_object.
     fn header(&self, Oid id) -> option<(usize, ffi::git_object_t)> {
         let key = Arc::<[u8]>::from(id.as_bytes());
@@ -463,7 +515,7 @@ fn inflate_object(Arc<[u8]> packed, int end, int limit, int capacity)
     some((step.p_end, step.p_written, Arc::from(out), checksum))
 }
 
-impl Database<'_> {
+impl ObjectStore {
     // The Git common directory also owns loose objects for linked worktrees.
     fn loose(&self, Oid id) -> option<Stored<'_>> {
         let (kind, data, offset) = rustv::rv__loose_object(
@@ -496,8 +548,12 @@ impl Database<'_> {
 
     // Read an immutable object from either loose or packed storage.
     pub(super) fn read_object(&self, Oid id) -> result<Stored<'_>, Error> {
-        if let some(value) = self.loose(id) { return ok(value); }
-        if let some(value) = self.packed(id) { return ok(value); }
+        if let some(value) = self.primary.object(id) { return ok(value); }
+        if let some(stores) = self.alternates() {
+            for store in stores {
+                if let some(value) = store.object(id) { return ok(value); }
+            }
+        }
         let fallback = self.provider()?;
         unsafe {
             owned(ffi::git_odb_object_free, |out| ffi::git_odb_read(out, fallback.raw, &id.raw()))
@@ -516,7 +572,12 @@ impl Database<'_> {
 
     // Read the length and type without allocating the object's contents.
     pub(super) fn read_header(&self, Oid id) -> result<(usize, ffi::git_object_t), Error> {
-        if let some(value) = self.header(id) { return ok(value); }
+        if let some(value) = self.primary.header(id) { return ok(value); }
+        if let some(stores) = self.alternates() {
+            for store in stores {
+                if let some(value) = store.header(id) { return ok(value); }
+            }
+        }
         let fallback = self.provider()?;
         let mut size = 0;
         let mut kind = ffi::GIT_OBJECT_INVALID;
