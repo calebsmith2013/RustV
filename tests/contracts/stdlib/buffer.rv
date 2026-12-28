@@ -12,7 +12,27 @@ fn test_buffer_alignment_extremes() -> result<unit> {
         is_ok(b.align(1, 0)) || is_ok(b.align(7, 3)) || is_ok(b.align(~0, 2)) {
         return err("alignment masks or overflow");
     }
-    ok(())
+    trials(|n| {
+        let step = 1 << (draw(n,0)%63);
+        let twice = step*2;
+        let direct = b.align(n,twice);
+        // Alignment to a smaller divisor first cannot change the final
+        // address or make a value above the last multiple representable.
+        match b.align(n,step) {
+            ok(at) {
+                test.equal(b.align(at,step),ok(at));
+                test.equal(b.align(at,twice),direct);
+            }
+            err(why) {
+                test.equal(why,"alignment overflow");
+                test.equal(direct,err(why));
+            }
+        }
+        for bad in [0,step+twice,MAX_INT] {
+            test.equal(b.align(n,bad),err("alignment must be a power of two"));
+        }
+        ok(())
+    })
 }
 
 fn test_buffer_field_limits() -> result<unit> {
@@ -34,7 +54,27 @@ fn test_buffer_field_limits() -> result<unit> {
             if back != some(value) { return err("byte order"); }
         }
     }
-    ok(())
+    trials(|n| {
+        // Sign-extend only the selected field. Truncating its eight-byte
+        // representation at the correct end must give the narrow form.
+        let width = 1+draw(n,0)%8;
+        let mask = MAX_INT>>(64-8*width);
+        let low = n&mask;
+        let signed = math.i64_from_bits(if low>mask/2 { low | ~mask } else { low });
+        let offset = draw(n,1);
+        for little in [true,false] {
+            let wide = b.signed(offset,signed,8,little)?.data;
+            let data = if little { wide[..width] } else { wide[8-width..] };
+            let expected = b.Patch(offset,data);
+            test.equal(b.signed(offset,signed,width,little)?,expected);
+            test.equal(b.uint(offset,low,width,little)?,expected);
+            let enclosed = buf.join([b"[",data,b"]"],b"");
+            let read = if little { encoding.read_uint_le(enclosed,1,width) }
+                       else { encoding.read_uint_be(enclosed,1,width) };
+            test.equal(read,some(low));
+        }
+        ok(())
+    })
 }
 
 fn test_buffer_disjoint_edits() -> result<unit> {
@@ -54,7 +94,24 @@ fn test_buffer_disjoint_edits() -> result<unit> {
         is_ok(b.patch(original, [b.Patch(5, b"!!")])) ||
         is_ok(b.splice(original, ~0, 1, b"")) || is_ok(b.splice(original, 1, ~0, b"")) ||
         is_ok(b.fill(134217729, 0)) || is_ok(b.fill(0, 256)) { return err("invalid edit accepted"); }
-    ok(())
+    trials(|n| {
+        let size = 1+n%63;
+        let block = sample_bytes(n,size);
+        let cut = draw(n,0)%(size+1);
+        let at = 1+draw(n,1)%7;
+        let raw = b.fill(at+size+1,0x5a)?;
+        // Empty patches inside either half must not split or replace it.
+        let edits = [b.Patch(at+cut,block[cut..]),b.Patch(at,block[..cut]),
+                     b.Patch(at+draw(n,2)%size,b""),b.Patch(at+size+1,b"")];
+        let expected = buf.join([raw[..at],block,b"Z"],b"");
+        test.equal(b.patch(raw,edits)?,expected);
+        test.equal(b.build(buf.len(raw),0x5a,edits)?,expected);
+        test.equal(b.splice(raw,at,size,block)?,expected);
+        let shorter = b.splice(expected,at,size,b"")?;
+        test.equal(b.splice(shorter,at,0,block)?,expected);
+        test.equal(raw,b.fill(at+size+1,0x5a)?);
+        ok(())
+    })
 }
 
 fn test_buffer_move_model() -> result<unit> {
@@ -76,7 +133,25 @@ fn test_buffer_move_model() -> result<unit> {
     if is_ok(b.copy_within(data, 0, ~0, 0)) || is_ok(b.copy_within(data, 11, 0, 0)) {
         return err("out-of-range empty move");
     }
-    ok(())
+    trials(|n| {
+        let width = 2+n%31;
+        let shift = 1+draw(n,1)%(width-1);
+        let start = sample_bytes(n,width+shift);
+        let mut current = start;
+        // Alternate both overlapping directions. Every read comes from
+        // the previous snapshot, including after a rejected copy.
+        for pass in 0..4 {
+            let (from,to) = if (pass+n%2)%2==0 { (shift,0) } else { (0,shift) };
+            let before = current;
+            let expected = buf.join([before[..to],before[from..from+width],before[to+width..]],b"");
+            test.equal(b.copy_within(current,to,from,width+1),err("copy outside buffer"));
+            current = b.copy_within(current,to,from,width)?;
+            test.equal(current,expected);
+            test.equal(current[to..to+width],before[from..from+width]);
+        }
+        test.equal(start,sample_bytes(n,width+shift));
+        ok(())
+    })
 }
 
 fn test_buffer_writer_is_persistent() -> result<unit> {
@@ -89,7 +164,29 @@ fn test_buffer_writer_is_persistent() -> result<unit> {
         is_ok(b.writer(134217729)) || is_ok(b.pad(header, 3, 0)) {
         return err("writer capacity or snapshot");
     }
-    ok(())
+    trials(|n| {
+        let head = sample_bytes(n,1+n%16);
+        let width = 1+draw(n,0)%8;
+        let value = draw(n,1) & (MAX_INT>>(64-8*width));
+        let size = buf.len(head)+width;
+        let root = b.append(b.writer(size)?,head)?;
+        let mut branches = list<b.Writer>();
+        for little in [false,true] {
+            let field = b.write_uint(root,value,width,little)?;
+            test.equal(b.position(field),size);
+            test.expect(is_err(b.pad(field,64,0)),"oversized alignment");
+            push(branches,field);
+        }
+        // Resolve both forks only after the second append. Neither may
+        // change the other fork's byte order or the shared header.
+        for i in 0..2 {
+            let tail = option_ok_or(buf.from_octets(buffer_octets(value,width,i==1)),"writer field")?;
+            test.equal(b.finish(branches[i]),buf.concat(head,tail));
+        }
+        test.equal(b.finish(root),head);
+        test.equal(b.position(root),buf.len(head));
+        ok(())
+    })
 }
 
 fn test_buffer_generated_operations() -> result<unit> {
@@ -167,7 +264,21 @@ fn test_buffer_exact_limits() -> result<unit> {
     test.expect(is_err(b.append(complete,b"!")) && is_err(b.pad(complete,limit*2,1)),"writer output limit");
     test.expect(is_err(b.splice(full,limit,0,b"!")),"one extra byte");
     test.expect(is_err(b.build(limit+1,0,[])) && is_err(b.writer(MAX_INT)),"oversized output");
-    ok(())
+    // Reuse the full allocation. Every generated splice would exceed
+    // the output limit by exactly one byte after the removal.
+    trials(|n| {
+        let remove = n%33;
+        let offset = draw(n,0)%(limit-remove+1);
+        let over = limit+1+draw(n,1)%4096;
+        let extra = sample_bytes(n,remove+1);
+        test.equal(b.splice(full,offset,remove,extra),err("invalid splice range or output size"));
+        test.expect(is_err(b.writer(over)) && is_err(b.fill(over,n%256)) &&
+                    is_err(b.build(over,n%256,[])),"oversized allocation");
+        test.equal(b.append(complete,extra),err("writer capacity exhausted"));
+        test.equal(b.position(complete),limit);
+        test.equal(full[draw(n,2)%limit],0xa5);
+        ok(())
+    })
 }
 
 fn test_buffer_patch_sets() -> result<unit> {

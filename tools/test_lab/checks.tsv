@@ -1266,6 +1266,13 @@ Limits	stdlib.numeric	test_numeric_cancelled_terms	numeric.poly_add numeric.poly
 Integrity	stdlib.random	test_random_reproducible	random.below_at random.fractal_noise random.int_at random.noise random.pick random.sample random.shuffled random.tile_noise random.unit_at random.weighted_index	Check repeated draws, permutations, sample prefixes and noise at translated coordinates
 Limits	stdlib.random	test_random_generated_ranges	random.below random.bytes random.hc128 random.int random.int_at random.int_between	Check byte counts, repeated seeded samples and exclusive upper bounds
 Input	stdlib.random	test_random_edited_bounds	random.below_at random.weighted_index random.fractal_noise random.tile_noise random.noise	Compare draws with repeated slots and reject weight overflow, nonfinite coordinates and excessive periods
+Integrity	stdlib.packed	test_packed_schema	packed.parse packed.fields packed.find packed.name packed.size packed.emit packed.read packed.write packed.read_signed packed.write_signed	Write the last signed item beside a one-element flag array and preserve the field and record boundaries
+Input	stdlib.packed	test_packed_reject_declarations	packed.parse	Check the source line and column of overlapping fields and reject truncated layouts
+Integrity	stdlib.packed	test_packed_all_bit_spans	packed.put_bits packed.read_bits	Split stores at an arbitrary bit and compare the two pieces with the full field in both orders
+Limits	stdlib.packed	test_packed_signed_extremes	packed.read_signed packed.write_signed	Check the signed complement and every surrounding bit for widths one to 64
+Integrity	stdlib.packed	test_packed_byte_widths	packed.read packed.write packed.read_signed packed.write_signed	Compare signed and unsigned fields with independently ordered bytes between guard values
+Limits	stdlib.packed	test_packed_nested_records	packed.find packed.write packed.write_signed packed.read packed.read_signed	Locate nested fields from declared record sizes and reject the first absent child
+Input	stdlib.packed	test_packed_invalid_records	packed.parse_all packed.emit_all	Deduplicate equivalent definitions and reject conflicting layouts in either order
 Integrity	stdlib.packed	test_packed_generated_arrays	packed.parse packed.read packed.write	Compare array offsets and field edits against individual bits in the original record
 Integrity	stdlib.packed	test_packed_signed_arrays	packed.fields packed.find packed.name packed.parse packed.put_bits packed.read packed.read_bits packed.read_signed packed.size packed.write packed.write_signed	Compare signed metadata and stored bits with an independent packing loop
 Limits	stdlib.packed	test_packed_shared_octet	packed.parse packed.read packed.write	Update overlapping bytes without altering adjacent fields
@@ -1291,6 +1298,12 @@ Integrity	stdlib.streams	test_stream_cursors_and_pending_bytes	streams.buffer_wr
 Integrity	stdlib.streams	test_stream_file_adapters	streams.read_exact streams.transfer	Compare staged output before and after commit and discard and check handle lifetimes
 Security	stdlib.streams	test_stream_checked_drain	streams.buffer_writer	Check that invalid pending counts and capacities cannot trigger destination writes or flushes
 Limits	stdlib.streams	test_stream_read_limits	streams.from_bytes streams.sink streams.read_exact streams.read_chunk streams.buffer_reader streams.buffer_writer streams.pump streams.contents	Reject bad cursors, excessive reader replies and invalid capacities and accept a 16 MiB request
+Limits	stdlib.buffer	test_buffer_alignment_extremes	buffer.align	Compose two power-of-two alignments and reject invalid boundaries even at the last address
+Integrity	stdlib.buffer	test_buffer_field_limits	buffer.signed buffer.uint	Compare encoded signed and unsigned fields with the correct end of the full signed representation
+Integrity	stdlib.buffer	test_buffer_disjoint_edits	buffer.patch buffer.build buffer.splice	Split one replacement into adjacent patches with empty edits inside and preserve its neighbors
+Integrity	stdlib.buffer	test_buffer_move_model	buffer.copy_within	Alternate overlapping moves in both directions and compare each result to the previous snapshot
+Integrity	stdlib.buffer	test_buffer_writer_is_persistent	buffer.writer buffer.append buffer.pad buffer.finish buffer.position buffer.write_uint	Fork a writer in both byte orders and preserve both branches after a failed pad
+Limits	stdlib.buffer	test_buffer_exact_limits	buffer.fill buffer.build buffer.writer buffer.append buffer.position buffer.splice	Reject a one-byte output overrun after variable-length removal and retain the full writer
 Integrity	stdlib.buffer	test_buffer_generated_operations	buffer.align buffer.append buffer.build buffer.copy_within buffer.fill buffer.finish buffer.pad buffer.patch buffer.position buffer.signed buffer.splice buffer.uint buffer.write_uint buffer.writer	Compare aligned storage, overlapping moves, integer fields and splices with byte lists
 Input	stdlib.buffer	test_buffer_patch_sets	buffer.build buffer.patch buffer.writer	Check disjoint changes and reject invalid fill bytes, excess output and overlapping or out-of-range patches
 Limits	stdlib.buffer	test_buffer_integer_edges	buffer.signed buffer.uint	Check signed and unsigned fields at the edges of the buffer

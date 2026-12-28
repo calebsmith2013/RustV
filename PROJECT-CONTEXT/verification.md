@@ -499,6 +499,12 @@ checks later draws and the inclusive 4,096-attempt reduction budget.
 and edits. Keep the extra byte in each retained prefix, gap and suffix
 when checking the 16 MiB output limit.
 
+Run `python3 tools/contracts.py stdlib.buffer stdlib.packed --stage 2 --from-input 0 --cases 256`.
+Keep the 128 MiB fixture outside the trial loop. In `test_buffer_exact_limits`,
+vary the length removed and insert one extra byte. Preserve the exhaustive
+span checks in `test_packed_all_bit_spans` alongside split field trials.
+For signed complements, use `-1 - value` even at the minimum 64-bit value.
+
 Run `python3 tools/contracts.py stdlib.buffer compiler.reads --seed 401702 --cases 4096`
 and `python3 tests/stages/value_transfers.py`. Buffer tests reach 262,144 chunks
 and 128 MiB, then check the next write. Generated sequences compare each

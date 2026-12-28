@@ -4333,7 +4333,16 @@ The [buffer tests](../tests/contracts/stdlib/buffer.rv) move a patch
 across a 4,096-byte page. They compare every byte after the edit, check
 empty edits at the end and reject a source or destination past it. Both
 byte orders must fit exactly in the remaining space after padding.
-A failed write must preserve the earlier writer.
+A failed write must preserve the earlier writer. The tests also branch
+from one writer into two byte orders, move overlapping ranges in both
+directions and check the maximum output after removing and replacing
+different numbers of bytes.
+
+Run `python3 tools/contracts.py stdlib.buffer stdlib.packed --stage 2 --from-input 0 --cases 256`
+to include every signed field width. Packed record trials compare writes
+to adjoining bit ranges with one write to the full field. They check
+the surrounding bits, signed complements and the error location for
+overlapping fields.
 
 ## Check binary streams
 

@@ -44,7 +44,31 @@ fn test_packed_schema() -> result<unit> {
         is_ok(p.write(schema, input, 0, "missing", 0, 0)) || is_ok(p.read(schema, input, 0, "flags", 1)) {
         return err("dynamic access admitted a bad field, index, sign or offset");
     }
-    ok(())
+    trials(|n| {
+        let slots = 1+n%7;
+        let tail = 3+3*slots;
+        let title = "Window"+int_text(n);
+        let code = f"packed struct {title}({tail+1}) "+"{ u16be device at 0; "+
+                   "msb(0,3) kind at 2; lsb(0,5) code at 2; "+
+                   f"i24le values[{slots}] at 3; u8 flags[1] at {tail};"+" }";
+        let layout = p.parse(code)?;
+        let fields = p.fields(layout);
+        test.equal((p.name(layout),p.size(layout),list_len(fields)),(title,tail+1,5));
+        test.equal(p.find(layout,"values"),some(fields[3]));
+        test.equal((fields[3].count,fields[4].offset),(slots,tail));
+        test.expect(text_contains(p.emit(layout,false),f"array<i64, {slots}> values"),"array length");
+        let data = sample_bytes(n,tail+3);
+        let value = packed_integer(draw(n,1)&0xffffff,24);
+        let changed = p.write_signed(layout,data,1,"values",slots-1,value)?;
+        test.equal(p.read_signed(layout,changed,1,"values",slots-1)?,value);
+        test.equal(changed[..tail-2],data[..tail-2]);
+        test.equal(changed[tail+1..],data[tail+1..]);
+        let last = p.write(layout,changed,1,"flags",0,n%256)?;
+        test.equal(p.read(layout,last,1,"flags",0)?,n%256);
+        test.equal(last[tail+2],data[tail+2]);
+        test.expect(is_err(p.read(layout,last,1,"flags",1)),"accepted a second flag");
+        ok(())
+    })
 }
 
 fn test_packed_reject_declarations() -> result<unit> {
@@ -74,9 +98,23 @@ fn test_packed_reject_declarations() -> result<unit> {
     let spaces = text_join([for _ in 0..4096 { "                " }], "");
     if is_ok(p.parse(valid + spaces)) { return err("source size bound"); }
     if let err(why) = p.parse("packed struct One(3) {\n u8 x at 0;\n u8 y at 0; }") {
-        if text.starts_with(why, "3:2:") && text_contains(why, "overlap") { return ok(()); }
-    }
-    err("no overlap location")
+        test.expect(text.starts_with(why, "3:2:") && text_contains(why, "overlap"),why);
+    } else { return err("no overlap location"); }
+    trials(|n| {
+        let blanks = n%13;
+        let indent = 1+draw(n,0)%15;
+        let padding = text.repeat(" ",indent);
+        let head = "packed struct Range(3) {\n  u8 x at 1;\n"+text.repeat("\n",blanks)+padding;
+        let good = head+"u8 y at 2; }";
+        let bad = head+"u8 y at 1; }";
+        let err(message) = p.parse(bad) else { return err("overlapping fields"); };
+        test.expect(text.starts_with(message,f"{blanks+3}:{indent+1}:") &&
+                    text_contains(message,"overlap"),message);
+        let cut = draw(n,1)%text.byte_len(good);
+        test.expect(is_err(p.parse(good[..cut])),"incomplete layout");
+        test.expect(is_ok(p.parse(good)),"rejected adjacent fields");
+        ok(())
+    })
 }
 
 fn test_packed_all_bit_spans() -> result<unit> {
@@ -111,7 +149,28 @@ fn test_packed_all_bit_spans() -> result<unit> {
         if p.read_bits(seed, pos, first, width, true) != none() ||
             p.put_bits(seed, pos, first, 0, width, false) != none() { return err("invalid bit span"); }
     }
-    ok(())
+    // Splitting a store inside a byte must match one whole store.
+    trials(|n| {
+        let bits = 2+n%63;
+        let low = draw(n,0)%8;
+        let cut = 1+draw(n,1)%(bits-1);
+        let count = 1+(low+bits+7)/8;
+        let original = sample_bytes(n,count);
+        let word = draw(n,2) & (MAX_INT>>(64-bits));
+        let at = 1+(low+cut)/8;
+        let next = (low+cut)%8;
+        for order in [true,false] {
+            let head = if order { word&((1<<cut)-1) } else { word>>(bits-cut) };
+            let tail = if order { word>>cut } else { word&((1<<(bits-cut))-1) };
+            let once = option_ok_or(p.put_bits(original,1,low,word,bits,order),"whole field")?;
+            let back = option_ok_or(p.put_bits(original,at,next,tail,bits-cut,order),"last part")?;
+            test.equal(p.put_bits(back,1,low,head,cut,order),some(once));
+            test.equal(p.read_bits(once,1,low,cut,order),some(head));
+            test.equal(p.read_bits(once,at,next,bits-cut,order),some(tail));
+            test.equal(p.read_bits(once[..count-1],at,next,bits-cut,order),none::<int>());
+        }
+        ok(())
+    })
 }
 
 fn test_packed_signed_extremes() -> result<unit> {
@@ -133,7 +192,28 @@ fn test_packed_signed_extremes() -> result<unit> {
             }
         }
     }
-    ok(())
+    // In a signed field, complementing each bit maps x to -1-x,
+    // including the two endpoints of the 64-bit range.
+    trials(|n| {
+        let bits = 1+n%64;
+        let first = draw(n,0)%8;
+        let little = draw(n,1)%2==0;
+        let tag = if little { "lsb_signed" } else { "msb_signed" };
+        let code = f"{tag}({first},{bits}) span at 1;";
+        let layout = p.parse("packed struct Flip(11) { "+code+" }")?;
+        let original = sample_bytes(n,11);
+        let value = p.read_signed(layout,original,0,"span",0)?;
+        let mut flipped = original;
+        for j in first..first+bits {
+            let bit = if little { j%8 } else { 7-j%8 };
+            flipped[1+j/8] ^= 1<<bit;
+        }
+        let inverse = -1i64-value;
+        test.equal(p.read_signed(layout,flipped,0,"span",0)?,inverse);
+        test.equal(p.write_signed(layout,original,0,"span",0,inverse)?,flipped);
+        test.equal(p.write_signed(layout,flipped,0,"span",0,value)?,original);
+        ok(())
+    })
 }
 
 fn test_packed_byte_widths() -> result<unit> {
@@ -155,7 +235,29 @@ fn test_packed_byte_widths() -> result<unit> {
                 p.read_signed(schema, both, 0, "low", 0)? != low { return err(header); }
         }
     }
-    ok(())
+    trials(|n| {
+        let size = 1+n%8;
+        let bits = 8*size;
+        let data = sample_bytes(draw(n,0),size);
+        let mut word = 0;
+        for i in 0..size { word = (word<<8) | data[i]; }
+        let value = packed_integer(word,bits);
+        for little in [true,false] {
+            let suffix = if size==1 { "" } else if little { "le" } else { "be" };
+            let field = f"u{bits}{suffix} x at 0; i{bits}{suffix} y at {size};";
+            let layout = p.parse(f"packed struct Both({2*size}) "+"{ "+field+" }")?;
+            let wire = option_ok_or(buf.from_octets([for i in 0..size {
+                data[if little { size-1-i } else { i }]
+            }]),"ordered bytes")?;
+            let bytes = buf.join([b"<",wire,wire,b">"],b"");
+            test.equal(p.read(layout,bytes,1,"x",0)?,word);
+            test.equal(p.read_signed(layout,bytes,1,"y",0)?,value);
+            let blank = buf.join([b"<",buffer.fill(2*size,0)?,b">"],b"");
+            let high = p.write(layout,blank,1,"x",0,word)?;
+            test.equal(p.write_signed(layout,high,1,"y",0,value)?,bytes);
+        }
+        ok(())
+    })
 }
 
 fn test_packed_generated_arrays() -> result<unit> {
@@ -359,7 +461,27 @@ fn test_packed_nested_records() -> result<unit> {
             return err("nested generation order");
         }
     }
-    ok(())
+    trials(|n| {
+        // Flatten a two-level path using only the declared record sizes.
+        let outer = n%2;
+        let inner = n/2%2;
+        let index = draw(n,0)%3;
+        let pos = 7+13*outer+1+6*inner;
+        let path = f"pair[{outer}].values[{inner}]";
+        let some(member) = p.find(group[2],path+".delta") else { return err("missing delta"); };
+        test.equal((member.offset,member.count),(pos,3));
+        let raw = sample_bytes(n,36);
+        let value = packed_integer(draw(n,1)%32,5);
+        let gain = draw(n,2)%65536;
+        let low = p.write_signed(group[2],raw,1,path+".delta",index,value)?;
+        let both = p.write(group[2],low,1,path+".gain",0,gain)?;
+        test.equal(p.read_signed(group[0],both,1+pos,"delta",index)?,value);
+        test.equal(p.read(group[0],both,1+pos,"gain",0)?,gain);
+        test.equal(both[..pos+1],raw[..pos+1]);
+        test.equal(both[pos+7..],raw[pos+7..]);
+        test.expect(is_none(p.find(group[2],f"pair[{outer}].values[2].gain")),"aliased next record");
+        ok(())
+    })
 }
 
 fn test_packed_invalid_records() -> result<unit> {
@@ -391,7 +513,25 @@ fn test_packed_invalid_records() -> result<unit> {
     }
     if is_ok(p.parse_all(chain)) || list_len(p.parse_all(independent)?) != 32 ||
         is_ok(p.parse_all(independent + leaf)) { return err("declaration limit"); }
-    ok(())
+    trials(|n| {
+        let name = "Entry"+int_text(n);
+        let bytes = 1+draw(n,1)%32;
+        let header = f"packed struct {name}({bytes}) "+"{ ";
+        let item = header+"u8 value at 0; }";
+        let parent_code = f"packed struct Rows({2*bytes}) "+"{ "+name+" row[2] at 0; }";
+        let group = p.parse_all(item+parent_code)?;
+        let copy = p.parse("// copy\n"+item)?;
+        let conflict = p.parse(header+"i8 value at 0; }")?;
+        for target in [false,true] {
+            let once = p.emit_all(group,target)?;
+            test.equal(p.emit_all([copy,group[1],copy],target)?,once);
+            for pair in [[conflict,group[1]],[group[1],conflict]] {
+                test.equal(p.emit_all(pair,target),err("conflicting layouts for "+name));
+            }
+        }
+        test.expect(is_err(p.parse_all(parent_code+item)),"forward dependency");
+        ok(())
+    })
 }
 
 fn test_packed_nested_offsets() -> result<unit> {
