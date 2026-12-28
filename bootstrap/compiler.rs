@@ -2481,26 +2481,6 @@ mod scanner {
         Arc::unwrap_or_clone(rv_direct_calls(RvList::new(bodies)).0)
     }
 
-    pub(super) fn select_method(known: bool, associated: bool, choices: Vec<super::methods::Candidate>)
-        -> super::methods::Choice
-    {
-        use super::methods::Choice;
-        let choices = RvList::new(choices.into_iter().map(|item| rv_MethodCandidate {
-            p_matches: item.matches,
-            p_contract: item.contract,
-            p_visible: item.visible,
-            p_equivalent: item.equivalent,
-            p_associated: item.associated,
-        }).collect());
-        match rv_select_method(known, associated, choices) {
-            rv_MethodChoice::v_Use(i) => Choice::Use(i as usize),
-            rv_MethodChoice::v_Hidden(i) => Choice::Hidden(i as usize),
-            rv_MethodChoice::v_WrongReceiver(i) => Choice::WrongReceiver(i as usize),
-            rv_MethodChoice::v_Ambiguous => Choice::Ambiguous,
-            rv_MethodChoice::v_Missing => Choice::Missing,
-        }
-    }
-
     pub(super) fn bound_proof(bound: &str, needed: &str) -> super::obligations::Proof {
         use super::obligations::Proof;
         match rv_bound_proof(bound.to_owned(), needed.to_owned()) {

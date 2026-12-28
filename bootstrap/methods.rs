@@ -33,6 +33,7 @@ pub(super) enum Lookup {
     Layout,
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) struct Candidate {
     pub matches: bool,
     pub associated: bool,
@@ -41,6 +42,7 @@ pub(super) struct Candidate {
     pub equivalent: bool,
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) enum Choice {
     Use(usize),
     Hidden(usize),
@@ -48,9 +50,6 @@ pub(super) enum Choice {
     Ambiguous,
     Missing,
 }
-
-#[cfg(rv_scanner)]
-use super::scanner::select_method;
 
 #[cfg(not(rv_scanner))]
 fn select_method(known: bool, associated: bool, choices: Vec<Candidate>) -> Choice {
@@ -92,6 +91,12 @@ pub(super) struct Methods {
     definitions: BTreeSet<String>,
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn key(owner: &str, name: &str) -> String {
+    super::scanner::rv_method_key(owner.into(), name.into())
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn key(owner: &str, name: &str) -> String {
     format!("@{owner}.{name}")
 }
@@ -106,7 +111,7 @@ impl Methods {
     }
 
     pub fn known(&self, name: &str) -> bool {
-        self.declared(self.expand(name)) || self.traits.contains(name)
+        self.declared(&self.expand(name)) || self.traits.contains(name)
     }
 
     pub fn named(&self, name: &str) -> bool {
@@ -132,18 +137,39 @@ impl Methods {
                 let target = key(owner, name);
                 let inherited = key(contract, name);
                 let owners = self.owners.entry(name.clone()).or_default();
-                if !owners.insert(owner.clone()) {
-                    if self.inherited.get(&target).is_some_and(|old| *old != inherited) {
-                        self.ambiguous.insert(target);
+                #[cfg(rv_scanner)]
+                {
+                    use super::scanner::{rv_default_method, rv_DefaultMethod as Default};
+                    let action = rv_default_method(
+                        owner.clone(), contract.clone(), inherited.clone(), owners.insert(owner.clone()),
+                        self.inherited.get(&target).cloned(), contracts.exported.contains(contract),
+                        self.outputs.get(&inherited).cloned(),
+                    );
+                    match action {
+                        Default::v_Keep => (),
+                        Default::v_Conflict => { self.ambiguous.insert(target); }
+                        Default::v_Supply(public, output) => {
+                            if public { self.public.insert(target.clone()); }
+                            if let Some(ty) = output { self.outputs.insert(target.clone(), ty); }
+                            self.inherited.insert(target, inherited);
+                        }
                     }
-                    continue;
                 }
-                if contracts.exported.contains(contract) { self.public.insert(target.clone()); }
-                if let Some(output) = self.outputs.get(&inherited) {
-                    let ty = if output == contract { owner } else { output };
-                    self.outputs.insert(target.clone(), ty.clone());
+                #[cfg(not(rv_scanner))]
+                {
+                    if !owners.insert(owner.clone()) {
+                        if self.inherited.get(&target).is_some_and(|old| *old != inherited) {
+                            self.ambiguous.insert(target);
+                        }
+                        continue;
+                    }
+                    if contracts.exported.contains(contract) { self.public.insert(target.clone()); }
+                    if let Some(output) = self.outputs.get(&inherited) {
+                        let ty = if output == contract { owner } else { output };
+                        self.outputs.insert(target.clone(), ty.clone());
+                    }
+                    self.inherited.insert(target, inherited);
                 }
-                self.inherited.insert(target, inherited);
             }
         }
     }
@@ -226,6 +252,39 @@ impl Methods {
     // A known receiver disambiguates labels even if two methods of the
     // same name take different numbers of arguments. Never guess between
     // incompatible method signatures on an inferred value.
+    #[cfg(rv_scanner)]
+    pub fn resolve(
+        &self, receiver: Option<&str>, name: &str, namespace: &str, lookup: Lookup,
+        equivalent: impl Fn(&str, &str) -> bool,
+    ) -> Result<String> {
+        use super::scanner::{rv_resolve_method, rv_MethodOwner, RvList};
+        let associated = matches!(lookup, Lookup::Associated);
+        let receiver = receiver.map(|ty| self.expand(ty)).filter(|ty| self.known(ty));
+        let owners: Vec<_> = self.owners.get(name).into_iter().flatten().collect();
+        let candidates = owners.iter().map(|&owner| {
+            let target = key(owner, name);
+            rv_MethodOwner {
+                p_name: owner.clone(), p_associated: self.associated.contains(&target),
+                p_contract: self.traits.contains(owner), p_exported: self.public.contains(&target),
+                p_namespace: self.types.get(owner).cloned().unwrap_or_default(),
+                p_ambiguous: self.ambiguous.contains(&target),
+            }
+        }).collect();
+        let signature = |i: u64| self.signature(owners[i as usize], name);
+        rv_resolve_method(
+            receiver.clone(), name.into(), namespace.into(), associated, matches!(lookup, Lookup::Layout),
+            RvList::new(candidates), |a, b| equivalent(&signature(a), &signature(b)), signature,
+            |kind| {
+                let names = self.owners.iter().filter(|(n, types)| {
+                    types.iter().any(|ty| receiver.as_ref().is_none_or(|r| r == ty)
+                        && self.associated.contains(&key(ty, n)) == associated)
+                }).map(|(n, _)| n.as_str());
+                spelling::unknown(&kind, name, names)
+            },
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn resolve(
         &self, receiver: Option<&str>, name: &str, namespace: &str, lookup: Lookup,
         equivalent: impl Fn(&str, &str) -> bool,
@@ -270,6 +329,12 @@ impl Methods {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn expand(&self, name: &str) -> String {
+        super::scanner::rv_expand_receiver(name.into(), self.aliases.len() as u64, |key| self.aliases.get(&key).cloned())
+    }
+
+    #[cfg(not(rv_scanner))]
     fn expand<'a>(&'a self, mut name: &'a str) -> &'a str {
         for _ in 0..self.aliases.len() {
             let Some(next) = self.aliases.get(name) else { break };
@@ -280,6 +345,20 @@ impl Methods {
 
     // Resolve a chain of constructors, calls and projections. Bodies of
     // argument expressions are separate scopes and do not alter the owner.
+    #[cfg(rv_scanner)]
+    pub fn receiver(&self, words: &[String], bindings: &HashMap<String, String>) -> Option<String> {
+        super::scanner::rv_receiver_path(
+            words.len() as u64, |i| words[i as usize].clone(),
+            |first| bindings.get(&first).or_else(|| self.outputs.get(&first)).cloned(),
+            |ty| self.expand(&ty),
+            |owner, field, method| {
+                if method { self.outputs.get(&key(&owner, &field)).cloned() }
+                else { self.fields.get(&owner)?.get(&field).cloned() }
+            },
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn receiver(&self, words: &[String], bindings: &HashMap<String, String>) -> Option<String> {
         let first = words.first()?;
         let mut result = bindings.get(first).or_else(|| self.outputs.get(first))?;

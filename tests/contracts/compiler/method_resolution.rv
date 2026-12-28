@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_receiver_aliases() -> result<unit> {
+    trials(|n| {
+        let name = "T"+int_text(n);
+        test.equal(method_key(name,"read"),"@"+name+".read");
+        let follow = |token: text| if token==name { some("Chain") } else { none::<text>() };
+        test.equal(expand_receiver(name,0,follow),name);
+        test.equal(expand_receiver(name,3,follow),"Chain");
+        test.equal(expand_receiver("A",n%4,|t| some(if t=="A" { "B" } else { "A" })),
+                   if n%2==0 { "A" } else { "B" });
+        ok(())
+    })
+}
+
+fn test_receiver_path() -> result<unit> {
+    trials(|n| {
+        let name = "R"+int_text(n);
+        let select = |words: list<text>| receiver_path(list_len(words),|i| words[i],
+            |t| if t=="x" { some("Alias") } else { none::<text>() },
+            |t| if t=="Alias" { name } else { t },
+            |owner,label,method| {
+                if owner==name && label=="get" && method { return some("Child"); }
+                if owner=="Child" && label=="next" && !method { return some("Alias"); }
+                none::<text>()
+            });
+        test.equal(select([]),none::<text>());
+        test.equal(select(["y"]),none::<text>());
+        test.equal(select(["x","."]),none::<text>());
+        test.equal(select(["x",".","get"]),none::<text>());
+        test.equal(select(["x",".","get",":",":","<","T",">","(",")"]),some("Child"));
+        test.equal(select(["x",")",".","get","(","[","a",".","b","]","{","m",".","n","}",")",".","next"]),some(name));
+        test.equal(select(["x",".","get","(",")",".","next","!"]),some(name));
+        ok(())
+    })
+}
+
+fn test_default_method() -> result<unit> {
+    trials(|n| {
+        let owner = "Record"+int_text(n);
+        for exported in [true,false] {
+            let resolve = |fresh: bool, old: option<text>, result_type: option<text>|
+                default_method(owner,"Readable","@Readable.run",fresh,old,exported,result_type);
+            test.equal(resolve(false,none(),none()),DefaultMethod::Keep);
+            test.equal(resolve(false,some("@Readable.run"),none()),DefaultMethod::Keep);
+            test.equal(resolve(false,some("@Other.run"),none()),DefaultMethod::Conflict);
+            test.equal(resolve(true,none(),some("Readable")),DefaultMethod::Supply(exported,some(owner)));
+            test.equal(resolve(true,none(),some("int")),DefaultMethod::Supply(exported,some("int")));
+            test.equal(resolve(true,none(),none()),DefaultMethod::Supply(exported,none()));
+        }
+        ok(())
+    })
+}
+
+fn test_resolve_method() -> result<unit> {
+    trials(|n| {
+        let name = "go"+int_text(n);
+        let a = MethodOwner("A",false,false,true,"pkg",false);
+        let b = MethodOwner("B",false,false,false,"",false);
+        let c = MethodOwner("C",false,false,false,"pkg",false);
+        let own = MethodOwner("Local",false,false,false,"here",false);
+        let d = MethodOwner("D",true,false,true,"",false);
+        let e = MethodOwner("E",false,false,false,"",true);
+        let t = MethodOwner("T",false,true,true,"",false);
+        let resolve = |r: option<text>, group: list<MethodOwner>, associated: bool, layout: bool, same: bool|
+            resolve_method(r,name,"here",associated,layout,group,|i,j| i<j && same,
+                           |i| method_key(group[i].name,name),|kind| "missing "+kind);
+        test.equal(resolve(none(),[a,b],false,false,true),ok("@A."+name));
+        test.equal(resolve(none(),[d,t,t],false,false,false),ok("@T."+name));
+        test.equal(resolve(none(),[d],false,false,true),err("missing method"));
+        test.equal(resolve(some("B"),[a,b],false,false,false),ok("@B."+name));
+        test.equal(resolve(some("Local"),[own],false,false,true),ok("@Local."+name));
+        test.equal(resolve(some("X"),[a],true,false,true),err("missing associated function"));
+        test.equal(resolve(some("A"),[a],true,false,false),err("method A."+name+" needs a value as its receiver"));
+        test.equal(resolve(some("D"),[d],false,false,false),
+                   err(name+" is an associated function\n  = call `D."+name+"` on the type"));
+        test.equal(resolve(some("C"),[c],false,false,false),
+                   err("C."+name+" is private\n  = add `pub` to its declaration to share it"));
+        test.equal(resolve(none(),[c],false,false,false),
+                   err("C."+name+" is private\n  = add `pub` to its declaration to share it"));
+        let unclear = err::<text,text>("cannot infer the receiver of "+name+", give the value a type annotation");
+        test.equal(resolve(none(),[a,c],false,false,true),unclear);
+        test.equal(resolve(none(),[a,b],false,false,false),unclear);
+        test.equal(resolve(some("E"),[e],false,false,true),
+                   err("ambiguous method "+name+" on E, provided by multiple traits"));
+        test.equal(resolve(none(),[e,c],false,true,true),ok("@E."+name));
+        ok(())
+    })
+}

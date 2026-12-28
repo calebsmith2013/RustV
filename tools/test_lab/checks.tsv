@@ -2593,3 +2593,7 @@ Integrity	compiler.expression_types	test_expression_type	compiler.expression_typ
 Integrity	compiler.field_access	test_field_routes	compiler.field_route compiler.field_label	Route tuple and pending field reads and remove one internal prefix.
 Integrity	compiler.field_access	test_field_access	compiler.field_access	Select the first matching field and keep private or positional labels out of suggestions.
 Integrity	compiler.field_access	test_unavailable_field	compiler.unavailable_field	Report missing fields on parameters and built-in values while leaving host types open.
+Integrity	compiler.method_resolution	test_receiver_aliases	compiler.method_key compiler.expand_receiver	Keep method keys stable and stop alias walks at the declaration count.
+Integrity	compiler.method_resolution	test_receiver_path	compiler.receiver_path	Follow projections while ignoring calls in nested receiver arguments.
+Integrity	compiler.method_resolution	test_default_method	compiler.default_method	Preserve overrides and replace a default return of Self with the receiver.
+Integrity	compiler.method_resolution	test_resolve_method	compiler.resolve_method	Defer visibility checks for layout queries and reject ambiguous or inaccessible calls.

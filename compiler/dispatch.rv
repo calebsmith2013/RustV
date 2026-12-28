@@ -32,3 +32,101 @@ fn select_method(bool known, bool associated, list<MethodCandidate> choices) -> 
     if let some(index) = fallback { return MethodChoice::Use(index); }
     MethodChoice::Missing
 }
+
+struct MethodOwner(text name, bool associated, bool contract, bool exported,
+                   text namespace, bool ambiguous);
+
+// Use a single key format for declarations, overrides and inherited defaults.
+fn method_key(text owner, text name) -> text {
+    "@"+owner+"."+name
+}
+
+// Alias declarations may be cyclic until their own validation runs.
+fn expand_receiver(mut text name, int count, fn(text) -> option<text> alias) -> text {
+    for i in 0..count {
+        let some(next) = alias(name) else { break; };
+        name=next;
+    }
+    name
+}
+
+// Projections in call arguments or index expressions belong to a separate
+// receiver. A qualified generic call has a colon after the method name.
+fn receiver_path(int count, fn(int) -> text word, fn(text) -> option<text> initial,
+                 fn(text) -> text expand, fn(text,text,bool) -> option<text> project) -> option<text> {
+    if count==0 { return none(); }
+    let mut owner = initial(word(0))?;
+    let mut depth = 0;
+    let mut i = 1;
+    while i<count {
+        let token = word(i);
+        i+=1;
+        if token=="(" || token=="[" || token=="{" { depth+=1; continue; }
+        if token==")" || token=="]" || token=="}" {
+            if depth!=0 { depth-=1; }
+            continue;
+        }
+        if token!="." || depth!=0 { continue; }
+        if i>=count { return none(); }
+        let field = word(i);
+        i+=1;
+        let next = if i<count { word(i) } else { "" };
+        owner=project(expand(owner),field,next=="(" || next==":")?;
+    }
+    some(expand(owner))
+}
+
+eq enum DefaultMethod { Keep, Conflict, Supply(bool,option<text>) }
+
+// An explicit method wins over every default. Mark two distinct inherited
+// bodies as ambiguous and replace a default's Self output with its owner.
+fn default_method(text owner, text contract, text inherited, bool fresh, option<text> previous,
+                  bool exported, option<text> output) -> DefaultMethod {
+    if !fresh {
+        if let some(old) = previous && old!=inherited { return DefaultMethod::Conflict; }
+        return DefaultMethod::Keep;
+    }
+    if output==some(contract) { return DefaultMethod::Supply(exported,some(owner)); }
+    DefaultMethod::Supply(exported,output)
+}
+
+// A layout query borrows parameter labels before the receiver is known.
+// Enforce visibility and inherited conflicts when selecting the actual body.
+fn resolve_method(option<text> receiver, text name, text namespace, bool associated, bool layout,
+                  list<MethodOwner> owners, fn(int,int) -> bool equivalent, fn(int) -> text signature,
+                  fn(text) -> text missing) -> result<text> {
+    let mut candidates = list<MethodCandidate>();
+    let mut initial = none::<int>();
+    for i, owner in owners {
+        let contract = !layout && owner.contract;
+        let visible = layout || owner.exported || owner.namespace=="" || owner.namespace==namespace;
+        let mut same = true;
+        if is_none(receiver) && !contract && !owner.associated {
+            if let some(first) = initial { same=equivalent(first,i); }
+            else { initial=some(i); }
+        }
+        push(candidates,MethodCandidate(receiver==some(owner.name),owner.associated,contract,visible,same));
+    }
+    match select_method(is_some(receiver),associated,candidates) {
+        MethodChoice::Use(i) {
+            if !layout && owners[i].ambiguous {
+                return err("ambiguous method "+name+" on "+owners[i].name+", provided by multiple traits");
+            }
+            ok(signature(i))
+        }
+        MethodChoice::Hidden(i) {
+            err(owners[i].name+"."+name+" is private\n  = add `pub` to its declaration to share it")
+        }
+        MethodChoice::WrongReceiver(i) {
+            let target = owners[i].name+"."+name;
+            if associated { return err("method "+target+" needs a value as its receiver"); }
+            err(name+" is an associated function\n  = call `"+target+"` on the type")
+        }
+        MethodChoice::Ambiguous {
+            err("cannot infer the receiver of "+name+", give the value a type annotation")
+        }
+        MethodChoice::Missing {
+            err(missing(if associated { "associated function" } else { "method" }))
+        }
+    }
+}
