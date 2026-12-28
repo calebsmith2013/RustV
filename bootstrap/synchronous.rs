@@ -168,6 +168,8 @@ pub(super) fn native_algorithms(slices: bool, program: &str) -> Result<String> {
         (Path::new("core/native/native_mouse.rv"), include_str!("../core/native/native_mouse.rv")),
         (Path::new("core/native/native_ata.rv"), include_str!("../core/native/native_ata.rv")),
         (Path::new("core/native/native_virtio.rv"), include_str!("../core/native/native_virtio.rv")),
+        (Path::new("core/native/native_dma.rv"), include_str!("../core/native/native_dma.rv")),
+        (Path::new("core/native/native_registers.rv"), include_str!("../core/native/native_registers.rv")),
         (Path::new("core/native/native_io.rv"), include_str!("../core/native/native_io.rv")),
         (Path::new("core/native/native_blocks.rv"), include_str!("../core/native/native_blocks.rv")),
         (Path::new("core/uefi/disk_tables.rv"), include_str!("../core/uefi/disk_tables.rv")),

@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Driver-owned metadata stays outside the device window. Serialize access
+// to this table. The transport provides the physical mapping, cache
+// maintenance, ordering fences and evidence that the device has stopped.
+use native;
+
+copy struct DmaPlan(int base, int slots, int stride, int bytes, int state_bytes,
+    private int alignment, private int boundary, private int address_bits);
+copy struct DmaTransfer(private int epoch, private int sequence, private int slot,
+    private int address, private int length, private bool device_writes);
+copy struct DmaRequest(int sequence, int slot, int address, int length, bool device_writes);
+copy struct DmaStatus(bool abandoned, bool finished, int transferred);
+
+// Plan equal slots in an already mapped contiguous device address
+// range. A nonzero boundary must divide the range into whole slots.
+// Check the last byte without constructing an unrepresentable end address.
+fn dma_plan(int base, int slots, int stride, int alignment, int boundary, int address_bits) -> option<DmaPlan> {
+    if slots==0 || slots>65536 || stride==0 || stride>0xffffffff ||
+        address_bits==0 || address_bits>64 || alignment==0 || (alignment&(alignment-1))!=0 ||
+        base%alignment!=0 || stride%alignment!=0 { return none(); }
+    if boundary!=0 && ((boundary&(boundary-1))!=0 || boundary%stride!=0 || base%stride!=0) {
+        return none();
+    }
+    let bytes = slots*stride;
+    let limit = ~0 >> (64-address_bits);
+    if base>limit || bytes-1>limit-base { return none(); }
+    some(DmaPlan(base,slots,stride,bytes,72+32*slots,alignment,boundary,address_bits))
+}
+
+// Recompute the checked geometry from the driver header before using a
+// slot index. The table uses native byte order and never reaches the bus.
+fn _dma_table(native.View table) -> option<DmaPlan> {
+    if native.length(table)<72 || !native.equal(native.slice(table,0,8),b"RVDMA001") ||
+        native.u64(table,8)==0 { return none(); }
+    let plan = dma_plan(native.u64(table,16),native.u64(table,24),native.u64(table,32),
+        native.u64(table,40),native.u64(table,48),native.u64(table,56))?;
+    if native.length(table)<plan.state_bytes { return none(); }
+    some(plan)
+}
+
+// Free slots have no ticket, length, state bits or reported byte count.
+fn _dma_free(native.View table, int at) -> bool {
+    native.u64(table,at)==0 && native.u64(table,at+8)==0 &&
+        native.u64(table,at+16)==0 && native.u64(table,at+24)==0
+}
+
+// Initialize fresh zeroed memory or restart a fully drained table with
+// a strictly newer nonzero epoch. Validate every input before writing.
+fn dma_init(native.Buffer state, DmaPlan plan, int epoch) -> bool {
+    if epoch==0 || native.capacity(state)<plan.state_bytes ||
+        dma_plan(plan.base,plan.slots,plan.stride,plan.alignment,plan.boundary,plan.address_bits)!=some(plan) {
+        return false;
+    }
+    let table = native.view(state);
+    if native.u64(table,0)==0 {
+        for i in 8..plan.state_bytes {
+            if native.u8(table,i)!=0 { return false; }
+        }
+    } else {
+        let some(old) = _dma_table(table) else { return false; };
+        if epoch<=native.u64(table,8) { return false; }
+        for i in 0..old.slots {
+            if !_dma_free(table,72+32*i) { return false; }
+        }
+    }
+    native.fill_u8(state,0,plan.state_bytes,0);
+    native.put_u64(state,8,epoch);
+    native.put_u64(state,16,plan.base);
+    native.put_u64(state,24,plan.slots);
+    native.put_u64(state,32,plan.stride);
+    native.put_u64(state,40,plan.alignment);
+    native.put_u64(state,48,plan.boundary);
+    native.put_u64(state,56,plan.address_bits);
+    native.copy(state,0,b"RVDMA001",0,8)
+}
+
+// A caller supplies the entire mapped pool on every payload operation.
+// A short or aliased window must never update even the first slot.
+fn _dma_storage(native.View table, native.View data, DmaPlan plan) -> bool {
+    native.length(data)>=plan.bytes && !native.overlaps(table,data)
+}
+
+// Reserve a slot only after checking the complete transfer. Clear receive
+// buffers and unused tails so a short write cannot expose an earlier use.
+fn _dma_start(native.Buffer state, native.Buffer storage, int slot, int length,
+    bool writing, native.View source) -> option<DmaTransfer> {
+    let table = native.view(state);
+    let plan = _dma_table(table)?;
+    let data = native.view(storage);
+    let previous = native.u64(table,64);
+    if previous==~0 || slot>=plan.slots || length==0 || length>plan.stride ||
+        !_dma_storage(table,data,plan) || native.overlaps(source,table) ||
+        native.overlaps(source,data) { return none(); }
+    let at = 72+32*slot;
+    if !_dma_free(table,at) { return none(); }
+    let offset = slot*plan.stride;
+    let count = native.length(source);
+    if count!=0 && !native.copy(storage,offset,source,0,count) { return none(); }
+    native.fill_u8(storage,offset+count,plan.stride-count,0);
+    let sequence = previous+1;
+    native.put_u64(state,64,sequence);
+    native.put_u64(state,at,sequence);
+    native.put_u64(state,at+8,length);
+    native.put_u64(state,at+16,if writing { 2 } else { 1 });
+    some(DmaTransfer(native.u64(table,8),sequence,slot,plan.base+offset,length,writing))
+}
+
+// Stage a nonempty message for a device read. Keep the token until the
+// transport reports completion, even when the caller gives up waiting.
+fn dma_send(native.Buffer state, native.Buffer storage, int slot, native.View source) -> option<DmaTransfer> {
+    _dma_start(state,storage,slot,native.length(source),false,source)
+}
+
+// Reserve a clean slot for up to length bytes supplied by the device.
+fn dma_receive(native.Buffer state, native.Buffer storage, int slot, int length) -> option<DmaTransfer> {
+    _dma_start(state,storage,slot,length,true,b"")
+}
+
+// Check every identity field. The two low bits encode direction. Bits
+// 2 and 3 mark abandonment and completion independently.
+fn _dma_match(native.View table, DmaPlan plan, DmaTransfer token) -> bool {
+    if token.epoch!=native.u64(table,8) || token.sequence==0 || token.sequence>native.u64(table,64) ||
+        token.slot>=plan.slots || token.address!=plan.base+token.slot*plan.stride ||
+        token.length==0 || token.length>plan.stride { return false; }
+    let at = 72+32*token.slot;
+    let flags = native.u64(table,at+16);
+    let count = native.u64(table,at+24);
+    let mode = if token.device_writes { 2 } else { 1 };
+    native.u64(table,at)==token.sequence && native.u64(table,at+8)==token.length &&
+        flags<16 && (flags&3)==mode && count<=token.length && ((flags&12)==8 || count==0)
+}
+
+// Obtain the descriptor fields for a live transfer. The transport
+// publishes them once, retaining the original token for completion.
+fn dma_request(native.View table, DmaTransfer token) -> option<DmaRequest> {
+    let plan = _dma_table(table)?;
+    if !_dma_match(table,plan,token) || native.u64(table,88+32*token.slot)>=4 { return none(); }
+    some(DmaRequest(token.sequence,token.slot,token.address,token.length,token.device_writes))
+}
+
+// Inspect state without exposing the storage while the device owns it.
+fn dma_status(native.View table, DmaTransfer token) -> option<DmaStatus> {
+    let plan = _dma_table(table)?;
+    if !_dma_match(table,plan,token) { return none(); }
+    let at = 72+32*token.slot;
+    let flags = native.u64(table,at+16);
+    some(DmaStatus((flags&4)!=0,(flags&8)!=0,native.u64(table,at+24)))
+}
+
+// Stop waiting without releasing a buffer the device may still touch.
+// The transport must eventually confirm completion or quiescence.
+fn dma_abandon(native.Buffer state, DmaTransfer token) -> bool {
+    let table = native.view(state);
+    if !is_some(dma_request(table,token)) { return false; }
+    let flags = 88+32*token.slot;
+    native.put_u64(state,flags,native.u64(table,flags)|4)
+}
+
+// Accept a completion once, after synchronization with the device. A
+// late completion retires the request but never publishes its contents.
+fn dma_finish(native.Buffer state, DmaTransfer token, int transferred) -> bool {
+    let table = native.view(state);
+    let some(status) = dma_status(table,token) else { return false; };
+    if status.finished || transferred>token.length { return false; }
+    let at = 72+32*token.slot;
+    if !status.abandoned { native.put_u64(state,at+24,transferred); }
+    native.put_u64(state,at+16,native.u64(table,at+16)|8)
+}
+
+// Copy just the completed prefix to independent memory. Keep the slot
+// reserved until the caller explicitly releases it, even on a short copy.
+fn dma_copy(native.View table, native.View data, DmaTransfer token, native.Buffer out) -> option<int> {
+    let plan = _dma_table(table)?;
+    let status = dma_status(table,token)?;
+    if !token.device_writes || !status.finished || status.abandoned || !_dma_storage(table,data,plan) ||
+        native.overlaps(native.view(out),table) || native.overlaps(native.view(out),data) ||
+        status.transferred>native.capacity(out) { return none(); }
+    if !native.copy(out,0,data,token.slot*plan.stride,status.transferred) { return none(); }
+    some(status.transferred)
+}
+
+// Wipe a completed slot and retire its ticket. The sequence counter
+// survives release. Exhaustion requires a drained table and a new epoch.
+fn dma_release(native.Buffer state, native.Buffer storage, DmaTransfer token) -> bool {
+    let table = native.view(state);
+    let some(plan) = _dma_table(table) else { return false; };
+    let some(status) = dma_status(table,token) else { return false; };
+    if !status.finished || !_dma_storage(table,native.view(storage),plan) { return false; }
+    native.fill_u8(storage,token.slot*plan.stride,plan.stride,0);
+    native.fill_u8(state,72+32*token.slot,32,0);
+    true
+}

@@ -329,7 +329,12 @@ record	native.BootTables	int address	bool extended	int entries	int captured	int 
 record	native.Canvas	int width	int height	int scale	int left	int top
 record	native.Clock	int bits	int frequency	int count	int nanoseconds
 record	native.Console	int columns	int rows	int scale	int column	int row	int foreground	int background	bool failed
+record	native.DeviceRegister
 record	native.Dispatch	native.WorkId id	int tag	int value	int priority	int events	bool timed_out
+record	native.DmaPlan	int base	int slots	int stride	int bytes	int state_bytes
+record	native.DmaRequest	int sequence	int slot	int address	int length	bool device_writes
+record	native.DmaStatus	bool abandoned	bool finished	int transferred
+record	native.DmaTransfer
 record	native.Ecam	int base	int segment	int first	int last
 record	native.FatEntry	int cluster	int size	int attributes	bool directory	bool done	int next	int name_size	int alias_size	bool long_name
 record	native.FatFile	int size	int cluster	int attributes	int bits	int sector_size	int cluster_size	int offset	int length
@@ -386,6 +391,7 @@ record	native.PngSpace	int output	int scratch
 record	native.Point	int x	int y
 record	native.Pointer	int x	int y	int buttons
 record	native.Redirection	int selector	int low	int high
+record	native.RegisterAccess	int address	int width	bool little	bool writing	int value
 record	native.SerialEvent	bool opened	bool more	option<int> data	int errors
 record	native.SerialReply	native.Writer output	bool more	option<int> status
 record	native.Sprite	int width	int height	int left	int top	int columns	int rows

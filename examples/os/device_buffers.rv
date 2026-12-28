@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Two slots for a simulated device. The numeric bus addresses identify
+// offsets in ordinary RAM. This example never accesses a physical device.
+use native;
+
+// Record a request as the host would, then switch to the device side of
+// the simulated bank to receive the slot address. Each side has its own
+// permitted direction for the doorbell register.
+fn ring(native.Buffer bank, native.DmaRequest request) -> bool {
+    let some(address) = native.device_register(0,8,false,true,true) else { return false; };
+    let some(length) = native.device_register(8,4,false,true,true) else { return false; };
+    let some(doorbell) = native.device_register(12,4,false,true,true) else { return false; };
+    native.register_write(bank,address,request.address) &&
+        native.register_write(bank,length,request.length) &&
+        native.register_write(bank,doorbell,request.slot)
+}
+
+// The simulated peripheral validates the descriptor and writes a short
+// message. Keep the original token until this completion is acknowledged.
+fn deliver(native.View bank, native.Buffer memory, native.DmaPlan pool, native.View message) -> bool {
+    let some(address) = native.device_register(0,8,true,false,true) else { return false; };
+    let some(length) = native.device_register(8,4,true,false,true) else { return false; };
+    let some(doorbell) = native.device_register(12,4,true,false,true) else { return false; };
+    let some(slot) = native.register_read(bank,doorbell) else { return false; };
+    let some(size) = native.register_read(bank,length) else { return false; };
+    if slot>=pool.slots || size>pool.stride || native.length(message)>size { return false; }
+    let offset = slot*pool.stride;
+    if native.register_read(bank,address)!=some(pool.base+offset) { return false; }
+    native.copy(memory,offset,message,0,native.length(message))
+}
+
+// After UEFI handoff, complete slot one before slot zero. A cancelled
+// request keeps exclusive ownership until the late write has stopped.
+// Status 29 identifies this exact success path to the emulator test.
+fn kernel(native.Buffer video, native.View boot, native.Buffer work) -> int {
+    if !is_some(native.boot_info(boot)) || native.capacity(work)<1024 { return 1; }
+    let some(plan) = native.dma_plan(0x8000,2,128,64,4096,32) else { return 2; };
+    let table = native.region(work,0,plan.state_bytes);
+    let memory = native.region(work,256,plan.bytes);
+    let first = native.region(work,512,16);
+    let second = native.region(work,528,16);
+    let result_bytes = native.region(work,544,128);
+    let state = native.view(table);
+    let bytes = native.view(memory);
+    if !native.dma_init(table,plan,1) { return 3; }
+    let some(old) = native.dma_receive(table,memory,0,64) else { return 4; };
+    let some(a) = native.dma_request(state,old) else { return 5; };
+    if !ring(first,a) || !native.dma_abandon(table,old) { return 6; }
+    let some(active) = native.dma_receive(table,memory,1,64) else { return 7; };
+    let some(b) = native.dma_request(state,active) else { return 8; };
+    if !ring(second,b) || !deliver(native.view(second),memory,plan,b"ready") ||
+        !native.dma_finish(table,active,5) || native.dma_copy(state,bytes,active,result_bytes)!=some(5) ||
+        !native.equal(native.slice(native.view(result_bytes),0,5),b"ready") ||
+        !native.dma_release(table,memory,active) { return 9; }
+    if is_some(native.dma_send(table,memory,0,b"early")) ||
+        !deliver(native.view(first),memory,plan,b"late") || !native.dma_finish(table,old,4) ||
+        is_some(native.dma_copy(state,bytes,old,result_bytes)) ||
+        !native.dma_release(table,memory,old) { return 10; }
+    let some(fresh) = native.dma_send(table,memory,0,b"ack") else { return 11; };
+    if native.dma_finish(table,old,3) || !native.dma_finish(table,fresh,3) ||
+        !native.dma_release(table,memory,fresh) || !native.dma_init(table,plan,2) { return 12; }
+    29
+}

@@ -1323,6 +1323,16 @@ fn boot_filesystem(path sdk, path root, path volume, path target, path log) -> r
     boot(volume,log,true,42,"EPK")
 }
 
+// Run the freestanding simulation after leaving firmware. Only the RustV
+// kernel sees the device registers. QEMU provides the exit port and trace.
+fn device_checks(path sdk, path esp, path target, path log) -> result<unit> {
+    let source = path("examples/os/device_buffers.rv");
+    if command(sdk,[source,path("--emulator"),path("-o"),target])?!=0 {
+        return err("device buffer compilation failed");
+    }
+    boot(esp,log,false,29,"EK")
+}
+
 fn main() -> result<unit> {
     let root = fs.temporary_in(path("build"))?;
     let esp = fs.join(root.path, "volume");
@@ -1336,7 +1346,12 @@ fn main() -> result<unit> {
     if args() == [path("--finch")] { return finch_checks(sdk,root.path,esp,target,log); }
     if args() == [path("--interrupt-banks")] { return bank_checks(sdk,root.path,esp,target,log); }
     if args() == [path("--interrupts")] { return interrupt_checks(sdk,root.path,esp,target,log); }
-    if list_len(args()) != 0 { return err("expected --finch, --interrupt-banks, --interrupts or no arguments"); }
+    let input = args();
+    if list_len(input)==2 && input[0]==path("--device-buffers") {
+        return device_checks(input[1],esp,target,log);
+    }
+    if list_len(input) != 0 { return err("expected --finch, --interrupt-banks, --interrupts, --device-buffers COMPILER or no arguments"); }
+    device_checks(sdk,esp,target,log)?;
     let verify = path("tests/programs/kernel/uefi_kernel.rv");
     let emulator = path("--emulator");
     let output = path("-o");

@@ -2672,6 +2672,179 @@ Copy that part into a buffer sized for at least the full byte range. Supply exac
 
 Build a description of a copy from an input offset to an output offset with a byte length. Use `native.block_part` to derive checked offsets for a particular range.
 
+## Check device registers
+
+A register describes an offset, width, byte order and allowed directions.
+Use a byte image for tests and captured state. A real bus driver must
+perform a single hardware operation of the specified width and honor
+the device's ordering rules. The image helpers use ordinary memory.
+
+```rustv
+use native;
+
+export fn check_bank(native.Buffer image) -> int {
+    let some(host) = native.device_register(4,2,false,true,true) else { return 1; };
+    let some(device) = native.device_register(4,2,true,false,true) else { return 2; };
+    let some(write) = native.register_access(host,0x8000,8,true,0x3210) else { return 3; };
+    if write!=native.RegisterAccess(0x8004,2,true,true,0x3210) { return 4; }
+    if !native.register_write(image,host,write.value) { return 5; }
+    if native.register_read(native.view(image),device)!=some(0x3210) { return 6; }
+    0
+}
+```
+
+### `native.device_register`
+
+Give the byte offset, width in bytes, read permission, write permission
+and little-endian flag. Use widths 1, 2, 4 or 8 and an offset divisible
+by that width. At least one direction must be enabled.
+
+### `native.register_access`
+
+Check one operation against a mapped base address and byte length.
+Pass `true` and a value to write, or `false` and zero to read. The
+result describes an operation. It does not touch the device. An unaligned
+base, a wrapping window, an out-of-range field, a disallowed direction
+or a value too large for the field returns `none()`.
+
+### `native.RegisterAccess`
+
+Describe the resolved address, width, byte order, direction and value.
+Use `register_access` for checked offsets.
+
+### `native.register_read`
+
+Decode the field in an ordinary byte image at the configured offset.
+Return `none()` on a short image or a write-only field.
+
+### `native.register_write`
+
+Store only the selected bytes in an ordinary image. A short image,
+a read-only field or a value that would truncate leaves the image unchanged.
+
+## Track device buffers
+
+Direct memory access (DMA) lets a device read or write a buffer while
+the CPU continues working. Keep a private control table and a separate
+pool of mapped slots. Give a transfer's original token to the code
+handling its completion. When a caller stops waiting, the device may
+still write. Release a slot only after confirming that access has stopped.
+
+The [bootable example](../../examples/os/device_buffers.rv) completes two
+requests out of order. This shorter simulation needs a zeroed table of at
+least 136 bytes, a separate 256-byte pool and four bytes of output.
+
+```rustv
+use native;
+
+export fn packet(native.Buffer state, native.Buffer pool, native.Buffer out) -> int {
+    let some(plan) = native.dma_plan(0x8000,2,128,64,4096,32) else { return 1; };
+    if !native.dma_init(state,plan,1) { return 2; }
+    let table = native.view(state);
+    let some(key) = native.dma_receive(state,pool,1,32) else { return 3; };
+    let some(request) = native.dma_request(table,key) else { return 4; };
+    if request!=native.DmaRequest(1,1,0x8080,32,true) { return 5; }
+    if !native.copy(pool,128,b"data",0,4) { return 6; }
+    if !native.dma_finish(state,key,4) { return 7; }
+    if native.dma_copy(table,native.view(pool),key,out)!=some(4) { return 8; }
+    if !native.dma_release(state,pool,key) { return 9; }
+    let some(send) = native.dma_send(state,pool,0,b"ack") else { return 10; };
+    if !native.dma_abandon(state,send) || native.dma_release(state,pool,send) { return 11; }
+    if !native.dma_finish(state,send,3) { return 12; }
+    if native.dma_status(table,send)!=some(native.DmaStatus(true,true,0)) { return 13; }
+    if !native.dma_release(state,pool,send) { return 14; }
+    0
+}
+```
+
+The caller owns the mapping and must supply the same storage throughout
+the pool's lifetime. Keep the control table inaccessible to the device.
+Serialize table operations. Your transport pins and maps memory, handles
+cache synchronization and fences, and checks actual device completions.
+Do not read, overwrite or unmap a slot during a transfer. The model does
+not install an IOMMU mapping or prevent access through other aliases.
+
+### `native.dma_plan`
+
+Specify a device base address, slot count, slot size, alignment, boundary
+and address width in bits. Use 1 to 65,536 slots of 1 to 4,294,967,295
+bytes. Alignment must be a power of two and divide both the base and
+slot size. Use boundary zero to disable the segment check. Otherwise use
+a power of two and require the slot size to divide the boundary and base.
+The last byte must fit the device's address width, from 1 to 64 bits.
+
+Allocate `plan.state_bytes` bytes of private memory and `plan.bytes`
+bytes of device storage. The calculation does not allocate either one.
+
+### `native.dma_init`
+
+Initialize a zeroed control table with a nonzero epoch. Choose a distinct
+epoch for each pool whose tokens might meet. Restart a drained table
+with a strictly larger epoch. A pending or unreleased transfer blocks
+restart. Keep the table intact between operations.
+
+### `native.dma_send`
+
+Copy a nonempty, separate source into an idle slot for a device to read.
+The source must fit one slot. The unused tail is cleared. Keep the returned
+token until release. A short pool, overlapping windows, a busy slot or an
+exhausted sequence returns `none()` before submission.
+
+### `native.dma_receive`
+
+Clear and reserve one idle slot for a device to write. The byte count
+must be positive and fit the slot. Publish only the checked request
+length, even when the slot has extra space.
+
+### `native.dma_request`
+
+Read the descriptor fields of an active request for submission. Publish
+only once. An abandoned, completed or recycled request returns `none()`.
+Retain the opaque token locally instead of reconstructing it from a
+device's reply.
+
+### `native.DmaRequest`
+
+A detached description of a request with sequence, slot, device address,
+byte length and device write permission.
+
+### `native.dma_abandon`
+
+Record a timeout on a pending operation. This blocks reading its eventual
+contents. The slot remains busy until completion and explicit release.
+A repeated timeout returns `false`.
+
+### `native.dma_finish`
+
+After synchronizing with the device, report the transferred byte count
+using the original token. Zero is allowed. An excessive count, stale
+token or repeated completion returns `false`. An abandoned transfer
+finishes with no readable bytes. Never report a completion solely
+because a timer expired.
+
+### `native.dma_status`
+
+Read abandonment, completion and the number of bytes reported for a
+live token. A released or earlier-epoch token returns `none()`.
+
+### `native.DmaStatus`
+
+A snapshot of the two independent flags and a byte count. A completed
+transfer can have zero bytes.
+
+### `native.dma_copy`
+
+Copy just the completed prefix of a successful receive to a separate
+output buffer and return its length. A short or aliased destination,
+an abandoned receive or a send returns `none()` and leaves output
+unchanged. The token remains live so the caller can retry.
+
+### `native.dma_release`
+
+Clear the whole payload slot and retire the token. Release succeeds
+only after completion. Reuse produces a new sequence. When the counter
+reaches its maximum, drain the table before starting a new epoch.
+
 ## Read a VirtIO block queue
 
 The [x64 file reader](../kernels.md#read-a-virtio-disk) uses a returning callback. The kernel gets no raw pointers. A memory-backed transport can exercise the same split-ring format by providing physical addresses as integers. Read and write multibyte fields in little-endian order on every host. This example stages a read, simulates one device completion, validates it and asks to stop. Use the block transport's DMA fences and notifications on a real device.

@@ -258,6 +258,19 @@ fn compile(path compiler, list<path> sources, bool paging, bool acpi, bool seria
     uefi.link(object, "rv_rustv_handoff")
 }
 
+// Keep an explicit path authoritative. Standalone kits install one
+// compiler named rustv. The hosted SDK continues to use its rustv1.
+fn adjacent_compiler(cli.Matches flags) -> result<path> {
+    if let some(selected) = cli.get_path(flags,"compiler") { return ok(selected); }
+    let folder = fs.application_dir()?;
+    let driver = fs.join(folder,"rustv1");
+    if !fs.exists(driver)? && fs.exists(fs.join(folder,"standalone.modules"))? {
+        return ok(fs.join(folder,"rustv"));
+    }
+    ok(driver)
+}
+
+// Validate the requested entry point before building a handoff shim.
 fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
     let custom = cli.has(flags,"fault-handler");
     let interrupts = cli.has(flags,"interrupts");
@@ -297,7 +310,7 @@ fn program(cli.Matches flags, list<path> files) -> result<uefi.Kernel> {
         entry == "rustv_fault" || entry == "rustv_prepare" || entry == "rustv_tables" {
         return err("expected a RustV function name distinct from the generated handoff");
     }
-    let driver = option_unwrap_or(cli.get_path(flags, "compiler"), fs.join(fs.application_dir()?, "rustv1"));
+    let driver = adjacent_compiler(flags)?;
     compile(driver, files, cli.has(flags, "paging"), interrupts || timer || cli.has(flags, "acpi"),
         cli.has(flags, "serial"), cli.has(flags, "ata"), timer, keyboard, mouse, faults, custom, interrupts, io_apic, virtio, entry)
 }
@@ -475,7 +488,7 @@ fn main() -> result<int> {
         cli.range(cli.number("volume-mib", "", "MIB", "FAT32 partition size in MiB, default 64"), 33, 126),
         cli.value("disk-id", "", "GUID", "GPT disk identifier, default random"),
         cli.value("partition-id", "", "GUID", "EFI partition identifier, default random"),
-        cli.file("compiler", "", "PATH", "RustV compiler executable, defaults to the adjacent rustv1"),
+        cli.file("compiler", "", "PATH", "RustV compiler executable, defaults to rustv1 or the standalone rustv beside this command"),
         cli.conflicts(cli.file("resource", "r", "FILE", "Embed a raw resource up to 32 MiB"), ["file"]),
         cli.repeat(cli.value("file", "f", "NAME=PATH", "Add a named boot file, repeat for more files")),
         cli.requires(cli.flag("checksum", "", "Include additive cpio payload checksums"), "file"),

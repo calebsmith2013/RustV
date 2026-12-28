@@ -3465,6 +3465,30 @@ A [byte range](api/native.md#plan-a-byte-range-on-a-block-device) projected onto
 
 One contiguous run of `int length` bytes from byte offset `int input` within a sector to offset `int output` within the result.
 
+### `native.DeviceRegister`
+
+A checked, naturally aligned field. Use [`native.device_register`](api/native.md#check-device-registers) to declare its width, byte order and permissions.
+
+### `native.RegisterAccess`
+
+A resolved operation with `int address`, `int width`, `bool little`, `bool writing` and `int value`. The address is numerical and the width is in bytes.
+
+### `native.DmaPlan`
+
+A checked [pool layout](api/native.md#track-device-buffers). Read `int base`, `int slots`, `int stride`, `int bytes` and `int state_bytes`. Keep the control table separate from device storage.
+
+### `native.DmaTransfer`
+
+An opaque token bound to one slot, sequence and pool epoch. Keep the value returned by `native.dma_send` or `native.dma_receive` until the request has finished and the slot is released.
+
+### `native.DmaRequest`
+
+Read `int sequence`, `int slot`, `int address`, `int length` and `bool device_writes`. The device address comes from the pool layout.
+
+### `native.DmaStatus`
+
+Read `bool abandoned`, `bool finished` and `int transferred`. Wait for `finished` even after abandonment.
+
 ### `native.VirtioQueue`
 
 Byte offsets `int available`, `int used`, `int header` and `int payload` in a [split queue](api/native.md#read-a-virtio-block-queue). `int bytes` includes the requested payload. Use the layout returned by `native.virtio_queue`.

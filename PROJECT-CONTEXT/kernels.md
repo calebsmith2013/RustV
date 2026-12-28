@@ -124,6 +124,27 @@ Run `build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/initrd.
 
 Run `python3 tools/contracts.py kernel.acpi stdlib.uefi --stage 2 --cases 256`. `make check-os` boots `tests/programs/kernel/native_tables.rv` with a named archive under q35 and OVMF on one and four vCPUs. In the debug trace `A` means collection returned, even if no valid snapshot resulted. See [Capture firmware tables](../docs/kernels.md#capture-firmware-tables). The [timer adapter](#timed-callbacks) also uses the captured FADT. Hardware beyond OVMF and processor startup remain unverified.
 
+## Register permissions and device buffers
+
+`core/native/native_registers.rv` checks a register operation before
+accessing a byte image. These helpers are for RAM snapshots. A hardware
+backend must perform width-specific ordered accesses separately.
+`core/native/native_dma.rv` keeps a private 72-byte driver header and 32
+bytes per slot outside the mapped payload. Only the driver may update
+the table. Keep the same mapping, serialize table operations and use
+distinct epochs for pools that share a completion path.
+
+A timeout marks the request abandoned. Only a confirmed completion or
+transport quiescence permits release. Preserve the distinction in the
+two state bits. Never accept a slot number alone as proof of identity.
+`python3 tools/contracts.py kernel.dma kernel.virtio --stage 2 --cases 1024`
+checks both directions, address limits, stale tokens and byte guards.
+
+`make check-os-standalone` uses the command kit's `rustv-os` and adjacent
+`rustv` to boot [the simulated device](../examples/os/device_buffers.rv).
+The standard `make check-os` includes the same QEMU check. Look for status
+29 and trace `EK`. No physical DMA, IOMMU or cache maintenance is tested.
+
 ## PCI configuration
 
 `core/native/native_pci.rv` inspects borrowed snapshots. Validate complete capability chains before returning a match. Bound a record's body by the nearest higher offset in configuration space because a linked list can run backwards. BAR sizes must come from a separate resource description.

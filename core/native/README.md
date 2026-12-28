@@ -67,6 +67,8 @@ Use `use native;` for the host buffer operations in the public guide. The freest
 | Edit a line of input | `native.line_init`, `native.line_step`, `native.line_state` |
 | Prepare a serial callback test | `native.Writer`, `native.SerialEvent`, `native.SerialReply` |
 | Plan a byte range on a block device | `native.block_range`, `native.block_part`, `native.block_copy` |
+| [Check device registers](../../docs/api/native.md#check-device-registers) | `native.device_register`, `native.register_access`, `native.register_write` |
+| [Track device buffers](../../docs/api/native.md#track-device-buffers) | `native.dma_plan`, `native.dma_receive`, `native.dma_finish` |
 | [Read a VirtIO block queue](../../docs/api/native.md#read-a-virtio-block-queue) | `native.virtio_queue`, `native.virtio_submit`, `native.virtio_complete` |
 | Inspect an ATA device | `native.ata_identify`, `native.ata_model`, `native.ata_serial` |
 | Handle an ATA transfer | `native.ata_start`, `native.ata_event`, `native.ata_data` |
@@ -87,11 +89,11 @@ For kernels, start with [native_core.rv](native_core.rv) and the [OS examples](.
 
 ## Source files
 
-[`native_acpi.rv`](native_acpi.rv) [`native_apic.rv`](native_apic.rv) [`native_ata.rv`](native_ata.rv) [`native_atlas.rv`](native_atlas.rv) [`native_blocks.rv`](native_blocks.rv) [`native_boot.rv`](native_boot.rv) [View all sources](.)
+[`native_acpi.rv`](native_acpi.rv) [`native_apic.rv`](native_apic.rv) [`native_ata.rv`](native_ata.rv) [`native_atlas.rv`](native_atlas.rv) [`native_blocks.rv`](native_blocks.rv) [`native_boot.rv`](native_boot.rv) [`native_dma.rv`](native_dma.rv) [`native_registers.rv`](native_registers.rv) [View all sources](.)
 
 ## Tests
 
-[`kernel.clock`](../../tests/contracts/kernel/clock.rv) · [`kernel.virtio`](../../tests/contracts/kernel/virtio.rv) · [`kernel.ata`](../../tests/contracts/kernel/ata.rv) · [`kernel.atlas`](../../tests/contracts/kernel/atlas.rv)
+[`kernel.clock`](../../tests/contracts/kernel/clock.rv) · [`kernel.dma`](../../tests/contracts/kernel/dma.rv) · [`kernel.virtio`](../../tests/contracts/kernel/virtio.rv) · [`kernel.ata`](../../tests/contracts/kernel/ata.rv) · [`kernel.atlas`](../../tests/contracts/kernel/atlas.rv)
 
 Run from the repository root after building stage 2.
 

@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Describe registers without dereferencing numerical addresses. A real
+// transport must perform one access of the requested width with the
+// device's required ordering. Byte helpers operate on ordinary RAM only.
+use native;
+
+copy struct DeviceRegister(private int offset, private int width,
+    private bool readable, private bool writable, private bool little);
+copy struct RegisterAccess(int address, int width, bool little, bool writing, int value);
+
+// Accept naturally aligned byte, halfword, word and doubleword fields.
+// A write-only register must never require a read-modify-write cycle.
+fn device_register(int offset, int width, bool readable, bool writable, bool little) -> option<DeviceRegister> {
+    if (width!=1 && width!=2 && width!=4 && width!=8) || (!readable && !writable) ||
+        offset%width!=0 || width>~offset { return none(); }
+    some(DeviceRegister(offset,width,readable,writable,little))
+}
+
+// Resolve one operation in a mapped window, rejecting wraparound,
+// unaligned mappings, forbidden directions and values that would truncate.
+fn register_access(DeviceRegister field, int base, int size, bool writing, int value) -> option<RegisterAccess> {
+    if !contains_range(size,field.offset,field.width) || base%field.width!=0 ||
+        size-1>~base { return none(); }
+    if writing {
+        if !field.writable || (field.width<8 && value>>(8*field.width)!=0) { return none(); }
+    } else if !field.readable || value!=0 { return none(); }
+    some(RegisterAccess(base+field.offset,field.width,field.little,writing,value))
+}
+
+// Read a register from a simulated bank or a captured device image.
+fn register_read(native.View image, DeviceRegister field) -> option<int> {
+    let op = register_access(field,0,native.length(image),false,0)?;
+    read_uint(image,op.address,op.width,op.little)
+}
+
+// Update only the selected register bytes in an ordinary memory image.
+fn register_write(native.Buffer image, DeviceRegister field, int value) -> bool {
+    let some(op) = register_access(field,0,native.capacity(image),true,value) else { return false; };
+    put_uint(image,op.address,op.value,op.width,op.little)
+}

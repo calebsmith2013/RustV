@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use native;
+
+// Compare byte order with a byte-at-a-time oracle, including single-
+// direction registers and the last representable device address.
+export fn test_kernel_dma_registers(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let width = 1<<(n%4);
+    let start = (1+_draw(n,0)%4)*width;
+    let little = (_draw(n,1)&1)!=0;
+    let mask = ~0>>(64-8*width);
+    let value = _draw(n,2)&mask;
+    let some(both) = native.device_register(start,width,true,true,little) else { return violation(report,b"register"); };
+    let some(input) = native.device_register(start,width,true,false,little) else { return violation(report,b"read register"); };
+    let some(output) = native.device_register(start,width,false,true,little) else { return violation(report,b"write register"); };
+    let size = start+width;
+    let image = native.region(out,1,size);
+    let bytes = native.view(image);
+    let base = ~(size-1);
+    if native.register_access(both,base,size,true,value)!=some(native.RegisterAccess(base+start,width,little,true,value)) ||
+        is_some(native.register_access(both,base,size+1,false,0)) ||
+        is_some(native.register_access(both,0,size-1,true,value)) ||
+        is_some(native.register_access(both,0,size,false,1)) ||
+        is_some(native.register_access(both,0,0,true,0)) ||
+        is_some(native.register_read(bytes,output)) || native.register_write(image,input,value) ||
+        native.register_write(native.region(image,0,size-1),both,value) {
+        return violation(report,b"register permission or bounds");
+    }
+    if width<8 && native.register_write(image,output,mask+1) { return violation(report,b"truncated register"); }
+    if width!=1 && (is_some(native.device_register(start+1,width,true,true,little)) ||
+        is_some(native.register_access(input,1,size,false,0))) { return violation(report,b"unaligned register"); }
+    if is_some(native.device_register(0,3,true,true,little)) || is_some(native.device_register(0,0,true,true,little)) ||
+        is_some(native.device_register(0,width,false,false,little)) ||
+        is_some(native.device_register(base+start,width,true,true,little)) || !guard(out,0) {
+        return violation(report,b"bad register shape or partial write");
+    }
+    if !native.register_write(image,output,value) || native.register_read(bytes,input)!=some(value) ||
+        native.register_read(bytes,both)!=some(value) || !guard(out,size+1) {
+        return violation(report,b"register round trip");
+    }
+    for i in 0..start+1 {
+        if native.u8(native.view(out),i)!=0xa5 { return violation(report,b"register prefix"); }
+    }
+    for i in 0..width {
+        let shift = if little { i } else { width-1-i };
+        if native.u8(bytes,start+i)!=((value>>(shift*8))&255) { return violation(report,b"register endian"); }
+    }
+    0
+}
+
+// A complete pool must fit the device's address bits. Refuse arithmetic
+// wraparound and layouts that can put a slot across a segment boundary.
+export fn test_kernel_dma_geometry(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let bits = 16+n%49;
+    let limit = ~0>>(64-bits);
+    let stride = 1<<(_draw(n,0)%9);
+    let slots = 1+_draw(n,1)%32;
+    let length = slots*stride;
+    let base = limit-(length-1);
+    let some(plan) = native.dma_plan(base,slots,stride,stride,4096,bits) else { return violation(report,b"last byte"); };
+    if plan.bytes!=length || plan.state_bytes!=72+32*slots || plan.slots!=slots || plan.stride!=stride ||
+        plan.base!=base || (base!=~0 && is_some(native.dma_plan(base+1,slots,stride,1,0,bits))) ||
+        is_some(native.dma_plan(1,slots,stride,2,0,bits)) || is_some(native.dma_plan(0,slots,17,2,0,bits)) ||
+        is_some(native.dma_plan(0,slots,stride,3,0,bits)) || is_some(native.dma_plan(0,slots,stride,0,0,bits)) ||
+        is_some(native.dma_plan(32,slots,64,32,128,bits)) || is_some(native.dma_plan(0,slots,96,32,128,bits)) ||
+        is_some(native.dma_plan(0,slots,64,32,192,bits)) || is_some(native.dma_plan(0,slots,0,1,0,bits)) ||
+        is_some(native.dma_plan(0,slots,~0,1,0,bits)) || is_some(native.dma_plan(0,0,stride,1,0,bits)) ||
+        is_some(native.dma_plan(0,65537,stride,1,0,bits)) || is_some(native.dma_plan(0,1,1,1,0,0)) ||
+        is_some(native.dma_plan(0,1,1,1,0,65)) || is_some(native.dma_plan(~0,1,2,1,0,64)) ||
+        !is_some(native.dma_plan(~0,1,1,1,0,64)) || !is_some(native.dma_plan(0,65536,0xffffffff,1,0,64)) {
+        return violation(report,b"pool geometry");
+    }
+    let table = native.region(out,1,plan.state_bytes);
+    if native.dma_init(table,plan,1) || !guard(out,0) { return violation(report,b"unknown state"); }
+    native.fill_u8(table,0,plan.state_bytes,0);
+    if native.dma_init(table,plan,0) || native.dma_init(native.region(table,0,plan.state_bytes-1),plan,1) ||
+        !native.dma_init(table,plan,10) || native.dma_init(table,plan,10) ||
+        native.dma_init(table,plan,9) || !native.dma_init(table,plan,11) || !guard(out,plan.state_bytes+1) ||
+        native.u8(native.view(out),0)!=0xa5 { return violation(report,b"epoch restart"); }
+    0
+}
+
+// Deliver two slots out of order. A timed-out receive still belongs to
+// the device until its late completion, even after another slot finishes.
+export fn test_kernel_dma_late(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let slots = 2+n%7;
+    let stride = 32<<(_draw(n,1)%3);
+    let first = _draw(n,2)%slots;
+    let second = (first+1)%slots;
+    let count = 1+_draw(n,3)%stride;
+    let some(plan) = native.dma_plan(0x100000000,slots,stride,16,4096,48) else { return violation(report,b"plan"); };
+    let state = native.region(out,1,plan.state_bytes);
+    native.fill_u8(state,0,plan.state_bytes,0);
+    let table = native.view(state);
+    let storage = native.region(work,3,plan.bytes);
+    let bytes = native.view(storage);
+    let dest = native.region(out,512,stride);
+    if !native.dma_init(state,plan,7) { return violation(report,b"initialization"); }
+    let some(a) = native.dma_receive(state,storage,first,count) else { return violation(report,b"receive"); };
+    let some(b) = native.dma_send(state,storage,second,b"trip") else { return violation(report,b"send"); };
+    if native.dma_request(table,a)!=some(native.DmaRequest(1,first,plan.base+first*stride,count,true)) ||
+        native.dma_request(table,b)!=some(native.DmaRequest(2,second,plan.base+second*stride,4,false)) ||
+        !native.equal(native.slice(bytes,second*stride,4),b"trip") ||
+        native.dma_status(table,b)!=some(native.DmaStatus(false,false,0)) ||
+        is_some(native.dma_copy(table,bytes,a,dest)) || native.dma_init(state,plan,8) ||
+        native.dma_release(state,storage,a) || native.dma_finish(state,a,count+1) {
+        return violation(report,b"request state");
+    }
+    for i in 0..stride {
+        if native.u8(bytes,first*stride+i)!=0 || (i>=4 && native.u8(bytes,second*stride+i)!=0) {
+            return violation(report,b"stale DMA bytes");
+        }
+    }
+    if !native.dma_abandon(state,a) || native.dma_abandon(state,a) ||
+        native.dma_status(table,a)!=some(native.DmaStatus(true,false,0)) || is_some(native.dma_request(table,a)) ||
+        !native.dma_finish(state,b,4) || native.dma_finish(state,b,4) || native.dma_abandon(state,b) ||
+        native.dma_status(table,b)!=some(native.DmaStatus(false,true,4)) || is_some(native.dma_copy(table,bytes,b,dest)) ||
+        !native.dma_release(state,storage,b) || native.dma_release(state,storage,b) ||
+        is_some(native.dma_send(state,storage,first,b"early")) || native.dma_release(state,storage,a) {
+        return violation(report,b"early reuse");
+    }
+    native.fill_u8(storage,first*stride,count,0x75);
+    if !native.dma_finish(state,a,count) || native.dma_status(table,a)!=some(native.DmaStatus(true,true,0)) ||
+        is_some(native.dma_copy(table,bytes,a,dest)) || is_some(native.dma_receive(state,storage,first,1)) ||
+        !native.dma_release(state,storage,a) || is_some(native.dma_status(table,a)) {
+        return violation(report,b"late completion");
+    }
+    for i in 0..stride {
+        if native.u8(bytes,first*stride+i)!=0 || native.u8(bytes,second*stride+i)!=0 ||
+            native.u8(native.view(dest),i)!=0xa5 { return violation(report,b"release wipe"); }
+    }
+    let some(c) = native.dma_receive(state,storage,first,stride) else { return violation(report,b"recycle"); };
+    native.fill_u8(storage,first*stride,count,0x39);
+    if native.dma_finish(state,a,1) || native.dma_release(state,storage,a) || native.dma_finish(state,b,1) ||
+        !native.dma_finish(state,c,count) || is_some(native.dma_copy(table,bytes,c,native.region(dest,0,count-1))) ||
+        is_some(native.dma_copy(table,bytes,c,state)) || is_some(native.dma_copy(table,bytes,c,storage)) ||
+        native.dma_copy(table,bytes,c,dest)!=some(count) || !native.dma_release(state,storage,c) {
+        return violation(report,b"stale ticket or short destination");
+    }
+    for i in 0..stride {
+        let expected = if i<count { 0x39 } else { 0xa5 };
+        if native.u8(native.view(dest),i)!=expected { return violation(report,b"short receive"); }
+    }
+    if !native.dma_init(state,plan,8) { return violation(report,b"restart"); }
+    let some(d) = native.dma_receive(state,storage,first,count) else { return violation(report,b"new epoch"); };
+    if native.dma_finish(state,a,count) || !native.dma_finish(state,d,0) ||
+        native.dma_copy(table,bytes,d,dest)!=some(0) || !native.dma_release(state,storage,d) ||
+        !guard(work,3+plan.bytes) || !guard(out,512+stride) { return violation(report,b"epoch or empty completion"); }
+    0
+}
+
+// Invalid table, buffer and direction inputs must fail before publication.
+// Simulate counter exhaustion without issuing billions of requests.
+export fn test_kernel_dma_atomic(int n, native.View data, native.Buffer out,
+    native.Buffer work, native.Buffer report) -> int {
+    let some(plan) = native.dma_plan(0x4000,2,32,16,0,32) else { return violation(report,b"small plan"); };
+    let state = native.region(out,0,plan.state_bytes);
+    native.fill_u8(state,0,plan.state_bytes,0);
+    let table = native.view(state);
+    let storage = native.region(work,0,64);
+    let short = native.region(work,0,63);
+    if !native.dma_init(state,plan,1) { return violation(report,b"setup"); }
+    let saved = native.region(out,256,plan.state_bytes);
+    native.copy(saved,0,table,0,plan.state_bytes);
+    if is_some(native.dma_receive(state,storage,2,1)) || is_some(native.dma_receive(state,storage,0,0)) ||
+        is_some(native.dma_receive(state,short,0,1)) || is_some(native.dma_send(state,storage,0,b"")) ||
+        is_some(native.dma_receive(state,storage,0,33)) || is_some(native.dma_receive(state,state,0,1)) ||
+        is_some(native.dma_send(state,storage,0,native.slice(table,0,4))) ||
+        is_some(native.dma_send(state,storage,0,native.slice(native.view(storage),0,4))) ||
+        is_some(native.dma_send(native.region(state,0,plan.state_bytes-1),storage,0,b"x")) ||
+        !native.equal(table,native.view(saved)) || !guard(work,0) { return violation(report,b"partial update"); }
+    native.put_u64(state,64,~0-1);
+    let some(token) = native.dma_send(state,storage,1,b"last") else { return violation(report,b"last ticket"); };
+    if is_some(native.dma_send(state,storage,0,b"x")) || !native.dma_finish(state,token,4) ||
+        native.dma_release(state,short,token) || native.dma_release(state,state,token) ||
+        !native.dma_release(state,storage,token) || !native.dma_init(state,plan,2) {
+        return violation(report,b"counter exhaustion");
+    }
+    let some(t) = native.dma_receive(state,storage,1,32) else { return violation(report,b"damaged header setup"); };
+    let where_at = (n%8)*8;
+    let old = native.u64(table,where_at);
+    native.put_u64(state,where_at,if where_at==32 { 0 } else { ~0 });
+    if is_some(native.dma_status(table,t)) || native.dma_finish(state,t,1) ||
+        native.dma_release(state,storage,t) { return violation(report,b"bad metadata"); }
+    native.put_u64(state,where_at,old);
+    if !native.dma_finish(state,t,1) || !native.dma_release(state,storage,t) { return violation(report,b"recovery"); }
+    0
+}

@@ -7,6 +7,15 @@ compiler-os: build/rustv-os
 build/rustv-os: examples/os/compile.rv build/rustv1 build/sdk.version $(SDK_HELPERS)
 	build/rustv1 build $< -o $@
 
+# Use the movable command kit for the host utility and the guest compiler.
+# The standalone kit has no sibling rustv1 or project importer.
+.PHONY: compiler-os-standalone check-os-standalone
+compiler-os-standalone: standalone-sdk
+	$(STANDALONE)/rustv build examples/os/compile.rv -o $(STANDALONE)/rustv-os
+
+check-os-standalone: compiler-os-standalone
+	$(STANDALONE)/rustv run tests/programs/kernel/uefi_qemu.rv tests/programs/kernel/uefi_faults.rv -- --device-buffers $(STANDALONE)/rustv-os
+
 # Replay the editor model, five exports and interrupted session recovery.
 check-os-finch: compiler-os
 	build/rustv1 run tests/programs/kernel/uefi_qemu.rv tests/programs/kernel/uefi_faults.rv -- --finch

@@ -3570,6 +3570,8 @@ args	zip_writer.create	entries	limit
 args	zip_writer.entry	name	data
 args	zip_writer.read	data	files	limit
 call	native.BlockPart	native.BlockPart	int input	int output	int length
+call	native.DmaRequest	native.DmaRequest	int sequence	int slot	int address	int length	bool device_writes
+call	native.DmaStatus	native.DmaStatus	bool abandoned	bool finished	int transferred
 call	native.Fault	native.Fault	int vector	int error	int rip	int cs	int flags	int rsp	int ss	int cr2	int cr3
 call	native.Gate	native.Gate	int address	int selector	int stack	int privilege	bool trap
 call	native.Interrupt	native.Interrupt	bool opened	int vector	int ticks	option<native.KeySample> keyboard
@@ -3590,6 +3592,7 @@ call	native.PngSpace	native.PngSpace	int output	int scratch
 call	native.Point	native.Point	int x	int y
 call	native.Pointer	native.Pointer	int x	int y	int buttons
 call	native.Redirection	native.Redirection	int selector	int low	int high
+call	native.RegisterAccess	native.RegisterAccess	int address	int width	bool little	bool writing	int value
 call	native.SerialEvent	native.SerialEvent	bool opened	bool more	option<int> data	int errors
 call	native.SerialReply	native.SerialReply	native.Writer output	bool more	option<int> status
 call	native.VirtioDisk	native.VirtioDisk	bool opened	int sectors	int entries	int lba	int fault
@@ -3663,6 +3666,17 @@ call	native.contains_range	bool	int limit	int offset	int size
 call	native.copy	bool	native.Buffer dst	int to	native.View src	int from	int size
 call	native.crc32	int	native.View data
 call	native.crc32_append	int	int previous	native.View data
+call	native.device_register	option<native.DeviceRegister>	int offset	int width	bool readable	bool writable	bool little
+call	native.dma_abandon	bool	native.Buffer state	native.DmaTransfer token
+call	native.dma_copy	option<int>	native.View table	native.View data	native.DmaTransfer token	native.Buffer out
+call	native.dma_finish	bool	native.Buffer state	native.DmaTransfer token	int transferred
+call	native.dma_init	bool	native.Buffer state	native.DmaPlan plan	int epoch
+call	native.dma_plan	option<native.DmaPlan>	int base	int slots	int stride	int alignment	int boundary	int address_bits
+call	native.dma_receive	option<native.DmaTransfer>	native.Buffer state	native.Buffer storage	int slot	int length
+call	native.dma_release	bool	native.Buffer state	native.Buffer storage	native.DmaTransfer token
+call	native.dma_request	option<native.DmaRequest>	native.View table	native.DmaTransfer token
+call	native.dma_send	option<native.DmaTransfer>	native.Buffer state	native.Buffer storage	int slot	native.View source
+call	native.dma_status	option<native.DmaStatus>	native.View table	native.DmaTransfer token
 call	native.ecam_address	option<int>	native.Ecam area	int bus	int device	int function	int offset
 call	native.equal	bool	native.View left	native.View right
 call	native.equal_ascii_case	bool	native.View left	native.View right
@@ -3849,6 +3863,9 @@ call	native.read_uint	option<int>	native.View data	int offset	int width	bool lit
 call	native.record_io_apic	bool	native.Buffer samples	int index	native.IoApic controller	int version
 call	native.record_offset	option<int>	int limit	int start	int index	int stride	int width
 call	native.region	native.Buffer	native.Buffer buffer	int offset	int size
+call	native.register_access	option<native.RegisterAccess>	native.DeviceRegister field	int base	int size	bool writing	int value
+call	native.register_read	option<int>	native.View image	native.DeviceRegister field
+call	native.register_write	bool	native.Buffer image	native.DeviceRegister field	int value
 call	native.serial_control	option<int>	native.SerialReply reply
 call	native.serial_event	option<native.SerialEvent>	int value
 call	native.serial_exit	native.SerialReply	native.Writer output	int status

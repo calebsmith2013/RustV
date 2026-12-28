@@ -90,7 +90,7 @@ The [kernel guide](docs/kernels.md) covers the current x64 UEFI handoff, polled 
 | --- | --- |
 | Deliver interrupts on secondary CPUs | Extend [multi-bank planning](docs/api/native.md#select-an-interrupt-controller-and-processor) to live delivery. Start a second CPU, exercise remapped x2APIC destinations, stalled inputs and interrupt storms alongside the [legacy PIC path](docs/kernels.md#sleep-between-interrupts). |
 | Interrupt routing and deferred work | Route events from two devices into bounded per-CPU queues. Stall a consumer, count overflow and recover without losing the next timer tick. |
-| Typed device registers and DMA buffers | Describe register widths, access modes, alignment and buffer ownership in RustV. Exercise a simulated device that completes late and reject reuse of a buffer still in flight. |
+| Hardware DMA transport | Connect the [checked buffer pool](docs/api/native.md#track-device-buffers) to a real device transport. Verify mappings, cache synchronization and quiescence before unmapping on reset. |
 | Live virtual memory management | Map, protect and unmap pages after boot. Exercise two address spaces using the same virtual address and roll back a failed mapping without leaking frames. |
 | Isolated user programs and system calls | Load a small ELF program from the boot archive, pass it a console handle and collect its exit status. A fault in one program should leave another runnable. |
 | Preemptive tasks with blocking waits | Run two CPU-bound jobs beside a sleeping reader. Verify progress, wakeup order, cancellation and task cleanup under a repeatable tick sequence. |

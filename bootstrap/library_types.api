@@ -377,7 +377,12 @@ native	Buffer	-
 native	Canvas	-	eq
 native	Clock	-	eq
 native	Console	-	eq
+native	DeviceRegister	-	eq
 native	Dispatch	-	eq
+native	DmaPlan	-	eq
+native	DmaRequest	-	eq
+native	DmaStatus	-	eq
+native	DmaTransfer	-	eq
 native	Ecam	-	eq
 native	F32Buffer	-
 native	F32View	-
@@ -438,6 +443,7 @@ native	PngSpace	-	eq
 native	Point	-	eq
 native	Pointer	-	eq
 native	Redirection	-	eq
+native	RegisterAccess	-	eq
 native	SerialEvent	-	eq
 native	SerialReply	-	eq
 native	Sprite	-	eq

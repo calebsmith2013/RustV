@@ -2189,6 +2189,8 @@ call	mysql.transaction	FP---	-
 call	mysql.transaction_mtls	FP---	-
 call	mysql.transaction_tls	FP---	-
 call	native.BlockPart	--S--	host
+call	native.DmaRequest	--S--	host
+call	native.DmaStatus	--S--	host
 call	native.Fault	--S--	host
 call	native.Gate	--S--	host
 call	native.Interrupt	--S--	host
@@ -2209,6 +2211,7 @@ call	native.PngSpace	--S--	host
 call	native.Point	--S--	host
 call	native.Pointer	--S--	host
 call	native.Redirection	--S--	host
+call	native.RegisterAccess	--S--	host
 call	native.SerialEvent	--S--	host
 call	native.SerialReply	--S--	host
 call	native.VirtioDisk	--S--	host
@@ -2282,6 +2285,17 @@ call	native.contains_range	--S--	host
 call	native.copy	--S--	host
 call	native.crc32	--S--	host
 call	native.crc32_append	--S--	host
+call	native.device_register	--S--	host
+call	native.dma_abandon	--S--	host
+call	native.dma_copy	--S--	host
+call	native.dma_finish	--S--	host
+call	native.dma_init	--S--	host
+call	native.dma_plan	--S--	host
+call	native.dma_receive	--S--	host
+call	native.dma_release	--S--	host
+call	native.dma_request	--S--	host
+call	native.dma_send	--S--	host
+call	native.dma_status	--S--	host
 call	native.ecam_address	--S--	host
 call	native.equal	--S--	host
 call	native.equal_ascii_case	--S--	host
@@ -2468,6 +2482,9 @@ call	native.read_uint	--S--	host
 call	native.record_io_apic	--S--	host
 call	native.record_offset	--S--	host
 call	native.region	--S--	host
+call	native.register_access	--S--	host
+call	native.register_read	--S--	host
+call	native.register_write	--S--	host
 call	native.serial_control	--S--	host
 call	native.serial_event	--S--	host
 call	native.serial_exit	--S--	host

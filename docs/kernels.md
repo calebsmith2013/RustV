@@ -14,6 +14,10 @@ mkdir -p build/esp/EFI/BOOT
 build/rustv-os examples/os/boot_card.rv -o build/esp/EFI/BOOT/BOOTX64.EFI
 ```
 
+To build this tool without Cargo, run `make compiler-os-standalone`.
+Move the entire `build/standalone-sdk` directory together. Its
+`rustv-os` uses the adjacent `rustv` command when there is no `rustv1`.
+
 The Linux SDK also includes `rustv-os` beside `rustv1`. To build the [command](../examples/os/compile.rv) separately, run `rustv1 build examples/os/compile.rv -o rustv-os` and supply `--compiler /path/to/rustv1` if the compiler is elsewhere.
 
 To customize the status line, supply a short file with `--resource`. The example displays up to 49 bytes. Its font covers Latin letters, digits, spaces and a few punctuation marks. A different kernel can use the same resource for arbitrary data up to 32 MiB.
@@ -565,6 +569,30 @@ The first three parameters keep the [ordinary handoff](#understand-the-handoff).
 The source command verifies the signature and rejects `--serial` with precompiled inputs. [uefi.with_serial](api/uefi.md#select-a-serial-entry) is the lower-level interface. The adapter polls a [16550-compatible UART](https://www.ti.com/lit/ds/symlink/tl16c550c.pdf) at COM1 (0x3f8). It selects divisor one, 115200 baud with the standard PC clock, eight data bits, no parity and one stop bit. Receive waits are indefinite. A transmit wait has a limit of 1,048,576 polls. Keep handlers short and pace input when sending large replies. No interrupt driver or flow control is installed.
 
 The serial adapter has been tested in QEMU with OVMF. Run the example there. A successful debug trace adds `S` after `K`. A missing port or stuck transmitter produces `U` and status 123. An invalid callback result stops with status 122. `--emulator` enables the debug and exit ports independently of serial I/O.
+
+## Wait for a late device completion
+
+Run a small driver simulation inside the x64 kernel. The [source](../examples/os/device_buffers.rv)
+uses [device registers](api/native.md#check-device-registers) for the address,
+length and doorbell. Two [DMA slots](api/native.md#track-device-buffers)
+share a separate control table. Everything stays inside the workspace
+provided at boot. The simulator uses ordinary bytes and never touches a
+real device.
+
+```sh
+make check-os-standalone
+```
+
+The first request times out. The second finishes while the first is
+still active. The driver must reject an attempt to reuse the first
+slot. When the old completion finally arrives, its data is discarded.
+The next transfer gets a new ticket, and a repeated completion for the
+previous ticket is rejected. The emulator reports status 29 and trace
+`EK` for the completed sequence.
+
+On a real device the transport must establish and protect the mapping.
+Wait for the device and synchronize memory before calling
+`native.dma_finish`. A cancelled request can remain in flight.
 
 ## Read a VirtIO disk
 
