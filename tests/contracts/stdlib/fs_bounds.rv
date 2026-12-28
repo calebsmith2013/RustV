@@ -53,15 +53,17 @@ fn test_fs_directory_views() -> result<unit> {
 }
 
 fn test_fs_read_budgets() -> result<unit> {
-    let tmp = fs.temporary()?;
-    let file = fs.join(tmp.path, "bytes");
     trials(|n| {
+        let tmp = fs.temporary()?;
+        let file = fs.join(tmp.path, "bytes");
         let payload = sample_text(n) + "\r\n雪";
         let data = encoding.bytes(payload);
         let size = bytes.len(data);
         fs.replace_text(file, payload)?;
         let stamp = fs.file_stamp(file)?;
         test.equal(stamp.size, size);
+        test.equal(fs.find_stamped(file, stamp, data)?, some(0));
+        test.equal(fs.find_stamped(file, stamp, encoding.bytes(payload + "!"))?, none());
         // A short read ending inside the last character must report
         // the byte limit before trying to decode that partial prefix.
         let short = size - 1;
@@ -93,21 +95,23 @@ fn test_fs_read_budgets() -> result<unit> {
 }
 
 fn test_fs_search_windows() -> result<unit> {
-    let tmp = fs.temporary()?;
-    let file = fs.join(tmp.path, "search");
-    // Each marker lies at a block boundary and is repeated much later.
-    // Vary the prefix length so a match may begin in the previous block.
-    let raw = text.repeat("a", 65535) + "BC" + text.repeat("d", 65534) + "EF" +
-        text.repeat("a", 65535) + "BC" + text.repeat("d", 65534) + "EF";
-    fs.replace_text(file, raw)?;
-    let stamp = fs.file_stamp(file)?;
     trials(|n| {
+        let tmp = fs.temporary()?;
+        let file = fs.join(tmp.path, "search");
+        // Move each marker around a block boundary and repeat it later.
+        // Vary the prefix length so a match may begin in the previous block.
+        let first = 65533 + n % 7;
+        let second = 131069 + draw(n, 2) % 7;
+        let block = text.repeat("a", first) + "BC" + text.repeat("d", second-first-2) + "EF";
+        let raw = block + block;
+        fs.replace_text(file, raw)?;
+        let stamp = fs.file_stamp(file)?;
         let size = draw(n, 0) % 80;
         let head = text.repeat("a", size);
         let tail = text.repeat("d", draw(n, 1) % 80);
-        test.equal(fs.find_stamped(file, stamp, encoding.bytes(head + "BC" + tail))?, some(65535-size));
+        test.equal(fs.find_stamped(file, stamp, encoding.bytes(head + "BC" + tail))?, some(first-size));
         test.equal(fs.find_stamped(file, stamp, encoding.bytes(tail + "EF" + head))?,
-            some(131071 - text.byte_len(tail)));
+            some(second - text.byte_len(tail)));
         test.equal(fs.find_stamped(file, stamp, encoding.bytes(head + "BF" + tail))?, none());
         test.equal(fs.find_stamped(file, stamp, b"")?, some(0));
         ok(())

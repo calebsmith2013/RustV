@@ -785,6 +785,12 @@ separate. Link only `paths` from `core/glob/glob.rv` into the scripted cursor
 test so a read error after partial progress is repeatable. The real
 filesystem tests also check traversal order and recursive deduplication.
 
+Run `python3 tools/contracts.py stdlib.io stdlib.fs_stream stdlib.fs_bounds --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+`test_io_local_frames` uses a short relative path to keep the socket
+name within the host limit. Poll the task group after retrieving the
+client. A completed group must have no second connection or pending
+job. Each trial uses a fresh listener, stream and directory.
+
 Run `python3 tools/contracts.py stdlib.io_policy stdlib.io stdlib.output_steps --stage 2 --cases 256 --seed 843155 --sdk-coverage --timeout 1200`.
 The public I/O tests use a private directory per case. For failed callbacks,
 check the error, destination and directory listing before publishing again.

@@ -7,13 +7,13 @@ use std test;
 use std text;
 
 fn test_fs_chunk_queue() -> result<unit> {
-    let temp = fs.temporary()?;
-    let file = fs.join(temp.path,"chunks");
-    test.expect(is_err(fs.chunks(file,1,1)),"missing file");
-    test.expect(is_err(fs.chunks(file,1,0)),"no capacity");
-    test.expect(is_err(fs.lines(file,0,1)),"zero maximum");
-    test.expect(is_err(fs.lines(file,16777217,1)),"over maximum");
     trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"chunks");
+        test.expect(is_err(fs.chunks(file,1,1)),"missing file");
+        test.expect(is_err(fs.chunks(file,1,0)),"no capacity");
+        test.expect(is_err(fs.lines(file,0,1)),"zero maximum");
+        test.expect(is_err(fs.lines(file,16777217,1)),"over maximum");
         let size = n % 65;
         let data = sample_bytes(n,size);
         io.with_writer(file, |w| io.write(w,data))?;
@@ -31,9 +31,9 @@ fn test_fs_chunk_queue() -> result<unit> {
 }
 
 fn test_fs_line_queue() -> result<unit> {
-    let temp = fs.temporary()?;
-    let file = fs.join(temp.path,"lines");
     trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"lines");
         let row = "雪" + int_text(n);
         let limit = text.byte_len(row);
         fs.replace_text(file,row + "\r\n\n" + row + "!\nafter")?;
@@ -53,9 +53,9 @@ fn test_fs_line_queue() -> result<unit> {
 }
 
 fn test_fs_stream_limits() -> result<unit> {
-    let temp = fs.temporary()?;
-    let file = fs.join(temp.path, "limits");
     trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path, "limits");
         let some(data) = bytes.from_octets([97, 10, 0x80 + n % 64, 10, 98, 10])
             else { return err("invalid fixture"); };
         io.with_writer(file, |w| io.write(w, data))?;

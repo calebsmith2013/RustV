@@ -4123,6 +4123,13 @@ file with up to 128 bytes, reads a byte beyond its budget and checks the
 cursor. Seeking to the beginning and reading with the exact limit must
 recover all bytes. Replay `0` for an empty file and `128` for the longest.
 
+Run `python3 tools/contracts.py stdlib.io stdlib.fs_stream stdlib.fs_bounds --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+`test_io_lines` compares line numbers with byte offsets for text
+containing a blank line and a multibyte character. Input 0 reads one
+byte at a time. In `test_fs_search_windows`, input 2 puts the first
+letter of `BC` at offset 65,535. Search must find the earliest match,
+even when its prefix and suffix fall in different blocks.
+
 Run `python3 tools/contracts.py stdlib.io stdlib.io_frame --stage 2 --seed 1065161 --cases 256 --sdk-coverage --timeout 1200`.
 The runner supplies closed standard input. `test_io_relay_eof` binds a
 fresh local endpoint, polls it before connecting and sends a UTF-8 line

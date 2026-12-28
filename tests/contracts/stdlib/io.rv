@@ -45,6 +45,48 @@ fn test_io_bounded_copy() -> result<unit> {
 }
 
 fn test_io_lines() -> result<unit> {
+    trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"lines");
+        let tag = "雪" + int_text(n);
+        let lines = [tag,"",int_text(draw(n,0))];
+        io.with_writer(file,|output| io.write_lines(output,lines))?;
+        io.for_each_line(io.open(file)?,32,|i,line| {
+            test.expect(i>=1 && i<=list_len(lines),"line index");
+            test.equal(line,lines[i-1]);
+            ok(())
+        })?;
+        let count = io.fold_lines(io.open(file)?,32,0,|total,i,line| {
+            test.equal(i,total+1);
+            test.equal(line,lines[total]);
+            ok(i)
+        })?;
+        test.equal(count,list_len(lines));
+        let chunk = 1 + n%11;
+        let length = io.fold_chunks(io.open(file)?,chunk,0,|total,offset,part| {
+            test.equal(offset,total);
+            test.expect(bytes.len(part) <= chunk && bytes.len(part) > 0,"bounded line fragment");
+            ok(total+bytes.len(part))
+        })?;
+        test.equal(length,text.byte_len(text_join(lines,"\n"))+1);
+        let value = sample_text(n);
+        let limit = 2048;
+        let staged = io.stage(file)?;
+        io.write_json_line(staged,value)?;
+        io.write_json_line(staged,"last")?;
+        io.commit(staged)?;
+        let input = io.open(file)?;
+        test.equal(io.next_json_line::<text>(input,limit)?,some(value));
+        test.equal(io.next_json_line::<text>(input,limit)?,some("last"));
+        test.equal(io.next_json_line::<text>(input,limit)?,none());
+        let size = io.fold_json_lines::<text,int>(io.open(file)?,limit,0, |a,i,s| ok(a+text.byte_len(s)))?;
+        test.equal(size,text.byte_len(value)+4);
+        io.for_each_json_line::<text>(io.open(file)?,limit, |i,s| {
+            test.equal(s,if i == 1 { value } else { "last" });
+            ok(())
+        })?;
+        ok(())
+    })?;
     let temp = fs.temporary()?;
     let file = fs.join(temp.path,"lines");
     let out = io.stage(file)?;
@@ -67,25 +109,7 @@ fn test_io_lines() -> result<unit> {
     test.expect(is_err(io.for_each_line(io.open(file)?,1, |i,line| ok(()))), "line length");
     test.expect(is_err(io.fold_chunks(io.open(file)?,0,0, |s,i,data| ok(s))), "zero-size chunk");
     test.expect(is_err(io.next_json_line::<int>(io.open(file)?,32)), "malformed JSON");
-    trials(|n| {
-        let value = sample_text(n);
-        let limit = 2048;
-        let staged = io.stage(file)?;
-        io.write_json_line(staged,value)?;
-        io.write_json_line(staged,"last")?;
-        io.commit(staged)?;
-        let input = io.open(file)?;
-        test.equal(io.next_json_line::<text>(input,limit)?,some(value));
-        test.equal(io.next_json_line::<text>(input,limit)?,some("last"));
-        test.equal(io.next_json_line::<text>(input,limit)?,none());
-        let size = io.fold_json_lines::<text,int>(io.open(file)?,limit,0, |a,i,s| ok(a+text.byte_len(s)))?;
-        test.equal(size,text.byte_len(value)+4);
-        io.for_each_json_line::<text>(io.open(file)?,limit, |i,s| {
-            test.equal(s,if i == 1 { value } else { "last" });
-            ok(())
-        })?;
-        ok(())
-    })
+    ok(())
 }
 
 fn test_io_generated_lines() -> result<unit> {
@@ -205,23 +229,23 @@ fn test_io_record_ends() -> result<unit> {
 }
 
 fn test_io_circular_tail() -> result<unit> {
-    let temp = fs.temporary()?;
-    let file = fs.join(temp.path,"tail");
-    let all = ["", "雪", "water", "", "four", "five", "last\r"];
-    fs.replace_text(file,"\n雪\r\nwater\n\nfour\r\nfive\nlast\r")?;
     trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"tail");
+        let all = ["", "雪", "water", "", "four", "five", "last\r"];
+        fs.replace_text(file,"\n雪\r\nwater\n\nfour\r\nfive\nlast\r")?;
         let count = if n == MAX_INT { n } else { n % 10 };
         let first = if count >= list_len(all) { 0 } else { list_len(all) - count };
         let reader = io.open_text_file(file)?;
         test.equal(io.tail_lines(reader,count)?,all[first..]);
         test.equal(io.read_remaining(reader)?,"");
         test.equal(io.tail_lines(reader,count)?,list<text>());
+        let broken = fs.join(temp.path,"broken");
+        let bad = bytes.concat(encoding.bytes(int_text(n) + "\n"),hex"6f6e650aff0a6c617374");
+        io.with_writer(broken, |out| io.write(out,bad))?;
+        test.expect(is_err(io.tail_lines(io.open_text_file(broken)?,0)),"empty tails still decode input");
         ok(())
-    })?;
-    let broken = fs.join(temp.path,"broken");
-    io.with_writer(broken, |out| io.write(out,hex"6f6e650aff0a6c617374"))?;
-    test.expect(is_err(io.tail_lines(io.open_text_file(broken)?,0)),"empty tails still decode input");
-    ok(())
+    })
 }
 
 // The contract runner connects stdin to the null device. Direct invocations
@@ -239,6 +263,7 @@ fn test_io_prompt_eof() -> result<unit> {
     if io.stdin_terminal() { return ok(()); }
     let program = process.executable()?;
     trials(|n| {
+        test.expect(!io.stdin_terminal(),"redirected prompt changed");
         let prompt = if n % 2 == 0 { "" } else { "雪" };
         test.equal(io.read_stdin(n)?, b"");
         test.equal(io.prompt_line(prompt)?,none());
@@ -258,15 +283,15 @@ fn test_io_prompt_eof() -> result<unit> {
 }
 
 fn test_io_staged_publication() -> result<unit> {
-    let temp = fs.temporary()?;
-    let file = fs.join(temp.path,"publish");
-    test.expect(is_err(io.stage(temp.path)),"cannot stage a directory");
-    let err(problem) = io.stage_detailed(temp.path) else { return err("directory as a file"); };
-    test.equal(error.kind(error.root(problem)),some("invalid_target"));
-    test.expect(is_err(io.commit_until(io.stdout(),task.cancellation())),"cancelable stdout");
-    io.commit(io.stdout())?;
-    io.discard(io.stdout())?;
     trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"publish");
+        test.expect(is_err(io.stage(temp.path)),"cannot stage a directory");
+        let err(problem) = io.stage_detailed(temp.path) else { return err("directory as a file"); };
+        test.equal(error.kind(error.root(problem)),some("invalid_target"));
+        test.expect(is_err(io.commit_until(io.stdout(),task.cancellation())),"cancelable stdout");
+        io.commit(io.stdout())?;
+        io.discard(io.stdout())?;
         let value = "雪" + int_text(n);
         fs.replace_text_exact(file,"before",some(0o640))?;
         let out = if n % 2 == 0 { io.stage(file)? } else { error.into_text(io.stage_detailed(file))? };
@@ -319,6 +344,7 @@ fn test_io_relay_eof() -> result<unit> {
     // The contract runner closes standard input. Check that the relay
     // flushes the preceding message before EOF on a fresh stream.
     trials(|n| {
+        test.expect(!io.stdin_terminal(),"redirected relay changed");
         let address = fs.join(folder, "r" + int_text(n));
         let some(listener) = io.local_bind(address)? else { return err("relay address in use"); };
         test.expect(is_none(io.local_accept(listener, 0)?), "phantom relay connection");
@@ -340,21 +366,23 @@ fn test_io_relay_eof() -> result<unit> {
 }
 
 fn test_io_local_frames() -> result<unit> {
-    // Bind relative to the test directory. The absolute path of a
-    // nested checkout plus the private temp name can exceed sun_path.
-    let temp = fs.temporary_in(path("."))?;
-    let some(folder) = fs.file_name(temp.path) else { return err("missing private socket directory"); };
-    let address = fs.join(folder,"frames");
-    test.expect(is_none(io.local_connect(address, 5000)?), "missing endpoint connected");
-    let some(listener) = io.local_bind(address)? else { return err("address already in use"); };
-    test.expect(is_none(io.local_accept(listener,0)?),"polled empty listener");
-    test.expect(is_none(io.local_accept(listener,2)?),"timer on empty listener");
-    let connections = task.group();
-    task.submit(connections,address,|endpoint| io.local_connect(endpoint,5000));
-    let some(result) = task.next(connections)? else { return err("missing connection job"); };
-    let some(client) = result? else { return err("local connection"); };
-    let some(peer) = io.local_accept(listener,5000)? else { return err("local accept"); };
     trials(|n| {
+        // Bind relative to the test directory. The absolute path of a
+        // nested checkout plus the private temp name can exceed sun_path.
+        let temp = fs.temporary_in(path("."))?;
+        let some(folder) = fs.file_name(temp.path) else { return err("missing private socket directory"); };
+        let address = fs.join(folder,"frames" + int_text(n%100));
+        test.expect(is_none(io.local_connect(address, 5000)?), "missing endpoint connected");
+        let some(listener) = io.local_bind(address)? else { return err("address already in use"); };
+        test.expect(is_none(io.local_accept(listener,0)?),"polled empty listener");
+        if n<=2 { test.expect(is_none(io.local_accept(listener,2)?),"timer on empty listener"); }
+        let connections = task.group();
+        task.submit(connections,address,|endpoint| io.local_connect(endpoint,5000));
+        let some(result) = task.next(connections)? else { return err("missing connection job"); };
+        let some(client) = result? else { return err("local connection"); };
+        let some(extra) = task.next_timeout(connections,0)? else { return err("connection job still pending"); };
+        test.expect(is_none(extra),"duplicate connection job");
+        let some(peer) = io.local_accept(listener,5000)? else { return err("local accept"); };
         // Nothing is queued yet. The deadline must expire without
         // consuming the first byte of the subsequent complete message.
         if n <= 2 {
@@ -370,11 +398,10 @@ fn test_io_local_frames() -> result<unit> {
         io.local_write_line(client,request + "\r\n")?;
         test.equal(io.local_read_line(peer,text.byte_len(request)+1)?,some(request));
         test.equal(io.local_read_line(peer,0)?,some(""));
+        io.local_write_line(client,"a\r")?;
+        test.equal(io.local_read_line(peer,1),err("local socket frame exceeds size limit"));
         ok(())
-    })?;
-    io.local_write_line(client,"a\r")?;
-    test.equal(io.local_read_line(peer,1),err("local socket frame exceeds size limit"));
-    ok(())
+    })
 }
 
 fn test_io_scope_expiry() -> result<unit> {
@@ -433,10 +460,10 @@ fn test_io_save_file() -> result<unit> {
 }
 
 fn test_io_failed_scope_cleanup() -> result<unit> {
-    let dir = fs.temporary()?;
-    let file = fs.join(dir.path,"destination");
-    let marker = fs.join(dir.path,"unexpected");
     trials(|n| {
+        let dir = fs.temporary()?;
+        let file = fs.join(dir.path,"destination");
+        let marker = fs.join(dir.path,"unexpected");
         let missing = fs.join(dir.path,"absent"+int_text(n));
         let read = io.with_reader(missing,|input| fs.replace_text(marker,"reader"));
         let write = io.with_writer(dir.path,|output| fs.replace_text(marker,"writer"));
@@ -475,7 +502,11 @@ fn test_io_failed_scope_cleanup() -> result<unit> {
         test.equal(tag,n);
         test.expect(is_err(io.flush(saved)) && is_err(io.commit(saved)) &&
                     is_err(io.discard(saved)),"writer escaped its scope");
-        let reader = io.with_reader(file,|input| ok(input))?;
+        let reader = io.with_reader(file,|input| {
+            test.equal(io.peek_byte(input)?,some(110));
+            test.equal(io.tell(input)?,0);
+            ok(input)
+        })?;
         test.expect(is_err(io.tell(reader)) && is_err(io.seek(reader,0)) &&
                     is_err(io.peek_byte(reader)),"reader escaped its scope");
         test.expect(is_err(io.write_lines(saved,[after])),"write after close");
