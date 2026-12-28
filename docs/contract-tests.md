@@ -1000,6 +1000,13 @@ bytes and the two trees together need 86. A smaller limit must produce
 the expected entry or traversal error. The largest unsigned limit must
 still give the same two files.
 
+Each local update starts with a private copy of the checkout. Its
+upstream goes from missing to one commit ahead, then matches the local
+branch. An edit between fetch and update must survive the refusal. After
+a clean update, a second plan based on the old commit must fail.
+The branch with no commits gets one untracked file. A report one byte
+short must omit the entire row and mark the output as truncated.
+
 Replay 5 in `stdlib.git` for two transient failures followed by a
 permanent error. Replay 11 to check the combined message after three
 transient failures and an unsuccessful fallback. The test records the

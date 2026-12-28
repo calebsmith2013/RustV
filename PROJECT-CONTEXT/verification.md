@@ -3819,6 +3819,13 @@ immutable functions. Run `python3 tools/contracts.py stdlib.git --stage 2 --case
 In the two-row conflict fixture, the second row needs a complete 14-byte
 report before its index lookup can run.
 
+In `test_git_local_fast_forward` copy the fixture for each input. Fetch
+changes the remote-tracking reference, so sharing a checkout would lose
+the first observation of a missing upstream. In `test_git_unborn_branch`
+point the copied HEAD at a new branch and budget eight bytes for framing
+in addition to the printed branch label and the untracked path.
+Run `python3 tools/contracts.py stdlib.git --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 1800`.
+
 In `test_tree_borrowed_ranges` end an exact 20-byte ID at `MAX_INT`.
 Replay inputs 0 through 19 for each short ID. The callbacks check the
 boundaries of the header, name and ID separately. Keep the byte samples

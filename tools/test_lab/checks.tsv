@@ -1126,6 +1126,10 @@ Limits	stdlib.json_roundtrip	test_json_integer_widths	json.decode json.decode_by
 Input	stdlib.git	test_git_history_errors	git.blame_file git.changed_paths git.commit_files git.diff_patch git.diff_paths git.engine_version git.files_between git.grep_tree git.grep_worktree git.history_commits git.history_paths git.numstat_history git.path_commits git.pickaxe git.show_commit git.show_file git.status_v2 git.tracked_paths git.tree_paths git.version_refs	Reject invalid revisions and missing path lists, surface unavailable tools and return empty results for empty searches
 Limits	stdlib.git	test_git_generated_budgets	git.bounded_head git.head git.is_lfs_pointer git.limits git.literal_file_pattern	Check aggregate tree bytes, literal path escaping and incomplete LFS headers
 Integrity	stdlib.git	test_git_workspace_refusals	git.blob_size git.head git.update git.update_status git.working_files git.worktrees	Check the repository head, files and branch after rejecting a dirty or mismatched checkout
+Limits	stdlib.git	test_git_unborn_branch	git.status_report git.head_commit git.status_v2	Keep the exact untracked row at the byte limit on a branch with no commits
+Integrity	stdlib.git	test_git_selection	git.is_lfs_pointer git.literal_file_pattern	Quote generated literal paths and distinguish complete pointer markers from truncated ones
+Integrity	stdlib.git	test_git_clone_local	git.clone git.head_commit	Preserve a local edit when cloning again into an occupied checkout
+Input	stdlib.git	test_git_transfer_failures	git.clone_external	Reject invalid origins without creating a checkout
 Integrity	stdlib.git	test_git_local_fast_forward	git.apply_update git.fetch_update git.fetch_update_at git.head git.update_status	Refuse to apply a local fast-forward after a new edit and preserve the old revision
 Limits	stdlib.git	test_worktree_status_bytes	git.status_report	Account for the branch prefix and complete status records in the byte budget
 Limits	stdlib.git	test_read_object_ids_and_bounds	git.blob git.commit git.head_commit git.sha256_checkout git.snapshot_text	Compare upper and lower case blob IDs, repository format and exact snapshot byte limits

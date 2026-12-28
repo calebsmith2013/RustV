@@ -60,7 +60,24 @@ fn test_git_selection() -> result<unit> {
     for bad in ["", "--all", "-p", "A\rB", "x\n", "\0", "a\tb"] {
         test.expect(is_err(_revision(bad, false)), "invalid revision");
     }
-    ok(())
+    trials(|n| {
+        let label = int_text(n);
+        let prefix = "雪"+label+"/";
+        test.equal(git.literal_file_pattern(prefix+"?[*]"+label),
+                   ":(top,glob)"+prefix+"\\?\\[\\*\\]"+label);
+        test.equal(git.literal_file_pattern(prefix+"🌲\\"),":(top,glob)"+prefix+"\\🌲\\\\");
+        let version = b"version https://git-lfs.github.com/spec/v1\n";
+        let body = encoding.bytes("oid sha256:"+label+"\n");
+        test.expect(git.is_lfs_pointer(bytes.concat(version,body)),"complete pointer marker");
+        test.expect(!git.is_lfs_pointer(bytes.concat(version[..draw(n,0)%bytes.len(version)],body)),
+                    "partial version marker");
+        _revision(prefix,false)?;
+        let control = [9,10,13,31,127,128,159][draw(n,1)%7];
+        let mut bad = prefix;
+        text_push_codepoint(bad,control);
+        test.expect(is_err(_revision(bad+label,true)),"control inside revision");
+        ok(())
+    })
 }
 
 fn failed_with<T>(result<T> value, text expected) -> bool {
@@ -258,14 +275,40 @@ fn test_deep_tree_path() -> result<unit> {
         some((tree,true))
     });
     test.equal(result,some(b"id"));
-    ok(())
+    trials(|n| {
+        let count = 2+n%80;
+        let full = text.repeat("雪/",count-1)+"雪";
+        let target = encoding.bytes(int_text(n));
+        let found = _tree_path(target,full,|item,start,end| {
+            if start%4!=0 || end!=start+3 { return none(); }
+            some((item,true))
+        });
+        test.equal(found,some(target));
+        let blocked = draw(n,0)%(count-1);
+        let refused = _tree_path(target,full,|item,start,end| { some((item,start/4!=blocked)) });
+        test.equal(refused,none::<bytes>());
+        ok(())
+    })
 }
 
 fn test_git_object_kind() -> result<unit> {
     _expect_kind(true)?;
     test.equal(_expect_kind(false),_validate_tree(false,0,|i| 0));
     test.expect(is_err(_expect_kind(false)),"expected a different object type");
-    ok(())
+    trials(|n| {
+        let size = [0,n%256,MAX_INT][n%3];
+        let refused = _validate_tree(false,size,|i| {
+            test.expect(false,"read before checking object kind");
+            0
+        });
+        test.equal(refused,_expect_kind(false));
+        test.expect(is_err(refused),"wrong kind before tree scan");
+        test.equal(_validate_tree(true,0,|i| {
+            test.expect(false,"read from empty tree");
+            0
+        }),_expect_kind(true));
+        ok(())
+    })
 }
 
 fn test_commit_distances() -> result<unit> {
@@ -957,16 +1000,24 @@ fn test_git_workspace_refusals() -> result<unit> {
 // Fetch from a separate, entirely local repository. A file appearing
 // after the fetch must veto publication even when the plan is current.
 fn test_git_local_fast_forward() -> result<unit> {
-    let some(root) = env.path("RUSTV_CONTRACT_FORWARD") else { return err("missing checkout fixture"); };
+    let some(template) = env.path("RUSTV_CONTRACT_FORWARD") else { return err("missing checkout fixture"); };
     let some(origin) = env.get("RUSTV_CONTRACT_ORIGIN") else { return err("missing local origin"); };
-    let repo = git.open(root)?;
-    let initial = git.head(repo)?;
-    test.equal(list_len(initial.entries), 0);
-    let z = fs.join(root, "z");
-    let nested = fs.join(fs.join(root, "d"), "a");
     trials(|n| {
+        let temp = fs.temporary()?;
+        let root = fs.join(temp.path,"work-"+int_text(n));
+        let _ = fs.copy_tree(template,root,128,65536)?;
+        let repo = git.open(root)?;
+        let initial = git.head(repo)?;
+        test.equal(list_len(initial.entries), 0);
+        let z = fs.join(root, "z");
+        let nested = fs.join(fs.join(root, "d"), "a");
+        let before = git.status_report(root,MAX_INT)?;
+        test.equal(before.branch,"main...origin/main [gone]");
+        test.equal(list_len(before.changes),0);
         let pending = if n % 2 == 0 { git.fetch_update_at(repo, origin)? } else { git.fetch_update(repo)? };
         test.equal(pending.status, "behind");
+        let behind = git.status_report(root,MAX_INT)?;
+        test.equal(behind.branch,"main...origin/main [behind 1]");
         let name = if n % 3 == 0 { "z" } else { "local-" + int_text(n) };
         let file = fs.join(root, name);
         let note = "preserve " + int_text(draw(n, 0));
@@ -977,22 +1028,55 @@ fn test_git_local_fast_forward() -> result<unit> {
         test.equal(fs.link_kind(nested)?, "missing");
         fs.remove_file(file)?;
         test.equal(git.update_status(repo, origin)?, "ready");
+        let ready = git.fetch_update_at(repo, origin)?;
+        let stale = git.fetch_update(repo)?;
+        test.equal(git.apply_update(ready)?, "pulled");
+        let updated = git.head(repo)?;
+        test.expect(updated.commit != initial.commit, "branch did not advance");
+        test.equal(list_len(updated.entries), 2);
+        test.equal(git.apply_update(stale), err("branch changed during fetch"));
+        test.equal(git.head(repo)?.commit, updated.commit);
+        test.equal(fs.read_text_bounded(z, 6)?, "hello\n");
+        test.equal(fs.read_text_bounded(nested, 6)?, "hello\n");
+        test.equal(git.snapshot_text(root,none(),"d/a",6),some("hello\n"));
+        test.equal(git.snapshot_text(root,none(),"d/a",5),none());
+        test.equal(git.fetch_update_at(repo, origin)?.status, "up_to_date");
+        let live = git.status_report(root,MAX_INT)?;
+        test.equal(live.branch,"main...origin/main");
+        test.equal(list_len(live.changes),0);
         ok(())
-    })?;
-    let ready = git.fetch_update_at(repo, origin)?;
-    let stale = git.fetch_update(repo)?;
-    test.equal(git.apply_update(ready)?, "pulled");
-    let updated = git.head(repo)?;
-    test.expect(updated.commit != initial.commit, "branch did not advance");
-    test.equal(list_len(updated.entries), 2);
-    test.equal(git.apply_update(stale), err("branch changed during fetch"));
-    test.equal(git.head(repo)?.commit, updated.commit);
-    test.equal(fs.read_text_bounded(z, 6)?, "hello\n");
-    test.equal(fs.read_text_bounded(nested, 6)?, "hello\n");
-    test.equal(git.snapshot_text(root,none(),"d/a",6),some("hello\n"));
-    test.equal(git.snapshot_text(root,none(),"d/a",5),none());
-    test.equal(git.fetch_update_at(repo, origin)?.status, "up_to_date");
-    ok(())
+    })
+}
+
+// The symbolic HEAD names a branch that has not yet been created.
+// The original empty commit stays on main in a separate reference.
+fn test_git_unborn_branch() -> result<unit> {
+    let some(template) = env.path("RUSTV_CONTRACT_FORWARD") else { return err("missing checkout fixture"); };
+    trials(|n| {
+        let temp = fs.temporary()?;
+        let root = fs.join(temp.path,"unborn");
+        let _ = fs.copy_tree(template,root,128,65536)?;
+        let branch = "topic/"+int_text(n);
+        let head = fs.join(root,".git/HEAD");
+        fs.replace_text(head,"ref: refs/heads/"+branch+"\n")?;
+        let name = "row-"+int_text(draw(n,0));
+        test.expect(fs.create_text(fs.join(root,name),"local")?,"new working file");
+        let title = "No commits yet on "+branch;
+        let needed = text.byte_len(title)+4+4+text.byte_len(name);
+        let short = git.status_report(root,needed-1)?;
+        test.equal(short.branch,title);
+        test.expect(short.truncated && list_len(short.changes)==0,"short status budget");
+        let complete = git.status_report(root,needed)?;
+        test.equal(complete.branch,title);
+        test.expect(!complete.truncated,"full status budget");
+        test.equal(list_len(complete.changes),1);
+        test.equal((complete.changes[0].code,complete.changes[0].path),("??",some(name)));
+        test.equal(git.head_commit(root),none::<text>());
+        // No SDK engine exists in the temporary directory.
+        test.expect(is_err(git.status_v2(temp.path,root,1000)),"missing history engine");
+        test.equal(fs.read_text_bounded(head,96)?,"ref: refs/heads/"+branch+"\n");
+        ok(())
+    })
 }
 
 fn test_worktree_status_bytes() -> result<unit> {
@@ -1436,7 +1520,19 @@ fn test_git_clone_local() -> result<unit> {
     test.expect(fs.exists(fs.join(dest,"d/a"))?,"missing checkout");
     test.expect(is_err(git.clone(address,dest)),"replaced checkout");
     test.equal(git.head_commit(dest),git.head_commit(root));
-    ok(())
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let copy = fs.join(tmp.path,"clone 雪 "+int_text(n));
+        git.clone(address,copy)?;
+        test.equal(git.head_commit(copy),git.head_commit(root));
+        let marker = fs.join(copy,"z");
+        let changed = int_text(draw(n,0));
+        fs.replace_text(marker,changed)?;
+        test.expect(is_err(git.clone(address,copy)),"overwrite an existing checkout");
+        test.equal(fs.read_text_bounded(marker,text.byte_len(changed))?,changed);
+        test.equal(git.head_commit(copy),git.head_commit(root));
+        ok(())
+    })
 }
 
 fn test_git_transfer_failures() -> result<unit> {
@@ -1478,7 +1574,44 @@ fn test_git_transfer_failures() -> result<unit> {
         test.expect(is_err(fetch_external("dir",false,true,|| some(issue),
                     |ms,msg| {},|| ok(()))),reason);
     }
-    ok(())
+    let jobs: task.Group<result<unit>> = task.group();
+    defer task.cancel_group(jobs);
+    let address = git_absent_fixture(jobs)?;
+    trials(|n| {
+        // Reject unsupported schemes before the transfer, then reach
+        // the clone operation with a local address and an absent tree.
+        let directory = fs.temporary()?;
+        let copy = fs.join(directory.path,"local-"+int_text(n));
+        let invalid = "file:///missing-"+int_text(draw(n,0));
+        test.expect(is_err(git.clone_external(root,invalid,copy,n%2==0,true)),"invalid HTTP origin");
+        test.expect(!fs.entry_exists(copy)?,"failed transfer published a checkout");
+        let neighbor = fs.join(directory.path,"keep");
+        let note = int_text(n);
+        test.expect(fs.create_text(neighbor,note)?,"create neighbor");
+        let remote = f"http://{address}/absent-{n}";
+        let err(reason) = git.clone_external(directory.path,remote,copy,n%2==0,true)
+            else { return err("cloned an absent tree"); };
+        test.expect(text_contains(reason,"404") && text_contains(reason,"after 1 attempt"),reason);
+        test.equal(list_len(fs.entries(directory.path)?),1);
+        test.equal(fs.read_text_bounded(neighbor,text.byte_len(note))?,note);
+        let issue = _Failure(_Transport::Other,"unsupported object format","format");
+        let mut attempts = 0;
+        let mut fallback = 0;
+        let refuse = draw(n,1)%2==0;
+        let transfer = fetch_external("trial",refuse,true,
+            || { attempts += 1; some(issue) },|ms,msg| {},
+            || { fallback += 1; ok(()) });
+        test.equal(attempts,1);
+        test.equal(is_err(transfer),refuse);
+        test.equal(fallback,if refuse { 0 } else { 1 });
+        let cloned = clone_external("trial",refuse,true,
+            || { attempts += 1; some(issue) },|ms,msg| {},
+            || { fallback += 1; ok(()) });
+        test.equal(attempts,2);
+        test.equal(is_err(cloned),refuse);
+        test.equal(fallback,if refuse { 0 } else { 2 });
+        ok(())
+    })
 }
 
 fn test_git_diagnostics() -> result<unit> {
@@ -1612,28 +1745,37 @@ fn git_absent_repository(http.Request request) -> result<http.Reply> {
         request.query != "service=git-upload-pack" {
         return http.plain(400,"unexpected Git request");
     }
+    if text.starts_with(request.path,"/private-") {
+        return http.with_header(http.plain(401,"sign-in required")?,
+                                "WWW-Authenticate","Basic realm=\"fixture\"");
+    }
     http.plain(404,"no such repository")
+}
+
+fn git_absent_fixture(task.Group<result<unit>> jobs) -> result<text> {
+    let server = http.listen("127.0.0.1:0",1024)?;
+    task.submit(jobs,server,|site| http.serve(site,0,git_absent_repository));
+    // Finish server startup outside the measured trial. The first
+    // clone must see the same 404 even when the worker starts late.
+    let url = "http://" + server.address + "/ready/info/refs?service=git-upload-pack";
+    let reply = http.get(url,map<text,text>(),64)?;
+    test.equal((reply.status,reply.body),(404,"no such repository"));
+    ok(server.address)
 }
 
 fn test_git_local_transport() -> result<unit> {
     let some(source) = env.get("RUSTV_CONTRACT_ORIGIN") else { return err("missing local origin"); };
     let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing repository"); };
     let initial = git.head_commit(root);
-    let server = http.listen("127.0.0.1:0",1024)?;
     let jobs: task.Group<result<unit>> = task.group();
-    task.submit(jobs,server,|site| http.serve(site,0,git_absent_repository));
     defer task.cancel_group(jobs);
-    // Finish server startup outside the measured trial. The first
-    // clone must see the same 404 even when the worker starts late.
-    let url = "http://" + server.address + "/ready/info/refs?service=git-upload-pack";
-    let reply = http.get(url,map<text,text>(),64)?;
-    test.equal((reply.status,reply.body),(404,"no such repository"));
+    let address = git_absent_fixture(jobs)?;
     trials(|n| {
         let temp = fs.temporary()?;
         let name = "repo-" + int_text(n);
         let dest = fs.join(temp.path,name);
-        let address = server.address;
         let remote = f"http://{address}/{name}";
+        // The fixture responds only to local discovery requests.
         let origin = "https://"+address;
         let secure = origin+"/"+name;
         let user = "user-"+int_text(n);
@@ -1642,6 +1784,14 @@ fn test_git_local_transport() -> result<unit> {
         test.expect(failed_with(git.clone_https(remote,dest,grant),denied),"changed scheme");
         test.expect(failed_with(git.clone_public(source,dest),
             "expected an anonymous HTTP(S) remote"),"local URI");
+        test.equal(list_len(fs.entries(temp.path)?),0);
+
+        // The public client has no identity to offer. A local challenge
+        // must leave no directory behind, even before the next attempt.
+        let private_url = "http://"+address+"/private-"+int_text(n);
+        let err(unavailable) = git.clone_public(private_url,dest)
+            else { return err("anonymous clone accepted a private repository"); };
+        test.expect(text_contains(unavailable,"remote authentication unavailable"),unavailable);
         test.equal(list_len(fs.entries(temp.path)?),0);
 
         // A failed public clone must clean up its staging directory.
