@@ -3503,3 +3503,43 @@ fn test_git_checkout_references() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_revision_selector() -> result<unit> {
+    trials(|n| {
+        let name = "part-"+int_text(n);
+        let branch = "refs/heads/"+name;
+        let remote = "refs/remotes/origin/"+name;
+        let current = encoding.bytes(text.repeat("a",20));
+        let previous = encoding.bytes(text.repeat("b",20));
+        let tip = _RefTarget(current,some(previous));
+        let keys = |key| {
+            if key=="HEAD" || key==branch { return ok(some((branch,tip))); }
+            if key==remote { return ok(some((remote,_RefTarget(previous,none())))); }
+            if key=="refs/tags/v1" { return ok(some((key,tip))); }
+            if key=="FAIL" { return err("denied"); }
+            ok(none())
+        };
+        let tracking = |label| if label==branch { some(encoding.bytes(remote)) } else { none() };
+        for prefix in ["","HEAD",name,branch] {
+            for rest in ["","~1","^0","^{tree}"] {
+                test.equal(_revision_selector(prefix+"@{0}"+rest,keys,|label| none()),
+                           some(encoding.hex(current)+rest));
+                for kind in ["u","upstream"] {
+                    test.equal(_revision_selector(prefix+"@{"+kind+"}"+rest,keys,tracking),
+                               some(encoding.hex(previous)+rest));
+                }
+            }
+        }
+        test.equal(_revision_selector("v1@{0}",keys,tracking),some(encoding.hex(current)));
+        test.equal(_revision_selector(name,keys,tracking),some(name));
+        for bad in ["v1@{u}","@{1}","@{-1}","HEAD@{u","@{u}not-a-step","@{u}@{0}",
+                    "missing@{0}","@@{0}","FAIL@{0}","HEAD^@{0}","HEAD~@{u}",text.repeat("a",4097)] {
+            test.equal(_revision_selector(bad,keys,tracking),none::<text>());
+        }
+        test.equal(_revision_selector("@{u}",keys,|label| none()),none::<text>());
+        for other in [hex"ff",b"MISSING",b"HEAD"] {
+            test.equal(_revision_selector("@{upstream}",keys,|label| some(other)),none::<text>());
+        }
+        ok(())
+    })
+}

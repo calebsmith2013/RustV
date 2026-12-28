@@ -118,7 +118,10 @@ impl Repository {
     // Load grafts only for expressions that actually need parents.
     pub(super) fn revision_root(&self, &Database<'_> odb, &str name, bool commit) -> option<Arc<[u8]>> {
         let read = std::cell::OnceCell::new();
-        rustv::rv__revision_root(name.to_owned(), commit,
+        let revision = rustv::rv__revision_selector(name.to_owned(),
+            |key| self.file_reference(odb, key),
+            |branch| self.upstream_name(&branch).ok().flatten())?;
+        rustv::rv__revision_root(revision, commit,
             |key| self.file_reference(odb, key.clone()).map(|found| found.map(|(_, tip)| tip.p_id))
                 .or_else(|_| self.reference_id(key)),
             |dir, low, high| odb.abbreviation(dir, low, high),

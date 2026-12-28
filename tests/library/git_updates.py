@@ -193,6 +193,20 @@ def exercise(app, work):
     assert read("ORIG_HEAD", "dir/é 7") == b"=plain"
     git(objects, "branch", "-D", "ORIG_HEAD")
 
+    # Position zero uses the current target. Upstream resolution must
+    # select the tracking branch before applying parent or tree steps.
+    git(objects, "update-ref", "refs/heads/previous", seed)
+    git(objects, "config", "branch.main.remote", ".")
+    git(objects, "config", "branch.main.merge", "refs/heads/previous")
+    for branch in ("", "HEAD", "main", "refs/heads/main"):
+        assert read(branch + "@{0}", "dir/é 7") == b"=plain"
+        assert read(branch + "@{0}~", "dir/é 7") == b"-"
+        for marker in ("@{u}", "@{upstream}"):
+            assert read(branch + marker, "dir/é 7") == b"-"
+            assert read(branch + marker + "^{tree}", "plain") == b"=plain"
+    git(objects, "config", "--remove-section", "branch.main")
+    git(objects, "branch", "-D", "previous")
+
     # A packed commit, a tree and a loose annotated tag. Odd nibble
     # counts and uppercase spellings must preserve the same selection.
     tag = git(objects, "rev-parse", "release")

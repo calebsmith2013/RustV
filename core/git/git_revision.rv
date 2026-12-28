@@ -118,6 +118,34 @@ fn _revision_refs(text name) -> list<text> {
     expanded
 }
 
+// A zero reflog position selects the current reference target. An
+// upstream selector needs a resolved local branch before consulting the
+// tracking configuration. Neither form accepts an abbreviated object ID.
+// Use a full ID for the remaining peel and parent operators.
+fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarget)>> read,
+                      fn(text) -> option<bytes> tracking) -> option<text> {
+    if utf8.byte_len(expression)>4096 { return none(); }
+    let ok(pair) = utf8.split_once(expression,"@{") else { return some(expression); };
+    let name = pair[0];
+    if text_contains(name,"~") || text_contains(name,"^") || name=="@" { return none(); }
+    let ok(tail) = utf8.split_once(pair[1],"}") else { return none(); };
+    let kind = tail[0];
+    let rest = tail[1];
+    if kind!="0" && kind!="u" && kind!="upstream" { return none(); }
+    if rest!="" && !utf8.starts_with(rest,"^") && !utf8.starts_with(rest,"~") { return none(); }
+    let keys = if name=="" { ["HEAD"] } else { _revision_refs(name) };
+    for key in keys {
+        let ok(value) = read(key) else { return none(); };
+        let some((resolved,target)) = value else { continue; };
+        if kind=="0" { return some(encoding.hex(target.id)+rest); }
+        if !utf8.starts_with(resolved,"refs/heads/") { return none(); }
+        let ok(remote) = encoding.text(tracking(resolved)?) else { return none(); };
+        let ok(some((actual,tip))) = read(remote) else { return none(); };
+        if actual!=remote { return none(); }
+        return some(encoding.hex(tip.id)+rest);
+    }
+    none()
+}
 // Exact IDs precede names. Look up a short name in Git's namespace
 // order. An inaccessible ref must never be silently shadowed by another.
 fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
