@@ -142,7 +142,7 @@ pub fn verify_export(
     let inspect = |step| -> result<bool, Error> {
         match step {
             Check::v_Changed => ok(!repo.statuses(Scan::Export)?.empty()),
-            Check::v_Busy => ok(!repo.idle()),
+            Check::v_Busy => ok(!repo.idle()?),
             Check::v_Detached => repo.head_detached(),
             Check::v_Linked => repo.linked(),
             Check::v_Local => local_history(&repo),

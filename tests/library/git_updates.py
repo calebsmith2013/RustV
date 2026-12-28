@@ -375,6 +375,18 @@ def exercise(app, work):
     report()
     git(clone, "reset", "--hard", "HEAD")
 
+    # A clean index is insufficient while a command is still running.
+    for folder in ("rebase-merge", "rebase-apply"):
+        marker = clone / ".git" / folder
+        marker.mkdir()
+        probe("status", "dirty")
+        marker.rmdir()
+    for name in ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"):
+        marker = clone / ".git" / name
+        marker.write_text(base + "\n", encoding="ascii")
+        probe("status", "dirty")
+        marker.unlink()
+
     probe("status", "ready")
     probe("status", "origin_mismatch", address + "/different")
     probe("fetch", "up_to_date")

@@ -51,6 +51,38 @@ fn _packed_refs(bytes data) -> result<map<text,bytes>> {
     ok(ids)
 }
 
+enum _RefRecord { Symbolic(text), Direct(bytes) }
+
+// Decode a single loose record. For an attachment check the first
+// symbolic hop is enough, even if its branch is still unborn.
+fn _ref_record(bytes data) -> result<_RefRecord> {
+    let raw = encoding.text(data)?;
+    let line = option_unwrap_or(utf8.strip_suffix(raw,"\n"),raw);
+    let value = option_unwrap_or(utf8.strip_suffix(line,"\r"),line);
+    if let some(target) = utf8.strip_prefix(value,"ref: ") {
+        if !_ref_name(target) { return err("unsupported reference"); }
+        return ok(_RefRecord::Symbolic(target));
+    }
+    ok(_RefRecord::Direct(_ref_oid(value)?))
+}
+
+// A direct HEAD is detached when its object exists. Do not peel a
+// symbolic reference here. Non-file backends and unusual spellings
+// use the repository's original unresolved reference.
+fn _head_detached(option<bytes> data, fn() -> result<option<bytes>> fallback,
+                  fn(bytes) -> result<bool> present) -> result<bool> {
+    if let some(raw) = data {
+        if let ok(record) = _ref_record(raw) {
+            match record {
+                _RefRecord::Symbolic(name) { return ok(false); }
+                _RefRecord::Direct(id) { return present(id); }
+            }
+        }
+    }
+    let some(id) = fallback()? else { return ok(false); };
+    present(id)
+}
+
 // Loose files take precedence over packed refs, including when the
 // loose file is malformed. Follow at most five symbolic links. Recheck
 // which directory owns each target when crossing a worktree boundary.
@@ -62,14 +94,10 @@ fn _resolve_ref(mut text name, mut fn(text,bool) -> result<option<bytes>> loose,
         let local = name=="HEAD" || utf8.starts_with(name,"refs/bisect/") ||
                     utf8.starts_with(name,"refs/worktree/") || utf8.starts_with(name,"refs/rewritten/");
         let some(data) = loose(name,local)? else { return packed(name); };
-        let raw = encoding.text(data)?;
-        let line = option_unwrap_or(utf8.strip_suffix(raw,"\n"),raw);
-        let value = option_unwrap_or(utf8.strip_suffix(line,"\r"),line);
-        if let some(target) = utf8.strip_prefix(value,"ref: ") {
-            name=target;
-            continue;
+        match _ref_record(data)? {
+            _RefRecord::Symbolic(target) { name=target; }
+            _RefRecord::Direct(id) { return ok(some(id)); }
         }
-        return ok(some(_ref_oid(value)?));
     }
     err("too many symbolic references")
 }

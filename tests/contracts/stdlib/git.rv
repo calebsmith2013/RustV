@@ -2642,3 +2642,42 @@ fn test_git_worktree_links() -> result<unit> {
         ok(())
     })
 }
+
+fn test_git_idle_checkout() -> result<unit> {
+    trials(|n| {
+        let labels = ["rebase-merge","rebase-apply","MERGE_HEAD","REVERT_HEAD","CHERRY_PICK_HEAD","BISECT_LOG"];
+        let selected = labels[n%6];
+        test.equal(_checkout_idle(|file,dir| {
+            if file==selected { return ok(dir==(n%6<2)); }
+            ok(false)
+        }),ok(false));
+        test.equal(_checkout_idle(|file,dir| ok(false)),ok(true));
+        test.equal(_checkout_idle(|file,dir| {
+            if file==selected { return err("metadata"); }
+            ok(false)
+        }),err("metadata"));
+        test.equal(_checkout_idle(|file,dir| {
+            if file=="rebase-merge" { return ok(true); }
+            err("visited later marker")
+        }),ok(false));
+        ok(())
+    })
+}
+
+fn test_git_head_attachment() -> result<unit> {
+    trials(|n| {
+        let branch = encoding.bytes("ref: refs/heads/unborn"+int_text(n)+"\r\n");
+        let id = encoding.bytes(text.repeat("A",20));
+        let direct = encoding.bytes(encoding.hex(id)+"\n");
+        test.equal(_head_detached(some(branch),|| err("provider"),|key| err("read")),ok(false));
+        test.equal(_head_detached(some(direct),|| err("provider"),|key| ok(key==id)),ok(true));
+        test.equal(_head_detached(some(direct),|| err("provider"),|key| ok(false)),ok(false));
+        test.equal(_head_detached(some(direct),|| err("provider"),|key| err("read")),err("read"));
+        for bad in [none::<bytes>(),some(hex"ff"),some(b"short"),some(b"ref: refs/../bad")] {
+            test.equal(_head_detached(bad,|| ok(some(id)),|key| ok(key==id)),ok(true));
+            test.equal(_head_detached(bad,|| ok(none()),|key| err("read")),ok(false));
+            test.equal(_head_detached(bad,|| err("invalid HEAD"),|key| ok(true)),err("invalid HEAD"));
+        }
+        ok(())
+    })
+}

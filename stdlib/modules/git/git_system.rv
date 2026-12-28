@@ -42,7 +42,6 @@ pub const GIT_PROXY_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_REMOTE_CALLBACKS_VERSION: c_uint = 1;
 pub const GIT_REMOTE_REDIRECT_INITIAL: c_uint = 2;
 pub const GIT_REMOTE_REDIRECT_NONE: c_uint = 1;
-pub const GIT_REPOSITORY_STATE_NONE: c_uint = 0;
 pub const GIT_STATUS_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_STATUS_OPT_EXCLUDE_SUBMODULES: c_uint = 8;
 pub const GIT_STATUS_OPT_INCLUDE_IGNORED: c_uint = 2;
@@ -416,16 +415,12 @@ unsafe extern "C" {
     pub fn git_repository_free(*mut git_repository repo);
     // Open the reference selected by HEAD.
     pub fn git_repository_head(*mut *mut git_reference out, *mut git_repository repo) -> c_int;
-    // Check whether HEAD points directly at an object.
-    pub fn git_repository_head_detached(*mut git_repository repo) -> c_int;
     // Open the repository's object database.
     pub fn git_repository_odb(*mut *mut git_odb out, *mut git_repository repo) -> c_int;
     // Open an existing repository at the supplied path.
     pub fn git_repository_open(*mut *mut git_repository out, *const c_char path) -> c_int;
     // Borrow this worktree's metadata path.
     pub fn git_repository_path(*const git_repository repo) -> *const c_char;
-    // Read the current repository operation state.
-    pub fn git_repository_state(*mut git_repository repo) -> c_int;
     // Borrow the working directory path when present.
     pub fn git_repository_workdir(*const git_repository repo) -> *const c_char;
     // Resolve a revision expression to a single object.

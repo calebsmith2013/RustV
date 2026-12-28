@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text as utf8;
 
+// Rebase and mailbox operations reserve entire directories. Revert
+// and cherry-pick sequences use the same markers as single operations.
+// Treat a metadata error as a failed check, never as an idle checkout.
+fn _checkout_idle(fn(text,bool) -> result<bool> exists) -> result<bool> {
+    for dir in ["rebase-merge","rebase-apply"] {
+        if exists(dir,true)? { return ok(false); }
+    }
+    for file in ["MERGE_HEAD","REVERT_HEAD","CHERRY_PICK_HEAD","BISECT_LOG"] {
+        if exists(file,false)? { return ok(false); }
+    }
+    ok(true)
+}
+
 // Remote checks precede worktree inspection. A mismatched origin,
 // pending merge, modified or untracked file, or detached HEAD prevents
 // a fetch. Do not inspect later state after a failed check.

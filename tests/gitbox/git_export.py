@@ -37,6 +37,10 @@ def check(driver, work):
     expect("not reachable")
     git("update-ref", "refs/remotes/origin/main", base)
     expect("eligible")
+    operation = repo / ".git/rebase-apply"
+    operation.mkdir()
+    expect("operation is in progress")
+    operation.rmdir()
     expect("eligible", "other", "source")
     expect("origin differs", "other")
     for name in ("untracked", "ignored"):

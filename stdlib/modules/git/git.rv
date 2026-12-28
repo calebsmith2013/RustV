@@ -323,7 +323,7 @@ fn update_preflight(
     let check = |step| -> result<bool, Error> {
         match step {
             Inspect::v_Origin => ok(some(repo.find_remote("origin")?.url()?) == expected),
-            Inspect::v_Idle => ok(repo.idle()),
+            Inspect::v_Idle => repo.idle(),
             Inspect::v_Unchanged => ok(repo.statuses(Scan::Update)?.empty()),
             Inspect::v_Detached => repo.head_detached(),
         }

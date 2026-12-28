@@ -179,13 +179,32 @@ impl Repository {
         (!p.is_null()).then(|| unsafe { path_buf(p) })
     }
 
-    // Require an idle repository before updating or checking an export.
-    pub(super) fn idle(&self) -> bool {
-        unsafe { ffi::git_repository_state(self.raw) == ffi::GIT_REPOSITORY_STATE_NONE as c_int }
+    // Look in this checkout's Git directory, including for a linked tree.
+    pub(super) fn idle(&self) -> result<bool, Error> {
+        let root = self.path();
+        rustv::rv__checkout_idle(|file, directory| {
+            match root.join(file).metadata() {
+                ok(meta) => ok(if directory { meta.is_dir() } else { meta.is_file() }),
+                err(e) if e.kind() == std::io::ErrorKind::NotFound => ok(false),
+                err(e) => err(e.to_string()),
+            }
+        }).map_err(Error::new)
     }
 
-    // Propagate a read failure rather than assuming the checkout is attached.
+    // The attachment probe needs the first record, not its resolved ID.
     pub(super) fn head_detached(&self) -> result<bool, Error> {
-        ok(check(unsafe { ffi::git_repository_head_detached(self.raw) })? != 0)
+        let data = ref_file(self.path(), "HEAD", 8192).ok().flatten();
+        rustv::rv__head_detached(data, || {
+            let head = self.find_reference("HEAD").map_err(|e| e.to_string())?;
+            ok(head.target().map(|id| Arc::from(id.as_bytes())))
+        }, |key| {
+            let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
+            let odb = self.odb().map_err(|e| e.to_string())?;
+            match odb.read_header(id) {
+                ok(_) => ok(true),
+                err(e) if e.missing() => ok(false),
+                err(e) => err(e.to_string()),
+            }
+        }).map_err(Error::new)
     }
 }
