@@ -343,6 +343,11 @@ def exercise(app, work):
     # A checkout rule for one attribute must not mask the others.
     outside = work / "shared-attributes"
     git(status_dir, "config", "core.attributesfile", str(outside))
+    # A hard reset may have cached the LF checkout size or retained
+    # the original CRLF size. Discard that stat data so these checks
+    # always exercise the selected filter on the same staged object.
+    blob = git(status_dir, "rev-parse", ":edit")
+    git(status_dir, "update-index", "--cacheinfo", "100644", blob, "edit")
     outside.write_bytes(b"/edit text\n")
     attrs.write_bytes(b"edit diff\n")
     (status_dir / "edit").unlink()
@@ -353,6 +358,13 @@ def exercise(app, work):
     outside.unlink()
     flagged_status(b" M .gitattributes\0 M edit\0")
     git(status_dir, "config", "--unset", "core.attributesfile")
+
+    # Macros expand in definition order, including references to a
+    # different macro that changes later in the same file.
+    attrs.write_bytes(b"[attr]base text\n[attr]clean base\n[attr]base binary\nedit clean\n")
+    flagged_status(b" M .gitattributes\0")
+    attrs.write_bytes(b"[attr]base text\n[attr]clean base\n[attr]base binary\nedit base\n")
+    flagged_status(b" M .gitattributes\0 M edit\0")
 
     # Use checkout spelling for reads but the staged spelling in output.
     git(status_dir, "reset", "-q", "--hard", "HEAD")

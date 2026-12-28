@@ -7,8 +7,8 @@ struct _AttributeRule(bytes pattern, bool relative, map<bytes,bytes> values);
 struct _Attributes(map<bytes,list<_AttributeRule>> directories, list<_AttributeRule> defaults,
                    list<_AttributeRule> info, bool fold);
 
-// Keep path patterns as bytes. Quoted or escaped fields, macro definitions
-// and negative patterns need the full attribute reader.
+// Keep path patterns as bytes. Quoted or escaped fields and
+// negative patterns need the full attribute reader.
 fn _attribute_words(bytes line) -> option<list<bytes>> {
     let mut words = list<bytes>();
     let mut at = 0;
@@ -16,7 +16,7 @@ fn _attribute_words(bytes line) -> option<list<bytes>> {
     while at<end {
         let c = byte_at(line,at);
         if c==32 || c==9 { at+=1; continue; }
-        if list_len(words)==0 && c==35 { break; }
+        if c==35 { break; }
         let start = at;
         while at<end {
             let ch = byte_at(line,at);
@@ -25,33 +25,47 @@ fn _attribute_words(bytes line) -> option<list<bytes>> {
             at+=1;
         }
         let word = line[start..at];
-        if list_len(words)==0 && (c==33 || buf.starts_with(word,b"[attr]")) { return none(); }
+        if list_len(words)==0 && c==33 { return none(); }
         push(words,word);
     }
     some(words)
 }
 
-// Only these attributes affect line cleaning. The built-in binary macro
-// turns off both the modern and legacy text attributes. Defer content
-// filters and identifier substitution until their transformations are known.
-fn _attribute_values(list<bytes> words) -> option<map<bytes,bytes>> {
+// The built-in macro can be replaced by a later definition. Store the
+// expanded values at definition time so expansion never recurses.
+fn _attribute_macros() -> map<bytes,map<bytes,bytes>> {
+    let mut binary = map<bytes,bytes>();
+    put(binary,b"text",b"-");
+    put(binary,b"crlf",b"-");
+    let mut macros = map<bytes,map<bytes,bytes>>();
+    put(macros,b"binary",binary);
+    macros
+}
+
+// Only a set attribute expands a macro. An explicit value, negation or
+// reset affects just its own property. Stop at an inline comment.
+fn _attribute_values(list<bytes> words, map<bytes,map<bytes,bytes>> macros) -> option<map<bytes,bytes>> {
     let mut values = map<bytes,bytes>();
     for i in 1..list_len(words) {
         let word = words[i];
-        if word==b"binary" {
-            put(values,b"text",b"-");
-            put(values,b"crlf",b"-");
-            continue;
-        }
         let mut name = word;
         let mut value = b"+";
         if buf.starts_with(word,b"-") || buf.starts_with(word,b"!") {
             name=word[1..];
             value=if byte_at(word,0)==45 { b"-" } else { b"" };
-        } else if let some(at) = buf.find_byte(word,0,61) {
-            name=word[..at];
-            value=word[at+1..];
-            if value==b"+" || value==b"-" { return none(); }
+        }
+        if let some(at) = buf.find_byte(name,0,61) {
+            let raw = name[at+1..];
+            if raw==b"+" || raw==b"-" { return none(); }
+            if raw!=b"" { value=raw; }
+            name=name[..at];
+        }
+        if value==b"+" {
+            if let some(group) = map_get(macros,name) {
+                for key in map_keys(group) {
+                    put(values,key,option_unwrap_or(map_get(group,key),b""));
+                }
+            }
         }
         if name==b"ident" || name==b"filter" || name==b"working-tree-encoding" { return none(); }
         if name==b"text" || name==b"crlf" || name==b"eol" { put(values,name,value); }
@@ -59,10 +73,11 @@ fn _attribute_values(list<bytes> words) -> option<map<bytes,bytes>> {
     some(values)
 }
 
-// A slash selects a path relative to this directory. Other patterns match
-// the basename, including in descendants. A trailing slash cannot match a file.
-fn _attribute_rules(bytes data) -> option<list<_AttributeRule>> {
-    if buf.contains(data,0) { return none(); }
+// Parse in file order. Definitions in a subdirectory do not escape their
+// scope or replace a macro from the root. A slash selects a relative path.
+fn _attribute_file(bytes data, mut map<bytes,map<bytes,bytes>> macros, bool define)
+        -> option<(map<bytes,map<bytes,bytes>>,list<_AttributeRule>)> {
+    if buf.len(data)>2097152 || buf.contains(data,0) { return none(); }
     let mut rules = list<_AttributeRule>();
     let size = buf.len(data);
     let mut at = if buf.starts_with(data,hex"efbbbf") { 3 } else { 0 };
@@ -74,42 +89,74 @@ fn _attribute_rules(bytes data) -> option<list<_AttributeRule>> {
         let words = _attribute_words(data[start..end])?;
         if list_len(words)<2 { continue; }
         let mut pattern = words[0];
+        if buf.starts_with(pattern,b"[attr]") {
+            if !define { continue; }
+            let name = pattern[6..];
+            if name==b"" || buf.contains(name,47) || buf.starts_with(name,b"!") { return none(); }
+            let values = _attribute_values(words,macros)?;
+            put(macros,name,values);
+            continue;
+        }
         if buf.ends_with(pattern,b"/") { continue; }
         let relative = buf.contains(pattern,47);
         if buf.starts_with(pattern,b"/") { pattern=pattern[1..]; }
-        let values = _attribute_values(words)?;
+        let values = _attribute_values(words,macros)?;
         if map_len(values)!=0 { push(rules,_AttributeRule(pattern,relative,values)); }
     }
-    some(rules)
+    some((macros,rules))
 }
 
-// Prefer the checkout, even for an empty file. Only read the staged
-// attributes when a directory has no file on disk.
+// Load definitions in the same order as the attribute cache. The info
+// rules still have highest precedence when matching a specific path.
 fn _attribute_table(list<_StatusFile> files, list<(bytes,bytes)> sources,
                     list<bytes> defaults, bytes info, bool fold, fn(text) -> option<bytes> staged) -> option<_Attributes> {
     let mut shared = list<_AttributeRule>();
+    let mut macros = _attribute_macros();
     for data in defaults {
-        if buf.len(data)>2097152 { return none(); }
-        for rule in _attribute_rules(data)? { push(shared,rule); }
+        let (next,rules) = _attribute_file(data,macros,true)?;
+        macros=next;
+        for rule in rules { push(shared,rule); }
     }
-    let mut directories = map<bytes,list<_AttributeRule>>();
+    let (globals,overrides) = _attribute_file(info,macros,true)?;
+    let mut inputs = map<bytes,bytes>();
     for (prefix,data) in sources {
         let key = if fold { _fold_path(prefix) } else { prefix };
-        if map_contains(directories,key) { return none(); }
-        put(directories,key,_attribute_rules(data)?);
+        if map_contains(inputs,key) { return none(); }
+        put(inputs,key,data);
     }
+    let mut root = none::<text>();
     for file in files {
         let path = file.path;
         if path!=b".gitattributes" && !buf.ends_with(path,b"/.gitattributes") { continue; }
         if file.stage!=0 || file.mode==0o120000 { return none(); }
         let prefix = path[..buf.len(path)-14];
         let key = if fold { _fold_path(prefix) } else { prefix };
-        if map_contains(directories,key) { continue; }
-        let data = staged(file.oid)?;
-        if buf.len(data)>2097152 { return none(); }
-        put(directories,key,_attribute_rules(data)?);
+        if key==b"" { root=some(file.oid); continue; }
+        if !map_contains(inputs,key) { put(inputs,key,staged(file.oid)?); }
     }
-    some(_Attributes(directories,shared,_attribute_rules(info)?,fold))
+    let mut directories = map<bytes,list<_AttributeRule>>();
+    let mut inherited = globals;
+    let working = map_get(inputs,b"");
+    if let some(data) = working {
+        let (local,rules) = _attribute_file(data,inherited,true)?;
+        inherited=local;
+        put(directories,b"",rules);
+    }
+    // A staged root can supply macros to subdirectories even when the
+    // checkout root has its own (possibly empty) rules.
+    if let some(oid) = root {
+        if is_none(working) || map_len(inputs)>1 {
+            let (index,rules) = _attribute_file(staged(oid)?,inherited,true)?;
+            inherited=index;
+            if is_none(working) { put(directories,b"",rules); }
+        }
+    }
+    for key in map_keys(inputs) {
+        if key==b"" { continue; }
+        let (_,rules) = _attribute_file(map_get(inputs,key)?,inherited,false)?;
+        put(directories,key,rules);
+    }
+    some(_Attributes(directories,shared,overrides,fold))
 }
 
 // Apply only the properties present on matching lines in one scope.

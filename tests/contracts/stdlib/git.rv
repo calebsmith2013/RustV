@@ -4747,10 +4747,10 @@ fn test_git_attribute_words() -> result<unit> {
         let line = bytes.concat(pattern,b"\t-text  eol=lf ");
         test.equal(_attribute_words(line),some([pattern,b"-text",b"eol=lf"]));
         test.equal(_attribute_words(b" # skipped"),some(list<bytes>()));
-        for bad in [b"\"a\" -text",b"escaped\\ name text",b"!name text",b"[attr]name -text",b"p \0"] {
+        for bad in [b"\"a\" -text",b"escaped\\ name text",b"!name text",b"p \0"] {
             test.equal(_attribute_words(bad),none::<list<bytes>>());
         }
-        let some(values) = _attribute_values([pattern,b"binary",b"!crlf",b"eol=lf",b"diff"]) else {
+        let some(values) = _attribute_values([pattern,b"binary",b"!crlf",b"eol=lf",b"diff"],_attribute_macros()) else {
             return err("attribute list");
         };
         test.equal(map_len(values),3);
@@ -4758,7 +4758,7 @@ fn test_git_attribute_words() -> result<unit> {
         test.equal(map_get(values,b"eol"),some(b"lf"));
         test.equal(map_get(values,b"crlf"),some(b""));
         for attr in [b"ident",b"filter=lfs",b"working-tree-encoding=UTF-16",b"text=+"] {
-            test.expect(is_none(_attribute_values([pattern,attr])),"unsupported conversion");
+            test.expect(is_none(_attribute_values([pattern,attr],_attribute_macros())),"unsupported conversion");
         }
         ok(())
     })
@@ -4767,7 +4767,7 @@ fn test_git_attribute_words() -> result<unit> {
 fn test_git_attribute_scope() -> result<unit> {
     trials(|n| {
         let root = b"# defaults\n* text=auto\r\n/one binary\n/data/*.txt text\nignored/ -text\n";
-        let some(rules) = _attribute_rules(root) else { return err("root rules"); };
+        let some((_,rules)) = _attribute_file(root,_attribute_macros(),true) else { return err("root rules"); };
         test.equal(list_len(rules),3);
         let name = encoding.bytes(int_text(n)+".TXT");
         let path = bytes.concat(b"data/",name);
@@ -4785,8 +4785,8 @@ fn test_git_attribute_scope() -> result<unit> {
         test.equal(_attribute_mode(table,b"data/child/x.bin",true),none::<bool>());
         test.equal(_attribute_mode(table,b"data/child/x.txt",true),some(false));
         test.expect(is_none(_attribute_table([],[(b"A/",b""),(b"a/",b"")],[],b"",true,|k| none())),"alias");
-        for invalid in [b"* binary\0",b"* ident\n",b"* filter=other\n",b"[attr]m text\n"] {
-            test.expect(is_none(_attribute_rules(invalid)),"attribute fallback");
+        for invalid in [b"* binary\0",b"* ident\n",b"* filter=other\n",b"[attr] text\n"] {
+            test.expect(is_none(_attribute_file(invalid,_attribute_macros(),true)),"attribute fallback");
         }
         ok(())
     })
@@ -4864,6 +4864,63 @@ fn test_git_global_attributes() -> result<unit> {
         test.equal(_attribute_mode(local,path,true),none::<bool>());
         test.equal(_attribute_mode(local,b"src/info",false),some(false));
         test.expect(is_none(_attribute_table([],[],[b"* filter=convert"],b"",false,|o| none())),"filter");
+        ok(())
+    })
+}
+
+fn test_git_attribute_macros() -> result<unit> {
+    trials(|n| {
+        let path = bytes.concat(b"src/",encoding.bytes(int_text(n)));
+        let root = b"[attr]first text\n[attr]copy first\n[attr]first binary\n*.in copy\n*.raw first\n";
+        let child = b"[attr]copy -text\n* copy\n*.tmp -copy -text\n*.txt copy !text\n";
+        let sources = [(b"src/",child),(b"",root)];
+        let some(table) = _attribute_table([],sources,[],b"",false,|id| none()) else {
+            return err("attribute macros");
+        };
+        test.equal(_attribute_mode(table,path,false),some(false));
+        test.equal(_attribute_mode(table,b"src/t.tmp",true),none::<bool>());
+        test.equal(_attribute_mode(table,b"src/t.txt",true),some(true));
+        test.equal(_attribute_mode(table,b"root.in",false),some(false));
+        test.equal(_attribute_mode(table,b"root.raw",true),none::<bool>());
+        let id = int_text(n);
+        let entry = _StatusFile(b".gitattributes",id,0o100644,b"",0,false,false);
+        let staged = |key: text| if key==id { some(b"[attr]copy binary\n*.in binary\n") } else { none::<bytes>() };
+        let some(mixed) = _attribute_table([entry],sources,[],b"",false,staged) else {
+            return err("index macros");
+        };
+        test.equal(_attribute_mode(mixed,path,true),none::<bool>());
+        test.equal(_attribute_mode(mixed,b"root.in",false),some(false));
+        let some(index) = _attribute_table([entry],[],[],b"",false,staged) else {
+            return err("index root");
+        };
+        test.equal(_attribute_mode(index,b"root.in",true),none::<bool>());
+        ok(())
+    })
+}
+
+fn test_git_attribute_definitions() -> result<unit> {
+    trials(|n| {
+        let name = encoding.bytes("file"+int_text(n));
+        let system = b"[attr]raw binary\n[attr]convert text=auto\n";
+        let global = b"[attr]normalize convert\n*.bin raw\n";
+        let info = b"[attr]local normalize\nfile* raw\n";
+        let body = b"* local\n*.txt text # -text\n*.raw -text\nbefore late\n[attr]late -text\n";
+        let some(table) = _attribute_table([],[(b"",body)],[system,global],info,false,|i| none()) else {
+            return err("definitions");
+        };
+        test.equal(_attribute_mode(table,name,true),none::<bool>());
+        test.equal(_attribute_mode(table,b"other",false),some(true));
+        test.equal(_attribute_mode(table,b"before",false),some(true));
+        test.equal(_attribute_mode(table,b"test.txt",false),some(false));
+        test.equal(_attribute_mode(table,b"test.raw",true),none::<bool>());
+        let some((macros,_)) = _attribute_file(b"[attr]binary text\n",_attribute_macros(),true) else {
+            return err("built-in override");
+        };
+        let some(values) = _attribute_values([name,b"binary",b"binary=no",b"-binary"],macros) else {
+            return err("macro expansion");
+        };
+        test.equal(map_get(values,b"text"),some(b"+"));
+        test.equal(map_len(values),1);
         ok(())
     })
 }
