@@ -7,8 +7,8 @@ use std encoding;
 struct Entry(text path, bool valid, text oid, int mode);
 struct Snapshot(text commit, list<Entry> entries);
 struct _Limits(int entries, int depth, int path, int paths, int tree, int trees);
-struct _Child(option<text> name, text oid, int mode, bool directory);
-struct _Pending(option<text> base, text oid, int depth);
+struct _Child(option<text> name, bytes oid, int mode, bool directory);
+struct _Pending(option<text> base, bytes oid, int depth);
 
 // Collect the entry, depth, path and object size budgets for a tree walk.
 fn limits(int entries, int depth, int path, int paths, int tree, int trees) -> _Limits {
@@ -48,10 +48,11 @@ fn _entry_size(_Limits limit, int count, int used, option<text> name) -> result<
     ok(used + size)
 }
 
-// Walk pending tree objects iteratively and return entries in path order.
-fn _walk(text commit, text root, option<_Limits> budget,
-         fn(text) -> result<(int,bool)> header,
-         mut fn(option<text>) -> result<option<_Child>> next) -> result<Snapshot> {
+// Keep raw IDs while walking. Convert only exported entries and
+// diagnostic names, never a subtree just to open it again.
+fn _walk(text commit, bytes root, option<_Limits> budget,
+         fn(bytes) -> result<(int,bool)> header,
+         mut fn(option<bytes>) -> result<option<_Child>> next) -> result<Snapshot> {
     let mut todo = [_Pending(some(""), root, 0)];
     let mut entries = list<Entry>();
     let mut count = 0;
@@ -70,12 +71,12 @@ fn _walk(text commit, text root, option<_Limits> budget,
             if let some(limit) = budget {
                 paths = _entry_size(limit, count, paths, name)?;
             } else if is_none(name) {
-                return err("invalid path component in Git tree " + node.oid);
+                return err("invalid path component in Git tree " + encoding.hex(node.oid));
             }
             if child.directory {
                 push(todo, _Pending(name, child.oid, node.depth + 1));
             } else {
-                push(entries, Entry(option_unwrap_or(name, ""), is_some(name), child.oid, child.mode));
+                push(entries, Entry(option_unwrap_or(name, ""), is_some(name), encoding.hex(child.oid), child.mode));
             }
         }
     }
@@ -83,20 +84,20 @@ fn _walk(text commit, text root, option<_Limits> budget,
 }
 
 // Collect the current commit's tree without requesting object size metadata.
-fn head(text commit, text root, mut fn(option<text>) -> result<option<_Child>> next) -> result<Snapshot> {
+fn head(text commit, bytes root, mut fn(option<bytes>) -> result<option<_Child>> next) -> result<Snapshot> {
     _walk(commit, root, none(), |oid| err("unexpected size request"), next)
 }
 
 // Walk the selected commit with explicit object, path and depth budgets.
-fn bounded_head(text commit, text root, _Limits limit, fn(text) -> result<(int,bool)> header,
-                mut fn(option<text>) -> result<option<_Child>> next) -> result<Snapshot> {
+fn bounded_head(text commit, bytes root, _Limits limit, fn(bytes) -> result<(int,bool)> header,
+                mut fn(option<bytes>) -> result<option<_Child>> next) -> result<Snapshot> {
     _walk(commit, root, some(limit), header, next)
 }
 
 // Read the object database header only. A tree or commit also has a
 // size, but that value must never be reported as a blob size.
-fn blob_size(text oid, fn(text) -> result<(int,bool)> header) -> result<int> {
-    let (size, blob) = header(oid)?;
+fn blob_size(text oid, fn(bytes) -> result<(int,bool)> header, fn(text) -> text invalid) -> result<int> {
+    let (size, blob) = header(_object_id(oid,invalid)?)?;
     if !blob { return err("expected Git blob"); }
     ok(size)
 }
@@ -147,14 +148,19 @@ fn head_commit(fn() -> option<bytes> resolve) -> option<text> {
 // The current engine accepts one to forty hex digits. A short ID is
 // zero-padded on the right, including a final half byte. This is a
 // lookup by exact ID, without a potentially ambiguous prefix search.
-fn blob(text oid, fn(bytes) -> result<bytes> load, fn(text) -> text invalid) -> result<bytes> {
+fn _object_id(text oid, fn(text) -> text invalid) -> result<bytes> {
     let length = utf8.byte_len(oid);
     if length == 0 { return err(invalid("too short")); }
     if length > 40 { return err(invalid("too long")); }
     let mut padded = oid;
     for i in length..40 { padded += "0"; }
     let ok(id) = encoding.unhex(padded) else { return err(invalid("contains invalid characters")); };
-    load(id)
+    ok(id)
+}
+
+// Read the same exact object that a size check would inspect.
+fn blob(text oid, fn(bytes) -> result<bytes> load, fn(text) -> text invalid) -> result<bytes> {
+    load(_object_id(oid,invalid)?)
 }
 
 // Select the index or the revision once. Check the header before the

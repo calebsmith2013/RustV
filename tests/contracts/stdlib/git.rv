@@ -159,10 +159,10 @@ fn test_git_tree_names() -> result<unit> {
     test.expect(is_err(_tree_size(0, limit, 0, (1, false))), "wrong object type");
     test.expect(is_err(_tree_size(0, limit, MAX_INT, (1, true))), "sum overflow");
     test.expect(is_err(_entry_size(limit, 1, MAX_INT, some("a"))), "path overflow");
-    let node = head("id", "tree", |oid| ok(none()))?;
+    let node = head("id", b"tree", |oid| ok(none()))?;
     test.equal(node.commit, "id");
     test.equal(list_len(node.entries), 0);
-    let safe = bounded_head("id", "tree", limit, |oid| ok((0, true)), |oid| ok(none()))?;
+    let safe = bounded_head("id", b"tree", limit, |oid| ok((0, true)), |oid| ok(none()))?;
     test.equal(list_len(safe.entries), 0);
     return trials(|n| {
         let name = int_text(n);
@@ -405,9 +405,9 @@ fn test_git_history_queries() -> result<unit> {
     })
 }
 
-fn tree_child(option<text> id, text dir, text leaf) -> result<option<_Child>> {
-    if id==some("root") { return ok(some(_Child(some(dir),"child",16384,true))); }
-    if id==some("child") { return ok(some(_Child(some(leaf),"file",33188,false))); }
+fn tree_child(option<bytes> id, text dir, text leaf) -> result<option<_Child>> {
+    if id==some(b"root") { return ok(some(_Child(some(dir),b"child",16384,true))); }
+    if id==some(b"child") { return ok(some(_Child(some(leaf),b"file",33188,false))); }
     ok(none())
 }
 
@@ -420,23 +420,24 @@ fn test_git_component_bounds() -> result<unit> {
         let total = text.byte_len(dir)+length;
         let budget = limits(2,1,length,total,1,2);
         let read = |oid| tree_child(oid,dir,leaf);
-        let valid = bounded_head("id","root",budget,|oid| ok((1,true)),read)?;
+        let valid = bounded_head("id",b"root",budget,|oid| ok((1,true)),read)?;
         test.equal(list_len(valid.entries),1);
         test.expect(valid.entries[0].valid,"safe path");
         test.equal(valid.entries[0].path,expected);
-        test.equal(head("id","root",read)?.entries[0].path,expected);
+        test.equal(valid.entries[0].oid,"66696c65");
+        test.equal(head("id",b"root",read)?.entries[0].path,expected);
         let too_small = limits(2,1,length,total-1,1,2);
-        let over = bounded_head("id","root",too_small,|oid| ok((1,true)),read);
+        let over = bounded_head("id",b"root",too_small,|oid| ok((1,true)),read);
         test.expect(failed_with(over,"Git tree exceeds configured entry or path limits"),"UTF-8 byte limit");
         let invalid = ["..","/",dir+"\\",dir+"\0","A:"+dir][n%5];
-        let bad = head("id","root",|oid| tree_child(oid,invalid,leaf));
-        test.expect(failed_with(bad,"invalid path component in Git tree root"),"invalid directory");
-        let names = bounded_head("id","root",budget,|oid| ok((1,true)),
+        let bad = head("id",b"root",|oid| tree_child(oid,invalid,leaf));
+        test.expect(failed_with(bad,"invalid path component in Git tree 726f6f74"),"invalid directory");
+        let names = bounded_head("id",b"root",budget,|oid| ok((1,true)),
                                  |oid| tree_child(oid,invalid,leaf))?;
         test.equal(list_len(names.entries),1);
         test.expect(!names.entries[0].valid,"invalid ancestor");
         test.equal(names.entries[0].path,"");
-        let stopped = bounded_head("id","root",budget,|oid| err("no header"),
+        let stopped = bounded_head("id",b"root",budget,|oid| err("no header"),
                                    |oid| err("unexpected read"));
         test.expect(failed_with(stopped,"no header"),"header checked before opening");
         ok(())
@@ -586,9 +587,10 @@ fn test_checkout_names_and_sizes() -> result<unit> {
         test.equal(worktrees(none(), none(), || some("refs/heads/" + name), some("old")), (name, some(name)));
         test.equal(worktrees(none(), some("short"), || some("refs/tags/x"), some(name)), (name, none()));
         test.equal(worktrees(none(), none(), || none(), none()), ("detached", none::<text>()));
-        test.equal(blob_size(oid, |key| ok((n, key == oid))), ok(n));
-        test.equal(blob_size(oid, |key| ok((n, false))), err("expected Git blob"));
-        test.equal(blob_size(oid, |key| err("read")), err("read"));
+        let id = _object_id(oid,|issue| issue)?;
+        test.equal(blob_size(oid, |key| ok((n,key==id)), |issue| issue),ok(n));
+        test.equal(blob_size(oid, |key| ok((n,false)), |issue| issue),err("expected Git blob"));
+        test.equal(blob_size(oid, |key| err("read"), |issue| issue),err("read"));
         let mut left = 0;
         let mut right = 0;
         let names = working_files(|index| {
@@ -791,6 +793,12 @@ fn test_git_object_policy() -> result<unit> {
         let prefix = full[0..length];
         let result = blob(prefix,|key| ok(key),|reason| reason)?;
         let rendered = commit(result);
+        test.equal(blob_size(prefix,|key| ok((n,key==result)),|why| why),ok(n));
+        for bad in ["",prefix+"!",full+"0","é","0\0"] {
+            let err(reason) = blob(bad,|key| err("unexpected read"),|why| why) else { return err("bad id"); };
+            test.expect(reason!="unexpected read","invalid ID rejected before load");
+            test.equal(blob_size(bad,|key| err("unexpected header"),|why| why),err(reason));
+        }
         test.equal(rendered[0..length],text.ascii_lower(prefix));
         test.equal(text.byte_len(rendered),40);
         for i in length..40 { test.equal(text_byte_at(rendered,i),48); }

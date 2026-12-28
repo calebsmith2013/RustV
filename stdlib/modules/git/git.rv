@@ -71,15 +71,15 @@ fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Sna
             .and_then(|r| r.peel_to_commit())
             .map_err(error)?;
         let commit = rustv::rv_commit(Arc::from(head.id().as_bytes()));
-        let root = head.tree_id().to_string();
+        let root = Arc::from(head.tree_id().as_bytes());
         let mut tree = none();
         let mut index = 0;
         // A borrowed libgit2 tree never escapes the worker. No subtree
         // is collected in advance of the caller's entry and path limits.
-        let next = |id: option<text>| -> result<option<rustv::rv__Child>, text> {
+        let next = |id: option<Arc<[u8]>>| -> result<option<rustv::rv__Child>, text> {
             if let some(id) = id {
                 tree = some(
-                    repo.find_tree(Oid::from_str(&id).map_err(error)?)
+                    repo.find_tree(Oid::from_bytes(&id).map_err(error)?)
                         .map_err(error)?,
                 );
                 index = 0;
@@ -91,16 +91,16 @@ fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Sna
             index += 1;
             ok(some(rustv::rv__Child {
                 p_name: entry.name().ok().map(str::to_owned),
-                p_oid: entry.id().to_string(),
+                p_oid: Arc::from(entry.id().as_bytes()),
                 p_mode: entry.filemode() as int,
                 p_directory: entry.kind() == some(ObjectType::Tree),
             }))
         };
         let value = if let some(limit) = limits {
             let odb = repo.odb().map_err(error)?;
-            let header = |id: text| {
+            let header = |id: Arc<[u8]>| {
                 let (size, kind) = odb
-                    .read_header(Oid::from_str(&id).map_err(error)?)
+                    .read_header(Oid::from_bytes(&id).map_err(error)?)
                     .map_err(error)?;
                 ok((size as int, kind == ObjectType::Tree))
             };
@@ -115,6 +115,16 @@ fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Sna
     }))
 }
 
+// Retain the Git engine's diagnostic format for malformed object IDs.
+fn invalid_oid(text issue) -> text {
+    git2::Error::new(
+        git2::ErrorCode::GenericError,
+        git2::ErrorClass::Invalid,
+        format!("unable to parse OID - {issue}"),
+    )
+    .to_string()
+}
+
 // Read an object by its identifier and return the blob bytes.
 pub fn rv_blob(Repository repo, text oid) -> TaskFuture<result<Arc<[u8]>, text>> {
     Box::pin(worker(move || {
@@ -126,14 +136,7 @@ pub fn rv_blob(Repository repo, text oid) -> TaskFuture<result<Arc<[u8]>, text>>
                 let blob = repo.find_blob(id).map_err(|e| e.to_string())?;
                 ok(Arc::from(blob.content()))
             },
-            |issue| {
-                git2::Error::new(
-                    git2::ErrorCode::GenericError,
-                    git2::ErrorClass::Invalid,
-                    format!("unable to parse OID - {issue}"),
-                )
-                .to_string()
-            },
+            invalid_oid,
         )
     }))
 }
@@ -143,11 +146,11 @@ pub fn rv_blob_size(Repository repo, text oid) -> TaskFuture<result<int, text>> 
     Box::pin(worker(move || {
         let repo = repo.lock().map_err(|_| "repository unavailable")?;
         rustv::rv_blob_size(oid, |key| {
-            let id = Oid::from_str(&key).map_err(|e| e.to_string())?;
+            let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
             let odb = repo.odb().map_err(|e| e.to_string())?;
             let (size, kind) = odb.read_header(id).map_err(|e| e.to_string())?;
             ok((size as int, kind == ObjectType::Blob))
-        })
+        }, invalid_oid)
     }))
 }
 
@@ -742,7 +745,7 @@ pub fn rv_worktrees(PathBuf root) -> TaskFuture<result<RvList<WorktreeInfo>, tex
                 some(reference) if reference.is_branch() => {
                     (reference.shorthand().ok().map(str::to_owned), none())
                 }
-                some(reference) => (none(), reference.target().map(|oid| oid.to_string())),
+                some(reference) => (none(), reference.target().map(|oid| rustv::rv_commit(Arc::from(oid.as_bytes())))),
                 none() => (none(), none()),
             };
             let (label, branch) = rustv::rv_worktrees(
