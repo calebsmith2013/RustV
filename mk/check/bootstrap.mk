@@ -592,6 +592,8 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/zip_writer.rs build/zip_writer-stage2.rs
 	build/rustv2 emit-sync $(LIBRARY_ARCHIVE_SOURCES) -o build/library_archive-stage2.rs
 	cmp build/library_archive.rs build/library_archive-stage2.rs
+	build/rustv1 emit-sync $(MANIFEST_EDITOR) -o build/import_manifest-stage2.rs
+	cmp build/import_manifest.rs build/import_manifest-stage2.rs
 	build/rustv2 emit-sync $(DIGEST_SOURCES) -o build/digests-stage2.rs
 	cmp build/digests.rs build/digests-stage2.rs
 	RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 --cfg rv_scanner --test tests/programs/formats/digest_driver.rs -o build/test-digest-driver

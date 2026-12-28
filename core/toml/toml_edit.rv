@@ -2,7 +2,6 @@
 // Plan edits in the original source coordinates. Shared snapshots never
 // change. Each edit produces one new source with untouched spans copied.
 use std text as utf8;
-use std json;
 
 // Walk parent links to check ancestry.
 fn _below(Document doc, mut int i, int ancestor) -> bool {
@@ -104,62 +103,6 @@ fn _key_text(text name) -> text {
         if !_bare(c) { return _quoted(name, true); }
     }
     name
-}
-
-// The JSON encoder supplies one compact stream. Read each member once
-// to avoid repeated object copies.
-fn _inline(json.Value value) -> result<text> {
-    let chars = utf8.codepoints(json.encode(value));
-    let n = list_len(chars);
-    let mut i = 0;
-    let mut out = "";
-    while i < n {
-        let c = chars[i];
-        i += 1;
-        match c {
-            110 { return err("TOML cannot encode null values"); }
-            123 {
-                text_append(out, "{");
-                if _at(chars, i) != 125 { text_append(out, " "); }
-            }
-            125 {
-                if i < 2 || chars[i - 2] != 123 { text_append(out, " "); }
-                text_append(out, "}");
-            }
-            91 | 93 { text_push_codepoint(out, c); }
-            44 { text_append(out, ", "); }
-            58 { text_append(out, " = "); }
-            34 {
-                // DEL is legal JSON but must be escaped in TOML. The
-                // encoder emits Unicode scalars directly, including '/'.
-                let first = i;
-                while i < n && chars[i] != 34 {
-                    if chars[i] == 92 { i += 1; }
-                    i += 1;
-                }
-                if i == n { return err("invalid JSON string"); }
-                let mut raw = _piece(chars, first - 1, i + 1);
-                raw = text_replace(raw, "\u{7f}", "\\u007f");
-                i += 1;
-                if _at(chars, i) == 58 {
-                    let ok((key, after)) = _string(utf8.codepoints(raw), 0)
-                        else { return err("invalid JSON key"); };
-                    text_append(out, _key_text(key));
-                } else { text_append(out, raw); }
-            }
-            _ {
-                let start = i - 1;
-                while i < n && chars[i] != 44 && chars[i] != 93 && chars[i] != 125 { i += 1; }
-                let token = _piece(chars, start, i);
-                if _digit(c) && !text_contains(token, ".") && !text_contains(token, "e") &&
-                   !text_contains(token, "E") && !is_some(_whole(chars, start, i, 10, false, false)) {
-                    return err("integer exceeds the TOML signed range");
-                }
-                text_append(out, token);
-            }
-        }
-    }
-    ok(out)
 }
 
 // Replace one span while preserving the surrounding source.
@@ -301,9 +244,4 @@ fn _set(Document doc, Query query, text value) -> result<Document> {
 // Store a string at a non-root path and return the edited document.
 fn set_text(Document doc, Query query, text value) -> result<Document> {
     _set(doc, query, _quoted(value, true))
-}
-
-// Convert a JSON scalar, array or object to a TOML value at a non-root path.
-fn set_json(Document doc, Query query, json.Value value) -> result<Document> {
-    _set(doc, query, _inline(value)?)
 }

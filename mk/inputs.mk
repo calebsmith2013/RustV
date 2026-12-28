@@ -137,6 +137,7 @@ COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tu
 COMPONENTS := $(sort $(wildcard compiler/*.rv))
 MANIFEST_READER := core/toml/toml.rv core/time/calendar.rv core/toml/toml_scalars.rv \
     core/toml/toml_input.rv core/toml/toml_document.rv
+MANIFEST_EDITOR := $(MANIFEST_READER) core/toml/toml_edit.rv tools/rust-import/dependency.rv
 STAGE1 := build/scanner.rs
 STAGE2 := build/scanner-stage2.rs
 
@@ -182,6 +183,7 @@ VENDOR_INPUTS := tools/vendor_sdk.py web/Cargo.lock web/console/Cargo.lock stdli
 IMPORT_INPUTS := $(wildcard tools/rust-import/src/*.rv bootstrap/importer/*.rs) \
     tools/rust-import/build.rv tools/rust-import/entry.rv tools/rust-import/Cargo.toml \
     tools/rust-import/Cargo.lock bootstrap/json.rs
+IMPORT_INPUTS += build/import_manifest.rs
 IMPORT_INPUTS += bootstrap/values/zip_members.rs bootstrap/values/host_sha256_stream.rs build/library_archive.rs build/compression.rs
 
 # Modules built by the shared emit-module rule in mk/library.mk.

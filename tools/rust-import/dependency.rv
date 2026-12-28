@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Both drivers validate the alias before editing and the complete project
+// after editing. Replace only the path, including inside an inline table.
+use std text as utf8;
+
+// Add a section after the original document. Keep its comments, byte order
+// mark and line endings, even if the last line was not terminated.
+fn _dependency_section(Document doc, text name, text path) -> text {
+    let newline = _line_end(doc,0);
+    let mut raw = render(doc);
+    let size = list_len(doc.source);
+    if size>0 && !(size==1 && doc.source[0]==0xfeff) {
+        if !utf8.ends_with(raw,"\n") { text_append(raw,newline); }
+        if !utf8.ends_with(raw,"\n"+newline) { text_append(raw,newline); }
+    }
+    text_append(raw,"[dependencies]"+newline);
+    text_append(raw,_key_text(name)+" = "+_quoted(path,true)+newline);
+    raw
+}
+
+// Preserve string, dotted, inline and section forms. A dependency table
+// has a path member even if it was introduced by a dotted assignment.
+fn attach_dependency(text raw, text name, text path, bool replace) -> result<text> {
+    let doc = document(raw)?;
+    let section = query("dependencies")?;
+    let some(parent) = _find(doc,section) else {
+        return ok(_dependency_section(doc,name,path));
+    };
+    let kind = doc.nodes[parent].kind;
+    if !_table(kind) && kind!=INLINE { return err("expected a dependencies table"); }
+    let mut entry = key(section,name)?;
+    if let some(item) = _find(doc,entry) {
+        if !replace {
+            return err("dependency "+name+" already exists. Use --as NAME or --replace");
+        }
+        let form = doc.nodes[item].kind;
+        if _table(form) || form==INLINE || form==INNER { entry = key(entry,"path")?; }
+    }
+    ok(render(set_text(doc,entry,path)?))
+}

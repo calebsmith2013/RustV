@@ -258,7 +258,7 @@ declarations. Reuse its spans only for exactly equal text. Reparse changed
 text before visiting it and validate any output distinct from both parsed
 inputs. Ordinary lowering has no previous source to trust. The importer
 unit tests cover both paths, including changes in byte offsets and syntax
-errors after a different declaration. Run `make build/library_archive.rs build/compression.rs` followed by
+errors after a different declaration. Run `make build/library_archive.rs build/compression.rs build/import_manifest.rs` followed by
 `RUSTV_CORE_DIR="$PWD/build" cargo test --offline --locked --config build/vendor.toml
 --manifest-path tools/rust-import/Cargo.toml --target-dir build/import-tests`.
 
@@ -321,8 +321,10 @@ seed and self-hosted manifests byte-identical. Check
 `python3 tools/contracts.py compiler.library_plan` and
 `python3 tests/library/library_archive.py`. The lock is generated
 in the staged layout. The `rustv-import` helper in
-`tools/rust-import/src/archive.rv` supplies file access, the seed manifest
-reader and TOML edits. `core/compression/library_archive.rv` validates paths,
+`tools/rust-import/src/archive.rv` supplies file access and the seed
+manifest reader. `tools/rust-import/dependency.rv` uses the RustV TOML editor
+to preserve the receiving project's dependency form and surrounding comments.
+The importer embeds `build/import_manifest.rs` without the compiler scanner. `core/compression/library_archive.rv` validates paths,
 enforces the remaining byte budget for each read and builds the checksum list.
 `library_open` checks all top-level manifests before returning files to extract.
 Run `python3 tools/contracts.py stdlib.library_archive` to check both callbacks. It compiles with the SDK ZIP reader, writer

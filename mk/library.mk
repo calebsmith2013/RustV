@@ -184,6 +184,9 @@ build/zip_writer.rs: $(ZIP_SOURCES) build/rustv0 $(GENERATOR_RULES)
 
 LIBRARY_ARCHIVE_SOURCES := $(ZIP_SOURCES) core/hash/digest_blocks.rv core/hash/sha256.rv core/hash/sha256_api.rv \
     core/compression/library_archive.rv
+build/import_manifest.rs: $(MANIFEST_EDITOR) build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync $(MANIFEST_EDITOR))
+
 build/library_archive.rs: $(LIBRARY_ARCHIVE_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(LIBRARY_ARCHIVE_SOURCES))
 

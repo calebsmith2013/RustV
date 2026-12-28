@@ -81,6 +81,30 @@ pub fn value() -> int { parse(count.read()) }
         run("library", "export", lib, "-o", package, error="cannot create")
         releases.append(package)
     archive, update = releases
+    # Replace only the selected string. Preserve other byte spans, including
+    # quoted keys, comments and CRLF. Test each accepted dependency form.
+    stub = root / "stub"
+    stub.mkdir()
+    (stub / "lib.rv").write_text("fn value() -> int { 2 }")
+    for i, spelling in enumerate((
+        "[dependencies]\r\n'north'  =  '../stub'  # direct\r\n",
+        "[dependencies]\nnorth = { path = '../stub' } # table\n",
+        "dependencies.north.path = '../stub' # dotted\n",
+        "dependencies = { north = {path='../stub'} } # inline\n",
+        "[dependencies.north]\n# path to the package\npath = '../stub'",
+    )):
+        target = root / f"reader-{i}"
+        target.mkdir()
+        (target / "main.rv").write_text("fn main() {}")
+        manifest = target / "RustV.toml"
+        before = ("# client\n" + spelling).encode()
+        manifest.write_bytes(before)
+        run("library", "import", archive, "--as", "north", target, error="already exists")
+        assert manifest.read_bytes() == before and not (target / "vendor").exists()
+        run("library", "import", archive, "--as", "north", "--replace", target)
+        expected = before.replace(b"'../stub'", b'"vendor/weather-1.2.0/package"')
+        assert manifest.read_bytes() == expected, manifest.read_bytes()
+        run("lock", "--check", target)
     data = archive.read_bytes()
     pin = sha256(data).hexdigest()
     assert str(builder).encode() not in data

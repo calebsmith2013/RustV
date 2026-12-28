@@ -87,12 +87,16 @@ def source_emitter(seed, generated, env):
     return translate
 
 
+def manifest_sources():
+    return [core_source(name) for name in (
+        "toml", "calendar", "toml_scalars", "toml_input", "toml_document",
+    )]
+
+
 def generate_frontend(translate):
     """Sources used by the compiler and the minimal native runtime."""
     translate("scanner", sorted((ROOT / "compiler").glob("*.rv")), "emit-sync", "--inline")
-    translate("manifest", [core_source(name) for name in (
-        "toml", "calendar", "toml_scalars", "toml_input", "toml_document",
-    )], "emit-sync", "--use-runtime", "crate::scanner")
+    translate("manifest", manifest_sources(), "emit-sync", "--use-runtime", "crate::scanner")
     translate("sdk_image", [], "--emit-embedded-sdk")
     translate("mount_table", [core_source("mount_table")], "emit-sync")
     translate("unix_open", [core_source("unix_open")], "emit-sync", "--inline")
@@ -100,7 +104,10 @@ def generate_frontend(translate):
 
 def generate_runtime(translate, prepare_importer):
     """Build the same executor, prelude and callbacks even for the core-only SDK."""
-    # The importer embeds both modules and is itself needed by project lower.
+    # Generate the importer inputs before the first project lower. The
+    # importer has its own runtime, independent of the compiler scanner.
+    translate("import_manifest", [*manifest_sources(), core_source("toml_edit"),
+                                  ROOT / "tools/rust-import/dependency.rv"], "emit-sync")
     translate("library_archive", sdk_packages.LIBRARY_ARCHIVE_SOURCES, "emit-sync")
     translate("compression", sdk_packages.COMPRESSION_SOURCES, "emit-sync", "--slices")
     prepare_importer()
