@@ -4,8 +4,9 @@
 use std encoding;
 use std text as utf8;
 
-struct _StatusFile(text path, text oid, int mode, bytes stat);
-struct _StageChanges(set<text> tracked, map<text,int> flags, map<text,text> previous);
+struct _StatusFile(text path, text oid, int mode, bytes stat, int stage, bool assume, bool skip);
+struct _StageChanges(set<text> tracked, map<text,int> flags, map<text,text> previous,
+                     map<text,int> stages);
 
 // Apply the plain-file comparison only when the checkout has no text
 // conversion or attribute overrides. A missing mode policy trusts the
@@ -22,15 +23,18 @@ fn _status_policy(_GitSettings config) -> option<bool> {
     some(true)
 }
 
-// Read the mode and the stat block from validated index rows. Conflicts,
-// extended flags and gitlinks use the full worktree reader.
+// Decode ordinary, unmerged and extended index rows. Intent-to-add uses
+// the staged empty blob like any other entry. Keep the two worktree
+// suppression flags distinct because only assume-unchanged hides deletion.
 fn _status_index(option<bytes> data, fn(int) -> text digest) -> option<list<_StatusFile>> {
     let mut files = list<_StatusFile>();
     let some(image) = data else { return some(files); };
     let mut valid = true;
     let read = _index_entries(image,digest,|key,stage,at| {
         let mode = option_unwrap_or(encoding.read_uint_be(image,at-16,4),0);
-        if stage!=0 || (byte_at(image,at+20)&192)!=0 ||
+        let flags = byte_at(image,at+20);
+        let extra = if (flags&64)!=0 { option_unwrap_or(encoding.read_uint_be(image,at+22,2),65535) } else { 0 };
+        if (extra&0x9fff)!=0 || (stage!=0 && ((flags&128)!=0 || extra!=0)) ||
            (mode!=0o100644 && mode!=0o100755 && mode!=0o120000) {
             valid=false;
             return;
@@ -44,7 +48,7 @@ fn _status_index(option<bytes> data, fn(int) -> text digest) -> option<list<_Sta
             }
         }
         let oid = encoding.hex(image[at..at+20]);
-        push(files,_StatusFile(name,oid,mode,image[at-40..at]));
+        push(files,_StatusFile(name,oid,mode,image[at-40..at],stage,(flags&128)!=0,(extra&0x4000)!=0));
     });
     if !valid || is_err(read) { return none(); }
     some(files)
@@ -63,9 +67,21 @@ fn _staged_changes(list<Entry> head, list<_StatusFile> files, bool rename)
     }
     let mut flags = map<text,int>();
     let mut added = list<_StatusFile>();
+    let mut stages = map<text,int>();
     for file in files {
-        if !set_insert(tracked,file.path) { return none(); }
+        let first = set_insert(tracked,file.path);
+        if file.stage!=0 {
+            let prior = option_unwrap_or(map_get(stages,file.path),0);
+            let bit = 1 << (file.stage-1);
+            if (!first && prior==0) || (prior&bit)!=0 { return none(); }
+            put(stages,file.path,prior | bit);
+            put(flags,file.path,32768);
+            map_take(old,file.path);
+            continue;
+        }
+        if !first { return none(); }
         let some(item) = map_take(old,file.path) else {
+            if file.assume { continue; }
             put(flags,file.path,1);
             if rename { push(added,file); }
             continue;
@@ -98,7 +114,7 @@ fn _staged_changes(list<Entry> head, list<_StatusFile> files, bool rename)
         }
         if unmatched && map_len(removed)>0 { return none(); }
     }
-    some(_StageChanges(tracked,flags,previous))
+    some(_StageChanges(tracked,flags,previous,stages))
 }
 
 // A file at least as new as its index may have changed inside one
@@ -121,6 +137,7 @@ fn _work_flags(_StatusFile file, bool permissions, int mode, int size, list<int>
                option<(int,int)> stamp, fn(bytes) -> option<text> digest) -> option<int> {
     let kind = mode & 0o170000;
     if mode==0 || kind==0o040000 { return some(512); }
+    if file.skip { return some(0); }
     if kind!=0o100000 && kind!=0o120000 { return none(); }
     if kind!=(file.mode & 0o170000) { return some(1024); }
     if permissions && kind==0o100000 && (mode & 0o100)!=(file.mode & 0o100) { return some(256); }
@@ -163,6 +180,7 @@ fn _checkout_status(text branch, int limit, _StageChanges stage, list<_StatusFil
                     list<text> visible, fn(_StatusFile) -> option<int> change) -> option<StatusReport> {
     let mut flags = stage.flags;
     for file in files {
+        if file.stage!=0 || file.assume { continue; }
         let work = change(file)?;
         if work!=0 {
             let index = option_unwrap_or(map_get(flags,file.path),0);
@@ -180,7 +198,7 @@ fn _checkout_status(text branch, int limit, _StageChanges stage, list<_StatusFil
         ok((size,none()))
     },|i| {
         let path = paths[i];
-        let code = _status_flags(option_unwrap_or(map_get(flags,path),128),none());
+        let code = _status_flags(option_unwrap_or(map_get(flags,path),128),map_get(stage.stages,path));
         ok(StatusPath(code,some(path),map_get(stage.previous,path)))
     });
     let ok(value) = report else { return none(); };

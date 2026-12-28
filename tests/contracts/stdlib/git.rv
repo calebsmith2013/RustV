@@ -4355,18 +4355,20 @@ fn test_git_status_index() -> result<unit> {
         let zero = encoding.bytes(text.repeat("\0",20));
         let header = hex"444952430000000200000001";
         let name = "file"+int_text(n%10);
-        let flags = [hex"0005",hex"8005",hex"1005",hex"40050000"];
+        let flags = [hex"0005",hex"8005",hex"1005",hex"40050000",hex"40054000",hex"40052000",
+                     hex"40058000",hex"9005",hex"50054000"];
         for mode in [0o100644,0o100755,0o120000,0o160000,0o040000] {
             let stat = bytes.join([data,data,data,encoding.uint_be(mode,4)?,zero[..12]],b"");
             for i in 0..list_len(flags) {
-                let end = if i==3 { 2 } else { 4 };
+                let end = 6-bytes.len(flags[i]);
                 let image = bytes.join([header,stat,zero,flags[i],encoding.bytes(name),zero[..end+1],zero],b"");
                 let files = _status_index(some(image),|limit| "");
-                if i!=0 || mode==0o160000 || mode==0o040000 {
+                if i>=6 || mode==0o160000 || mode==0o040000 {
                     test.expect(is_none(files),"unsupported index layout");
                 } else {
                     let some(rows) = files else { return err("missing status row"); };
                     test.equal(list_len(rows),1);
+                    test.equal((rows[0].stage,rows[0].assume,rows[0].skip),(if i==2 { 1 } else { 0 },i==1,i==4));
                     test.equal((rows[0].path,rows[0].oid,rows[0].mode,rows[0].stat),
                                (name,text.repeat("0",40),mode,stat));
                 }
@@ -4382,12 +4384,12 @@ fn test_git_status_index() -> result<unit> {
 fn test_git_staged_changes() -> result<unit> {
     trials(|n| {
         let hash = int_text(n);
-        let file = |name,oid| _StatusFile(name,oid,0o100644,b"");
+        let file = |name,oid| _StatusFile(name,oid,0o100644,b"",0,false,false);
         let base = |name,oid| Entry(name,true,oid,0o100644);
         let old = [base("a",hash),base("edit","old"),base("same","s"),base("mode","m"),
                    Entry("link",true,"l",0o120000)];
         let current = [file("b",hash),file("edit","new"),file("same","s"),
-                       _StatusFile("mode","m",0o100755,b""),file("link","l")];
+                       _StatusFile("mode","m",0o100755,b"",0,false,false),file("link","l")];
         let some(changes) = _staged_changes(old,current,true) else { return err("missing staged files"); };
         test.equal(set_values(changes.tracked),["b","edit","link","mode","same"]);
         test.equal(map_keys(changes.flags),["b","edit","link","mode"]);
@@ -4433,7 +4435,7 @@ fn test_git_work_flags() -> result<unit> {
             changed[i]=changed[i]+10;
             test.expect(!_cached_stat(stamp,changed,clock),"stat changed");
         }
-        let file = _StatusFile("normal","hash",0o100644,stamp);
+        let file = _StatusFile("normal","hash",0o100644,stamp,0,false,false);
         let empty = |header| none::<text>();
         test.equal(_work_flags(file,true,0,0,[],clock,empty),some(512));
         test.equal(_work_flags(file,true,0o040000,0,[],clock,empty),some(512));
@@ -4457,8 +4459,8 @@ fn test_git_checkout_status() -> result<unit> {
         let branch = "main"+int_text(n);
         let head = [Entry("a",true,"a",0o100644),Entry("b",true,"b",0o100644),
                     Entry("d/t",true,"t",0o100644),Entry("x",true,"x",0o100644)];
-        let files = [_StatusFile("b","changed",0o100644,b""),_StatusFile("c","a",0o100644,b""),
-                     _StatusFile("d/t","t",0o100644,b"")];
+        let files = [_StatusFile("b","changed",0o100644,b"",0,false,false),_StatusFile("c","a",0o100644,b"",0,false,false),
+                     _StatusFile("d/t","t",0o100644,b"",0,false,false)];
         let some(stage) = _staged_changes(head,files,true) else { return err("stage"); };
         let paths = ["b","c","d/s/y","d/s/z","d/t","d/u","i/j","x","é"];
         test.equal(_untracked_paths(stage.tracked,paths,stage.flags),["d/s/","d/u","i/","é"]);
@@ -4476,6 +4478,41 @@ fn test_git_checkout_status() -> result<unit> {
             test.equal(list_len(short.changes),if extra<5 { 0 } else if extra<12 { 1 } else { 2 });
         }
         test.expect(is_none(_checkout_status(branch,1000,stage,files,paths,|file| none())),"missing stat");
+        ok(())
+    })
+}
+
+fn test_git_unmerged_index() -> result<unit> {
+    trials(|n| {
+        let name = "part"+int_text(n);
+        let other = _StatusFile("other","x",0o100644,b"",0,true,false);
+        let clean = _StatusFile(name,"x",0o100644,b"",0,false,false);
+        let conflict = |i| _StatusFile(name,"y",0o100644,b"",i,false,false);
+        let base = [Entry(name,true,"a",0o100644)];
+        for bits in 1..8 {
+            let mut files = [other];
+            for i in 0..3 {
+                if (bits & (1<<i))!=0 { push(files,conflict(i+1)); }
+            }
+            let some(stage) = _staged_changes(base,files,true) else { return err("stages"); };
+            test.equal(map_get(stage.stages,name),some(bits));
+            let some(report) = _checkout_status("main",1000,stage,files,[name,"other"],|file| none())
+                else { return err("no worktree query for unmerged entries"); };
+            test.equal(list_len(report.changes),1);
+            test.equal(report.changes[0].path,some(name));
+            test.equal(report.changes[0].code,["","DD","AU","UD","UA","DU","AA","UU"][bits]);
+        }
+        for invalid in [[clean,conflict(1)],[conflict(1),clean],[conflict(3),conflict(3)]] {
+            test.expect(is_none(_staged_changes(base,invalid,false)),"mixed or repeated stage");
+        }
+        let ignored = _StatusFile(name,"b",0o100644,b"",0,true,false);
+        let some(assumed) = _staged_changes(base,[ignored],true) else { return err("assume unchanged"); };
+        test.equal(map_get(assumed.flags,name),some(2));
+        let skip = _StatusFile(name,"b",0o100644,b"",0,false,true);
+        for mode in [0,0o040000,0o100644,0o120000] {
+            let expected = if mode==0 || mode==0o040000 { 512 } else { 0 };
+            test.equal(_work_flags(skip,true,mode,n,[],none(),|header| none()),some(expected));
+        }
         ok(())
     })
 }

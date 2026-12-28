@@ -293,7 +293,7 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, bool permissions,
 
 impl Repository {
     // Assemble only a complete comparison. The provider handles filters,
-    // undecodable paths, conflicts and non-exact rename detection.
+    // undecodable paths, submodules and non-exact rename detection.
     pub(super) fn checkout_report(&self, text branch, int limit, bool rename, bool permissions)
             -> option<rustv::rv_StatusReport> {
         let root = self.workdir()?;

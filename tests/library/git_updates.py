@@ -258,6 +258,35 @@ def exercise(app, work):
         actual = subprocess.check_output([app, "report", str(budget)], cwd=status_dir, env=env, timeout=30)
         assert actual == expected, (actual, expected)
 
+    # The checkout column distinguishes suppressed content changes
+    # from a missing skip-worktree entry. A conflicted path needs no stat.
+    git(status_dir, "reset", "-q", "--hard", "HEAD")
+    git(status_dir, "clean", "-fdqx")
+
+    def flagged_status(expected):
+        actual = subprocess.check_output([app, "report", "4096"], cwd=status_dir, env=env, timeout=30)
+        assert actual == b"all\0" + initial + expected, (actual, expected)
+
+    for flag, removed in (("assume-unchanged", b""), ("skip-worktree", b" D edit\0")):
+        git(status_dir, "update-index", "--" + flag, "edit")
+        (status_dir / "edit").write_bytes(b"changed")
+        flagged_status(b"")
+        (status_dir / "edit").unlink()
+        flagged_status(removed)
+        git(status_dir, "update-index", "--no-" + flag, "edit")
+        git(status_dir, "reset", "-q", "--hard", "HEAD")
+    (status_dir / "intent").write_bytes(b"text")
+    git(status_dir, "add", "-N", "intent")
+    flagged_status(b"AM intent\0")
+    git(status_dir, "reset", "-q", "--hard", "HEAD")
+    blob = git(status_dir, "rev-parse", "HEAD:edit")
+    for bits, code in enumerate(("DD", "AU", "UD", "UA", "DU", "AA", "UU"), 1):
+        rows = f"0 {'0'*40}\tedit\0"
+        rows += "".join(f"100644 {blob} {i+1}\tedit\0" for i in range(3) if bits & (1 << i))
+        subprocess.run(["git", "update-index", "-z", "--index-info"], cwd=status_dir, env=env,
+                       input=rows.encode(), check=True, timeout=30)
+        flagged_status(code.encode() + b" edit\0")
+
     # Check the same tree as loose and packed objects, including the mode,
     # path and ID of a submodule, symlink and executable without a checkout.
     objects = work / "objects"
