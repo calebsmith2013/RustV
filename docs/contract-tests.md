@@ -5791,6 +5791,14 @@ also check which field the compiler identifies when it rejects an empty
 or malformed value. A separate set of tests checks how the resulting
 byte stream is read back.
 
+For the [offline library planner](../tests/contracts/compiler/library_plan.rv),
+run `python3 tools/contracts.py compiler.library_plan --stage 2 --cases 256 --seed 2074137 --measure-stdlib --timeout 1800`.
+The tests check the 80-byte version limit, notice filenames and the
+transition from four-digit dependency numbers to five. They substitute
+a visible delimiter for the quoting function to check every field in
+the relocated manifest. The inventory checks keep spaces in paths and
+compare every prefix of the expected file list.
+
 ## Check runtime selection
 
 ```sh

@@ -2522,6 +2522,13 @@ reader. Check workspace order and dependency sort order separately.
 The tree fixture starts after TOML parsing. Use
 `python3 tests/compiler/projects.py` for project files on disk.
 
+Run `python3 tools/contracts.py compiler.library_plan --stage 2 --cases 256 --seed 2074137 --measure-stdlib --timeout 1800`
+to check `compiler/library_plan.rv` and the shared version recognizer in
+`compiler/targets.rv`. The generated invalid versions include empty
+components and duplicate build separators. The inventory function
+receives validated checksum lines. Test file order and spelling here
+and keep ZIP integrity checks in `stdlib.library_archive`.
+
 Keep `test_program_final_field` and `test_program_job_limits` in
 `tests/contracts/compiler/portable_packs.rv` alongside the generated
 manifest and selection tests. Verify the value delivered at the final

@@ -59,3 +59,82 @@ fn test_library_selected_files() -> result<unit> {
         ok(())
     })
 }
+
+fn test_library_version_limits() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        for base in [id+".0.0","0."+id+".0","0.0."+id] {
+            let room = 80-utf8.byte_len(base)-1;
+            for sep in ["-","+"] {
+                let whole = base+sep+utf8.repeat("x",room);
+                test.expect(library_version(whole),"exactly 80 bytes");
+                test.expect(!library_version(whole+"x"),"81 bytes");
+                test.expect(!library_version(base+sep),"missing suffix");
+            }
+        }
+        for invalid in [id+"..0",id+".0-beta",id+".0.0+x+y",id+".0.0-beta..1",
+                id+".0.0+bad!",id+".x.0",id+".0.0-雪"] {
+            test.expect(!library_version(invalid),"invalid release spelling");
+        }
+        for padded in ["0"+id+".0.0","0.0"+id+".0","0.0.0"+id] {
+            test.expect(!library_version(padded),"zero-padded release component");
+        }
+        ok(())
+    })
+}
+
+fn library_delimit(text value) -> text { "<"+value+">" }
+
+fn test_library_names_and_lists() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let stem = ["COPYING","LiCeNsE","Licence","NOTICE","Unlicense","Copyright"][n%6];
+        for suffix in ["-"+id,"."+id,"-"+id+".md"] {
+            test.expect(library_notice(stem+suffix),"notice filename");
+        }
+        for bad in ["."+stem,stem+id,stem+"_"+id,id+"-"+stem] {
+            test.expect(!library_notice(bad),"unrelated filename");
+        }
+        for (i,label) in [(0,"0000"),(9,"0009"),(10,"0010"),(99,"0099"),(100,"0100"),
+                (999,"0999"),(1000,"1000"),(9999,"9999"),(10000,"10000"),(MAX_INT,"18446744073709551615")] {
+            test.equal(library_folder(i),"dep-"+label);
+        }
+        if n>=1000 { test.equal(library_folder(n),"dep-"+id); }
+        let source = "src/雪 "+id+".rv";
+        let named = "lib"+id;
+        let plan = LibraryPlan(named,none(),source,[source,"a.rv"],[],[],[]);
+        // Distinct delimiters make every application of the caller's
+        // quoting function visible, even for fields with no spaces.
+        test.equal(_library_list([],library_delimit),"[]");
+        test.equal(_library_list([source,"a.rv"],library_delimit),"[<"+source+">, <a.rv>]");
+        let plain = "[package]\nname = <"+named+">\nentry = <"+source+">\nsources = [<"+
+            source+">, <a.rv>]\nassets = []\nlicenses = []\n";
+        test.equal(library_manifest(plan,library_delimit),plain);
+        let linked = LibraryPlan(named,none(),source,plan.sources,[],[],[("a","dep-0001"),("z","dep-10000")]);
+        test.equal(library_manifest(linked,library_delimit),
+            plain+"\n[dependencies]\n<a> = <../dep-0001>\n<z> = <../dep-10000>\n");
+        ok(())
+    })
+}
+
+fn test_library_inventory_limits() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%12;
+        let files = [for i in 0..count { "package/雪  "+int_text(i)+".rv" }];
+        let records = [for name in files { "digest  "+name }];
+        let listing = text_join(records,"\n");
+        test.expect(library_inventory("",[]),"empty inventory");
+        test.expect(library_inventory(listing,files) && library_inventory(listing+"\n",files),"last record");
+        for i in 0..count {
+            let prefix = text_join(records[..i],"\n");
+            test.expect(library_inventory(prefix,files[..i]),"matching prefix");
+            test.expect(!library_inventory(prefix,files),"missing suffix");
+            test.expect(!library_inventory(listing,files[..i]),"surplus records");
+        }
+        let mut changed = files;
+        changed[draw(n,1)%count] = "package/other.rv";
+        test.expect(!library_inventory(listing,changed),"different payload");
+        test.expect(!library_inventory(listing+"\n"+records[count-1],files),"duplicate final record");
+        ok(())
+    })
+}
