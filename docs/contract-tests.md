@@ -587,6 +587,15 @@ check that overlapping edits return an error. The generated text stays
 in memory. Use `make check-native-builder` to compare the generated
 builder across compiler stages.
 
+Run `python3 tools/contracts.py compiler.driver_json compiler.exercises --stage 2 --cases 256`
+for the driver's input checks. Replay `128` and `129` to compare JSON
+values at and beyond the nesting limit. The [document tests](../tests/contracts/compiler/driver_json.rv)
+check encoded length, both ends of the supplementary Unicode range, duplicate
+keys after decoding and the exact error for malformed input. The
+[exercise tests](../tests/contracts/compiler/exercises.rv) also check which
+files the compiler requests when a lesson is missing or invalid, and when a
+spelling hint must be suppressed.
+
 ### Check the standalone Win64 client
 
 Windows and Android clients share a source kit. A full check

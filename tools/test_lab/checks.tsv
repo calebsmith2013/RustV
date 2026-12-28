@@ -2082,7 +2082,10 @@ Integrity	compiler.new_project	test_project_templates	compiler.new_project	Resol
 Input	compiler.new_project	test_project_rejections	compiler.new_project	Check project argument and duplicate option diagnostics in order
 Input	compiler.exercises	test_exercise_catalog	compiler.exercise_version compiler._exercise_valid	Reject mismatched manuals and invalid identifiers, titles or case counts before listing a lesson
 Integrity	compiler.exercises	test_exercise_project	compiler.exercise_plan compiler._exercise_files	Read only the selected starter and tests, reject attachments and preserve the instructions
-Limits	compiler.exercises	test_exercise_spelling	compiler.spelling_choice	Offer a unique close exercise name and suppress tied suggestions
+Input	compiler.exercises	test_exercise_failures	compiler.exercise_plan	Stop on missing or invalid lessons, unsupported attachments and failed reads without starting a project
+Limits	compiler.exercises	test_exercise_spelling	compiler.spelling_choice compiler.spelling_distance	Check the two-edit cutoff, offer one close exercise name and suppress tied suggestions
 Input	compiler.driver_json	test_document_escapes	compiler._doc_plain compiler.driver_quote compiler._doc_escape compiler._doc_hex compiler._doc_string	Preserve control escapes, quoted UTF-8 and Unicode surrogate pairs on the wire
 Integrity	compiler.driver_json	test_document_numbers	compiler._doc_space compiler._doc_digits compiler._doc_number compiler._doc_scalar compiler._doc_key compiler.driver_json	Build nested documents and preserve the spelling of numeric IDs
+Input	compiler.driver_json	test_document_diagnostics	compiler.driver_json	Reject invalid syntax, duplicate keys and truncated escapes with the expected diagnostic
+Integrity	compiler.driver_json	test_document_members	compiler.driver_quote compiler.driver_json	Preserve object keys, escaped text and numeric tokens within the input and output byte limits
 Limits	compiler.driver_json	test_document_limits	compiler.driver_json	Accept a value at depth 128 and reject the next level

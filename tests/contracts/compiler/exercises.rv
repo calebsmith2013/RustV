@@ -61,12 +61,75 @@ fn test_exercise_project() -> result<unit> {
     })
 }
 
+// Report the earliest failure. In particular, a failed attachment
+// check must stop selection before any starter content is requested.
+fn test_exercise_failures() -> result<unit> {
+    trials(|n| {
+        let index = n%12;
+        let id = "local-"+int_text(n);
+        let expected = [
+            "this manual has no function exercises. Run make docs or set RUSTV_DOCS.",
+            "unreadable index",
+            "invalid exercise in the offline manual",
+            "missing attachment list",
+            "this exercise needs attachments. Use Project with tests in the playground.",
+            "missing lesson "+id
+        ];
+        for step in 0..list_len(expected) {
+            let result = exercise_plan(some((id,"quoted","root")),index+1,|i| {
+                test.expect(i<=index,"read past the last lesson");
+                if i!=index || step==0 { return ok(none()); }
+                if step==1 { return err("unreadable index"); }
+                ok(some((id,"lesson",if step==2 { 0 } else { n%99+1 })))
+            }, |i| {
+                test.equal(i,index);
+                test.expect(step>=3,"inspected rejected exercise");
+                if step==3 { return err("missing attachment list"); }
+                ok(step==4)
+            }, |i| {
+                test.equal((i,step),(index,5));
+                err("missing lesson "+id)
+            }, |line| { test.expect(false,"listed a failed selection"); });
+            let err(message) = result else { return err("unexpected exercise project"); };
+            test.equal(message,expected[step]);
+        }
+        ok(())
+    })
+}
+
 fn test_exercise_spelling() -> result<unit> {
     trials(|n| {
         let known = "exercise-"+int_text(n);
         let typo = "exercies-"+int_text(n);
         test.equal(spelling_choice(typo,[known,known]),some(known));
+        test.equal(spelling_choice(known,[typo,known]),none());
+        test.equal(spelling_choice(typo,["x","雪",known]),some(known));
+        test.equal(spelling_choice(utf8.repeat("a",65),[utf8.repeat("a",64)]),none());
+        test.equal(spelling_unknown("exercise",known,[known]),"unknown exercise "+known);
         test.equal(spelling_choice("ab",["aa","ac"]),none());
+        test.equal(spelling_choice("x",["xy"]),none());
+        test.equal(spelling_choice("é",["ex"]),none());
+        // An ASCII prefix of length 61 has room for three more bytes.
+        // The distance saturates after two edits and only those two
+        // extensions may be suggested as the name of a lesson.
+        let prefix = utf8.repeat("a",61);
+        let suffix = 1+n%3;
+        let extended = prefix+utf8.repeat("b",suffix);
+        test.equal(spelling_distance(61,61+suffix,2,|i,j| {
+            test.expect(i<61 && j<61+suffix,"compared beyond name");
+            text_byte_at(prefix,i)==text_byte_at(extended,j)
+        }),suffix);
+        test.equal(spelling_choice(prefix,[extended]),if suffix<=2 { some(extended) } else { none() });
+        let name = utf8.repeat("a",63);
+        test.equal(spelling_choice(name+"b",[name+"cc",name]),some(name));
+        test.equal(spelling_choice(name+"b",[name+"bb"]),none());
+        // A second edit is available only from length six. Exercise
+        // a substitution followed by a swap, insertion or deletion.
+        test.equal(spelling_choice("abcde",["xbced"]),none());
+        for near in ["xbcdfe","xbcdefg","xbcdf"] {
+            test.equal(spelling_choice("abcdef",[near]),some(near));
+        }
+        test.equal(spelling_choice("abcdef",["xyzdef","abcd"]),some("abcd"));
         let err(issue) = exercise_plan(some((typo,"quoted","root")),2,|i| ok(some((known,"known",1))),
             |i| err("files"),|i| err("source"),|line| {}) else { return err("unknown exercise created"); };
         test.equal(issue,"unknown exercise quoted. Run rustv new --exercise --list\n  = did you mean `"+known+"`?");

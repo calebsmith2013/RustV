@@ -3,7 +3,14 @@ use std test;
 use std text as utf8;
 
 fn parse_driver(text input) -> result<DriverValue> {
-    driver_json(|i| text_byte_at(input,i),|i,j| input[i..j])
+    let size = utf8.byte_len(input);
+    driver_json(|i| {
+        test.expect(i<=size,"document read beyond EOF");
+        text_byte_at(input,i)
+    },|i,j| {
+        test.expect(i<=j && j<=size,"document slice outside input");
+        input[i..j]
+    })
 }
 
 fn test_document_escapes() -> result<unit> {
@@ -21,6 +28,11 @@ fn test_document_escapes() -> result<unit> {
         test.equal(_doc_escape(0,hex),ok((0x1d11e,11)));
         let DriverValue::Text(decoded) = parse_driver(wire)? else { return err("string"); };
         test.equal(decoded,value);
+        let pair = if n%2==0 { "\\uD800\\uDC00" } else { "\\udbff\\udfff" };
+        let wide = if n%2==0 { "\u{10000}" } else { "\u{10ffff}" };
+        let DriverValue::Text(bounds) = parse_driver("\""+pair+lead+pair+"\"")?
+            else { return err("supplementary scalar"); };
+        test.equal(bounds,wide+lead+wide);
         ok(())
     })
 }
@@ -45,13 +57,18 @@ fn test_document_numbers() -> result<unit> {
         test.equal(list_len(items),5);
         let DriverValue::Number(first) = items[0] else { return err("first"); };
         test.equal(first,number);
+        let DriverValue::Bool(yes) = items[1] else { return err("true"); };
+        let DriverValue::Null = items[2] else { return err("null"); };
+        let DriverValue::Bool(no) = items[4] else { return err("false"); };
+        test.expect(yes && !no,"changed boolean");
         ok(())
     })
 }
 
 fn test_document_limits() -> result<unit> {
     trials(|n| {
-        let size = n%134;
+        // Exercise both sides of the limit even in a short run.
+        let size = if n<3 { 127+n } else { n%134 };
         let mut head = "";
         let mut tail = "";
         for i in 0..size { head += "["; tail += "]"; }
@@ -59,23 +76,63 @@ fn test_document_limits() -> result<unit> {
         test.equal(is_ok(empty),size<=128);
         let scalar = parse_driver(head+"null"+tail);
         test.equal(is_ok(scalar),size<=128);
+        if size>128 {
+            let err(issue) = scalar else { return err("accepted excessive depth"); };
+            test.equal(issue,"JSON nesting limit exceeded");
+        }
         ok(())
     })
 }
 
 fn test_document_diagnostics() -> result<unit> {
-    for (input,reason) in [
-        ("","missing digit"),("01","trailing JSON"),("-1.2e+","missing digit"),
-        ("[0 1]","expected comma"),("{\"k\"}","expected colon"),
-        ("{\"a\":0,}","expected JSON string"),("{\"k\":1,\"k\":?}","missing digit"),
-        ("{\"a\":1,\"\\u0061\":true}","duplicate object key"),
-        ("\"\\uDBFF\"","missing low surrogate"),("\"\\ud800\\u0000\"","invalid surrogate"),
-        ("\"\\ude00\"","invalid scalar"),("\"\\uabc\"","invalid unicode escape"),
-        ("\"\\é\"","invalid escape"),("\"\\","truncated escape"),
-        ("\"line\n\"","control character in string"),("\"no","unterminated string")
-    ] {
-        let err(issue) = parse_driver(input) else { return err("accepted invalid document"); };
-        test.equal(issue,reason);
-    }
-    ok(())
+    trials(|n| {
+        let token = int_text(n);
+        let whitespace = utf8.repeat(" \t\n\r",n%5);
+        for (input,reason) in [
+            ("","missing digit"),("01","trailing JSON"),("-1.2e+","missing digit"),
+            ("[0 1]","expected comma"),("{\"k\"}","expected colon"),
+            ("{\"a\":0,}","expected JSON string"),("{\"k\":1,\"k\":?}","missing digit"),
+            ("{\"a\":1,\"\\u0061\":true}","duplicate object key"),
+            ("\"\\uDBFF\"","missing low surrogate"),("\"\\ud800\\u0000\"","invalid surrogate"),
+            ("\"\\ude00\"","invalid scalar"),("\"\\uabc\"","invalid unicode escape"),
+            ("\"\\é\"","invalid escape"),("\"\\","truncated escape"),
+            ("\"line\n\"","control character in string"),("\"no","unterminated string"),
+            ("\"\\ud800\\u00G0\"","invalid unicode escape"),
+            (token+".","missing digit"),(token+"e-","missing digit"),
+            ("{\"a\":"+token+",\"\\u0061\":0}","duplicate object key"),
+            ("[true, "+token+" x]","expected comma"),
+            ("{\"k\":"+token+",\"b\"}","expected colon")
+        ] {
+            let err(issue) = parse_driver(whitespace+input) else { return err("accepted invalid document"); };
+            test.equal(issue,reason);
+        }
+        ok(())
+    })
+}
+
+// Preserve each value and its exact number spelling. The callbacks
+// expose only the original byte range and the single EOF sentinel.
+fn test_document_members() -> result<unit> {
+    trials(|n| {
+        let label = "雪-"+int_text(n);
+        let value = sample_text(n);
+        let size = utf8.byte_len(value);
+        let quoted = driver_quote(|i| text_byte_at(value,i),|i,j| value[i..j]);
+        test.expect(utf8.byte_len(quoted)>=size+2 && utf8.byte_len(quoted)<=6*size+2,"quote length");
+        let number = int_text(n)+"e"+int_text(draw(n,1)%10);
+        let wire = "{\""+label+"\":"+quoted+",\n \"\\u0062\": {}, \"v\": [\"\\b\\f\\/\", "+number+"]}";
+        let doc = parse_driver(wire)?;
+        let DriverValue::Object(fields) = doc else { return err("missing object"); };
+        test.equal(map_len(fields),3);
+        let some(DriverValue::Text(payload)) = map_get(fields,label) else { return err("missing payload"); };
+        test.equal(payload,value);
+        let some(DriverValue::Object(empty)) = map_get(fields,"b") else { return err("empty object"); };
+        test.equal(map_len(empty),0);
+        let some(DriverValue::Array(items)) = map_get(fields,"v") else { return err("missing array"); };
+        test.equal(list_len(items),2);
+        let DriverValue::Text(short) = items[0] else { return err("short escapes"); };
+        let DriverValue::Number(saved) = items[1] else { return err("number spelling"); };
+        test.equal((short,saved),("\u{8}\u{c}/",number));
+        ok(())
+    })
 }

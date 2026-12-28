@@ -1663,6 +1663,13 @@ comment exercises re-tokenization after declaration edits. Run
 `python3 tools/contracts.py compiler.native_builder --stage 2 --cases 256 --seed 1643137 --measure-stdlib`
 and `build/contracts/test-lab --verify-catalog`.
 
+Run `python3 tools/contracts.py compiler.driver_json compiler.exercises --stage 2 --cases 256 --measure-stdlib`
+when changing driver inputs. In `tests/contracts/compiler/driver_json.rv`,
+the reader permits one EOF position and the slice callback requires
+ordered byte offsets within the document. The exercise tests distinguish
+listing, attachment inspection and source reads. A rejected lesson must
+stop before the next callback.
+
 The runner snapshots the RustV tests and all RustV files under `core`,
 `compiler` and `stdlib` before discovery. A port can add tests while an
 instrumented SDK is compiling. `standard_functions` in `tools/contract_coverage.py`
