@@ -344,12 +344,14 @@ fn test_immediate_callbacks() -> result<unit> {
         let root = task.cancellation();
         let stopped = task.deadline(root, 0);
         test.equal(task.timeout(n, 0, |value| MAX_INT - value), some(MAX_INT - n));
-        test.equal(task.run_until(n, root, |value| value), some(n));
         let marks = task.signals();
-        let skipped = task.run_until(n, stopped, |value| {
+        let callback = |value: int| {
             task.mark(marks, "ran");
             value
-        });
+        };
+        test.equal(task.run_until(n, root, callback), some(n));
+        test.expect(task.take_mark(marks, "ran"), "live callback skipped");
+        let skipped = task.run_until(n, stopped, callback);
         test.equal(skipped, none());
         test.expect(!task.marked(marks, "ran"), "cancelled before starting callback");
         ok(())
@@ -703,8 +705,10 @@ fn test_task_pool_limits() -> result<unit> {
             test.equal(done,[for i in 0..count { n^i }]);
             test.equal(task.worker_index(pool),none());
         }
-        task.close_pool(copy)?;
         let calls = task.signals();
+        test.equal(task.scope::<int>(copy,|jobs| { task.mark(calls,"before close"); ok(()) })?,list<int>());
+        test.expect(task.take_mark(calls,"before close"),"open pool skipped its scope");
+        task.close_pool(copy)?;
         let closed = task.scope::<int>(pool,|jobs| { task.mark(calls,"after close"); ok(()) });
         test.expect(is_err(closed) && !task.marked(calls,"after close"),"closed pool admitted a scope");
         task.close_pool(pool)?;

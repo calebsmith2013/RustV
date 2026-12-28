@@ -2311,6 +2311,12 @@ case. Verify the combined report with `--verify-checks stdlib.sdl`.
 Keep independent checks for the compressed sample order, 24-bit widening
 and alpha blending at the diagonal shared by two triangles.
 
+Run `python3 tools/contracts.py stdlib.clock_read stdlib.task stdlib.env stdlib.dotenv stdlib.streams stdlib.tracing --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Keep a live callback before the cancelled one in `test_immediate_callbacks`.
+Consume its mark before testing cancellation so a missing invocation
+cannot pass both checks. Decode each open span and check the parent ID
+even when the target has a different filter from the default.
+
 Run `python3 tools/contracts.py stdlib.log stdlib.tracing --stage 2 --cases 512 --seed 52961 --sdk-coverage --timeout 1200`.
 `test_log_levels` sends batches of up to 128 decimal inputs to a child
 running the same test. No arguments means the parent. Capture stderr,

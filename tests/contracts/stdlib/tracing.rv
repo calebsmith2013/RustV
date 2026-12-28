@@ -56,6 +56,13 @@ fn test_trace_records() -> result<unit> {
         let at = n % 65536 + 5;
         let name = "row \t雪\n\"\\\0" + int_text(n);
         let span = tr.span(id, some(root), "db::read", "info", name, at, blank)?;
+        let threshold = tr.filter(if n%2 == 0 { "info" } else { "warn,db::read=info" })?;
+        let opened = json.parse(option_ok_or(tr.open(threshold,span),"missing child span")?)?;
+        test.equal(json.get(opened,"kind"),some(json.value("open")?));
+        test.equal(json.get(opened,"name"),some(json.value(name)?));
+        test.equal(json.get(opened,"span"),some(json.value(id)?));
+        test.equal(json.get(opened,"parent"),some(json.value(1)?));
+        test.equal(tr.open(tr.filter("db::read=off")?,span),none());
         let changed = tr.record(tr.record(span, "z", "old"), "z", name);
         test.equal(map_get(span.fields, "z"), none());
         test.equal(map_get(changed.fields, "z"), some(name));
@@ -123,9 +130,9 @@ fn test_trace_directives() -> result<unit> {
 }
 
 fn test_trace_limits() -> result<unit> {
-    let all = tr.filter("trace")?;
-    let off = tr.filter("off")?;
     trials(|n| {
+        let all = tr.filter("trace")?;
+        let off = tr.filter("off")?;
         let blank = map<text,text>();
         let name = f"row/{n}~雪\n\"\x00";
         let parent = tr.span(MAX_INT-1,none(),"db","INFO",name,n,blank)?;

@@ -18,8 +18,10 @@ fn test_read_clocks() -> result<unit> {
     test.equal(_wall_ms(ok((last+1,0))),err("timestamp overflow"));
     test.equal(_elapsed_ms(last,(rest+1)*1000000),0);
     test.equal(_elapsed_ms(MAX_INT,999999999),MAX_INT);
-    let _ = time.unix_ms()?;
     trials(|n| {
+        // Do not assume that the host wall clock advances monotonically.
+        let value = time.unix_ms()?;
+        test.equal(_wall_ms(ok((value/1000,(value%1000)*1000000)))?,value);
         // Measure the public timer in the trial that requests it. A busy
         // scheduler may wake us late, including on a zero-duration yield.
         let delay = if n % 8 == 0 { 1 + draw(n,1) % 2 } else { 0 };
@@ -46,8 +48,11 @@ fn test_clock_nanosecond_carry() -> result<unit> {
     test.equal(_wall_nanos(ok((MAX_INT,999999999))),hex"ffffffffffffffffffc99a3b00000000");
     test.equal(_wall_nanos(ok((0x123456789abcdef0,987654321))),hex"b1c827af18c7711cc7113d0400000000");
     test.equal(unix_nanos_le(),_wall_nanos(wall_clock()));
-    test.equal(buf.len(time.unix_nanos_le()),16);
     trials(|n| {
+        let clock = time.unix_nanos_le();
+        test.equal(buf.len(clock),16);
+        let high = option_ok_or(encoding.read_uint_le(clock,8,8),"truncated high word")?;
+        test.expect(high<1000000000,"high word exceeds host second range");
         let seconds = n%18446744073;
         let nanos = draw(n,0)%1000000000;
         let raw = _wall_nanos(ok((seconds,nanos)));

@@ -3441,6 +3441,12 @@ task label and line ending, and requires stdout to stay empty. The inputs
 include empty messages, NULs, combining characters and text resembling
 a second task label.
 
+Run `python3 tools/contracts.py stdlib.clock_read stdlib.task stdlib.env stdlib.dotenv stdlib.streams stdlib.tracing --stage 2 --cases 256 --seed 1643137 --sdk-coverage --timeout 3600`.
+Each input runs a callback on a live task and checks that cancellation
+suppresses the next call. It also checks the 16-byte clock reading,
+replaces a value at the dotenv key limit and reads back streamed bytes
+through a buffer of the selected capacity.
+
 The [tracing tests](../tests/contracts/stdlib/tracing.rv) compare nested
 filters, reject malformed targets, and parse each emitted JSON object.
 They check parent and child IDs through the largest integer and compare

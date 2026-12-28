@@ -54,6 +54,28 @@ fn test_stream_transfer() -> result<unit> {
 }
 
 fn test_stream_cursors_and_pending_bytes() -> result<unit> {
+    trials(|n| {
+        let sink = s.sink();
+        let capacity = 1 + n % 32;
+        let a = sample_bytes(n,draw(n,1) % capacity);
+        let b = sample_bytes(draw(n,2),draw(n,3) % (capacity+2));
+        let held = s.buffer_writer(sink,capacity)?.write(a)?.write(b"")?;
+        test.equal(held.count,bytes.len(a));
+        test.equal(s.contents(held.output),b"");
+        let next = held.write(b)?;
+        let expected = bytes.concat(a,b);
+        let input = s.buffer_reader(s.from_bytes(expected),capacity)?;
+        let (copy,reader) = s.read_exact(input,bytes.len(expected))?;
+        test.equal(copy,expected);
+        test.equal(reader.read(1)?.0,b"");
+        let drained = bytes.len(expected) >= capacity;
+        test.equal(next.count, if drained { 0 } else { bytes.len(expected) });
+        test.equal(s.contents(next.output), if drained { expected } else { b"" });
+        let end = next.flush()?.flush()?;
+        test.equal(end.count,0);
+        test.equal(s.contents(end.output),expected);
+        ok(())
+    })?;
     let data = b"read";
     let memory = s.from_bytes(data);
     let sink = s.sink();
@@ -70,23 +92,7 @@ fn test_stream_cursors_and_pending_bytes() -> result<unit> {
     test.expect(is_err(s.BufferedWriter(sink,4,[data],4).write(b"")), "writer at threshold");
     test.equal(s.Memory(data,4).read(16777216)?.0,b"");
     test.equal(s.BufferedReader(memory,4,data,4).read(1)?.0,b"r");
-    trials(|n| {
-        let capacity = 1 + n % 32;
-        let a = sample_bytes(n,draw(n,1) % capacity);
-        let b = sample_bytes(draw(n,2),draw(n,3) % (capacity+2));
-        let held = s.buffer_writer(sink,capacity)?.write(a)?.write(b"")?;
-        test.equal(held.count,bytes.len(a));
-        test.equal(s.contents(held.output),b"");
-        let next = held.write(b)?;
-        let expected = bytes.concat(a,b);
-        let drained = bytes.len(expected) >= capacity;
-        test.equal(next.count, if drained { 0 } else { bytes.len(expected) });
-        test.equal(s.contents(next.output), if drained { expected } else { b"" });
-        let end = next.flush()?.flush()?;
-        test.equal(end.count,0);
-        test.equal(s.contents(end.output),expected);
-        ok(())
-    })
+    ok(())
 }
 
 fn test_stream_file_adapters() -> result<unit> {

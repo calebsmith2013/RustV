@@ -85,6 +85,11 @@ fn test_dotenv_limits() -> result<unit> {
         fs.replace_text(file,valid)?;
         let parsed = dotenv.parse(valid)?;
         test.equal(map_get(parsed,name),some(suffix));
+        test.equal(dotenv.names(valid)?,[name]);
+        let edited = dotenv.set_value(valid,name,suffix+"=")?;
+        test.equal(dotenv.names(edited)?,[name]);
+        test.equal(map_get(dotenv.parse(edited)?,name),some(suffix+"="));
+        test.expect(is_err(dotenv.set_value(valid,name+"x",suffix)),"accepted overlong replacement name");
         test.equal(dotenv.load(file)?,parsed);
         let invalid = name+"x="+suffix+"\n";
         fs.replace_text(file,invalid)?;
