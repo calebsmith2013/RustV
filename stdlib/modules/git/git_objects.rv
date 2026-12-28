@@ -158,7 +158,7 @@ impl Repository {
     pub(super) fn odb(&self) -> Database<'_> {
         Database {
             repository: self, provider: std::cell::OnceCell::new(),
-            primary: ObjectStore::new(self.commondir().join("objects"), 16),
+            primary: ObjectStore::new(self.commondir().join("objects"), 15),
             alternates: std::cell::OnceCell::new(),
             references: std::cell::OnceCell::new(),
         }
@@ -347,21 +347,37 @@ impl Pack {
     }
 
     // Read and verify one object selected by its complete binary ID.
-    fn object(&self, Arc<[u8]> id) -> option<Stored<'_>> {
+    fn object(&self, Arc<[u8]> id) -> option<(ffi::git_object_t, Arc<[u8]>)> {
         let (kind, data) = rustv::rv__packed_object(self.table.clone(), id,
             |at, size| pack_range(&self.index, at, size),
             |at, size| pack_range(&self.pack, at, size),
             inflate_object, packed_digest,
         )?;
-        some(Stored::Decoded(kind as ffi::git_object_t, data, 0))
+        some((kind as ffi::git_object_t, data))
     }
 }
 
-// Ordinary lookups can fall back for one object. A short ID requires a
-// complete inventory, so remember unreadable and uninspected indexes.
+// Hold a bounded set of pairs for repeated object lookups. A transient
+// reader releases both files before the next index is opened.
 struct PackFiles {
     list<Pack> files,
-    bool complete,
+    rustv::rv__PackCatalog catalog,
+}
+
+impl PackFiles {
+    // Borrow one resident pair or open a delayed pair for this lookup.
+    fn visit<T>(&self, int slot, option<PathBuf> file, impl FnOnce(&Pack) -> T read) -> option<T> {
+        match file {
+            some(path) => some(read(&Pack::open(&path)?)),
+            none() => self.files.get(slot as usize).map(read),
+        }
+    }
+
+    // Both kinds of exact lookup can skip an unreadable pair, including
+    // when a repack has just replaced its contents.
+    fn find<T: Clone>(&self, impl Fn(&Pack) -> option<T> read) -> option<T> {
+        rustv::rv__pack_match(self.catalog.clone(), |i, path| self.visit(i, path, &read).flatten())
+    }
 }
 
 // One storage directory owns loose buckets and a lazy pack inventory.
@@ -378,28 +394,30 @@ impl ObjectStore {
         Self { objects, capacity, packs: std::cell::OnceCell::new() }
     }
 
-    // Remember incomplete inventories for abbreviated queries.
+    // RustV retains the unvisited names after filling the file allowance.
     fn pack_inventory(&self) -> &PackFiles {
         self.packs.get_or_init(|| {
-            let mut inventory = PackFiles { files: Vec::new(), complete: true };
-            let entries = match std::fs::read_dir(self.objects.join("pack")) {
-                ok(items) => items,
-                err(e) => {
-                    inventory.complete = e.kind() == std::io::ErrorKind::NotFound;
-                    return inventory;
+            let mut files = Vec::new();
+            let mut entries = std::fs::read_dir(self.objects.join("pack"));
+            let catalog = rustv::rv__pack_catalog(self.capacity as int, || {
+                let listing = match &mut entries {
+                    ok(dir) => dir,
+                    err(e) if e.kind() == std::io::ErrorKind::NotFound => return ok(none()),
+                    err(e) => return err(e.to_string()),
+                };
+                for item in listing {
+                    let path = item.map_err(|e| e.to_string())?.path();
+                    if path.extension().and_then(|v| v.to_str()) == some("idx") {
+                        return ok(some(path));
+                    }
                 }
-            };
-            for item in entries {
-                let ok(item) = item else { inventory.complete = false; continue; };
-                let path = item.path();
-                if path.extension().and_then(|v| v.to_str()) != some("idx") { continue; }
-                if len(inventory.files) == self.capacity { inventory.complete = false; break; }
-                match Pack::open(&path) {
-                    some(pack) => push(inventory.files, pack),
-                    none() => inventory.complete = false,
-                }
-            }
-            inventory
+                ok(none())
+            }, |path| {
+                let some(pack) = Pack::open(&path) else { return false; };
+                push(files, pack);
+                true
+            });
+            PackFiles { files, catalog }
         })
     }
 
@@ -427,11 +445,10 @@ impl Database<'_> {
                 path.canonicalize().ok()
             })?;
             let mut stores = Vec::new();
-            let mut left = 16 - len(self.primary.pack_inventory().files);
+            let mut left = self.primary.capacity - len(self.primary.pack_inventory().files);
             for path in paths.into_vec() {
                 let store = ObjectStore::new(path, left);
                 let packs = store.pack_inventory();
-                if !packs.complete { return none(); }
                 left -= len(packs.files);
                 push(stores, store);
             }
@@ -446,7 +463,7 @@ impl Database<'_> {
         let mut loose = none();
         rustv::rv__abbreviated_id(dir.clone(), low, high, len(stores) as int, |store| {
             let inventory = stores[store as usize].pack_inventory();
-            inventory.complete.then_some(len(inventory.files) as int)
+            rustv::rv__pack_count(inventory.catalog.clone())
         }, |store| {
             if loose.is_none() {
                 loose = match std::fs::read_dir(stores[store as usize].objects.join(&dir)) {
@@ -459,9 +476,12 @@ impl Database<'_> {
             if item.is_none() { loose = none(); }
             ok(item.map(|entry| entry.file_name().into_string().unwrap_or_default()))
         }, |store, i, low, high| {
-            let pack = &stores[store as usize].pack_inventory().files[i as usize];
-            rustv::rv__pack_abbreviation(pack.table.clone(), low, high,
-                |at, size| pack_range(&pack.index, at, size))
+            let inventory = stores[store as usize].pack_inventory();
+            let path = rustv::rv__pack_path(inventory.catalog.clone(), i);
+            inventory.visit(i, path, |pack| {
+                rustv::rv__pack_abbreviation(pack.table.clone(), low, high,
+                    |at, size| pack_range(&pack.index, at, size))
+            }).ok_or("unreadable pack index")?
         })
     }
 }
@@ -470,7 +490,8 @@ impl ObjectStore {
     // Search only headers and tables until a pack contains this ID.
     fn packed(&self, Oid id) -> option<Stored<'_>> {
         let key = Arc::<[u8]>::from(id.as_bytes());
-        self.pack_inventory().files.iter().find_map(|pack| pack.object(key.clone()))
+        self.pack_inventory().find(|pack| pack.object(key.clone()))
+            .map(|(kind, data)| Stored::Decoded(kind, data, 0))
     }
 }
 
@@ -497,7 +518,7 @@ impl ObjectStore {
             crate::io::read_prefix(file, limit, &mut packed).ok()?;
             some(Arc::from(packed))
         }, header_prefix);
-        let (kind, size) = loose.or_else(|| self.pack_inventory().files.iter().find_map(|file| {
+        let (kind, size) = loose.or_else(|| self.pack_inventory().find(|file| {
             rustv::rv__packed_size(file.table.clone(), key.clone(),
                 |at, size| pack_range(&file.index, at, size),
                 |at, size| pack_range(&file.pack, at, size), header_prefix)

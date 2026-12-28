@@ -510,6 +510,22 @@ def exercise(app, work):
             result = subprocess.check_output([app, "blob", oid], cwd=store, env=env, timeout=30)
             assert result == body.hex().encode(), oid
 
+    # Exceed the shared open-pack limit. Check every ID, since the
+    # filesystem determines which indexes are visited first.
+    extra = []
+    for i in range(18):
+        body = bytes([i]) * 256
+        payload = b"PACK\0\0\0\x02\0\0\0\x01\xb0\x10" + zlib.compress(body)
+        stamp = hashlib.sha1(payload)
+        path = pack.with_name("pack-" + stamp.hexdigest() + ".pack")
+        path.write_bytes(payload + stamp.digest())
+        git(store, "index-pack", "--strict", str(path))
+        extra.append((blob_id(body).hex(), body))
+    for oid, body in extra:
+        assert blob_size(store, oid) == b"256"
+        data = subprocess.check_output([app, "blob", oid], cwd=store, env=env, timeout=30)
+        assert data == body.hex().encode()
+
     # Older loose files store an uncompressed type and length followed
     # by the compressed body. Use a different object directory so the
     # earlier pack cannot mask an invalid loose read.

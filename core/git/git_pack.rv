@@ -6,6 +6,52 @@ use std encoding;
 
 struct _PackIndex(bytes fanout, int count, int extra, int end, bool interleaved);
 
+// Share the open-file allowance across all stores. Reserve one pack
+// pair for a transient lookup, even after fifteen pairs are resident.
+struct _PackCatalog(int pinned, list<path> pending, bool complete);
+
+// A partial directory can still answer exact lookups. Remember its
+// failure so it cannot establish that a short object ID is unique.
+fn _pack_catalog(int capacity, mut fn() -> result<option<path>> next,
+                 mut fn(path) -> bool retain) -> _PackCatalog {
+    let mut pinned = 0;
+    let mut pending = list<path>();
+    let mut complete = true;
+    loop {
+        let ok(item) = next() else { complete=false; break; };
+        let some(file) = item else { break; };
+        if pinned<capacity {
+            if retain(file) { pinned+=1; } else { complete=false; }
+        } else { push(pending,file); }
+    }
+    _PackCatalog(pinned,pending,complete)
+}
+
+// Only complete inventories can answer an abbreviation. The caller
+// still has to read every deferred index without errors.
+fn _pack_count(_PackCatalog catalog) -> option<int> {
+    if !catalog.complete { return none(); }
+    some(catalog.pinned+list_len(catalog.pending))
+}
+
+// The initial slots own open pairs. Subsequent slots name an index to
+// open only for the duration of the current query.
+fn _pack_path(_PackCatalog catalog, int index) -> option<path> {
+    if index<catalog.pinned { return none(); }
+    let at = index-catalog.pinned;
+    if at>=list_len(catalog.pending) { return none(); }
+    some(catalog.pending[at])
+}
+
+// A header and a full object must try the same indexes in the same
+// order. End the search at the first verified answer.
+fn _pack_match<T>(_PackCatalog catalog, mut fn(int,option<path>) -> option<T> probe) -> option<T> {
+    for i in 0..catalog.pinned+list_len(catalog.pending) {
+        if let some(value) = probe(i,_pack_path(catalog,i)) { return some(value); }
+    }
+    none()
+}
+
 // Pair a version-one or version-two index with its pack, checking table boundaries,
 // both object counts and the pack identifier recorded by the index.
 fn _pack_index(int index_size, int pack_size, fn(int,int) -> option<bytes> index,

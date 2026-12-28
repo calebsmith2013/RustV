@@ -3696,6 +3696,50 @@ fn test_git_live_listing() -> result<unit> {
     })
 }
 
+fn test_git_pack_catalog() -> result<unit> {
+    trials(|n| {
+        let size = n%7+20;
+        let mut remaining = size;
+        let mut open = list<path>();
+        let files = _pack_catalog(15,|| {
+            if remaining==0 { return ok(none::<path>()); }
+            remaining-=1;
+            ok(some(path("index-"+int_text(remaining))))
+        },|file| { push(open,file); true });
+        test.equal(_pack_count(files),some(size));
+        test.equal(list_len(open),15);
+        test.equal(open[0],path("index-"+int_text(size-1)));
+        test.equal(_pack_path(files,14),none::<path>());
+        test.equal(_pack_path(files,15),some(path("index-"+int_text(size-16))));
+        test.equal(_pack_path(files,size),none::<path>());
+        let mut calls = 0;
+        let found = _pack_match(files,|i,file| {
+            calls+=1;
+            if file==some(path("index-1")) { return some(i); }
+            none::<int>()
+        });
+        test.equal(found,some(size-2));
+        test.equal(calls,size-1);
+        test.equal(_pack_match(files,|i,file| none::<bytes>()),none::<bytes>());
+        let mut keys = [path("good"),path("bad")];
+        let broken = _pack_catalog(1,|| ok(list_pop(keys)),|file| file!=path("bad"));
+        test.equal(_pack_count(broken),none::<int>());
+        test.equal(broken.pinned,1);
+        test.equal(_pack_match(broken,|i,file| some(true)),some(true));
+        let unreadable = _pack_catalog(0,|| err("listing failed"),|file| true);
+        test.equal(_pack_count(unreadable),none::<int>());
+        let mut last = some(path("tail"));
+        let deferred = _pack_catalog(0,|| {
+            let next = last;
+            last=none();
+            ok(next)
+        },|file| false);
+        test.equal(_pack_count(deferred),some(1));
+        test.equal(_pack_match(deferred,|i,file| file),some(path("tail")));
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
