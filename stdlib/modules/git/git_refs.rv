@@ -1,12 +1,58 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Reference iteration, graph queries and updates against one live repository.
-pub(super) type References<'r> = Handle<'r, ffi::git_reference_iterator>;
+pub(super) struct Reference {
+    Arc<[u8]> key,
+    rustv::rv__LiveRef value,
+}
+
+// Resolve native path components individually, without traversing links
+// through an intermediate directory. The root is owned by the repository.
+fn reference_path(mut PathBuf root, Arc<[u8]> raw) -> result<option<PathBuf>, text> {
+    let name = stored_git_path(raw).ok_or("invalid reference path")?;
+    for part in name.components() {
+        if !matches!(part, std::path::Component::Normal(_)) {
+            return err("invalid reference component".into());
+        }
+        root.push(part);
+        match root.symlink_metadata() {
+            err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return ok(none()),
+            err(e) => return err(e.to_string()),
+            ok(info) if info.is_dir() || info.is_file() => (),
+            ok(_) => return err("unsupported reference file".into()),
+        }
+    }
+    ok(some(root))
+}
+
+// A directory at a shorter prefix does not hide a packed name.
+fn reference_bytes(PathBuf root, Arc<[u8]> key) -> result<option<Arc<[u8]>>, text> {
+    let some(path) = reference_path(root, key)? else { return ok(none()); };
+    if path.is_dir() { return ok(none()); }
+    std::fs::read(path).map(|data| some(Arc::from(data))).map_err(|e| e.to_string())
+}
+
+// Yield one directory of native names. RustV chooses the namespaces
+// to visit, which records are locks and how to combine both stores.
+fn reference_entries(PathBuf root, Arc<[u8]> key)
+        -> result<rustv::RvList<(Arc<[u8]>, bool)>, text> {
+    let mut entries = Vec::new();
+    if let some(path) = reference_path(root, key)? {
+        for item in std::fs::read_dir(path).map_err(|e| e.to_string())? {
+            let entry = item.map_err(|e| e.to_string())?;
+            let dir = entry.file_type().map_err(|e| e.to_string())?.is_dir();
+            let bytes = path_string(Path::new(&entry.file_name())).map_err(|e| e.to_string())?;
+            entries.push((Arc::from(bytes.as_bytes()), dir));
+        }
+    }
+    ok(rustv::RvList::new(entries))
+}
+
 pub(super) type Transaction<'r> = Handle<'r, ffi::git_transaction>;
 
 impl Repository {
     // Resolve HEAD, preserving unborn-branch errors.
-    pub(super) fn head(&self) -> result<Reference<'_>, Error> {
+    pub(super) fn head(&self) -> result<Reference, Error> {
         let head = self.find_reference("HEAD")?;
         if is_some(head.target()) { return ok(head); }
         self.resolve(&head).map_err(|mut issue| {
@@ -15,15 +61,34 @@ impl Repository {
         })
     }
 
-    // Look up the exact reference, including a symbolic HEAD.
-    pub(super) fn find_reference(&self, impl AsRef<[u8]> key) -> result<Reference<'_>, Error> {
-        let key = string(key)?;
-        unsafe { owned(ffi::git_reference_free, |out| ffi::git_reference_lookup(out, self.raw, key.as_ptr())) }
+    // Start each inspection with a fresh view, including under the
+    // transaction locks after fetching new remote-tracking references.
+    fn packed_table(&self) -> result<Arc<[u8]>, text> {
+        ok(reference_bytes(self.commondir(), Arc::from(&b"packed-refs"[..]))?
+            .unwrap_or_else(|| Arc::from([])))
+    }
+
+    // Preserve the unresolved target. The caller chooses whether to
+    // follow a symbolic link, including a still-unborn HEAD.
+    pub(super) fn find_reference(&self, impl AsRef<[u8]> raw) -> result<Reference, Error> {
+        let name = raw.as_ref();
+        let key = rustv::rv__live_key(Arc::from(name)).ok_or_else(|| Error {
+            code: ffi::GIT_EINVALIDSPEC as c_int, domain: 4,
+            detail: format!("the given reference name '{}' is not valid", lossy(name)),
+        })?;
+        let value = rustv::rv__live_lookup(key.clone(),
+            |name, local| reference_bytes(if local { self.path() } else { self.commondir() }, name),
+            || self.packed_table()).map_err(|detail| Error { code: -1, domain: 4, detail })?
+            .ok_or_else(|| Error {
+                code: ffi::GIT_ENOTFOUND as c_int, domain: 4,
+                detail: format!("reference '{}' not found", lossy(&key)),
+            })?;
+        ok(Reference { key, value })
     }
 
     // Refresh a direct reference by its exact name. For symbolic names
     // RustV decides which reference to read next and when to stop.
-    pub(super) fn resolve(&self, &Reference<'_> reference) -> result<Reference<'_>, Error> {
+    pub(super) fn resolve(&self, &Reference reference) -> result<Reference, Error> {
         let some(target) = reference.symbolic_bytes() else {
             return self.find_reference(reference.name_bytes());
         };
@@ -37,9 +102,17 @@ impl Repository {
         last.expect("at least one reference lookup")
     }
 
-    // Iterate every name, including namespaces that prevent export cleanup.
-    pub(super) fn references(&self) -> result<References<'_>, Error> {
-        unsafe { owned(ffi::git_reference_iterator_free, |out| ffi::git_reference_iterator_new(out, self.raw)) }
+    // Retain all namespaces when checking whether a checkout can be
+    // retired. Refuse an incomplete listing before yielding any names.
+    pub(super) fn references(&self) -> result<Vec<Reference>, Error> {
+        let common = self.commondir();
+        let worktree = self.path();
+        let root = |local| if local { worktree.clone() } else { common.clone() };
+        let packed = self.packed_table().map_err(Error::new)?;
+        let rows = rustv::rv__live_refs(common != worktree, packed,
+            |dir, local| reference_entries(root(local), dir),
+            |key, local| reference_bytes(root(local), key)).map_err(Error::new)?;
+        ok(rows.into_vec().into_iter().map(|(key, value)| Reference { key, value }).collect())
     }
 
     // Keep both branch entries in one snapshot. These names may contain
@@ -53,7 +126,7 @@ impl Repository {
 
     // Re-read the configured name for each lookup, including after the
     // transaction has locked the local and remote-tracking refs.
-    pub(super) fn upstream(&self, &str branch) -> result<Reference<'_>, Error> {
+    pub(super) fn upstream(&self, &str branch) -> result<Reference, Error> {
         let key = self.upstream_name(branch)?.ok_or_else(|| Error {
             code: ffi::GIT_ENOTFOUND as c_int, domain: 0,
             detail: format!("branch '{branch}' does not have an upstream"),
@@ -142,20 +215,7 @@ fn checkout_modes(&mut ffi::git_checkout_options options) {
     options.dir_mode = 0o777;
 }
 
-impl<'r> Iterator for References<'r> {
-    type Item = result<Reference<'r>, Error>;
-
-    // A reference returned by the iterator is separately owned. A read
-    // failure must propagate, especially when deciding to retire a checkout.
-    fn next(&mut self) -> option<Self::Item> {
-        let mut raw = ptr::null_mut();
-        let rc = unsafe { ffi::git_reference_next(&mut raw, self.raw) };
-        if rc == ffi::GIT_ITEROVER as c_int { return none(); }
-        some(check(rc).map(|_| Handle { raw, release: ffi::git_reference_free, owner: PhantomData }))
-    }
-}
-
-impl<'r> Reference<'r> {
+impl Reference {
     // Classification never needs bytes beyond the longest prefix.
     fn prefix(&self) -> (bool, int) {
         let raw = self.name_bytes();
@@ -169,12 +229,12 @@ impl<'r> Reference<'r> {
 
     // Keep the exact name for namespace checks, including non-UTF-8 tails.
     pub(super) fn name_bytes(&self) -> &[u8] {
-        unsafe { CStr::from_ptr(ffi::git_reference_name(self.raw)).to_bytes() }
+        &self.key
     }
 
     // Return an exact UTF-8 reference name for fetch and mirror operations.
     pub(super) fn name(&self) -> result<&str, Error> {
-        unsafe { name(ffi::git_reference_name(self.raw)) }
+        std::str::from_utf8(&self.key).map_err(|e| Error::new(e.to_string()))
     }
 
     // Return a branch label for display.
@@ -185,8 +245,10 @@ impl<'r> Reference<'r> {
 
     // Borrow a target without requiring its file name to be UTF-8.
     fn symbolic_bytes(&self) -> option<&[u8]> {
-        let p = unsafe { ffi::git_reference_symbolic_target(self.raw) };
-        (!p.is_null()).then(|| unsafe { CStr::from_ptr(p).to_bytes() })
+        match &self.value {
+            rustv::rv__LiveRef::v_Symbolic(key) => some(key),
+            rustv::rv__LiveRef::v_Direct(_) => none(),
+        }
     }
 
     // Decode the name only when a caller needs a display label.
@@ -196,8 +258,10 @@ impl<'r> Reference<'r> {
 
     // Read a direct target without following a changed symbolic reference.
     pub(super) fn target(&self) -> option<Oid> {
-        let p = unsafe { ffi::git_reference_target(self.raw) };
-        (!p.is_null()).then(|| unsafe { Oid::copy(p) })
+        match &self.value {
+            rustv::rv__LiveRef::v_Symbolic(_) => none(),
+            rustv::rv__LiveRef::v_Direct(id) => some(Oid::from_bytes(id).expect("parsed Git object ID")),
+        }
     }
 }
 

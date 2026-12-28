@@ -604,10 +604,9 @@ pub fn rv_mirror(Repository repo, text destination) -> TaskFuture<result<(), tex
 fn mirror_refs(&driver::Repository repo, &str destination) -> result<(), Error> {
     let mut local = Vec::new();
     for reference in repo.references()? {
-        let reference = reference?;
         let name = reference.name()?.to_owned();
         if rustv::rv__mirror_ref(name.clone()) {
-            repo.resolve(&reference)?;
+            if reference.target().is_none() { repo.resolve(&reference)?; }
             push(local, name);
         }
     }

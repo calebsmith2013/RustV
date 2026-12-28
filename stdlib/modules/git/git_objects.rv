@@ -28,7 +28,6 @@ impl Oid {
     fn raw(self) -> ffi::git_oid { ffi::git_oid { id: self.bytes } }
 }
 
-pub(super) type Reference<'r> = Handle<'r, ffi::git_reference>;
 pub(super) struct Database<'r> {
     &'r Repository repository,
     std::cell::OnceCell<result<Handle<'r, ffi::git_odb>, Error>> provider,
@@ -42,8 +41,8 @@ pub(super) enum Stored<'r> {
     Provider(Handle<'r, ffi::git_odb_object>),
 }
 
-// Never traverse a link on the direct path. The provider retains its
-// diagnostics and alternate storage policies when a read is unsupported.
+// Never traverse a link on the direct path. A cache miss can still
+// use the full reference reader or revision parser.
 pub(super) fn ref_file(mut PathBuf path, &str name, int limit) -> result<option<Arc<[u8]>>, text> {
     for part in Path::new(name).components() {
         if !matches!(part, std::path::Component::Normal(_)) {
@@ -176,7 +175,7 @@ impl<'r> Database<'r> {
     }
 }
 
-impl Reference<'_> {
+impl Reference {
     // Capture the resolved name together with its exact object ID.
     fn observed(&self, &Repository repo) -> result<(Arc<[u8]>, Arc<[u8]>), Error> {
         let resolved;

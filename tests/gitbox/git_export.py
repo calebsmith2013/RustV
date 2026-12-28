@@ -93,6 +93,32 @@ def check(driver, work):
         obj.write_bytes(saved)
     git("update-ref", "refs/remotes/peer/side", tip)
     expect("eligible")
+    # A stale packed row must not conceal a damaged loose ref. Reference
+    # locks do not count as independent tips. Preserve native names.
+    loose = repo / ".git/refs/heads/observed"
+    loose.parent.mkdir(parents=True, exist_ok=True)
+    lock = loose.with_suffix(".lock")
+    lock.write_bytes(b"in progress\n")
+    expect("eligible")
+    lock.unlink()
+    malformed = loose.with_name("bad..name")
+    malformed.write_text(base + "\n")
+    expect("invalid loose reference name")
+    malformed.unlink()
+    loose.write_bytes(b"invalid\n")
+    expect("corrupted loose reference")
+    loose.unlink()
+    if os.name != "nt":
+        loose.symlink_to("main")
+        expect("unsupported reference file")
+        loose.unlink()
+        raw_path = os.fsencode(loose) + b"\xff"
+        with open(raw_path, "wb") as raw:
+            raw.write((base + "\n").encode())
+        expect("eligible")
+        git("pack-refs", "--all")
+        expect("eligible")
+        git("update-ref", "-d", os.fsdecode(b"refs/heads/observed\xff"))
     # Neither remote main nor a tag covers another local branch by itself.
     # Preserve a branch until its tip is published, even when the other
     # local tips are ancestors of remote-tracking references.

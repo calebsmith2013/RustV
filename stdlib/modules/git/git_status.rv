@@ -113,8 +113,7 @@ pub fn rv_status_report(PathBuf root, int limit) -> TaskFuture<result<StatusRepo
 fn local_history(&Repository repo) -> result<bool, Error> {
     let mut tips = Vec::new();
     let odb = repo.odb();
-    for item in repo.references()? {
-        let reference = item?;
+    for reference in repo.references()? {
         let name = super::driver::lossy(reference.name_bytes());
         let remote = rustv::rv__export_remote(name)
             .map_err(Error::new)?;

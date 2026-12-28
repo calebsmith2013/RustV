@@ -593,3 +593,5 @@ fn main() { print("Choose an exclusive backup destination before mirroring"); }
 ### `git.mirror`
 
 Push all local refs to a designated backup, force-updating matching refs and deleting destination refs absent locally. The mirror skips the advertised `HEAD` and the peeled targets of annotated tags. Connection failures and rejected reference updates return errors.
+
+Before contacting the backup, RustV checks the local loose and packed refs. A damaged entry or an incomplete listing stops the mirror. If a reference uses a filesystem symlink, replace it with a Git symbolic ref using `git symbolic-ref` and verify its target before retrying.

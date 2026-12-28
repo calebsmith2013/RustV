@@ -31,7 +31,6 @@ pub const GIT_ENOTFOUND: c_int = -3;
 pub const GIT_EUNBORNBRANCH: c_int = -9;
 pub const GIT_EINVALIDSPEC: c_int = -12;
 pub const GIT_FETCH_PRUNE: c_uint = 1;
-pub const GIT_ITEROVER: c_int = -31;
 pub const GIT_OBJECT_BLOB: c_int = 3;
 pub const GIT_OBJECT_COMMIT: c_int = 1;
 pub const GIT_OBJECT_INVALID: c_int = -1;
@@ -61,10 +60,6 @@ pub struct git_object { [u8;0] opaque }
 pub struct git_odb { [u8;0] opaque }
 #[repr(C)]
 pub struct git_odb_object { [u8;0] opaque }
-#[repr(C)]
-pub struct git_reference { [u8;0] opaque }
-#[repr(C)]
-pub struct git_reference_iterator { [u8;0] opaque }
 #[repr(C)]
 pub struct git_remote { [u8;0] opaque }
 #[repr(C)]
@@ -328,24 +323,6 @@ unsafe extern "C" {
     // Inspect an object type and size without copying its payload.
     pub fn git_odb_read_header(*mut usize len_out, *mut git_object_t type_out, *mut git_odb db,
         *const git_oid id) -> c_int;
-    // Release the owned reference handle.
-    pub fn git_reference_free(*mut git_reference reference);
-    // Release the owned reference iterator handle.
-    pub fn git_reference_iterator_free(*mut git_reference_iterator iter);
-    // Start visiting repository references.
-    pub fn git_reference_iterator_new(*mut *mut git_reference_iterator out, *mut git_repository repo) -> c_int;
-    // Open a reference by full name.
-    pub fn git_reference_lookup(*mut *mut git_reference out, *mut git_repository repo,
-        *const c_char name) -> c_int;
-    // Borrow the full reference name.
-    pub fn git_reference_name(*const git_reference reference) -> *const c_char;
-    // Advance the iterator and return a new reference handle.
-    pub fn git_reference_next(*mut *mut git_reference out, *mut git_reference_iterator iter) -> c_int;
-    // Borrow the target name of a symbolic reference.
-    pub fn git_reference_symbolic_target(*const git_reference reference) -> *const c_char;
-    // Borrow the object ID of a direct reference.
-    pub fn git_reference_target(*const git_reference reference) -> *const git_oid;
-    // Borrow the cached peeled target, when a packed reference has one.
     // Start a transport with the supplied callback table.
     pub fn git_remote_connect(*mut git_remote remote, c_uint direction,
         *const git_remote_callbacks callbacks, *const git_proxy_options proxy_opts,

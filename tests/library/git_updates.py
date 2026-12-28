@@ -148,6 +148,19 @@ def exercise(app, work):
     git(group, "config", "branch.main.merge", "refs/heads/other")
     assert branch_line(group) == "## main...other"
     git(group, "config", "--remove-section", "branch.main")
+    # An annotation does not change the ID. Per-worktree rows shadow
+    # names in the primary checkout and symbolic targets retain bytes.
+    local_ref = reverse.parent / "refs/worktree/topic"
+    local_ref.parent.mkdir(parents=True, exist_ok=True)
+    local_ref.write_bytes(tip.encode("ascii") + b"\tannotation\n")
+    git(group, "config", "branch.other.remote", ".")
+    git(group, "config", "branch.other.merge", "refs/worktree/topic")
+    assert branch_line(attached) == "## other...refs/worktree/topic"
+    local_ref.write_bytes(b"ref: refs/heads/other \t\r\n")
+    assert branch_line(attached) == "## other...refs/worktree/topic"
+    local_ref.unlink()
+    assert branch_line(attached) == "## other...refs/worktree/topic [gone]"
+    git(group, "config", "--remove-section", "branch.other")
     # Common, user and worktree files must stay separate. A later level
     # can override just the merge name and inherit the remote from XDG.
     xdg = work / "xdg/git/config"

@@ -28,7 +28,7 @@ fn _pseudo_ref(text name) -> bool {
     true
 }
 // Direct file lookups accept pseudorefs and normal components under refs.
-// Treat an unsupported spelling as a request for provider resolution.
+// Leave other spellings to the live reader and revision parser.
 fn _ref_name(text name) -> bool {
     if _pseudo_ref(name) { return true; }
     if !utf8.starts_with(name,"refs/") || utf8.byte_len(name)>4096 || utf8.ends_with(name,".") ||
@@ -51,7 +51,7 @@ fn _ref_oid(text value) -> result<bytes> {
 // remains authoritative for revision names and detached displays.
 eq struct _RefTarget(bytes id, option<bytes> peeled);
 
-// A reference supplied by the provider can outlive a repack or an
+// A reference captured by a listing can outlive a repack or an
 // update. Only use a stored peel for the same direct name and object.
 fn _checked_peel(bytes raw, bytes id, fn(text) -> option<(text,_RefTarget)> lookup) -> option<bytes> {
     let ok(key) = encoding.text(raw) else { return none(); };
@@ -116,8 +116,8 @@ fn _ref_record(bytes data) -> result<_RefRecord> {
 }
 
 // A direct HEAD is detached when its object exists. Do not peel a
-// symbolic reference here. Non-file backends and unusual spellings
-// use the repository's original unresolved reference.
+// symbolic reference here. On unsupported input read the unresolved
+// reference through the full reader.
 fn _head_detached(option<bytes> data, fn() -> result<option<bytes>> fallback,
                   fn(bytes) -> result<bool> present) -> result<bool> {
     if let some(raw) = data {
@@ -140,8 +140,7 @@ fn _resolve_ref(mut text name, mut fn(text,bool) -> result<option<bytes>> loose,
     let mut seen = set<text>();
     for depth in 0..6 {
         if !_ref_name(name) || !set_insert(seen,name) { return err("unsupported reference"); }
-        let local = !utf8.starts_with(name,"refs/") || utf8.starts_with(name,"refs/bisect/") ||
-                    utf8.starts_with(name,"refs/worktree/") || utf8.starts_with(name,"refs/rewritten/");
+        let local = _local_ref(encoding.bytes(name));
         let some(data) = loose(name,local)? else {
             let some(target) = packed(name)? else { return ok(none()); };
             return ok(some((name,target)));
@@ -297,7 +296,7 @@ fn _tracking_ref(text branch, fn(text) -> result<option<bytes>> read,
 
 // The caller has already read the original symbolic reference. Inspect
 // its target and follow up to five further links, preserving raw names.
-// The adapter keeps the final handle or lookup error for the caller.
+// The adapter keeps the final record or lookup error for the caller.
 fn _follow_reference(mut bytes target, mut fn(bytes) -> option<bytes> lookup) -> result<unit> {
     for depth in 0..6 {
         let some(next) = lookup(target) else { return ok(()); };
@@ -313,4 +312,163 @@ fn _worktree_tip(text name, _RefTarget target) -> (option<text>,option<text>) {
         return (some(branch),none());
     }
     (none(),some(encoding.hex(target.id)))
+}
+
+// Preserve native name bytes until an operation needs a display label.
+// The same routing rule applies at every hop of a symbolic reference.
+fn _local_ref(bytes name) -> bool {
+    !buf.starts_with(name,b"refs/") || buf.starts_with(name,b"refs/bisect/") ||
+    buf.starts_with(name,b"refs/worktree/") || buf.starts_with(name,b"refs/rewritten/")
+}
+
+// One-level names are reserved for pseudorefs. A pseudo name cannot
+// also name the top directory of a multi-level reference.
+fn _pseudo_key(bytes name) -> bool {
+    if name==b"@" { return true; }
+    let size = buf.len(name);
+    if size==0 || byte_at(name,0)==95 || byte_at(name,size-1)==95 { return false; }
+    for i in 0..size {
+        let c = byte_at(name,i);
+        if i==0 && c==94 { continue; }
+        if c!=95 && (c<65 || c>90) { return false; }
+    }
+    true
+}
+
+// Collapse redundant internal slashes before looking in either store.
+// Never allow a relative component to reach the filesystem.
+fn _live_key(bytes name) -> option<bytes> {
+    let size = buf.len(name);
+    if size==0 || byte_at(name,0)==47 || byte_at(name,size-1)==47 { return none(); }
+    let mut parts = list<bytes>();
+    let mut start = 0;
+    while start<size {
+        let stop = option_unwrap_or(buf.find_byte(name,start,47),size);
+        if stop!=start { push(parts,name[start..stop]); }
+        start=stop+1;
+    }
+    if _pseudo_key(parts[0])!=(list_len(parts)==1) { return none(); }
+    let key = buf.join(parts,b"/");
+    if buf.len(key)>=1024 || !_refspec_name(key,false) { return none(); }
+    if key==b"@" { return some(b"HEAD"); }
+    some(key)
+}
+
+eq enum _LiveRef { Symbolic(bytes), Direct(bytes) }
+
+// Git tolerates a whitespace-delimited annotation after a direct ID.
+fn _ref_space(int c) -> bool { c==32 || (c>=9 && c<=13) }
+
+// Read one record without interpreting a symbolic target as UTF-8.
+// The next exact lookup validates a symbolic name before following it.
+fn _live_record(bytes raw) -> result<_LiveRef> {
+    let mut size = buf.len(raw);
+    if buf.starts_with(raw,b"ref: ") {
+        while size>5 && _ref_space(byte_at(raw,size-1)) { size-=1; }
+        if size==5 || is_some(buf.find_byte(raw,5,0)) { return err("corrupted loose reference file"); }
+        return ok(_LiveRef::Symbolic(raw[5..size]));
+    }
+    let some(id) = _commit_oid(0,size,|i| byte_at(raw,i)) else { return err("corrupted loose reference file"); };
+    if size>40 && !_ref_space(byte_at(raw,40)) && byte_at(raw,40)!=0 {
+        return err("corrupted loose reference file");
+    }
+    ok(_LiveRef::Direct(id))
+}
+
+// Iterate the full packed table as bytes, without the UTF-8 or size
+// constraints of the optional revision cache. A peel row must belong to
+// an existing entry and cannot replace its unpeeled target.
+fn _live_packed(bytes data) -> result<map<bytes,bytes>> {
+    let mut table = map<bytes,bytes>();
+    let end = buf.len(data);
+    let mut start = 0;
+    let mut header = true;
+    let mut peel = false;
+    let problem = "corrupted packed references file";
+    while start<end {
+        let mark = byte_at(data,start);
+        if header && mark==35 {
+            let some(nl) = buf.find_byte(data,start,10) else { return err(problem); };
+            start=nl+1;
+            continue;
+        }
+        header=false;
+        if mark==94 {
+            if !peel || is_none(_commit_oid(start+1,end,|i| byte_at(data,i))) { return err(problem); }
+            start+=41;
+            if start<end {
+                let some(nl) = buf.find_byte(data,start,10) else { return err(problem); };
+                start=nl+1;
+            }
+            peel=false;
+            continue;
+        }
+        let some(id) = _commit_oid(start,end,|i| byte_at(data,i)) else { return err(problem); };
+        start+=40;
+        if start==end || byte_at(data,start)!=32 { return err(problem); }
+        start+=1;
+        let some(nl) = buf.find_byte(data,start,10) else { return err(problem); };
+        let stop = if nl>start && byte_at(data,nl-1)==13 { nl-1 } else { nl };
+        let key = data[start..stop];
+        if buf.len(key)==0 || buf.contains(key,0) { return err(problem); }
+        put(table,key,id);
+        start=nl+1;
+        peel=true;
+    }
+    ok(table)
+}
+
+// Read loose first. Do not mask a damaged loose reference with a stale
+// packed value. A missing name stays distinct from a failed read.
+fn _live_lookup(bytes key, fn(bytes,bool) -> result<option<bytes>> loose,
+                fn() -> result<bytes> packed) -> result<option<_LiveRef>> {
+    if let some(data) = loose(key,_local_ref(key))? {
+        return ok(some(_live_record(data)?));
+    }
+    let table = _live_packed(packed()?)?;
+    let some(id) = map_get(table,key) else { return ok(none()); };
+    ok(some(_LiveRef::Direct(id)))
+}
+
+// Enumerate common and per-worktree files separately for linked
+// checkouts. Never follow a directory twice or descend into a namespace
+// owned by another checkout. A malformed entry must prevent cleanup.
+fn _live_refs(bool linked, bytes packed, fn(bytes,bool) -> result<list<(bytes,bool)>> entries,
+              fn(bytes,bool) -> result<option<bytes>> read) -> result<list<(bytes,_LiveRef)>> {
+    let table = _live_packed(packed)?;
+    let mut rows = list<(bytes,_LiveRef)>();
+    let mut seen = set<bytes>();
+    for local in [false,true] {
+        if local && !linked { break; }
+        let mut dirs = [b"refs"];
+        while let some(dir) = list_pop(dirs) {
+            for pair in entries(dir,local)? {
+                let (name,folder) = pair;
+                if buf.len(name)==0 || name==b"." || name==b".." || buf.contains(name,47) || buf.contains(name,0) {
+                    return err("invalid reference entry");
+                }
+                let key = buf.join([dir,name],b"/");
+                let path = if folder { buf.concat(key,b"/") } else { key };
+                if linked && _local_ref(path)!=local { continue; }
+                if folder {
+                    push(dirs,key);
+                    continue;
+                }
+                if buf.ends_with(key,b".lock") { continue; }
+                if _live_key(key)!=some(key) { return err("invalid loose reference name"); }
+                let some(data) = read(key,local)? else { return err("reference disappeared during inspection"); };
+                push(rows,(key,_live_record(data)?));
+                set_insert(seen,key);
+            }
+        }
+    }
+    for key in map_keys(table) {
+        if set_contains(seen,key) { continue; }
+        if !buf.starts_with(key,b"refs/") || _live_key(key)!=some(key) {
+            return err("invalid packed reference name");
+        }
+        let some(id) = map_get(table,key) else { return err("missing packed reference"); };
+        push(rows,(key,_LiveRef::Direct(id)));
+    }
+    ok(rows)
 }

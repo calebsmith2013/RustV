@@ -3603,6 +3603,99 @@ fn test_git_config_booleans() -> result<unit> {
     })
 }
 
+fn test_git_live_keys() -> result<unit> {
+    trials(|n| {
+        let tail = bytes.concat(encoding.bytes(int_text(n)),hex"ff");
+        let key = bytes.concat(b"refs/heads/",tail);
+        test.equal(_live_key(bytes.concat(b"refs//heads///",tail)),some(key));
+        test.equal(_live_key(b"@"),some(b"HEAD"));
+        test.equal(_live_key(b"MERGE_HEAD"),some(b"MERGE_HEAD"));
+        for bad in [b"",b"//",b"a",b"refs/",b"_BAD",b"BAD_",b"@/a",b"HEAD/file",
+                    b"refs/.git",b"/refs",b"refs/..",b"refs/a.lock",b"refs/a*b",b"refs//a..b",
+                    b"refs/.x/b",b"refs/a\\b",b"refs/x:y"] {
+            test.equal(_live_key(bad),none::<bytes>());
+        }
+        test.expect(_pseudo_key(b"^X") && !_pseudo_key(b"") && !_pseudo_key(key),"one-level names");
+        test.expect(!_local_ref(key) && !_local_ref(b"refs/worktree2/local"),"shared");
+        for prefix in [b"refs/bisect/",b"refs/rewritten/",b"refs/worktree/"] {
+            test.expect(_local_ref(bytes.concat(prefix,tail)),"per-worktree");
+        }
+        test.expect(_local_ref(b"HEAD") && _ref_space(9) && !_ref_space(8),"HEAD and tab");
+        ok(())
+    })
+}
+
+fn test_git_live_records() -> result<unit> {
+    trials(|n| {
+        let name = bytes.concat(b"refs/heads/",bytes.concat(encoding.bytes(int_text(n)),hex"ff"));
+        let oid = b"00112233445566778899aabbccddeeff00112233";
+        let id = hex"00112233445566778899aabbccddeeff00112233";
+        let next = b"FEDCBA9876543210FEDCBA9876543210FEDCBA98";
+        let row = bytes.join([oid,b" ",name,b"\r\n^",next,b"\n"],b"");
+        let raw = bytes.join([b"# header\n# second\n",row,next,b" refs/tags/t\n"],b"");
+        let table = _live_packed(raw)?;
+        test.equal(map_get(table,name),some(id));
+        test.equal(map_get(table,b"refs/tags/t"),some(hex"fedcba9876543210fedcba9876543210fedcba98"));
+        let link = bytes.join([b"ref: ",name,b"\t \r\n"],b"");
+        test.equal(_live_record(link),ok(_LiveRef::Symbolic(name)));
+        for suffix in [b"",b"\n",b"\tcomment",b"\r\n",hex"00"] {
+            test.equal(_live_record(bytes.concat(oid,suffix)),ok(_LiveRef::Direct(id)));
+        }
+        for bad in [b"x",b"ref: \n",b"ref: ",bytes.concat(link,hex"00"),bytes.concat(oid,b"z")] {
+            test.expect(is_err(_live_record(bad)),"invalid loose record");
+        }
+        for bad in [b"#",b"^",b"x",b"x\n",oid,bytes.concat(oid,b"x\n"),bytes.concat(oid,b" \n"),
+                    bytes.concat(row,b"^bad"),bytes.concat(oid,b" no-eol")] {
+            test.expect(is_err(_live_packed(bad)),"invalid table");
+        }
+        let loose = |key,local| if local && key==b"HEAD" { ok(some(link)) } else { ok(none::<bytes>()) };
+        test.equal(_live_lookup(b"HEAD",loose,|| err("unused")),ok(some(_LiveRef::Symbolic(name))));
+        test.equal(_live_lookup(name,loose,|| ok(raw)),ok(some(_LiveRef::Direct(id))));
+        test.equal(_live_lookup(b"unknown",loose,|| ok(raw)),ok(none::<_LiveRef>()));
+        test.expect(is_err(_live_lookup(name,|key,local| ok(some(b"x")),|| ok(raw))),"bad loose overrides");
+        test.expect(is_err(_live_lookup(name,|key,local| err("read"),|| ok(raw))),"I/O error");
+        ok(())
+    })
+}
+
+fn test_git_live_listing() -> result<unit> {
+    trials(|n| {
+        let name = bytes.concat(encoding.bytes(int_text(n)),hex"fe");
+        let head = bytes.concat(b"refs/heads/",name);
+        let local = bytes.concat(b"refs/worktree/",name);
+        let packed = b"fedcba9876543210fedcba9876543210fedcba98";
+        let raw = bytes.join([packed,b" ",head,b"\n",packed,b" refs/tags/release\n"],b"");
+        let directories = |dir,private| {
+            if dir==b"refs" { return ok([(b"heads",true),(b"worktree",true),(b"in.lock",false)]); }
+            if (dir==b"refs/worktree")!=private { return err("wrong directory"); }
+            ok([(name,false)])
+        };
+        let read = |key,private| {
+            if key==local && private { return ok(some(bytes.concat(b"ref: ",head))); }
+            if key==head && !private { return ok(some(b"00112233445566778899aabbccddeeff00112233")); }
+            err("wrong file")
+        };
+        let items = _live_refs(true,raw,directories,read)?;
+        test.equal(list_len(items),3);
+        test.equal(items[0],(head,_LiveRef::Direct(hex"00112233445566778899aabbccddeeff00112233")));
+        test.equal(items[1],(local,_LiveRef::Symbolic(head)));
+        test.equal(items[2],(b"refs/tags/release",_LiveRef::Direct(hex"fedcba9876543210fedcba9876543210fedcba98")));
+        let flat = |dir,private| ok([(b"x",false)]);
+        test.equal(list_len(_live_refs(false,b"",flat,|k,p| ok(some(packed)))?),1);
+        test.expect(is_err(_live_refs(false,b"",flat,|k,p| ok(none::<bytes>()))),"lost reference");
+        test.expect(is_err(_live_refs(false,b"",flat,|k,p| ok(some(b"x")))),"bad object ID");
+        test.expect(is_err(_live_refs(false,b"",|d,p| ok([(b"..",true)]),read)),"no traversal");
+        test.expect(is_err(_live_refs(false,b"",|d,p| err("directory"),read)),"list failure");
+        test.expect(is_err(_live_refs(false,b"",|d,p| ok([(b"x:y",false)]),read)),"malformed loose name");
+        let empty = |d,p| ok(list<(bytes,bool)>());
+        for bad in [b" invalid\n",b" refs/heads/x:y\n",b" refs//heads/extra\n"] {
+            let rows = _live_refs(false,bytes.concat(packed,bad),empty,read);
+            test.equal(rows,err("invalid packed reference name"));
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
