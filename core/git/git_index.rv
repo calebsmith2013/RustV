@@ -195,3 +195,32 @@ fn _index_lookup(bytes data, bytes wanted, bool fold, fn(int) -> text digest)
     if let some(at) = found { return ok(some(data[at..at+20])); }
     ok(none())
 }
+
+// Deduplicate repeated merge stages in the same set that will receive
+// untracked files. Keep scanning after a path that is not valid UTF-8.
+fn _index_names(bytes data, fn(int) -> text digest) -> result<set<text>> {
+    let mut names = set<text>();
+    _index_entries(data,digest,|name,stage,at| {
+        if let ok(path) = encoding.text(name) { set_insert(names,path); }
+    })?;
+    ok(names)
+}
+
+// Materialize only the conflict stage bits. File names retain their exact
+// spelling and bytes even on a checkout with case-insensitive lookups.
+fn _index_stages(bytes data, fn(int) -> text digest) -> result<map<bytes,int>> {
+    let mut conflicts = map<bytes,int>();
+    _index_entries(data,digest,|name,stage,at| {
+        if stage!=0 {
+            let mask = option_unwrap_or(map_get(conflicts,name),0);
+            put(conflicts,name,mask | (1<<(stage-1)));
+        }
+    })?;
+    ok(conflicts)
+}
+
+// Return the base, our side and their side in status column order.
+fn _index_conflict(map<bytes,int> conflicts, bytes path) -> (bool,bool,bool) {
+    let mask = option_unwrap_or(map_get(conflicts,path),0);
+    ((mask&1)!=0,(mask&2)!=0,(mask&4)!=0)
+}

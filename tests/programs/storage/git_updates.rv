@@ -16,6 +16,10 @@ fn main() -> result<unit> {
         }
         return ok(());
     }
+    if mode == "names" {
+        for name in git.working_files(path("."))? { io.write_text(name+"\0")?; }
+        return ok(());
+    }
     if mode == "tree" {
         match git.head(repo) {
             err(why) { return io.write_line("error "+why); }

@@ -102,15 +102,10 @@ fn blob_size(text oid, fn(bytes) -> result<(int,bool)> header, fn(text) -> text 
     ok(size)
 }
 
-// Index entries include paths deleted in the working tree. Read raw
-// status flags first and request a name only for a nonignored untracked
-// file. An unreadable UTF-8 name does not end either cursor.
-fn working_files(mut fn() -> option<option<text>> indexed, int count,
+// Index entries include paths deleted in the working tree. Request a
+// status name only for a nonignored untracked file.
+fn working_files(mut set<text> names, int count,
                  fn(int) -> result<int> flags, mut fn(int) -> result<option<text>> path) -> result<list<text>> {
-    let mut names = set<text>();
-    while let some(entry) = indexed() {
-        if let some(name) = entry { set_insert(names,name); }
-    }
     for i in 0..count {
         if (flags(i)? & 128)==0 { continue; }
         if let some(name) = path(i)? { set_insert(names,name); }

@@ -32,7 +32,6 @@ pub(super) type Reference<'r> = Handle<'r, ffi::git_reference>;
 pub(super) type Object<'r> = Handle<'r, ffi::git_object>;
 pub(super) type Database<'r> = Handle<'r, ffi::git_odb>;
 pub(super) type Stored<'r> = Handle<'r, ffi::git_odb_object>;
-pub(super) type Index<'r> = Handle<'r, ffi::git_index>;
 
 impl Repository {
     // Resolve a revision using the engine's revision grammar.
@@ -46,10 +45,6 @@ impl Repository {
         unsafe { owned(ffi::git_odb_free, |out| ffi::git_repository_odb(out, self.raw)) }
     }
 
-    // Keep the index alive through a lookup, conflict scan or path iteration.
-    pub(super) fn index(&self) -> result<Index<'_>, Error> {
-        unsafe { owned(ffi::git_index_free, |out| ffi::git_repository_index(out, self.raw)) }
-    }
 }
 
 impl Reference<'_> {
@@ -136,6 +131,22 @@ impl Repository {
         }
     }
 
+    // The empty checkout can have no index yet.
+    pub(super) fn indexed_names(&self) -> result<rustv::RvSet<text>, text> {
+        let some(data) = self.index_bytes().map_err(|e| e.to_string())? else {
+            return ok(rustv::RvSet::new());
+        };
+        rustv::rv__index_names(data.clone(), |end| index_digest(&data, end))
+    }
+
+    // No stage information is needed until a conflicted path is visible.
+    pub(super) fn conflict_stages(&self) -> result<rustv::RvMap<Arc<[u8]>, int>, text> {
+        let some(data) = self.index_bytes().map_err(|e| e.to_string())? else {
+            return ok(rustv::RvMap::new());
+        };
+        rustv::rv__index_stages(data.clone(), |end| index_digest(&data, end))
+    }
+
     // Only stage zero can answer a staged snapshot request.
     pub(super) fn staged_id(&self, &Path path) -> option<Arc<[u8]>> {
         let data = self.index_bytes().ok()??;
@@ -147,17 +158,6 @@ impl Repository {
         let insensitive = code == 0 && flag != 0;
         rustv::rv__index_lookup(data.clone(), Arc::from(path.as_bytes()), insensitive,
             |end| index_digest(&data, end)).ok()?
-    }
-}
-
-impl Index<'_> {
-    // Read raw index paths in order without copying entry metadata.
-    pub(super) fn paths(&self) -> impl Iterator<Item=&[u8]> {
-        let count = unsafe { ffi::git_index_entrycount(self.raw) };
-        (0..count).filter_map(move |i| unsafe {
-            let entry = ffi::git_index_get_byindex(self.raw, i).as_ref()?;
-            some(CStr::from_ptr(entry.path).to_bytes())
-        })
     }
 }
 

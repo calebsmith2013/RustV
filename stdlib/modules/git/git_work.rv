@@ -114,20 +114,3 @@ impl StatusList<'_> {
 unsafe fn delta_path<'a>(*const c_char value) -> option<&'a CStr> {
     (!value.is_null()).then(|| unsafe { CStr::from_ptr(value) })
 }
-
-impl Index<'_> {
-    // Query the same NUL-terminated bytes borrowed from the status list.
-    // The index can ignore case, but each stage must match the exact path.
-    pub(super) fn conflict_stages(&self, &CStr path) -> result<(bool, bool, bool), Error> {
-        let (mut base, mut ours, mut theirs) = (ptr::null(), ptr::null(), ptr::null());
-        let rc = unsafe {
-            ffi::git_index_conflict_get(&mut base, &mut ours, &mut theirs, self.raw, path.as_ptr())
-        };
-        if rc == ffi::GIT_ENOTFOUND as c_int { return ok((false, false, false)); }
-        check(rc)?;
-        let exact = |item: *const ffi::git_index_entry| {
-            unsafe { item.as_ref() }.is_some_and(|entry| unsafe { CStr::from_ptr(entry.path) } == path)
-        };
-        ok((exact(base), exact(ours), exact(theirs)))
-    }
-}

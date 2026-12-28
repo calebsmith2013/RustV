@@ -896,25 +896,20 @@ fn test_checkout_names_and_sizes() -> result<unit> {
         test.equal(blob_size(oid, |key| ok((n,key==id)), |issue| issue),ok(n));
         test.equal(blob_size(oid, |key| ok((n,false)), |issue| issue),err("expected Git blob"));
         test.equal(blob_size(oid, |key| err("read"), |issue| issue),err("read"));
-        let mut left = 0;
+        let mut tracked = set<text>();
+        set_insert(tracked,"z");
+        set_insert(tracked,name);
         let mut read = list<int>();
-        let names = working_files(|| {
-            left += 1;
-            if left == 1 { return some(some("z")); }
-            if left == 2 { return some(none()); }
-            if left == 3 { return some(some(name)); }
-            none()
-        },5,|i| ok([1,128,512,128,128+2][i]),|i| {
+        let names = working_files(tracked,5,|i| ok([1,128,512,128,128+2][i]),|i| {
             push(read,i);
             if i == 1 { return ok(some(name)); }
             if i == 3 { return ok(none()); }
             ok(some("a"))
         })?;
-        test.equal(left,4);
         test.equal(read,[1,3,4]);
         test.equal(names, ["a", name, "z"]);
-        test.equal(working_files(|| none(),1,|i| err("flags"),|i| ok(none())),err("flags"));
-        test.equal(working_files(|| none(),1,|i| ok(128),|i| err("path")),err("path"));
+        test.equal(working_files(set<text>(),1,|i| err("flags"),|i| ok(none())),err("flags"));
+        test.equal(working_files(set<text>(),1,|i| ok(128),|i| err("path")),err("path"));
         let bits = (n%8)*8;
         test.equal(_staged_rename(true,bits),(n%2)==1);
         test.expect(!_staged_rename(false,bits),"rename without an index entry");
@@ -2049,7 +2044,41 @@ fn test_git_staged_contents() -> result<unit> {
         test.equal(git.snapshot_text(root,some("HEAD"),"z",6),some("hello\n"));
         test.equal(git.snapshot_text(root,none(),"d/a",MAX_INT),none::<text>());
         test.equal(git.snapshot_text(root,none(),"Z",MAX_INT),none::<text>());
+        test.equal(git.working_files(root)?,["d/a","z"]);
+        let status = git.status_report(root,MAX_INT)?;
+        test.equal(list_len(status.changes),2);
+        test.equal((status.changes[0].code,status.changes[0].path),("UU",some("d/a")));
+        test.equal((status.changes[1].code,status.changes[1].path),("MM",some("z")));
         test.equal(fs.read_text_bounded(fs.join(root,"z"),6)?,"local\n");
+        ok(())
+    })
+}
+
+fn test_git_index_conflicts() -> result<unit> {
+    let zero = encoding.bytes(text.repeat("\0",20));
+    let fixed = bytes.join([zero,zero,zero],b"");
+    trials(|n| {
+        let mask = n%8;
+        let mut entries = list<bytes>();
+        for i in 0..3 {
+            if (mask&(1<<i))!=0 {
+                push(entries,bytes.join([fixed,encoding.uint_be(((i+1)<<12)+1,2)?,b"A\0"],b""));
+            }
+        }
+        push(entries,bytes.concat(fixed,hex"00016100"));
+        push(entries,bytes.concat(fixed,hex"00017a00"));
+        push(entries,bytes.concat(fixed,hex"1001ff00"));
+        let data = bytes.join([hex"4449524300000002",encoding.uint_be(list_len(entries),4)?,
+            bytes.join(entries,b""),zero],b"");
+        let conflicts = _index_stages(data,|end| "")?;
+        let expected = ((mask&1)!=0,(mask&2)!=0,(mask&4)!=0);
+        test.equal(_index_conflict(conflicts,b"A"),expected);
+        test.equal(_index_conflict(conflicts,b"a"),(false,false,false));
+        test.equal(_index_conflict(conflicts,hex"ff"),(true,false,false));
+        test.equal(_index_conflict(conflicts,b"z"),(false,false,false));
+        let names = _index_names(data,|end| "")?;
+        test.equal(set_values(names),if mask==0 { ["a","z"] } else { ["A","a","z"] });
+        test.equal(working_files(names,1,|i| ok(128),|i| ok(some("A")))?,["A","a","z"]);
         ok(())
     })
 }

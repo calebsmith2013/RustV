@@ -112,6 +112,9 @@ def exercise(app, work):
         assert read("-", "dir/é 7") == b"=plain"
         assert read("-", long_name) == b"=long"
         assert read("-", "PLAIN") == b"-"
+        listing = subprocess.check_output([app, "names", "-"], cwd=objects, env=env, timeout=30)
+        tracked = subprocess.check_output(["git", "ls-files", "-z"], cwd=objects, env=env, timeout=30)
+        assert listing == tracked, (version, listing, tracked)
         assert index.read_bytes() == before
         index.write_bytes(before[:-20] + bytes(20))
         assert read("-", "plain", 3) == "=�A\0".encode()
