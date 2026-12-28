@@ -502,3 +502,149 @@ containing the encoded reply. A service can include up to 2,048 document
 schema nodes across requests and responses. OpenAPI shows the nested
 properties, array limits, required fields and the extra limits
 `x-rustv-max-bytes` and `x-rustv-max-values`.
+
+## Resume a shared document
+
+A room keeps one ordered history and a separate read position for each
+connection. Try [the palette lesson](../index.html#play/room-pages) to
+see how acknowledgment affects the next page. The room works offline.
+For a networked version, see [Shared Notes](../web-forms.md#reconnect-a-second-editor).
+
+```rustv playground
+use std webapp as w;
+
+fn main() -> result<unit> {
+    let empty = w.room("Paint_1", w.RoomLimits(2, 8, 4, 256))?;
+    let start = w.RoomCursor("Paint_1", 0);
+    let (ready, reader) = w.room_join(empty, "tablet", none())?;
+    let mut state = ready;
+    for color in ["red", "gold", "blue"] {
+        let update = w.room_publish(state, color)?;
+        if update != w.RoomUpdate(update.state, update.cursor, list<w.RoomReader>()) {
+            return err("a reader fell behind");
+        }
+        state = update.state;
+    }
+
+    let first = w.room_read(state, reader, 2)?;
+    print(text_join(first.page.messages, " "));
+    state = w.room_ack(state, first)?;
+    let rest = w.room_read(state, reader, 3)?;
+    print(text_join(rest.page.messages, " "));
+
+    state = w.room_leave(state, reader)?;
+    let end = w.RoomCursor("Paint_1", 3);
+    if w.room_state(state) != w.RoomState(start, end, 3, 11, 0) {
+        return err("unexpected message or byte count");
+    }
+    let replay = w.room_replay(state, start, 3)?;
+    if replay != w.RoomPage(start, end, ["red", "gold", "blue"], false) {
+        return err("palette changed during replay");
+    }
+    ok(())
+}
+```
+
+```text
+red gold
+blue
+```
+
+### `webapp.RoomLimits`
+
+The four fields count live readers, retained messages, pending edits
+per reader and total retained payload bytes. For example,
+`RoomLimits(8, 100, 20, 65536)` allows eight readers and keeps up
+to a hundred edits within 64 KiB. A reader can lag by twenty edits.
+
+### `webapp.room`
+
+Start a new history at sequence zero. Give each generation a distinct
+stream name, including after a restart. Stream and reader names take
+1 to 128 ASCII characters. Start with a letter or underscore. Later
+characters can also be digits or hyphens.
+
+Use `RoomLimits(readers, messages, pending, bytes_limit)` to bound
+the room. Choose 1 to 4,096 connected readers, 1 to 16,384 retained
+messages, 1 to `messages` pending messages per reader and 1 byte to
+16 MiB of retained UTF-8 text. The byte limit covers payloads only.
+Keep one owner of the room and replace its state after each update.
+Authorize clients in your server before they join or publish.
+
+### `webapp.RoomState`
+
+This summary contains `before`, `latest`, `messages`, `bytes_used` and
+`readers`. In an empty history the cursors coincide at sequence zero.
+
+### `webapp.room_state`
+
+Read the number of retained `messages`, their `bytes_used` and the
+number of active `readers`. The `before` cursor points immediately
+before the first retained message. Save `latest` with a matching
+application snapshot so a reader can restore the document and
+continue from the right edit.
+
+### `webapp.RoomCursor`
+
+A cursor pairs a stream name with the last applied sequence. Use the
+cursor issued by the room for each saved version. A cursor carries
+no authorization or document data.
+
+### `webapp.room_join`
+
+Pass `none()` for future messages only, or `some(cursor)` to resume
+after a saved edit. Keep both the new state and the connection's
+`RoomReader`. An active name cannot join again. If the retained
+backlog exceeds `pending`, read earlier pages with `room_replay`
+before joining.
+
+### `webapp.RoomUpdate`
+
+After a publish, use `state` for the next operation and `cursor` for the
+newly accepted message. Each handle in `dropped` names a connection
+already removed from the new state.
+
+### `webapp.room_publish`
+
+Append one complete message up to 1 MiB and within the room's byte
+budget. The result contains the updated `state`, the new `cursor`
+and the readers it `dropped`. Publishing retires a reader if its
+unacknowledged messages exceed `pending` or the oldest unread
+message was evicted. Close the matching connections. Other readers
+can continue.
+
+### `webapp.room_read`
+
+Request 1 to 16,384 messages for a live reader. The delivery's
+`page` starts after the last acknowledged edit. Keep the delivery
+on the server. If a write fails, the next read starts at the same
+edit while the reader remains active.
+
+### `webapp.room_ack`
+
+Apply a delivery after the client confirms it processed the page.
+Check the client's stream and sequence against `page.cursor` first.
+This call checks the connection, starting position and messages
+against the current history. Keep the returned state. Advancing a
+reader invalidates older deliveries that start before its new position.
+
+### `webapp.RoomPage`
+
+A page contains messages after `after` through `cursor`, inclusive of
+the ending edit. The `more` flag describes the history at read time.
+New messages can arrive even if the flag was false.
+
+### `webapp.room_replay`
+
+Request 1 to 16,384 messages after a `RoomCursor(stream, sequence)`
+without subscribing. The page includes the original `after`, a list
+of complete `messages`, the next `cursor` and a `more` flag. An
+empty page keeps the same cursor. If the cursor names another stream,
+predates `before` or exceeds `latest`, restore a fresh snapshot.
+
+### `webapp.room_leave`
+
+Remove a live reader while retaining the history. Rejoining under
+the same name issues a new handle. A delayed close from the earlier
+connection fails and leaves the new reader in place. The caller owns
+the [WebSocket](net.md#exchange-websocket-messages).

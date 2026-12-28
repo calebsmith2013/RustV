@@ -1,5 +1,10 @@
 # Web applications
 
+[Shared Notes](shared_notes.rv) connects two real loopback WebSocket
+clients to a [bounded room](../../docs/api/webapp.md#resume-a-shared-document).
+Run `rustv run examples/web/shared_notes.rv` to disconnect a slow tablet,
+replay missed edits and check that both copies match.
+
 [Harbor Watch](harbor.rv) shares a live tide gauge with HTML dashboards
 and resumable server-sent event subscribers. Run
 `rustv run examples/web/harbor.rv` and follow the

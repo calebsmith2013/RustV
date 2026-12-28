@@ -3561,6 +3561,11 @@ webapp	Param	webapp.Param	text	webapp.Location	webapp.Format	bool	int	int
 webapp	Reply	webapp.Reply	int	text	text
 webapp	Request	webapp.Request	text	text	text	text	text
 webapp	Response	webapp.Response	int	text	list<webapp.Param>	int
+webapp	RoomCursor	webapp.RoomCursor	text	int
+webapp	RoomLimits	webapp.RoomLimits	int	int	int	int
+webapp	RoomPage	webapp.RoomPage	webapp.RoomCursor	webapp.RoomCursor	list<text>	bool
+webapp	RoomState	webapp.RoomState	webapp.RoomCursor	webapp.RoomCursor	int	int	int
+webapp	RoomUpdate	webapp.RoomUpdate	webapp.Room	webapp.RoomCursor	list<webapp.RoomReader>
 webapp	Route	webapp.Route	text	text	text
 webapp	arguments	webapp.Arguments
 webapp	bind_form	result<forms.Form>	forms.Form	text
@@ -3586,6 +3591,14 @@ webapp	reply	result<webapp.Reply>	webapp.Service	text	int	webapp.Arguments
 webapp	request_document	result<webapp.Service>	webapp.Service	text	webapp.Document
 webapp	response_document	result<webapp.Service>	webapp.Service	text	int	webapp.Document
 webapp	responses	result<webapp.Service>	webapp.Service	text	list<webapp.Response>
+webapp	room	result<webapp.Room>	text	webapp.RoomLimits
+webapp	room_ack	result<webapp.Room>	webapp.Room	webapp.RoomDelivery
+webapp	room_join	result<(webapp.Room, webapp.RoomReader)>	webapp.Room	text	option<webapp.RoomCursor>
+webapp	room_leave	result<webapp.Room>	webapp.Room	webapp.RoomReader
+webapp	room_publish	result<webapp.RoomUpdate>	webapp.Room	text
+webapp	room_read	result<webapp.RoomDelivery>	webapp.Room	webapp.RoomReader	int
+webapp	room_replay	result<webapp.RoomPage>	webapp.Room	webapp.RoomCursor	int
+webapp	room_state	webapp.RoomState	webapp.Room
 webapp	router	result<webapp.Router>	list<webapp.Route>
 webapp	routes	webapp.Router	webapp.Service
 webapp	segments	result<list<text>>	text

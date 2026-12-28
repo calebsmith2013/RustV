@@ -3555,6 +3555,11 @@ args	webapp.Param	name	location	format	required	minimum	maximum
 args	webapp.Reply	status	media	body
 args	webapp.Request	method	path	query	media	body
 args	webapp.Response	status	description	fields	body_limit
+args	webapp.RoomCursor	stream	sequence
+args	webapp.RoomLimits	readers	messages	pending	bytes_limit
+args	webapp.RoomPage	after	cursor	messages	more
+args	webapp.RoomState	before	latest	messages	bytes_used	readers
+args	webapp.RoomUpdate	state	cursor	dropped
 args	webapp.Route	name	method	pattern
 args	webapp.arguments
 args	webapp.bind_form	form	body
@@ -3580,6 +3585,14 @@ args	webapp.reply	api	name	status	args
 args	webapp.request_document	api	name	doc
 args	webapp.response_document	api	name	status	doc
 args	webapp.responses	api	name	variants
+args	webapp.room	stream	limits
+args	webapp.room_ack	state	delivery
+args	webapp.room_join	state	name	after
+args	webapp.room_leave	state	reader
+args	webapp.room_publish	state	message
+args	webapp.room_read	state	reader	maximum
+args	webapp.room_replay	state	after	maximum
+args	webapp.room_state	state
 args	webapp.router	routes
 args	webapp.routes	api
 args	webapp.segments	path

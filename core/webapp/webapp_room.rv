@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Retain one copy of each text message. The queue for a subscriber is
+// the suffix after its last acknowledged sequence in the shared ring.
+use std text;
+
+eq struct RoomLimits(int readers, int messages, int pending, int bytes_limit);
+eq struct RoomCursor(text stream, int sequence);
+eq struct RoomState(RoomCursor before, RoomCursor latest, int messages, int bytes_used, int readers);
+eq struct RoomReader(text name, private text stream, private int connection);
+eq struct _RoomPosition(int connection, int sequence);
+eq struct Room(private text stream, private RoomLimits limits, private int sequence,
+    private int issued, private int count, private int used, private list<text> slots,
+    private map<text,_RoomPosition> readers);
+eq struct RoomUpdate(Room state, RoomCursor cursor, list<RoomReader> dropped);
+eq struct RoomPage(RoomCursor after, RoomCursor cursor, list<text> messages, bool more);
+eq struct RoomDelivery(RoomPage page, private RoomReader reader, private int start, private int end);
+
+// Start a distinct stream generation. Reusing its name after a restart
+// would let an old sequence number identify a different document.
+fn room(text stream, RoomLimits limits) -> result<Room> {
+    if !_identifier(stream) || limits.readers == 0 || limits.readers > 4096 ||
+       limits.messages == 0 || limits.messages > 16384 ||
+       limits.pending == 0 || limits.pending > limits.messages ||
+       limits.bytes_limit == 0 || limits.bytes_limit > 16777216 {
+        return err("invalid room name or limits");
+    }
+    ok(Room(stream,limits,0,0,0,0,list<text>(),map<text,_RoomPosition>()))
+}
+
+// The oldest usable cursor is immediately before the first retained
+// message. Pair the latest cursor with an application snapshot.
+fn room_state(Room state) -> RoomState {
+    RoomState(RoomCursor(state.stream,state.sequence-state.count),
+        RoomCursor(state.stream,state.sequence),state.count,state.used,map_len(state.readers))
+}
+
+// A cursor must identify an uninterrupted suffix of this stream.
+fn _room_start(Room state, RoomCursor after) -> result<int> {
+    if after.stream != state.stream || after.sequence < state.sequence-state.count ||
+       after.sequence > state.sequence { return err("room snapshot required"); }
+    ok(after.sequence)
+}
+
+// Start at the current end or resume after a retained cursor. A client
+// farther behind than its queue limit can page through room_replay first.
+fn room_join(mut Room state, text name, option<RoomCursor> after) -> result<(Room,RoomReader)> {
+    if !_identifier(name) || map_contains(state.readers,name) { return err("invalid or active room reader"); }
+    if map_len(state.readers) == state.limits.readers || state.issued == ~0 {
+        return err("room reader limit reached");
+    }
+    let start = if let some(cursor) = after { _room_start(state,cursor)? } else { state.sequence };
+    if state.sequence-start > state.limits.pending { return err("replay room messages before joining"); }
+    state.issued += 1;
+    let reader = RoomReader(name,state.stream,state.issued);
+    put(state.readers,name,_RoomPosition(state.issued,start));
+    ok((state,reader))
+}
+
+// A delayed close or acknowledgment from a previous connection cannot
+// affect a later reader that uses the same display name.
+fn _room_position(Room state, RoomReader reader) -> result<int> {
+    if let some(found) = map_get(state.readers,reader.name) {
+        if reader.stream == state.stream && reader.connection == found.connection {
+            return ok(found.sequence);
+        }
+    }
+    err("inactive room reader")
+}
+
+// Retire one live subscription and keep the replay history intact.
+fn room_leave(mut Room state, RoomReader reader) -> result<Room> {
+    _room_position(state,reader)?;
+    map_take(state.readers,reader.name);
+    ok(state)
+}
+
+// Append one whole WebSocket text payload. Evict old payloads to meet
+// both budgets and report the readers the caller should disconnect.
+fn room_publish(mut Room state, text message) -> result<RoomUpdate> {
+    let size = text.byte_len(message);
+    let limits = state.limits;
+    if size > limits.bytes_limit || size > 1048576 { return err("room message too large"); }
+    if state.sequence == ~0 { return err("room sequence exhausted"); }
+    while state.count == limits.messages || size > limits.bytes_limit-state.used {
+        let first = (state.sequence-state.count)%limits.messages;
+        state.used -= text.byte_len(state.slots[first]);
+        state.slots[first] = "";
+        state.count -= 1;
+    }
+    let slot = state.sequence%limits.messages;
+    if slot == list_len(state.slots) { push(state.slots,message); }
+    else { state.slots[slot] = message; }
+    state.used += size;
+    state.count += 1;
+    state.sequence += 1;
+    let mut dropped = list<RoomReader>();
+    for name, position in state.readers {
+        let backlog = state.sequence-position.sequence;
+        if backlog > limits.pending || backlog > state.count {
+            push(dropped,RoomReader(name,state.stream,position.connection));
+        }
+    }
+    for old in dropped { map_take(state.readers,old.name); }
+    let latest = RoomCursor(state.stream,state.sequence);
+    ok(RoomUpdate(state,latest,dropped))
+}
+
+// Return consecutive, complete messages. An expired or foreign cursor
+// requires a fresh application snapshot, never a silently truncated page.
+fn room_replay(Room state, RoomCursor after, int maximum) -> result<RoomPage> {
+    if maximum == 0 || maximum > 16384 { return err("invalid room page size"); }
+    let mut at = _room_start(state,after)?;
+    let mut messages = list<text>();
+    while at < state.sequence && list_len(messages) < maximum {
+        push(messages,state.slots[at%state.limits.messages]);
+        at += 1;
+    }
+    ok(RoomPage(after,RoomCursor(state.stream,at),messages,at < state.sequence))
+}
+
+// Offer a page without advancing the reader. Repeated reads before an
+// acknowledgment start at the same sequence, even after a failed write.
+fn room_read(Room state, RoomReader reader, int maximum) -> result<RoomDelivery> {
+    let start = _room_position(state,reader)?;
+    let page = room_replay(state,RoomCursor(state.stream,start),maximum)?;
+    let end = page.cursor.sequence;
+    ok(RoomDelivery(page,reader,start,end))
+}
+
+// Acknowledge exactly one offered prefix. Check the retained payloads
+// too, so a delivery from a divergent snapshot cannot skip other edits.
+fn room_ack(mut Room state, RoomDelivery delivery) -> result<Room> {
+    let reader = delivery.reader;
+    let start = _room_position(state,reader)?;
+    let page = delivery.page;
+    if start != delivery.start || delivery.end > state.sequence ||
+       page.after != RoomCursor(state.stream,start) || page.cursor != RoomCursor(state.stream,delivery.end) ||
+       list_len(page.messages) != delivery.end-start {
+        return err("stale room delivery");
+    }
+    for i, message in page.messages {
+        if state.slots[(start+i)%state.limits.messages] != message {
+            return err("room delivery does not match the event log");
+        }
+    }
+    put(state.readers,reader.name,_RoomPosition(reader.connection,delivery.end));
+    ok(state)
+}

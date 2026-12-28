@@ -729,6 +729,38 @@ A `text name`, a `bool required` flag and a `webapp.Schema schema` for a child i
 
 A `text argument` names the string holding one JSON body. The `webapp.Schema schema`, `int byte_limit` and `int value_limit` govern validation on both sides.
 
+### `webapp.Room`
+
+An ordered [message history](api/webapp.md#resume-a-shared-document) with one cursor per live connection. Keep the new state returned by each change.
+
+### `webapp.RoomLimits`
+
+Bound live connections with `int readers`, retained messages with `int messages`, unacknowledged edits per connection with `int pending` and retained payload bytes with `int bytes_limit`.
+
+### `webapp.RoomCursor`
+
+The generation name `text stream` and last applied edit `int sequence` identify a position. Zero comes before the first message.
+
+### `webapp.RoomState`
+
+The oldest valid resume position is `webapp.RoomCursor before`. The end of the history is `webapp.RoomCursor latest`. The counters `int messages`, `int bytes_used` and `int readers` describe retained edits, retained payload bytes and live connections.
+
+### `webapp.RoomReader`
+
+The public `text name` identifies a subscriber. Keep its handle to distinguish a reconnect from an older connection with the same name.
+
+### `webapp.RoomUpdate`
+
+A publication returns the next `webapp.Room state`, the new message's `webapp.RoomCursor cursor` and the retired connections in `list<webapp.RoomReader> dropped`.
+
+### `webapp.RoomPage`
+
+Read `list<text> messages` starting immediately after `webapp.RoomCursor after` and resume at `webapp.RoomCursor cursor`. The flag `bool more` reports whether the current history contains another page.
+
+### `webapp.RoomDelivery`
+
+The `webapp.RoomPage page` is the offered batch. After the client confirms the batch, pass the entire delivery to `room_ack` on the server.
+
 ### `webapp.Service`
 
 A checked set of [endpoints](api/webapp.md#share-a-typed-endpoint-with-a-client) for constructing requests, matching routes and producing a description.

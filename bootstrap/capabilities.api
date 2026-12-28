@@ -3948,6 +3948,11 @@ call	webapp.Param	FPSWB	-
 call	webapp.Reply	FPSWB	-
 call	webapp.Request	FPSWB	-
 call	webapp.Response	FPSWB	-
+call	webapp.RoomCursor	FPSWB	-
+call	webapp.RoomLimits	FPSWB	-
+call	webapp.RoomPage	FPSWB	-
+call	webapp.RoomState	FPSWB	-
+call	webapp.RoomUpdate	FPSWB	-
 call	webapp.Route	FPSWB	-
 call	webapp.arguments	FPSWB	-
 call	webapp.bind_form	FPSWB	-
@@ -3973,6 +3978,14 @@ call	webapp.reply	FPSWB	-
 call	webapp.request_document	FPSWB	-
 call	webapp.response_document	FPSWB	-
 call	webapp.responses	FPSWB	-
+call	webapp.room	FPSWB	-
+call	webapp.room_ack	FPSWB	-
+call	webapp.room_join	FPSWB	-
+call	webapp.room_leave	FPSWB	-
+call	webapp.room_publish	FPSWB	-
+call	webapp.room_read	FPSWB	-
+call	webapp.room_replay	FPSWB	-
+call	webapp.room_state	FPSWB	-
 call	webapp.router	FPSWB	-
 call	webapp.routes	FPSWB	-
 call	webapp.segments	FPSWB	-

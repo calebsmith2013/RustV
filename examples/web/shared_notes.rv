@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Two real loopback WebSocket clients edit a shared line of text. Hold
+// back one acknowledgment, reconnect and rebuild the same document.
+use std json;
+use std net;
+use std task;
+use std test;
+use std webapp as w;
+
+const IO_WAIT = 15000;
+json struct Edit(text stream, int sequence, text insert);
+json struct Applied(text stream, int sequence);
+struct Link(net.WebSocket server, net.WebSocket client);
+eq struct Notes(w.RoomCursor cursor, text line);
+
+// Connect and accept concurrently since each waits for the handshake.
+fn open_link(net.Listener listener) -> result<Link> {
+    let jobs = task.group();
+    task.submit(jobs,listener,|room| net.ws_accept(room,IO_WAIT));
+    let client = net.ws_connect(f"ws://{listener.address}/notes",IO_WAIT)?;
+    let answer = option_ok_or(task.next(jobs)?,"missing subscription task")?;
+    let server = option_ok_or(answer?,"no WebSocket connection")?;
+    ok(Link(server,client))
+}
+
+// Only an explicit text message can commit a change or acknowledge it.
+fn receive_text(net.WebSocket socket) -> result<text> {
+    let item = option_ok_or(net.ws_receive(socket,IO_WAIT)?,"WebSocket timeout")?;
+    if item.kind != "text" { return err("expected a text message"); }
+    ok(item.text)
+}
+
+// The client advances only when the edit follows the accepted version.
+fn apply_edit(Notes notes, Edit edit) -> result<Notes> {
+    if notes.cursor.stream != edit.stream || notes.cursor.sequence == ~0 ||
+       edit.sequence != notes.cursor.sequence+1 { return err("refresh the document"); }
+    ok(Notes(w.RoomCursor(edit.stream,edit.sequence),notes.line+edit.insert))
+}
+
+// Each text frame carries its stream generation and edit number.
+fn exchange(Link link, Edit edit) -> result<Edit> {
+    net.ws_text(link.server,json.encode_record(edit)?,IO_WAIT)?;
+    let wire: Edit = json.decode(receive_text(link.client)?)?;
+    ok(wire)
+}
+
+// The server checks the acknowledgment against the page it actually sent.
+fn transfer(Link link, w.RoomPage page, mut Notes notes) -> result<Notes> {
+    if notes.cursor != page.after { return err("unexpected start of page"); }
+    for i, part in page.messages {
+        let edit = Edit(page.after.stream,page.after.sequence+i+1,part);
+        notes = apply_edit(notes,exchange(link,edit)?)?;
+    }
+    let reply = Applied(notes.cursor.stream,notes.cursor.sequence);
+    net.ws_text(link.client,json.encode_record(reply)?,IO_WAIT)?;
+    let ack: Applied = json.decode(receive_text(link.server)?)?;
+    if ack.stream != page.cursor.stream || ack.sequence != page.cursor.sequence {
+        return err("unexpected acknowledgment");
+    }
+    ok(notes)
+}
+
+// Keep the delivery receipt at the server. A failed exchange leaves the
+// subscriber in place until the caller retries or retires its connection.
+fn deliver(w.Room state, w.RoomReader reader, Link link, Notes notes) -> result<(w.Room,Notes)> {
+    let delivery = w.room_read(state,reader,2)?;
+    let updated = transfer(link,delivery.page,notes)?;
+    ok((w.room_ack(state,delivery)?,updated))
+}
+
+// The receiver completes the close handshake before the next connection.
+fn close_link(Link link) -> result<unit> {
+    net.ws_close(link.server,IO_WAIT)?;
+    let last = option_ok_or(net.ws_receive(link.client,IO_WAIT)?,"missing close")?;
+    if last.kind != "close" { return err("expected end of connection"); }
+    ok(())
+}
+
+fn shared_notes() -> result<Notes> {
+    let listener = net.tcp_listen("127.0.0.1:0")?;
+    defer net.listener_close(listener);
+    let desk = open_link(listener)?;
+    let tablet = open_link(listener)?;
+    let start = w.room("Notes_1",w.RoomLimits(2,6,2,1024))?;
+    let original = Notes(w.room_state(start).latest,"");
+    let (one,editor) = w.room_join(start,"desk",none())?;
+    let (two,idle) = w.room_join(one,"tablet",none())?;
+    let mut state = two;
+    let mut active = original;
+    let mut saved = original;
+    for i, word in ["Plan", " a", " trip", " to", " 東京"] {
+        let update = w.room_publish(state,word)?;
+        let (advanced,document) = deliver(update.state,editor,desk,active)?;
+        active = document;
+        state = advanced;
+        if i == 0 {
+            // Save an application checkpoint with the exact stream cursor.
+            saved = active;
+            let pending = w.room_read(state,idle,1)?;
+            let cursor = pending.page.cursor;
+            // The tablet receives the very same frame and loses its
+            // connection before it can commit the edit or acknowledge it.
+            exchange(tablet,Edit(cursor.stream,cursor.sequence,pending.page.messages[0]))?;
+        }
+        if i == 2 {
+            if update.dropped != [idle] { return err("slow tablet still subscribed"); }
+            close_link(tablet)?;
+        }
+    }
+    let again = open_link(listener)?;
+    // Replay a page to get within the two-message live queue limit.
+    let earlier = w.room_replay(state,saved.cursor,2)?;
+    let recovered = transfer(again,earlier,saved)?;
+    let (joined,reader) = w.room_join(state,"tablet",some(recovered.cursor))?;
+    let (synced,copy) = deliver(joined,reader,again,recovered)?;
+    if copy != active { return err("replay changed the document"); }
+    let update = w.room_publish(synced,"!")?;
+    let (published,latest) = deliver(update.state,editor,desk,active)?;
+    let (confirmed,replica) = deliver(published,reader,again,copy)?;
+    if latest != replica { return err("documents diverged after reconnect"); }
+    let left = w.room_leave(w.room_leave(confirmed,editor)?,reader)?;
+    close_link(desk)?;
+    close_link(again)?;
+    if w.room_state(left).readers != 0 { return err("a reader stayed behind"); }
+    ok(latest)
+}
+
+fn test_shared_notes() -> result<unit> {
+    let final = shared_notes()?;
+    test.equal(final.line,"Plan a trip to 東京!");
+    test.equal(final.cursor,w.RoomCursor("Notes_1",6));
+    ok(())
+}
+
+fn test_edit_order() -> result<unit> {
+    let notes = Notes(w.RoomCursor("Notes_1",4),"text");
+    for wrong in [Edit("Notes_2",5,"!"),Edit("Notes_1",4,"!"),Edit("Notes_1",6,"!")] {
+        test.expect(is_err(apply_edit(notes,wrong)),"accepted an unrelated edit");
+    }
+    ok(())
+}
+
+fn main() -> result<unit> {
+    let synced = shared_notes()?;
+    print(f"Desk and tablet at revision {synced.cursor.sequence}");
+    print(synced.line);
+    ok(())
+}

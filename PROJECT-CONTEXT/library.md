@@ -1606,6 +1606,16 @@ before comparing weights. Chromium can include a versioned media type even
 when the user requests HTML. `core/html/html.rv` keeps fragments opaque and
 renders the standard form model. Both modules use all five targets.
 
+`core/webapp/webapp_room.rv` keeps one UTF-8 payload per ring slot and one
+acknowledged offset per reader. A write returns the exact subscriptions
+lost to queue depth or history eviction. Keep the private connection
+number monotonic when a name is reused. A page is a value and may be
+edited, so `room_ack` checks both the private range and the retained
+payloads. A new stream name identifies a restarted document.
+Run `python3 tools/contracts.py stdlib.webapp_room --stage 2` and
+`build/rustv1 test examples/web/shared_notes.rv` for independent history
+and byte accounting, stale acknowledgments and live WebSocket recovery.
+
 `core/webapp/webapp_service.rv` shares one checked operation schema
 across all targets. Include `webapp_json.rv`, `webapp_document.rv`,
 `core/json/json_string.rv` and `core/json/json_literal.rv` for JSON

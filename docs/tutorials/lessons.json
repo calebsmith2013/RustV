@@ -224,6 +224,15 @@
     ]
   },
   {
+    "id": "room-pages",
+    "title": "Catch up on a shared palette",
+    "description": "Read color names from one shared history. Acknowledging a page sets the starting point for the next read.",
+    "path": "docs/tutorials/room-pages.rv",
+    "output": "red gold\nblue\n",
+    "challenge": "Change the first room_read limit from 2 to 1 so the next read gets both remaining colors.",
+    "goal": "red\ngold blue\n"
+  },
+  {
     "id": "motion",
     "title": "Move a point",
     "description": "Lantern vectors store single-precision coordinates. Scale velocity by elapsed seconds to get displacement.",

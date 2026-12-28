@@ -388,6 +388,10 @@ Integrity	stdlib.datagrid_edits	test_grid_matching_edits	datagrid.reconcile data
 Integrity	stdlib.datagrid_edits	test_grid_review_batch	datagrid.review datagrid.changes datagrid.apply_batch	Review actual changes and reverse them after reordering the source rows
 Integrity	stdlib.datagrid_edits	test_grid_batch_conflicts	datagrid.review datagrid.apply_batch	Reject stale revisions, conflicting values and ambiguous or missing cells before applying a batch
 Limits	stdlib.datagrid_edits	test_grid_edit_limits	datagrid.edits datagrid.revise	Constrain editor capacity and UTF-8 sizes for keys, messages and values
+Concurrency	stdlib.webapp_room	test_room_backpressure	webapp.room_join webapp.room_publish webapp.room_leave webapp.room_ack webapp.room_read webapp.room_replay	Retire only the lagging reader and reconstruct the document with a replayed prefix and live suffix
+Integrity	stdlib.webapp_room	test_room_retention	webapp.room webapp.room_state webapp.room_replay webapp.room_publish	Compare each ring wrap with an independent chronological list, including empty and multibyte messages
+Integrity	stdlib.webapp_room	test_room_delivery	webapp.room_ack webapp.room_read webapp.room_join webapp.room_leave	Reject modified, out-of-order, retired and wrong-branch deliveries without advancing a new connection
+Limits	stdlib.webapp_room	test_room_limits	webapp.room webapp.room_publish webapp.room_join webapp.room_read webapp.room_replay webapp.room_state	Enforce reader, page, history and UTF-8 byte limits and reject cursors outside the retained stream
 Integrity	stdlib.webapp_service	test_webapp_client_roundtrip	webapp.routes webapp.arguments webapp.client webapp.receive	Preserve typed path, query and form values across escaping and dispatch
 Input	stdlib.webapp_service	test_webapp_client_boundaries	webapp.client webapp.receive	Reject ambiguous, out-of-range, misplaced and malformed parameters
 Integrity	stdlib.webapp_service	test_webapp_service_schema	webapp.service webapp.openapi	Check method grouping, capture names and form declarations against parsed API descriptions

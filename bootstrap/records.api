@@ -612,6 +612,14 @@ record	webapp.Param	text name	webapp.Location location	webapp.Format format	bool
 record	webapp.Reply	int status	text media	text body
 record	webapp.Request	text method	text path	text query	text media	text body
 record	webapp.Response	int status	text description	list<webapp.Param> fields	int body_limit
+record	webapp.Room
+record	webapp.RoomCursor	text stream	int sequence
+record	webapp.RoomDelivery	webapp.RoomPage page
+record	webapp.RoomLimits	int readers	int messages	int pending	int bytes_limit
+record	webapp.RoomPage	webapp.RoomCursor after	webapp.RoomCursor cursor	list<text> messages	bool more
+record	webapp.RoomReader	text name
+record	webapp.RoomState	webapp.RoomCursor before	webapp.RoomCursor latest	int messages	int bytes_used	int readers
+record	webapp.RoomUpdate	webapp.Room state	webapp.RoomCursor cursor	list<webapp.RoomReader> dropped
 record	webapp.Route	text name	text method	text pattern
 record	webapp.Router
 record	webapp.Schema

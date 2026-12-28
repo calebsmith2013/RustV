@@ -317,6 +317,7 @@ to take your own edits with you.
 | [Save a checkpoint](index.html#play/checkpoint) | Write a seven-byte save file, read it back and download it. |
 | [Read bit fields](index.html#play/masks) | Extract fields with shifts and masks. |
 | [Build a word counter](index.html#play/words) | Use an ordered map and write CSV. |
+| [Catch up on a shared palette](index.html#play/room-pages) | Read a page, acknowledge it and retrieve the next colors. |
 | [Move a point](index.html#play/motion) | Add and scale Lantern vectors. |
 | [Paint with Lantern](index.html#play/draw) | Draw a skyline and inspect its pixels. |
 | [Weave a tile](index.html#play/loom) | Generate a texture with a color callback and repeat it with Lantern. |

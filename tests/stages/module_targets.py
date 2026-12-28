@@ -47,7 +47,7 @@ PARTS = {
     "uefi": ("uefi_serial", "uefi_ata", "uefi_virtio", "uefi_io", "uefi_timer", "uefi_events", "uefi_fault", "uefi_link"),
     "forms": ("forms_review", "forms_design", "forms_pages", "forms_draft"),
     "datagrid": ("datagrid_edits",),
-    "webapp": ("webapp_service", "webapp_coding", "webapp_json", "webapp_document",
+    "webapp": ("webapp_service", "webapp_coding", "webapp_json", "webapp_document", "webapp_room",
                "json_string", "json_literal"),
     "ui": ("ui_view", "ui_overlay", "ui_canvas", "ui_input", "ui_display"),
     "url": ("url_address",),

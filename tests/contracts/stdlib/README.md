@@ -29,6 +29,7 @@ The [socket tests](socket_io.rv) check that the committed prefix survives
 cancelled and failed reads, partial writes and write shutdown.
 
 For example, `python3 tools/contracts.py stdlib.webapp --stage 2` runs
-the [web application contracts](webapp.rv). The [contract guide](../../../docs/contract-tests.md)
+the [web application contracts](webapp.rv). Run `stdlib.webapp_room` to test
+[subscriber lifetimes, replay and byte budgets](webapp_room.rv). The [contract guide](../../../docs/contract-tests.md)
 explains how to capture a failing input and inspect direct references,
 runtime hits and safety assertions.

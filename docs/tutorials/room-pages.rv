@@ -1,0 +1,32 @@
+use std webapp as w;
+
+fn main() -> result<unit> {
+    let empty = w.room("Paint_1", w.RoomLimits(2, 8, 4, 256))?;
+    let start = w.RoomCursor("Paint_1", 0);
+    let (ready, reader) = w.room_join(empty, "tablet", none())?;
+    let mut state = ready;
+    for color in ["red", "gold", "blue"] {
+        let update = w.room_publish(state, color)?;
+        if update != w.RoomUpdate(update.state, update.cursor, list<w.RoomReader>()) {
+            return err("a reader fell behind");
+        }
+        state = update.state;
+    }
+
+    let first = w.room_read(state, reader, 2)?;
+    print(text_join(first.page.messages, " "));
+    state = w.room_ack(state, first)?;
+    let rest = w.room_read(state, reader, 3)?;
+    print(text_join(rest.page.messages, " "));
+
+    state = w.room_leave(state, reader)?;
+    let end = w.RoomCursor("Paint_1", 3);
+    if w.room_state(state) != w.RoomState(start, end, 3, 11, 0) {
+        return err("unexpected message or byte count");
+    }
+    let replay = w.room_replay(state, start, 3)?;
+    if replay != w.RoomPage(start, end, ["red", "gold", "blue"], false) {
+        return err("palette changed during replay");
+    }
+    ok(())
+}

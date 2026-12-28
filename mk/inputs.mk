@@ -94,7 +94,7 @@ COMPILER_SOURCES += core/devices/devices.rv
 COMPILER_SOURCES += core/encoding/encoding.rv core/bytes/encoding_sync.rv
 COMPILER_SOURCES += core/html/html.rv
 COMPILER_SOURCES += core/webapp/webapp.rv core/webapp/webapp_service.rv core/webapp/webapp_coding.rv \
-    core/webapp/webapp_json.rv core/webapp/webapp_document.rv core/json/json_string.rv
+    core/webapp/webapp_json.rv core/webapp/webapp_document.rv core/webapp/webapp_room.rv core/json/json_string.rv
 COMPILER_SOURCES += core/ui/ui.rv core/ui/ui_view.rv core/ui/ui_overlay.rv core/ui/ui_canvas.rv core/ui/ui_input.rv core/ui/ui_display.rv
 COMPILER_SOURCES += core/layout/layout.rv
 COMPILER_SOURCES += core/forms/forms.rv core/forms/forms_review.rv core/forms/forms_design.rv core/forms/forms_pages.rv core/forms/forms_draft.rv

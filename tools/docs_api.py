@@ -397,6 +397,7 @@ def rustv_sources():
     yield "webapp", ROOT / "core/webapp/webapp_coding.rv"
     yield "webapp", ROOT / "core/webapp/webapp_json.rv"
     yield "webapp", ROOT / "core/webapp/webapp_document.rv"
+    yield "webapp", ROOT / "core/webapp/webapp_room.rv"
     yield "math", ROOT / "core/math/elementary.rv"
     yield "math", ROOT / "core/math/angles.rv"
     yield "math", ROOT / "core/text/math_text.rv"

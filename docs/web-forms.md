@@ -205,6 +205,34 @@ its last ID. Stop the example with Ctrl+C.
    the same explicit reset as falling behind. In an application that
    stores changes, reload a snapshot on reset before applying more changes.
 
+## Reconnect a second editor
+
+[Shared Notes](../examples/web/shared_notes.rv) opens two WebSocket
+connections on a temporary loopback port. Run the example and its tests
+from the repository root.
+
+```sh
+rustv run examples/web/shared_notes.rv
+rustv test examples/web/shared_notes.rv
+```
+
+The program prints the final version and line.
+
+```text
+Desk and tablet at revision 6
+Plan a trip to 東京!
+```
+
+The tablet misses an acknowledgment. A third pending edit exceeds
+the reader's limit, so the desk continues alone. The tablet reconnects,
+restores a saved line and replays the missing suffix. Both readers
+then apply the final exclamation mark. Try changing the first
+`room_read` limit in [the palette lesson](index.html#play/room-pages)
+to experiment with paging in the browser.
+
+In a server, pair each saved document with its [room cursor](api/webapp.md#resume-a-shared-document).
+If edits have already expired, supply a fresh snapshot before resuming.
+
 ## Receive a delivery in Parcel
 
 [Parcel](../examples/web/parcel.rv) creates a new folder for each delivery. It listens on a temporary loopback port. Use a destination you control. Leave the server running while you open its printed address in your browser.

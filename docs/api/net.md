@@ -315,6 +315,10 @@ Close a shared datagram socket and wake waiting receivers.
 
 ## Exchange WebSocket messages
 
+For several clients, [keep a shared history](webapp.md#resume-a-shared-document)
+and track each connection separately. [Shared Notes](../../examples/web/shared_notes.rv)
+combines `net.ws_text` and `net.ws_receive` with acknowledgments and replay.
+
 Start a local server in a task. The client sends text and the server answers with a binary message. Use a `wss://` endpoint for a TLS connection to a remote server. This local example accepts plain WebSocket connections without origin checks or authentication. Keep it on loopback.
 
 ```rustv

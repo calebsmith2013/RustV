@@ -706,6 +706,14 @@ webapp	RangeKind	-
 webapp	Reply	-	eq
 webapp	Request	-	eq
 webapp	Response	-	eq
+webapp	Room	-	eq
+webapp	RoomCursor	-	eq
+webapp	RoomDelivery	-	eq
+webapp	RoomLimits	-	eq
+webapp	RoomPage	-	eq
+webapp	RoomReader	-	eq
+webapp	RoomState	-	eq
+webapp	RoomUpdate	-	eq
 webapp	Route	-	eq
 webapp	Router	-	eq
 webapp	Schema	-	eq

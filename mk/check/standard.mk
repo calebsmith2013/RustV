@@ -276,13 +276,14 @@ endif
 	python3 tests/stages/synchronous_utf16.py
 	python3 tests/stages/encoding_core.py
 	python3 tests/library/checksums.py
-	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/webapp.rv tests/contracts/stdlib/webapp_service.rv tests/contracts/stdlib/http_service.rv tests/contracts/stdlib/http_cache.rv tests/contracts/stdlib/html.rv tests/contracts/stdlib/multipart.rv tests/contracts/stdlib/sse.rv tests/contracts/stdlib/http.rv
+	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/webapp.rv tests/contracts/stdlib/webapp_room.rv tests/contracts/stdlib/webapp_service.rv tests/contracts/stdlib/http_service.rv tests/contracts/stdlib/http_cache.rv tests/contracts/stdlib/html.rv tests/contracts/stdlib/multipart.rv tests/contracts/stdlib/sse.rv tests/contracts/stdlib/http.rv
 	build/rustv1 test tests/contracts/support.rv tests/contracts/stdlib/http_stream.rv tests/contracts/stdlib/http_content.rv tests/contracts/stdlib/http_tus.rv tests/contracts/stdlib/http_store.rv
 	build/rustv1 check examples/web/fieldbook.rv
 	build/rustv1 run examples/web/room_desk.rv
 	build/rustv1 run examples/web/print_quote.rv
 	build/rustv1 check examples/web/relay.rv
 	build/rustv1 test examples/web/harbor.rv
+	build/rustv1 test examples/web/shared_notes.rv
 	build/rustv1 check examples/web/observe.rv
 	build/rustv1 check examples/web/download.rv
 	build/rustv1 check examples/web/cached_page.rv

@@ -533,6 +533,7 @@ for key, before, after in [
     ("readings", "some(101)", "some(100)"),
     ("station-report", 'Reading("hill", none())', 'Reading("hill", some(70))'),
     ("podium", "|r| r.score", "|r| r.score + 2"),
+    ("room-pages", "reader, 2", "reader, 1"),
 ]:
     lesson = next(item for item in manual["lessons"] if item["id"] == key)
     assert lesson["source"].count(before) == 1

@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std webapp as w;
+use std bytes;
+use std encoding;
+use std test;
+use std text;
+
+// A fast consumer observes each edit once. A lagging one must replay a
+// prefix before it is allowed back into the bounded live queue.
+fn test_room_backpressure() -> result<unit> {
+    trials(|n| {
+        let limit = 1+draw(n,0)%8;
+        let empty = w.room("docs",w.RoomLimits(2,limit+2,limit,1024))?;
+        let initial = w.room_state(empty).latest;
+        let (first,slow) = w.room_join(empty,"slow",none())?;
+        let (ready,fast) = w.room_join(first,"fast",some(initial))?;
+        let mut state = ready;
+        let mut document = "";
+        for i in 0..limit+1 {
+            let piece = int_text(draw(n,i+2))+"雪";
+            let update = w.room_publish(state,piece)?;
+            test.equal(update.cursor,w.RoomCursor("docs",i+1));
+            if i < limit {
+                test.equal(update.dropped,list<w.RoomReader>());
+            } else {
+                test.equal(update.dropped,[slow]);
+            }
+            let delivery = w.room_read(update.state,fast,limit)?;
+            test.equal(delivery.page.messages,[piece]);
+            test.equal(delivery.page.after.sequence,i);
+            test.equal(delivery.page.cursor,update.cursor);
+            document += piece;
+            state = w.room_ack(update.state,delivery)?;
+        }
+        test.equal(w.room_state(state).readers,1);
+        test.expect(is_err(w.room_read(state,slow,1)) && is_err(w.room_leave(state,slow)),"retired reader");
+        test.expect(is_err(w.room_join(state,"slow",some(initial))),"joined with excess backlog");
+        let prefix = w.room_replay(state,initial,1)?;
+        test.expect(prefix.more,"prefix omitted the live suffix");
+        let (resumed,replacement) = w.room_join(state,"slow",some(prefix.cursor))?;
+        let live = w.room_read(resumed,replacement,limit)?;
+        test.expect(!live.page.more && !is_err(w.room_ack(resumed,live)),"catch-up delivery");
+        test.equal(text_join(prefix.messages,"")+text_join(live.page.messages,""),document);
+        test.equal(w.room_state(empty),w.RoomState(initial,initial,0,0,0));
+        ok(())
+    })
+}
+
+// Use a plain chronological list and UTF-8 byte counts independent of
+// the ring index. Check all retained messages after each wrap or eviction.
+fn test_room_retention() -> result<unit> {
+    trials(|n| {
+        let maximum = 1+draw(n,0)%8;
+        let budget = 8+draw(n,1)%27;
+        let mut state = w.room("board",w.RoomLimits(3,maximum,maximum,budget))?;
+        let mut values = list<text>();
+        let mut before = 0;
+        let mut used = 0;
+        let choices = ["", "A", "é", "🍃", "雪\r\n", "a\0b", "01234567"];
+        for i in 0..12+draw(n,2)%9 {
+            let piece = choices[draw(n,i+3)%list_len(choices)];
+            push(values,piece);
+            used += bytes.len(encoding.bytes(piece));
+            while used > budget || i+1-before > maximum {
+                used -= bytes.len(encoding.bytes(values[before]));
+                before += 1;
+            }
+            state = w.room_publish(state,piece)?.state;
+            let view = w.room_state(state);
+            test.equal(view,w.RoomState(w.RoomCursor("board",before),w.RoomCursor("board",i+1),
+                i+1-before,used,0));
+            let retained = w.room_replay(state,view.before,maximum)?;
+            test.equal(retained.messages,[for j in before..i+1 { values[j] }]);
+            test.equal(retained.cursor,view.latest);
+            test.expect(!retained.more,"incomplete retained suffix");
+            if before != 0 {
+                let expired = w.RoomCursor("board",before-1);
+                test.expect(is_err(w.room_replay(state,expired,1)) &&
+                    is_err(w.room_join(state,"old",some(expired))),"accepted a lost cursor");
+            }
+        }
+        ok(())
+    })
+}
+
+// Aborted writes leave the queue untouched. Even an equal sequence
+// number from a different branch of the same snapshot cannot skip data.
+fn test_room_delivery() -> result<unit> {
+    trials(|n| {
+        let payload = int_text(n);
+        let empty = w.room("a_1",w.RoomLimits(2,8,5,1024))?;
+        let (start,reader) = w.room_join(empty,"web",none())?;
+        let left = w.room_publish(start,"A"+payload)?.state;
+        let other = w.room_publish(start,"B"+payload)?.state;
+        let first = w.room_read(left,reader,3)?;
+        test.equal(w.room_read(left,reader,3)?,first);
+        test.expect(is_err(w.room_ack(other,first)) && is_err(w.room_ack(start,first)),"wrong log");
+        let later = w.room_publish(left,"next")?.state;
+        let combined = w.room_read(later,reader,2)?;
+        let partial = w.room_read(later,reader,1)?;
+        test.expect(partial.page.more,"page should have a successor");
+        let advanced = w.room_ack(later,first)?;
+        test.expect(is_err(w.room_ack(advanced,combined)) && is_err(w.room_ack(advanced,first)),"late ack");
+        test.equal(w.room_read(advanced,reader,3)?.page.messages,["next"]);
+        let mut changed = combined;
+        changed.page.messages[0] = "edited";
+        test.expect(is_err(w.room_ack(later,changed)),"acknowledged changed data");
+        changed = combined;
+        changed.page.cursor.sequence = 0;
+        test.expect(is_err(w.room_ack(later,changed)),"acknowledged a wrong cursor");
+        let ended = w.room_leave(later,reader)?;
+        let (again,new_reader) = w.room_join(ended,reader.name,some(w.room_state(empty).before))?;
+        test.expect(is_err(w.room_ack(again,combined)) && is_err(w.room_leave(again,reader)),
+            "old connection affected a new reader");
+        let done = w.room_ack(again,w.room_read(again,new_reader,2)?)?;
+        test.equal(w.room_read(done,new_reader,1)?.page.messages,list<text>());
+        ok(())
+    })
+}
+
+// A single large message can retire a reader before the queue fills.
+// Check invalid requests against the untouched original state as well.
+fn test_room_limits() -> result<unit> {
+    trials(|n| {
+        let length = 1+n%56;
+        let data = text.repeat("雪",length);
+        let size = 3*length;
+        let limits = w.RoomLimits(2,4,4,size);
+        let empty = w.room("limits",limits)?;
+        let (one,slow) = w.room_join(empty,"slow",none())?;
+        let (two,fast) = w.room_join(one,"fast",none())?;
+        test.expect(is_err(w.room_join(one,"slow",none())) && is_err(w.room_join(two,"full",none())),
+            "duplicate or excess reader");
+        let first = w.room_publish(two,"x")?.state;
+        let pending = w.room_read(first,slow,1)?;
+        let next = w.room_ack(first,w.room_read(first,fast,1)?)?;
+        test.expect(is_err(w.room_publish(next,data+"!")),"byte limit");
+        let accepted = w.room_publish(next,data)?;
+        test.equal(accepted.dropped,[slow]);
+        test.expect(is_err(w.room_ack(accepted.state,pending)),"ack after eviction");
+        test.equal(w.room_read(accepted.state,fast,1)?.page.messages,[data]);
+        test.equal(w.room_state(accepted.state).bytes_used,size);
+        for bad in [w.RoomCursor("limits",~0),w.RoomCursor("other",0)] {
+            test.expect(is_err(w.room_join(empty,"test",some(bad))) &&
+                is_err(w.room_replay(empty,bad,1)),"cursor from outside this room");
+        }
+        for bad in [0,16385,~0] {
+            test.expect(is_err(w.room_read(first,fast,bad)) &&
+                is_err(w.room_replay(empty,w.RoomCursor("limits",0),bad)),"page size");
+        }
+        for name in ["","1name","bad:name","a\n",text.repeat("x",129)] {
+            test.expect(is_err(w.room(name,limits)) && is_err(w.room_join(empty,name,none())),"invalid name");
+        }
+        for bad in [w.RoomLimits(0,1,1,size),w.RoomLimits(4097,1,1,size),
+            w.RoomLimits(1,0,1,size),w.RoomLimits(1,16385,1,size),
+            w.RoomLimits(1,1,0,size),w.RoomLimits(1,1,2,size),
+            w.RoomLimits(1,1,1,0),w.RoomLimits(1,1,1,16777217)] {
+            test.expect(is_err(w.room("bad",bad)),"room limits");
+        }
+        ok(())
+    })
+}
