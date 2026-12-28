@@ -158,6 +158,12 @@ the relocated compiler, record codecs, demo startup, saved tables, SDL
 and renderer. `tests/sdk/lantern_host.py` feeds both host profiles the
 same settings edits, input and drawing operations.
 
+The embedded motion example uses the same `examples/embedded/host.rv`
+for the Lantern build and the independent caller. `make check-embedded-motion`
+translates both native sources beside the emitted module, checks stdout and
+runs the host test. The SDK test also exercises handwritten Rust hosts.
+Keep the three RustV sources in the Linux kit and in [the embedded example](../docs/embedded.md).
+
 Both engine profiles include the bounded RustV JSON codec. `make check-lantern` builds `tests/programs/lantern/checkpoint.rv` with the installed engine and tests a reopen, integer precision and rejected saves. `FileStorage` assumes a trusted directory. The engine's separate `--emscripten --player` build needs an Emscripten SDK and the wasm RustV-SDL archive. It provides the localStorage callback as an addressable data segment. A custom WebAssembly section with the same name cannot supply the pointer used at runtime.
 
 For browser targets, `web/sdk_build.rv` compiles the runtime and the locked `constant_time_eq` sources. Version 0.6.2 has no build-script cfg for wasm32. Review the dependency, its build script and both web locks together before updating the version. `tools/build_web_frontend.py` verifies the unpacked files against the archive before and after compilation. Pass the provider to `tools/docs_licenses.py` so the downloadable license list describes the build and retains the RustV-SDL declaration license.

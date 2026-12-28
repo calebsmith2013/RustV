@@ -122,10 +122,19 @@ def paired_reduction(samples, key):
 
 def measure(options, work):
     rustc = os.environ.get("RUSTC", "rustc")
+    # Compile the same low-level reference with rustc. Generate it once
+    # outside the timed region, including for an older reference driver.
+    native = work / "native.rs"
+    if not (options.updates or options.startup):
+        source = KERNEL.with_name("native_reference.rv")
+        local = ROOT / "build" / ("rustv-native.exe" if os.name == "nt" else "rustv-native")
+        lower = [local] if local.is_file() else [options.driver, "project", "lower"]
+        with native.open("wb") as output:
+            subprocess.run([*lower, source], stdout=output, check=True, timeout=90)
     compilers = {
         "RustV": [options.driver, "build", "-O", KERNEL.with_suffix(".rv")],
         "Rust": [rustc, "--edition=2021", "-Copt-level=3", "-Coverflow-checks=yes",
-                 "-Cstrip=debuginfo", KERNEL.with_suffix(".rs")],
+                 "-Cstrip=debuginfo", native],
         "C": [os.environ.get("CC", "cc"), "-std=c11", "-O3", KERNEL.with_suffix(".c")],
     }
     if options.updates or options.startup:

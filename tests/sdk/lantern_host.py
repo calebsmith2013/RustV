@@ -339,7 +339,7 @@ with tempfile.TemporaryDirectory(prefix="Lantern host ") as temp:
         assert b"1 passed" in subprocess.check_output([binary], cwd=work, env=isolated, timeout=15)
     example = (sdk if (sdk / "backend").is_dir() else Path(__file__).resolve().parents[2]) / "examples/embedded"
     for arguments in [[], ["--test"]]:
-        subprocess.run([driver, "build", "--lantern-host", example / "host.rs", *arguments,
+        subprocess.run([driver, "build", "--lantern-host", example / "host.rv", *arguments,
                         example / "motion.rv", "-o", binary], cwd=work, env=env, check=True, timeout=120)
         output = subprocess.check_output([binary], cwd=work, env=isolated, timeout=15)
         assert (b"1 passed" in output if arguments else output == b"2.0\n"), output

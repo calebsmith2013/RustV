@@ -1,0 +1,10 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Lower the native host and emit the synchronous module beside this caller.
+include!("host.rs");
+include!("motion.rs");
+
+// Start the same motion example in an independent Rust host.
+fn main() {
+    rustv::rv_main().expect("motion");
+}

@@ -57,7 +57,7 @@ for example in (root / "examples/ai").glob("*"):
 for schema in (root / "examples/os").glob("*.rvp"):
     files[str(schema.relative_to(root))] = schema
 for example in (root / "examples/embedded").glob("*"):
-    if example.suffix in (".rs", ".rv", ".c"):
+    if example.suffix in (".rv", ".c"):
         files[str(example.relative_to(root))] = example
 files["docs/tutorials/lessons.json"] = root / "docs/tutorials/lessons.json"
 for lesson in json.loads(files["docs/tutorials/lessons.json"].read_text()):

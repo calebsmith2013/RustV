@@ -43,6 +43,8 @@ and run the pattern coverage test after changing buffer ownership.
 
 ### Embedded compilation measurements
 
+`tools/bench_native.py` generates its Rust reference from `tools/kernels/native_reference.rv` before timing. The loops are unchanged. Run `make bench-native` with the current SDK or pass a compiler with `project lower` to the script. The native builder in `build/` takes precedence when available.
+
 With the same library sources and optimized stage-one builds on shared
 x86-64 Linux, [six embedded inputs](../tools/kernels/embedded/README.md)
 had identical output with and without the pretranslated SDK. Over 12

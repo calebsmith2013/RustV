@@ -1,10 +1,14 @@
-// This file can be included by the native driver or by a Rust application.
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// The Lantern driver and the standalone caller share this host callback.
 mod host {
+    // Advance the simulation by one quarter of a second.
     pub fn rv_delta() -> f32 {
         0.25
     }
 }
 
+// Check the new position and the value semantics of the original body.
 #[test]
 fn fixed_step() {
     use crate::rustv::{lantern::rv_Vec3, rv_Body, rv_step};

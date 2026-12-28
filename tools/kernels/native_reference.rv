@@ -1,12 +1,14 @@
+use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Use 64-bit unsigned values and the same masked state as RustV.
-fn advance(state: u64) -> u64 {
+fn advance(int state) -> int {
     let a = state ^ ((state << 13) & 4_294_967_295);
     let b = a ^ (a >> 17);
     b ^ ((b << 5) & 4_294_967_295)
 }
 
-fn arithmetic(count: u64, mut state: u64) -> u64 {
+// Inline each step so the only changing value is the generator state.
+fn arithmetic(int count, mut int state) -> int {
     for _ in 0..count {
         let a = state ^ ((state << 13) & 4_294_967_295);
         let b = a ^ (a >> 17);
@@ -15,14 +17,16 @@ fn arithmetic(count: u64, mut state: u64) -> u64 {
     state
 }
 
-fn calls(count: u64, mut state: u64) -> u64 {
+// Call the shared generator once per iteration.
+fn calls(int count, mut int state) -> int {
     for _ in 0..count {
         state = advance(state);
     }
     state
 }
 
-fn indexed(count: u64, mut state: u64) -> u64 {
+// Accumulate pseudo-random entries in the 131,072-element lookup table.
+fn indexed(int count, mut int state) -> int {
     let mut table = Vec::new();
     for _ in 0..131072 {
         state = advance(state);
@@ -37,11 +41,12 @@ fn indexed(count: u64, mut state: u64) -> u64 {
 }
 
 struct Entry {
-    name: String,
-    code: u64,
+    text name,
+    int code,
 }
 
-fn records(count: u64, mut state: u64) -> u64 {
+// Borrow the whole record and combine its number and decimal length.
+fn records(int count, mut int state) -> int {
     let mut entries = Vec::new();
     for _ in 0..4096 {
         state = advance(state);
@@ -59,7 +64,8 @@ fn records(count: u64, mut state: u64) -> u64 {
     answer
 }
 
-fn fields(count: u64, mut state: u64) -> u64 {
+// Read the code and the first character through separate field accesses.
+fn fields(int count, mut int state) -> int {
     let mut entries = Vec::new();
     for _ in 0..4096 {
         state = advance(state);
@@ -80,6 +86,7 @@ fn fields(count: u64, mut state: u64) -> u64 {
     answer
 }
 
+// Print a single checksum for comparison with both other implementations.
 fn main() {
     let mut arguments = std::env::args().skip(1);
     let name = arguments.next().unwrap();

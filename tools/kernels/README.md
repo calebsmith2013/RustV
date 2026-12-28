@@ -1,7 +1,9 @@
 # Compiler benchmark inputs
 
-[native.rv](native.rv), [native.rs](native.rs) and [native.c](native.c)
-provide comparable low-level workloads. [startup.rv](startup.rv)
+[native.rv](native.rv), [native_reference.rv](native_reference.rv) and
+[native.c](native.c) provide comparable low-level workloads. The driver
+translates the native RustV reference once, outside the timed region, and
+compiles the resulting Rust with the same optimization settings. [startup.rv](startup.rv)
 exercises startup and [updates.rv](updates.rv) exercises collection
 updates. Use [the native benchmark driver](../bench_native.py) to build
 and time the programs with consistent options.

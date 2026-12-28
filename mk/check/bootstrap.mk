@@ -39,6 +39,22 @@ check-codecs: build/test-snappy build/zstandard.rs build/block_io.rs $(CODEC_ADA
 	build/test-snappy
 	python3 tests/library/zstandard.py
 
+# The example uses a native RustV host in both the SDK and a separate
+# Rust application. Keep the generated includes together under build/.
+.PHONY: check-embedded-motion
+check-embedded-motion: build/rustv1 build/rustv-native examples/embedded/host.rv \
+    examples/embedded/caller.rv examples/embedded/motion.rv
+	@set -eu; work=$$(mktemp -d build/.motion.XXXXXXXX); \
+	trap 'rm -rf "$$work"' EXIT; trap 'exit 1' HUP INT TERM; \
+	for item in host caller; do build/rustv-native "examples/embedded/$$item.rv" >"$$work/$$item.rs"; done; \
+	build/rustv1 emit-sync examples/embedded/motion.rv -o "$$work/motion.rs"; \
+	rustc --edition=2024 -Dwarnings "$$work/caller.rs" -o "$$work/demo"; \
+	test "$$("$$work/demo")" = "2.0"; \
+	rustc --edition=2024 -Dwarnings --test "$$work/caller.rs" -o "$$work/test"; \
+	"$$work/test"
+
+check-bootstrap: check-embedded-motion
+
 # Build each native RustV test source just once. Preserve its directory
 # depth for relative bootstrap and generated includes.
 build/tests/%.rs: tests/programs/%.rv build/rustv-native $(GENERATOR_RULES) mk/check/bootstrap.mk

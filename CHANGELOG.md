@@ -258,6 +258,7 @@
 
 ### Changed
 
+- The [embedded motion example](docs/embedded.md) uses a native RustV host and caller. Pass `examples/embedded/host.rv` to `--lantern-host`. For an existing Rust application, generate both includes and the caller as shown in the guide. Run `make check-embedded-motion` to test the standalone example. The native benchmark now generates its Rust reference before timing.
 - The [portable SDK builder](tools/build_portable_sdk.py) compiles the bootstrap, seed and installed driver directly for the host. Only the full importer and library builds still use Cargo in this workflow.
 - Media, arithmetic and data compatibility checks now use native RustV programs. Run `make check-stamp` to compare clipped sprite tiles with a reference sampler.
 - Run `make check-bootstrap-fixtures` to compare catalog lookup, JSON parsing, compiler arguments, receipt digests, PPM decoding and light passes without Cargo. These checks now build from native RustV sources. The file watcher, path, cancellation, queue, worker pool and TLS integration tests also build from RustV. Run `make check-native-paths` for just the native path checks.

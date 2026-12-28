@@ -1441,7 +1441,9 @@ counts the work done by the program and its runtime.
 
 Run `make bench-native` with rustc and a GCC-compatible C compiler on PATH.
 It builds the same five workloads in RustV, Rust and C at optimization
-level 3. The arithmetic loop and a call to a helper compute the same result.
+level 3. The [native reference](../tools/kernels/native_reference.rv)
+is translated into Rust once before timing begins. The arithmetic loop
+and a call to a helper compute the same result.
 The `indexed` loop sums integers at random positions. Two more loops read
 records that contain a number and its decimal spelling. The `records` loop
 binds each selected record to a local and adds its number and text length.

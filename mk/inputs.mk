@@ -151,7 +151,7 @@ SDK_GUIDES := core/color/LICENSE.color.txt core/math/LICENSE.math.txt core/synta
     core/net/LICENSE.roots.txt core/time/LICENSE.zones.txt stdlib/sdl.lock $(wildcard stdlib/sdl/LICENSE*.txt) $(sort $(wildcard docs/*.md \
     docs/api/*.md docs/assets/*.png docs/tutorials/*.rv docs/tutorials/*/* docs/tutorials/*.json examples/*.rv \
     examples/ai/*.rv examples/ai/*.safetensors examples/ai/*.json examples/arduino/*.rv examples/os/*.rv \
-    examples/os/*.rvp examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv examples/embedded/*.rs \
+    examples/os/*.rvp examples/iot/*.rv examples/web/*.rv examples/embedded/*.rv \
     examples/embedded/*.c examples/lantern/*.rv examples/lantern/*.json))
 SDK_GUIDES += $(wildcard examples/lantern/*.rvat)
 STD_FLAGS := --extern rustv_std=build/librustv_std.rlib -L build -L build/stdlib-deps

@@ -27,7 +27,7 @@ fn step(Body body, f32 dt) -> Body {
 }
 ```
 
-The [host](../examples/embedded/host.rs) implements `host.delta()` and a test for `step`. The complete example also defines `main` to print the position. Change the velocity or time step and run it again. The [perspective lesson](index.html#play/perspective) lets you explore these vectors right in the browser.
+The [native RustV host](../examples/embedded/host.rv) implements `host.delta()` and a test for `step`. The complete example also defines `main` to print the position. Change the velocity or time step and run it again. The [perspective lesson](index.html#play/perspective) lets you explore these vectors right in the browser.
 
 ### Native LanternEngine application
 
@@ -35,17 +35,17 @@ With a [LanternEngine SDK](lantern.md#build-the-development-sdk), build the exam
 
 ```sh
 ./rustv1 --lantern
-./rustv1 build -O --lantern-host examples/embedded/host.rs \
+./rustv1 build -O --lantern-host examples/embedded/host.rv \
     examples/embedded/motion.rv -o motion
 ./motion
-./rustv1 build --lantern-host examples/embedded/host.rs --test \
+./rustv1 build --lantern-host examples/embedded/host.rv --test \
     examples/embedded/motion.rv -o motion-tests
 ./motion-tests
 ```
 
-The first executable prints `2.0`. The second runs the host's Rust test against the RustV function. More than one `.rv` file can follow the host. Put `--test` immediately after the host path. Place `-O` before `--lantern-host` to optimize the program with integer overflow checks enabled.
+The first executable prints `2.0`. The second runs the native RustV host's test against the RustV function. More than one `.rv` file can follow the host. Put `--test` immediately after the host path. Place `-O` before `--lantern-host` to optimize the program with integer overflow checks enabled.
 
-The compiler includes the host source at the crate root, sets `cfg(rustv_host)`, emits `pub mod rustv` and supplies an entry point for your RustV `main`. A host file supplies items, without a second `main` or crate-level inner attributes. Relative modules and `include_bytes!` assets resolve from the host source. The backend uses Rust 2024. The full SDK provides `lantern_engine`, `url`, `rustv_std` and `rustv_modules`. Use `make serde-sdk` and `build/serde-sdk/rustv` for a host that needs `serde` with derive support or `serde_json`. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by `env!` yourself.
+For a native `.rv` host, the compiler translates the file first. You can still pass your own `.rs` file to `--lantern-host`. The compiler includes the host source at the crate root, sets `cfg(rustv_host)`, emits `pub mod rustv` and supplies an entry point for your RustV `main`. A host file supplies items, without a second `main` or crate-level inner attributes. Relative modules and `include_bytes!` assets resolve from the host source. The backend uses Rust 2024. The full SDK provides `lantern_engine`, `url`, `rustv_std` and `rustv_modules`. Use `make serde-sdk` and `build/serde-sdk/rustv` for a host that needs `serde` with derive support or `serde_json`. The precompiled versions come from the SDK. It never invokes a project's Cargo build script. Set any environment variables used by `env!` yourself.
 
 For hosts upgrading from 0.0.9, replace the standalone `png` import with
 [Lantern’s texture and capture methods](lantern.md#use-the-engine-codecs)
@@ -78,11 +78,17 @@ Host builds recompile even if the `.rv` sources are unchanged, because assets an
 
 ### Existing Rust or WebAssembly application
 
-The regular development compiler can emit just the RustV module. Use the [caller](../examples/embedded/caller.rs) with an installed Rust compiler for a minimal example. Run inside a writable copy of the examples directory.
+A Rust application can include the generated module directly. The
+[caller](../examples/embedded/caller.rv) uses the same
+[host callback](../examples/embedded/host.rv) as the Lantern example.
+With an installed Rust compiler, generate all three files in a new
+directory. Run these commands from the SDK root.
 
 ```sh
-cp -R examples/embedded motion-example
-./rustv1 emit-sync motion-example/motion.rv -o motion-example/motion.rs
+mkdir motion-example
+./rustv1 project lower examples/embedded/host.rv > motion-example/host.rs
+./rustv1 project lower examples/embedded/caller.rv > motion-example/caller.rs
+./rustv1 emit-sync examples/embedded/motion.rv -o motion-example/motion.rs
 rustc --edition=2024 motion-example/caller.rs -o motion
 ./motion
 ```
