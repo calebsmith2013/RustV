@@ -147,57 +147,77 @@ fn _reflog_row(bytes data, int end) -> option<(int,bytes,int,bool,int)> {
     some((start,id,last,negative,seconds))
 }
 
-// Numeric values above 100,000,000 select a time in the repository
-// reader. Walk in log order even when timestamps decrease. A date
-// before the entire history selects the oldest available new ID.
-fn _reflog_at(bytes data, int position) -> option<bytes> {
-    let mut end = buf.len(data);
-    if end>2097152 || buf.contains(data,0) { return none(); }
+// A checkout move records the original name, so subsequent changes to
+// its branch tip are visible. Reject ambiguous messages and invalid names.
+fn _reflog_move(bytes message) -> option<option<text>> {
+    let marker = "checkout: moving from ";
+    let ok(msg) = encoding.text(message) else { return none(); };
+    if !text_contains(msg,marker) { return some(none()); }
+    let movement = utf8.strip_prefix(msg,marker)?;
+    let ok(parts) = utf8.split_once(movement," to ") else { return none(); };
+    let from = parts[0];
+    if from=="@" || !_ref_name("refs/heads/"+from) || parts[1]=="" ||
+       text_contains(parts[1]," to ") { return none(); }
+    some(some(from))
+}
+
+// Read from the end in windows. If the oldest row straddles a boundary,
+// request it again with the next window. Double the window only when a
+// single row fills it. Reserve one byte for the preceding newline.
+fn _reflog_query(int size, int position, bool checkout, mut fn(int,int) -> option<bytes> read)
+                 -> option<text> {
+    if checkout && position==0 { return none(); }
     let by_time = position>100000000;
-    let mut index = 0;
+    let mut count = 0;
+    let mut end = size;
+    let mut window = 65536;
     while end>0 {
-        let (start,id,last,negative,seconds) = _reflog_row(data,end)?;
-        if by_time {
-            if negative || seconds<=position || start==0 { return some(id); }
-        } else if index==position { return some(id); }
-        end=start;
-        index+=1;
+        let length = if end<window { end } else { window };
+        let offset = end-length;
+        let data = read(offset,length)?;
+        if buf.len(data)!=length || byte_at(data,length-1)!=10 { return none(); }
+        let first = if offset==0 { 0 } else { buf.find_byte(data,0,10)?+1 };
+        if first==length {
+            if window==2097153 { return none(); }
+            window=if window>=1048576 { 2097153 } else { window*2 };
+            continue;
+        }
+        let mut stop = length;
+        while stop>first {
+            let (start,id,last,negative,seconds) = _reflog_row(data,stop)?;
+            if stop-start>2097152 || buf.contains(data[start..stop],0) { return none(); }
+            if checkout {
+                if last<stop-1 {
+                    if let some(from) = _reflog_move(data[last+1..stop-1])? {
+                        count+=1;
+                        if count==position { return some(from); }
+                    }
+                }
+            } else {
+                // Visit rows in log order even when timestamps decrease.
+                // An earlier date selects the oldest available new ID.
+                if by_time {
+                    if negative || seconds<=position || (offset==0 && start==0) {
+                        return some(encoding.hex(id));
+                    }
+                } else if count==position { return some(encoding.hex(id)); }
+                count+=1;
+            }
+            stop=start;
+        }
+        end=offset+first;
+        window=65536;
     }
     none()
 }
 
-// Previous checkouts count only moves in the checkout's HEAD log.
-// Keep the source branch name so later changes to its tip are visible.
-// Leave ambiguous, nonstandard and non-text messages to the provider.
-fn _checkout_from(bytes data, int position) -> option<text> {
-    let mut end = buf.len(data);
-    if end>2097152 || position==0 || position>4096 || buf.contains(data,0) { return none(); }
-    let mut count = 0;
-    let marker = "checkout: moving from ";
-    for i in 0..4096 {
-        let (start,id,last,_,_) = _reflog_row(data,end)?;
-        let stop = end-1;
-        end=start;
-        if last==stop { continue; }
-        let ok(msg) = encoding.text(data[last+1..stop]) else { return none(); };
-        if !text_contains(msg,marker) { continue; }
-        let movement = utf8.strip_prefix(msg,marker)?;
-        let ok(parts) = utf8.split_once(movement," to ") else { return none(); };
-        let from = parts[0];
-        if from=="@" || !_ref_name("refs/heads/"+from) || parts[1]=="" ||
-           text_contains(parts[1]," to ") { return none(); }
-        count+=1;
-        if count==position { return some(from); }
-    }
-    none()
-}
 // A zero reflog position selects the current reference target. An
 // upstream selector needs a resolved local branch before consulting the
 // tracking configuration. Neither form accepts an abbreviated object ID.
 // Use a full ID for the remaining peel and parent operators.
 fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarget)>> read,
                       fn(text) -> option<bytes> tracking,
-                      fn(text) -> option<bytes> history) -> option<text> {
+                      fn(text,int,bool) -> option<text> history) -> option<text> {
     if utf8.byte_len(expression)>4096 { return none(); }
     let ok(pair) = utf8.split_once(expression,"@{") else { return some(expression); };
     let name = pair[0];
@@ -210,7 +230,7 @@ fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarge
         if name!="" || digits=="" || utf8.starts_with(digits,"+") { return none(); }
         let position = utf8.parse_u64(digits)?;
         let ok(some(current)) = read("HEAD") else { return none(); };
-        let from = _checkout_from(history("HEAD")?,position)?;
+        let from = history("HEAD",position,true)?;
         // Previous checkouts try names before even a full hexadecimal ID.
         for key in _revision_refs(from) {
             let ok(value) = read(key) else { return none(); };
@@ -230,7 +250,7 @@ fn _revision_selector(text expression, fn(text) -> result<option<(text,_RefTarge
             // An explicit HEAD owns its checkout log. An omitted name
             // follows the resolved branch, including in linked worktrees.
             let log = if name=="HEAD" { "HEAD" } else { resolved };
-            return some(encoding.hex(_reflog_at(history(log)?,position)?)+rest);
+            return some(history(log,position,false)?+rest);
         }
         if !utf8.starts_with(resolved,"refs/heads/") { return none(); }
         let ok(remote) = encoding.text(tracking(resolved)?) else { return none(); };

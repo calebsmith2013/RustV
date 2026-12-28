@@ -441,6 +441,12 @@ def exercise(app, work):
     for expr, contents in (("@{-1}", b"=plain"), ("@{-1}~", b"-"), ("@{-2}", b"=plain")):
         assert subprocess.check_output([app, "read", expr, "dir/é 7", "5"], cwd=sibling,
                                        env=env, timeout=30) == contents
+    movements = Path(git(sibling, "rev-parse", "--absolute-git-dir")) / "logs/HEAD"
+    noise = f"{seed} {seed} Fixture <f@example.test> 1700000000 +0000\tcommit: unrelated\n"
+    with movements.open("ab") as log:
+        log.write(noise.encode("ascii") * 4100)
+    assert subprocess.check_output([app, "read", "@{-1}", "dir/é 7", "5"], cwd=sibling,
+                                   env=env, timeout=30) == b"=plain"
     git(objects, "worktree", "remove", str(sibling))
     git(objects, "branch", "-D", "logged")
 
@@ -463,6 +469,17 @@ def exercise(app, work):
         assert read("timeline@{" + date + "}:dir", "é 7") == b"=plain", date
     for date in ("2017-07-14T02:39:59Z", "2023-11-14T22:13:20Z", "2147483648"):
         assert read("timeline@{" + date + "}", "dir/é 7") == b"-", date
+    # Let one entry span more than two windows and put the selected
+    # change beyond two MiB. Setting a date before the whole log selects
+    # the oldest new ID. A long run of commits does not count as a move.
+    start = f"{seed} {tip} Fixture <f@example.test> 1500000000 +0000\tmove\n"
+    back = f"{tip} {seed} Fixture <f@example.test> 1600000000 +0000\t"
+    same = f"{seed} {seed} Fixture <f@example.test> 1700000000 +0000\t"
+    history.write_bytes((start + back + "x" * 140000 + "\n" +
+                         (same + "y" * 512 + "\n") * 4100).encode("ascii"))
+    assert read("timeline@{1}", "dir/é 7") == b"-"
+    assert read("timeline@{4101}", "dir/é 7") == b"=plain"
+    assert read("timeline@{1400000000}", "dir/é 7") == b"=plain"
     git(objects, "branch", "-D", "timeline")
 
     # Message selectors use the RustV history walk. Check the resulting

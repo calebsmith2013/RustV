@@ -153,9 +153,15 @@ impl Repository {
         let revision = rustv::rv__revision_selector(name.to_owned(),
             |key| self.file_reference(odb, key),
             |branch| self.upstream_name(&branch).ok().flatten(),
-            |log| {
+            |log, position, checkout| {
                 let base = if log == "HEAD" { self.path() } else { self.commondir() };
-                ref_file(base, &format!("logs/{log}"), 2097152).ok().flatten()
+                let key = format!("logs/{log}");
+                let path = reference_path(base, Arc::from(key.as_bytes())).ok()??;
+                if !path.is_file() { return none(); }
+                let file = std::fs::File::open(path).ok()?;
+                let size = file.metadata().ok()?.len();
+                rustv::rv__reflog_query(size, position, checkout,
+                    |at, count| stored_range(&file, at, count))
             })?;
         rustv::rv__revision_root(revision, commit,
             |key| self.file_reference(odb, key.clone()).map(|found| found.map(|(_, tip)| tip.p_id))
@@ -336,9 +342,9 @@ struct Pack {
     rustv::rv__PackIndex table,
 }
 
-// Read just the requested table row or compressed window. Database
-// handles belong to a single worker under the repository lock.
-fn pack_range(&std::fs::File file, int at, int size) -> option<Arc<[u8]>> {
+// Fetch just the requested range of a pack, index or reflog. The
+// file belongs to a single worker under the repository lock.
+fn stored_range(&std::fs::File file, int at, int size) -> option<Arc<[u8]>> {
     use std::io::{Read, Seek, SeekFrom};
     let mut stream = file;
     stream.seek(SeekFrom::Start(at)).ok()?;
@@ -365,8 +371,8 @@ impl Pack {
         let index = std::fs::File::open(path).ok()?;
         let pack = std::fs::File::open(data).ok()?;
         let table = rustv::rv__pack_index(index.metadata().ok()?.len(), pack.metadata().ok()?.len(),
-            |at, size| pack_range(&index, at, size),
-            |at, size| pack_range(&pack, at, size),
+            |at, size| stored_range(&index, at, size),
+            |at, size| stored_range(&pack, at, size),
         )?;
         some(Self { index, pack, table })
     }
@@ -374,8 +380,8 @@ impl Pack {
     // Read and verify one object selected by its complete binary ID.
     fn object(&self, Arc<[u8]> id) -> option<(ffi::git_object_t, Arc<[u8]>)> {
         let (kind, data) = rustv::rv__packed_object(self.table.clone(), id,
-            |at, size| pack_range(&self.index, at, size),
-            |at, size| pack_range(&self.pack, at, size),
+            |at, size| stored_range(&self.index, at, size),
+            |at, size| stored_range(&self.pack, at, size),
             inflate_object, packed_digest,
         )?;
         some((kind as ffi::git_object_t, data))
@@ -507,7 +513,7 @@ impl Database<'_> {
             let path = rustv::rv__pack_path(inventory.catalog.clone(), i);
             inventory.visit(i, path, |pack| {
                 rustv::rv__pack_abbreviation(pack.table.clone(), low, high,
-                    |at, size| pack_range(&pack.index, at, size))
+                    |at, size| stored_range(&pack.index, at, size))
             }).ok_or("unreadable pack index")?
         })
     }
@@ -549,7 +555,7 @@ impl ObjectStore {
         let contains = rustv::rv__pack_match(files.catalog.clone(), |i, path| {
             files.visit(i, path, |pack| {
                 rustv::rv__pack_offset(pack.table.clone(), key.clone(),
-                    |at, size| pack_range(&pack.index, at, size)).map(|_| true)
+                    |at, size| stored_range(&pack.index, at, size)).map(|_| true)
             }).unwrap_or_else(|| some(true))
         });
         contains.is_none()
@@ -568,8 +574,8 @@ impl ObjectStore {
         }, header_prefix);
         let (kind, size) = loose.or_else(|| self.pack_inventory().find(|file| {
             rustv::rv__packed_size(file.table.clone(), key.clone(),
-                |at, size| pack_range(&file.index, at, size),
-                |at, size| pack_range(&file.pack, at, size), header_prefix)
+                |at, size| stored_range(&file.index, at, size),
+                |at, size| stored_range(&file.pack, at, size), header_prefix)
         }))?;
         some((usize::try_from(size).ok()?, kind as ffi::git_object_t))
     }
