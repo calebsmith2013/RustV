@@ -130,6 +130,15 @@ fn _install_body(bytes raw, text oid, int limit, map<bytes,_AttributeValue> valu
     some(buf.join([data[..start],name,data[end..]],b""))
 }
 
+// A symbolic link's blob contains its target verbatim. Do not apply
+// working tree filters to it or treat it as an attribute or module file.
+fn _install_link(bytes key, bytes data) -> bool {
+    if buf.len(data)==0 || buf.len(data)>4095 || buf.contains(data,0) { return false; }
+    let first = if let some(i) = buf.rfind(key,b"/") { i+1 } else { 0 };
+    let name = key[first..];
+    !_index_match(name,b".gitattributes",true) && !_index_match(name,b".gitmodules",true)
+}
+
 // The parent must already contain a tracked path. A sorted lookup avoids
 // building another directory tree or scanning the index for each addition.
 fn _install_parent(bytes key, list<bytes> tracked) -> bool {
@@ -137,7 +146,11 @@ fn _install_parent(bytes key, list<bytes> tracked) -> bool {
     let start = if let some(slash) = buf.rfind(key,b"/") { slash+1 } else { 0 };
     if buf.len(key)-start>255 || _index_match(key[start..],b".gitattributes",true) { return false; }
     if start==0 { return true; }
-    let prefix = key[..start];
+    _install_prefix(key[..start],tracked)
+}
+
+// Look up the first possible descendant in a sorted set of raw paths.
+fn _install_prefix(bytes prefix, list<bytes> tracked) -> bool {
     let mut low = 0;
     let mut high = list_len(tracked);
     while low<high {
@@ -229,7 +242,7 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         room=remaining;
         push(added,file);
     }
-let changes = list_len(added)+map_len(original);
+    let changes = list_len(added)+map_len(original);
     if changes==0 || changes>128 { return none(); }
     // Check for missing parents against the complete old index first.
     // A different file in a directory can replace its last tracked child.

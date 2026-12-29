@@ -8038,7 +8038,7 @@ fn test_git_clone_references() -> result<unit> {
         test.equal(plan.added[0].data,b"raw\r\n");
         test.equal(plan.added[0].mode,0o100755);
         for bad in [_StatusEntry(b"../x",oid,0o100644),_StatusEntry(b".GIT/config",oid,0o100644),
-                    _StatusEntry(b"link",oid,0o120000),_StatusEntry(b"sub",oid,0o160000),tree[0]] {
+                    _StatusEntry(b".gitmodules",oid,0o120000),_StatusEntry(b"sub",oid,0o160000),tree[0]] {
             test.expect(is_none(_clone_checkout([tree[0],bad],cfg,[],|_,_| some(b"content"))),"unsafe tree");
         }
         ok(())
@@ -8749,6 +8749,44 @@ fn test_git_push() -> result<unit> {
                     bytes.join([unpack,confirmed,pkt("ng "+tag+" refused\n"),b"0000"],b"")] {
             test.expect(is_err(_push_report(bad,names)),"unconfirmed backup");
         }
+        ok(())
+    })
+}
+
+fn test_git_clone_links() -> result<unit> {
+    trials(|n| {
+        let name = encoding.bytes("path"+int_text(n));
+        let key = bytes.concat(name,b"/latest");
+        let target = bytes.concat(b"../data/$Id$\n",hex"ff");
+        let oid = text.repeat("45",20);
+        let file = text.repeat("32",20);
+        let link = _StatusEntry(key,oid,0o120000);
+        let regular = _StatusEntry(b"data",file,0o100644);
+        let settings = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
+        let attributes = [b"* ident text eol=crlf\n"];
+        test.expect(_install_link(key,target),"binary target");
+        test.expect(!_install_link(b"tools/.GitModules",target),"module link");
+        test.expect(!_install_link(b".gitattributes",target),"attribute link");
+        for bad in [b"",b"abc\0extra",encoding.bytes(text.repeat("a",4096))] {
+            test.expect(!_install_link(key,bad),"invalid target");
+            test.expect(is_none(_clone_checkout([link],settings,[],|_,_| some(bad))),"invalid link");
+        }
+        let some(plan) = _clone_checkout([link,regular],settings,attributes,|id,_| {
+            if id==oid { some(target) } else { some(b"regular\n") }
+        }) else { return err("link plan"); };
+        test.equal(plan.added[0].data,target);
+        test.equal(plan.added[0].mode,0o120000);
+        test.equal(plan.added[1].data,b"regular\r\n");
+        let child = _StatusEntry(bytes.concat(key,b"/nested"),file,0o100644);
+        test.expect(_install_prefix(bytes.concat(key,b"/"),[b"a",child.path,b"z"]),"link parent");
+        test.expect(!_install_prefix(bytes.concat(key,b"/"),[b"a",key,b"z"]),"unrelated prefix");
+        for entries in [[link,child],[child,link]] {
+            test.expect(is_none(_clone_checkout(entries,settings,[],|_,_| some(b"next"))),"link used as a folder");
+        }
+        let mut config = map<bytes,option<bytes>>();
+        put(config,b"core.symlinks",some(b"false"));
+        let windows = _GitSettings(config,set<bytes>(),[]);
+        test.expect(is_none(_clone_checkout([link],windows,[],|_,_| some(b"next"))),"disabled links");
         ok(())
     })
 }

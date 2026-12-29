@@ -214,6 +214,7 @@ fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> 
                    fn(text,int) -> option<bytes> load) -> option<_InstallPlan> {
     if list_len(entries)>131072 { return none(); }
     let policy = _install_policy(config)?;
+    let mut links = list<bytes>();
     let mut names = set<bytes>();
     let mut files = list<_StatusFile>();
     let mut raw = list<bytes>();
@@ -221,11 +222,15 @@ fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> 
     let mut room = 16777216;
     for entry in entries {
         let key = entry.path;
-        if (entry.mode!=0o100644 && entry.mode!=0o100755) || buf.len(key)>4095 ||
+        if (entry.mode!=0o100644 && entry.mode!=0o100755 && entry.mode!=0o120000) || buf.len(key)>4095 ||
            !_status_path(key) || !set_insert(names,key) { return none(); }
         let data = load(entry.oid,room)?;
         if buf.len(data)>room { return none(); }
         room-=buf.len(data);
+        if entry.mode==0o120000 {
+            if !_install_link(key,data) { return none(); }
+            push(links,key);
+        }
         if key==b".gitattributes" || buf.ends_with(key,b"/.gitattributes") {
             if buf.len(data)>2097152 { return none(); }
             put(attrs,entry.oid,data);
@@ -233,13 +238,23 @@ fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> 
         }
         push(raw,data);
     }
+    // Check all names before creating the first directory. A link is
+    // always a leaf, even when its tree was visited before a sibling.
+    if list_len(links)>0 {
+        if !_status_policy(config)?.symlinks { return none(); }
+        let paths = set_values(names);
+        for key in links {
+            if _install_prefix(buf.concat(key,b"/"),paths) { return none(); }
+        }
+    }
     let table = _attribute_table(files,[],defaults,b"",false,|oid| { map_get(attrs,oid) })?;
     let mut added = list<_InstallFile>();
     for i in 0..list_len(entries) {
         let item = entries[i];
         let ok(oid) = _ref_oid(item.oid) else { return none(); };
         let limit = room+buf.len(raw[i]);
-        let body = _install_body(raw[i],item.oid,limit,_path_attributes(table,item.path),policy)?;
+        let body = if item.mode==0o120000 { raw[i] }
+            else { _install_body(raw[i],item.oid,limit,_path_attributes(table,item.path),policy)? };
         if buf.len(body)>buf.len(raw[i]) { room=limit-buf.len(body); }
         push(added,_InstallFile(item.path,oid,item.mode,body));
     }

@@ -64,6 +64,11 @@ def exercise(app, work):
     executable.write_bytes(b"committed\n")
     executable.chmod(0o755)
     git(empty, "add", "nested/run")
+    if sys.platform.startswith("linux"):
+        (empty / "current").symlink_to("nested/run")
+        os.symlink(b"../missing-\xff", os.fsencode(empty / "nested/missing"))
+        (empty / ".gitattributes").write_text("current ident text eol=crlf\n")
+        git(empty, "add", "current", "nested/missing", ".gitattributes")
     original = commit(empty, "first")
     git(empty, "branch", "other", original)
     git(empty, "tag", "-a", "-m", "release", "v0", original)
@@ -83,6 +88,9 @@ def exercise(app, work):
         assert git(copy, "rev-parse", "refs/tags/v0") == annotated
         assert git(copy, "rev-parse", "@{upstream}") == tip
         assert (copy / "nested/run").read_bytes() == b"committed\n"
+        if sys.platform.startswith("linux"):
+            assert os.readlink(copy / "current") == "nested/run"
+            assert os.readlink(os.fsencode(copy / "nested/missing")) == b"../missing-\xff"
         if os.name != "nt" and git(empty, "config", "core.filemode") == "true":
             assert (copy / "nested/run").stat().st_mode & 0o100
         assert not git(copy, "status", "--porcelain")
@@ -104,6 +112,9 @@ def exercise(app, work):
     assert git(copied, "rev-parse", "refs/tags/v0") == annotated
     assert git(copied, "rev-parse", "refs/remotes/origin/other") == original
     assert (copied / "nested/run").read_bytes() == b"committed\n"
+    if sys.platform.startswith("linux"):
+        assert os.readlink(copied / "current") == "nested/run"
+        assert os.readlink(os.fsencode(copied / "nested/missing")) == b"../missing-\xff"
     assert not git(copied, "status", "--porcelain")
     database = copied / ".git/objects"
     indexes = list((database / "pack").glob("*.idx"))
