@@ -802,8 +802,11 @@ For upgrades, `_sql_plan` in `core/database/sqlite_policy.rv` checks
 consecutive unsigned versions and the total statement count before
 opening the file. `_sql_transaction` checks both header fields under
 `BEGIN IMMEDIATE` and sets the new version between the body and commit.
-Each `write` call shares a byte allowance and a starting SQLite change
-counter with earlier versions. In the upgrade schema phase, allow index
+`_sql_versions` passes the remaining byte allowance and the original
+SQLite change counter to each step. `_sql_batch` selects the schema phase
+only for steps with definitions. Keep the separate per-step starting counter
+in `stdlib/packages/sqlite_store/lib.rv` for receipts. Check rollback with
+`test_mixed_migration_receipts` in `tests/programs/packages/sqlite_migrations.rv`. In the upgrade schema phase, allow index
 column reads and reject `CREATE TABLE … AS SELECT`. Data copies belong in
 row-counted writes. Return per-step effects only after commit.
 Keep deferred constraint failures inside this boundary. Run

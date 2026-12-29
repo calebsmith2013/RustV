@@ -138,6 +138,32 @@ fn _sql_plan(int app, int version, int count, fn(int) -> _SqlMigration describe)
     ok(version+count)
 }
 
+struct _SqlBatch(int start, int remaining, option<_SqlMode> schema);
+struct _SqlProgress<T>(T receipt, int remaining);
+
+// The first change counter is shared across every version. Do not
+// enter a schema authorizer for steps that only modify rows.
+fn _sql_batch(int start, int remaining, bool upgrade, int definitions) -> _SqlBatch {
+    let mode = if upgrade { _SqlMode::Upgrade } else { _SqlMode::Schema };
+    let schema = if definitions==0 { none() } else { some(mode) };
+    _SqlBatch(start,remaining,schema)
+}
+
+// Apply the prevalidated versions in order inside one write lock.
+// Each receipt becomes visible only if the whole transaction commits.
+fn _sql_versions<T>(int count, int start, fn(int) -> int definitions,
+                    mut fn(int,_SqlBatch) -> result<_SqlProgress<T>> apply) -> result<list<T>> {
+    let mut receipts = list<T>();
+    let mut remaining = _sql_limit();
+    for i in 0..count {
+        let step = _sql_batch(start,remaining,true,definitions(i));
+        let progress = apply(i,step)?;
+        remaining=progress.remaining;
+        push(receipts,progress.receipt);
+    }
+    ok(receipts)
+}
+
 struct _SqlHeader(int application_id, int user_version);
 enum _SqlOperation { Control(text), Header(text), Set(text,int), Body }
 

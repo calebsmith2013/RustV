@@ -218,6 +218,42 @@ fn test_sqlite_record_budget() -> result<unit> {
     })
 }
 
+fn test_sqlite_version_steps() -> result<unit> {
+    trials(|n| {
+        let count = 1+n%12;
+        let cost = 1+n%23;
+        let limit = _sql_limit();
+        let initial = _sql_batch(n,limit,false,1);
+        test.equal(initial.start,n);
+        test.equal(initial.remaining,limit);
+        test.equal(initial.schema,some(_SqlMode::Schema));
+        test.equal(_sql_batch(n,limit,false,0).schema,none::<_SqlMode>());
+        let definitions = |i| i%2;
+        let mut expected = 0;
+        let completed = _sql_versions(count,n,definitions,|i,step| {
+            test.equal(i,expected);
+            test.equal(step.start,n);
+            test.equal(step.remaining,limit-cost*i);
+            let mode = if i%2==0 { none() } else { some(_SqlMode::Upgrade) };
+            test.equal(step.schema,mode);
+            expected+=1;
+            ok(_SqlProgress(i+1,step.remaining-cost))
+        })?;
+        test.equal(expected,count);
+        test.equal(completed,[for i in 0..count { i+1 }]);
+        let stop = (n/12)%count;
+        let mut visits = 0;
+        let failure = _sql_versions(count,n,definitions,|i,step| {
+            visits+=1;
+            if i==stop { return err("rollback"); }
+            ok(_SqlProgress(i,0))
+        });
+        test.equal(failure,err("rollback"));
+        test.equal(visits,stop+1);
+        ok(())
+    })
+}
+
 fn test_sqlite_page() -> result<unit> {
     trials(|n| {
         let rows = n%6;

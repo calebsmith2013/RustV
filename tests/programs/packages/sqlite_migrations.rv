@@ -40,6 +40,26 @@ fn test_schema_authority() -> result<unit> {
     verify_state(file,2,1)
 }
 
+// An insert failure must discard an earlier row and index. Reusing the
+// same definitions on retry also checks that the index was rolled back.
+fn test_mixed_migration_receipts() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path,"mixed.db");
+    let table = "CREATE TABLE tasks(id INTEGER PRIMARY KEY)";
+    let _ = await_rust(sqlite_store.create(file,94,4,[table],[]))?;
+    let first = sqlite_store.migration(5,[],[sqlite_store.change("INSERT INTO tasks VALUES(1)",[],1)]);
+    let index = sqlite_store.migration(6,["CREATE UNIQUE INDEX by_id ON tasks(id)"],[]);
+    let duplicate = sqlite_store.migration(7,[],[sqlite_store.change("INSERT INTO tasks VALUES(1)",[],1)]);
+    let refused = await_rust(sqlite_store.migrate(file,94,4,[first,index,duplicate]));
+    test.expect(is_err(refused),"accepted duplicate");
+    verify_state(file,4,0)?;
+    let last = sqlite_store.migration(7,[],[sqlite_store.change("INSERT INTO tasks VALUES(2),(3)",[],2)]);
+    let receipts = await_rust(sqlite_store.migrate(file,94,4,[first,index,last]))?;
+    test.equal([for receipt in receipts { receipt.total_changes }],[1,0,2]);
+    test.equal([for receipt in receipts { receipt.changes }],[[1],[],[2]]);
+    verify_state(file,7,3)
+}
+
 // A deferred foreign key is checked at COMMIT, after the version write.
 // Verify that both the header and rows revert on that failure.
 fn test_deferred_commit() -> result<unit> {

@@ -65,29 +65,24 @@ fn commit(
 ) -> StoreResult<Receipt> {
     let mode = if is_some(schema) { Mode::v_Schema } else { Mode::v_Write };
     let (_, _, receipt) = binding::transaction(db, mode, app, version, none(), move |db| {
-        let mut budget = Budget { remaining: policy::rv__sql_limit(), start: db.total_changes(), schema: Mode::v_Schema };
-        write(db, schema, changes, &mut budget)
+        let schema = schema.as_ref().map_or(&[][..], |items| items.as_slice());
+        let batch = policy::rv__sql_batch(db.total_changes(), policy::rv__sql_limit(), false, len(schema) as int);
+        ok(write(db, schema, changes.as_slice(), batch)?.p_receipt)
     })?;
     ok(receipt)
 }
 
-// All steps spend one input and row budget. The connection's total
-// includes cascades, even when the direct statement count is small.
-struct Budget { int remaining, int start, Mode schema }
-
 // Install the per-phase authorizer while the transaction owns the lock.
 fn write(
-    &mut Connection db, option<RvList<text>> schema, RvList<Change> changes, &mut Budget ledger,
-) -> StoreResult<Receipt> {
-    let mut remaining = ledger.remaining;
-    if let some(schema) = schema {
+    &mut Connection db, &[text] schema, &[Change] changes, policy::rv__SqlBatch batch,
+) -> result<policy::rv__SqlProgress<Receipt>, text> {
+    let mut remaining = batch.p_remaining;
+    if let some(mode) = batch.p_schema {
         let created = Arc::new(AtomicBool::new(false));
         let check = Arc::clone(&created);
-        let mode = ledger.schema;
         db.authorize(move |ctx| {
             binding::authorize(ctx, mode, some(&check))
         })?;
-        let schema = schema.as_slice();
         remaining = policy::rv__sql_schema(
             len(schema) as int,
             remaining,
@@ -107,7 +102,6 @@ fn write(
         binding::authorize(ctx, Mode::v_Write, none())
     })?;
     let start = db.total_changes();
-    let changes = changes.as_slice();
     let receipt = policy::rv__sql_write(
         len(changes) as int,
         remaining,
@@ -131,14 +125,13 @@ fn write(
             ok(policy::rv__SqlUpdate {
                 p_remaining: left,
                 p_affected: count,
-                p_total: db.total_changes() - ledger.start,
+                p_total: db.total_changes() - batch.p_start,
                 p_id: db.last_insert_rowid(),
             })
         },
     )?;
     db.clear()?;
-    ledger.remaining = receipt.p_remaining;
-    ok(Receipt {
+    let result = Receipt {
         p_changes: RvList::new(receipt.p_counts.into_vec()),
         p_last_insert_ids: RvList::new(
             receipt
@@ -149,7 +142,8 @@ fn write(
                 .collect(),
         ),
         p_total_changes: db.total_changes() - start,
-    })
+    };
+    ok(policy::rv__SqlProgress { p_receipt: result, p_remaining: receipt.p_remaining })
 }
 
 // Canonicalize only the parent, leaving the final component subject to NOFOLLOW.
@@ -241,14 +235,15 @@ fn upgrade(
     let db = connect(&destination(&path)?)?;
     let (_, _, receipts) = binding::transaction(
         db, Mode::v_Write, u32::try_from(app)?, u32::try_from(version)?, some(target), move |db| {
-            let mut budget = Budget { remaining: policy::rv__sql_limit(), start: db.total_changes(), schema: Mode::v_Upgrade };
-            let mut out = Vec::with_capacity(len(steps));
-            for Migration(_, schema, changes) in steps.into_vec() {
-                let schema = if len(schema)==0 { none() } else { some(schema) };
-                let receipt = write(db, schema, changes, &mut budget)?;
-                push(out, receipt);
-            }
-            ok(RvList::new(out))
+            let steps = steps.as_slice();
+            let receipts = policy::rv__sql_versions(
+                len(steps) as int, db.total_changes(), |i| len(steps[i as usize].1) as int,
+                |i, batch| {
+                    let Migration(_, schema, changes) = &steps[i as usize];
+                    write(db, schema.as_slice(), changes.as_slice(), batch)
+                },
+            )?;
+            ok(RvList::new(receipts.into_vec()))
         },
     )?;
     ok(receipts)
