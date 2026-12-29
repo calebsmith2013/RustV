@@ -353,6 +353,8 @@ fn manifest_path(text name) -> bool {
     for c in text.codepoints(name) {
         if c < 32 || c == 92 || c == 127 { return false; }
     }
+    if name == "tests/contracts/android/Build.java" ||
+       name == "tests/contracts/android/X509TrustManagerExtensions.java" { return true; }
     if name == "bootstrap/native_builder.rs" { return true; }
     if list_len(parts) == 3 && parts[0] == "tools" && parts[1] == "native" {
         return text.ends_with(name,".rv");
@@ -423,7 +425,7 @@ fn valid_platform(PlatformKit kit, int stage, list<text> edges, bool android) ->
     for client in [true,false] {
         let names = if client { kit.client } else { kit.support };
         let files = if android {
-            if client { ["android/android.rv","android/jni.rv","android/frame.rv"] }
+            if client { ["android/android.rv","android/jni.rv","android/frame.rv","android/trust.rv"] }
             else { ["android/jvm_checks.rv","android/android.rv","android/jni.rv"] }
         } else if client {
             // Saved Windows reports can predate the shared HTTP directory.

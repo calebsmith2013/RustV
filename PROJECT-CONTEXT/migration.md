@@ -384,7 +384,7 @@ When moving an exported runtime call, update the shared media inventory in
   and directories, tracks file identities and deduplicates the DER records.
   `stdlib/modules/net/tls_client.rv` supplies native paths and Rustls PEM
   decoding. Never mix local overrides with default or embedded roots.
-  Android still uses the platform verifier crate. Check
+  Check
   `python3 tools/contracts.py stdlib.tls_io --stage 2` and the installed
   component with `tests/sdk/http_component.py`. The offline graph checks
   in `tests/sdk/vendor_sources.py` cover Linux, BSD and the native backends.
@@ -404,6 +404,13 @@ When moving an exported runtime call, update the shared media inventory in
   ownership on early returns, the FILETIME and the independent status
   fields. `tests/sdk/http_component.py` checks rejection of a local issuer
   when OpenSSL can generate the fixture.
+- Android HTTPS keeps [chain policy](../core/http/trust_peer.rv) in RustV.
+  [trust.rv](../stdlib/android/trust.rv) passes DER to the default
+  X509TrustManager through a bounded JNI frame and Android's per-host
+  extension. Rustls checks names and signatures. The host registers its VM
+  during JNI_OnLoad. Detach only workers attached by the adapter. Run
+  `make check-android-http-contracts` for the JVM checks and test a real
+  application's configuration on Android separately.
 - `core/net/tls_io.rv` orders handshake traffic, reads, writes, flushes and shutdown. A reader polls writes only for a best-effort fatal alert. A reader must leave the write waker alone on a split stream. `stdlib/modules/net/tls_client.rv` connects the socket to [rustls](https://docs.rs/rustls/latest/rustls/client/struct.ClientConnection.html). It keeps HTTPS platform trust separate from the bundled roots for WSS. Flush after each complete request or frame, including on a reused connection. Run `python3 tools/contracts.py stdlib.tls_io` and `python3 tests/library/tls_client.py`.
 
 - `core/net/net_socket.rv` controls both WebSocket handshakes, outgoing writes and the shared lifetime on error or close. `core/net/websocket_upgrade.rv` handles headers and `core/net/websocket_frame.rv` chooses how to assemble fragments, reply to control frames and deliver messages. Keep partial headers and incomplete control replies on the socket when a receive times out. `tools/docs_api.py` reads the private codec’s `Decoded` fields as `net.Message` to match the read-only adapter alias. Verify the field list with `python3 tools/standard_signatures.py`. `outgoing` requests a fresh key only for clients. `apply_mask` operates on a single complete frame even in a coalesced read. `dispatch` takes the joined bytes only on the last fragment and validates a close before preparing its reply. The native adapter handles entropy, buffering, deadlines and socket I/O. Keep `python3 tests/library/net.py` passing for both roles.

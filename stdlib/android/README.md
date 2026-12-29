@@ -31,6 +31,31 @@ The caller's timeout includes time spent in that queue. A request may
 have reached its destination before a timeout. Decide whether a write is
 safe to retry at the application level.
 
+## Full SDK HTTPS
+
+The full SDK's `http` module has a [separate trust adapter](trust.rv).
+In the native host's existing `JNI_OnLoad`, register the process JavaVM
+once with the SDK before starting any HTTP workers. Use Android API 17
+or later. The SDK no longer needs the verifier AAR or its initializer.
+
+`ok` below is the registration result for your host's error handling.
+The call is unsafe because the SDK relies on a live, process-wide JavaVM.
+Use the pointer passed to `JNI_OnLoad`, never a thread's `JNIEnv`.
+
+```rust
+let ok = unsafe { rustv_modules::http::install_android_vm(vm.cast()) };
+```
+
+Registration is idempotent for that VM. If registration fails, return
+`JNI_ERR` from the host's initializer. Without the VM, HTTPS requests
+fail when checking the peer. No Activity, application reference or
+thread-local environment needs to outlive a request.
+
+The [platform extension](https://developer.android.com/reference/android/net/http/X509TrustManagerExtensions)
+checks the chain under the application's network security configuration.
+On API 36 and later, the SDK also supplies stapled OCSP data when present.
+Rustls checks the certificate name and the TLS handshake signatures.
+
 ## Files and tests
 
 - [android.rv](android.rv) sets transport policy and checks the reply's

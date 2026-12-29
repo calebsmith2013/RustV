@@ -287,3 +287,24 @@ fn test_https_windows_chain_status() -> result<unit> {
         ok(())
     })
 }
+
+// Check both sides of the Android API boundaries with and without OCSP.
+fn test_https_android_chain_policy() -> result<unit> {
+    trials(|n| {
+        test.equal(_trust_android_auth(true,false),"ECDHE_RSA");
+        test.equal(_trust_android_auth(false,true),"ECDHE_ECDSA");
+        test.equal(_trust_android_auth(false,false),"UNKNOWN");
+        for unsupported in [0,16,n%17] {
+            test.equal(is_err(_trust_android(unsupported,true)),true);
+        }
+        for basic in [17,35,17+n%19] {
+            test.equal(_trust_android(basic,false)?,false);
+            test.equal(_trust_android(basic,true)?,false);
+        }
+        for current in [36,36+n%1000] {
+            test.equal(_trust_android(current,false)?,false);
+            test.equal(_trust_android(current,true)?,true);
+        }
+        ok(())
+    })
+}

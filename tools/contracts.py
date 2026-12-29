@@ -407,6 +407,8 @@ def snapshot_files(root):
     # Edits to its transform must invalidate reports made with older code.
     yield root / "bootstrap/native_builder.rs"
     yield from (root / "tests/contracts").rglob("*.rv")
+    for name in contract_winhttp.ANDROID_JAVA:
+        yield root / name
     yield root / "stdlib/modules/bindings.list"
 
 

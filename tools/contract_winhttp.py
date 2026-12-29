@@ -22,18 +22,22 @@ SUPPORT = ("checks.rv", "example.rv", "build.rv")
 SHARED = frozenset(("lib.rv", "build.rv", "checks.rv"))
 ANDROID_CLIENT = ("android.rv", "jni.rv", "frame.rv")
 ANDROID_SUPPORT = ("jvm_checks.rv",)
+ANDROID_TRUST = ("trust.rv",)
+ANDROID_POLICY = "core/http/trust_peer.rv"
+ANDROID_TEST = "tests/contracts/android_trust.rv"
+ANDROID_JAVA = ("tests/contracts/android/Build.java", "tests/contracts/android/X509TrustManagerExtensions.java")
 # These fixed tests live beside private definitions to test layout and framing.
 ANDROID_TESTS = {"stdlib/android/android.rv/check_response_fields", "stdlib/android/jni.rv/abi_layout"}
 
 
 def source_path(file):
-    if file in ANDROID_CLIENT + ANDROID_SUPPORT:
+    if file in ANDROID_CLIENT + ANDROID_SUPPORT + ANDROID_TRUST:
         return "stdlib/android/" + file
     return "stdlib/" + ("platform_http/" if file in SHARED else "windows/") + file
 
 
 SOURCES = frozenset(map(source_path, CLIENT + SUPPORT))
-ANDROID_SOURCES = frozenset(map(source_path, ANDROID_CLIENT + ANDROID_SUPPORT))
+ANDROID_SOURCES = frozenset(map(source_path, ANDROID_CLIENT + ANDROID_SUPPORT + ANDROID_TRUST))
 TRIALS = "tests/contracts/winhttp_trials.rv"
 SIMULATION = "tests/contracts/winhttp_simulation.rv"
 BACKEND = "tests/contracts/winhttp_backend.rv"
@@ -48,7 +52,7 @@ def functions(root, files):
 
 def fingerprint(root=ROOT):
     files = lantern_package.platform_http_inputs(root)
-    for path in (TRIALS, SIMULATION, BACKEND):
+    for path in (TRIALS, SIMULATION, BACKEND, source_path("trust.rv"), ANDROID_POLICY, ANDROID_TEST, *ANDROID_JAVA):
         files[path] = root / path
     digest = hashlib.sha256()
     for name, path in sorted(files.items()):
@@ -182,6 +186,50 @@ def host_jvm(env):
     return lib
 
 
+def android_trust(root, work, driver, backend, jvm, inputs, lower, run):
+    """Exercise the full SDK authority separately from the SDL source kit."""
+    source = root / "stdlib/android/trust.rv"
+    (work / "android_trust.rs").write_text(marked(source, lower(source)), encoding="utf-8")
+    # The shared frame is already measured inside the relocated client.
+    (work / "android_frame.rs").write_bytes(lower(root / "stdlib/android/frame.rv"))
+    (work / "trust.rs").write_bytes(lower(root / ANDROID_TEST))
+    run(driver, "emit-sync", root / ANDROID_POLICY, "-o", "plan.rs")
+    run(backend, "--edition=2024", "-Dwarnings", "-Coverflow-checks=yes", "-L", jvm,
+        "trust.rs", "-o", "trust")
+    run(jvm.parents[1] / "bin/javac", "-d", work, *(root / path for path in ANDROID_JAVA))
+    # All certificates and the Java trust store live in this temporary directory.
+    run("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+        "-subj", "/CN=RustV Test", "-addext", "basicConstraints=critical,CA:TRUE",
+        "-addext", "keyUsage=critical,keyCertSign,cRLSign", "-keyout", "ca.key", "-out", "ca.pem")
+    run("openssl", "x509", "-in", "ca.pem", "-outform", "DER", "-out", "ca.der")
+    run(jvm.parents[1] / "bin/keytool", "-importcert", "-noprompt", "-storetype", "PKCS12",
+        "-storepass", "changeit", "-keystore", "authority.p12", "-file", "ca.der")
+    for name, purpose in (("leaf", "serverAuth"), ("client", "clientAuth"),
+                          ("wrong", "serverAuth"), ("rsa", "serverAuth")):
+        key = ["rsa:2048"] if name == "rsa" else ["ec", "-pkeyopt", "ec_paramgen_curve:prime256v1"]
+        run("openssl", "req", "-new", "-newkey", *key,
+            "-nodes", "-subj", "/CN=localhost", "-keyout", name + ".key", "-out", name + ".csr")
+        (work / "profile").write_text(
+            "basicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature\n"
+            f"extendedKeyUsage={purpose}\nsubjectAltName=IP:127.0.0.1\n", encoding="ascii")
+        issuer = (["-signkey", "wrong.key"] if name == "wrong" else
+                  ["-CA", "ca.pem", "-CAkey", "ca.key", "-CAcreateserial"])
+        run("openssl", "x509", "-req", "-in", name + ".csr", *issuer, "-days", "1",
+            "-extfile", "profile", "-outform", "DER", "-out", name + ".der")
+    hits, first = set(), {}
+    for level in ("16", "17", "36"):
+        result = run(work / "trust", level)
+        if any(marker in result.stdout + result.stderr for marker in
+               (b"WARNING in native method", b"JNI local refs", b"FATAL ERROR in native method")):
+            raise ValueError("checked Android trust JNI call raised a warning")
+        if level != "16":
+            observed, initial = events(result.stderr, inputs)
+            hits.update(observed)
+            for key, value in initial.items():
+                first.setdefault(key, value)
+    return hits, first
+
+
 def execute(args, work, inputs, root):
     driver = ROOT / "build" / f"rustv{args.stage}"
     backend = shutil.which(args.backend)
@@ -223,7 +271,8 @@ def execute(args, work, inputs, root):
         run(backend, "--edition=2024", "-Dwarnings", "-Funsafe-code", "backend.rs", "-o", compiler)
         target = ("-Funsafe-code",)
     if jvm:
-        target = ("--cfg", "rustv_test_jni", "-L", host_jvm(env))
+        vm = host_jvm(env)
+        target = ("--cfg", "rustv_test_jni", "-L", vm)
     built = run(builder, driver, compiler, kit, output, *(["--test-jvm"] if jvm else []))
     hits = events(built.stderr)[0]
     if jvm:
@@ -265,6 +314,10 @@ def execute(args, work, inputs, root):
     sampled = run(*runner, work / "checks.exe", "--nocapture", "--exact", CASE)
     tested, first = events(sampled.stderr, inputs)
     hits.update(tested)
+    if jvm:
+        trusted, initial = android_trust(root, work, driver, backend, vm, inputs, lower, run)
+        hits.update(trusted)
+        first.update(initial)
     if before != fingerprint(root):
         raise ValueError("HTTP client sources changed during the checks")
     return dict(mode=mode, stage=args.stage, source_id=before, hits=sorted(hits), first_inputs=first)
@@ -272,7 +325,7 @@ def execute(args, work, inputs, root):
 
 def catalog(root, android=False):
     if android:
-        names = functions(root, ANDROID_CLIENT)
+        names = functions(root, ANDROID_CLIENT + ANDROID_TRUST)
         if not ANDROID_TESTS <= names:
             raise ValueError("Android fixed test inventory changed")
         return dict(source_id=fingerprint(root), client=sorted(names - ANDROID_TESTS),

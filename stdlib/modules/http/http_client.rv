@@ -39,6 +39,8 @@ mod connection {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/host_http_connection.rs"));
 }
 use connection::{Incoming, Pool};
+#[cfg(all(target_os = "android",not(any(rustv_command_sdk,rustv_service_sdk))))]
+pub use connection::install_android_vm;
 
 #[allow(unused, nonstandard_style)]
 mod requests {

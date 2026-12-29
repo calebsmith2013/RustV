@@ -752,6 +752,11 @@ python3 tools/contract_winhttp.py --mode jvm --stage 2 --report build/contracts/
 
 If `javac` is outside your search path, set `JAVA_HOME` to a Linux JDK.
 The runner loads `lib/server/libjvm.so` and enables checked JNI calls.
+The full SDK [trust adapter](../stdlib/android/trust.rv) also needs
+OpenSSL and the JDK tools `javac` and `keytool`. The runner creates a
+temporary trust store and exercises both Android overloads against a
+real Java trust manager. The Android API classes are host fixtures.
+Check the application on a device for network security configuration.
 Use `--android-http-report build/contracts/android.json` to attach a
 previous run. The first input for each client function has a replay
 button. Use an Android emulator or device to check SDL thread attachment,

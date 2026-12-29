@@ -19,6 +19,11 @@ certificates. The client asks Security.framework on macOS and Crypt32 on
 Windows to check server names and chains using system trust settings.
 A PEM environment variable cannot override those settings.
 
+On Android, register the host's JavaVM before the first full SDK HTTPS
+request. The [Android setup](../../stdlib/android/README.md#full-sdk-https)
+uses the application's trust manager and an independent DNS or IP check.
+The separate SDL JSON client keeps its existing initialization.
+
 On Linux and BSD you can set `SSL_CERT_FILE` to a PEM bundle,
 `SSL_CERT_DIR` to a colon-separated list of trusted directories, or both.
 The client reads each directory's regular files, following symlinks without

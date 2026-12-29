@@ -47,3 +47,18 @@ fn _trust_status(bool completed, int status) -> result<unit> {
         _ { err("system rejected the HTTPS server certificate") }
     }
 }
+
+// Android added per-host chain checks in API 17 and the overload that
+// carries a stapled OCSP response in API 36. Never retry a rejected chain
+// through a less restrictive call.
+fn _trust_android(int api, bool stapled) -> result<bool> {
+    if api < 17 { return err("Android HTTPS requires API level 17 or later"); }
+    ok(api >= 36 && stapled)
+}
+
+// The TLS provider authenticates ephemeral key exchange with signatures.
+// Trust managers use these case-sensitive names to check digitalSignature.
+// TLS 1.3 can also authenticate with keys outside the TLS 1.2 families.
+fn _trust_android_auth(bool rsa, bool ec) -> text {
+    if rsa { "ECDHE_RSA" } else if ec { "ECDHE_ECDSA" } else { "UNKNOWN" }
+}

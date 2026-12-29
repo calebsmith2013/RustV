@@ -22,6 +22,10 @@ impl ServerCertVerifier for Verifier {
         let evidence = rv__trust_peer(name.to_str().into_owned(), Arc::from(end.as_ref()),
             RvList::new(chain.iter().map(|cert| Arc::from(cert.as_ref())).collect()),
             Arc::from(status), now.as_secs()).map_err(Error::General)?;
+        // The Android trust extension selects domain policy. Rustls
+        // must also match the leaf's SAN to the DNS name or IP address.
+        #[cfg(target_os = "android")]
+        rustls::client::verify_server_name(&rustls::server::ParsedCertificate::try_from(end)?,name)?;
         super::authority::evaluate(&evidence).map_err(Error::General)?;
         ok(ServerCertVerified::assertion())
     }

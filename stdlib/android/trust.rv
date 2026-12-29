@@ -1,0 +1,237 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// A native Android host supplies its process JavaVM. Resolve only public
+// platform classes. No activity, ClassLoader or JNIEnv is cached.
+use super::policy::{rv__TrustPeer as Peer, rv__trust_android, rv__trust_android_auth};
+use std::sync::OnceLock;
+
+pub(super) enum Error { Unavailable, Invalid, Transport }
+include!("android_frame.rs");
+
+type Machine = *mut *const Invocation;
+static MACHINE: OnceLock<usize> = OnceLock::new();
+
+#[repr(C)]
+struct Invocation {
+    [*const c_void; 4] _before_attach,
+    unsafe extern "system" fn(Machine, *mut Raw, Raw) -> i32 attach,
+    unsafe extern "system" fn(Machine) -> i32 detach,
+    unsafe extern "system" fn(Machine, *mut Raw, i32) -> i32 environment,
+}
+
+/// Register the process JavaVM once, normally from JNI_OnLoad.
+/// # Safety
+/// Supply the live JavaVM pointer provided by Android. It must remain
+/// valid through all SDK calls. A local JNIEnv cannot be used here.
+pub unsafe fn install_android_vm(*mut c_void vm) -> bool {
+    if vm.is_null() { return false; }
+    let address = vm.expose_provenance();
+    *MACHINE.get_or_init(|| address) == address
+}
+
+struct Environment {
+    Machine vm,
+    Raw handle,
+    bool attached,
+}
+
+impl Environment {
+    // GetEnv distinguishes an existing Java thread from a native worker.
+    // Only an unattached thread can acquire a detach obligation here.
+    fn current() -> Answer<Self> {
+        let Some(&address) = MACHINE.get() else { return err(Error::Unavailable); };
+        let vm: Machine = std::ptr::with_exposed_provenance_mut(address);
+        let mut env = Self { vm, handle: null_mut(), attached: false };
+        let table = unsafe { &**vm };
+        match unsafe { (table.environment)(vm,&mut env.handle,0x00010006) } {
+            0 => {}
+            -2 => {
+                if unsafe { (table.attach)(vm,&mut env.handle,null_mut()) } != 0 {
+                    return err(Error::Unavailable);
+                }
+                env.attached = true;
+            }
+            _ => return err(Error::Unavailable),
+        }
+        let current = env.handle.cast::<*const Functions>();
+        if current.is_null() || unsafe { (*current).is_null() || ((**current).pending)(current) != 0 } {
+            return err(Error::Unavailable);
+        }
+        ok(env)
+    }
+}
+
+impl Drop for Environment {
+    // The nested local reference frames are gone before the worker detaches.
+    fn drop(&mut self) {
+        if self.attached { unsafe { ((**self.vm).detach)(self.vm) }; }
+    }
+}
+
+impl Frame {
+    // Static lookups use public descriptors from the platform API.
+    fn factory(&self, Raw class, &CStr name, &CStr signature, &[Arg] args) -> Answer<Raw> {
+        let f = self.api();
+        let method = self.required(unsafe { (f.static_method)(self.env,class,name.as_ptr(),signature.as_ptr()) })?;
+        self.required(unsafe { (f.call_static_object)(self.env,class,method,args.as_ptr()) })
+    }
+
+    // Construct an object in the current reference frame.
+    fn create(&self, &CStr name, &CStr signature, &[Arg] args) -> Answer<Raw> {
+        let class = self.find(name)?;
+        let init = self.method(class,c"<init>",signature)?;
+        self.required(unsafe { (self.api().construct)(self.env,class,init,args.as_ptr()) })
+    }
+
+    // Read SDK_INT from the running platform, independent of the build target.
+    fn level(&self) -> Answer<int> {
+        let version = self.find(c"android/os/Build$VERSION")?;
+        let f = self.api();
+        let field = self.required(unsafe {
+            (f.static_field)(self.env,version,c"SDK_INT".as_ptr(),c"I".as_ptr())
+        })?;
+        let level = unsafe { (f.static_int)(self.env,version,field) };
+        self.check()?;
+        u64::try_from(level).map_err(|_| Error::Invalid)
+    }
+
+    // Keep binary certificates and status responses out of modified UTF-8.
+    fn binary(&self, &[u8] value) -> Answer<Raw> {
+        let count = i32::try_from(value.len()).map_err(|_| Error::Invalid)?;
+        let array = self.required(unsafe { (self.api().new_bytes)(self.env,count) })?;
+        unsafe { (self.api().set_bytes)(self.env,array,0,count,value.as_ptr().cast()) };
+        self.check()?;
+        ok(array)
+    }
+
+    // Test interface membership before treating a Java object as that type.
+    fn instance(&self, Raw item, Raw class) -> Answer<bool> {
+        if item.is_null() { return ok(false); }
+        let valid = unsafe { (self.api().instance)(self.env,item,class) };
+        self.check()?;
+        ok(valid != 0)
+    }
+
+    // Android's default factory consults the app's network security config.
+    // Passing a null KeyStore selects the platform's own trust anchors.
+    fn manager(&self) -> Answer<Raw> {
+        let class = self.find(c"javax/net/ssl/TrustManagerFactory")?;
+        let name = self.factory(class,c"getDefaultAlgorithm",c"()Ljava/lang/String;",&[])?;
+        let factory = self.factory(class,c"getInstance",c"(Ljava/lang/String;)Ljavax/net/ssl/TrustManagerFactory;",
+            &[Arg { object: name }])?;
+        self.void(factory,c"init",c"(Ljava/security/KeyStore;)V",&[Arg { object: null_mut() }])?;
+        let choices = self.required(self.object(factory,c"getTrustManagers",c"()[Ljavax/net/ssl/TrustManager;",&[])?)?;
+        let expected = self.find(c"javax/net/ssl/X509TrustManager")?;
+        let count = unsafe { (self.api().array_length)(self.env,choices) };
+        self.check()?;
+        let mut selected: Raw = null_mut();
+        for index in 0..count {
+            let choice = self.required(unsafe { (self.api().get_object)(self.env,choices,index) })?;
+            if self.instance(choice,expected)? {
+                if !selected.is_null() { return err(Error::Transport); }
+                selected = choice;
+            } else {
+                unsafe { (self.api().delete_local)(self.env,choice) };
+            }
+        }
+        self.create(c"android/net/http/X509TrustManagerExtensions",c"(Ljavax/net/ssl/X509TrustManager;)V",
+            &[Arg { object: self.required(selected)? }])
+    }
+
+    // Reject partial or non-DER decodes. The trust manager and Rustls
+    // must check exactly the same certificate bytes from this handshake.
+    fn certificate(&self, Raw factory, Raw expected, &[u8] data) -> Answer<Raw> {
+        let input = self.create(c"java/io/ByteArrayInputStream",c"([B)V",&[Arg { object: self.binary(data)? }])?;
+        let cert = self.required(self.object(factory,c"generateCertificate",
+            c"(Ljava/io/InputStream;)Ljava/security/cert/Certificate;",&[Arg { object: input }])?)?;
+        if !self.instance(cert,expected)? { return err(Error::Invalid); }
+        let encoded = self.required(self.object(cert,c"getEncoded",c"()[B",&[])?)?;
+        let count = unsafe { (self.api().array_length)(self.env,encoded) };
+        self.check()?;
+        if count as usize != data.len() { return err(Error::Invalid); }
+        let mut copy = list![0u8; data.len()];
+        unsafe { (self.api().get_bytes)(self.env,encoded,0,count,copy.as_mut_ptr().cast()) };
+        self.check()?;
+        if copy != data { return err(Error::Invalid); }
+        ok(cert)
+    }
+
+    // Release each decoder and byte array before processing the next DER.
+    // Only the checked chain array survives in the outer frame.
+    fn chain(&self, &Peer peer) -> Answer<Raw> {
+        let class = self.find(c"java/security/cert/CertificateFactory")?;
+        let factory = self.factory(class,c"getInstance",c"(Ljava/lang/String;)Ljava/security/cert/CertificateFactory;",
+            &[Arg { object: self.string("X.509")? }])?;
+        let expected = self.find(c"java/security/cert/X509Certificate")?;
+        let ders = peer.p_chain.as_slice();
+        let count = i32::try_from(ders.len()).map_err(|_| Error::Invalid)?;
+        let chain = self.required(unsafe { (self.api().new_objects)(self.env,count,expected,null_mut()) })?;
+        for (index,der) in ders.iter().enumerate() {
+            let step = unsafe { Frame::enter(self.env.cast()) }?;
+            let cert = step.certificate(factory,expected,der)?;
+            unsafe { (step.api().set_object)(step.env,chain,index as i32,cert) };
+            step.check()?;
+        }
+        ok(chain)
+    }
+
+    // Reject leaf restrictions that exclude TLS server authentication,
+    // even for a certificate an application pinned as its own anchor.
+    fn leaf(&self, Raw chain, int seconds) -> Answer<Raw> {
+        let cert = self.required(unsafe { (self.api().get_object)(self.env,chain,0) })?;
+        let millis = i64::try_from(seconds).ok().and_then(|s| s.checked_mul(1000)).ok_or(Error::Invalid)?;
+        let time = self.create(c"java/util/Date",c"(J)V",&[Arg { _wide: millis }])?;
+        self.void(cert,c"checkValidity",c"(Ljava/util/Date;)V",&[Arg { object: time }])?;
+        let purposes = self.object(cert,c"getExtendedKeyUsage",c"()Ljava/util/List;",&[])?;
+        if !purposes.is_null() {
+            let contains = self.lookup(purposes,c"contains",c"(Ljava/lang/Object;)Z")?;
+            let mut allowed = false;
+            for purpose in ["1.3.6.1.5.5.7.3.1","2.5.29.37.0"] {
+                let args = [Arg { object: self.string(purpose)? }];
+                let found = unsafe { (self.api().call_boolean)(self.env,purposes,contains,args.as_ptr()) };
+                self.check()?;
+                allowed |= found != 0;
+            }
+            if !allowed { return err(Error::Invalid); }
+        }
+        let key = self.required(self.object(cert,c"getPublicKey",c"()Ljava/security/PublicKey;",&[])?)?;
+        let rsa = self.instance(key,self.find(c"java/security/interfaces/RSAPublicKey")?)?;
+        let ec = self.instance(key,self.find(c"java/security/interfaces/ECPublicKey")?)?;
+        self.string(&rv__trust_android_auth(rsa,ec))
+    }
+
+    // Android verifies the chain and applies the app's host constraints.
+    // The TLS verifier checks the DNS or IP identity independently.
+    fn verify(&self, &Peer peer) -> Answer<()> {
+        let stapled = rv__trust_android(self.level()?,peer.p_staple.is_some()).map_err(|_| Error::Unavailable)?;
+        let host = self.string(&peer.p_host)?;
+        let chain = self.chain(peer)?;
+        let auth = self.leaf(chain,peer.p_seconds)?;
+        let manager = self.manager()?;
+        let trusted = if stapled {
+            let status = self.binary(peer.p_staple.as_deref().ok_or(Error::Invalid)?)?;
+            self.object(manager,c"checkServerTrusted",
+                c"([Ljava/security/cert/X509Certificate;[B[BLjava/lang/String;Ljava/lang/String;)Ljava/util/List;",
+                &[Arg { object: chain },Arg { object: status },Arg { object: null_mut() },
+                  Arg { object: auth },Arg { object: host }])?
+        } else {
+            self.object(manager,c"checkServerTrusted",
+                c"([Ljava/security/cert/X509Certificate;Ljava/lang/String;Ljava/lang/String;)Ljava/util/List;",
+                &[Arg { object: chain },Arg { object: auth },Arg { object: host }])?
+        };
+        let trusted = self.required(trusted)?;
+        let empty = self.lookup(trusted,c"isEmpty",c"()Z")?;
+        let invalid = unsafe { (self.api().call_boolean)(self.env,trusted,empty,std::ptr::null()) };
+        self.check()?;
+        if invalid != 0 { return err(Error::Invalid); }
+        ok(())
+    }
+}
+
+// The Java frame borrows the current thread until verification completes.
+// Do not expose exceptions that may contain a hostname or certificate.
+pub(super) fn evaluate(&Peer peer) -> result<(), text> {
+    let thread = Environment::current().map_err(|_| "Android HTTPS requires a live JavaVM".to_owned())?;
+    let java = unsafe { Frame::enter(thread.handle) }.map_err(|_| "Android HTTPS JNI unavailable".to_owned())?;
+    java.verify(peer).map_err(|_| "Android rejected the HTTPS server certificate".to_owned())
+}

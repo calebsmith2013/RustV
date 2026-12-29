@@ -377,6 +377,8 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     for test in ("socket_io", "tcp_stream"):
         translate("host_" + test, [ROOT / "tests/programs/runtime/modules" / (test + ".rv")], "project", "lower")
     translate("rustv_modules_test_portable", [ROOT / "tests/programs/runtime/modules/portable.rv"], "project", "lower")
+    for name in ("frame", "trust"):
+        translate("android_" + name, [ROOT / "stdlib/android" / (name + ".rv")], "project", "lower")
     translate("rustv_modules", [ROOT / "stdlib/modules/lib.rv"], "project", "lower")
     translate("http_component", [ROOT / "stdlib/http_component.rv"], "project", "lower")
     translate("standalone", [ROOT / "stdlib/modules/standalone.rv"], "project", "lower")

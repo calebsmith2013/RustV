@@ -1,0 +1,105 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Run the SDK trust entry with the real checked JNI table on both
+// an existing VM thread and a newly attached native worker.
+#[allow(unused, nonstandard_style)]
+mod plan { include!("plan.rs"); }
+use plan::rustv as policy;
+use std::ffi::{c_char,c_void,CString};
+use std::ptr::null_mut;
+use std::sync::Arc;
+use std::time::{SystemTime,UNIX_EPOCH};
+mod authority {
+    include!("android_trust.rs");
+
+    // Verify thread ownership without attaching another time.
+    pub(super) fn status() -> i32 {
+        let vm: Machine = std::ptr::with_exposed_provenance_mut(*MACHINE.get().unwrap());
+        let mut handle = null_mut();
+        unsafe { ((**vm).environment)(vm,&mut handle,0x00010006) }
+    }
+}
+
+#[repr(C)]
+struct Setting { *mut c_char value, *mut c_void data }
+#[repr(C)]
+struct Init { i32 version, i32 count, *mut Setting options, u8 ignore_unknown }
+
+#[link(name = "jvm")]
+unsafe extern "system" {
+    fn JNI_CreateJavaVM(*mut *mut c_void vm, *mut *mut c_void env, *mut Init options) -> i32;
+}
+
+fn start(&str level) {
+    let api = CString::new(format!("-Drustv.api={level}")).unwrap();
+    let mut options = [
+        c"-Xcheck:jni",c"-Xmx64m",c"-XX:ActiveProcessorCount=2",c"-Djava.class.path=.",
+        c"-Djavax.net.ssl.trustStore=authority.p12",c"-Djavax.net.ssl.trustStorePassword=changeit",
+        api.as_c_str(),
+    ].map(|value| Setting { value: value.as_ptr().cast_mut(), data: null_mut() });
+    let mut config = Init { version: 0x00010006, count: options.len() as i32,
+        options: options.as_mut_ptr(), ignore_unknown: 0 };
+    let (mut vm,mut env) = (null_mut(),null_mut());
+    assert_eq!(unsafe { JNI_CreateJavaVM(&mut vm,&mut env,&mut config) },0);
+    assert!(!env.is_null());
+    for _ in 0..2 { assert!(unsafe { authority::install_android_vm(vm) }); }
+}
+
+fn main() {
+    let level = std::env::args().nth(1).unwrap();
+    let mut leaf = std::fs::read("leaf.der").unwrap();
+    let issuer = Arc::from(std::fs::read("ca.der").unwrap());
+    let peers = policy::RvList::new(list![issuer]);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs();
+    let make = |host: &str, der: &[u8], status: &[u8], when| policy::rv__trust_peer(
+        host.to_owned(),Arc::from(der),peers.clone(),Arc::from(status),when).unwrap();
+    let valid = make("127.0.0.1",&leaf,&[],now);
+    let first = include_str!("trials.txt").lines().next().unwrap();
+    eprintln!("RustV trial {first}");
+    assert!(!unsafe { authority::install_android_vm(null_mut()) });
+    assert!(authority::evaluate(&valid).is_err());
+    start(&level);
+    assert_eq!(authority::status(),0);
+    if level == "16" {
+        assert!(authority::evaluate(&valid).is_err());
+        return;
+    }
+    let rsa = make("127.0.0.1",&std::fs::read("rsa.der").unwrap(),&[],now);
+    let stapled = make("status.test.",&leaf,&[1,2,3],now);
+    let mut rejected = list![
+        make("blocked.test",&leaf,&[],now),
+        make("null.test",&leaf,&[],now),
+        make("empty.test",&leaf,&[],now),
+        make("127.0.0.1",&leaf,&[],0),
+        make("127.0.0.1",&leaf,&[8],now),
+        make("127.0.0.1",&std::fs::read("wrong.der").unwrap(),&[],now),
+        make("127.0.0.1",&std::fs::read("client.der").unwrap(),&[],now),
+    ];
+    if level != "36" { rejected.remove(4); }
+    leaf.push(0);
+    rejected.push(make("127.0.0.1",&leaf,&[],now));
+    rejected.push(make("127.0.0.1",b"broken",&[],now));
+    std::thread::scope(|scope| {
+        for (index,draw) in include_str!("trials.txt").lines().enumerate() {
+            if index > 0 { eprintln!("RustV trial {draw}"); }
+            let input = draw.parse::<u64>().unwrap();
+            if index == 0 {
+                for bad in &rejected { assert!(authority::evaluate(bad).is_err()); }
+            }
+            let bad = &rejected[(input%rejected.len() as u64) as usize];
+            let good = if input & 1 == 0 { &valid } else { &stapled };
+            scope.spawn(move || {
+                assert_eq!(authority::status(),-2);
+                assert!(authority::evaluate(bad).is_err());
+                assert_eq!(authority::status(),-2);
+                authority::evaluate(good).unwrap();
+                assert_eq!(authority::status(),-2);
+            }).join().unwrap();
+            authority::evaluate(&valid).unwrap();
+            authority::evaluate(&stapled).unwrap();
+            authority::evaluate(&rsa).unwrap();
+            assert_eq!(authority::status(),0);
+        }
+    });
+    eprintln!("RustV trials done");
+}

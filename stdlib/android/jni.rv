@@ -172,6 +172,7 @@ mod tests {
         assert_eq!(offset_of!(Functions,instance),32*word);
         assert_eq!(offset_of!(Functions,method),33*word);
         assert_eq!(offset_of!(Functions,call_object),36*word);
+        assert_eq!(offset_of!(Functions,call_boolean),39*word);
         assert_eq!(offset_of!(Functions,call_int),51*word);
         assert_eq!(offset_of!(Functions,call_void),63*word);
         assert_eq!(offset_of!(Functions,static_method),113*word);

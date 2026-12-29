@@ -1370,7 +1370,7 @@ def verify_full_trial_gate(work, source, page):
         assert "Full check passed" in render(2, 2, True)
     # Preserve reports from before shared sources moved out of windows/.
     del report["winhttp"]
-    client = "stdlib/android/android.rv/Client.new"
+    client = "stdlib/android/trust.rv/Frame.verify"
     support = "stdlib/android/jvm_checks.rv/attach"
     mobile = dict(source_id="b"*64, client=[client], support=[support])
     report["android_http"] = mobile

@@ -354,6 +354,9 @@ build/rustv_sdk.rs: stdlib/sdk.rv
 build/zip_members.rs: stdlib/packages/zip_writer/member.rv
 NATIVE_ADAPTERS += $(RUNTIME_BINDINGS) $(RUNTIME_TESTS) build/runtime_contract_probes.rs build/rustv_sdk.rs build/zip_members.rs
 build/http_component.rs: stdlib/http_component.rv
+build/android_frame.rs: stdlib/android/frame.rv
+build/android_trust.rs: stdlib/android/trust.rv
+NATIVE_ADAPTERS += build/android_frame.rs build/android_trust.rs
 build/rustv_modules.rs: stdlib/modules/lib.rv
 build/standalone.rs: stdlib/modules/standalone.rv
 build/rustv_modules_test_portable.rs: tests/programs/runtime/modules/portable.rv

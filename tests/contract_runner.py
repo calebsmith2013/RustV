@@ -51,6 +51,8 @@ android = report["android_http"]
 assert not android.get("proof") and android["client"] and android["support"]
 assert {key.rsplit("/", 1)[0] for key in android["client"] + android["support"]} == contract_winhttp.ANDROID_SOURCES
 assert contract_winhttp.ANDROID_SOURCES <= report["file_ids"].keys()
+assert set(contract_winhttp.ANDROID_JAVA) <= report["file_ids"].keys()
+assert "stdlib/android/trust.rv/Frame.verify" in android["client"]
 assert not contract_winhttp.ANDROID_SOURCES & contract_winhttp.SOURCES
 last = str(contracts.MAX_INT)
 observed = {name: last for name in kit["client"]}

@@ -563,6 +563,12 @@ environment. [JNI](../stdlib/android/jni.rv) uses [frame.rv](../stdlib/android/f
 reference frame per transfer, checks exceptions on each call, and uses
 byte arrays for bodies so UTF-8 never passes through modified UTF-8.
 Keep the platform TLS defaults and redirect policy when changing headers.
+The shared frame also serves [full SDK HTTPS](../stdlib/android/README.md#full-sdk-https).
+Its Android trust adapter is compiled separately from the SDL source kit.
+`tools/contract_winhttp.py` fingerprints both Java API fixtures, builds
+an ephemeral trust store with the JDK and checks fresh and attached
+threads under `-Xcheck:jni`. The host manager checks real chains. The
+fixture only supplies Android overloads and the simulated API level.
 Run `make check-android-http-host JAVA_HOME=/path/to/jdk` to check JNI
 slots and exchange real local HTTP replies. Test the SDL environment
 and application lifecycle separately on a device. Run `make check-winhttp`
