@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only free functions can shadow the built-in operations. Methods
+// keep their own namespace, including methods named main or push.
+fn function_rules(text name, bool method, bool host, bool generic, bool exported) -> result<unit> {
+    if !method {
+        if host && name=="main" { return err("host fn cannot declare main"); }
+        match name {
+            "list_len" | "is_some" | "is_none" | "is_ok" | "is_err" | "for" |
+            "print" | "sleep" | "spawn" | "defer" | "return" | "let" | "if" |
+            "clamp" | "sqrt" | "f32_text" { return err("reserved function name"); }
+            _ {
+                if is_some(mutation_call(name)) { return err("reserved function name"); }
+            }
+        }
+        if generic && name=="main" { return err("main cannot have type parameters"); }
+    }
+    if generic && exported { return err("exported native functions cannot have type parameters"); }
+    ok(())
+}
+
+// Explicit async returns can need coercions for nested callables or aliases.
+fn function_hint(bool synchronous, text output) -> bool {
+    !synchronous && (text_contains(output,"dyn Fn(") || text_contains(output,"rv_"))
+}
+
+// The command runner accepts either unit or an integer exit status,
+// optionally wrapped in a result with a text error.
+fn function_main(text name, bool method, int count, text output) -> result<unit> {
+    if method || name!="main" { return ok(()); }
+    if count==0 {
+        match output {
+            "()" | "u64" | "std::result::Result<(),String>" | "std::result::Result<u64,String>" { return ok(()); }
+            _ { }
+        }
+    }
+    err("expected fn main()")
+}
+
+// Trait methods inherit visibility. Export ordinary synchronous
+// kernels inline and keep wrappers for host bindings crate-private.
+fn function_signature(bool host, bool member, bool synchronous, bool defaults) -> result<text> {
+    if host {
+        if defaults { return err("host fn cannot declare parameter defaults"); }
+        return ok(if synchronous { "pub(crate) fn" } else { "pub(crate) async fn" });
+    }
+    if member && defaults { return err("trait methods cannot have parameter defaults"); }
+    ok(match (member,synchronous) {
+        (true,true) { "fn" }
+        (true,false) { "async fn" }
+        (false,true) { "#[inline] pub fn" }
+        (false,false) { "pub async fn" }
+    })
+}
+
+// Emit an actual call so a mismatched host signature is diagnosed even
+// when no RustV code calls this declaration.
+fn host_declaration(text signature, text entry, text output, text name, text types, text args, bool synchronous) -> text {
+    let wait = if synchronous { "" } else { ".await" };
+    text_join([signature," ",entry," -> ",output," { host::rv_",name,types,"(",args,")",wait," }\n"],"")
+}

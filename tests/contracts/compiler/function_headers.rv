@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_function_headers() -> result<unit> {
+    trials(|n| {
+        let variable = "main"+int_text(n);
+        let yes: result<unit> = ok(());
+        for name in ["list_len","is_some","is_none","is_ok","is_err","for","print","sleep","spawn",
+                     "defer","return","let","if","clamp","sqrt","f32_text","push","set_insert","text_clear"] {
+            test.equal(function_rules(name,false,false,false,false),err("reserved function name"));
+            test.equal(function_rules(name,false,true,true,true),err("reserved function name"));
+            test.equal(function_rules(name,true,false,true,false),yes);
+        }
+        test.equal(function_rules("main",false,true,true,true),err("host fn cannot declare main"));
+        test.equal(function_rules("main",false,false,true,true),err("main cannot have type parameters"));
+        test.equal(function_rules("main",false,false,false,true),yes);
+        test.equal(function_rules("main",true,false,true,false),yes);
+        test.equal(function_rules(variable,false,true,true,false),yes);
+        test.equal(function_rules(variable,false,false,true,true),err("exported native functions cannot have type parameters"));
+        for ty in ["()","u64","std::result::Result<(),String>","std::result::Result<u64,String>"] {
+            test.equal(function_main("main",false,0,ty),yes);
+            test.equal(function_main("main",false,n%101+1,ty),err("expected fn main()"));
+            test.expect(!function_hint(false,ty),ty);
+        }
+        for ty in ["bool","String","Option<u64>","std::result::Result<(),rv_Error>"] {
+            test.equal(function_main("main",false,0,ty),err("expected fn main()"));
+            test.equal(function_main("main",true,n,ty),yes);
+            test.equal(function_main(variable,false,n,ty),yes);
+        }
+        for ty in ["Arc<dyn Fn(u64) -> u64>","Option<rv_"+variable+">"] {
+            test.expect(function_hint(false,ty),ty);
+            test.expect(!function_hint(true,ty),ty);
+        }
+        let entry = "rv_"+variable+"<T: Clone>(p_a: T,p_b: u64)";
+        for sync in [false,true] {
+            let host = if sync { "pub(crate) fn" } else { "pub(crate) async fn" };
+            let wait = if sync { "" } else { ".await" };
+            test.equal(function_signature(true,false,sync,false),ok(host));
+            test.equal(function_signature(true,false,sync,true),err("host fn cannot declare parameter defaults"));
+            test.equal(function_signature(false,true,sync,false),ok(if sync { "fn" } else { "async fn" }));
+            test.equal(function_signature(false,true,sync,true),err("trait methods cannot have parameter defaults"));
+            test.equal(function_signature(false,false,sync,n%2==0),ok(if sync { "#[inline] pub fn" } else { "pub async fn" }));
+            let expected = host+" "+entry+" -> T { host::rv_"+variable+"::<T>(p_a,p_b)"+wait+" }\n";
+            test.equal(host_declaration(host,entry,"T",variable,"::<T>","p_a,p_b",sync),expected);
+        }
+        ok(())
+    })
+}

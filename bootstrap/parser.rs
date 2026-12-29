@@ -4497,43 +4497,17 @@ impl Parser {
             let label = owner.map_or_else(|| name.clone(), |ty| format!("{ty}.{name}"));
             self.runtime_function = super::modules::display(label);
         }
+        let host = matches!(kind, FunctionKind::Host);
         if let Some(owner) = owner {
             self.declarations.methods.define(owner, &name)?;
-        } else if matches!(kind, FunctionKind::Host) {
-            if name == "main" { return Err("host fn cannot declare main".into()); }
+        }
+        syntax::rv_function_rules(name.clone(), owner.is_some(), host, self.at("<"), abi.is_some())?;
+        if host {
             self.host_exports.push(format!("rv_{name}"));
-        } else {
+        } else if owner.is_none() {
             self.exports.push(format!("rv_{name}"));
         }
-        if owner.is_none() && (Mutation::named(&name).is_some() || [
-            "list_len",
-            "is_some",
-            "is_none",
-            "is_ok",
-            "is_err",
-            "for",
-            "print",
-            "sleep",
-            "spawn",
-            "defer",
-            "return",
-            "let",
-            "if",
-            "clamp",
-            "sqrt",
-            "f32_text",
-        ]
-        .contains(&name.as_str()))
-        {
-            return Err("reserved function name".into());
-        }
         let mut parameters = if self.at("<") {
-            if owner.is_none() && name == "main" {
-                return Err("main cannot have type parameters".into());
-            }
-            if abi.is_some() {
-                return Err("exported native functions cannot have type parameters".into());
-            }
             self.type_parameters(None)?.bounds
         } else {
             Vec::new()
@@ -4566,7 +4540,7 @@ impl Parser {
         }
         let mut result = self.signature(&mut values, borrowed)?;
         values.scope.return_type = values.interface.output;
-        if !self.synchronous && (result.contains("dyn Fn(") || result.contains("rv_")) {
+        if syntax::rv_function_hint(self.synchronous, result.clone()) {
             // This includes aliases and nested function types. Other
             // outputs need no extra coercions at explicit returns.
             values.scope.output_hint = Some(std::rc::Rc::from(result.as_str()));
@@ -4583,19 +4557,10 @@ impl Parser {
             }
         }
         let generics = if parameters.is_empty() { String::new() } else { format!("<{}>", parameters.join(",")) };
-        if owner.is_none() && name == "main" && (!names.is_empty() || !matches!(result.as_str(),
-            "()" | "u64" | "std::result::Result<(),String>" | "std::result::Result<u64,String>")) {
-            return Err("expected fn main()".into());
-        }
-        // Hosts often call small numerical kernels from a separate crate.
-        // Make the body available there, leaving the cost decision to rustc.
+        syntax::rv_function_main(name.clone(), owner.is_some(), names.len() as u64, result.clone())?;
         let member = matches!(kind, FunctionKind::Required(_) | FunctionKind::Implementation(_));
-        let signature = match (member, self.synchronous) {
-            (true, true) => "fn",
-            (true, false) => "async fn",
-            (false, true) => "#[inline] pub fn",
-            (false, false) => "pub async fn",
-        };
+        let signature = syntax::rv_function_signature(host, member, self.synchronous, !defaults.is_empty())?;
+        let signature = signature.as_str();
         let entry = match &shared {
             Some(text) => format!("rv_{name}{generics}({receiver}{})", text.rendered),
             None => format!("rv_{name}{generics}({receiver}{})", params.join(",")),
@@ -4610,10 +4575,7 @@ impl Parser {
             let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0.strip_prefix("const ").unwrap_or(t.0))).collect::<Vec<_>>();
             if types.is_empty() { String::new() } else { format!("::<{}>", types.join(",")) }
         };
-        if matches!(kind, FunctionKind::Host) {
-            if !defaults.is_empty() {
-                return Err("host fn cannot declare parameter defaults".into());
-            }
+        if host {
             self.expect(";")?;
             // A real wrapper checks the host signature when compiling, even
             // for declarations without a caller. Keep it private to the crate.
@@ -4628,13 +4590,9 @@ impl Parser {
                 format!("p_{name}")
             }).collect::<Vec<_>>().join(",");
             let types = forwarding_types();
-            let (prefix, wait) = if self.synchronous { ("", "") } else { ("async ", ".await") };
-            return Ok(format!(
-                "pub(crate) {prefix}fn {entry} -> {result} {{ host::rv_{short}{types}({args}){wait} }}\n"
+            return Ok(syntax::rv_host_declaration(
+                signature.into(), entry, result, short.into(), types, args, self.synchronous,
             ));
-        }
-        if member && !defaults.is_empty() {
-            return Err("trait methods cannot have parameter defaults".into());
         }
         if let FunctionKind::Required(owner) = kind {
             if !self.synchronous && self.declarations.contracts.parents.guarantees(owner).any(|b| b == "send") {

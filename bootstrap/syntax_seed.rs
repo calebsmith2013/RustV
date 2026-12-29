@@ -1728,3 +1728,56 @@ pub(super) fn record_finish(
     }
     Ok(())
 }
+
+pub(super) fn rv_function_rules(
+    name: String, method: bool, host: bool, generic: bool, exported: bool,
+) -> Result<(), String> {
+    if !method {
+        if host && name == "main" { return Err("host fn cannot declare main".into()); }
+        if matches!(name.as_str(), "list_len" | "is_some" | "is_none" | "is_ok" | "is_err" | "for"
+            | "print" | "sleep" | "spawn" | "defer" | "return" | "let" | "if" | "clamp" | "sqrt" | "f32_text")
+            || rv_mutation_call(name.clone()).is_some()
+        {
+            return Err("reserved function name".into());
+        }
+        if generic && name == "main" { return Err("main cannot have type parameters".into()); }
+    }
+    if generic && exported { return Err("exported native functions cannot have type parameters".into()); }
+    Ok(())
+}
+
+pub(super) fn rv_function_hint(synchronous: bool, output: String) -> bool {
+    !synchronous && (output.contains("dyn Fn(") || output.contains("rv_"))
+}
+
+pub(super) fn rv_function_main(name: String, method: bool, count: u64, output: String) -> Result<(), String> {
+    if !method && name == "main" && (count != 0 || !matches!(output.as_str(),
+        "()" | "u64" | "std::result::Result<(),String>" | "std::result::Result<u64,String>"))
+    {
+        return Err("expected fn main()".into());
+    }
+    Ok(())
+}
+
+pub(super) fn rv_function_signature(
+    host: bool, member: bool, synchronous: bool, defaults: bool,
+) -> Result<String, String> {
+    if host {
+        if defaults { return Err("host fn cannot declare parameter defaults".into()); }
+        return Ok(if synchronous { "pub(crate) fn" } else { "pub(crate) async fn" }.into());
+    }
+    if member && defaults { return Err("trait methods cannot have parameter defaults".into()); }
+    Ok(match (member, synchronous) {
+        (true, true) => "fn",
+        (true, false) => "async fn",
+        (false, true) => "#[inline] pub fn",
+        (false, false) => "pub async fn",
+    }.into())
+}
+
+pub(super) fn rv_host_declaration(
+    signature: String, entry: String, output: String, name: String, types: String, args: String, synchronous: bool,
+) -> String {
+    let wait = if synchronous { "" } else { ".await" };
+    format!("{signature} {entry} -> {output} {{ host::rv_{name}{types}({args}){wait} }}\n")
+}
