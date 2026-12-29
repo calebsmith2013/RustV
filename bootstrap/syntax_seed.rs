@@ -253,6 +253,62 @@ pub(super) fn rv_argument_omission(position: u64, parameter: impl Fn(u64) -> Opt
     }
 }
 
+// Seed counterpart of the name-resolution precedence in compiler/syntax.rv.
+// Scope and module tables live in the driver shared by all stages.
+pub(super) enum rv_NameQuery {
+    v_Receiver, v_Method, v_Standard, v_Alias, v_ExternalAlias, v_External, v_NativeVariant, v_Library,
+}
+pub(super) enum rv_NameAction {
+    v_Receiver, v_Associated, v_Generic, v_Constructor, v_Variant, v_LibraryConstructor,
+    v_Call, v_Read(u64, u64), v_UnknownModule, v_Qualified, v_Stored, v_Failure(String),
+}
+pub(super) fn name_action(
+    words: Arc<Vec<String>>, first: usize, bound: bool, callback: bool, has: impl Fn(rv_NameQuery) -> bool,
+) -> rv_NameAction {
+    use rv_NameAction::*;
+    use rv_NameQuery as Query;
+    let Some(token) = words.get(first) else { return v_Failure("expected a name".into()) };
+    let suffix = &words[first+1..];
+    let dotted = suffix.first().is_some_and(|word| word == ".");
+    let member = dotted && suffix.get(2).is_some_and(|word| word == "(");
+    let call = suffix.first().is_some_and(|word| word == "(");
+    let generic = |suffix: &[String]| {
+        let tail = match suffix {
+            [dot, _, rest @ ..] if dot == "." => rest,
+            _ => suffix,
+        };
+        matches!(tail, [a, b, open, ..] if a == ":" && b == ":" && open == "<")
+    };
+    match token.as_str() {
+        "Self" if dotted && has(Query::v_Receiver) => v_Receiver,
+        _ if dotted && !bound && has(Query::v_Method)
+            && !has(Query::v_Standard) && !has(Query::v_Alias) => v_Associated,
+        _ if !(dotted && bound) && generic(suffix) => v_Generic,
+        _ if suffix.first().is_some_and(|word| word == ":") => v_Constructor,
+        _ if dotted && suffix.get(2).is_some_and(|word| word == ":") && has(Query::v_NativeVariant) => v_Variant,
+        _ if dotted && suffix.get(2).is_some_and(|word| word == ":") && has(Query::v_Library) => v_LibraryConstructor,
+        _ if member && has(Query::v_Alias) || dotted && !bound && has(Query::v_ExternalAlias) => v_Call,
+        _ if bound && !call => {
+            if callback { return v_Failure(format!("call {token} or pass it to a callback parameter")); }
+            let mut pos = first + 1;
+            let mut extra = 0;
+            while words.get(pos).is_some_and(|word| word == ".")
+                && !generic(&words[pos..]) && words.get(pos+2).is_none_or(|word| word != "(") {
+                let Some(field) = words.get(pos+1) else { pos += 1; break };
+                extra += 3 + field.len();
+                pos += 2;
+            }
+            v_Read(pos as u64, extra as u64)
+        }
+        _ if (call || dotted && has(Query::v_External)
+              || member && (token == "lantern" || has(Query::v_Standard)))
+              && token.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => v_Call,
+        _ if member => v_UnknownModule,
+        _ if dotted && has(Query::v_Library) => v_Qualified,
+        _ => v_Stored,
+    }
+}
+
 pub(super) enum rv_Primary {
     v_Code(String),
     v_Interpolation,

@@ -3053,43 +3053,43 @@ impl Parser {
 
     // Only the name form needs the current scope, import and callback tables.
     fn primary_name(&mut self, token: &str, scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
+        use syntax::{rv_NameAction as Action, rv_NameQuery as Query};
         let local = scope.bindings.lookup(token);
         let binding = local.and_then(|entry| entry.binding);
-        Ok(match token {
-            "Self" if self.at(".") && scope.receivers.contains_key("Self") => {
-                self.associated_call(scope, self.words.pos - 1, &scope.receivers["Self"], "Self".into(),
+        let start = self.words.pos - 1;
+        let callback = matches!(binding, Some(Binding::Callback { .. } | Binding::FrozenCallback));
+        let action = syntax::name_action(self.words.all.clone(), start, binding.is_some(), callback, |query| {
+            match query {
+                Query::v_Receiver => scope.receivers.contains_key("Self"),
+                Query::v_Method => self.declarations.methods.declared(token),
+                Query::v_Standard => self.standard.contains(token),
+                Query::v_Alias => self.aliases.contains_key(token),
+                Query::v_ExternalAlias => self.aliases.get(token).is_some_and(|module| self.external.contains(module)),
+                Query::v_External => self.external.contains(token),
+                Query::v_NativeVariant => self.starts_imported_variant(token),
+                Query::v_Library => self.library_module(token),
+            }
+        });
+        Ok(match action {
+            Action::v_Failure(message) => return Err(message),
+            Action::v_Receiver => {
+                self.associated_call(scope, start, &scope.receivers["Self"], "Self".into(),
                     local.and_then(|entry| entry.ty).unwrap_or_default())?
             }
-            name if self.at(".") && binding.is_none()
-                && self.declarations.methods.declared(name) && !self.standard.contains(name)
-                && !self.aliases.contains_key(name) => {
-                self.associated_call(scope, self.words.pos - 1, name, format!("rv_{name}"), 0)?
-            }
-            _ if self.has_type_arguments() && !(self.at(".") && binding.is_some()) => self.explicit_call(token.to_owned(), scope)?,
-            _ if self.at(":") => self.construct_named_type(format!("rv_{token}"), scope, self.words.pos - 1, "", &[])?,
-            _ if self.starts_imported_variant(token) => self.imported_variant(token)?,
-            _ if self.starts_library_type(token) => {
+            Action::v_Associated => self.associated_call(scope, start, token, format!("rv_{token}"), 0)?,
+            Action::v_Generic => self.explicit_call(token.to_owned(), scope)?,
+            Action::v_Constructor => self.construct_named_type(format!("rv_{token}"), scope, start, "", &[])?,
+            Action::v_Variant => self.imported_variant(token)?,
+            Action::v_LibraryConstructor => {
                 let target = self.qualified(token.to_owned())?;
                 self.construct_named_type(target, scope, self.words.pos - 1, "", &[])?
             }
-            _ if self.at(".") && self.aliases.get(token).is_some_and(|module|
-                self.words.as_slice().get(2).is_some_and(|t| t == "(")
-                || self.external.contains(module) && binding.is_none()) => {
-                self.named_call(token.to_owned(), scope, loop_source)?
-            }
-            _ if binding.is_some() && !self.at("(") => {
-                if matches!(binding, Some(Binding::Callback { .. } | Binding::FrozenCallback)) {
-                    return Err(format!("call {token} or pass it to a callback parameter"));
-                }
-                let start = self.words.pos - 1;
-                let extra = match self.words.as_slice() {
-                    [dot, field, ..] if dot == "." => 3 + field.len(),
-                    _ => 0,
-                };
+            Action::v_Call => self.named_call(token.to_owned(), scope, loop_source)?,
+            Action::v_Read(limit, extra) => {
                 scope.record(token, start);
-                let mut place = scope.place_with_capacity(token, extra);
+                let mut place = scope.place_with_capacity(token, extra as usize);
                 let mut ty = local.and_then(|entry| entry.ty).unwrap_or_default();
-                while self.at(".") && !self.has_type_arguments() && self.words.as_slice().get(2).is_none_or(|next| next != "(") {
+                while self.words.pos < limit as usize {
                     self.discard()?;
                     ty = self.append_field(&mut place, ty)?;
                 }
@@ -3112,24 +3112,12 @@ impl Parser {
                 syntax::binding_value(words.clone(), start, self.words.pos, place, site,
                     || scope.comparison_operand(words, start, self.words.pos))
             }
-            _ if (self.at("(")
-                || self.external.contains(token) && self.at(".")
-                || (token == "lantern" || self.standard.contains(token))
-                    && self.at(".")
-                    && self.words.as_slice().get(2).is_some_and(|t| t == "("))
-                && token.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') =>
-            {
-                self.named_call(token.to_owned(), scope, loop_source)?
-            }
-            _ if self.at(".") && self.words.as_slice().get(2).is_some_and(|t| t == "(") => {
-                return Err(self.unknown_module("value", token));
-            }
-            _ if self.at(".") && self.library_module(token) => {
-                let first = self.words.pos - 1;
+            Action::v_UnknownModule => return Err(self.unknown_module("value", token)),
+            Action::v_Qualified => {
                 let target = self.qualified(token.to_owned())?;
-                self.stored_reference(first, target, "", &[])?
+                self.stored_reference(start, target, "", &[])?
             }
-            _ => {
+            Action::v_Stored => {
                 let target = format!("rv_{token}");
                 if self.declarations.typing.records().restricted(&target) {
                     self.failure_code = Some("E0451");
@@ -3152,7 +3140,7 @@ impl Parser {
                         return Err(self.unknown_value(scope, token));
                     }
                 }
-                self.stored_reference(self.words.pos - 1, target, "", &[])?
+                self.stored_reference(start, target, "", &[])?
             }
         })
     }

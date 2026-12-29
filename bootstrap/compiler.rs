@@ -2626,6 +2626,12 @@ mod scanner {
         (parsed.p_form, parsed.p_next as usize)
     }
 
+    pub fn name_action(
+        words: Arc<Vec<String>>, first: usize, bound: bool, callback: bool, has: impl Fn(rv_NameQuery) -> bool,
+    ) -> rv_NameAction {
+        rv_name_action(RvList(words), first as u64, bound, callback, has)
+    }
+
     pub fn primary(words: Arc<Vec<String>>, pos: usize, bound: bool, external: bool,
                    synchronous: bool) -> (rv_Primary, usize) {
         let parsed = rv_parse_primary(RvList(words), pos as u64, bound, external, synchronous);

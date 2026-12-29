@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // The seed and RustV parsers consume the same token positions. Return the
 // first unread token on success, or one past the offending token on failure.
 // Nested expressions and blocks can resume after the driver enters a scope.
@@ -319,4 +321,74 @@ fn explicit_type_arguments(list<text> tokens, int pos) -> bool {
         pos + 2
     } else { pos };
     tokens[i] == ":" && tokens[i + 1] == ":" && tokens[i + 2] == "<"
+}
+
+// Resolve only facts needed for the current spelling. Most local reads
+// never need to consult a method, import or native module table.
+enum NameQuery { Receiver, Method, Standard, Alias, ExternalAlias, External, NativeVariant, Library }
+enum NameAction {
+    Receiver, Associated, Generic, Constructor, Variant, LibraryConstructor,
+    Call, Read(int,int), UnknownModule, Qualified, Stored, Failure(text),
+}
+
+// Stop before a method, including a generic method. Keep an incomplete
+// dot in the range so the projection parser reports its usual error.
+// The size hint includes each dot and the generated p_ field prefix.
+fn name_fields(list<text> tokens, int pos) -> (int,int) {
+    let end = list_len(tokens);
+    let mut cursor = pos;
+    let mut extra = 0;
+    while cursor < end && tokens[cursor] == "." {
+        if end-cursor < 2 { return (end,extra); }
+        if (end-cursor >= 3 && tokens[cursor+2] == "(") || explicit_type_arguments(tokens,cursor) {
+            break;
+        }
+        // Name the offset so byte_len can borrow the indexed spelling.
+        let field = cursor+1;
+        extra += 3 + utf8.byte_len(tokens[field]);
+        cursor += 2;
+    }
+    (cursor,extra)
+}
+
+// Decide what a name denotes before consuming any part of the suffix.
+// A local shadows an associated function but a qualified alias call
+// still names its module. A bound generic member belongs to postfix.
+fn name_action(list<text> tokens, int first, bool bound, bool callback,
+               fn(NameQuery) -> bool has) -> NameAction {
+    let end = list_len(tokens);
+    if first >= end { return NameAction::Failure("expected a name"); }
+    let next = first+1;
+    let dotted = next < end && tokens[next] == ".";
+    if dotted {
+        if tokens[first] == "Self" && has(NameQuery::Receiver) { return NameAction::Receiver; }
+        if !bound && has(NameQuery::Method) && !has(NameQuery::Standard) && !has(NameQuery::Alias) {
+            return NameAction::Associated;
+        }
+    }
+    if !(dotted && bound) && explicit_type_arguments(tokens,next) { return NameAction::Generic; }
+    if next < end && tokens[next] == ":" { return NameAction::Constructor; }
+    let member = dotted && end-next >= 3;
+    if member && tokens[next+2] == ":" {
+        if has(NameQuery::NativeVariant) { return NameAction::Variant; }
+        if has(NameQuery::Library) { return NameAction::LibraryConstructor; }
+    }
+    let method = member && tokens[next+2] == "(";
+    if (method && has(NameQuery::Alias)) || (dotted && !bound && has(NameQuery::ExternalAlias)) {
+        return NameAction::Call;
+    }
+    let call = next < end && tokens[next] == "(";
+    if bound && !call {
+        if callback { return NameAction::Failure("call "+tokens[first]+" or pass it to a callback parameter"); }
+        let (limit,extra) = name_fields(tokens,next);
+        return NameAction::Read(limit,extra);
+    }
+    if (call || (dotted && has(NameQuery::External)) ||
+        (method && (tokens[first] == "lantern" || has(NameQuery::Standard)))) &&
+        letter(text_byte_at(tokens[first],0)) {
+        return NameAction::Call;
+    }
+    if method { return NameAction::UnknownModule; }
+    if dotted && has(NameQuery::Library) { return NameAction::Qualified; }
+    NameAction::Stored
 }

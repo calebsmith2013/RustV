@@ -2711,3 +2711,5 @@ Integrity	stdlib.git	test_git_reference_recovery	git.snapshot_text	Read HEAD aft
 Limits	compiler.transfers	test_compiler_index_groups	compiler.index_receiver	Read grouped arithmetic directly within the token limit and preserve snapshots for calls and malformed or nested subscripts
 Integrity	compiler.transfers	test_compiler_binding_values	compiler.binding_value	Preserve repeated values and outer bindings, move eligible inputs and ask about comparison operands only for undecided reads
 Integrity	stdlib.sdk_records	test_package_backup	sqlite_store.backup	Copy committed pages within the byte limit and preserve the snapshot across changes and rejected overwrites
+Integrity	compiler.syntax	test_compiler_name_action	compiler.name_action	Resolve receiver, call, alias and constructor precedence before reading a local
+Limits	compiler.syntax	test_compiler_name_fields	compiler.name_fields	Stop field reads before methods and keep malformed suffixes available to the parser

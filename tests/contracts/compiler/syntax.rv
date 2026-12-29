@@ -580,3 +580,91 @@ fn test_compiler_member_limits() -> result<unit> {
         ok(())
     })
 }
+
+// Constructor and import precedence must survive a shadowing local. The
+// last integer selects an unbound name, value, or callback respectively.
+fn test_compiler_name_action() -> result<unit> {
+    trials(|n| {
+        let name = "read"+int_text(n);
+        let call = [name,".","run","("];
+        let generic = [name,".","run",":",":","<","T",">","("];
+        let path = [name,".","Row",":",":","New"];
+        let plain = [name,".","member"];
+        let bad = "call "+name+" or pass it to a callback parameter";
+        for (tokens,flags,local,expected) in [
+            (["Self",".","value"],1,1,"receiver"),
+            (["Self",".","value"],0,1,"read"),
+            (call,2,0,"associated"),(generic,2,0,"associated"),
+            (call,6,0,"call"),(call,10,0,"call"),
+            (call,2,1,"read"),(generic,2,1,"read"),
+            (generic,0,0,"generic"),([name,":",":","<"],0,1,"generic"),
+            ([name,":"],0,0,"constructor"),(path,64,0,"variant"),
+            (path,192,1,"variant"),(path,128,0,"library type"),
+            (path,0,0,"stored"),(call,8,1,"call"),
+            (plain,16,0,"call"),(plain,16,1,"read"),
+            (plain,32,0,"call"),(call,0,0,"unknown"),
+            (plain,128,0,"qualified"),(plain,0,0,"stored"),
+            (["lantern",".","go","("],0,0,"call"),(call,4,0,"call"),
+            (["!",".","bad","("],4,0,"unknown"),
+            ([name,"("],0,2,"call"),([name],0,2,bad),
+            ([name],0,0,"stored"),([name],0,1,"read"),
+            (["_","("],0,0,"call"),(["9","("],0,0,"stored")
+        ] {
+            let action = name_action(tokens,0,local!=0,local==2,|query| {
+                let bit = match query {
+                    NameQuery::Receiver { 1 }
+                    NameQuery::Method { 2 }
+                    NameQuery::Standard { 4 }
+                    NameQuery::Alias { 8 }
+                    NameQuery::ExternalAlias { 16 }
+                    NameQuery::External { 32 }
+                    NameQuery::NativeVariant { 64 }
+                    NameQuery::Library { 128 }
+                };
+                (flags & bit)!=0
+            });
+            let actual = match action {
+                NameAction::Receiver { "receiver" }
+                NameAction::Associated { "associated" }
+                NameAction::Generic { "generic" }
+                NameAction::Constructor { "constructor" }
+                NameAction::Variant { "variant" }
+                NameAction::LibraryConstructor { "library type" }
+                NameAction::Call { "call" }
+                NameAction::Read(limit,extra) {
+                    test.equal((limit,extra),name_fields(tokens,1));
+                    "read"
+                }
+                NameAction::UnknownModule { "unknown" }
+                NameAction::Qualified { "qualified" }
+                NameAction::Stored { "stored" }
+                NameAction::Failure(message) { message }
+            };
+            test.equal(actual,expected);
+        }
+        for pos in [0,1,MAX_INT] {
+            let NameAction::Failure(message) = name_action([],pos,false,false,|query| { false })
+                else { return err("expected missing token"); };
+            test.equal(message,"expected a name");
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_name_fields() -> result<unit> {
+    trials(|n| {
+        let key = "field"+int_text(n);
+        let size = 3+text.byte_len(key);
+        test.equal(name_fields([],MAX_INT),(MAX_INT,0));
+        test.equal(name_fields(["."],0),(1,0));
+        test.equal(name_fields([".",key],0),(2,size));
+        let path = ["before","v",".",key,".","1",".","call","("];
+        test.equal(name_fields(path,2),(6,size+4));
+        test.equal(name_fields([".","call",":",":","<"],0),(0,0));
+        test.equal(name_fields([".",key,"+","b"],0),(2,size));
+        let NameAction::Read(limit,extra) = name_action(path,1,true,false,|query| { false })
+            else { return err("missing projected read"); };
+        test.equal((limit,extra),(6,size+4));
+        ok(())
+    })
+}
