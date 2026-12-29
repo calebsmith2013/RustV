@@ -2704,10 +2704,6 @@ mod scanner {
         (parsed.p_next as usize, result)
     }
 
-    pub fn reserved_name(name: &str) -> bool {
-        rv_reserved_name(name.to_owned())
-    }
-
     pub fn reserved_type(name: &str) -> bool {
         rv_reserved_type(name.to_owned())
     }

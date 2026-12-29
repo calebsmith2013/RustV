@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// A legal binding spelling may still denote a structural keyword.
+fn editor_rename_name(text name) -> bool {
+    if !identifier_spelling(name) || reserved_name(name) { return false; }
+    match name {
+        "self" | "Self" | "impl" | "trait" | "loop" | "pub" | "module" | "type" | "try" { false }
+        _ { true }
+    }
+}
+
+// Locate either the method enclosing a binding, or the matching named
+// parameter inside a method. Exclude the opening and closing tokens.
+fn editor_rename_scope(int count, int kind, int first, int limit, bool enclosing,
+                       fn(int) -> (int,int,int) info, fn(int) -> bool named) -> option<int> {
+    for i in 0..count {
+        let (entry,start,end) = info(i);
+        if entry!=kind { continue; }
+        if enclosing {
+            if start<first && first<end { return some(i); }
+        } else if first<start && start<limit && named(i) { return some(i); }
+    }
+    none()
+}
+
+// A contract's named parameters must change together. An ambiguous
+// method or a missing parameter invalidates the entire edit.
+fn editor_rename_members(int count, bool parameter, fn(int) -> (int,int,int) info,
+                         fn(int) -> bool matches, fn(int) -> option<bool> same,
+                         fn(int) -> bool named) -> option<list<int>> {
+    let mut members = list<int>();
+    for i in 0..count {
+        let (kind,start,end) = info(i);
+        if kind!=6 || !matches(i) { continue; }
+        if !same(i)? { continue; }
+        let member = if parameter { editor_rename_scope(count,13,start,end,false,info,named)? } else { i };
+        push(members,member);
+    }
+    some(members)
+}
+
+// Only materialize a range for a target the index can rename.
+fn editor_prepare_rename(bool available, text name, fn() -> text range) -> text {
+    if !available { return "null"; }
+    "{\"range\":"+range()+",\"placeholder\":"+editor_quote(name)+"}"
+}
+
+// Scan from the right to retain diagnostic priority. A local module
+// alias cannot affect another file. Apply the verified replacements in
+// ascending order and use that same order in the client's edit list.
+fn editor_rename_document(text uri, text source, text old, text next_name, bool owned,
+                          bool local, bool same_file, int count, fn(int) -> bool alias,
+                          fn(int) -> bool matches, fn(int) -> bool member,
+                          fn(int) -> (int,int,text) site) -> result<(text,option<text>)> {
+    let mut selected = list<(int,int,text)>();
+    let mut i = count;
+    let mut limit = utf8.byte_len(source);
+    let invalid = "this use has no unique editable source range";
+    while i>0 {
+        i-=1;
+        if local && (!same_file || !alias(i)) { continue; }
+        if !matches(i) || !member(i) { continue; }
+        if !owned { return err("this rename would edit a project dependency"); }
+        let (start,end,range) = site(i);
+        if start>end || end>limit || !editor_edit_boundary(source,start) ||
+           !editor_edit_boundary(source,end) || source[start..end]!=old { return err(invalid); }
+        limit=start;
+        push(selected,(start,end,range));
+    }
+    if list_len(selected)==0 { return ok((source,none::<text>())); }
+    let mut updated = "";
+    let mut cursor = 0;
+    let mut rows = list<text>();
+    let quoted = editor_quote(next_name);
+    while let some((start,end,range)) = list_pop(selected) {
+        text_append(updated,source[cursor..start]);
+        text_append(updated,next_name);
+        cursor=end;
+        push(rows,"{\"range\":"+range+",\"newText\":"+quoted+"}");
+    }
+    text_append(updated,source[cursor..]);
+    ok((updated,some(editor_quote(uri)+":["+text_join(rows,",")+"]")))
+}
+
+// Unedited uses of the new spelling must also keep their old binding.
+fn editor_rename_bindings(int count, int revised, text old, text next_name,
+                          fn(int) -> bool relevant, fn(int) -> bool unchanged) -> result<unit> {
+    if count!=revised { return err("the new name changes token boundaries"); }
+    for i in 0..count {
+        if relevant(i) && !unchanged(i) {
+            return err("renaming "+old+" to "+next_name+" would change which declaration a reference uses");
+        }
+    }
+    ok(())
+}
+
+// Expose the first compiler diagnostic when the complete project fails.
+fn editor_rename_verify(bool success, fn() -> text diagnostic) -> result<unit> {
+    if success { return ok(()); }
+    let reason = option_unwrap_or(list_first(utf8.lines(diagnostic())),"the project does not check");
+    err("RustV could not verify the rename. "+reason)
+}
+
+// Document fragments already contain a quoted URI and a verified edit list.
+fn editor_workspace_edit(list<text> changes) -> text {
+    "{\"changes\":{"+text_join(changes,",")+"}}"
+}

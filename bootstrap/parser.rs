@@ -943,11 +943,6 @@ impl Parser {
         self.projection(place)?;
         Ok(self.declarations.typing.field(self.words.pos - 1, receiver, &place[start..]))
     }
-    #[cfg(rv_scanner)]
-    pub(super) fn reserved_name(name: &str) -> bool {
-        super::scanner::reserved_name(name)
-    }
-
     #[cfg(not(rv_scanner))]
     pub(super) fn reserved_name(name: &str) -> bool {
         matches!(name, "_" | "lantern" | "as" | "use" | "fn" | "mut" | "let" | "const"
