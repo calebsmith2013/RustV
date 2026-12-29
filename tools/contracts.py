@@ -1188,6 +1188,21 @@ def git_fixture(root):
     (checkout / "untracked").write_bytes(b"local\n")
 
     # A separate pair keeps the single-checkout tests independent.
+    # Borrow objects without copying them. A second packed branch with a
+    # byte name makes text-only lookups retry through the byte reader.
+    shared = root.parent / "shared-checkout/.git"
+    for subdir in ("refs/heads", "objects/info", "logs/refs/heads"):
+        (shared / subdir).mkdir(parents=True)
+    (shared / "HEAD").write_bytes(b"ref: refs/heads/main\n")
+    (shared / "config").write_bytes(b"[core]\n\tbare = false\n[include]\n\tpath = origin.inc\n")
+    (shared / "origin.inc").write_bytes(b'[remote "origin"]\n\turl = ../history.git\n')
+    (shared / "objects/info/alternates").write_bytes(b"../../../history.git/objects\n")
+    oid = commit.hex().encode("ascii")
+    (shared / "packed-refs").write_bytes(oid + b" refs/heads/main\n" + oid + b" refs/heads/other-\xff\n")
+    (shared / "logs/refs/heads/main").write_text(
+        f"{'0' * 40} {initial.hex()} {person}\tcheckout\n"
+        f"{initial.hex()} {commit.hex()} {person}\tcommit\n", encoding="ascii")
+
     # Register both a detached view and a stale entry with no checkout.
     group = root.parent / "linked-checkouts"
     common = group / "primary/.git"
@@ -1437,6 +1452,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
             env["RUSTV_CONTRACT_STAGED"] = str(work / "staged-checkout")
             env["RUSTV_CONTRACT_CHECKOUT"] = str(work / "dirty-checkout")
+            env["RUSTV_CONTRACT_SHARED"] = str(work / "shared-checkout")
             env["RUSTV_CONTRACT_LINKED"] = str(work / "linked-checkouts")
             env["RUSTV_CONTRACT_FORWARD"] = str(work / "forward-checkout")
             env["RUSTV_CONTRACT_ORIGIN"] = (work / "history.git").resolve().as_uri()

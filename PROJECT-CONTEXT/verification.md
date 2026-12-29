@@ -4190,6 +4190,10 @@ boundaries of the header, name and ID separately. Keep the byte samples
 from `git_fixture` in a detached commit so the checkout and mirror tests
 retain their two-file history. `test_git_snapshot_bytes` checks both
 paths through the SDK's lossy decoder and the raw blob byte limit.
+The shared checkout resolves a relative alternate from its object directory.
+Keep its primary object store empty and the second packed name byte-valued.
+`test_shared_object_checkout` checks abbreviated IDs, reflogs, missing objects,
+branch status and the included origin without network access.
 
 Replay `python3 tools/contracts.py stdlib.git --stage 2 --replay 18446744073709551614`.
 This unsigned input cannot be used directly as the magnitude of a negative

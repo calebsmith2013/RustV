@@ -941,6 +941,25 @@ fn test_worktree_registration_order() -> result<unit> {
     })
 }
 
+fn test_shared_object_checkout() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_SHARED") else { return err("missing shared checkout"); };
+    trials(|n| {
+        let repo = git.open(root)?;
+        let id = git.commit(repo)?;
+        let prefix = id[..8+n%31];
+        for revision in [prefix,"HEAD","main","HEAD^{/Fixture}","main@{0}"] {
+            test.equal(git.snapshot_text(root,some(revision),"z",6),some("hello\n"));
+        }
+        test.equal(git.snapshot_text(root,some("main@{1}"),"z",6),none());
+        test.expect(is_err(git.blob_size(repo,text.repeat("f",40))),"absent in both object stores");
+        let report = git.status_report(root,128)?;
+        test.equal(report.branch,"main");
+        test.equal(git.update_status(repo,"../history.git")?,"dirty");
+        test.equal(git.update_status(repo,"different")?,"origin_mismatch");
+        ok(())
+    })
+}
+
 fn test_linked_checkout_names() -> result<unit> {
     let some(group) = env.path("RUSTV_CONTRACT_LINKED") else { return err("missing linked checkout"); };
     let primary = fs.join(group,"primary");
