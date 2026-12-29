@@ -3118,29 +3118,31 @@ impl Parser {
                 self.stored_reference(start, target, "", &[])?
             }
             Action::v_Stored => {
+                use syntax::{rv_StoredName as Name, rv_StoredQuery as Fact};
                 let target = format!("rv_{token}");
-                if self.declarations.typing.records().restricted(&target) {
-                    self.failure_code = Some("E0451");
-                    return Err(format!("cannot use the constructor of {token} outside its module because it has private fields"));
-                }
-                if !self.declarations.is_function(&target) {
-                    if self.declarations.lengths.contains(token) {
+                let resolved = syntax::rv_stored_name(
+                    self.declarations.typing.records().restricted(&target), || token.to_owned(),
+                    |fact| match fact {
+                        Fact::v_Function => self.declarations.is_function(&target),
+                        Fact::v_Length => self.declarations.lengths.contains(token),
+                        Fact::v_Builtin => operations::core_function(&target),
+                    },
+                    || self.declarations.constants.get(token).map(|value| (value.ty().into(), value.reference(token))),
+                );
+                match resolved {
+                    Name::v_Private(message) => {
+                        self.failure_code = Some("E0451");
+                        return Err(message);
+                    }
+                    Name::v_Value(kind, code) => {
                         let graph = &mut self.declarations.typing.graph;
-                        let ty = graph.atom("int");
-                        graph.remember(self.words.pos - 1, self.words.pos, ty);
-                        return Ok(format!("(rv_{token} as u64)"));
+                        let ty = graph.atom(&kind);
+                        graph.remember(start, self.words.pos, ty);
+                        code
                     }
-                    if let Some(value) = self.declarations.constants.get(token) {
-                        let graph = &mut self.declarations.typing.graph;
-                        let ty = graph.atom(&value.ty());
-                        graph.remember(self.words.pos - 1, self.words.pos, ty);
-                        return Ok(value.reference(token));
-                    }
-                    if !operations::core_function(&target) {
-                        return Err(self.unknown_value(scope, token));
-                    }
+                    Name::v_Missing => return Err(self.unknown_value(scope, token)),
+                    Name::v_Routine => self.stored_reference(start, target, "", &[])?,
                 }
-                self.stored_reference(start, target, "", &[])?
             }
         })
     }

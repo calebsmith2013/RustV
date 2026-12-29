@@ -2713,3 +2713,4 @@ Integrity	compiler.transfers	test_compiler_binding_values	compiler.binding_value
 Integrity	stdlib.sdk_records	test_package_backup	sqlite_store.backup	Copy committed pages within the byte limit and preserve the snapshot across changes and rejected overwrites
 Integrity	compiler.syntax	test_compiler_name_action	compiler.name_action	Resolve receiver, call, alias and constructor precedence before reading a local
 Limits	compiler.syntax	test_compiler_name_fields	compiler.name_fields	Stop field reads before methods and keep malformed suffixes available to the parser
+Integrity	compiler.function_references	test_compiler_stored_name	compiler.stored_name	Stop on private constructors, user functions, generic lengths and constants before checking builtins.

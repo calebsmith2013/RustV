@@ -32,3 +32,21 @@ fn stored_function(text target, int count, list<(int,int,bool)> slots, bool sync
     }
     closure_reference(call,params,inputs,true)
 }
+
+enum StoredQuery { Function, Length, Builtin }
+enum StoredName { Routine, Value(text,text), Private(text), Missing }
+
+// Look up an unqualified name after local reads and explicit calls. Ask
+// for the source spelling only for diagnostics and length expressions.
+fn stored_name(bool restricted, fn() -> text spelling, fn(StoredQuery) -> bool has,
+               fn() -> option<(text,text)> constant) -> StoredName {
+    if restricted {
+        return StoredName::Private("cannot use the constructor of "+spelling()+
+                                   " outside its module because it has private fields");
+    }
+    if has(StoredQuery::Function) { return StoredName::Routine; }
+    if has(StoredQuery::Length) { return StoredName::Value("int","(rv_"+spelling()+" as u64)"); }
+    if let some((kind,code)) = constant() { return StoredName::Value(kind,code); }
+    if has(StoredQuery::Builtin) { return StoredName::Routine; }
+    StoredName::Missing
+}

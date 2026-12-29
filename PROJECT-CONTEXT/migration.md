@@ -1429,6 +1429,11 @@ Run `python3 tools/contracts.py compiler.driver_json --stage 2`.
   validation to the same projection reader used for writes. Keep the seed
   in `bootstrap/syntax_seed.rs` and run `python3 tools/contracts.py compiler.syntax`
   and `python3 tests/stages/method_checks.py` after precedence changes.
+- `stored_name` in `compiler/function_references.rv` resolves the remaining
+  unqualified names. Check private constructors before consulting declarations
+  and keep constant expansion lazy. The driver retains the type graph and
+  diagnostic sites. Run `python3 tools/contracts.py compiler.function_references`
+  and `python3 tests/stages/private_fields.py` with all three stages built.
 - `binding_value` in `compiler/transfers.rv` selects the final local vector conversion, moves and snapshots for resolved variables and fields. Pass the root declaration and block boundaries even on a projected read. Query the other comparison operand only when a cheaper rule did not decide the read. Run `python3 tools/contracts.py compiler.transfers compiler.reads --stage 2` and `python3 tests/stages/comparisons.py`.
 - `compiler/transfers.rv` recognizes simple returns and selects the last inputs to positional calls, including nested standard module calls. Reassignments can move a single input alongside independent arithmetic, comparisons and enum constructors with simple fields. Reject a second read in the payload or a nested call. `tests/contracts/compiler/reads.rv` checks every truncated argument list and repeated uses. `statement_transfer` chooses the scope limit, expression end and candidate move. A match subject must be an ordinary local defined in the returning block or deeper. An explicit return can use the outer block. Keep callbacks outside this optimization so repeat calls retain their captures. The parser supplies imports, visible bindings and declaration positions. Keep `bootstrap/syntax_seed.rs` in sync and compare emitted calls with `python3 tests/stages/value_transfers.py`. See [native call planning](architecture.md#native-call-planning).
 

@@ -309,6 +309,26 @@ pub(super) fn name_action(
     }
 }
 
+// Unqualified references in compiler/function_references.rv. Resolve
+// declarations before array lengths, folded constants and builtins.
+pub(super) enum rv_StoredQuery { v_Function, v_Length, v_Builtin }
+pub(super) enum rv_StoredName { v_Routine, v_Value(String, String), v_Private(String), v_Missing }
+pub(super) fn rv_stored_name(
+    restricted: bool, spelling: impl Fn() -> String, has: impl Fn(rv_StoredQuery) -> bool,
+    constant: impl Fn() -> Option<(String, String)>,
+) -> rv_StoredName {
+    use rv_StoredName::*;
+    use rv_StoredQuery::*;
+    if restricted {
+        return v_Private(format!("cannot use the constructor of {} outside its module because it has private fields", spelling()));
+    }
+    if has(v_Function) { return v_Routine; }
+    if has(v_Length) { return v_Value("int".into(), format!("(rv_{} as u64)", spelling())); }
+    if let Some((ty, code)) = constant() { return v_Value(ty, code); }
+    if has(v_Builtin) { return v_Routine; }
+    v_Missing
+}
+
 pub(super) enum rv_Primary {
     v_Code(String),
     v_Interpolation,

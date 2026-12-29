@@ -45,3 +45,41 @@ fn test_compiler_function_references() -> result<unit> {
         ok(())
     })
 }
+
+// Every earlier match must stop the lookup, including when a private
+// constructor shares a spelling with a callable or a folded value.
+fn test_compiler_stored_name() -> result<unit> {
+    trials(|n| {
+        let name = "SIZE"+int_text(n);
+        let literal = "String::from(c_"+name+")";
+        let private_message = "cannot use the constructor of "+name+
+                              " outside its module because it has private fields";
+        for (bits,expected) in [
+            (31,private_message),(30,"routine"),(28,"int:(rv_"+name+" as u64)"),
+            (24,"text:"+literal),(16,"routine"),(0,"missing"),(8,"text:"+literal)
+        ] {
+            let actual = stored_name((bits&1)!=0,|| {
+                test.expect(bits==31 || bits==28,"unneeded spelling");
+                name
+            },|query| {
+                let bit = match query {
+                    StoredQuery::Function { 2 }
+                    StoredQuery::Length { 4 }
+                    StoredQuery::Builtin { 16 }
+                };
+                test.equal(bits&(bit-1),0);
+                (bits&bit)!=0
+            },|| {
+                test.equal(bits&7,0);
+                if (bits&8)!=0 { some(("text",literal)) } else { none() }
+            });
+            test.equal(match actual {
+                StoredName::Private(reason) { reason }
+                StoredName::Value(kind,code) { kind+":"+code }
+                StoredName::Missing { "missing" }
+                StoredName::Routine { "routine" }
+            },expected);
+        }
+        ok(())
+    })
+}
