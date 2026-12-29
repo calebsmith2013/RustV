@@ -2187,17 +2187,10 @@ impl Parser {
         use syntax::rv_RuntimeFamily::*;
         let (family, lantern) = self.runtime_use(target)?;
         let operations::Resolution { operation: standard, direct } = operations::lookup(target)?;
-        let game = matches!(family, v_Game);
-        let task = matches!(family, v_Task | v_Retry | v_Job);
-        let job = matches!(family, v_Job);
-        if job {
+        if matches!(family, v_Job) {
             self.declarations.typing.graph.bound(pos, signature.output, "send", signature.definition);
         }
-        // A server owns its request callback across concurrent dispatches.
-        // Reuse the task capture rules and keep the listener out of the task API.
         let server = matches!(family, v_Server);
-        let owned_callback = job || server;
-        let retry = matches!(family, v_Retry);
         self.expect("(")?;
         let mut args = Vec::new();
         let mut order = Order::default();
@@ -2212,9 +2205,6 @@ impl Parser {
         while !self.at(")") {
             let position = order.parameter(self, target, args.len())?;
             let declared = self.declarations.callback_slot(target, position);
-            // Lantern waits for one update to finish before it starts the
-            // next. The draw/update callback can borrow mutable game locals.
-            let writable = game || retry || declared.is_some_and(|slot| slot.writable);
             let arity = syntax::rv_parameter_callback(
                 family, position as u64, declared.map(|slot| slot.arity as u64),
                 lantern.as_ref().map(|(count, n, _)| (*count, *n)), standard.is_some(),
@@ -2227,57 +2217,46 @@ impl Parser {
                 _ => self.declarations.typing.input(&signature, start, position),
             };
             if let Some(arity) = arity {
-                if owned_callback
-                    && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)), Some(Binding::Callback { .. } | Binding::FrozenCallback))
-                {
-                    self.discard()?;
-                    if server {
-                        return Err("http.serve needs an owned function or a named function".into());
-                    }
-                    return Err("spawned tasks need an owned function or a named function".into());
-                }
-                let inline = standard.is_some() || lantern.is_some() || declared.is_some();
+                use syntax::rv_CallbackRoute as Route;
+                let name = self.words.as_slice().first().map(String::as_str).unwrap_or("");
+                let plan = match syntax::rv_callback_plan(
+                    family, declared.map(|slot| slot.writable), standard.is_some(), lantern.is_some(), self.synchronous,
+                    function_values::callable_source(scope, name), matches!(name, "|" | "||"),
+                    || self.stored_argument(scope),
+                ) {
+                    Ok(plan) => plan,
+                    Err(message) => { self.discard()?; return Err(message); }
+                };
                 let relay = scope.callback_refs && matches!(context, ArgumentContext::Ordinary)
                     && self.declarations.callback_body(target);
-                let borrowed = relay && matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)),
-                    Some(Binding::Callback { writable: stateful, .. }) if *stateful == writable);
-                let stored = self.stored_argument(scope);
-                if !stored { order.inline_callback(position); }
-                let callback = if !self.synchronous && declared.is_some_and(|slot| slot.writable) {
-                    self.action_argument(scope, arity, stored)?
-                } else if stored {
-                    self.forward_value(scope, arity)?
-                } else if owned_callback && (self.at("|") || self.at("||")) {
-                    self.closure(scope, ClosureMode::Job(arity))?
-                } else {
-                    // User and library callbacks accept AsyncFn. A task
-                    // adapter may instead need Fn returning a fixed future.
-                    let forward = declared.is_some() || (standard.is_some() && !task);
-                    self.callback_argument(scope, arity, inline, writable, forward)?
+                if !plan.p_stored { order.inline_callback(position); }
+                let callback = match plan.p_route {
+                    Route::v_Action => self.action_argument(scope, arity, plan.p_stored)?,
+                    Route::v_Stored => self.forward_value(scope, arity)?,
+                    Route::v_Job => self.closure(scope, ClosureMode::Job(arity))?,
+                    Route::v_Named(inline, forward) => {
+                        self.callback_argument(scope, arity, inline, plan.p_writable, forward)?
+                    }
                 };
                 if declared.is_some() {
                     if let Some(trace) = &mut self.trace {
                         trace.record(start..self.words.pos, &callback);
                     }
                 }
-                if declared.is_some() && !self.at(")") && !self.at(",") {
-                    return Err("pass a function by name or use an inline callback".into());
-                }
-                if game && !self.at(")") && !self.at(",") {
-                    return Err("pass the Lantern callback by name, without parentheses".into());
-                }
-                if let Some(op) = &standard {
-                    if !self.at(")") && !self.at(",") {
-                        return Err(format!("pass the callback to {}.{} by name", op.module, op.name));
-                    }
+                if !self.at(")") && !self.at(",") {
+                    syntax::rv_callback_boundary(family, declared.is_some(), || {
+                        standard.as_ref().map(|op| format!("{}.{}", op.module, op.name))
+                    })?;
                 }
                 args.push(if relay {
-                    syntax::rv_relay_callback(callback, self.words.all[start].clone(), borrowed, writable)
+                    syntax::rv_relay_callback(callback, self.words.all[start].clone(), plan.p_borrowed, plan.p_writable)
                 } else { callback });
             } else {
                 args.push(self.expression(scope, 0)?);
             }
-            let crosses_threads = matches!(context, ArgumentContext::Spawn) || job && arity.is_none();
+            let crosses_threads = syntax::rv_thread_argument(
+                family, matches!(context, ArgumentContext::Spawn), arity.is_some(),
+            );
             let ty = if expected == 0 && !crosses_threads { 0 } else { self.expression_type(scope, start) };
             if crosses_threads {
                 self.declarations.typing.graph.bound(start, ty, "send", signature.definition);

@@ -9,7 +9,6 @@ use std::fmt::Write;
 
 use super::syntax;
 
-#[cfg(rv_scanner)]
 pub(super) fn callable_source(scope: &Scope, name: &str) -> syntax::rv_CallableSource {
     use syntax::rv_CallableSource::*;
     match scope.bindings.get(name) {

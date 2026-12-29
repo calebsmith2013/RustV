@@ -71,3 +71,50 @@ fn parameter_callback(RuntimeFamily family, int position, option<int> declared,
     if family==RuntimeFamily::Move && (position==6 || position==7) { return some(2); }
     none()
 }
+
+copy enum CallbackRoute { Action, Stored, Job, Named(bool,bool) }
+copy struct CallbackPlan(CallbackRoute route, bool stored, bool writable, bool borrowed);
+
+// Reject a callback loan before asking whether the argument is an
+// expression. Jobs and HTTP handlers can outlive the calling scope.
+// Lantern updates and retries run one callback at a time.
+fn callback_plan(RuntimeFamily family, option<bool> declared, bool standard, bool lantern, bool synchronous,
+                 CallableSource source, bool literal, fn() -> bool value) -> result<CallbackPlan> {
+    let job = family==RuntimeFamily::Job;
+    let server = family==RuntimeFamily::Server;
+    let read = source==CallableSource::Callback;
+    let write = source==CallableSource::Writable;
+    if (job || server) && (read || write || source==CallableSource::Frozen) {
+        if server { return err("http.serve needs an owned function or a named function"); }
+        return err("spawned tasks need an owned function or a named function");
+    }
+    let action = declared==some(true);
+    let writable = family==RuntimeFamily::Game || family==RuntimeFamily::Retry || action;
+    let borrowed = if writable { write } else { read };
+    let stored = value();
+    let route = if !synchronous && action { CallbackRoute::Action }
+        else if stored { CallbackRoute::Stored }
+        else if (job || server) && literal { CallbackRoute::Job }
+        else {
+            let task = job || family==RuntimeFamily::Task || family==RuntimeFamily::Retry;
+            let accept = standard || lantern || is_some(declared);
+            let forward = is_some(declared) || (standard && !task);
+            CallbackRoute::Named(accept,forward)
+        };
+    ok(CallbackPlan(route,stored,writable,borrowed))
+}
+
+// Unexpected tokens after a callback use the most specific diagnostic.
+// The parser records the emitted span before checking the delimiter.
+fn callback_boundary(RuntimeFamily family, bool declared, fn() -> option<text> operation) -> result<unit> {
+    if declared { return err("pass a function by name or use an inline callback"); }
+    if family==RuntimeFamily::Game { return err("pass the Lantern callback by name, without parentheses"); }
+    if let some(label) = operation() { return err("pass the callback to "+label+" by name"); }
+    ok(())
+}
+
+// Spawn moves every argument into its child. Task jobs check the closure's
+// captures separately, then require sendable data inputs.
+fn thread_argument(RuntimeFamily family, bool spawned, bool callback) -> bool {
+    spawned || (family==RuntimeFamily::Job && !callback)
+}

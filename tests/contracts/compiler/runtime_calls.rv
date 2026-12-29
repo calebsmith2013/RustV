@@ -57,3 +57,61 @@ fn test_compiler_runtime_calls() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_callback_plans() -> result<unit> {
+    trials(|n| {
+        let skip = || { test.expect(false,"checked stored expression before ownership"); false };
+        let local = CallableSource::Local;
+        let input = CallableSource::Callback;
+        let writable = CallableSource::Writable;
+        let ordinary = RuntimeFamily::Ordinary;
+        let job = RuntimeFamily::Job;
+        let server = RuntimeFamily::Server;
+        for family in [job,server] {
+            for source in [input,writable,CallableSource::Frozen] {
+                let message = if family==job { "spawned tasks need an owned function or a named function" }
+                    else { "http.serve needs an owned function or a named function" };
+                let err(reason) = callback_plan(family,none(),true,false,false,source,false,skip)
+                    else { return err("escaped loan"); };
+                test.equal(reason,message);
+            }
+            let inline = callback_plan(family,none(),true,false,false,local,true,|| false)?;
+            test.expect(inline.route==CallbackRoute::Job,"owned closure");
+            let stored = callback_plan(family,none(),true,false,false,local,true,|| true)?;
+            test.expect(stored.stored && stored.route==CallbackRoute::Stored,"stored call");
+        }
+        for source in [local,input,writable,CallableSource::Frozen] {
+            for sync in [true,false] {
+                for value in [true,false] {
+                    let plan = callback_plan(ordinary,some(true),false,false,sync,source,false,|| value)?;
+                    test.equal(plan.stored,value);
+                    test.equal(plan.borrowed,source==writable);
+                    test.expect(plan.writable,"declared writable");
+                    let expected = if !sync { CallbackRoute::Action }
+                        else if value { CallbackRoute::Stored } else { CallbackRoute::Named(true,true) };
+                    test.expect(plan.route==expected,"writable mode");
+                }
+            }
+            let plain = callback_plan(ordinary,some(false),false,false,false,source,false,|| false)?;
+            test.equal(plain.borrowed,source==input);
+            test.expect(!plain.writable && plain.route==CallbackRoute::Named(true,true),"read-only mode");
+        }
+        for family in [ordinary,RuntimeFamily::Task,RuntimeFamily::Retry,RuntimeFamily::Game,server,job] {
+            let task = family==RuntimeFamily::Task || family==RuntimeFamily::Retry || family==job;
+            for standard in [true,false] {
+                for lantern in [true,false] {
+                    let item = callback_plan(family,none(),standard,lantern,false,local,false,|| false)?;
+                    test.equal(item.writable,family==RuntimeFamily::Game || family==RuntimeFamily::Retry);
+                    test.expect(item.route==CallbackRoute::Named(standard || lantern,standard && !task),"named callback");
+                    test.equal(thread_argument(family,standard,lantern),standard || (family==job && !lantern));
+                }
+            }
+        }
+        let name = "module.f"+int_text(n);
+        let operation = || some(name);
+        test.expect(callback_boundary(ordinary,true,operation)==err("pass a function by name or use an inline callback"),"declared");
+        test.expect(callback_boundary(RuntimeFamily::Game,false,operation)==err("pass the Lantern callback by name, without parentheses"),"game");
+        test.expect(callback_boundary(ordinary,false,operation)==err("pass the callback to "+name+" by name"),"library");
+        callback_boundary(ordinary,false,|| none())
+    })
+}

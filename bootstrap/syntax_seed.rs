@@ -120,6 +120,68 @@ pub(super) fn rv_parameter_callback(
     }
 }
 
+// Seed dispatch for compiler/callable_inputs.rv and compiler/runtime_calls.rv.
+#[derive(Clone, Copy)]
+pub(super) enum rv_CallableSource {
+    v_Named, v_Local, v_LocalList, v_Callback, v_Writable, v_Frozen,
+}
+
+pub(super) enum rv_CallbackRoute {
+    v_Action, v_Stored, v_Job, v_Named(bool, bool),
+}
+
+pub(super) struct rv_CallbackPlan {
+    pub p_route: rv_CallbackRoute,
+    pub p_stored: bool,
+    pub p_writable: bool,
+    pub p_borrowed: bool,
+}
+
+pub(super) fn rv_callback_plan(
+    family: rv_RuntimeFamily, declared: Option<bool>, standard: bool, lantern: bool, synchronous: bool,
+    source: rv_CallableSource, literal: bool, value: impl Fn() -> bool,
+) -> Result<rv_CallbackPlan, String> {
+    use rv_RuntimeFamily::*;
+    use rv_CallableSource::{v_Callback, v_Writable, v_Frozen};
+    let owned = matches!(family, v_Job | v_Server);
+    if owned && matches!(source, v_Callback | v_Writable | v_Frozen) {
+        return Err(if matches!(family, v_Server) {
+            "http.serve needs an owned function or a named function"
+        } else {
+            "spawned tasks need an owned function or a named function"
+        }.into());
+    }
+    let writable = matches!(family, v_Game | v_Retry) || declared == Some(true);
+    let borrowed = matches!((source, writable), (v_Callback, false) | (v_Writable, true));
+    let stored = value();
+    let route = if !synchronous && declared == Some(true) {
+        rv_CallbackRoute::v_Action
+    } else if stored {
+        rv_CallbackRoute::v_Stored
+    } else if owned && literal {
+        rv_CallbackRoute::v_Job
+    } else {
+        let task = matches!(family, v_Task | v_Retry | v_Job);
+        rv_CallbackRoute::v_Named(standard || lantern || declared.is_some(), declared.is_some() || standard && !task)
+    };
+    Ok(rv_CallbackPlan { p_route: route, p_stored: stored, p_writable: writable, p_borrowed: borrowed })
+}
+
+pub(super) fn rv_callback_boundary(
+    family: rv_RuntimeFamily, declared: bool, operation: impl Fn() -> Option<String>,
+) -> Result<(), String> {
+    if declared { return Err("pass a function by name or use an inline callback".into()); }
+    if matches!(family, rv_RuntimeFamily::v_Game) {
+        return Err("pass the Lantern callback by name, without parentheses".into());
+    }
+    if let Some(label) = operation() { return Err(format!("pass the callback to {label} by name")); }
+    Ok(())
+}
+
+pub(super) fn rv_thread_argument(family: rv_RuntimeFamily, spawned: bool, callback: bool) -> bool {
+    spawned || matches!(family, rv_RuntimeFamily::v_Job) && !callback
+}
+
 pub(super) enum rv_Primary {
     v_Code(String),
     v_Interpolation,
