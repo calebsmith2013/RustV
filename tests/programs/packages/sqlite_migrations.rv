@@ -60,6 +60,20 @@ fn test_mixed_migration_receipts() -> result<unit> {
     verify_state(file,7,3)
 }
 
+// Migrate over the signed boundary, then reopen through the snapshot API.
+fn test_high_version() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path,"high.db");
+    let app = 4294967295;
+    let _ = await_rust(sqlite_store.create(file,app,2147483647,["CREATE TABLE tasks(id INTEGER)"],[]))?;
+    let next = sqlite_store.migration(2147483648,["CREATE INDEX task_ids ON tasks(id)"],[]);
+    let _ = await_rust(sqlite_store.migrate(file,app,2147483647,[next]))?;
+    let snapshot = await_rust(sqlite.read_snapshot(file,"SELECT count(*) AS n FROM tasks",[],1,128))?;
+    test.equal(snapshot.application_id,app);
+    test.equal(snapshot.user_version,2147483648);
+    ok(())
+}
+
 // A deferred foreign key is checked at COMMIT, after the version write.
 // Verify that both the header and rows revert on that failure.
 fn test_deferred_commit() -> result<unit> {

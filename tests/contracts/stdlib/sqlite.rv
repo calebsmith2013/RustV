@@ -601,6 +601,11 @@ fn test_sqlite_migration_plan() -> result<unit> {
 // application body and COMMIT. The owner rolls back on the first error.
 fn test_sqlite_transaction() -> result<unit> {
     trials(|n| {
+        test.equal(_sql_signed(0),"0");
+        test.equal(_sql_signed(2147483647),"2147483647");
+        test.equal(_sql_signed(2147483648),"-2147483648");
+        test.equal(_sql_signed(4294967295),"-1");
+        test.equal(_sql_signed(MAX_INT),"-1");
         let mode = [_SqlMode::Snapshot,_SqlMode::Schema,_SqlMode::Write,_SqlMode::Write][n%4];
         let creating = mode == _SqlMode::Schema;
         let reading = mode == _SqlMode::Snapshot;
@@ -608,13 +613,13 @@ fn test_sqlite_transaction() -> result<unit> {
         let version = n%4294967296;
         let upgrade = if n%4==3 && version<4294967295 { some(version+1) } else { none() };
         let mut expected = [if reading { "BEGIN" } else { "BEGIN IMMEDIATE" },
-                            "application_id","user_version"];
+                            "PRAGMA application_id","PRAGMA user_version"];
         if creating {
-            push(expected,"application_id="+int_text(app));
-            push(expected,"user_version="+int_text(version));
+            push(expected,"PRAGMA application_id="+_sql_signed(app));
+            push(expected,"PRAGMA user_version="+_sql_signed(version));
         }
         push(expected,"body");
-        if let some(target) = upgrade { push(expected,"user_version="+int_text(target)); }
+        if let some(target) = upgrade { push(expected,"PRAGMA user_version="+_sql_signed(target)); }
         push(expected,"COMMIT");
         let actual = if creating { 0 } else { app };
         let found = if creating { 0 } else { version };
@@ -623,10 +628,12 @@ fn test_sqlite_transaction() -> result<unit> {
             let outcome = _sql_transaction(mode,app,version,upgrade,|operation| {
                 let (label,value) = match operation {
                     _SqlOperation::Control(statement) { (statement,0) }
-                    _SqlOperation::Header(name) {
-                        (name,if name=="application_id" { actual } else { found })
+                    _SqlOperation::Header(sql) {
+                        let bits = if sql=="PRAGMA application_id" { actual } else { found };
+                        // The driver returns a signed 64-bit integer cast to int.
+                        let raw = if bits<2147483648 { bits } else { MAX_INT-(4294967295-bits) };
+                        (sql,raw)
                     }
-                    _SqlOperation::Set(name,number) { (name+"="+int_text(number),0) }
                     _SqlOperation::Body { ("body",0) }
                 };
                 push(seen,label);

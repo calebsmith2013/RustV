@@ -135,6 +135,9 @@ def exercise(driver, root):
     high = root / "header"
     run(schema=SCHEMA, app=2**32-1, version=2**31, path=high)
     run(seed, app=2**32-1, version=2**31, path=high)
+    with closing(sqlite3.connect(high)) as db:
+        assert db.execute("PRAGMA application_id").fetchone() == (-1,)
+        assert db.execute("PRAGMA user_version").fetchone() == (-(2**31),)
     signed = root / "signed"
     assert run(schema=SCHEMA, path=signed) == {"changes": [], "ids": [], "total": 0}
     negative = change("INSERT INTO samples(id,label) VALUES(?,?)", -(2**63), "low")

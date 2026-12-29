@@ -111,12 +111,7 @@ pub(super) fn transaction<T>(
     let header = rustv::rv__sql_transaction(mode, app.into(), version.into(), upgrade, |op| {
         match op {
             Op::v_Control(sql) => db.execute(&sql)?,
-            Op::v_Header(name) => {
-                return ok(db.integer(&format!("PRAGMA {name}"))? as u32 as int);
-            }
-            Op::v_Set(name, value) => {
-                db.execute(&format!("PRAGMA {name}={}", value as i32))?;
-            }
+            Op::v_Header(sql) => return ok(db.integer(&sql)? as int),
             Op::v_Body => {
                 let apply = ok_or(body.take(), "repeated SQLite transaction body")?;
                 output = some(apply(&mut db).map_err(|e| e.to_string())?);

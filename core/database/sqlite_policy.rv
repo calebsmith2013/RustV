@@ -177,7 +177,15 @@ fn _sql_versions<T>(int count, int start, fn(int) -> int definitions,
 }
 
 struct _SqlHeader(int application_id, int user_version);
-enum _SqlOperation { Control(text), Header(text), Set(text,int), Body }
+enum _SqlOperation { Control(text), Header(text), Body }
+
+// SQLite accepts a signed decimal literal for either 32-bit file header.
+// Keep the high bit when publishing an unsigned application ID or version.
+fn _sql_signed(int value) -> text {
+    let bits = value%4294967296;
+    if bits<2147483648 { return int_text(bits); }
+    "-"+int_text(4294967296-bits)
+}
 
 // Acquire the lock before checking either header. A failed step stops the
 // transaction. Its owner closes the connection to roll back any open work.
@@ -192,17 +200,19 @@ fn _sql_transaction(_SqlMode mode, int app, int version, option<int> upgrade,
     let creating = mode == _SqlMode::Schema;
     let start = if reading { "BEGIN" } else { "BEGIN IMMEDIATE" };
     step(_SqlOperation::Control(start))?;
-    let actual = step(_SqlOperation::Header("application_id"))?;
-    let found = step(_SqlOperation::Header("user_version"))?;
+    let actual = step(_SqlOperation::Header("PRAGMA application_id"))?%4294967296;
+    let found = step(_SqlOperation::Header("PRAGMA user_version"))?%4294967296;
     if !reading { _sql_header(creating,app,version,actual,found)?; }
     if creating {
-        step(_SqlOperation::Set("application_id",app))?;
-        step(_SqlOperation::Set("user_version",version))?;
+        step(_SqlOperation::Control("PRAGMA application_id="+_sql_signed(app)))?;
+        step(_SqlOperation::Control("PRAGMA user_version="+_sql_signed(version)))?;
     }
     step(_SqlOperation::Body)?;
     // Only a successful body can publish the new version. A failed
     // commit rolls the header and every schema and row edit back together.
-    if let some(target) = upgrade { step(_SqlOperation::Set("user_version",target))?; }
+    if let some(target) = upgrade {
+        step(_SqlOperation::Control("PRAGMA user_version="+_sql_signed(target)))?;
+    }
     step(_SqlOperation::Control("COMMIT"))?;
     ok(_SqlHeader(actual,found))
 }

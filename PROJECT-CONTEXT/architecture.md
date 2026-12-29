@@ -876,8 +876,10 @@ the lock, header reads, creation writes, body and commit in that order.
 step drops the connection to roll back the transaction. Use named `_SqlHeader`, `_SqlCell` and `_SqlRecord` types because
 0.0.2 cannot parse a tuple inside `result`, even for snapshot functions
 unused by the store. Run `rustv0 emit-sync core/database/sqlite_policy.rv
--o build/policy.rs` and repeat with `rustv1`. Preserve both unsigned header fields when writing signed
-SQL integers. `tests/contracts/stdlib/sqlite.rv` injects failures at each step. Run
+-o build/policy.rs` and repeat with `rustv1`. `_sql_signed` renders signed PRAGMA values for both unsigned
+headers. The driver returns the integer bit pattern and `_sql_transaction`
+keeps its low 32 bits. Run `build/rustv2 test tests/programs/packages/sqlite_migrations.rv`
+to cross the signed boundary on disk. `tests/contracts/stdlib/sqlite.rv` injects failures at each step. Run
 `python3 tools/contracts.py stdlib.sqlite --stage 2` to exercise the limits.
 The offline extension translates the same file with the installed compiler.
 
