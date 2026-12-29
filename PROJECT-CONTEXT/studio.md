@@ -154,6 +154,15 @@ account or test mode in the shipped executable is required.
   can clear the editor’s primary selection on X11. Keep the reviewed
   range and highlight the result with a separate tag. Exercise this in
   `block_checks` and `tests/programs/ide/replies.rv`.
+- Side by side is a read-only stack page in the six text reviews.
+  `dual_source.rv` uses the exact review inputs and checked proposals.
+  `alignment.rv` builds a bounded visual map off-thread. Never drive
+  edits from that map. Zero line numbers represent display gaps or folds.
+  `linux/paired.rv` preserves original bytes and line numbers for copying.
+  Bound GTK layout to 768 aligned rows. For larger maps, search the
+  full version in an unmounted buffer with the same row coordinates.
+  Keep the parent mounted, its search independent and its actions inactive.
+  Check `tests/programs/ide/alignment.rv` and `paired_checks` in the desktop suite.
 - A sheet is a transient GTK window. Keep polling jobs, frames and
   diagnostics while it is open. `shortcuts.rv` supplies the main bindings
   and searchable keyboard guide. `linux/follow.rv` follows the final GTK

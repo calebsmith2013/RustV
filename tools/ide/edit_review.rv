@@ -118,6 +118,7 @@ fn draw_revision(EditReview current, Revision edit) {
     enable("revision-all",current.blocked=="" && count<available);
     enable("revision-none",count>0);
     enable("revision-apply",false);
+    enable("dual-open",false);
     for item in ["changes","result","current"] { class("revision-"+item,"active",current.page==item); }
     if current.blocked!="" {
         revision_message(current.blocked,true);
@@ -140,6 +141,7 @@ fn draw_revision(EditReview current, Revision edit) {
             if current.page!="current" { set_value("revision-body","Choose non-overlapping changes in file order."); }
         }
         ok(prepared) {
+            enable("dual-open",true);
             if current.page=="result" { set_value("revision-body",prepared.updated); }
             if current.page=="changes" {
                 set_diff("revision-body",change_preview(DiskChange(current.file,"Modified",current.version,prepared.updated)));
@@ -172,7 +174,7 @@ fn open_revision(mut Studio s) -> Studio {
     if !moved && blocked=="" { for i,_ in lines { push(initial,i); } }
     let review=EditReview(source.name,version,lines,initial,"changes",blocked);
     sheet("revision-sheet","Review changes to "+source.name,996,670,"revision-close");
-    column("revision-sheet","revision-panel",0,"studio");
+    review_panel("revision");
     column("revision-panel","revision-header",6,"request-header");
     row("revision-header","revision-title",7);
     glyph("revision-title","revision-icon","document-edit","accent");

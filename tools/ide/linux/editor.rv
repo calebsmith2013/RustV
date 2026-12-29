@@ -137,7 +137,7 @@ pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
                 let theme=gtk_source_style_scheme_manager_get_scheme(
                     gtk_source_style_scheme_manager_get_default(),c"studio".as_ptr());
                 if !theme.is_null() { gtk_source_buffer_set_style_scheme(buffer,theme); }
-                let output=if matches!(id,"rewrite-body"|"picker-body"|"comparison-text"|"block-text") {
+                let output=if matches!(id,"rewrite-body"|"picker-body"|"comparison-text"|"block-text"|"dual-left"|"dual-right") {
                     let preview=gtk_source_view_new_with_buffer(buffer);
                     gtk_source_view_set_tab_width(preview,4);
                     preview
@@ -577,8 +577,31 @@ impl Drop for Search {
 
 thread_local! {
     static SEARCH: std::cell::RefCell<Option<Search>> = const { std::cell::RefCell::new(None) };
+    static PAIR_INDEX: std::cell::RefCell<Option<Search>> = const { std::cell::RefCell::new(None) };
+    static PAIR_SEARCH: std::cell::RefCell<Option<Search>> = const { std::cell::RefCell::new(None) };
     static SHEET_SEARCH: std::cell::RefCell<Option<Search>> = const { std::cell::RefCell::new(None) };
     static LOG_SEARCH: std::cell::RefCell<Option<Search>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn forget_pair_search() {
+    PAIR_SEARCH.with_borrow_mut(|slot| *slot=None);
+    PAIR_INDEX.with_borrow_mut(|slot| *slot=None);
+    release_buffer("dual-index");
+}
+
+// A comparison can be much larger than one page. Use a plain buffer
+// with no widget, syntax or undo log to search all aligned source rows.
+pub fn search_buffer(&str body, i32 start) {
+    PAIR_INDEX.with_borrow_mut(|slot| *slot=None);
+    unsafe {
+        let buffer=gtk_source_buffer_new(NIL);
+        gtk_source_buffer_set_max_undo_levels(buffer,0);
+        fill_buffer(buffer,true,body);
+        let mut at=Iter::default();
+        gtk_text_buffer_get_iter_at_line(buffer,&mut at,start);
+        gtk_text_buffer_place_cursor(buffer,&at);
+        PENDING.with_borrow_mut(|all|all.insert("dual-index".into(),Pending(buffer)));
+    }
 }
 
 pub fn forget_sheet_search() {
@@ -587,6 +610,8 @@ pub fn forget_sheet_search() {
 
 fn search_for(&str id) -> &'static std::thread::LocalKey<std::cell::RefCell<Option<Search>>> {
     if id.is_empty() || id.starts_with("doc:") { &SEARCH }
+    else if id=="dual-index" { &PAIR_INDEX }
+    else if matches!(id,"dual-left"|"dual-right") { &PAIR_SEARCH }
     else if matches!(id,"rewrite-body"|"block-text"|"request-body"|"comparison-text"|"observed-body"|"revision-body"|"merge-text") { &SHEET_SEARCH }
     else { &LOG_SEARCH }
 }
@@ -624,10 +649,9 @@ pub async fn rv_match_counts(text id) -> (int,int,bool) {
 }
 
 pub async fn rv_find_step(text id, bool previous, bool include) -> int {
-    let view=view_for(&id);
     search_for(&id).with_borrow(|slot| unsafe {
         let Some(search) = slot else { return 0; };
-        let buffer=gtk_text_view_get_buffer(view);
+        let buffer=buffer_for(&id);
         if search.buffer!=buffer { return 0; }
         let (mut a,mut b,mut wrapped)=(Iter::default(),Iter::default(),0);
         // The unselected bounds are both at the insertion point.
@@ -639,8 +663,9 @@ pub async fn rv_find_step(text id, bool previous, bool include) -> int {
             gtk_source_search_context_forward(search.context,&from,&mut a,&mut b,&mut wrapped)
         };
         if found==0 { return 0; }
+        if matches!(id.as_str(),"dual-left"|"dual-right") { crate::paired::cancel_jump(); }
         gtk_text_buffer_select_range(buffer,&b,&a);
-        reveal(view,buffer);
+        if id!="dual-index" { reveal(view_for(&id),buffer); }
         if wrapped!=0 { 2 } else { 1 }
     })
 }

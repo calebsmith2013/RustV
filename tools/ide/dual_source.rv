@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only compare snapshots from the open review. In particular, do not
+// refresh an agent's disk scan or read the editor again when switching.
+use std text;
+
+struct PairInput(text title, text syntax, text a, text b, text before, text after, int line);
+
+fn review_pair(Studio s) -> result<PairInput> {
+    if let some(slot)=s.editing {
+        let v=unbox(slot);
+        if v.blocked!="" { return err(v.blocked); }
+        if list_len(v.selected)==0 { return err("Choose a change first."); }
+        let patch=selected_edits(v.version,s.chat.changes[0],v.selected)?;
+        return ok(PairInput(v.file,language(v.file),"Current tab","Proposed result",v.version,patch.updated,0));
+    }
+    if let some(slot)=s.files {
+        let v=unbox(slot);
+        if v.selected>=list_len(v.matches) { return err("Choose a file to compare."); }
+        let entry=s.chat.disk[v.matches[v.selected]];
+        return ok(PairInput(entry.name,language(entry.name),"Before","On disk",entry.before,entry.after,0));
+    }
+    if let some(slot)=s.block {
+        let v=unbox(slot);
+        let target=v.target;
+        let next=block_result(target,v.blocks[v.selected].body,value("block-adapt")=="1")?;
+        return ok(PairInput(target.file,language(target.file),"Current tab","With code from chat",target.source,next,0));
+    }
+    if let some(slot)=s.replacing {
+        let v=unbox(slot);
+        if v.file>=list_len(v.batch.files) { return err("Choose a replacement first."); }
+        let item=v.batch.files[v.file];
+        if picked_matches(item,v.checked)==0 { return err("Choose a match in this file first."); }
+        let result=rewrite_patch(item,v.next,v.checked,v.index)?;
+        let name=item.file.name;
+        let line=item.hits[v.index-item.first].row+1;
+        return ok(PairInput(name,language(name),"Original","Selected replacements",item.before,result.updated,line));
+    }
+    if let some(slot)=s.merge {
+        let v=unbox(slot);
+        let name=v.base.name;
+        let disk=v.disk.original;
+        let draft=written_text(v.base,v.draft);
+        if v.merging && v.page!="choose" && !list_contains(v.choices,"") {
+            let combined=merge_result(v.plan,v.choices)?;
+            return ok(PairInput(name,language(name),"Editor","Merged result",draft,written_text(v.disk,combined),0));
+        }
+        if v.dirty && !v.merging {
+            return ok(PairInput(name,language(name),"Disk","Editor",disk,draft,0));
+        }
+        let line=if v.page=="choose" { v.plan.blocks[v.plan.conflicts[v.index]].start+1 } else { 0 };
+        return ok(PairInput(name,language(name),"Editor","Disk",draft,disk,line));
+    }
+    if let some(slot)=s.pending {
+        let v=unbox(slot);
+        if v.selected<list_len(v.changes) && value("request-deck")=="request-changes" {
+            let item=v.changes[v.selected];
+            let syntax=if item.kind=="file" || item.kind=="target" { language(item.name) }
+                else if item.kind=="code" { snippet_language(item.name) } else { "" };
+            return ok(PairInput(item.name,syntax,"Last sent","Current request",item.before,item.after,0));
+        }
+    }
+    err("Open a change to compare both versions.")
+}
+
+fn pair_format(text body) -> text {
+    if body=="" { return "Empty"; }
+    let crlf=text_contains(body,"\r\n");
+    let style=if crlf && text_contains(text_replace(body,"\r\n",""),"\n") { "Mixed" }
+        else if crlf { "CRLF" } else { "LF" };
+    if !text.ends_with(body,"\n") {
+        return if !text_contains(body,"\n") { "No final newline" } else { style+"   ·   No final newline" };
+    }
+    style
+}

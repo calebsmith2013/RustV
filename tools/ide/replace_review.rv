@@ -28,7 +28,7 @@ fn replace_sheet(Studio s, text next) {
     let result=s.search.result;
     let compact=s.editor.layout.height<768;
     sheet("rewrite-sheet","Replace in project",1010,724,"rewrite-close");
-    column("rewrite-sheet","rewrite-panel",0,if compact { "studio compact-request" } else { "studio" });
+    review_panel("rewrite",compact);
     column("rewrite-panel","rewrite-header",5,"request-header");
     row("rewrite-header","rewrite-bar",9);
     glyph("rewrite-bar","rewrite-icon","edit-find-replace","accent");
@@ -212,6 +212,7 @@ fn show_replacement(ReplaceReview v) {
     if visible("log-find:sheet") { close_sheet_find("rewrite-body",false); }
     let count=picked_matches(item,v.checked);
     enable("rewrite-attach",count>0);
+    enable("dual-open",count>0);
     let hint="Ctrl+Space toggles a match. Apply updates unsaved tabs. Use Ctrl+Shift+S to save all.";
     rewrite_hint(hint);
     let syntax=language(name);
@@ -236,6 +237,7 @@ fn show_replacement(ReplaceReview v) {
         err(why) {
             rewrite_hint(why,true);
             enable("rewrite-attach",false);
+            enable("dual-open",false);
             code_preview("rewrite-body",syntax,item.before,true);
         }
     }

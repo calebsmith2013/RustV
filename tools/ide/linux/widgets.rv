@@ -272,6 +272,10 @@ pub async fn rv_present() { unsafe { gtk_window_present(widget("window")); } }
 // A transient window keeps input in the review while the ordinary RustV
 // event loop continues to drain renderer, language server and job events.
 unsafe extern "C" fn dismiss_sheet(Obj _w, Obj _event, Obj data) -> i32 {
+    if lookup("dual-panel").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.slot)!=0 }) {
+        send("dual-close","");
+        return 1;
+    }
     send(unsafe { event_id(data) },"");
     1
 }
@@ -280,6 +284,28 @@ unsafe extern "C" fn sheet_key(Obj w, Obj event, Obj data) -> i32 {
     let mut value=0;
     unsafe {
         gdk_event_get_keyval(event,&mut value);
+        // Use the same comparison keys in every sheet. Keep shortcuts
+        // belonging to the underlying editor or approval page inactive.
+        if lookup("dual-panel").is_some_and(|n|gtk_widget_get_mapped(n.slot)!=0) {
+            let mut state=0;
+            gdk_event_get_state(event,&mut state);
+            let mask=state & gtk_accelerator_get_default_mod_mask();
+            let search=lookup("dual-search").is_some_and(|n|gtk_widget_get_visible(n.slot)!=0);
+            let action=match (gdk_keyval_to_lower(value),mask) {
+                (0xff1b,_) if search=>"dual-hide",
+                (0xff1b,_)|(0x5c,4)=>"dual-close",
+                (0xff55,4)=>"dual-prior-page", (0xff56,4)=>"dual-next-page",
+                (0xffc4,0)=>"dual-next", (0xffc4,1)=>"dual-back",
+                (0x65,4)=>"dual-fold", (0x77,5)=>"dual-spaces",
+                (0x66,4)=>"dual-find", (0x31,4)=>"dual-before", (0x32,4)=>"dual-after",
+                (0xffc0,0) if !search=>"dual-find",
+                (0xffc0,0)=>"dual-next-hit", (0xffc0,1)=>"dual-prev-hit",
+                (0xff0d|0xff8d,1) if search=>"dual-prev-hit",
+                _=>"",
+            };
+            if !action.is_empty() { send(action,""); return 1; }
+            return 0;
+        }
         // A bare arrow is otherwise consumed by GTK focus traversal
         // before a sheet accelerator can move through filtered results.
         if lookup("picker-search").is_some_and(|n|n.widget==gtk_window_get_focus(w)) {
@@ -375,6 +401,7 @@ pub async fn rv_next_event(int period) -> (text,text) {
     }
     crate::follow::sync();
     crate::editor::after_layout();
+    crate::paired::after_layout();
     // A just-added tab has no coordinates until GTK finishes its layout.
     if REVEAL.with_borrow(|all|all.contains_key("trial-scroll")) {
         // A newly visible error belongs to the row being revealed.
@@ -680,6 +707,8 @@ fn forget_nodes(Vec<text> names) {
         for name in queue {
             all.remove(&name);
             if name=="log-find:sheet" { crate::editor::forget_sheet_search(); }
+            if name=="dual-panel" { crate::editor::forget_pair_search(); }
+            if matches!(name.as_str(),"dual-left"|"dual-right") { crate::paired::forget(&name); }
             crate::follow::reset(&name);
             crate::surface::forget(&name);
             crate::comparison::forget(&name);
@@ -923,6 +952,7 @@ pub async fn rv_value(text id) -> text {
     unsafe {
         match n.kind.as_str() {
             "heading" | "label" | "paragraph" => string(gtk_label_get_text(n.widget)),
+            "button" => string(gtk_button_get_label(n.widget)),
             "entry" | "search" | "date" => string(gtk_entry_get_text(n.widget)),
             "calendar" => {
                 let (mut year,mut month,mut day)=(0,0,0);

@@ -92,6 +92,19 @@ When a file changes outside Studio, the active tab offers **Compare**. Use it to
 
 Open **Diff** or **Result** before applying a merge. If another save arrives, **Recheck** keeps decisions for identical conflicts. Applying updates the tab. Check the result and press **Ctrl+S** to write it. **Ctrl+Z** brings back your draft. If the file disappeared, use **Save copy** to create a new project file.
 
+### Compare text side by side
+
+Choose **Side by side** or press **Ctrl+backslash** while reviewing a file change, a merge, project replacements, an assistant edit, a code block ready to insert or a change under **Since last send**. Check the headings to see which two versions you’re comparing. For a proposed edit, the result includes only checked changes. The review stays open behind the comparison.
+
+![Two versions of a RustV file with aligned lines and highlighted changes within each line](assets/rustv-studio-diff.png)
+
+- Press **F7** or **Shift+F7** to move between changes. The panes scroll together vertically. The chevrons in the margin follow the selected change. After scrolling elsewhere, click the change counter to return to it.
+- **Ctrl+E** folds or expands unchanged lines. Click a folded row to reveal the full text there. The **¶** button or **Ctrl+Shift+W** shows spaces and tabs. Check the column headings for a missing final newline. They describe the line endings in each snapshot. A disk comparison uses the file’s saved line endings. Tab and assistant snapshots can use normalized LF endings.
+- **Ctrl+1** searches the left version and **Ctrl+2** searches the right, including folded lines. **Ctrl+F** searches the focused side. Use **F3** and **Shift+F3** for more matches.
+- **Ctrl+C** copies the selected visible code, skipping gaps and folded rows. The copy button above a column includes the entire version. **Esc** closes search, then returns to your review with its choices intact.
+
+Studio shows long comparisons in pages of 768 aligned rows. **Ctrl+Page Up** and **Ctrl+Page Down** switch pages. Search, **F7** and the full-version copy buttons work across pages. Studio compares up to 65,536 lines per version. Large changes may show only line highlights. You can always go back to the original review.
+
 ### Adjust your workspace
 
 Press **Ctrl+comma** for View settings. Studio keeps text size, word wrap, the member suggestion preference and up to six recent project paths in `studio.json` under `$XDG_STATE_HOME/rustv` or `~/.local/state/rustv`. Turn off **Remember recent projects** to clear the list and stop recording paths. Removing a project from Recent leaves its files in place.
@@ -259,6 +272,7 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Save current tab, save all, reload, close tab | Ctrl+S, Ctrl+Shift+S, Ctrl+R, Ctrl+W |
 | Find, replace, project search, go to line | Ctrl+F, Ctrl+H, Ctrl+Shift+F, Ctrl+G |
 | Replace in project, next and previous result | Ctrl+Shift+H, F4, Shift+F4 |
+| Compare text in a review, next change, previous change | Ctrl+backslash, F7, Shift+F7 |
 | Complete, signature help, hover | Ctrl+Space, Ctrl+Shift+Space, Ctrl+K |
 | Definition, references, outline, format | F12, Shift+F12, Ctrl+Shift+O, Ctrl+Shift+I |
 | Comment, duplicate, move selected lines | Ctrl+/, Ctrl+Shift+D, Alt+Up or Alt+Down |

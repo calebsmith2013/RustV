@@ -119,6 +119,7 @@ fn search_log(mut Studio s, text action) -> Studio {
 // A review can be opened above an existing editor or transcript search.
 // Give it its own short-lived query and keep the other matches intact.
 fn sheet_find(text window, text bar, text pane) {
+    dual_button(window,bar);
     button(bar,"sheet-search","","icon quiet","edit-find","Find in this preview   Ctrl+F");
     log_bar("sheet",pane);
     sheet_keys(window,[("<Control>f","sheet-search"),("F3","log-next:sheet"),("<Shift>F3","log-prev:sheet")]);

@@ -13,6 +13,7 @@ mod jobs;
 mod surface;
 mod marks;
 mod comparison;
+mod paired;
 mod web;
 mod display;
 mod host;

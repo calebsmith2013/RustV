@@ -92,6 +92,7 @@ fn compare_request(mut Studio s, text action) -> Studio {
     let index=value("request-deck")=="request-changes";
     if visible("log-find:sheet") { close_sheet_find(sheet_output(s),false); }
     if what=="text" || what=="jump" {
+        show("dual-open",false);
         set_value("request-deck","request-content");
         class("compare-request:text","active",true);
         class("compare-request:list","active",false);
@@ -105,6 +106,7 @@ fn compare_request(mut Studio s, text action) -> Studio {
             else if index { return s; }
             set_value("request-pages","request-left");
             set_value("request-deck","request-changes");
+            show("dual-open",true);
             class("compare-request:text","active",false);
             class("compare-request:list","active",true);
             focus(f"compare-request:choose-{a.selected}");

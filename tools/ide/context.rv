@@ -169,7 +169,7 @@ struct DiffRange(int start, int end, int first, int last);
 // Align nearby insertions and deletions without allocating an N×M table
 // on the UI thread. If a replacement exceeds the search window, preserve
 // the entire remaining difference in a single range.
-fn next_common(list<text> old, list<text> new, int a, int b, int left, int right) -> (int,int) {
+fn next_common(list<text> old, list<text> new, int a, int b, int left, int right, bool blanks=false) -> (int,int) {
     if a>=left || b>=right { return (left,right); }
     for distance in 1..49 {
         if distance>=left-a+right-b { break; }
@@ -177,7 +177,7 @@ fn next_common(list<text> old, list<text> new, int a, int b, int left, int right
             let i = a+removed;
             let j = b+distance-removed;
             if i>=left || j>=right || old[i]!=new[j] { continue; }
-            if text.trim(old[i])!="" || i+1<left && j+1<right && old[i+1]==new[j+1] {
+            if blanks || text.trim(old[i])!="" || i+1<left && j+1<right && old[i+1]==new[j+1] {
                 return (i,j);
             }
         }

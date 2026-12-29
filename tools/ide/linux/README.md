@@ -18,6 +18,8 @@ background GtkSourceBuffer until it belongs to a text view or the tab
 closes. Saving, undoing and applying grouped edits work on either kind
 of buffer, including one the user has never displayed.
 
+[paired.rv](paired.rv) links two read-only views on a shared vertical adjustment. Its source map supplies real line numbers and original text for the clipboard. Search stays separate from the underlying review. A search across pages uses a plain buffer without a view so GTK only lays out the visible page.
+
 [jobs.rv](jobs.rv) moves pipe I/O off the
 main thread and keeps each child in a separate process group.
 

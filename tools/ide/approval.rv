@@ -103,7 +103,7 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
     let titlebar=if queue { "Queue a follow-up for "+provider+"?" } else if sent { "Sent request" } else if preview { "Outgoing context" } else { "Send to "+provider+"?" };
     sheet("request-sheet",titlebar,if context || compare { 962 } else { 732 },if compare { 732 } else { 686 },"cancel-request");
     let compact=s.editor.layout.height>0 && s.editor.layout.height<768;
-    column("request-sheet","request-panel",0,if compact { "studio compact-request" } else { "studio" });
+    review_panel("request",compact);
     column("request-panel","request-header",if compact { 3 } else { 7 },"request-header");
     row("request-header","request-byline",9);
     glyph("request-byline","request-icon",if mode=="Agent" { "changes-allow" } else { "mail-send" },"accent");

@@ -476,6 +476,7 @@ fn assistant_checks(mut Studio s) -> result<Studio> {
     s=dispatch(s,"revision-all","")?;
     s=dispatch(s,"revision-result","")?;
     let expected="// new work\n"+text_replace(source,"Hello, RustV!","Hello, Studio!");
+    s=check_pair(s,value(id),expected)?;
     if value("revision-body")!=expected { return err("The proposed result lost new work."); }
     replace_range(id,0,0,"// another line\n");
     s=dispatch(s,"revision-apply","")?;
@@ -508,8 +509,12 @@ fn assistant_checks(mut Studio s) -> result<Studio> {
     s = dispatch(s,"revoke","")?;
     if list_len(s.chat.grant)!=0 || value("approval")!="Preview first" { return err("Could not revoke approval."); }
     if s.chat.job!=0 || !text_contains(value("answer"),"Stopped after") { return err("Failed to stop agent."); }
-    s=remembered_approval_checks(s)?;
-    s=version_checks(s,source)?;
+    ok(s)
+}
+
+fn observed_checks(mut Studio s, text source) -> result<Studio> {
+    let id="doc:main.rv";
+    let root=s.editor.project.root;
     let change = DiskChange("main.rv","Modified","// earlier\n"+source,source);
     s = restore_version(s,change)?;
     if value(id)!=change.before || is_ok(restore_version(s,change)) { return err("Unsafe restore."); }
@@ -543,6 +548,7 @@ fn assistant_checks(mut Studio s) -> result<Studio> {
     if value("observed-body")!=source { return err("The earlier file is missing."); }
     s=dispatch(s,"observed-next","")?;
     s=dispatch(s,"observed-after","")?;
+    s=check_pair(s,"","// new file")?;
     if value("observed-body")!="// new file" { return err("Could not move to the added file."); }
     set_value("observed-filter","modified");
     s=pump(s,200)?;
@@ -607,6 +613,45 @@ fn studio_main() -> result<unit> {
     present();
     let console = new_project(driver,"Console",fs.join(tmp.path,"Console app"))?;
     s = load_studio(s,console)?;
+    s=console_checks(s)?;
+    let source=value("doc:main.rv");
+    s=assistant_checks(s)?;
+    s=remembered_approval_checks(s)?;
+    s=version_checks(s,source)?;
+    s=observed_checks(s,source)?;
+    print("ok  local assistant, review context, automation, stale edits, cancellation, live changes and restore");
+    s=queue_checks(s)?;
+    s = dispatch(s,"resolve:1","")?;
+    let review = load_review(store_path(console)?,1)?;
+    if list_len(open_notes(review).notes)!=0 { return err("Resolution was lost."); }
+    print("ok  console, LSP diagnostics and undoable formatting");
+    s=workspace_checks(s,tmp.path)?;
+    print("ok  argument snapshots, pinned edit targets, external updates, stale comparison and merge");
+    s=paired_checks(s,tmp.path)?;
+    s=paged_pair_checks(s,tmp.path)?;
+    s=merge_checks(s,tmp.path)?;
+    print("ok  separate conflict choices, combined preview, recheck, cancel and save");
+    s=refactor_checks(s,tmp.path)?;
+    print("ok  project rename, concurrent edit rejection, CRLF and local quick fix");
+    s=project_replace_checks(s,tmp.path)?;
+    s=large_review_checks(s,tmp.path)?;
+    s=background_tab_checks(s,tmp.path)?;
+    let form = new_project(driver,"Web form",fs.join(tmp.path,"Web form"))?;
+    s = load_studio(s,form)?;
+    if s.options.raw!="" || s.chat.pinned!="" || is_some(s.last_edit) { return err("Project options leaked to another project."); }
+    s=canvas_checks(s)?;
+    s=trial_checks(s,tmp.path)?;
+    s=web_checks(s,form)?;
+    let game = new_project(driver,"Game",fs.join(tmp.path,"Game"))?;
+    s=history_checks(s,game,form)?;
+    s=retest_web(s)?;
+    print("ok  frozen comparison, F8 draft across stop, verification, offline evidence and previous run");
+    shutdown_studio(s);
+    print("ok  game, frame identity and saved history");
+    ok(())
+}
+
+fn console_checks(mut Studio s) -> result<Studio> {
     s=dispatch(s,"help","")?;
     set_value("keys-filter","ctrl+alt+h");
     s=pump(s,150)?;
@@ -633,27 +678,10 @@ fn studio_main() -> result<unit> {
     s = edit_checks(s)?;
     s = completion_checks(s)?;
     print("ok  member suggestions, completion with import and selection commands");
-    s = assistant_checks(s)?;
-    print("ok  local assistant, review context, automation, stale edits, cancellation, live changes and restore");
-    s=queue_checks(s)?;
-    s = dispatch(s,"resolve:1","")?;
-    let review = load_review(store_path(console)?,1)?;
-    if list_len(open_notes(review).notes)!=0 { return err("Resolution was lost."); }
-    print("ok  console, LSP diagnostics and undoable formatting");
-    s=workspace_checks(s,tmp.path)?;
-    print("ok  argument snapshots, pinned edit targets, external updates, stale comparison and merge");
-    s=merge_checks(s,tmp.path)?;
-    print("ok  separate conflict choices, combined preview, recheck, cancel and save");
-    s=refactor_checks(s,tmp.path)?;
-    print("ok  project rename, concurrent edit rejection, CRLF and local quick fix");
-    s=project_replace_checks(s,tmp.path)?;
-    s=large_review_checks(s,tmp.path)?;
-    s=background_tab_checks(s,tmp.path)?;
-    let form = new_project(driver,"Web form",fs.join(tmp.path,"Web form"))?;
-    s = load_studio(s,form)?;
-    if s.options.raw!="" || s.chat.pinned!="" || is_some(s.last_edit) { return err("Project options leaked to another project."); }
-    s=canvas_checks(s)?;
-    s=trial_checks(s,tmp.path)?;
+    ok(s)
+}
+
+fn web_checks(mut Studio s, Project form) -> result<Studio> {
     s=load_studio(s,form)?;
     s = navigation_checks(s)?;
     print("ok  designer analysis, navigation, unsaved project search, references and find");
@@ -681,7 +709,10 @@ fn studio_main() -> result<unit> {
     if s.runner.run!=2 || s.runner.view!="live" { return err("Wrong designer session."); }
     s = record_frame(s,"The visual layout editor",1,true)?;
     print("ok  responsive WebKit width, Form Studio, capture before stop");
-    let game = new_project(driver,"Game",fs.join(tmp.path,"Game"))?;
+    ok(s)
+}
+
+fn history_checks(mut Studio s, Project game, Project form) -> result<Studio> {
     s = load_studio(s,game)?;
     s = wait_ready(dispatch(s,"run","")?,"Desktop")?;
     s = record_frame(s,"First frame",1,false)?;
@@ -737,11 +768,7 @@ fn studio_main() -> result<unit> {
         return err("Opening a result lost its source run.");
     }
     print("ok  screenshot zoom, review search and cross-run attachments");
-    s=retest_web(s)?;
-    print("ok  frozen comparison, F8 draft across stop, verification, offline evidence and previous run");
-    shutdown_studio(s);
-    print("ok  game, frame identity and saved history");
-    ok(())
+    ok(s)
 }
 
 fn navigation_checks(mut Studio s) -> result<Studio> {
@@ -931,6 +958,11 @@ fn merge_checks(mut Studio s, path tmp) -> result<Studio> {
     s=pump(s,120)?;
     let (match_source,_,_)=selection("merge-text");
     if match_source!="external" || value(id)!=draft { return err("Could not search the merged result."); }
+    s=check_pair(s,draft,merged)?;
+    s=dispatch(s,"log-next:sheet","")?;
+    if !visible("log-find:sheet") || value("log-query:sheet")!="external" || selection("merge-text").0!="external" {
+        return err("Closing side by side lost the previous search.");
+    }
     let latest=disk+"// updated again\n";
     fs.replace_text(file,latest)?;
     s=dispatch(s,"merge-apply","")?;
@@ -1455,6 +1487,8 @@ fn version_checks(mut Studio s, text source) -> result<Studio> {
     if value("request-deck")!="request-changes" || !text_contains(value("comparison-text"),"+ // version 🌙") {
         return err("The outgoing diff missed a change.");
     }
+    s=check_pair(s,source,changed)?;
+    if value("request-body")!=input || s.chat.job!=0 { return err("Comparison touched the outgoing request."); }
     s=dispatch(s,"compare-request:before","")?;
     if value("comparison-text")!=source ||
         text_contains(value("comparison-text"),"version 🌙") { return err("Missing last sent file."); }
@@ -1513,6 +1547,7 @@ fn block_checks(mut Studio s) -> result<Studio> {
         return err("Using code should show a placement diff before touching the tab.");
     }
     s=dispatch(s,"block-result","")?;
+    s=check_pair(s,before,after)?;
     if value("block-text")!=after || selected_lines("block-text").2!=0 {
         return err("Preview should highlight the placement without stealing a text selection.");
     }
@@ -1710,6 +1745,7 @@ fn project_replace_checks(mut Studio s, path root) -> result<Studio> {
     s=dispatch(s,"rewrite-next","")?;
     s=dispatch(s,"rewrite-toggle","")?;
     s=dispatch(s,"rewrite-after","")?;
+    s=check_pair(s,unsaved+app,"// 🌕 sky\n"+app)?;
     if value("rewrite-body")!="// 🌕 sky\n"+app { return err("Unchecked match was changed."); }
     s=dispatch(s,"sheet-search","")?;
     set_value("log-query:sheet","sky");
@@ -2069,5 +2105,140 @@ fn trial_checks(mut Studio s, path tmp) -> result<Studio> {
         return err("Form note, layout file or event changed after stopping.");
     }
     print("ok  local form test reset, restart, review screenshot, source line and stop");
+    ok(s)
+}
+
+fn await_pair(mut Studio s) -> result<Studio> {
+    s=dispatch(s,"dual-open","")?;
+    let until=time.monotonic_ms()+12000;
+    loop {
+        s=pump(s,65)?;
+        let v=unbox(option_ok_or(s.pair,"Missing side-by-side view.")?);
+        if is_none(v.job) {
+            if is_none(v.document) { return err(value("dual-hint")); }
+            if value("dual-pages")!="dual-panel" || width("dual-left")<120 || width("dual-right")<120 {
+                return err("One of the aligned columns was not visible.");
+            }
+            return ok(s);
+        }
+        if time.monotonic_ms()>until { return err("Comparison worker did not finish."); }
+    }
+}
+
+fn check_pair(Studio original, text before, text after) -> result<Studio> {
+    let parent=value("dual-pages");
+    let mut s=await_pair(original)?;
+    let v=unbox(option_ok_or(s.pair,"Missing pair.")?);
+    let input=unbox(v.source);
+    if input.before!=before || input.after!=after ||
+        list_len(text_split(value("dual-left"),"\n"))!=list_len(text_split(value("dual-right"),"\n")) {
+        return err("Wrong versions or misaligned lines in "+parent);
+    }
+    s=dispatch(s,"dual-close","")?;
+    if is_some(s.pair) || visible("dual-panel") || value("dual-pages")!=parent {
+        return err("Comparison did not restore "+parent);
+    }
+    ok(s)
+}
+
+fn paired_checks(mut Studio s, path tmp) -> result<Studio> {
+    let p=new_project(s.driver,"Console",fs.join(tmp,"Two versions"))?;
+    let file=fs.join(p.root,"main.rv");
+    let gap=text_join([for n in 0..100 { f"// row {n}\n" }],"");
+    let before="const COLOR=1;\n"+gap+"fn main() { print(\"start 🌒\"); }\n";
+    let after="const COLOR=2;\nconst WIDTH=22;\n"+gap+"fn main() { print(\"finish 🌕\"); }\n";
+    fs.replace_text(file,text_replace(before,"\n","\r\n"))?;
+    s=load_studio(s,p)?;
+    fs.replace_text(file,text_replace(after,"\n","\r\n"))?;
+    s=dispatch(s,"disk-review","")?;
+    s=await_pair(s)?;
+    if value("dual-left#format")!="CRLF" || value("dual-right#format")!="CRLF" ||
+        text_contains(value("dual-left"),"\r") { return err("Disk comparison lost the original line endings."); }
+    if !text_contains(value("dual-left"),"94 unchanged lines") || value("dual-position")!="1 / 2" ||
+        !text_contains(value("dual-right"),"WIDTH") { return err("The comparison did not fold common lines."); }
+    s=dispatch(s,"dual-next","")?;
+    s=dispatch(s,"dual-spaces","")?;
+    s=dispatch(s,"dual-after","")?;
+    if value("dual-position")!="2 / 2" || !text_contains(value("dual-left"),"row 63") {
+        return err("Did not open the full search target.");
+    }
+    set_value("dual-query","finish 🌕");
+    s=pump(s,190)?;
+    let (right,_,_)=selection("dual-right");
+    if right!="finish 🌕" { return err("Right-hand Unicode match was not selected."); }
+    s=dispatch(s,"dual-before","")?;
+    set_value("dual-query","row 63");
+    s=pump(s,190)?;
+    let (left,_,_)=selection("dual-left");
+    if left!="row 63" { return err("Search missed a folded line."); }
+    s=dispatch(s,"dual-hide","")?;
+    s=pump(dispatch(s,"dual-fold","")?,130)?;
+    s=pump(dispatch(s,"dual-fold","")?,275)?;
+    if !pair_visible("dual-left",102) || !pair_visible("dual-right",102) {
+        return err("Expanded comparison lost the change at the end of the file.");
+    }
+    s=pump(dispatch(s,"dual-fold","")?,130)?;
+    s=dispatch(s,"dual-expand","5")?;
+    s=dispatch(s,"dual-next","")?;
+    if value("dual-position")!="1 / 2" || text_contains(value("dual-left"),"unchanged lines") {
+        return err("Expansion or wraparound navigation failed.");
+    }
+    s=dispatch(s,"merge-apply","")?;
+    if value("doc:main.rv")!=before || is_none(s.merge) { return err("An underlying action altered a comparison."); }
+    s=dispatch(s,"dual-close","")?;
+    s=dispatch(s,"dual-open","")?;
+    s=dispatch(s,"dual-close","")?;
+    s=pump(dispatch(s,"merge-close","")?,100)?;
+    if reviewing(s) || is_some(s.pair) || visible("dual-open") || value("doc:main.rv")!=before {
+        return err("Canceling lost the original tab or kept a comparison.");
+    }
+    print("ok  aligned source, folded context, Unicode search on both sides, wraparound, cancel and review isolation");
+    ok(s)
+}
+
+fn paged_pair_checks(mut Studio s, path tmp) -> result<Studio> {
+    let p=new_project(s.driver,"Console",fs.join(tmp,"Large comparison"))?;
+    let file=fs.join(p.root,"main.rv");
+    let rows=text_join([for i in 0..PAIR_PAGE*2+30 { f"// {i} 🌑 row {i}.\n" }],"");
+    let left="// start\n"+rows+"// last comment\n";
+    let right="// begin\n// extra\n"+rows+"// final comment\n";
+    fs.replace_text(file,left)?;
+    s=load_studio(s,p)?;
+    fs.replace_text(file,right)?;
+    s=await_pair(dispatch(s,"disk-review","")?)?;
+    s=dispatch(s,"dual-next","")?;
+    s=pump(dispatch(s,"dual-fold","")?,280)?;
+    if value("dual-range")!="Page 3 of 3" || !pair_visible("dual-left",32) ||
+        !text_contains(value("dual-right"),"final comment") { return err("The last page lost the last change."); }
+    s=dispatch(s,"dual-prior-page","")?;
+    if value("dual-range")!="Page 2 of 3" || !text_contains(value("dual-left"),"row 766.") {
+        return err("Previous page missed the boundary line.");
+    }
+    s=dispatch(s,"dual-position","")?;
+    s=dispatch(s,"dual-before","")?;
+    set_value("dual-query","🌑 row 765.");
+    s=pump(s,385)?;
+    let (first,_,_)=selection("dual-left");
+    if first!="🌑 row 765." || value("dual-range")!="Page 1 of 3" || !pair_visible("dual-right",767) {
+        return err("Full search missed the end of page one.");
+    }
+    s=dispatch(s,"dual-after","")?;
+    set_value("dual-query","row 766.");
+    s=pump(s,385)?;
+    let (second,_,_)=selection("dual-right");
+    if second!="row 766." || value("dual-range")!="Page 2 of 3" || !pair_visible("dual-left",0) {
+        return err("Full search missed the beginning of page two.");
+    }
+    set_value("dual-query","comment");
+    s=pump(s,385)?;
+    let (last,_,_)=selection("dual-right");
+    if last!="comment" || value("dual-count")!="1/1" || value("dual-range")!="Page 3 of 3" {
+        return err("Whole-file search did not find the final result.");
+    }
+    s=dispatch(s,"dual-hide","")?;
+    s=dispatch(s,"dual-close","")?;
+    s=pump(dispatch(s,"merge-close","")?,100)?;
+    if reviewing(s) || value("doc:main.rv")!=left { return err("Leaving a page changed the tab."); }
+    print("ok  page boundaries, return to change and Unicode search beyond the visible comparison");
     ok(s)
 }

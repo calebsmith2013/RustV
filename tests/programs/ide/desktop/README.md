@@ -21,6 +21,8 @@ and screenshot mismatch. Timeline checks cover
 filtering, expiring rows, overlapping tools, timing, reported plans and the
 boundary between a streamed message and its final version.
 
+Side-by-side checks compare the exact versions in all six reviews, search both columns across pages, step through changes, fold and expand lines, and close during alignment. Actions on the hidden page must have no effect.
+
 The Design checks exercise dropdown defaults, form and rule edits, source selection, drag operations, undo, assistant proposals and an external merge.
 Local form tests check page navigation, leap day, discrete slider values, focus, field definitions without answers, an unsaved source hash and F8 capture before stopping.
 The suite also runs the console, WebKit at a phone width, the project designer

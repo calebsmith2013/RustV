@@ -42,6 +42,7 @@ unsafe extern "C" {
     pub fn g_object_ref(p: Obj) -> Obj;
     pub fn g_object_unref(p: Obj);
     pub fn g_object_set(p: Obj, name: Str, ...);
+    pub fn g_signal_stop_emission_by_name(instance: Obj, signal: Str);
     pub fn g_signal_connect_data(instance: Obj, signal: Str, handler: *const (),
         data: Obj, destroy: option<unsafe extern "C" fn(Obj,Obj)>, flags: u32) -> usize;
 }
@@ -192,6 +193,7 @@ unsafe extern "C" {
     pub fn gtk_paned_pack2(pane: Obj, child: Obj, resize: i32, shrink: i32);
     pub fn gtk_paned_set_position(pane: Obj, value: i32);
     pub fn gtk_scrolled_window_new(x: Obj, y: Obj) -> Obj;
+    pub fn gtk_scrolled_window_set_vadjustment(area: Obj, adjustment: Obj);
     pub fn gtk_scrolled_window_set_policy(widget: Obj, horizontal: i32, vertical: i32);
     pub fn gtk_label_new(label: Str) -> Obj;
     pub fn gtk_label_set_text(label: Obj, value: Str);
@@ -290,6 +292,7 @@ unsafe extern "C" {
     pub fn gtk_text_buffer_get_selection_bound(buffer: Obj) -> Obj;
     pub fn gtk_text_buffer_get_insert(buffer: Obj) -> Obj;
     pub fn gtk_text_buffer_get_iter_at_mark(buffer: Obj, pos: *mut Iter, mark: Obj);
+    pub fn gtk_text_buffer_get_iter_at_line(buffer: Obj, pos: *mut Iter, line: i32);
     pub fn gtk_text_buffer_get_iter_at_offset(buffer: Obj, pos: *mut Iter, offset: i32);
     pub fn gtk_text_buffer_get_tag_table(buffer: Obj) -> Obj;
     pub fn gtk_text_tag_table_lookup(table: Obj, name: Str) -> Obj;
@@ -349,6 +352,16 @@ unsafe extern "C" {
     pub fn gtk_source_buffer_begin_not_undoable_action(buffer: Obj);
     pub fn gtk_source_buffer_end_not_undoable_action(buffer: Obj);
     pub fn gtk_source_view_new_with_buffer(buffer: Obj) -> Obj;
+    pub fn gtk_source_view_get_gutter(view: Obj, window: i32) -> Obj;
+    pub fn gtk_source_gutter_insert(gutter: Obj, renderer: Obj, position: i32) -> i32;
+    pub fn gtk_source_gutter_renderer_text_new() -> Obj;
+    pub fn gtk_source_gutter_renderer_set_size(renderer: Obj, size: i32);
+    pub fn gtk_source_gutter_renderer_set_alignment(renderer: Obj, x: f32, y: f32);
+    pub fn gtk_source_gutter_renderer_set_padding(renderer: Obj, x: i32, y: i32);
+    pub fn gtk_source_gutter_renderer_text_set_markup(renderer: Obj, markup: Str, length: i32);
+    pub fn gtk_source_view_get_space_drawer(view: Obj) -> Obj;
+    pub fn gtk_source_space_drawer_set_enable_matrix(drawer: Obj, enabled: i32);
+    pub fn gtk_source_space_drawer_set_types_for_locations(drawer: Obj, locations: u32, types: u32);
     pub fn gtk_source_view_set_show_line_numbers(view: Obj, yes: i32);
     pub fn gtk_source_view_set_highlight_current_line(view: Obj, yes: i32);
     pub fn gtk_source_view_set_tab_width(view: Obj, width: u32);

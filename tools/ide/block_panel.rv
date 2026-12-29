@@ -65,7 +65,7 @@ fn block_controls(BlockPanel v, bool compact) {
     }
     let height=if lines>18 || all>7 { 670 } else if lines>7 || all>4 { 568 } else { 464 };
     sheet("block-sheet","Code from chat",if all>1 { 948 } else { 785 },height,"block-close");
-    column("block-sheet","block-panel",0,if compact { "studio compact-request" } else { "studio" });
+    review_panel("block",compact);
     column("block-panel","block-header",6,"request-header");
     row("block-header","block-bar",7);
     glyph("block-bar","block-symbol","text-x-generic","accent");
@@ -137,6 +137,7 @@ fn draw_block(BlockPanel v) {
     for key in ["code","diff","result"] { class("block-"+key,"active",mode==key); }
     for target in ["block-review","block-diff","block-result"] { enable(target,available); }
     enable("block-apply",!show_code);
+    enable("dual-open",available);
     set_value("block-review",if show_code { "Review" } else { "Code" });
     tip("block-review",if show_code { "Preview the proposed change   Ctrl+2" } else { "Back to the original code   Ctrl+1" });
     if show_code { code_preview("block-text",snippet_language(block.mode),block.body,true); }

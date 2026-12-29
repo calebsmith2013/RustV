@@ -1,0 +1,332 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A full-width page inside each review. Keep the original page mounted
+// so selections, checked edits, search and the approval key survive.
+use std task;
+use std text;
+
+const PAIR_PAGE=768;
+
+struct PairView(box<PairInput> source, text panel, option<task.Group<result<AlignedText>>> job,
+    option<box<AlignedText>> document, int index, bool folded, bool spaces, bool right, int start);
+
+fn review_panel(text kind, bool compact=false) {
+    widget(kind+"-sheet","dual-pages","stack","","",true);
+    column("dual-pages",kind+"-panel",0,if compact { "studio compact-request" } else { "studio" });
+}
+
+fn dual_button(text window, text bar) {
+    let name=if width("window")<872 { "" } else { "Side by side" };
+    button(bar,"dual-open",name,"compact outline","view-dual","Compare side by side   Ctrl+\\");
+    if window=="request-sheet" { show("dual-open",false); }
+    if window=="rewrite-sheet" { enable("dual-open",false); }
+    sheet_keys(window,[("<Control>backslash","dual-open")]);
+}
+
+fn dual_controls(PairInput input) {
+    column("dual-pages","dual-panel",0,"studio");
+    row("dual-panel","dual-top",7,"request-header");
+    button("dual-top","dual-close","Back","compact outline","go-previous","Return to review   Esc");
+    label("dual-top","dual-title",input.title,"title",true);
+    tip("dual-title",input.title);
+    widget("dual-top","dual-busy","spinner","","",false);
+    button("dual-top","dual-fold","","compact quiet","view-list","Show the entire file or fold unchanged lines   Ctrl+E");
+    button("dual-top","dual-spaces","¶","compact outline","","Show spaces and tabs   Ctrl+Shift+W");
+    button("dual-top","dual-find","","icon quiet","edit-find","Find in a full version   Ctrl+F");
+    button("dual-top","dual-back","","icon quiet","go-up","Previous change   Shift+F7");
+    button("dual-top","dual-position","","compact quiet","","Return to the selected change");
+    button("dual-top","dual-next","","icon quiet","go-down","Next change   F7");
+    row("dual-panel","dual-search",6,"inset");
+    button("dual-search","dual-before","Left","compact outline","","Find on the left   Ctrl+1");
+    button("dual-search","dual-after","Right","compact outline","","Find on the right   Ctrl+2");
+    widget("dual-search","dual-query","search","Find in this version","",true);
+    label("dual-search","dual-count","","caption");
+    button("dual-search","dual-prev-hit","","icon quiet","go-up","Previous match   Shift+F3");
+    button("dual-search","dual-next-hit","","icon quiet","go-down","Next match   F3");
+    button("dual-search","dual-hide","","icon quiet","window-close","Close search   Esc");
+    show("dual-search",false);
+    row("dual-panel","dual-columns",1,"equal dual-columns",true);
+    for side in ["left","right"] {
+        let id="dual-"+side;
+        let right=side=="right";
+        let caption=if right { input.b } else { input.a };
+        let body=if right { input.after } else { input.before };
+        column("dual-columns",id+"#column",0,"dual-column",true);
+        row(id+"#column",id+"#top",6,"dual-label");
+        label(id+"#top",id+"#caption",caption,"panel-title",true);
+        tip(id+"#caption",caption);
+        label(id+"#top",id+"#stat","",if right { "accent small" } else { "error small" });
+        let ending=pair_format(body);
+        label(id+"#top",id+"#format",ending,"caption");
+        tip(id+"#format",ending+f"   ·   {text.byte_len(body)} bytes");
+        button(id+"#top","dual-copy-"+side,"","icon small-icon quiet","edit-copy","Copy entire version   ·   "+caption);
+        widget(id+"#column",id,"output","","dual-text",true);
+    }
+    row("dual-panel","dual-bottom",9,"dual-footer");
+    label("dual-bottom","dual-hint","Aligning both versions…","caption",true);
+    row("dual-bottom","dual-pagination",3);
+    button("dual-pagination","dual-prior-page","","icon small-icon quiet","go-previous","Previous page   Ctrl+Page Up");
+    label("dual-pagination","dual-range","","caption");
+    button("dual-pagination","dual-next-page","","icon small-icon quiet","go-next","Next page   Ctrl+Page Down");
+    show("dual-pagination",false);
+    label("dual-bottom","dual-guide","F7   Next change     ·     Esc   Back","caption");
+    for key in ["fold","spaces","find","back","next","position"] { enable("dual-"+key,false); }
+    show("dual-busy",true);
+    set_value("dual-pages","dual-panel");
+    focus("dual-close");
+}
+
+fn dual_hint(text message, bool problem=false) {
+    set_value("dual-hint",message);
+    tip("dual-hint",message);
+    class("dual-hint","error",problem);
+}
+
+fn open_pair(mut Studio s) -> result<Studio> {
+    if is_some(s.pair) || !visible("dual-open") { return ok(s); }
+    let input=review_pair(s)?;
+    let group: task.Group<result<AlignedText>>=task.group();
+    task.submit(group,(input.before,input.after),|data| aligned_text(data.0,data.1));
+    s.pair=some(box(PairView(box(input),value("dual-pages"),some(group),none(),0,false,false,true,0)));
+    dual_controls(input);
+    ok(s)
+}
+
+fn close_pair(mut Studio s) -> Studio {
+    let some(slot)=s.pair else { return s; };
+    let v=unbox(slot);
+    if let some(job)=v.job { task.cancel_group(job); }
+    s.pair=none();
+    set_value("dual-pages",v.panel);
+    remove_widget("dual-panel");
+    focus("dual-open");
+    s
+}
+
+fn stop_row(PairView v, AlignedText plan) -> int {
+    if v.index>=list_len(plan.stops) { return 0; }
+    let stop=plan.stops[v.index];
+    if v.folded { stop.folded } else { stop.whole }
+}
+
+fn pair_position(PairView v, AlignedText plan, bool move) {
+    let count=list_len(plan.stops);
+    let valid=count>0;
+    enable("dual-back",count>1);
+    enable("dual-next",count>1);
+    enable("dual-position",valid);
+    set_value("dual-position",if valid { f"{v.index+1} / {count}" } else { "" });
+    if !valid { dual_hint("Both versions have the same text."); return; }
+    let stop=plan.stops[v.index];
+    let at=stop_row(v,plan);
+    let a=if stop.removed>0 { f"Line {stop.old}   −{stop.removed}" } else { "Insertion" };
+    let b=if stop.added>0 { f"Line {stop.current}   +{stop.added}" } else { "Deletion" };
+    let detail=if plan.detailed { "" } else { "   ·   Line highlights only on large changes" };
+    dual_hint(a+"     →     "+b+detail);
+    let here=at>=v.start && at<v.start+PAIR_PAGE;
+    pair_show("dual-left",v.index+1,if here { at-v.start } else { 0 },move && here);
+    pair_show("dual-right",v.index+1,0,false);
+}
+
+fn pair_search_view(PairView v) -> text { if v.right { "dual-right" } else { "dual-left" } }
+
+// GTK measures every row it lays out. Limit each view to one slice of
+// the map, even when a file has tens of thousands of lines. F7 and Find
+// always operate on the full map and display the corresponding page.
+fn pair_page(mut PairView v, AlignedText plan, int at, bool force) -> PairView {
+    let all=if v.folded { plan.folded } else { plan.whole };
+    let size=list_len(all);
+    let start=at/PAIR_PAGE*PAIR_PAGE;
+    if !force && v.start==start { return v; }
+    v.start=start;
+    let end=if start+PAIR_PAGE<size { start+PAIR_PAGE } else { size };
+    let rows=all[start..end];
+    let input=unbox(v.source);
+    let fold=list_len(plan.folded)<list_len(plan.whole);
+    enable("dual-fold",fold);
+    show("dual-fold",fold);
+    set_value("dual-fold",if v.folded { "Full text" } else { "Fold unchanged" });
+    class("dual-fold","active",v.folded);
+    enable("dual-spaces",true);
+    enable("dual-find",true);
+    show("dual-pagination",size>PAIR_PAGE);
+    show("dual-guide",size<=PAIR_PAGE);
+    if size>PAIR_PAGE {
+        set_value("dual-range",f"Page {start/PAIR_PAGE+1} of {(size+PAIR_PAGE-1)/PAIR_PAGE}");
+        enable("dual-prior-page",start>0);
+        enable("dual-next-page",end<size);
+    }
+    set_value("dual-left#stat",f"−{plan.removed}");
+    set_value("dual-right#stat",f"+{plan.added}");
+    pair_column("dual-left",input.syntax,input.before,rows,plan.minus,false);
+    pair_column("dual-right",input.syntax,input.after,rows,plan.plus,true);
+    pair_link("dual-left","dual-right");
+    if visible("dual-search") { mark_matches(pair_search_view(v),value("dual-query"),false,false); }
+    v
+}
+
+fn active_change(mut PairView v, AlignedText plan, bool redraw=false) -> PairView {
+    v=pair_page(v,plan,stop_row(v,plan),redraw);
+    pair_position(v,plan,true);
+    v
+}
+
+fn pair_matches(PairView v, bool paged) {
+    let id=if paged { "dual-index" } else { pair_search_view(v) };
+    let (at,n,busy)=match_counts(id);
+    let empty=value("dual-query")=="";
+    let count=if empty { "" } else if busy { "…" } else if at==0 { int_text(n) } else { f"{at}/{n}" };
+    set_value("dual-count",count);
+    class("dual-count","error",!empty && n==0 && !busy);
+    enable("dual-next-hit",!empty && (n>0 || busy));
+    enable("dual-prev-hit",!empty && (n>0 || busy));
+}
+
+fn search_pair(mut PairView v, AlignedText plan, text action) -> PairView {
+    let old=pair_search_view(v);
+    if action=="dual-hide" {
+        show("dual-search",false);
+        mark_matches(old,"",false,false);
+        mark_matches("dual-index","",false,false);
+        focus(old);
+        return v;
+    }
+    let opening=action=="dual-find" || action=="dual-before" || action=="dual-after";
+    if !opening && !visible("dual-search") { return v; }
+    let mut selected="";
+    if opening {
+        if action=="dual-before" { v.right=false; }
+        else if action=="dual-after" { v.right=true; }
+        else if focus_within("dual-left#column") { v.right=false; }
+        else if focus_within("dual-right#column") { v.right=true; }
+        if action=="dual-find" {
+            let (snippet,_,_)=selection(pair_search_view(v));
+            if !text_contains(snippet,"\n") && text.byte_len(snippet)<=128 { selected=snippet; }
+        }
+        if v.folded {
+            v.folded=false;
+            v=active_change(v,plan,true);
+        }
+        show("dual-search",true);
+        class("dual-before","active",!v.right);
+        class("dual-after","active",v.right);
+        if selected!="" { set_value("dual-query",selected); }
+        focus("dual-query");
+    }
+    let query=value("dual-query");
+    let target=pair_search_view(v);
+    let update=opening || action=="filter:dual-query";
+    let paged=list_len(plan.whole)>PAIR_PAGE;
+    if opening && paged { pair_index(target,plan.whole,v.start); }
+    if update {
+        mark_matches(target,query,false,false);
+        if paged { mark_matches("dual-index",query,false,false); }
+    }
+    if query!="" {
+        let id=if paged { "dual-index" } else { target };
+        let found=find_step(id,action=="dual-prev-hit",update);
+        if paged && found!=0 {
+            let (row,column,finish)=cursor(id);
+            let length=finish-selection_anchor(id);
+            v=pair_page(v,plan,row,false);
+            pair_select(target,row-v.start,column,length);
+        }
+    }
+    pair_matches(v,paged);
+    v
+}
+
+fn pair_events(mut Studio s) -> Studio {
+    let some(slot)=s.pair else { return s; };
+    let mut v=unbox(slot);
+    let some(job)=v.job else {
+        if let some(layout)=v.document {
+            let doc=unbox(layout);
+            if visible("dual-search") { pair_matches(v,list_len(doc.whole)>PAIR_PAGE); }
+            if v.index<list_len(doc.stops) {
+                let at=stop_row(v,doc);
+                class("dual-position","accent",at<v.start || at>=v.start+PAIR_PAGE || !pair_visible("dual-left",at-v.start));
+            }
+        }
+        return s;
+    };
+    let event=task.next_timeout(job,0);
+    if let ok(item)=event { if is_none(item) { return s; } }
+    show("dual-busy",false);
+    v.job=none();
+    match event {
+        err(why) { dual_hint(why,true); }
+        ok(state) {
+            let mut finished=false;
+            if let some(reply)=state {
+                if let some(outcome)=reply {
+                    finished=true;
+                    match outcome {
+                        err(why) { dual_hint(why,true); }
+                        ok(doc) {
+                            v.index=pair_nearest(doc,unbox(v.source).line);
+                            v.folded=list_len(doc.whole)>28 && list_len(doc.folded)<list_len(doc.whole);
+                            v.document=some(box(doc));
+                            v=active_change(v,doc,true);
+                        }
+                    }
+                }
+            }
+            if !finished { dual_hint("Comparison was interrupted.",true); }
+        }
+    }
+    s.pair=some(box(v));
+    s
+}
+
+fn pair_action(mut Studio s, text action, text data) -> Studio {
+    let some(slot)=s.pair else { return s; };
+    let mut v=unbox(slot);
+    if action=="dual-close" { return close_pair(s); }
+    if action=="dual-copy-left" || action=="dual-copy-right" {
+        let input=unbox(v.source);
+        copy_text(if action=="dual-copy-left" { input.before } else { input.after });
+        dual_hint("Copied the full version, including folded lines.");
+        return s;
+    }
+    let some(layout)=v.document else { return s; };
+    let plan=unbox(layout);
+    if action=="dual-position" {
+        v=active_change(v,plan);
+    } else if action=="dual-next" || action=="dual-back" {
+        v.index=pair_jump(plan,v.index,action=="dual-next");
+        v=active_change(v,plan);
+    } else if action=="dual-prior-page" || action=="dual-next-page" {
+        let count=if v.folded { list_len(plan.folded) } else { list_len(plan.whole) };
+        if action=="dual-next-page" && v.start+PAIR_PAGE<count {
+            v=pair_page(v,plan,v.start+PAIR_PAGE,false);
+        }
+        if action=="dual-prior-page" && v.start>=PAIR_PAGE {
+            v=pair_page(v,plan,v.start-PAIR_PAGE,false);
+        }
+    } else if action=="dual-fold" || action=="dual-expand" && v.folded {
+        if visible("dual-search") { v=search_pair(v,plan,"dual-hide"); }
+        v.folded=!v.folded;
+        if action=="dual-expand" {
+            let ok(index)=parse_int(data) else { return s; };
+            let end=v.start+index;
+            if end>=list_len(plan.folded) { return s; }
+            let mut start=0;
+            for n in 0..end {
+                let (a,b,count)=plan.folded[n];
+                start+=if a==0 && b==0 { count } else { 1 };
+            }
+            v=pair_page(v,plan,start,true);
+            pair_position(v,plan,false);
+            pair_show("dual-left",v.index+1,start-v.start,true);
+        } else { v=active_change(v,plan,true); }
+    } else if action=="dual-spaces" {
+        v.spaces=!v.spaces;
+        class("dual-spaces","active",v.spaces);
+        for side in ["dual-left","dual-right"] { pair_spaces(side,v.spaces); }
+    } else if list_contains(["dual-find","dual-hide","dual-before","dual-after","filter:dual-query",
+        "dual-query","dual-next-hit","dual-prev-hit"],action) {
+        v=search_pair(v,plan,action);
+    }
+    s.pair=some(box(v));
+    s
+}

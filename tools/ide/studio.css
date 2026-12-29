@@ -556,3 +556,15 @@ button.sample:focus, button.sample-title:focus { outline-width: 0; }
 .trial-field button.trial-select { color: #163451; background: white; border: 1px solid #a9bed2; padding: 5px 10px; border-radius: 6px; }
 .trial-field button.trial-select:hover, .trial-field button.trial-select:focus { border-color: #08796d; background: #f2fcfa; }
 .trial-field button.trial-select.invalid { border-color: #b54138; }
+
+/* One read-only comparison page for every kind of text review. */
+.dual-columns { background: #384659; }
+.dual-column { background: @base; }
+.dual-label { background: #1c2330; border-bottom: 1px solid @rule; padding: 6px 10px 6px 14px; }
+.dual-text, .dual-text text {
+    background: @base; color: @fg;
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace; font-size: 13px;
+}
+.dual-text gutter { background: #151b25; color: @dim; }
+.dual-text text selection { background: #375580; color: white; }
+.dual-footer { background: @shelf; border-top: 1px solid @rule; padding: 9px 14px; }

@@ -1,0 +1,315 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Aligned, read-only GtkSourceViews. The gutter and selection copier use
+//! the real file coordinates, never placeholder text from the display.
+use crate::gtk::*;
+use crate::widgets::{connect,event_id,lookup,send,widget};
+use rustv_std::RvList;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+type Triples=RvList<(int,int,int)>;
+
+#[derive(Clone,Copy)]
+struct Cell {
+    int number,
+    int group,
+    usize start,
+    usize end,
+    i32 offset,
+    bool folded,
+}
+
+#[derive(Default)]
+struct Column {
+    text source,
+    Vec<Cell> cells,
+    int current,
+    bool right,
+}
+
+thread_local! {
+    static JUMP: RefCell<Option<(String,i32,u32)>>=const { RefCell::new(None) };
+    static COLUMNS: RefCell<HashMap<String,Column>>=RefCell::default();
+}
+
+pub fn forget(&str id) {
+    COLUMNS.with_borrow_mut(|data| data.remove(id));
+    cancel_jump();
+}
+
+pub fn cancel_jump() { JUMP.with_borrow_mut(|slot| *slot=None); }
+
+fn render(text source, &[(int,int,int)] rows, bool right) -> (Column,text) {
+    let mut starts=vec![0];
+    for (i,_) in source.match_indices('\n') { starts.push(i+1); }
+    starts.push(source.len());
+    let mut body=String::with_capacity(source.len()+rows.len());
+    let mut cells=Vec::with_capacity(rows.len());
+    let mut offset=0;
+    for &(a,b,group) in rows {
+        let number=if right { b } else { a };
+        let folded=a==0 && b==0;
+        let (start,end)=if number==0 { (0,0) } else { (starts[number as usize-1],starts[number as usize]) };
+        cells.push(Cell {number,group,start,end,offset,folded});
+        let low=body.len();
+        if folded { body.push_str(&format!("⋯   {group} unchanged lines")); }
+        else if number!=0 {
+            let raw=&source[start..end];
+            let line=raw.strip_suffix("\r\n").or_else(||raw.strip_suffix('\n')).unwrap_or(raw);
+            // GTK treats paragraph separators and bare CR as more rows.
+            // Keep their displayed width at one character, with original
+            // bytes still available to the clipboard.
+            if line.contains(['\r','\u{2029}','\u{2028}','\0']) {
+                for ch in line.chars() {
+                    body.push(match ch { '\r'=>'␍', '\u{2029}'=>'¶', '\u{2028}'=>'↵', '\0'=>'␀', other=>other });
+                }
+            } else { body.push_str(line); }
+        }
+        body.push('\n');
+        offset+=body[low..].chars().count() as i32;
+    }
+    (Column {source,cells,current:0,right},body)
+}
+
+fn picked_text(&Column column, (usize,usize) first, (usize,usize) last) -> text {
+    let mut result=String::new();
+    for (line,cell) in column.cells.iter().enumerate().take(last.0+1).skip(first.0) {
+        if cell.number==0 { continue; }
+        let raw=&column.source[cell.start..cell.end];
+        let visible=raw.strip_suffix("\r\n").or_else(||raw.strip_suffix('\n')).unwrap_or(raw);
+        let point=|at:usize|visible.char_indices().nth(at).map_or(visible.len(),|(index,_)|index);
+        let start=if line==first.0 { point(first.1) } else { 0 };
+        let end=if line==last.0 { point(last.1) } else { raw.len() };
+        if end>start { result.push_str(&raw[start..end]); }
+    }
+    result
+}
+
+unsafe extern "C" fn copy_visible(Obj view, Obj data) {
+    unsafe {
+        g_signal_stop_emission_by_name(view,c"copy-clipboard".as_ptr());
+        let (mut first,mut last)=(Iter::default(),Iter::default());
+        let buffer=gtk_text_view_get_buffer(view);
+        if gtk_text_buffer_get_selection_bounds(buffer,&mut first,&mut last)==0 { return; }
+        let point=|at:&Iter| (gtk_text_iter_get_line(at) as usize,gtk_text_iter_get_line_offset(at) as usize);
+        let content=COLUMNS.with_borrow(|data_by_id|data_by_id.get(event_id(data))
+            .map(|column|picked_text(column,point(&first),point(&last))));
+        if let Some(body)=content.filter(|value|!value.is_empty()) {
+            let clipboard=gtk_clipboard_get(gdk_atom_intern_static_string(c"CLIPBOARD".as_ptr()));
+            gtk_clipboard_set_text(clipboard,c(&body).as_ptr(),-1);
+        }
+    }
+}
+
+unsafe extern "C" fn number_cell(Obj renderer, *const Iter start, *const Iter _end, u32 _state, Obj data) {
+    let row=unsafe { gtk_text_iter_get_line(start) as usize };
+    let label=COLUMNS.with_borrow(|columns| {
+        let Some(column)=columns.get(unsafe { event_id(data) }) else { return String::new(); };
+        let Some(cell)=column.cells.get(row) else { return String::new(); };
+        if cell.folded { return "<span foreground=\"#92a8c5\">⋯</span>".to_owned(); }
+        if cell.number==0 { return String::new(); }
+        let (ink,sign)=if cell.group==0 { ("#8695b0"," ") }
+            else if column.right { ("#70dcbf","+") } else { ("#fc9ca9","−") };
+        let pointer=if cell.group!=0 && cell.group==column.current { "›" } else { " " };
+        // Only numbers and fixed glyphs enter Pango markup.
+        format!("<span foreground=\"{ink}\">{pointer} {} {sign}</span>",cell.number)
+    });
+    unsafe { gtk_source_gutter_renderer_text_set_markup(renderer,c(&label).as_ptr(),-1); }
+}
+
+unsafe extern "C" fn expand_unchanged(Obj _tag, Obj _view, Obj event, *const Iter line, Obj _data) -> i32 {
+    unsafe {
+        let mut button=0;
+        if gdk_event_get_event_type(event)==4 && gdk_event_get_button(event,&mut button)!=0 && button==1 {
+            send("dual-expand",&gtk_text_iter_get_line(line).to_string());
+            return 1;
+        }
+    }
+    0
+}
+
+unsafe fn prepare(Obj view, &str id, usize count, bool right) {
+    unsafe {
+        let buffer=gtk_text_view_get_buffer(view);
+        gtk_text_view_set_wrap_mode(view,0);
+        gtk_text_view_set_left_margin(view,7);
+        gtk_text_view_set_right_margin(view,14);
+        connect(view,c"copy-clipboard",copy_visible as *const (),id);
+        let gutter=gtk_source_view_get_gutter(view,3);
+        let renderer=gtk_source_gutter_renderer_text_new();
+        gtk_source_gutter_renderer_set_alignment(renderer,1.0,0.5);
+        gtk_source_gutter_renderer_set_padding(renderer,4,0);
+        gtk_source_gutter_renderer_set_size(renderer,if count>999 { 84 } else { 64 });
+        connect(renderer,c"query-data",number_cell as *const (),id);
+        gtk_source_gutter_insert(gutter,renderer,-40);
+        let fold=gtk_text_buffer_create_tag(buffer,c"fold".as_ptr(),c"paragraph-background".as_ptr(),
+            c"#202d40".as_ptr(),c"foreground".as_ptr(),c"#a8bad2".as_ptr(),NIL);
+        connect(fold,c"event",expand_unchanged as *const (),id);
+        let shade=if right { c"#12362e" } else { c"#39232f" };
+        let accent=if right { c"#1a594b" } else { c"#703746" };
+        gtk_text_buffer_create_tag(buffer,c"line".as_ptr(),c"paragraph-background".as_ptr(),shade.as_ptr(),NIL);
+        gtk_text_buffer_create_tag(buffer,c"gap".as_ptr(),c"paragraph-background".as_ptr(),c"#1b2230".as_ptr(),NIL);
+        gtk_text_buffer_create_tag(buffer,c"word".as_ptr(),c"background".as_ptr(),accent.as_ptr(),
+            c"foreground".as_ptr(),c"#f5fbff".as_ptr(),NIL);
+    }
+}
+
+unsafe fn paint(Obj buffer, &std::ffi::CStr name, i32 start, i32 end) {
+    if start>=end { return; }
+    unsafe {
+        let (mut a,mut b)=(Iter::default(),Iter::default());
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut a,start);
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut b,end);
+        gtk_text_buffer_apply_tag_by_name(buffer,name.as_ptr(),&a,&b);
+    }
+}
+
+unsafe fn shades(Obj view, &[Cell] rows, &[(int,int,int)] words) {
+    unsafe {
+        let buffer=gtk_text_view_get_buffer(view);
+        let size=gtk_text_buffer_get_char_count(buffer);
+        let fg=|row:Cell| if row.folded { Some(c"fold") } else if row.number==0 { Some(c"gap") }
+            else if row.group!=0 { Some(c"line") } else { None };
+        let mut next=0;
+        let mut at=0;
+        while at<rows.len() {
+            let style=fg(rows[at]);
+            let first=at;
+            at+=1;
+            while at<rows.len() && fg(rows[at])==style { at+=1; }
+            if let Some(tag)=style {
+                let end=rows.get(at).map_or(size,|r|r.offset);
+                paint(buffer,tag,rows[first].offset,end);
+            }
+            for row in &rows[first..at] {
+                if row.number==0 { continue; }
+                while let Some(&(number,a,b))=words.get(next) {
+                    if number>row.number { break; }
+                    next+=1;
+                    if number==row.number { paint(buffer,c"word",row.offset+a as i32,row.offset+b as i32); }
+                }
+            }
+        }
+    }
+}
+
+pub async fn rv_pair_column(text id, text syntax, text source, Triples lines, Triples emphasis, bool right) {
+    let view=widget(&id);
+    let (column,body)=render(source,lines.as_slice(),right);
+    if !COLUMNS.with_borrow(|state|state.contains_key(&id)) { unsafe { prepare(view,&id,column.source.lines().count(),right); } }
+    crate::editor::rv_code_preview(id.clone(),syntax,body,false).await;
+    unsafe { shades(view,&column.cells,emphasis.as_slice()); }
+    COLUMNS.with_borrow_mut(|state|state.insert(id,column));
+}
+
+pub async fn rv_pair_index(text id, Triples lines, int first) {
+    let body=COLUMNS.with_borrow(|columns| {
+        let side=&columns[&id];
+        render(side.source.clone(),lines.as_slice(),side.right).1
+    });
+    crate::editor::search_buffer(&body,first as i32);
+}
+
+pub async fn rv_pair_select(text id, int row, int end, int length) {
+    let Some(offset)=COLUMNS.with_borrow(|columns|columns.get(&id)
+        .and_then(|side|side.cells.get(row as usize)).map(|cell|cell.offset)) else { return; };
+    if length>end { return; }
+    let last=offset as int+end;
+    crate::editor::rv_select_range(id.clone(),last-length,last).await;
+    JUMP.with_borrow_mut(|slot| *slot=Some((id,row as i32,0)));
+}
+
+pub async fn rv_pair_link(text first, text second) {
+    let Some(a)=lookup(&first) else { return; };
+    let Some(b)=lookup(&second) else { return; };
+    unsafe {
+        let shared=gtk_scrolled_window_get_vadjustment(a.slot);
+        if shared!=gtk_scrolled_window_get_vadjustment(b.slot) {
+            gtk_scrolled_window_set_vadjustment(b.slot,shared);
+        }
+    }
+}
+
+pub async fn rv_pair_show(text id, int change, int row, bool reveal) {
+    let view=widget(&id);
+    COLUMNS.with_borrow_mut(|columns| {
+        if let Some(column)=columns.get_mut(&id) { column.current=change; }
+    });
+    unsafe {
+        gtk_widget_queue_draw(view);
+        if reveal {
+            let buffer=gtk_text_view_get_buffer(view);
+            let mut at=Iter::default();
+            gtk_text_buffer_get_iter_at_line(buffer,&mut at,row as i32);
+            gtk_text_buffer_place_cursor(buffer,&at);
+            JUMP.with_borrow_mut(|slot| *slot=Some((id,row as i32,0)));
+        }
+    }
+}
+
+unsafe fn bounds(Obj view, i32 row) -> ([i32;4],[i32;4]) {
+    unsafe {
+        let buffer=gtk_text_view_get_buffer(view);
+        let mut at=Iter::default();
+        let (mut line,mut area)=([0;4],[0;4]);
+        gtk_text_buffer_get_iter_at_line(buffer,&mut at,row);
+        gtk_text_view_get_iter_location(view,&at,&mut line);
+        gtk_text_view_get_visible_rect(view,&mut area);
+        (line,area)
+    }
+}
+
+fn in_view([i32;4] line, [i32;4] area) -> bool {
+    line[1]>=area[1] && line[1]+line[3]<=area[1]+area[3]
+}
+
+pub async fn rv_pair_visible(text id, int row) -> bool {
+    let view=widget(&id);
+    let (line,area)=unsafe { bounds(view,row as i32) };
+    in_view(line,area)
+}
+
+// Both views update the shared adjustment while they lay out new text.
+// A scroll animation started on the first view can end at the second
+// view's old limit. Position after layout, then check the real line.
+pub fn after_layout() {
+    JUMP.with_borrow_mut(|slot| unsafe {
+        let Some((id,row,tries))=slot.as_mut() else { return; };
+        let Some(node)=lookup(id) else { *slot=None; return; };
+        let view=node.widget;
+        if *tries>=24 { *slot=None; return; }
+        *tries+=1;
+        if gtk_widget_get_mapped(view)==0 { return; }
+        let (line,area)=bounds(view,*row);
+        if area[3]<=1 || line[3]<=0 { return; }
+        let adj=gtk_scrollable_get_vadjustment(view);
+        let pos=gtk_adjustment_get_value(adj)+(line[1]-area[1]) as f64;
+        let goal=(pos-(area[3]-line[3]) as f64*0.3).round().max(0.0);
+        let limit=(gtk_adjustment_get_upper(adj)-gtk_adjustment_get_page_size(adj)).max(0.0);
+        let aligned=(goal.min(limit)-gtk_adjustment_get_value(adj)).abs()<=1.0;
+        if !aligned { gtk_adjustment_set_value(adj,goal); }
+        if aligned && in_view(line,area) && *tries>=3 { *slot=None; }
+    });
+}
+
+pub async fn rv_pair_spaces(text id, bool enabled) {
+    unsafe {
+        let spaces=gtk_source_view_get_space_drawer(widget(&id));
+        gtk_source_space_drawer_set_types_for_locations(spaces,7,3);
+        gtk_source_space_drawer_set_enable_matrix(spaces,enabled.into());
+    }
+}
+
+#[test]
+fn paired_text_coordinates() {
+    let source="🌕 line\r\nsame\nskipped\nlast".to_owned();
+    let (column,body)=render(source,&[(1,1,1),(0,2,1),(2,3,0),(0,0,1),(4,4,2)],false);
+    assert_eq!(body,"🌕 line\n\nsame\n⋯   1 unchanged lines\nlast\n");
+    assert_eq!(picked_text(&column,(0,1),(4,2))," line\r\nsame\nla");
+    assert_eq!(picked_text(&column,(1,0),(1,0)),"");
+    assert_eq!(picked_text(&column,(4,0),(5,0)),"last");
+    let (raw,display)=render("one\rtwo\u{2029}three".into(),&[(1,1,1)],true);
+    assert_eq!(display,"one␍two¶three\n");
+    assert_eq!(picked_text(&raw,(0,3),(0,8)),"\rtwo\u{2029}");
+}

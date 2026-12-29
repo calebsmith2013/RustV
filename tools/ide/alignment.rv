@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Read-only layout for the comparison sheet. Its coordinates never drive
+// an edit. A row holds one-based source line numbers, or zero for a gap.
+// When both numbers are zero, the last value counts collapsed lines.
+// Otherwise it is the one-based change number (zero for common text).
+use std text;
+
+struct PairStop(int old, int current, int removed, int added, int whole, int folded);
+struct AlignedText(list<(int,int,int)> whole, list<(int,int,int)> folded,
+    list<PairStop> stops, list<(int,int,int)> minus, list<(int,int,int)> plus,
+    int removed, int added, bool detailed);
+
+const PAIR_CONTEXT=3;
+const PAIR_LIMIT=65536;
+
+fn pair_lines(text source) -> list<text> {
+    // Stop at the first excess row before allocating a second copy of
+    // every line in an input made almost entirely of line breaks.
+    let size=text.byte_len(source);
+    let mut offset=0;
+    let mut rows=list<text>();
+    for line in text.iter_split(source,"\n") {
+        if offset==size { break; }
+        offset+=text.byte_len(line);
+        if offset<size {
+            push(rows,line+"\n");
+            offset+=1;
+        } else { push(rows,line); }
+        if list_len(rows)>PAIR_LIMIT { break; }
+    }
+    rows
+}
+
+// Unique lines in order provide anchors across large insertions. Work
+// between them is bounded by the local matching window in context.rv.
+fn unique_rows(list<text> rows, int first, int end) -> map<text,int> {
+    let mut points=map<text,int>();
+    for i in first..end {
+        let line=rows[i];
+        if text.trim(line)!="" {
+            let position=if is_some(map_get(points,line)) { 0 } else { i+1 };
+            map_set(points,line,position);
+        }
+    }
+    points
+}
+
+fn ordered_pairs(list<text> old, list<text> new, int start, int a, int b) -> list<(int,int)> {
+    let left=unique_rows(old,start,a);
+    let right=unique_rows(new,start,b);
+    let mut pairs=list<(int,int,int)>();
+    let mut ends=list<int>();
+    for i in start..a {
+        if option_unwrap_or(map_get(left,old[i]),0)!=i+1 { continue; }
+        let j=option_unwrap_or(map_get(right,old[i]),0);
+        if j==0 { continue; }
+        let mut first=0;
+        let mut last=list_len(ends);
+        while first<last {
+            let middle=(first+last)/2;
+            if pairs[ends[middle]].1<j-1 { first=middle+1; } else { last=middle; }
+        }
+        let parent=if first>0 { ends[first-1]+1 } else { 0 };
+        let index=list_len(pairs);
+        push(pairs,(i,j-1,parent));
+        if first==list_len(ends) { push(ends,index); } else { ends[first]=index; }
+    }
+    // Pop in ascending order without copying the growing result.
+    let mut result=list<(int,int)>();
+    if let some(at)=list_pop(ends) {
+        let mut last=at+1;
+        while last>0 {
+            let (i,j,parent)=pairs[last-1];
+            push(result,(i,j));
+            last=parent;
+        }
+    }
+    result
+}
+
+fn visual_edits(list<text> old, list<text> new) -> list<DiffRange> {
+    let mut a=list_len(old);
+    let mut b=list_len(new);
+    let mut i=0;
+    while i<a && i<b && old[i]==new[i] { i+=1; }
+    let mut j=i;
+    while a>i && b>j && old[a-1]==new[b-1] { a-=1; b-=1; }
+    let mut anchors=if a>i && b>j && a+b>i+j+48 { ordered_pairs(old,new,i,a,b) }
+        else { list<(int,int)>() };
+    let mut groups=list<DiffRange>();
+    loop {
+        let (left,right)=option_unwrap_or(list_pop(anchors),(a,b));
+        let mut x=left;
+        let mut y=right;
+        while x>i && y>j && old[x-1]==new[y-1] { x-=1; y-=1; }
+        while i<x || j<y {
+            if i<x && j<y && old[i]==new[j] { i+=1; j+=1; continue; }
+            let (u,v)=next_common(old,new,i,j,x,y,true);
+            push(groups,DiffRange(i,u,j,v));
+            i=u;
+            j=v;
+        }
+        if left==a { break; }
+        i=left+1;
+        j=right+1;
+    }
+    groups
+}
+
+fn word_class(int c) -> int {
+    if c==32 || c==9 { return 1; }
+    if c==95 || c>=48 && c<=57 || c>=65 && c<=90 || c>=97 && c<=122 || c>127 { return 2; }
+    0
+}
+
+// Keep identifier runs and whitespace together, with separate punctuation.
+// Offsets always count Unicode characters, not UTF-8 bytes.
+fn word_parts(list<int> codes) -> (list<text>,list<int>) {
+    let mut tokens=list<text>();
+    let mut offsets=[0];
+    let mut i=0;
+    while i<list_len(codes) {
+        let start=i;
+        let kind=word_class(codes[i]);
+        i+=1;
+        while kind!=0 && i<list_len(codes) && word_class(codes[i])==kind { i+=1; }
+        push(tokens,option_unwrap_or(text.from_codepoints(codes[start..i]),""));
+        push(offsets,i);
+    }
+    (tokens,offsets)
+}
+
+fn line_chars(text line) -> list<int> {
+    let mut chars=text.codepoints(line);
+    if list_len(chars)>0 && chars[list_len(chars)-1]==10 {
+        let _=list_pop(chars);
+        if list_len(chars)>0 && chars[list_len(chars)-1]==13 { let _=list_pop(chars); }
+    }
+    chars
+}
+
+fn word_edits(text old, text new) -> list<DiffRange> {
+    let left=line_chars(old);
+    let right=line_chars(new);
+    let (a,positions)=word_parts(left);
+    let (b,offsets)=word_parts(right);
+    let mut ranges=list<DiffRange>();
+    for edit in diff_ranges(a,b) {
+        let mut i=positions[edit.start];
+        let mut j=offsets[edit.first];
+        let mut x=positions[edit.end];
+        let mut y=offsets[edit.last];
+        while i<x && j<y && left[i]==right[j] { i+=1; j+=1; }
+        while i<x && j<y && left[x-1]==right[y-1] { x-=1; y-=1; }
+        if i<x || j<y { push(ranges,DiffRange(i,x,j,y)); }
+    }
+    ranges
+}
+
+// In an asymmetric replacement, choose which rows to pad. Pair every
+// shorter-side line in order, preferring similar starts and endings. In
+// a tie keep the earlier row. Cap the matrix for wholesale replacements.
+fn line_similarity(list<int> left, list<int> right) -> int {
+    let a=list_len(left);
+    let b=list_len(right);
+    let size=if a<b { a } else { b };
+    let mut start=0;
+    while start<size && left[start]==right[start] { start+=1; }
+    let mut end=0;
+    while end<size-start && left[a-end-1]==right[b-end-1] { end+=1; }
+    (start*2+end)*100/(1+a+b)
+}
+
+fn pad_rows(list<text> left, list<text> right, DiffRange edit) -> list<int> {
+    let a=edit.end-edit.start;
+    let b=edit.last-edit.first;
+    if a==0 || b==0 || a==b || a+b>96 { return []; }
+    let mut x=list<list<int>>();
+    let mut y=list<list<int>>();
+    for i in edit.start..edit.end {
+        if text.byte_len(left[i])>512 { return []; }
+        push(x,text.codepoints(text.trim(left[i])));
+    }
+    for j in edit.first..edit.last {
+        if text.byte_len(right[j])>512 { return []; }
+        push(y,text.codepoints(text.trim(right[j])));
+    }
+    let (few,many)=if a<b { (x,y) } else { (y,x) };
+    let short=list_len(few);
+    let long=list_len(many);
+    // Zero is unreachable. A score of one means no similarity.
+    let mut scores=[for _ in 0..long+1 { 1 }];
+    let mut choose=list<bool>();
+    for i in 0..short {
+        let mut row=[0];
+        for j in 0..long {
+            let gain=if scores[j]==0 { 0 } else { scores[j]+line_similarity(few[i],many[j]) };
+            push(choose,gain>row[j]);
+            push(row,if gain>row[j] { gain } else { row[j] });
+        }
+        scores=row;
+    }
+    let mut i=short;
+    let mut slots=[for _ in 0..long { 0 }];
+    for offset in 0..long {
+        let j=long-offset-1;
+        if i>0 && choose[(i-1)*long+j] { slots[j]=i; i-=1; }
+    }
+    slots
+}
+
+fn aligned_text(text before, text after) -> result<AlignedText> {
+    let old=pair_lines(before);
+    let new=pair_lines(after);
+    if list_len(old)>PAIR_LIMIT || list_len(new)>PAIR_LIMIT {
+        return err("Side by side supports 65,536 lines per version. Return to review the individual versions.");
+    }
+    let edits=visual_edits(old,new);
+    let mut full=list<(int,int,int)>();
+    let mut folded=list<(int,int,int)>();
+    let mut stops=list<PairStop>();
+    let mut minus=list<(int,int,int)>();
+    let mut plus=list<(int,int,int)>();
+    let mut removed=0;
+    let mut added=0;
+    let mut left=0;
+    let mut right=0;
+    let mut detail=0;
+    let mut precise=true;
+    for n in 0..list_len(edits)+1 {
+        let last=n==list_len(edits);
+        let edit=if last { DiffRange(list_len(old),list_len(old),list_len(new),list_len(new)) } else { edits[n] };
+        let same=edit.start-left;
+        let head=if n>0 { PAIR_CONTEXT } else { 0 };
+        let tail=if !last { PAIR_CONTEXT } else { 0 };
+        let fold=same>head+tail+1 && list_len(edits)>0;
+        for off in 0..same {
+            let line=(left+off+1,right+off+1,0);
+            push(full,line);
+            if !fold || off<head || off+tail>=same { push(folded,line); }
+            else if off==head { push(folded,(0,0,same-head-tail)); }
+        }
+        if last { break; }
+        let a=edit.end-edit.start;
+        let b=edit.last-edit.first;
+        push(stops,PairStop(edit.start+1,edit.first+1,a,b,list_len(full),list_len(folded)));
+        removed+=a;
+        added+=b;
+        let rows=if a>b { a } else { b };
+        let slots=pad_rows(old,new,edit);
+        for off in 0..rows {
+            let local=if list_len(slots)>0 { slots[off] } else if off<a && off<b { off+1 } else { 0 };
+            let i=if a>=b { edit.start+off+1 } else if local>0 { edit.start+local } else { 0 };
+            let j=if b>=a { edit.first+off+1 } else if local>0 { edit.first+local } else { 0 };
+            push(full,(i,j,n+1));
+            push(folded,(i,j,n+1));
+            if i==0 || j==0 { continue; }
+            let length=text.byte_len(old[i-1])+text.byte_len(new[j-1]);
+            // Bound character work on minified files and wholesale
+            // rewrites. Every line stays visible and copyable.
+            if length>4096 || detail+length>262144 || list_len(minus)+list_len(plus)>8192 {
+                precise=false;
+                continue;
+            }
+            detail+=length;
+            for word in word_edits(old[i-1],new[j-1]) {
+                if word.start<word.end { push(minus,(i,word.start,word.end)); }
+                if word.first<word.last { push(plus,(j,word.first,word.last)); }
+            }
+        }
+        left=edit.end;
+        right=edit.last;
+    }
+    ok(AlignedText(full,folded,stops,minus,plus,removed,added,precise))
+}
+
+fn pair_nearest(AlignedText plan, int line) -> int {
+    let mut found=0;
+    for n,stop in plan.stops {
+        if stop.old>line { break; }
+        found=n;
+    }
+    found
+}
+
+fn pair_jump(AlignedText plan, int index, bool next) -> int {
+    let count=list_len(plan.stops);
+    if count==0 { return 0; }
+    if next { (index+1)%count } else { (index+count-1)%count }
+}

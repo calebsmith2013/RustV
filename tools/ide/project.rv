@@ -117,13 +117,18 @@ fn editor_text(Document file) -> text {
     if file.newline == "\r\n" { text_replace(file.original,"\r\n","\n") } else { file.original }
 }
 
+// The compare sheet and the writer must use the same line endings.
+fn written_text(Document file, text contents) -> text {
+    if file.newline == "\r\n" {
+        text_replace(text_replace(contents,"\r\n","\n"),"\n","\r\n")
+    } else { contents }
+}
+
 // Test the bytes read on open while holding the same lock as Form Studio.
 // A competing edit remains on disk. Keep the unsaved editor buffer intact.
 fn save_document(path root, Document file, text contents) -> result<Document> {
     if !source_name(file.name) { return err("Unsupported project file."); }
-    let value = if file.newline == "\r\n" {
-        text_replace(text_replace(contents,"\r\n","\n"),"\n","\r\n")
-    } else { contents };
+    let value = written_text(file,contents);
     let guard = fs.lock_dir(root)?;
     let dest = fs.checked_join(root,file.name)?;
     let _ = fs.update_text(dest,SOURCE_LIMIT,|previous| -> result<text> {

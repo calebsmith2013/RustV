@@ -18,7 +18,7 @@ fn close_file_review(mut Studio s) -> Studio {
 
 fn observed_panel(int count) {
     sheet("observed-sheet","Changes on disk",1010,690,"observed-close");
-    column("observed-sheet","observed-panel",0,"studio");
+    review_panel("observed");
     column("observed-panel","observed-header",6,"request-header");
     row("observed-header","observed-title",7);
     glyph("observed-title","observed-icon","document-edit","accent");
@@ -92,6 +92,7 @@ fn draw_observed(FileReview review, list<DiskChange> changes, bool reload) {
     let valid=review.selected<count;
     for id in ["observed-open","observed-attach","observed-copy","observed-restore",
         "observed-diff","observed-before","observed-after"] { enable(id,valid); }
+    enable("dual-open",valid);
     enable("observed-previous",count>1);
     enable("observed-next",count>1);
     if !valid {

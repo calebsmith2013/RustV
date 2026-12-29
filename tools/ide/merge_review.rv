@@ -7,7 +7,7 @@ struct MergeReview(Document base, Document disk, text draft, bool dirty, bool me
     MergePlan plan, list<text> choices, int index, text page);
 
 fn merge_controls() {
-    column("merge-sheet","merge-panel",0,"studio");
+    review_panel("merge");
     column("merge-panel","merge-header",7,"request-header");
     row("merge-header","merge-byline",8);
     glyph("merge-byline","merge-icon","document-open-recent","warm-text");
@@ -52,7 +52,8 @@ fn merge_controls() {
     tip("merge-next","Next conflict   Alt+Right");
     tip("merge-continue","Continue review   Ctrl+Enter");
     sheet_keys("merge-sheet",[("<Control>1","merge-editor"),("<Control>2","merge-disk"),
-        ("<Alt>Left","merge-back"),("<Alt>Right","merge-next"),("<Control>Return","merge-continue")]);
+        ("<Alt>Left","merge-back"),("<Alt>Right","merge-next"),("<Control>Return","merge-continue"),
+        ("<Control>Return","merge-apply")]);
 }
 
 fn merge_hint(text message, bool problem=false) {

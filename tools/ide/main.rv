@@ -10,13 +10,14 @@ struct Studio(path driver, Workspace editor, Runner runner, int command, text op
     ModelMenu models, Searches search, ViewState view, Refactor refactor, option<box<Approval>> pending,
     option<box<EditReview>> editing, option<box<FileReview>> files, Chats chats, LogFind reading, bool keys, option<box<MergeReview>> merge,
     option<box<Retest>> retest, option<box<Mention>> mention, option<box<ContextPicker>> picker, option<box<TimelineView>> timeline,
-    option<box<BlockPanel>> block, option<box<ReplaceReview>> replacing, option<box<ProjectEdit>> last_edit, option<box<FormCanvas>> canvas, option<box<TrialScreen>> trial);
+    option<box<BlockPanel>> block, option<box<ReplaceReview>> replacing, option<box<ProjectEdit>> last_edit, option<box<FormCanvas>> canvas, option<box<TrialScreen>> trial, option<box<PairView>> pair);
 
 fn reviewing(Studio s) -> bool {
     is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge) || is_some(s.retest) || is_some(s.picker) || is_some(s.block) || is_some(s.replacing)
 }
 
 fn close_reviews(mut Studio s) -> Studio {
+    s=close_pair(s);
     s=stop_mentions(close_context(close_retest(s)));
     s=close_block(close_replacements(s));
     s=close_keys(close_chats(close_merge(s)));
@@ -122,6 +123,8 @@ fn dispatch(Studio s, text action, text data) -> result<Studio> {
 }
 
 fn route_action(mut Studio s, text action, text data) -> result<Studio> {
+    if is_some(s.pair) { return ok(pair_action(s,action,data)); }
+    if action=="dual-open" { return open_pair(s); }
     if text.starts_with(action,"picker-") || action=="filter:picker-search" { return ok(context_action(s,action)); }
     if text.starts_with(action,"mention-") { return ok(mention_action(s,action,data)); }
     if is_some(s.mention) { s=update_mentions(s,action,data); }
@@ -349,7 +352,7 @@ fn initialize_studio(path driver, path assets) -> result<Studio> {
     shortcuts();
     ok(Studio(driver,empty_workspace(),idle(),0,"",0,default_options(),empty_browser(),empty_book(),
         empty_archive(),empty_chat(),no_server(),model_menu(),empty_search(),ViewState(none(),default_preferences()),
-        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none(),none(),none(),none(),none(),none()))
+        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none(),none(),none(),none(),none(),none(),none()))
 }
 
 fn update_layout(mut Studio s) -> Studio {
@@ -384,6 +387,7 @@ fn update_studio(mut Studio s, int now) -> Studio {
     if running(s.runner) || s.command!=0 { s = tick_runner(s,now); }
     if s.chat.job!=0 { s = chat_events(s,now); }
     s=sync_timeline(s,now);
+    if is_some(s.pair) { s=pair_events(s); }
     if is_some(s.pending) { s = approval_events(s); }
     if is_some(s.replacing) { s=replace_events(s); }
     if is_some(s.picker) { s=context_events(s,now); }
@@ -473,7 +477,8 @@ fn launch_studio() -> result<unit> {
         let typing=s.server.job!=0 && (!s.server.ready || s.server.next_check!=0 ||
             s.server.query.id!=0 || s.server.help.due!=0);
         let pending=s.search.due!=0 || is_some(s.search.job) || s.archive.due!=0 || is_some(s.archive.job)
-            || is_some(s.models.loading) || is_some(s.pending) || is_some(s.picker) || is_some(s.replacing) || s.editor.side=="review" && list_len(s.book.pending)>0;
+            || is_some(s.models.loading) || (if let some(slot)=s.pair { is_some(unbox(slot).job) } else { false })
+            || is_some(s.pending) || is_some(s.picker) || is_some(s.replacing) || s.editor.side=="review" && list_len(s.book.pending)>0;
         period=if now<active || s.runner.display!=0 || typing { 12 }
             else if s.chat.job!=0 || s.command!=0 || s.runner.process_id!=0 || pending { 24 }
             else { 140 };
