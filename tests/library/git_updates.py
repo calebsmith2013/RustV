@@ -325,6 +325,24 @@ def exercise(app, work):
                 b"src/.gitignore\0src/doc\0src/note.out\0src/root\0")
     assert subprocess.check_output([app, "names", "-"], cwd=listing, env=env, timeout=30) == expected
 
+    # Quoted LF is part of the pattern. Do not interpret the second
+    # physical line as another exclusion. A dangling escape is dropped.
+    if os.name != "nt":
+        ignore = listing / ".git/info/exclude"
+        ignore.write_bytes(b"skip.*\nfirst\\\nsecond\nhidden\\")
+        for name in ("first\nsecond", "second", "hidden"):
+            (listing / name).write_bytes(b"new")
+        view = subprocess.check_output([app, "names", "-"], cwd=listing, env=env, timeout=30)
+        assert view == expected.replace(b"log.out\0", b"log.out\0second\0"), view
+        for name in ("first\nsecond", "second", "hidden"):
+            (listing / name).unlink()
+        # An empty rule after unquoting must never hide the whole tree.
+        for rule in (b"\\", b"\\\r\n"):
+            ignore.write_bytes(b"skip.*\n" + rule)
+            view = subprocess.check_output([app, "names", "-"], cwd=listing, env=env, timeout=30)
+            assert view == expected, view
+        ignore.write_bytes(b"skip.*\n")
+
     # A gitlink remains one entry. A tracked path replaced by an ordinary
     # directory retains both the old index name and its new visible files.
     replaced = listing / "gone"

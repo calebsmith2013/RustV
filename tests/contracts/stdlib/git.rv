@@ -4336,7 +4336,7 @@ fn test_git_ignore_lines() -> result<unit> {
         test.equal(_ignore_rules(data,false),some([
             _IgnoreRule(top,false,false,false),_IgnoreRule(b"build",true,true,false),
             _IgnoreRule(b"build",false,true,true),_IgnoreRule(b"\\!wow",false,false,false),
-            _IgnoreRule(b"\\#hash",false,false,false),_IgnoreRule(b"trailing\\ ",false,false,false),
+            _IgnoreRule(b"\\#hash",false,false,false),_IgnoreRule(b"trailing ",false,false,false),
             _IgnoreRule(b"*.tmp",false,false,false),_IgnoreRule(b"dir/a.tmp",true,false,true)
         ]));
         test.equal(_ignore_rules(b"junk\0",true),none::<list<_IgnoreRule>>());
@@ -6626,6 +6626,44 @@ fn test_git_inspection_pointer() -> result<unit> {
             if base==dir { return err("missing common directory"); }
             resolve(base,key)
         },plain),missing);
+        ok(())
+    })
+}
+
+fn test_git_ignore_escapes() -> result<unit> {
+    trials(|n| {
+        let plain = encoding.bytes("item"+int_text(n));
+        let size = bytes.len(plain);
+        let comment = b"# note\\\n\r\n";
+        test.equal(_ignore_span(comment,0),(0,bytes.len(comment)));
+        test.equal(_ignore_span(b"",0),(0,0));
+        test.equal(_ignore_span(b"a\\\nb\nc",0),(4,5));
+        test.equal(_ignore_unquote(plain),plain);
+        test.equal(_ignore_unquote(b"\\ \\*\t\\\t\\#"),b" \\*\t\t\\#");
+        test.equal(_ignore_unquote(b"end\\"),b"end");
+        for marker in [hex"0b",hex"0c"] {
+            let raw = bytes.join([plain,marker,b"discard\nsecond\r\n"],b"");
+            test.equal(_ignore_span(raw,0),(size,size+9));
+            test.equal(_ignore_rules(raw,false),some([
+                _IgnoreRule(plain,false,false,false),_IgnoreRule(b"second",false,false,false)
+            ]));
+            let escaped = bytes.join([plain,b"\\",marker,b"after\n"],b"");
+            test.equal(_ignore_rules(escaped,true),some([
+                _IgnoreRule(bytes.join([plain,marker,b"after"],b""),false,false,false)
+            ]));
+        }
+        for empty in [b"\\",b"\\\r\n",b"//",b"\\/"] {
+            test.equal(_ignore_rules(empty,false),some(list<_IgnoreRule>()));
+        }
+        let data = bytes.join([comment,plain,b"\\\nnext\nlast\\\r\n\\\nline\nend\\"],b"");
+        test.equal(_ignore_rules(data,false),some([
+            _IgnoreRule(bytes.concat(plain,b"\nnext"),false,false,false),
+            _IgnoreRule(b"last",false,false,false),_IgnoreRule(b"\nline",false,false,false),
+            _IgnoreRule(b"end",false,false,false)
+        ]));
+        test.equal(_ignore_rules(b"trailing\\\\  \n\\\n",false),some([
+            _IgnoreRule(b"trailing\\\\",false,false,false),_IgnoreRule(b"\n",false,false,false)
+        ]));
         ok(())
     })
 }

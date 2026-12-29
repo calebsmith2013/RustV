@@ -31,9 +31,52 @@ fn _ignore_restore(list<_IgnoreRule> rules, bytes pattern, bool fold) -> bool {
     false
 }
 
+// A backslash protects the next byte, even a newline. A comment
+// always ends at the physical line break. Unquoted vertical whitespace
+// ends the pattern and discards the rest of that physical line.
+fn _ignore_span(bytes data, int start) -> (int,int) {
+    let size = buf.len(data);
+    let mut end = start;
+    if start<size && byte_at(data,start)!=35 {
+        while end<size {
+            let c = byte_at(data,end);
+            if c==10 || c==11 || c==12 { break; }
+            end+=1;
+            if c==92 && end<size { end+=1; }
+        }
+    }
+    let mut next = option_unwrap_or(buf.find_byte(data,end,10),size);
+    while next<size && (byte_at(data,next)==10 || byte_at(data,next)==13) { next+=1; }
+    (end,next)
+}
+
+// Remove whitespace quoting after the trailing-space and directory
+// checks. Keep non-space escapes for wildcard matching. An unpaired
+// backslash at the end of the buffer contributes no byte.
+fn _ignore_unquote(mut bytes pattern) -> bytes {
+    let some(first) = buf.find_byte(pattern,0,92) else { return pattern; };
+    let mut used = first;
+    let mut at = first;
+    while at<buf.len(pattern) {
+        let mut c = byte_at(pattern,at);
+        at+=1;
+        if c==92 {
+            if at==buf.len(pattern) { break; }
+            c=byte_at(pattern,at);
+            at+=1;
+            if c!=32 && (c<9 || c>13) {
+                pattern[used]=92;
+                used+=1;
+            }
+        }
+        pattern[used]=c;
+        used+=1;
+    }
+    pattern[..used]
+}
+
 // Leading spaces are significant. A backslash can protect whitespace
 // at the end of a line, or a leading comment or negation character.
-// Keep quoting for the shared byte matcher.
 fn _ignore_rules(bytes data, bool fold) -> option<list<_IgnoreRule>> {
     let mut rules = list<_IgnoreRule>();
     let size = buf.len(data);
@@ -41,9 +84,10 @@ fn _ignore_rules(bytes data, bool fold) -> option<list<_IgnoreRule>> {
     let mut at = if buf.starts_with(data,hex"efbbbf") { 3 } else { 0 };
     while at<size {
         let mut start = at;
-        let mut end = option_unwrap_or(buf.find_byte(data,start,10),size);
-        at=end+1;
-        if start==end || byte_at(data,start)==35 { continue; }
+        let (stop,next) = _ignore_span(data,at);
+        let mut end = stop;
+        at=next;
+        if start==end { continue; }
         if byte_at(data,end-1)==13 { end-=1; }
         while end>start && (byte_at(data,end-1)==32 || byte_at(data,end-1)==9) {
             let mut first = end-1;
@@ -59,8 +103,8 @@ fn _ignore_rules(bytes data, bool fold) -> option<list<_IgnoreRule>> {
         let directory = start<end && byte_at(data,end-1)==47;
         if directory { end-=1; }
         if start==end { continue; }
-        let pattern = data[start..end];
-        if byte_at(pattern,buf.len(pattern)-1)==92 || buf.contains_any(pattern,hex"0b0c") { return none(); }
+        let pattern = _ignore_unquote(data[start..end]);
+        if buf.len(pattern)==0 { continue; }
         if restore && !_ignore_restore(rules,pattern,fold) { continue; }
         push(rules,_IgnoreRule(pattern,absolute || buf.contains(pattern,47),directory,restore));
     }

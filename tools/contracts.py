@@ -1187,11 +1187,11 @@ def git_fixture(root):
         '[core]\n\tbare = false\n[remote "origin"]\n\turl = ../history.git\n', encoding="ascii")
     (checkout / "untracked").write_bytes(b"local\n")
 
-    # A trailing escape in an ignore rule requires the provider scan.
+    # An embedded NUL in an ignore file requires the provider scan.
     continued = root.parent / "continued-checkout"
     shutil.copytree(checkout, continued)
     (continued / ".git/info").mkdir(exist_ok=True)
-    (continued / ".git/info/exclude").write_bytes(b"absent\\\n")
+    (continued / ".git/info/exclude").write_bytes(b"absent\0\n")
 
     # A separate pair keeps the single-checkout tests independent.
     # Borrow objects without copying them. A second packed branch with a
@@ -1240,7 +1240,7 @@ def git_fixture(root):
     (staged / ".git/index").write_bytes(image + hashlib.sha1(image, usedforsecurity=False).digest())
 
     # Neither an unregistered filter nor a literal attribute sign
-    # needs a native scan. A trailing escape in an ignore rule still
+    # needs a native scan. An embedded NUL in an ignore file still
     # exercises the provider with the same unmerged index.
     filtered = root.parent / "filtered-checkout"
     shutil.copytree(staged, filtered)
@@ -1249,7 +1249,7 @@ def git_fixture(root):
     literal = root.parent / "literal-checkout"
     shutil.copytree(filtered, literal)
     (literal / ".git/info/attributes").write_bytes(b"z text=+\n")
-    (filtered / ".git/info/exclude").write_bytes(b"absent\\\n")
+    (filtered / ".git/info/exclude").write_bytes(b"absent\0\n")
 
     # Keep the nested checkout on the exact gitlink commit. Its untracked
     # file is the only change visible to the outer repository.
