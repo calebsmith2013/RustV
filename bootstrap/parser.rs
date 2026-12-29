@@ -3210,6 +3210,70 @@ impl Parser {
         Ok(lhs)
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn items(&mut self, mut abi: Option<&mut Interface>, host_declarations: bool) -> Result<String> {
+        use syntax::rv_ModuleAction as Action;
+        let mut first = self.words.pos;
+        let mut data = DataProperties::default();
+        syntax::rv_module_items(
+            self.synchronous, host_declarations,
+            self.standard.contains("json"), self.standard.contains("csv"),
+            self.probes.is_some(), |action| {
+                let code = match action {
+                    Action::v_Next => {
+                        if self.words.len() == 0 { return Ok(String::new()); }
+                        self.declarations.begin_item();
+                        first = self.words.pos;
+                        data = self.data_modifiers()?;
+                        return Ok(self.words.as_slice().first().cloned().unwrap_or_default());
+                    }
+                    Action::v_Prefix(feature) => {
+                        self.discard()?;
+                        if !feature.is_empty() { self.check_feature(&feature)?; }
+                        return Ok(String::new());
+                    }
+                    Action::v_DisplayName => {
+                        return Ok(self.words.as_slice().get(1).cloned()
+                            .map(super::modules::display).unwrap_or_default());
+                    }
+                    Action::v_Constant => {
+                        self.discard()?;
+                        let name = self.name()?;
+                        self.discard()?; // canonical literal for the playground
+                        self.exports.push(format!("c_{name}"));
+                        self.declarations.constants[&name].declaration(&name)
+                    }
+                    Action::v_Host => self.function(None, false, FunctionKind::Host)?,
+                    Action::v_Alias => self.type_alias()?,
+                    Action::v_Implementation => self.implementation()?,
+                    Action::v_Trait => self.trait_definition()?,
+                    Action::v_Enumeration => self.enumeration(std::mem::take(&mut data))?,
+                    Action::v_Record => {
+                        let public = abi.as_deref_mut().filter(|_| data.copy);
+                        self.record(None, public, std::mem::take(&mut data))?
+                    }
+                    Action::v_Formatted(format) => {
+                        self.record(Some(&format), None, DataProperties::default())?
+                    }
+                    Action::v_Function(export, trace) => {
+                        // Only C library interfaces use raw views for borrowed slices.
+                        let borrowed = abi.as_deref().map_or_else(
+                            || self.standard.contains("native"), Interface::uses_slices);
+                        let saved = if trace { None } else { self.probes.take() };
+                        let result = self.function(abi.as_deref_mut().filter(|_| export), borrowed, FunctionKind::Free);
+                        if !trace { self.probes = saved; }
+                        result?
+                    }
+                };
+                if let Some(trace) = &mut self.trace {
+                    trace.record(first..self.words.pos, &code);
+                }
+                Ok(code)
+            },
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn items(&mut self, mut abi: Option<&mut Interface>, host_declarations: bool) -> Result<String> {
         let mut out = String::new();
         while self.words.len() > 0 {

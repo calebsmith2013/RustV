@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_module_items() -> result<unit> {
+    trials(|n| {
+        let name = "unit"+int_text(n);
+        for prefix in ["","sub.","pkg.a.b."] {
+            test.expect(instrument_item(prefix+name),"ordinary function");
+            test.expect(instrument_item(prefix+"test"),"exact test");
+            test.expect(!instrument_item(prefix+"test_"+name),"test");
+            test.expect(!instrument_item(prefix+"bench_"+name),"benchmark");
+        }
+        for enabled in [true,false] {
+            let mut next = 0;
+            let mut checks = "";
+            let words = ["@constant","host","type","impl","trait","enum","struct",
+                         "json","csv","fn","export","fn",""];
+            let output = module_items(true,true,enabled,enabled,enabled,|action| {
+                match action {
+                    ModuleAction::Next {
+                        let token = words[next];
+                        next+=1;
+                        ok(token)
+                    }
+                    ModuleAction::Prefix(feature) { checks+=feature+";"; ok("") }
+                    ModuleAction::DisplayName { ok(if next==10 { "inner.bench_"+name } else { name }) }
+                    ModuleAction::Constant { ok("K") }
+                    ModuleAction::Host { ok("H") }
+                    ModuleAction::Alias { ok("A") }
+                    ModuleAction::Implementation { ok("I") }
+                    ModuleAction::Trait { ok("T") }
+                    ModuleAction::Enumeration { ok("E") }
+                    ModuleAction::Record { ok("R") }
+                    ModuleAction::Formatted(format) { ok("["+format+"]") }
+                    ModuleAction::Function(exported,trace) {
+                        if exported { return ok("X"); }
+                        ok(if trace { "F" } else { "S" })
+                    }
+                }
+            })?;
+            test.equal(output,if enabled { "KHAITER[json][csv]SXF" } else { "KHAITERFFFXF" });
+            test.equal(checks,if enabled { "host-functions;json-records;csv-records;;" } else { "host-functions;;" });
+            test.equal(next,list_len(words));
+        }
+        for word in ["host","export","json","csv"] {
+            let mut calls = 0;
+            let denied = module_items(false,false,true,true,false,|step| {
+                calls+=1;
+                match step {
+                    ModuleAction::Next { ok(word) }
+                    ModuleAction::Prefix(feature) {
+                        if feature=="json-records" || feature=="csv-records" { return err(feature); }
+                        ok("")
+                    }
+                    _ { err("unexpected emission") }
+                }
+            });
+            let reason = match word {
+                "host" { "host fn requires an embedded module. Use check --fast --lib, emit-sync, emit-module or a Rust host" }
+                "export" { "export fn requires build-lib, emit-header or a synchronous module" }
+                _ { word+"-records" }
+            };
+            test.equal(denied,err::<text>(reason));
+            test.equal(calls,2);
+        }
+        for word in ["host","export","fn"] {
+            let failed = module_items(true,true,false,false,true,|step| {
+                match step {
+                    ModuleAction::Next { ok(word) }
+                    ModuleAction::Prefix(feature) { err("keyword "+word) }
+                    ModuleAction::DisplayName { err("keyword "+word) }
+                    _ { err("unexpected emission") }
+                }
+            });
+            test.equal(failed,err::<text>("keyword "+word));
+        }
+        test.equal(module_items(false,false,false,false,false,|a| err("modifiers")),err::<text>("modifiers"));
+        test.equal(module_items(false,false,false,false,true,|a| {
+            match a {
+                ModuleAction::Next { ok("fn") }
+                ModuleAction::DisplayName { ok("name") }
+                _ { err(name) }
+            }
+        }),err::<text>(name));
+        ok(())
+    })
+}

@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// An inline test or benchmark must not count towards coverage, including
+// a private function reached through a qualified or packaged module name.
+fn instrument_item(text name) -> bool {
+    let short = if let some(dot) = utf8.rfind(name,".") { name[dot+1..] } else { name };
+    !utf8.starts_with(short,"test_") && !utf8.starts_with(short,"bench_")
+}
+
+// Next reads modifiers and returns the leading token or an empty string
+// at EOF. Prefix consumes a keyword before target and mode diagnostics.
+// All emission requests return a complete declaration for the source map.
+enum ModuleAction {
+    Next, Prefix(text), DisplayName,
+    Constant, Host, Alias, Implementation, Trait, Enumeration, Record, Formatted(text),
+    Function(bool,bool)
+}
+
+fn module_items(bool synchronous, bool embedded, bool json, bool csv, bool probes,
+                mut fn(ModuleAction) -> result<text> run) -> result<text> {
+    let mut code = "";
+    loop {
+        let word = run(ModuleAction::Next)?;
+        if word=="" { break; }
+        let action = match word {
+            "@constant" { ModuleAction::Constant }
+            "host" {
+                run(ModuleAction::Prefix("host-functions"))?;
+                if !embedded {
+                    return err("host fn requires an embedded module. Use check --fast --lib, emit-sync, emit-module or a Rust host");
+                }
+                ModuleAction::Host
+            }
+            "type" { ModuleAction::Alias }
+            "impl" { ModuleAction::Implementation }
+            "trait" { ModuleAction::Trait }
+            "enum" { ModuleAction::Enumeration }
+            "struct" { ModuleAction::Record }
+            _ {
+                if (word=="json" && json) || (word=="csv" && csv) {
+                    run(ModuleAction::Prefix(word+"-records"))?;
+                    ModuleAction::Formatted(word)
+                } else {
+                    let exported = word=="export";
+                    if exported {
+                        run(ModuleAction::Prefix(""))?;
+                        if !synchronous {
+                            return err("export fn requires build-lib, emit-header or a synchronous module");
+                        }
+                    }
+                    let trace = !probes || instrument_item(run(ModuleAction::DisplayName)?);
+                    ModuleAction::Function(exported,trace)
+                }
+            }
+        };
+        text_append(code,run(action)?);
+    }
+    ok(code)
+}
