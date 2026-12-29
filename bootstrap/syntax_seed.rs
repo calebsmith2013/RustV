@@ -1425,6 +1425,56 @@ pub(super) fn rv_while_header(target: Option<u64>, guard: String) -> (String, bo
     else { (format!("{label}while {guard} "), true) }
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum rv_ExitInput {
+    v_Empty,
+    v_Unit(u64),
+    v_Value(u64),
+}
+
+pub(super) fn rv_exit_target(
+    form: rv_Statement, output: u64, iteration: u64, value_loop: bool,
+) -> (super::FlowOp, super::Result<(super::ExitKind, rv_ExitInput)>) {
+    use super::ExitKind::{v_Break, v_Continue, v_Return};
+    use super::FlowOp::{v_BreakLoop, v_Stop};
+    use rv_ExitInput::*;
+    match form {
+        rv_Statement::v_Return(value) => {
+            (v_Stop, Ok((v_Return, if value { v_Value(output) } else { v_Unit(output) })))
+        }
+        rv_Statement::v_BreakValue if value_loop => (v_BreakLoop, Ok((v_Break, v_Value(iteration)))),
+        rv_Statement::v_BreakValue => (v_BreakLoop, Err("only loop can break with a value".into())),
+        rv_Statement::v_Exit(word) if word == "break" => {
+            (v_BreakLoop, Ok((v_Break, if iteration == 0 { v_Empty } else { v_Unit(iteration) })))
+        }
+        rv_Statement::v_Exit(_) => (v_Stop, Ok((v_Continue, v_Empty))),
+        _ => (v_Stop, Err("expected a control transfer".into())),
+    }
+}
+
+pub(super) fn rv_exit_statement(
+    kind: super::ExitKind, value: bool, words: Arc<Vec<String>>, first: u64, end: u64,
+    label: Option<u64>, hint: impl Fn() -> Option<String>, code: String,
+) -> String {
+    use super::ExitKind::*;
+    match kind {
+        v_Return if !value => code + "return;\n",
+        v_Return => {
+            let closure = hint().filter(|_| {
+                words[first as usize..end as usize].iter().any(|word| matches!(word.as_str(), "|" | "||"))
+            });
+            if let Some(ty) = closure {
+                format!("return {{ let out: {ty} = {code}; out }};\n")
+            } else {
+                format!("return {code};\n")
+            }
+        }
+        v_Break if value => rv_loop_jump(label, "break".into(), Some(code)),
+        v_Break => code + &rv_loop_jump(label, "break".into(), None),
+        _ => code + &rv_loop_jump(label, "continue".into(), None),
+    }
+}
+
 pub(super) fn rv_loop_jump(target: Option<u64>, mut keyword: String, value: Option<String>) -> String {
     if let Some(at) = target {
         keyword.push_str(&format!(" '__rv_loop_{at}"));

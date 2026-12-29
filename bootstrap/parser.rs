@@ -3899,43 +3899,39 @@ impl Parser {
             self.words.all.clone(), first, scope.loop_kind != LoopKind::Outside,
         );
         self.words.pos = next;
-        match &form {
-            v_Return(_) => self.flow.push(FlowOp::v_Stop),
-            v_BreakValue => self.flow.push(FlowOp::v_BreakLoop),
-            v_Exit(word) => self.flow.push(if word == "break" { FlowOp::v_BreakLoop } else { FlowOp::v_Stop }),
-            _ => (),
-        }
         match form {
             v_Failure(message) => return Err(message),
             v_For => return self.for_loop(scope, code, None),
             v_Defer => return self.defer(scope, code, first),
-            v_Return(false) => {
-                let unit = self.declarations.typing.graph.atom("unit");
-                self.declarations.typing.graph.expect(first, scope.return_type, unit);
-                self.exit_actions(scope, ExitKind::v_Return, code);
-                code.push_str("return;\n");
-                return Ok(());
-            }
-            v_Return(true) => {
+            v_Return(_) | v_BreakValue | v_Exit(_) => {
+                use syntax::rv_ExitInput::*;
+                let (flow, target) = syntax::rv_exit_target(
+                    form, scope.return_type, scope.loop_value, scope.loop_kind == LoopKind::Value,
+                );
+                self.flow.push(flow);
+                let (kind, input) = target?;
                 let start = self.words.pos;
-                let value = self.expression(scope, 0)?;
-                let value = self.transfer_value(scope, ExitKind::v_Return, start, scope.return_type, value);
-                #[cfg(rv_scanner)]
-                code.push_str(&syntax::rv_return_statement(
-                    syntax::shared_tokens(self.words.all.clone()), start as u64, self.words.pos as u64,
-                    scope.output_hint.as_deref().map(str::to_owned), value,
-                ));
-                #[cfg(not(rv_scanner))]
-                {
-                    let closure = scope.output_hint.as_ref().filter(|_| {
-                        self.words.all[start..self.words.pos].iter().any(|word| matches!(word.as_str(), "|" | "||"))
-                    });
-                    if let Some(ty) = closure {
-                        code.push_str(&format!("return {{ let out: {ty} = {value}; out }};\n"));
-                    } else {
-                        code.push_str(&format!("return {value};\n"));
+                let (body, value) = if let v_Value(ty) = input {
+                    let expression = self.expression(scope, 0)?;
+                    (self.transfer_value(scope, kind, start, ty, expression), true)
+                } else {
+                    if let v_Unit(ty) = input {
+                        let unit = self.declarations.typing.graph.atom("unit");
+                        self.declarations.typing.graph.expect(first, ty, unit);
                     }
-                }
+                    let mut actions = String::new();
+                    self.exit_actions(scope, kind, &mut actions);
+                    (actions, false)
+                };
+                #[cfg(rv_scanner)]
+                let words = syntax::shared_tokens(self.words.all.clone());
+                #[cfg(not(rv_scanner))]
+                let words = self.words.all.clone();
+                code.push_str(&syntax::rv_exit_statement(
+                    kind, value, words, start as u64, self.words.pos as u64, scope.loop_target,
+                    || scope.output_hint.as_deref().map(str::to_owned), body,
+                ));
+                if !value { return Ok(()); }
             }
             v_While => {
                 let (guard, success) = self.condition(scope)?;
@@ -3946,25 +3942,6 @@ impl Parser {
                 self.flow.push(if guarded { FlowOp::v_Iterate } else { FlowOp::v_Repeat });
                 self.block(body, code)?;
                 self.flow.close();
-                return Ok(());
-            }
-            v_BreakValue => {
-                if scope.loop_kind != LoopKind::Value {
-                    return Err("only loop can break with a value".into());
-                }
-                let start = self.words.pos;
-                let value = self.expression(scope, 0)?;
-                let value = self.transfer_value(scope, ExitKind::v_Break, start, scope.loop_value, value);
-                code.push_str(&syntax::rv_loop_jump(scope.loop_target, "break".into(), Some(value)));
-            }
-            v_Exit(keyword) => {
-                if keyword == "break" && scope.loop_value != 0 {
-                    let unit = self.declarations.typing.graph.atom("unit");
-                    self.declarations.typing.graph.expect(first, scope.loop_value, unit);
-                }
-                let kind = if keyword == "break" { ExitKind::v_Break } else { ExitKind::v_Continue };
-                self.exit_actions(scope, kind, code);
-                code.push_str(&syntax::rv_loop_jump(scope.loop_target, keyword, None));
                 return Ok(());
             }
             v_Bind { p_name: local, p_mutable: writable, p_pattern: pattern } => {

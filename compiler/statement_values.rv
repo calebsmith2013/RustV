@@ -37,3 +37,43 @@ fn assignment_transfer(list<text> tokens, int first, int position, text op, bool
     if argument==0 { return none(); }
     some(argument)
 }
+
+// Register the flow action even for a rejected value break. Recovery
+// still needs to know that the enclosing block has no fallthrough here.
+copy enum ExitInput { Empty, Unit(int), Value(int) }
+
+fn exit_target(Statement form, int output, int iteration, bool value_loop)
+        -> (FlowAction,result<(ExitKind,ExitInput)>) {
+    match form {
+        Statement::Return(has_value) {
+            let input = if has_value { ExitInput::Value(output) } else { ExitInput::Unit(output) };
+            (FlowAction::Stop,ok((ExitKind::Return,input)))
+        }
+        Statement::BreakValue {
+            if !value_loop { return (FlowAction::BreakLoop,err("only loop can break with a value")); }
+            (FlowAction::BreakLoop,ok((ExitKind::Break,ExitInput::Value(iteration))))
+        }
+        Statement::Exit(keyword) {
+            if keyword=="break" {
+                let input = if iteration==0 { ExitInput::Empty } else { ExitInput::Unit(iteration) };
+                return (FlowAction::BreakLoop,ok((ExitKind::Break,input)));
+            }
+            (FlowAction::Stop,ok((ExitKind::Continue,ExitInput::Empty)))
+        }
+        _ { (FlowAction::Stop,err("expected a control transfer")) }
+    }
+}
+
+// A bare jump runs pending cleanup before the keyword. For a value
+// transfer the expression already saves the result and runs cleanup.
+// The parser still has to consume the semicolon after an expression.
+fn exit_statement(ExitKind kind, bool value, list<text> words, int first, int end,
+                  option<int> label, fn() -> option<text> hint, text code) -> text {
+    if kind==ExitKind::Return {
+        if value { return return_statement(words,first,end,hint(),code); }
+        return code+"return;\n";
+    }
+    if value { return loop_jump(label,"break",some(code)); }
+    let keyword = if kind==ExitKind::Break { "break" } else { "continue" };
+    code+loop_jump(label,keyword,none())
+}

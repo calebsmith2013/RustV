@@ -45,3 +45,43 @@ fn test_compiler_statement_values() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_statement_exits() -> result<unit> {
+    trials(|n| {
+        let next = if n==0 { 1 } else { 0 };
+        let stop = FlowAction::Stop;
+        let leave = FlowAction::BreakLoop;
+        let ret = ExitKind::Return;
+        let go = ExitKind::Continue;
+        let end = ExitKind::Break;
+        let empty = ExitInput::Empty;
+        let body = "{ save("+int_text(n)+") }";
+        let cleanup = "cleanup(); ";
+        let hint = "RvList<T"+int_text(n)+">";
+        let dest = "'__rv_loop_"+int_text(n);
+        let words = ["return","|","x","|","x",";"];
+        let skip = || { test.expect(false,"irrelevant hint"); none::<text>() };
+        for looped in [true,false] {
+            test.equal(exit_target(Statement::Return(true),n,next,looped),(stop,ok((ret,ExitInput::Value(n)))));
+            test.equal(exit_target(Statement::Return(false),n,next,looped),(stop,ok((ret,ExitInput::Unit(n)))));
+            test.equal(exit_target(Statement::Exit("continue"),next,n,looped),(stop,ok((go,empty))));
+            let unit = if n==0 { empty } else { ExitInput::Unit(n) };
+            test.equal(exit_target(Statement::Exit("break"),next,n,looped),(leave,ok((end,unit))));
+            let (flow,step) = exit_target(Statement::BreakValue,next,n,looped);
+            test.equal(flow,leave);
+            if looped { test.equal(step,ok((end,ExitInput::Value(n)))); }
+            else { test.equal(step,err("only loop can break with a value")); }
+        }
+        let (flow,wrong) = exit_target(Statement::Assignment,n,next,false);
+        test.equal(flow,stop);
+        test.equal(wrong,err("expected a control transfer"));
+        test.equal(exit_statement(ret,true,words,1,5,some(n),|| some(hint),body),
+                   "return { let out: "+hint+" = "+body+"; out };\n");
+        test.equal(exit_statement(ret,true,words,4,5,none(),|| some(hint),body),"return "+body+";\n");
+        test.equal(exit_statement(ret,false,words,0,n,some(n),skip,cleanup),cleanup+"return;\n");
+        test.equal(exit_statement(end,true,words,0,n,some(n),skip,body),"break "+dest+" ("+body+");\n");
+        test.equal(exit_statement(end,false,words,0,n,none(),skip,cleanup),cleanup+"break;\n");
+        test.equal(exit_statement(go,false,words,0,n,some(n),skip,cleanup),cleanup+"continue "+dest+";\n");
+        ok(())
+    })
+}

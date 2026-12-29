@@ -2716,3 +2716,4 @@ Limits	compiler.syntax	test_compiler_name_fields	compiler.name_fields	Stop field
 Integrity	compiler.function_references	test_compiler_stored_name	compiler.stored_name	Stop on private constructors, user functions, generic lengths and constants before checking builtins.
 Integrity	compiler.statement_ends	test_compiler_statement_block	compiler.statement_block	Preserve the block boundary for moves and skip flow events on elided function bodies.
 Integrity	compiler.iteration_blocks	test_compiler_iteration_bindings	compiler.iteration_bindings	Read both loop patterns and the optional filter before locating the source expression.
+Integrity	compiler.statement_values	test_compiler_statement_exits	compiler.exit_target compiler.exit_statement	Check the flow action and type of each jump and emit cleanup before a bare transfer.
