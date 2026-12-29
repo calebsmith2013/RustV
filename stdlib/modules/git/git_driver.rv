@@ -100,22 +100,11 @@ unsafe fn name<'a>(*const c_char raw) -> result<&'a str, Error> {
     unsafe { CStr::from_ptr(raw) }.to_str().map_err(|e| Error::new(e.to_string()))
 }
 
-// Copy an engine-owned native path. Unix checkout names need not be UTF-8.
-unsafe fn path_buf(*const c_char raw) -> PathBuf {
-    let value = unsafe { CStr::from_ptr(raw) };
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::OsStrExt;
-        PathBuf::from(std::ffi::OsStr::from_bytes(value.to_bytes()))
-    }
-    #[cfg(not(unix))]
-    PathBuf::from(lossy(value.to_bytes()))
-}
-
 pub struct Repository {
     *mut ffi::git_repository raw,
     PathBuf directory,
     PathBuf common,
+    option<PathBuf> checkout,
 }
 
 // A repository can move between workers. The SDK holds its mutex across
@@ -163,14 +152,19 @@ impl Repository {
         check(unsafe { ffi::git_repository_open(&mut raw, file.as_ptr()) })?;
         if raw.is_null() { return err(Error::new("missing Git repository".into())); }
         // Own the handle before resolving pointers so any error drops it.
-        let mut repo = Self { raw, directory: PathBuf::new(), common: PathBuf::new() };
+        let mut repo = Self { raw, directory: PathBuf::new(), common: PathBuf::new(), checkout: none() };
         let start = path.canonicalize().map_err(|e| Error::new(e.to_string()))?;
-        let (directory, common) = rustv::rv__metadata_paths(start, |dir, file| dir.join(file),
+        let (directory, common, marker) = rustv::rv__metadata_paths(start, |dir, file| dir.join(file),
             metadata_kind, metadata_pointer, worktree_storage, |dir| {
                 rustv::rv__common_directory(dir, registration_file, worktree_pointer, worktree_storage)
             }).map_err(Error::new)?;
         repo.directory = directory;
         repo.common = common;
+        let fallback = marker.parent().unwrap_or(&marker).to_path_buf();
+        repo.checkout = rustv::rv__work_directory(repo.path(), repo.commondir(), fallback,
+            || repo.directory.join("gitdir").try_exists().map_err(|e| e.to_string()),
+            worktree_pointer, worktree_parent, || repo.config().map_err(|e| e.to_string()),
+            worktree_storage).map_err(Error::new)?;
         ok(repo)
     }
 
@@ -186,8 +180,7 @@ impl Repository {
 
     // Bare repositories have no checkout directory.
     pub(super) fn workdir(&self) -> option<PathBuf> {
-        let p = unsafe { ffi::git_repository_workdir(self.raw) };
-        (!p.is_null()).then(|| unsafe { path_buf(p) })
+        self.checkout.clone()
     }
 
     // Look in this checkout's Git directory, including for a linked tree.

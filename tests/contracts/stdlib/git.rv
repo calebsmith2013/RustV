@@ -5671,15 +5671,15 @@ fn test_git_metadata_path() -> result<unit> {
         };
         let pointer = |file| if file==dot { some((root,raw)) } else { none() };
         let shared = |dir| if dir==local { ok(common) } else { ok(dir) };
-        test.equal(_metadata_paths(root,join,exists,pointer,storage,shared),ok((local,common)));
-        test.equal(_metadata_paths(dot,join,exists,pointer,storage,shared),ok((local,common)));
+        test.equal(_metadata_paths(root,join,exists,pointer,storage,shared),ok((local,common,dot)));
+        test.equal(_metadata_paths(dot,join,exists,pointer,storage,shared),ok((local,common,dot)));
         test.equal(_metadata_paths(root,join,exists,|file| none(),storage,shared),
             err("cannot read Git directory pointer"));
         test.equal(_metadata_paths(root,join,exists,|file| some((root,b"x")),storage,shared),
             err("invalid Git directory pointer"));
         test.equal(_metadata_paths(root,join,exists,pointer,|base,link| err("link"),shared),err("link"));
         test.equal(_metadata_paths(root,join,exists,pointer,storage,|dir| err("shared")),err("shared"));
-        let failure = err::<(path,path)>("missing Git repository directories");
+        let failure = err::<(path,path,path)>("missing Git repository directories");
         for key in ["HEAD","objects","refs"] {
             let dir = if key=="HEAD" { local } else { common };
             test.equal(_metadata_paths(root,join,|entry| {
@@ -5693,8 +5693,62 @@ fn test_git_metadata_path() -> result<unit> {
                 if file==join(main,"HEAD") { return some(false); }
                 some(true)
             };
-            test.equal(_metadata_paths(root,join,ordinary,pointer,storage,shared),ok((main,main)));
+            test.equal(_metadata_paths(root,join,ordinary,pointer,storage,shared),ok((main,main,main)));
         }
+        ok(())
+    })
+}
+
+fn test_git_work_directory() -> result<unit> {
+    trials(|n| {
+        let dir = path("meta"+int_text(n));
+        let other = path("shared");
+        let checkout = path("root");
+        let linked = path("linked");
+        let project = path("custom");
+        let config = |entries| _GitSettings(entries,set<bytes>(),list<(bytes,option<bytes>)>());
+        let link = |base,key| {
+            test.equal((base,key),(dir,"gitdir"));
+            some(b"../../linked/.git\r\n")
+        };
+        let parent = |base,value| {
+            test.equal((base,value),(dir,b"../../linked/.git"));
+            some(linked)
+        };
+        let resolve = |base,value| {
+            test.equal((base,value),(dir,b"../checkout"));
+            ok(project)
+        };
+        let skip = || err::<_GitSettings>("settings");
+        let mut entries = map<bytes,option<bytes>>();
+        let ordinary = |common,values| _work_directory(dir,common,checkout,|| ok(false),link,parent,
+            || ok(config(values)),resolve);
+        test.equal(ordinary(dir,entries),ok(some(checkout)));
+        test.equal(ordinary(other,entries),ok(some(checkout)));
+        for key in [b"core.worktree",b"core.bare"] {
+            test.expect(_config_relevant(key),"checkout setting");
+        }
+        put(entries,b"core.worktree",none());
+        test.equal(ordinary(dir,entries),ok(some(checkout)));
+        put(entries,b"core.worktree",some(b""));
+        test.equal(ordinary(dir,entries),err("working directory cannot be empty"));
+        put(entries,b"core.worktree",some(b"../checkout"));
+        test.equal(ordinary(dir,entries),ok(some(project)));
+        put(entries,b"core.bare",some(b"false"));
+        test.equal(ordinary(dir,entries),ok(some(project)));
+        put(entries,b"core.bare",some(b"maybe"));
+        test.equal(ordinary(dir,entries),err("invalid core.bare"));
+        put(entries,b"core.bare",none());
+        test.equal(ordinary(dir,entries),ok(none::<path>()));
+        test.equal(_work_directory(dir,other,checkout,|| ok(true),link,parent,skip,resolve),ok(some(linked)));
+        test.equal(_work_directory(dir,other,checkout,|| err("marker"),link,parent,skip,resolve),err("marker"));
+        test.equal(_work_directory(dir,dir,checkout,|| err("marker"),link,parent,skip,resolve),err("settings"));
+        test.equal(_work_directory(dir,other,checkout,|| ok(true),|d,k| none(),parent,skip,resolve),
+            err("cannot read Git worktree pointer"));
+        test.equal(_work_directory(dir,other,checkout,|| ok(true),|d,k| some(b""),parent,skip,resolve),
+            err("invalid Git worktree pointer"));
+        test.equal(_work_directory(dir,other,checkout,|| ok(true),link,|d,k| none(),skip,resolve),
+            err("invalid Git worktree path"));
         ok(())
     })
 }

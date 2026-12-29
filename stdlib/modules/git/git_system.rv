@@ -327,8 +327,6 @@ unsafe extern "C" {
     pub fn git_repository_free(*mut git_repository repo);
     // Open an existing repository at the supplied path.
     pub fn git_repository_open(*mut *mut git_repository out, *const c_char path) -> c_int;
-    // Borrow the working directory path when present.
-    pub fn git_repository_workdir(*const git_repository repo) -> *const c_char;
     // Resolve a revision expression to a single object.
     pub fn git_revparse_single(*mut *mut git_object out, *mut git_repository repo, *const c_char spec) -> c_int;
     // Borrow one comparison between HEAD, index and working tree.

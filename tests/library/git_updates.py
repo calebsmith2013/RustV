@@ -147,6 +147,25 @@ def exercise(app, work):
 
     reverse.write_bytes(original)
 
+    # The primary checkout can be redirected relative to the Git
+    # directory. A linked tree keeps its own root, even if core.bare
+    # applies to the primary repository.
+    redirected = work / "redirected view"
+    redirected.mkdir()
+    (redirected / "start").write_bytes(b"redirected")
+    (redirected / "new").write_bytes(b"extra")
+    for target in (os.path.relpath(redirected, group / ".git"), str(redirected)):
+        git(group, "config", "core.worktree", target)
+        for root in (group, group / ".git"):
+            report = subprocess.check_output([app, "report", "4096"], cwd=root, env=env, timeout=30)
+            assert report == b"all\0## main\0 M start\0?? new\0", report
+        report = subprocess.check_output([app, "report", "4096"], cwd=attached, env=env, timeout=30)
+        assert report == b"all\0## other\0", report
+    git(group, "config", "--unset", "core.worktree")
+    git(group, "config", "core.bare", "true")
+    assert branch_line(attached) == "## other"
+    git(group, "config", "core.bare", "false")
+
     # A symbolic worktree HEAD displays the final local branch, even
     # when that branch is packed. A tag keeps its own object ID.
     git(group, "tag", "-a", "-m", "worktree", "attached-tag", tip)
