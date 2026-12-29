@@ -4988,9 +4988,9 @@ impl Parser {
                     "#[inline] #[doc(hidden)] pub fn __scalar_{entry} -> {result} {body}\n{wrapper}"
                 ));
             }
-            return Ok(self.callback_definition(
-                &target, signature, &entry, &result, &body, &forwarding_types(), &params,
-            ));
+            return self.callback_definition(
+                &target, signature, &entry, &result, body, &forwarding_types(), &params,
+            );
         }
         // Keep the full arity entry point for function references, callbacks
         // and synchronous hosts. Omission has its own entry point so even
@@ -5039,8 +5039,8 @@ impl Parser {
         // A default expression may have started a task in this scope.
         let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
         let body = self.framed(declaration, &result, body, false);
-        let full = self.callback_definition(&target, signature, &entry, &result, &forward, &types, &required);
-        let omitted = self.callback_definition(&target, signature, &helper, &result, &body, &types, &params);
+        let full = self.callback_definition(&target, signature, &entry, &result, forward, &types, &required)?;
+        let omitted = self.callback_definition(&target, signature, &helper, &result, body, &types, &params)?;
         Ok(format!("{full}\n{omitted}"))
     }
 }

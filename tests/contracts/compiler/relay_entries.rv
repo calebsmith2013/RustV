@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_relay_entries() -> result<unit> {
+    trials(|n| {
+        let name = "rv_process"+int_text(n);
+        let entry = name+"(arg: T)";
+        let body = "{ finish(arg) }";
+        for signature in ["async fn","pub async fn"] {
+            for deferred in [false,true] {
+                let expected = if deferred { send_definition(signature,entry,"T",some(body)) }
+                    else { signature+" "+entry+" -> T "+body };
+                test.equal(function_definition(signature,entry,"T",body,deferred),expected);
+                test.equal(callback_definition(signature,entry,"T",body,"",false,deferred,|| false,
+                           1,|_| ("invalid",none()))?,(none(),expected));
+                test.equal(callback_definition("fn",entry,"T",body,"",true,deferred,|| true,
+                           1,|_| ("invalid",none()))?,(none(),"fn "+entry+" -> T "+body));
+
+                let read = "impl Fn(T) -> U";
+                let write = "impl FnMut(U) -> T";
+                let args = [("mut a: Vec<T>",none::<bool>()),("b: "+read,some(false)),
+                            ("mut f: "+write,some(true)),("d: U",none())];
+                let (alias,wrapper,inner,pass) = relay_signature(name,"<T,U>","::<T,U>",
+                    [("a","Vec<T>",true,none()),("b",read,false,some(false)),
+                     ("f",write,true,some(true)),("d","U",false,none())]);
+                let code = function_definition(signature,wrapper,"U",pass,deferred)+"\n#[doc(hidden)] "+
+                           function_definition(signature,inner,"U",body,deferred);
+                test.equal(callback_definition(signature,name+"<T,U>(...)","U",body,"::<T,U>",
+                           false,deferred,|| true,list_len(args),|i| args[i])?,(some(alias),code));
+                let (tag,plain,private,call) = relay_signature(name,"","",[]);
+                let plain_code = function_definition(signature,plain,"T",call,deferred)+"\n#[doc(hidden)] "+
+                                 function_definition(signature,private,"T",body,deferred);
+                test.equal(callback_definition(signature,name+"()","T",body,"",false,deferred,
+                           || true,0,|_| ("",none()))?,(some(tag),plain_code));
+            }
+        }
+        let err(missing) = callback_definition("async fn",name,"T",body,"",false,false,|| true,
+                           0,|_| ("",none())) else { return err("missing entry accepted"); };
+        test.equal(missing,"missing callback parameter list");
+        let err(ty) = callback_definition("async fn",entry,"T",body,"",false,true,|| true,
+                      1,|_| (name,some(false))) else { return err("missing parameter type"); };
+        test.equal(ty,"missing callback parameter type");
+        ok(())
+    })
+}

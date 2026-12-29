@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // Distinguish a named callback from an expression producing one. Type
 // arguments may contain nested collections and function return arrows.
 fn callback_value(list<text> tokens, int first, bool local, bool declared, bool factory) -> bool {
@@ -313,4 +315,39 @@ fn callback_invocation(text target, bool synchronous, bool writable, text setup,
 // Resolve these only for the built-in's exact qualified spelling.
 fn intrinsic_cast(text target, fn() -> bool declared, fn() -> bool constructor) -> bool {
     target=="rv_bit_cast" && !declared() && !constructor()
+}
+
+// The factory for an escaping function needs an explicit Send bound.
+// Keep other signatures, including synchronous hosts, unchanged.
+fn function_definition(text signature, text entry, text output, text body, bool send) -> text {
+    if send { return send_definition(signature,entry,output,some(body)); }
+    text_join([signature," ",entry," -> ",output," ",body],"")
+}
+
+// Request parameter types only for an asynchronous callback cycle.
+// Preserve one public entry by value and share callbacks through the
+// hidden entry. Both entries have the same future and output bounds.
+fn callback_definition(text signature, text entry, text output, text body, text types,
+                       bool synchronous, bool deferred, fn() -> bool cyclic,
+                       int count, fn(int) -> (text,option<bool>) parameter)
+                       -> result<(option<text>,text)> {
+    let send = !synchronous && deferred;
+    if synchronous || !cyclic() {
+        return ok((none(),function_definition(signature,entry,output,body,send)));
+    }
+    let some(end) = utf8.find(entry,"(") else { return err("missing callback parameter list"); };
+    let header = entry[..end];
+    let split = option_unwrap_or(utf8.find(header,"<"),end);
+    let mut inputs = list<(text,text,bool,option<bool>)>();
+    for i in 0..count {
+        let (input,slot) = parameter(i);
+        let some(at) = utf8.find(input,": ") else { return err("missing callback parameter type"); };
+        let binding = input[..at];
+        let mutable = utf8.strip_prefix(binding,"mut ");
+        push(inputs,(option_unwrap_or(mutable,binding),input[at+2..],is_some(mutable),slot));
+    }
+    let (export,wrapper,inner,pass) = relay_signature(header[..split],header[split..],types,inputs);
+    let outer = function_definition(signature,wrapper,output,pass,send);
+    let code = function_definition(signature,inner,output,body,send);
+    ok((some(export),text_join([outer,"\n#[doc(hidden)] ",code],"")))
 }

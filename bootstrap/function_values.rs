@@ -104,7 +104,8 @@ impl Parser {
     // again, inferring the factory's Send bound from that same closure would
     // form a cycle. State the bound on the factory and let Rust check it.
     // Other functions keep their usual inferred auto traits.
-    pub(super) fn definition(
+    #[cfg(not(rv_scanner))]
+    fn definition(
         &self, target: &str, signature: &str, entry: &str, output: &str, body: &str,
     ) -> String {
         if !self.synchronous && self.deferred_calls.contains(target) {
@@ -118,29 +119,35 @@ impl Parser {
     // the original by-value entry for native callers, spawn and references.
     // The internal entry can also forward to itself or a peer without
     // adding another generic reference or closure to the future type.
+    #[cfg(rv_scanner)]
     pub(super) fn callback_definition(
         &mut self, target: &str, signature: &str, entry: &str, output: &str,
-        body: &str, types: &str, params: &[String],
-    ) -> String {
+        body: String, types: &str, params: &[String],
+    ) -> Result<String> {
+        let (export, code) = syntax::rv_callback_definition(
+            signature.to_owned(), entry.to_owned(), output.to_owned(), body, types.to_owned(),
+            self.synchronous, self.deferred_calls.contains(target),
+            || self.declarations.callback_body(target), params.len() as u64,
+            |i| {
+                let index = i as usize;
+                let callback = self.declarations.callback_slot(target, index).map(|slot| slot.writable);
+                (params[index].clone(), callback)
+            },
+        )?;
+        self.exports.extend(export);
+        Ok(code)
+    }
+
+    #[cfg(not(rv_scanner))]
+    pub(super) fn callback_definition(
+        &mut self, target: &str, signature: &str, entry: &str, output: &str,
+        body: String, types: &str, params: &[String],
+    ) -> Result<String> {
         if self.synchronous || !self.declarations.callback_body(target) {
-            return self.definition(target, signature, entry, output, body);
+            return Ok(self.definition(target, signature, entry, output, &body));
         }
         let (header, _) = entry.split_once('(').unwrap();
         let name = header.split('<').next().unwrap();
-        #[cfg(rv_scanner)]
-        let (export, wrapper, inner, pass) = {
-            let parameters = params.iter().enumerate().map(|(i, param)| {
-                let (binding, ty) = param.split_once(": ").unwrap();
-                let local = binding.strip_prefix("mut ");
-                let callback = self.declarations.callback_slot(target, i).map(|slot| slot.writable);
-                (local.unwrap_or(binding).to_owned(), ty.to_owned(), local.is_some(), callback)
-            }).collect();
-            super::syntax::rv_relay_signature(
-                name.to_owned(), header[name.len()..].to_owned(), types.to_owned(),
-                super::syntax::RvList::new(parameters),
-            )
-        };
-        #[cfg(not(rv_scanner))]
         let (export, wrapper, inner, pass) = {
             let mut inputs = Vec::new();
             let mut outer_params = Vec::new();
@@ -170,9 +177,10 @@ impl Parser {
         };
         self.exports.push(export);
         let outer = self.definition(target, signature, &wrapper, output, &pass);
-        let code = self.definition(target, signature, &inner, output, body);
-        format!("{outer}\n#[doc(hidden)] {code}")
+        let code = self.definition(target, signature, &inner, output, &body);
+        Ok(format!("{outer}\n#[doc(hidden)] {code}"))
     }
+
     pub(super) fn move_callback(&self, scope: &Scope, at: usize, name: &str) -> bool {
         if scope.callback_refs { return false; }
         !self.synchronous && !scope.in_callback && scope.loop_kind == super::LoopKind::Outside
