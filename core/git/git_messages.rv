@@ -67,53 +67,107 @@ fn _message_repeat(bytes raw, mut int at) -> option<int> {
     none()
 }
 
-// Leave end anchors, escaped letters, possessive repetitions and
-// extended group syntax to the repository parser.
-fn _message_pattern(text pattern) -> bool {
-    if pattern=="" || text_contains(pattern,"(?") || text_contains(pattern,"(*") { return false; }
+// The bundled engine reads a literal as individual bytes. Emit one
+// fixed-width escape per high byte so a following repetition applies
+// to the last byte, even when the source spelling is a UTF-8 scalar.
+fn _message_bytes(text value) -> text {
+    let raw = encoding.bytes(value);
+    let mut out = "";
+    let mut start = 0;
+    for i in 0..buf.len(raw) {
+        if byte_at(raw,i)<128 { continue; }
+        if start<i { out+=value[start..i]; }
+        out+="\\x"+encoding.hex(raw[i..i+1]);
+        start=i+1;
+    }
+    if start==0 { return value; }
+    out+value[start..]
+}
+
+// Keep portable expressions on either provider. The bundled PCRE2
+// configuration uses byte classes and LF. A final $ or \Z may also
+// match before one LF. Only consume it at the very end of the pattern.
+fn _message_pattern(bool bundled, text pattern) -> option<text> {
     let raw = encoding.bytes(pattern);
+    let size = buf.len(raw);
+    if size==0 { return none(); }
     let mut i = 0;
-    while i<buf.len(raw) {
+    let mut end = size;
+    while i<size {
         let c = byte_at(raw,i);
-        if c==0 || c==36 || c==93 || c==125 { return false; }
+        if c==0 || c==93 || c==125 { return none(); }
+        if c==40 && i+1<size {
+            let next = byte_at(raw,i+1);
+            if next==42 { return none(); }
+            if next==63 {
+                if !bundled { return none(); }
+                let rest = raw[i+2..];
+                if !buf.starts_with(rest,b":") && !buf.starts_with(rest,b"i:") &&
+                   !buf.starts_with(rest,b"i)") && !buf.starts_with(rest,b"s:") &&
+                   !buf.starts_with(rest,b"s)") { return none(); }
+            }
+        }
         if c==91 {
-            let some(end) = _message_class(raw,i+1) else { return false; };
-            i=end;
+            let some(stop) = _message_class(raw,i+1) else { return none(); };
+            i=stop;
             continue;
         }
         if c==123 {
-            if i==0 { return false; }
-            let some(end) = _message_repeat(raw,i+1) else { return false; };
-            i=end;
+            if i==0 { return none(); }
+            let some(stop) = _message_repeat(raw,i+1) else { return none(); };
+            i=stop;
             continue;
+        }
+        if c==36 {
+            if !bundled || i+1!=size { return none(); }
+            end=i;
+            break;
         }
         if c==92 {
             i+=1;
-            if i==buf.len(raw) || !buf.contains(b"\\.[]()^$|?*+-",byte_at(raw,i)) { return false; }
+            if i==size { return none(); }
+            let escape = byte_at(raw,i);
+            if !buf.contains(b"\\.[]()^$|?*+-",escape) {
+                if !bundled { return none(); }
+                if escape==90 && i+1==size { end=i-1; break; }
+                if escape==120 {
+                    if size-i<3 { return none(); }
+                    for digit in [byte_at(raw,i+1),byte_at(raw,i+2)] {
+                        if !buf.contains(b"0123456789abcdefABCDEF",digit) { return none(); }
+                    }
+                    i+=2;
+                } else if buf.contains(b"AzbB",escape) {
+                    if i+1<size && buf.contains(b"*?+{",byte_at(raw,i+1)) { return none(); }
+                } else if !buf.contains(b"afnrtdDsSwW",escape) { return none(); }
+            }
         } else if c==43 && i>0 {
             let before = byte_at(raw,i-1);
-            if before==42 || before==43 || before==63 || before==125 { return false; }
+            if before==42 || before==43 || before==63 || before==125 { return none(); }
         }
         i+=1;
     }
-    true
+    if !bundled { return some(pattern); }
+    let body = _message_bytes(pattern[..end]);
+    if end<size { return some(body+"\\n?\\z"); }
+    some(body)
 }
 
 // A global search takes the rest of the expression. A caret search
 // starts at the preceding commit and preserves the next parent or peel.
 // A missing start or exhausted history proves absence. Preserve incomplete walks
 // and unsupported patterns for the full revision parser.
-fn _message_revision(mut text name, fn(text) -> _RevisionRead<bytes> resolve,
+fn _message_revision(bool bundled, mut text name, fn(text) -> _RevisionRead<bytes> resolve,
                      mut fn(option<bytes>,text) -> _RevisionRead<bytes> search) -> _RevisionRead<text> {
     if utf8.byte_len(name)>4096 { return _RevisionRead::Retry; }
     loop {
         let (start,pattern,rest) = if let some(global) = utf8.strip_prefix(name,":/") {
-            if !_message_pattern(global) { return _RevisionRead::Retry; }
-            (none::<bytes>(),global,"")
+            let some(regex) = _message_pattern(bundled,global) else { return _RevisionRead::Retry; };
+            (none::<bytes>(),regex,"")
         } else {
             let ok(parts) = utf8.split_once(name,"^{/") else { return _RevisionRead::Found(name); };
             let ok(tail) = utf8.split_once(parts[1],"}") else { return _RevisionRead::Retry; };
-            if parts[0]=="" || !_message_pattern(tail[0]) { return _RevisionRead::Retry; }
+            if parts[0]=="" { return _RevisionRead::Retry; }
+            let some(regex) = _message_pattern(bundled,tail[0]) else { return _RevisionRead::Retry; };
             let suffix = tail[1];
             if suffix!="" && !utf8.starts_with(suffix,"^") && !utf8.starts_with(suffix,"~") {
                 return _RevisionRead::Retry;
@@ -123,7 +177,7 @@ fn _message_revision(mut text name, fn(text) -> _RevisionRead<bytes> resolve,
                 _RevisionRead::Missing { return _RevisionRead::Missing; }
                 _RevisionRead::Retry { return _RevisionRead::Retry; }
             };
-            (some(base),tail[0],suffix)
+            (some(base),regex,suffix)
         };
         match search(start,pattern) {
             _RevisionRead::Found(id) { name=encoding.hex(id)+rest; }
@@ -135,9 +189,9 @@ fn _message_revision(mut text name, fn(text) -> _RevisionRead<bytes> resolve,
 
 // Demand a commit for each search start. A final tree or blob is still
 // a valid selection and must reach the caller's own kind check.
-fn _message_value(text expression, fn(text,bool) -> _RevisionRead<_RevisionValue> read,
+fn _message_value(bool bundled, text expression, fn(text,bool) -> _RevisionRead<_RevisionValue> read,
                   fn(option<bytes>,text) -> _RevisionRead<bytes> search) -> _RevisionRead<_RevisionValue> {
-    let selected = _message_revision(expression,|base| {
+    let selected = _message_revision(bundled,expression,|base| {
         match read(base,true) {
             _RevisionRead::Found(item) { _RevisionRead::Found(item.id) }
             _RevisionRead::Missing { _RevisionRead::Missing }

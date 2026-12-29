@@ -106,7 +106,7 @@ impl Repository {
     pub(super) fn revision_root(&self, &Database<'_> odb, &str name, bool commit)
             -> option<result<Arc<[u8]>, text>> {
         rustv::rv__revision_request(name.to_owned(), commit,
-            |base| rustv::rv__message_value(base,
+            |base| rustv::rv__message_value(!cfg!(rustv_system_git), base,
                 |key, required| self.revision_item(odb, &key, required),
                 |start, pattern| self.message_search(odb, start, pattern)
                     .unwrap_or(rustv::rv__RevisionRead::v_Retry)),

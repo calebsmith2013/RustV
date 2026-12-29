@@ -992,6 +992,14 @@ def exercise(app, work):
         assert read(base+"^{/objects}:dir", "é 7") == b"-"
     assert read("HEAD^{/plain}", "dir/é 7") == b"-"
     assert read(":/objects", "dir/é 7") == b"=plain"
+    # The message ends in one LF. End-of-subject and end-of-line
+    # assertions must remain distinct when resolving a local search.
+    for pattern in (r"^objects$", r"\Aobjects\Z", r"\bobj\w+\b", r"(?i:^OBJECTS)$",
+                    r"^obj(?:ects)\n\z", r"\x6fbjects\W$", r"objects\s\z"):
+        assert read("HEAD^{/" + pattern + "}:dir", "é 7") == b"=plain", pattern
+        assert read(":/" + pattern, "dir/é 7") == b"=plain", pattern
+    for pattern in (r"objects\z", r"^object$", r"\Bobjects", r"objects\$", r"objects\d$"):
+        assert read("HEAD^{/" + pattern + "}", "dir/é 7") == b"-", pattern
     assert read("HEAD^{/objects}^{tree}", "plain") == b"=plain"
     assert read("HEAD^{/objects}:dir", "é 7") == b"=plain"
     assert read("HEAD^{/objects}:plain", "plain") == b"-"
