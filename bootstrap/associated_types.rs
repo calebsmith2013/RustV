@@ -149,9 +149,12 @@ impl Model {
     ) {
         use super::super::scanner::{rv_member_bindings, rv_MemberBinding as Binding, RvList};
         if self.associated.is_empty() || bounds.is_empty() { return; }
-        let mut items = rules.parents.walk(bounds.iter().map(String::as_str))
-            .filter_map(|contract| self.associated.get(contract))
-            .flatten();
+        let owners = super::super::scanner::rv_trait_lineage(
+            RvList::new(bounds.to_vec()), !rules.parents.empty(), 0,
+            |ty| rules.parents.get(&ty).map(|(direct, _)| RvList::new(direct.to_vec())),
+            |ty| self.associated.contains_key(&ty),
+        ).into_vec();
+        let mut items = owners.iter().flat_map(|contract| &self.associated[contract]);
         rv_member_bindings(name.into(),
             || items.next().map(|(key, bounds)| (key.clone(), RvList::new(bounds.clone()))),
             |step| match step {

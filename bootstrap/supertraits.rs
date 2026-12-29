@@ -3,7 +3,9 @@
 //! Share the resulting graph between method resolution and type checking.
 use super::constraints::BOUNDS;
 use super::inference::Definition;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
+#[cfg(not(rv_scanner))]
+use std::collections::HashSet;
 use std::rc::Rc;
 
 #[derive(Clone)]
@@ -121,6 +123,7 @@ impl Parents {
 
     // Visit each ancestor only once, even if the same method arrives
     // through both sides of a diamond. Preserve source order for diagnostics.
+    #[cfg(not(rv_scanner))]
     pub fn walk<'a>(
         &'a self,
         roots: impl IntoIterator<Item = &'a str>,

@@ -126,6 +126,19 @@ impl Contracts {
         self.bounds.clear();
     }
 
+    #[cfg(rv_scanner)]
+    pub fn bind(&mut self, names: &[String], declarations: &[String]) {
+        if self.members.is_empty() { return; }
+        for (name, declaration) in names.iter().zip(declarations) {
+            if let Some((owner, traits)) = super::scanner::rv_receiver_bounds(
+                name.clone(), declaration.clone(), |ty| self.members.contains_key(&ty),
+            ) {
+                self.bounds.insert(owner, traits.into_vec());
+            }
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn bind(&mut self, names: &[String], declarations: &[String]) {
         if self.members.is_empty() { return; }
         for (name, requirements) in names.iter().zip(declarations) {
@@ -143,6 +156,24 @@ impl Contracts {
         self.receiver_from(name, method, self.bounds.get(name).map(Vec::as_slice))
     }
 
+    #[cfg(rv_scanner)]
+    pub fn receiver_from<'a>(
+        &'a self, name: &'a str, method: &str, generic: Option<&'a [String]>,
+    ) -> Result<&'a str> {
+        use super::scanner::{rv_trait_receiver, RvList};
+        let selected = rv_trait_receiver(
+            name.to_owned(), method.to_owned(),
+            generic.map(|names| RvList::new(names.to_vec())), !self.parents.empty(),
+            |ty| self.parents.get(&ty).map(|(direct, _)| RvList::new(direct.to_vec())),
+            |ty| self.members.get(&ty).is_some_and(|items| items.iter().any(|m| m.name == method)),
+        )?;
+        Ok(match selected {
+            Some(key) => self.members.get_key_value(&key).unwrap().0.as_str(),
+            None => name,
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn receiver_from<'a>(
         &'a self, name: &'a str, method: &str, generic: Option<&'a [String]>,
     ) -> Result<&'a str> {
@@ -162,6 +193,15 @@ impl Contracts {
         Ok(first)
     }
 
+    #[cfg(rv_scanner)]
+    pub fn define(&mut self, name: &str) -> Result<()> {
+        super::scanner::rv_trait_definition(
+            name.to_owned(), self.defined.insert(name.to_owned()),
+            super::scanner::RvList::new(BOUNDS.iter().map(|&(key, _)| key.to_owned()).collect()),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn define(&mut self, name: &str) -> Result<()> {
         if !self.defined.insert(name.to_owned()) {
             return Err(format!("duplicate trait {name}"));
@@ -172,6 +212,16 @@ impl Contracts {
         Ok(())
     }
 
+    #[cfg(rv_scanner)]
+    pub fn implement(&mut self, name: &str, owner: &str) -> Result<()> {
+        super::scanner::rv_trait_implementation(
+            name.to_owned(), owner.to_owned(), self.members.contains_key(name),
+            || super::scanner::RvList::new(self.members.keys().cloned().collect()),
+            || self.implementations.insert((name.to_owned(), owner.to_owned())),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn implement(&mut self, name: &str, owner: &str) -> Result<()> {
         if !self.members.contains_key(name) {
             return Err(super::spelling::unknown("trait", name, self.members.keys().map(String::as_str)));

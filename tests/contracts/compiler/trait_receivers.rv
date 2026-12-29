@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_trait_receivers() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let top = "Root"+suffix;
+        let left = "Left"+suffix;
+        let right = "Right"+suffix;
+        let bottom = "Child"+suffix;
+        let owner = "T"+suffix;
+        let method = "size"+suffix;
+        let decl = "Clone + rv_"+left+"<rv_"+top+"> + format + rv_Hidden + rv_"+right;
+        test.equal(receiver_bounds("rv_rv_"+owner,decl,|k| k!= "Hidden"),some((owner,[left,right])));
+        test.equal(receiver_bounds("rvx","rv_"+left,|k| true),some(("rvx",[left])));
+        test.equal(receiver_bounds("rxx","rv_"+left,|k| true),some(("rxx",[left])));
+        test.equal(receiver_bounds("T","rv_rv_"+top,|k| true),some(("T",["rv_"+top])));
+        test.equal(receiver_bounds(owner,"Debug + rv_Ignored",|k| false),none());
+        let graph = [(bottom,[left,right]),(left,[top]),(right,[top]),(top,[bottom])];
+        let edges = |k| {
+            for (name,direct) in graph {
+                if k==name { return some(direct); }
+            }
+            none()
+        };
+        test.equal(trait_lineage([bottom,left,owner],true,0,edges,|k| true),[bottom,left,top,right,owner]);
+        test.equal(trait_lineage([bottom],true,2,edges,|k| k!=bottom),[left,top]);
+        test.equal(trait_lineage([right,right],false,0,edges,|k| true),[right,right]);
+        test.equal(trait_receiver(owner,method,none(),true,edges,|k| true),ok(none()));
+        test.equal(trait_receiver(bottom,method,none(),true,edges,|k| false),ok(none()));
+        test.equal(trait_receiver(bottom,method,none(),true,edges,|k| k==top),ok(some(top)));
+        test.equal(trait_receiver(owner,method,some([left]),false,edges,|k| true),ok(some(left)));
+        let both = some([left,right]);
+        test.equal(trait_receiver(owner,method,both,true,edges,|k| k==top),ok(some(top)));
+        test.equal(trait_receiver(owner,method,both,true,edges,|k| k==left || k==right),
+                   err("ambiguous method "+method+" on "+owner+", available from both "+left+" and "+right));
+        test.equal(trait_receiver(owner,method,both,true,edges,|k| false),
+                   err("no bound on "+owner+" provides method "+method));
+        test.equal(trait_definition(top,true,["eq"]),ok(()));
+        test.equal(trait_definition("Self",true,["eq"]),err("reserved trait name Self"));
+        test.equal(trait_definition("eq",true,["eq"]),err("reserved trait name eq"));
+        test.equal(trait_definition("eq",false,["eq"]),err("duplicate trait eq"));
+        let mut count = 0;
+        test.equal(trait_implementation(top,owner,true,|| [top],|| { count+=1; true }),ok(()));
+        test.equal(trait_implementation(top,owner,true,|| [top],|| { count+=1; false }),
+                   err("duplicate implementation of "+top+" for "+owner));
+        let typo = "Rot"+suffix;
+        test.equal(trait_implementation(typo,owner,false,|| [top],|| { count+=1; true }),
+                   err("unknown trait "+typo+"\n  = did you mean `"+top+"`?"));
+        test.equal(count,2);
+        ok(())
+    })
+}

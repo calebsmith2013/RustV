@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Only locally declared traits can provide methods. A type argument can
+// name another trait without bringing that trait's methods into scope.
+fn receiver_bounds(text owner, text declaration, fn(text) -> bool known) -> option<(text,list<text>)> {
+    let mut names = list<text>();
+    for part in text_split(declaration," + ") {
+        if !utf8.starts_with(part,"rv_") { continue; }
+        let name = text_split(part[3..utf8.byte_len(part)],"<")[0];
+        if known(name) { push(names,name); }
+    }
+    if list_len(names)==0 { return none(); }
+    let end = utf8.byte_len(owner);
+    let mut pos = 0;
+    while pos+3<=end && text_byte_at(owner,pos)==114 && text_byte_at(owner,pos+1)==118 &&
+          text_byte_at(owner,pos+2)==95 { pos+=3; }
+    some((owner[pos..end],names))
+}
+
+// Depth first in source order. With inheritance a diamond must not turn
+// one method into two candidates. A zero limit requests every match.
+fn trait_lineage(list<text> roots, bool inherited, int limit,
+                 fn(text) -> option<list<text>> parents, fn(text) -> bool accept) -> list<text> {
+    let mut found = list<text>();
+    let mut seen = set<text>();
+    let mut pending = list<text>();
+    for root in roots {
+        push(pending,root);
+        while let some(name) = list_pop(pending) {
+            if inherited && !set_insert(seen,name) { continue; }
+            if accept(name) {
+                push(found,name);
+                if list_len(found)==limit { return found; }
+            }
+            if !inherited { continue; }
+            if let some(direct) = parents(name) {
+                let mut count = list_len(direct);
+                while count>0 {
+                    count-=1;
+                    push(pending,direct[count]);
+                }
+            }
+        }
+    }
+    found
+}
+
+// An unconstrained concrete receiver retains its own method lookup.
+// A bounded parameter must instead have exactly one provider.
+fn trait_receiver(text owner, text method, option<list<text>> generic, bool inherited,
+                  fn(text) -> option<list<text>> parents, fn(text) -> bool offers)
+                  -> result<option<text>> {
+    let roots = match generic {
+        some(bounds) { bounds }
+        none() {
+            if is_none(parents(owner)) { return ok(none()); }
+            [owner]
+        }
+    };
+    let found = trait_lineage(roots,inherited,2,parents,offers);
+    if list_len(found)==0 {
+        if is_none(generic) { return ok(none()); }
+        return err("no bound on "+owner+" provides method "+method);
+    }
+    if list_len(found)>1 {
+        return err("ambiguous method "+method+" on "+owner+", available from both "+found[0]+" and "+found[1]);
+    }
+    ok(some(found[0]))
+}
+
+// Report a repeated declaration before checking reserved built-in names.
+fn trait_definition(text name, bool first, list<text> reserved) -> result<unit> {
+    if !first { return err("duplicate trait "+name); }
+    if name=="Self" || list_contains(reserved,name) { return err("reserved trait name "+name); }
+    ok(())
+}
+
+// Delay name enumeration until a spelling hint is needed. An unknown
+// trait never reserves an implementation slot on its receiver.
+fn trait_implementation(text name, text owner, bool known, fn() -> list<text> choices,
+                        mut fn() -> bool register) -> result<unit> {
+    if !known { return err(spelling_unknown("trait",name,choices())); }
+    if !register() { return err("duplicate implementation of "+name+" for "+owner); }
+    ok(())
+}
