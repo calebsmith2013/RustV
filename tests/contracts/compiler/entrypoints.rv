@@ -47,6 +47,17 @@ fn test_compiler_program_mode() -> result<unit> {
         test.equal(text_contains(code,"parallel::"),option==0 || option==3 || option==8 || option==10);
     }
     trials(|n| {
+        // Checking a library and validating a rename share the source
+        // check. Neither requires a main or a generated test entry.
+        let index = n%19;
+        let mut source = program_options(index);
+        let supported = list_contains([0,2,3,4,5,8,10,17,18],index);
+        test.equal(native_source(source),supported);
+        source.module_only = true;
+        source.has_main = false;
+        source.tests = false;
+        test.equal(native_source(source),supported);
+        test.expect(!native_program(source),"a library has no application entry");
         let choice = n%17;
         let mode = program_options(choice);
         test.equal(native_program(mode),choice==0 || choice==3 || choice==4 || choice==8 || choice==10);

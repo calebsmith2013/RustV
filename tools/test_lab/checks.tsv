@@ -634,7 +634,7 @@ Integrity	compiler.task_report	test_compiler_task_wait	compiler.task_wait	Report
 Limits	compiler.diagnostic_spans	test_compiler_token_bounds	compiler.diagnostic_end compiler.diagnostic_fallback	Keep the end of a diagnostic within the source and respect the next token boundary
 Limits	compiler.diagnostic_spans	test_compiler_cached_positions	compiler.diagnostic_position	Match line and column results across checkpoint boundaries and long input lines
 Integrity	compiler.diagnostic_spans	test_compiler_diagnostic_json	compiler.diagnostic_entry compiler.diagnostic_location compiler.diagnostic_note	Check the exact JSON for a located diagnostic including Unicode paths, byte ranges and notes
-Input	compiler.entrypoints	test_compiler_program_mode	compiler.native_program compiler.native_headers	Check command and library test eligibility while preserving hosted entry points
+Input	compiler.entrypoints	test_compiler_program_mode	compiler.native_program compiler.native_source compiler.native_headers	Check standalone sources with and without a main, library tests and hosted entry points
 Input	compiler.entrypoints	test_compiler_native_imports	compiler.command_module compiler.native_headers	Check worker selection in both kits, partial imports and SDK path detection
 Input	compiler.entrypoints	test_compiler_visual_link	compiler.visual_link	Check all Lantern engine, interface and pack choices, including which paths are probed.
 Input	compiler.entrypoints	test_compiler_required_services	compiler.check_native_kit	Require the full SDK only for programs missing native or host services in the standalone kit.

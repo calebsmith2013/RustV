@@ -163,7 +163,7 @@ the nested source inputs explicit for incremental and cross-target builds.
 An installed package must be in the public catalog and present next to
 the command compiler. Check imports, calls and `sdk-packages` with the
 same file inventory in `bootstrap/capabilities.rs` and `compiler/targets.rv`.
-`compiler/entrypoints.rv` selects workers for package programs. Run
+`compiler/entrypoints.rv` selects workers for package programs. `native_source` checks the source independently of entry points. Exercise it in generated `test_compiler_program_mode` trials as well as the fixed worker table so Test Lab and trial coverage include library checks. Run
 `make check-standalone-sdk` for the empty, gzip-only and complete kits,
 and `python3 tools/contracts.py compiler.dispatch compiler.entrypoints --stage 2 --from-input 0 --cases 256`
 for target and scheduler decisions.
