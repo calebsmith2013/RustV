@@ -379,10 +379,24 @@ fn _checkout_file(mut _StatusFile file, _CheckoutNames visible) -> _StatusFile {
     file
 }
 
+// A status provider can suppress local edits at the index's request.
+// For deletion, require a verified index and never let an incomplete
+// comparison of a suppressed file fall back to ordinary status.
+fn _preflight_scan(bool cleanup, option<(list<_StatusFile>,option<(int,int)>)> index,
+                   fn(list<_StatusFile>,option<(int,int)>) -> option<bool> inspect) -> option<bool> {
+    let some((files,stamp)) = index else { return if cleanup { some(false) } else { none() }; };
+    if !cleanup { return inspect(files,stamp); }
+    if let some(clean) = inspect(files,none()) { return some(clean); }
+    for file in files {
+        if file.assume || file.skip { return some(false); }
+    }
+    none()
+}
+
 // Preflight checks have no display budget. Stop on the first discrepancy.
 // Update checks permit ignored files. Cleanup must also account for
 // ignored entries and unregistered nested repositories. A failed probe
-// or a suppressed worktree check requires the complete status reader.
+// requires the caller to check whether a status retry is safe.
 fn _checkout_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames visible,
                    bool cleanup, fn(_StatusFile) -> option<int> change) -> option<bool> {
     if map_len(stage.flags)!=0 { return some(false); }
@@ -390,8 +404,13 @@ fn _checkout_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames 
     if cleanup && visible.hidden { return some(false); }
     if list_len(visible.paths)!=set_len(stage.tracked) { return some(false); }
     for file in files {
-        if file.assume || file.skip { return none(); }
-        if change(_checkout_file(file,visible))?!=0 { return some(false); }
+        let mut actual = _checkout_file(file,visible);
+        if actual.assume || actual.skip {
+            if !cleanup { return none(); }
+            actual.assume=false;
+            actual.skip=false;
+        }
+        if change(actual)?!=0 { return some(false); }
     }
     some(true)
 }

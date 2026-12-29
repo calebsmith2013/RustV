@@ -356,7 +356,8 @@ fn checkout_link(&Path path, text oid, bool content, bool untracked, int depth) 
     if !content { return some(true); }
     let odb = nested.odb();
     let policy = rustv::rv__status_policy(nested.config().ok()?)?;
-    let (files, staged, visible, attributes, stamp) = nested.checkout_inputs(&odb, 0)?;
+    let (files, stamp) = nested.checkout_index()?;
+    let (staged, visible, attributes) = nested.checkout_inputs(&odb, 0, &files)?;
     let links = nested.checkout_rules(path, &staged, depth)?;
     rustv::rv__link_clean(staged, files, visible, untracked,
         |file| checkout_change(path, file, &odb, &policy, &attributes, stamp, links.as_ref(), depth))
@@ -431,11 +432,9 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
 }
 
 impl Repository {
-    // Share validated index and checkout data. The caller decides
-    // whether to render a report or check every file without a limit.
-    fn checkout_inputs(&self, &Database<'_> odb, int rename_limit)
-            -> option<(rustv::RvList<rustv::rv__StatusFile>, rustv::rv__StageChanges,
-                       rustv::rv__CheckoutNames, rustv::rv__Attributes, option<(int,int)>)> {
+    // Keep the suppression flags and timestamp from the same index as
+    // the content comparison, even if attributes or submodules fail.
+    fn checkout_index(&self) -> option<(rustv::RvList<rustv::rv__StatusFile>, option<(int,int)>)> {
         #[cfg(unix)]
         let stamp = self.path().join("index").metadata().ok().map(|data| {
             use std::os::unix::fs::MetadataExt;
@@ -446,6 +445,12 @@ impl Repository {
         let index = self.index_bytes().ok()?;
         let files = rustv::rv__status_index(index.clone(),
             |end| object_digest(index.as_deref().unwrap_or(&[]), end))?;
+        some((files, stamp))
+    }
+
+    // Share the checked index between reporting and cleanup.
+    fn checkout_inputs(&self, &Database<'_> odb, int rename_limit, &rustv::RvList<rustv::rv__StatusFile> files)
+            -> option<(rustv::rv__StageChanges, rustv::rv__CheckoutNames, rustv::rv__Attributes)> {
         let head = match self.head_snapshot(odb) {
             ok((_, root)) => rustv::rv__checkout_tree_entries(root, |oid| {
                 let tree = odb.read_object(Oid::from_bytes(&oid).ok()?).ok()?;
@@ -473,7 +478,7 @@ impl Repository {
                 if size > 2097152 || kind != ffi::GIT_OBJECT_BLOB { return none(); }
                 some(odb.read_blob(id).ok()?.into_data())
             })?;
-        some((files, staged, visible, attributes, stamp))
+        some((staged, visible, attributes))
     }
 
     // Load each repository's own module settings only when the index
@@ -492,7 +497,8 @@ impl Repository {
             -> option<rustv::rv_StatusReport> {
         let root = self.workdir()?;
         let odb = self.odb();
-        let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, rename_limit)?;
+        let (files, stamp) = self.checkout_index()?;
+        let (staged, visible, attributes) = self.checkout_inputs(&odb, rename_limit, &files)?;
         let links = self.checkout_rules(&root, &staged, 0)?;
         rustv::rv__checkout_status(branch, limit, staged, files, visible,
             |file| checkout_change(&root, file, &odb, &policy, &attributes, stamp, links.as_ref(), 0))
@@ -500,20 +506,22 @@ impl Repository {
 
     // Cleanup checks content even on a matching cached timestamp.
     // Neither preflight may treat an incomplete scan as a clean checkout.
-    fn clean_files(&self, bool cleanup) -> option<bool> {
+    fn clean_files(&self, bool cleanup, rustv::RvList<rustv::rv__StatusFile> files,
+                   option<(int,int)> stamp) -> option<bool> {
         let policy = rustv::rv__status_policy(self.config().ok()?)?;
         let root = self.workdir()?;
         let odb = self.odb();
-        let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, 0)?;
+        let (staged, visible, attributes) = self.checkout_inputs(&odb, 0, &files)?;
         let links = if cleanup { none() } else { self.checkout_rules(&root, &staged, 0)? };
-        let cache = if cleanup { none() } else { stamp };
         rustv::rv__checkout_clean(staged, files, visible, cleanup,
-            |file| checkout_change(&root, file, &odb, &policy, &attributes, cache, links.as_ref(), 0))
+            |file| checkout_change(&root, file, &odb, &policy, &attributes, stamp, links.as_ref(), 0))
     }
 
     // Fall back for unsupported filters, deep or redirected submodules or a failed filesystem read.
     pub(super) fn unchanged(&self, bool cleanup) -> result<bool, Error> {
-        if let some(clean) = self.clean_files(cleanup) { return ok(clean); }
+        let direct = rustv::rv__preflight_scan(cleanup, self.checkout_index(),
+            |files, stamp| self.clean_files(cleanup, files, stamp));
+        if let some(clean) = direct { return ok(clean); }
         let scan = if cleanup { Scan::v_Export } else { Scan::v_Update };
         ok(self.statuses(scan)?.empty())
     }

@@ -524,6 +524,7 @@
 
 ### Fixed
 
+- Gitbox export cleanup checks local edits even when Git marks a file `assume-unchanged` or `skip-worktree`. It refuses cleanup if it cannot verify those files. Ordinary status output still follows the index flags.
 - The [standalone SDK](docs/toolchain.md) now checks RustV libraries without a `main` function. This also lets the language server verify project-wide renames using the installed SDK. Test Lab checks standalone source eligibility both with and without an entry point.
 - Synchronous type errors now highlight the qualified member, including through an alias. `encoding.Sha1` and `encoding.Sha256` report the synchronous restriction even without an unrelated import.
 - Git, HTTP and time [contract suites](docs/contract-tests.md) can run together again. The Git history and HTTP header decoders now have distinct private names.

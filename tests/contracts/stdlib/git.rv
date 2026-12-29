@@ -4783,7 +4783,8 @@ fn test_git_clean_preflight() -> result<unit> {
         test.equal(_checkout_clean(added,files,listing,true,|file| none()),some(false));
         for flag in [true,false] {
             let masked = [_StatusFile(path,"x",0o100644,b"",0,flag,!flag)];
-            test.equal(_checkout_clean(stage,masked,listing,true,clean),none::<bool>());
+            test.equal(_checkout_clean(stage,masked,listing,false,clean),none::<bool>());
+            test.equal(_checkout_clean(stage,masked,listing,true,clean),some(true));
         }
         listing.hidden=true;
         test.equal(_checkout_clean(stage,files,listing,false,clean),some(true));
@@ -6433,6 +6434,43 @@ fn test_git_abbreviation_absence() -> result<unit> {
         test.equal(_revision_base(key,no_ref,partial),_RevisionRead::Retry);
         test.equal(_abbreviated_id(dir,low,high,1,|store| some(1),empty,|store,i,x,y| ok(some(b"x"))),
                    _RevisionRead::Retry);
+        ok(())
+    })
+}
+
+fn test_git_masked_cleanup() -> result<unit> {
+    trials(|n| {
+        let stamp = some((n,n%1000));
+        let bad = |files,cache| { test.expect(false,"missing index must stop comparison"); none::<bool>() };
+        test.equal(_preflight_scan(true,none(),bad),some(false));
+        test.equal(_preflight_scan(false,none(),bad),none::<bool>());
+        let path = encoding.bytes("saved"+int_text(n));
+        let normal = _StatusFile(b"first","b",0o100644,b"",0,false,false);
+        let head = [_StatusEntry(b"first","b",0o100644),_StatusEntry(path,"a",0o100644)];
+        let listing = _CheckoutNames([b"first",path],map<bytes,bytes>(),false,false);
+        for (assume,skip) in [(false,false),(true,false),(false,true),(true,true)] {
+            let file = _StatusFile(path,"a",0o100644,b"",0,assume,skip);
+            let files = [normal,file];
+            let index = some((files,stamp));
+            let some(stage) = _staged_changes(head,files,0,|oid| none()) else { return err("known paths"); };
+            test.equal(_preflight_scan(false,index,|rows,time| {
+                test.equal(time,stamp);
+                none::<bool>()
+            }),none::<bool>());
+            test.equal(_preflight_scan(true,index,|rows,time| none()),
+                       if assume || skip { some(false) } else { none() });
+            for status in [0,256,512,1024] {
+                let result = _preflight_scan(true,index,|rows,time| {
+                    test.expect(is_none(time),"cleanup cannot trust timestamps");
+                    _checkout_clean(stage,rows,listing,true,|entry| {
+                        test.expect(!entry.assume && !entry.skip,"cleanup must read the file");
+                        some(if entry.path==path { status } else { 0 })
+                    })
+                });
+                test.equal(result,some(status==0));
+            }
+            test.expect(files[1].assume==assume && files[1].skip==skip,"preserve index flags");
+        }
         ok(())
     })
 }

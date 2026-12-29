@@ -38,6 +38,30 @@ def check(driver, work):
     expect("not reachable")
     git("update-ref", "refs/remotes/origin/main", base)
     expect("eligible")
+    # An ordinary status can suppress edits on either kind of index
+    # entry. Check content before admitting a checkout for deletion.
+    tracked = repo / ".gitignore"
+    original = tracked.read_bytes()
+    for flag in ("assume-unchanged", "skip-worktree"):
+        git("update-index", "--" + flag, tracked.name)
+        index = (repo / ".git/index").read_bytes()
+        expect("eligible")
+        for data in (b"changed\n", b"local-only changes\n"):
+            tracked.write_bytes(data)
+            expect("modified, untracked, or ignored")
+        tracked.unlink()
+        expect("modified, untracked, or ignored")
+        tracked.write_bytes(original)
+        expect("eligible")
+        # A malformed attributes file interrupts the direct comparison.
+        # Ordinary status cannot certify a masked checkout in its place.
+        attrs = repo / ".git/info/attributes"
+        attrs.parent.mkdir(exist_ok=True)
+        attrs.write_bytes(b"* binary\0\n")
+        expect("modified, untracked, or ignored")
+        attrs.unlink()
+        assert (repo / ".git/index").read_bytes() == index
+        git("update-index", "--no-" + flag, tracked.name)
     operation = repo / ".git/rebase-apply"
     operation.mkdir()
     expect("operation is in progress")
