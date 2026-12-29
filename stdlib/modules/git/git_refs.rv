@@ -550,8 +550,39 @@ struct CheckoutAddition {
     option<std::fs::Metadata> stamp,
 }
 
+// Read only the name stored in the link. The caller compares the
+// pinned inode with the directory entry after this read.
+#[cfg(target_os = "linux")]
+fn checkout_link_matches(&Path name, &[u8] expected) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    name.read_link().is_ok_and(|target| target.as_os_str().as_bytes() == expected)
+}
+
 #[cfg(unix)]
 impl CheckoutAddition {
+    // Capture the new link privately before publishing it with an
+    // exclusive rename. Keep the descriptor until the index commits.
+    #[cfg(target_os = "linux")]
+    fn link(option<CheckoutParent> parent, PathBuf name, Arc<[u8]> data) -> result<Self, text> {
+        use std::os::unix::fs::symlink;
+        let target = stored_git_name(&data).ok_or("invalid Git symbolic link")?;
+        let folder = name.parent().ok_or("missing Git checkout directory")?;
+        let stage = rustv_temp::Entry::directory(folder, ".link-").map_err(|e| e.to_string())?;
+        let staged = stage.path().join("new");
+        symlink(target, &staged).map_err(|e| e.to_string())?;
+        let file = rustv_temp::pin_entry(&staged)?;
+        if !file.metadata().is_ok_and(|info| info.is_symlink()) || !checkout_link_matches(&staged, &data) {
+            return err("Git checkout link changed before publication".into());
+        }
+        stage.verify().map_err(|e| e.to_string())?;
+        rustv_temp::publish_new(&staged, &name).map_err(|e| e.to_string())?;
+        let stamp = file.metadata().ok();
+        let guard = Self { parent, name, file, data, pending: true, stamp };
+        stage.close().map_err(|e| e.to_string())?;
+        if !guard.matches(true) { return err("Git checkout link changed".into()); }
+        ok(guard)
+    }
+
     // Check the open descriptor as well as the directory entry. A file
     // replaced or edited by another writer must survive a failed update.
     fn matches(&self, bool complete) -> bool {
@@ -565,8 +596,15 @@ impl CheckoutAddition {
             || complete && open.len() != self.data.len() as int {
             return false;
         }
-        let mut body = vec![0u8; open.len() as usize];
-        if self.file.read_exact_at(&mut body, 0).is_err() || !self.data.starts_with(&body) { return false; }
+        if open.is_file() {
+            let mut body = vec![0u8; open.len() as usize];
+            if self.file.read_exact_at(&mut body, 0).is_err() || !self.data.starts_with(&body) { return false; }
+        } else {
+            #[cfg(target_os = "linux")]
+            if !open.is_symlink() || open.nlink() != 1 || !checkout_link_matches(&self.name, &self.data) { return false; }
+            #[cfg(not(target_os = "linux"))]
+            return false;
+        }
         let ok(current) = self.name.symlink_metadata() else { return false; };
         current.dev() == open.dev() && current.ino() == open.ino() && current.len() == open.len()
             && current.ctime() == open.ctime() && current.ctime_nsec() == open.ctime_nsec()
@@ -629,7 +667,7 @@ struct CheckoutOriginal {
 
 #[cfg(target_os = "linux")]
 impl CheckoutOriginal {
-    // Refuse links, special files, non-owner files and nonstandard
+    // Refuse special files, mismatched types, non-owner files and nonstandard
     // permission bits. The move to the Git directory must be local.
     fn capture(&Path root, &rustv::rv__InstallFile item, u32 owner, int device) -> option<Self> {
         use std::os::unix::fs::MetadataExt;
@@ -637,21 +675,33 @@ impl CheckoutOriginal {
         let (parent, held) = CheckoutParent::pin(root, relative.parent()?).ok()?;
         let name = held.join(relative.file_name()?);
         let info = name.symlink_metadata().ok()?;
-        if !info.is_file() || info.uid() != owner || info.nlink() != 1 || info.dev() != device
-            || info.mode() & 0o7000 != 0 || (info.mode() & 0o100 != 0) != (item.p_mode == 0o100755) {
+        if info.uid() != owner || info.nlink() != 1 || info.dev() != device || info.mode() & 0o7000 != 0 {
             return none();
         }
-        let file = rustv_std::unix::open_sample(&name).ok()?;
-        // A replacement must not silently drop ACLs or other extended
-        // attributes. Use the in-place provider for these worktrees.
-        use std::os::fd::AsRawFd;
+        // Never strip ACLs or other extended attributes. Query links
+        // by name without following them and regular files by descriptor.
         unsafe extern "C" {
             // Query the required size without writing to a buffer.
             fn flistxattr(i32 fd, *mut c_char names, usize size) -> isize;
+            // Use the final component's attributes, ignoring the link target.
+            fn llistxattr(*const c_char path, *mut c_char names, usize size) -> isize;
         }
-        if info.mode() & 0o200 == 0 || unsafe { flistxattr(file.as_raw_fd(), std::ptr::null_mut(), 0) } != 0 {
-            return none();
-        }
+        let file = if item.p_mode == 0o120000 {
+            if !info.is_symlink() { return none(); }
+            let file = rustv_temp::pin_entry(&name).ok()?;
+            let path = path_string(&name).ok()?;
+            if unsafe { llistxattr(path.as_ptr(), std::ptr::null_mut(), 0) } != 0 { return none(); }
+            file
+        } else {
+            use std::os::fd::AsRawFd;
+            if !info.is_file() || info.mode() & 0o200 == 0
+                || (info.mode() & 0o100 != 0) != (item.p_mode == 0o100755) { return none(); }
+            let file = rustv_std::unix::open_sample(&name).ok()?;
+            if unsafe { flistxattr(file.as_raw_fd(), std::ptr::null_mut(), 0) } != 0 { return none(); }
+            file
+        };
+        let opened = file.metadata().ok()?;
+        if opened.dev() != info.dev() || opened.ino() != info.ino() { return none(); }
         let entry = Self { parent, name, file, data: item.p_data.clone(), key: item.p_name.clone(),
             mode: info.mode(), gid: info.gid(), uid: owner, saved: none() };
         entry.matches(&entry.name).then_some(entry)
@@ -667,9 +717,13 @@ impl CheckoutOriginal {
             || start.uid() != self.uid || start.gid() != self.gid {
             return false;
         }
-        let mut contents = vec![0u8; self.data.len()];
-        if self.file.read_exact_at(&mut contents, 0).is_err() || contents.as_slice() != self.data.as_ref() {
-            return false;
+        if start.is_symlink() {
+            if !checkout_link_matches(name, &self.data) { return false; }
+        } else {
+            let mut contents = vec![0u8; self.data.len()];
+            if self.file.read_exact_at(&mut contents, 0).is_err() || contents.as_slice() != self.data.as_ref() {
+                return false;
+            }
         }
         let ok(end) = name.symlink_metadata() else { return false; };
         start.dev() == end.dev() && start.ino() == end.ino()
@@ -757,7 +811,14 @@ impl Drop for CheckoutEdits {
         for item in self.entries.iter().rev() {
             let some((_, saved)) = item.saved.as_ref() else { continue; };
             if self.pending {
-                let _ = rustv_temp::publish_new(saved, &item.name);
+                // Preserve writes through the original descriptor, but
+                // never put a substitute entry into the working tree.
+                use std::os::unix::fs::MetadataExt;
+                let ok(open) = item.file.metadata() else { continue; };
+                let ok(current) = saved.symlink_metadata() else { continue; };
+                if open.dev() == current.dev() && open.ino() == current.ino() {
+                    let _ = rustv_temp::publish_new(saved, &item.name);
+                }
             } else if item.matches(saved) {
                 let _ = std::fs::remove_file(saved);
             }
@@ -815,12 +876,20 @@ fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original,
         #[cfg(not(target_os = "linux"))]
         let name = if folder.as_os_str().is_empty() { root.join(leaf) }
             else { return err("unsupported nested Git checkout".into()); };
+        #[cfg(target_os = "linux")]
+        if mode == 0o120000 {
+            let guard = CheckoutAddition::link(parent, name, data)?;
+            let stat = checkout_stat(guard.stamp.as_ref().ok_or("missing Git link metadata")?);
+            files.push(guard);
+            return ok(stat);
+        }
         // Updating contents in place would preserve the file's mode,
         // including group permissions. An executable-bit transition
         // instead creates a new file under the process umask.
         let create_mode = mode as u32 & 0o777;
         #[cfg(target_os = "linux")]
-        let reuse = edits.entries.iter().find(|old| old.key == key && (old.mode ^ create_mode) & 0o100 == 0);
+        let reuse = edits.entries.iter().find(|old| old.key == key && old.mode & 0o170000 == 0o100000
+            && (old.mode ^ create_mode) & 0o100 == 0);
         #[cfg(target_os = "linux")]
         let create_mode = if reuse.is_some() { 0o600 } else { create_mode };
         let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true)
@@ -895,6 +964,8 @@ impl Repository {
         let (staged, _, attributes) = self.checkout_inputs(&odb, 0, &files)?;
         let (plan, prior, moves) = rustv::rv__install_plan(image.clone(), files, entries, attributes,
             rustv::rv_map_len(staged.p_flags) == 0, policy, |oid, room| checkout_body(&odb, oid, room))?;
+        #[cfg(not(target_os = "linux"))]
+        if plan.p_added.as_slice().iter().any(|item| item.p_mode == 0o120000) { return none(); }
         if plan.p_added.as_slice().iter().any(|item| item.p_name.contains(&b'/')) &&
             !(cfg!(target_os = "linux") && Path::new("/proc/self/fd").is_dir()) {
             return none();

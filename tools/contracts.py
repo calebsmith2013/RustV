@@ -1215,11 +1215,16 @@ def git_fixture(root):
     growing = root.parent / "growing.git"
     shutil.copytree(root, growing)
     nested = store("tree", b"100644 a\0" + blob + b"100644 b\0" + blob, growing)
-    expanded = store("tree", b"40000 d\0" + nested + b"100644 extra\0" + blob + b"100644 z\0" + blob, growing)
+    before = after = b""
+    if sys.platform.startswith("linux"):
+        (root.parent / "growing-links").touch()
+        before = b"120000 latest\0" + store("blob", b"extra", growing)
+        after = b"120000 latest\0" + store("blob", b"z", growing)
+    expanded = store("tree", b"40000 d\0" + nested + b"100644 extra\0" + blob + before + b"100644 z\0" + blob, growing)
     tip = revision(expanded, "Added", f"parent {commit.hex()}\n", growing)
     (root.parent / "growing-tip").write_bytes(tip.hex().encode("ascii") + b"\n")
     body = store("blob", b"revised\n", growing)
-    changed = store("tree", b"40000 d\0" + nested + b"100644 extra\0" + blob + b"100644 z\0" + body, growing)
+    changed = store("tree", b"40000 d\0" + nested + b"100644 extra\0" + blob + after + b"100644 z\0" + body, growing)
     edited = revision(changed, "Revised", f"parent {tip.hex()}\n", growing)
     (root.parent / "growing-edit").write_bytes(edited.hex().encode("ascii") + b"\n")
     reduced = store("tree", b"100644 z\0" + body, growing)

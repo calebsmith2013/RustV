@@ -33,6 +33,14 @@ fn random() -> result<id::rv_Suffix, text> {
     ))
 }
 
+/// Hold the Linux directory entry across a rename. A final symbolic
+/// link must remain a link, even when its target is missing.
+#[cfg(target_os = "linux")]
+pub fn pin_entry(&Path path) -> result<File, text> {
+    let handle = id::rv_open_entry(path.to_path_buf())?;
+    std::sync::Arc::try_unwrap(handle).map_err(|_| "shared file identity handle".to_owned())
+}
+
 /// The original open handle lives until the guard is consumed or dropped.
 pub struct Entry(option<id::rv_Temporary>);
 

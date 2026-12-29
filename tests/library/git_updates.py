@@ -1625,6 +1625,51 @@ def exercise(app, work):
     grafts.unlink()
     compare_distance(10, 2)
 
+    if sys.platform.startswith("linux"):
+        src, dst = work / "link-source", work / "link-checkout"
+        git(work, "init", "-q", "-b", "main", str(src))
+        commit(src, "middle")
+        (src / ".gitattributes").write_text("latest ident text eol=crlf\n")
+        git(src, "add", ".gitattributes")
+        git(src, "commit", "-qm", "link attributes")
+        git(work, "clone", "-q", str(src), str(dst))
+        remote = git(dst, "remote", "get-url", "origin")
+        def update_links():
+            git(src, "add", "-A")
+            git(src, "commit", "-qm", "change links")
+            lines = subprocess.check_output([app, "apply", remote], cwd=dst, input="continue\n",
+                                            text=True, env=env, timeout=30).splitlines()
+            assert lines == ["behind", "pulled"], lines
+            assert git(dst, "write-tree") == git(src, "rev-parse", "HEAD^{tree}")
+            assert git(dst, "status", "--porcelain") == ""
+            assert not list((dst / ".git").glob(".checkout-*"))
+            assert not list(dst.glob(".link-*"))
+        target = b"../absent-\xfe/$Id$\n"
+        os.symlink(target, os.fsencode(src / "latest"))
+        (src / "more").mkdir()
+        (src / "more/ref").symlink_to("../middle")
+        update_links()
+        assert os.readlink(os.fsencode(dst / "latest")) == target
+        assert (dst / "more/ref").readlink() == Path("../middle")
+        (src / "latest").unlink()
+        (src / "latest").symlink_to("middle")
+        (src / "more/ref").unlink()
+        (src / "more/ref").write_bytes(b"ordinary\n")
+        (src / "more/ref").chmod(0o755)
+        update_links()
+        assert os.readlink(dst / "latest") == "middle"
+        assert not (dst / "more/ref").is_symlink() and (dst / "more/ref").stat().st_mode & 0o100
+        (src / "latest").unlink()
+        (src / "more/ref").unlink()
+        (src / "more/ref").symlink_to("../absent")
+        update_links()
+        assert not (dst / "latest").is_symlink()
+        assert os.readlink(dst / "more/ref") == "../absent"
+        (src / "more/ref").unlink()
+        update_links()
+        assert not (dst / "more").exists()
+        git(dst, "fsck", "--no-dangling")
+
     # A checked v2 index can take ordinary root additions directly. An
     # ignored destination must never be truncated, even after creating
     # earlier paths. The writer owns neither a preexisting lock nor a

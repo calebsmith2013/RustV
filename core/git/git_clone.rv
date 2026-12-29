@@ -241,7 +241,7 @@ fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> 
     // Check all names before creating the first directory. A link is
     // always a leaf, even when its tree was visited before a sibling.
     if list_len(links)>0 {
-        if !_status_policy(config)?.symlinks { return none(); }
+        if !policy.symlinks { return none(); }
         let paths = set_values(names);
         for key in links {
             if _install_prefix(buf.concat(key,b"/"),paths) { return none(); }

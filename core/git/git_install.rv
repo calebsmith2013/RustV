@@ -40,7 +40,7 @@ fn _install_rows(bytes index, list<_StatusFile> files) -> option<map<bytes,bytes
 // On Unix, native line endings are LF. core.autocrlf=input also
 // selects LF, even with core.eol=crlf. An explicit eol attribute can
 // override either default. Defer invalid settings to the provider.
-eq struct _InstallPolicy(bool automatic, bool crlf);
+eq struct _InstallPolicy(bool automatic, bool crlf, bool symlinks);
 
 fn _install_policy(_GitSettings config) -> option<_InstallPolicy> {
     let status = _status_policy(config)?;
@@ -49,9 +49,9 @@ fn _install_policy(_GitSettings config) -> option<_InstallPolicy> {
     }
     let ending = _fold_path(option_unwrap_or(_setting_bytes(config,"core.eol"),b"native"));
     if ending!=b"native" && ending!=b"lf" && ending!=b"crlf" { return none(); }
-    if !status.automatic { return some(_InstallPolicy(false,ending==b"crlf")); }
+    if !status.automatic { return some(_InstallPolicy(false,ending==b"crlf",status.symlinks)); }
     let setting = option_unwrap_or(_setting_bytes(config,"core.autocrlf"),b"");
-    some(_InstallPolicy(true,!_index_match(setting,b"input",true)))
+    some(_InstallPolicy(true,!_index_match(setting,b"input",true),status.symlinks))
 }
 
 // None writes the blob unchanged. Otherwise the flag requests automatic
@@ -193,20 +193,31 @@ fn _install_folders(_InstallPlan plan) -> option<list<bytes>> {
     some(set_values(directories))
 }
 
+// Both the old and the incoming link must be leaf entries. No checkout
+// filter can transform a link into a file or change its stored bytes.
+fn _install_payload(bytes key, text id, int mode, bytes raw, int room,
+                    _Attributes attrs, _InstallPolicy policy) -> option<bytes> {
+    if mode==0o120000 {
+        if !policy.symlinks || buf.len(raw)>room || !_install_link(key,raw) { return none(); }
+        return some(raw);
+    }
+    _install_body(raw,id,room,_path_attributes(attrs,key),policy)
+}
+
 // Convert each side of a change with the same checked attribute view.
 // Charge both images against one limit, including any identity expansion.
 fn _install_image(bytes key, text id, int mode, int room, _Attributes attrs, _InstallPolicy policy,
                   fn(text,int) -> option<bytes> load) -> option<(_InstallFile,int)> {
-    if mode!=0o100644 && mode!=0o100755 { return none(); }
+    if mode!=0o100644 && mode!=0o100755 && mode!=0o120000 { return none(); }
     let ok(oid) = _ref_oid(id) else { return none(); };
     let raw = load(id,room)?;
-    let body = _install_body(raw,id,room,_path_attributes(attrs,key),policy)?;
+    let body = _install_payload(key,id,mode,raw,room,attrs,policy)?;
     let charge = if buf.len(raw)>buf.len(body) { buf.len(raw) } else { buf.len(body) };
     some((_InstallFile(key,oid,mode,body),room-charge))
 }
 
 // Prepare new files and the exact worktree images to check before
-// replacing or deleting regular files. Leave attribute file changes and
+// replacing or deleting files and links. Leave attribute file changes and
 // case-folded names to the full checkout. Bound memory and handles even
 // when all blobs are empty.
 fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry> entries,
@@ -241,6 +252,10 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         let (file,remaining) = _install_image(key,item.oid,item.mode,room,attrs,policy,load)?;
         room=remaining;
         push(added,file);
+    }
+    let paths = set_values(names);
+    for item in added {
+        if _install_prefix(buf.concat(item.name,b"/"),paths) { return none(); }
     }
     let changes = list_len(added)+map_len(original);
     if changes==0 || changes>128 { return none(); }
