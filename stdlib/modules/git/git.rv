@@ -511,19 +511,18 @@ fn inspect_fetch(
 fn apply_fetched(&FastForward plan, &driver::Repository repo) -> result<text, text> {
     let message = |e: Error| e.to_string();
     let mut transaction = repo.transaction().map_err(message)?;
-    for name in ["HEAD", &plan.branch, &plan.tracking] {
-        transaction.lock_ref(name).map_err(message)?;
-    }
+    rustv::rv__lock_update(plan.branch.clone(), plan.tracking.clone(),
+        |name| transaction.lock_ref(&name).map_err(message))?;
     let current = repo.head().map_err(message)?;
-    let local = current.name().map_err(message)? == plan.branch
-        && current.target() == some(plan.local);
+    let local = rustv::rv__update_matches(plan.branch.clone(), Arc::from(plan.local.as_bytes()),
+        current.name().map_err(message)?.to_owned(), current.target().map(|id| Arc::from(id.as_bytes())));
     let mut pending = some(transaction);
     rustv::rv_apply_update(
         local,
         || {
             let upstream = repo.upstream(&plan.branch).map_err(message)?;
-            ok(upstream.name().map_err(message)? == plan.tracking
-                && upstream.target() == some(plan.target))
+            ok(rustv::rv__update_matches(plan.tracking.clone(), Arc::from(plan.target.as_bytes()),
+                upstream.name().map_err(message)?.to_owned(), upstream.target().map(|id| Arc::from(id.as_bytes()))))
         },
         || update_preflight(repo, plan.expected.as_deref()).map_err(message),
         || {

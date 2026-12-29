@@ -5434,6 +5434,39 @@ fn test_git_selector_chain() -> result<unit> {
     })
 }
 
+fn test_git_update_locks() -> result<unit> {
+    trials(|n| {
+        let branch = "refs/heads/feature/"+int_text(n);
+        let tracking = "refs/remotes/origin/main";
+        let order = ["HEAD",branch,tracking];
+        for stop in 0..4 {
+            let mut seen = list<text>();
+            let result = _lock_update(branch,tracking,|key| {
+                push(seen,key);
+                if list_len(seen)==stop+1 { return err("busy"); }
+                ok(())
+            });
+            if stop<3 {
+                test.equal(result,err("cannot lock "+order[stop]+": busy"));
+                test.equal(seen,order[..stop+1]);
+            } else {
+                test.equal(result,ok(()));
+                test.equal(seen,order);
+            }
+        }
+        for bad in ["HEAD",branch,branch+".lock","refs/../x","refs//other","refs/heads/.x"] {
+            test.equal(_lock_update(branch,bad,|name| err("unexpected")),err("invalid Git fast-forward references"));
+        }
+        test.equal(_lock_update("refs/tags/v",tracking,|key| ok(())),err("invalid Git fast-forward references"));
+        let id = encoding.bytes("id"+int_text(n));
+        test.expect(_update_matches(branch,id,branch,some(id)),"same branch and target");
+        test.expect(!_update_matches(branch,id,tracking,some(id)),"renamed");
+        test.expect(!_update_matches(branch,id,branch,some(b"other")),"moved");
+        test.expect(!_update_matches(branch,id,branch,none()),"unresolved");
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

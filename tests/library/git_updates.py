@@ -1104,7 +1104,11 @@ def exercise(app, work):
                 assert status == "behind\n", status
                 change()
                 output, _ = process.communicate("continue\n", timeout=30)
-                assert process.returncode == 0 and output.strip() == expected, (output, expected)
+                assert process.returncode == 0, output
+                if callable(expected):
+                    assert expected(output.strip()), output
+                else:
+                    assert output.strip() == expected, (output, expected)
             finally:
                 if process.poll() is None:
                     process.kill()
@@ -1236,6 +1240,16 @@ def exercise(app, work):
     paused(lambda: git(clone, "checkout", "-qb", "other"), "error branch changed during fetch")
     check_unmoved()
     git(clone, "checkout", "-q", "main")
+    # Fail at each lock in turn. Only locks taken by this update can be
+    # removed, including when the blocked reference is the last one.
+    names = ("HEAD", "refs/heads/main", "refs/remotes/origin/main")
+    locks = [clone / ".git" / (name + ".lock") for name in names]
+    for name, lock in zip(names, locks):
+        paused(lambda: lock.write_bytes(b"busy"), lambda s: s.startswith("error cannot lock " + name + ": "))
+        assert lock.read_bytes() == b"busy"
+        lock.unlink()
+        assert not any(path.exists() for path in locks)
+        check_unmoved()
     paused(lambda: None, "pulled")
     assert git(clone, "rev-parse", "HEAD") == target
     assert (clone / "next").read_text() == "next"

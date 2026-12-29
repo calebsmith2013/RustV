@@ -74,6 +74,28 @@ fn update(text status) -> result<option<text>> {
     err("unexpected fetch status")
 }
 
+// Validate all three names before taking the first lock. Never let a
+// second spelling of a locked path reach the transaction.
+fn _lock_update(text branch, text tracking, mut fn(text) -> result<unit> acquire) -> result<unit> {
+    if !utf8.starts_with(branch,"refs/heads/") || !utf8.starts_with(tracking,"refs/") ||
+       branch==tracking || !_ref_name(branch) || !_ref_name(tracking) {
+        return err("invalid Git fast-forward references");
+    }
+    for name in ["HEAD",branch,tracking] {
+        let err(issue) = acquire(name) else { continue; };
+        return err("cannot lock "+name+": "+issue);
+    }
+    ok(())
+}
+
+// A renamed branch at the same commit and a moved branch with its old
+// name are both stale plans. Compare the raw object IDs before checkout.
+fn _update_matches(text expected, bytes old, text actual, option<bytes> observed) -> bool {
+    if expected!=actual { return false; }
+    let some(id) = observed else { return false; };
+    old==id
+}
+
 // The caller holds the HEAD, local branch and tracking reference locks
 // throughout. Reject stale plans before checking out any files.
 fn apply_update(bool local, fn() -> result<bool> upstream, fn() -> result<text> inspect,
