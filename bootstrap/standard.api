@@ -2953,6 +2953,7 @@ sdk/saml_sp	logout	result<text>	text	text
 sdk/saml_sp	metadata	result<text>	text
 sdk/sqlite	read_snapshot	Future<result<sqlite.Snapshot>>	path	text	list<json.Value>	int	int
 sdk/sqlite_store	apply	Future<result<sqlite_store.Receipt>>	path	int	int	list<sqlite_store.Change>
+sdk/sqlite_store	backup	Future<result<int>>	path	path	int
 sdk/sqlite_store	change	sqlite_store.Change	text	list<json.Value>	int
 sdk/sqlite_store	create	Future<result<sqlite_store.Receipt>>	path	int	int	list<text>	list<sqlite_store.Change>
 sdk/sqlite_store	migrate	Future<result<list<sqlite_store.Receipt>>>	path	int	int	list<sqlite_store.Migration>

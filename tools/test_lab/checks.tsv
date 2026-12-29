@@ -2710,3 +2710,4 @@ Integrity	stdlib.compression	test_compression_deflate	compression.deflate compre
 Integrity	stdlib.git	test_git_reference_recovery	git.snapshot_text	Read HEAD after a failed loose reference lookup and observe the repaired branch on the next bounded read
 Limits	compiler.transfers	test_compiler_index_groups	compiler.index_receiver	Read grouped arithmetic directly within the token limit and preserve snapshots for calls and malformed or nested subscripts
 Integrity	compiler.transfers	test_compiler_binding_values	compiler.binding_value	Preserve repeated values and outer bindings, move eligible inputs and ask about comparison operands only for undecided reads
+Integrity	stdlib.sdk_records	test_package_backup	sqlite_store.backup	Copy committed pages within the byte limit and preserve the snapshot across changes and rejected overwrites

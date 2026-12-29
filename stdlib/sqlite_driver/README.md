@@ -17,6 +17,12 @@ interfaces use [RustV readers](../packages/sqlite/) and
 [writers](../packages/sqlite_store/). The [architecture notes](../../PROJECT-CONTEXT/architecture.md)
 describe callback and statement lifetimes.
 
+A backup borrows the source and destination connections for the life of
+the [SQLite backup handle](https://www.sqlite.org/c3ref/backup_finish.html).
+Release the handle before using the destination again. The copy policy
+checks the size before the first step and uses the same read transaction
+to measure and copy pages.
+
 After building the compiler, run the package checks from the repository root.
 
 ```sh

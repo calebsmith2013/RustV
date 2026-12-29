@@ -27,6 +27,83 @@ ADD = "INSERT INTO samples(label,value,scale,notes) VALUES(?1,?2,?3,?4)"
 INCREMENT = change("UPDATE samples SET value=value+1 WHERE id=1")
 
 
+def backups(driver, root):
+    binary = root / ("backup.exe" if os.name == "nt" else "backup")
+    source = Path(__file__).resolve().parents[1] / "programs/packages/sqlite_backup.rv"
+    subprocess.run([driver, "build", "--sdk-only", source, "-o", binary], check=True, timeout=180)
+    database, target = root / "live.sqlite", root / "private backup.sqlite"
+
+    def run(size, *, original=database, path=target, reject=False):
+        before = set(root.iterdir())
+        result = subprocess.run([binary, original, path, str(size)], cwd=root, capture_output=True,
+                                text=True, timeout=20)
+        if reject:
+            assert result.returncode == 1 and result.stderr and not result.stdout, result
+            assert set(root.iterdir()) == before, result
+            return
+        assert result.returncode == 0 and result.stdout.strip() == str(path.stat().st_size), result
+        assert set(root.iterdir()) == before | {path}
+        return int(result.stdout)
+
+    run(1024, reject=True)
+    run(1024, original=root, reject=True)
+    for filename, data in (("empty", b""), ("invalid", b"invalid SQLite database" * 20)):
+        file = root / filename
+        file.write_bytes(data)
+        run(1 << 20, original=file, reject=True)
+    with closing(sqlite3.connect(database)) as db:
+        db.execute("PRAGMA page_size=1024")
+        assert db.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+        db.execute("PRAGMA wal_autocheckpoint=0")
+        db.execute("PRAGMA application_id=42")
+        db.execute("PRAGMA user_version=-2")
+        db.execute("CREATE TABLE messages(id INTEGER PRIMARY KEY, payload BLOB)")
+        rows = [(i, bytes([i % 256]) * 700) for i in range(400)]
+        db.executemany("INSERT INTO messages VALUES(?,?)", rows)
+        db.commit()
+        pages = db.execute("PRAGMA page_count").fetchone()[0]
+        size = pages * 1024
+        assert pages > 256 and database.stat().st_size < size
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("DELETE FROM messages")
+        run(0, reject=True)
+        run(size - 1, reject=True)
+        run(size, path=database, reject=True)
+        for suffix in ("-journal", "-wal", "-shm"):
+            sidecar = Path(str(target) + suffix)
+            sidecar.write_bytes(b"keep")
+            run(size, reject=True)
+            assert sidecar.read_bytes() == b"keep" and not target.exists()
+            sidecar.unlink()
+        if os.name == "posix":
+            link = root / "link.sqlite"
+            link.symlink_to(database)
+            run(size, original=link, reject=True)
+            run(size, path=link, reject=True)
+            assert link.is_symlink()
+        assert run(size) == size
+        db.commit()
+        run(size, reject=True)
+        assert db.execute("SELECT count(*) FROM messages").fetchone() == (0,)
+        with closing(sqlite3.connect(target)) as copy:
+            assert copy.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+            assert copy.execute("PRAGMA application_id").fetchone() == (42,)
+            assert copy.execute("PRAGMA user_version").fetchone() == (-2,)
+            assert copy.execute("PRAGMA page_size").fetchone() == (1024,)
+            assert copy.execute("SELECT * FROM messages ORDER BY id").fetchall() == rows
+    for width in (512, 4096, 65536):
+        file = root / f"page-{width}.sqlite"
+        with closing(sqlite3.connect(file)) as db:
+            db.execute(f"PRAGMA page_size={width}")
+            db.execute("CREATE TABLE entries(item TEXT)")
+            db.execute("INSERT INTO entries VALUES('committed')")
+            db.commit()
+        destination = file.with_suffix(".bak")
+        assert run(file.stat().st_size, original=file, path=destination) == file.stat().st_size
+        with closing(sqlite3.connect(destination)) as checked:
+            assert checked.execute("SELECT * FROM entries").fetchone() == ("committed",)
+
+
 def exercise(driver, root):
     binary = root / ("store.exe" if os.name == "nt" else "store")
     source = (Path(__file__).resolve().parents[1] / "programs/packages/sqlite_store.rv")
@@ -169,4 +246,5 @@ if __name__ == "__main__":
     for compiler in sys.argv[1:]:
         with tempfile.TemporaryDirectory(prefix="sqlite store ") as directory:
             exercise(Path(compiler).resolve(), Path(directory))
-        print(f"{compiler} passed transaction tests")
+            backups(Path(compiler).resolve(), Path(directory))
+        print(f"{compiler} passed transaction and backup tests")

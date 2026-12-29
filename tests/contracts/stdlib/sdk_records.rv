@@ -58,6 +58,31 @@ fn test_package_cursors() -> result<unit> {
     })
 }
 
+// A live writer may keep committed rows in the write-ahead log.
+fn test_package_backup() -> result<unit> {
+    trials(|n| {
+        let temp = fs.temporary()?;
+        let source = fs.join(temp.path,"source.sqlite");
+        let copy = fs.join(temp.path,"copy.sqlite");
+        let schema = ["CREATE TABLE notes(name TEXT NOT NULL)"];
+        let name = f"entry {n} é";
+        let item = sqlite_store.change("INSERT INTO notes VALUES(?1)",[json.value(name)?],1);
+        let version = draw(n,3)%4294967296;
+        let _ = await_rust(sqlite_store.create(source,42,version,schema,[item]))?;
+        test.expect(is_err(await_rust(sqlite_store.backup(source,copy,1))),"ignored byte limit");
+        let size = await_rust(sqlite_store.backup(source,copy,1048576))?;
+        test.expect(size>0 && size<=1048576,"backup length");
+        let edit = sqlite_store.change("DELETE FROM notes",[],1);
+        let _ = await_rust(sqlite_store.apply(source,42,version,[edit]))?;
+        test.expect(is_err(await_rust(sqlite_store.backup(source,copy,size))),"overwrote snapshot");
+        let result = await_rust(sqlite.read_snapshot(copy,"SELECT name FROM notes",[],1,256))?;
+        test.equal((result.application_id,result.user_version),(42,version));
+        test.equal(list_len(result.rows),1);
+        test.equal(json.get(result.rows[0],"name"),some(json.value(name)?));
+        ok(())
+    })
+}
+
 // Observe committed state across separate handles and verify rollback on an incorrect row count.
 fn test_package_transactions() -> result<unit> {
     trials(|n| {

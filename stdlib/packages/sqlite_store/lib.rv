@@ -142,6 +142,61 @@ fn destination(&Path path) -> StoreResult<PathBuf> {
     ok(directory.join(ok_or(path.file_name(), "missing database filename")?))
 }
 
+// Preserve both recovery sidecars and any database already at this name.
+fn available(&Path path) -> StoreResult<()> {
+    policy::rv__sql_sidecars(|suffix| {
+        let mut sibling = path.as_os_str().to_owned();
+        push(sibling, suffix);
+        match fs::symlink_metadata(sibling) {
+            ok(_) => ok(true),
+            err(e) if e.kind() == std::io::ErrorKind::NotFound => ok(false),
+            err(e) => err(e.to_string()),
+        }
+    })?;
+    ok(())
+}
+
+// Stage in the destination directory so publication never needs a file copy.
+fn stage(&Path path) -> StoreResult<rustv_temp::NamedFile> {
+    let directory = ok_or(path.parent(), "missing database directory")?;
+    available(path)?;
+    ok(rustv_temp::NamedFile::new_in(directory)?)
+}
+
+// Keep the source transaction open through every step. A failed close,
+// transaction or size check must discard the private destination.
+fn copy(PathBuf source, PathBuf target, int max_bytes) -> StoreResult<int> {
+    let source = destination(&source)?;
+    let target = destination(&target)?;
+    if !fs::symlink_metadata(&source)?.is_file() {
+        return err("expected a regular SQLite file".into());
+    }
+    let input = binding::open(&source, false)?;
+    let staged = stage(&target)?;
+    let (_, _, size) = binding::transaction(input, Mode::v_Snapshot, 0, 0, none(), |db| {
+        let pages = db.integer("PRAGMA page_count")? as int;
+        let width = db.integer("PRAGMA page_size")? as int;
+        let mut output = connect(staged.path()).map_err(|e| e.to_string())?;
+        let mut backup = db.backup(&mut output)?;
+        let clock = std::time::Instant::now();
+        let copied = policy::rv__sql_backup(pages, width, max_bytes,
+            || clock.elapsed().as_millis() as int, |count| backup.step(count));
+        backup.finish()?;
+        ok(copied?)
+    })?;
+    if fs::metadata(staged.path())?.len() != size {
+        return err("unexpected SQLite backup file size".into());
+    }
+    available(&target)?;
+    staged.persist_noclobber(target)?;
+    ok(size)
+}
+
+/// Copy one committed snapshot to a new file and return its logical byte size.
+pub fn backup(PathBuf source, PathBuf target, int max_bytes) -> TaskFuture<result<int, text>> {
+    Box::pin(worker(move || copy(source, target, max_bytes).map_err(|e| e.to_string())))
+}
+
 // Validate the request and publish a new file only after its initialization commits.
 fn run(
     PathBuf path,
@@ -160,20 +215,9 @@ fn run(
     )?;
     let path = destination(&path)?;
     if is_some(schema) {
-        let directory = ok_or(path.parent(), "missing database directory")?;
-        // A database that lost its main file may still have recovery data.
-        // Refuse to publish the staged database on top of that name.
-        policy::rv__sql_sidecars(|suffix| {
-            let mut sibling = path.as_os_str().to_owned();
-            push(sibling, suffix);
-            match fs::symlink_metadata(sibling) {
-                ok(_) => ok(true),
-                err(e) if e.kind() == std::io::ErrorKind::NotFound => ok(false),
-                err(e) => err(e.to_string()),
-            }
-        })?;
-        let staged = rustv_temp::NamedFile::new_in(directory)?;
+        let staged = stage(&path)?;
         let receipt = commit(connect(staged.path())?, app, version, schema, changes)?;
+        available(&path)?;
         staged.persist_noclobber(path)?;
         ok(receipt)
     } else {

@@ -8,6 +8,8 @@ use std::ffi::{c_char, c_int, c_void};
 pub(super) struct sqlite3 { [u8; 0] _opaque }
 #[repr(C)]
 pub(super) struct sqlite3_stmt { [u8; 0] _opaque }
+#[repr(C)]
+pub(super) struct sqlite3_backup { [u8; 0] _opaque }
 
 type Authorizer = unsafe extern "C" fn(*mut c_void, c_int, *const c_char,
     *const c_char, *const c_char, *const c_char) -> c_int;
@@ -44,6 +46,13 @@ pub(super) fn SQLITE_TRANSIENT() -> *const c_void {
 #[cfg_attr(windows, link(name = "winsqlite3", kind = "raw-dylib"))]
 #[cfg_attr(not(any(target_os = "linux", windows)), link(name = "sqlite3"))]
 unsafe extern "C" {
+    // Copy the main database in bounded steps on a pair of open connections.
+    pub(super) fn sqlite3_backup_init(*mut sqlite3 target, *const c_char target_name,
+        *mut sqlite3 source, *const c_char source_name) -> *mut sqlite3_backup;
+    // Copy at most the supplied positive number of pages.
+    pub(super) fn sqlite3_backup_step(*mut sqlite3_backup job, c_int pages) -> c_int;
+    // Release the exclusive destination lock and the backup handle.
+    pub(super) fn sqlite3_backup_finish(*mut sqlite3_backup job) -> c_int;
     // Read the linked library version without opening a file.
     pub(super) fn sqlite3_libversion_number() -> c_int;
     // Require separate connections to be usable on concurrent workers.

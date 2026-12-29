@@ -394,6 +394,27 @@ fn _sql_sidecars(mut fn(text) -> result<bool> exists) -> result<unit> {
     ok(())
 }
 
+// Hold one read transaction while copying the main database. Count
+// logical pages, including committed WAL contents, before any page write.
+// A successful step must finish exactly at the measured snapshot size.
+fn _sql_backup(int pages, int width, int max_bytes, mut fn() -> int elapsed,
+               mut fn(int) -> result<bool> step) -> result<int> {
+    if pages==0 || pages>4294967294 || width<512 || width>65536 || (width & (width-1))!=0 {
+        return err("invalid SQLite backup page geometry");
+    }
+    if pages>max_bytes/width { return err("SQLite backup exceeds byte limit"); }
+    let mut left = pages;
+    while left>0 {
+        if elapsed()>=5000 { return err("SQLite backup timed out"); }
+        let count = if left>128 { 128 } else { left };
+        let finished = step(count)?;
+        left-=count;
+        if finished!=(left==0) { return err("unexpected SQLite backup size"); }
+    }
+    if elapsed()>=5000 { return err("SQLite backup timed out"); }
+    ok(pages*width)
+}
+
 // Charge every schema statement before preparing it. Carry the unused
 // portion of this same budget into the data changes.
 fn _sql_schema(int count, int budget, fn(int) -> int size,

@@ -766,3 +766,59 @@ fn test_sqlite_open_and_actions() -> result<unit> {
         ok(())
     })
 }
+
+fn test_sqlite_backup_steps() -> result<unit> {
+    trials(|n| {
+        let width = 512 << (n%8);
+        let pages = 1+draw(n,1)%1024;
+        let total = pages*width;
+        let mut copied = 0;
+        let result = _sql_backup(pages,width,total,|| { 4999 },|count| {
+            test.expect(count>0 && count<=128,"invalid SQLite page step");
+            copied+=count;
+            ok(copied==pages)
+        });
+        test.equal(result,ok(total));
+        test.equal(copied,pages);
+        let mut calls = 0;
+        for bad in [0,1,511,513,1000,65535,65537,MAX_INT] {
+            let attempt = _sql_backup(pages,bad,MAX_INT,|| { 0 },|count| {
+                calls+=1;
+                ok(false)
+            });
+            test.expect(is_err(attempt),"accepted invalid page width");
+        }
+        for bad in [0,4294967295,MAX_INT] {
+            test.expect(is_err(_sql_backup(bad,width,MAX_INT,|| { 0 },|count| {
+                calls+=1;
+                ok(false)
+            })),"accepted invalid page count");
+        }
+        test.equal(_sql_backup(pages,width,total-1,|| { 0 },|count| {
+            calls+=1;
+            ok(false)
+        }),err("SQLite backup exceeds byte limit"));
+        test.equal(_sql_backup(1,width,MAX_INT,|| { 5000 },|count| {
+            calls+=1;
+            ok(true)
+        }),err("SQLite backup timed out"));
+        test.equal(calls,0);
+        for size in [1,128,129] {
+            let wrong = _sql_backup(size,width,MAX_INT,|| { 0 },|count| ok(size>128));
+            test.equal(wrong,err("unexpected SQLite backup size"));
+        }
+        let mut checks = 0;
+        let slow = _sql_backup(1,width,width,|| {
+            checks+=1;
+            if checks==1 { 4999 } else { 5000 }
+        },|count| ok(true));
+        test.equal(slow,err("SQLite backup timed out"));
+        test.equal(checks,2);
+        let interrupted = _sql_backup(129,width,MAX_INT,|| { 0 },|count| {
+            if count==128 { return ok(false); }
+            err("interrupted backup")
+        });
+        test.equal(interrupted,err("interrupted backup"));
+        ok(())
+    })
+}

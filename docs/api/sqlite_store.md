@@ -39,6 +39,23 @@ Check the application ID and schema version inside an immediate transaction on a
 
 Creation and updates run on a worker. A batch accepts at most 512 statements, 16 MiB of SQL and parameter data and one million changes reported by SQLite. Strings count as UTF-8 bytes and other parameters count as eight bytes. Writers wait up to one second for a busy database. A progress callback checks a five-second budget every 10,000 SQLite instructions. It cannot interrupt a blocked filesystem call.
 
+### `sqlite_store.backup`
+
+Call `let size = await_rust(sqlite_store.backup(source,target,67108864))?;`
+with two paths to copy a nonempty SQLite database of up to 64 MiB.
+The result is the number of bytes in the snapshot. Use a new name
+in a trusted, stable directory. The call refuses to replace a file
+or publish beside an existing journal, WAL or shared memory file.
+
+The worker opens one read transaction on the source and copies the main
+database, including committed WAL pages. The source can stay open. The
+copy excludes changes committed after the snapshot began. A long read
+can hold up other writers in rollback journal mode. The limit covers
+all database pages, including free space. It excludes temporary journal
+files. A five-second time budget is checked between groups of up to 128
+pages and before accepting the final group. A blocked filesystem call
+can outlast that budget.
+
 ## Upgrade a database in steps
 
 The migration API is available in 0.1.0. A task app needs a tag table

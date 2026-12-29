@@ -249,7 +249,12 @@ Generate `sqlite_system.rs` from `stdlib/sqlite_driver/system.rv` alongside
 the shared driver in native and portable SDK source sets. Only
 `rustv_command_sdk` uses these declarations. Run `python3
 tests/compiler/generated_sources.py` to compare the package inputs with
-the Makefile, including headless generation. Only `--data-libs` selects
+the Makefile, including headless generation. `sqlite_store.backup` runs `_sql_backup` from `core/database/sqlite_policy.rv`.
+Hold one source transaction from the page count through the final step.
+`stdlib/sqlite_driver/lib.rv` owns the handle. Finish before checking
+the destination or publishing its private file. Run `python3
+tests/library/sqlite_store.py build/rustv2` to exercise WAL snapshots,
+multiple page sizes and failed publication. Only `--data-libs` selects
 `rusqlite` and its two iterator libraries for Rust hosts.
 Include the prefix reader for pressure metrics even
 when building without directory support. For the clock and host readers

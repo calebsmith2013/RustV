@@ -48,6 +48,58 @@ pub struct Connection {
     option<Rc<Limit>> limit,
 }
 
+// The target cannot be used again until finish releases SQLite's lock.
+// Borrow the source as well, so neither connection can close mid-copy.
+pub struct Backup<'db> {
+    &'db Connection _source,
+    &'db mut Connection target,
+    *mut ffi::sqlite3_backup handle,
+}
+
+impl Connection {
+    // Start a main-to-main copy. The caller holds a source snapshot.
+    pub fn backup<'db>(&'db self, &'db mut Connection target) -> result<Backup<'db>, text> {
+        // SAFETY: The two live connections are distinct and both database
+        // names are static, zero-terminated strings.
+        let name = b"main\0".as_ptr().cast();
+        let handle = unsafe { ffi::sqlite3_backup_init(target.handle, name, self.handle, name) };
+        if handle.is_null() { return err(target.message()); }
+        ok(Backup { _source: self, target, handle })
+    }
+}
+
+impl Backup<'_> {
+    // Transfer one positive page budget. Do not inspect the destination
+    // connection, even for an error, until sqlite3_backup_finish returns.
+    pub fn step(&mut self, int count) -> result<bool, text> {
+        let pages = c_int::try_from(count).map_err(|e| e.to_string())?;
+        if pages<=0 { return err("expected a positive SQLite page count".into()); }
+        // SAFETY: This method has exclusive use of a live backup handle.
+        match unsafe { ffi::sqlite3_backup_step(self.handle, pages) } {
+            ffi::SQLITE_OK => ok(false),
+            ffi::SQLITE_DONE => ok(true),
+            status => err(format!("SQLite backup step failed ({status})")),
+        }
+    }
+
+    // Consume the handle before checking the destination's diagnostic.
+    pub fn finish(mut self) -> result<(), text> {
+        let handle = std::mem::replace(&mut self.handle, ptr::null_mut());
+        // SAFETY: A successful initialization has exactly one finish.
+        self.target.check(unsafe { ffi::sqlite3_backup_finish(handle) })
+    }
+}
+
+impl Drop for Backup<'_> {
+    // Unwinding or an early error also releases an unfinished copy.
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            // SAFETY: The successful explicit finish path cleared the handle.
+            unsafe { ffi::sqlite3_backup_finish(self.handle); }
+        }
+    }
+}
+
 pub struct Statement<'a> {
     &'a Connection db,
     *mut ffi::sqlite3_stmt handle,

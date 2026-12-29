@@ -3552,6 +3552,7 @@ call	space	FP---	-
 call	space_with_timeout	FP---	-
 call	sqlite.read_snapshot	FP---	package
 call	sqlite_store.apply	FP---	package
+call	sqlite_store.backup	FP---	package
 call	sqlite_store.change	FP---	package
 call	sqlite_store.create	FP---	package
 call	sqlite_store.migrate	FP---	package

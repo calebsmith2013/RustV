@@ -1,0 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk sqlite_store;
+
+fn copy_database(list<path> files) -> result<int> {
+    if list_len(files)!=3 { return err("expected source, target and byte limit"); }
+    let limit = parse_int(path_text(files[2])?)?;
+    await_rust(sqlite_store.backup(files[0],files[1],limit))
+}
+
+fn main() -> int {
+    match copy_database(args()) {
+        ok(size) { print(int_text(size)); 0 }
+        err(reason) { stderr(reason); 1 }
+    }
+}

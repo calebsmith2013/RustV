@@ -3142,6 +3142,7 @@ args	space	path
 args	space_with_timeout	path	ms
 args	sqlite.read_snapshot	path	sql	parameters	max_rows	max_bytes
 args	sqlite_store.apply	path	application_id	user_version	changes
+args	sqlite_store.backup	source	target	max_bytes
 args	sqlite_store.change	sql	parameters	expected
 args	sqlite_store.create	path	application_id	user_version	schema	changes
 args	sqlite_store.migrate	path	application_id	user_version	steps
