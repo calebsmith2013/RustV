@@ -919,6 +919,8 @@ def exercise(app, work):
     # Message selectors use the RustV history walk. Check the resulting
     # commit, root tree, nested directory and non-directory blob by ID.
     assert read("HEAD^{/objects}", "dir/é 7") == b"=plain"
+    for base in ("no-such-ref", "HEAD^90", "HEAD^{tree}", "HEAD^{/objects}^90"):
+        assert read(base+"^{/objects}:dir", "é 7") == b"-"
     assert read("HEAD^{/plain}", "dir/é 7") == b"-"
     assert read(":/objects", "dir/é 7") == b"=plain"
     assert read("HEAD^{/objects}^{tree}", "plain") == b"=plain"

@@ -101,9 +101,9 @@ fn _message_pattern(text pattern) -> bool {
 
 // A global search takes the rest of the expression. A caret search
 // starts at the preceding commit and preserves the next parent or peel.
-// Only an exhausted history proves absence. Preserve incomplete walks
+// A missing start or exhausted history proves absence. Preserve incomplete walks
 // and unsupported patterns for the full revision parser.
-fn _message_revision(mut text name, fn(text) -> option<bytes> resolve,
+fn _message_revision(mut text name, fn(text) -> _RevisionRead<bytes> resolve,
                      mut fn(option<bytes>,text) -> _RevisionRead<bytes> search) -> _RevisionRead<text> {
     if utf8.byte_len(name)>4096 { return _RevisionRead::Retry; }
     loop {
@@ -118,7 +118,11 @@ fn _message_revision(mut text name, fn(text) -> option<bytes> resolve,
             if suffix!="" && !utf8.starts_with(suffix,"^") && !utf8.starts_with(suffix,"~") {
                 return _RevisionRead::Retry;
             }
-            let some(base) = resolve(parts[0]) else { return _RevisionRead::Retry; };
+            let base = match resolve(parts[0]) {
+                _RevisionRead::Found(id) { id }
+                _RevisionRead::Missing { return _RevisionRead::Missing; }
+                _RevisionRead::Retry { return _RevisionRead::Retry; }
+            };
             (some(base),tail[0],suffix)
         };
         match search(start,pattern) {
@@ -126,6 +130,24 @@ fn _message_revision(mut text name, fn(text) -> option<bytes> resolve,
             _RevisionRead::Missing { return _RevisionRead::Missing; }
             _RevisionRead::Retry { return _RevisionRead::Retry; }
         }
+    }
+}
+
+// Demand a commit for each search start. A final tree or blob is still
+// a valid selection and must reach the caller's own kind check.
+fn _message_value(text expression, fn(text,bool) -> _RevisionRead<_RevisionValue> read,
+                  fn(option<bytes>,text) -> _RevisionRead<bytes> search) -> _RevisionRead<_RevisionValue> {
+    let selected = _message_revision(expression,|base| {
+        match read(base,true) {
+            _RevisionRead::Found(item) { _RevisionRead::Found(item.id) }
+            _RevisionRead::Missing { _RevisionRead::Missing }
+            _RevisionRead::Retry { _RevisionRead::Retry }
+        }
+    },search);
+    match selected {
+        _RevisionRead::Found(name) { read(name,false) }
+        _RevisionRead::Missing { _RevisionRead::Missing }
+        _RevisionRead::Retry { _RevisionRead::Retry }
     }
 }
 

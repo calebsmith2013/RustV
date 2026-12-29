@@ -4200,7 +4200,7 @@ fn test_git_message_parse() -> result<unit> {
         for unsupported in ["","abc$","\\btest","[0-9","(?i)x","(*SKIP)","a++","a*+","x{9,4}","a\0b"] {
             test.expect(!_message_pattern(unsupported),"unsupported pattern");
         }
-        let resolve = |base| if base==name || base==id { some(raw) } else { none() };
+        let resolve = |base| if base==name || base==id { _RevisionRead::Found(raw) } else { _RevisionRead::Retry };
         let global = _message_revision(":/from: source",resolve,|start,pattern| {
             test.equal(start,none::<bytes>());
             test.equal(pattern,"from: source");
@@ -5231,7 +5231,7 @@ fn test_git_pattern_classes() -> result<unit> {
         test.equal(_message_repeat(b"a{1,20}b",2),some(7));
         let raw = encoding.bytes(suffix);
         let spec = ":/^[0-9]{1,3} "+suffix;
-        test.equal(_message_revision(spec,|base| none(),|start,pattern| {
+        test.equal(_message_revision(spec,|base| _RevisionRead::Retry,|start,pattern| {
             test.equal(start,none::<bytes>());
             test.equal(pattern,"^[0-9]{1,3} "+suffix);
             _RevisionRead::Found(raw)
@@ -6395,7 +6395,7 @@ fn test_git_message_exhaustion() -> result<unit> {
         test.equal(exhausted,_RevisionRead::Missing);
         test.equal(failed,_RevisionRead::Retry);
         let raw = encoding.bytes(text.repeat("a",20));
-        let resolve = |base| some(raw);
+        let resolve = |base| _RevisionRead::Found(raw);
         let search = |start,pattern| {
             if pattern=="child" { return _RevisionRead::Found(raw); }
             if pattern=="failed" { return failed; }
@@ -6407,7 +6407,7 @@ fn test_git_message_exhaustion() -> result<unit> {
         for spec in [":/failed","HEAD^{/child}^{/failed}","HEAD^{/failed}^{/absent}"] {
             test.equal(_message_revision(spec,resolve,search),_RevisionRead::Retry);
         }
-        test.equal(_message_revision("HEAD^{/no}",|base| none(),search),_RevisionRead::Retry);
+        test.equal(_message_revision("HEAD^{/no}",|base| _RevisionRead::Retry,search),_RevisionRead::Retry);
         test.equal(_message_revision(text.repeat("a",4097),resolve,search),_RevisionRead::Retry);
         ok(())
     })
@@ -6549,7 +6549,7 @@ fn test_git_named_message_classes() -> result<unit> {
                 test.expect(_message_pattern(pattern),pattern);
             }
             let expression = "^" + whole + int_text(n);
-            test.equal(_message_revision("HEAD^{/" + expression + "}",|base| some(id),|start,pattern| {
+            test.equal(_message_revision("HEAD^{/" + expression + "}",|base| _RevisionRead::Found(id),|start,pattern| {
                 test.equal(start,some(id));
                 test.equal(pattern,expression);
                 _RevisionRead::Found(id)
@@ -6909,12 +6909,62 @@ fn test_git_at_lookup() -> result<unit> {
         test.equal(spec0,some(id));
         let message = _message_revision("@^{/line}",|base| {
             test.equal(base,"@");
-            some(raw)
+            _RevisionRead::Found(raw)
         },|start,pattern| {
             test.equal((start,pattern),(some(raw),"line"));
             _RevisionRead::Found(raw)
         });
         test.equal(message,_RevisionRead::Found(id));
+        ok(())
+    })
+}
+
+fn test_git_message_base() -> result<unit> {
+    trials(|n| {
+        let stem = "branch-"+int_text(n);
+        let raw = encoding.bytes(text.repeat("s",20));
+        let hit = encoding.bytes(text.repeat("c",20));
+        let id = encoding.hex(hit);
+        let first = _RevisionValue(1,raw,b"start");
+        let last = _RevisionValue(1,hit,b"selected");
+        let root = _RevisionValue(2,last.root,last.root);
+        let read = |name,commit| {
+            if name==stem { return _RevisionRead::Found(first); }
+            if name==id { return _RevisionRead::Found(last); }
+            if name==id+"^{tree}" && !commit { return _RevisionRead::Found(root); }
+            if name=="unknown" { return _RevisionRead::Retry; }
+            _RevisionRead::Missing
+        };
+        let look = |start,pattern| {
+            if pattern=="one" {
+                test.equal(start,some(raw));
+                return _RevisionRead::Found(hit);
+            }
+            if pattern=="two" {
+                test.equal(start,some(hit));
+                return _RevisionRead::Found(hit);
+            }
+            if pattern=="all" {
+                test.equal(start,none::<bytes>());
+                return _RevisionRead::Found(hit);
+            }
+            if pattern=="wait" { return _RevisionRead::Retry; }
+            if pattern=="absent" { return _RevisionRead::Missing; }
+            test.expect(false,"unexpected message search");
+            _RevisionRead::Retry
+        };
+        let found = stem+"^{/one}";
+        test.equal(_message_value(stem,read,look),_RevisionRead::Found(first));
+        for expr in [found,found+"^{/two}",":/all"] {
+            test.equal(_message_value(expr,read,look),_RevisionRead::Found(last));
+        }
+        test.equal(_message_value(found+"^{tree}",read,look),_RevisionRead::Found(root));
+        for expr in ["gone^{/stop}",found+"^{tree}^{/stop}",found+"^9^{/stop}",stem+"^{/absent}"] {
+            test.equal(_message_value(expr,read,look),_RevisionRead::Missing);
+        }
+        for expr in ["unknown^{/stop}",stem+"^{/wait}",found+"^{/wait}"] {
+            test.equal(_message_value(expr,read,look),_RevisionRead::Retry);
+        }
         ok(())
     })
 }

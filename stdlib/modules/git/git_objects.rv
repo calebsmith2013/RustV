@@ -116,26 +116,15 @@ impl Repository {
     // may be a blob, a directory or an object already in this database.
     pub(super) fn revision_root(&self, &Database<'_> odb, &str name, bool commit)
             -> option<result<Arc<[u8]>, text>> {
-        rustv::rv__revision_request(name.to_owned(), commit, |base| self.revision_base(odb, base),
+        rustv::rv__revision_request(name.to_owned(), commit,
+            |base| rustv::rv__message_value(base,
+                |key, required| self.revision_item(odb, &key, required),
+                |start, pattern| self.message_search(odb, start, pattern)
+                    .unwrap_or(rustv::rv__RevisionRead::v_Retry)),
             |tree, i, j| {
                 let object = odb.read_object(Oid::from_bytes(&tree).ok()?).ok()?;
                 object.member(&name.as_bytes()[i as usize..j as usize])
             }, |id| odb.selected_object(id), || self.parsed_root(odb, name, commit))
-    }
-
-    // Resolve message groups before applying any trailing parent or tree steps.
-    fn revision_base(&self, &Database<'_> odb, text name) -> rustv::rv__RevisionRead<rustv::rv__RevisionValue> {
-        use rustv::rv__RevisionRead as Read;
-        match rustv::rv__message_revision(name,
-            |base| match self.revision_item(odb, &base, true) {
-                Read::v_Found(item) => some(item.p_id),
-                _ => none(),
-            },
-            |start, pattern| self.message_search(odb, start, pattern).unwrap_or(Read::v_Retry)) {
-            Read::v_Found(selected) => self.revision_item(odb, &selected, false),
-            Read::v_Missing => Read::v_Missing,
-            Read::v_Retry => Read::v_Retry,
-        }
     }
 
     // Compile once per search. The engine receives raw bytes, since the
