@@ -907,6 +907,9 @@ def exercise(app, work):
     for revision in ("no-branch", "not-here^1", "missing~2:dir", "gone^{tree}:dir",
                      "refs/heads/not-here", "HEAD^47:dir", "HEAD~400:dir"):
         assert read(revision, "plain") == b"-", revision
+    for revision in ("main^{blob}", "HEAD^{tag}", tree + "^{blob}", tree + "^{commit}",
+                     tree + "^{tag}", "release^{blob}:dir", "entries^{commit}:dir"):
+        assert read(revision, "plain") == b"-", revision
     for revision in ("main^2", "HEAD~~", "HEAD^2", "HEAD^{tree}^", "entries^{commit}", "main^{tag}",
                      "nested-release^{}^{tag}", "release^{commit}^{tag}", "release^0^{tag}"):
         assert read(revision, "plain") == b"-", revision

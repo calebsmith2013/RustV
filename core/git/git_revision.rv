@@ -358,7 +358,7 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
                   fn(bytes) -> option<_RevisionValue> peel,
                   mut fn(bytes) -> option<list<bytes>> parents) -> _RevisionRead<_RevisionValue> {
     let some(plan) = _revision_plan(expression) else { return _RevisionRead::Retry; };
-    if (plan.tree || plan.blob) && require_commit { return _RevisionRead::Retry; }
+    if (plan.tree || plan.blob) && require_commit { return _RevisionRead::Missing; }
     let origin = match _revision_base(plan.name,lookup,abbreviated) {
         _RevisionRead::Found(id) { id }
         _RevisionRead::Missing { return _RevisionRead::Missing; }
@@ -366,12 +366,13 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
     };
     let some(initial) = peel(origin) else { return _RevisionRead::Retry; };
     let mut selected = initial;
-    // Only a tag can change the ID during a successful peel. A tag
-    // cycle fails in the object reader, before it can return a tip.
-    if plan.tag && selected.id==origin { return _RevisionRead::Retry; }
-    if (require_commit || plan.commit) && selected.kind!=1 { return _RevisionRead::Retry; }
-    if plan.blob && selected.kind!=3 { return _RevisionRead::Retry; }
-    if plan.tree && selected.kind==3 { return _RevisionRead::Retry; }
+    // Only a tag changes the ID during a successful peel. Once we have
+    // a verified terminal object, incompatible kind requests cannot
+    // succeed through another reader. A failed peel still needs a retry.
+    if plan.tag && selected.id==origin { return _RevisionRead::Missing; }
+    if (require_commit || plan.commit) && selected.kind!=1 { return _RevisionRead::Missing; }
+    if plan.blob && selected.kind!=3 { return _RevisionRead::Missing; }
+    if plan.tree && selected.kind==3 { return _RevisionRead::Missing; }
     let mut id = selected.id;
     for (pos,steps) in plan.parents {
         // A graft can introduce a cycle. Compare with a checkpoint at
