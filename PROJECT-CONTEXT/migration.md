@@ -6,6 +6,15 @@ The development goal is to replace the standard library's external implementatio
 
 After `make build/vendor.toml`, run `python3 tools/stdlib_progress.py`. Use `--json` for each direct dependency's owners and all resolved external versions. The inventory includes optional features and platform dependencies in `stdlib/Cargo.toml` and workspace members. It excludes the compiler tools, separate browser manifests and SDK extension crates outside this workspace. Count the mirror separately with `python3 tools/vendor_sdk.py --prepare`. The initial inventory at `4552597f` had 96 distinct direct external names and 542 external versions in the full graph. A removed direct dependency may remain in a transitive graph. Check every lockfile before removing an archive and follow the [mirror guide](../stdlib/vendor/README.md).
 
+Run `python3 tools/stdlib_progress.py --service-clients --json` to include
+the optional host packages under `stdlib/service_clients` in the migration.
+The default workspace keeps its own `direct` and `resolved` entries.
+`service_clients` uses Cargo's local manifest metadata for direct owners
+and the separate lock for transitive versions. `combined` merges both by
+crate name and version. The five clients share some dependencies with the
+default workspace. Summing the two totals would double count them.
+`python3 tests/sdk/vendor_sources.py` checks the report with an empty cache.
+
 The same tool counts public functions in `use std` modules, excluding
 record constructors, prelude built-ins, engine bindings and SDK packages.
 `tools/docs_api.py` records each declaration it actually exports from

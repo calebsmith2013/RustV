@@ -17,6 +17,7 @@ import vendor_sdk
 import build_portable_sdk
 from package_portable_release import HOSTS
 import sdk_packages
+import stdlib_progress
 import syntax_tables
 
 
@@ -145,6 +146,19 @@ with tempfile.TemporaryDirectory() as td:
     bindings, files = vendor_sdk.prepare(build)
     assert len(bindings) == len(listed)
     assert len(archives) == len(files) - 1
+
+    # The optional clients have a separate lock and no entries in the
+    # default mirror are required to read their inventory.
+    with patch.dict(os.environ, CARGO_HOME=str(build / "client-home")):
+        clients = stdlib_progress.service_inventory()
+    assert clients["direct"].keys() <= clients["resolved"].keys()
+    assert all((ROOT / "stdlib/service_clients" / name / "Cargo.toml").is_file()
+               for owners in clients["direct"].values() for name in owners)
+    first = {"direct": {"a": ["lib"]}, "resolved": {"a": ["1"], "b": ["1"]}}
+    other = {"direct": {"a": ["client"]}, "resolved": {"a": ["1", "2"], "c": ["1"]}}
+    assert stdlib_progress.combined_inventory(first, other) == {
+        "direct": {"a": ["client", "lib"]}, "resolved": {"a": ["1", "2"], "b": ["1"], "c": ["1"]},
+    }
 
     def metadata(workspace, *options):
         return json.loads(subprocess.check_output([

@@ -100,9 +100,11 @@ Windows hosts in [the component run](https://github.com/ktheindifferent/RustV/ac
 Both macOS hosts passed [the rerun](https://github.com/ktheindifferent/RustV/actions/runs/50956141897)
 after the detailed error test accounted for a local socket timing out.
 
-The [RustV migration](migration.md) adds two goals to this release. Replace
-the standard library dependencies individually and move the compiler
-to RustV while retaining the Rust bootstrap. Both are in progress.
+The [RustV migration](migration.md) adds two goals to this release. Both
+are in progress. Goal 23 covers the standard library and the five optional
+[service clients](../stdlib/service_clients/README.md) from PR #64. Track
+shared dependencies once across the two workspaces. Goal 24 moves the
+compiler to RustV while retaining the Rust bootstrap.
 
 The [station project](../docs/station-project.md) combines all three
 demonstrations. `python3 tests/stages/station_project.py` checks a live blocked

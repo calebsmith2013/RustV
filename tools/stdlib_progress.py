@@ -3,6 +3,7 @@
 import argparse
 import json
 import subprocess
+import tomllib
 from collections import defaultdict
 from pathlib import Path
 
@@ -28,6 +29,35 @@ def inventory(graph):
     }
 
 
+def service_inventory():
+    """Read direct owners and locked versions without fetching the optional crates."""
+    workspace = ROOT / "stdlib/service_clients"
+    # Cargo expands target tables, renamed dependencies and workspace settings.
+    # --no-deps leaves the registry alone, including on a fresh offline checkout.
+    graph = json.loads(subprocess.check_output([
+        "cargo", "metadata", "--manifest-path", workspace / "Cargo.toml",
+        "--no-deps", "--all-features", "--format-version=1", "--locked", "--offline",
+    ], cwd=ROOT))
+    report = inventory(graph)
+    with (workspace / "Cargo.lock").open("rb") as stream:
+        locked = tomllib.load(stream)["package"]
+    versions = defaultdict(set)
+    for package in locked:
+        if package.get("source"):
+            versions[package["name"]].add(package["version"])
+    report["resolved"] = {name: sorted(values) for name, values in sorted(versions.items())}
+    return report
+
+
+def combined_inventory(first, second):
+    """Count a shared owner or an identical name and version only once."""
+    def union(a, b):
+        return {name: sorted(set(a.get(name, ())).union(b.get(name, ())))
+                for name in sorted(a.keys() | b.keys())}
+
+    return {key: union(first[key], second[key]) for key in ("direct", "resolved")}
+
+
 def functions():
     """Count explicit source bodies. A RustV body can still call a host operation."""
     rustv = set()
@@ -46,9 +76,18 @@ def functions():
     }
 
 
+def print_inventory(report):
+    for name, owners in report["direct"].items():
+        print(f"{name:30}  {', '.join(owners)}")
+    print(f'{len(report["direct"])} direct external names, '
+          f'{sum(map(len, report["resolved"].values()))} external package versions in the full graph.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument("--service-clients", action="store_true",
+                        help="also report the optional host clients and the union of both workspaces")
     args = parser.parse_args()
     graph = json.loads(subprocess.check_output([
         "cargo", "metadata", "--manifest-path", ROOT / "stdlib/Cargo.toml",
@@ -57,6 +96,9 @@ def main():
     ], cwd=ROOT))
     report = inventory(graph)
     report["functions"] = functions()
+    if args.service_clients:
+        report["service_clients"] = service_inventory()
+        report["combined"] = combined_inventory(report, report["service_clients"])
     if args.json:
         print(json.dumps(report, indent=2))
         return
@@ -69,10 +111,12 @@ def main():
     print(f"{authored} of {total} public std functions ({authored / total:.1%}) have RustV source bodies.")
     print(f"Of {len(groups)} std modules, {complete} define all public functions in RustV and {partial} mix sources.")
     print("Excludes constructors, built-ins, engine bindings and SDK packages. Bodies may call host code.\n")
-    for name, owners in report["direct"].items():
-        print(f"{name:30}  {', '.join(owners)}")
-    print(f'{len(report["direct"])} direct external names, '
-          f'{sum(map(len, report["resolved"].values()))} external package versions in the full graph.')
+    print_inventory(report)
+    if args.service_clients:
+        print("\nOptional service clients")
+        print_inventory(report["service_clients"])
+        print("\nBoth workspaces, counting shared dependencies once")
+        print_inventory(report["combined"])
 
 
 if __name__ == "__main__":
