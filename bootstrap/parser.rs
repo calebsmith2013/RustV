@@ -3443,21 +3443,36 @@ impl Parser {
         let mut body = String::new();
         let output = scope.return_type;
         self.write_block(scope, &mut body, prefix, output, true)?;
-        if std::mem::take(&mut self.spawned) {
-            let ty = result.map_or_else(String::new, |ty| format!(": {ty}"));
-            body = format!("{{ let mut tasks = Vec::new(); let result{ty} = async {body}.await; join_tasks(tasks).await; result }}\n");
+        #[cfg(rv_scanner)]
+        {
+            let shared = if outer && !self.shared_callbacks.is_empty() {
+                std::mem::take(&mut self.shared_callbacks).into_iter().collect()
+            } else {
+                Vec::new()
+            };
+            Ok(syntax::rv_task_body(
+                body, std::mem::take(&mut self.spawned), || result.map(str::to_owned),
+                super::scanner::RvList::new(shared),
+            ))
         }
-        if outer && !self.shared_callbacks.is_empty() {
-            // Allocate once per parameter, outside loops and closures.
-            // Keep the original lifetime. An Arc here is not permission
-            // to store the callback in an escaping value.
-            let mut setup = String::new();
-            for name in std::mem::take(&mut self.shared_callbacks) {
-                setup.push_str(&format!("let p_{name} = std::sync::Arc::new(p_{name}); "));
+        #[cfg(not(rv_scanner))]
+        {
+            if std::mem::take(&mut self.spawned) {
+                let ty = result.map_or_else(String::new, |ty| format!(": {ty}"));
+                body = format!("{{ let mut tasks = Vec::new(); let result{ty} = async {body}.await; join_tasks(tasks).await; result }}\n");
             }
-            body = format!("{{ {setup}{body} }}\n");
+            if outer && !self.shared_callbacks.is_empty() {
+                // Allocate once per parameter, outside loops and closures.
+                // Keep the original lifetime. An Arc here is not permission
+                // to store the callback in an escaping value.
+                let mut setup = String::new();
+                for name in std::mem::take(&mut self.shared_callbacks) {
+                    setup.push_str(&format!("let p_{name} = std::sync::Arc::new(p_{name}); "));
+                }
+                body = format!("{{ {setup}{body} }}\n");
+            }
+            Ok(body)
         }
-        Ok(body)
     }
 
     // A labelled block changes only the destination of ?. It adds no
@@ -3968,12 +3983,20 @@ impl Parser {
                     self.discard()?;
                     return Err(message);
                 }
-                if self.playground.is_some() {
-                    self.discard()?;
-                    return Err("spawn requires the native scheduler".into());
+                #[cfg(rv_scanner)]
+                if let Some((consume, message)) = syntax::rv_spawn_context(self.playground.is_some(), self.synchronous) {
+                    if consume { self.discard()?; }
+                    return Err(message);
                 }
-                if self.synchronous {
-                    return Err("spawn needs the async runtime".into());
+                #[cfg(not(rv_scanner))]
+                {
+                    if self.playground.is_some() {
+                        self.discard()?;
+                        return Err("spawn requires the native scheduler".into());
+                    }
+                    if self.synchronous {
+                        return Err("spawn needs the async runtime".into());
+                    }
                 }
                 self.discard()?;
                 let target = self.name()?;
@@ -4002,14 +4025,18 @@ impl Parser {
                 };
                 let call = self.test_call(pos, &target, call);
                 let call = self.located(first, call);
-                if target.starts_with("::") {
-                    return Err("wrap a Rust call in a RustV function to spawn it".into());
-                }
+                #[cfg(rv_scanner)]
+                let statement = syntax::rv_spawn_statement(target, call)?;
+                #[cfg(not(rv_scanner))]
+                let statement = {
+                    if target.starts_with("::") {
+                        return Err("wrap a Rust call in a RustV function to spawn it".into());
+                    }
+                    format!("{{let child = {call}; tasks.push(schedule(Box::pin(async move {{ child.await; }})));}}\n")
+                };
                 self.spawned = true;
                 self.has_spawn = true;
-                code.push_str(&format!(
-                    "{{let child = {call}; tasks.push(schedule(Box::pin(async move {{ child.await; }})));}}\n"
-                ));
+                code.push_str(&statement);
             }
             v_Branch(_) | v_Loop | v_Evaluate => {
                 let mutation = matches!(form, v_Evaluate) && matches!(self.words.as_slice(),

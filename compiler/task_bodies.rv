@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// The playground reports the spawn keyword. Synchronous builds report
+// the point before the statement is consumed.
+fn spawn_context(bool playground, bool synchronous) -> option<(bool,text)> {
+    if playground { return some((true,"spawn requires the native scheduler")); }
+    if synchronous { return some((false,"spawn needs the async runtime")); }
+    none()
+}
+
+// Evaluate the call before scheduling. Its arguments are evaluated in
+// the caller and only the owned future moves into the task.
+fn spawn_statement(text target, text call) -> result<text> {
+    if utf8.starts_with(target,"::") {
+        return err("wrap a Rust call in a RustV function to spawn it");
+    }
+    ok("{let child = "+call+"; tasks.push(schedule(Box::pin(async move { child.await; })));}\n")
+}
+
+// Each callable joins its own children even on return or propagation.
+// Allocate shared parameters once in the enclosing function. Their
+// original lifetimes still prevent borrowed callbacks from escaping.
+fn task_body(mut text body, bool spawned, fn() -> option<text> output, list<text> shared) -> text {
+    if spawned {
+        let annotation = match output() {
+            some(ty) { ": "+ty }
+            none() { "" }
+        };
+        body=text_join(["{ let mut tasks = Vec::new(); let result",annotation,
+                        " = async ",body,".await; join_tasks(tasks).await; result }\n"],"");
+    }
+    if list_len(shared)==0 { return body; }
+    let mut setup = "{ ";
+    for name in shared {
+        setup+="let p_"+name+" = std::sync::Arc::new(p_"+name+"); ";
+    }
+    setup+body+" }\n"
+}

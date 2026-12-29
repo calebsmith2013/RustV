@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_task_bodies() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let name = "work"+suffix;
+        let expr = name+"(value()?)";
+        for sync in [true,false] {
+            test.equal(spawn_context(true,sync),some((true,"spawn requires the native scheduler")));
+        }
+        test.equal(spawn_context(false,true),some((false,"spawn needs the async runtime")));
+        test.equal(spawn_context(false,false),none());
+        test.equal(spawn_statement("::"+name,expr),
+                   err::<text>("wrap a Rust call in a RustV function to spawn it"));
+        let code = spawn_statement("scope::"+name,expr)?;
+        test.equal(code,"{let child = "+expr+"; tasks.push(schedule(Box::pin(async move { child.await; })));}\n");
+        let nested = "{ if done { return value; } "+code+" next()? }\n";
+        let other = "read"+suffix;
+        for typed in [true,false] {
+            let ty = if typed { some("Result<T, E>") } else { none() };
+            let label = if typed { ": Result<T, E>" } else { "" };
+            let joined = "{ let mut tasks = Vec::new(); let result"+label+" = async "+nested+
+                         ".await; join_tasks(tasks).await; result }\n";
+            test.equal(task_body(nested,true,|| ty,[]),joined);
+            for spawned in [true,false] {
+                let original = if spawned { nested } else { "{ plain }" };
+                let expected = if spawned { joined } else { original };
+                let actual = task_body(original,spawned,|| {
+                    test.expect(spawned,"unneeded result annotation");
+                    ty
+                },[other,name]);
+                test.equal(actual,"{ let p_"+other+" = std::sync::Arc::new(p_"+other+"); let p_"+
+                           name+" = std::sync::Arc::new(p_"+name+"); "+expected+" }\n");
+            }
+            test.equal(task_body(joined,false,|| ty,[]),joined);
+        }
+        ok(())
+    })
+}
