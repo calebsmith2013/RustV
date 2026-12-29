@@ -1187,6 +1187,12 @@ def git_fixture(root):
         '[core]\n\tbare = false\n[remote "origin"]\n\turl = ../history.git\n', encoding="ascii")
     (checkout / "untracked").write_bytes(b"local\n")
 
+    # A trailing escape in an ignore rule requires the provider scan.
+    continued = root.parent / "continued-checkout"
+    shutil.copytree(checkout, continued)
+    (continued / ".git/info").mkdir(exist_ok=True)
+    (continued / ".git/info/exclude").write_bytes(b"absent\\\n")
+
     # A separate pair keeps the single-checkout tests independent.
     # Borrow objects without copying them. A second packed branch with a
     # byte name makes text-only lookups retry through the byte reader.
@@ -1477,6 +1483,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env["RUSTV_CONTRACT_STAGED"] = str(work / "staged-checkout")
             env["RUSTV_CONTRACT_FILTERED"] = str(work / "filtered-checkout")
             env["RUSTV_CONTRACT_LITERAL"] = str(work / "literal-checkout")
+            env["RUSTV_CONTRACT_CONTINUED"] = str(work / "continued-checkout")
             env["RUSTV_CONTRACT_MODULE"] = str(work / "module-checkout")
             env["RUSTV_CONTRACT_CHECKOUT"] = str(work / "dirty-checkout")
             env["RUSTV_CONTRACT_SHARED"] = str(work / "shared-checkout")

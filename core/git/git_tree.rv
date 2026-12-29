@@ -102,10 +102,17 @@ fn blob_size(text oid, fn(bytes) -> result<(int,bool)> header, fn(text) -> text 
     ok(size)
 }
 
-// Index entries include paths deleted in the working tree. Request a
-// status name only for a nonignored untracked file.
-fn working_files(mut set<text> names, fn(int) -> result<option<int>> flags,
+// Prefer the direct checkout scan, including a complete empty result.
+// Ask for status rows only when the checkout reader declines a rule or
+// a path. Preserve tracked names even for deleted files, and decode
+// status names only for nonignored untracked entries.
+fn working_files(mut set<text> names, set<text> links,
+                 fn(set<bytes>,set<bytes>) -> option<list<bytes>> visible,
+                 fn(int) -> result<option<int>> flags,
                  mut fn(int) -> result<option<text>> path) -> result<list<text>> {
+    if let some(paths) = visible(_path_keys(names),_path_keys(links)) {
+        return ok(_working_names(paths));
+    }
     _status_rows(flags,|i,bits| {
         if (bits & 128)!=0 {
             if let some(name) = path(i)? { set_insert(names,name); }
