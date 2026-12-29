@@ -108,18 +108,7 @@ fn write(
         |i| changes[i as usize].0.p_input.clone(),
         |i, budget| {
             let item = &changes[i as usize].0;
-            let params = item.p_values.as_slice();
-            let mut values = Vec::with_capacity(len(params));
-            let left = policy::rv__sql_prepare(
-                item.p_input.p_bindings,
-                item.p_octets,
-                budget,
-                |slot, mut left| {
-                    let arg = binding::parameter(params[slot as usize].clone(), some(&mut left))?;
-                    push(values, arg);
-                    ok(left)
-                },
-            )?;
+            let (values, left) = binding::parameters(item.p_values.as_slice(), item.p_octets, some(budget))?;
             let stmt = binding::statement(db, &item.p_sql, false)?;
             let count = stmt.execute(&values)?;
             ok(policy::rv__SqlUpdate {

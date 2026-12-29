@@ -37,10 +37,10 @@ pub(super) fn statement<'a>(
     ok(item)
 }
 
-// Convert one JSON scalar and charge its size against the optional write budget.
-pub(super) fn parameter(Value value, option<&mut int> budget) -> result<SqlValue, text> {
+// Describe one borrowed JSON scalar without copying a text or collection.
+fn scalar(&Value value) -> Input {
     let text = value.as_str();
-    let input = if value.is_null() {
+    if value.is_null() {
         Input::v_Null
     } else if let some(flag) = value.as_bool() {
         Input::v_Flag(flag)
@@ -54,21 +54,33 @@ pub(super) fn parameter(Value value, option<&mut int> budget) -> result<SqlValue
         Input::v_Wide
     } else {
         Input::v_Composite
-    };
-    let checked = rustv::rv__sql_parameter(
-        input,
-        unwrap_or(budget.as_deref().copied(), 0),
-        is_some(budget),
-    )?;
-    if let some(left) = budget {
-        *left = checked.p_remaining;
     }
-    ok(match checked.p_argument {
-        Argument::v_Null => SqlValue::Null,
-        Argument::v_Utf8 => SqlValue::Text(ok_or(text, "expected text parameter")?.to_owned()),
-        Argument::v_Integer(n) => SqlValue::Integer(n),
-        Argument::v_Real(n) => SqlValue::Real(n),
-    })
+}
+
+// Materialize only approved arguments. The policy supplies each slot in
+// statement order and returns the write budget after all values and SQL.
+pub(super) fn parameters(
+    &[Value] source, int size, option<int> budget,
+) -> result<(list<SqlValue>, int), text> {
+    let mut values = Vec::new();
+    let left = rustv::rv__sql_prepare(
+        len(source) as int, size, budget,
+        |i| scalar(&source[i as usize]),
+        |i, argument| {
+            let value = match argument {
+                Argument::v_Null => SqlValue::Null,
+                Argument::v_Utf8 => {
+                    let s = ok_or(source[i as usize].as_str(), "expected text parameter")?;
+                    SqlValue::Text(s.to_owned())
+                }
+                Argument::v_Integer(n) => SqlValue::Integer(n),
+                Argument::v_Real(n) => SqlValue::Real(n),
+            };
+            push(values, value);
+            ok(())
+        },
+    )?;
+    ok((values, left))
 }
 
 // Translate a database callback into the shared policy for snapshots, schema setup or changes.

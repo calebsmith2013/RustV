@@ -351,13 +351,20 @@ fn _sql_command<T>(text sql, T values, int count, int expected) -> _SqlCommand<T
     _SqlCommand(sql, values, _SqlInput(count,expected), size)
 }
 
-// Bind one scalar at a time so a failure prevents every later conversion.
-// Charge the SQL bytes before the native driver prepares the statement.
-fn _sql_prepare(int count, int size, int budget, mut fn(int,int) -> result<int> bind)
-    -> result<int> {
-    let mut left = budget;
-    for index in 0..count { left = bind(index,left)?; }
-    _sql_charge(left,size)
+// Visit the same scalar slots for snapshots and writes. Inspect a borrowed
+// value and check its cost before asking the driver to copy it. Only a
+// write has an input allowance, with the statement charged last.
+fn _sql_prepare(int count, int size, option<int> budget, mut fn(int) -> _SqlValue inspect,
+                mut fn(int,_SqlArgument) -> result<unit> bind) -> result<int> {
+    let writing = is_some(budget);
+    let mut left = if let some(room) = budget { room } else { 0 };
+    for index in 0..count {
+        let item = _sql_parameter(inspect(index),left,writing)?;
+        bind(index,item.argument)?;
+        left = item.remaining;
+    }
+    if writing { return _sql_charge(left,size); }
+    ok(left)
 }
 
 // Visit one operation at a time under the same write lock. Check its

@@ -859,8 +859,7 @@ and `python3 tests/library/sqlite_snapshot.py build/rustv2`.
 For creation RustV checks the three recovery suffixes, charges the schema
 and passes the balance into the write loop. `_sql_command` records the
 statement's UTF-8 length and retains the original package parameter list.
-`_sql_prepare` converts each value through the driver callback before
-charging the statement text. Validate one operation at a
+`_sql_prepare` drives both snapshot and write bindings. Inspect each borrowed scalar, validate it and charge a write before copying any text. Only writes have an input budget. Charge the SQL last and return a new balance only after every conversion succeeds. Check `test_sqlite_command` and `budget_is_transactional`. Validate one operation at a
 time so a later invalid binding cannot mask an earlier SQLite error. Keep
 signed insert IDs and the cumulative total (including cascades) separate
 from the direct counts. Only commit after receiving the full receipt.

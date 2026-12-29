@@ -5,18 +5,27 @@ use super::*;
 // Charge text by UTF-8 bytes and leave the budget unchanged after refusal.
 #[test]
 fn budget_is_transactional() {
-    let mut room = 9;
     let text_value = Value::from("é".to_owned());
-    let checked_1 = is_ok(binding::parameter(text_value,some(&mut room)));
-    assert!(checked_1);
+    let number = Value::from(17i64);
+    let input = [text_value, number];
+    let (_, room) = binding::parameters(&input[..1],0,some(9)).unwrap();
     assert_eq!(room,7);
-    let checked_2 = is_err(binding::parameter(Value::from(17i64),some(&mut room)));
-    assert!(checked_2);
+    let short = binding::parameters(&input[1..],0,some(room));
+    assert!(short.is_err());
     assert_eq!(room,7);
+    let (args, left) = binding::parameters(&input,3,some(13)).unwrap();
+    assert_eq!(left,0);
+    assert!(matches!(&args[0], rustv_sqlite::Parameter::Text(s) if s=="é"));
+    assert!(matches!(args[1], rustv_sqlite::Parameter::Integer(17)));
+    let full = binding::parameters(&input,4,some(13));
+    assert!(full.is_err());
+    let (args, left) = binding::parameters(&input,4,none()).unwrap();
+    assert_eq!(left,0);
+    assert_eq!(args.len(),2);
     let row = rustv_modules::json::parse_row("{\"n\":18446744073709551615}".to_owned()).unwrap();
     let large = row.get("n").unwrap().clone();
     assert_eq!(large.as_u64(),Some(u64::MAX));
-    let checked_3 = is_err(binding::parameter(large,none()));
+    let checked_3 = is_err(binding::parameters(&[large],0,none()));
     assert!(checked_3);
 }
 

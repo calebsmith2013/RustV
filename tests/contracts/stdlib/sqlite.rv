@@ -391,25 +391,65 @@ fn test_sqlite_command() -> result<unit> {
         test.equal(command.input.bindings,count);
         test.equal(command.input.expected,n);
         let mut visits = 0;
+        let mut copies = 0;
         let budget = count+6;
-        let exact = _sql_prepare(count,command.octets,budget,|i,left| {
+        let exact = _sql_prepare(count,command.octets,some(budget),|i| {
             test.equal(i,visits);
-            test.equal(left,budget-i);
             visits+=1;
-            ok(left-1)
+            _SqlValue::Utf8(1)
+        },|i,arg| {
+            test.equal(i,copies);
+            copies+=1;
+            if let _SqlArgument::Utf8 = arg { return ok(()); }
+            err("expected text")
         });
         test.equal(exact,ok(0));
-        test.equal(visits,count);
-        test.equal(_sql_prepare(0,6,5,|i,left| err("unexpected")),err("SQLite input exceeds byte limit"));
-        let mut visited = 0;
-        let failed = _sql_prepare(3,~0,0,|i,left| {
-            visited+=1;
-            if i==1 { return err("invalid parameter"); }
-            ok(left)
+        test.equal((visits,copies),(count,count));
+        let refuse = |i,arg| err("unexpected binding");
+        let scalar = |i| _SqlValue::Null;
+        let limit = err("SQLite input exceeds byte limit");
+        test.equal(_sql_prepare(0,6,some(5),scalar,refuse),limit);
+        test.equal(_sql_prepare(0,~0,some(~0),scalar,refuse),ok(0));
+        test.equal(_sql_prepare(1,0,some(7),scalar,refuse),limit);
+        test.equal(_sql_prepare(1,0,some(n),|i| _SqlValue::Utf8(~0),refuse),
+                   if n==~0 { err("unexpected binding") } else { limit });
+        // Reads accept the same scalars without charging SQL or text input.
+        let mut flags = list<int>();
+        let snapshot = _sql_prepare(3,~0,none(),|i| {
+            if i==0 { return _SqlValue::Utf8(~0); }
+            _SqlValue::Flag(i==1)
+        },|i,arg| {
+            if let _SqlArgument::Integer(value) = arg {
+                test.equal(value,if i==1 { 1i64 } else { 0i64 });
+                push(flags,i);
+            }
+            ok(())
         });
-        test.equal(visited,2);
-        test.equal(failed,err("invalid parameter"));
-        test.equal(_sql_prepare(0,~0,~0,|i,left| err("unexpected")),ok(0));
+        test.equal(snapshot,ok(0));
+        test.equal(flags,[1,2]);
+        let mut bound = 0;
+        let failed = _sql_prepare(3,~0,some(16),|i| {
+            if i==1 { return _SqlValue::Composite; }
+            _SqlValue::Flag(true)
+        },|i,arg| {
+            bound+=1;
+            ok(())
+        });
+        test.equal(bound,1);
+        test.equal(failed,err("expected a scalar SQL parameter"));
+        let mut seen = list<int>();
+        let driver = _sql_prepare(3,~0,some(16),|i| {
+            push(seen,i);
+            _SqlValue::Integer(1i64)
+        },|i,arg| {
+            if i==1 { return err("invalid parameter"); }
+            ok(())
+        });
+        test.equal(seen,[0,1]);
+        test.equal(driver,err("invalid parameter"));
+        let sql = _sql_prepare(1,2,some(9),scalar,|i,arg| ok(()));
+        test.equal(sql,limit);
+        test.equal(_sql_prepare(1,2,some(11),scalar,|i,arg| ok(())),ok(1));
         ok(())
     })
 }

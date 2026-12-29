@@ -75,10 +75,7 @@ fn query(
     let overhead = policy::rv__sql_layout(names.clone(), max_bytes, |key, room| {
         Value::from(key).compact_len(room)
     });
-    let bindings = parameters
-        .elements()
-        .map(|v| binding::parameter(v, none()))
-        .collect::<result<list<_>, _>>()?;
+    let (bindings, _) = binding::parameters(parameters.as_slice(), len(sql) as int, none())?;
     let mut cursor = statement.query(&bindings)?;
     let mut rows = Vec::new();
     policy::rv__sql_scan(max_rows, max_bytes, |room, remaining| {
