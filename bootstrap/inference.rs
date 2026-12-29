@@ -18,6 +18,7 @@ pub(super) const UNKNOWN: Id = 0;
 // A view keeps its own type even when another view yields the same
 // items. The single internal argument is the element type, including
 // when a generic call produces the view.
+#[cfg(not(rv_scanner))]
 pub(super) const VIEWS: &[(&str, &str)] = &[
     ("bytes.Chunks", "bytes"),
     ("bytes.Windows", "bytes"),
@@ -32,11 +33,23 @@ pub(super) const VIEWS: &[(&str, &str)] = &[
     ("unicode.Graphemes", "text"),
 ];
 
+// Shape restoration borrows these names for the life of the process.
+// Initialize the catalog once without entering the SDK declaration parser.
+#[cfg(rv_scanner)]
+pub(super) fn views() -> &'static [(String, String)] {
+    static VIEWS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    VIEWS.get_or_init(|| super::scanner::rv_type_views().into_vec())
+}
+
 pub(super) fn view_index(name: &str) -> Option<usize> {
     if !name.contains('.') {
         return None;
     }
-    VIEWS.iter().position(|&(view, _)| view == name)
+    #[cfg(rv_scanner)]
+    let index = views().iter().position(|(view, _)| view == name);
+    #[cfg(not(rv_scanner))]
+    let index = VIEWS.iter().position(|&(view, _)| view == name);
+    index
 }
 
 #[cfg(rv_scanner)]

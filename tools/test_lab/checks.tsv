@@ -2614,3 +2614,4 @@ Integrity	compiler.deferred_reads	test_replay_deferred	compiler.replay_deferred	
 Limits	compiler.inference	test_linked_type	compiler.linked_type	Follow borrowed type links with bounded invalid and cyclic lookups.
 Integrity	compiler.type_hints	test_binding_hint	compiler.solved_hint compiler.binding_hint	Hide incomplete bindings while preserving identifiers containing underscores.
 Limits	compiler.type_hints	test_type_rows	compiler.hint_byte compiler.type_rows compiler.type_report	Count source bytes and scalar columns separately in local type reports.
+Integrity	compiler.shapes	test_compiler_shape_scope	compiler.shape_scope compiler.type_views	Preserve view identities and declaration order while resolving imported types.

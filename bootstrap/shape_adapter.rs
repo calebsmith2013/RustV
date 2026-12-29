@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Adapt the declaration parser to the compiler's interned SDK type names.
 //! Never enter the function catalog while its signatures are being read.
-use super::super::{inference::VIEWS, scanner::*};
+use super::super::{inference::views, scanner::*};
 use super::{standard, Imports, Shape};
 
 // Only these names can be synthesized by the RustV parser. The remaining
@@ -67,48 +67,29 @@ struct Scope {
 impl Scope {
     fn new(words: &[String], names: &[&str], imports: Option<&Imports>) -> Self {
         let parameters = names.iter().map(|&name| name.to_owned()).collect();
-        let mut entries = vec![];
-        let mut exports = vec![];
-        for (start, path) in words.windows(3).enumerate() {
-            if path[1] != "." {
-                continue;
-            }
-            let prefix = path[0].strip_prefix("@#").unwrap_or(&path[0]);
-            let owner = match imports {
-                Some(map) => match map.get(prefix) {
-                    Some(module) => module.as_str(),
-                    None => continue,
-                },
-                None => prefix,
-            };
-            let member = path[2].as_str();
-            let export = if let Some(&(name, item)) = VIEWS
-                .iter()
-                .find(|(name, _)| name.split_once('.') == Some((owner, member)))
-            {
-                Export::View(name, item)
-            } else if let Some(entry) = standard::library_type(owner, member) {
-                Export::Record(entry)
-            } else {
-                Export::Other
-            };
-            entries.push(rv_ShapeImport {
-                p_start: start as u64,
-                p_owner: owner.to_owned(),
-                p_view: matches!(export, Export::View(..)),
-                p_declared: matches!(export, Export::Record(_)),
-            });
-            exports.push(export);
-        }
-        Self {
-            words: RvList::new(words.to_vec()),
-            scope: rv_ShapeScope {
-                p_parameters: RvList::new(parameters),
-                p_imports: RvList::new(entries),
-                p_catalog: imports.is_none(),
+        let mut exports = Vec::new();
+        let words = RvList::new(words.to_vec());
+        let scope = rv_shape_scope(
+            words.clone(), RvList::new(parameters), imports.is_none(),
+            |prefix| imports?.get(&prefix).cloned(),
+            |owner, member| {
+                let path = Some((owner.as_str(), member.as_str()));
+                let export = if let Some((name, item)) = views()
+                    .iter()
+                    .find(|(name, _)| name.split_once('.') == path)
+                {
+                    Export::View(name, item)
+                } else if let Some(entry) = standard::library_type(&owner, &member) {
+                    Export::Record(entry)
+                } else {
+                    Export::Other
+                };
+                let kind = (matches!(export, Export::View(..)), matches!(export, Export::Record(_)));
+                exports.push(export);
+                kind
             },
-            exports,
-        }
+        );
+        Self { words, scope, exports }
     }
 }
 

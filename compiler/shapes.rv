@@ -4,8 +4,41 @@ use std text as utf8;
 // Inference reads signatures before the syntax pass has diagnosed them.
 // A missing token must leave an opaque declaration, never a partial type.
 // Only lookups in the current file and the SDK catalog require host data.
-struct ShapeImport(int start, text owner, bool view, bool declared);
-struct ShapeScope(list<text> parameters, list<ShapeImport> imports, bool catalog);
+eq struct ShapeImport(int start, text owner, bool view, bool declared);
+eq struct ShapeScope(list<text> parameters, list<ShapeImport> imports, bool catalog);
+
+// A view has its own iterator identity and one hidden item argument.
+// Keep these in the same order as the bootstrap's iterator tags.
+fn type_views() -> list<(text,text)> {
+    [("bytes.Chunks","bytes"),("bytes.Windows","bytes"),("bytes.Lines","bytes"),
+     ("text.Lines","text"),("text.TrimmedLines","text"),("text.Split","text"),
+     ("text.Words","text"),("text.Codepoints","int"),("text.Lowercase","int"),
+     ("text.Uppercase","int"),("unicode.Graphemes","text")]
+}
+
+// Catalog signatures already name their modules. User declarations need
+// an import, including paths prefixed by the internal binding marker.
+// Export handles stay in the adapter in the same order as these entries.
+fn shape_scope(list<text> words, list<text> parameters, bool catalog,
+               fn(text) -> option<text> lookup, mut fn(text,text) -> (bool,bool) exported) -> ShapeScope {
+    let mut entries = list<ShapeImport>();
+    let count = list_len(words);
+    if count>=3 {
+        for start in 0..count-2 {
+            if words[start+1]!="." { continue; }
+            let token = words[start];
+            let prefix = option_unwrap_or(utf8.strip_prefix(token,"@#"),token);
+            let mut owner = prefix;
+            if !catalog {
+                let some(name) = lookup(prefix) else { continue; };
+                owner=name;
+            }
+            let (view,declared) = exported(owner,words[start+2]);
+            push(entries,ShapeImport(start,owner,view,declared));
+        }
+    }
+    ShapeScope(parameters,entries,catalog)
+}
 
 eq enum TypeShape {
     Opaque,

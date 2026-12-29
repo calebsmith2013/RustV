@@ -143,3 +143,36 @@ fn test_compiler_type_references() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_shape_scope() -> result<unit> {
+    trials(|n| {
+        let alias = "alias"+int_text(n);
+        let parameter = "T"+int_text(n);
+        let lookup = |word| {
+            if word==alias { return some("graph"); }
+            if word=="txt" { return some("text"); }
+            none()
+        };
+        let mut exports = list<text>();
+        let scope = shape_scope(["@#"+alias,".","Graph",",","missing",".","X",",","txt",".","Words",",",alias,".","Bad"],
+                                [parameter],false,lookup,|owner,field| {
+            push(exports,owner+"."+field);
+            (field=="Words",field=="Graph")
+        });
+        test.equal(exports,["graph.Graph","text.Words","graph.Bad"]);
+        test.equal(scope,ShapeScope([parameter],[ShapeImport(0,"graph",false,true),
+            ShapeImport(8,"text",true,false),ShapeImport(12,"graph",false,false)],false));
+        test.equal(shape_scope(["@#text",".","Lines"],[],true,|word| none(),|owner,field| (owner=="text",false)),
+                   ShapeScope([],[ShapeImport(0,"text",true,false)],true));
+        for tail in [list<text>(),[alias],[alias,"."],[alias,",",alias]] {
+            test.equal(shape_scope(tail,[],false,lookup,|a,b| (true,true)),ShapeScope([],[],false));
+        }
+        let views = type_views();
+        test.equal([for entry in views { entry.0 }],
+            ["bytes.Chunks","bytes.Windows","bytes.Lines","text.Lines","text.TrimmedLines","text.Split",
+             "text.Words","text.Codepoints","text.Lowercase","text.Uppercase","unicode.Graphemes"]);
+        test.equal([for entry in views { entry.1 }],
+            ["bytes","bytes","bytes","text","text","text","text","int","int","int","text"]);
+        ok(())
+    })
+}
