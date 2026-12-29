@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Local clones create a new checkout in an isolated, empty directory.
+// Only the requested address and the advertised references cross over.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+// Keep transport URLs and scp-style addresses with the transport. In
+// particular a local directory with the same spelling must not win.
+fn _clone_path(text address) -> bool {
+    address!="" && !text_contains(address,":") && !utf8.has_control(address)
+}
+
+// A conditional include can change between the source and the temporary
+// destination. Defer config stacks that can rewrite the source, choose a
+// different storage format or change the generated remote.
+fn _clone_defaults(list<path> files, fn(path) -> result<option<bytes>> read) -> option<_GitSettings> {
+    let mut entries = map<bytes,option<bytes>>();
+    let mut direct = true;
+    for file in files {
+        let parsed = _config_each(file,|key| { read(key) },|_,_,_| { err("clone include") },
+            |_,_| { false },|key,value| {
+                for prefix in [b"include.",b"includeif.",b"url.",b"remote.",b"branch.",b"extensions.",
+                               b"protocol.",b"clone.",b"transfer.",b"fetch."] {
+                    if buf.starts_with(key,prefix) { direct=false; }
+                }
+                if key==b"init.defaultbranch" || key==b"user.name" || key==b"user.email" {
+                    put(entries,key,value);
+                } else if buf.starts_with(key,b"init.") || (buf.starts_with(key,b"core.") &&
+                           key!=b"core.editor" && key!=b"core.pager" && key!=b"core.excludesfile") {
+                    direct=false;
+                }
+            });
+        if !direct || is_err(parsed) { return none(); }
+    }
+    some(_GitSettings(entries,set<bytes>(),[]))
+}
+
+// The name is used in both a config subsection and a local filename.
+fn _clone_branch(text name) -> bool {
+    _ref_name("refs/heads/"+name) && !utf8.starts_with(name,"-") && name!="HEAD" &&
+        !utf8.starts_with(name,"refs/") && !utf8.contains_any(name,[34,35,59])
+}
+
+// A remote with no advertised objects leaves the new branch unborn.
+// Its name comes from the destination configuration, even when the
+// source points at a differently named unborn branch.
+fn _clone_initial(_GitSettings settings) -> option<text> {
+    let ok(value) = _setting_text(settings,"init.defaultbranch") else { return none(); };
+    let name = option_unwrap_or(value,"master");
+    if _clone_branch(name) { some(name) } else { none() }
+}
+
+// Decline any populated or nonstandard store. In particular, a missing
+// HEAD target alone doesn't rule out tags, other branches or alternates.
+fn _clone_unborn(bytes head, bool packed, fn(text) -> option<list<text>> folders) -> bool {
+    if packed { return false; }
+    let ok(raw) = encoding.text(head) else { return false; };
+    let some(line) = utf8.strip_suffix(raw,"\n") else { return false; };
+    let some(name) = utf8.strip_prefix(line,"ref: refs/heads/") else { return false; };
+    if !_clone_branch(name) { return false; }
+    for top in ["refs","objects"] {
+        let some(names) = folders(top) else { return false; };
+        for item in names {
+            if top=="refs" {
+                if item!="heads" && item!="tags" { return false; }
+            } else if item!="info" && item!="pack" { return false; }
+            let some(children) = folders(top+"/"+item) else { return false; };
+            if list_len(children)!=0 { return false; }
+        }
+    }
+    true
+}
+
+// Escape quotes and backslashes once. Preserve literal spaces and
+// comment characters when the new remote is read back.
+fn _clone_config(text url, text branch) -> bytes {
+    let escaped = text_join(text_split(url,"\\"),"\\\\");
+    let value = text_join(text_split(escaped,"\""),"\\\"");
+    let quote = utf8.contains_any(url,[35,59]) || utf8.ends_with(url," ");
+    let address = if quote { "\""+value+"\"" } else { value };
+    encoding.bytes(text_join(["[core]\n\tbare = false\n\trepositoryformatversion = 0\n",
+        "\tfilemode = true\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = ",address,
+        "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"",branch,
+        "\"]\n\tremote = origin\n\tmerge = refs/heads/",branch,"\n"],""))
+}
+
+enum _CloneEntry { Directory, File(bytes,bool) }
+
+// Generate a fresh repository. Never carry over the source's hooks,
+// configuration, info files, index or working directory changes.
+fn _clone_layout(text url, text branch, mut fn(text,_CloneEntry) -> result<unit> create) -> result<unit> {
+    for dir in ["","hooks","info","objects","objects/info","objects/pack","refs","refs/heads","refs/tags"] {
+        create(dir,_CloneEntry::Directory)?;
+    }
+    let desc = "Unnamed repository; edit this file 'description' to name the repository.\n";
+    let exclude = "# File patterns to ignore; see `git help ignore` for more information.\n# Lines that start with '#' are comments.\n";
+    let hook = text_join(["#!/bin/sh\n#\n# Place appropriately named executable hook scripts into this directory\n",
+        "# to intercept various actions that git takes.  See `git help hooks` for\n# more information.\n"],"");
+    create("description",_CloneEntry::File(encoding.bytes(desc),false))?;
+    create("hooks/README.sample",_CloneEntry::File(encoding.bytes(hook),true))?;
+    create("info/exclude",_CloneEntry::File(encoding.bytes(exclude),false))?;
+    create("config",_CloneEntry::File(_clone_config(url,branch),false))?;
+    create("HEAD",_CloneEntry::File(encoding.bytes("ref: refs/heads/"+branch+"\n"),false))?;
+    create("FETCH_HEAD",_CloneEntry::File(b"",false))
+}

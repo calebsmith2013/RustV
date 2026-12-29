@@ -7825,6 +7825,63 @@ fn test_git_origin_status() -> result<unit> {
     })
 }
 
+fn test_git_local_clone_setup() -> result<unit> {
+    trials(|n| {
+        let name = "topic/"+int_text(n);
+        let file = path("config");
+        let config = encoding.bytes("[filter \"lfs\"]\nrequired=true\n[init]\ndefaultBranch="+name+"\n");
+        let some(settings) = _clone_defaults([file],|_| { ok(some(config)) }) else {
+            return err("failed to read clone defaults");
+        };
+        test.equal(_clone_initial(settings),some(name));
+        test.expect(_clone_branch(name),"valid branch");
+        for bad in ["-option","HEAD",".git","refs/heads/head","a..b","a\"b","x/y.lock"] {
+            test.expect(!_clone_branch(bad),"invalid branch");
+        }
+        for data in [b"[include]\npath=p",b"[url \"x\"]\ninsteadOf=y",b"[core]\neol=crlf",b"[init]\ninvalid="] {
+            test.expect(is_none(_clone_defaults([file],|_| { ok(some(data)) })),"unhandled clone settings");
+        }
+        for remote in ["https://host/path","file:///x","x:y","a\nb",""] {
+            test.expect(!_clone_path(remote),"unexpected local path");
+        }
+        let url = "/tmp/clone #"+int_text(n)+"\\\"x";
+        test.expect(_clone_path(url),"quoted path");
+        let head = b"ref: refs/heads/source\n";
+        test.expect(_clone_unborn(head,false,|key| {
+            if key=="refs" { some(["heads","tags"]) } else if key=="objects" { some(["info","pack"]) }
+            else { some([]) }
+        }),"unborn repository");
+        test.expect(!_clone_unborn(head,true,|_| { some([]) }),"packed refs");
+        test.expect(!_clone_unborn(head,false,|_| { some(["other"]) }),"unknown folder");
+        test.expect(!_clone_unborn(head,false,|_| { some(["heads"]) }),"not empty");
+        test.expect(!_clone_unborn(b"ref: refs/remotes/r\n",false,|_| { some([]) }),"remote target");
+        let mut created = list<text>();
+        let mut files = map<text,bytes>();
+        _clone_layout(url,name,|key,entry| {
+            match entry {
+                _CloneEntry::Directory { push(created,key); }
+                _CloneEntry::File(data,run) {
+                    test.equal(run,key=="hooks/README.sample");
+                    put(files,key,data);
+                }
+            }
+            ok(())
+        })?;
+        test.equal(list_len(created),9);
+        test.equal(map_get(files,"HEAD"),some(encoding.bytes("ref: refs/heads/"+name+"\n")));
+        let body = _clone_config(url,name);
+        test.equal(map_get(files,"config"),some(body));
+        let mut found = map<bytes,option<bytes>>();
+        _config_each(file,|_| { ok(some(body)) },|_,_,_| { err("include") },|_,_| { false },
+            |key,value| { put(found,key,value); })?;
+        test.equal(map_get(found,b"remote.origin.url"),some(some(encoding.bytes(url))));
+        test.equal(map_get(found,encoding.bytes("branch."+name+".merge")),
+            some(some(encoding.bytes("refs/heads/"+name))));
+        test.equal(_clone_layout(url,name,|_,_| { err("exclusive") }),err("exclusive"));
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

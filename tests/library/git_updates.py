@@ -30,6 +30,30 @@ def exercise(app, work):
         git(folder, "commit", "-qm", name)
         return git(folder, "rev-parse", "HEAD")
 
+    # Local clones use the configured initial branch for an unborn
+    # source. Neither its branch name nor its private config is copied.
+    empty = work / "blank #remote"
+    git(work, "init", "-q", "-b", "other", str(empty))
+    git(empty, "config", "clone.privatesetting", "keep-local")
+    (empty / ".git/hooks").mkdir(exist_ok=True)
+    (empty / ".git/hooks/privatescript").write_bytes(b"private")
+    dest = work / "initial clone"
+    defaults = work / ".gitconfig"
+    assert not defaults.exists()
+    defaults.write_text("[init]\n defaultBranch = dev/topic\n", encoding="utf-8")
+    try:
+        subprocess.check_call([app, "clone", empty.name, dest], cwd=work, env=env, timeout=30)
+        assert git(dest, "symbolic-ref", "HEAD") == "refs/heads/dev/topic"
+        assert git(dest, "config", "branch.dev/topic.merge") == "refs/heads/dev/topic"
+        assert git(dest, "config", "branch.dev/topic.remote") == "origin"
+        assert Path(git(dest, "remote", "get-url", "origin")).resolve() == empty.resolve()
+        assert not (dest / ".git/hooks/privatescript").exists()
+        assert "keep-local" not in (dest / ".git/config").read_text(encoding="utf-8")
+        assert not (dest / ".git/index").exists()
+        assert not git(dest, "status", "--porcelain")
+    finally:
+        defaults.unlink()
+
     # Probe config before opening the repository. The installed engine
     # may only support SHA-1. Resolve file includes without opening a repo.
     alternate = work / "repo format"

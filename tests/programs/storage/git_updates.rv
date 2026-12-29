@@ -11,6 +11,7 @@ fn main() -> result<unit> {
         return io.write_line(if git.sha256_checkout(path("."))? { "sha256" } else { "classic" });
     }
     let address = path_text(argv[1])?;
+    if mode == "clone" { return git.clone(address,argv[2]); }
     if mode == "worktrees" {
         for tree in git.worktrees(path("."))? {
             io.write_line(path_text(tree.root)?+"\t"+tree.label+"\t"+option_unwrap_or(tree.branch,""))?;

@@ -128,9 +128,93 @@ extern "C" fn pushed(*const c_char reference, *const c_char status, *mut c_void 
     }) }
 }
 
+// Create entries exclusively within the caller's private staging tree.
+#[cfg(target_os = "linux")]
+fn clone_entry(&Path root, text key, rustv::rv__CloneEntry entry) -> result<(), text> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = root.join(key);
+    match entry {
+        rustv::rv__CloneEntry::v_Directory => std::fs::create_dir(path),
+        rustv::rv__CloneEntry::v_File(data, run) => {
+            let mode = if run { 0o777 } else { 0o666 };
+            std::fs::OpenOptions::new().write(true).create_new(true).mode(mode)
+                .open(path).and_then(|mut file| file.write_all(&data))
+        }
+    }.map_err(|e| e.to_string())
+}
+
+// Git records filesystem capabilities in core.*. Use the provider's
+// setup on mounts that fold case, ignore mode changes or lack symlinks.
+#[cfg(target_os = "linux")]
+fn clone_filesystem(&Path destination) -> std::io::Result<bool> {
+    use std::os::unix::fs::{PermissionsExt,symlink};
+    let probe = destination.join("probe");
+    let link = destination.join("link");
+    let file = std::fs::File::create_new(&probe)?;
+    let tested = (|| {
+        let mut mode = file.metadata()?.permissions();
+        let flipped = mode.mode() ^ 0o100;
+        mode.set_mode(flipped);
+        if file.set_permissions(mode).is_err() || file.metadata()?.permissions().mode() != flipped {
+            return ok(false);
+        }
+        if !destination.join("PROBE").symlink_metadata()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) { return ok(false); }
+        if symlink("probe", &link).is_err() { return ok(false); }
+        std::fs::remove_file(link)?;
+        ok(true)
+    })();
+    std::fs::remove_file(probe)?;
+    tested
+}
+
+// Only an ordinary, same-owner source and an unmodified destination
+// configuration qualify. Remove probes before any provider retry.
+#[cfg(target_os = "linux")]
+fn local_clone(&str address, &Path destination) -> option<result<(), Error>> {
+    if !rustv::rv__clone_path(address.to_owned()) { return none(); }
+    let source = Path::new(address);
+    if !source.symlink_metadata().ok()?.is_dir() { return none(); }
+    let (_, files, _, _) = config_locations(false).ok()?;
+    let defaults = rustv::rv__clone_defaults(files, config_bytes)?;
+    let initial = rustv::rv__clone_initial(defaults)?;
+    let url = if source.is_absolute() { address.to_owned() }
+              else { source.canonicalize().ok()?.to_str()?.to_owned() };
+    if !rustv::rv__clone_path(url.clone()) { return none(); }
+    let repo = Repository::open(source, false).ok()?;
+    repo.original.as_ref()?;
+    let dir = repo.path();
+    let head = worktree_pointer(dir.clone(), "HEAD".into())?;
+    let packed = !dir.join("packed-refs").symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    if !rustv::rv__clone_unborn(head, packed, |key| {
+        let path = dir.join(key);
+        if !path.symlink_metadata().ok()?.is_dir() { return none(); }
+        let mut names = Vec::new();
+        for item in path.read_dir().ok()? {
+            names.push(item.ok()?.file_name().into_string().ok()?);
+        }
+        some(rustv::RvList::new(names))
+    }) { return none(); }
+    repo.check_identity().ok()?;
+    match clone_filesystem(destination) {
+        ok(true) => (),
+        ok(false) => return none(),
+        err(e) => return some(err(Error::new(e.to_string()))),
+    }
+    let dest = destination.join(".git");
+    some(rustv::rv__clone_layout(url, initial, |key, entry| clone_entry(&dest, key, entry))
+         .map_err(Error::new))
+}
+
 // Populate the caller's already isolated staging directory. A clone owns
 // its attempt until the returned repository has been closed.
 pub(super) fn clone_into(&str address, &Path destination, TransportAuth auth, bool public_https) -> result<(), Error> {
+    #[cfg(target_os = "linux")]
+    if !public_https && matches!(&auth, TransportAuth::Agent) {
+        if let some(result) = local_clone(address, destination) { return result; }
+    }
     initialize()?;
     let (source, path) = (string(address)?, path_string(destination)?);
     let attempt = Attempt::new(auth);
