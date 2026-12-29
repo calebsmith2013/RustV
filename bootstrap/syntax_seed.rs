@@ -54,6 +54,33 @@ pub(super) fn statement_end(
     v_Discard(explicit, last, mutation)
 }
 
+// Independent seed for compiler/statement_results.rv.
+pub(super) enum rv_StatementEffect {
+    v_Expect(u64, bool),
+    v_Discard(Option<u64>, Option<u64>),
+}
+
+pub(super) fn rv_finish_statement(
+    form: rv_StatementEnd, mut body: String, expected: u64, lint: bool, mut infer: impl FnMut(bool) -> u64,
+) -> (String, rv_StatementEffect) {
+    use rv_StatementEnd::*;
+    match form {
+        v_Standalone => (body, rv_StatementEffect::v_Expect(infer(true), false)),
+        v_Tail(newline) => {
+            if newline { body.push('\n'); }
+            (body, rv_StatementEffect::v_Expect(expected, true))
+        }
+        v_Discard(explicit, last, mutation) => {
+            let warn = explicit && lint;
+            let tail = last && expected != 0 && expected != infer(true);
+            let ty = (warn || tail).then(|| infer(false));
+            if mutation { body.insert_str(0, "let _ = "); }
+            body.push_str(";\n");
+            (body, rv_StatementEffect::v_Discard(ty.filter(|_| warn), ty.filter(|_| tail)))
+        }
+    }
+}
+
 // Independent seed for compiler/runtime_calls.rv.
 #[derive(Clone, Copy)]
 pub(super) enum rv_RuntimeFamily {

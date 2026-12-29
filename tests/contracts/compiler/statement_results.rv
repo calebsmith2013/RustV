@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_statement_results() -> result<unit> {
+    trials(|n| {
+        let value = "item"+int_text(n);
+        let expr = n%200;
+        let unit = 7;
+        let plain = StatementEffect::Expect(unit,false);
+        test.equal(finish_statement(StatementEnd::Standalone,value,n,true,|u| if u { unit } else { 99 }),(value,plain));
+        for newline in [true,false] {
+            let mut called = false;
+            let tail = finish_statement(StatementEnd::Tail(newline),value,n,false,|u| { called=true; 1 });
+            test.equal(tail,(if newline { value+"\n" } else { value },StatementEffect::Expect(n,true)));
+            test.equal(called,false);
+        }
+        for last in [false,true] {
+            for explicit in [true,false] {
+                for expected in [0,unit,19] {
+                    for lint in [false,true] {
+                        let write = n%2==0;
+                        let kind = StatementEnd::Discard(explicit,last,write);
+                        let mut reads = list<bool>();
+                        let output = finish_statement(kind,value,expected,lint,|u| {
+                            push(reads,u);
+                            if u { unit } else { expr }
+                        });
+                        let warning = if lint && explicit { some(expr) } else { none() };
+                        let hint = if last && expected==19 { some(expr) } else { none() };
+                        let mut wanted = list<bool>();
+                        if last && expected!=0 { push(wanted,true); }
+                        if is_some(warning) || is_some(hint) { push(wanted,false); }
+                        let prefix = if write { "let _ = " } else { "" };
+                        test.equal(reads,wanted);
+                        test.equal(output,(prefix+value+";\n",StatementEffect::Discard(warning,hint)));
+                    }
+                }
+            }
+        }
+        let positions = [(n,0),(3,7),(9,4),(2,9),(3,9)];
+        let discarded = discarded_results(list_len(positions),|i| positions[i],|ty| {
+            test.expect(ty>0,"opaque type queried");
+            if ty==4 { "option" } else { "result" }
+        });
+        test.equal(discarded,[3,2,3]);
+        test.equal(discarded_results(0,|i| (i,n),|ty| "result"),list<int>());
+        let message = "discarded result. Handle the failure, propagate it with `?` or explicitly write `let _ = ...;`";
+        let a = LintWarning(3,"a",value,some(LintEdit(n,n,"a")));
+        let b = LintWarning(3,"b",value,none());
+        let c = LintWarning(3,"unused-result",message,none());
+        let d = LintWarning(2,"unused-result",message,none());
+        test.equal(lint_results([a,b],discarded),[d,a,b,c,c]);
+        test.equal(lint_results([],[]),list<LintWarning>());
+        ok(())
+    })
+}

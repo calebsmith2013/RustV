@@ -74,6 +74,7 @@ pub(super) struct Warning {
 }
 
 impl Warning {
+    #[cfg(not(rv_scanner))]
     fn new(pos: usize, code: &'static str, message: impl Into<String>) -> Self {
         Self {
             pos,
@@ -213,7 +214,7 @@ fn possible_write(doc: &Document, i: usize) -> bool {
 }
 
 #[cfg(not(rv_scanner))]
-pub(super) fn warnings(index: &Index, doc: &Document) -> Vec<Warning> {
+pub(super) fn warnings(index: &Index, doc: &Document, discarded: &[usize]) -> Vec<Warning> {
     let mut issues = Vec::new();
     let mut uses = BTreeMap::<&str, Vec<usize>>::new();
     for (i, name) in doc.names.iter().enumerate() {
@@ -283,12 +284,20 @@ pub(super) fn warnings(index: &Index, doc: &Document) -> Vec<Warning> {
             );
         }
     }
+    for &offset in discarded {
+        if let Some(pos) = doc.token(offset) {
+            // Intention matters. Applying an automatic fix here would
+            // convert an overlooked failure into a deliberate discard.
+            issues.push(Warning::new(pos, "unused-result",
+                "discarded result. Handle the failure, propagate it with `?` or explicitly write `let _ = ...;`"));
+        }
+    }
     issues.sort_by_key(|issue| issue.pos);
     issues
 }
 
 #[cfg(rv_scanner)]
-pub(super) fn warnings(index: &Index, doc: &Document) -> Vec<Warning> {
+pub(super) fn warnings(index: &Index, doc: &Document, discarded: &[usize]) -> Vec<Warning> {
     let definitions = doc.definitions.iter().map(|def| scanner::rv_LintDefinition {
         p_index: def.index as u64,
         p_limit: def.limit as u64,
@@ -312,16 +321,15 @@ pub(super) fn warnings(index: &Index, doc: &Document) -> Vec<Warning> {
         },
         |at| doc.text.as_bytes().get(at as usize).map_or(256, |&b| b as u64),
     );
-    let mut issues = warnings.into_vec().into_iter().map(|issue| Warning {
+    let tokens = discarded.iter().filter_map(|&offset| doc.token(offset).map(|i| i as u64)).collect();
+    scanner::rv_lint_results(warnings, RvList::new(tokens)).into_vec().into_iter().map(|issue| Warning {
         pos: issue.p_pos as usize,
         code: issue.p_code,
         message: issue.p_message,
         edit: issue.p_edit.map(|edit| Edit::new(
             edit.p_first as usize..edit.p_end as usize, edit.p_replacement,
         )),
-    }).collect::<Vec<_>>();
-    issues.sort_by_key(|issue| issue.pos);
-    issues
+    }).collect()
 }
 
 pub(super) fn run(args: &[OsString], fix: bool) -> Result<()> {
@@ -350,16 +358,8 @@ pub(super) fn run(args: &[OsString], fix: bool) -> Result<()> {
     let mut messages = vec![];
     for path in &project.index.owned {
         let doc = &project.index.files[path];
-        let mut issues = warnings(&project.index, doc);
-        for &offset in discarded.get(path).into_iter().flatten() {
-            if let Some(pos) = doc.token(offset) {
-                // Intention matters. Applying an automatic fix here would
-                // convert an overlooked failure into a deliberate discard.
-                issues.push(Warning::new(pos, "unused-result",
-                    "discarded result. Handle the failure, propagate it with `?` or explicitly write `let _ = ...;`"));
-            }
-        }
-        issues.sort_by_key(|issue| issue.pos);
+        let offsets = discarded.get(path).map(Vec::as_slice).unwrap_or_default();
+        let issues = warnings(&project.index, doc, offsets);
         messages.extend(
             issues.iter()
                 .map(|issue| issue.render(path, doc, json)),

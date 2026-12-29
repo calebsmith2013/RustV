@@ -326,7 +326,7 @@ pub(super) fn run(mut project: Project, check_only: bool, dry: bool) -> Result<(
     for path in &project.index.owned {
         let doc = &project.index.files[path];
         let mut edits = vec![];
-        for issue in lint::warnings(&project.index, doc) {
+        for issue in lint::warnings(&project.index, doc, &[]) {
             if let Some(edit) = issue.edit {
                 let (line, column) = doc.lines.human(&doc.text, edit.span.start);
                 let before = &doc.text[edit.span.clone()];

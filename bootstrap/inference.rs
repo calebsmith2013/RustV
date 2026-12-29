@@ -469,6 +469,17 @@ pub(super) struct Issue {
 }
 
 impl Graph {
+    #[cfg(rv_scanner)]
+    pub fn discarded_results(&self, links: &[Id]) -> Vec<usize> {
+        let entries = self.discarded.as_deref().unwrap_or_default();
+        super::scanner::rv_discarded_results(entries.len() as u64, |i| {
+            let (token, id) = entries[i as usize];
+            (token as u64, id)
+        }, |id| self.terms.at(root(links, id)).name.to_string())
+            .into_vec().into_iter().map(|i| i as usize).collect()
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn discarded_results(&self, links: &[Id]) -> Vec<usize> {
         self.discarded.iter().flatten().filter_map(|&(token, id)| {
             (id != UNKNOWN && self.terms.at(root(links, id)).name == "result").then_some(token)

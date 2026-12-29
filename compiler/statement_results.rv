@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Expect ties a value to its surrounding block. Discard retains independent
+// types for a possible lint and a possible final-semicolon diagnostic.
+eq enum StatementEffect {
+    Expect(int,bool),
+    Discard(option<int>,option<int>)
+}
+
+// Query the unit type only when needed. Inferring the expression can add
+// type constraints, so the two diagnostics must share one read.
+fn finish_statement(StatementEnd form, text body, int expected, bool lint,
+                    mut fn(bool) -> int infer) -> (text,StatementEffect) {
+    match form {
+        StatementEnd::Standalone { (body,StatementEffect::Expect(infer(true),false)) }
+        StatementEnd::Tail(newline) {
+            (if newline { body+"\n" } else { body },StatementEffect::Expect(expected,true))
+        }
+        StatementEnd::Discard(explicit,last,mutation) {
+            let warning = explicit && lint;
+            let final_value = last && expected!=0 && expected!=infer(true);
+            let ty = if warning || final_value { infer(false) } else { 0 };
+            let report = if warning { some(ty) } else { none() };
+            let hint = if final_value { some(ty) } else { none() };
+            let prefix = if mutation { "let _ = " } else { "" };
+            (prefix+body+";\n",StatementEffect::Discard(report,hint))
+        }
+    }
+}
+
+// Type variables may still change after parsing a statement. Resolve only
+// collected candidates, after the solver has linked the complete file.
+fn discarded_results(int count, fn(int) -> (int,int) entry, fn(int) -> text resolved) -> list<int> {
+    let mut tokens = list<int>();
+    for i in 0..count {
+        let (token,ty) = entry(i);
+        if ty!=0 && resolved(ty)=="result" { push(tokens,token); }
+    }
+    tokens
+}
+
+// Preserve tie order when a single statement has several findings. Never
+// turn an overlooked failure into an intentional discard automatically.
+fn lint_results(mut list<LintWarning> issues, list<int> discarded) -> list<LintWarning> {
+    for token in discarded {
+        push(issues,LintWarning(token,"unused-result",
+            "discarded result. Handle the failure, propagate it with `?` or explicitly write `let _ = ...;`",none()));
+    }
+    let mut order = [for i in 0..list_len(issues) { (issues[i].pos,i) }];
+    list_sort(order);
+    [for pair in order { issues[pair.1] }]
+}

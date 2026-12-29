@@ -4110,7 +4110,7 @@ impl Parser {
             }
             v_Branch(_) | v_Loop | v_Evaluate => {
                 let evaluated = matches!(form, v_Evaluate);
-                let (value, standalone) = if !evaluated {
+                let (value, end) = if !evaluated {
                     let (branch, can_index) = match form {
                         v_Branch(true) => self.conditional(scope, false)?,
                         v_Branch(false) => (self.match_body(scope)?, true),
@@ -4118,48 +4118,35 @@ impl Parser {
                         _ => unreachable!(),
                     };
                     if syntax::branch_boundary(self.words.all.clone(), self.words.pos, can_index) {
-                        let unit = self.declarations.typing.graph.atom("unit");
-                        self.expect_expression(scope, first, unit);
-                        code.push_str(&branch);
-                        return Ok(());
+                        (branch, syntax::rv_StatementEnd::v_Standalone)
+                    } else {
+                        let end = self.words.pos;
+                        let value = self.finish_expression(scope, first, 0, branch)?;
+                        let pos = self.words.pos;
+                        (value, syntax::statement_end(self.words.all.clone(), first, pos, pos == end, false))
                     }
-                    let end = self.words.pos;
-                    let value = self.finish_expression(scope, first, 0, branch)?;
-                    (value, self.words.pos == end)
                 } else {
-                    (self.expression(scope, 0)?, false)
+                    let value = self.expression(scope, 0)?;
+                    (value, syntax::statement_end(self.words.all.clone(), first, self.words.pos, false, true))
                 };
-                use syntax::rv_StatementEnd::*;
-                match syntax::statement_end(self.words.all.clone(), first, self.words.pos, standalone, evaluated) {
-                    v_Standalone => {
-                        let unit = self.declarations.typing.graph.atom("unit");
-                        self.expect_expression(scope, first, unit);
-                        code.push_str(&value);
+                let lint = self.declarations.typing.graph.discarded.is_some();
+                let (body, effect) = syntax::rv_finish_statement(end, value, scope.tail_type, lint, |unit| {
+                    if unit { self.declarations.typing.graph.atom("unit") }
+                    else { self.expression_type(scope, first) }
+                });
+                match effect {
+                    syntax::rv_StatementEffect::v_Expect(ty, tail) => {
+                        if tail { self.flow.push(FlowOp::v_Tail); }
+                        self.expect_expression(scope, first, ty);
+                        code.push_str(&body);
                         return Ok(());
                     }
-                    v_Tail(newline) => {
-                        self.flow.push(FlowOp::v_Tail);
-                        self.expect_expression(scope, first, scope.tail_type);
-                        code.push_str(&value);
-                        if newline { code.push('\n'); }
-                        return Ok(());
-                    }
-                    v_Discard(explicit, last, mutation) => {
-                        // Type a discarded expression once. This type informs
-                        // diagnostics without constraining the enclosing block.
-                        let warn = explicit && self.declarations.typing.graph.discarded.is_some();
-                        let tail = last && scope.tail_type != 0
-                            && scope.tail_type != self.declarations.typing.graph.atom("unit");
-                        if warn || tail {
-                            let ty = self.expression_type(scope, first);
-                            if warn {
-                                self.declarations.typing.graph.discarded.as_mut().unwrap().push((first, ty));
-                            }
-                            if tail { self.flow.discard(self.words.pos, ty); }
+                    syntax::rv_StatementEffect::v_Discard(warn, hint) => {
+                        if let Some(ty) = warn {
+                            self.declarations.typing.graph.discarded.as_mut().unwrap().push((first, ty));
                         }
-                        if mutation { code.push_str("let _ = "); }
-                        code.push_str(&value);
-                        code.push_str(";\n");
+                        if let Some(ty) = hint { self.flow.discard(self.words.pos, ty); }
+                        code.push_str(&body);
                     }
                 }
             }
