@@ -4879,21 +4879,16 @@ fn test_git_attribute_words() -> result<unit> {
         for bad in [b"p \0",b"p \r"] {
             test.equal(_attribute_words(bad),none::<list<bytes>>());
         }
-        let some(values) = _attribute_values([pattern,b"binary",b"!crlf",b"eol=lf",b"diff"],_attribute_macros()) else {
-            return err("attribute list");
-        };
+        let values = _attribute_values([pattern,b"binary",b"!crlf",b"eol=lf",b"diff"],_attribute_macros());
         test.equal(map_len(values),3);
-        test.equal(map_get(values,b"text"),some(b"-"));
-        test.equal(map_get(values,b"eol"),some(b"lf"));
-        test.equal(map_get(values,b"crlf"),some(b""));
+        test.equal(map_get(values,b"text"),some(_AttributeValue::Disabled));
+        test.equal(map_get(values,b"eol"),some(_AttributeValue::Literal(b"lf")));
+        test.equal(map_get(values,b"crlf"),some(_AttributeValue::Reset));
         for attr in [b"filter=lfs",b"working-tree-encoding=UTF-16"] {
-            let some(selected) = _attribute_values([pattern,attr,b"ident"],_attribute_macros()) else {
-                return err("unregistered filter");
-            };
+            let selected = _attribute_values([pattern,attr,b"ident"],_attribute_macros());
             test.equal(map_len(selected),1);
-            test.equal(map_get(selected,b"ident"),some(b"+"));
+            test.equal(map_get(selected,b"ident"),some(_AttributeValue::Enabled));
         }
-        test.expect(is_none(_attribute_values([pattern,b"text=+"],_attribute_macros())),"reserved value");
         ok(())
     })
 }
@@ -4905,8 +4900,8 @@ fn test_git_attribute_scope() -> result<unit> {
         test.equal(list_len(rules),3);
         let name = encoding.bytes(int_text(n)+".TXT");
         let path = bytes.concat(b"data/",name);
-        let matched = _attribute_scope(map<bytes,bytes>(),rules,path,name,true);
-        test.equal(map_get(matched,b"text"),some(b"+"));
+        let matched = _attribute_scope(map<bytes,_AttributeValue>(),rules,path,name,true);
+        test.equal(map_get(matched,b"text"),some(_AttributeValue::Enabled));
         let sources = [(b"",root),(b"data/",b"*.bin binary\n*.txt !text crlf=input\n")];
         let info = b"data/*.bin !crlf !text eol=lf\n";
         let some(table) = _attribute_table([],sources,[],info,true,|oid| none()) else {
@@ -4919,7 +4914,7 @@ fn test_git_attribute_scope() -> result<unit> {
         test.equal(_attribute_mode(table,b"data/child/x.bin",true).0,none::<bool>());
         test.equal(_attribute_mode(table,b"data/child/x.txt",true).0,some(false));
         test.expect(is_none(_attribute_table([],[(b"A/",b""),(b"a/",b"")],[],b"",true,|k| none())),"alias");
-        for invalid in [b"* binary\0",b"* text=-\n",b"[attr] text\n"] {
+        for invalid in [b"* binary\0",b"[attr] text\n"] {
             test.expect(is_none(_attribute_file(invalid,_attribute_macros(),true)),"attribute fallback");
         }
         ok(())
@@ -5050,10 +5045,8 @@ fn test_git_attribute_definitions() -> result<unit> {
         let some((macros,_)) = _attribute_file(b"[attr]binary text\n",_attribute_macros(),true) else {
             return err("built-in override");
         };
-        let some(values) = _attribute_values([name,b"binary",b"binary=no",b"-binary"],macros) else {
-            return err("macro expansion");
-        };
-        test.equal(map_get(values,b"text"),some(b"+"));
+        let values = _attribute_values([name,b"binary",b"binary=no",b"-binary"],macros);
+        test.equal(map_get(values,b"text"),some(_AttributeValue::Enabled));
         test.equal(map_len(values),1);
         ok(())
     })
@@ -6213,6 +6206,34 @@ fn test_git_file_query() -> result<unit> {
             test.equal(i,1);
             ok(some("new"))
         })?,["new",name]);
+        ok(())
+    })
+}
+
+fn test_git_attribute_literals() -> result<unit> {
+    trials(|n| {
+        let name = encoding.bytes("file"+int_text(n));
+        for sign in [b"+",b"-"] {
+            let literal = some(_AttributeValue::Literal(sign));
+            let textflag = bytes.concat(b"text=",sign);
+            let idflag = bytes.concat(b"ident=",sign);
+            let macroflag = bytes.concat(b"binary=",sign);
+            let rules = _attribute_values([name,b"-text",textflag,b"ident",idflag,macroflag],_attribute_macros());
+            test.equal(map_get(rules,b"text"),literal);
+            test.equal(map_get(rules,b"ident"),literal);
+            test.equal(map_len(rules),2);
+            test.equal(_line_mode(rules,none()),none::<bool>());
+            test.equal(_line_mode(rules,some(true)),some(true));
+            let line = bytes.concat(bytes.concat(b"* crlf=input ",textflag),bytes.concat(b" ",idflag));
+            let some(table) = _attribute_table([],[(b"",b"* ident -text\n")],[],line,false,|oid| none()) else {
+                return err("attribute sign");
+            };
+            test.equal(_attribute_mode(table,name,false),(some(false),false));
+        }
+        let flags = _attribute_values([name,b"text=",b"-crlf=",b"!ident="],_attribute_macros());
+        test.equal(map_get(flags,b"text"),some(_AttributeValue::Enabled));
+        test.equal(map_get(flags,b"crlf"),some(_AttributeValue::Disabled));
+        test.equal(map_get(flags,b"ident"),some(_AttributeValue::Reset));
         ok(())
     })
 }

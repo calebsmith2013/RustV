@@ -1239,9 +1239,9 @@ def git_fixture(root):
     image += stat + merged + b"\0\x01\x03z\0"
     (staged / ".git/index").write_bytes(image + hashlib.sha1(image, usedforsecurity=False).digest())
 
-    # An unregistered filter leaves the direct scan intact. A literal "+"
-    # could be confused with the set bit by the RustV attribute map and
-    # forces the same conflict through the provider instead.
+    # Neither an unregistered filter nor a literal attribute sign
+    # needs a native scan. A trailing escape in an ignore rule still
+    # exercises the provider with the same unmerged index.
     filtered = root.parent / "filtered-checkout"
     shutil.copytree(staged, filtered)
     (filtered / ".git/info").mkdir(exist_ok=True)
@@ -1249,6 +1249,7 @@ def git_fixture(root):
     literal = root.parent / "literal-checkout"
     shutil.copytree(filtered, literal)
     (literal / ".git/info/attributes").write_bytes(b"z text=+\n")
+    (filtered / ".git/info/exclude").write_bytes(b"absent\\\n")
 
     # Keep the nested checkout on the exact gitlink commit. Its untracked
     # file is the only change visible to the outer repository.

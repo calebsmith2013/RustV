@@ -594,6 +594,13 @@ def exercise(app, work):
     attrs.write_bytes(b"* -text\n!edit text filter=lfs working-tree-encoding=UTF-16\n")
     flagged_status(b" M .gitattributes\0 M edit\0")
 
+    # Literal signs neither set text nor disable the legacy crlf rule.
+    for sign in (b"+", b"-"):
+        attrs.write_bytes(b"edit text=" + sign + b"\n")
+        flagged_status(b" M .gitattributes\0 M edit\0")
+        attrs.write_bytes(b"edit text=" + sign + b" crlf=input\n")
+        flagged_status(b" M .gitattributes\0")
+
     # Collapse the first expanded ID before line cleaning. Split the
     # marker at the read boundary and override the attribute in info.
     attrs.write_bytes(b"edit ident text\n")
@@ -611,6 +618,9 @@ def exercise(app, work):
     (status_dir / "edit").write_bytes(expanded)
     info.write_bytes(b"edit -ident\n")
     flagged_status(b" M edit\0")
+    for sign in (b"+", b"-"):
+        info.write_bytes(b"edit ident=" + sign + b"\n")
+        flagged_status(b" M edit\0")
     info.unlink()
 
     # Use checkout spelling for reads but the staged spelling in output.

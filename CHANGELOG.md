@@ -527,7 +527,7 @@
 - The [standalone SDK](docs/toolchain.md) now checks RustV libraries without a `main` function. This also lets the language server verify project-wide renames using the installed SDK. Test Lab checks standalone source eligibility both with and without an entry point.
 - Synchronous type errors now highlight the qualified member, including through an alias. `encoding.Sha1` and `encoding.Sha256` report the synchronous restriction even without an unrelated import.
 - Git, HTTP and time [contract suites](docs/contract-tests.md) can run together again. The Git history and HTTP header decoders now have distinct private names.
-- Git [contract tests](docs/contract-tests.md) now cover shared object stores, included configuration files, byte-valued branch names, local changes in a nested checkout and matching conflict reports for unregistered filters and literal attribute values.
+- Git [contract tests](docs/contract-tests.md) now cover shared object stores, included configuration files, byte-valued branch names, local changes in a nested checkout and matching conflict reports for unregistered filters and literal attribute values. Git status now reads literal `+` and `-` attribute values directly in RustV, keeping them distinct from conversion flags.
 - The [standalone symbol scan](tests/stages/symbols.py) builds with the shared generic parameter checks on all three compiler stages.
 
 - The [standalone Lantern and developer SDKs](docs/toolchain.md#combine-lantern-and-the-linux-developer-sdk) build again after the native translator switched to token offsets. The project importer recognizes top-level `use native` and `export fn` declarations across comments and Unicode text.
