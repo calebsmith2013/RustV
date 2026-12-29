@@ -6309,8 +6309,8 @@ fn test_git_revision_absence() -> result<unit> {
         let find = |root,i,j| none::<(bytes,bool)>();
         test.equal(_revision_base(name,absent,short),_RevisionRead::Missing);
         test.equal(_revision_base("fabc",absent,short),_RevisionRead::Retry);
-        test.equal(_revision_base("bad//branch",absent,short),_RevisionRead::Retry);
-        test.equal(_revision_base("ref-gabc",absent,short),_RevisionRead::Retry);
+        test.equal(_revision_base("bad//branch",absent,short),_RevisionRead::Missing);
+        test.equal(_revision_base("ref-gabc",absent,short),_RevisionRead::Missing);
         for spec in [name,name+"^2","refs/heads/"+name,name+"~99",name+"^{tree}"] {
             let resolve = |base| _revision_root(base,false,true,|id| false,absent,short,peel,empty);
             test.equal(resolve(spec),_RevisionRead::Missing);
@@ -7055,8 +7055,8 @@ fn test_git_exact_names() -> result<unit> {
         let missing = |id| id==raw;
         let parents = |id| some([b"tip"]);
         let peel = |id| if id==b"tip" { some(other) } else { none() };
-        test.equal(_revision_named(name,lookup),ok(some(b"tip")));
-        test.equal(_revision_named(name,|key| err("read")),err("read"));
+        test.equal(_revision_named(_revision_refs(name),lookup),ok(some(b"tip")));
+        test.equal(_revision_named(_revision_refs(name),|key| err("read")),err("read"));
         test.equal(_revision_root(name,false,true,missing,lookup,no_short,
                                    |id| some(direct),parents),_RevisionRead::Found(direct));
         test.equal(_revision_root(name+"^0",true,true,missing,lookup,no_short,peel,parents),found);
@@ -7389,6 +7389,32 @@ fn test_git_status_dispatch() -> result<unit> {
             test.equal(_worktree_status(cfg,|a,b| none(),fallback)?.branch,"fallback");
             test.expect(is_err(_worktree_status(cfg,|a,b| none(),|flag| err("closed"))),"provider failure");
         }
+        ok(())
+    })
+}
+
+fn test_git_revision_candidates() -> result<unit> {
+    trials(|n| {
+        let topic = "topic"+int_text(n);
+        let suffix = "-4-g"+text.repeat("1c",20)[..4+n%37];
+        let rejected = |key| { test.expect(false,"unexpected lookup "+key); ok(none::<bytes>()) };
+        let short = |dir,low,high| _RevisionRead::Found(b"prefix");
+        for prefix in ["/","./","refs//","bad.lock/","bad?/","bad[","*","a..b/","bad /"] {
+            let name = prefix+topic;
+            test.equal(_revision_refs(name),list<text>());
+            test.equal(_revision_base(name,rejected,short),_RevisionRead::Missing);
+            test.equal(_revision_base(name+suffix,rejected,short),_RevisionRead::Missing);
+            test.equal(_selector_branch(name,|key| err("lookup")),ok(none::<(text,_RefTarget)>()));
+        }
+        let remote = "refs/remotes/"+topic+"./HEAD";
+        test.equal(_revision_refs(topic+"."),[remote]);
+        test.equal(_revision_base(topic+".",|key| {
+            test.equal(key,remote);
+            ok(some(b"remote"))
+        },short),_RevisionRead::Found(b"remote"));
+        test.equal(_revision_base(topic+"-git",|key| ok(none()),short),_RevisionRead::Missing);
+        test.equal(_revision_base(topic+"-git",|key| err("read"),short),_RevisionRead::Retry);
+        test.equal(_revision_base(topic+"-git",|key| ok(some(b"tip")),short),_RevisionRead::Found(b"tip"));
         ok(())
     })
 }

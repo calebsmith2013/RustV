@@ -133,8 +133,14 @@ fn _abbreviated_id(text dir, bytes low, bytes high, int stores,
 // Try a possible top-level reference before expanding a shorthand.
 // An ordinary branch name cannot denote a file alongside HEAD.
 fn _revision_refs(text name) -> list<text> {
-    let expanded = ["refs/"+name,"refs/tags/"+name,"refs/heads/"+name,
-                    "refs/remotes/"+name,"refs/remotes/"+name+"/HEAD"];
+    // Shorthand resolution validates each candidate before opening a
+    // ref. Unlike a live ref lookup it cannot collapse empty components.
+    // A final dot is valid inside the remote name, before "/HEAD".
+    let remote = "refs/remotes/"+name;
+    let head = remote+"/HEAD";
+    if !_refspec_name(encoding.bytes(head),false) { return list<text>(); }
+    if utf8.ends_with(name,".") { return [head]; }
+    let expanded = ["refs/"+name,"refs/tags/"+name,"refs/heads/"+name,remote,head];
     // A leading @ segment is normalized in the first lookup only.
     // If HEAD is unborn the remaining candidates still contain @.
     if name=="@" { return ["HEAD",..expanded]; }
@@ -357,8 +363,8 @@ eq enum _RevisionRead<T> { Found(T), Missing, Retry }
 
 // Try each spelling in namespace order. Stop at the first inaccessible
 // reference because a later candidate could shadow it.
-fn _revision_named(text name, mut fn(text) -> result<option<bytes>> lookup) -> result<option<bytes>> {
-    for key in _revision_refs(name) {
+fn _revision_named(list<text> keys, mut fn(text) -> result<option<bytes>> lookup) -> result<option<bytes>> {
+    for key in keys {
         if let some(id) = lookup(key)? { return ok(some(id)); }
     }
     ok(none())
@@ -370,7 +376,9 @@ fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
     if utf8.byte_len(name)==40 {
         if let ok(id) = encoding.unhex(name) { return _RevisionRead::Found(id); }
     }
-    let ok(named) = _revision_named(name,|key| lookup(key)) else { return _RevisionRead::Retry; };
+    let keys = _revision_refs(name);
+    if list_len(keys)==0 { return _RevisionRead::Missing; }
+    let ok(named) = _revision_named(keys,|key| lookup(key)) else { return _RevisionRead::Retry; };
     if let some(id) = named { return _RevisionRead::Found(id); }
     let suffix = option_unwrap_or(_described_id(name),name);
     if utf8.byte_len(suffix)==40 {
@@ -379,9 +387,6 @@ fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
     if let some((dir,low,high)) = _revision_range(suffix) {
         return abbreviated(dir,low,high);
     }
-    // A name may still be a describe suffix outside the direct grammar,
-    // or need the provider's ref normalization.
-    if text_contains(name,"-g") || !_ref_name("refs/heads/"+name) { return _RevisionRead::Retry; }
     _RevisionRead::Missing
 }
 
@@ -418,7 +423,7 @@ fn _revision_root(text expression, bool require_commit, bool literal, fn(bytes) 
         if !absent(origin) { return _RevisionRead::Retry; }
         // Reflog targets and describe suffixes are already IDs.
         if !literal || !exact { return _RevisionRead::Missing; }
-        let ok(named) = _revision_named(plan.name,lookup) else { return _RevisionRead::Retry; };
+        let ok(named) = _revision_named(_revision_refs(plan.name),lookup) else { return _RevisionRead::Retry; };
         let some(target) = named else { return _RevisionRead::Missing; };
         let some(object) = peel(target) else { return _RevisionRead::Retry; };
         origin=target;

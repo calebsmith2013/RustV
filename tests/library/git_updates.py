@@ -1048,6 +1048,24 @@ def exercise(app, work):
     assert read("v1-1-g" + tip.upper(), "dir/é 7") == b"=plain"
     assert read("v1-1-g" + tip[:11] + ":dir", "é 7") == b"=plain"
     git(objects, "branch", described, seed)
+    # Shorthand lookup must not repair broken components or read the
+    # suffix of an invalid describe name as a separate object.
+    git(objects, "branch", "topic/child", tip)
+    git(objects, "update-ref", "refs/remotes/test./HEAD", tip)
+    def checked_names():
+        assert read("topic/child", "dir/é 7") == b"=plain"
+        assert read("test.", "dir/é 7") == b"=plain"
+        for invalid in ("/topic/child", "topic//child", "refs//heads/topic/child",
+                        "test./", "topic//child^0", "topic//child@{0}",
+                        "bad//tag-1-g" + tip, ".bad-3-g" + tip[:9], "bad*-1-g" + tip):
+            assert read(invalid, "dir/é 7") == b"-", invalid
+    try:
+        checked_names()
+        git(objects, "pack-refs", "--all")
+        checked_names()
+    finally:
+        git(objects, "update-ref", "-d", "refs/heads/topic/child")
+        git(objects, "update-ref", "-d", "refs/remotes/test./HEAD")
     assert read(described, "dir/é 7") == b"-"
     git(objects, "pack-refs", "--all")
     # A loose tag directory has the same short spelling as a branch.

@@ -525,6 +525,7 @@
 
 ### Fixed
 
+- Git revision lookup rejects empty components such as `topic//child` even when the corrected branch exists. A malformed describe label can no longer select a valid object by suffix.
 - The embedded `rustv api diff` tool builds again in installed SDKs. API comparisons and project upgrades use the compiler’s bound rules without loading its spelling diagnostics.
 - The first [live task snapshot](docs/toolchain.md) now appears with complete JSON, including on filesystems that support exclusive renames but lack hard links. A competing creator still keeps its file.
 - Git status honors the index case setting when a staged rename and a file type change have the same display path. Untracked paths can now be included directly in these RustV reports.
