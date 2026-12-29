@@ -2,7 +2,7 @@
 # An opt-in workspace keeps external protocol clients out of the offline core.
 [workspace]
 resolver = "2"
-members = ["directory_auth", "jwt_hs256", "mail_smtp", "password_bcrypt", "saml_sp"]
+members = ["directory_auth", "mail_smtp", "password_bcrypt", "saml_sp"]
 
 [profile.dev]
 debug = 0

@@ -39,6 +39,14 @@ def service_inventory():
         "--no-deps", "--all-features", "--format-version=1", "--locked", "--offline",
     ], cwd=ROOT))
     report = inventory(graph)
+    # Pure RustV packages no longer appear in the Cargo member list.
+    report["functions"] = {}
+    for path in sorted(workspace.glob("*/lib.rv")):
+        name = path.parent.name
+        source, entries = docs_api.service_exports(path)
+        group = {"rustv": [], "other": []}
+        group[source] = sorted(f"{name}.{fn}" for fn, *_ in entries)
+        report["functions"][name] = group
     with (workspace / "Cargo.lock").open("rb") as stream:
         locked = tomllib.load(stream)["package"]
     versions = defaultdict(set)
@@ -114,6 +122,10 @@ def main():
     print_inventory(report)
     if args.service_clients:
         print("\nOptional service clients")
+        for package, group in report["service_clients"]["functions"].items():
+            count = len(group["rustv"])
+            total = count + len(group["other"])
+            print(f"{package:30}  {count}/{total} RustV function bodies")
         print_inventory(report["service_clients"])
         print("\nBoth workspaces, counting shared dependencies once")
         print_inventory(report["combined"])

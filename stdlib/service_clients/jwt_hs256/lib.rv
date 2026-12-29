@@ -1,32 +1,87 @@
-use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// Applications own their claims and authorization policies.
-use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
-use serde_json::Value;
+// Compact HS256 signatures. Applications own their issuer and subject policies.
+use std crypto;
+use std encoding;
+use std json;
+use std text as utf8;
+use std time;
 
-fn check(&Value object) -> result<(), text> {
-    let deadline = object.get("exp").and_then(Value::as_u64).ok_or("Missing JWT expiry")?;
-    if deadline <= jsonwebtoken::get_current_timestamp() {
-        return err("Expired token".into());
+json struct _Header(text alg, option<text> typ, option<text> kid);
+json struct _Window(int exp, option<int> nbf);
+
+// Change the alphabet only after base64 has encoded the complete octets.
+fn _segment(bytes data) -> text {
+    let base = encoding.base64(data);
+    text_replace(text_replace(text_replace(base, "=", ""), "+", "-"), "/", "_")
+}
+
+// Re-encoding checks the unpadded alphabet and the unused bits of the last digit.
+fn _decode(text part) -> result<bytes> {
+    let tail = utf8.byte_len(part) % 4;
+    if part == "" || tail == 1 { return err("Invalid token"); }
+    let base = text_replace(text_replace(part, "-", "+"), "_", "/");
+    let padding = if tail == 0 { "" } else { utf8.repeat("=", 4 - tail) };
+    let ok(data) = encoding.decode64(base + padding) else { return err("Invalid token"); };
+    if _segment(data) != part { return err("Invalid token"); }
+    ok(data)
+}
+
+// Use whole seconds and no clock tolerance. An expiry equal to now has passed.
+fn _now() -> result<int> {
+    let ok(ms) = time.unix_ms() else { return err("Clock unavailable"); };
+    ok(ms / 1000)
+}
+
+// Keep the emitted claims compact. The checked expiry must be the one in the token.
+fn sign(text claims, text secret) -> result<text> {
+    if utf8.byte_len(secret) < 32 { return err("Invalid signing key"); }
+    let ok(payload) = json.parse(claims) else { return err("Invalid JWT claims"); };
+    let some(exp) = json.get(payload, "exp") else { return err("Missing JWT expiry"); };
+    let some(deadline) = json.int(exp) else { return err("Missing JWT expiry"); };
+    if deadline <= _now()? { return err("Expired token"); }
+    let header = _segment(b"{\"typ\":\"JWT\",\"alg\":\"HS256\"}");
+    let message = header + "." + _segment(encoding.bytes(json.encode(payload)));
+    let tag = crypto.hmac_sha256(encoding.bytes(secret), encoding.bytes(message));
+    ok(message + "." + _segment(tag))
+}
+
+// Require a single HS256 algorithm. This package implements no critical extensions.
+fn _header(text part) -> result<unit> {
+    let ok(raw) = encoding.text(_decode(part)?) else { return err("Invalid token"); };
+    let ok(header) = json.decode::<_Header>(raw) else { return err("Invalid token"); };
+    let ok(fields) = json.parse(raw) else { return err("Invalid token"); };
+    if is_none(json.keys(fields)) || header.alg != "HS256" ||
+            is_some(json.get(fields, "crit")) || is_some(json.get(fields, "b64")) {
+        return err("Invalid token");
     }
     ok(())
 }
 
-pub fn sign(text claims, text secret) -> result<text, text> {
-    if len(secret) < 32 { return err("Invalid signing key".into()); }
-    let payload: Value = serde_json::from_str(&claims).map_err(|_| "Invalid JWT claims")?;
-    check(&payload)?;
-    let key = EncodingKey::from_secret(secret.as_bytes()).map_err(|_| "Invalid signing key")?;
-    encode(&Header::new(Algorithm::HS256), &payload, &key).map_err(|_| "JWT creation failed".into())
+// Decode the time fields as a record first so duplicate names are rejected.
+fn _claims(text part) -> result<text> {
+    let ok(raw) = encoding.text(_decode(part)?) else { return err("Invalid token"); };
+    let ok(window) = json.decode::<_Window>(raw) else { return err("Invalid token"); };
+    let ok(payload) = json.parse(raw) else { return err("Invalid token"); };
+    let now = _now()?;
+    if is_none(json.keys(payload)) || is_some(json.get(payload, "aud")) ||
+            (is_some(json.get(payload, "nbf")) && is_none(window.nbf)) ||
+            option_unwrap_or(window.nbf, 0) > now || window.exp < now {
+        return err("Invalid token");
+    }
+    if window.exp == now { return err("Expired token"); }
+    ok(json.encode(payload))
 }
 
-pub fn verify(text token, text secret) -> result<text, text> {
-    if len(secret) < 32 { return err("Invalid signing key".into()); }
-    let mut validation = Validation::new(Algorithm::HS256);
-    validation.leeway = 0;
-    validation.validate_nbf = true;
-    let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|_| "Invalid signing key")?;
-    let data = decode::<Value>(&token, &key, &validation).map_err(|_| "Invalid token")?;
-    check(&data.claims)?;
-    ok(data.claims.to_string())
+// Verify the original signed bytes using the SDK tag comparison before reading claims.
+fn verify(text token, text secret) -> result<text> {
+    if utf8.byte_len(secret) < 32 { return err("Invalid signing key"); }
+    let some(first) = utf8.find(token, ".") else { return err("Invalid token"); };
+    let some(last) = utf8.rfind(token, ".") else { return err("Invalid token"); };
+    if first == last || utf8.byte_len(token) - last != 44 { return err("Invalid token"); }
+    let tag = _decode(token[last+1..])?;
+    if !crypto.verify_hmac_sha256(encoding.bytes(secret), encoding.bytes(token[..last]), tag) {
+        return err("Invalid token");
+    }
+    _header(token[..first])?;
+    _claims(token[first+1..last])
 }

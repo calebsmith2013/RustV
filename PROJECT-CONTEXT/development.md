@@ -101,9 +101,11 @@ Both macOS hosts passed [the rerun](https://github.com/ktheindifferent/RustV/act
 after the detailed error test accounted for a local socket timing out.
 
 The [RustV migration](migration.md) adds two goals to this release. Both
-are in progress. Goal 23 covers the standard library and the five optional
-[service clients](../stdlib/service_clients/README.md) from PR #64. Track
-shared dependencies once across the two workspaces. Goal 24 moves the
+are in progress. Goal 23 includes the 16 new RustV modules and four
+extensions from [PR #63](library.md#portable-modules-added-for-010) and
+the five optional [service clients](../stdlib/service_clients/README.md)
+from PR #64. The portable modules and the JWT client use RustV. Track
+shared dependencies once across both workspaces. Goal 24 moves the
 compiler to RustV while retaining the Rust bootstrap.
 
 The [station project](../docs/station-project.md) combines all three

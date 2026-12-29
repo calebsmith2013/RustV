@@ -631,6 +631,13 @@ NATIVE_INTERFACES = {
 }
 
 
+def service_exports(path):
+    """Return the source kind and public signatures for one optional host package."""
+    if (path.parent / "Cargo.toml").is_file():
+        return "other", rust_exports(path.read_text(), prefix="", top_level=True, native=True)
+    return "rustv", rustv_exports(path)
+
+
 def collect(*, records=None, rustv_functions=None, service_clients=False):
     """Collect signatures, optionally recording fields and std functions defined in RustV."""
     index = {}
@@ -689,7 +696,8 @@ def collect(*, records=None, rustv_functions=None, service_clients=False):
         # Opt-in host packages have compiler signatures even in a clean
         # checkout. Keep them out of the bundled SDK and playground.
         for path in sorted((ROOT / "stdlib/service_clients").glob("*/lib.rv")):
-            add(path.parent.name, rust_exports(path.read_text(), prefix="", top_level=True, native=True), "sdk")
+            _, entries = service_exports(path)
+            add(path.parent.name, entries, "sdk")
 
     for group in SDK_PACKAGES:
         folder = ROOT / "stdlib/packages" / group

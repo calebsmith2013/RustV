@@ -9,10 +9,13 @@ import subprocess
 import tempfile
 import tomllib
 
+from docs_api import rustv_exports
+
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 SOURCE = ROOT / "stdlib/service_clients"
-CLIENTS = tomllib.loads((SOURCE / "Cargo.toml").read_text())["workspace"]["members"]
+NATIVE = tomllib.loads((SOURCE / "Cargo.toml").read_text())["workspace"]["members"]
+CLIENTS = sorted(path.parent.name for path in SOURCE.glob("*/lib.rv"))
 SDK = BUILD / "clients-sdk"
 
 
@@ -22,8 +25,49 @@ def lower(source, output):
         output.write_bytes(code)
 
 
+def rustv_package(source, target):
+    """Give ordinary RustV functions the same blocking SDK entry points as host packages."""
+    name = source.parent.name
+    target.mkdir(parents=True, exist_ok=True)
+    module = target / f"{name}_module.rs"
+    subprocess.run([BUILD / "rustv1", "emit-module", source, "-o", module], check=True)
+    # All service calls take scalar arguments and return a text error.
+    # Generate only the ABI here. Preserve the names in the public catalog.
+    types = {"int": "u64", "text": "String", "bool": "bool"}
+    code = [
+        "#![forbid(unsafe_code)]",
+        "#[allow(nonstandard_style, unused)]",
+        "mod implementation {",
+        "    use rustv_std::prelude::*;",
+        f'    include!("{module.name}");',
+        "}",
+    ]
+    for function, params, args, result in rustv_exports(source):
+        if not result.startswith("result<") or not result.endswith(">"):
+            raise ValueError(f"{name}.{function} must return a result")
+        output = types[result[7:-1]]
+        inputs = ", ".join(f"p_{p}: {types[t]}" for p, t in zip(params, args, strict=True))
+        values = ", ".join(f"p_{p}" for p in params)
+        code += [
+            f"pub fn {function}({inputs}) -> Result<{output}, String> {{",
+            f"    rustv_std::block_on_native(implementation::rv_{function}({values}))",
+            "}",
+        ]
+    root = target / f"{name}.rs"
+    root.write_text("\n".join(code) + "\n")
+    library = target / f"lib{name}.rlib"
+    subprocess.run([
+        "rustc", "--edition=2021", "--crate-name", name, "--crate-type=rlib", "-Dwarnings",
+        "--extern", f"rustv_std={BUILD / 'librustv_std.rlib'}",
+        "--extern", f"rustv_modules={BUILD / 'librustv_modules.rlib'}",
+        "-L", f"dependency={BUILD}", "-L", f"dependency={BUILD / 'stdlib-deps'}",
+        "-L", f"dependency={BUILD / 'packages'}", root, "-o", library,
+    ], check=True)
+    return library
+
+
 def compile_clients():
-    for name in CLIENTS:
+    for name in NATIVE:
         lower(SOURCE / name / "lib.rv", BUILD / f"pkg_{name}.rs")
     # Explicit host targeting keeps build scripts and their dependencies
     # out of the consumer's library search path.
@@ -46,7 +90,7 @@ def compile_clients():
             macro = "proc-macro" in event["target"]["kind"] and file.suffix in (".so", ".dylib", ".dll")
             if not (library or macro):
                 continue
-            if name in CLIENTS and Path(event["manifest_path"]).parent == SOURCE / name:
+            if name in NATIVE and Path(event["manifest_path"]).parent == SOURCE / name:
                 dest = Path("packages") / f"lib{name}.rlib"
             else:
                 dest = Path("stdlib-deps") / file.name
@@ -54,6 +98,9 @@ def compile_clients():
                 raise ValueError(f"multiple artifacts for {dest}")
             artifacts[dest] = file
     for name in CLIENTS:
+        if name not in NATIVE:
+            file = rustv_package(SOURCE / name / "lib.rv", target / "rustv")
+            artifacts[Path("packages") / file.name] = file
         if Path(f"packages/lib{name}.rlib") not in artifacts:
             raise ValueError(f"missing SDK client {name}")
     return artifacts

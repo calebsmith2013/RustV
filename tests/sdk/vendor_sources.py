@@ -152,6 +152,10 @@ with tempfile.TemporaryDirectory() as td:
     with patch.dict(os.environ, CARGO_HOME=str(build / "client-home")):
         clients = stdlib_progress.service_inventory()
     assert clients["direct"].keys() <= clients["resolved"].keys()
+    functions = clients["functions"]
+    assert functions["jwt_hs256"] == {"rustv": ["jwt_hs256.sign", "jwt_hs256.verify"], "other": []}
+    assert "jsonwebtoken" not in clients["resolved"]
+    assert all(name in functions for owners in clients["direct"].values() for name in owners)
     assert all((ROOT / "stdlib/service_clients" / name / "Cargo.toml").is_file()
                for owners in clients["direct"].values() for name in owners)
     first = {"direct": {"a": ["lib"]}, "resolved": {"a": ["1"], "b": ["1"]}}

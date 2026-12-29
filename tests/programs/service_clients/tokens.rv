@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk jwt_hs256;
+use std io;
+
+// One synthetic request per pair of lines. Never print the signing key.
+fn main() -> result<unit> {
+    let key = option_ok_or(io.read_line()?, "Missing test input")?;
+    while let some(action) = io.read_line()? {
+        let value = option_ok_or(io.read_line()?, "Missing test input")?;
+        let reply = match action {
+            "sign" { jwt_hs256.sign(value, key) }
+            "verify" { jwt_hs256.verify(value, key) }
+            _ { return err("Unknown test operation"); }
+        };
+        match reply {
+            ok(data) { print("=" + data); }
+            err(_) { print("-"); }
+        }
+    }
+    ok(())
+}

@@ -32,6 +32,14 @@ Import `use sdk jwt_hs256;`. Use a dedicated, high-entropy key with at least 32 
 - `sign(claims, secret)` signs a JSON object containing an integer `exp` in Unix seconds.
 - `verify(token, secret)` returns the verified JSON claims. It fixes the algorithm to HS256, requires a future expiry, checks `nbf` when present and uses zero leeway. This interface is for tokens without a target audience. The library rejects audience claims when no audience is configured.
 
+The JWT package is written in RustV. It uses the SDK's JSON reader,
+base64 codec, clock and [HMAC comparison](../../docs/api/crypto.md#cryptoverify_hmac_sha256).
+Pass a compact [JWS](https://www.rfc-editor.org/rfc/rfc7515#section-7.1)
+with unpadded base64url segments. Verification rejects critical extensions,
+the `b64` header, repeated `alg`, `exp` or `nbf` fields and
+any `aud` field. Supply `exp` and optional `nbf` as nonnegative integer Unix seconds. The allowed interval
+starts at `nbf` and ends immediately before `exp`.
+
 Decode verified claims into the application's own record and enforce issuer, subject, replay and revocation policies before authorizing a request.
 
 ## Directory authentication

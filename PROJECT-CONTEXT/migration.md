@@ -114,6 +114,23 @@ native type and linkage checks to the build.
 `tests/programs/interop/native_host.rv` compares a mixed project with
 both importers. Pass both driver paths to the same run to compare them.
 
+## Optional service clients
+
+`tools/build_service_clients.py` compiles `stdlib/service_clients/*/lib.rv`
+into a host SDK. The Cargo workspace lists only clients with external
+dependencies. A standalone `lib.rv` goes through `emit-module` with the
+host SDK libraries. Use ordinary RustV functions for those packages.
+`tools/docs_api.py` reads their signatures and the builder generates
+blocking entry points to preserve existing `use sdk` calls. The current
+clients use text, bool and int parameters with a single result and a text
+error. Keep `bootstrap/standard.api` identical when porting each client.
+
+`jwt_hs256` verifies the original compact input with `crypto.verify_hmac_sha256`
+before parsing claims. The typed readers reject duplicate algorithm and
+time fields. Run `make check-service-clients` for the Python HMAC comparison,
+the SDK-only integration and the local SAML exchange, and
+`python3 tools/standard_signatures.py` for the compiler and editor signatures.
+
 ## Linux service SDK
 
 `make service-sdk` selects `rustv_service_sdk` in `mk/standalone.mk` and

@@ -30,7 +30,75 @@ def certificate(folder, name):
     return cert, key
 
 
+def signed_json(folder):
+    """Compare the SDK to a separate compact JWS writer using synthetic claims."""
+    import base64
+    import hashlib
+    import hmac
+    import secrets
+    import time
+
+    client = folder / "tokens"
+    subprocess.run([SDK / "rustv1", "build", "--sdk-only", PROGRAMS / "tokens.rv", "-o", client],
+                   check=True)
+
+    def encoded(data):
+        return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+    def compact(payload, key, header='{"typ":"JWT","alg":"HS256"}'):
+        message = encoded(header.encode()) + "." + encoded(payload.encode())
+        return message + "." + encoded(hmac.digest(key.encode(), message.encode(), hashlib.sha256))
+
+    def compare(key, cases):
+        lines = [key]
+        for cmd, value, _ in cases:
+            lines.extend([cmd, value])
+        result = subprocess.run([client], input="\n".join(lines) + "\n", text=True,
+                                stdout=subprocess.PIPE, check=True, timeout=60)
+        answers = result.stdout.splitlines()
+        assert len(answers) == len(cases)
+        for i, (answer, (_, _, expected)) in enumerate(zip(answers, cases, strict=True)):
+            assert answer == ("-" if expected is None else "=" + expected), i
+
+    now = int(time.time())
+    expires = now + 3600
+    valid = '{"exp":' + str(expires) + ',"sub":"example"}'
+    # The byte count is the key length, including for non-ASCII text.
+    for size in (31, 32, 64, 65, 128):
+        key = secrets.token_hex((size + 1) // 2)[:size - 2] + "é"
+        token = compact(valid, key)
+        compare(key, [("sign", valid, token if size >= 32 else None),
+                      ("verify", token, valid if size >= 32 else None)])
+    key = secrets.token_hex(32)
+    cases = []
+    for n in range(96):
+        value = dict(sub="雪" * (n % 5) + " 🧭" + "a" * n, jti=n, nbf=now - n, exp=expires,
+                     custom={"roles": [True, False, None], "n": 2**64 - 1})
+        payload = json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=False)
+        # Verify an independently signed spelling, including whitespace and escapes.
+        external = compact(json.dumps(value), key, '{"kid":"fixture","alg":"HS256"}')
+        cases.extend([("sign", json.dumps(value), compact(payload, key)),
+                      ("verify", external, payload)])
+    for claims in ("[]", "{}", "null", "{", '{"exp":1}', '{"exp":-1}', '{"exp":1.2}',
+                   '{"exp":true}', '{"exp":"9999999999"}'):
+        cases.append(("sign", claims, None))
+        cases.append(("verify", compact(claims, key), None))
+    for field in ('"aud":"app"', '"aud":["app"]', '"aud":null', '"nbf":' + str(expires),
+                  '"nbf":"123"', '"nbf":null', '"nbf":-1', '"exp":0', '"nbf":1,"nbf":2'):
+        cases.append(("verify", compact(valid[:-1] + "," + field + "}", key), None))
+    for header in ("{}", "null", '["HS256",null,null]', '{"alg":"HS384"}', '{"alg":"HS256","crit":["extra"]}',
+                   '{"alg":"HS256","b64":false}', '{"alg":"HS256","alg":"HS256"}'):
+        cases.append(("verify", compact(valid, key, header), None))
+    cases.append(("verify", compact(f"[{expires},null]", key), None))
+    token = compact(valid, key)
+    for value in ("", "one", "..", token + "=", token[:-1], compact(valid, secrets.token_hex(32))):
+        cases.append(("verify", value, None))
+    compare(key, cases)
+    print(f"Verified {len(cases) + 10} signed JSON cases with the SDK")
+
+
 def check(folder):
+    signed_json(folder)
     idp = folder / "provider"
     provider(idp)
     client = folder / "exchange"
