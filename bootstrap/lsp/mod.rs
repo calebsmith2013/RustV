@@ -6,7 +6,9 @@ use super::{
     json::{self, Value},
     sdk, tokens, workspace, Result, STANDARD_MODULES,
 };
-use protocol::{quote, Lines, Position};
+use protocol::quote;
+#[cfg(not(rv_scanner))]
+use protocol::{Lines, Position};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -88,6 +90,33 @@ fn file(params: &Value) -> Result<(&Value, &str, PathBuf)> {
     Ok((doc, uri, path))
 }
 
+#[cfg(rv_scanner)]
+fn change(open: &mut Buffers, method: &str, params: &Value) -> Result<bool> {
+    use super::scanner::{rv_editor_buffer, rv_EditorBuffer as Edit};
+    let (doc, uri, path) = file(params)?;
+    let previous = open.get(&path);
+    let update = rv_editor_buffer(
+        method.to_owned(), doc.clone(), params.clone(),
+        previous.map(|b| b.version as u64), usize::MAX as u64,
+        || previous.map(|b| b.text.clone()).unwrap_or_default(),
+    )?;
+    match update {
+        Edit::v_Ignore => return Ok(false),
+        Edit::v_Refresh => (),
+        Edit::v_Close => { open.remove(&path); }
+        Edit::v_Open(text, version) => {
+            open.insert(path, Open { uri: uri.into(), text, version: version as usize });
+        }
+        Edit::v_Write(text, version) => {
+            let buffer = open.get_mut(&path).ok_or("document is not open")?;
+            buffer.text = text;
+            buffer.version = version as usize;
+        }
+    }
+    Ok(true)
+}
+
+#[cfg(not(rv_scanner))]
 fn change(open: &mut Buffers, method: &str, params: &Value) -> Result<bool> {
     let (doc, uri, path) = file(params)?;
     match method {

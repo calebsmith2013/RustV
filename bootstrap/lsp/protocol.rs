@@ -142,6 +142,13 @@ pub(super) struct Position {
     pub character: usize,
 }
 impl Position {
+    #[cfg(rv_scanner)]
+    pub fn read(value: &Value) -> Result<Self> {
+        let (line, character) = scanner::rv_editor_location(value.clone(), usize::MAX as u64)?;
+        Ok(Self { line: line as usize, character: character as usize })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn read(value: &Value) -> Result<Self> {
         Ok(Self {
             line: value.field("line")?.uint()?,

@@ -1355,7 +1355,7 @@ tools/contracts.py compiler.emit_plan compiler.build_options --stage 2` for gene
 invalid operands in the trial loop. In particular, missing and empty
 `--sdk-module` names take different branches with the same diagnostic.
 
-`compiler/editor_protocol.rv` handles framing and local URI escapes. `compiler/editor_requests.rv` selects the operation and emits result or error envelopes. Preserve numeric ID spelling and use `driver_quote` for text IDs and errors. Keep the input borrowed for position lookups and share one row table per open document. The native adapter owns bounded reads, UTF-8 validation and OS path normalization. Use `python3 tests/compiler/lsp.py build/rustv2 --catalog` and `compiler.editor_protocol`.
+`compiler/editor_protocol.rv` handles framing and local URI escapes. `compiler/editor_requests.rv` selects the operation and emits result or error envelopes. Preserve numeric ID spelling and use `driver_quote` for text IDs and errors. `compiler/editor_changes.rv` shares cursor and edit position checks. The Rust driver keeps the open-file map and supplies its platform index limit. Keep the input borrowed for position lookups and share one row table per open document. The native adapter owns bounded reads, UTF-8 validation and OS path normalization. Use `python3 tests/compiler/lsp.py build/rustv2 --catalog` and `compiler.editor_protocol`.
 
 `compiler/driver_json.rv` reads compiler and editor messages. Preserve
 number spellings, reject duplicate decoded keys after reading the value

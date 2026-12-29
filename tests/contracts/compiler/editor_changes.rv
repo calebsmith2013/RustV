@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_editor_fields() -> result<unit> {
+    trials(|n| {
+        let none_value = DriverValue::Null;
+        let number = DriverValue::Number(int_text(n));
+        let value = DriverValue::Text("dir-"+int_text(n));
+        let mut fields = map<text,DriverValue>();
+        put(fields,"line",number);
+        let row = DriverValue::Object(fields);
+        let actual = editor_field(row,"line")?;
+        test.equal(editor_number(actual,~0),ok(n));
+        test.equal(editor_number(DriverValue::Number("1"),0),err("expected unsigned integer"));
+        test.equal(editor_number(DriverValue::Number("-1"),~0),err("expected unsigned integer"));
+        test.equal(editor_number(value,~0),err("expected JSON number"));
+        test.equal(editor_string(value),ok("dir-"+int_text(n)));
+        test.equal(editor_string(none_value),err("expected JSON string"));
+        test.equal(editor_location(row,~0),err("missing character"));
+        test.equal(editor_location(none_value,n),err("expected JSON object"));
+        put(fields,"character",DriverValue::Number("0"));
+        test.equal(editor_location(DriverValue::Object(fields),n),ok((n,0)));
+        put(fields,"line",value);
+        test.equal(editor_location(DriverValue::Object(fields),n),err("expected JSON number"));
+        put(fields,"line",number);
+        put(fields,"character",none_value);
+        test.equal(editor_location(DriverValue::Object(fields),n),err("expected JSON number"));
+        ok(())
+    })
+}
+
+fn test_editor_revisions() -> result<unit> {
+    trials(|n| {
+        let content = int_text(n);
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let edit = |a,b,word| {
+            let span = "{\"start\":"+editor_point(1,a)+",\"end\":"+editor_point(1,b)+"}";
+            decode("{\"range\":"+span+",\"text\":"+editor_quote(word)+"}")
+        };
+        let change = |values| {
+            let mut fields = map<text,DriverValue>();
+            put(fields,"contentChanges",DriverValue::Array(values));
+            DriverValue::Object(fields)
+        };
+        let first = edit(1,3,"雪")?;
+        let second = edit(2,2,content)?;
+        let bad = edit(3,0,"lost")?;
+        let src = "ab\r\nλ🌼Z";
+        let full = decode("{\"text\":"+editor_quote(src)+"}")?;
+        let expected = "ab\r\nλ雪"+content+"Z";
+        test.equal(editor_replace("old",full,~0),ok(src));
+        test.equal(editor_replace(src,first,~0),ok("ab\r\nλ雪Z"));
+        test.equal(editor_replace(src,bad,~0),err("reversed edit range"));
+        test.equal(editor_replace(src,DriverValue::Null,n),err("expected JSON object"));
+        test.equal(editor_replace(src,decode("{\"text\":\"\",\"range\":null}")?,~0),err("expected JSON object"));
+        test.equal(editor_revision(content,change([full,first,second]),~0),ok(expected));
+        test.equal(editor_revision(content,change([]),~0),ok(content));
+        test.equal(editor_revision(content,change([full,bad]),~0),err("reversed edit range"));
+        test.equal(editor_revision(content,decode("{\"contentChanges\":3}")?,~0),err("expected JSON array"));
+        let missing = decode("{}")?;
+        let point = editor_point(0,0);
+        let split = |range| decode("{\"text\":\"\",\"range\":"+range+"}");
+        test.equal(editor_replace(src,missing,~0),err("missing text"));
+        test.equal(editor_replace(src,decode("{\"text\":false}")?,~0),err("expected JSON string"));
+        test.equal(editor_replace(src,split("{\"start\":null}")?,~0),err("expected JSON object"));
+        test.equal(editor_replace(src,split("{\"start\":"+point+"}")?,~0),err("missing end"));
+        test.equal(editor_replace(src,split("{\"start\":"+point+",\"end\":{}}")?,~0),err("missing line"));
+        test.equal(editor_revision(content,missing,n),err("missing contentChanges"));
+        let doc = decode("{\"version\":2,\"text\":"+editor_quote(src)+"}")?;
+        let params = change([first,second]);
+        let open = "textDocument/didOpen";
+        let update = "textDocument/didChange";
+        let close = "textDocument/didClose";
+        let save = "textDocument/didSave";
+        let bad_doc = decode("{\"text\":null}")?;
+        let bad_version = decode("{\"text\":\"\",\"version\":false}")?;
+        test.equal(editor_buffer(open,missing,params,none(),~0,|| ""),err("missing text"));
+        test.equal(editor_buffer(open,bad_doc,params,none(),~0,|| ""),err("expected JSON string"));
+        test.equal(editor_buffer(open,full,params,none(),~0,|| ""),err("missing version"));
+        test.equal(editor_buffer(open,bad_version,params,none(),~0,|| ""),err("expected JSON number"));
+        test.equal(editor_buffer(update,missing,params,some(n),~0,|| ""),err("missing version"));
+        test.equal(editor_buffer(update,bad_version,params,some(n),~0,|| ""),err("expected JSON number"));
+        test.equal(editor_buffer(save,doc,bad_doc,some(n),~0,|| ""),err("expected JSON string"));
+        test.equal(editor_buffer(open,doc,params,none(),~0,|| ""),ok(EditorBuffer::Open(src,2)));
+        test.equal(editor_buffer(close,doc,params,some(n),~0,|| ""),ok(EditorBuffer::Close));
+        test.equal(editor_buffer(close,doc,params,none(),~0,|| ""),ok(EditorBuffer::Ignore));
+        test.equal(editor_buffer(update,doc,params,none(),~0,|| ""),err("document is not open"));
+        test.equal(editor_buffer(update,doc,params,some(2),~0,|| ""),ok(EditorBuffer::Ignore));
+        test.equal(editor_buffer(update,doc,DriverValue::Null,some(3),~0,|| ""),ok(EditorBuffer::Ignore));
+        test.equal(editor_buffer(update,doc,params,some(1),~0,|| src),ok(EditorBuffer::Write(expected,2)));
+        test.equal(editor_buffer(update,doc,change([full,bad]),some(0),~0,|| src),err("reversed edit range"));
+        test.equal(editor_buffer(save,doc,DriverValue::Null,some(0),~0,|| ""),err("expected JSON object"));
+        test.equal(editor_buffer(save,doc,doc,some(n),~0,|| ""),ok(EditorBuffer::Write(src,n)));
+        test.equal(editor_buffer(save,doc,params,some(n),~0,|| ""),ok(EditorBuffer::Refresh));
+        test.equal(editor_buffer(save,doc,doc,none(),~0,|| ""),ok(EditorBuffer::Refresh));
+        test.equal(editor_buffer(content,doc,doc,none(),~0,|| ""),ok(EditorBuffer::Ignore));
+        ok(())
+    })
+}
