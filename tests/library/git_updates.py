@@ -96,6 +96,29 @@ def exercise(app, work):
     (classic / ".git/config").write_bytes(b"[core]\n\tbare = false\n")
     assert inspect_checkout() == b"=tracked"
 
+    # A global message search pushes loose names before unshadowed
+    # packed ones. Equal commit times expose the order of those pushes.
+    tied = work / "same-time"
+    git(work, "init", "-q", "-b", "main", str(tied))
+    fixed = dict(env, GIT_AUTHOR_DATE="@1700000000 +0000", GIT_COMMITTER_DATE="@1700000000 +0000")
+    def point(name, content):
+        (tied / "file").write_text(content, encoding="utf-8")
+        git(tied, "add", "file")
+        tree = git(tied, "write-tree")
+        oid = subprocess.check_output(["git", "commit-tree", tree, "-m", "shared message"],
+                                      cwd=tied, env=fixed, text=True, timeout=30).strip()
+        git(tied, "update-ref", "refs/heads/" + name, oid)
+    def chosen():
+        return subprocess.check_output([app, "read", ":/shared", "file", "100"], cwd=tied, env=env, timeout=30)
+    point("z", "last")
+    point("main", "first")
+    assert chosen() == b"=last"
+    git(tied, "pack-refs", "--all")
+    point("zz", "new")
+    assert chosen() == b"=last"
+    point("z", "replacement")
+    assert chosen() == b"=first"
+
     # Resolve linked checkouts from both the primary and a linked root.
     # A stale sibling must never hide the remaining valid registrations.
     group = work / "checkouts"

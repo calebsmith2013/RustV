@@ -4265,7 +4265,7 @@ fn test_git_message_walk() -> result<unit> {
     trials(|n| {
         let age = n%1000;
         let mut seen = list<bytes>();
-        let selected = _message_walk([b"top",b"tag",b"blob"],|id| {
+        let selected = _message_walk([b"top",b"tag",b"blob"],false,|id| {
             push(seen,id);
             if id==b"top" { return some(_MessageEntry::Commit(age+2,true,[b"a",b"b"])); }
             if id==b"tag" { return some(_MessageEntry::Tag(b"top")); }
@@ -4277,16 +4277,16 @@ fn test_git_message_walk() -> result<unit> {
         test.equal(selected,some(b"base"));
         test.equal(seen,[b"blob",b"tag",b"top",b"a",b"b",b"base"]);
         let tied = |id| some(_MessageEntry::Commit(age,true,[]));
-        test.equal(_message_walk([b"a",b"b"],tied),none::<bytes>());
-        test.equal(_message_walk([b"a",b"a"],tied),some(b"a"));
-        test.equal(_message_walk([b"loop"],|id| some(_MessageEntry::Tag(id))),none::<bytes>());
-        test.equal(_message_walk([b"tip"],|id| none()),none::<bytes>());
-        let order = _message_walk([b"t"],|id| {
+        test.equal(_message_walk([b"a",b"b"],false,tied),none::<bytes>());
+        test.equal(_message_walk([b"a",b"a"],false,tied),some(b"a"));
+        test.equal(_message_walk([b"loop"],false,|id| some(_MessageEntry::Tag(id))),none::<bytes>());
+        test.equal(_message_walk([b"tip"],false,|id| none()),none::<bytes>());
+        let order = _message_walk([b"t"],false,|id| {
             if id==b"t" { return some(_MessageEntry::Commit(age+1,false,[b"a",b"b",b"c"])); }
             some(_MessageEntry::Commit(age,true,[]))
         });
         test.equal(order,some(b"c"));
-        test.equal(_message_walk([b"t"],|id| some(_MessageEntry::Commit(age,false,[id]))),none::<bytes>());
+        test.equal(_message_walk([b"t"],false,|id| some(_MessageEntry::Commit(age,false,[id]))),none::<bytes>());
         ok(())
     })
 }
@@ -6141,6 +6141,46 @@ fn test_git_inspection_layout() -> result<unit> {
                 put(other,key,value);
                 test.expect(!_inspection_layout(user,own,absent,|| make(other)),"requires full validation");
             }
+        }
+        ok(())
+    })
+}
+
+fn test_git_message_order() -> result<unit> {
+    trials(|n| {
+        let raw = b"00112233445566778899aabbccddeeff00112233";
+        let packed = b"ffeeddccbbaa99887766554433221100ffeeddcc refs/z\nffeeddccbbaa99887766554433221100ffeeddcc refs/b\n";
+        let mut loose = [(b"z",false),(b"folder",true),(b"a",false),(b"folder1",false),(b"folder-",false)];
+        list_swap(loose,n%5,n/5%5);
+        let files = |path,local| {
+            test.expect(!local,"unexpected worktree roots");
+            if path==b"refs" { return ok(loose); }
+            test.equal(path,b"refs/folder");
+            ok([(b"zz",false),(b"one",false)])
+        };
+        let refs = _live_refs(false,packed,files,|key,local| ok(some(raw)))?;
+        let names = [for pair in refs { pair.0 }];
+        test.equal(names,[b"refs/a",b"refs/folder-",b"refs/folder/one",b"refs/folder/zz",
+                          b"refs/folder1",b"refs/z",b"refs/b"]);
+        let tied = |id| some(_MessageEntry::Commit(n,true,[]));
+        test.equal(_message_walk(names,true,tied),some(b"refs/b"));
+        test.equal(_message_walk(names,false,tied),none::<bytes>());
+        test.equal(_message_walk([b"a",b"z",b"a"],true,tied),some(b"a"));
+        test.equal(_message_walk(names,true,|id| {
+            if id==b"refs/b" { return some(_MessageEntry::Tag(b"refs/folder/one")); }
+            tied(id)
+        }),some(b"refs/folder/one"));
+        let settings = |entries| _GitSettings(entries,set<bytes>(),list<(bytes,option<bytes>)>());
+        let mut entries = map<bytes,option<bytes>>();
+        test.expect(_message_order(settings(entries)),"unmodified byte order");
+        for key in [b"core.ignorecase",b"core.precomposeunicode"] {
+            test.expect(_config_relevant(key),"reference ordering");
+            for value in [none::<bytes>(),some(b"true"),some(b"1"),some(b"maybe")] {
+                put(entries,key,value);
+                test.expect(!_message_order(settings(entries)),"unconfirmed order");
+            }
+            put(entries,key,some(b"false"));
+            test.expect(_message_order(settings(entries)),"explicit byte order");
         }
         ok(())
     })

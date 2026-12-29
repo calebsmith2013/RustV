@@ -136,18 +136,18 @@ impl Repository {
     fn message_search(&self, &Database<'_> odb, option<Arc<[u8]>> start, text pattern) -> option<Arc<[u8]>> {
         use crate::regex_text::engine;
         let pattern = engine::rv_compile_bytes(format!("(?-u:{pattern})"), false, false, false).ok()?;
-        let tips = if let some(id) = start {
-            vec![id]
+        let (tips, ordered) = if let some(id) = start {
+            (vec![id], true)
         } else {
             let mut tips = Vec::new();
             for reference in self.references().ok()? {
                 let (_, id) = reference.observed(self).ok()?;
                 tips.push(id);
             }
-            tips
+            (tips, self.config().is_ok_and(rustv::rv__message_order))
         };
         let overrides = self.parent_overrides().ok()?;
-        rustv::rv__message_walk(rustv::RvList::new(tips), |key| {
+        rustv::rv__message_walk(rustv::RvList::new(tips), ordered, |key| {
             let id = Oid::from_bytes(&key).ok()?;
             let stored = odb.read_object(id).ok()?;
             let data = stored.data();

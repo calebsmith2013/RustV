@@ -160,7 +160,7 @@ struct _MessageHit(bytes id, int time, bool hit);
 // inserting a later discovery after earlier commits with equal times.
 // The separate output heap handles clock skew across generations and
 // gives equal timestamps the same traversal order as Git's time walk.
-fn _message_walk(mut list<bytes> tips, mut fn(bytes) -> option<_MessageEntry> read) -> option<bytes> {
+fn _message_walk(mut list<bytes> tips, bool ordered, mut fn(bytes) -> option<_MessageEntry> read) -> option<bytes> {
     let mut seen = set<bytes>();
     let mut ready = list<_SearchCommit>();
     let mut order = list<_MessageHit>();
@@ -184,7 +184,7 @@ fn _message_walk(mut list<bytes> tips, mut fn(bytes) -> option<_MessageEntry> re
             }
         }
     }
-    let multiple = list_len(ready)>1;
+    let uncertain = !ordered && list_len(ready)>1;
     list_reverse(ready);
     while let some(node) = list_pop(ready) {
         for id in node.parents {
@@ -206,9 +206,9 @@ fn _message_walk(mut list<bytes> tips, mut fn(bytes) -> option<_MessageEntry> re
     while list_len(order)>0 {
         let current = list_swap_remove(order,0);
         if current.hit {
-            // Ref enumeration order can differ across filesystems.
-            // For tied matches from multiple roots keep native ordering.
-            if multiple {
+            // A different directory collation matters only for a tie
+            // between matches reached from multiple starting tips.
+            if uncertain {
                 for other in order {
                     if other.hit && other.time==current.time { return none(); }
                 }
@@ -226,4 +226,16 @@ fn _message_walk(mut list<bytes> tips, mut fn(bytes) -> option<_MessageEntry> re
         }
     }
     none()
+}
+
+// In a byte-ordered repository the loose roots can be traversed in
+// canonical path order. Keep provider ordering for tied matches when
+// case folding or Unicode composition can change that order.
+fn _message_order(_GitSettings config) -> bool {
+    for key in [b"core.ignorecase",b"core.precomposeunicode"] {
+        if let some(value) = map_get(config.entries,key) {
+            if _config_boolean(value)!=some(false) { return false; }
+        }
+    }
+    true
 }

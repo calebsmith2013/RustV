@@ -440,6 +440,9 @@ fn _live_refs(bool linked, bytes packed, fn(bytes,bool) -> result<list<(bytes,bo
     let mut seen = set<bytes>();
     for local in [false,true] {
         if local && !linked { break; }
+        // Each loose namespace precedes the unshadowed packed rows.
+        // Sort whole names, including the slash separating components.
+        let mut loose = map<bytes,_LiveRef>();
         let mut dirs = [b"refs"];
         while let some(dir) = list_pop(dirs) {
             for pair in entries(dir,local)? {
@@ -457,9 +460,12 @@ fn _live_refs(bool linked, bytes packed, fn(bytes,bool) -> result<list<(bytes,bo
                 if buf.ends_with(key,b".lock") { continue; }
                 if _live_key(key)!=some(key) { return err("invalid loose reference name"); }
                 let some(data) = read(key,local)? else { return err("reference disappeared during inspection"); };
-                push(rows,(key,_live_record(data)?));
+                put(loose,key,_live_record(data)?);
                 set_insert(seen,key);
             }
+        }
+        for key in map_keys(loose) {
+            if let some(value) = map_take(loose,key) { push(rows,(key,value)); }
         }
     }
     for key in map_keys(table) {
