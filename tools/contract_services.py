@@ -17,18 +17,20 @@ CLIENTS = ("directory_auth", "jwt_hs256", "mail_smtp", "password_bcrypt", "saml_
 # Additional source files must still fail the main inventory until measured.
 SOURCES = frozenset(f"stdlib/service_clients/{name}/lib.rv" for name in CLIENTS) | {
     "stdlib/service_clients/directory_auth/peer.rv",
+    "stdlib/service_clients/saml_sp/xml.rv",
+    "stdlib/service_clients/saml_sp/signature.rv",
+    "stdlib/service_clients/saml_sp/profile.rv",
+    "stdlib/service_clients/saml_sp/verify.rv",
+    "stdlib/service_clients/saml_sp/sign.rv",
 }
 
 
 def inputs(root):
-    """Include the optional lock, manifests and executable checks in the proof."""
-    workspace = root / "stdlib/service_clients"
-    for part in ("openssl/tls", "openssl/stream", "net/socket_io"):
+    """Include shared provider sources, build steps and executable checks in the proof."""
+    for part in ("openssl/tls", "openssl/stream", "openssl/crypto", "net/socket_io"):
         yield root / f"stdlib/modules/{part}.rv"
-    yield from workspace.glob("Cargo.*")
-    yield from workspace.glob("*/Cargo.toml")
     yield from (root / "tests/programs/service_clients").glob("*.rv")
-    for file in ("tests/sdk/service_clients.py", "tools/build_service_clients.py",
+    for file in ("tests/sdk/service_clients.py", "tests/sdk/service_provider.py", "tools/build_service_clients.py",
                  "tools/contract_services.py", "tools/contract_coverage.py", "bootstrap/native_package.rs"):
         yield root / file
 
@@ -105,6 +107,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     proof = measure()
     if args.report:
+        args.report.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile("w", dir=args.report.parent, delete=False) as output:
             json.dump(proof, output, sort_keys=True)
             output.write("\n")

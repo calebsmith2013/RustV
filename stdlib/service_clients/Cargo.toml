@@ -1,9 +1,0 @@
-# SPDX-License-Identifier: GPL-3.0-only
-# An opt-in workspace keeps external protocol clients out of the offline core.
-[workspace]
-resolver = "2"
-members = ["saml_sp"]
-
-[profile.dev]
-debug = 0
-incremental = false

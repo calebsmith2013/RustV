@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Validate the Web Browser SSO POST and the IdP-initiated Single Logout
+// Redirect bindings. Never follow a message-supplied service location.
+use std bytes as buf;
+use std compression;
+use std encoding;
+use std json;
+use std time;
+use std text as utf8;
+use std url as urls;
+
+const _BEARER = "urn:oasis:names:tc:SAML:2.0:cm:bearer";
+const _ENTITY = "urn:oasis:names:tc:SAML:2.0:nameid-format:entity";
+const _FIVE_MINUTES = 300000;
+const _RETENTION = 600000;
+
+json struct _Verified(text name,list<text> indexes,int session_until,list<text> replay_keys,
+                      int replay_until,text location);
+struct _Principal(text name,int expires);
+struct _Sessions(list<text> indexes,int until);
+struct _Inbound(text xml,option<text> relay);
+
+// Only the emitted, unconstrained POST request shape is supported. Reject
+// snapshots for another provider, binding, endpoint or authentication policy.
+fn _pending(text saved,_Service service,_Provider provider) -> result<_Pending> {
+    if utf8.byte_len(saved)>32768 { return err(_REJECT); }
+    let pending = json.decode::<_Pending>(saved)?;
+    if !_ncname(pending.request_id) || pending.idp_entity_id!=provider.entity ||
+       pending.acs_binding!="post" || pending.acs_url!=service.acs ||
+       is_some(pending.acs_index) || pending.acs_is_default ||
+       is_some(pending.required_subject) ||
+       list_len(pending.required_authn_context_class_refs)!=0 ||
+       list_len(pending.required_authn_context_decl_refs)!=0 {
+        return err(_REJECT);
+    }
+    let some(state) = pending.relay_state else { return err(_REJECT); };
+    if utf8.byte_len(state)>80 { return err(_REJECT); }
+    ok(pending)
+}
+
+// Retain the pairs until uniqueness has been established. POST carries
+// base64 XML directly, with no compression or URL decoding at this layer.
+fn _post(text input,_Pending pending) -> result<text> {
+    if utf8.byte_len(input)>_BINDING_LIMIT { return err(_REJECT); }
+    let pairs = json.decode::<list<list<text>>>(input)?;
+    let mut message = none::<text>();
+    let mut relay = none::<text>();
+    for pair in pairs {
+        if list_len(pair)!=2 { return err(_REJECT); }
+        if pair[0]=="SAMLResponse" && is_none(message) { message=some(pair[1]); }
+        else if pair[0]=="RelayState" && is_none(relay) { relay=some(pair[1]); }
+        else { return err(_REJECT); }
+    }
+    if relay!=pending.relay_state { return err(_REJECT); }
+    let some(payload) = message else { return err(_REJECT); };
+    encoding.text(_base64(payload)?)
+}
+
+// Require an exact issuer, with no application-specific issuer qualifier.
+fn _issued(_Document doc,_Item issuer,text entity) -> result<unit> {
+    let format = _get(issuer,"Format");
+    if (format!="" && format!=_ENTITY) || _get(issuer,"NameQualifier")!="" ||
+       _get(issuer,"SPNameQualifier")!="" || _content(doc,issuer)?!=entity {
+        return err(_REJECT);
+    }
+    ok(())
+}
+
+// All protocol messages and assertions use version 2.0, a unique ID
+// checked by the XML reader and a non-future UTC issue instant.
+fn _version(_Item item,int now) -> result<int> {
+    if _get(item,"Version")!="2.0" || _get(item,"ID")=="" { return err(_REJECT); }
+    let issued = _instant(_get(item,"IssueInstant"))?;
+    if issued>now { return err(_REJECT); }
+    ok(issued)
+}
+
+// A single Response and Assertion must contain exactly their own
+// signatures. Ignore no extra assertion, encrypted payload or signature.
+fn _shape(_Document doc,int signatures) -> result<unit> {
+    let mut responses = 0;
+    let mut assertions = 0;
+    let mut proofs = 0;
+    for item in doc.events {
+        if _named(item,_P,"Response") { responses+=1; }
+        if _named(item,_SAML,"Assertion") { assertions+=1; }
+        if _named(item,_DS,"Signature") { proofs+=1; }
+        if _named(item,_SAML,"EncryptedAssertion") { return err(_REJECT); }
+    }
+    if responses!=1 || assertions!=1 || proofs!=signatures { return err(_REJECT); }
+    ok(())
+}
+
+// Validate every restriction independently. Each must include this SP.
+// Unsupported conditions, including OneTimeUse, cannot yield a session.
+fn _conditions(_Document doc,_Item node,text entity,int now) -> result<int> {
+    if let some(start) = map_get(node.attrs,"NotBefore") {
+        if _instant(start)?>now { return err(_REJECT); }
+    }
+    let mut expires = 0;
+    if let some(end) = map_get(node.attrs,"NotOnOrAfter") {
+        expires=_instant(end)?;
+        if expires<=now { return err(_REJECT); }
+    }
+    let restrictions = _children(doc,node)?;
+    if list_len(restrictions)==0 { return err(_REJECT); }
+    for group in restrictions {
+        if !_named(group,_SAML,"AudienceRestriction") { return err(_REJECT); }
+        let mut matched = false;
+        for member in _children(doc,group)? {
+            if !_named(member,_SAML,"Audience") { return err(_REJECT); }
+            if _content(doc,member)?==entity { matched=true; }
+        }
+        if !matched { return err(_REJECT); }
+    }
+    ok(expires)
+}
+
+// Return the complete NameID, preserving case. Check any issuer and
+// service qualifiers against this provider pair.
+fn _name(_Document doc,_Item item,_Service service,_Provider provider) -> result<text> {
+    if option_unwrap_or(map_get(item.attrs,"NameQualifier"),provider.entity)!=provider.entity ||
+       option_unwrap_or(map_get(item.attrs,"SPNameQualifier"),service.entity)!=service.entity ||
+       option_unwrap_or(map_get(item.attrs,"Format"),service.format)!=service.format {
+        return err(_REJECT);
+    }
+    let value = _content(doc,item)?;
+    if utf8.trim(value)=="" { return err(_REJECT); }
+    ok(value)
+}
+
+// Require the signed bearer confirmation to identify the same pending
+// request and recipient. This API has no browser address to check.
+fn _subject(_Document doc,_Item node,_Service service,_Provider provider,
+            text request,int now) -> result<_Principal> {
+    let parts = _children(doc,node)?;
+    if list_len(parts)!=2 { return err(_REJECT); }
+    let name = _name(doc,_one(parts,_SAML,"NameID")?,service,provider)?;
+    let bearer = _one(parts,_SAML,"SubjectConfirmation")?;
+    if _get(bearer,"Method")!=_BEARER { return err(_REJECT); }
+    let detail = _children(doc,bearer)?;
+    if list_len(detail)!=1 { return err(_REJECT); }
+    let proof = _one(detail,_SAML,"SubjectConfirmationData")?;
+    if _get(proof,"Recipient")!=service.acs || _get(proof,"InResponseTo")!=request ||
+       map_contains(proof.attrs,"NotBefore") || map_contains(proof.attrs,"Address") ||
+       list_len(_children(doc,proof)?)!=0 {
+        return err(_REJECT);
+    }
+    let expires = _instant(_get(proof,"NotOnOrAfter"))?;
+    if expires<=now { return err(_REJECT); }
+    ok(_Principal(name,expires))
+}
+
+// Extract session indexes only from signed authentication statements,
+// retaining the earliest provider-imposed session deadline.
+fn _sessions(_Document doc,list<_Item> children,int now) -> result<_Sessions> {
+    let mut indexes = list<text>();
+    let mut until = 0;
+    let mut seen = false;
+    for statement in children {
+        if !_named(statement,_SAML,"AuthnStatement") { continue; }
+        seen=true;
+        if _instant(_get(statement,"AuthnInstant"))?>now { return err(_REJECT); }
+        let context = _one(_children(doc,statement)?,_SAML,"AuthnContext")?;
+        if list_len(_children(doc,context)?)==0 { return err(_REJECT); }
+        if let some(index) = map_get(statement.attrs,"SessionIndex") {
+            if index=="" { return err(_REJECT); }
+            push(indexes,index);
+        }
+        if let some(value) = map_get(statement.attrs,"SessionNotOnOrAfter") {
+            let end = _instant(value)?;
+            if end<=now { return err(_REJECT); }
+            if until==0 || end<until { until=end; }
+        }
+    }
+    if !seen { return err(_REJECT); }
+    ok(_Sessions(indexes,until/1000))
+}
+
+// Store replay keys for at least ten minutes and beyond the complete
+// validity window. The caller must reserve all keys atomically.
+fn _retain(int now,int expires) -> int {
+    let floor = now+_RETENTION;
+    (if expires>floor { expires } else { floor })/1000+1
+}
+
+// The signature is mandatory even when the outer Response is signed.
+// Check any outer signature too, using only pinned metadata keys.
+fn _finish(_Service service,_Provider provider,text saved,text input) -> result<text> {
+    let pending = _pending(saved,service,provider)?;
+    let doc = _document(_post(input,pending)?)?;
+    let root = doc.events[0];
+    if !_named(root,_P,"Response") || _get(root,"Destination")!=service.acs ||
+       _get(root,"InResponseTo")!=pending.request_id {
+        return err(_REJECT);
+    }
+    let children = _children(doc,root)?;
+    let signature = _optional(children,_DS,"Signature")?;
+    _shape(doc,if is_some(signature) { 2 } else { 1 })?;
+    if let some(proof) = signature { _signature(doc,root,proof,provider.keys)?; }
+    if let some(issuer) = _optional(children,_SAML,"Issuer")? { _issued(doc,issuer,provider.entity)?; }
+    let status = _one(children,_P,"Status")?;
+    let code = _one(_children(doc,status)?,_P,"StatusCode")?;
+    if _get(code,"Value")!=_SUCCESS || list_len(_children(doc,code)?)!=0 { return err(_REJECT); }
+    let assertion = _one(children,_SAML,"Assertion")?;
+    let fields = _children(doc,assertion)?;
+    _signature(doc,assertion,_one(fields,_DS,"Signature")?,provider.keys)?;
+    _issued(doc,_one(fields,_SAML,"Issuer")?,provider.entity)?;
+    let now = time.unix_ms()?;
+    _version(root,now)?;
+    _version(assertion,now)?;
+    let end = _conditions(doc,_one(fields,_SAML,"Conditions")?,service.entity,now)?;
+    let subject = _subject(doc,_one(fields,_SAML,"Subject")?,service,provider,pending.request_id,now)?;
+    let sessions = _sessions(doc,fields,now)?;
+    let keys = ["assertion_id:"+_get(assertion,"ID"),"response_id:"+_get(root,"ID")];
+    let expires = if end>0 && end<subject.expires { end } else { subject.expires };
+    json.encode_record(_Verified(subject.name,sessions.indexes,sessions.until,keys,_retain(now,expires),""))
+}
+
+// Verify the exact URL-encoded parameter values in binding order, including
+// the distinction between absent and empty relay state. Only then inflate.
+fn _inbound(text query,list<_Public> keys) -> result<_Inbound> {
+    if utf8.byte_len(query)>_BINDING_LIMIT { return err(_REJECT); }
+    let mut values = map<text,text>();
+    for pair in text_split(query,"&") {
+        let some(split) = utf8.find(pair,"=") else { return err(_REJECT); };
+        let name = pair[..split];
+        if name!="SAMLRequest" && name!="SigAlg" && name!="Signature" && name!="RelayState" {
+            return err(_REJECT);
+        }
+        if map_contains(values,name) { return err(_REJECT); }
+        put(values,name,pair[split+1..]);
+    }
+    let some(request) = map_get(values,"SAMLRequest") else { return err(_REJECT); };
+    let some(algorithm) = map_get(values,"SigAlg") else { return err(_REJECT); };
+    let some(proof) = map_get(values,"Signature") else { return err(_REJECT); };
+    let mut signed = "SAMLRequest="+request;
+    let mut relay = none::<text>();
+    if let some(raw) = map_get(values,"RelayState") {
+        let decoded = urls.decode_segment(text_replace(raw,"+"," "))?;
+        if utf8.byte_len(decoded)>80 { return err(_REJECT); }
+        signed+="&RelayState="+raw;
+        relay=some(decoded);
+    }
+    signed+="&SigAlg="+algorithm;
+    _authenticate(keys,urls.decode_segment(algorithm)?,encoding.bytes(signed),
+                  _base64(urls.decode_segment(proof)?)?)?;
+    let stream = _base64(urls.decode_segment(request)?)?;
+    let xml = encoding.text(compression.inflate(stream,_XML_LIMIT)?)?;
+    ok(_Inbound(xml,relay))
+}
+
+// Sign a reply to the descriptor's ResponseLocation or logout endpoint.
+// Neither the destination nor any URL parameter comes from a return URL.
+fn _reply(_Service service,_Provider provider,text request,option<text> relay) -> result<text> {
+    let mut xml = _header("LogoutResponse",_id()?,provider.reply)?;
+    xml+=" InResponseTo=\""+request+"\">"+_issuer(service.entity);
+    xml+="<samlp:Status><samlp:StatusCode Value=\""+_SUCCESS+"\"/></samlp:Status></samlp:LogoutResponse>";
+    _redirect(provider.reply,"SAMLResponse",xml,relay,service.signing)
+}
+
+// Single Logout accepts only a signed IdP Redirect with an exact
+// Destination. Without a provider deadline apply the five-minute bound.
+fn _logout(_Service service,_Provider provider,text query) -> result<text> {
+    if service.logout=="" || is_none(service.signing) || provider.logout=="" { return err(_CONFIG); }
+    let inbound = _inbound(query,provider.keys)?;
+    let doc = _document(inbound.xml)?;
+    let root = doc.events[0];
+    if !_named(root,_P,"LogoutRequest") || _get(root,"Destination")!=service.logout { return err(_REJECT); }
+    let now = time.unix_ms()?;
+    let issued = _version(root,now)?;
+    let mut expires = issued+_FIVE_MINUTES;
+    if let some(value) = map_get(root.attrs,"NotOnOrAfter") { expires=_instant(value)?; }
+    if expires<=now { return err(_REJECT); }
+    let children = _children(doc,root)?;
+    _issued(doc,_one(children,_SAML,"Issuer")?,provider.entity)?;
+    let name = _name(doc,_one(children,_SAML,"NameID")?,service,provider)?;
+    let mut indexes = list<text>();
+    for item in children {
+        if _named(item,_SAML,"Issuer") || _named(item,_SAML,"NameID") { continue; }
+        if !_named(item,_P,"SessionIndex") { return err(_REJECT); }
+        push(indexes,_content(doc,item)?);
+    }
+    let id = _get(root,"ID");
+    let location = _reply(service,provider,id,inbound.relay)?;
+    json.encode_record(_Verified(name,indexes,0,["logout_request_id:"+id],_retain(now,expires),location))
+}

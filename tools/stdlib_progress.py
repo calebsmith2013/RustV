@@ -3,7 +3,6 @@
 import argparse
 import json
 import subprocess
-import tomllib
 from collections import defaultdict
 from pathlib import Path
 
@@ -30,16 +29,11 @@ def inventory(graph):
 
 
 def service_inventory():
-    """Read direct owners and locked versions without fetching the optional crates."""
+    """Verify that the optional clients introduce no independent Cargo dependencies."""
     workspace = ROOT / "stdlib/service_clients"
-    # Cargo expands target tables, renamed dependencies and workspace settings.
-    # --no-deps leaves the registry alone, including on a fresh offline checkout.
-    graph = json.loads(subprocess.check_output([
-        "cargo", "metadata", "--manifest-path", workspace / "Cargo.toml",
-        "--no-deps", "--all-features", "--format-version=1", "--locked", "--offline",
-    ], cwd=ROOT))
-    report = inventory(graph)
-    # Pure RustV packages no longer appear in the Cargo member list.
+    if any(workspace.rglob("Cargo.toml")) or any(workspace.rglob("Cargo.lock")):
+        raise ValueError("Unexpected Cargo metadata in the offline service clients")
+    report = {"direct": {}, "resolved": {}}
     report["functions"] = {}
     report["native_adapters"] = sorted(
         path.relative_to(workspace).as_posix() for path in workspace.glob("*/*.rv")
@@ -50,13 +44,6 @@ def service_inventory():
         group = {"rustv": [], "other": []}
         group[source] = sorted(f"{name}.{fn}" for fn, *_ in entries)
         report["functions"][name] = group
-    with (workspace / "Cargo.lock").open("rb") as stream:
-        locked = tomllib.load(stream)["package"]
-    versions = defaultdict(set)
-    for package in locked:
-        if package.get("source"):
-            versions[package["name"]].add(package["version"])
-    report["resolved"] = {name: sorted(values) for name, values in sorted(versions.items())}
     return report
 
 
@@ -98,7 +85,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--service-clients", action="store_true",
-                        help="also report the optional host clients and the union of both workspaces")
+                        help="also report the optional host clients and the combined SDK dependency graph")
     args = parser.parse_args()
     graph = json.loads(subprocess.check_output([
         "cargo", "metadata", "--manifest-path", ROOT / "stdlib/Cargo.toml",
@@ -132,7 +119,7 @@ def main():
         for path in report["service_clients"]["native_adapters"]:
             print(f"Native service adapter {path}")
         print_inventory(report["service_clients"])
-        print("\nBoth workspaces, counting shared dependencies once")
+        print("\nStandard library and optional service clients combined")
         print_inventory(report["combined"])
 
 

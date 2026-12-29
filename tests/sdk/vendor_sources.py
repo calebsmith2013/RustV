@@ -147,8 +147,7 @@ with tempfile.TemporaryDirectory() as td:
     assert len(bindings) == len(listed)
     assert len(archives) == len(files) - 1
 
-    # The optional clients have a separate lock and no entries in the
-    # default mirror are required to read their inventory.
+    # Service packages must add no Cargo graph, even with an empty cache.
     with patch.dict(os.environ, CARGO_HOME=str(build / "client-home")):
         clients = stdlib_progress.service_inventory()
     assert clients["direct"].keys() <= clients["resolved"].keys()
@@ -159,12 +158,11 @@ with tempfile.TemporaryDirectory() as td:
     assert functions["mail_smtp"] == {"rustv": ["mail_smtp.send", "mail_smtp.verify"], "other": []}
     assert functions["directory_auth"] == {
         "rustv": ["directory_auth.bind", "directory_auth.verify"], "other": []}
-    assert clients["native_adapters"] == ["directory_auth/peer.rv"]
-    assert {"ldap3", "lber", "native-tls", "tokio-openssl", "openssl"}.isdisjoint(clients["resolved"])
-    assert {"bcrypt", "blowfish", "jsonwebtoken", "lettre"}.isdisjoint(clients["resolved"])
-    assert all(name in functions for owners in clients["direct"].values() for name in owners)
-    assert all((ROOT / "stdlib/service_clients" / name / "Cargo.toml").is_file()
-               for owners in clients["direct"].values() for name in owners)
+    assert functions["saml_sp"] == {
+        "rustv": ["saml_sp.finish", "saml_sp.login", "saml_sp.logout", "saml_sp.metadata"], "other": []}
+    assert clients["native_adapters"] == ["directory_auth/peer.rv", "saml_sp/sign.rv"]
+    assert clients["resolved"] == clients["direct"] == {}
+    assert not list((ROOT / "stdlib/service_clients").rglob("Cargo.*"))
     first = {"direct": {"a": ["lib"]}, "resolved": {"a": ["1"], "b": ["1"]}}
     other = {"direct": {"a": ["client"]}, "resolved": {"a": ["1", "2"], "c": ["1"]}}
     assert stdlib_progress.combined_inventory(first, other) == {

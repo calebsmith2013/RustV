@@ -1,0 +1,170 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Reuse the SDK's OpenSSL 3 ownership and signature bindings. Only DER
+// and complete byte strings cross this boundary. RustV selects algorithms,
+// canonicalizes XML and checks each signed reference against the document.
+#![allow(dead_code, unused_imports)]
+
+mod operations {
+    include!("openssl_crypto.rs");
+    use std::ffi::c_long;
+
+    const FAILURE: &str = "Signing provider error";
+    #[repr(C)]
+    struct X509 { [u8;0] opaque }
+
+    unsafe extern "C" {
+        // Decode one certificate or key, advancing a borrowed input cursor.
+        fn d2i_X509(*mut *mut X509 out, *mut *const u8 input, c_long size) -> *mut X509;
+        fn d2i_AutoPrivateKey(*mut *mut Pkey out, *mut *const u8 input, c_long size) -> *mut Pkey;
+        fn X509_free(*mut X509 cert);
+        fn X509_get_pubkey(*mut X509 cert) -> *mut Pkey;
+        fn X509_check_private_key(*const X509 cert, *const Pkey key) -> c_int;
+        fn EVP_PKEY_is_a(*const Pkey key, *const c_char name) -> c_int;
+        fn EVP_PKEY_get_bits(*const Pkey key) -> c_int;
+        // The returned algorithm descriptors are static, borrowed values.
+        fn EVP_sha256() -> *const c_void;
+        fn EVP_sha384() -> *const c_void;
+        fn EVP_sha512() -> *const c_void;
+        fn EVP_Digest(*const c_void data, usize size, *mut u8 out, *mut c_uint length,
+                      *const c_void digest, *mut c_void engine) -> c_int;
+        fn ERR_clear_error();
+    }
+
+    struct Certificate(*mut X509);
+    impl Drop for Certificate {
+        // Release only a reference returned by a successful decoder.
+        fn drop(&mut self) { unsafe { X509_free(self.0) } }
+    }
+
+    // Consume the complete DER input, with an independent upper bound
+    // before converting the length to the provider's signed long.
+    fn certificate(&[u8] data) -> result<Certificate,text> {
+        if is_empty(data) || len(data)>65536 { return err(FAILURE.into()); }
+        unsafe {
+            ERR_clear_error();
+            let mut at = data.as_ptr();
+            let raw = d2i_X509(null_mut(),&mut at,len(data) as c_long);
+            if raw.is_null() { return err(FAILURE.into()); }
+            let cert = Certificate(raw);
+            if at!=data.as_ptr().add(len(data)) { return err(FAILURE.into()); }
+            ok(cert)
+        }
+    }
+
+    // Only local, unencrypted DER keys are accepted. No password callback
+    // or external key lookup can run on behalf of a protocol message.
+    fn private_key(&[u8] data) -> result<OwnedKey,text> {
+        if is_empty(data) || len(data)>65536 { return err(FAILURE.into()); }
+        unsafe {
+            ERR_clear_error();
+            let mut at = data.as_ptr();
+            let raw = d2i_AutoPrivateKey(null_mut(),&mut at,len(data) as c_long);
+            if raw.is_null() { return err(FAILURE.into()); }
+            let key = OwnedKey(raw);
+            if at!=data.as_ptr().add(len(data)) { return err(FAILURE.into()); }
+            ok(key)
+        }
+    }
+
+    // X509_get_pubkey returns an owned reference even when the certificate
+    // is freed immediately after this function.
+    fn public_key(&Certificate cert) -> result<OwnedKey,text> {
+        let raw = unsafe { X509_get_pubkey(cert.0) };
+        if raw.is_null() { return err(FAILURE.into()); }
+        ok(OwnedKey(raw))
+    }
+
+    // Zero identifies RSA. EC signatures require the fixed octet width
+    // of one component when converting between XML and provider formats.
+    fn component_width(&OwnedKey key) -> result<int,text> {
+        unsafe {
+            let bits = EVP_PKEY_get_bits(key.0);
+            if EVP_PKEY_is_a(key.0,b"RSA\0".as_ptr().cast())==1 && (2048..=16384).contains(&bits) {
+                return ok(0);
+            }
+            if EVP_PKEY_is_a(key.0,b"EC\0".as_ptr().cast())==1 && matches!(bits,256|384|521) {
+                return ok((bits as int+7)/8);
+            }
+            err(FAILURE.into())
+        }
+    }
+
+    // The private key, when present, must belong to this certificate.
+    pub async fn rv_key_width(Arc<[u8]> der, Arc<[u8]> secret) -> result<int,text> {
+        let cert = certificate(&der)?;
+        let public = public_key(&cert)?;
+        let width = component_width(&public)?;
+        if !is_empty(secret) {
+            let key = private_key(&secret)?;
+            if unsafe { X509_check_private_key(cert.0,key.0) }!=1 { return err(FAILURE.into()); }
+        }
+        ok(width)
+    }
+
+    // Use a closed set of SHA-2 digest sizes for the signature profile.
+    fn descriptor(int bits) -> result<*const c_void,text> {
+        let md = unsafe {
+            match bits {
+                256 => EVP_sha256(),
+                384 => EVP_sha384(),
+                512 => EVP_sha512(),
+                _ => return err(FAILURE.into()),
+            }
+        };
+        if md.is_null() { return err(FAILURE.into()); }
+        ok(md)
+    }
+
+    // Return the complete reference digest, including leading zero bytes.
+    pub async fn rv_digest(int bits, Arc<[u8]> data) -> result<Arc<[u8]>,text> {
+        let md = descriptor(bits)?;
+        let mut out = [0u8;64];
+        let mut count = 0;
+        let success = unsafe {
+            ERR_clear_error();
+            EVP_Digest(data.as_ptr().cast(),len(data),out.as_mut_ptr(),&mut count,md,null_mut())
+        };
+        if success!=1 || count as int!=bits/8 { return err(FAILURE.into()); }
+        ok(Arc::from(&out[..count as usize]))
+    }
+
+    // Query the provider's upper bound before signing the redirect bytes.
+    pub async fn rv_sign(Arc<[u8]> der, int bits, Arc<[u8]> data) -> result<Arc<[u8]>,text> {
+        let key = private_key(&der)?;
+        component_width(&key)?;
+        let md = descriptor(bits)?;
+        unsafe {
+            let ctx = Signature(EVP_MD_CTX_new());
+            if ctx.0.is_null() ||
+                EVP_DigestSignInit(ctx.0,null_mut(),md,null_mut(),key.0)!=1 {
+                return err(FAILURE.into());
+            }
+            let mut size = 0;
+            if EVP_DigestSign(ctx.0,null_mut(),&mut size,data.as_ptr(),len(data))!=1 ||
+                size==0 || size>2048 { return err(FAILURE.into()); }
+            let mut proof = vec![0u8;size];
+            if EVP_DigestSign(ctx.0,proof.as_mut_ptr(),&mut size,data.as_ptr(),len(data))!=1 ||
+                size==0 || size>len(proof) { return err(FAILURE.into()); }
+            proof.truncate(size);
+            ok(proof.into())
+        }
+    }
+
+    // Only a positive EVP verification result authenticates the message.
+    pub async fn rv_verified(Arc<[u8]> der, int width, int bits, Arc<[u8]> data, Arc<[u8]> proof)
+            -> result<bool,text> {
+        let key = public_key(&certificate(&der)?)?;
+        if component_width(&key)?!=width { return err(FAILURE.into()); }
+        let md = descriptor(bits)?;
+        unsafe {
+            let ctx = Signature(EVP_MD_CTX_new());
+            if ctx.0.is_null() ||
+                EVP_DigestVerifyInit(ctx.0,null_mut(),md,null_mut(),key.0)!=1 {
+                return err(FAILURE.into());
+            }
+            ok(EVP_DigestVerify(ctx.0,proof.as_ptr(),len(proof),data.as_ptr(),len(data))==1)
+        }
+    }
+}
+pub use operations::{rv_digest,rv_key_width,rv_sign,rv_verified};

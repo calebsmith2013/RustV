@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Service provider settings, pinned identity provider metadata and outbound
+// HTTP-Redirect messages. No discovery, remote key retrieval or network I/O.
+use std bytes as buf;
+use std compression;
+use std crypto;
+use std encoding;
+use std json;
+use std text as utf8;
+use std time;
+use std url as urls;
+
+const _MD = "urn:oasis:names:tc:SAML:2.0:metadata";
+const _SAML = "urn:oasis:names:tc:SAML:2.0:assertion";
+const _P = "urn:oasis:names:tc:SAML:2.0:protocol";
+const _POST = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST";
+const _REDIRECT = "urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect";
+const _SUCCESS = "urn:oasis:names:tc:SAML:2.0:status:Success";
+const _CONFIG = "Invalid SAML configuration";
+const _REJECT = "Invalid service message";
+const _BINDING_LIMIT = 2097152;
+
+json struct _Settings(text entity,text acs,text logout,text idp_entity,text idp_xml,
+                      text cert,text key,text format);
+struct _Service(text entity,text acs,text logout,text format,option<_Signing> signing);
+struct _Provider(text entity,text login,text logout,text reply,bool requested,list<_Public> keys);
+json struct _Login(text location,text snapshot);
+json struct _Pending(text request_id,option<text> relay_state,text idp_entity_id,
+                     text acs_binding,text acs_url,option<int> acs_index,bool acs_is_default,
+                     option<text> required_subject,list<text> required_authn_context_class_refs,
+                     list<text> required_authn_context_decl_refs);
+
+// Use UTC instants exclusively. Millisecond precision is sufficient for
+// acceptance, and deadlines returned to the caller use whole seconds.
+fn _instant(text value) -> result<int> {
+    let n = utf8.byte_len(value);
+    if n<20 || n>30 || !utf8.ends_with(value,"Z") || text_byte_at(value,10)!=84 ||
+       (n>20 && (n<22 || text_byte_at(value,19)!=46 || !utf8.ascii_digits(value[20..n-1]))) {
+        return err(_REJECT);
+    }
+    time.parse_rfc3339(value)
+}
+
+// Entity IDs, name formats and endpoints must be safe XML attribute values.
+fn _identifier(text value) -> bool {
+    if value=="" || utf8.byte_len(value)>1024 { return false; }
+    for c in utf8.iter_codepoints(value) { if c<=32 || !_xml_char(c) { return false; } }
+    true
+}
+
+// Preserve the configured octets for Destination and signature comparison.
+// Refuse URL credentials, fragments and pre-existing binding parameters.
+fn _endpoint(text value) -> result<text> {
+    if !_identifier(value) || !utf8.starts_with(value,"https://") ||
+       utf8.contains_any(value,[35,92]) { return err(_CONFIG); }
+    let parsed = urls.parse(value)?;
+    if is_none(urls.host(parsed)) { return err(_CONFIG); }
+    let mut address = value[8..];
+    if let some(i) = utf8.find(address,"?") {
+        for pair in text_split(address[i+1..],"&") {
+            let name = urls.decode_segment(text_split(pair,"=")[0])?;
+            if name=="SAMLRequest" || name=="SAMLResponse" || name=="RelayState" ||
+               name=="Signature" || name=="SigAlg" || name=="SAMLEncoding" { return err(_CONFIG); }
+        }
+        address=address[..i];
+    }
+    let authority = text_split(address,"/")[0];
+    if authority=="" || text_contains(authority,"@") { return err(_CONFIG); }
+    ok(value)
+}
+
+// Check the SP independently so publishing metadata requires no IdP.
+fn _service(_Settings settings) -> result<_Service> {
+    if !_identifier(settings.entity) || !_identifier(settings.format) { return err(_CONFIG); }
+    let acs = _endpoint(settings.acs)?;
+    let logout = if settings.logout=="" { "" } else { _endpoint(settings.logout)? };
+    let signing = _signing(settings.cert,settings.key)?;
+    ok(_Service(settings.entity,acs,logout,settings.format,signing))
+}
+
+// Metadata is pinned by the application. An explicit expiration still
+// limits its use. Only a SAML 2.0 IDPSSODescriptor supplies endpoints.
+fn _current(_Item item,int now) -> result<unit> {
+    if let some(value) = map_get(item.attrs,"validUntil") {
+        if now>=_instant(value)? { return err(_CONFIG); }
+    }
+    ok(())
+}
+
+// Accept signing or dual-purpose keys. Ignore embedded key material on
+// the wire. Permit a bounded key overlap while a provider rotates keys.
+fn _keys(_Document doc,_Item descriptor) -> result<list<_Public>> {
+    let info = _one(_children(doc,descriptor)?,_DS,"KeyInfo")?;
+    let mut keys = list<_Public>();
+    for block in _children(doc,info)? {
+        if !_named(block,_DS,"X509Data") { continue; }
+        // Never treat an issuer certificate later in the chain as a signer.
+        for field in _children(doc,block)? {
+            if !_named(field,_DS,"X509Certificate") { continue; }
+            let der = _base64(_content(doc,field)?)?;
+            push(keys,_Public(der,key_width(der,b"")?));
+            break;
+        }
+    }
+    if list_len(keys)==0 { return err(_CONFIG); }
+    ok(keys)
+}
+
+// Select endpoints and signing keys only from the configured entity.
+fn _provider(_Settings settings) -> result<_Provider> {
+    if !_identifier(settings.idp_entity) { return err(_CONFIG); }
+    let doc = _document(settings.idp_xml)?;
+    let root = doc.events[0];
+    if !_named(root,_MD,"EntityDescriptor") || _get(root,"entityID")!=settings.idp_entity {
+        return err(_CONFIG);
+    }
+    let now = time.unix_ms()?;
+    _current(root,now)?;
+    let descriptor = _one(_children(doc,root)?,_MD,"IDPSSODescriptor")?;
+    _current(descriptor,now)?;
+    let mut supported = false;
+    for value in text_split(utf8.trim(_get(descriptor,"protocolSupportEnumeration"))," ") {
+        if value==_P { supported=true; }
+    }
+    if !supported { return err(_CONFIG); }
+    let want = _get(descriptor,"WantAuthnRequestsSigned");
+    let required = want=="true" || want=="1";
+    if !required && want!="" && want!="false" && want!="0" { return err(_CONFIG); }
+    let mut login = "";
+    let mut logout = "";
+    let mut reply = "";
+    let mut keys = list<_Public>();
+    for item in _children(doc,descriptor)? {
+        if _named(item,_MD,"KeyDescriptor") {
+            let usage = _get(item,"use");
+            if usage=="encryption" { continue; }
+            if usage!="" && usage!="signing" { return err(_CONFIG); }
+            for key in _keys(doc,item)? {
+                if list_len(keys)>=16 { return err(_CONFIG); }
+                push(keys,key);
+            }
+        } else if _get(item,"Binding")==_REDIRECT {
+            if _named(item,_MD,"SingleSignOnService") && login=="" {
+                login=_endpoint(_get(item,"Location"))?;
+            }
+            if _named(item,_MD,"SingleLogoutService") && logout=="" {
+                logout=_endpoint(_get(item,"Location"))?;
+                reply=_endpoint(option_unwrap_or(map_get(item.attrs,"ResponseLocation"),logout))?;
+            }
+        }
+    }
+    ok(_Provider(settings.idp_entity,login,logout,reply,required,keys))
+}
+
+// Only publish the public certificate. Single Logout requires signed replies.
+fn _metadata(_Service service) -> text {
+    let mut xml = "<EntityDescriptor entityID=\""+_escape(service.entity,true)+"\" cacheDuration=\"PT86400S\"";
+    xml+=" xmlns=\""+_MD+"\" xmlns:assertion=\""+_SAML+"\" xmlns:ds=\""+_DS+"\">";
+    let signed = if is_some(service.signing) { "true" } else { "false" };
+    xml+="<SPSSODescriptor AuthnRequestsSigned=\""+signed+"\" WantAssertionsSigned=\"true\"";
+    xml+=" protocolSupportEnumeration=\""+_P+"\">";
+    if let some(key) = service.signing {
+        xml+="<KeyDescriptor use=\"signing\"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>";
+        xml+=encoding.base64(key.certificate);
+        xml+="</ds:X509Certificate></ds:X509Data></ds:KeyInfo></KeyDescriptor>";
+        if service.logout!="" {
+            xml+="<SingleLogoutService Binding=\""+_REDIRECT+"\" Location=\""+_escape(service.logout,true)+"\"/>";
+        }
+    }
+    xml+="<NameIDFormat>"+_escape(service.format,false)+"</NameIDFormat>";
+    xml+="<AssertionConsumerService index=\"0\" Binding=\""+_POST+"\" Location=\""+_escape(service.acs,true)+"\"/>";
+    xml+"</SPSSODescriptor></EntityDescriptor>"
+}
+
+// Generate an XML name with independent random bytes for every message.
+fn _id() -> result<text> { ok("_"+encoding.hex(crypto.random_bytes(20)?)) }
+
+// Build the common protocol attributes before adding message-specific fields.
+fn _header(text kind,text id,text destination) -> result<text> {
+    let stamp = time.format_rfc3339(time.unix_ms()?)?;
+    let mut xml = "<samlp:"+kind+" xmlns:samlp=\""+_P+"\" xmlns:saml=\""+_SAML+"\"";
+    xml+=" ID=\""+id+"\" Version=\"2.0\" IssueInstant=\""+stamp+"\"";
+    ok(xml+" Destination=\""+_escape(destination,true)+"\"")
+}
+
+// Bind the issuer to the configured service provider.
+fn _issuer(text entity) -> text { "<saml:Issuer>"+_escape(entity,false)+"</saml:Issuer>" }
+
+// The redirect signature covers the original URL-encoded octets, starting
+// with the message parameter. Existing endpoint query fields remain separate.
+fn _redirect(text endpoint,text field,text xml,option<text> relay,option<_Signing> signing) -> result<text> {
+    if endpoint=="" { return err(_CONFIG); }
+    let compressed = compression.deflate(encoding.bytes(xml),6)?;
+    let mut pairs = field+"="+urls.segment(encoding.base64(compressed));
+    if let some(value) = relay {
+        if utf8.byte_len(value)>80 { return err(_REJECT); }
+        pairs+="&RelayState="+urls.segment(value);
+    }
+    if let some(key) = signing {
+        let bits = if key.width==66 { 512 } else if key.width==48 { 384 } else { 256 };
+        let algorithm = if key.width==0 { "rsa-sha" } else { "ecdsa-sha" };
+        pairs+="&SigAlg="+urls.segment(_ALG+algorithm+int_text(bits));
+        let proof = sign(key.secret,bits,encoding.bytes(pairs))?;
+        pairs+="&Signature="+urls.segment(encoding.base64(_wire_proof(proof,key.width)?));
+    }
+    let sep = if text_contains(endpoint,"?") { "&" } else { "?" };
+    ok(endpoint+sep+pairs)
+}
+
+// Require an HTTPS Redirect endpoint. Preserve the exact server-side
+// snapshot schema used by pending requests in the previous host SDK.
+fn _login(_Service service,_Provider provider,text relay) -> result<text> {
+    if provider.login=="" || list_len(provider.keys)==0 ||
+       (provider.requested && is_none(service.signing)) { return err(_CONFIG); }
+    let id = _id()?;
+    let mut xml = _header("AuthnRequest",id,provider.login)?;
+    xml+=" ProtocolBinding=\""+_POST+"\" AssertionConsumerServiceURL=\""+_escape(service.acs,true)+"\">";
+    xml+=_issuer(service.entity);
+    xml+="<samlp:NameIDPolicy Format=\""+_escape(service.format,true)+"\" AllowCreate=\"true\"/>";
+    xml+="</samlp:AuthnRequest>";
+    let url = _redirect(provider.login,"SAMLRequest",xml,some(relay),service.signing)?;
+    let pending = _Pending(id,some(relay),provider.entity,"post",service.acs,none(),false,none(),[],[]);
+    json.encode_record(_Login(url,json.encode_record(pending)?))
+}

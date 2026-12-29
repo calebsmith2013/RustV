@@ -1151,12 +1151,13 @@ order and the original kit's digests. No new package features are selected.
 
 ### Opt-in host service clients
 
-[Service clients](../stdlib/service_clients/README.md) are a separate, locked
-workspace because their protocol dependencies are outside the offline mirror.
-`make sdk-service-clients` lowers the native RustV packages, builds for the
-explicit host triple and stages the libraries and proc macros beside a copy of
-the driver. Keep build scripts and build-only libraries outside the staged
-library paths. The default package inventory and portable releases stay
+[Service clients](../stdlib/service_clients/README.md) use the SDK's
+existing libraries plus two OpenSSL 3 adapters. `make sdk-service-clients`
+compiles the RustV sources and stages just those artifacts alongside a
+copy of the driver and base SDK. No independent Cargo lock is needed.
+See the [client ports](migration.md#optional-service-clients) for the
+source groups, protocol tests and shared library boundary.
+The default package inventory and portable releases stay
 independent. Run `make check-service-clients` for SDK-only linking, client
 contracts and a local SAML exchange. Run `python3 tools/standard_signatures.py`
 for compiler and editor metadata. The optional exports are included by

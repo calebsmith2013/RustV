@@ -22,7 +22,8 @@ const TAG: usize = 16;
 const NONCE: usize = 12;
 const ED25519: &[u8] = b"ED25519\0";
 
-#[link(name = "libcrypto.so.3", kind = "dylib", modifiers = "+verbatim")]
+#[cfg_attr(target_os = "linux", link(name = "libcrypto.so.3", kind = "dylib", modifiers = "+verbatim"))]
+#[cfg_attr(not(target_os = "linux"), link(name = "crypto"))]
 unsafe extern "C" {
     // Generate bytes with the provider's default library context.
     fn RAND_bytes_ex(*mut c_void lib, *mut u8 out, usize size, c_uint strength) -> c_int;

@@ -9,10 +9,9 @@ After `make build/vendor.toml`, run `python3 tools/stdlib_progress.py`. Use `--j
 Run `python3 tools/stdlib_progress.py --service-clients --json` to include
 the optional host packages under `stdlib/service_clients` in the migration.
 The default workspace keeps its own `direct` and `resolved` entries.
-`service_clients` uses Cargo's local manifest metadata for direct owners
-and the separate lock for transitive versions. `combined` merges both by
-crate name and version. The five clients share some dependencies with the
-default workspace. Summing the two totals would double count them.
+`service_clients` verifies the absence of a second Cargo graph and reports
+the entry points and provider adapters. The `combined` totals now equal
+the main SDK totals. These counts exclude native system libraries.
 `python3 tests/sdk/vendor_sources.py` checks the report with an empty cache.
 
 The same tool counts public functions in `use std` modules, excluding
@@ -117,9 +116,9 @@ both importers. Pass both driver paths to the same run to compare them.
 ## Optional service clients
 
 `tools/build_service_clients.py` compiles `stdlib/service_clients/*/lib.rv`
-into a host SDK. The Cargo workspace lists only clients with external
-dependencies. A standalone `lib.rv` goes through `emit-module` with the
-host SDK libraries. Use ordinary RustV functions for those packages.
+into a host SDK. Each package uses `emit-module` with the host libraries.
+`HELPERS` supplies additional RustV sources. `ADAPTERS` lists both OpenSSL
+interfaces. The builder neither invokes Cargo nor copies registry code.
 `tools/docs_api.py` reads their signatures and the builder generates
 blocking entry points to preserve existing `use sdk` calls. The current
 clients use text, bool and int parameters with a single result and a text
@@ -155,6 +154,19 @@ before parsing claims. The typed readers reject duplicate algorithm and
 time fields. Run `make check-service-clients` for the Python HMAC comparison,
 the SDK-only integration and the local SAML exchange, and
 `python3 tools/standard_signatures.py` for the compiler and editor signatures.
+
+The SAML service provider uses `saml_sp/xml.rv` for bounded XML events
+and exclusive canonicalization, `signature.rv` for reference and signature
+checks, `profile.rv` for metadata and login, and `verify.rv` for POST and
+logout. The verified assertion and the extracted values share one event
+range. Only signing certificates from the configured IdP descriptor
+are trusted. `sign.rv` reuses `stdlib/modules/openssl/crypto.rv` for
+OpenSSL 3 operations. No key material belongs in the snapshot or logs.
+`tests/sdk/service_provider.py` uses only the Python standard library and
+the OpenSSL command line. Run `make check-service-clients` to exercise
+the independent provider, including RSA, EC and key rotation.
+The [supported profile](../stdlib/service_clients/README.md#supported-saml-profile)
+lists the accepted bindings and deliberate restrictions.
 
 ## Linux service SDK
 

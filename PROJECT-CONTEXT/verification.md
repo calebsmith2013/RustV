@@ -3778,9 +3778,12 @@ a temporary SDK. `tools/contract_services.py` measures RustV and native
 bodies and rejects stale reports. Run `python3 tools/contracts.py --list
 --service-report build/service-clients/coverage.json` to check the report
 against the current sources and fixtures. Pass the same option on a full
-check to include the result. Keep this opt-in so the offline SDK can be
-checked without fetching the clients' dependencies. Only the five entry files and the directory
-peer adapter are separate. Additional files still need probes.
+check to include the result. Keep this opt-in because the test
+requires OpenSSL 3 development files and the command-line executable.
+The five entry files, four SAML helpers and two provider adapters have
+separate probes. Include future helper files in both the client builder
+and `tools/contract_services.py`. The source stamp covers the independent
+provider fixture, shared OpenSSL sources and package inputs.
 
 The standalone HTTP kit has two inventories. In `tools/contract_winhttp.py`
 `SOURCES` covers the shared builder, client, Win64 transport, example and

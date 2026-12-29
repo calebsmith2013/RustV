@@ -104,8 +104,9 @@ The [RustV migration](migration.md) adds two goals to this release. Both
 are in progress. Goal 23 includes the 16 new RustV modules and four
 extensions from [PR #63](library.md#portable-modules-added-for-010) and
 the five optional [service clients](../stdlib/service_clients/README.md)
-from PR #64. The portable modules and the JWT, bcrypt, SMTP and LDAP client entry points use RustV. The directory client uses a native adapter for exact peer trust. Track
-shared dependencies once across both workspaces. Goal 24 moves the
+from PR #64. The portable modules and all 12 client entry points use
+RustV. No client adds a Cargo dependency. LDAP certificate pinning and
+SAML signatures still use native OpenSSL adapters. Goal 24 moves the
 compiler to RustV while retaining the Rust bootstrap.
 
 The [station project](../docs/station-project.md) combines all three

@@ -12,6 +12,7 @@ fn main() -> result<unit> {
     let response = match action {
         "metadata" { saml_sp.metadata(config) }
         "login" { saml_sp.login(config, "example") }
+        "relay" { saml_sp.login(config, line()?) }
         "finish" {
             let snapshot = line()?;
             saml_sp.finish(config, snapshot, line()?)

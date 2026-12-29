@@ -1,0 +1,383 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Bounded XML for the SAML service profile. Parse one UTF-8 document into
+// start, end and character events. Both signature validation and claim
+// extraction operate on these same positions and expanded element names.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+const _XML_ERROR = "Invalid service XML";
+const _XML_SPACE = "http://www.w3.org/XML/1998/namespace";
+const _XMLNS = "http://www.w3.org/2000/xmlns/";
+const _XML_LIMIT = 1048576;
+
+struct _Name(text prefix, text local);
+struct _Start(text name, map<text,text> attrs, map<text,text> scope, bool empty, int next);
+struct _Item(int at, int end, text kind, text name, text uri, text local,
+             map<text,text> attrs, map<text,text> used, text rendered);
+struct _Document(list<_Item> events);
+
+// XML whitespace excludes vertical tabs, form feeds and non-ASCII spaces.
+fn _ws(int c) -> bool { c==32 || c==9 || c==10 || c==13 }
+
+// XML 1.0 character range, also applied after numeric reference decoding.
+fn _xml_char(int c) -> bool {
+    _ws(c) || (c>=32 && c<=55295) || (c>=57344 && c<=65533) || (c>=65536 && c<=1114111)
+}
+
+// Advance over literal XML whitespace without decoding a text suffix.
+fn _skip(bytes data, mut int i) -> int {
+    while i<buf.len(data) && _ws(data[i]) { i+=1; }
+    i
+}
+
+// Limit markup to the ASCII names used by the profile. Values remain UTF-8.
+fn _ncname(text value) -> bool {
+    let mut first = true;
+    for c in utf8.iter_codepoints(value) {
+        if c==95 || (c>=65 && c<=90) || (c>=97 && c<=122) {
+            first=false;
+        } else if first || (c!=45 && c!=46 && (c<48 || c>57)) {
+            return false;
+        }
+    }
+    !first
+}
+
+// Require exactly one local name and at most one namespace prefix.
+fn _qname(text full) -> result<_Name> {
+    let parts = text_split(full,":");
+    if list_len(parts)==1 && _ncname(full) { return ok(_Name("",full)); }
+    if list_len(parts)==2 && _ncname(parts[0]) && _ncname(parts[1]) {
+        return ok(_Name(parts[0],parts[1]));
+    }
+    err(_XML_ERROR)
+}
+
+// Return a complete markup name and the following delimiter.
+fn _read_name(bytes data,int start) -> result<(text,int)> {
+    let mut end = start;
+    while end<buf.len(data) {
+        let c = data[end];
+        if _ws(c) || c==47 || c==62 || c==61 { break; }
+        if c>=128 || end-start>=256 { return err(_XML_ERROR); }
+        end+=1;
+    }
+    if end==start { return err(_XML_ERROR); }
+    ok((encoding.text(data[start..end])?,end))
+}
+
+// Accept only predefined entities and complete decimal or hexadecimal
+// references. No declaration, external entity or recursive replacement.
+fn _entity(text token) -> result<text> {
+    if token=="lt" { return ok("<"); }
+    if token=="gt" { return ok(">"); }
+    if token=="quot" { return ok("\""); }
+    if token=="apos" { return ok("'"); }
+    if token=="amp" { return ok("&"); }
+    if !utf8.starts_with(token,"#") { return err(_XML_ERROR); }
+    let hexed = utf8.starts_with(token,"#x");
+    let digits = if hexed { token[2..] } else { token[1..] };
+    if digits=="" || !(if hexed { utf8.ascii_hex(digits) } else { utf8.ascii_digits(digits) }) {
+        return err(_XML_ERROR);
+    }
+    let some(n) = utf8.parse_radix(digits,if hexed { 16 } else { 10 }) else { return err(_XML_ERROR); };
+    if !_xml_char(n) { return err(_XML_ERROR); }
+    option_ok_or(utf8.from_codepoint(n),_XML_ERROR)
+}
+
+// Normalize literal attribute whitespace before expanding references so a
+// referenced tab, newline or carriage return keeps its original value.
+fn _unescape(text raw,bool attribute) -> result<text> {
+    let value = if attribute { text_replace(text_replace(raw,"\n"," "),"\t"," ") } else { raw };
+    if attribute && text_contains(value,"<") { return err(_XML_ERROR); }
+    if !attribute && text_contains(value,"]]>") { return err(_XML_ERROR); }
+    if !text_contains(value,"&") { return ok(value); }
+    let parts = text_split(value,"&");
+    if list_len(parts)>16384 { return err(_XML_ERROR); }
+    let mut result = [parts[0]];
+    for i in 1..list_len(parts) {
+        let item = parts[i];
+        let some(end) = utf8.find(item,";") else { return err(_XML_ERROR); };
+        push(result,_entity(item[..end])?);
+        push(result,item[end+1..]);
+    }
+    ok(text_join(result,""))
+}
+
+// Escape character data and attribute values according to their XML context.
+fn _escape(text value,bool attribute) -> text {
+    let data = text_replace(text_replace(text_replace(value,"&","&amp;"),"<","&lt;"),"\r","&#xD;");
+    if !attribute { return text_replace(data,">","&gt;"); }
+    text_replace(text_replace(text_replace(data,"\"","&quot;"),"\t","&#x9;"),"\n","&#xA;")
+}
+
+// Never allow relative namespace names or rebinding the reserved XML names.
+fn _namespace(text prefix,text uri) -> result<unit> {
+    if prefix=="xmlns" || uri==_XMLNS || (prefix=="xml")!=(uri==_XML_SPACE) {
+        return err(_XML_ERROR);
+    }
+    if uri=="" && prefix=="" { return ok(()); }
+    if !text_contains(uri,":") || utf8.byte_len(uri)>512 || utf8.contains_any(uri,[9,10,13,32]) {
+        return err(_XML_ERROR);
+    }
+    ok(())
+}
+
+// Resolve declarations only after reading the complete start tag. An
+// attribute may use a prefix declared later on the same element.
+fn _start(bytes data,int start,mut map<text,text> scope) -> result<_Start> {
+    let (name,first) = _read_name(data,start)?;
+    let mut seen = set<text>();
+    let mut attrs = map<text,text>();
+    let mut pos = first;
+    let mut count = 0;
+    loop {
+        let i = _skip(data,pos);
+        if i>=buf.len(data) { return err(_XML_ERROR); }
+        if data[i]==62 { return ok(_Start(name,attrs,scope,false,i+1)); }
+        if data[i]==47 && i+1<buf.len(data) && data[i+1]==62 {
+            return ok(_Start(name,attrs,scope,true,i+2));
+        }
+        if i==pos || count>=48 { return err(_XML_ERROR); }
+        let (key,at) = _read_name(data,i)?;
+        if !set_insert(seen,key) { return err(_XML_ERROR); }
+        let split = _qname(key)?;
+        let equal = _skip(data,at);
+        if equal>=buf.len(data) || data[equal]!=61 { return err(_XML_ERROR); }
+        let quote = _skip(data,equal+1);
+        if quote>=buf.len(data) || (data[quote]!=34 && data[quote]!=39) { return err(_XML_ERROR); }
+        let some(end) = buf.find_byte(data,quote+1,data[quote]) else { return err(_XML_ERROR); };
+        if end-quote>32769 { return err(_XML_ERROR); }
+        let value = _unescape(encoding.text(data[quote+1..end])?,true)?;
+        if key=="xmlns" || split.prefix=="xmlns" {
+            let prefix = if key=="xmlns" { "" } else { split.local };
+            _namespace(prefix,value)?;
+            put(scope,prefix,value);
+            if map_len(scope)>48 { return err(_XML_ERROR); }
+        } else {
+            put(attrs,key,value);
+        }
+        count+=1;
+        pos=end+1;
+    }
+}
+
+// Bind the element and each prefixed attribute to its in-scope namespace.
+// Expanded attribute names must also be unique. Sort by URI then local name.
+fn _element(_Start tag,int index) -> result<_Item> {
+    let name = _qname(tag.name)?;
+    let some(uri) = map_get(tag.scope,name.prefix) else { return err(_XML_ERROR); };
+    let mut used = map<text,text>();
+    if name.prefix!="xml" { put(used,name.prefix,uri); }
+    let mut sorted = map<text,text>();
+    for key in map_keys(tag.attrs) {
+        let part = _qname(key)?;
+        let mut space = "";
+        if part.prefix!="" {
+            let some(ns) = map_get(tag.scope,part.prefix) else { return err(_XML_ERROR); };
+            space=ns;
+            if part.prefix!="xml" { put(used,part.prefix,ns); }
+        }
+        let order = space+"\x01"+part.local;
+        if map_contains(sorted,order) { return err(_XML_ERROR); }
+        let some(value) = map_get(tag.attrs,key) else { return err(_XML_ERROR); };
+        put(sorted,order," "+key+"=\""+_escape(value,true)+"\"");
+    }
+    let mut keys = map_keys(sorted);
+    list_sort(keys);
+    let mut attrs = list<text>();
+    for key in keys { push(attrs,option_unwrap_or(map_get(sorted,key),"")); }
+    ok(_Item(index,0,"open",tag.name,uri,name.local,tag.attrs,used,text_join(attrs,"")))
+}
+
+// Only character and closing events lack an attribute map.
+fn _literal(int index,text kind,text data) -> _Item {
+    _Item(index,index+1,kind,"","","",map<text,text>(),map<text,text>(),data)
+}
+
+// Accept the UTF-8 declaration variants used by the supported bindings.
+// Processing instructions, doctypes and entity declarations are excluded.
+fn _declaration(bytes data) -> result<int> {
+    let start = if buf.starts_with(data,hex"efbbbf") { 3 } else { 0 };
+    if !buf.starts_with(data[start..],b"<?xml") { return ok(start); }
+    let some(end) = buf.find_byte(data,start+5,63) else { return err(_XML_ERROR); };
+    if end-start>120 || end+1>=buf.len(data) || data[end+1]!=62 { return err(_XML_ERROR); }
+    let raw = text_replace(encoding.text(data[start..end])?,"'","\"");
+    if raw!="<?xml version=\"1.0\"" && raw!="<?xml version=\"1.0\" encoding=\"UTF-8\"" &&
+       raw!="<?xml version=\"1.0\" encoding=\"utf-8\"" {
+        return err(_XML_ERROR);
+    }
+    ok(end+2)
+}
+
+// Check matched tags and record exclusive end positions. Reject a second
+// document element, unbounded nesting, mixed roots and duplicate XML IDs.
+fn _document(text xml) -> result<_Document> {
+    if utf8.byte_len(xml)>_XML_LIMIT { return err(_XML_ERROR); }
+    for c in utf8.iter_codepoints(xml) { if !_xml_char(c) { return err(_XML_ERROR); } }
+    let data = encoding.bytes(text_replace(text_replace(xml,"\r\n","\n"),"\r","\n"));
+    let size = buf.len(data);
+    let mut pos = _declaration(data)?;
+    let mut empty = map<text,text>();
+    put(empty,"","");
+    put(empty,"xml",_XML_SPACE);
+    let mut scopes = [empty];
+    let mut stack = list<int>();
+    let mut events = list<_Item>();
+    let mut ids = set<text>();
+    while pos<size {
+        let count = list_len(events);
+        let depth = list_len(stack);
+        if count>=8192 { return err(_XML_ERROR); }
+        if depth==0 {
+            pos=_skip(data,pos);
+            if pos==size { break; }
+            if count!=0 || data[pos]!=60 { return err(_XML_ERROR); }
+        }
+        if data[pos]!=60 {
+            let some(stop) = buf.find_byte(data,pos,60) else { return err(_XML_ERROR); };
+            let value = _unescape(encoding.text(data[pos..stop])?,false)?;
+            push(events,_literal(count,"text",value));
+            pos=stop;
+            continue;
+        }
+        if pos+1>=size { return err(_XML_ERROR); }
+        if data[pos+1]==47 {
+            let some(index) = list_pop(stack) else { return err(_XML_ERROR); };
+            let (name,after) = _read_name(data,pos+2)?;
+            let close = _skip(data,after);
+            let mut item = events[index];
+            if name!=item.name || close>=size || data[close]!=62 { return err(_XML_ERROR); }
+            item.end=count+1;
+            events[index]=item;
+            push(events,_literal(count,"close","</"+name+">"));
+            list_pop(scopes);
+            pos=close+1;
+            continue;
+        }
+        if depth>=32 || data[pos+1]==33 || data[pos+1]==63 { return err(_XML_ERROR); }
+        let tag = _start(data,pos+1,scopes[depth])?;
+        let mut item = _element(tag,count)?;
+        for attr in ["ID","Id","id","xml:id"] {
+            if let some(id) = map_get(item.attrs,attr) {
+                if !_ncname(id) || !set_insert(ids,id) { return err(_XML_ERROR); }
+            }
+        }
+        if tag.empty {
+            item.end=count+2;
+            push(events,item);
+            push(events,_literal(count+1,"close","</"+tag.name+">"));
+        } else {
+            push(events,item);
+            push(stack,count);
+            push(scopes,tag.scope);
+        }
+        pos=tag.next;
+    }
+    if list_len(stack)!=0 || list_len(events)==0 { return err(_XML_ERROR); }
+    ok(_Document(events))
+}
+
+// Exclusive XML Canonicalization 1.0 without comments. Render only
+// visibly used prefixes, in prefix order, restoring each parent's bindings.
+// For an enveloped signature skip exactly its own contiguous subtree.
+fn _canonical(_Document doc,_Item root,option<_Item> omit) -> result<bytes> {
+    let mut base = map<text,text>();
+    put(base,"","");
+    let mut stack = [base];
+    let mut parts = list<text>();
+    let mut pos = root.at;
+    let mut total = 0;
+    let mut skipping = omit;
+    while pos<root.end {
+        if let some(item) = skipping {
+            if item.at==pos {
+                if item.at<=root.at || item.end>=root.end { return err(_XML_ERROR); }
+                pos=item.end;
+                skipping=none();
+                continue;
+            }
+        }
+        let entry = doc.events[pos];
+        let mut value = entry.rendered;
+        if entry.kind=="open" {
+            let mut rendered = stack[list_len(stack)-1];
+            let mut names = map_keys(entry.used);
+            list_sort(names);
+            value="<"+entry.name;
+            for prefix in names {
+                let some(uri) = map_get(entry.used,prefix) else { return err(_XML_ERROR); };
+                if map_get(rendered,prefix)!=some(uri) {
+                    let name = if prefix=="" { "xmlns" } else { "xmlns:"+prefix };
+                    value+=" "+name+"=\""+_escape(uri,true)+"\"";
+                    put(rendered,prefix,uri);
+                }
+            }
+            value+=entry.rendered+">";
+            push(stack,rendered);
+        } else if entry.kind=="close" {
+            list_pop(stack);
+        } else {
+            value=_escape(value,false);
+        }
+        total+=utf8.byte_len(value);
+        if total>_XML_LIMIT*4 { return err(_XML_ERROR); }
+        push(parts,value);
+        pos+=1;
+    }
+    if is_some(skipping) || list_len(stack)!=1 { return err(_XML_ERROR); }
+    ok(encoding.bytes(text_join(parts,"")))
+}
+
+// Compare expanded names. A familiar prefix cannot confer a namespace.
+fn _named(_Item item,text uri,text name) -> bool {
+    item.kind=="open" && item.uri==uri && item.local==name
+}
+
+// Select direct children only. Element-only containers may contain
+// formatting whitespace but no ambiguous character content.
+fn _children(_Document doc,_Item parent) -> result<list<_Item>> {
+    let mut children = list<_Item>();
+    let mut pos = parent.at+1;
+    while pos<parent.end-1 {
+        let entry = doc.events[pos];
+        if entry.kind=="open" {
+            push(children,entry);
+        } else {
+            for c in utf8.iter_codepoints(entry.rendered) {
+                if !_ws(c) { return err(_XML_ERROR); }
+            }
+        }
+        pos=entry.end;
+    }
+    ok(children)
+}
+
+// A scalar has exactly one character event, never descendant markup.
+fn _content(_Document doc,_Item parent) -> result<text> {
+    if parent.end!=parent.at+3 { return err(_XML_ERROR); }
+    let entry = doc.events[parent.at+1];
+    if entry.kind!="text" || entry.rendered=="" { return err(_XML_ERROR); }
+    ok(entry.rendered)
+}
+
+// Look up a single unqualified attribute without prefix matching.
+fn _get(_Item node,text key) -> text { option_unwrap_or(map_get(node.attrs,key),"") }
+
+// Distinguish an absent optional element from duplicate values.
+fn _optional(list<_Item> children,text uri,text name) -> result<option<_Item>> {
+    let mut found = none::<_Item>();
+    for item in children {
+        if _named(item,uri,name) {
+            if is_some(found) { return err(_XML_ERROR); }
+            found=some(item);
+        }
+    }
+    ok(found)
+}
+
+// The protocol names required children individually.
+fn _one(list<_Item> children,text uri,text name) -> result<_Item> {
+    option_ok_or(_optional(children,uri,name)?,_XML_ERROR)
+}

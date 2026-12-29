@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Signed XML and Redirect messages share pinned keys and SHA-2 algorithms.
+// All signature operations use the SDK's OpenSSL 3 provider.
+use host;
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+const _DS = "http://www.w3.org/2000/09/xmldsig#";
+const _C14N = "http://www.w3.org/2001/10/xml-exc-c14n#";
+const _ALG = "http://www.w3.org/2001/04/xmldsig-more#";
+const _ENC = "http://www.w3.org/2001/04/xmlenc#";
+const _PROOF = "Invalid service signature";
+
+struct _Public(bytes certificate,int width);
+struct _Signing(bytes certificate,bytes secret,int width);
+struct _Algorithm(int bits,bool ec);
+
+// The provider validates DER and identifies the key type. A non-empty
+// secret must be the private key belonging to this specific certificate.
+host fn key_width(bytes der,bytes secret) -> result<int>;
+host fn digest(int bits,bytes data) -> result<bytes>;
+host fn sign(bytes der,int bits,bytes data) -> result<bytes>;
+host fn verified(bytes der,int width,int bits,bytes data,bytes proof) -> result<bool>;
+
+// XML and PEM permit whitespace between base64 digits.
+fn _base64(text value) -> result<bytes> {
+    let compact = text_replace(text_replace(text_replace(text_replace(value," ",""),"\n",""),"\r",""),"\t","");
+    if compact=="" { return err(_PROOF); }
+    let data = encoding.decode64(compact)?;
+    if encoding.base64(data)!=compact { return err(_PROOF); }
+    ok(data)
+}
+
+// Load exactly one unencrypted local PEM object. Never accept a second
+// key, a password request or a certificate supplied by the browser.
+fn _pem(text input,text label) -> result<bytes> {
+    let value = utf8.trim(input);
+    let begin = "-----BEGIN "+label+"-----";
+    let end = "-----END "+label+"-----";
+    if !utf8.starts_with(value,begin) || !utf8.ends_with(value,end) ||
+       utf8.byte_len(value)>131072 { return err(_PROOF); }
+    _base64(value[utf8.byte_len(begin)..utf8.byte_len(value)-utf8.byte_len(end)])
+}
+
+// Keep private material out of the metadata and pending request.
+fn _signing(text cert,text key) -> result<option<_Signing>> {
+    if cert=="" && key=="" { return ok(none()); }
+    let der = _pem(cert,"CERTIFICATE")?;
+    let mut label = "PRIVATE KEY";
+    if utf8.starts_with(utf8.trim(key),"-----BEGIN RSA ") { label="RSA PRIVATE KEY"; }
+    if utf8.starts_with(utf8.trim(key),"-----BEGIN EC ") { label="EC PRIVATE KEY"; }
+    let secret = _pem(key,label)?;
+    ok(some(_Signing(der,secret,key_width(der,secret)?)))
+}
+
+// Select only named signature methods. Never let a digest URI select
+// a signature primitive or a received algorithm change the key's type.
+fn _method(text uri) -> result<_Algorithm> {
+    for bits in [256,384,512] {
+        if uri==_ALG+"rsa-sha"+int_text(bits) { return ok(_Algorithm(bits,false)); }
+        if uri==_ALG+"ecdsa-sha"+int_text(bits) { return ok(_Algorithm(bits,true)); }
+    }
+    err(_PROOF)
+}
+
+// Digest identifiers have different namespaces from signature methods.
+fn _hash_method(text uri) -> result<int> {
+    if uri==_ENC+"sha256" { return ok(256); }
+    if uri==_ALG+"sha384" { return ok(384); }
+    if uri==_ENC+"sha512" { return ok(512); }
+    err(_PROOF)
+}
+
+// XML Signature uses two fixed-width unsigned components. EVP expects
+// positive DER integers, including a sign octet when the top bit is set.
+fn _integer(bytes component) -> result<bytes> {
+    let mut begin = 0;
+    while begin<buf.len(component) && component[begin]==0 { begin+=1; }
+    if begin==buf.len(component) { return err(_PROOF); }
+    let padding = if component[begin]>=128 { hex"00" } else { b"" };
+    let value = buf.concat(padding,component[begin..]);
+    let some(header) = buf.from_octets([2,buf.len(value)]) else { return err(_PROOF); };
+    ok(buf.concat(header,value))
+}
+
+// Only the P-521 sequence can require a two-octet length.
+fn _der_proof(bytes proof,int width) -> result<bytes> {
+    if width==0 { return ok(proof); }
+    if buf.len(proof)!=2*width { return err(_PROOF); }
+    let value = buf.concat(_integer(proof[..width])?,_integer(proof[width..])?);
+    let n = buf.len(value);
+    let some(header) = buf.from_octets(if n<128 { [48,n] } else { [48,129,n] }) else { return err(_PROOF); };
+    ok(buf.concat(header,value))
+}
+
+// Convert one provider-generated integer back to its XML octet width.
+fn _component(bytes value,int at,int width) -> result<(bytes,int)> {
+    if at+2>=buf.len(value) || value[at]!=2 { return err(_PROOF); }
+    let count = value[at+1];
+    let end = at+2+count;
+    if count==0 || count>width+1 || end>buf.len(value) || value[at+2]>=128 { return err(_PROOF); }
+    let start = if value[at+2]==0 { at+3 } else { at+2 };
+    if end<=start || end-start>width { return err(_PROOF); }
+    let some(pad) = buf.from_octets([for i in 0..width-(end-start) { 0 }]) else { return err(_PROOF); };
+    ok((buf.concat(pad,value[start..end]),end))
+}
+
+// The outer sequence and both components must consume the exact DER bytes.
+fn _wire_proof(bytes value,int width) -> result<bytes> {
+    if width==0 { return ok(value); }
+    if buf.len(value)<8 || value[0]!=48 { return err(_PROOF); }
+    let start = if value[1]==129 { 3 } else { 2 };
+    if value[start-1]+start!=buf.len(value) { return err(_PROOF); }
+    let (r,at) = _component(value,start,width)?;
+    let (s,end) = _component(value,at,width)?;
+    if end!=buf.len(value) { return err(_PROOF); }
+    ok(buf.concat(r,s))
+}
+
+// Try signing keys from the configured descriptor only. In-message
+// KeyInfo never adds a key or changes the resolved identity provider.
+fn _authenticate(list<_Public> keys,text uri,bytes data,bytes proof) -> result<unit> {
+    let method = _method(uri)?;
+    if buf.len(proof)>2048 { return err(_PROOF); }
+    for key in keys {
+        if (key.width!=0)!=method.ec { continue; }
+        let ok(encoded) = _der_proof(proof,key.width) else { continue; };
+        if verified(key.certificate,key.width,method.bits,data,encoded)? { return ok(()); }
+    }
+    err(_PROOF)
+}
+
+// Require exactly the declared structural sequence. Disallow optional
+// parameters on canonicalization, transform, signature and digest methods.
+fn _sequence(_Document doc,_Item parent,list<text> names) -> result<list<_Item>> {
+    let children = _children(doc,parent)?;
+    if list_len(children)!=list_len(names) { return err(_PROOF); }
+    for i in 0..list_len(children) {
+        if !_named(children[i],_DS,names[i]) { return err(_PROOF); }
+    }
+    ok(children)
+}
+
+// Accept one non-parameterized algorithm child.
+fn _algorithm(_Document doc,_Item item) -> result<text> {
+    if list_len(_children(doc,item)?)!=0 || map_len(item.attrs)!=1 { return err(_PROOF); }
+    ok(_get(item,"Algorithm"))
+}
+
+// Enveloped, exclusive C14N only. Resolve the same-document URI directly
+// to the already selected, unique parent ID. Do not follow URIs or XPath.
+fn _reference(_Document doc,_Item parent,_Item signature,_Item reference) -> result<unit> {
+    let id = _get(parent,"ID");
+    if id=="" || _get(reference,"URI")!="#"+id { return err(_PROOF); }
+    let items = _sequence(doc,reference,["Transforms","DigestMethod","DigestValue"])?;
+    let transforms = _sequence(doc,items[0],["Transform","Transform"])?;
+    if _algorithm(doc,transforms[0])?!=_DS+"enveloped-signature" ||
+       _algorithm(doc,transforms[1])?!=_C14N { return err(_PROOF); }
+    let bits = _hash_method(_algorithm(doc,items[1])?)?;
+    let expected = _base64(_content(doc,items[2])?)?;
+    let actual = digest(bits,_canonical(doc,parent,some(signature))?)?;
+    if expected!=actual { return err(_PROOF); }
+    ok(())
+}
+
+// Validate both the signature on SignedInfo and the digest of the exact
+// enclosing element. A present response signature can never be ignored.
+fn _signature(_Document doc,_Item parent,_Item signature,list<_Public> keys) -> result<unit> {
+    let children = _children(doc,signature)?;
+    if (list_len(children)!=2 && list_len(children)!=3) ||
+       !_named(children[0],_DS,"SignedInfo") || !_named(children[1],_DS,"SignatureValue") ||
+       (list_len(children)==3 && !_named(children[2],_DS,"KeyInfo")) {
+        return err(_PROOF);
+    }
+    let info = children[0];
+    let items = _sequence(doc,info,["CanonicalizationMethod","SignatureMethod","Reference"])?;
+    if _algorithm(doc,items[0])?!=_C14N { return err(_PROOF); }
+    let algorithm = _algorithm(doc,items[1])?;
+    let proof = _base64(_content(doc,children[1])?)?;
+    _authenticate(keys,algorithm,_canonical(doc,info,none())?,proof)?;
+    _reference(doc,parent,signature,items[2])
+}

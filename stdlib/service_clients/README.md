@@ -12,7 +12,7 @@ make check-service-clients
 build/clients-sdk/rustv1 build --sdk-only path/to/application -o application
 ```
 
-The first build needs Cargo registry access or an existing cache for this workspace's locked dependencies. It leaves the regular SDK and its offline dependency mirror intact. The separate host SDK lives in `build/clients-sdk`. Use the same Rust toolchain for SDK and application builds. Applications only need the imports they use. Build with `--sdk-only` to reject application Cargo imports. The prebuilt release kits do not include these clients.
+All five packages build from the regular host SDK with no additional Cargo downloads. The directory and SAML providers link against OpenSSL 3. The protocol checks also use the OpenSSL command line and Python's standard library. The separate host SDK lives in `build/clients-sdk`. Use the same Rust toolchain for SDK and application builds. Applications only need the imports they use. Build with `--sdk-only` to reject application Cargo imports. The prebuilt release kits do not include these clients.
 
 The packages are synchronous. Run network and expensive password operations on a worker where blocking would delay other tasks. The [client tests](../../tests/programs/service_clients/clients.rv) exercise every call. The [protocol tests](../../tests/sdk/service_clients.py) use temporary certificates, local processes and loopback sockets.
 
@@ -98,3 +98,39 @@ Import `use sdk saml_sp;`. Use a trusted JSON configuration object with text fie
 - `logout(config, query)` receives an identity provider logout request using its original redirect query string.
 
 The last two calls return JSON with `name`, `indexes`, `session_until`, `replay_keys`, `replay_until` and `location`. Times are Unix seconds. A zero session deadline indicates no provider deadline. Persist every replay key together atomically through the replay deadline and reject any duplicate before accepting a result. Apply your own session lifetime, respect any earlier provider deadline, and restrict logout to matching sessions. Send the returned logout redirect only after those checks.
+
+### Supported SAML profile
+
+Use one trusted `EntityDescriptor` for the configured identity provider.
+Supply its HTTPS Redirect login endpoint and at least one signing
+certificate in `KeyDescriptor`. For rollover, publish separate signing
+descriptors. The first certificate of each `X509Data` is a signer.
+The client honors metadata expiration. A signed request is required when
+the descriptor specifies `WantAuthnRequestsSigned`.
+
+The service emits HTTP-Redirect login requests and accepts HTTP-POST
+responses. Use one signed bearer assertion with matching issuer, audience,
+request ID and recipient, and a valid authentication statement. The client
+also validates a response signature when present. It rejects expired data,
+address-bound confirmations, encrypted assertions and one-time sessions.
+For provider-initiated logout supply the original signed Redirect query
+without the leading `?`. Replies use the configured `ResponseLocation` or
+logout endpoint. Keep the host clock synchronized.
+
+Use RSA keys of 2048 through 16384 bits or EC keys on P-256, P-384 or P-521.
+Provide a single PEM certificate and the matching unencrypted PEM key
+for signing. The service accepts SHA-256, SHA-384 and SHA-512 signatures
+and reference digests. Each XML signature must reference its parent ID
+and use the enveloped-signature transform followed by exclusive XML
+canonicalization without comments or an inclusive prefix list.
+Only configured metadata supplies verification keys.
+
+Use UTF-8 and ASCII markup names. The profile accepts XML 1.0 text and
+numeric references. Omit comments, DTDs, processing instructions and
+CDATA sections. Metadata and decoded messages are each limited to 1 MiB,
+32 levels and 8192 XML events. Redirect relay state is limited to 80 bytes.
+A provider using a different profile must be reconfigured before migrating.
+Keep the server-side pending request short-lived and consume it once.
+Atomically reserve all returned replay keys before accepting a session
+or acting on a logout. Never use a signed message as a source of
+provider configuration.

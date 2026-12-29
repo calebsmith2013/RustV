@@ -1,224 +1,48 @@
-use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-// SAML library boundary. The application supplies the configured IdP
-// descriptor, response fields and previously saved request. No remote
-// metadata or certificates are accepted from the browser.
-use saml_rs::{
-    AssertionSignaturePolicy, AudienceValidationPolicy, AuthnRequestSigningPolicy, CertificatePem,
-    Credentials, EndpointUrl, EntityId, IdpDescriptor, InMemoryReplayCache, Inbound,
-    MetadataTrustPolicy, NameIdFormat, PendingAuthnRequest, PrivateKeyPem, RelayState, ReplayCache,
-    ReplayKey, SamlError, ServiceProvider, SpValidationPolicy, Status,
-};
-use serde::{Deserialize, Serialize};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+// Never expose XML, certificate material or parser diagnostics to callers.
+use std json;
+use std text as utf8;
 
-type ProtocolResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
-
-#[derive(Deserialize)]
-struct Settings {
-    text entity,
-    text acs,
-    text logout,
-    text idp_entity,
-    text idp_xml,
-    text cert,
-    text key,
-    text format,
+// Check the settings budget before parsing the trusted configuration.
+fn _settings(text config) -> result<_Settings> {
+    if utf8.byte_len(config)>4194304 { return err(_CONFIG); }
+    json.decode::<_Settings>(config)
 }
 
-impl Settings {
-    fn sp(&self) -> ProtocolResult<ServiceProvider> {
-        if !self.acs.starts_with("https://")
-            || (!is_empty(self.logout) && !self.logout.starts_with("https://")) {
-            return err("HTTPS endpoints required".into());
-        }
-        let mut sp = ServiceProvider::builder(&self.entity).acs_post(&self.acs);
-        let mut policy = SpValidationPolicy::default();
-        policy.assertion_signatures = AssertionSignaturePolicy::RequireSigned;
-        policy.audience = AudienceValidationPolicy::RequireRestriction;
-        if !(is_empty(self.key) && is_empty(self.cert)) {
-            if is_empty(self.key) || is_empty(self.cert) {
-                return err("SAML signing needs a key and certificate".into());
-            }
-            sp = sp.credentials(Credentials::signing(
-                CertificatePem::new(&self.cert),
-                PrivateKeyPem::new(&self.key),
-            ));
-            policy.authn_request_signing = AuthnRequestSigningPolicy::Sign;
-            if !is_empty(self.logout) {
-                sp = sp.slo_redirect(&self.logout);
-            }
-        }
-        let format = if self.format == NameIdFormat::EmailAddress.as_uri() {
-            NameIdFormat::EmailAddress
-        } else {
-            NameIdFormat::Custom(self.format.clone())
-        };
-        let config = sp
-            .validation(policy)
-            .into_config_builder()?
-            .name_id_format(format)
-            .build()?;
-        ok(ServiceProvider::new(config))
-    }
-
-    fn idp(&self) -> ProtocolResult<IdpDescriptor> {
-        // Metadata is a locally trusted configuration input. No discovery or
-        // XML trust evaluation is performed on this already-pinned descriptor.
-        ok(IdpDescriptor::from_metadata_xml(
-            EntityId::try_new(&self.idp_entity)?,
-            &self.idp_xml,
-            MetadataTrustPolicy::Unverified,
-        )?)
-    }
+// Publish service provider metadata without loading a remote descriptor.
+fn metadata(text config) -> result<text> {
+    let ok(settings) = _settings(config) else { return err(_CONFIG); };
+    let ok(service) = _service(settings) else { return err(_CONFIG); };
+    ok(_metadata(service))
 }
 
-// Callers must reserve all returned identifiers atomically in durable
-// replay storage before accepting any result from another request.
-struct Receipts {
-    InMemoryReplayCache local,
-    list<text> keys,
-    int until,
+// Initiate HTTP-Redirect SSO with a caller-managed, one-use relay value.
+fn login(text config,text relay) -> result<text> {
+    let problem = "SAML login failed";
+    let ok(settings) = _settings(config) else { return err(problem); };
+    let ok(service) = _service(settings) else { return err(problem); };
+    let ok(provider) = _provider(settings) else { return err(problem); };
+    let ok(message) = _login(service,provider,relay) else { return err(problem); };
+    ok(message)
 }
 
-impl Receipts {
-    fn new() -> Self {
-        Self {
-            local: InMemoryReplayCache::new(),
-            keys: Vec::new(),
-            until: 0,
-        }
-    }
+// Consume a stored request and the exact POST fields. Durable replay
+// storage and the browser binding remain the application's responsibility.
+fn finish(text config,text saved,text fields) -> result<text> {
+    let problem = "SAML response rejected";
+    let ok(settings) = _settings(config) else { return err(problem); };
+    let ok(service) = _service(settings) else { return err(problem); };
+    let ok(provider) = _provider(settings) else { return err(problem); };
+    let ok(message) = _finish(service,provider,saved,fields) else { return err(problem); };
+    ok(message)
 }
 
-impl ReplayCache for Receipts {
-    fn check_and_store(
-        &mut self,
-        ReplayKey key,
-        SystemTime expires_at,
-    ) -> std::result::Result<(), SamlError> {
-        let name = key.cache_key();
-        self.local.check_and_store(key, expires_at)?;
-        push(self.keys, name);
-        self.until = self.until.max(
-            expires_at
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs()
-                + 1,
-        );
-        ok(())
-    }
-}
-
-#[derive(Serialize)]
-struct LoginRequest {
-    text location,
-    text snapshot,
-}
-
-#[derive(Serialize)]
-struct Verified {
-    text name,
-    list<text> indexes,
-    int session_until,
-    list<text> replay_keys,
-    int replay_until,
-    text location,
-}
-
-fn dispatch(&str config, &str action, &str saved, &str input) -> ProtocolResult<text> {
-    let settings: Settings = serde_json::from_str(config)?;
-    let sp = settings.sp()?;
-    if action == "metadata" {
-        return ok(sp.metadata_xml().to_owned());
-    }
-    let idp = settings.idp()?;
-    let provider = sp.identity_provider(&idp);
-    let mut receipts = Receipts::new();
-    let verified = match action {
-        "login" => {
-            let state = RelayState::try_new(input)?;
-            let start = provider
-                .login()
-                .require_https()
-                .relay_state(state)
-                .redirect()?;
-            return ok(serde_json::to_string(&LoginRequest {
-                location: start.outbound.redirect_url()?.to_string(),
-                snapshot: serde_json::to_string(&start.pending.into_snapshot())?,
-            })?);
-        }
-        "finish" => {
-            let pending = PendingAuthnRequest::from_snapshot(serde_json::from_str(saved)?)?;
-            let pairs: list<(text, text)> = serde_json::from_str(input)?;
-            let session = provider
-                .finish_login(&pending)
-                .recipient_endpoint(EndpointUrl::try_new(settings.acs)?)
-                .inbound(Inbound::post_pairs(pairs), &mut receipts)?;
-            if session.issuer() != idp.entity_id() || session.is_one_time_use() {
-                return err("Not a reusable session".into());
-            }
-            let deadline = session
-                .session_not_on_or_after()
-                .map(|t| t.duration_since(UNIX_EPOCH))
-                .transpose()?
-                .map_or(0, |t| t.as_secs());
-            Verified {
-                name: ok_or(session.name_id_value(), "Missing NameID")?.to_owned(),
-                indexes: session
-                    .session_indexes()
-                    .map(|id| id.as_str().to_owned())
-                    .collect(),
-                session_until: deadline,
-                replay_keys: receipts.keys,
-                replay_until: receipts.until,
-                location: String::new(),
-            }
-        }
-        "logout" if !is_empty(settings.logout) && !is_empty(settings.key) => {
-            let validation = sp
-                .validation_with_cache(&mut receipts)
-                .with_logout_request_fallback_max_age(Duration::from_secs(300))
-                .with_recipient_endpoint(EndpointUrl::try_new(&settings.logout)?);
-            let request = provider.receive_logout(validation).redirect(input)?;
-            let message = request.message();
-            let status = Status::success();
-            let response = provider.respond_logout(&request, &status).redirect()?;
-            Verified {
-                name: message
-                    .name_id()
-                    .ok_or("Missing NameID")?
-                    .value()
-                    .to_string(),
-                indexes: message
-                    .session_indexes()
-                    .iter()
-                    .map(|id| id.as_str().to_owned())
-                    .collect(),
-                session_until: 0,
-                replay_keys: receipts.keys,
-                replay_until: receipts.until,
-                location: response.redirect_url()?.to_string(),
-            }
-        }
-        _ => return err("Unsupported SAML request".into()),
-    };
-    ok(serde_json::to_string(&verified)?)
-}
-
-pub fn metadata(text config) -> result<text, text> {
-    dispatch(&config, "metadata", "", "").map_err(|_| "Invalid SAML configuration".into())
-}
-
-pub fn login(text config, text relay) -> result<text, text> {
-    dispatch(&config, "login", "", &relay).map_err(|_| "SAML login failed".into())
-}
-
-pub fn finish(text config, text saved, text fields) -> result<text, text> {
-    dispatch(&config, "finish", &saved, &fields).map_err(|_| "SAML response rejected".into())
-}
-
-pub fn logout(text config, text query) -> result<text, text> {
-    dispatch(&config, "logout", "", &query).map_err(|_| "SAML logout rejected".into())
+// Return a signed logout response only after verifying the incoming query.
+fn logout(text config,text query) -> result<text> {
+    let problem = "SAML logout rejected";
+    let ok(settings) = _settings(config) else { return err(problem); };
+    let ok(service) = _service(settings) else { return err(problem); };
+    let ok(provider) = _provider(settings) else { return err(problem); };
+    let ok(message) = _logout(service,provider,query) else { return err(problem); };
+    ok(message)
 }

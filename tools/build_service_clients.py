@@ -1,20 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Build a separate host SDK with selectable, locked protocol clients."""
+"""Build a separate host SDK with offline RustV protocol clients."""
 from pathlib import Path
 import hashlib
-import json
 import os
 import shutil
 import subprocess
 import tempfile
-import tomllib
 
 from docs_api import rustv_exports
 
 ROOT = Path(__file__).resolve().parents[1]
 BUILD = ROOT / "build"
 SOURCE = ROOT / "stdlib/service_clients"
-NATIVE = tomllib.loads((SOURCE / "Cargo.toml").read_text())["workspace"]["members"]
 CLIENTS = sorted(path.parent.name for path in SOURCE.glob("*/lib.rv"))
 SDK = BUILD / "clients-sdk"
 
@@ -27,17 +24,27 @@ def lower(source, output, transform=None):
         output.write_bytes(code)
 
 
-def pinned_peer(target, transform):
-    """Use the service TLS provider for exact leaf trust in the optional host SDK."""
+# Helper sources are not public SDK entry points. Compile them in the same
+# RustV module as their caller, preserving the original source for each probe.
+HELPERS = {"saml_sp": ("xml.rv", "signature.rv", "profile.rv", "verify.rv")}
+ADAPTERS = {
+    "directory_auth": ("rustv_pinned_peer", "peer", ("openssl/tls", "openssl/stream", "net/socket_io")),
+    "saml_sp": ("rustv_saml_sign", "sign", ("openssl/crypto",)),
+}
+
+
+def provider(name, target, transform):
+    """Compile just the OpenSSL extensions required by this client."""
     target.mkdir(parents=True, exist_ok=True)
-    for part in ("openssl/tls", "openssl/stream", "net/socket_io"):
-        name = part.removeprefix("net/").replace("/", "_")
-        lower(ROOT / f"stdlib/modules/{part}.rv", target / f"{name}.rs")
-    source = target / "peer.rs"
-    lower(SOURCE / "directory_auth/peer.rv", source, transform)
-    library = target / "librustv_pinned_peer.rlib"
+    crate, entry, sources = ADAPTERS[name]
+    for part in sources:
+        filename = part.removeprefix("net/").replace("/", "_")
+        lower(ROOT / f"stdlib/modules/{part}.rv", target / f"{filename}.rs")
+    source = target / f"{entry}.rs"
+    lower(SOURCE / name / f"{entry}.rv", source, transform)
+    library = target / f"lib{crate}.rlib"
     subprocess.run([
-        "rustc", "--edition=2021", "--crate-name", "rustv_pinned_peer", "--crate-type=rlib",
+        "rustc", "--edition=2021", "--crate-name", crate, "--crate-type=rlib",
         "-Dwarnings", "-Copt-level=3", "--extern", f"rustv_std={BUILD / 'librustv_std.rlib'}",
         "-L", f"dependency={BUILD}", "-L", f"dependency={BUILD / 'stdlib-deps'}",
         source, "-o", library,
@@ -45,14 +52,19 @@ def pinned_peer(target, transform):
     return library
 
 
-def rustv_package(source, target, transform=None, *, peer=None):
+def rustv_package(source, target, transform=None, *, adapter=None):
     """Give ordinary RustV functions the same blocking SDK entry points as host packages."""
     name = source.parent.name
     target.mkdir(parents=True, exist_ok=True)
     module = target / f"{name}_module.rs"
-    subprocess.run([BUILD / "rustv1", "emit-module", source, "-o", module], check=True)
+    sources = [source.parent / file for file in HELPERS.get(name, ())]
+    sources.append(source)
+    subprocess.run([BUILD / "rustv1", "emit-module", *sources, "-o", module], check=True)
     if transform:
-        module.write_text(transform(source, module.read_text(encoding="utf-8")), encoding="utf-8")
+        code = module.read_text(encoding="utf-8")
+        for item in sources:
+            code = transform(item, code)
+        module.write_text(code, encoding="utf-8")
     # All service calls take scalar arguments and return a text error.
     # Generate only the ABI here. Preserve the names in the public catalog.
     types = {"int": "u64", "text": "String", "bool": "bool"}
@@ -65,11 +77,12 @@ def rustv_package(source, target, transform=None, *, peer=None):
         "}",
     ]
     extra = []
-    if name == "directory_auth":
-        if peer is None:
-            peer = pinned_peer(target, transform)
-        extra.extend(["--extern", f"rustv_pinned_peer={peer}"])
-        code.insert(-2, "    use rustv_pinned_peer as host;")
+    if name in ADAPTERS:
+        crate = ADAPTERS[name][0]
+        if adapter is None:
+            adapter = provider(name, target, transform)
+        extra.extend(["--extern", f"{crate}={adapter}"])
+        code.insert(-2, f"    use {crate} as host;")
     for function, params, args, result in rustv_exports(source):
         if not result.startswith("result<") or not result.endswith(">"):
             raise ValueError(f"{name}.{function} must return a result")
@@ -97,45 +110,15 @@ def rustv_package(source, target, transform=None, *, peer=None):
 
 def compile_clients(*, output=BUILD, transform=None):
     """Generate private source and library outputs when collecting coverage."""
-    for name in NATIVE:
-        lower(SOURCE / name / "lib.rv", output / f"pkg_{name}.rs", transform)
-    # Explicit host targeting keeps build scripts and their dependencies
-    # out of the consumer's library search path.
-    version = subprocess.check_output(["rustc", "-vV"], text=True)
-    host = next(line.split()[1] for line in version.splitlines() if line.startswith("host:"))
-    target = BUILD / "service-clients"
-    cmd = [
-        "cargo", "build", "--workspace", "--locked", "--message-format=json-render-diagnostics",
-        "--manifest-path", SOURCE / "Cargo.toml", "--target-dir", target, "--target", host,
-    ]
-    events = subprocess.check_output(cmd, text=True, env=dict(os.environ, RUSTV_CORE_DIR=str(output)))
+    folder = (BUILD / "service-clients" if output == BUILD else output) / "rustv"
     artifacts = {}
-    for line in events.splitlines():
-        event = json.loads(line)
-        if event["reason"] != "compiler-artifact":
-            continue
-        name = event["target"]["name"]
-        for file in map(Path, event["filenames"]):
-            library = file.suffix == ".rlib" and file.is_relative_to(target / host)
-            macro = "proc-macro" in event["target"]["kind"] and file.suffix in (".so", ".dylib", ".dll")
-            if not (library or macro):
-                continue
-            if name in NATIVE and Path(event["manifest_path"]).parent == SOURCE / name:
-                dest = Path("packages") / f"lib{name}.rlib"
-            else:
-                dest = Path("stdlib-deps") / file.name
-            if dest in artifacts and artifacts[dest] != file:
-                raise ValueError(f"multiple artifacts for {dest}")
-            artifacts[dest] = file
-    folder = target if output == BUILD else output
-    peer = pinned_peer(folder / "rustv", transform)
-    artifacts[Path("stdlib-deps") / peer.name] = peer
     for name in CLIENTS:
-        if name not in NATIVE:
-            file = rustv_package(SOURCE / name / "lib.rv", folder / "rustv", transform, peer=peer)
-            artifacts[Path("packages") / file.name] = file
-        if Path(f"packages/lib{name}.rlib") not in artifacts:
-            raise ValueError(f"missing SDK client {name}")
+        adapter = None
+        if name in ADAPTERS:
+            adapter = provider(name, folder, transform)
+            artifacts[Path("stdlib-deps") / adapter.name] = adapter
+        file = rustv_package(SOURCE / name / "lib.rv", folder, transform, adapter=adapter)
+        artifacts[Path("packages") / file.name] = file
     return artifacts
 
 
