@@ -390,16 +390,23 @@ impl Drop for Session {
     }
 }
 
-// Stage a new snapshot before replacing the previous file.
-fn publish(&PathBuf path, text snapshot) -> io::Result<()> {
+// Write the entire snapshot before exposing its name, including the
+// first sample. Only later samples may replace an existing destination.
+fn publish(&PathBuf path, text snapshot, bool first) -> io::Result<()> {
     let mut temp = path.as_os_str().to_owned();
     push(temp, format!(".{}.tmp", std::process::id()));
     let mut output = File::create_new(&temp)?;
     let result = output.write_all(snapshot.as_bytes());
     drop(output);
-    let result = result.and_then(|_| snapshot_file::access(|| fs::rename(&temp, path)));
-    if is_err(result) {
-        let _ = fs::remove_file(temp);
+    let result = result.and_then(|_| {
+        if first {
+            snapshot_file::access(|| fs::hard_link(&temp, path))
+        } else {
+            snapshot_file::access(|| fs::rename(&temp, path))
+        }
+    });
+    if first || is_err(result) {
+        let _ = snapshot_file::access(|| fs::remove_file(&temp));
     }
     result
 }
@@ -412,12 +419,8 @@ pub fn start() -> Session {
     };
     let mut registry = Registry::default();
     registry.insert(none(), none());
-    let mut output = File::create_new(&path)
+    publish(&path, registry.snapshot(), true)
         .unwrap_or_else(|e| panic!("cannot create task snapshot {}: {e}", path.display()));
-    output
-        .write_all(registry.snapshot().as_bytes())
-        .expect("write task snapshot");
-    drop(output);
     let live = LIVE.get_or_init(|| Mutex::new(registry));
     let writer = std::thread::Builder::new()
         .name("rustv-task-snapshot".into())
@@ -427,7 +430,7 @@ pub fn start() -> Session {
                 let registry = live.lock().unwrap();
                 (registry.snapshot(), registry.finished)
             };
-            if let err(e) = publish(&path, snapshot) {
+            if let err(e) = publish(&path, snapshot, false) {
                 eprintln!("cannot update task snapshot {}: {e}", path.display());
                 break;
             }
@@ -445,4 +448,9 @@ pub fn start() -> Session {
 pub fn located<T>(Location site, T value) -> T {
     at(site);
     value
+}
+
+#[cfg(test)]
+mod tests {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/runtime_test_snapshot.rs"));
 }

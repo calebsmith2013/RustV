@@ -524,6 +524,7 @@
 
 ### Fixed
 
+- The first [live task snapshot](docs/toolchain.md) now appears with complete JSON. A competing creator still keeps its file.
 - Git status honors the index case setting when a staged rename and a file type change have the same display path. Untracked paths can now be included directly in these RustV reports.
 - Git transfers preserve a callback's rejection reason across worker threads. Certificate failures still take priority over a local refusal.
 - Gitbox export cleanup checks local edits even when Git marks a file `assume-unchanged` or `skip-worktree`. It refuses cleanup if it cannot verify those files. Ordinary status output still follows the index flags.

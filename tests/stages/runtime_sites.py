@@ -53,10 +53,9 @@ def snapshot_when(predicate):
             with open_snapshot(deadline) as reader:
                 data = reader.read()
             assert "secret" not in data and "payload" not in data and str(work) not in data
-            if data:
-                last = json.loads(data)
-                if predicate(last):
-                    return last
+            last = json.loads(data)
+            if predicate(last):
+                return last
         time.sleep(.02)
     raise AssertionError(last)
 

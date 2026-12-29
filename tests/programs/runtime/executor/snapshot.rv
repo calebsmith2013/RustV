@@ -1,0 +1,40 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use super::{fs, publish};
+
+// The first snapshot must reject a competing creator. Earlier readers
+// keep their complete sample when the next one becomes visible.
+#[test]
+fn snapshot_publication() {
+    let dir = std::env::temp_dir().join(format!("rustv-snapshot-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("tasks.json");
+    let staged = dir.join(format!("tasks.json.{}.tmp", std::process::id()));
+    let first = "{\"finished\":false}";
+    let last = "{\"finished\":true}";
+
+    fs::write(&staged, "occupied").unwrap();
+    assert!(publish(&path, first.into(), true).is_err());
+    assert!(!path.exists());
+    assert_eq!(fs::read_to_string(&staged).unwrap(), "occupied");
+    fs::remove_file(&staged).unwrap();
+
+    publish(&path, first.into(), true).unwrap();
+    assert!(!staged.exists());
+    assert!(publish(&path, last.into(), true).is_err());
+    assert!(!staged.exists());
+    assert_eq!(fs::read_to_string(&path).unwrap(), first);
+    #[cfg(unix)]
+    let mut reader = fs::File::open(&path).unwrap();
+    publish(&path, last.into(), false).unwrap();
+    #[cfg(unix)]
+    {
+        use std::io::Read;
+        let mut previous = String::new();
+        reader.read_to_string(&mut previous).unwrap();
+        assert_eq!(previous, first);
+    }
+    assert_eq!(fs::read_to_string(&path).unwrap(), last);
+    fs::remove_file(path).unwrap();
+    fs::remove_dir(dir).unwrap();
+}
