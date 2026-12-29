@@ -713,6 +713,22 @@ impl Transaction<'_> {
         ok(())
     }
 
+    // Preserve an existing FETCH_HEAD if validation or staging fails.
+    #[cfg(target_os = "linux")]
+    fn fetch_head(&mut self, Arc<[u8]> records, impl FnOnce() -> result<(), text> validate) -> result<(), text> {
+        use std::io::Write;
+        self.lock_ref("FETCH_HEAD")?;
+        let lock = self.locks.last_mut().ok_or("missing FETCH_HEAD lock")?;
+        let mut file = lock.file.take().ok_or("missing FETCH_HEAD file")?;
+        file.write_all(&records).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+        drop(file);
+        validate()?;
+        let path = lock.path.as_ref().ok_or("missing FETCH_HEAD path")?;
+        std::fs::rename(path, &lock.destination).map_err(|e| e.to_string())?;
+        lock.path = none();
+        ok(())
+    }
+
     // Keep the old branch live during checkout. Commit with one rename.
     pub(super) fn publish(mut self, &str branch, Oid old, Oid target) -> result<(), text> {
         use rustv::rv__PublishStep as Step;

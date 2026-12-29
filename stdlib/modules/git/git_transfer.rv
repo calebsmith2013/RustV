@@ -307,8 +307,7 @@ fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url
     }
     let groups = rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
     let odb = repo.odb();
-    let items = repo.references().ok()?.into_iter().map(|item| (item.key, item.value)).collect();
-    let rows = rustv::RvList::new(items);
+    let rows = repo.transfer_refs()?;
     let tips = if transfer { some(rustv::rv__pack_tips(rows.clone())?) } else { none() };
     let (epoch, local) = reflog_clock();
     let refs = rustv::rv__clone_refs(head, rows, url, initial, settings.clone(),
@@ -348,6 +347,64 @@ impl LocalCheckout {
     }
 }
 
+// Open an explicitly named .git as part of its enclosing checkout.
+// Do not follow a leaf symlink or reuse a provider-managed repository.
+#[cfg(target_os = "linux")]
+fn transfer_source(&Path source) -> option<Repository> {
+    if !source.symlink_metadata().ok()?.is_dir() { return none(); }
+    let location = if source.file_name() == some(std::ffi::OsStr::new(".git")) {
+        source.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+    } else { source };
+    let repo = Repository::open(location, false).ok()?;
+    repo.original.as_ref()?;
+    some(repo)
+}
+
+#[cfg(target_os = "linux")]
+impl Repository {
+    // Keep the configured URL local to this operation. A retained
+    // transport handle must keep using its own configuration snapshot.
+    fn local_origin(&self, &str branch, option<&str> expected) -> option<rustv::rv__LocalOrigin> {
+        self.original.as_ref()?;
+        if self.raw.get().is_some() { return none(); }
+        let (_, files, _, _) = config_locations(false).ok()?;
+        rustv::rv__clone_defaults(files, config_bytes)?;
+        rustv::rv__local_origin(branch.to_owned(), expected.map(str::to_owned),
+            self.path().join("config"), config_bytes)
+    }
+
+    // Keep direct and symbolic references distinct in both snapshots.
+    fn transfer_refs(&self) -> option<rustv::RvList<(Arc<[u8]>,rustv::rv__LiveRef)>> {
+        some(rustv::RvList::new(self.references().ok()?.into_iter().map(|item| (item.key, item.value)).collect()))
+    }
+
+    // All unsupported states return before writing. Verify configuration
+    // and repository identities again under the FETCH_HEAD lock.
+    pub(super) fn fetch_current(&self, &str branch, option<&str> expected) -> option<result<(), Error>> {
+        let origin = self.local_origin(branch, expected)?;
+        let source = transfer_source(&stored_git_path(origin.p_directory.clone())?)?;
+        if !rustv::rv__clone_exports(source.path().join("config"), config_bytes) { return none(); }
+        let from = source.odb();
+        let into = self.odb();
+        let records = rustv::rv__current_fetch(origin.clone(), self.transfer_refs()?,
+            source.transfer_refs()?, |id, branch| {
+                let ok(key) = Oid::from_bytes(&id) else { return false; };
+                let ok(header) = into.read_header(key) else { return false; };
+                (!branch || header.1 == ffi::GIT_OBJECT_COMMIT) &&
+                    from.read_header(key).is_ok_and(|other| other == header)
+            })?;
+        let mut transaction = self.transaction();
+        some(transaction.fetch_head(records, || {
+            self.check_identity()?;
+            source.check_identity()?;
+            if self.local_origin(branch, expected).as_ref() != some(&origin) {
+                return err("Git origin changed during fetch".into());
+            }
+            ok(())
+        }).map_err(Error::new))
+    }
+}
+
 // Only an ordinary, same-owner source and an unmodified destination
 // configuration qualify. Remove probes before any provider retry.
 #[cfg(target_os = "linux")]
@@ -356,20 +413,13 @@ fn local_clone(&str address, &Path destination) -> option<result<(), Error>> {
     let transfer = path.is_some();
     if !transfer && !rustv::rv__clone_path(address.to_owned()) { return none(); }
     let source = path.as_deref().unwrap_or_else(|| Path::new(address));
-    if !source.symlink_metadata().ok()?.is_dir() { return none(); }
     let (_, files, _, _) = config_locations(false).ok()?;
     let defaults = rustv::rv__clone_defaults(files, config_bytes)?;
     let initial = rustv::rv__clone_initial(defaults.clone())?;
     let url = if source.is_absolute() { address.to_owned() }
               else { source.canonicalize().ok()?.to_str()?.to_owned() };
     if !transfer && !rustv::rv__clone_path(url.clone()) { return none(); }
-    // An explicit checkout/.git still belongs to the enclosing worktree.
-    // Preserve the original URL spelling in the origin and the reflog.
-    let location = if source.file_name() == some(std::ffi::OsStr::new(".git")) {
-        source.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
-    } else { source };
-    let repo = Repository::open(location, false).ok()?;
-    repo.original.as_ref()?;
+    let repo = transfer_source(source)?;
     let dir = repo.path();
     if transfer && !rustv::rv__clone_exports(dir.join("config"), config_bytes) { return none(); }
     let head = worktree_pointer(dir.clone(), "HEAD".into())?;

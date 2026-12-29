@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A default local fetch can finish without transferring objects when
+// the advertised branches and tags already match the destination.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+eq struct _LocalOrigin(text url, bytes directory, text merge);
+
+// Require the ordinary fetch mapping and a single unambiguous origin.
+// Reject config stacks that can rewrite URLs or change the transport.
+// Keep file URLs in their original spelling in FETCH_HEAD.
+fn _local_origin(text branch, option<text> expected, path file,
+                 fn(path) -> result<option<bytes>> read) -> option<_LocalOrigin> {
+    let ok(remote) = _branch_key(branch,"remote") else { return none(); };
+    let ok(merge) = _branch_key(branch,"merge") else { return none(); };
+    let mut direct = true;
+    let mut entries = map<bytes,bytes>();
+    let parsed = _config_each(file,read,|_,_,_| err("fetch include"),|_,_| false,|key,value| {
+        if key==encoding.bytes(remote) || key==encoding.bytes(merge) ||
+           key==b"remote.origin.fetch" || key==b"remote.origin.url" {
+            if is_none(value) || map_contains(entries,key) { direct=false; }
+            put(entries,key,option_unwrap_or(value,b""));
+        } else {
+            for prefix in [b"include.",b"includeif.",b"remote.origin.",b"url.",b"protocol.",
+                           b"extensions.",b"transfer.",b"fetch.",b"uploadpack.",b"remotes."] {
+                if buf.starts_with(key,prefix) { direct=false; }
+            }
+        }
+    });
+    if !direct || is_err(parsed) || map_get(entries,encoding.bytes(remote))?!=b"origin" ||
+       map_get(entries,b"remote.origin.fetch")?!=b"+refs/heads/*:refs/remotes/origin/*" { return none(); }
+    let ok(full) = encoding.text(map_get(entries,encoding.bytes(merge))?) else { return none(); };
+    let short = utf8.strip_prefix(full,"refs/heads/")?;
+    if !_clone_branch(short) { return none(); }
+    let ok(url) = encoding.text(map_get(entries,b"remote.origin.url")?) else { return none(); };
+    if let some(wanted) = expected { if wanted!=url { return none(); } }
+    if utf8.byte_len(url)>12288 { return none(); }
+    let directory = if utf8.starts_with(url,"/") && _clone_path(url) { encoding.bytes(url) }
+                    else { _clone_file_url(url)? };
+    some(_LocalOrigin(url,directory,short))
+}
+
+// The merge branch is always first. The rest of the branch and tag
+// names follow byte order, independently of loose or packed storage.
+fn _fetch_head(_LocalOrigin origin, map<text,bytes> branches, map<text,bytes> tags) -> option<bytes> {
+    let mut first = b"";
+    let mut records = list<bytes>();
+    let mut total = 0;
+    for is_branch in [true,false] {
+        let table = if is_branch { branches } else { tags };
+        let kind = if is_branch { "branch" } else { "tag" };
+        for name in map_keys(table) {
+            let id = map_get(table,name)?;
+            if buf.len(id)!=20 { return none(); }
+            let selected = is_branch && name==origin.merge;
+            let flag = if selected { "" } else { "not-for-merge" };
+            let line = encoding.bytes(text_join([encoding.hex(id),"\t",flag,"\t",kind," '",name,
+                                                 "' of ",origin.url,"\n"],""));
+            total+=buf.len(line);
+            if total>16777216 { return none(); }
+            if selected { first=line; } else { push(records,line); }
+        }
+    }
+    if first==b"" { return none(); }
+    some(buf.concat(first,buf.join(records,b"")))
+}
+
+// Refuse missing, stale and changed tracking refs before taking a lock.
+// A remote HEAD alias is not a tracking branch. A matching ref alone
+// does not establish that its target object is available.
+fn _current_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local,
+                  list<(bytes,_LiveRef)> advertised, fn(bytes,bool) -> bool present) -> option<bytes> {
+    let mut observed = map<bytes,bytes>();
+    let mut tracked = 0;
+    let tracking = b"refs/remotes/origin/";
+    for (key,value) in local {
+        let branch = buf.starts_with(key,tracking);
+        if !branch && !buf.starts_with(key,b"refs/tags/") { continue; }
+        let id = match value {
+            _LiveRef::Symbolic(_) {
+                if key==b"refs/remotes/origin/HEAD" { continue; }
+                return none();
+            }
+            _LiveRef::Direct(target) { target }
+        };
+        if branch { tracked+=1; }
+        put(observed,key,id);
+    }
+    let mut branches = map<text,bytes>();
+    for (key,value) in advertised {
+        let branch = buf.starts_with(key,b"refs/heads/");
+        if !branch && !buf.starts_with(key,b"refs/tags/") { continue; }
+        let id = match value { _LiveRef::Direct(target) { target } _ { return none(); } };
+        let ok(full) = encoding.text(key) else { return none(); };
+        if !_ref_name(full) { return none(); }
+        if branch {
+            let name = utf8.strip_prefix(full,"refs/heads/")?;
+            if !_clone_branch(name) || utf8.starts_with(name,"HEAD/") { return none(); }
+            if map_get(observed,buf.concat(tracking,encoding.bytes(name)))?!=id { return none(); }
+            put(branches,name,id);
+        } else if map_get(observed,key)?!=id { return none(); }
+        if !present(id,branch) { return none(); }
+    }
+    if tracked!=map_len(branches) { return none(); }
+    _fetch_head(origin,branches,map<text,bytes>())
+}

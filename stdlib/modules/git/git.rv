@@ -455,7 +455,10 @@ fn inspect_fetch(
     TransportAuth auth,
     option<ExternalTransport> external,
 ) -> result<FetchedUpdate, Error> {
-    let status = update_preflight(repo, expected.as_deref(), false)?;
+    // A direct comparison may refuse a mismatch early. Each transfer
+    // below still checks its own live origin before taking action.
+    let local_fetch = matches!(auth, TransportAuth::Agent) && external.is_none();
+    let status = update_preflight(repo, expected.as_deref(), local_fetch)?;
     if status != "ready" {
         return ok(FetchedUpdate::unchanged(&status));
     }
@@ -467,20 +470,30 @@ fn inspect_fetch(
     let local = branch.peel_to_commit(&repo.odb())?;
     let branch_ref = branch.name()?.to_owned();
     let remote_name = repo.upstream_remote(&branch_ref)?;
-    let mut remote = repo.find_remote(&remote_name)?;
-    if let some(address) = expected.as_deref() {
-        let matches = rustv::rv_fetch_update_at(remote_name, address.into(), || {
-            remote.url().map(str::to_owned).map_err(|e| e.to_string())
-        }).map_err(Error::new)?;
-        if !matches {
-            return ok(FetchedUpdate::unchanged("origin_mismatch"));
+    #[cfg(target_os = "linux")]
+    let direct = if local_fetch && remote_name == "origin" {
+        repo.fetch_current(&branch_ref, expected.as_deref())
+    } else { none() };
+    #[cfg(not(target_os = "linux"))]
+    let direct: option<result<(), Error>> = none();
+    if let some(refresh) = direct {
+        refresh?;
+    } else {
+        let mut remote = repo.find_remote(&remote_name)?;
+        if let some(address) = expected.as_deref() {
+            let matches = rustv::rv_fetch_update_at(remote_name, address.into(), || {
+                remote.url().map(str::to_owned).map_err(|e| e.to_string())
+            }).map_err(Error::new)?;
+            if !matches {
+                return ok(FetchedUpdate::unchanged("origin_mismatch"));
+            }
         }
+        let mut fetch = || remote.fetch(auth.clone());
+        if let (some(transport), some(address)) = (external, expected.as_deref()) {
+            let path = repo.workdir().ok_or_else(|| Error::new("expected a working tree".into()))?;
+            transport.transfer(false, address, &path, fetch).map_err(Error::new)?;
+        } else { fetch()?; }
     }
-    let mut fetch = || remote.fetch(auth.clone());
-    if let (some(transport), some(address)) = (external, expected.as_deref()) {
-        let path = repo.workdir().ok_or_else(|| Error::new("expected a working tree".into()))?;
-        transport.transfer(false, address, &path, fetch).map_err(Error::new)?;
-    } else { fetch()?; }
     let upstream = match repo.upstream(&branch_ref) {
         ok(branch) => some(branch),
         err(err) if err.missing() => none(),
@@ -529,7 +542,7 @@ fn apply_fetched(&FastForward plan, &driver::Repository repo) -> result<text, te
             ok(rustv::rv__update_matches(plan.tracking.clone(), Arc::from(plan.target.as_bytes()),
                 upstream.name().map_err(message)?.to_owned(), upstream.target().map(|id| Arc::from(id.as_bytes()))))
         },
-        || update_preflight(repo, plan.expected.as_deref(), false).map_err(message),
+        || update_preflight(repo, plan.expected.as_deref(), true).map_err(message),
         || {
             let transaction = pending.take().expect("one fast-forward");
             transaction.publish(&plan.branch, plan.local, plan.target)

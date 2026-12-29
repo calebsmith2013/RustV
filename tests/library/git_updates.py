@@ -1883,6 +1883,12 @@ def exercise(app, work):
     finally:
         (clone / ".git/config").write_bytes(original_config)
     probe("fetch", "up_to_date")
+    # A fetch with no transfers still publishes the selected branch.
+    fetch_head = clone / ".git/FETCH_HEAD"
+    assert fetch_head.read_bytes() == f"{base}\t\tbranch 'main' of {address}\n".encode()
+    fetch_head.write_bytes(b"old result\n")
+    probe("fetch", "up_to_date")
+    assert git(clone, "rev-parse", "FETCH_HEAD") == base
     # Even an identical address cannot substitute for a pinned remote.
     git(clone, "remote", "add", "other", address)
     git(clone, "config", "branch.main.remote", "other")

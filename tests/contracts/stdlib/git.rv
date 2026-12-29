@@ -8044,6 +8044,48 @@ fn test_git_pack_transfer() -> result<unit> {
     })
 }
 
+fn test_git_current_fetch() -> result<unit> {
+    trials(|n| {
+        let key = "main"+int_text(n);
+        let branch = "refs/heads/"+key;
+        let config = encoding.bytes("[remote \"origin\"]\nurl = file:///repo%20space\n"+
+            "fetch = +refs/heads/*:refs/remotes/origin/*\n[branch \""+key+"\"]\nremote = origin\nmerge = "+branch+"\n");
+        let origin = _LocalOrigin("file:///repo%20space",b"/repo space",key);
+        test.equal(_local_origin(branch,none(),path("config"),|_| ok(some(config))),some(origin));
+        test.equal(_local_origin(branch,some("different"),path("config"),|_| ok(some(config))),none::<_LocalOrigin>());
+        for extra in [b"[remote \"origin\"]\nurl=/other",b"[url \"x\"]\ninsteadOf=file:",
+                      b"[include]\npath=elsewhere",b"[remote \"origin\"]\ntagOpt=--tags"] {
+            let content = bytes.concat(config,extra);
+            test.equal(_local_origin(branch,none(),path("config"),|_| ok(some(content))),none::<_LocalOrigin>());
+        }
+        let id = hex"0102030405060708090a0b0c0d0e0f1011121314";
+        let other = hex"00112233445566778899aabbccddeeff00112233";
+        let mut heads = map<text,bytes>();
+        put(heads,"a",other);
+        put(heads,key,id);
+        let mut tags = map<text,bytes>();
+        put(tags,"v1",id);
+        let main = encoding.hex(id)+"\t\tbranch '"+key+"' of "+origin.url+"\n";
+        let a = encoding.hex(other)+"\tnot-for-merge\tbranch 'a' of "+origin.url+"\n";
+        let tag = encoding.hex(id)+"\tnot-for-merge\ttag 'v1' of "+origin.url+"\n";
+        test.equal(_fetch_head(origin,heads,tags),some(encoding.bytes(main+a+tag)));
+        let name = encoding.bytes("refs/remotes/origin/"+key);
+        let head = (name,_LiveRef::Direct(id));
+        let short = (b"refs/remotes/origin/a",_LiveRef::Direct(other));
+        let alias = (b"refs/remotes/origin/HEAD",_LiveRef::Symbolic(name));
+        let mark = (b"refs/tags/v1",_LiveRef::Direct(id));
+        let local = [alias,head,short,mark];
+        let remote = [(encoding.bytes(branch),_LiveRef::Direct(id)),mark,(b"refs/heads/a",_LiveRef::Direct(other))];
+        test.equal(_current_fetch(origin,local,remote,|_,_| true),some(encoding.bytes(main+a)));
+        test.equal(_current_fetch(origin,local,remote,|_,is_branch| is_branch),none::<bytes>());
+        test.equal(_current_fetch(origin,[head,mark],remote,|_,_| true),none::<bytes>());
+        test.equal(_current_fetch(origin,[head,short],remote,|_,_| true),none::<bytes>());
+        test.equal(_current_fetch(origin,local,[(encoding.bytes(branch),_LiveRef::Direct(id))],|_,_| true),none::<bytes>());
+        test.equal(_current_fetch(origin,local,[(encoding.bytes(branch),_LiveRef::Direct(other))],|_,_| true),none::<bytes>());
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
