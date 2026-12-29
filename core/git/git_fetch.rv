@@ -11,11 +11,20 @@ eq struct _LocalOrigin(text url, bytes directory, text merge);
 // Keep file URLs in their original spelling in FETCH_HEAD.
 fn _local_origin(text branch, option<text> expected, path file,
                  fn(path) -> result<option<bytes>> read) -> option<_LocalOrigin> {
+    _fetch_origin(branch,expected,false,file,read)
+}
+
+// An HTTP transfer requires a previously checked exact URL. No path
+// from it is ever interpreted as a local object directory.
+fn _fetch_origin(text branch, option<text> expected, bool network, path file,
+                 fn(path) -> result<option<bytes>> read) -> option<_LocalOrigin> {
     let ok(remote) = _branch_key(branch,"remote") else { return none(); };
     let ok(merge) = _branch_key(branch,"merge") else { return none(); };
     let mut direct = true;
     let mut entries = map<bytes,bytes>();
     let parsed = _config_each(file,read,|_,_,_| err("fetch include"),|_,_| false,|key,value| {
+        if network && (buf.starts_with(key,b"http.") || buf.starts_with(key,b"https.") ||
+                       buf.starts_with(key,b"credential.")) { direct=false; }
         if key==encoding.bytes(remote) || key==encoding.bytes(merge) ||
            key==b"remote.origin.fetch" || key==b"remote.origin.url" {
             if is_none(value) || map_contains(entries,key) { direct=false; }
@@ -37,6 +46,10 @@ fn _local_origin(text branch, option<text> expected, path file,
     let ok(url) = encoding.text(map_get(entries,b"remote.origin.url")?) else { return none(); };
     if let some(wanted) = expected { if wanted!=url { return none(); } }
     if utf8.byte_len(url)>12288 { return none(); }
+    if network {
+        if is_none(expected) || is_none(_smart_requests(url)) { return none(); }
+        return some(_LocalOrigin(url,b"",short));
+    }
     let directory = if utf8.starts_with(url,"/") && _clone_path(url) { encoding.bytes(url) }
                     else { _clone_file_url(url)? };
     some(_LocalOrigin(url,directory,short))

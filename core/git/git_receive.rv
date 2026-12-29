@@ -98,13 +98,18 @@ fn _receive_objects(list<_Incoming> rows, fn(bytes,bytes) -> text digest)
 }
 
 // Follow typed links, including tag targets and all commit parents.
-// A full clone cannot rely on objects from a different repository.
-fn _receive_connected(list<bytes> tips, map<bytes,(int,bytes)> objects) -> bool {
+// Fetches may end at a local object of the expected kind. A full
+// clone cannot rely on objects from a different repository.
+fn _receive_connected(list<bytes> tips, map<bytes,(int,bytes)> objects,
+                      fn(bytes,int) -> bool existing) -> bool {
     if list_len(tips)==0 || list_len(tips)>65536 { return false; }
     let mut pending = [for id in tips { (id,0) }];
     let mut visited = set<bytes>();
     while let some((id,expected)) = list_pop(pending) {
-        let some((kind,body)) = map_get(objects,id) else { return false; };
+        let some((kind,body)) = map_get(objects,id) else {
+            if expected==0 || !existing(id,expected) { return false; }
+            continue;
+        };
         if expected!=0 && kind!=expected { return false; }
         if !set_insert(visited,id) { continue; }
         let some(edges) = _pack_children(kind,body) else { return false; };
@@ -117,7 +122,8 @@ fn _receive_connected(list<bytes> tips, map<bytes,(int,bytes)> objects) -> bool 
 // Bind the index to the verified pack trailer and then append the
 // checksum of the complete fanout, IDs, checksums and offsets table.
 fn _receive_pack(bytes data, list<bytes> tips, mut fn(int,int,int) -> option<(int,bytes,int)> inflate,
-                 fn(bytes) -> int crc, fn(bytes,bytes) -> text digest) -> option<_ReceivedPack> {
+                 fn(bytes) -> int crc, fn(bytes,bytes) -> text digest,
+                 fn(bytes,int) -> bool existing) -> option<_ReceivedPack> {
     if buf.len(data)<32 || buf.len(data)>41943040 || data[..4]!=b"PACK" { return none(); }
     let version = encoding.read_uint_be(data,4,4)?;
     if version!=2 && version!=3 { return none(); }
@@ -127,7 +133,7 @@ fn _receive_pack(bytes data, list<bytes> tips, mut fn(int,int,int) -> option<(in
     if digest(b"",data[..end])!=encoding.hex(trailer) { return none(); }
     let rows = _receive_entries(data,count,end,inflate,crc)?;
     let (objects,positions) = _receive_objects(rows,digest)?;
-    if !_receive_connected(tips,objects) { return none(); }
+    if !_receive_connected(tips,objects,existing) { return none(); }
     let table = _pack_tables(positions,trailer)?;
     let ok(check) = _ref_oid(digest(b"",table)) else { return none(); };
     let files = _PackOutput("pack-"+encoding.hex(trailer),data,buf.concat(table,check));

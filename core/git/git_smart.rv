@@ -111,19 +111,27 @@ fn _smart_discovery(bytes data) -> option<_SmartRefs> {
 // Request only advertised objects. Without any haves or a thin-pack
 // capability, the result can be verified without a local object store.
 fn _smart_wants(_SmartRefs remote) -> option<bytes> {
-    if list_len(remote.wants)==0 || list_len(remote.wants)>65536 { return none(); }
+    _smart_request_body(remote.wants,remote.quiet,[])
+}
+
+// Complete negotiation in one request. Never ask for a thin pack. A
+// missing dependency can be a local object, but no delta base can be.
+fn _smart_request_body(list<bytes> tips, bool quiet, list<bytes> haves) -> option<bytes> {
+    if list_len(tips)==0 || list_len(tips)>65536 || list_len(haves)>128 { return none(); }
     let mut rows = list<bytes>();
-    for id in remote.wants {
+    for id in tips {
         if buf.len(id)!=20 { return none(); }
         let mut line = "want "+encoding.hex(id);
         if list_len(rows)==0 {
             line+=" side-band-64k ofs-delta";
-            if remote.quiet { line+=" no-progress"; }
+            if quiet { line+=" no-progress"; }
         }
         let ok(size) = encoding.uint_be(utf8.byte_len(line)+5,2) else { return none(); };
         push(rows,encoding.bytes(encoding.hex(size)+line+"\n"));
     }
-    push(rows,b"00000009done\n");
+    push(rows,b"0000");
+    for have in haves { push(rows,have); }
+    push(rows,b"0009done\n");
     some(buf.join(rows,b""))
 }
 
@@ -131,8 +139,19 @@ fn _smart_wants(_SmartRefs remote) -> option<bytes> {
 // both the final flush and the end of the response before indexing.
 fn _smart_response(bytes data) -> option<bytes> {
     if buf.len(data)>50331648 { return none(); }
+    _smart_ack(data,set<bytes>())
+}
+
+// With no multi_ack capability, only a single offered ID or NAK may
+// precede the sideband stream. A clone has no common objects.
+fn _smart_ack(bytes data, set<bytes> common) -> option<bytes> {
     let (start,ack) = _smart_packet(data,0)?;
-    if ack!=b"NAK\n" && ack!=b"NAK" { return none(); }
+    if ack!=b"NAK\n" && ack!=b"NAK" {
+        let ok(line) = encoding.text(ack) else { return none(); };
+        let value = utf8.strip_prefix(option_unwrap_or(utf8.strip_suffix(line,"\n"),line),"ACK ")?;
+        let ok(id) = _ref_oid(value) else { return none(); };
+        if !set_contains(common,id) { return none(); }
+    }
     let mut at = start;
     let mut total = 0;
     let mut parts = list<bytes>();
@@ -207,4 +226,44 @@ fn _smart_checkout(_SmartRefs remote, map<bytes,(int,bytes)> objects, text addre
         if tag==3 && buf.len(body)<=room { some(body) } else { none() }
     })?;
     some((refs,plan))
+}
+
+// Negotiate only the changes in the selected ref transaction. Advertise
+// a previous tip only for the corresponding origin tracking branch.
+// Private branches, tags and stashes never appear in a have line.
+struct _SmartFetch(_FetchPlan plan, list<bytes> tips, set<bytes> common, bytes request);
+
+fn _smart_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local, _SmartRefs remote,
+                fn(bytes,bool) -> option<bool> present) -> option<_SmartFetch> {
+    let plan = _current_fetch(origin,local,remote.refs,present)?;
+    let mut tips = list<bytes>();
+    let mut common = set<bytes>();
+    if !plan.download { return some(_SmartFetch(plan,tips,common,b"")); }
+    let mut seen = set<bytes>();
+    let mut rows = list<bytes>();
+    for change in plan.changes {
+        if !present(change.target,change.log)? && set_insert(seen,change.target) {
+            push(tips,change.target);
+        }
+        if !change.log { continue; }
+        let some(id) = change.prior else { continue; };
+        if buf.len(id)!=20 || !present(id,true)? || !set_insert(common,id) { continue; }
+        push(rows,encoding.bytes("0032have "+encoding.hex(id)+"\n"));
+    }
+    let data = _smart_request_body(tips,remote.quiet,rows)?;
+    some(_SmartFetch(plan,tips,common,data))
+}
+
+// A branch must point to a commit. The reachability pass checks
+// dependencies and the index, including all new annotated tags.
+fn _smart_targets(_SmartFetch fetch, map<bytes,(int,bytes)> objects) -> bool {
+    for id in fetch.tips {
+        if !map_contains(objects,id) { return false; }
+    }
+    for change in fetch.plan.changes {
+        if let some((kind,_)) = map_get(objects,change.target) {
+            if change.log && kind!=1 { return false; }
+        }
+    }
+    true
 }

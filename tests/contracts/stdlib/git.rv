@@ -2016,6 +2016,21 @@ fn test_git_local_transport() -> result<unit> {
         test.equal(git.head_commit(smart),initial);
         test.equal(fs.read_text_bounded(fs.join(smart,"d/a"),6)?,"hello\n");
         test.equal(fs.read_text_bounded(fs.join(smart,"z"),6)?,"hello\n");
+        let url = "http://"+address+"/smart";
+        let some(template) = env.path("RUSTV_CONTRACT_FORWARD") else { return err("missing clean checkout"); };
+        let pending = fs.join(temp.path,"pending");
+        let _ = fs.copy_tree(template,pending,128,65536)?;
+        let old = git.head_commit(pending);
+        let cfg = text_join(text_split(contents,remote),url);
+        fs.replace_text(fs.join(pending,".git/config"),cfg)?;
+        let checkout = git.open(pending)?;
+        let step = git.fetch_update_public(checkout,url)?;
+        test.equal(step.status,"behind");
+        test.equal(git.head_commit(pending),old);
+        test.equal(git.apply_update(step)?,"pulled");
+        test.equal(git.head_commit(pending),initial);
+        test.equal(git.update_public(checkout,url)?,"up_to_date");
+        test.equal(fs.read_text_bounded(fs.join(pending,"d/a"),6)?,"hello\n");
         ok(())
     });
     task.cancel_group(jobs);
@@ -8453,7 +8468,7 @@ fn test_git_receive_pack() -> result<unit> {
         test.equal(_receive_header(relative,12,39,3),some((7,3,33,old)));
         let some(rows) = _receive_entries(raw,1,19,unpack,|_| n%256) else { return err("entries"); };
         test.equal((rows[0].kind,rows[0].data,rows[0].checksum),(3,b"one",n%256));
-        let some(received) = _receive_pack(image,[old],unpack,|_| n%256,digest)
+        let some(received) = _receive_pack(image,[old],unpack,|_| n%256,digest,|_,_| false)
             else { return err("pack"); };
         test.equal(received.files.pack,image);
         test.equal(received.files.name,"pack-"+encoding.hex(checksum));
@@ -8461,7 +8476,7 @@ fn test_git_receive_pack() -> result<unit> {
         test.equal(received.files.index[1060..],bytes.concat(checksum,index_sum));
         test.equal(map_get(received.objects,old),some((3,b"one")));
         for invalid in [b"",image[..31],bytes.concat(raw,old),bytes.concat(image,b"tail")] {
-            test.expect(is_none(_receive_pack(invalid,[old],unpack,|_| 0,digest)),"trailer");
+            test.expect(is_none(_receive_pack(invalid,[old],unpack,|_| 0,digest,|_,_| false)),"trailer");
         }
         for part in [(14,b"one",11),(16,b"one",11),(15,b"one",12),(15,b"o",11)] {
             test.expect(is_none(_receive_entries(raw,1,19,|_,_,_| some(part),|_| 0)),"inflate");
@@ -8477,15 +8492,15 @@ fn test_git_receive_pack() -> result<unit> {
         test.equal(map_get(positions,new_id),some((7,12)));
         test.expect(is_none(_receive_objects([forward,backward],digest)),"missing base");
         test.expect(is_none(_receive_objects([source,source],digest)),"duplicate ID");
-        test.expect(!_receive_connected([old],objects),"extra objects");
-        test.expect(_receive_connected([old,new_id,last,old],objects),"named blobs");
+        test.expect(!_receive_connected([old],objects,|_,_| false),"extra objects");
+        test.expect(_receive_connected([old,new_id,last,old],objects,|_,_| false),"named blobs");
         let mut files = map<bytes,(int,bytes)>();
         put(files,last,(2,bytes.concat(b"100644 file\0",old)));
-        test.expect(!_receive_connected([last],files),"missing child");
+        test.expect(!_receive_connected([last],files,|_,_| false),"missing child");
         put(files,old,(2,b""));
-        test.expect(!_receive_connected([last],files),"wrong kind");
+        test.expect(!_receive_connected([last],files,|_,_| false),"wrong kind");
         put(files,old,(3,b"one"));
-        test.expect(_receive_connected([last],files),"complete tree");
+        test.expect(_receive_connected([last],files,|_,_| false),"complete tree");
         ok(())
     })
 }
@@ -8539,6 +8554,62 @@ fn test_git_http_clone_plan() -> result<unit> {
         test.equal((plan.added[0].name,plan.added[0].data),(b"f",body));
         put(objects,tip,(3,history));
         test.expect(is_none(_smart_checkout(remote,objects,base,settings,[],1,0)),"wrong tip type");
+        ok(())
+    })
+}
+
+fn test_git_smart_negotiation() -> result<unit> {
+    trials(|n| {
+        let url = "https://example.test/r"+int_text(n);
+        let main = "refs/heads/main";
+        let config = encoding.bytes("[remote \"origin\"]\nurl = "+url+
+            "\nfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\nremote = origin\nmerge = "+main+"\n");
+        let some(origin) = _fetch_origin(main,some(url),true,path("cfg"),|_| ok(some(config)))
+            else { return err("HTTP origin"); };
+        test.equal(origin,_LocalOrigin(url,b"","main"));
+        for address in [none::<text>(),some(url+"/other")] {
+            test.expect(is_none(_fetch_origin(main,address,true,path("cfg"),|_| ok(some(config)))),"origin changed");
+        }
+        for extra in [b"[http]\nproxy=x\n",b"[credential]\nhelper=y\n",b"[https]\na=x\n"] {
+            let file = bytes.concat(config,extra);
+            test.expect(is_none(_fetch_origin(main,some(url),true,path("cfg"),|_| ok(some(file)))),"override");
+        }
+        let a = text.repeat("12",20);
+        let b = text.repeat("34",20);
+        let prior = encoding.unhex(a)?;
+        let target = encoding.unhex(b)?;
+        let hidden = encoding.unhex(text.repeat("56",20))?;
+        let local = [(b"refs/remotes/origin/main",_LiveRef::Direct(prior)),
+                     (b"refs/heads/main",_LiveRef::Direct(hidden)),
+                     (b"refs/stash",_LiveRef::Direct(hidden)),
+                     (b"refs/tags/local",_LiveRef::Direct(hidden))];
+        let refs = [(b"refs/heads/main",_LiveRef::Direct(target)),(b"refs/heads/work",_LiveRef::Direct(target))];
+        let remote = _SmartRefs(b"ref: refs/heads/main\n",refs,[target],true);
+        let some(fetched) = _smart_fetch(origin,local,remote,|id,_| some(id!=target))
+            else { return err("incremental plan"); };
+        let have = encoding.bytes("0032have "+a+"\n");
+        test.equal(fetched.tips,[target]);
+        test.expect(set_contains(fetched.common,prior) && !set_contains(fetched.common,hidden),"private base");
+        let some(normal) = _smart_request_body([target],true,[have]) else { return err("request"); };
+        test.equal(fetched.request,normal);
+        test.equal(normal,encoding.bytes("0056want "+b+" side-band-64k ofs-delta no-progress\n00000032have "+a+"\n0009done\n"));
+        let some(unchanged) = _smart_fetch(origin,local,remote,|_,_| some(true)) else { return err("present"); };
+        test.equal(unchanged.request,b"");
+        let pack = bytes.concat(b"PACK",encoding.bytes(text.repeat("p",28)));
+        let raw = bytes.join([b"0025",hex"01",pack,b"0000"],b"");
+        let ack = |key| bytes.concat(encoding.bytes("0031ACK "+key+"\n"),raw);
+        test.equal(_smart_ack(ack(a),fetched.common),some(pack));
+        test.equal(_smart_ack(ack(b),fetched.common),none::<bytes>());
+        test.equal(_smart_ack(bytes.concat(b"0008NAK\n",raw),fetched.common),some(pack));
+        let mut objects = map<bytes,(int,bytes)>();
+        test.expect(!_smart_targets(fetched,objects),"missing update");
+        put(objects,target,(2,bytes.concat(b"100644 f\0",prior)));
+        test.expect(!_smart_targets(fetched,objects),"branch points to a tree");
+        test.expect(_receive_connected([target],objects,|id,kind| id==prior && kind==3),"reuse blob");
+        test.expect(!_receive_connected([target],objects,|_,kind| kind==1),"wrong existing type");
+        test.expect(!_receive_connected([prior],objects,|_,_| true),"missing requested id");
+        put(objects,target,(1,b""));
+        test.expect(_smart_targets(fetched,objects),"branch points to commit");
         ok(())
     })
 }

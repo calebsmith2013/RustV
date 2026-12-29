@@ -362,7 +362,8 @@ async fn smart_exchange(crate::http::Client client, rustv::rv__SmartRequest requ
 // Keep one inflater workspace per pack. RustV checks all boundaries,
 // sums, object identities, delta dependencies and the index contents.
 #[cfg(target_os = "linux")]
-fn received_pack(Arc<[u8]> image, rustv::RvList<Arc<[u8]>> tips) -> option<rustv::rv__ReceivedPack> {
+fn received_pack(Arc<[u8]> image, rustv::RvList<Arc<[u8]>> tips,
+        impl Fn(Arc<[u8]>, int) -> bool existing) -> option<rustv::rv__ReceivedPack> {
     use crate::compression::{buffer, deflate};
     let mut work = buffer(deflate::rv_inflate_workspace()).ok()?;
     rustv::rv__receive_pack(image.clone(), tips, |at, end, size| {
@@ -371,7 +372,7 @@ fn received_pack(Arc<[u8]> image, rustv::RvList<Arc<[u8]>> tips) -> option<rustv
         if step.p_status != 0 || step.p_written != size { return none(); }
         let sum = deflate::rv_adler32(&out);
         some((at + step.p_end, Arc::from(out), sum))
-    }, |data| deflate::rv_crc32(&data), packed_digest)
+    }, |data| deflate::rv_crc32(&data), packed_digest, existing)
 }
 
 // No credentials are accepted here. Resolve the same repository and
@@ -394,12 +395,134 @@ pub(super) async fn smart_clone(text address) -> result<option<CloneTree>, text>
     let some((remote, wants)) = listing else { return ok(none()); };
     let some(reply) = await_rust(smart_exchange(client, next, some(wants)))? else { return ok(none()); };
     ok(await_rust(rustv_std::worker(move || {
-        let pack = received_pack(rustv::rv__smart_response(reply)?, remote.p_wants.clone())?;
+        let pack = received_pack(rustv::rv__smart_response(reply)?, remote.p_wants.clone(), |_, _| false)?;
         let (epoch, local) = reflog_clock();
         let (refs, plan) = rustv::rv__smart_checkout(remote, pack.p_objects, address, config,
             clone_attributes()?, epoch, local)?;
         some(CloneTree { source: CloneSource::Pack(pack.p_files), refs, plan })
     })))
+}
+
+// Snapshot the branch, local commit and pinned URL. Ordinary fetches
+// can use a provider-owned config snapshot. The direct path must be
+// able to reread every setting after yielding to the HTTP client.
+#[cfg(target_os = "linux")]
+impl Repository {
+    fn public_checkout(&self, &str address) -> option<(text, Oid, rustv::rv__LocalOrigin)> {
+        self.original.as_ref()?;
+        if self.raw.get().is_some() { return none(); }
+        let (_, files, _, _) = config_locations(false).ok()?;
+        rustv::rv__clone_settings(files, true, config_bytes)?;
+        let head = self.head().ok()?;
+        if !head.is_branch() { return none(); }
+        let branch = head.name().ok()?.to_owned();
+        let origin = rustv::rv__fetch_origin(branch.clone(), some(address.into()), true,
+            self.path().join("config"), config_bytes)?;
+        let local = head.peel_to_commit(&self.odb()).ok()?;
+        some((branch, local, origin))
+    }
+
+    // Use a fresh object inventory for each observation. A missing
+    // commit triggers negotiation, but a type mismatch is not absence.
+    fn public_plan(&self, rustv::rv__LocalOrigin origin, rustv::rv__SmartRefs refs)
+            -> option<rustv::rv__SmartFetch> {
+        let into = self.odb();
+        let fetch = rustv::rv__smart_fetch(origin, self.transfer_refs()?, refs, |id, branch| {
+            let key = Oid::from_bytes(&id).ok()?;
+            match into.read_header(key) {
+                ok((_, kind)) if !branch || kind == ffi::GIT_OBJECT_COMMIT => some(true),
+                err(issue) if issue.missing() => some(false),
+                _ => none(),
+            }
+        })?;
+        if !fetch.p_plan.p_stale.as_slice().is_empty() {
+            rustv::rv__packed_refs(self.packed_table().ok()?).ok()?;
+        }
+        if fetch.p_plan.p_download {
+            let user = repository_user().ok()?;
+            let objects = self.path().join("objects");
+            rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
+        }
+        some(fetch)
+    }
+}
+
+// Hold the repository mutex only while inspecting or publishing local
+// state. If another operation changed that state during either network
+// wait, stop before committing a plan based on the previous checkout.
+#[cfg(target_os = "linux")]
+pub(super) async fn smart_fetch(super::Repository handle, text address)
+        -> result<option<super::FetchedUpdate>, text> {
+    use super::{repository_lock, update_preflight};
+    use rustv_std::worker;
+    let some((first, next)) = rustv::rv__smart_requests(address.clone()) else { return ok(none()); };
+    let (status, start) = await_rust(worker({
+        let repo = handle.clone();
+        let url = address.clone();
+        move || -> result<_, text> {
+            let repo = repository_lock(&repo)?;
+            let status = update_preflight(&repo, some(&url), true).map_err(|e| e.to_string())?;
+            let state = if status == "ready" && Path::new("/proc/self/fd").is_dir() {
+                repo.public_checkout(&url)
+            } else { none() };
+            ok((status, state))
+        }
+    }))?;
+    if status != "ready" { return ok(some(super::FetchedUpdate::unchanged(&status))); }
+    let some(state) = start else { return ok(none()); };
+    let client = await_rust(crate::http::rv_client(1, 30000))?;
+    let some(data) = await_rust(smart_exchange(client.clone(), first, none()))? else { return ok(none()); };
+    let pending = await_rust(worker({
+        let repo = handle.clone();
+        let url = address.clone();
+        let prior = state.clone();
+        move || -> result<_, text> {
+            let some(refs) = rustv::rv__smart_discovery(data) else { return ok(none()); };
+            let repo = repository_lock(&repo)?;
+            if repo.public_checkout(&url).as_ref() != some(&prior) {
+                return err("Git checkout changed during fetch".into());
+            }
+            ok(repo.public_plan(prior.2, refs.clone()).map(|plan| (refs, plan)))
+        }
+    }))?;
+    let some((refs, fetch)) = pending else { return ok(none()); };
+    let reply = if fetch.p_plan.p_download {
+        let packet = await_rust(smart_exchange(client, next, some(fetch.p_request.clone())))?;
+        let some(body) = packet else { return ok(none()); };
+        some(body)
+    } else { none() };
+    await_rust(worker(move || {
+        let repo = repository_lock(&handle)?;
+        let validate = || -> result<(), text> {
+            repo.check_identity()?;
+            if repo.public_checkout(&address).as_ref() != some(&state) {
+                return err("Git checkout changed during fetch".into());
+            }
+            ok(())
+        };
+        validate()?;
+        let status = update_preflight(&repo, some(&address), true).map_err(|e| e.to_string())?;
+        if status != "ready" { return ok(some(super::FetchedUpdate::unchanged(&status))); }
+        let current = repo.public_plan(state.2.clone(), refs);
+        if current.as_ref().map(|value| &value.p_plan) != some(&fetch.p_plan) {
+            return err("Git references changed during fetch".into());
+        }
+        let pack = if let some(body) = reply {
+            let some(data) = rustv::rv__smart_ack(body, fetch.p_common.clone()) else { return ok(none()); };
+            let into = repo.odb();
+            let received = received_pack(data, fetch.p_tips.clone(), |id, kind| {
+                Oid::from_bytes(&id).ok().and_then(|key| into.read_header(key).ok())
+                    .is_some_and(|(_, tag)| tag as int == kind)
+            });
+            let some(received) = received else { return ok(none()); };
+            if !rustv::rv__smart_targets(fetch.clone(), received.p_objects) { return ok(none()); }
+            some(received.p_files)
+        } else { none() };
+        let branch = repo.head().map_err(|e| e.to_string())?;
+        repo.transaction().publish_transfer(fetch.p_plan, pack, validate)?;
+        super::after_fetch(handle.clone(), &repo, some(address), branch, state.0, state.1)
+            .map(|fetched| some(fetched)).map_err(|e| e.to_string())
+    }))
 }
 
 #[cfg(target_os = "linux")]

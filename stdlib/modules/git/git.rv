@@ -406,6 +406,14 @@ pub fn rv_fetch_update_public(
     if let err(issue) = checked_public_fetch(&address) {
         return Box::pin(async move { err(issue) });
     }
+    #[cfg(target_os = "linux")]
+    return Box::pin(async move {
+        if let some(update) = await_rust(driver::smart_fetch(repo.clone(), address.clone()))? {
+            return ok(update);
+        }
+        await_rust(fetch_update(repo, some(address), TransportAuth::Anonymous, none()))
+    });
+    #[cfg(not(target_os = "linux"))]
     fetch_update(repo, some(address), TransportAuth::Anonymous, none())
 }
 
@@ -504,6 +512,13 @@ fn inspect_fetch(
             transport.transfer(false, address, &path, fetch).map_err(Error::new)?;
         } else { fetch()?; }
     }
+    after_fetch(handle, repo, expected, branch, branch_ref, local)
+}
+
+// Both transports reopen tracking data before reporting distance or
+// creating the fast-forward plan. Preserve the original origin pin.
+fn after_fetch(Repository handle, &driver::Repository repo, option<text> expected,
+               driver::Reference branch, text branch_ref, Oid local) -> result<FetchedUpdate, Error> {
     let upstream = match repo.upstream(&branch_ref) {
         ok(branch) => some(branch),
         err(err) if err.missing() => none(),

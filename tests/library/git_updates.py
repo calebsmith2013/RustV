@@ -1861,14 +1861,41 @@ def exercise(app, work):
         try:
             subprocess.run([app, "clone-public", url, checkout], cwd=work, env=env,
                            check=True, timeout=45)
+            assert calls == [("GET", "/project.git/info/refs?service=git-upload-pack", None),
+                             ("POST", "/project.git/git-upload-pack", None)], calls
+            assert git(checkout, "rev-parse", "origin/side") == old_tip
+            original = git(checkout, "rev-parse", "HEAD")
+
+            def public(mode, expected, address=url):
+                value = subprocess.check_output([app, mode, address], cwd=checkout,
+                                                env=env, timeout=45, text=True).strip()
+                assert value == expected, (mode, value, expected)
+
+            calls.clear()
+            public("fetch-public", "origin_mismatch", url + "-other")
+            assert not calls
+            public("fetch-public", "up_to_date")
+            assert [call[0] for call in calls] == ["GET"], calls
+            git(remote, "branch", "-D", "side")
+            after = commit(remote, "new")
+            git(remote, "tag", "-a", "v2", "-m", "later")
+            calls.clear()
+            public("fetch-public", "behind")
+            assert [call[0] for call in calls] == ["GET", "POST"], calls
+            assert not any(auth for _, _, auth in calls)
+            assert git(checkout, "rev-parse", "HEAD") == original
+            assert git(checkout, "rev-parse", "origin/main") == after
+            assert not git(checkout, "branch", "-r", "--list", "origin/side")
+            assert git(checkout, "rev-parse", "v2^{}") == after
+            assert not (checkout / "new").exists()
+            public("update-public", "pulled")
+            assert (checkout / "new").read_bytes() == b"new"
+            public("update-public", "up_to_date")
         finally:
             server.shutdown()
             thread.join()
-    assert calls == [("GET", "/project.git/info/refs?service=git-upload-pack", None),
-                     ("POST", "/project.git/git-upload-pack", None)], calls
     assert (checkout / "nested/data.bin").read_bytes() == image
     assert git(checkout, "rev-parse", "HEAD") == git(remote, "rev-parse", "HEAD")
-    assert git(checkout, "rev-parse", "origin/side") == old_tip
     assert git(checkout, "rev-parse", "v1^{}") == old_tip
     assert git(checkout, "remote", "get-url", "origin") == url
     assert not git(checkout, "status", "--porcelain")

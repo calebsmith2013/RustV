@@ -419,6 +419,12 @@ Clone a repository into a new directory, with support for SSH authentication. A 
 
 Clone an anonymous HTTP or HTTPS repository to a new path on Linux. The remote URL must have a host and no embedded credentials, query string or fragment.
 
+For an ordinary smart HTTP repository with a named default branch, RustV
+can download the pack with the SDK HTTP client and check its objects before
+publishing the checkout. A sign-in challenge ends the anonymous operation.
+Use the origin-scoped HTTPS API for a private repository. Custom Git HTTP
+settings and unsupported repository layouts use the existing Git transport.
+
 ## Inspect an update before applying it
 
 The default command only checks local readiness. Pass `fetch` to update remote-tracking refs and review the result or `apply` to fetch and fast-forward when behind. A second argument pins the expected origin. Run in a disposable checkout when testing changes.
@@ -503,7 +509,9 @@ Fetch and apply an eligible fast-forward from the configured upstream. A clean u
 
 ### `git.fetch_update_public`
 
-Inspect an update by fetching from the expected anonymous HTTP or HTTPS origin. Inspect `status` before passing the result to `git.apply_update`. Invalid anonymous URLs fail.
+Fetch from the expected anonymous HTTP or HTTPS origin. Check `status` before passing the result to `git.apply_update`. Invalid anonymous URLs fail.
+
+On Linux, a smart HTTP fetch can request only missing objects and reuse the previous tracking tips. It can also remove stale remote-tracking branches. If the origin, local branch or tracking state changes during the transfer, check the current checkout and fetch again before applying an update.
 
 ### `git.update_public`
 
