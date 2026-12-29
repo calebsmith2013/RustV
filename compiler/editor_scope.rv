@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// The scanner has already delimited the token. Ignore a lone wildcard.
+fn editor_identifier(int first, int next) -> bool {
+    letter(first) && (first!=95 || next!=256)
+}
+
+// The cursor may touch the preceding name or the token just starting.
+// Prefer the later token when both are identifiers.
+fn editor_token(int size, int cursor, fn(int) -> int start, fn(int) -> bool named,
+                fn(int) -> int finish) -> option<int> {
+    let mut lo = 0;
+    let mut hi = size;
+    while lo<hi {
+        let mid = lo+(hi-lo)/2;
+        if start(mid)<=cursor { lo=mid+1; } else { hi=mid; }
+    }
+    for back in 0..2 {
+        if lo==0 { break; }
+        lo-=1;
+        if named(lo) && cursor<=finish(lo) { return some(lo); }
+    }
+    none()
+}
+
+eq struct EditorImport(int index, bool local, bool lantern, text name, text alias);
+
+// Include incomplete imports so completion can see an unfinished alias.
+// The token reader supplies empty strings beyond the end of the buffer.
+fn editor_import(int start, fn(int) -> text word) -> EditorImport {
+    let kind = word(start+1);
+    let local = kind=="local";
+    let mut i = start+1;
+    if local || kind=="std" || kind=="sdk" || kind=="rust" || (kind=="lantern" && word(i+1)=="engine") { i+=1; }
+    if local && word(i+1)=="." { i+=2; }
+    let name = word(i);
+    let alias = if word(i+1)=="as" { word(i+2) } else { name };
+    EditorImport(i,local,kind=="lantern" && name=="engine",name,alias)
+}
+
+// Best-effort balancing, even across an unfinished edit. Leave unmatched
+// openers at the end sentinel and ignore extra closing delimiters.
+fn editor_closing(int size, fn(int) -> text word) -> list<int> {
+    let mut stack = list<int>();
+    let mut ends = list<int>();
+    for i in 0..size {
+        push(ends,size);
+        match word(i) {
+            "(" | "{" | "[" { push(stack,i); }
+            ")" | "}" | "]" {
+                if let some(index) = list_pop(stack) { ends[index]=i; }
+            }
+            _ {}
+        }
+    }
+    ends
+}
+
+// A record constructor starts with :: and does not establish a scope.
+fn editor_block(int i, int at, fn(int) -> text word, fn(int) -> int close) -> bool {
+    word(i)=="{" && !(i>=2 && word(i-2)==":" && word(i-1)==":") && close(i)>at
+}
+
+// A plain let capture lives in the surrounding block. A conditional or
+// arm capture lives in the following block. Ignore record-pattern braces.
+fn editor_capture_end(int at, int size, fn(int) -> text word, fn(int) -> int close) -> int {
+    let mut prior = at;
+    while prior>0 {
+        prior-=1;
+        if editor_block(prior,at,word,close) || word(prior)==";" { break; }
+        if word(prior)=="let" {
+            if prior>0 {
+                match word(prior-1) {
+                    "if" | "while" | "for" | "&&" { break; }
+                    _ {}
+                }
+            }
+            while prior>0 {
+                prior-=1;
+                if editor_block(prior,at,word,close) { return close(prior); }
+            }
+            return size;
+        }
+    }
+    for i in at+1..size {
+        if editor_block(i,at,word,close) { return close(i); }
+    }
+    size
+}
+
+// A path, constructor, label or existing constant is not a new binding.
+// In a callback header the identifier after 'as' can also be captured.
+fn editor_bindings(int open, int close, int size, fn(int) -> text word,
+                   fn(text) -> bool constant) -> list<int> {
+    let mut indices = list<int>();
+    if close>=size { return indices; }
+    for i in open+1..close {
+        let name = word(i);
+        if !editor_identifier(text_byte_at(name,0),text_byte_at(name,1)) { continue; }
+        match name { "true" | "false" | "as" { continue; } _ {} }
+        let before = word(i-1);
+        if before=="." || (before=="as" && word(open)!="|") ||
+           (i>1 && before==":" && word(i-2)==":") { continue; }
+        match word(i+1) { "(" | "." | ":" { continue; } _ {} }
+        if !constant(name) { push(indices,i); }
+    }
+    indices
+}
+
+// Return the header delimiter, first body token and scope limit. Commas
+// inside generic arguments belong to the body, even without braces.
+fn editor_callback(int open, int size, fn(int) -> text word, fn(int) -> int close)
+    -> option<(int,int,int)> {
+    let mut p = open;
+    if word(open)!="||" {
+        p+=1;
+        while p<size && word(p)!="|" {
+            match word(p) {
+                "(" | "{" | "[" { p=close(p); }
+                ")" | "}" | "]" | ";" { return none(); }
+                _ {}
+            }
+            p+=1;
+        }
+        if p>=size { return none(); }
+    }
+    let mut body = p+1;
+    if word(body)=="-" && word(body+1)==">" {
+        body+=2;
+        while body<size && word(body)!="{" {
+            if word(body)==";" || word(body)=="}" { return none(); }
+            body+=1;
+        }
+        if body==size { return none(); }
+    }
+    let mut end = body;
+    let mut depth = 0;
+    while end<size {
+        match word(end) {
+            "(" | "[" | "{" { end=close(end); }
+            "<" {
+                match word(end-1) {
+                    ":" | "array" | "list" | "map" | "set" { depth+=1; }
+                    _ { if depth>0 { depth+=1; } }
+                }
+            }
+            ">" { if depth>0 { depth-=1; } }
+            "," { if depth==0 { break; } }
+            ")" | "]" | "}" | ";" { break; }
+            _ {}
+        }
+        end+=1;
+    }
+    some((p,body,end))
+}
+
+// A conditional binding becomes visible in the next condition or body.
+// Skip record literals and nested expressions before deciding the limit.
+fn editor_initializer(int start, int size, bool conditional, fn(int) -> text word,
+                      fn(int) -> int close) -> int {
+    let mut i = start;
+    while i<size {
+        match word(i) {
+            ";" { return i+1; }
+            "&&" { if conditional { return i+1; } }
+            "{" {
+                if conditional && (i<2 || word(i-1)!=":" || word(i-2)!=":") { return i+1; }
+                i=close(i);
+            }
+            "[" | "(" { i=close(i); }
+            "}" | "]" | ")" { break; }
+            _ {}
+        }
+        i+=1;
+    }
+    size
+}
+
+// Only a completed statement has a final initializer token.
+fn editor_last(option<int> visible, fn(int) -> text word) -> option<int> {
+    let start = visible?;
+    if start<2 || word(start-1)!=";" { return none(); }
+    some(start-2)
+}
+
+// The definition itself remains selectable before the name is in scope.
+fn editor_visible(int index, int limit, option<int> visible, int at) -> bool {
+    index==at || (option_unwrap_or(visible,index)<=at && at<=limit)
+}

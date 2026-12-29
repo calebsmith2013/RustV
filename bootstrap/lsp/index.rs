@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Read project symbols from the same scanner as the compiler. Index an
 //! incomplete buffer as far as possible while the user is still typing.
+#[cfg(rv_scanner)]
+use super::super::scanner;
 use super::super::package_scope::Packages;
 use super::{
     protocol::{normalize, quote, Lines},
@@ -53,6 +55,13 @@ pub(super) struct Document {
     visible_from: BTreeMap<usize, usize>,
 }
 
+#[cfg(rv_scanner)]
+fn identifier(s: &str) -> bool {
+    let byte = |i: usize| s.as_bytes().get(i).map_or(256, |b| *b as u64);
+    scanner::rv_editor_identifier(byte(0), byte(1))
+}
+
+#[cfg(not(rv_scanner))]
 fn identifier(s: &str) -> bool {
     s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && s != "_"
 }
@@ -134,6 +143,15 @@ impl Document {
             self.range(i)
         )
     }
+    #[cfg(rv_scanner)]
+    pub fn token(&self, byte: usize) -> Option<usize> {
+        scanner::rv_editor_token(
+            self.starts.len() as u64, byte as u64, |i| self.starts[i as usize] as u64,
+            |i| identifier(self.word(i as usize)), |i| self.end(i as usize) as u64,
+        ).map(|i| i as usize)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn token(&self, byte: usize) -> Option<usize> {
         let pos = self.starts.partition_point(|n| *n <= byte);
         for i in (pos.saturating_sub(2)..pos).rev() {
@@ -179,6 +197,21 @@ impl Document {
         notes.reverse();
         notes.join("\n")
     }
+    #[cfg(rv_scanner)]
+    fn import(&mut self, start: usize) {
+        let entry = scanner::rv_editor_import(start as u64, |i| self.word(i as usize).to_owned());
+        if entry.p_lantern {
+            self.imports.insert("lantern".into(), (false, "lantern".into()));
+        }
+        if entry.p_local {
+            self.local_imports.insert(entry.p_index as usize, entry.p_alias.clone());
+        } else {
+            self.imports.insert(entry.p_name.clone(), (false, entry.p_name.clone()));
+        }
+        self.imports.insert(entry.p_alias, (entry.p_local, entry.p_name));
+    }
+
+    #[cfg(not(rv_scanner))]
     fn import(&mut self, start: usize) {
         let kind = self.word(start + 1);
         let local = kind == "local";
@@ -228,6 +261,15 @@ impl Document {
 
     // A capture can be inside a field pattern. Skip record braces to find
     // either the surrounding let statement or the arm that owns the name.
+    #[cfg(rv_scanner)]
+    fn capture_end(&self, at: usize, closing: &[usize]) -> usize {
+        scanner::rv_editor_capture_end(
+            at as u64, closing.len() as u64, |i| self.word(i as usize).to_owned(),
+            |i| closing[i as usize] as u64,
+        ) as usize
+    }
+
+    #[cfg(not(rv_scanner))]
     fn capture_end(&self, at: usize, closing: &[usize]) -> usize {
         let record = |i: usize| i >= 2 && self.word(i - 2) == ":" && self.word(i - 1) == ":";
         let block = |i: usize| self.word(i) == "{" && !record(i) && closing[i] > at;
@@ -252,6 +294,18 @@ impl Document {
     // initializer or arm is still being edited. Skip paths, field labels,
     // constructors and constants. In a callback, index captures here too
     // so their scope ends at the next argument even for expression bodies.
+    #[cfg(rv_scanner)]
+    fn pattern_bindings(&mut self, open: usize, close: usize, end: usize) {
+        let indices = scanner::rv_editor_bindings(
+            open as u64, close as u64, self.names.len() as u64, |i| self.word(i as usize).to_owned(),
+            |name| self.definitions.iter().any(|item| item.kind == 14 && item.name == name),
+        );
+        for &i in indices.as_slice() {
+            self.binding(i as usize, end, self.text_span(open, close + 1));
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     fn pattern_bindings(&mut self, open: usize, close: usize, end: usize) {
         if close >= self.names.len() { return; }
         for i in open + 1..close {
@@ -270,6 +324,18 @@ impl Document {
         }
     }
 
+    #[cfg(rv_scanner)]
+    fn callback(&mut self, open: usize, closing: &[usize]) -> Option<usize> {
+        let (close, body, end) = scanner::rv_editor_callback(
+            open as u64, closing.len() as u64, |i| self.word(i as usize).to_owned(),
+            |i| closing[i as usize] as u64,
+        )?;
+        self.callback_headers.insert(body as usize - 1, open);
+        self.pattern_bindings(open, close as usize, end as usize);
+        Some(body as usize)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn callback(&mut self, open: usize, closing: &[usize]) -> Option<usize> {
         let count = closing.len();
         let close = if self.word(open) == "||" {
@@ -310,6 +376,15 @@ impl Document {
         Some(body)
     }
 
+    #[cfg(rv_scanner)]
+    fn initializer_end(&self, start: usize, closing: &[usize], conditional: bool) -> usize {
+        scanner::rv_editor_initializer(
+            start as u64, closing.len() as u64, conditional, |i| self.word(i as usize).to_owned(),
+            |i| closing[i as usize] as u64,
+        ) as usize
+    }
+
+    #[cfg(not(rv_scanner))]
     fn initializer_end(&self, start: usize, closing: &[usize], conditional: bool) -> usize {
         let mut i = start;
         while i < closing.len() {
@@ -330,11 +405,28 @@ impl Document {
         closing.len()
     }
 
+    #[cfg(rv_scanner)]
+    pub fn initializer_last(&self, i: usize) -> Option<usize> {
+        scanner::rv_editor_last(
+            self.visible_from.get(&i).map(|n| *n as u64), |j| self.word(j as usize).to_owned(),
+        ).map(|n| n as usize)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn initializer_last(&self, i: usize) -> Option<usize> {
         let end = self.visible_from.get(&i)?.checked_sub(1)?;
         if self.word(end) == ";" { end.checked_sub(1) } else { None }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn visible(&self, def: &Definition, at: usize) -> bool {
+        scanner::rv_editor_visible(
+            def.index as u64, def.limit as u64,
+            self.visible_from.get(&def.index).map(|n| *n as u64), at as u64,
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn visible(&self, def: &Definition, at: usize) -> bool {
         def.index == at
             || (self
@@ -408,19 +500,26 @@ impl Document {
 
     fn collect(&mut self) {
         let count = self.names.len();
-        let mut closing = vec![count; count];
-        let mut stack = vec![];
-        for (i, name) in self.names.iter().enumerate() {
-            match name.as_str() {
-                "{" | "(" | "[" => stack.push(i),
-                "}" | ")" | "]" => {
-                    if let Some(open) = stack.pop() {
-                        closing[open] = i;
+        #[cfg(rv_scanner)]
+        let closing = scanner::rv_editor_closing(count as u64, |i| self.word(i as usize).to_owned())
+            .as_slice().iter().map(|&i| i as usize).collect::<Vec<_>>();
+        #[cfg(not(rv_scanner))]
+        let closing = {
+            let mut closing = vec![count; count];
+            let mut stack = vec![];
+            for (i, name) in self.names.iter().enumerate() {
+                match name.as_str() {
+                    "{" | "(" | "[" => stack.push(i),
+                    "}" | ")" | "]" => {
+                        if let Some(open) = stack.pop() {
+                            closing[open] = i;
+                        }
                     }
+                    _ => (),
                 }
-                _ => (),
             }
-        }
+            closing
+        };
         let mut methods = BTreeMap::new();
         let mut variants = BTreeMap::new();
         if self

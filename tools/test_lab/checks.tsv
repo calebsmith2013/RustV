@@ -2746,3 +2746,7 @@ Integrity	compiler.editor_requests	test_editor_envelopes	compiler.editor_quote c
 Integrity	compiler.editor_requests	test_editor_commands	compiler.editor_command	Check language server startup, shutdown, notifications, workspace requests and document methods.
 Integrity	compiler.editor_changes	test_editor_fields	compiler.editor_field compiler.editor_string compiler.editor_number compiler.editor_location	Check the field types and target index width for document positions and versions.
 Integrity	compiler.editor_changes	test_editor_revisions	compiler.editor_replace compiler.editor_revision compiler.editor_buffer	Apply consecutive Unicode edits atomically, ignore stale versions and retain the saved revision.
+Integrity	compiler.editor_scope	test_editor_tokens	compiler.editor_identifier compiler.editor_token compiler.editor_import compiler.editor_closing	Find identifiers under the cursor, retain partially typed aliases and match incomplete delimiters.
+Integrity	compiler.editor_scope	test_editor_captures	compiler.editor_block compiler.editor_capture_end compiler.editor_bindings	Select destructured names and distinguish statement, conditional and match scopes.
+Integrity	compiler.editor_scope	test_editor_callback_scope	compiler.editor_callback	Keep nested type arguments and result annotations inside the callback scope.
+Integrity	compiler.editor_scope	test_editor_visibility	compiler.editor_initializer compiler.editor_last compiler.editor_visible	Expose a local after its initializer while keeping its own definition selectable.
