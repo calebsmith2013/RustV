@@ -7,6 +7,8 @@ include!(concat!(env!("RUSTV_CORE_DIR"), "/compression_api.rs"));
 // Git reads loose objects in the hosted and Linux developer kits.
 #[cfg(all(feature = "full", any(rustv_system_git, not(any(rustv_command_sdk, rustv_service_sdk)))))]
 pub(crate) use self::host::gzip::{buffer, rustv as deflate};
+#[cfg(all(target_os = "linux", feature = "full", any(rustv_system_git, not(any(rustv_command_sdk, rustv_service_sdk)))))]
+pub(crate) use self::host::gzip::compress;
 
 mod host {
     use rustv_std::worker;

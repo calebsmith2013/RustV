@@ -86,6 +86,28 @@ def exercise(app, work):
         assert not (copy / ".git/hooks/privatescript").exists()
         git(copy, "fsck", "--no-dangling")
 
+    # A file URL sends reachable history in a fresh pack. A loose
+    # object without a reference must stay in the source.
+    unattached = empty / "unreferenced"
+    unattached.write_bytes(b"missing from this transfer\n")
+    hidden = git(empty, "hash-object", "-w", str(unattached))
+    git(empty, "gc", "--quiet")
+    copied = work / "file transfer"
+    uri = empty.resolve().as_uri()
+    subprocess.check_call([app, "clone", uri, copied], cwd=work, env=env, timeout=30)
+    assert git(copied, "remote", "get-url", "origin") == uri
+    assert git(copied, "rev-parse", "HEAD") == tip
+    assert git(copied, "rev-parse", "refs/tags/v0") == annotated
+    assert git(copied, "rev-parse", "refs/remotes/origin/other") == original
+    assert (copied / "nested/run").read_bytes() == b"committed\n"
+    assert not git(copied, "status", "--porcelain")
+    database = copied / ".git/objects"
+    indexes = list((database / "pack").glob("*.idx"))
+    assert len(indexes) == 1
+    git(copied, "verify-pack", str(indexes[0]))
+    git(copied, "fsck", "--no-dangling")
+    assert hidden not in git(copied, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").splitlines()
+
     # Probe config before opening the repository. The installed engine
     # may only support SHA-1. Resolve file includes without opening a repo.
     alternate = work / "repo format"

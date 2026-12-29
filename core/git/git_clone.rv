@@ -21,7 +21,7 @@ fn _clone_defaults(list<path> files, fn(path) -> result<option<bytes>> read) -> 
         let parsed = _config_each(file,|key| { read(key) },|_,_,_| { err("clone include") },
             |_,_| { false },|key,value| {
                 for prefix in [b"include.",b"includeif.",b"url.",b"remote.",b"branch.",b"extensions.",
-                               b"protocol.",b"clone.",b"transfer.",b"fetch."] {
+                               b"protocol.",b"clone.",b"transfer.",b"uploadpack.",b"fetch."] {
                     if buf.starts_with(key,prefix) { direct=false; }
                 }
                 if key==b"init.defaultbranch" || key==b"user.name" || key==b"user.email" ||
@@ -188,7 +188,8 @@ fn _clone_objects(fn(text) -> option<list<(text,bool)>> entries) -> option<list<
                 let ok(pair) = utf8.split_once(rest,".") else { return none(); };
                 if !_clone_hex(pair[0],40) { return none(); }
                 let suffix = pair[1];
-                if suffix!="pack" && suffix!="idx" && suffix!="rev" && suffix!="bitmap" { return none(); }
+                if suffix!="pack" && suffix!="idx" && suffix!="rev" &&
+                   suffix!="bitmap" && suffix!="mtimes" { return none(); }
             } else if !_clone_hex(key,38) { return none(); }
             push(files,key);
             count+=1;

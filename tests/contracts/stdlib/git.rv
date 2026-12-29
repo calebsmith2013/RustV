@@ -7947,6 +7947,68 @@ fn test_git_clone_references() -> result<unit> {
     })
 }
 
+fn test_git_pack_transfer() -> result<unit> {
+    trials(|n| {
+        test.equal(_clone_file_url("file:///repo/a%20b/%23%ff"),some(bytes.concat(b"/repo/a b/#",hex"ff")));
+        for invalid in ["file://server/a","file:////share","file:///","file:///ab?cd","file:///path#tail",
+                        "file:///x%2F","file:///%0a","file:///end%","file:///%ax","https://test"] {
+            test.equal(_clone_file_url(invalid),none::<bytes>());
+        }
+        let id = hex"f2ba8f84ab5c1bce84a7b441cb1959cfc7093b7f";
+        let oid = encoding.hex(id);
+        let mtimes = "pack-"+oid+".mtimes";
+        test.equal(_clone_objects(|dir| {
+            if dir=="" { some([("pack",true)]) } else { some([(mtimes,false)]) }
+        }),some([("pack",[mtimes])]));
+        let file = path("config");
+        test.expect(_clone_exports(file,|_| ok(some(b"[core]\nbare=true\n"))),"ordinary bare source");
+        test.expect(!_clone_exports(file,|_| ok(some(b"[uploadpack]\nhideRefs=refs/private"))),"hidden refs");
+        test.equal(_pack_tips([(b"refs/heads/dev",_LiveRef::Direct(id))]),some([id]));
+        test.equal(_pack_tips([(b"HEAD",_LiveRef::Symbolic(b"other"))]),none::<list<bytes>>());
+        test.equal(_pack_tips([(b"refs/heads/test",_LiveRef::Symbolic(b"other"))]),none::<list<bytes>>());
+        for size in [0,1,15,16,2047,2048,n] {
+            for kind in 1..5 {
+                let some(header) = _pack_prefix(kind,size) else { return err("header"); };
+                test.equal(_pack_header(header,size),some((kind,size,bytes.len(header))));
+            }
+        }
+        test.equal(_pack_prefix(5,n),none::<bytes>());
+        let author = "Name <name@example.test> 1234 +0000\n";
+        let commit = encoding.bytes("tree "+oid+"\nparent "+oid+"\nauthor "+author+"committer "+author+"\nmessage");
+        test.equal(_pack_children(1,commit),some([(id,2),(id,1)]));
+        let tree = bytes.join([b"100644 a\0",id,b"40000 b\0",id,b"160000 c\0",id],b"");
+        test.equal(_pack_children(2,tree),some([(id,3),(id,2)]));
+        test.equal(_pack_children(3,b"abc"),some(list<(bytes,int)>()));
+        test.equal(_pack_children(4,encoding.bytes("object "+oid+"\ntype blob\ntag first\n\nbody")),some([(id,3)]));
+        for bad in [0,1,2,4,5] { test.expect(is_none(_pack_children(bad,b"x")),"invalid header"); }
+        let output = _pack_output([id,id],|key,limit| {
+            test.equal(key,id);
+            test.expect(limit>=3,"budget");
+            some((3,b"abc"))
+        },|data| {
+            test.equal(data,b"abc");
+            some((hex"4b4c4a0600",38600999))
+        },|data| {
+            test.equal(data,hex"33789c4b4c4a0600024d0127");
+            4254672938
+        },|data| {
+            if bytes.starts_with(data,b"PACK") { "3c62e0665289735099b51e42dfdeed7c36ebedd8" }
+            else { "e7881fa22299da6d639f1f0ef1025d94f0e7897d" }
+        });
+        let some(out) = output else { return err("pack creation"); };
+        test.equal(out.name,"pack-3c62e0665289735099b51e42dfdeed7c36ebedd8");
+        test.equal(out.pack,hex"5041434b000000020000000133789c4b4c4a0600024d01273c62e0665289735099b51e42dfdeed7c36ebedd8");
+        let mut entries = map<bytes,(int,int)>();
+        put(entries,id,(4254672938,12));
+        test.equal(_pack_tables(entries,out.pack[24..]),some(out.index[..1080]));
+        test.equal(bytes.len(out.index),1100);
+        test.equal(out.index[1032..1052],id);
+        test.equal(encoding.read_uint_be(out.index,1056,4),some(12));
+        test.equal(out.index[1080..],hex"e7881fa22299da6d639f1f0ef1025d94f0e7897d");
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

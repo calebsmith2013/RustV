@@ -1,0 +1,176 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Produce self-contained version-two packs of full objects. Use the
+// existing verified readers for both loose objects and delta chains.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+// A file URL names a local transport, not a raw directory clone. Decode
+// path bytes only. Keep authorities and ambiguous spellings with the
+// provider, and keep the quoted original for the new remote.
+fn _clone_file_url(text address) -> option<bytes> {
+    let data = encoding.bytes(utf8.strip_prefix(address,"file://")?);
+    let size = buf.len(data);
+    if size<2 || size>12288 || !buf.starts_with(data,b"/") || buf.starts_with(data,b"//") { return none(); }
+    let mut bytes_out = list<int>();
+    let mut i = 0;
+    while i<size {
+        let mut c = byte_at(data,i);
+        i+=1;
+        if c==37 {
+            if size-i<2 { return none(); }
+            let ok(pair) = encoding.text(data[i..i+2]) else { return none(); };
+            let ok(decoded) = encoding.unhex(pair) else { return none(); };
+            if buf.len(decoded)!=1 { return none(); }
+            c=byte_at(decoded,0);
+            i+=2;
+            if c==47 { return none(); }
+        } else if c==63 || c==35 || c==32 { return none(); }
+        if c<32 || c==127 { return none(); }
+        push(bytes_out,c);
+    }
+    buf.from_octets(bytes_out)
+}
+
+// The low four bits of the size share the first byte with the object
+// kind. Remaining groups are little-endian, with a continuation bit.
+fn _pack_prefix(int kind, mut int size) -> option<bytes> {
+    if kind<1 || kind>4 { return none(); }
+    let mut part = (kind<<4)|(size&15);
+    size=size>>4;
+    let mut pieces = list<int>();
+    while size>0 {
+        push(pieces,part|128);
+        part=size&127;
+        size=size>>7;
+    }
+    push(pieces,part);
+    buf.from_octets(pieces)
+}
+
+// Follow real parents, including every merge side, and preserve tag
+// targets of any type. A gitlink belongs to a different repository.
+fn _pack_children(int kind, bytes data) -> option<list<(bytes,int)>> {
+    let size = buf.len(data);
+    let mut edges = list<(bytes,int)>();
+    if kind==1 {
+        let ok((root,parents)) = _commit_headers(true,size,|i| { byte_at(data,i) },none()) else { return none(); };
+        push(edges,(root,2));
+        for parent in parents { push(edges,(parent,1)); }
+    } else if kind==2 {
+        let mut at = 0;
+        while at<size {
+            let ok(span) = _tree_span(at,size,|i| { byte_at(data,i) }) else { return none(); };
+            at=span.end;
+            if span.mode==0o160000 { continue; }
+            if list_len(edges)>=131072 { return none(); }
+            push(edges,(data[span.nul+1..at],if span.mode==0o040000 { 2 } else { 3 }));
+        }
+    } else if kind==4 {
+        let ok((expected,target)) = _tag_target(size,|i| { byte_at(data,i) }) else { return none(); };
+        push(edges,(target,expected));
+    } else if kind!=3 { return none(); }
+    some(edges)
+}
+
+struct _PackOutput(text name, bytes pack, bytes index);
+
+// Each index position describes one packed record, including its zlib
+// wrapper and variable-width prefix. Fanout is cumulative by first byte.
+// This writer's byte budget keeps every offset below the high-bit flag.
+fn _pack_tables(map<bytes,(int,int)> positions, bytes pack_id) -> option<bytes> {
+    if buf.len(pack_id)!=20 { return none(); }
+    let keys = map_keys(positions);
+    let mut row = 0;
+    let mut fanout = list<bytes>();
+    let mut checks = list<bytes>();
+    let mut offsets = list<bytes>();
+    for bucket in 0..256 {
+        while row<list_len(keys) {
+            let key = keys[row];
+            if buf.len(key)!=20 { return none(); }
+            if byte_at(key,0)!=bucket { break; }
+            let (check,at) = map_get(positions,key)?;
+            if at>=2147483648 { return none(); }
+            let ok(crc) = encoding.uint_be(check,4) else { return none(); };
+            let ok(offset) = encoding.uint_be(at,4) else { return none(); };
+            push(checks,crc);
+            push(offsets,offset);
+            row+=1;
+        }
+        let ok(top) = encoding.uint_be(row,4) else { return none(); };
+        push(fanout,top);
+    }
+    some(buf.join([hex"ff744f6300000002",buf.join(fanout,b""),buf.join(keys,b""),
+                   buf.join(checks,b""),buf.join(offsets,b""),pack_id],b""))
+}
+
+// Send each reachable object once. Bound input, output and pending edges
+// independently. Finish both checksums before touching the destination.
+fn _pack_output(list<bytes> tips, fn(bytes,int) -> option<(int,bytes)> load,
+                fn(bytes) -> option<(bytes,int)> deflate, fn(bytes) -> int crc,
+                fn(bytes) -> text digest) -> option<_PackOutput> {
+    if list_len(tips)==0 || list_len(tips)>65536 { return none(); }
+    let mut pending = [for id in tips { (id,0) }];
+    let mut seen = map<bytes,int>();
+    let mut records = list<bytes>();
+    let mut positions = map<bytes,(int,int)>();
+    let mut room = 33554432;
+    let mut offset = 12;
+    while let some((id,expected)) = list_pop(pending) {
+        if buf.len(id)!=20 { return none(); }
+        if let some(prior) = map_get(seen,id) {
+            if expected!=0 && prior!=expected { return none(); }
+            continue;
+        }
+        if map_len(seen)>=65536 { return none(); }
+        let (kind,data) = load(id,room)?;
+        if (expected!=0 && kind!=expected) || buf.len(data)>room { return none(); }
+        room-=buf.len(data);
+        put(seen,id,kind);
+        let children = _pack_children(kind,data)?;
+        if list_len(children)>131072-list_len(pending) { return none(); }
+        for child in children { push(pending,child); }
+        let (raw,sum) = deflate(data)?;
+        let ok(adler) = encoding.uint_be(sum,4) else { return none(); };
+        let prefix = _pack_prefix(kind,buf.len(data))?;
+        let record = buf.join([prefix,hex"789c",raw,adler],b"");
+        if buf.len(record)>41943040-offset { return none(); }
+        put(positions,id,(crc(record),offset));
+        offset+=buf.len(record);
+        push(records,record);
+    }
+    let ok(count) = encoding.uint_be(list_len(records),4) else { return none(); };
+    let data = buf.join([hex"5041434b00000002",count,buf.join(records,b"")],b"");
+    let ok(id) = _ref_oid(digest(data)) else { return none(); };
+    let table = _pack_tables(positions,id)?;
+    let ok(check) = _ref_oid(digest(table)) else { return none(); };
+    some(_PackOutput("pack-"+encoding.hex(id),buf.concat(data,id),buf.concat(table,check)))
+}
+
+// Keep custom upload rules and conditional config with the transport.
+// The source file may also contain local user and credential settings.
+// Do not persist those in the new checkout or the transfer plan.
+fn _clone_exports(path file, fn(path) -> result<option<bytes>> read) -> bool {
+    let mut direct = true;
+    let parsed = _config_each(file,read,|_,_,_| err("transfer include"),|_,_| false,|key,_| {
+        for prefix in [b"include.",b"includeif.",b"uploadpack.",b"transfer."] {
+            if buf.starts_with(key,prefix) { direct=false; }
+        }
+    });
+    direct && is_ok(parsed)
+}
+
+// A local transport advertises all direct references. The requested
+// fetch mappings determine which of their names are actually installed.
+fn _pack_tips(list<(bytes,_LiveRef)> rows) -> option<list<bytes>> {
+    let mut tips = list<bytes>();
+    for (key,value) in rows {
+        if !buf.starts_with(key,b"refs/") { return none(); }
+        match value {
+            _LiveRef::Direct(id) { push(tips,id); }
+            _LiveRef::Symbolic(_) { return none(); }
+        }
+    }
+    some(tips)
+}

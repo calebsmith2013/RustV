@@ -251,8 +251,41 @@ fn clone_attributes() -> option<rustv::RvList<Arc<[u8]>>> {
     some(rustv::RvList::new(defaults))
 }
 
+// Share the same verified database, RustV byte kernels and digest reader
+// used for .git/index. The pack writer controls the object budget.
+#[cfg(target_os = "linux")]
+fn transfer_pack(&Database<'_> odb, rustv::RvList<Arc<[u8]>> tips) -> option<rustv::rv__PackOutput> {
+    use crate::compression::deflate;
+    rustv::rv__pack_output(tips, |raw, room| {
+        let key = Oid::from_bytes(&raw).ok()?;
+        let (size, kind) = odb.read_header(key).ok()?;
+        if size as int > room { return none(); }
+        let object = odb.read_object(key).ok()?;
+        if object.kind != kind || len(object.data()) != size { return none(); }
+        some((kind as int, object.into_data()))
+    }, |data| {
+        let raw = crate::compression::compress(&data, 6, false).ok()?;
+        some((Arc::from(raw), deflate::rv_adler32(&data)))
+    }, |data| deflate::rv_crc32(&data), |data| object_digest(&data, data.len() as int))
+}
+
+// Create only the two immutable files inside this attempt's pack store.
+#[cfg(target_os = "linux")]
+fn write_clone_pack(&Path root, rustv::rv__PackOutput output) -> result<(), text> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    for (extension, data) in [("pack", output.p_pack), ("idx", output.p_index)] {
+        let path = root.join(&output.p_name).with_extension(extension);
+        let mut file = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o444)
+            .open(path).map_err(|e| e.to_string())?;
+        file.write_all(&data).map_err(|e| e.to_string())?;
+    }
+    ok(())
+}
+
 #[cfg(target_os = "linux")]
 struct LocalCheckout {
+    option<rustv::rv__PackOutput> pack,
     u32 user,
     PathBuf objects,
     rustv::RvList<(text,rustv::RvList<text>)> groups,
@@ -265,16 +298,20 @@ struct LocalCheckout {
 // through the provider.
 #[cfg(target_os = "linux")]
 fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url, text initial,
-                   rustv::rv__GitSettings settings) -> option<LocalCheckout> {
+                   rustv::rv__GitSettings settings, bool transfer) -> option<LocalCheckout> {
     use std::os::unix::fs::MetadataExt;
     let user = repository_user().ok()?;
     let objects = repo.path().join("objects");
-    if destination.metadata().ok()?.dev() != objects.symlink_metadata().ok()?.dev() { return none(); }
+    if !transfer && destination.metadata().ok()?.dev() != objects.symlink_metadata().ok()?.dev() {
+        return none();
+    }
     let groups = rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
     let odb = repo.odb();
-    let rows = repo.references().ok()?.into_iter().map(|item| (item.key, item.value)).collect();
+    let items = repo.references().ok()?.into_iter().map(|item| (item.key, item.value)).collect();
+    let rows = rustv::RvList::new(items);
+    let tips = if transfer { some(rustv::rv__pack_tips(rows.clone())?) } else { none() };
     let (epoch, local) = reflog_clock();
-    let refs = rustv::rv__clone_refs(head, rustv::RvList::new(rows), url, initial, settings.clone(),
+    let refs = rustv::rv__clone_refs(head, rows, url, initial, settings.clone(),
         epoch, local, |id, branch| {
             Oid::from_bytes(&id).ok().and_then(|key| odb.read_header(key).ok())
                 .is_some_and(|(_, kind)| !branch || kind == ffi::GIT_OBJECT_COMMIT)
@@ -285,7 +322,8 @@ fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url
     let entries = checkout_files(&odb, tree)?;
     let plan = rustv::rv__clone_checkout(entries, settings, clone_attributes()?,
         |oid, room| checkout_body(&odb, oid, room))?;
-    some(LocalCheckout { user, objects, groups, refs, plan })
+    let pack = if let some(ids) = tips { some(transfer_pack(&odb, ids)?) } else { none() };
+    some(LocalCheckout { user, objects, groups, refs, plan, pack })
 }
 
 #[cfg(target_os = "linux")]
@@ -293,7 +331,11 @@ impl LocalCheckout {
     // A published clone has its object store, all tracking refs, logs,
     // a complete tree and a checksummed index, or nothing is published.
     fn install(self, &Path root, &Path dest) -> result<(), text> {
-        clone_links(&self.objects, &dest.join("objects"), self.user, self.groups)?;
+        if let some(pack) = self.pack {
+            write_clone_pack(&dest.join("objects/pack"), pack)?;
+        } else {
+            clone_links(&self.objects, &dest.join("objects"), self.user, self.groups)?;
+        }
         for (key, data) in self.refs.p_files.entries() {
             let path = dest.join(key);
             std::fs::create_dir_all(path.parent().ok_or("missing Git reference directory")?)
@@ -310,15 +352,17 @@ impl LocalCheckout {
 // configuration qualify. Remove probes before any provider retry.
 #[cfg(target_os = "linux")]
 fn local_clone(&str address, &Path destination) -> option<result<(), Error>> {
-    if !rustv::rv__clone_path(address.to_owned()) { return none(); }
-    let source = Path::new(address);
+    let path = rustv::rv__clone_file_url(address.to_owned()).and_then(stored_git_path);
+    let transfer = path.is_some();
+    if !transfer && !rustv::rv__clone_path(address.to_owned()) { return none(); }
+    let source = path.as_deref().unwrap_or_else(|| Path::new(address));
     if !source.symlink_metadata().ok()?.is_dir() { return none(); }
     let (_, files, _, _) = config_locations(false).ok()?;
     let defaults = rustv::rv__clone_defaults(files, config_bytes)?;
     let initial = rustv::rv__clone_initial(defaults.clone())?;
     let url = if source.is_absolute() { address.to_owned() }
               else { source.canonicalize().ok()?.to_str()?.to_owned() };
-    if !rustv::rv__clone_path(url.clone()) { return none(); }
+    if !transfer && !rustv::rv__clone_path(url.clone()) { return none(); }
     // An explicit checkout/.git still belongs to the enclosing worktree.
     // Preserve the original URL spelling in the origin and the reflog.
     let location = if source.file_name() == some(std::ffi::OsStr::new(".git")) {
@@ -327,6 +371,7 @@ fn local_clone(&str address, &Path destination) -> option<result<(), Error>> {
     let repo = Repository::open(location, false).ok()?;
     repo.original.as_ref()?;
     let dir = repo.path();
+    if transfer && !rustv::rv__clone_exports(dir.join("config"), config_bytes) { return none(); }
     let head = worktree_pointer(dir.clone(), "HEAD".into())?;
     let packed = !dir.join("packed-refs").symlink_metadata()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
@@ -339,7 +384,7 @@ fn local_clone(&str address, &Path destination) -> option<result<(), Error>> {
         }
         some(rustv::RvList::new(names))
     }) { none() } else {
-        some(checkout_source(&repo, destination, head, url.clone(), initial.clone(), defaults)?)
+        some(checkout_source(&repo, destination, head, url.clone(), initial.clone(), defaults, transfer)?)
     };
     repo.check_identity().ok()?;
     match clone_filesystem(destination) {
