@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// The scanner preserves the host spelling of each quoted alias. Order
+// diagnostics by the decoded name, including control and Unicode escapes.
+fn record_key(text literal) -> result<text> {
+    let end = utf8.byte_len(literal);
+    if end<2 || text_byte_at(literal,0)!=34 || text_byte_at(literal,end-1)!=34 {
+        return err("expected a quoted field name");
+    }
+    let mut decoded = "";
+    let mut start = 1;
+    let mut at = start;
+    while at<end-1 {
+        if text_byte_at(literal,at)!=92 { at+=1; continue; }
+        text_append(decoded,literal[start..at]);
+        at+=1;
+        // All accepted escape spellings are ASCII. The closing quote
+        // is the end of input for the escape decoder.
+        let mut state = Escape::Start;
+        loop {
+            let point = if at==end-1 { 0x110000 } else { text_byte_at(literal,at) };
+            state=escape_step(state,point)?;
+            at+=1;
+            if let Escape::Value(value) = state {
+                text_push_codepoint(decoded,value);
+                break;
+            }
+        }
+        start=at;
+    }
+    if start==1 { return ok(literal[start..at]); }
+    text_append(decoded,literal[start..at]);
+    ok(decoded)
+}
+
+// Use the original token as a tie breaker. The output tokens are also
+// the literals embedded in the generated decoder.
+fn record_names(text field, text quoted, list<text> aliases) -> result<list<text>> {
+    if list_len(aliases)==0 { return ok([quoted]); }
+    let mut keys = [(field,quoted)];
+    for token in aliases { push(keys,(record_key(token)?,token)); }
+    list_sort(keys);
+    ok([for (key,token) in keys { token }])
+}
+
+// The schema can hold only scalar or singly optional scalar fields.
+// Custom scalar types are checked by their Cell implementation.
+fn record_csv_type(text field, text ty) -> result<unit> {
+    for prefix in ["RvArray<","RvBox<","RvList<","RvSet<","RvMap<","Option<Option<","("] {
+        if utf8.starts_with(ty,prefix) {
+            return err("CSV field "+field+" must be a scalar or optional scalar");
+        }
+    }
+    ok(())
+}
+
+eq struct RecordSlot(text key, text declaration, text parameter, list<text> names, list<text> aliases);
+
+// Decode aliases and validate a field before appending any constructor
+// fragments. Alias pairs for CSV stay in source order.
+fn record_slot(text field, text ty, bool hidden, bool typed, bool csv, list<text> aliases,
+               fn(text) -> text quote) -> result<RecordSlot> {
+    let mut names = list<text>();
+    let mut pairs = list<text>();
+    if typed {
+        let quoted = quote(field);
+        names=record_names(field,quoted,aliases)?;
+        if csv {
+            record_csv_type(field,ty)?;
+            for token in aliases { push(pairs,"("+token+","+quoted+")"); }
+        }
+    }
+    let visibility = if hidden { "pub(crate) " } else { "pub " };
+    let key = "p_"+field;
+    let parameter = key+": "+ty;
+    ok(RecordSlot(key,visibility+parameter,parameter,names,pairs))
+}
+
+// Check positional arguments against the predeclared constructor before
+// requiring columns for a typed CSV schema.
+fn record_finish(text name, list<text> keys, option<list<text>> expected, bool csv) -> result<unit> {
+    if let some(order) = expected {
+        if order!=keys { return err("invalid record field order in "+name); }
+    }
+    if csv && list_len(keys)==0 { return err("a CSV record needs at least one column"); }
+    ok(())
+}

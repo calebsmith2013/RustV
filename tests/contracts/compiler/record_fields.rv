@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_record_fields() -> result<unit> {
+    trials(|n| {
+        let label = "item"+int_text(n);
+        let quote = |word| "\""+word+"\"";
+        let quoted = quote(label);
+        let aliases = [quote("β"),quote("\\x41"),quote("A"),quote("\\u{1F_600}"),quote("\\n")];
+        let sorted = [aliases[4],aliases[2],aliases[1],quoted,aliases[0],aliases[3]];
+        test.equal(record_key(quoted),ok(label));
+        test.equal(record_key(quote("é\\x41\\u{1f_600}\\t\\\"\\0\\\\\\'")),ok("éA😀\t\"\0\\'"));
+        test.equal(record_key(quote("")),ok(""));
+        for token in ["","\"","abc","\"a", "a\""] {
+            test.equal(record_key(token),err("expected a quoted field name"));
+        }
+        test.equal(record_key(quote("\\")),err("invalid escape"));
+        test.equal(record_key(quote("\\u{ab")),err("unterminated Unicode escape"));
+        test.equal(record_key(quote("\\x")),err("expected two hex digits after \\x"));
+        test.equal(record_key(quote("\\u{d800}")),err("invalid Unicode scalar value"));
+        test.equal(record_names(label,quoted,[]),ok([quoted]));
+        test.equal(record_names(label,quoted,aliases),ok(sorted));
+        test.equal(record_names(label,quoted,[quote("\\g")]),err("invalid escape"));
+        for ty in ["String","u64","Option<String>","rv_Key","RvMapEntry"] {
+            test.equal(record_csv_type(label,ty),ok(()));
+        }
+        let issue = "CSV field "+label+" must be a scalar or optional scalar";
+        for ty in ["RvArray<u64,4>","RvBox<A>","RvList<u64>","RvSet<A>","RvMap<A,B>","Option<Option<u64>>","(A,B)"] {
+            test.equal(record_csv_type(label,ty),err(issue));
+            test.equal(record_slot(label,ty,false,true,true,[],quote),err(issue));
+        }
+        let key = "p_"+label;
+        let ty = "Option<u64>";
+        let arg = key+": "+ty;
+        let pairs = [for token in aliases { "("+token+","+quoted+")" }];
+        let full = RecordSlot(key,"pub "+arg,arg,sorted,pairs);
+        test.equal(record_slot(label,ty,false,true,true,aliases,quote),ok(full));
+        let local = RecordSlot(key,"pub(crate) "+arg,arg,[],[]);
+        test.equal(record_slot(label,ty,true,false,false,[],|word| {
+            test.expect(false,"untyped record");
+            ""
+        }),ok(local));
+        let json = record_slot(label,"RvMap<A,B>",true,true,false,aliases,quote)?;
+        test.equal(json.names,sorted);
+        test.equal(json.aliases,list<text>());
+        test.equal(record_slot(label,"(A,B)",true,true,true,[quote("\\z")],quote),err("invalid escape"));
+        test.equal(record_finish(label,[],none(),false),ok(()));
+        test.equal(record_finish(label,[key],none(),true),ok(()));
+        test.equal(record_finish(label,[key],some([key]),true),ok(()));
+        test.equal(record_finish(label,[],some([]),true),err("a CSV record needs at least one column"));
+        test.equal(record_finish(label,[],some([key]),true),err("invalid record field order in "+label));
+        test.equal(record_finish(label,[key,"other"],some(["other",key]),false),err("invalid record field order in "+label));
+        ok(())
+    })
+}

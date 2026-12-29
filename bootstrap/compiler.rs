@@ -2792,6 +2792,22 @@ mod scanner {
         Some(fields.elements().map(|index| index as usize).collect())
     }
 
+    pub(super) fn record_slot(
+        field: &str, ty: &str, hidden: bool, typed: bool, csv: bool, aliases: &[String],
+    ) -> Result<(String, String, String, Vec<String>, Vec<String>), String> {
+        let slot = rv_record_slot(field.to_owned(), ty.to_owned(), hidden, typed, csv,
+            RvList::new(aliases.to_vec()), |key| format!("{key:?}"))?;
+        Ok((slot.p_key, slot.p_declaration, slot.p_parameter,
+            slot.p_names.into_vec(), slot.p_aliases.into_vec()))
+    }
+
+    pub(super) fn record_finish(
+        name: &str, keys: &[String], expected: Option<&[String]>, csv: bool,
+    ) -> Result<(), String> {
+        rv_record_finish(name.to_owned(), RvList::new(keys.to_vec()),
+            expected.map(|order| RvList::new(order.to_vec())), csv)
+    }
+
     pub fn render_record_reader(
         name: String,
         applied: String,

@@ -523,6 +523,7 @@ impl TypeParameters {
 
 // Preserve host diagnostics that list each field's spellings in lexical
 // order. Compare decoded aliases, including escaped controls and quotes.
+#[cfg(not(rv_scanner))]
 fn record_spellings(field: &str, aliases: &[String]) -> Result<Vec<String>> {
     if aliases.is_empty() { return Ok(vec![format!("{field:?}")]); }
     let mut keys = vec![(field.to_owned(), format!("{field:?}"))];
@@ -1449,10 +1450,9 @@ impl Parser {
             let default = migration.and_then(|m| m.default.as_deref());
             let optional = (sparse || default.is_some())
                 && self.declarations.optional_field(&self.words.all[start..type_end], &parameters.names);
+            #[cfg(browser_frontend)]
             if let Some(migration) = migration {
                 for old in &migration.aliases {
-                    aliases.push(format!("({old},{field:?})"));
-                    #[cfg(browser_frontend)]
                     self.words.metadata.entry(start).or_default().push(format!("@alias{old}"));
                 }
             }
@@ -1502,28 +1502,25 @@ impl Parser {
                 }
                 graph.expect(start, expected, actual);
             }
+            let old = migration.map(|m| m.aliases.as_slice()).unwrap_or_default();
+            let (key, declaration, parameter, spellings, pairs) = syntax::record_slot(
+                &field, &ty, rules.private.contains(&field), format.is_some(), format == Some("csv"), old,
+            )?;
             if format.is_some() {
                 encoded.push((field.clone(), sparse && optional));
-                let old = migration.map(|m| m.aliases.as_slice()).unwrap_or_default();
-                decoded.push((field.clone(), record_spellings(&field, old)?, fallback.clone()));
+                decoded.push((field.clone(), spellings, fallback.clone()));
             }
             if format == Some("csv") {
-                if ty.starts_with("RvArray<") || ty.starts_with("RvBox<") || ty.starts_with("RvList<") || ty.starts_with("RvSet<") || ty.starts_with("RvMap<")
-                    || ty.starts_with("Option<Option<") || ty.starts_with('(')
-                {
-                    return Err(format!("CSV field {field} must be a scalar or optional scalar"));
-                }
                 cells.insert(ty.clone());
-                columns.push((field.clone(), ty.clone(), fallback));
+                aliases.extend(pairs);
+                columns.push((field, ty.clone(), fallback));
             }
-            let visibility = if rules.private.contains(&field) { "pub(crate)" } else { "pub" };
-            let field = format!("p_{field}");
             if abi.is_some() {
-                layout_fields.push((field.clone(), ty.clone()));
+                layout_fields.push((key.clone(), ty));
             }
-            args.push(format!("{field}: {ty}"));
-            fields.push(format!("{visibility} {field}: {ty}"));
-            init.push(field);
+            args.push(parameter);
+            fields.push(declaration);
+            init.push(key);
             if !self.at(",") {
                 break;
             }
@@ -1570,15 +1567,11 @@ impl Parser {
             format!("{prefix}#[derive({})] ", data.traits())
         };
         self.declarations.record(&name, names)?;
-        if let Some(expected) = self.declarations.constructor_fields(&format!("rv_{name}")) {
-            if expected != init {
-                return Err(format!("invalid record field order in {name}"));
-            }
-        }
+        syntax::record_finish(&name, &init,
+            self.declarations.constructor_fields(&format!("rv_{name}")), format == Some("csv"))?;
         // Typed CSV keeps a schema even if there are no records to
         // serialize. Use the declared order and resolve aliases via Cell.
         let schema = if format == Some("csv") {
-            if columns.is_empty() { return Err("a CSV record needs at least one column".into()); }
             #[cfg(rv_scanner)]
             {
                 super::scanner::render_csv_schema(

@@ -1697,3 +1697,34 @@ pub(super) fn rv_error_reference(index: u64, arity: u64, synchronous: bool) -> S
     let call = rv_error_value(index, args.clone(), synchronous);
     format!("|{args}| {call}")
 }
+
+pub(super) fn record_slot(
+    field: &str, ty: &str, hidden: bool, typed: bool, csv: bool, aliases: &[String],
+) -> Result<(String, String, String, Vec<String>, Vec<String>), String> {
+    let names = if typed { super::record_spellings(field, aliases)? } else { Vec::new() };
+    let mut pairs = Vec::new();
+    if csv {
+        if ["RvArray<", "RvBox<", "RvList<", "RvSet<", "RvMap<", "Option<Option<", "("]
+            .iter().any(|prefix| ty.starts_with(prefix))
+        {
+            return Err(format!("CSV field {field} must be a scalar or optional scalar"));
+        }
+        pairs.extend(aliases.iter().map(|old| format!("({old},{field:?})")));
+    }
+    let visibility = if hidden { "pub(crate)" } else { "pub" };
+    let key = format!("p_{field}");
+    let parameter = format!("{key}: {ty}");
+    Ok((key, format!("{visibility} {parameter}"), parameter, names, pairs))
+}
+
+pub(super) fn record_finish(
+    name: &str, keys: &[String], expected: Option<&[String]>, csv: bool,
+) -> Result<(), String> {
+    if expected.is_some_and(|order| order != keys) {
+        return Err(format!("invalid record field order in {name}"));
+    }
+    if csv && keys.is_empty() {
+        return Err("a CSV record needs at least one column".into());
+    }
+    Ok(())
+}
