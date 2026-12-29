@@ -304,6 +304,12 @@ impl Config {
         await_rust(rustv_std::worker(move || Self::connect(root,false)))
     }
 
+    // Load HTTP trust off the reactor. Its cached context negotiates
+    // HTTP/1.1 independently of raw TCP and WebSocket clients.
+    pub(crate) async fn https() -> result<Arc<Config>,text> {
+        await_rust(rustv_std::worker(|| Self::connect(none(),true)))
+    }
+
     // A client identity and its trust root live on a dedicated context.
     pub(crate) fn client_identity(option<&[u8]> root, &[Arc<[u8]>] chain, &[u8] key)
         -> result<Arc<Config>,text> {

@@ -180,7 +180,10 @@ pub async fn rv_service_probe(Arc<[u8]> root, Arc<[u8]> leaf, Arc<[u8]> key,
         return err("initial TLS flight".into());
     }
     // SSL_CERT_FILE points only at this invocation's disposable CA.
-    let client = Config::connect(none(),true)?;
+    let client = await_rust(Config::https())?;
+    if !Arc::ptr_eq(&client,&await_rust(Config::https())?) {
+        return err("service HTTPS configuration cache".into());
+    }
     if Arc::ptr_eq(&defaults,&client) { return err("HTTP and TCP contexts must differ".into()); }
     let (writer,reader) = connected(client,active,ServerName::try_from(name)?,width as usize)
         .map_err(|e| format!("service handshake: {e}"))?;

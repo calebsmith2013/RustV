@@ -33,12 +33,6 @@ struct Peer {
     u16 port,
 }
 
-// Initialize and reuse the TLS client configuration.
-#[cfg(rustv_service_sdk)]
-fn connector() -> result<Arc<crate::tls_client::Config>,text> {
-    crate::tls_client::Config::connect(none(),true)
-}
-
 // Use the full SDK platform verifier with its own provider configuration.
 #[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
 fn connector() -> result<Arc<rustls::ClientConfig>, text> {
@@ -78,6 +72,9 @@ impl Peer {
         #[cfg(not(rustv_command_sdk))]
         if self.tls {
             let name = ServerName::try_from(host.to_owned()).map_err(|_| "invalid TLS server name")?;
+            #[cfg(rustv_service_sdk)]
+            let connector = await_rust(crate::tls_client::Config::https())?;
+            #[cfg(not(rustv_service_sdk))]
             let connector = await_rust(rustv_std::worker(connector))?;
             let stream = crate::tls_client::connect(connector, name, socket)
                 .await
