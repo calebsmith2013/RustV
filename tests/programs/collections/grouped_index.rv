@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+fn choose(mut fn() -> int read) -> int { read() }
+
+fn grouped(array<int,1042> table, int x) -> int {
+    let value = table[18+(x>>24)];
+    value + table[0]
+}
+
+fn masked(list<int> words,int i) -> int {
+    let left = words[((i+1)&3)];
+    let right = words[3-(i&3)];
+    let shifted = words[1<<(i&1)];
+    left + right + shifted + words[0]
+}
+
+fn main() -> result<unit> {
+    let mut table = array[0;1042];
+    table[19] = 17;
+    table[0] = 5;
+    if grouped(table,16777216)!=22 { return err("array"); }
+    if masked([1,2,4,8],1)!=13 { return err("list"); }
+    let mut values = [7,8,9];
+    let before = values[(choose(|| { values[0]=33; 0 }))];
+    if before!=7 || values[0]!=33 { return err("changed receiver"); }
+    print("grouped reads agree");
+    ok(())
+}

@@ -343,16 +343,30 @@ fn final_match(list<text> tokens, int first) -> int {
     0
 }
 
-// A short scalar subscript with no call, block, slice or nested index
-// can read from its original receiver. Other indices may change it.
+// Read a short scalar subscript from its receiver. Parentheses after a
+// name, closing delimiter or type argument can invoke a callback that
+// changes the collection, so borrow through arithmetic groups only.
 fn index_receiver(list<text> tokens, int first) -> bool {
     let count = list_len(tokens);
     if first >= count || tokens[first] != "[" { return false; }
     let mut pos = first + 1;
+    let mut depth = 0;
     while pos < count && pos - first <= 16 {
         match tokens[pos] {
-            "]" { return true; }
-            "(" | "[" | "{" | ".." | "..=" { return false; }
+            "]" { return depth == 0; }
+            "(" {
+                match tokens[pos-1] {
+                    "[" | "(" | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<" {
+                        depth += 1;
+                    }
+                    _ { return false; }
+                }
+            }
+            ")" {
+                if depth == 0 || tokens[pos-1] == "(" { return false; }
+                depth -= 1;
+            }
+            "[" | "{" | "@{" | "," | ".." | "..=" { return false; }
             _ {}
         }
         pos += 1;

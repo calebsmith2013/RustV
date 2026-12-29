@@ -274,6 +274,7 @@
 ### Changed
 
 - Run `python3 tools/stdlib_progress.py --service-clients` to see RustV entry points, native adapters and the combined dependency totals for the SDK and optional clients. Add `--json` for exact versions.
+- Read short array and list indices such as `table[18+(x>>24)]` without copying the collection. An index that calls a function still takes a snapshot before the call.
 - [Native Lantern editors](docs/lantern.md#preview-an-input-method-conversion) can show text while a player chooses a conversion and position the candidate list at the caret. The updated RustV sprite filter also reuses repeated rows and skips unnecessary scaling along an unchanged axis.
 - [Native buffer programs](docs/native.md#build-and-runtime) now skip translation of unrelated operating system and image kernels. Kernel coverage runs still include all instrumented sources.
 - The [embedded motion example](docs/embedded.md) uses a native RustV host and caller. Pass `examples/embedded/host.rv` to `--lantern-host`. For an existing Rust application, generate both includes and the caller as shown in the guide. Run `make check-embedded-motion` to test the standalone example. The native benchmark now generates its Rust reference before timing.

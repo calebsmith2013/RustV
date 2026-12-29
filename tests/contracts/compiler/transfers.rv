@@ -343,3 +343,40 @@ fn test_compiler_statement_transfer() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_index_groups() -> result<unit> {
+    trials(|n| {
+        let pad = [";";n%8];
+        let start = list_len(pad);
+        let name = "pick"+int_text(n);
+        let value = int_text(draw(n,2));
+        let head = [..pad,"["];
+        let masked = [..head,"(","(",name,"+",value,")","&","3",")","]"];
+        test.equal(index_receiver(masked,start),true);
+        for end in start+1..list_len(masked) {
+            test.equal(index_receiver(masked[..end],start),false);
+        }
+        for op in ["+","-","*","/","%","&","|","^"] {
+            let words = [..head,value,op,"(",name,">",">","24",")","]"];
+            test.equal(index_receiver(words,start),true);
+        }
+        // The scanner splits shifts to keep nested type arguments distinct.
+        test.equal(index_receiver([..head,value,"<","<","(",name,")","]"],start),true);
+        test.equal(index_receiver([..head,value,">",">","(",name,")","]"],start),false);
+        for call in [name,")",">","?",".",":"] {
+            test.equal(index_receiver([..head,call,"(",value,")","]"],start),false);
+        }
+        for token in ["[","{","@{",",","..","..="] {
+            test.equal(index_receiver([..head,"(",name,token,value,")","]"],start),false);
+        }
+        test.equal(index_receiver([..head,"(",name,"(",value,")",")","]"],start),false);
+        test.equal(index_receiver([..head,"(",name,"]"],start),false);
+        test.equal(index_receiver([..head,name,")","]"],start),false);
+        test.equal(index_receiver([..head,"(",")","]"],start),false);
+        for depth in [n%10,7,8] {
+            let tokens = [..head,..["(";depth],name,..[")";depth],"]"];
+            test.equal(index_receiver(tokens,start),depth <= 7);
+        }
+        ok(())
+    })
+}

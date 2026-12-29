@@ -39,6 +39,17 @@ with TemporaryDirectory(prefix="RustV indexed reads ") as folder:
     assert code.count("rv_text_join(") == 2
     program(work, source, "indexed reads agree\n")
 
+    # Masked offsets can borrow the list or array. A callback in the
+    # index must still observe the collection as it was before the call.
+    source = source.with_name("grouped_index.rv")
+    code = translate(source)
+    assert "let p_value = (p_table).element(" in code
+    assert "let p_left = (p_words).element(" in code
+    assert "let p_right = (p_words).element(" in code
+    assert "let p_shifted = (p_words).element(" in code
+    assert "let p_before = (Clone::clone(&p_values)).element(" in code
+    program(work, source, "grouped reads agree\n")
+
     source = source.with_name("local_lists.rv")
     code = translate(source)
     for local in ("values", "records", "labels", "names", "words", "groups", "part"):

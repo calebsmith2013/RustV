@@ -393,10 +393,20 @@ pub(super) fn final_match(words: Arc<Vec<String>>, first: usize) -> Option<usize
 
 pub(super) fn index_receiver(words: Arc<Vec<String>>, first: usize) -> bool {
     if words.get(first).is_none_or(|word| word != "[") { return false; }
-    for word in words[first + 1..].iter().take(16) {
-        match word.as_str() {
-            "]" => return true,
-            "(" | "[" | "{" | ".." | "..=" => return false,
+    let mut depth = 0;
+    for pair in words[first..].windows(2).take(16) {
+        let previous = pair[0].as_str();
+        match pair[1].as_str() {
+            "]" => return depth == 0,
+            "(" => match previous {
+                "[" | "(" | "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<" => depth += 1,
+                _ => return false,
+            },
+            ")" => {
+                if depth == 0 || previous == "(" { return false; }
+                depth -= 1;
+            }
+            "[" | "{" | "@{" | "," | ".." | "..=" => return false,
             _ => (),
         }
     }
