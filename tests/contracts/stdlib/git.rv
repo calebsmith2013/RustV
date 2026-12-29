@@ -1021,7 +1021,10 @@ fn test_checkout_names_and_sizes() -> result<unit> {
         set_insert(tracked,"z");
         set_insert(tracked,name);
         let mut read = list<int>();
-        let names = working_files(tracked,5,|i| ok([1,128,512,128,128+2][i]),|i| {
+        let names = working_files(tracked,|i| {
+            if i==5 { return ok(none::<int>()); }
+            ok(some([1,128,512,128,128+2][i]))
+        },|i| {
             push(read,i);
             if i == 1 { return ok(some(name)); }
             if i == 3 { return ok(none()); }
@@ -1029,8 +1032,8 @@ fn test_checkout_names_and_sizes() -> result<unit> {
         })?;
         test.equal(read,[1,3,4]);
         test.equal(names, ["a", name, "z"]);
-        test.equal(working_files(set<text>(),1,|i| err("flags"),|i| ok(none())),err("flags"));
-        test.equal(working_files(set<text>(),1,|i| ok(128),|i| err("path")),err("path"));
+        test.equal(working_files(set<text>(),|i| err("flags"),|i| ok(none())),err("flags"));
+        test.equal(working_files(set<text>(),|i| ok(some(128)),|i| err("path")),err("path"));
         let bits = (n%8)*8;
         test.equal(_staged_rename(true,bits),(n%2)==1);
         test.expect(!_staged_rename(false,bits),"rename without an index entry");
@@ -1238,11 +1241,14 @@ fn test_status_cursor_failures() -> result<unit> {
     trials(|n| {
         let position = n%9;
         let issue = "entry " + int_text(position);
-        test.equal(_status_conflicts(10,|i| ok(if i==position { 32770 } else { 0 })),ok(true));
-        test.equal(_status_conflicts(10,|i| ok(128+i)),ok(false));
-        test.equal(_status_conflicts(10,|i| {
+        test.equal(_status_conflicts(|i| {
+            if i==10 { return ok(none::<int>()); }
+            ok(some(if i==position { 32770 } else { 0 }))
+        }),ok((10,true)));
+        test.equal(_status_conflicts(|i| ok(if i==10 { none() } else { some(128+i) })),ok((10,false)));
+        test.equal(_status_conflicts(|i| {
             if i==position { return err(issue); }
-            ok(32768)
+            ok(some(32768))
         }),err(issue));
         let count = 10+n%17;
         let bad = _ordered_status("",MAX_INT,count,
@@ -2368,7 +2374,7 @@ fn test_git_index_conflicts() -> result<unit> {
         let (names,links) = _index_names(data,|end| "")?;
         test.equal(set_values(links),list<text>());
         test.equal(set_values(names),if mask==0 { ["a","z"] } else { ["A","a","z"] });
-        test.equal(working_files(names,1,|i| ok(128),|i| ok(some("A")))?,["A","a","z"]);
+        test.equal(working_files(names,|i| ok(if i==0 { some(128) } else { none() }),|i| ok(some("A")))?,["A","a","z"]);
         ok(())
     })
 }
@@ -6070,6 +6076,31 @@ fn test_git_log_calendar() -> result<unit> {
         test.equal(_log_day(_LogWall(2023,2,29,0,0,0,true)),none::<int>());
         test.equal(_log_day(_LogWall(2024,2,29,24,60,60,true)),none::<int>());
         test.expect(is_none(_calendar_target("last week")),"week belongs to fixed intervals");
+        ok(())
+    })
+}
+
+fn test_git_status_rows() -> result<unit> {
+    trials(|n| {
+        let count = n%39;
+        let flags = |i| {
+            test.expect(i<=count,"read after end");
+            if i==count { return ok(none::<int>()); }
+            ok(some(i*2+1))
+        };
+        let mut visited = 0;
+        let total = _status_rows(flags,|i,bits| {
+            test.equal(i,visited);
+            test.equal(bits,2*i+1);
+            visited+=1;
+            ok(())
+        })?;
+        test.equal(total,count);
+        test.equal(visited,count);
+        test.equal(_status_conflicts(flags),ok((count,false)));
+        test.equal(_status_rows(|i| err("invalid"),|i,bits| err("visitor")),err("invalid"));
+        test.equal(_status_rows(|i| ok(some(128)),|i,bits| err("visitor")),err("visitor"));
+        test.equal(working_files(set<text>(),flags,|i| err("unexpected name"))?,list<text>());
         ok(())
     })
 }

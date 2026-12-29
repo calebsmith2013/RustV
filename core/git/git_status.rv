@@ -134,14 +134,28 @@ fn _status_order(int count, int capacity, fn(int,int) -> result<bool> earlier) -
     ok(rows)
 }
 
-// Visit every row once, even when the output limit is smaller than the
-// header. An invalid delta still fails the report before opening the index.
-fn _status_conflicts(int count, fn(int) -> result<int> flags) -> result<bool> {
-    let mut conflicted = false;
-    for i in 0..count {
-        if (flags(i)? & 32768)!=0 { conflicted = true; }
+// The provider returns no row at the first index past its snapshot.
+// Count rows in the same pass that validates their flags. A malformed
+// row is an error even when it will not fit in the final report.
+fn _status_rows(fn(int) -> result<option<int>> flags,
+                mut fn(int,int) -> result<unit> visit) -> result<int> {
+    let mut count = 0;
+    while let some(value) = flags(count)? {
+        visit(count,value)?;
+        count+=1;
     }
-    ok(conflicted)
+    ok(count)
+}
+
+// Visit every row, even after a conflict. Open the conflict index only
+// when a visible entry needs its stages.
+fn _status_conflicts(fn(int) -> result<option<int>> flags) -> result<(int,bool)> {
+    let mut conflicted = false;
+    let count = _status_rows(flags,|i,bits| {
+        if (bits & 32768)!=0 { conflicted=true; }
+        ok(())
+    })?;
+    ok((count,conflicted))
 }
 
 // Tracked paths precede untracked ones. Compare original bytes even when

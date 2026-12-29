@@ -68,10 +68,10 @@ fn worktree_report(&Repository repo, int limit) -> result<StatusReport, Error> {
     }
     let status = repo.statuses(Scan::v_Report(rename))?;
     // Budget original bytes, including paths that cannot be converted to text.
-    let count = status.count() as int;
-    let row = |i: int| status.row(i as usize).map_err(|e| e.to_string());
-    let has_conflicts = rustv::rv__status_conflicts(count, |i| row(i).map(|e| e.flags))
+    let read = |i: int| status.row(i as usize).map_err(|e| e.to_string());
+    let (count, has_conflicts) = rustv::rv__status_conflicts(|i| ok(read(i)?.map(|e| e.flags)))
         .map_err(Error::new)?;
+    let row = |i| read(i)?.ok_or_else(|| "missing Git status entry".to_owned());
     let index = has_conflicts.then(std::cell::OnceCell::new);
     let report = rustv::rv__ordered_status(
         branch,

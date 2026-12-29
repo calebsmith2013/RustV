@@ -565,20 +565,15 @@ impl Repository {
 }
 
 impl StatusList<'_> {
-    // Emptiness alone suffices for a preflight check.
+    // Preflight only needs to know whether there is a first entry.
     pub(super) fn empty(&self) -> bool {
-        unsafe { ffi::git_status_list_entrycount(self.raw) == 0 }
+        unsafe { ffi::git_status_byindex(self.raw, 0).is_null() }
     }
 
-    // The status list owns all entries for its lifetime.
-    pub(super) fn count(&self) -> usize {
-        unsafe { ffi::git_status_list_entrycount(self.raw) }
-    }
-
-    // Borrow a single row without constructing a second list for file queries.
-    pub(super) fn row(&self, usize i) -> result<Change<'_>, Error> {
-        let row = unsafe { ffi::git_status_byindex(self.raw, i).as_ref() }
-            .ok_or_else(|| Error::new("missing Git status entry".into()))?;
+    // A null pointer marks the end of this immutable list. Missing
+    // fields within an existing entry still fail the whole scan.
+    pub(super) fn row(&self, usize i) -> result<option<Change<'_>>, Error> {
+        let some(row) = (unsafe { ffi::git_status_byindex(self.raw, i).as_ref() }) else { return ok(none()); };
         let staged = unsafe { row.head_to_index.as_ref() };
         let delta = staged.or_else(|| unsafe { row.index_to_workdir.as_ref() })
             .ok_or_else(|| Error::new("missing Git status change".into()))?;
@@ -588,7 +583,7 @@ impl StatusList<'_> {
         let (path, previous) = if renamed {
             (unwrap_or(unsafe { delta_path(delta.new_file.path) }, path), some(path.to_bytes()))
         } else { (path, none()) };
-        ok(Change { path, previous, flags: row.status as int })
+        ok(some(Change { path, previous, flags: row.status as int }))
     }
 }
 

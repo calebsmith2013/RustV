@@ -104,12 +104,14 @@ fn blob_size(text oid, fn(bytes) -> result<(int,bool)> header, fn(text) -> text 
 
 // Index entries include paths deleted in the working tree. Request a
 // status name only for a nonignored untracked file.
-fn working_files(mut set<text> names, int count,
-                 fn(int) -> result<int> flags, mut fn(int) -> result<option<text>> path) -> result<list<text>> {
-    for i in 0..count {
-        if (flags(i)? & 128)==0 { continue; }
-        if let some(name) = path(i)? { set_insert(names,name); }
-    }
+fn working_files(mut set<text> names, fn(int) -> result<option<int>> flags,
+                 mut fn(int) -> result<option<text>> path) -> result<list<text>> {
+    _status_rows(flags,|i,bits| {
+        if (bits & 128)!=0 {
+            if let some(name) = path(i)? { set_insert(names,name); }
+        }
+        ok(())
+    })?;
     ok(set_values(names))
 }
 

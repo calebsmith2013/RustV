@@ -322,8 +322,6 @@ unsafe extern "C" {
     pub fn git_revparse_single(*mut *mut git_object out, *mut git_repository repo, *const c_char spec) -> c_int;
     // Borrow one comparison between HEAD, index and working tree.
     pub fn git_status_byindex(*mut git_status_list statuslist, usize idx) -> *const git_status_entry;
-    // Count the rows in a status snapshot.
-    pub fn git_status_list_entrycount(*mut git_status_list statuslist) -> usize;
     // Release the owned status list handle.
     pub fn git_status_list_free(*mut git_status_list statuslist);
     // Capture a status snapshot using the caller's flags.
