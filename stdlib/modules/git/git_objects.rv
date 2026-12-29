@@ -124,10 +124,14 @@ impl Repository {
     }
 
     // Resolve message groups before applying any trailing parent or tree steps.
-    fn revision_base(&self, &Database<'_> odb, text name) -> option<rustv::rv__RevisionValue> {
-        let selected = rustv::rv__message_revision(name,
-            |base| self.revision_item(odb, &base, true).map(|item| item.p_id),
-            |start, pattern| self.message_search(odb, start, pattern))?;
+    fn revision_base(&self, &Database<'_> odb, text name) -> rustv::rv__RevisionRead<rustv::rv__RevisionValue> {
+        use rustv::rv__RevisionRead as Read;
+        let some(selected) = rustv::rv__message_revision(name,
+            |base| match self.revision_item(odb, &base, true) {
+                Read::v_Found(item) => some(item.p_id),
+                _ => none(),
+            },
+            |start, pattern| self.message_search(odb, start, pattern)) else { return Read::v_Retry; };
         self.revision_item(odb, &selected, false)
     }
 
@@ -159,9 +163,9 @@ impl Repository {
     }
 
     // Load grafts only for expressions that actually need parents.
-    fn revision_item(&self, &Database<'_> odb, &str name, bool commit) -> option<rustv::rv__RevisionValue> {
+    fn revision_item(&self, &Database<'_> odb, &str name, bool commit) -> rustv::rv__RevisionRead<rustv::rv__RevisionValue> {
         let read = std::cell::OnceCell::new();
-        let revision = rustv::rv__revision_selector(name.to_owned(),
+        let some(revision) = rustv::rv__revision_selector(name.to_owned(),
             |value| {
                 let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()
                     .map(|t| t.as_secs());
@@ -181,7 +185,7 @@ impl Repository {
                 let size = file.metadata().ok()?.len();
                 rustv::rv__reflog_query(size, position, checkout,
                     |at, count| stored_range(&file, at, count))
-            })?;
+            }) else { return rustv::rv__RevisionRead::v_Retry; };
         rustv::rv__revision_root(revision, commit,
             |key| self.file_reference(odb, key.clone()).map(|found| found.map(|(_, tip)| tip.p_id))
                 .or_else(|_| self.reference_id(key)),

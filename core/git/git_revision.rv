@@ -320,24 +320,34 @@ fn _described_id(text name) -> option<text> {
     some(id)
 }
 
+// Missing means every relevant source was inspected. Retry leaves an
+// unreadable ref, a possible abbreviation or unsupported syntax to the
+// repository provider. Neither case can stand in for a selected object.
+eq enum _RevisionRead<T> { Found(T), Missing, Retry }
+
 // Exact IDs precede names. Look up a short name in Git's namespace
 // order. An inaccessible ref must never be silently shadowed by another.
 fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
-                  fn(text,bytes,bytes) -> option<bytes> abbreviated) -> option<bytes> {
+                  fn(text,bytes,bytes) -> option<bytes> abbreviated) -> _RevisionRead<bytes> {
     if utf8.byte_len(name)==40 {
-        if let ok(id) = encoding.unhex(name) { return some(id); }
+        if let ok(id) = encoding.unhex(name) { return _RevisionRead::Found(id); }
     }
     for key in _revision_refs(name) {
-        let ok(found) = lookup(key) else { return none(); };
-        if is_some(found) { return found; }
+        let ok(found) = lookup(key) else { return _RevisionRead::Retry; };
+        if let some(id) = found { return _RevisionRead::Found(id); }
     }
     let suffix = option_unwrap_or(_described_id(name),name);
     if utf8.byte_len(suffix)==40 {
-        let ok(id) = encoding.unhex(suffix) else { return none(); };
-        return some(id);
+        if let ok(id) = encoding.unhex(suffix) { return _RevisionRead::Found(id); }
     }
-    let (dir,low,high) = _revision_range(suffix)?;
-    abbreviated(dir,low,high)
+    if let some((dir,low,high)) = _revision_range(suffix) {
+        let some(id) = abbreviated(dir,low,high) else { return _RevisionRead::Retry; };
+        return _RevisionRead::Found(id);
+    }
+    // A name may still be a describe suffix outside the direct grammar,
+    // or need the provider's ref normalization.
+    if text_contains(name,"-g") || !_ref_name("refs/heads/"+name) { return _RevisionRead::Retry; }
+    _RevisionRead::Missing
 }
 
 // The parent reader supplies shallow boundaries and grafts. Peel an
@@ -346,17 +356,22 @@ fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
 fn _revision_root(text expression, bool require_commit, fn(text) -> result<option<bytes>> lookup,
                   fn(text,bytes,bytes) -> option<bytes> abbreviated,
                   fn(bytes) -> option<_RevisionValue> peel,
-                  mut fn(bytes) -> option<list<bytes>> parents) -> option<_RevisionValue> {
-    let plan = _revision_plan(expression)?;
-    if (plan.tree || plan.blob) && require_commit { return none(); }
-    let origin = _revision_base(plan.name,lookup,abbreviated)?;
-    let mut selected = peel(origin)?;
+                  mut fn(bytes) -> option<list<bytes>> parents) -> _RevisionRead<_RevisionValue> {
+    let some(plan) = _revision_plan(expression) else { return _RevisionRead::Retry; };
+    if (plan.tree || plan.blob) && require_commit { return _RevisionRead::Retry; }
+    let origin = match _revision_base(plan.name,lookup,abbreviated) {
+        _RevisionRead::Found(id) { id }
+        _RevisionRead::Missing { return _RevisionRead::Missing; }
+        _RevisionRead::Retry { return _RevisionRead::Retry; }
+    };
+    let some(initial) = peel(origin) else { return _RevisionRead::Retry; };
+    let mut selected = initial;
     // Only a tag can change the ID during a successful peel. A tag
     // cycle fails in the object reader, before it can return a tip.
-    if plan.tag && selected.id==origin { return none(); }
-    if (require_commit || plan.commit) && selected.kind!=1 { return none(); }
-    if plan.blob && selected.kind!=3 { return none(); }
-    if plan.tree && selected.kind==3 { return none(); }
+    if plan.tag && selected.id==origin { return _RevisionRead::Retry; }
+    if (require_commit || plan.commit) && selected.kind!=1 { return _RevisionRead::Retry; }
+    if plan.blob && selected.kind!=3 { return _RevisionRead::Retry; }
+    if plan.tree && selected.kind==3 { return _RevisionRead::Retry; }
     let mut id = selected.id;
     for (pos,steps) in plan.parents {
         // A graft can introduce a cycle. Compare with a checkpoint at
@@ -366,8 +381,8 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
         let mut span = 0;
         let mut left = steps;
         while left>0 {
-            let links = parents(id)?;
-            if pos>list_len(links) { return none(); }
+            let some(links) = parents(id) else { return _RevisionRead::Retry; };
+            if pos>list_len(links) { return _RevisionRead::Missing; }
             id=links[pos-1];
             left-=1;
             span+=1;
@@ -380,11 +395,12 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
         }
     }
     if list_len(plan.parents)!=0 {
-        selected=peel(id)?;
-        if selected.kind!=1 || selected.id!=id { return none(); }
+        let some(parent) = peel(id) else { return _RevisionRead::Retry; };
+        selected=parent;
+        if selected.kind!=1 || selected.id!=id { return _RevisionRead::Retry; }
     }
-    if plan.tree { return some(_RevisionValue(2,selected.root,selected.root)); }
-    some(selected)
+    if plan.tree { return _RevisionRead::Found(_RevisionValue(2,selected.root,selected.root)); }
+    _RevisionRead::Found(selected)
 }
 
 // Snapshots and history share the first colon outside a search or a
@@ -421,15 +437,17 @@ fn _revision_location(text expression, mut fn(text) -> option<_RevisionValue> re
 // Once a base object has been selected the remaining suffix is a literal
 // tree path. A missing member is conclusive, even when its name looks
 // like a selector. Consult the provider only for an unresolved expression.
-fn _revision_request(text expression, bool commit, fn(text) -> option<_RevisionValue> resolve,
+fn _revision_request(text expression, bool commit, fn(text) -> _RevisionRead<_RevisionValue> resolve,
                      fn(bytes,int,int) -> option<(bytes,bool)> find,
                      fn(bytes) -> option<_RevisionValue> load,
                      fn() -> option<result<bytes>> fallback) -> option<result<bytes>> {
     let mut resolved = false;
     let selected = _revision_location(expression,|base| {
-        let object = resolve(base);
-        resolved=is_some(object);
-        object
+        match resolve(base) {
+            _RevisionRead::Found(object) { resolved=true; some(object) }
+            _RevisionRead::Missing { resolved=true; none() }
+            _RevisionRead::Retry { none() }
+        }
     },find,load);
     if !resolved { return fallback(); }
     let object = selected?;

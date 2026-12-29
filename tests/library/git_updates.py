@@ -904,6 +904,9 @@ def exercise(app, work):
     for suffix in ("~4097", "~2147483647", "^65536", "~3000~1097"):
         assert read("main" + suffix, "plain") == b"-", suffix
     assert read("main~0~0~~0", "dir/é 7") == b"-"
+    for revision in ("no-branch", "not-here^1", "missing~2:dir", "gone^{tree}:dir",
+                     "refs/heads/not-here", "HEAD^47:dir", "HEAD~400:dir"):
+        assert read(revision, "plain") == b"-", revision
     for revision in ("main^2", "HEAD~~", "HEAD^2", "HEAD^{tree}^", "entries^{commit}", "main^{tag}",
                      "nested-release^{}^{tag}", "release^{commit}^{tag}", "release^0^{tag}"):
         assert read(revision, "plain") == b"-", revision
