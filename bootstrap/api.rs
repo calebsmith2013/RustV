@@ -13,7 +13,7 @@ const USAGE: &str = "usage: rustv api diff [--json] [--locked] OLD NEW\n\
     Exit 0 for compatible, 1 for breaking and 2 for unknown.";
 const SOURCES: &[(&str, &str)] = &[
     ("api_diff.rv", include_str!("../tools/api_diff.rv")),
-    ("parameters.rv", include_str!("../compiler/parameters.rv")),
+    ("bound_proof.rv", include_str!("../compiler/bound_proof.rv")),
 ];
 
 fn materialize(input: &OsString, work: &Work, name: &str, locked: bool) -> Result<PathBuf> {

@@ -15,7 +15,7 @@ COMPILER_SOURCES += bootstrap/project_tools.rs $(wildcard tools/project/*.rv)
 COMPILER_SOURCES += bootstrap/bundle.rs tools/application_image.rv tools/application_dependencies.rv \
     tools/application_archive.rv core/compression/zip_layout.rv LICENSE core/color/LICENSE.color.txt core/math/LICENSE.math.txt \
     core/syntax/LICENSE.syntax.txt core/unicode/LICENSE.unicode.txt core/net/LICENSE.roots.txt core/time/LICENSE.zones.txt
-COMPILER_SOURCES += bootstrap/api.rs tools/api_diff.rv compiler/scanner.rv compiler/integers.rv compiler/parameters.rv
+COMPILER_SOURCES += bootstrap/api.rs tools/api_diff.rv compiler/scanner.rv compiler/integers.rv compiler/bound_proof.rv
 COMPILER_SOURCES += bootstrap/declarations.rs bootstrap/constructor_checks.rs bootstrap/flow.rs bootstrap/calls.rs \
     bootstrap/literals.rs bootstrap/interpolation.rs bootstrap/patterns.rs bootstrap/pattern_types.rs \
     bootstrap/list_patterns.rs bootstrap/pattern_matrix.rs bootstrap/coverage.rs bootstrap/inference.rs \
