@@ -68,6 +68,50 @@ Stop at the first matching start index. Return `none()` on a miss and `some(0)` 
 
 For each pattern prefix, give the length of its longest proper prefix that is also a suffix. These lengths tell the search how much of a partial match it can reuse.
 
+## Index the suffixes of a sequence
+
+A suffix array lists every suffix of a sequence in sorted order, and its LCP array records how much each suffix shares with the one before it. Together they find repeated substrings or count distinct ones. The Z-array compares every suffix with the whole sequence.
+
+```rustv
+use std algorithms as a;
+use std text;
+
+fn main() -> result<unit> {
+    let word = "banana";
+    let items = text.codepoints(word);
+    let order = a.suffix_array(items);
+    let shared = option_ok_or(a.lcp_array(items, order), "suffix array")?;
+    print(text_join([for i in order { int_text(i) }], " "));
+    print(text_join([for n in shared { int_text(n) }], " "));
+    // The longest repeated substring starts where the shared length peaks.
+    let mut best = 0;
+    for i in 1..list_len(shared) { if shared[i] > shared[best] { best = i; } }
+    let repeat = option_ok_or(text.get_range(word, order[best], some(order[best] + shared[best]), false), "range")?;
+    print(f"longest repeat {repeat}");
+    print(text_join([for n in a.z_array(text.codepoints("aabaab")) { int_text(n) }], " "));
+    ok(())
+}
+```
+
+```text
+5 3 1 0 4 2
+0 1 3 0 0 2
+longest repeat ana
+6 1 0 3 1 0
+```
+
+### `algorithms.suffix_array`
+
+Return the start positions of all suffixes in lexicographic order. A suffix sorts before any longer suffix that begins with it. Prefix doubling takes `O(n log² n)` time.
+
+### `algorithms.lcp_array`
+
+Return the length of the common prefix of each suffix and the one before it in a suffix array, with zero first, using Kasai's linear-time algorithm. Return `none()` unless the positions are a permutation of the sequence's indices. Pass the result of `suffix_array` for meaningful lengths.
+
+### `algorithms.z_array`
+
+Return, for each position, the length of the longest common prefix of the sequence and its suffix at that position. Entry zero is the whole length. The algorithm runs in linear time.
+
 ## Order and select values
 
 Radix sorting works on unsigned integer keys. Equal keys keep their original order. To get the median of an odd-length list, select the rank halfway through it.
@@ -111,6 +155,58 @@ Evaluate the integer key once per item in input order and rearrange the items st
 ### `algorithms.select_nth`
 
 Return the value at a zero-based rank in ascending order. An invalid rank gives `none()`. Selection partitions the list around pivots and falls back to sorting after too many poor splits. The caller's list retains its original order.
+
+## Rank and pick values
+
+These functions work on any ordered values. They answer how sorted a list already is, which values rise in order, and which values lead without sorting everything.
+
+```rustv
+use std algorithms as a;
+
+fn main() {
+    let scores = [3, 1, 4, 1, 5, 9, 2, 6];
+    let rising = a.longest_increasing(scores);
+    print(text_join([for i in rising { int_text(scores[i]) }], " "));
+    print(f"{a.inversions(scores)} pairs out of order");
+    print(text_join([for r in a.dense_ranks(scores) { int_text(r) }], " "));
+    print(text_join([for v in a.largest(scores, 3) { int_text(v) }], " "));
+    print(text_join([for v in a.smallest(scores, 3) { int_text(v) }], " "));
+    print(f"{a.majority([\"yes\", \"no\", \"yes\"]) == some(\"yes\")}");
+}
+```
+
+```text
+1 4 5 6
+8 pairs out of order
+2 0 3 0 4 6 1 5
+9 6 5
+1 1 2
+true
+```
+
+### `algorithms.longest_increasing`
+
+Return the indices of one longest strictly increasing subsequence, in order. Patience sorting with binary search takes `O(n log n)` time.
+
+### `algorithms.inversions`
+
+Count the pairs of positions whose values appear in decreasing order. A sorted list has none, and a reversed list of `n` distinct values has `n(n - 1) / 2`. A merge sort counts them in `O(n log n)` time.
+
+### `algorithms.dense_ranks`
+
+Replace each value with the number of distinct smaller values. Equal values share a rank and the ranks have no gaps.
+
+### `algorithms.largest`
+
+Return up to `count` largest values in descending order. A heap of `count` values keeps the cost at `O(n log count)`.
+
+### `algorithms.smallest`
+
+Return up to `count` smallest values in ascending order.
+
+### `algorithms.majority`
+
+Return the value that fills more than half of the list, or `none()` when no value does. Boyer–Moore voting needs two passes and no extra storage.
 
 ## Count choices before enumerating
 
@@ -193,3 +289,26 @@ Choose one item from each pool. The rightmost position changes fastest. An empty
 ### `algorithms.powerset`
 
 Yield subsets in binary counting order with the first input position changing fastest. The empty list comes first. The state uses one flag per position, so you can take a prefix even when the number of subsets exceeds the range of `int`.
+
+## Detect a cycle
+
+Repeatedly applying a function to a finite set of states must eventually revisit one. `find_cycle` reports how many steps lead into the loop and how long the loop is without storing the visited states.
+
+```rustv
+use std algorithms as a;
+
+fn main() {
+    match a.find_cycle(3, 1000, |x| (x * x + 1) % 255) {
+        some((start, length)) { print(f"repeats after {start} steps with period {length}"); }
+        none() { print("no repeat within 1000 steps"); }
+    }
+}
+```
+
+```text
+repeats after 2 steps with period 6
+```
+
+### `algorithms.find_cycle`
+
+Apply `step` from `start` and return the pair `(offset, length)`: after `offset` steps the values repeat every `length` steps. Brent's algorithm compares values for equality and uses constant space. The budget covers at most `limit` calls to `step`, including the calls used to locate the start after detecting a cycle. Return `none()` if the budget runs out first.

@@ -492,7 +492,7 @@ def worker_source(wasm=BUILD / "rustv-frontend.wasm", *, entries=None):
                  "sensors": [core_source(part).read_text()
                              for part in ("sensors", "sensors_trace")],
                  "http_stream": [core_source(part).read_text()
-                                 for part in ("http_stream", "calendar", "utc", "http_date", "http_content", "http_response", "http_tus")],
+                                 for part in ("http_stream", "civil_calendar", "utc", "http_date", "http_content", "http_response", "http_tus")],
                  "multipart": [(ROOT / "core/multipart/multipart.rv").read_text()],
                  "sse": [core_source("sse").read_text(),
                          (ROOT / "core/runtime/source_playground.rv").read_text()],

@@ -5,9 +5,16 @@ algorithms	arrangements	option<int>	int	int
 algorithms	binary_search_by	<T,K:ord>	option<int>	list<T>	K	fn(T) -> K
 algorithms	choose	option<int>	int	int
 algorithms	combinations	<T:send>	iter.Iter<list<T>>	list<T>	int
+algorithms	dense_ranks	<T:ord>	list<int>	list<T>
 algorithms	equal_range_by	<T,K:ord>	(int, int)	list<T>	K	fn(T) -> K
 algorithms	factorial	option<int>	int
+algorithms	find_cycle	<T:eq>	option<(int, int)>	T	int	fn(T) -> T
 algorithms	find_slice	<T:eq+send>	option<int>	list<T>	list<T>
+algorithms	inversions	<T:ord>	int	list<T>
+algorithms	largest	<T:ord>	list<T>	list<T>	int
+algorithms	lcp_array	<T:eq>	option<list<int>>	list<T>	list<int>
+algorithms	longest_increasing	<T:ord>	list<int>	list<T>
+algorithms	majority	<T:eq>	option<T>	list<T>
 algorithms	next_permutation	<T:ord>	option<list<T>>	list<T>
 algorithms	occurrences	<T:eq+send>	iter.Iter<int>	list<T>	list<T>
 algorithms	permutations	<T:send>	iter.Iter<list<T>>	list<T>	int
@@ -18,7 +25,10 @@ algorithms	radix_order	list<int>	list<int>
 algorithms	radix_sort	list<int>	list<int>
 algorithms	radix_sort_by	<T>	list<T>	list<T>	mut fn(T) -> int
 algorithms	select_nth	<T:ord>	option<T>	list<T>	int
+algorithms	smallest	<T:ord>	list<T>	list<T>	int
+algorithms	suffix_array	<T:ord>	list<int>	list<T>
 algorithms	unique_permutations	<T:ord+send>	iter.Iter<list<T>>	list<T>
+algorithms	z_array	<T:eq>	list<int>	list<T>
 archive	create	result<archive.Writer>	path
 archive	create_with_mode	result<archive.Writer>	path	int
 archive	file	result<unit>	archive.Writer	text	bytes	int
@@ -119,6 +129,29 @@ autodiff	value	result<tensor.Tensor>	autodiff.Trace	text
 autodiff	view_broadcast	result<autodiff.Graph>	autodiff.Graph	text	text	list<int>	int
 autodiff	view_reverse	result<autodiff.Graph>	autodiff.Graph	text	text	int	int
 autodiff	view_slice	result<autodiff.Graph>	autodiff.Graph	text	text	int	int	int	int	int
+bigdecimal	abs	bigdecimal.Decimal	bigdecimal.Decimal
+bigdecimal	add	bigdecimal.Decimal	bigdecimal.Decimal	bigdecimal.Decimal
+bigdecimal	allocate	result<list<bigdecimal.Decimal>>	bigdecimal.Decimal	list<int>
+bigdecimal	compare	i64	bigdecimal.Decimal	bigdecimal.Decimal
+bigdecimal	divide	result<bigdecimal.Decimal>	bigdecimal.Decimal	bigdecimal.Decimal	int	bigdecimal.Rounding
+bigdecimal	exact_f64	option<bigdecimal.Decimal>	f64
+bigdecimal	from_int	bigdecimal.Decimal	i64
+bigdecimal	from_units	bigdecimal.Decimal	i64	int
+bigdecimal	grouped	text	bigdecimal.Decimal	text	text
+bigdecimal	mul	bigdecimal.Decimal	bigdecimal.Decimal	bigdecimal.Decimal
+bigdecimal	negate	bigdecimal.Decimal	bigdecimal.Decimal
+bigdecimal	parse	result<bigdecimal.Decimal>	text
+bigdecimal	places	int	bigdecimal.Decimal
+bigdecimal	power	bigdecimal.Decimal	bigdecimal.Decimal	int
+bigdecimal	round	bigdecimal.Decimal	bigdecimal.Decimal	int	bigdecimal.Rounding
+bigdecimal	sign	i64	bigdecimal.Decimal
+bigdecimal	sub	bigdecimal.Decimal	bigdecimal.Decimal	bigdecimal.Decimal
+bigdecimal	sum	bigdecimal.Decimal	list<bigdecimal.Decimal>
+bigdecimal	to_f64	f64	bigdecimal.Decimal
+bigdecimal	to_text	text	bigdecimal.Decimal
+bigdecimal	trim	bigdecimal.Decimal	bigdecimal.Decimal
+bigdecimal	units	result<i64>	bigdecimal.Decimal	int
+bigdecimal	zero	bigdecimal.Decimal
 binary	Decoder	<T:send>	binary.Decoder<T>	int	int	fn(binary.Reader) -> result<binary.Read<T>, binary.Error>	binary.Pending	list<T>
 binary	Error	binary.Error	int	text
 binary	Layout	<T:send>	binary.Layout<T>	int	fn(binary.Reader) -> result<binary.Read<T>, binary.Error>	fn(T) -> result<bytes, binary.Error>
@@ -215,6 +248,69 @@ bytes	strip_suffix	option<bytes>	bytes	bytes
 bytes	utf8_lossy	text	bytes
 bytes	valid_utf8	bool	bytes
 bytes	windows	bytes.Windows	bytes	int
+calendar	add_days	option<calendar.Date>	calendar.Date	i64
+calendar	day_of_year	int	calendar.Date
+calendar	days_between	i64	calendar.Date	calendar.Date
+calendar	days_from_epoch	i64	calendar.Date
+calendar	days_in_month	option<int>	int	int
+calendar	format_date	text	calendar.Date
+calendar	format_iso_week	text	calendar.Date
+calendar	from_epoch_days	option<calendar.Date>	i64
+calendar	from_iso_week	result<calendar.Date>	int	int	int
+calendar	iso_week	(int, int)	calendar.Date
+calendar	last_weekday	option<calendar.Date>	int	int	int
+calendar	leap_year	bool	int
+calendar	make_date	result<calendar.Date>	int	int	int
+calendar	nth_weekday	option<calendar.Date>	int	int	int	int
+calendar	parse_date	result<calendar.Date>	text
+calendar	parse_iso_week	result<calendar.Date>	text
+calendar	weekday	int	calendar.Date
+case	camel	text	text
+case	constant	text	text
+case	dot	text	text
+case	kebab	text	text
+case	pascal	text	text
+case	sentence	text	text
+case	slug	text	text
+case	snake	text	text
+case	title	text	text
+case	train	text	text
+case	words	list<text>	text
+cbor	Entry	cbor.Entry	cbor.Value	cbor.Value
+cbor	as_bool	option<bool>	cbor.Value
+cbor	as_bytes	option<bytes>	cbor.Value
+cbor	as_float	option<f64>	cbor.Value
+cbor	as_i64	option<i64>	cbor.Value
+cbor	as_negative	option<int>	cbor.Value
+cbor	as_simple	option<int>	cbor.Value
+cbor	as_text	option<text>	cbor.Value
+cbor	as_unsigned	option<int>	cbor.Value
+cbor	boolean	cbor.Value	bool
+cbor	byte_string	cbor.Value	bytes
+cbor	decode	result<cbor.Value>	bytes
+cbor	decode_sequence	result<list<cbor.Value>>	bytes
+cbor	diagnostic	text	cbor.Value
+cbor	encode	result<bytes>	cbor.Value
+cbor	encode_deterministic	result<bytes>	cbor.Value
+cbor	entries	list<cbor.Entry>	cbor.Value
+cbor	field	option<cbor.Value>	cbor.Value	text
+cbor	float	cbor.Value	f64
+cbor	integer	cbor.Value	i64
+cbor	is_deterministic	bool	bytes
+cbor	items	list<cbor.Value>	cbor.Value
+cbor	kind	text	cbor.Value
+cbor	list_of	cbor.Value	list<cbor.Value>
+cbor	lookup	option<cbor.Value>	cbor.Value	cbor.Value
+cbor	map_of	cbor.Value	list<cbor.Entry>
+cbor	negative	cbor.Value	int
+cbor	null	cbor.Value
+cbor	simple	cbor.Value	int
+cbor	tag	cbor.Value	int	cbor.Value
+cbor	tag_number	option<int>	cbor.Value
+cbor	text_string	cbor.Value	text
+cbor	undefined	cbor.Value
+cbor	unsigned	cbor.Value	int
+cbor	untag	option<cbor.Value>	cbor.Value
 cli	after_help	cli.Command	cli.Command	text
 cli	alias	cli.Argument	cli.Argument	text	text
 cli	allow_hyphen	cli.Argument	cli.Argument
@@ -550,6 +646,24 @@ core	vertex_channel	f32	model	int	int	int	int	int
 core	vertex_index	int	model	int	int	int
 core	whitespace_width	int	bytes	int
 core	write_bytes	unit	text	bytes
+crc	Params	crc.Params	int	int	int	bool	bool	int
+crc	append	result<bytes>	crc.Model	bytes
+crc	check	int	crc.Model
+crc	checksum	int	crc.Model	bytes
+crc	combine	int	crc.Model	int	int	int
+crc	custom	result<crc.Model>	text	crc.Params
+crc	identify	list<text>	bytes	int
+crc	model	option<crc.Model>	text
+crc	name	text	crc.Model
+crc	names	list<text>
+crc	params	crc.Params	crc.Model
+crc	table	list<int>	crc.Model
+crc	update	int	crc.Model	int	bytes
+crc	verify	bool	crc.Model	bytes
+cron	matches	bool	cron.Schedule	int
+cron	next	option<int>	cron.Schedule	int
+cron	parse	result<cron.Schedule>	text
+cron	upcoming	list<int>	cron.Schedule	int	int
 crypto	hkdf_sha256	result<bytes>	bytes	bytes	bytes	int
 crypto	hmac_sha256	bytes	bytes	bytes
 crypto	open	result<bytes>	bytes	bytes	bytes	bytes
@@ -693,6 +807,48 @@ devices	summarize	option<devices.Summary>	devices.Filter
 devices	timer	result<devices.Timer>	int	int	bool
 devices	voltage	result<int>	int	int	int
 devices	window	result<devices.Filter>	int
+devicetree	Entry	devicetree.Entry	text	list<devicetree.Property>
+devicetree	Property	devicetree.Property	text	bytes
+devicetree	Region	devicetree.Region	int	int
+devicetree	bootargs	option<text>	devicetree.Tree
+devicetree	cells	result<list<int>>	bytes
+devicetree	children	result<list<text>>	devicetree.Tree	text
+devicetree	compatible	list<text>	devicetree.Tree	text
+devicetree	enabled	bool	devicetree.Tree	text
+devicetree	encode	result<bytes>	list<devicetree.Entry>	list<devicetree.Region>	int
+devicetree	encode_cells	result<bytes>	list<int>
+devicetree	encode_regions	result<bytes>	list<devicetree.Region>	int	int
+devicetree	encode_strings	result<bytes>	list<text>
+devicetree	entries	list<devicetree.Entry>	devicetree.Tree
+devicetree	find	option<text>	devicetree.Tree	text
+devicetree	header	devicetree.Header	devicetree.Tree
+devicetree	memory	result<list<devicetree.Region>>	devicetree.Tree
+devicetree	parse	result<devicetree.Tree>	bytes
+devicetree	paths	list<text>	devicetree.Tree
+devicetree	phandle	option<text>	devicetree.Tree	int
+devicetree	properties	result<list<devicetree.Property>>	devicetree.Tree	text
+devicetree	property	option<bytes>	devicetree.Tree	text	text
+devicetree	regions	result<list<devicetree.Region>>	devicetree.Tree	text
+devicetree	reserved	list<devicetree.Region>	devicetree.Tree
+devicetree	strings	result<list<text>>	bytes
+diff	Chunk	diff.Chunk	text	int	int	int	int	int	int
+diff	Edit	diff.Edit	text	int	int	int	int
+diff	Merge	diff.Merge	text	int
+diff	apply	result<text>	text	text
+diff	conflicts	int	list<diff.Chunk>
+diff	deleted	int	list<diff.Edit>
+diff	edits	<T:eq>	list<diff.Edit>	list<T>	list<T>
+diff	group	list<list<diff.Edit>>	list<diff.Edit>	int
+diff	inserted	int	list<diff.Edit>
+diff	lcs	<T:eq>	list<T>	list<T>	list<T>
+diff	lines	list<diff.Edit>	text	text
+diff	merge	diff.Merge	text	text	text
+diff	merge_labeled	diff.Merge	text	text	text	text	text	text	bool
+diff	resolve	<T:eq>	result<list<T>>	list<T>	list<T>	list<T>	text
+diff	split	list<text>	text
+diff	three_way	<T:eq>	list<diff.Chunk>	list<T>	list<T>	list<T>
+diff	unified	text	text	text	text	text	int
+diff	words	text	text	text
 disk	Partition	disk.Partition	int	text	text	text	int	int	int
 disk	Volume	disk.Volume	disk.Partition	bytes
 disk	build	result<bytes>	int	int	text	list<disk.Volume>
@@ -760,6 +916,7 @@ elf	Relocation	elf.Relocation	int	int	int	int	option<i64>
 elf	Symbol	elf.Symbol	text	int	int	int	int	int	int
 elf	archive	result<list<elf.Member>>	bytes
 elf	contents	result<bytes>	elf.Object	int
+elf	describe	text	list<elf.Symbol>	int
 elf	executable64	result<bytes>	int	bool	int	list<elf.Mapping>
 elf	find	option<int>	elf.Object	text
 elf	header	elf.Header	elf.Object
@@ -769,6 +926,8 @@ elf	relocatable64	result<bytes>	int	bool	list<elf.Part>	list<elf.Symbol>	list<el
 elf	relocations	result<list<elf.Relocation>>	elf.Object	int
 elf	sections	list<elf.Section>	elf.Object
 elf	segments	list<elf.Segment>	elf.Object
+elf	symbol_map	result<list<elf.Symbol>>	elf.Object
+elf	symbolize	option<(elf.Symbol, int)>	list<elf.Symbol>	int
 elf	symbols	result<list<elf.Symbol>>	elf.Object	int
 encoding	base64	text	bytes
 encoding	bytes	bytes	text
@@ -1065,6 +1224,23 @@ fs	watch_next	option<fs.Change>	fs.Watcher	int
 fs	watch_paths	result<bool>	fs.Watcher	list<path>	list<path>
 fs	watcher	result<fs.Watcher>
 fs	with_file_name	path	path	path
+fuzzy	Match	fuzzy.Match	int	i64	list<int>
+fuzzy	closest	option<text>	text	list<text>	int
+fuzzy	damerau	int	text	text
+fuzzy	dice	f64	text	text
+fuzzy	distance	<T:eq>	int	list<T>	list<T>
+fuzzy	hamming	option<int>	text	text
+fuzzy	highlight	text	text	list<int>	text	text
+fuzzy	jaro	f64	text	text
+fuzzy	jaro_winkler	f64	text	text
+fuzzy	lcs_length	int	text	text
+fuzzy	levenshtein	int	text	text
+fuzzy	levenshtein_within	option<int>	text	text	int
+fuzzy	rank	list<fuzzy.Match>	text	list<text>
+fuzzy	search	option<fuzzy.Match>	text	text
+fuzzy	similarity	f64	text	text
+fuzzy	soundex	text	text
+fuzzy	suggest	list<text>	text	list<text>	int
 geo	Bounds	geo.Bounds	f64	f64	f64	f64
 geo	Pixel	geo.Pixel	f64	f64
 geo	Point	geo.Point	f64	f64
@@ -1387,6 +1563,21 @@ http_stream	tus_restore	result<http_stream.Upload>	int	int	option<int>	text
 http_stream	tus_resume	result<http_stream.Upload>	int	int	fn(text) -> list<text>
 http_stream	tus_write	result<http_stream.Patch, int>	http_stream.Patch	int
 http_stream	with_header	result<http_stream.Reply>	http_stream.Reply	text	text
+humanize	clock	text	int
+humanize	compact	text	int
+humanize	duration	text	int
+humanize	join	text	list<text>	text
+humanize	ordinal	text	int
+humanize	parse_duration	result<int>	text
+humanize	parse_roman	option<int>	text
+humanize	parse_size	result<int>	text
+humanize	plural	text	int	text	text
+humanize	relative	text	i64
+humanize	roman	option<text>	int
+humanize	si_size	text	int
+humanize	size	text	int
+humanize	thousands	text	int	text
+humanize	words	text	int
 ids	cuid1	result<text>
 ids	cuid2	text
 ids	is_cuid1	bool	text
@@ -2202,6 +2393,35 @@ mssql	rpc	result<list<bytes>>	db.Statement	int
 mssql	select_rows	result<mssql.Page>	mssql.Client	text	list<text>	int	option<text>
 mssql	transaction_tls	result<list<db.Table>>	db.Remote	text	list<db.Statement>
 mssql	update_row	result<mssql.Page>	mssql.Client	text	text	text	json.Value
+multiboot	BasicMemory	multiboot.BasicMemory	int	int
+multiboot	Framebuffer	multiboot.Framebuffer	int	int	int	int	int	int	list<int>	list<int>
+multiboot	HeaderTag	multiboot.HeaderTag	int	bool	bytes
+multiboot	Module	multiboot.Module	int	int	text
+multiboot	Region	multiboot.Region	int	int	int
+multiboot	Tag	multiboot.Tag	int	bytes
+multiboot	basic_memory	option<multiboot.BasicMemory>	multiboot.Info
+multiboot	basic_memory_tag	result<multiboot.Tag>	multiboot.BasicMemory
+multiboot	color	result<int>	multiboot.Framebuffer	int	int	int
+multiboot	command_line	option<text>	multiboot.Info
+multiboot	command_tag	result<multiboot.Tag>	text
+multiboot	decode_words	result<list<int>>	bytes
+multiboot	efi_system_table	option<int>	multiboot.Info
+multiboot	encode	result<bytes>	list<multiboot.Tag>
+multiboot	encode_header	result<bytes>	int	list<multiboot.HeaderTag>
+multiboot	encode_words	result<bytes>	list<int>
+multiboot	find_header	result<multiboot.Header>	bytes
+multiboot	framebuffer	option<multiboot.Framebuffer>	multiboot.Info
+multiboot	framebuffer_tag	result<multiboot.Tag>	multiboot.Framebuffer
+multiboot	load_base	option<int>	multiboot.Info
+multiboot	loader_name	option<text>	multiboot.Info
+multiboot	loader_tag	result<multiboot.Tag>	text
+multiboot	memory_map	list<multiboot.Region>	multiboot.Info
+multiboot	memory_map_tag	result<multiboot.Tag>	list<multiboot.Region>
+multiboot	module_tag	result<multiboot.Tag>	multiboot.Module
+multiboot	modules	list<multiboot.Module>	multiboot.Info
+multiboot	parse	result<multiboot.Info>	bytes
+multiboot	rsdp	option<bytes>	multiboot.Info
+multiboot	tags	list<multiboot.Tag>	multiboot.Info
 multipart	Message	multipart.Message	text	bytes
 multipart	Part	multipart.Part	text	option<text>	text	bytes
 multipart	bind	result<forms.Form>	forms.Form	list<multipart.Part>
@@ -2386,6 +2606,47 @@ packed	read_signed	result<i64>	packed.Layout	bytes	int	text	int
 packed	size	int	packed.Layout
 packed	write	result<bytes>	packed.Layout	bytes	int	text	int	int
 packed	write_signed	result<bytes>	packed.Layout	bytes	int	text	int	i64
+packet	Arp	packet.Arp	int	bytes	bytes	bytes	bytes
+packet	Capture	packet.Capture	int	int	bool	list<packet.Record>
+packet	Ethernet	packet.Ethernet	bytes	bytes	option<int>	int	bytes
+packet	Icmp	packet.Icmp	int	int	int	bytes
+packet	Ipv4	packet.Ipv4	int	int	int	bool	bool	int	int	int	bytes	bytes	bytes	bytes
+packet	Ipv6	packet.Ipv6	int	int	int	int	bytes	bytes	bytes
+packet	Record	packet.Record	int	int	int	bytes
+packet	Tcp	packet.Tcp	int	int	int	int	int	int	int	bytes	bytes
+packet	TcpOption	packet.TcpOption	int	bytes
+packet	Udp	packet.Udp	int	int	bytes
+packet	address	option<bytes>	text
+packet	address_text	text	bytes
+packet	arp	result<packet.Arp>	bytes
+packet	arp_packet	result<bytes>	packet.Arp
+packet	checksum	int	bytes
+packet	ethernet	result<packet.Ethernet>	bytes
+packet	ethernet_frame	result<bytes>	packet.Ethernet
+packet	fragment	result<list<packet.Ipv4>>	packet.Ipv4	int
+packet	icmp	result<packet.Icmp>	bytes
+packet	icmp_message	result<bytes>	packet.Icmp
+packet	icmpv6	result<packet.Icmp>	bytes	bytes	bytes
+packet	icmpv6_message	result<bytes>	packet.Icmp	bytes	bytes
+packet	ipv4	result<packet.Ipv4>	bytes
+packet	ipv4_packet	result<bytes>	packet.Ipv4
+packet	ipv6	result<packet.Ipv6>	bytes
+packet	ipv6_packet	result<bytes>	packet.Ipv6
+packet	mac	option<bytes>	text
+packet	mac_text	text	bytes
+packet	make_ipv4	packet.Ipv4	int	bytes	bytes	bytes
+packet	make_ipv6	packet.Ipv6	int	bytes	bytes	bytes
+packet	make_tcp	packet.Tcp	int	int	int	int	int	bytes
+packet	pcap	result<packet.Capture>	bytes
+packet	pcap_file	result<bytes>	packet.Capture
+packet	reassemble	result<packet.Ipv4>	list<packet.Ipv4>
+packet	summary	text	bytes
+packet	tcp	result<packet.Tcp>	bytes	bytes	bytes
+packet	tcp_option_bytes	result<bytes>	list<packet.TcpOption>
+packet	tcp_options	result<list<packet.TcpOption>>	bytes
+packet	tcp_segment	result<bytes>	packet.Tcp	bytes	bytes
+packet	udp	result<packet.Udp>	bytes	bytes	bytes
+packet	udp_datagram	result<bytes>	packet.Udp	bytes	bytes
 parallel	filter	<T:send>	iter.Iter<result<T>>	task.Pool	iter.Iter<T>	iter.Mapper<T, bool>
 parallel	filter_map	<T:send,U:send>	iter.Iter<result<U>>	task.Pool	iter.Iter<T>	iter.Mapper<T, option<U>>
 parallel	map	<T:send,U:send>	iter.Iter<result<U>>	task.Pool	iter.Iter<T>	iter.Mapper<T, U>
@@ -2499,6 +2760,21 @@ process	run_inherited	result<option<text>>	path	list<text>
 process	shell_text	result<text>	path	text	int
 process	start_program	result<process.Invocation>	path	list<path>
 process	start_self	result<process.Invocation>	list<path>
+psf	encode	result<bytes>	psf.Font
+psf	encode_psf1	result<bytes>	psf.Font
+psf	glyph	option<bytes>	psf.Font	int
+psf	glyph_count	int	psf.Font
+psf	has_unicode	bool	psf.Font
+psf	height	int	psf.Font
+psf	lookup	option<int>	psf.Font	text
+psf	make	result<psf.Font>	int	int	list<bytes>	list<list<text>>
+psf	parse	result<psf.Font>	bytes
+psf	pixel	bool	psf.Font	int	int	int
+psf	render	list<text>	psf.Font	text	text	text
+psf	row	option<int>	psf.Font	int	int
+psf	unicode	list<text>	psf.Font	int
+psf	version	int	psf.Font
+psf	width	int	psf.Font
 qr	dark	option<bool>	qr.Code	int	int
 qr	encode	result<qr.Code>	bytes	text
 qr	image	result<image>	qr.Code	int	int	bool
@@ -2761,6 +3037,33 @@ sdl	write_bytes	result<int>	sdl.Stream	bytes
 sdl	write_int	result<unit>	sdl.Stream	text	i64
 sdl	write_uint	result<unit>	sdl.Stream	text	int
 sdl	writer	sdl.Stream
+semver	Comparator	semver.Comparator	text	semver.Version
+semver	Version	semver.Version	int	int	int	list<text>	list<text>
+semver	bump_major	option<semver.Version>	semver.Version
+semver	bump_minor	option<semver.Version>	semver.Version
+semver	bump_patch	option<semver.Version>	semver.Version
+semver	bump_pre	result<semver.Version>	semver.Version	text
+semver	comparators	list<list<semver.Comparator>>	semver.Requirement
+semver	compare	i64	semver.Version	semver.Version
+semver	compatible	bool	semver.Version	semver.Version
+semver	describe	text	semver.Requirement
+semver	difference	text	semver.Version	semver.Version
+semver	is_prerelease	bool	semver.Version
+semver	less	bool	semver.Version	semver.Version
+semver	matches	bool	semver.Requirement	semver.Version
+semver	max	option<semver.Version>	list<semver.Version>
+semver	max_satisfying	option<semver.Version>	semver.Requirement	list<semver.Version>
+semver	min_satisfying	option<semver.Version>	semver.Requirement	list<semver.Version>
+semver	parse	result<semver.Version>	text
+semver	parse_loose	result<semver.Version>	text
+semver	range	result<semver.Requirement>	text
+semver	release	semver.Version	semver.Version
+semver	requirement	result<semver.Requirement>	text
+semver	sort	list<semver.Version>	list<semver.Version>
+semver	text	text	semver.Version
+semver	version	semver.Version	int	int	int
+semver	with_build	result<semver.Version>	semver.Version	text
+semver	with_pre	result<semver.Version>	semver.Version	text
 sensors	SamplePair	sensors.SamplePair	int	int	int	int	int	int	bool	bool	bool	bool
 sensors	bme280_calibration	result<sensors.Calibration>	bytes	bytes
 sensors	bme280_request	result<sensors.Plan>	int	int	int
@@ -2849,6 +3152,23 @@ service	remove	result<unit>	text
 service	serve	result<unit>	text
 service	start	result<unit>	text	text
 service	status	result<text>	text
+sketch	bloom	result<sketch.Bloom>	int	f64
+sketch	bloom_add	sketch.Bloom	sketch.Bloom	text
+sketch	bloom_count	f64	sketch.Bloom
+sketch	bloom_error	f64	sketch.Bloom
+sketch	bloom_has	bool	sketch.Bloom	text
+sketch	bloom_size	(int, int)	sketch.Bloom
+sketch	bloom_union	result<sketch.Bloom>	sketch.Bloom	sketch.Bloom
+sketch	count_min	result<sketch.CountMin>	f64	f64
+sketch	count_min_add	sketch.CountMin	sketch.CountMin	text	int
+sketch	count_min_get	int	sketch.CountMin	text
+sketch	count_min_merge	result<sketch.CountMin>	sketch.CountMin	sketch.CountMin
+sketch	count_min_total	int	sketch.CountMin
+sketch	hash	int	text	int
+sketch	hyperloglog	result<sketch.HyperLogLog>	int
+sketch	hyperloglog_add	sketch.HyperLogLog	sketch.HyperLogLog	text
+sketch	hyperloglog_count	int	sketch.HyperLogLog
+sketch	hyperloglog_merge	result<sketch.HyperLogLog>	sketch.HyperLogLog	sketch.HyperLogLog
 source	Change	source.Change	int	int	text
 source	arguments	result<list<source.Section>>	list<source.Token>	int
 source	identifier	bool	text
@@ -2882,14 +3202,20 @@ stats	combine	result<stats.Series>	stats.Series	stats.Series
 stats	correlation	result<f64>	list<f64>	list<f64>
 stats	covariance	result<f64>	list<f64>	list<f64>
 stats	describe	result<list<stats.Column>>	stats.Table	int
+stats	entropy	result<f64>	list<f64>
+stats	geometric_mean	result<f64>	list<f64>
+stats	harmonic_mean	result<f64>	list<f64>
 stats	histogram	result<list<int>>	list<f64>	list<f64>
 stats	histograms	result<stats.Table>	list<int>	bool	bool
 stats	iqr	result<f64>	list<f64>
+stats	kendall	result<f64>	list<f64>	list<f64>
+stats	kurtosis	result<f64>	list<f64>
 stats	linear_fit	result<stats.Line>	list<f64>	list<f64>
 stats	mad	result<f64>	list<f64>
 stats	mean	result<f64>	list<f64>
 stats	median	result<f64>	list<f64>
 stats	merge	result<stats.Table>	list<stats.Table>
+stats	mode	result<list<f64>>	list<f64>
 stats	moving_bounds	result<list<(f64, f64)>>	list<f64>	int
 stats	moving_iqr	result<list<f64>>	list<f64>	int
 stats	moving_max	result<list<f64>>	list<f64>	int
@@ -2901,6 +3227,9 @@ stats	moving_quantiles	result<list<list<f64>>>	list<f64>	int	list<f64>
 stats	moving_stddev	result<list<f64>>	list<f64>	int
 stats	moving_summary	result<list<stats.Summary>>	list<f64>	int
 stats	moving_variance	result<list<f64>>	list<f64>	int
+stats	normal_cdf	f64	f64
+stats	normal_pdf	f64	f64
+stats	normal_quantile	result<f64>	f64
 stats	predict	result<f64>	stats.Line	f64
 stats	quantile	result<f64>	list<f64>	f64
 stats	quantiles	result<list<f64>>	list<f64>	list<f64>
@@ -2910,6 +3239,7 @@ stats	rmse	result<f64>	list<f64>	list<f64>
 stats	sample_stddev	result<f64>	list<f64>
 stats	sample_variance	result<f64>	list<f64>
 stats	series	stats.Series
+stats	skewness	result<f64>	list<f64>
 stats	smooth	result<list<f64>>	list<f64>	f64
 stats	spearman	result<f64>	list<f64>	list<f64>
 stats	standardize	result<list<f64>>	list<f64>
@@ -2975,6 +3305,18 @@ syntax	within	list<syntax.Node>	syntax.Node	list<text>	int
 system	clipboard_text	result<text>
 system	copy_text	result<unit>	text
 system	notify	result<unit>	text	text
+tar	Entry	tar.Entry	text	text	int	int	int	int	int	text	text	text	int	int
+tar	Member	tar.Member	tar.Entry	bytes
+tar	children	list<text>	tar.Archive	text
+tar	directory	tar.Member	text
+tar	encode	result<bytes>	list<tar.Member>
+tar	entries	list<tar.Entry>	tar.Archive
+tar	file	tar.Member	text	bytes
+tar	find	option<tar.Entry>	tar.Archive	text
+tar	members	list<tar.Member>	tar.Archive
+tar	parse	result<tar.Archive>	bytes
+tar	read	result<bytes>	tar.Archive	text
+tar	symlink	tar.Member	text	text
 task	cache	task.Cache<T>	int
 task	cache_clear	unit	task.Cache<T>
 task	cache_get	option<T>	task.Cache<T>	text
@@ -3343,11 +3685,24 @@ transformer	train_adapter	result<(transformer.Adapter, f64)>	transformer.Adapter
 transformer	weights	map<text, tensor.Tensor>	transformer.Model
 tween	angle	f32	f32	f32	f32
 tween	approach	f32	f32	f32	f32
+tween	back_in	f32	f32
+tween	back_in_out	f32	f32
 tween	back_out	f32	f32
+tween	bounce_in	f32	f32
 tween	bounce_out	f32	f32
+tween	circ_in	f32	f32
+tween	circ_in_out	f32	f32
+tween	circ_out	f32	f32
 tween	cubic	f32	f32	f32	f32	f32	f32
 tween	ease_in	f32	f32
+tween	ease_in_out	f32	f32
 tween	ease_out	f32	f32
+tween	elastic_in	f32	f32
+tween	elastic_in_out	f32	f32
+tween	elastic_out	f32	f32
+tween	expo_in	f32	f32
+tween	expo_in_out	f32	f32
+tween	expo_out	f32	f32
 tween	follow	f32	f32	f32	f32	f32
 tween	keyframes	option<f32>	list<f32>	f32
 tween	lerp	f32	f32	f32	f32
@@ -3355,6 +3710,9 @@ tween	ping_pong	f32	f32
 tween	progress	f32	f32	f32	f32
 tween	remap	f32	f32	f32	f32	f32	f32
 tween	repeat	f32	f32
+tween	sine_in	f32	f32
+tween	sine_in_out	f32	f32
+tween	sine_out	f32	f32
 tween	smooth	f32	f32
 tween	smoother	f32	f32
 uefi	Devices	uefi.Devices	bool	bool	bool	bool	bool

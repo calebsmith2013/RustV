@@ -134,3 +134,119 @@ fn angle(f32 start, f32 end, f32 amount) -> f32 {
     };
     return start + delta * clamp(amount, 0.0, 1.0);
 }
+
+fn ease_in_out(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t < 0.5 { return 4.0 * t * t * t; }
+    let u = 2.0 - 2.0 * t;
+    return 1.0 - u * u * u * 0.5;
+}
+
+// Curves with transcendental functions work in f64 and round once, so
+// every target that rounds f64 operations correctly gives the same f32.
+fn sine_in(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0));
+    return math.narrow(1f64 - math.cos64(t * math.pi64() * 0.5f64));
+}
+
+fn sine_out(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0));
+    return math.narrow(math.sin64(t * math.pi64() * 0.5f64));
+}
+
+fn sine_in_out(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0));
+    return math.narrow((1f64 - math.cos64(t * math.pi64())) * 0.5f64);
+}
+
+fn expo_in_out(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t == 0.0 || t == 1.0 { return t; }
+    let x = math.widen(t);
+    if t < 0.5 { return math.narrow(math.pow64(2f64, 20f64 * x - 10f64) * 0.5f64); }
+    return math.narrow((2f64 - math.pow64(2f64, -20f64 * x + 10f64)) * 0.5f64);
+}
+
+fn expo_in(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t == 0.0 { return 0.0; }
+    return math.narrow(math.pow64(2f64, 10f64 * math.widen(t) - 10f64));
+}
+
+fn expo_out(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t == 1.0 { return 1.0; }
+    return math.narrow(1f64 - math.pow64(2f64, -10f64 * math.widen(t)));
+}
+
+fn circ_in(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0));
+    return math.narrow(1f64 - math.sqrt64(1f64 - t * t));
+}
+
+fn circ_out(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0)) - 1f64;
+    return math.narrow(math.sqrt64(1f64 - t * t));
+}
+
+fn circ_in_out(f32 amount) -> f32 {
+    let t = math.widen(clamp(amount, 0.0, 1.0));
+    if t < 0.5f64 {
+        let x = 2f64 * t;
+        return math.narrow((1f64 - math.sqrt64(1f64 - x * x)) * 0.5f64);
+    }
+    let x = 2f64 - 2f64 * t;
+    return math.narrow((math.sqrt64(1f64 - x * x) + 1f64) * 0.5f64);
+}
+
+fn back_in_out(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    let overshoot = 2.2875;
+    if t < 0.5 {
+        let x = 2.0 * t;
+        return x * x * ((overshoot + 1.0) * x - overshoot) * 0.5;
+    }
+    let x = 2.0 * t - 2.0;
+    return (x * x * ((overshoot + 1.0) * x + overshoot) + 2.0) * 0.5;
+}
+
+// The mirror image of back_out: dip 8% below the start before setting off.
+fn back_in(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    // Avoid returning negative zero at the start.
+    if t == 0.0 { return 0.0; }
+    return t * t * (2.5 * t - 1.5);
+}
+
+fn bounce_in(f32 amount) -> f32 {
+    return 1.0 - bounce_out(1.0 - clamp(amount, 0.0, 1.0));
+}
+
+// A spring released past its rest point. The swing halves every tenth of
+// the duration and repeats every three tenths, as in Penner's easing.
+fn elastic_out(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t == 0.0 || t == 1.0 { return t; }
+    let x = math.widen(t);
+    let swing = math.sin64((10f64 * x - 0.75f64) * math.pi64() * 2f64 / 3f64);
+    return math.narrow(math.pow64(2f64, -10f64 * x) * swing + 1f64);
+}
+
+fn elastic_in(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t == 0.0 || t == 1.0 { return t; }
+    let x = math.widen(t);
+    let swing = math.sin64((10f64 * x - 10.75f64) * math.pi64() * 2f64 / 3f64);
+    return math.narrow(-math.pow64(2f64, 10f64 * x - 10f64) * swing);
+}
+
+fn elastic_in_out(f32 amount) -> f32 {
+    let t = clamp(amount, 0.0, 1.0);
+    if t == 0.0 || t == 1.0 { return t; }
+    let x = math.widen(t);
+    let swing = math.sin64((20f64 * x - 11.125f64) * math.pi64() * 2f64 / 4.5f64);
+    if t < 0.5 {
+        return math.narrow(-math.pow64(2f64, 20f64 * x - 10f64) * swing * 0.5f64);
+    }
+    return math.narrow(math.pow64(2f64, -20f64 * x + 10f64) * swing * 0.5f64 + 1f64);
+}

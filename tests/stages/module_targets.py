@@ -30,7 +30,7 @@ PARTS = {
     "encoding": ("utf8_decode", "utf8_text", "encoding_sync"),
     "error": ("error_context",),
     "fat": ("fat_tables",),
-    "http_stream": ("calendar", "utc", "http_date", "http_content", "http_response", "http_tus"),
+    "http_stream": ("civil_calendar", "utc", "http_date", "http_content", "http_response", "http_tus"),
     "initrd": ("cpio",),
     "modbus": ("modbus_gateway",),
     "music": ("notes",),

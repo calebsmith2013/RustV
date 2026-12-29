@@ -299,3 +299,258 @@ fn powerset<T: send>(list<T> values) -> iter.Iter<list<T>> {
         some((row, some(later)))
     })
 }
+
+// Entry i is the length of the longest common prefix of the sequence and
+// its suffix at i. Reuse the rightmost match window [left, right).
+fn z_array<T: eq>(list<T> values) -> list<int> {
+    let n = list_len(values);
+    let mut z = [for _ in 0..n { 0 }];
+    if n == 0 { return z; }
+    z[0] = n;
+    let mut left = 0;
+    let mut right = 0;
+    for i in 1..n {
+        let mut k = 0;
+        if i < right { k = if z[i - left] < right - i { z[i - left] } else { right - i }; }
+        while i + k < n && values[k] == values[i + k] { k += 1; }
+        z[i] = k;
+        if i + k > right {
+            left = i;
+            right = i + k;
+        }
+    }
+    z
+}
+
+// Prefix doubling: sort by the ranks of the first k items, then by the
+// rank k items later, until every suffix has its own rank.
+fn suffix_array<T: ord>(list<T> values) -> list<int> {
+    let n = list_len(values);
+    let mut rank = dense_ranks(values);
+    let mut order = sorted_with([for i in 0..n { i }], |a, b| rank[a] < rank[b]);
+    let mut k = 1;
+    while n > 0 && rank[order[n - 1]] + 1 < n {
+        let current = rank;
+        let next = [for i in 0..n { if i + k < n { current[i + k] + 1 } else { 0 } }];
+        order = sorted_with(order, |a, b| current[a] < current[b] || (current[a] == current[b] && next[a] < next[b]));
+        let mut fresh = [for _ in 0..n { 0 }];
+        for t in 1..n {
+            let (a, b) = (order[t - 1], order[t]);
+            fresh[b] = fresh[a] + (if current[a] != current[b] || next[a] != next[b] { 1 } else { 0 });
+        }
+        rank = fresh;
+        k *= 2;
+    }
+    order
+}
+
+// Kasai's algorithm. Entry i is the common prefix length of the suffixes
+// at positions i - 1 and i of the suffix array, and entry zero is zero.
+fn lcp_array<T: eq>(list<T> values, list<int> suffixes) -> option<list<int>> {
+    let n = list_len(values);
+    if list_len(suffixes) != n { return none(); }
+    let mut rank = [for _ in 0..n { n }];
+    for i, start in suffixes {
+        if start >= n || rank[start] != n { return none(); }
+        rank[start] = i;
+    }
+    let mut lcp = [for _ in 0..n { 0 }];
+    let mut h = 0;
+    for i in 0..n {
+        if rank[i] == 0 {
+            h = 0;
+            continue;
+        }
+        let j = suffixes[rank[i] - 1];
+        while i + h < n && j + h < n && values[i + h] == values[j + h] { h += 1; }
+        lcp[rank[i]] = h;
+        if h > 0 { h -= 1; }
+    }
+    some(lcp)
+}
+
+// Patience sorting with predecessor links. tails[k] holds the index of
+// the smallest last value of any increasing run of length k + 1.
+fn longest_increasing<T: ord>(list<T> values) -> list<int> {
+    let n = list_len(values);
+    let mut tails = list<int>();
+    let mut previous = [for _ in 0..n { n }];
+    for i in 0..n {
+        let mut low = 0;
+        let mut high = list_len(tails);
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if values[tails[mid]] < values[i] { low = mid + 1; } else { high = mid; }
+        }
+        if low > 0 { previous[i] = tails[low - 1]; }
+        if low == list_len(tails) { push(tails, i); } else { tails[low] = i; }
+    }
+    let count = list_len(tails);
+    let mut out = [for _ in 0..count { 0 }];
+    if count == 0 { return out; }
+    let mut at = tails[count - 1];
+    for k in 0..count {
+        out[count - 1 - k] = at;
+        at = previous[at];
+    }
+    out
+}
+
+// Bottom-up merge sort. Taking from the right half passes every value
+// still waiting on the left, and each of those pairs is inverted.
+fn inversions<T: ord>(list<T> values) -> int {
+    let n = list_len(values);
+    let mut source = values;
+    let mut count = 0;
+    let mut width = 1;
+    while width < n {
+        let mut target = list<T>();
+        let mut start = 0;
+        while start < n {
+            let middle = if start + width < n { start + width } else { n };
+            let end = if middle + width < n { middle + width } else { n };
+            let mut i = start;
+            let mut j = middle;
+            while i < middle && j < end {
+                if source[j] < source[i] {
+                    push(target, source[j]);
+                    count += middle - i;
+                    j += 1;
+                } else {
+                    push(target, source[i]);
+                    i += 1;
+                }
+            }
+            while i < middle { push(target, source[i]); i += 1; }
+            while j < end { push(target, source[j]); j += 1; }
+            start = end;
+        }
+        source = target;
+        width *= 2;
+    }
+    count
+}
+
+fn dense_ranks<T: ord>(list<T> values) -> list<int> {
+    let n = list_len(values);
+    let order = sorted_with([for i in 0..n { i }], |a, b| values[a] < values[b]);
+    let mut ranks = [for _ in 0..n { 0 }];
+    let mut rank = 0;
+    for k, i in order {
+        if k > 0 && values[order[k - 1]] < values[i] { rank += 1; }
+        ranks[i] = rank;
+    }
+    ranks
+}
+
+// Keep a binary heap of the k best values seen so far, with the worst of
+// them at the root, so each later value costs O(log k).
+fn _best<T: ord>(list<T> values, int count, bool high) -> list<T> {
+    let mut heap = list<T>();
+    for value in values {
+        if count == 0 { break; }
+        if list_len(heap) < count {
+            push(heap, value);
+            let mut child = list_len(heap) - 1;
+            while child > 0 {
+                let parent = (child - 1) / 2;
+                let swap = if high { heap[child] < heap[parent] } else { heap[parent] < heap[child] };
+                if !swap { break; }
+                let held = heap[parent];
+                heap[parent] = heap[child];
+                heap[child] = held;
+                child = parent;
+            }
+            continue;
+        }
+        let better = if high { heap[0] < value } else { value < heap[0] };
+        if !better { continue; }
+        heap[0] = value;
+        let size = list_len(heap);
+        let mut parent = 0;
+        loop {
+            let left = 2 * parent + 1;
+            if left >= size { break; }
+            let mut pick = left;
+            if left + 1 < size {
+                let right_first = if high { heap[left + 1] < heap[left] } else { heap[left] < heap[left + 1] };
+                if right_first { pick = left + 1; }
+            }
+            let swap = if high { heap[pick] < heap[parent] } else { heap[parent] < heap[pick] };
+            if !swap { break; }
+            let held = heap[parent];
+            heap[parent] = heap[pick];
+            heap[pick] = held;
+            parent = pick;
+        }
+    }
+    if high { sorted_with(heap, |a, b| b < a) } else { sorted_with(heap, |a, b| a < b) }
+}
+
+fn largest<T: ord>(list<T> values, int count) -> list<T> { _best(values, count, true) }
+
+fn smallest<T: ord>(list<T> values, int count) -> list<T> { _best(values, count, false) }
+
+// Boyer-Moore voting finds the only possible candidate. A second pass
+// confirms that it fills more than half of the list.
+fn majority<T: eq>(list<T> values) -> option<T> {
+    let n = list_len(values);
+    if n == 0 { return none(); }
+    let mut candidate = values[0];
+    let mut votes = 0;
+    for value in values {
+        if votes == 0 {
+            candidate = value;
+            votes = 1;
+        } else if value == candidate {
+            votes += 1;
+        } else {
+            votes -= 1;
+        }
+    }
+    let mut count = 0;
+    for value in values { if value == candidate { count += 1; } }
+    if count * 2 > n { some(candidate) } else { none() }
+}
+
+
+// Brent's algorithm. Move the tortoise to the hare at each power of two
+// until they meet, which gives the cycle length. Then start one pointer
+// that many steps ahead and advance both to find where the cycle begins.
+fn find_cycle<T: eq>(T start, int limit, fn(T) -> T step) -> option<(int, int)> {
+    if limit == 0 { return none(); }
+    let mut power = 1;
+    let mut length = 1;
+    let mut tortoise = start;
+    let mut hare = step(start);
+    let mut steps = 1;
+    while tortoise != hare {
+        if steps >= limit { return none(); }
+        if power == length {
+            tortoise = hare;
+            if power > limit / 2 { return none(); }
+            power *= 2;
+            length = 0;
+        }
+        hare = step(hare);
+        length += 1;
+        steps += 1;
+    }
+    // A fixed point is already located. Otherwise both cursors must
+    // stay within the same callback budget as the detection phase.
+    if steps == 1 { return some((0, 1)); }
+    if length > limit - steps { return none(); }
+    steps += length;
+    let mut first = start;
+    let mut ahead = start;
+    for _ in 0..length { ahead = step(ahead); }
+    let mut offset = 0;
+    while first != ahead {
+        if limit - steps < 2 { return none(); }
+        steps += 2;
+        first = step(first);
+        ahead = step(ahead);
+        offset += 1;
+    }
+    some((offset, length))
+}

@@ -1,0 +1,367 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std crc;
+use std bytes;
+use std hash;
+use std modbus;
+use std sensors;
+use std test;
+use std wire;
+
+// The CRC of the ASCII digits 123456789 for every catalogued model, as
+// listed in the CRC RevEng catalogue.
+fn catalogue() -> list<(text, int)> {
+    [
+        ("CRC-3/GSM", 0x4),
+        ("CRC-3/ROHC", 0x6),
+        ("CRC-4/G-704", 0x7),
+        ("CRC-4/INTERLAKEN", 0xb),
+        ("CRC-5/EPC-C1G2", 0x00),
+        ("CRC-5/G-704", 0x07),
+        ("CRC-5/USB", 0x19),
+        ("CRC-6/CDMA2000-A", 0x0d),
+        ("CRC-6/CDMA2000-B", 0x3b),
+        ("CRC-6/DARC", 0x26),
+        ("CRC-6/G-704", 0x06),
+        ("CRC-6/GSM", 0x13),
+        ("CRC-7/MMC", 0x75),
+        ("CRC-7/ROHC", 0x53),
+        ("CRC-7/UMTS", 0x61),
+        ("CRC-8/AUTOSAR", 0xdf),
+        ("CRC-8/BLUETOOTH", 0x26),
+        ("CRC-8/CDMA2000", 0xda),
+        ("CRC-8/DARC", 0x15),
+        ("CRC-8/DVB-S2", 0xbc),
+        ("CRC-8/GSM-A", 0x37),
+        ("CRC-8/GSM-B", 0x94),
+        ("CRC-8/HITAG", 0xb4),
+        ("CRC-8/I-432-1", 0xa1),
+        ("CRC-8/I-CODE", 0x7e),
+        ("CRC-8/LTE", 0xea),
+        ("CRC-8/MAXIM-DOW", 0xa1),
+        ("CRC-8/MIFARE-MAD", 0x99),
+        ("CRC-8/NRSC-5", 0xf7),
+        ("CRC-8/OPENSAFETY", 0x3e),
+        ("CRC-8/ROHC", 0xd0),
+        ("CRC-8/SAE-J1850", 0x4b),
+        ("CRC-8/SMBUS", 0xf4),
+        ("CRC-8/TECH-3250", 0x97),
+        ("CRC-8/WCDMA", 0x25),
+        ("CRC-10/ATM", 0x199),
+        ("CRC-10/CDMA2000", 0x233),
+        ("CRC-10/GSM", 0x12a),
+        ("CRC-11/FLEXRAY", 0x5a3),
+        ("CRC-11/UMTS", 0x061),
+        ("CRC-12/CDMA2000", 0xd4d),
+        ("CRC-12/DECT", 0xf5b),
+        ("CRC-12/GSM", 0xb34),
+        ("CRC-12/UMTS", 0xdaf),
+        ("CRC-13/BBC", 0x04fa),
+        ("CRC-14/DARC", 0x082d),
+        ("CRC-14/GSM", 0x30ae),
+        ("CRC-15/CAN", 0x059e),
+        ("CRC-15/MPT1327", 0x2566),
+        ("CRC-16/ARC", 0xbb3d),
+        ("CRC-16/CDMA2000", 0x4c06),
+        ("CRC-16/CMS", 0xaee7),
+        ("CRC-16/DDS-110", 0x9ecf),
+        ("CRC-16/DECT-R", 0x007e),
+        ("CRC-16/DECT-X", 0x007f),
+        ("CRC-16/DNP", 0xea82),
+        ("CRC-16/EN-13757", 0xc2b7),
+        ("CRC-16/GENIBUS", 0xd64e),
+        ("CRC-16/GSM", 0xce3c),
+        ("CRC-16/IBM-3740", 0x29b1),
+        ("CRC-16/IBM-SDLC", 0x906e),
+        ("CRC-16/ISO-IEC-14443-3-A", 0xbf05),
+        ("CRC-16/KERMIT", 0x2189),
+        ("CRC-16/LJ1200", 0xbdf4),
+        ("CRC-16/M17", 0x772b),
+        ("CRC-16/MAXIM-DOW", 0x44c2),
+        ("CRC-16/MCRF4XX", 0x6f91),
+        ("CRC-16/MODBUS", 0x4b37),
+        ("CRC-16/NRSC-5", 0xa066),
+        ("CRC-16/OPENSAFETY-A", 0x5d38),
+        ("CRC-16/OPENSAFETY-B", 0x20fe),
+        ("CRC-16/PROFIBUS", 0xa819),
+        ("CRC-16/RIELLO", 0x63d0),
+        ("CRC-16/SPI-FUJITSU", 0xe5cc),
+        ("CRC-16/T10-DIF", 0xd0db),
+        ("CRC-16/TELEDISK", 0x0fb3),
+        ("CRC-16/TMS37157", 0x26b1),
+        ("CRC-16/UMTS", 0xfee8),
+        ("CRC-16/USB", 0xb4c8),
+        ("CRC-16/XMODEM", 0x31c3),
+        ("CRC-17/CAN-FD", 0x04f03),
+        ("CRC-21/CAN-FD", 0x0ed841),
+        ("CRC-24/BLE", 0xc25a56),
+        ("CRC-24/FLEXRAY-A", 0x7979bd),
+        ("CRC-24/FLEXRAY-B", 0x1f23b8),
+        ("CRC-24/INTERLAKEN", 0xb4f3e6),
+        ("CRC-24/LTE-A", 0xcde703),
+        ("CRC-24/LTE-B", 0x23ef52),
+        ("CRC-24/OPENPGP", 0x21cf02),
+        ("CRC-24/OS-9", 0x200fa5),
+        ("CRC-30/CDMA", 0x04c34abf),
+        ("CRC-31/PHILIPS", 0x0ce9e46c),
+        ("CRC-32/AIXM", 0x3010bf7f),
+        ("CRC-32/AUTOSAR", 0x1697d06a),
+        ("CRC-32/BASE91-D", 0x87315576),
+        ("CRC-32/BZIP2", 0xfc891918),
+        ("CRC-32/CD-ROM-EDC", 0x6ec2edc4),
+        ("CRC-32/CKSUM", 0x765e7680),
+        ("CRC-32/ISCSI", 0xe3069283),
+        ("CRC-32/ISO-HDLC", 0xcbf43926),
+        ("CRC-32/JAMCRC", 0x340bc6d9),
+        ("CRC-32/MEF", 0xd2c22f51),
+        ("CRC-32/MPEG-2", 0x0376e6e7),
+        ("CRC-32/XFER", 0xbd0be338),
+        ("CRC-40/GSM", 0xd4164fc646),
+        ("CRC-64/ECMA-182", 0x6c40df5f0b497347),
+        ("CRC-64/GO-ISO", 0xb90956c775a41001),
+        ("CRC-64/MS", 0x75d4b74f024eceea),
+        ("CRC-64/NVME", 0xae8b14860a799888),
+        ("CRC-64/WE", 0x62ec59e3f1a4f00a),
+        ("CRC-64/XZ", 0x995dc9bbdf1939fa)
+    ]
+}
+
+fn _model(text name) -> result<crc.Model> { option_ok_or(crc.model(name), f"no model {name}") }
+
+fn test_crc_catalogue_check_values() -> result<unit> {
+    let want = catalogue();
+    test.equal(crc.names(), [for entry in want { entry.0 }]);
+    for entry in want {
+        let m = _model(entry.0)?;
+        test.equal(crc.name(m), entry.0);
+        test.equal(crc.check(m), entry.1);
+        test.equal(crc.checksum(m, b"123456789"), entry.1);
+    }
+    trials(|n| {
+        let entries = catalogue();
+        let (label, value) = entries[n % list_len(entries)];
+        let item = _model(label)?;
+        test.expect(list_contains(crc.names(), label), "model missing from catalog");
+        test.equal(crc.name(item), label);
+        test.equal(crc.check(item), value);
+        test.equal(crc.checksum(item, b"123456789"), value);
+        ok(())
+    })
+}
+
+fn test_crc_names_and_aliases() -> result<unit> {
+    test.equal(crc.name(_model(" crc-32 ")?), "CRC-32/ISO-HDLC");
+    test.equal(crc.name(_model("CRC-32C")?), "CRC-32/ISCSI");
+    test.equal(crc.name(_model("crc-16/ccitt-false")?), "CRC-16/IBM-3740");
+    test.equal(crc.name(_model("X-25")?), "CRC-16/IBM-SDLC");
+    test.equal(crc.name(_model("CRC-16/CCITT")?), "CRC-16/KERMIT");
+    test.equal(crc.name(_model("CRC-64")?), "CRC-64/ECMA-182");
+    test.equal(crc.name(_model("CRC-64/GO-ECMA")?), "CRC-64/XZ");
+    let aliases = [
+        ("CRC-4/ITU", "CRC-4/G-704"),
+        ("CRC-7", "CRC-7/MMC"),
+        ("CRC-8", "CRC-8/SMBUS"),
+        ("CRC-8/MAXIM", "CRC-8/MAXIM-DOW"),
+        ("DOW-CRC", "CRC-8/MAXIM-DOW"),
+        ("CRC-10", "CRC-10/ATM"),
+        ("CRC-15", "CRC-15/CAN"),
+        ("CRC-16", "CRC-16/ARC"),
+        ("ARC", "CRC-16/ARC"),
+        ("CRC-16/LHA", "CRC-16/ARC"),
+        ("CRC-IBM", "CRC-16/ARC"),
+        ("CRC-16/AUTOSAR", "CRC-16/IBM-3740"),
+        ("CRC-16/CCITT-FALSE", "CRC-16/IBM-3740"),
+        ("CRC-16/X-25", "CRC-16/IBM-SDLC"),
+        ("CRC-16/ISO-HDLC", "CRC-16/IBM-SDLC"),
+        ("X-25", "CRC-16/IBM-SDLC"),
+        ("CRC-16/CCITT", "CRC-16/KERMIT"),
+        ("CRC-16/CCITT-TRUE", "CRC-16/KERMIT"),
+        ("CRC-CCITT", "CRC-16/KERMIT"),
+        ("KERMIT", "CRC-16/KERMIT"),
+        ("CRC-16/MAXIM", "CRC-16/MAXIM-DOW"),
+        ("MODBUS", "CRC-16/MODBUS"),
+        ("CRC-16/BUYPASS", "CRC-16/UMTS"),
+        ("CRC-16/VERIFONE", "CRC-16/UMTS"),
+        ("CRC-16/ACORN", "CRC-16/XMODEM"),
+        ("CRC-16/LTE", "CRC-16/XMODEM"),
+        ("XMODEM", "CRC-16/XMODEM"),
+        ("ZMODEM", "CRC-16/XMODEM"),
+        ("CRC-24", "CRC-24/OPENPGP"),
+        ("CRC-32", "CRC-32/ISO-HDLC"),
+        ("CRC-32/ADCCP", "CRC-32/ISO-HDLC"),
+        ("CRC-32/V-42", "CRC-32/ISO-HDLC"),
+        ("CRC-32/XZ", "CRC-32/ISO-HDLC"),
+        ("PKZIP", "CRC-32/ISO-HDLC"),
+        ("CRC-32/AAL5", "CRC-32/BZIP2"),
+        ("CRC-32/DECT-B", "CRC-32/BZIP2"),
+        ("CRC-32/POSIX", "CRC-32/CKSUM"),
+        ("CKSUM", "CRC-32/CKSUM"),
+        ("CRC-32C", "CRC-32/ISCSI"),
+        ("CRC-32/CASTAGNOLI", "CRC-32/ISCSI"),
+        ("CRC-32/INTERLAKEN", "CRC-32/ISCSI"),
+        ("JAMCRC", "CRC-32/JAMCRC"),
+        ("CRC-64", "CRC-64/ECMA-182"),
+        ("CRC-64/GO-ECMA", "CRC-64/XZ")
+    ];
+    for pair in aliases { test.equal(crc.name(_model(pair.0)?), pair.1); }
+    test.expect(is_none(crc.model("CRC-64/REDIS")), "unlisted model");
+    test.expect(is_none(crc.model("")), "empty name");
+    let p = crc.params(_model("CRC-16/MODBUS")?);
+    test.equal(p, crc.Params(16, 0x8005, 0xffff, true, true, 0));
+    test.equal(crc.params(_model("CRC-12/UMTS")?), crc.Params(12, 0x80f, 0, false, true, 0));
+    trials(|n| {
+        let (alias, canonical) = aliases[n % list_len(aliases)];
+        let found = _model(alias)?;
+        test.equal(crc.name(found), canonical);
+        test.equal(crc.params(found), crc.params(_model(canonical)?));
+        ok(())
+    })
+}
+
+fn test_crc_tables() -> result<unit> {
+    let crc32 = crc.table(_model("CRC-32")?);
+    test.equal(list_len(crc32), 256);
+    test.equal((crc32[0], crc32[1], crc32[128], crc32[255]), (0, 0x77073096, 0xedb88320, 0x2d02ef8d));
+    let xmodem = crc.table(_model("XMODEM")?);
+    test.equal((xmodem[1], xmodem[2], xmodem[255]), (0x1021, 0x2042, 0x1ef0));
+    // Narrow unreflected models sit at the top of a byte.
+    test.equal(crc.table(_model("CRC-3/GSM")?)[1], 0x3 << 5);
+    trials(|n| {
+        let lookup = crc.table(_model("XMODEM")?);
+        let byte = n % 256;
+        let mut check = byte << 8;
+        for _ in 0..8 {
+            let poly = if (check & 0x8000) != 0 { 0x1021 } else { 0 };
+            check = ((check << 1) ^ poly) & 0xffff;
+        }
+        test.equal(lookup[byte], check);
+        ok(())
+    })
+}
+
+// Earlier modules compute fixed CRCs bit by bit.
+fn test_crc_matches_module_checksums() -> result<unit> {
+    let iso = _model("CRC-32/ISO-HDLC")?;
+    let modbus_crc = _model("CRC-16/MODBUS")?;
+    let nrsc = _model("CRC-8/NRSC-5")?;
+    let dow = _model("CRC-8/MAXIM-DOW")?;
+    let ccitt = _model("CRC-16/IBM-3740")?;
+    trials(|n| {
+        let labels = ["CRC-32", "CRC-32/ISO-HDLC"];
+        test.equal(_model(labels[n % 2])?, iso);
+        let data = sample_bytes(n, n % 97);
+        let more = sample_bytes(draw(n, 7), n % 13);
+        test.equal(crc.checksum(iso, data), hash.crc32(data));
+        test.equal(crc.update(iso, hash.crc32(data), more), hash.crc32_append(hash.crc32(data), more));
+        test.equal(crc.checksum(modbus_crc, data), modbus.crc16(data));
+        test.equal(crc.checksum(nrsc, data), sensors.sensirion_crc(data));
+        test.equal(crc.checksum(dow, data), sensors.one_wire_crc(data));
+        test.equal(crc.checksum(ccitt, data), wire.crc16(data));
+        ok(())
+    })
+}
+
+fn test_crc_update_and_combine() -> result<unit> {
+    trials(|n| {
+        let all = crc.names();
+        let m = _model(all[n % list_len(all)])?;
+        let a = sample_bytes(n, n % 41);
+        let b = sample_bytes(draw(n, 8), (n >> 8) % 37);
+        let whole = bytes.concat(a, b);
+        let first = crc.checksum(m, a);
+        let second = crc.checksum(m, b);
+        test.equal(crc.update(m, first, b), crc.checksum(m, whole));
+        test.equal(crc.update(m, crc.checksum(m, b""), whole), crc.checksum(m, whole));
+        test.equal(crc.combine(m, first, second, bytes.len(b)), crc.checksum(m, whole));
+        test.equal(crc.combine(m, first, crc.checksum(m, b""), 0), first);
+        // Lengths beyond any buffer still combine consistently.
+        let x = draw(n, 1);
+        let y = draw(n, 2);
+        let z = draw(n, 3);
+        let ly = draw(n, 4) >> 2;
+        let lz = draw(n, 5) >> 2;
+        test.equal(crc.combine(m, crc.combine(m, x, y, ly), z, lz), crc.combine(m, x, crc.combine(m, y, z, lz), ly + lz));
+        ok(())
+    })
+}
+
+fn test_crc_append_and_verify() -> result<unit> {
+    let crc32 = _model("CRC-32")?;
+    test.equal(crc.append(crc32, b"123456789")?, bytes.concat(b"123456789", hex"2639f4cb"));
+    test.equal(crc.append(_model("XMODEM")?, b"123456789")?, bytes.concat(b"123456789", hex"31c3"));
+    // A Modbus RTU frame carries its CRC low byte first.
+    test.equal(crc.append(_model("MODBUS")?, hex"0103006b0003")?, modbus.rtu(1, hex"03006b0003")?);
+    let usb = _model("CRC-5/USB")?;
+    test.expect(is_err(crc.append(usb, b"abc")), "5-bit CRC");
+    test.expect(!crc.verify(usb, b"abc"), "5-bit verify");
+    test.expect(!crc.verify(crc32, b"abc"), "short frame");
+    trials(|n| {
+        let all = crc.names();
+        let m = _model(all[n % list_len(all)])?;
+        if crc.params(m).width % 8 != 0 { return ok(()); }
+        let framed = crc.append(m, sample_bytes(n, n % 29))?;
+        test.expect(crc.verify(m, framed), "framed");
+        // Every generator has more than one term, so any single-bit error shows.
+        let bit = draw(n, 9) % (8 * bytes.len(framed));
+        let octets = [for i in 0..bytes.len(framed) { if i == bit / 8 { framed[i] ^ (1 << (bit % 8)) } else { framed[i] } }];
+        test.expect(!crc.verify(m, option_unwrap_or(bytes.from_octets(octets), b"")), "single-bit error");
+        ok(())
+    })
+}
+
+fn test_crc_custom_models() -> result<unit> {
+    test.expect(is_err(crc.custom("zero", crc.Params(0, 1, 0, false, false, 0))), "width 0");
+    test.expect(is_err(crc.custom("wide", crc.Params(65, 1, 0, false, false, 0))), "width 65");
+    test.expect(is_err(crc.custom("poly", crc.Params(8, 0x107, 0, false, false, 0))), "poly");
+    test.expect(is_err(crc.custom("init", crc.Params(4, 3, 16, false, false, 0))), "init");
+    test.expect(is_err(crc.custom("xorout", crc.Params(4, 3, 0, false, false, 16))), "xorout");
+    // Rebuilding every catalogued model from its parameters gives the same CRCs.
+    for name in crc.names() {
+        let m = _model(name)?;
+        let copy = crc.custom("copy", crc.params(m))?;
+        test.equal(crc.name(copy), "copy");
+        test.equal(crc.table(copy), crc.table(m));
+        test.equal(crc.checksum(copy, b"RustV"), crc.checksum(m, b"RustV"));
+    }
+    // A 1-bit CRC with generator x + 1 is even parity.
+    let parity = crc.custom("parity", crc.Params(1, 1, 0, false, false, 0))?;
+    test.equal([for s in [hex"", hex"01", hex"03", hex"0780"] { crc.checksum(parity, s) }], [0, 1, 0, 0]);
+    trials(|n| {
+        let names = crc.names();
+        let label = names[n % list_len(names)];
+        let original = _model(label)?;
+        let cloned = crc.custom("selected", crc.params(original))?;
+        test.equal(crc.name(cloned), "selected");
+        test.equal(crc.table(cloned), crc.table(original));
+        let payload = sample_bytes(n, n % 37);
+        test.equal(crc.checksum(cloned, payload), crc.checksum(original, payload));
+        ok(())
+    })
+}
+
+fn test_crc_identify() -> result<unit> {
+    test.equal(crc.identify(b"123456789", 0xcbf43926), ["CRC-32/ISO-HDLC"]);
+    test.equal(crc.identify(b"123456789", 0xa1), ["CRC-8/I-432-1", "CRC-8/MAXIM-DOW"]);
+    test.equal(crc.identify(b"123456789", 0x123456789abcdef), list<text>());
+    trials(|n| {
+        let data = sample_bytes(n, n % 19);
+        let label = "CRC-16/MODBUS";
+        let value = crc.checksum(_model(label)?, data);
+        test.expect(list_contains(crc.identify(data, value), label), "known checksum omitted");
+        ok(())
+    })
+}
+
+fn test_crc_named_vectors() -> result<unit> {
+    trials(|n| {
+        let catalog = crc.names();
+        let label = catalog[n%list_len(catalog)];
+        let model = option_ok_or(crc.model(label), "unknown model")?;
+        test.equal(crc.name(model), label);
+        let copy = crc.custom("copy", crc.params(model))?;
+        test.equal(crc.table(copy), crc.table(model));
+        let value = crc.check(model);
+        test.equal(value, crc.checksum(copy,b"123456789"));
+        test.expect(list_contains(crc.identify(b"123456789",value),label), "source model omitted");
+        ok(())
+    })
+}

@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std tar;
+use std buffer as b;
+use std bytes;
+use std encoding;
+use std test;
+use std text;
+
+// A GNU-format archive written by Python's tarfile: a directory, a file, a
+// hard link, a symbolic link and a long name stored in a GNU 'L' record.
+// Each block is its leading bytes in hex, with "z<n>;" for n zero bytes.
+fn gnu_archive() -> result<bytes> {
+    let packed = text_join([
+    "2e2f6574632fz94;30303030373535003030303030303000303030303030300030303030303030303030300031343532",
+    "3437373034303000303130343637002035z100;7573746172202000726f6f74z28;726f6f74/2e2f6574632f6d6f7464",
+    "z90;30303030363434003030303030303000303030303030300030303030303030303030360031343532343737303430",
+    "3000303131333531002030z100;7573746172202000726f6f74z28;726f6f74/68656c6c6f0a/2e2f6574632f6973737",
+    "565z89;30303030363434003030303030303000303030303030300030303030303030303030300031343532343737303",
+    "43030003031333332350020312e2f6574632f6d6f7464z90;7573746172202000726f6f74z28;726f6f74/2e2f62696e",
+    "2f62757379626f78z87;3030303037353500303030303030300030303030303030003030303030303030303034003134",
+    "35323437373034303000303132303737002030z100;7573746172202000726f6f74z28;726f6f74/7f454c46/2e2f626",
+    "96e2f7368z92;30303030373737003030303030303000303030303030300030303030303030303030300031343532343",
+    "737303430300030313234333400203262757379626f78z93;7573746172202000726f6f74z28;726f6f74/2e2f2e2f40",
+    "4c6f6e674c696e6bz87;3030303030303000303030303030300030303030303030003030303030303030313636003030",
+    "3030303030303030300030303737363000204cz100;75737461722020/2e2f6c69622f6d6f64756c65732f6d6d6d6d6d",
+    "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d",
+    "6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d2e",
+    "6b6f/2e2f6c69622f6d6f64756c65732f6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6",
+    "d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6",
+    "d6d6d6d6d6d6d30303030363434003030303030303000303030303030300030303030303030303030330031343532343",
+    "7373034303000303334333633002030z100;7573746172202000726f6f74z28;726f6f74/6d6f64",
+    ], "");
+    let mut blocks = list<bytes>();
+    for block in text_split(packed, "/") {
+        let mut parts = list<bytes>();
+        let mut rest = block;
+        while let some(z) = text.find(rest, "z") {
+            let some(end) = text.find(rest, ";") else { return err("bad fixture"); };
+            push(parts, encoding.unhex(rest[0..z])?);
+            push(parts, b.fill(parse_int(rest[z + 1..end])?, 0)?);
+            rest = rest[end + 1..text.byte_len(rest)];
+        }
+        push(parts, encoding.unhex(rest)?);
+        let raw = bytes.join(parts, b"");
+        push(blocks, bytes.concat(raw, b.fill(512 - bytes.len(raw), 0)?));
+    }
+    push(blocks, b.fill(1024, 0)?);
+    ok(bytes.join(blocks, b""))
+}
+
+fn test_tar_gnu_archive() -> result<unit> {
+    let a = tar.parse(gnu_archive()?)?;
+    let long = "lib/modules/" + text.repeat("m", 100) + ".ko";
+    test.equal([for e in tar.entries(a) { e.name }], ["etc", "etc/motd", "etc/issue", "bin/busybox", "bin/sh", long]);
+    test.equal([for e in tar.entries(a) { e.kind }], ["directory", "file", "hardlink", "file", "symlink", "file"]);
+    let motd = option_ok_or(tar.find(a, "/etc/motd"), "motd")?;
+    test.equal(motd, tar.Entry("etc/motd", "file", 420, 0, 0, 6, 1700000000, "", "root", "root", 0, 0));
+    test.equal(option_ok_or(tar.find(a, "./etc/issue"), "issue")?.link, "etc/motd");
+    test.equal(tar.read(a, "etc/issue")?, b"hello\n");
+    test.equal(tar.read(a, "/bin/sh")?, hex"7f454c46");
+    test.equal(tar.read(a, long)?, b"mod");
+    test.equal(tar.children(a, "/"), ["etc", "bin", "lib"]);
+    test.equal(tar.children(a, "lib"), ["lib/modules"]);
+    test.equal(tar.children(a, "etc/"), ["etc/motd", "etc/issue"]);
+    test.equal(tar.children(a, "etc/motd"), list<text>());
+    test.expect(is_err(tar.read(a, "etc")) && is_err(tar.read(a, "missing")), "directories and missing names");
+    test.equal(tar.find(a, "../etc"), none());
+    // The copy uses ustar fields and the prefix instead of a GNU record.
+    let copy = tar.encode(tar.members(a))?;
+    test.equal(tar.entries(tar.parse(copy)?), tar.entries(a));
+    test.equal(tar.encode(tar.members(tar.parse(copy)?))?, copy);
+    trials(|n| {
+        let items = tar.members(a);
+        let restored = tar.parse(tar.encode(items)?)?;
+        test.equal(tar.entries(restored), tar.entries(a));
+        let files = tar.children(restored, "etc");
+        let selected = files[n % list_len(files)];
+        test.equal(tar.find(restored, selected), tar.find(a, selected));
+        test.equal(tar.read(restored, selected)?, tar.read(a, selected)?);
+        ok(())
+    })
+}
+
+fn test_tar_links() -> result<unit> {
+    let aliases = tar.parse(tar.encode([tar.file("bin/x", b"root"), tar.file("usr/bin/x", b"user"),
+        tar.symlink("lib", "usr/lib"), tar.symlink("probe", "lib/../bin/x"),
+        tar.symlink("root", "/"), tar.symlink("escape", "root/../bin/x")])?)?;
+    test.equal(tar.read(aliases, "probe")?, b"user");
+    test.equal(tar.read(aliases, "lib/../bin/x")?, b"user");
+    test.expect(is_err(tar.read(aliases, "escape")), "parent after a link to root");
+    let a = tar.parse(tar.encode([tar.file("usr/lib/libc.so", b"libc"), tar.symlink("lib", "usr/lib"),
+        tar.symlink("usr/lib/libc.so.6", "libc.so"), tar.symlink("bin/abs", "/lib/libc.so.6"),
+        tar.symlink("loop", "loop"), tar.symlink("up", "../../x"), tar.directory("dev"),
+        tar.Member(tar.Entry("dev/console", "character", 384, 0, 0, 0, 0, "", "", "", 5, 1), b""),
+        tar.Member(tar.Entry("hard", "hardlink", 420, 0, 0, 0, 0, "bin/abs", "", "", 0, 0), b""),
+        tar.file("usr/lib/libc.so", b"newer")])?)?;
+    test.equal(tar.read(a, "lib/libc.so.6")?, b"newer");
+    test.equal(tar.read(a, "bin/abs")?, b"newer");
+    test.equal(tar.read(a, "hard")?, b"newer");
+    test.expect(is_err(tar.read(a, "loop")) && is_err(tar.read(a, "up")), "loops and escapes");
+    test.expect(is_err(tar.read(a, "dev/console")), "devices have no data");
+    test.equal(option_ok_or(tar.find(a, "dev/console"), "console")?.major, 5);
+    test.equal(list_len(tar.entries(a)), 10);
+    trials(|n| {
+        let payload = sample_bytes(n, n % 64);
+        let name = "path/file" + int_text(n);
+        let target = tar.file(name, payload);
+        let copy = tar.parse(tar.encode([tar.directory("path"), target, tar.symlink("pointer", name)])?)?;
+        test.equal(list_len(tar.entries(copy)), 3);
+        test.equal(option_ok_or(tar.find(copy, "pointer"), "missing link")?.link, name);
+        test.equal(tar.read(copy, "pointer")?, payload);
+        ok(())
+    })
+}
+
+fn test_tar_round_trips() -> result<unit> {
+    let words = ["etc", "init.d", "a b", "ü", text.repeat("x", 90), text.repeat("y", 120), "lib"];
+    let kinds = ["file", "directory", "symlink", "hardlink", "character", "block", "fifo"];
+    trials(|n| {
+        let mut items = list<tar.Member>();
+        for i in 0..draw(n, 0) % 10 {
+            let name = text_join([for j in 0..1 + draw(n, 10 + i) % 4 { words[draw(n, 20 + 4 * i + j) % 7] }], "/");
+            let kind = kinds[draw(n, 60 + i) % 7];
+            let data = if kind == "file" { sample_bytes(draw(n, 70 + i), draw(n, 80 + i) % 1200) } else { b"" };
+            let link = if kind == "symlink" { words[draw(n, 90 + i) % 7] } else if kind == "hardlink" { "etc" } else { "" };
+            let device = kind == "character" || kind == "block";
+            push(items, tar.Member(tar.Entry(name, kind, draw(n, 100 + i) % 4096, draw(n, 110 + i) % 5000000,
+                draw(n, 120 + i) % 70000, bytes.len(data), draw(n, 130 + i) % 20000000000, link,
+                text.repeat("u", draw(n, 140 + i) % 40), "", if device { draw(n, 150 + i) % 4096 } else { 0 },
+                if device { draw(n, 160 + i) % 4096 } else { 0 }), data));
+        }
+        let archive = tar.encode(items)?;
+        test.equal(bytes.len(archive) % 512, 0);
+        let a = tar.parse(archive)?;
+        test.equal(tar.members(a), items);
+        test.equal(tar.encode(tar.members(a))?, archive);
+        ok(())
+    })
+}
+
+fn test_tar_damaged_archives() -> result<unit> {
+    // The first seven blocks hold the directory, file and both links; the
+    // fuzzer takes seeds of at most 4096 bytes.
+    let original = gnu_archive()?[0..3584];
+    test.equal(list_len(tar.entries(tar.parse(original)?)), 5);
+    trials(|n| fuzz_bytes(original, n, |data| {
+        if let ok(a) = tar.parse(data) {
+            let copy = tar.parse(tar.encode(tar.members(a))?)?;
+            test.equal(tar.entries(copy), tar.entries(a));
+        }
+        ok(())
+    }))
+}
+
+fn test_tar_values() -> result<unit> {
+    test.equal(tar.file("a", b"xy"), tar.Member(tar.Entry("a", "file", 420, 0, 0, 2, 0, "", "", "", 0, 0), b"xy"));
+    test.equal(tar.directory("d").entry.mode, 493);
+    test.equal(tar.symlink("s", "t").entry.link, "t");
+    test.equal(bytes.len(tar.encode([])?), 1024);
+    test.equal(tar.entries(tar.parse(b"")?), list<tar.Entry>());
+    let bad = [tar.encode([tar.file("/abs", b"")]), tar.encode([tar.file("a/../b", b"")]), tar.encode([tar.file("", b"")]),
+        tar.encode([tar.file("./", b"")]), tar.encode([tar.file("a\0b", b"")]),
+        tar.encode([tar.Member(tar.Entry("a", "file", 420, 0, 0, 3, 0, "", "", "", 0, 0), b"xy")]),
+        tar.encode([tar.Member(tar.directory("d").entry, b"x")]),
+        tar.encode([tar.symlink("s", "")]), tar.encode([tar.Member(tar.Entry("f", "file", 420, 0, 0, 0, 0, "t", "", "", 0, 0), b"")]),
+        tar.encode([tar.Member(tar.Entry("a", "file", 4096, 0, 0, 0, 0, "", "", "", 0, 0), b"")]),
+        tar.encode([tar.Member(tar.Entry("a", "file", 420, 0, 0, 0, 0, "", "", "", 1, 0), b"")]),
+        tar.encode([tar.Member(tar.Entry("a", "socket", 420, 0, 0, 0, 0, "", "", "", 0, 0), b"")]),
+        tar.encode([tar.Member(tar.Entry("c", "character", 420, 0, 0, 0, 0, "", "", "", 2097152, 0), b"")])];
+    for i, outcome in bad { test.expect(is_err(outcome), f"invalid member {i}"); }
+    // A long name splits at a slash into the prefix field and stays ustar.
+    let deep = text.repeat("d", 120) + "/" + text.repeat("f", 90);
+    let split = tar.encode([tar.file(deep, b"")])?;
+    test.equal(bytes.len(split), 512 + 1024);
+    test.equal(split[345..465], encoding.bytes(text.repeat("d", 120)));
+    // Values that ustar cannot hold go in a pax header first.
+    let wide = tar.encode([tar.Member(tar.Entry(text.repeat("n", 200), "file", 420, 3000000, 0, 0, 0, "", "", "", 0, 0), b"")])?;
+    test.equal(wide[156], 120);
+    test.equal(tar.entries(tar.parse(wide)?)[0].uid, 3000000);
+    trials(|n| {
+        let suffix = int_text(n);
+        let items = [tar.directory("a"), tar.file("a/" + suffix, b"x"), tar.symlink("alias", "a/" + suffix)];
+        let decoded = tar.parse(tar.encode(items)?)?;
+        test.equal(tar.entries(decoded), [for item in items { item.entry }]);
+        ok(())
+    })
+}
+
+fn test_tar_multibyte_pax_fields() -> result<unit> {
+    let name = text.repeat("p", 99) + "🌲.txt";
+    let user = text.repeat("x", 31) + "λ";
+    let team = text.repeat("x", 30) + "林";
+    let record = tar.Entry(name, "file", 420, 0, 0, 1, 0, "", user, team, 0, 0);
+    let items = [tar.Member(record, b"x"), tar.symlink("alias", name)];
+    let archive = tar.parse(tar.encode(items)?)?;
+    test.equal(tar.members(archive), items);
+    test.equal(tar.read(archive, "alias")?, b"x");
+    trials(|n| {
+        let key = text.repeat("a", 94 + n % 16) + "🌲";
+        let payload = sample_bytes(n, n % 8);
+        let fields = [tar.file(key, payload), tar.symlink("current", key)];
+        let decoded = tar.parse(tar.encode(fields)?)?;
+        test.equal(tar.members(decoded), fields);
+        test.equal(tar.read(decoded, "current")?, payload);
+        ok(())
+    })
+}
+
+fn test_tar_integer_fields() -> result<unit> {
+    trials(|n| {
+        let high = ~0 - n % 65536;
+        let entry = tar.Entry("f", "file", 420, high, 1000000000000000000, 0, high, "", "", "", 0, 0);
+        let encoded = tar.encode([tar.Member(entry, b"")])?;
+        test.equal(tar.entries(tar.parse(encoded)?), [entry]);
+        ok(())
+    })
+}
+
+fn test_tar_relative_members() -> result<unit> {
+    trials(|n| {
+        let name = "members/" + int_text(n);
+        let data = sample_bytes(n, n%60);
+        let link = tar.symlink("members/current", int_text(n));
+        let archive = tar.parse(tar.encode([tar.directory("members"), tar.file(name, data), link])?)?;
+        test.equal(tar.children(archive, "/"), ["members"]);
+        test.equal(tar.children(archive, "members"), [name, "members/current"]);
+        test.equal(tar.read(archive, name)?, data);
+        test.equal(tar.read(archive, "members/current")?, data);
+        test.equal(option_ok_or(tar.find(archive, "./members/current"), "link")?.link, int_text(n));
+        ok(())
+    })
+}

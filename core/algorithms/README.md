@@ -11,6 +11,8 @@ Search, sort and enumerate choices. Import with `use std algorithms;`.
 | Order and select values | `algorithms.radix_order`, `algorithms.radix_sort`, `algorithms.radix_sort_by` |
 | Count choices before enumerating | `algorithms.choose`, `algorithms.arrangements`, `algorithms.factorial` |
 | Take a prefix of the choices | `algorithms.combinations`, `algorithms.permutations`, `algorithms.unique_permutations` |
+| Index and compare suffixes | `algorithms.suffix_array`, `algorithms.lcp_array`, `algorithms.z_array` |
+| Select a subsequence or detect a cycle | `algorithms.longest_increasing`, `algorithms.find_cycle` |
 
 ## Source files
 

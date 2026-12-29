@@ -525,15 +525,17 @@ Synchronous code supports value operations, records, enums, lists, sets, maps, s
 | Task | Available imports |
 | --- | --- |
 | Trace events and timed operations | [tracing](api/tracing.md) |
+| Convert dates and find schedule times | [calendar](api/calendar.md), [cron](api/cron.md) |
+| Read and write binary formats and checksums | [cbor](api/cbor.md), [crc](api/crc.md), [packet](api/packet.md), [tar](api/tar.md) |
 | Parse IP addresses, compare CIDR networks or convert a path segment | [url](api/url.md) (`ip`, `Ip`, `network`, `Network`, `contains_ip`, `contains_network`, `segment` and `decode_segment`) |
 | Convert UTF-16 code units, lengths and offsets | [unicode conversions](api/unicode.md#convert-utf-16-positions) |
-| Work with text and bytes | [buffer](api/buffer.md), [binary](api/binary.md), [packed](api/packed.md), [bytes](api/bytes.md), [editing](api/editing.md), [source](api/source.md), [text](api/text.md) |
-| Organize values and iterate | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [navigation](api/navigation.md), [physics](api/physics.md), [plot](api/plot.md), [atlas](api/atlas.md), [strokes](api/strokes.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md) |
+| Work with text and bytes | [buffer](api/buffer.md), [binary](api/binary.md), [packed](api/packed.md), [bytes](api/bytes.md), [editing](api/editing.md), [source](api/source.md), [text](api/text.md), [case](api/case.md), [diff](api/diff.md), [fuzzy](api/fuzzy.md), [humanize](api/humanize.md), [semver](api/semver.md) |
+| Organize values and iterate | [algorithms](api/algorithms.md), [collections](api/collections.md), [graph](api/graph.md), [grid](api/grid.md), [navigation](api/navigation.md), [physics](api/physics.md), [plot](api/plot.md), [atlas](api/atlas.md), [strokes](api/strokes.md), [history](api/history.md), [iter](api/iter.md), [ranges](api/ranges.md), [seq](api/seq.md), [sketch](api/sketch.md) |
 | Handle optional values and errors | [error](api/error.md), [option](api/option.md), [result](api/result.md) |
-| Compute and analyze | [decimal](api/decimal.md), [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [autodiff](api/autodiff.md), [neural](api/neural.md), [safetensors](api/safetensors.md), [numeric](api/numeric.md), [tensor](api/tensor.md), [vision](api/vision.md), [tokenizer](api/tokenizer.md), [transformer](api/transformer.md), [seeded random draws and noise](api/random.md#replay-any-turn), [numerical statistics](api/stats.md#measure-variation-in-a-moving-window) |
+| Compute and analyze | [decimal](api/decimal.md), [geo](api/geo.md), [math](api/math.md), [matrix](api/matrix.md), [autodiff](api/autodiff.md), [neural](api/neural.md), [safetensors](api/safetensors.md), [numeric](api/numeric.md), [tensor](api/tensor.md), [vision](api/vision.md), [tokenizer](api/tokenizer.md), [transformer](api/transformer.md), [seeded random draws and noise](api/random.md#replay-any-turn), [numerical statistics](api/stats.md#measure-variation-in-a-moving-window), [bigdecimal](api/bigdecimal.md) |
 | Convert UTF-8, UTF-16, integers, hex and Base64 | [encoding](api/encoding.md) (conversions only) |
 | Compile firmware and process sensor readings | [arduino](api/arduino.md), [firmware](api/firmware.md), [devices](api/devices.md), [sensors](api/sensors.md), [wire](api/wire.md), [modbus](api/modbus.md), [mqtt](api/mqtt.md) |
-| Inspect ELF, build UEFI images and read disks | [disk](api/disk.md), [fat](api/fat.md), [initrd](api/initrd.md), [elf](api/elf.md), [pe](api/pe.md), [uefi](api/uefi.md) |
+| Inspect ELF, build UEFI images and read disks | [disk](api/disk.md), [fat](api/fat.md), [initrd](api/initrd.md), [elf](api/elf.md), [pe](api/pe.md), [uefi](api/uefi.md), [devicetree](api/devicetree.md), [multiboot](api/multiboot.md), [psf](api/psf.md) |
 | Build forms, panels and web pages | [forms](api/forms.md), [layout](api/layout.md), [datagrid](api/datagrid.md), [ui](api/ui.md), [html](api/html.md), [webapp](api/webapp.md), [http_stream](api/http_stream.md), [multipart](api/multipart.md), [sse](api/sse.md) |
 | Generate sound and motion | [music](api/music.md), [pcm](api/pcm.md), [dsp](api/dsp.md), [resample](api/resample.md), [tween](api/tween.md) and the portable Lantern vector library |
 

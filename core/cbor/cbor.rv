@@ -1,0 +1,510 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Concise Binary Object Representation (RFC 8949). Each data item starts
+// with a byte holding a major type in its top three bits and additional
+// information in the low five bits: a value below 24, or 24 through 27 for
+// a 1-, 2-, 4- or 8-byte big-endian argument, or 31 for an indefinite
+// length. `encode` writes the preferred serialization: the shortest
+// argument, the shortest float that keeps the value and definite lengths.
+// `encode_deterministic` also sorts map keys by their encoded bytes, as in
+// the core deterministic encoding of section 4.2.1.
+use std bytes as buf;
+use std encoding;
+use std math;
+use std text as utf8;
+
+const DEPTH_LIMIT = 256;
+const MAX_INT = 18446744073709551615;
+
+// A data item. `kind` selects the meaning of the other fields: the
+// argument in `number`, a float in `real`, bytes in `data`, text in
+// `string`, array items or a tag's content in `items` and map entries in
+// `entries`. Unused fields keep their defaults so equality compares items.
+eq struct Value(private int kind, private int number, private f64 real, private bytes data,
+    private text string, private list<Value> items, private list<Entry> entries);
+
+eq struct Entry(Value key, Value value);
+
+const _UNSIGNED = 0;
+const _NEGATIVE = 1;
+const _BYTES = 2;
+const _TEXT = 3;
+const _ARRAY = 4;
+const _MAP = 5;
+const _TAG = 6;
+const _SIMPLE = 7;
+const _BOOL = 8;
+const _NULL = 9;
+const _UNDEFINED = 10;
+const _FLOAT = 11;
+
+fn _value(int kind, int number) -> Value {
+    Value(kind, number, 0.0f64, b"", "", list<Value>(), list<Entry>())
+}
+
+fn unsigned(int n) -> Value { _value(_UNSIGNED, n) }
+
+fn negative(int n) -> Value { _value(_NEGATIVE, n) }
+
+fn integer(i64 value) -> Value {
+    if value >= 0i64 { return _value(_UNSIGNED, math.magnitude(value)); }
+    _value(_NEGATIVE, math.magnitude(value) - 1)
+}
+
+fn byte_string(bytes data) -> Value {
+    let mut out = _value(_BYTES, 0);
+    out.data = data;
+    out
+}
+
+fn text_string(text value) -> Value {
+    let mut out = _value(_TEXT, 0);
+    out.string = value;
+    out
+}
+
+fn list_of(list<Value> items) -> Value {
+    let mut out = _value(_ARRAY, 0);
+    out.items = items;
+    out
+}
+
+fn map_of(list<Entry> entries) -> Value {
+    let mut out = _value(_MAP, 0);
+    out.entries = entries;
+    out
+}
+
+fn tag(int number, Value content) -> Value {
+    let mut out = _value(_TAG, number);
+    out.items = [content];
+    out
+}
+
+fn simple(int n) -> Value { _value(_SIMPLE, n) }
+
+fn boolean(bool flag) -> Value { _value(_BOOL, if flag { 1 } else { 0 }) }
+
+fn null() -> Value { _value(_NULL, 0) }
+
+fn undefined() -> Value { _value(_UNDEFINED, 0) }
+
+fn float(f64 x) -> Value {
+    let mut out = _value(_FLOAT, 0);
+    out.real = x;
+    out
+}
+
+fn kind(Value value) -> text {
+    ["unsigned", "negative", "bytes", "text", "array", "map", "tag", "simple", "bool", "null", "undefined", "float"][value.kind]
+}
+
+fn as_unsigned(Value value) -> option<int> { if value.kind == _UNSIGNED { some(value.number) } else { none() } }
+
+fn as_negative(Value value) -> option<int> { if value.kind == _NEGATIVE { some(value.number) } else { none() } }
+
+fn as_bytes(Value value) -> option<bytes> { if value.kind == _BYTES { some(value.data) } else { none() } }
+
+fn as_text(Value value) -> option<text> { if value.kind == _TEXT { some(value.string) } else { none() } }
+
+fn as_bool(Value value) -> option<bool> { if value.kind == _BOOL { some(value.number == 1) } else { none() } }
+
+fn as_float(Value value) -> option<f64> { if value.kind == _FLOAT { some(value.real) } else { none() } }
+
+fn as_simple(Value value) -> option<int> { if value.kind == _SIMPLE { some(value.number) } else { none() } }
+
+fn items(Value value) -> list<Value> { if value.kind == _ARRAY { value.items } else { list<Value>() } }
+
+fn entries(Value value) -> list<Entry> { value.entries }
+
+fn tag_number(Value value) -> option<int> { if value.kind == _TAG { some(value.number) } else { none() } }
+
+fn untag(Value value) -> option<Value> { if value.kind == _TAG { some(value.items[0]) } else { none() } }
+
+fn _octets(list<int> values) -> bytes { option_unwrap_or(buf.from_octets(values), b"") }
+
+fn _head(int major, int value) -> bytes {
+    let top = major << 5;
+    if value < 24 { return _octets([top | value]); }
+    let mut width = 8;
+    let mut code = 27;
+    if value < 0x100 { width = 1; code = 24; }
+    else if value < 0x10000 { width = 2; code = 25; }
+    else if value < 0x100000000 { width = 4; code = 26; }
+    let mut out = [top | code];
+    for i in 0..width { push(out, (value >> (8 * (width - 1 - i))) & 0xff); }
+    _octets(out)
+}
+
+fn _uint(int value, int width) -> bytes {
+    _octets([for i in 0..width { (value >> (8 * (width - 1 - i))) & 0xff }])
+}
+
+// The shortest of binary16, binary32 and binary64 that holds the value
+// exactly. A NaN keeps its sign and payload when the dropped bits are zero.
+fn _float(f64 x) -> bytes {
+    let bits = math.bits64(x);
+    let sign = bits >> 63;
+    let e = (bits >> 52) & 0x7ff;
+    let m = bits & 0xfffffffffffff;
+    if e == 0x7ff {
+        if (m & 0x3ffffffffff) == 0 { return buf.concat(hex"f9", _uint((sign << 15) | 0x7c00 | (m >> 42), 2)); }
+        if (m & 0x1fffffff) == 0 { return buf.concat(hex"fa", _uint((sign << 31) | 0x7f800000 | (m >> 29), 4)); }
+        return buf.concat(hex"fb", _uint(bits, 8));
+    }
+    if e == 0 && m == 0 { return buf.concat(hex"f9", _uint(sign << 15, 2)); }
+    if e >= 1009 && e <= 1038 && (m & 0x3ffffffffff) == 0 {
+        return buf.concat(hex"f9", _uint((sign << 15) | ((e - 1008) << 10) | (m >> 42), 2));
+    }
+    if e >= 999 && e <= 1008 {
+        let full = (1 << 52) | m;
+        let shift = 1051 - e;
+        if (full & ((1 << shift) - 1)) == 0 { return buf.concat(hex"f9", _uint((sign << 15) | (full >> shift), 2)); }
+    }
+    if e >= 897 && e <= 1150 && (m & 0x1fffffff) == 0 {
+        return buf.concat(hex"fa", _uint((sign << 31) | ((e - 896) << 23) | (m >> 29), 4));
+    }
+    if e >= 874 && e <= 896 {
+        let full = (1 << 52) | m;
+        let shift = 926 - e;
+        if (full & ((1 << shift) - 1)) == 0 { return buf.concat(hex"fa", _uint((sign << 31) | (full >> shift), 4)); }
+    }
+    buf.concat(hex"fb", _uint(bits, 8))
+}
+
+fn _encode(Value value, bool sorted, int depth) -> result<bytes> {
+    if depth > DEPTH_LIMIT { return err(f"CBOR nesting is deeper than {DEPTH_LIMIT} levels"); }
+    let k = value.kind;
+    if k == _UNSIGNED || k == _NEGATIVE { return ok(_head(k, value.number)); }
+    if k == _BYTES { return ok(buf.concat(_head(2, buf.len(value.data)), value.data)); }
+    if k == _TEXT {
+        let data = encoding.bytes(value.string);
+        return ok(buf.concat(_head(3, buf.len(data)), data));
+    }
+    if k == _ARRAY {
+        let mut parts = [_head(4, list_len(value.items))];
+        for item in value.items { push(parts, _encode(item, sorted, depth + 1)?); }
+        return ok(buf.join(parts, b""));
+    }
+    if k == _MAP {
+        let mut pairs = list<(text, bytes, bytes)>();
+        for entry in value.entries {
+            let key = _encode(entry.key, sorted, depth + 1)?;
+            push(pairs, (encoding.hex(key), key, _encode(entry.value, sorted, depth + 1)?));
+        }
+        if sorted {
+            pairs = sorted_by(pairs, |pair| pair.0);
+            for i in 1..list_len(pairs) {
+                if pairs[i].0 == pairs[i - 1].0 { return err("duplicate map key"); }
+            }
+        }
+        let mut parts = [_head(5, list_len(pairs))];
+        for pair in pairs {
+            push(parts, pair.1);
+            push(parts, pair.2);
+        }
+        return ok(buf.join(parts, b""));
+    }
+    if k == _TAG { return ok(buf.concat(_head(6, value.number), _encode(value.items[0], sorted, depth + 1)?)); }
+    if k == _SIMPLE {
+        let n = value.number;
+        if n >= 20 && n <= 31 { return err(f"simple value {n} is reserved or has its own constructor"); }
+        if n > 255 { return err("simple values are 0 through 255"); }
+        return ok(_head(7, n));
+    }
+    if k == _BOOL { return ok(_octets([0xf4 + value.number])); }
+    if k == _NULL { return ok(hex"f6"); }
+    if k == _UNDEFINED { return ok(hex"f7"); }
+    ok(_float(value.real))
+}
+
+fn encode(Value value) -> result<bytes> { _encode(value, false, 0) }
+
+fn encode_deterministic(Value value) -> result<bytes> { _encode(value, true, 0) }
+
+fn _read(bytes data, int at, int width) -> int {
+    let mut value = 0;
+    for i in 0..width { value = (value << 8) | data[at + i]; }
+    value
+}
+
+fn _half(int h) -> f64 {
+    let sign = (h >> 15) << 63;
+    let e = (h >> 10) & 0x1f;
+    let m = h & 0x3ff;
+    if e == 0x1f { return math.from_bits64(sign | (0x7ff << 52) | (m << 42)); }
+    if e != 0 { return math.from_bits64(sign | ((e + 1008) << 52) | (m << 42)); }
+    if m == 0 { return math.from_bits64(sign); }
+    // A subnormal m * 2^-24 becomes normal: shift its top bit into the hidden bit.
+    let mut top = 9;
+    while (m >> top) == 0 { top -= 1; }
+    math.from_bits64(sign | ((999 + top) << 52) | ((m << (52 - top)) & 0xfffffffffffff))
+}
+
+fn _single(int s) -> f64 {
+    let sign = (s >> 31) << 63;
+    let e = (s >> 23) & 0xff;
+    let m = s & 0x7fffff;
+    if e == 0xff { return math.from_bits64(sign | (0x7ff << 52) | (m << 29)); }
+    if e != 0 { return math.from_bits64(sign | ((e + 896) << 52) | (m << 29)); }
+    if m == 0 { return math.from_bits64(sign); }
+    let mut top = 22;
+    while (m >> top) == 0 { top -= 1; }
+    math.from_bits64(sign | ((874 + top) << 52) | ((m << (52 - top)) & 0xfffffffffffff))
+}
+
+// The argument of the head at `at`: (major type, value, next offset, indefinite).
+fn _argument(bytes data, int at) -> result<(int, int, int, bool)> {
+    let size = buf.len(data);
+    if at >= size { return err("CBOR data ends inside an item"); }
+    let first = data[at];
+    let major = first >> 5;
+    let info = first & 0x1f;
+    if info < 24 { return ok((major, info, at + 1, false)); }
+    if info == 31 { return ok((major, 0, at + 1, true)); }
+    if info > 27 { return err(f"reserved additional information {info} at byte {at}"); }
+    let width = 1 << (info - 24);
+    if size - at - 1 < width { return err("CBOR data ends inside an item head"); }
+    ok((major, _read(data, at + 1, width), at + 1 + width, false))
+}
+
+fn _string(bytes data, int length, int at) -> result<(bytes, int)> {
+    if length > buf.len(data) - at { return err("CBOR string is longer than the data"); }
+    ok((data[at..at + length], at + length))
+}
+
+fn _chunks(bytes data, int major, mut int at) -> result<(bytes, int)> {
+    let mut parts = list<bytes>();
+    loop {
+        if at >= buf.len(data) { return err("indefinite-length string has no break"); }
+        if data[at] == 0xff { return ok((buf.join(parts, b""), at + 1)); }
+        let (kind, length, next, open) = _argument(data, at)?;
+        if kind != major || open { return err("indefinite-length string chunk has the wrong type"); }
+        let (part, after) = _string(data, length, next)?;
+        if major == 3 && is_err(encoding.text(part)) { return err("text string chunk is not UTF-8"); }
+        push(parts, part);
+        at = after;
+    }
+}
+
+fn _item(bytes data, int at, int depth) -> result<(Value, int)> {
+    if depth > DEPTH_LIMIT { return err(f"CBOR nesting is deeper than {DEPTH_LIMIT} levels"); }
+    let (major, value, next, open) = _argument(data, at)?;
+    let remaining = buf.len(data) - next;
+    if open && (major < 2 || major == 6) { return err(f"major type {major} cannot have an indefinite length"); }
+    match major {
+        0 { ok((unsigned(value), next)) }
+        1 { ok((negative(value), next)) }
+        2 | 3 {
+            let (raw, after) = if open { _chunks(data, major, next)? } else { _string(data, value, next)? };
+            if major == 2 { return ok((byte_string(raw), after)); }
+            let ok(s) = encoding.text(raw) else { return err("text string is not UTF-8"); };
+            ok((text_string(s), after))
+        }
+        4 {
+            if !open && value > remaining { return err("CBOR array is longer than the data"); }
+            let mut items = list<Value>();
+            let mut pos = next;
+            loop {
+                if open {
+                    if pos >= buf.len(data) { return err("indefinite-length array has no break"); }
+                    if data[pos] == 0xff { pos += 1; break; }
+                } else if list_len(items) == value { break; }
+                let (item, after) = _item(data, pos, depth + 1)?;
+                push(items, item);
+                pos = after;
+            }
+            ok((list_of(items), pos))
+        }
+        5 {
+            if !open && value > remaining / 2 { return err("CBOR map is longer than the data"); }
+            let mut entries = list<Entry>();
+            let mut pos = next;
+            loop {
+                if open {
+                    if pos >= buf.len(data) { return err("indefinite-length map has no break"); }
+                    if data[pos] == 0xff { pos += 1; break; }
+                } else if list_len(entries) == value { break; }
+                let (key, middle) = _item(data, pos, depth + 1)?;
+                if open && middle < buf.len(data) && data[middle] == 0xff { return err("map key has no value"); }
+                let (item, after) = _item(data, middle, depth + 1)?;
+                push(entries, Entry(key, item));
+                pos = after;
+            }
+            ok((map_of(entries), pos))
+        }
+        6 {
+            let (content, after) = _item(data, next, depth + 1)?;
+            ok((tag(value, content), after))
+        }
+        _ {
+            let info = data[at] & 0x1f;
+            if open { return err(f"unexpected break at byte {at}"); }
+            if info < 20 { return ok((simple(info), next)); }
+            if info == 20 || info == 21 { return ok((boolean(info == 21), next)); }
+            if info == 22 { return ok((null(), next)); }
+            if info == 23 { return ok((undefined(), next)); }
+            if info == 24 {
+                if value < 32 { return err(f"simple value {value} must use the one-byte form"); }
+                return ok((simple(value), next));
+            }
+            if info == 25 { return ok((float(_half(value)), next)); }
+            if info == 26 { return ok((float(_single(value)), next)); }
+            ok((float(math.from_bits64(value)), next))
+        }
+    }
+}
+
+fn decode(bytes data) -> result<Value> {
+    let (value, end) = _item(data, 0, 0)?;
+    let extra = buf.len(data) - end;
+    if extra == 1 { return err("1 byte follows the CBOR item"); }
+    if extra > 1 { return err(f"{extra} bytes follow the CBOR item"); }
+    ok(value)
+}
+
+fn decode_sequence(bytes data) -> result<list<Value>> {
+    let mut out = list<Value>();
+    let mut at = 0;
+    while at < buf.len(data) {
+        let (value, end) = _item(data, at, 0)?;
+        push(out, value);
+        at = end;
+    }
+    ok(out)
+}
+
+fn is_deterministic(bytes data) -> bool {
+    let ok(value) = decode(data) else { return false; };
+    let ok(again) = encode_deterministic(value) else { return false; };
+    again == data
+}
+
+fn as_i64(Value value) -> option<i64> {
+    let some(n) = to_i64(value.number) else { return none(); };
+    if value.kind == _UNSIGNED { return some(n); }
+    if value.kind == _NEGATIVE { return some(-1i64 - n); }
+    none()
+}
+
+fn lookup(Value map, Value key) -> option<Value> {
+    for entry in map.entries {
+        if entry.key == key { return some(entry.value); }
+    }
+    none()
+}
+
+fn field(Value map, text key) -> option<Value> { lookup(map, text_string(key)) }
+
+fn _hex4(int value) -> text {
+    let digits = "0123456789abcdef";
+    let mut out = "";
+    for i in 0..4 {
+        let d = (value >> (4 * (3 - i))) & 0xf;
+        text_push_codepoint(out, text_byte_at(digits, d));
+    }
+    out
+}
+
+// JSON escapes with ASCII output, as in the examples of RFC 8949.
+fn _quote(text value) -> text {
+    let mut out = "\"";
+    for c in utf8.codepoints(value) {
+        if c == 0x22 { out += "\\\""; }
+        else if c == 0x5c { out += "\\\\"; }
+        else if c == 0x08 { out += "\\b"; }
+        else if c == 0x0c { out += "\\f"; }
+        else if c == 0x0a { out += "\\n"; }
+        else if c == 0x0d { out += "\\r"; }
+        else if c == 0x09 { out += "\\t"; }
+        else if c < 0x20 || (c >= 0x7f && c < 0x10000) { out += "\\u" + _hex4(c); }
+        else if c >= 0x10000 {
+            let v = c - 0x10000;
+            out += "\\u" + _hex4(0xd800 + (v >> 10)) + "\\u" + _hex4(0xdc00 + (v & 0x3ff));
+        } else { text_push_codepoint(out, c); }
+    }
+    out + "\""
+}
+
+fn _zeros(int count) -> text {
+    let mut out = "";
+    for _ in 0..count { out += "0"; }
+    out
+}
+
+// Shortest round-trip digits in the layout of ECMAScript's
+// Number.prototype.toString, with ".0" added to integral mantissas.
+fn _real(f64 x) -> text {
+    let bits = math.bits64(x);
+    let negative = (bits >> 63) == 1;
+    let e = (bits >> 52) & 0x7ff;
+    if e == 0x7ff {
+        if (bits & 0xfffffffffffff) != 0 { return "NaN"; }
+        return if negative { "-Infinity" } else { "Infinity" };
+    }
+    let sign = if negative { "-" } else { "" };
+    if (bits & 0x7fffffffffffffff) == 0 { return sign + "0.0"; }
+    // Read RustV's shortest form: digits, an optional point and exponent.
+    let shown = f"{x}";
+    let mut digits = list<int>();
+    let mut point = 1000;
+    let mut seen_point = false;
+    let mut exponent = 0;
+    let mut exponent_negative = false;
+    let mut in_exponent = false;
+    for c in utf8.codepoints(shown) {
+        if in_exponent {
+            if c == 45 { exponent_negative = true; } else if c >= 48 && c <= 57 { exponent = exponent * 10 + c - 48; }
+        } else if c == 46 { seen_point = true; }
+        else if c == 101 || c == 69 { in_exponent = true; }
+        else if c >= 48 && c <= 57 {
+            push(digits, c);
+            if !seen_point { point += 1; }
+        }
+    }
+    point = if exponent_negative { point - exponent } else { point + exponent };
+    let mut first = 0;
+    while first < list_len(digits) && digits[first] == 48 { first += 1; point -= 1; }
+    let mut last = list_len(digits);
+    while last > first && digits[last - 1] == 48 { last -= 1; }
+    let mut s = "";
+    for i in first..last { text_push_codepoint(s, digits[i]); }
+    let k = last - first;
+    if point >= 1000 + k && point <= 1021 { return sign + s + _zeros(point - 1000 - k) + ".0"; }
+    if point > 1000 && point <= 1021 {
+        let mut out = sign;
+        for i in first..last {
+            if i - first == point - 1000 { out += "."; }
+            text_push_codepoint(out, digits[i]);
+        }
+        return out;
+    }
+    if point > 994 && point <= 1000 { return sign + "0." + _zeros(1000 - point) + s; }
+    let mut out = sign;
+    text_push_codepoint(out, digits[first]);
+    out += ".";
+    if k == 1 { out += "0"; } else {
+        for i in first + 1..last { text_push_codepoint(out, digits[i]); }
+    }
+    if point >= 1001 { out + "e+" + int_text(point - 1001) } else { out + "e-" + int_text(1001 - point) }
+}
+
+fn _diagnostic(Value value) -> text {
+    let k = value.kind;
+    let n = value.number;
+    if k == _UNSIGNED { return int_text(n); }
+    if k == _NEGATIVE { return if n == MAX_INT { "-18446744073709551616" } else { "-" + int_text(n + 1) }; }
+    if k == _BYTES { return "h'" + encoding.hex(value.data) + "'"; }
+    if k == _TEXT { return _quote(value.string); }
+    if k == _ARRAY { return "[" + text_join([for item in value.items { _diagnostic(item) }], ", ") + "]"; }
+    if k == _MAP {
+        return "{" + text_join([for entry in value.entries { _diagnostic(entry.key) + ": " + _diagnostic(entry.value) }], ", ") + "}";
+    }
+    if k == _TAG { return int_text(n) + "(" + _diagnostic(value.items[0]) + ")"; }
+    if k == _SIMPLE { return f"simple({n})"; }
+    if k == _BOOL { return if n == 1 { "true" } else { "false" }; }
+    if k == _NULL { return "null"; }
+    if k == _UNDEFINED { return "undefined"; }
+    _real(value.real)
+}
+
+fn diagnostic(Value value) -> text { _diagnostic(value) }

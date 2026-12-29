@@ -977,7 +977,7 @@ clock. For large intervals, compare `_wait_remaining` against known
 elapsed times, including a backward clock change. `stdlib.test` expects a real scheduler.
 
 Run `python3 tools/contracts.py stdlib.clock_read stdlib.time stdlib.time_zones stdlib.http_retry stdlib.http_listener --stage 2 --seed 1228137 --cases 512 --sdk-coverage --timeout 1200`.
-Link `calendar.rv` and `utc.rv` in `stdlib.time` for pre-epoch
+Link `civil_calendar.rv` and `utc.rv` in `stdlib.time` for pre-epoch
 durations. Keep that suite in the HTTP date batch so the counters for
 each helper have one owner. The public parser returns unsigned Unix
 milliseconds. A local date in 1969 may map to a valid instant after
@@ -1535,7 +1535,11 @@ truncated height of 10 can still exceed the box before rounding. In
 `core/layout/layout.rv`, use the height when the computed height ties the limit.
 
 Run `python3 tools/contracts.py stdlib.tween --seed 4484465 --cases 65536`
-for constant lines, polynomial references, keyframe boundaries and motion.
+for constant lines, polynomial references, keyframe boundaries, motion
+and easing curves. Transcendental easing functions evaluate in binary64
+and narrow once for consistency with the browser worker. Run
+`python3 tools/build_docs.py` and `node tests/browser/docs_api.cjs`
+after changing an example or the worker.
 Replay input `0` includes the maximum finite extrapolation in either
 direction. At that scale even binary64 rounds `1 - t` to `-t`, so
 `core/tween/tween.rv` returns the common finite endpoint directly.
@@ -2364,7 +2368,7 @@ program so repeated builds cannot duplicate counts. In `tools/contracts.py`,
 `companion_groups` connects all suites sharing a file in `COMPANIONS`.
 Compute this across the inventory before filtering. For example, the
 library archive suite connects the digest and ZIP layout tests.
-The Git reflog date reader shares `calendar` with HTTP and time. Keep
+The Git reflog date reader shares `civil_calendar` with HTTP and time. Keep
 private function names unique across linked source files. `python3
 tests/contract_runner.py` checks these fragments before a full run.
 Reproduce with `python3 tools/contracts.py stdlib.git stdlib.http_listener stdlib.http_retry stdlib.time --stage 2`.

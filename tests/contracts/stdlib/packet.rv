@@ -1,0 +1,472 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std packet;
+use std bytes;
+use std encoding;
+use std test;
+
+fn ip(text value) -> bytes { option_unwrap_or(packet.address(value), b"") }
+
+fn m(text value) -> bytes { option_unwrap_or(packet.mac(value), b"") }
+
+fn h(text value) -> bytes {
+    let ok(data) = encoding.unhex(value) else { return b""; };
+    data
+}
+
+fn fill(int octet, int count) -> bytes { option_unwrap_or(bytes.from_octets([for _ in 0..count { octet }]), b"") }
+
+fn counting(int count, int modulus) -> bytes { option_unwrap_or(bytes.from_octets([for i in 0..count { i % modulus }]), b"") }
+
+fn flip(bytes data, int at, int bit) -> bytes {
+    let changed = option_unwrap_or(bytes.from_octets([data[at] ^ (1 << bit)]), b"");
+    bytes.join([data[0..at], changed, data[at + 1..bytes.len(data)]], b"")
+}
+
+fn test_packet_checksum() -> result<unit> {
+    // RFC 1071 section 3: the sum of these words folds to 0xddf2.
+    test.equal(packet.checksum(hex"0001f203f4f5f6f7"), 0x220d);
+    test.equal(packet.checksum(hex"0001f203f4f5f6f7220d"), 0);
+    test.equal(packet.checksum(hex""), 0xffff);
+    // An odd final byte is padded on the right.
+    test.equal(packet.checksum(hex"01"), 0xfeff);
+    trials(|n| {
+        let word = n % 65536;
+        let data = option_ok_or(bytes.from_octets([word >> 8, word & 255]), "word")?;
+        test.equal(packet.checksum(data), 65535 - word);
+        ok(())
+    })
+}
+
+fn test_packet_addresses() -> result<unit> {
+    let mac = m("02:00:5E:10:00:0a");
+    test.equal(mac, hex"02005e10000a");
+    test.equal(packet.mac_text(mac), "02:00:5e:10:00:0a");
+    test.equal(packet.mac("02-00-5e-10-00-0a"), some(mac));
+    for bad in ["02:00:5e:10:00", "02:00:5e:10:00:0g", "2:00:5e:10:00:0a", "02:00:5e:10:00:0a:01"] {
+        test.expect(is_none(packet.mac(bad)), bad);
+    }
+    test.equal(packet.address("192.0.2.7"), some(hex"c0000207"));
+    test.equal(packet.address_text(hex"c0000207"), "192.0.2.7");
+    test.equal(packet.address_text(ip("2001:DB8:0:0:1:0:0:1")), "2001:db8::1:0:0:1");
+    test.equal(packet.address_text(ip("fe80::1")), "fe80::1");
+    test.expect(is_none(packet.address("300.1.1.1")), "octet range");
+    trials(|n| {
+        let network = sample_bytes(n, if n % 2 == 0 { 4 } else { 16 });
+        let hardware = sample_bytes(n, 6);
+        test.equal(packet.address(packet.address_text(network)), some(network));
+        test.equal(packet.mac(packet.mac_text(hardware)), some(hardware));
+        ok(())
+    })
+}
+
+fn test_packet_ipv4_header() -> result<unit> {
+    // The header from the Wikipedia IPv4 checksum example.
+    let payload = counting(95, 256);
+    let built = packet.ipv4_packet(packet.make_ipv4(17, ip("192.168.0.1"), ip("192.168.0.199"), payload))?;
+    test.equal(encoding.hex(built[0..20]), "45000073000040004011b861c0a80001c0a800c7");
+    let back = packet.ipv4(built)?;
+    test.equal(back, packet.make_ipv4(17, ip("192.168.0.1"), ip("192.168.0.199"), payload));
+    // Ethernet padding after the total length is ignored.
+    test.equal(packet.ipv4(bytes.concat(built, fill(0, 3)))?, back);
+    test.equal(packet.ipv4(flip(built, 11, 0)), err("IPv4 header checksum does not match"));
+    test.equal(packet.ipv4(built[0..60]), err("IPv4 total length 115 is longer than the 60 bytes received"));
+    test.expect(is_err(packet.ipv4(hex"4500")), "short header");
+    let mut options = back;
+    options.options = hex"94040000";
+    options.ttl = 1;
+    options.dscp = 46;
+    options.ecn = 1;
+    let routed = packet.ipv4_packet(options)?;
+    test.equal(routed[0], 0x46);
+    test.equal(routed[1], 0xb9);
+    test.equal(packet.ipv4(routed)?, options);
+    options.options = hex"940400";
+    test.expect(is_err(packet.ipv4_packet(options)), "unpadded options");
+    trials(|n| {
+        let octets = sample_bytes(n, n % 32);
+        let original = packet.make_ipv4(17, ip("192.0.2.1"), ip("192.0.2.2"), octets);
+        test.equal(packet.ipv4(packet.ipv4_packet(original)?)?, original);
+        ok(())
+    })
+}
+
+fn test_packet_ethernet_and_arp() -> result<unit> {
+    let me = m("02:00:00:00:00:02");
+    let all = m("ff:ff:ff:ff:ff:ff");
+    let request = packet.Arp(1, me, ip("10.9.0.2"), hex"000000000000", ip("10.9.0.1"));
+    let body = packet.arp_packet(request)?;
+    test.equal(encoding.hex(body), "00010800060400010200000000020a0900020000000000000a090001");
+    let frame = packet.ethernet_frame(packet.Ethernet(all, me, none(), 0x0806, body))?;
+    test.equal(bytes.len(frame), 60);
+    let outer = packet.ethernet(frame)?;
+    test.equal(outer.ethertype, 0x0806);
+    test.equal(outer.vlan, none());
+    test.equal(packet.arp(outer.payload)?, request);
+    test.equal(packet.summary(frame), "ARP, Request who-has 10.9.0.1 tell 10.9.0.2, length 46");
+    let tagged = packet.ethernet_frame(packet.Ethernet(all, me, some(0x6005), 0x0806, body))?;
+    test.equal(encoding.hex(tagged[12..18]), "810060050806");
+    test.equal(packet.ethernet(tagged)?.vlan, some(0x6005));
+    test.equal(packet.summary(tagged), "vlan 5, ARP, Request who-has 10.9.0.1 tell 10.9.0.2, length 42");
+    test.expect(is_err(packet.ethernet(hex"ffffffffffff0200000000020040")), "802.3 length");
+    test.expect(is_err(packet.ethernet_frame(packet.Ethernet(all, me, none(), 0x8100, body))), "raw 802.1Q");
+    test.expect(is_err(packet.arp(hex"0001080006040001")), "short ARP");
+    test.expect(is_err(packet.arp_packet(packet.Arp(1, me, ip("::1"), me, ip("10.9.0.1")))), "IPv6 in ARP");
+    trials(|n| {
+        let host = "192.0.2." + int_text(1 + n % 253);
+        let id = m("02:00:00:00:00:01");
+        let item = packet.Arp(1, id, ip("192.0.2.254"), hex"000000000000", ip(host));
+        let record = packet.Ethernet(all, id, none(), 0x0806, packet.arp_packet(item)?);
+        let encoded = packet.ethernet_frame(record)?;
+        test.equal(packet.arp(packet.ethernet(encoded)?.payload)?, item);
+        test.equal(packet.summary(encoded), "ARP, Request who-has " + host + " tell 192.0.2.254, length 46");
+        ok(())
+    })
+}
+
+fn test_packet_udp_tcp_icmp() -> result<unit> {
+    let a = ip("10.9.0.2");
+    let b = ip("10.9.0.1");
+    let data = packet.udp_datagram(packet.Udp(40000, 7, b"hello"), a, b)?;
+    test.equal(bytes.len(data), 13);
+    test.equal(packet.udp(data, a, b)?, packet.Udp(40000, 7, b"hello"));
+    test.equal(packet.udp(data, a, ip("10.9.0.3")), err("UDP checksum does not match"));
+    // A zero checksum means none over IPv4 and is invalid over IPv6.
+    let unchecked = bytes.concat(bytes.concat(data[0..6], hex"0000"), data[8..13]);
+    test.equal(packet.udp(unchecked, b, a)?, packet.Udp(40000, 7, b"hello"));
+    let six_a = ip("fd00::2");
+    let six_b = ip("fd00::1");
+    test.equal(packet.udp(unchecked, six_a, six_b), err("UDP over IPv6 requires a checksum"));
+    test.expect(is_err(packet.udp(data, a, six_b)), "mixed families");
+    let frame = packet.ethernet_frame(packet.Ethernet(m("02:00:00:00:00:01"), m("02:00:00:00:00:02"), none(), 0x0800,
+        packet.ipv4_packet(packet.make_ipv4(17, a, b, data))?))?;
+    test.equal(packet.summary(frame), "IP 10.9.0.2.40000 > 10.9.0.1.7: UDP, length 5");
+
+    let syn_options = hex"020405b40402080a0001e2400000000001030307";
+    let parsed = packet.tcp_options(syn_options)?;
+    test.equal(parsed, [packet.TcpOption(2, hex"05b4"), packet.TcpOption(4, hex""),
+        packet.TcpOption(8, hex"0001e24000000000"), packet.TcpOption(1, hex""), packet.TcpOption(3, hex"07")]);
+    test.equal(packet.tcp_option_bytes(parsed)?, syn_options);
+    test.equal(packet.tcp_option_bytes([packet.TcpOption(2, hex"05b4"), packet.TcpOption(1, hex"")])?, hex"020405b401000000");
+    test.expect(is_err(packet.tcp_options(hex"0205")), "short option");
+    let mut syn = packet.make_tcp(40000, 80, 1000, 0, 2, b"");
+    syn.options = syn_options;
+    let segment = packet.tcp_segment(syn, a, b)?;
+    test.equal(segment[12], 0xa0);
+    test.equal(packet.tcp(segment, a, b)?, syn);
+    let reply = packet.tcp_segment(packet.make_tcp(80, 40000, 7, 1001, 0x18, b"ok"), b, a)?;
+    let wrapped = packet.ipv4_packet(packet.make_ipv4(6, b, a, reply))?;
+    let line = packet.summary(packet.ethernet_frame(packet.Ethernet(hex"020000000002", hex"020000000001", none(), 0x0800, wrapped))?);
+    test.equal(line, "IP 10.9.0.1.80 > 10.9.0.2.40000: Flags [P.], seq 7:9, ack 1001, win 65535, length 2");
+    test.equal(packet.tcp(segment, a, ip("10.9.0.3")), err("TCP checksum does not match"));
+
+    let ping = packet.Icmp(8, 0, (0x1234 << 16) | 1, b"abcdefgh");
+    let message = packet.icmp_message(ping)?;
+    test.equal(packet.checksum(message), 0);
+    test.equal(packet.icmp(message)?, ping);
+    let six = packet.icmpv6_message(packet.Icmp(128, 0, 0x00010002, b"x"), six_a, six_b)?;
+    test.equal(packet.icmpv6(six, six_a, six_b)?, packet.Icmp(128, 0, 0x00010002, b"x"));
+    test.equal(packet.icmpv6(six, six_a, ip("fd00::3")), err("ICMPv6 checksum does not match"));
+    let wrapped6 = packet.ipv6_packet(packet.make_ipv6(58, six_a, six_b, six))?;
+    let line6 = packet.summary(packet.ethernet_frame(packet.Ethernet(hex"333300000001", hex"020000000002", none(), 0x86dd, wrapped6))?);
+    test.equal(line6, "IP6 fd00::2 > fd00::1: ICMP6, echo request, id 1, seq 2, length 9");
+    trials(|n| {
+        let payload = sample_bytes(n, n % 40);
+        let local = ip("192.0.2.1");
+        let peer = ip("192.0.2.2");
+        let record = packet.Udp(1, 2, payload);
+        let octets = packet.udp_datagram(record, local, peer)?;
+        test.equal(packet.udp(octets, local, peer)?, record);
+        let v4 = packet.ipv4_packet(packet.make_ipv4(17, local, peer, octets))?;
+        test.equal(packet.checksum(v4[..20]), 0);
+        let encoded = packet.ethernet_frame(packet.Ethernet(m("02:00:00:00:00:02"),
+            m("02:00:00:00:00:01"), none(), 0x0800, v4))?;
+        test.expect(text_contains(packet.summary(encoded), "UDP, length " + int_text(bytes.len(payload))), "summary length");
+        let flags = packet.make_tcp(1, 2, n % 65536, 0, 0, payload);
+        test.equal(packet.tcp(packet.tcp_segment(flags, local, peer)?, local, peer)?, flags);
+        let options = [packet.TcpOption(2, sample_bytes(n, 2))];
+        test.equal(packet.tcp_options(packet.tcp_option_bytes(options)?)?, options);
+        let info = packet.Icmp(0, 0, 1, payload);
+        test.equal(packet.icmp(packet.icmp_message(info)?)?, info);
+        let v6data = packet.icmpv6_message(info, six_a, six_b)?;
+        test.equal(packet.icmpv6(v6data, six_a, six_b)?, info);
+        let v6 = packet.make_ipv6(58, six_a, six_b, v6data);
+        test.equal(packet.ipv6(packet.ipv6_packet(v6)?)?, v6);
+        ok(())
+    })
+}
+
+fn test_packet_ipv6_header() -> result<unit> {
+    let header = packet.Ipv6(0xb8, 0x12345, 17, 255, ip("2001:db8::1"), ip("2001:db8::2"), b"abc");
+    let built = packet.ipv6_packet(header)?;
+    test.equal(encoding.hex(built[0..8]), "6b812345000311ff");
+    test.equal(packet.ipv6(built)?, header);
+    test.equal(packet.ipv6(built[0..42]), err("IPv6 payload length 3 is longer than the 2 bytes received"));
+    let mut wide = header;
+    wide.flow_label = 0x100000;
+    test.equal(packet.ipv6_packet(wide), err("flow_label must fit in 20 bits"));
+    trials(|n| {
+        let item = packet.Ipv6(n % 256, n % 0x100000, 17, 64, ip("2001:db8::1"), ip("2001:db8::2"), sample_bytes(n, n % 24));
+        test.equal(packet.ipv6(packet.ipv6_packet(item)?)?, item);
+        ok(())
+    })
+}
+
+fn test_packet_fragments() -> result<unit> {
+    let payload = counting(3000, 251);
+    let mut whole = packet.make_ipv4(17, ip("10.9.0.2"), ip("10.9.0.1"), payload);
+    whole.identification = 77;
+    test.equal(packet.fragment(whole, 1500), err("the packet is longer than the 1500-byte MTU and must not be fragmented"));
+    whole.dont_fragment = false;
+    let pieces = packet.fragment(whole, 1500)?;
+    test.equal([for piece in pieces { (piece.fragment_offset, bytes.len(piece.payload), piece.more_fragments) }],
+        [(0, 1480, true), (1480, 1480, true), (2960, 40, false)]);
+    test.equal(packet.reassemble([pieces[2], pieces[0], pieces[1], pieces[0]])?, whole);
+    test.equal(packet.reassemble([pieces[0], pieces[2]]), err("the fragment at byte 1480 is missing"));
+    test.equal(packet.reassemble([pieces[0], pieces[1]]), err("the last fragment is missing"));
+    let mut shifted = pieces[1];
+    shifted.fragment_offset = 1472;
+    test.equal(packet.reassemble([pieces[0], shifted, pieces[2]]), err("the fragments overlap"));
+    let mut stranger = pieces[2];
+    stranger.identification = 78;
+    test.equal(packet.reassemble([pieces[0], pieces[1], stranger]), err("the fragments belong to different datagrams"));
+    // Only options with the copy flag repeat after the first fragment.
+    whole.options = hex"07070400000000008304000100";
+    test.expect(is_err(packet.fragment(whole, 1500)), "unpadded options");
+    whole.options = hex"0703048304000100";
+    let optioned = packet.fragment(whole, 1500)?;
+    test.equal(optioned[0].options, whole.options);
+    test.equal(optioned[1].options, hex"83040001");
+    test.equal(packet.reassemble(optioned)?, whole);
+    test.expect(is_err(packet.fragment(whole, 67)), "MTU floor");
+    test.equal(packet.fragment(whole, 3100)?, [whole]);
+    trials(|n| {
+        let mut datum = packet.make_ipv4(17, ip("192.0.2.1"), ip("192.0.2.2"), sample_bytes(n, 49 + n % 80));
+        test.expect(is_err(packet.fragment(datum, 68)), "fragmentation disabled");
+        datum.dont_fragment = false;
+        let parts = packet.fragment(datum, 68)?;
+        test.equal(packet.reassemble(parts)?, datum);
+        ok(())
+    })
+}
+
+fn test_packet_fragment_boundaries() -> result<unit> {
+    let mut whole = packet.make_ipv4(17, ip("10.9.0.2"), ip("10.9.0.1"), fill(1, 97));
+    whole.dont_fragment = false;
+    // A 69-byte MTU leaves 49 bytes of room. Only the piece followed by
+    // another rounds down to 48; the remaining 49 bytes fit as they are.
+    let pieces = packet.fragment(whole, 69)?;
+    test.equal([for piece in pieces { bytes.len(piece.payload) }], [48, 49]);
+    test.equal(packet.reassemble(pieces)?, whole);
+    let mut first = pieces[0];
+    first.payload = fill(1, 47);
+    let mut last = pieces[1];
+    last.fragment_offset = 47;
+    let unaligned = "a fragment followed by more fragments needs a positive multiple of 8 payload bytes";
+    test.equal(packet.reassemble([first, last]), err(unaligned));
+    test.equal(packet.fragment(first, 1500), err(unaligned));
+    first.payload = b"";
+    test.equal(packet.reassemble([first, pieces[1]]), err(unaligned));
+    trials(|n| {
+        let mtu = 68 + n % 32;
+        let datum = packet.make_ipv4(17, ip("192.0.2.1"), ip("192.0.2.2"), sample_bytes(n, mtu - 20));
+        test.equal(packet.fragment(datum, mtu)?, [datum]);
+        let parts = packet.fragment(datum, mtu + 1)?;
+        test.equal(packet.reassemble(parts)?, datum);
+        ok(())
+    })
+}
+
+fn test_packet_pcap() -> result<unit> {
+    let records = [packet.Record(1700000000, 999999, 60, fill(0, 60)), packet.Record(1700000001, 5, 1514, fill(0xab, 96))];
+    let capture = packet.Capture(1, 96, false, records);
+    let file = packet.pcap_file(capture)?;
+    test.equal(encoding.hex(file[0..24]), "d4c3b2a10200040000000000000000006000000001000000");
+    test.equal(packet.pcap(file)?, capture);
+    let nano = packet.Capture(101, 65535, true, [packet.Record(1, 999999999, 3, hex"450000")]);
+    test.equal(packet.pcap(packet.pcap_file(nano)?)?, nano);
+    // A big-endian file with microsecond timestamps.
+    let big = h("a1b2c3d400020004000000000000000000000040000000010000000a000000140000000200000002beef");
+    test.equal(packet.pcap(big)?, packet.Capture(1, 64, false, [packet.Record(10, 20, 2, hex"beef")]));
+    test.equal(packet.pcap(hex"0a0d0d0a"), err("a pcap file starts with a 24-byte header"));
+    test.equal(packet.pcap(bytes.concat(hex"0a0d0d0a", fill(0, 20))), err("pcapng files are not supported"));
+    test.expect(is_err(packet.pcap(file[0..bytes.len(file) - 1])), "truncated record");
+    test.expect(is_err(packet.pcap_file(packet.Capture(1, 50, false, records))), "snap length");
+    test.expect(is_err(packet.pcap_file(packet.Capture(1, 96, false, [packet.Record(0, 1000000, 1, hex"00")]))), "fraction");
+    trials(|n| {
+        let size = 1 + n % 127;
+        let entry = packet.Record(n & 0xffffffff, n % 1000000, size, sample_bytes(n, size));
+        let input = packet.Capture(1, 128, n % 2 == 0, [entry]);
+        test.equal(packet.pcap(packet.pcap_file(input)?)?, input);
+        ok(())
+    })
+}
+
+fn sample_ipv4(int n, bytes source, bytes destination, int protocol, bytes payload) -> packet.Ipv4 {
+    let options = sample_bytes(draw(n, 20), 4 * (draw(n, 21) % 3));
+    packet.Ipv4(draw(n, 22) % 64, draw(n, 23) % 4, draw(n, 24) % 65536, draw(n, 25) % 2 == 0, false, 0,
+        draw(n, 26) % 256, protocol, source, destination, options, payload)
+}
+
+// Every parser returns a value or an error for any input, never a panic.
+fn parse_all(bytes data, bytes source, bytes destination) {
+    let _ = packet.ethernet(data);
+    let _ = packet.arp(data);
+    let _ = packet.ipv4(data);
+    let _ = packet.ipv6(data);
+    let _ = packet.udp(data, source, destination);
+    let _ = packet.tcp(data, source, destination);
+    let _ = packet.tcp_options(data);
+    let _ = packet.icmp(data);
+    let _ = packet.icmpv6(data, source, destination);
+    let _ = packet.pcap(data);
+    let _ = packet.summary(data);
+}
+
+fn test_packet_round_trips() -> result<unit> {
+    trials(|n| {
+        let six = draw(n, 1) % 2 == 0;
+        let width = if six { 16 } else { 4 };
+        let source = sample_bytes(draw(n, 2), width);
+        test.equal(packet.address(packet.address_text(source)), some(source));
+        let destination = sample_bytes(draw(n, 3), width);
+        let payload = sample_bytes(draw(n, 4), draw(n, 5) % 200);
+        let datagram = packet.Udp(draw(n, 6) % 65536, draw(n, 7) % 65536, payload);
+        let udp = packet.udp_datagram(datagram, source, destination)?;
+        test.equal(packet.udp(udp, source, destination)?, datagram);
+        let options = sample_bytes(draw(n, 8), 4 * (draw(n, 9) % 11));
+        let segment = packet.Tcp(draw(n, 10) % 65536, draw(n, 11) % 65536, draw(n, 12) % (1 << 32),
+            draw(n, 13) % (1 << 32), draw(n, 14) % 4096, draw(n, 15) % 65536, draw(n, 16) % 65536, options, payload);
+        let tcp = packet.tcp_segment(segment, source, destination)?;
+        test.equal(packet.tcp(tcp, source, destination)?, segment);
+        let message = packet.Icmp(draw(n, 17) % 256, draw(n, 18) % 256, draw(n, 19) % (1 << 32), payload);
+        let icmp = if six { packet.icmpv6_message(message, source, destination)? } else { packet.icmp_message(message)? };
+        test.equal(if six { packet.icmpv6(icmp, source, destination)? } else { packet.icmp(icmp)? }, message);
+
+        // A single flipped bit is caught by a checksum or a length check. Over
+        // IPv4 it can only pass when it clears a UDP checksum to "none".
+        let bit = draw(n, 30) % 8;
+        let bad_tcp = flip(tcp, draw(n, 31) % bytes.len(tcp), bit);
+        test.expect(is_err(packet.tcp(bad_tcp, source, destination)), "flipped TCP bit");
+        let bad_icmp = flip(icmp, draw(n, 32) % bytes.len(icmp), bit);
+        test.expect(is_err(if six { packet.icmpv6(bad_icmp, source, destination) } else { packet.icmp(bad_icmp) }), "flipped ICMP bit");
+        let bad_udp = flip(udp, draw(n, 33) % bytes.len(udp), bit);
+        let cleared = bad_udp[6] == 0 && bad_udp[7] == 0 && !six;
+        test.expect(is_err(packet.udp(bad_udp, source, destination)) || cleared, "flipped UDP bit");
+
+        let protocol = [6, 17, if six { 58 } else { 1 }][draw(n, 34) % 3];
+        let inner = if protocol == 6 { tcp } else if protocol == 17 { udp } else { icmp };
+        let mut kind = 0x0800;
+        let mut ip = b"";
+        if six {
+            let header = packet.Ipv6(draw(n, 35) % 256, draw(n, 36) % (1 << 20), protocol, draw(n, 37) % 256,
+                source, destination, inner);
+            ip = packet.ipv6_packet(header)?;
+            test.equal(packet.ipv6(ip)?, header);
+            kind = 0x86dd;
+        } else {
+            let header = sample_ipv4(n, source, destination, protocol, inner);
+            ip = packet.ipv4_packet(header)?;
+            test.equal(packet.ipv4(ip)?, header);
+            let header_bytes = 20 + bytes.len(header.options);
+            let at = draw(n, 38) % header_bytes;
+            test.expect(is_err(packet.ipv4(flip(ip, at, bit))), "flipped IPv4 header bit");
+        }
+        let vlan = if draw(n, 39) % 3 == 0 { some(draw(n, 40) % 65536) } else { none() };
+        let outer = packet.Ethernet(sample_bytes(draw(n, 41), 6), sample_bytes(draw(n, 42), 6), vlan, kind, ip);
+        let frame = packet.ethernet_frame(outer)?;
+        let back = packet.ethernet(frame)?;
+        test.equal(back.payload[0..bytes.len(ip)], ip);
+        test.equal(back.vlan, vlan);
+        let line = packet.summary(frame);
+        let family = if six { "IP6 " } else { "IP " };
+        test.expect(text_contains(line, family) && !text_contains(line, "does not match"), line);
+        fuzz_bytes(frame, n, |data| {
+            parse_all(data, source, destination);
+            ok(())
+        })?;
+        fuzz_bytes(inner, n, |data| {
+            parse_all(data, source, destination);
+            ok(())
+        })?;
+        parse_all(sample_bytes(draw(n, 43), draw(n, 44) % 80), source, destination);
+        ok(())
+    })
+}
+
+fn test_packet_fragment_trials() -> result<unit> {
+    trials(|n| {
+        let source = sample_bytes(draw(n, 1), 4);
+        let destination = sample_bytes(draw(n, 2), 4);
+        let payload = sample_bytes(draw(n, 3), draw(n, 4) % 4000);
+        let mut whole = sample_ipv4(n, source, destination, 17, payload);
+        whole.dont_fragment = false;
+        // Mix copied (0x83) and uncopied (0x07) options before the padding.
+        let choices = [hex"", hex"01010101", hex"83040001", hex"0703040000", hex"8303040101"];
+        let picked = choices[draw(n, 5) % list_len(choices)];
+        whole.options = bytes.concat(picked, fill(0, (4 - bytes.len(picked) % 4) % 4));
+        let mtu = 68 + draw(n, 6) % 1500;
+        let pieces = packet.fragment(whole, mtu)?;
+        for piece in pieces {
+            let built = packet.ipv4_packet(piece)?;
+            test.expect(bytes.len(built) <= mtu, "fragment fits the MTU");
+            test.equal(packet.ipv4(built)?, piece);
+        }
+        let mut shuffled = list<packet.Ipv4>();
+        for i in 0..list_len(pieces) { push(shuffled, pieces[(i * 7 + draw(n, 7)) % list_len(pieces)]); }
+        if list_len(pieces) % 7 != 0 { test.equal(packet.reassemble(shuffled)?, whole); }
+        test.equal(packet.reassemble([for i in 0..list_len(pieces) { pieces[list_len(pieces) - 1 - i] }])?, whole);
+        if list_len(pieces) > 2 {
+            let gap = 1 + draw(n, 8) % (list_len(pieces) - 1);
+            test.expect(is_err(packet.reassemble([for i in 0..list_len(pieces) { if i == gap { pieces[0] } else { pieces[i] } }])),
+                "a missing fragment");
+        }
+        ok(())
+    })
+}
+
+fn test_packet_pcap_trials() -> result<unit> {
+    trials(|n| {
+        let nanoseconds = draw(n, 1) % 2 == 0;
+        let unit = if nanoseconds { 1000000000 } else { 1000000 };
+        let snap = 1 + draw(n, 2) % 300;
+        let records = [for i in 0..(draw(n, 3) % 6) {
+            let size = draw(n, 10 + i) % (snap + 1);
+            packet.Record(draw(n, 20 + i) % (1 << 32), draw(n, 30 + i) % unit, size + draw(n, 40 + i) % 1000,
+                sample_bytes(draw(n, 50 + i), size))
+        }];
+        let capture = packet.Capture(draw(n, 4) % 300, snap, nanoseconds, records);
+        let file = packet.pcap_file(capture)?;
+        test.equal(packet.pcap(file)?, capture);
+        fuzz_bytes(file, n, |data| {
+            let _ = packet.pcap(data);
+            ok(())
+        })?;
+        ok(())
+    })
+}
+
+fn test_packet_field_encodings() -> result<unit> {
+    trials(|n| {
+        let first = sample_bytes(n, 4);
+        let second = sample_bytes(draw(n, 1), 4);
+        let wide = sample_bytes(n, 16);
+        let hardware = sample_bytes(n, 6);
+        test.equal(packet.mac(packet.mac_text(hardware)), some(hardware));
+        test.equal(packet.address(packet.address_text(first)), some(first));
+        test.equal(packet.address(packet.address_text(wide)), some(wide));
+        let record = packet.Arp(1, hardware, first, hex"000000000000", second);
+        test.equal(packet.arp(packet.arp_packet(record)?)?, record);
+        let bytes_in = sample_bytes(draw(n, 2), n%31);
+        let v4 = packet.make_ipv4(17, first, second, bytes_in);
+        let data = packet.ipv4_packet(v4)?;
+        test.equal(packet.checksum(data[..20]), 0);
+        test.equal(packet.ipv4(data)?, v4);
+        let v6 = packet.make_ipv6(17, wide, sample_bytes(draw(n, 3), 16), bytes_in);
+        test.equal(packet.ipv6(packet.ipv6_packet(v6)?)?, v6);
+        let fields = packet.make_tcp(1, 2, n & 0xffffffff, 0, 0, bytes_in);
+        test.equal(packet.tcp(packet.tcp_segment(fields, first, second)?, first, second)?, fields);
+        let words = [packet.TcpOption(2, sample_bytes(n, 2))];
+        test.equal(packet.tcp_options(packet.tcp_option_bytes(words)?)?, words);
+        ok(())
+    })
+}

@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std psf;
+use std bytes;
+use std encoding;
+use std test;
+use std text;
+
+fn octets(list<int> values) -> bytes { option_unwrap_or(bytes.from_octets(values), hex"") }
+
+fn psf_glyph_bytes(int value, int count) -> bytes { octets([for _ in 0..count { value }]) }
+
+// A 4x3 PSF2 font with three glyphs. Glyph 1 maps to "A" and the
+// sequence "A" + U+0301; glyph 2 maps to "?" and U+FFFD.
+fn small() -> result<bytes> {
+    encoding.unhex(text_join([
+        "72b54a8600000000200000000100000003000000030000000300000004000000",
+        "000000", "60f090", "e0a0e0",
+        "ff", "41fe41cc81ff", "3fefbfbdff",
+    ], ""))
+}
+
+fn test_psf_reads_psf2() -> result<unit> {
+    let font = psf.parse(small()?)?;
+    test.equal((psf.version(font), psf.width(font), psf.height(font), psf.glyph_count(font)), (2, 4, 3, 3));
+    test.equal(psf.has_unicode(font), true);
+    test.equal(psf.glyph(font, 1), some(hex"60f090"));
+    test.equal(psf.glyph(font, 3), none());
+    test.equal(psf.row(font, 1, 1), some(0xf));
+    test.equal(psf.row(font, 2, 0), some(0xe));
+    test.equal(psf.row(font, 0, 3), none());
+    test.equal([for x in 0..5 { psf.pixel(font, 1, x, 0) }], [false, true, true, false, false]);
+    test.equal(psf.unicode(font, 1), ["A", "A\u{301}"]);
+    test.equal(psf.unicode(font, 0), list<text>());
+    test.equal(psf.lookup(font, "A"), some(1));
+    test.equal(psf.lookup(font, "A\u{301}"), some(1));
+    test.equal(psf.lookup(font, "\u{fffd}"), some(2));
+    test.equal(psf.lookup(font, "B"), none());
+    // Missing characters draw the replacement glyph.
+    test.equal(psf.render(font, "AB", "#", "."), [".##.###.", "#####.#.", "#..####."]);
+    test.equal(psf.encode(font)?, small()?);
+    test.expect(is_err(psf.encode_psf1(font)), "a 4-pixel font is not PSF1");
+    trials(|n| {
+        let index = n % 3;
+        let copy = psf.parse(psf.encode(font)?)?;
+        test.equal(psf.version(copy), 2);
+        test.equal(psf.glyph_count(copy), 3);
+        test.equal((psf.width(copy), psf.height(copy)), (4, 3));
+        test.expect(psf.has_unicode(copy), "missing unicode table");
+        test.equal(psf.glyph(copy, index), psf.glyph(font, index));
+        test.equal(psf.unicode(copy, index), psf.unicode(font, index));
+        let y = draw(n, 1) % 3;
+        let bits = option_ok_or(psf.row(copy, index, y), "row")?;
+        for col in 0..4 {
+            test.equal(psf.pixel(copy, index, col, y), (bits & (8 >> col)) != 0);
+        }
+        let code = if n % 2 == 0 { "A" } else { "\u{fffd}" };
+        let expected = if n % 2 == 0 { 1 } else { 2 };
+        test.equal(psf.lookup(copy, code), some(expected));
+        test.equal(psf.render(copy, code, "#", "."), psf.render(font, code, "#", "."));
+        test.expect(is_err(psf.encode_psf1(copy)), "width incompatible with PSF1");
+        ok(())
+    })
+}
+
+fn test_psf_psf1_conversion() -> result<unit> {
+    let glyphs = [for g in 0..256 { psf_glyph_bytes(g, 2) }];
+    let table = [for g in 0..256 { if g == 0x41 { ["A", "\u{391}", "A\u{300}"] } else { list<text>() } }];
+    let font = psf.make(8, 2, glyphs, table)?;
+    let data = psf.encode_psf1(font)?;
+    test.equal(data[0..4], hex"36040402");
+    let back = psf.parse(data)?;
+    test.equal(psf.version(back), 1);
+    test.equal(psf.lookup(back, "\u{391}"), some(0x41));
+    test.equal(psf.lookup(back, "A\u{300}"), some(0x41));
+    test.equal(psf.encode(back)?, psf.encode(font)?);
+    // Without a table, glyph n is code point n.
+    let plain = psf.parse(psf.encode_psf1(psf.make(8, 2, glyphs, list<list<text>>())?)?)?;
+    test.equal(psf.has_unicode(plain), false);
+    test.equal(psf.lookup(plain, "A"), some(0x41));
+    test.equal(psf.lookup(plain, "\u{100}"), none());
+    test.expect(is_err(psf.encode_psf1(psf.make(8, 2, glyphs, [for g in 0..256 { ["\u{1f600}"] }])?)),
+        "PSF1 cannot hold characters beyond the BMP");
+    trials(|n| {
+        let index = n % 256;
+        let chosen = [for i in 0..256 { if i == index { ["Z"] } else { list<text>() } }];
+        let input = psf.make(8, 2, glyphs, chosen)?;
+        let old = psf.parse(psf.encode_psf1(input)?)?;
+        test.equal(psf.version(old), 1);
+        test.expect(psf.has_unicode(old), "missing index");
+        test.equal(psf.lookup(old, "Z"), some(index));
+        let copy = psf.parse(psf.encode(old)?)?;
+        test.equal(psf.lookup(copy, "Z"), some(index));
+        ok(())
+    })
+}
+
+fn test_psf_rejects_bad_input() -> result<unit> {
+    let good = small()?;
+    test.expect(is_err(psf.parse(good[0..31])), "short header");
+    test.expect(is_err(psf.parse(good[0..40])), "short glyphs");
+    test.expect(is_err(psf.parse(good[0..44])), "unterminated table");
+    test.expect(is_err(psf.parse(hex"360408080000")), "unknown PSF1 mode");
+    test.expect(is_err(psf.make(0, 8, [hex""], list<list<text>>())), "zero width");
+    test.expect(is_err(psf.make(65, 1, [psf_glyph_bytes(0, 9)], list<list<text>>())), "too wide");
+    test.expect(is_err(psf.make(8, 2, [hex"00"], list<list<text>>())), "wrong glyph size");
+    test.expect(is_err(psf.make(8, 1, [hex"00", hex"00"], [["a"]])), "table length");
+    test.expect(is_err(psf.make(8, 1, [hex"00"], [[""]])), "empty entry");
+    test.expect(is_err(psf.make(8, 1, list<bytes>(), list<list<text>>())), "no glyphs");
+    trials(|n| {
+        test.expect(is_err(psf.make(65 + n % 200, 1, [b"x"], list<list<text>>())), "unsupported width");
+        test.expect(is_err(psf.parse(good[..n % 8])), "incomplete header");
+        ok(())
+    })
+}
+
+fn test_psf_round_trips() -> result<unit> {
+    let pool = ["a", "Z", "?", "\u{e9}", "\u{2588}", "\u{1f600}", "\u{fffd}", "e\u{301}", "\u{1f44d}\u{1f3fd}"];
+    trials(|n| {
+        let width = 1 + draw(n, 0) % 64;
+        let height = 1 + draw(n, 1) % 24;
+        let count = 1 + draw(n, 2) % 40;
+        let span = (width + 7) / 8;
+        let glyphs = [for g in 0..count { octets([for i in 0..(span * height) { draw(n, 10 + g * 64 + i % 64) % 256 }]) }];
+        let table = if draw(n, 3) % 2 == 0 { list<list<text>>() } else {
+            [for g in 0..count { [for k in 0..(draw(n, 5000 + g) % 3) { pool[draw(n, 6000 + g * 4 + k) % 9] }] }]
+        };
+        let font = psf.make(width, height, glyphs, table)?;
+        let back = psf.parse(psf.encode(font)?)?;
+        test.equal(back, font);
+        for g in 0..count {
+            test.equal(psf.glyph(back, g), some(glyphs[g]));
+            let bits = option_unwrap_or(psf.row(back, g, height - 1), 0);
+            test.expect(width == 64 || bits < (1 << width), "row has padding bits");
+            for x in 0..width {
+                test.equal(psf.pixel(back, g, x, height - 1), ((bits >> (width - 1 - x)) & 1) == 1);
+            }
+        }
+        // Every listed character finds the first glyph that lists it.
+        for g in 0..list_len(table) {
+            for value in table[g] {
+                let first = option_unwrap_or(psf.lookup(back, value), count);
+                test.expect(first <= g, "lookup skipped an earlier glyph");
+                test.expect(list_contains(psf.unicode(back, first), value), "lookup returned a glyph without the character");
+            }
+        }
+        let rows = psf.render(back, "aZ", "#", ".");
+        test.equal(list_len(rows), height);
+        test.equal(list_len(text.codepoints(rows[0])), 2 * width);
+        ok(())
+    })
+}
+
+fn test_psf1_modes() -> result<unit> {
+    for count in [256, 512] {
+        let glyphs = [for _ in 0..count { hex"80" }];
+        let plain = list<list<text>>();
+        let single = [for i in 0..count { if i == 5 { ["A"] } else { list<text>() } }];
+        let sequence = [for i in 0..count { if i == 5 { ["A", "A\u{300}"] } else { list<text>() } }];
+        for index, entries in [plain, single, sequence] {
+            let font = psf.make(8, 1, glyphs, entries)?;
+            let data = psf.encode_psf1(font)?;
+            test.equal(data[2], 2 * index + (if count == 512 { 1 } else { 0 }));
+            test.equal(psf.encode(psf.parse(data)?)?, psf.encode(font)?);
+        }
+    }
+    trials(|n| {
+        let code = if n % 2 == 0 { "X" } else { "X\u{300}" };
+        let block = [for g in 0..256 { psf_glyph_bytes(n % 256, 1) }];
+        let mapping = [for g in 0..256 { if g == n % 256 { [code] } else { list<text>() } }];
+        let original = psf.make(8, 1, block, mapping)?;
+        let data = psf.encode_psf1(original)?;
+        test.equal(data[2], if n % 2 == 0 { 2 } else { 4 });
+        test.equal(psf.encode(psf.parse(data)?)?, psf.encode(original)?);
+        ok(())
+    })
+}
+
+fn test_psf_bitmap_header() -> result<unit> {
+    trials(|n| {
+        let height_in = 1 + n%12;
+        let count = if n%2 == 0 { 256 } else { 512 };
+        let glyphs = [for i in 0..count { psf_glyph_bytes((i + n%256)%256, height_in) }];
+        let font = psf.make(8, height_in, glyphs, list<list<text>>())?;
+        let back = psf.parse(psf.encode_psf1(font)?)?;
+        test.equal(psf.width(back), 8);
+        test.equal(psf.height(back), height_in);
+        test.equal(psf.glyph_count(back), count);
+        test.equal(psf.version(back), 1);
+        test.equal(psf.has_unicode(back), false);
+        ok(())
+    })
+}

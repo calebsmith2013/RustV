@@ -1,0 +1,324 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Format and read quantities for people: sizes, durations, counts,
+// ordinals, numerals and lists. Rounding uses integer arithmetic, so
+// the same input always produces the same text on every target.
+use std math;
+use std text as utf8;
+
+fn _scaled(int count, int base, list<text> units) -> text {
+    if count < base { return f"{count} {units[0]}"; }
+    let mut index = 1;
+    let mut unit = base;
+    while index + 1 < list_len(units) && count / unit >= base {
+        unit = unit * base;
+        index += 1;
+    }
+    let mut whole = count / unit;
+    let mut tenth = (count % unit * 10 + unit / 2) / unit;
+    if tenth == 10 {
+        whole += 1;
+        tenth = 0;
+    }
+    if whole == base && index + 1 < list_len(units) {
+        whole = 1;
+        index += 1;
+    }
+    f"{whole}.{tenth} {units[index]}"
+}
+
+fn size(int count) -> text {
+    _scaled(count, 1024, ["B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"])
+}
+
+fn si_size(int count) -> text {
+    _scaled(count, 1000, ["B", "kB", "MB", "GB", "TB", "PB", "EB"])
+}
+
+fn _digits_value(text digits) -> option<int> {
+    let n = utf8.byte_len(digits);
+    if n == 0 { return none(); }
+    let mut value = 0;
+    for i in 0..n {
+        let c = text_byte_at(digits, i);
+        if c < 48 || c > 57 { return none(); }
+        value = math.checked_add(math.checked_mul(value, 10)?, c - 48)?;
+    }
+    some(value)
+}
+
+// Split "12.5kb" into ("12", "5", "kb"). Spaces may separate the parts.
+fn _measure(text value) -> option<(text, text, text)> {
+    let n = utf8.byte_len(value);
+    let mut i = 0;
+    while i < n && text_byte_at(value, i) >= 48 && text_byte_at(value, i) <= 57 { i += 1; }
+    let whole = option_unwrap_or(utf8.get_range(value, 0, some(i), false), "");
+    let mut fraction = "";
+    if i < n && text_byte_at(value, i) == 46 {
+        let start = i + 1;
+        i = start;
+        while i < n && text_byte_at(value, i) >= 48 && text_byte_at(value, i) <= 57 { i += 1; }
+        fraction = option_unwrap_or(utf8.get_range(value, start, some(i), false), "");
+        if fraction == "" { return none(); }
+    }
+    if whole == "" && fraction == "" { return none(); }
+    let unit = utf8.trim(option_unwrap_or(utf8.get_range(value, i, none(), false), ""));
+    some((whole, fraction, unit))
+}
+
+// Scale a decimal number by a unit and round down to a whole count.
+fn _amount(text whole, text fraction, int unit) -> option<int> {
+    let count = if whole == "" { 0 } else { _digits_value(whole)? };
+    let base = math.checked_mul(count, unit)?;
+    if fraction == "" { return some(base); }
+    // Decimal multiplication passes the carry from right to left. The
+    // largest unit is 2^60, so 9 * unit + carry fits even at that scale.
+    let mut carry = 0;
+    let mut at = utf8.byte_len(fraction);
+    while at > 0 {
+        at -= 1;
+        let digit = text_byte_at(fraction, at) - 48;
+        carry = (digit * unit + carry) / 10;
+    }
+    math.checked_add(base, carry)
+}
+
+fn _size_unit(text unit) -> option<int> {
+    let name = utf8.ascii_lower(unit);
+    if name == "" || name == "b" { return some(1); }
+    let prefixes = ["k", "m", "g", "t", "p", "e"];
+    let mut binary = 1;
+    let mut decimal = 1;
+    for prefix in prefixes {
+        binary = binary * 1024;
+        decimal = decimal * 1000;
+        if name == prefix || name == prefix + "i" || name == prefix + "ib" { return some(binary); }
+        if name == prefix + "b" { return some(decimal); }
+    }
+    none()
+}
+
+// "KiB" and a bare "K" are binary. "kB" and "KB" are decimal.
+fn parse_size(text value) -> result<int> {
+    let (whole, fraction, unit) = option_ok_or(_measure(utf8.trim(value)), f"expected a size such as `1.5 MiB` in `{value}`")?;
+    let scale = option_ok_or(_size_unit(unit), f"unknown size unit `{unit}`")?;
+    option_ok_or(_amount(whole, fraction, scale), f"size `{value}` is too large")
+}
+
+fn _letter(int c) -> bool { (c >= 65 && c <= 90) || (c >= 97 && c <= 122) }
+
+fn _duration_unit(text unit) -> option<int> {
+    if unit == "ms" { return some(1); }
+    if unit == "s" { return some(1000); }
+    if unit == "m" { return some(60000); }
+    if unit == "h" { return some(3600000); }
+    if unit == "d" { return some(86400000); }
+    if unit == "w" { return some(604800000); }
+    none()
+}
+
+fn duration(int milliseconds) -> text {
+    if milliseconds == 0 { return "0s"; }
+    let units = [86400000, 3600000, 60000, 1000, 1];
+    let names = ["d", "h", "m", "s", "ms"];
+    let mut rest = milliseconds;
+    let mut parts = list<text>();
+    for i, unit in units {
+        let count = rest / unit;
+        rest = rest % unit;
+        if count > 0 { push(parts, int_text(count) + names[i]); }
+    }
+    text_join(parts, " ")
+}
+
+// Read components such as "1h30m", "2d 4h" or "1.5s" into milliseconds.
+fn parse_duration(text value) -> result<int> {
+    let input = utf8.trim(value);
+    if input == "0" { return ok(0); }
+    let n = utf8.byte_len(input);
+    if n == 0 { return err("empty duration"); }
+    if n > 256 { return err("duration text is longer than 256 bytes"); }
+    let mut total = 0;
+    let mut i = 0;
+    while i < n {
+        while i < n && text_byte_at(input, i) == 32 { i += 1; }
+        let start = i;
+        while i < n && ((text_byte_at(input, i) >= 48 && text_byte_at(input, i) <= 57) || text_byte_at(input, i) == 46) {
+            i += 1;
+        }
+        let number = option_unwrap_or(utf8.get_range(input, start, some(i), false), "");
+        while i < n && text_byte_at(input, i) == 32 { i += 1; }
+        let named = i;
+        while i < n && _letter(text_byte_at(input, i)) { i += 1; }
+        let unit = option_unwrap_or(utf8.get_range(input, named, some(i), false), "");
+        if number == "" { return err(f"expected a number in `{value}`"); }
+        if unit == "" { return err(f"missing unit after `{number}` in `{value}`"); }
+        let scale = option_ok_or(_duration_unit(unit), f"unknown duration unit `{unit}`")?;
+        let (whole, fraction, rest) = option_ok_or(_measure(number), f"invalid number `{number}`")?;
+        if rest != "" { return err(f"invalid number `{number}`"); }
+        let amount = option_ok_or(_amount(whole, fraction, scale), f"duration `{value}` is too large")?;
+        total = option_ok_or(math.checked_add(total, amount), f"duration `{value}` is too large")?;
+    }
+    ok(total)
+}
+
+fn _two(int value) -> text { if value < 10 { "0" + int_text(value) } else { int_text(value) } }
+
+fn clock(int seconds) -> text {
+    let hours = seconds / 3600;
+    let minutes = seconds / 60 % 60;
+    if hours > 0 { return f"{hours}:{_two(minutes)}:{_two(seconds % 60)}"; }
+    f"{minutes}:{_two(seconds % 60)}"
+}
+
+fn plural(int count, text singular, text plural) -> text {
+    int_text(count) + " " + (if count == 1 { singular } else { plural })
+}
+
+// Positive offsets lie in the future. Months count 30 days and years 365.
+fn relative(i64 seconds) -> text {
+    let span = math.magnitude(seconds);
+    if span == 0 { return "now"; }
+    let sizes = [31536000, 2592000, 604800, 86400, 3600, 60, 1];
+    let names = ["year", "month", "week", "day", "hour", "minute", "second"];
+    let mut phrase = "";
+    for i, unit in sizes {
+        if span >= unit {
+            phrase = plural(span / unit, names[i], names[i] + "s");
+            break;
+        }
+    }
+    if seconds < 0i64 { phrase + " ago" } else { "in " + phrase }
+}
+
+fn ordinal(int n) -> text {
+    let last = n % 100;
+    let suffix = if last >= 11 && last <= 13 { "th" }
+                 else if n % 10 == 1 { "st" }
+                 else if n % 10 == 2 { "nd" }
+                 else if n % 10 == 3 { "rd" }
+                 else { "th" };
+    int_text(n) + suffix
+}
+
+fn thousands(int n, text separator) -> text {
+    let digits = int_text(n);
+    let count = utf8.byte_len(digits);
+    let mut out = "";
+    for i in 0..count {
+        if i > 0 && (count - i) % 3 == 0 { out += separator; }
+        text_push_codepoint(out, text_byte_at(digits, i));
+    }
+    out
+}
+
+// Two significant digits below 100 of a unit, as in "1.2K" and "12K".
+fn compact(int n) -> text {
+    if n < 1000 { return int_text(n); }
+    let units = [1000, 1000000, 1000000000, 1000000000000];
+    let names = ["K", "M", "B", "T"];
+    let mut index = 0;
+    while index + 1 < 4 && n >= units[index + 1] { index += 1; }
+    loop {
+        let unit = units[index];
+        if n < 10 * unit {
+            let tenths = (n * 10 + unit / 2) / unit;
+            if tenths < 100 {
+                let fraction = if tenths % 10 == 0 { "" } else { "." + int_text(tenths % 10) };
+                return int_text(tenths / 10) + fraction + names[index];
+            }
+            return "10" + names[index];
+        }
+        let rounded = n / unit + (if n % unit >= unit - unit / 2 { 1 } else { 0 });
+        if rounded >= 1000 && index + 1 < 4 {
+            index += 1;
+            continue;
+        }
+        return thousands(rounded, ",") + names[index];
+    }
+}
+
+fn roman(int n) -> option<text> {
+    if n == 0 || n > 3999 { return none(); }
+    let values = [1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1];
+    let symbols = ["M", "CM", "D", "CD", "C", "XC", "L", "XL", "X", "IX", "V", "IV", "I"];
+    let mut rest = n;
+    let mut out = "";
+    for i, value in values {
+        while rest >= value {
+            out += symbols[i];
+            rest -= value;
+        }
+    }
+    some(out)
+}
+
+// Accept only the canonical form of 1 through 3999, in either case.
+fn parse_roman(text value) -> option<int> {
+    if utf8.byte_len(value) > 15 || utf8.byte_len(value) != utf8.char_count(value) { return none(); }
+    let upper = utf8.upper(value);
+    let n = utf8.byte_len(upper);
+    if n == 0 || n > 15 { return none(); }
+    let letters = "IVXLCDM";
+    let weights = [1, 5, 10, 50, 100, 500, 1000];
+    let mut digits = list<int>();
+    for i in 0..n {
+        let c = text_byte_at(upper, i);
+        let mut found = none();
+        for k in 0..7 { if text_byte_at(letters, k) == c { found = some(weights[k]); } }
+        push(digits, found?);
+    }
+    let mut total = 0;
+    let mut i = 0;
+    while i < n {
+        if i + 1 < n && digits[i] < digits[i + 1] {
+            total += digits[i + 1] - digits[i];
+            i += 2;
+        } else {
+            total += digits[i];
+            i += 1;
+        }
+    }
+    if total == 0 || total > 3999 || roman(total)? != upper { return none(); }
+    some(total)
+}
+
+fn _below_thousand(int n) -> text {
+    let small = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+                 "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen",
+                 "eighteen", "nineteen"];
+    let tens = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+    let mut parts = list<text>();
+    if n >= 100 { push(parts, small[n / 100] + " hundred"); }
+    let rest = n % 100;
+    if rest >= 20 {
+        push(parts, if rest % 10 == 0 { tens[rest / 10] } else { tens[rest / 10] + "-" + small[rest % 10] });
+    } else if rest > 0 {
+        push(parts, small[rest]);
+    }
+    text_join(parts, " ")
+}
+
+// English cardinal numbers on the short scale, without "and".
+fn words(int n) -> text {
+    if n == 0 { return "zero"; }
+    let scales = ["", " thousand", " million", " billion", " trillion", " quadrillion", " quintillion"];
+    let mut groups = list<text>();
+    let mut rest = n;
+    let mut index = 0;
+    while rest > 0 {
+        let group = rest % 1000;
+        if group > 0 { list_insert(groups, 0, _below_thousand(group) + scales[index]); }
+        rest = rest / 1000;
+        index += 1;
+    }
+    text_join(groups, " ")
+}
+
+fn join(list<text> items, text conjunction) -> text {
+    let n = list_len(items);
+    if n == 0 { return ""; }
+    if n == 1 { return items[0]; }
+    let mut head = list<text>();
+    for i in 0..n - 1 { push(head, items[i]); }
+    text_join(head, ", ") + " " + conjunction + " " + items[n - 1]
+}

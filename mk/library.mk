@@ -58,13 +58,13 @@ build/modbus.rs: core/modbus/modbus_gateway.rv
 build/net.rs: core/net/net_tls.rv core/net/net_socket.rv core/net/net_lifetime.rv core/net/websocket_io.rv core/net/net_tds.rv
 build/http.rs: core/http/http_store.rv core/http/http_serve.rv core/http/http_tls.rv
 build/http_client.rs: core/http/http_cursor.rv
-build/http_stream.rs: core/time/calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv \
+build/http_stream.rs: core/time/civil_calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv \
     core/http/http_response.rv core/http/http_tus.rv
 PARQUET_FORMAT := core/parquet/parquet_layout.rv core/parquet/parquet_ipc.rv core/parquet/parquet_plain.rv \
     core/parquet/parquet_footer.rv
 PARQUET_FORMAT += core/parquet/parquet_compact.rv core/parquet/parquet_hint.rv core/parquet/parquet_types.rv \
     core/parquet/parquet_schema.rv core/parquet/parquet_catalog.rv
-PARQUET_FORMAT += core/time/calendar.rv core/time/utc.rv core/parquet/parquet_temporal.rv core/parquet/parquet_decode.rv \
+PARQUET_FORMAT += core/time/civil_calendar.rv core/time/utc.rv core/parquet/parquet_temporal.rv core/parquet/parquet_decode.rv \
     core/parquet/parquet_levels.rv core/parquet/parquet_pages.rv core/parquet/parquet_values.rv \
     core/parquet/parquet_rows.rv core/parquet/parquet_project.rv core/parquet/parquet_storage.rv
 build/parquet.rs: $(PARQUET_FORMAT)
@@ -90,10 +90,10 @@ SEEDED_SOURCES := core/random/random_draw.rv core/random/seeded.rv
 build/seeded.rs: $(SEEDED_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(SEEDED_SOURCES))
 
-UTC_SOURCES := core/time/calendar.rv core/time/utc.rv
+UTC_SOURCES := core/time/civil_calendar.rv core/time/utc.rv
 TIME_SOURCES := $(UTC_SOURCES) core/time/zone_lookup.rv core/time/clock_read.rv
 build/time.rs: $(TIME_SOURCES) core/time/zone_offsets.bin
-TOML_TREE_SOURCES := core/time/calendar.rv core/toml/toml_scalars.rv core/toml/toml_input.rv core/toml/toml_document.rv \
+TOML_TREE_SOURCES := core/time/civil_calendar.rv core/toml/toml_scalars.rv core/toml/toml_input.rv core/toml/toml_document.rv \
     core/toml/toml_edit.rv core/toml/toml_tables.rv core/runtime/record_values.rv core/toml/toml_value.rv \
     core/toml/toml_codec.rv
 TOML_SOURCES := $(TOML_TREE_SOURCES) core/runtime/record_adapter.rv core/toml/toml_records.rv
@@ -129,7 +129,7 @@ DIGEST_SOURCES := core/hash/digest_blocks.rv core/hash/sha1.rv core/hash/sha1_ap
 build/digests.rs: $(DIGEST_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(DIGEST_SOURCES))
 
-HTTP_POLICY := core/time/calendar.rv core/http/http_link.rv core/http/http_request.rv core/http/http_date.rv \
+HTTP_POLICY := core/time/civil_calendar.rv core/http/http_link.rv core/http/http_request.rv core/http/http_date.rv \
     core/http/http_retry.rv
 build/http_policy.rs: $(HTTP_POLICY) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(HTTP_POLICY))
@@ -600,7 +600,7 @@ build/audio.rs: core/audio/audio.rv core/audio/audio_device.rv build/rustv0 $(GE
 NATIVE_CORE := build/archive.rs build/csv_index.rs build/fsevents.rs build/fs_lexical.rs build/fs_paths.rs build/fs_write.rs \
     build/inotify.rs build/json_snapshot.rs build/random_stream.rs build/system.rs build/vault.rs build/wav.rs \
     build/watch_queue.rs build/watch_snapshot.rs build/watch_windows.rs build/windows_arguments.rs build/xml.rs
-GIT_TREE := core/git/git_tree.rv core/git/git_worktrees.rv core/git/git_transport.rv core/git/git_update.rv core/git/git_publish.rv core/git/git_status.rv core/git/git_changes.rv core/git/git_similarity.rv core/git/git_submodules.rv core/git/git_attributes.rv core/git/git_ancestry.rv core/git/git_commit.rv core/git/git_index.rv core/git/git_ignore.rv core/git/git_tag.rv core/git/git_wildmatch.rv core/git/git_config.rv core/git/git_locations.rv core/git/git_reference.rv core/git/git_revision.rv core/git/git_messages.rv core/time/calendar.rv core/git/git_dates.rv core/git/git_storage.rv core/git/git_pack.rv
+GIT_TREE := core/git/git_tree.rv core/git/git_worktrees.rv core/git/git_transport.rv core/git/git_update.rv core/git/git_publish.rv core/git/git_status.rv core/git/git_changes.rv core/git/git_similarity.rv core/git/git_submodules.rv core/git/git_attributes.rv core/git/git_ancestry.rv core/git/git_commit.rv core/git/git_index.rv core/git/git_ignore.rv core/git/git_tag.rv core/git/git_wildmatch.rv core/git/git_config.rv core/git/git_locations.rv core/git/git_reference.rv core/git/git_revision.rv core/git/git_messages.rv core/time/civil_calendar.rv core/git/git_dates.rv core/git/git_storage.rv core/git/git_pack.rv
 build/git_tree.rs: $(GIT_TREE) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --use-runtime crate::native_core::rustv $(GIT_TREE))
 

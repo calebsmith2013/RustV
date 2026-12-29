@@ -5,9 +5,16 @@ args	algorithms.arrangements	n	k
 args	algorithms.binary_search_by	values	key	project
 args	algorithms.choose	n	k
 args	algorithms.combinations	values	k
+args	algorithms.dense_ranks	values
 args	algorithms.equal_range_by	values	key	project
 args	algorithms.factorial	n
+args	algorithms.find_cycle	start	limit	step
 args	algorithms.find_slice	values	pattern
+args	algorithms.inversions	values
+args	algorithms.largest	values	count
+args	algorithms.lcp_array	values	suffixes
+args	algorithms.longest_increasing	values
+args	algorithms.majority	values
 args	algorithms.next_permutation	values
 args	algorithms.occurrences	values	pattern
 args	algorithms.permutations	values	k
@@ -18,7 +25,10 @@ args	algorithms.radix_order	keys
 args	algorithms.radix_sort	values
 args	algorithms.radix_sort_by	values	key
 args	algorithms.select_nth	values	rank
+args	algorithms.smallest	values	count
+args	algorithms.suffix_array	values
 args	algorithms.unique_permutations	values
+args	algorithms.z_array	values
 args	archive.create	destination
 args	archive.create_with_mode	destination	mode
 args	archive.file	writer	name	data	mode
@@ -126,6 +136,29 @@ args	autodiff.view_slice	plan	name	input	axis	start	end	step	max_bytes
 args	await_rust	future
 args	base_image	asset	mesh	primitive
 args	base_uv_set	asset	mesh	primitive
+args	bigdecimal.abs	d
+args	bigdecimal.add	a	b
+args	bigdecimal.allocate	total	weights
+args	bigdecimal.compare	a	b
+args	bigdecimal.divide	a	b	places	mode
+args	bigdecimal.exact_f64	x
+args	bigdecimal.from_int	value
+args	bigdecimal.from_units	units	places
+args	bigdecimal.grouped	d	separator	point
+args	bigdecimal.mul	a	b
+args	bigdecimal.negate	d
+args	bigdecimal.parse	value
+args	bigdecimal.places	d
+args	bigdecimal.power	d	exponent
+args	bigdecimal.round	d	places	mode
+args	bigdecimal.sign	d
+args	bigdecimal.sub	a	b
+args	bigdecimal.sum	values
+args	bigdecimal.to_f64	d
+args	bigdecimal.to_text	d
+args	bigdecimal.trim	d
+args	bigdecimal.units	d	places
+args	bigdecimal.zero
 args	binary.Decoder	width	limit	load	pending	items
 args	binary.Error	offset	code
 args	binary.Layout	width	load	store
@@ -228,6 +261,69 @@ args	bytes.strip_suffix	value	suffix
 args	bytes.utf8_lossy	value
 args	bytes.valid_utf8	value
 args	bytes.windows	data	width
+args	calendar.add_days	value	offset
+args	calendar.day_of_year	value
+args	calendar.days_between	first	second
+args	calendar.days_from_epoch	value
+args	calendar.days_in_month	year	month
+args	calendar.format_date	value
+args	calendar.format_iso_week	value
+args	calendar.from_epoch_days	days
+args	calendar.from_iso_week	year	week	weekday
+args	calendar.iso_week	value
+args	calendar.last_weekday	year	month	target
+args	calendar.leap_year	year
+args	calendar.make_date	year	month	day
+args	calendar.nth_weekday	year	month	target	occurrence
+args	calendar.parse_date	value
+args	calendar.parse_iso_week	value
+args	calendar.weekday	value
+args	case.camel	value
+args	case.constant	value
+args	case.dot	value
+args	case.kebab	value
+args	case.pascal	value
+args	case.sentence	value
+args	case.slug	value
+args	case.snake	value
+args	case.title	value
+args	case.train	value
+args	case.words	value
+args	cbor.Entry	key	value
+args	cbor.as_bool	value
+args	cbor.as_bytes	value
+args	cbor.as_float	value
+args	cbor.as_i64	value
+args	cbor.as_negative	value
+args	cbor.as_simple	value
+args	cbor.as_text	value
+args	cbor.as_unsigned	value
+args	cbor.boolean	flag
+args	cbor.byte_string	data
+args	cbor.decode	data
+args	cbor.decode_sequence	data
+args	cbor.diagnostic	value
+args	cbor.encode	value
+args	cbor.encode_deterministic	value
+args	cbor.entries	value
+args	cbor.field	map	key
+args	cbor.float	x
+args	cbor.integer	value
+args	cbor.is_deterministic	data
+args	cbor.items	value
+args	cbor.kind	value
+args	cbor.list_of	items
+args	cbor.lookup	map	key
+args	cbor.map_of	entries
+args	cbor.negative	n
+args	cbor.null
+args	cbor.simple	n
+args	cbor.tag	number	content
+args	cbor.tag_number	value
+args	cbor.text_string	value
+args	cbor.undefined
+args	cbor.unsigned	n
+args	cbor.untag	value
 args	clamp	value	lower	upper
 args	cli.after_help	spec	text
 args	cli.alias	arg	long	short
@@ -427,6 +523,24 @@ args	compression.unsnappy	data	limit
 args	compression.unzstd	data	limit
 args	compression.zstd	data	level
 args	compression.zstd_frame_size	data
+args	crc.Params	width	poly	init	reflect_in	reflect_out	xorout
+args	crc.append	m	data
+args	crc.check	m
+args	crc.checksum	m	data
+args	crc.combine	m	first	second	second_length
+args	crc.custom	name	spec
+args	crc.identify	data	value
+args	crc.model	name
+args	crc.name	m
+args	crc.names
+args	crc.params	m
+args	crc.table	m
+args	crc.update	m	previous	data
+args	crc.verify	m	framed
+args	cron.matches	schedule	time
+args	cron.next	schedule	after
+args	cron.parse	expression
+args	cron.upcoming	schedule	after	count
 args	crypto.hkdf_sha256	secret	salt	context	count
 args	crypto.hmac_sha256	key	data
 args	crypto.open	key	nonce	data	associated
@@ -572,6 +686,48 @@ args	devices.summarize	state
 args	devices.timer	now	interval	repeat
 args	devices.voltage	raw	bits	reference_uv
 args	devices.window	capacity
+args	devicetree.Entry	path	properties
+args	devicetree.Property	name	value
+args	devicetree.Region	address	size
+args	devicetree.bootargs	tree
+args	devicetree.cells	value
+args	devicetree.children	tree	path
+args	devicetree.compatible	tree	value
+args	devicetree.enabled	tree	path
+args	devicetree.encode	nodes	reserve	boot_cpu
+args	devicetree.encode_cells	values
+args	devicetree.encode_regions	items	address_cells	size_cells
+args	devicetree.encode_strings	values
+args	devicetree.entries	tree
+args	devicetree.find	tree	path
+args	devicetree.header	tree
+args	devicetree.memory	tree
+args	devicetree.parse	blob
+args	devicetree.paths	tree
+args	devicetree.phandle	tree	handle
+args	devicetree.properties	tree	path
+args	devicetree.property	tree	path	name
+args	devicetree.regions	tree	path
+args	devicetree.reserved	tree
+args	devicetree.strings	value
+args	diff.Chunk	tag	base_start	base_end	ours_start	ours_end	theirs_start	theirs_end
+args	diff.Edit	tag	old_start	old_end	new_start	new_end
+args	diff.Merge	merged	conflicts
+args	diff.apply	old	patch
+args	diff.conflicts	chunks
+args	diff.deleted	edits
+args	diff.edits	old	new
+args	diff.group	edits	context
+args	diff.inserted	edits
+args	diff.lcs	old	new
+args	diff.lines	old	new
+args	diff.merge	base	ours	theirs
+args	diff.merge_labeled	base	ours	theirs	ours_name	base_name	theirs_name	show_base
+args	diff.resolve	base	ours	theirs	favor
+args	diff.split	value
+args	diff.three_way	base	ours	theirs
+args	diff.unified	old	new	old_name	new_name	context
+args	diff.words	old	new
 args	directory_auth.bind	url	principal	password	login	attribute	base	ca	peer
 args	directory_auth.verify	url	ca	peer
 args	directory_reader.next	reader	limit
@@ -648,6 +804,7 @@ args	elf.Relocation	target	offset	symbol	kind	addend
 args	elf.Symbol	name	binding	kind	visibility	section	value	size
 args	elf.archive	data
 args	elf.contents	obj	index
+args	elf.describe	map	address
 args	elf.executable64	machine	little	entry	mappings
 args	elf.find	obj	name
 args	elf.header	obj
@@ -657,6 +814,8 @@ args	elf.relocatable64	machine	little	parts	symbols	relocations
 args	elf.relocations	obj	index
 args	elf.sections	obj
 args	elf.segments	obj
+args	elf.symbol_map	obj
+args	elf.symbolize	map	address
 args	elf.symbols	obj	index
 args	embed_bytes	file
 args	embed_text	file
@@ -959,6 +1118,23 @@ args	fs.watch_next	w	milliseconds
 args	fs.watch_paths	w	recursive	shallow
 args	fs.watcher
 args	fs.with_file_name	path	name
+args	fuzzy.Match	index	score	positions
+args	fuzzy.closest	query	candidates	max_distance
+args	fuzzy.damerau	a	b
+args	fuzzy.dice	a	b
+args	fuzzy.distance	a	b
+args	fuzzy.hamming	a	b
+args	fuzzy.highlight	candidate	positions	open	close
+args	fuzzy.jaro	a	b
+args	fuzzy.jaro_winkler	a	b
+args	fuzzy.lcs_length	a	b
+args	fuzzy.levenshtein	a	b
+args	fuzzy.levenshtein_within	a	b	limit
+args	fuzzy.rank	pattern	candidates
+args	fuzzy.search	pattern	candidate
+args	fuzzy.similarity	a	b
+args	fuzzy.soundex	word
+args	fuzzy.suggest	query	candidates	max_distance
 args	geo.Bounds	south	west	north	east
 args	geo.Pixel	x	y
 args	geo.Point	lat	lon
@@ -1292,6 +1468,21 @@ args	http_stream.tus_restore	limit	offset	length	metadata
 args	http_stream.tus_resume	status	limit	values
 args	http_stream.tus_write	pending	count
 args	http_stream.with_header	response	name	value
+args	humanize.clock	seconds
+args	humanize.compact	n
+args	humanize.duration	milliseconds
+args	humanize.join	items	conjunction
+args	humanize.ordinal	n
+args	humanize.parse_duration	value
+args	humanize.parse_roman	value
+args	humanize.parse_size	value
+args	humanize.plural	count	singular	plural
+args	humanize.relative	seconds
+args	humanize.roman	n
+args	humanize.si_size	count
+args	humanize.size	count
+args	humanize.thousands	n	separator
+args	humanize.words	n
 args	i64_text	value
 args	ids.cuid1
 args	ids.cuid2
@@ -2169,6 +2360,35 @@ args	mssql.rpc	command	packet_size
 args	mssql.select_rows	service	entity	fields	first	after
 args	mssql.transaction_tls	server	password	commands
 args	mssql.update_row	service	entity	key	id	patch
+args	multiboot.BasicMemory	lower	upper
+args	multiboot.Framebuffer	address	pitch	width	height	bpp	kind	channels	palette
+args	multiboot.HeaderTag	kind	optional	body
+args	multiboot.Module	start	end	command
+args	multiboot.Region	address	size	kind
+args	multiboot.Tag	kind	body
+args	multiboot.basic_memory	info
+args	multiboot.basic_memory_tag	memory
+args	multiboot.color	fb	red	green	blue
+args	multiboot.command_line	info
+args	multiboot.command_tag	line
+args	multiboot.decode_words	data
+args	multiboot.efi_system_table	info
+args	multiboot.encode	items
+args	multiboot.encode_header	architecture	items
+args	multiboot.encode_words	values
+args	multiboot.find_header	image
+args	multiboot.framebuffer	info
+args	multiboot.framebuffer_tag	fb
+args	multiboot.load_base	info
+args	multiboot.loader_name	info
+args	multiboot.loader_tag	name
+args	multiboot.memory_map	info
+args	multiboot.memory_map_tag	regions
+args	multiboot.module_tag	item
+args	multiboot.modules	info
+args	multiboot.parse	data
+args	multiboot.rsdp	info
+args	multiboot.tags	info
 args	multipart.Message	content_type	body
 args	multipart.Part	name	filename	content_type	data
 args	multipart.bind	model	parts
@@ -2358,6 +2578,47 @@ args	packed.read_signed	schema	data	offset	name	index
 args	packed.size	schema
 args	packed.write	schema	data	offset	name	index	value
 args	packed.write_signed	schema	data	offset	name	index	value
+args	packet.Arp	operation	sender_mac	sender_ip	target_mac	target_ip
+args	packet.Capture	link_type	snap_length	nanoseconds	records
+args	packet.Ethernet	destination	source	vlan	ethertype	payload
+args	packet.Icmp	kind	code	rest	payload
+args	packet.Ipv4	dscp	ecn	identification	dont_fragment	more_fragments	fragment_offset	ttl	protocol	source	destination	options	payload
+args	packet.Ipv6	traffic_class	flow_label	next_header	hop_limit	source	destination	payload
+args	packet.Record	seconds	fraction	original_length	data
+args	packet.Tcp	source_port	destination_port	sequence	acknowledgment	flags	window	urgent	options	payload
+args	packet.TcpOption	kind	data
+args	packet.Udp	source_port	destination_port	payload
+args	packet.address	value
+args	packet.address_text	value
+args	packet.arp	packet
+args	packet.arp_packet	message
+args	packet.checksum	data
+args	packet.ethernet	frame
+args	packet.ethernet_frame	frame
+args	packet.fragment	packet	mtu
+args	packet.icmp	message
+args	packet.icmp_message	message
+args	packet.icmpv6	message	source	destination
+args	packet.icmpv6_message	message	source	destination
+args	packet.ipv4	packet
+args	packet.ipv4_packet	packet
+args	packet.ipv6	packet
+args	packet.ipv6_packet	packet
+args	packet.mac	value
+args	packet.mac_text	address
+args	packet.make_ipv4	protocol	source	destination	payload
+args	packet.make_ipv6	next_header	source	destination	payload
+args	packet.make_tcp	source_port	destination_port	sequence	acknowledgment	flags	payload
+args	packet.pcap	file
+args	packet.pcap_file	capture
+args	packet.reassemble	fragments
+args	packet.summary	frame
+args	packet.tcp	segment	source	destination
+args	packet.tcp_option_bytes	options
+args	packet.tcp_options	options
+args	packet.tcp_segment	segment	source	destination
+args	packet.udp	segment	source	destination
+args	packet.udp_datagram	datagram	source	destination
 args	parallel.filter	pool	source	keep
 args	parallel.filter_map	pool	source	choose
 args	parallel.map	pool	source	transform
@@ -2482,6 +2743,21 @@ args	process.run_inherited	program	args
 args	process.shell_text	sdk	script	maximum
 args	process.start_program	program	args
 args	process.start_self	args
+args	psf.encode	font
+args	psf.encode_psf1	font
+args	psf.glyph	font	index
+args	psf.glyph_count	font
+args	psf.has_unicode	font
+args	psf.height	font
+args	psf.lookup	font	value
+args	psf.make	width	height	glyphs	unicode
+args	psf.parse	data
+args	psf.pixel	font	index	x	y
+args	psf.render	font	value	ink	blank
+args	psf.row	font	index	y
+args	psf.unicode	font	index
+args	psf.version	font
+args	psf.width	font
 args	push	items	value
 args	put	entries	key	value
 args	qr.dark	code	x	y
@@ -2700,6 +2976,33 @@ args	sdl.write_bytes	stream	data
 args	sdl.write_int	stream	format	value
 args	sdl.write_uint	stream	format	value
 args	sdl.writer
+args	semver.Comparator	op	version
+args	semver.Version	major	minor	patch	pre	build
+args	semver.bump_major	v
+args	semver.bump_minor	v
+args	semver.bump_patch	v
+args	semver.bump_pre	v	label
+args	semver.comparators	req
+args	semver.compare	a	b
+args	semver.compatible	a	b
+args	semver.describe	req
+args	semver.difference	a	b
+args	semver.is_prerelease	v
+args	semver.less	a	b
+args	semver.matches	req	v
+args	semver.max	versions
+args	semver.max_satisfying	req	versions
+args	semver.min_satisfying	req	versions
+args	semver.parse	value
+args	semver.parse_loose	value
+args	semver.range	value
+args	semver.release	v
+args	semver.requirement	value
+args	semver.sort	versions
+args	semver.text	v
+args	semver.version	major	minor	patch
+args	semver.with_build	v	build
+args	semver.with_pre	v	pre
 args	sensors.SamplePair	sequence	millis	a	b	micros	interval	late	resumed	demo	input_error
 args	sensors.bme280_calibration	bank	humidity
 args	sensors.bme280_request	temperature	pressure	humidity
@@ -2802,6 +3105,23 @@ args	set_remove	items	value
 args	set_symmetric_difference	left	right
 args	set_union	left	right
 args	set_values	items
+args	sketch.bloom	capacity	error_rate
+args	sketch.bloom_add	filter	value
+args	sketch.bloom_count	filter
+args	sketch.bloom_error	filter
+args	sketch.bloom_has	filter	value
+args	sketch.bloom_size	filter
+args	sketch.bloom_union	first	second
+args	sketch.count_min	epsilon	delta
+args	sketch.count_min_add	sketch	value	count
+args	sketch.count_min_get	sketch	value
+args	sketch.count_min_merge	first	second
+args	sketch.count_min_total	sketch
+args	sketch.hash	value	seed
+args	sketch.hyperloglog	precision
+args	sketch.hyperloglog_add	sketch	value
+args	sketch.hyperloglog_count	sketch
+args	sketch.hyperloglog_merge	first	second
 args	sleep	ms
 args	some	value
 args	sorted_by	items	key	limit?
@@ -2848,14 +3168,20 @@ args	stats.combine	first	second
 args	stats.correlation	x	y
 args	stats.covariance	x	y
 args	stats.describe	table	jobs
+args	stats.entropy	weights
+args	stats.geometric_mean	values
+args	stats.harmonic_mean	values
 args	stats.histogram	values	cuts
 args	stats.histograms	columns	trim	skip_empty
 args	stats.iqr	values
+args	stats.kendall	x	y
+args	stats.kurtosis	values
 args	stats.linear_fit	x	y
 args	stats.mad	values
 args	stats.mean	values
 args	stats.median	values
 args	stats.merge	tables
+args	stats.mode	values
 args	stats.moving_bounds	values	width
 args	stats.moving_iqr	values	width
 args	stats.moving_max	values	width
@@ -2867,6 +3193,9 @@ args	stats.moving_quantiles	values	width	probabilities
 args	stats.moving_stddev	values	width
 args	stats.moving_summary	values	width
 args	stats.moving_variance	values	width
+args	stats.normal_cdf	z
+args	stats.normal_pdf	z
+args	stats.normal_quantile	probability
 args	stats.predict	line	x
 args	stats.quantile	values	probability
 args	stats.quantiles	values	probabilities
@@ -2876,6 +3205,7 @@ args	stats.rmse	observed	predicted
 args	stats.sample_stddev	values
 args	stats.sample_variance	values
 args	stats.series
+args	stats.skewness	values
 args	stats.smooth	values	alpha
 args	stats.spearman	x	y
 args	stats.standardize	values
@@ -2943,6 +3273,18 @@ args	syntax.within	node	kinds	limit
 args	system.clipboard_text
 args	system.copy_text	value
 args	system.notify	title	body
+args	tar.Entry	name	kind	mode	uid	gid	size	modified	link	user	group	major	minor
+args	tar.Member	entry	data
+args	tar.children	archive	directory
+args	tar.directory	name
+args	tar.encode	items
+args	tar.entries	archive
+args	tar.file	name	data
+args	tar.find	archive	name
+args	tar.members	archive
+args	tar.parse	data
+args	tar.read	archive	name
+args	tar.symlink	name	target
 args	task.cache	capacity
 args	task.cache_clear	cache
 args	task.cache_get	cache	key
@@ -3332,11 +3674,24 @@ args	transformer.train_adapter	adapter	ids	labels	seed	rate	clip
 args	transformer.weights	model
 args	tween.angle	start	end	amount
 args	tween.approach	value	target	step
+args	tween.back_in	amount
+args	tween.back_in_out	amount
 args	tween.back_out	amount
+args	tween.bounce_in	amount
 args	tween.bounce_out	amount
+args	tween.circ_in	amount
+args	tween.circ_in_out	amount
+args	tween.circ_out	amount
 args	tween.cubic	start	control_a	control_b	end	amount
 args	tween.ease_in	amount
+args	tween.ease_in_out	amount
 args	tween.ease_out	amount
+args	tween.elastic_in	amount
+args	tween.elastic_in_out	amount
+args	tween.elastic_out	amount
+args	tween.expo_in	amount
+args	tween.expo_in_out	amount
+args	tween.expo_out	amount
 args	tween.follow	value	target	half_life	dt
 args	tween.keyframes	values	amount
 args	tween.lerp	start_value	end_value	amount
@@ -3344,6 +3699,9 @@ args	tween.ping_pong	phase
 args	tween.progress	start	end	value
 args	tween.remap	value	low	high	start	end
 args	tween.repeat	phase
+args	tween.sine_in	amount
+args	tween.sine_in_out	amount
+args	tween.sine_out	amount
 args	tween.smooth	amount
 args	tween.smoother	amount
 args	uefi.Devices	serial	ata	timer	keyboard	mouse

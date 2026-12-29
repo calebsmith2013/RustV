@@ -2,6 +2,7 @@
 use std stats as s;
 use std encoding;
 use std math;
+use std random;
 use std test;
 
 fn test_stats_population() -> result<unit> {
@@ -405,6 +406,173 @@ fn test_stats_field_kinds() -> result<unit> {
         test.equal(raw.distinct, some(6));
         test.equal((raw.count,raw.missing),(7,1));
         test.equal(s.describe(real,1)?[0].kind, "float");
+        ok(())
+    })
+}
+
+fn _relative(f64 actual, f64 expected, f64 tolerance) -> bool {
+    math.abs64(actual - expected) <= tolerance * math.abs64(expected)
+}
+
+fn test_stats_means_and_modes() -> result<unit> {
+    test.close64(s.geometric_mean([1f64, 3f64, 9f64])?, 3f64, 1e-15f64);
+    test.close64(s.geometric_mean([2f64, 8f64])?, 4f64, 1e-15f64);
+    // exp magnifies the rounding of a logarithm near 709 to about 1e-13.
+    test.expect(_relative(s.geometric_mean([1e308f64, 1e308f64])?, 1e308f64, 2e-13f64), "large geometric mean");
+    test.close64(s.harmonic_mean([40f64, 60f64])?, 48f64, 1e-13f64);
+    test.close64(s.harmonic_mean([1f64, 2f64, 4f64])?, 1.7142857142857142f64, 1e-15f64);
+    test.equal(s.harmonic_mean([5e-324f64, 5e-324f64])?, 5e-324f64);
+    test.expect(_relative(s.harmonic_mean([1e308f64, 1e308f64])?, 1e308f64, 1e-15f64), "large harmonic mean");
+    for bad in [list<f64>(), [1f64, 0f64], [-1f64], [math.from_bits64(0x7ff0000000000000)]] {
+        test.expect(is_err(s.geometric_mean(bad)) && is_err(s.harmonic_mean(bad)), "accepted a nonpositive value");
+    }
+    test.equal(s.mode([1f64, 2f64, 2f64, 3f64, 3f64])?, [2f64, 3f64]);
+    test.equal(s.mode([3f64, 1f64, 2f64])?, [1f64, 2f64, 3f64]);
+    test.equal(s.mode([4f64, 4f64, 1f64])?, [4f64]);
+    test.expect(is_err(s.mode([])) && is_err(s.mode([math.from_bits64(0x7ff8000000000000)])), "invalid mode input");
+    trials(|n| {
+        let k = math.real(1 + n % 1000);
+        let values = [k, 4.0f64 * k];
+        test.close64(s.geometric_mean(values)?, 2.0f64 * k, 1e-10f64);
+        test.close64(s.harmonic_mean(values)?, 1.6f64 * k, 1e-10f64);
+        test.equal(s.mode([k, 2.0f64 * k, k])?, [k]);
+        ok(())
+    })
+}
+
+fn test_stats_shape() -> result<unit> {
+    let sample = [2f64, 4f64, 4f64, 4f64, 5f64, 5f64, 7f64, 9f64];
+    test.close64(s.skewness(sample)?, 0.8184875533567997f64, 1e-13f64);
+    test.close64(s.kurtosis(sample)?, 0.940625f64, 1e-13f64);
+    // Moments use centered, scaled offsets, so huge values do not overflow.
+    let huge = [for x in sample { x * 1e300f64 }];
+    test.close64(s.skewness(huge)?, 0.8184875533567997f64, 1e-13f64);
+    test.close64(s.kurtosis(huge)?, 0.940625f64, 1e-13f64);
+    let line = [for i in 1..11 { math.real(i) }];
+    test.close64(s.skewness(line)?, 0f64, 1e-15f64);
+    test.close64(s.kurtosis(line)?, -1.2f64, 1e-13f64);
+    test.close64(s.skewness([1f64, 1f64, 1f64, 2f64, 10f64])?, 2.171292493874225f64, 1e-13f64);
+    test.close64(s.kurtosis([1f64, 1f64, 1f64, 2f64, 10f64])?, 4.747138397502601f64, 1e-12f64);
+    test.expect(is_err(s.skewness([1f64, 2f64])) && is_err(s.kurtosis([1f64, 2f64, 3f64])), "too few observations");
+    test.expect(is_err(s.skewness([3f64, 3f64, 3f64])) && is_err(s.kurtosis([3f64, 3f64, 3f64, 3f64])), "constant sample");
+    test.close64(s.entropy([1f64, 2f64, 3f64, 4f64])?, 1.8464393446710154f64, 1e-15f64);
+    test.equal(s.entropy([0.5f64, 0.25f64, 0.25f64])?, 1.5f64);
+    test.equal(s.entropy([1f64, 1f64])?, 1f64);
+    test.equal(s.entropy([math.from_bits64(1), 1f64, 1f64])?, 1f64);
+    test.equal(s.entropy([3f64, 0f64])?, 0f64);
+    test.equal(s.entropy([1e308f64, 1e308f64, 1e308f64, 1e308f64])?, 2f64);
+    for bad in [list<f64>(), [0f64, 0f64], [-1f64, 2f64], [math.from_bits64(0x7ff8000000000000)]] {
+        test.expect(is_err(s.entropy(bad)), "accepted invalid weights");
+    }
+    trials(|n| {
+        let count = 4 + n % 24;
+        let sample_line = [for i in 0..count { math.real(i) }];
+        test.close64(s.skewness(sample_line)?, 0.0f64, 1e-12f64);
+        test.close64(s.kurtosis(sample_line)?, -1.2f64, 1e-12f64);
+        let p = math.real(count);
+        test.close64(s.entropy([p, 0.0f64, p])?, 1.0f64, 1e-12f64);
+        ok(())
+    })
+}
+
+fn _tau_b(list<f64> x, list<f64> y) -> f64 {
+    let n = list_len(x);
+    let mut score = 0f64;
+    let mut x_ties = 0f64;
+    let mut y_ties = 0f64;
+    for i in 0..n {
+        for j in i + 1..n {
+            let product = (x[i] - x[j]) * (y[i] - y[j]);
+            if product > 0f64 { score += 1f64; }
+            if product < 0f64 { score -= 1f64; }
+            if x[i] == x[j] { x_ties += 1f64; }
+            if y[i] == y[j] { y_ties += 1f64; }
+        }
+    }
+    let pairs = math.real(n * (n - 1) / 2);
+    score / math.sqrt64((pairs - x_ties) * (pairs - y_ties))
+}
+
+fn _constant(list<f64> values) -> bool {
+    for v in values { if v != values[0] { return false; } }
+    true
+}
+
+fn test_stats_kendall() -> result<unit> {
+    test.close64(s.kendall([1f64, 2f64, 3f64, 4f64, 5f64], [5f64, 6f64, 7f64, 8f64, 7f64])?, 0.7378647873726218f64, 1e-15f64);
+    test.close64(s.kendall([12f64, 2f64, 1f64, 12f64, 2f64], [1f64, 4f64, 7f64, 1f64, 0f64])?, -0.47140452079103173f64, 1e-15f64);
+    test.equal(s.kendall([1f64, 2f64, 3f64], [3f64, 2f64, 1f64])?, -1f64);
+    test.close64(s.kendall([1f64, 1f64, 2f64, 2f64, 3f64], [1f64, 2f64, 1f64, 2f64, 3f64])?, 0.5f64, 1e-15f64);
+    test.expect(is_err(s.kendall([1f64], [1f64])) && is_err(s.kendall([1f64, 2f64], [1f64])), "too few pairs");
+    test.expect(is_err(s.kendall([1f64, 1f64], [1f64, 2f64])), "constant series");
+    trials(|n| {
+        let count = 2 + random.int_at(n, 0) % 40;
+        let x = [for i in 0..count { math.real(random.int_at(n, 1 + i) % 6) }];
+        let y = [for i in 0..count { math.real(random.int_at(n, 100 + i) % 4) }];
+        match s.kendall(x, y) {
+            ok(tau) { test.close64(tau, _tau_b(x, y), 1e-12f64); }
+            err(_) { test.expect(_constant(x) || _constant(y), "rejected varying samples"); }
+        }
+        ok(())
+    })
+}
+
+fn test_stats_normal_distribution() -> result<unit> {
+    let points = [0f64, 0.5f64, -1f64, 1.96f64, -3f64, 6f64, -1.5f64, -8f64, -20f64, -37.5f64];
+    let expected = [0.5f64, 0.6914624612740131f64, 0.15865525393145707f64, 0.9750021048517795f64,
+                    0.0013498980316300957f64, 0.9999999990134123f64, 0.06680720126885809f64,
+                    6.220960574271819e-16f64, 2.7536241186063314e-89f64, 4.605353009582584e-308f64];
+    for i, z in points {
+        // Far tails magnify one rounding of z / sqrt(2) by about z * z.
+        let tolerance = if math.abs64(z) > 6f64 { 1e-12f64 } else { 5e-15f64 };
+        test.expect(_relative(s.normal_cdf(z), expected[i], tolerance), f"normal_cdf({z}) = {s.normal_cdf(z)}");
+    }
+    test.equal(s.normal_cdf(math.from_bits64(0xfff0000000000000)), 0f64);
+    test.equal(s.normal_cdf(math.from_bits64(0x7ff0000000000000)), 1f64);
+    test.equal(s.normal_pdf(0f64), 0.3989422804014327f64);
+    for far in [40f64, 1e308f64, math.from_bits64(0x7ff0000000000000)] {
+        test.equal(s.normal_pdf(far), 0f64);
+        test.equal(s.normal_pdf(-far), 0f64);
+        test.equal(s.normal_cdf(far), 1f64);
+        test.equal(s.normal_cdf(-far), 0f64);
+    }
+    test.expect(_relative(s.normal_pdf(-1f64), 0.24197072451914337f64, 1e-15f64), "pdf at -1");
+    test.expect(_relative(s.normal_pdf(37.5f64), 1.7282337322841054e-306f64, 1e-13f64), "pdf tail");
+    let probabilities = [0.5f64, 0.975f64, 0.025f64, 0.001f64, 1e-10f64, 1e-300f64, 0.999999f64];
+    let quantiles = [0f64, 1.9599639845400536f64, -1.9599639845400538f64, -3.090232306167813f64,
+                     -6.361340902404056f64, -37.0470962993612f64, 4.753424308817089f64];
+    for i, p in probabilities {
+        let z = s.normal_quantile(p)?;
+        test.expect(_relative(z, quantiles[i], 1e-15f64), f"normal_quantile({p}) = {z}");
+        test.expect(_relative(s.normal_cdf(z), p, 1e-12f64), f"round trip at {p}");
+    }
+    for bad in [0f64, 1f64, -0.5f64, 2f64, math.from_bits64(0x7ff8000000000000)] {
+        test.expect(is_err(s.normal_quantile(bad)), f"accepted probability {bad}");
+    }
+    trials(|n| {
+        let position = math.real(n % 401) / 100.0f64;
+        let probability = s.normal_cdf(-position);
+        test.close64(s.normal_cdf(position) + probability, 1.0f64, 1e-12f64);
+        test.equal(s.normal_pdf(position), s.normal_pdf(-position));
+        test.close64(s.normal_quantile(probability)?, -position, 1e-10f64);
+        ok(())
+    })
+}
+
+fn test_stats_symmetric_samples() -> result<unit> {
+    trials(|n| {
+        let scale = math.real(1 + n%100);
+        let line = [for i in 1..11 { math.real(i) * scale }];
+        test.close64(s.skewness(line)?, 0.0f64, 1e-12f64);
+        test.close64(s.kurtosis(line)?, -1.2f64, 1e-12f64);
+        test.equal(s.mode([scale, 0.0f64, scale])?, [scale]);
+        test.close64(s.harmonic_mean([scale, scale])?, scale, 1e-12f64);
+        test.close64(s.geometric_mean([scale, scale])?, scale, 1e-12f64);
+        test.close64(s.entropy([scale, scale, scale, scale])?, 2.0f64, 1e-12f64);
+        let p = scale / 101.0f64;
+        let z = s.normal_quantile(p)?;
+        test.close64(s.normal_cdf(z), p, 1e-12f64);
+        test.equal(s.normal_pdf(-z), s.normal_pdf(z));
         ok(())
     })
 }

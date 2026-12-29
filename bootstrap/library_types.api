@@ -21,6 +21,8 @@ autodiff	Gates	-	eq
 autodiff	Gradients	-	eq
 autodiff	Graph	-	eq
 autodiff	Trace	-	eq
+bigdecimal	Decimal	-	eq
+bigdecimal	Rounding	-
 binary	Decoder	T:send	none
 binary	Error	-	eq
 binary	Layout	T:send	none
@@ -36,6 +38,9 @@ bytes	Chunks	-	none
 bytes	Lines	-	none
 bytes	SplitPair	-	eq
 bytes	Windows	-	none
+calendar	Date	-	eq
+cbor	Entry	-	eq
+cbor	Value	-	eq
 cli	Argument	-	none
 cli	Command	-	none
 cli	Diagnostic	-	none
@@ -57,6 +62,9 @@ color	Iteration	-	none
 color	Named	-	none
 color	Palette	-	none
 color	Value	-	eq
+crc	Model	-	eq
+crc	Params	-	eq
+cron	Schedule	-	eq
 crypto	Sealed	-	none
 crypto	SigningKey	-	none
 csv	Dialect	-	none
@@ -95,6 +103,14 @@ devices	Rotation	-	eq
 devices	Summary	-	eq
 devices	Timer	-	eq
 devices	Turn	-
+devicetree	Entry	-	eq
+devicetree	Header	-	eq
+devicetree	Property	-	eq
+devicetree	Region	-	eq
+devicetree	Tree	-	eq
+diff	Chunk	-	eq
+diff	Edit	-	eq
+diff	Merge	-	eq
 directory_reader	Batch	-
 directory_reader	Entry	-
 directory_reader	Paths	-
@@ -175,6 +191,7 @@ fs	ScopedFileInfo	-
 fs	StagedText	-
 fs	TempDir	-
 fs	Watcher	-
+fuzzy	Match	-	eq
 geo	Bounds	-	eq
 geo	Pixel	-	eq
 geo	Point	-	eq
@@ -357,6 +374,14 @@ mqtt	Phase	-
 mqtt	Step	-	eq
 mssql	Client	-	none
 mssql	Page	-	none
+multiboot	BasicMemory	-	eq
+multiboot	Framebuffer	-	eq
+multiboot	Header	-	eq
+multiboot	HeaderTag	-	eq
+multiboot	Info	-	eq
+multiboot	Module	-	eq
+multiboot	Region	-	eq
+multiboot	Tag	-	eq
 multipart	Batch	-	eq
 multipart	Decoder	-	eq
 multipart	Message	-	eq
@@ -495,6 +520,16 @@ numeric	Integral	-	eq
 numeric	Polynomial	-	eq
 packed	Field	-	eq
 packed	Layout	-	eq
+packet	Arp	-	eq
+packet	Capture	-	eq
+packet	Ethernet	-	eq
+packet	Icmp	-	eq
+packet	Ipv4	-	eq
+packet	Ipv6	-	eq
+packet	Record	-	eq
+packet	Tcp	-	eq
+packet	TcpOption	-	eq
+packet	Udp	-	eq
 parquet	Column	-	none
 parquet	Field	-	none
 parquet	FileInfo	-	none
@@ -528,6 +563,7 @@ pressure_metrics	Pressure	-
 process	CapturedOutput	-	none
 process	Duplex	-
 process	Invocation	-
+psf	Font	-	eq
 qr	Code	-	none
 random	Generator	-
 ranges	Band	-	ord
@@ -554,6 +590,9 @@ sdl	Roll	-	eq
 sdl	Stream	-
 sdl	Vertex	-	eq
 sdl	Wave	-	eq
+semver	Comparator	-	eq
+semver	Requirement	-	eq
+semver	Version	-	eq
 sensors	Calibration	-	eq
 sensors	Climate	-	eq
 sensors	Environment	-	eq
@@ -565,6 +604,9 @@ sensors	SamplePair	-	eq
 sensors	TraceBatch	-	eq
 sensors	TraceReader	-	eq
 seq	Partition	T	none
+sketch	Bloom	-	eq
+sketch	CountMin	-	eq
+sketch	HyperLogLog	-	eq
 source	Change	-	eq
 source	Kind	-
 source	Section	-	eq
@@ -599,6 +641,9 @@ strokes	Point	-	eq
 strokes	Stroke	-	eq
 syntax	Node	-	none
 syntax	Tree	-	none
+tar	Archive	-	eq
+tar	Entry	-	eq
+tar	Member	-	eq
 task	Cache	T
 task	Cancellation	-
 task	Channel	T=text

@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std multiboot as mb;
+use std buffer as b;
+use std bytes;
+use std encoding;
+use std test;
+
+// BIOS boot information in GRUB's layout, written by the independent
+// encoder in tests/stages/multiboot.py. It includes a BIOS boot device tag that
+// the module keeps as raw bytes.
+fn grub_info() -> result<bytes> {
+    encoding.unhex(text_join([
+    "7001000000000000010000001c000000636f6e736f6c653d747479533020717569657400000000000200000012000000",
+    "4752554220322e31320000000000000003000000170000000000200000002a00696e6974726400000400000010000000",
+    "7f02000080fb0700050000001400000080000000ffffffffffffffff0000000006000000a00000001800000000000000",
+    "000000000000000000fc090000000000010000000000000000fc09000000000000040000000000000200000000000000",
+    "00000f00000000000000010000000000020000000000000000001000000000000000ee1f000000000100000000000000",
+    "0000fe1f00000000000002000000000003000000000000000000fcff0000000000000400000000000200000000000000",
+    "0800000026000000000000fd000000000010000000040000000300002001000010080808000800000e0000001c000000",
+    "5253442050545220ef424f43485320003412fe1f000000000000000008000000",
+    ], ""))
+}
+
+fn test_multiboot_grub_information() -> result<unit> {
+    let data = grub_info()?;
+    let info = mb.parse(data)?;
+    test.equal([for t in mb.tags(info) { t.kind }], [1, 2, 3, 4, 5, 6, 8, 14]);
+    test.equal(mb.command_line(info), some("console=ttyS0 quiet"));
+    test.equal(mb.loader_name(info), some("GRUB 2.12"));
+    test.equal(mb.modules(info), [mb.Module(0x200000, 0x2a0000, "initrd")]);
+    test.equal(mb.basic_memory(info), some(mb.BasicMemory(639, 523136)));
+    let map = mb.memory_map(info);
+    test.equal(list_len(map), 6);
+    test.equal(map[3], mb.Region(0x100000, 0x1fee0000, 1));
+    test.equal(map[4].kind, 3);
+    let fb = option_ok_or(mb.framebuffer(info), "framebuffer")?;
+    test.equal((fb.address, fb.pitch, fb.width, fb.height, fb.bpp, fb.kind), (0xfd000000, 4096, 1024, 768, 32, 1));
+    test.equal(fb.channels, [16, 8, 8, 8, 0, 8]);
+    test.equal(mb.color(fb, 0x12, 0x34, 0x56)?, 0x123456);
+    let rsdp = option_ok_or(mb.rsdp(info), "rsdp")?;
+    test.equal(rsdp[0..8], b"RSD PTR ");
+    test.equal(mb.efi_system_table(info), none());
+    test.equal(mb.load_base(info), none());
+    // The structure was written canonically, so it survives a copy.
+    test.equal(mb.encode(mb.tags(info))?, data);
+    test.equal(mb.memory_map_tag(map)?, mb.tags(info)[5]);
+    test.equal(mb.framebuffer_tag(fb)?, mb.tags(info)[6]);
+    test.equal(mb.module_tag(mb.modules(info)[0])?, mb.tags(info)[2]);
+    test.equal(mb.basic_memory_tag(mb.BasicMemory(639, 523136))?, mb.tags(info)[3]);
+    // Bytes after the size in the header are not part of the structure.
+    test.equal(mb.tags(mb.parse(bytes.concat(data, hex"ffffffff"))?), mb.tags(info));
+    trials(|n| {
+        let boot = "boot-" + int_text(n);
+        let memory = mb.BasicMemory(640, n % 0x100000000);
+        let table = sample_bytes(n, 36);
+        let module = mb.Module(1024, 2048, boot);
+        let regions = [mb.Region(4096, n % 0x100000000, 1)];
+        let fields = [mb.command_tag(boot)?, mb.loader_tag("GRUB")?, mb.module_tag(module)?,
+            mb.basic_memory_tag(memory)?, mb.memory_map_tag(regions)?, mb.framebuffer_tag(fb)?,
+            mb.Tag(15, table)];
+        let decoded = mb.parse(mb.encode(fields)?)?;
+        test.equal(mb.tags(decoded), fields);
+        test.equal(mb.command_line(decoded), some(boot));
+        test.equal(mb.loader_name(decoded), some("GRUB"));
+        test.equal(mb.modules(decoded), [module]);
+        test.equal(mb.basic_memory(decoded), some(memory));
+        test.equal(mb.memory_map(decoded), regions);
+        test.equal(mb.framebuffer(decoded), some(fb));
+        test.equal(mb.color(fb, n % 256, 0, 0)?, (n % 256) << 16);
+        test.equal(mb.rsdp(decoded), some(table));
+        test.equal(mb.efi_system_table(decoded), none());
+        test.equal(mb.load_base(decoded), none());
+        ok(())
+    })
+}
+
+fn test_multiboot_image_headers() -> result<unit> {
+    // Requests the memory map and framebuffer, an optional 1024x768x32
+    // framebuffer and page-aligned modules.
+    let header = hex"d65052e80000000048000000e2aead170100000010000000060000000800000005000100140000000004000000030000200000000000000006000000080000000000000008000000";
+    let expected = [mb.HeaderTag(1, false, mb.encode_words([6, 8])?),
+                    mb.HeaderTag(5, true, mb.encode_words([1024, 768, 32])?), mb.HeaderTag(6, false, b"")];
+    test.equal(mb.encode_header(0, expected)?, header);
+    let image = bytes.concat(bytes.concat(hex"7f454c46", mb.encode_words([0, 0, 0, 0xe85250d6, 0])?), header);
+    let found = mb.find_header(image)?;
+    test.equal((found.offset, found.architecture, found.tags), (24, 0, expected));
+    test.equal(mb.decode_words(found.tags[1].body)?, [1024, 768, 32]);
+    // The decoy magic at offset 16 fails its checksum and is skipped.
+    test.expect(is_err(mb.find_header(bytes.concat(hex"00000000", header))), "unaligned header");
+    test.expect(is_err(mb.find_header(header[0..40])), "truncated header");
+    trials(|n| {
+        let words = [n & 0xffffffff, n >> 32];
+        let body = mb.encode_words(words)?;
+        let records = [mb.HeaderTag(1, n % 2 == 0, body)];
+        let block = mb.find_header(mb.encode_header(0, records)?)?;
+        test.equal(block.tags, records);
+        test.equal(mb.decode_words(block.tags[0].body)?, words);
+        ok(())
+    })
+}
+
+fn test_multiboot_round_trips() -> result<unit> {
+    let words = ["console=ttyS0", "quiet", "root=/dev/vda", "", "init=/init"];
+    trials(|n| {
+        let mut items = list<mb.Tag>();
+        let mut mods = list<mb.Module>();
+        let mut regions = list<mb.Region>();
+        if draw(n, 0) % 2 == 0 { push(items, mb.command_tag(words[draw(n, 1) % 5] + " " + words[draw(n, 2) % 5])?); }
+        if draw(n, 3) % 2 == 0 { push(items, mb.loader_tag("RustV test loader")?); }
+        for i in 0..draw(n, 4) % 4 {
+            let start = draw(n, 10 + i) % 0x80000000;
+            let item = mb.Module(start, start + draw(n, 20 + i) % 0x100000, words[draw(n, 30 + i) % 5]);
+            push(mods, item);
+            push(items, mb.module_tag(item)?);
+        }
+        for i in 0..draw(n, 5) % 6 {
+            push(regions, mb.Region(4096 * (draw(n, 40 + i) % 0x1000000), draw(n, 50 + i) % 0x100000000, 1 + draw(n, 60 + i) % 5));
+        }
+        push(items, mb.memory_map_tag(regions)?);
+        let fb = if draw(n, 6) % 3 == 0 {
+            mb.Framebuffer(0xb8000, 160, 80, 25, 16, 2, [], [])
+        } else if draw(n, 6) % 3 == 1 {
+            mb.Framebuffer(draw(n, 7), 4 * 640, 640, 480, 32, 1, [16, 8, 8, 8, 0, 8], [])
+        } else {
+            mb.Framebuffer(draw(n, 7), 320, 320, 200, 8, 0, [], [for i in 0..draw(n, 8) % 17 { draw(n, 70 + i) % 0x1000000 }])
+        };
+        push(items, mb.framebuffer_tag(fb)?);
+        push(items, mb.Tag(100 + draw(n, 9) % 50, sample_bytes(draw(n, 80), draw(n, 81) % 20)));
+        let data = mb.encode(items)?;
+        test.equal(bytes.len(data) % 8, 0);
+        let info = mb.parse(data)?;
+        test.equal(mb.tags(info), items);
+        test.equal(mb.modules(info), mods);
+        test.equal(mb.memory_map(info), regions);
+        test.equal(mb.framebuffer(info), some(fb));
+        test.equal(mb.encode(mb.tags(info))?, data);
+        let header = mb.encode_header(4 * (draw(n, 90) % 2), [mb.HeaderTag(1 + draw(n, 91) % 10, draw(n, 92) % 2 == 0,
+            sample_bytes(draw(n, 93), draw(n, 94) % 30))])?;
+        let image = bytes.concat(b.fill(8 * (draw(n, 95) % 100), 0)?, header);
+        test.equal(mb.encode_header(mb.find_header(image)?.architecture, mb.find_header(image)?.tags)?, header);
+        ok(())
+    })
+}
+
+fn test_multiboot_damaged_information() -> result<unit> {
+    let original = grub_info()?;
+    trials(|n| fuzz_bytes(original, n, |data| {
+        if let ok(info) = mb.parse(data) {
+            let copy = mb.parse(mb.encode(mb.tags(info))?)?;
+            test.equal(mb.tags(copy), mb.tags(info));
+            test.equal(mb.memory_map(copy), mb.memory_map(info));
+        }
+        ok(())
+    }))
+}
+
+fn test_multiboot_values() -> result<unit> {
+    test.equal(mb.encode_words([1, 0xffffffff])?, hex"01000000ffffffff");
+    test.expect(is_err(mb.encode_words([0x100000000])), "word overflow");
+    test.equal(mb.decode_words(hex"0a0000000b000000")?, [10, 11]);
+    test.expect(is_err(mb.decode_words(hex"000000")), "partial word");
+    test.equal(mb.encode([])?, hex"10000000000000000000000008000000");
+    test.equal(mb.command_tag("quiet")?, mb.Tag(1, b"quiet\0"));
+    test.expect(is_err(mb.command_tag("a\0b")) && is_err(mb.loader_tag("\0")), "embedded NUL");
+    test.expect(is_err(mb.module_tag(mb.Module(2, 1, ""))) && is_err(mb.module_tag(mb.Module(0, 0x100000000, ""))), "module range");
+    test.expect(is_err(mb.memory_map_tag([mb.Region(0xfffffffffffff000, 0x2000, 1)])), "wrapping region");
+    test.expect(is_err(mb.basic_memory_tag(mb.BasicMemory(0x100000000, 0))), "basic memory overflow");
+    test.expect(is_err(mb.encode([mb.Tag(0, b"")])), "end tag in the list");
+    let rgb565 = mb.Framebuffer(0, 2048, 1024, 768, 16, 1, [11, 5, 5, 6, 0, 5], []);
+    test.equal(mb.color(rgb565, 255, 255, 255)?, 0xffff);
+    test.equal(mb.color(rgb565, 255, 0, 0)?, 0xf800);
+    test.equal(mb.color(rgb565, 0, 128, 0)?, 32 << 5);
+    let indexed = mb.Framebuffer(0, 320, 320, 200, 8, 0, [], [0x000000, 0xff0000, 0x00ff00, 0xfefefe]);
+    test.equal(mb.color(indexed, 250, 10, 10)?, 1);
+    test.equal(mb.color(indexed, 255, 255, 255)?, 3);
+    test.expect(is_err(mb.color(mb.Framebuffer(0xb8000, 160, 80, 25, 16, 2, [], []), 0, 0, 0)), "text mode");
+    test.expect(is_err(mb.color(indexed, 256, 0, 0)), "component range");
+    test.expect(is_err(mb.color(mb.Framebuffer(0, 1, 1, 1, 8, 1, [64, 0, 0, 8, 8, 8], []), 1, 1, 1)), "shift past 64 bits");
+    // Only the first memory map counts, even when it is empty.
+    let maps = mb.encode([mb.memory_map_tag([])?, mb.memory_map_tag([mb.Region(0, 4096, 1)])?])?;
+    test.equal(mb.memory_map(mb.parse(maps)?), list<mb.Region>());
+    test.expect(is_err(mb.color(mb.Framebuffer(0, 1, 1, 1, 8, 0, [], []), 0, 0, 0)), "empty palette");
+    test.expect(is_err(mb.framebuffer_tag(mb.Framebuffer(0, 1, 1, 1, 8, 1, [1, 2], []))), "short channels");
+    test.expect(is_err(mb.framebuffer_tag(mb.Framebuffer(0, 1, 1, 1, 8, 2, [], [1]))), "text mode palette");
+    test.expect(is_err(mb.framebuffer_tag(mb.Framebuffer(0, 1, 1, 1, 8, 3, [], []))), "unknown type");
+    test.expect(is_err(mb.encode_header(1, [])) && is_err(mb.encode_header(0, [mb.HeaderTag(0x10000, false, b"")])),
+        "header architecture and tag type");
+    test.equal(mb.find_header(mb.encode_header(0, [])?)?.tags, list<mb.HeaderTag>());
+    trials(|n| {
+        let word = n & 0xffffffff;
+        let bytes_in = mb.encode_words([word])?;
+        test.equal(mb.decode_words(bytes_in)?, [word]);
+        let tags = [mb.HeaderTag(1, true, bytes_in)];
+        test.equal(mb.find_header(mb.encode_header(0, tags)?)?.tags, tags);
+        let label = int_text(n);
+        let regions = [mb.Region(0, 4096 + n % 4096, 1)];
+        let data = mb.encode([mb.command_tag(label)?, mb.loader_tag(label)?,
+            mb.basic_memory_tag(mb.BasicMemory(640, word))?, mb.module_tag(mb.Module(0, word, label))?,
+            mb.framebuffer_tag(rgb565)?, mb.memory_map_tag(regions)?])?;
+        test.equal(mb.memory_map(mb.parse(data)?), regions);
+        let red = if n % 2 == 0 { 255 } else { 0 };
+        test.equal(mb.color(rgb565, red, 0, 0)?, if red == 0 { 0 } else { 0xf800 });
+        ok(())
+    })
+}
+
+fn test_multiboot_system_tables() -> result<unit> {
+    trials(|n| {
+        let high = n >> 32;
+        let low = n & 0xffffffff;
+        let args = "init=" + int_text(n);
+        let name = "loader-" + int_text(high);
+        let rsdp = sample_bytes(n, 36);
+        let memory = mb.BasicMemory(low, high);
+        let info = mb.parse(mb.encode([mb.command_tag(args)?, mb.loader_tag(name)?,
+            mb.basic_memory_tag(memory)?, mb.Tag(12, mb.encode_words([low, high])?),
+            mb.Tag(15, rsdp), mb.Tag(21, mb.encode_words([low])?)])?)?;
+        test.equal(mb.basic_memory(info), some(memory));
+        test.equal(mb.decode_words(mb.tags(info)[2].body)?, [low, high]);
+        test.equal(mb.command_line(info), some(args));
+        test.equal(mb.loader_name(info), some(name));
+        test.equal(mb.load_base(info), some(low));
+        test.equal(mb.efi_system_table(info), some(n));
+        test.equal(mb.rsdp(info), some(rsdp));
+        let screen = mb.Framebuffer(0, 2560, 640, 480, 32, 1, [16, 8, 8, 8, 0, 8], []);
+        test.equal(mb.color(screen, (n >> 16) & 255, (n >> 8) & 255, n & 255)?, n & 0xffffff);
+        ok(())
+    })
+}

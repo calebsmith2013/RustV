@@ -53,6 +53,12 @@ COMPILER_SOURCES += core/unicode/unicode.rv
 COMPILER_SOURCES += core/graph/graph.rv
 COMPILER_SOURCES += core/tracing/tracing.rv core/json/json_string.rv
 COMPILER_SOURCES += core/algorithms/algorithms.rv core/parallel/parallel.rv core/streams/streams.rv
+COMPILER_SOURCES += core/bigdecimal/bigdecimal.rv core/calendar/calendar.rv core/case/case.rv
+COMPILER_SOURCES += core/cbor/cbor.rv core/crc/crc.rv core/cron/cron.rv
+COMPILER_SOURCES += core/devicetree/devicetree.rv core/diff/diff.rv core/fuzzy/fuzzy.rv
+COMPILER_SOURCES += core/humanize/humanize.rv core/multiboot/multiboot.rv core/packet/packet.rv
+COMPILER_SOURCES += core/psf/psf.rv core/semver/semver.rv core/sketch/sketch.rv
+COMPILER_SOURCES += core/tar/tar.rv
 COMPILER_SOURCES += core/binary/binary.rv
 COMPILER_SOURCES += core/ranges/ranges.rv
 COMPILER_SOURCES += core/iter/iter.rv
@@ -69,7 +75,7 @@ COMPILER_SOURCES += core/decimal/decimal.rv
 COMPILER_SOURCES += core/datagrid/datagrid.rv core/datagrid/datagrid_edits.rv
 COMPILER_SOURCES += core/tokenizer/tokenizer.rv
 COMPILER_SOURCES += core/transformer/transformer.rv core/transformer/transformer_lora.rv core/transformer/transformer_batch.rv
-COMPILER_SOURCES += core/http_stream/http_stream.rv core/time/calendar.rv core/time/utc.rv core/http/http_date.rv \
+COMPILER_SOURCES += core/http_stream/http_stream.rv core/time/civil_calendar.rv core/time/utc.rv core/http/http_date.rv \
     core/http/http_content.rv core/http/http_response.rv core/http/http_tus.rv
 COMPILER_SOURCES += core/dsp/dsp.rv
 COMPILER_SOURCES += core/plot/plot.rv
@@ -137,7 +143,7 @@ COMPILER_SOURCES += $(wildcard docs/tutorials/*.rv docs/tutorials/*.json docs/tu
 
 # RustV components translated during bootstrap.
 COMPONENTS := $(sort $(wildcard compiler/*.rv))
-MANIFEST_SOURCES := core/toml/toml.rv core/time/calendar.rv core/toml/toml_scalars.rv \
+MANIFEST_SOURCES := core/toml/toml.rv core/time/civil_calendar.rv core/toml/toml_scalars.rv \
     core/toml/toml_input.rv core/toml/toml_document.rv core/toml/toml_edit.rv tools/rust-import/dependency.rv
 IMPORT_DOCUMENTS := $(MANIFEST_SOURCES) tools/rust-import/pack.rv tools/rust-import/workspace.rv \
 	compiler/project_manifest.rv tools/rust-import/schema.rv
@@ -191,10 +197,11 @@ LIBRARY_CODEC := bootstrap/library_files.rs bootstrap/values/zip_members.rs buil
 IMPORT_INPUTS += $(LIBRARY_CODEC) bootstrap/values/host_sha256_stream.rs
 
 # Modules built by the shared emit-module rule in mk/library.mk.
-CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff binary buffer cli collections crypto \
-    csv_file cuid datagrid db decimal devices disk docopt dotenv dsp editing elf encoding env error_context fat firmware forms fs \
-    fs_stream geo glob graph grid history html http http_client http_stream ids initrd io iter json json_records \
-    layout log math matrix modbus mqtt mssql multipart music mysql navigation net neural numeric object_id option packed \
-    parallel parquet pcm pe physics plot postgres random random_native ranges regex resample result safetensors sensors seq \
-    source sse stats stats_table streams strokes syntax_tree task tensor terminal test time tokenizer toml \
-    tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))
+CORE_MODULES := $(addprefix build/,$(addsuffix .rs,algorithms arduino atlas autodiff bigdecimal binary buffer calendar case cbor cli collections crc cron \
+    crypto csv_file cuid datagrid db decimal devices devicetree diff disk docopt dotenv dsp editing elf encoding \
+    env error_context fat firmware forms fs fs_stream fuzzy geo glob graph grid history html http http_client \
+    http_stream humanize ids initrd io iter json json_records layout log math matrix modbus mqtt mssql multiboot \
+    multipart music mysql navigation net neural numeric object_id option packed packet parallel parquet pcm pe \
+    physics plot postgres psf random random_native ranges regex resample result safetensors semver sensors seq \
+    sketch source sse stats stats_table streams strokes syntax_tree tar task tensor terminal test time tokenizer \
+    toml tracing transformer tween uefi ui unicode url uuid uuid_native vision webapp wire))

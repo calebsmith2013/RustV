@@ -136,6 +136,16 @@ check-standard: compiler check-serde-sdk build/rustv0 build/rustv2 check-render-
 	python3 tests/stages/ordered_collections.py
 	python3 tests/stages/rings.py
 	python3 tests/stages/hash_tables.py
+	python3 tests/stages/bigdecimal.py
+	python3 tests/stages/cbor.py
+	python3 tests/stages/crc.py
+	python3 tests/stages/devicetree.py
+	python3 tests/stages/elf_symbols.py
+	python3 tests/stages/merge3.py
+	python3 tests/stages/multiboot.py
+	python3 tests/stages/packet.py
+	python3 tests/stages/psf.py
+	python3 tests/stages/tar.py
 	python3 tests/stages/algorithms.py
 	python3 tests/stages/hash_keys.py
 	python3 tests/stages/ordered_types.py

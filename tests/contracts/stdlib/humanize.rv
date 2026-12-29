@@ -1,0 +1,258 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std humanize as hu;
+use std test;
+use std text;
+
+fn test_sizes() -> result<unit> {
+    test.equal(hu.size(0), "0 B");
+    test.equal(hu.size(1023), "1023 B");
+    test.equal(hu.size(1024), "1.0 KiB");
+    test.equal(hu.size(1126), "1.1 KiB");
+    test.equal(hu.size(1536), "1.5 KiB");
+    test.equal(hu.size(1048575), "1.0 MiB");
+    test.equal(hu.size(5368709120), "5.0 GiB");
+    test.equal(hu.size(18446744073709551615), "16.0 EiB");
+    test.equal(hu.si_size(999), "999 B");
+    test.equal(hu.si_size(1000), "1.0 kB");
+    test.equal(hu.si_size(999950), "1.0 MB");
+    test.equal(hu.si_size(1234567), "1.2 MB");
+    test.equal(hu.si_size(18446744073709551615), "18.4 EB");
+    trials(|n| {
+        let k = 1 + n % 9;
+        test.equal(hu.size(k * 1024), int_text(k) + ".0 KiB");
+        test.equal(hu.si_size(k * 1000), int_text(k) + ".0 kB");
+        ok(())
+    })
+}
+
+fn test_parse_sizes() -> result<unit> {
+    test.equal(hu.parse_size("512")?, 512);
+    test.equal(hu.parse_size("1 b")?, 1);
+    test.equal(hu.parse_size("1.5 KiB")?, 1536);
+    test.equal(hu.parse_size("1.5kib")?, 1536);
+    test.equal(hu.parse_size("2kB")?, 2000);
+    test.equal(hu.parse_size("2 KB")?, 2000);
+    test.equal(hu.parse_size("3M")?, 3145728);
+    test.equal(hu.parse_size("10 MB")?, 10000000);
+    test.equal(hu.parse_size(" 0.5 GiB ")?, 536870912);
+    test.equal(hu.parse_size(".5Ki")?, 512);
+    test.equal(hu.parse_size("1.0001 KiB")?, 1024);
+    test.equal(hu.parse_size("15 EiB")?, 17293822569102704640);
+    test.expect(is_err(hu.parse_size("16 EiB")), "accepted 16 EiB");
+    test.expect(is_err(hu.parse_size("")), "accepted empty text");
+    test.expect(is_err(hu.parse_size("KiB")), "accepted KiB");
+    test.expect(is_err(hu.parse_size("1.KiB")), "accepted 1.KiB");
+    test.expect(is_err(hu.parse_size("1.2.3")), "accepted 1.2.3");
+    test.expect(is_err(hu.parse_size("4 parsecs")), "accepted 4 parsecs");
+    test.expect(is_err(hu.parse_size("-1 B")), "accepted -1 B");
+    // Every whole size below 1 EiB reads back within the 0.05 display step.
+    for count in [1024, 2047, 123456, 987654321, 1099511627776, 999999999999999] {
+        let back = hu.parse_size(hu.size(count))?;
+        let error = if back > count { back - count } else { count - back };
+        test.expect(error * 20 <= count + 1, f"{count} read back as {back}");
+    }
+    trials(|n| {
+        let size = n % 1024;
+        test.equal(hu.parse_size(hu.size(size))?, size);
+        test.equal(hu.parse_size(int_text(size) + " KiB")?, size * 1024);
+        ok(())
+    })
+}
+
+fn test_durations() -> result<unit> {
+    test.equal(hu.duration(0), "0s");
+    test.equal(hu.duration(5), "5ms");
+    test.equal(hu.duration(1000), "1s");
+    test.equal(hu.duration(3600000), "1h");
+    test.equal(hu.duration(5400000), "1h 30m");
+    test.equal(hu.duration(90061005), "1d 1h 1m 1s 5ms");
+    test.equal(hu.parse_duration("0")?, 0);
+    test.equal(hu.parse_duration("250ms")?, 250);
+    test.equal(hu.parse_duration("1.5s")?, 1500);
+    test.equal(hu.parse_duration("0.5000000000000000000s")?, 500);
+    test.equal(hu.parse_duration("1.999999999999999999999999s")?, 1999);
+    test.equal(hu.parse_size("1.0000000000000000000 KiB")?, 1024);
+    test.equal(hu.parse_size("0." + text.repeat("9", 45) + " EiB")?, 1152921504606846975);
+    test.equal(hu.parse_size("15." + text.repeat("9", 40) + " EiB")?, ~0);
+    test.equal(hu.parse_duration("1h30m")?, 5400000);
+    test.equal(hu.parse_duration("2d 4h")?, 187200000);
+    test.equal(hu.parse_duration("1 w")?, 604800000);
+    test.equal(hu.parse_duration("0.25h")?, 900000);
+    test.expect(is_err(hu.parse_duration("")), "accepted empty text");
+    test.expect(is_err(hu.parse_duration("5")), "accepted 5");
+    test.expect(is_err(hu.parse_duration("h")), "accepted h");
+    test.expect(is_err(hu.parse_duration("3x")), "accepted 3x");
+    test.expect(is_err(hu.parse_duration("1H")), "accepted 1H");
+    test.expect(is_err(hu.parse_duration("1.5.2s")), "accepted 1.5.2s");
+    test.expect(is_err(hu.parse_duration("-1s")), "accepted -1s");
+    test.expect(is_err(hu.parse_duration("99999999999999999999d")), "accepted 99999999999999999999d");
+    for ms in [1, 999, 61001, 86399999, 90061005, 1234567890123] {
+        test.equal(hu.parse_duration(hu.duration(ms))?, ms);
+    }
+    test.equal(hu.clock(0), "0:00");
+    test.equal(hu.clock(62), "1:02");
+    test.equal(hu.clock(3723), "1:02:03");
+    test.equal(hu.clock(360000), "100:00:00");
+    trials(|n| {
+        let seconds = 1 + n % 59;
+        test.equal(hu.clock(seconds * 60), int_text(seconds) + ":00");
+        let ms = n % 86400000;
+        test.equal(hu.parse_duration(hu.duration(ms))?, ms);
+        test.expect(is_err(hu.parse_size(int_text(seconds) + "ms")), "duration parsed as a size");
+        ok(())
+    })
+}
+
+fn test_relative_times() -> result<unit> {
+    test.equal(hu.relative(0i64), "now");
+    test.equal(hu.relative(1i64), "in 1 second");
+    test.equal(hu.relative(180i64), "in 3 minutes");
+    test.equal(hu.relative(-300i64), "5 minutes ago");
+    test.equal(hu.relative(-119i64), "1 minute ago");
+    test.equal(hu.relative(90000i64), "in 1 day");
+    test.equal(hu.relative(-1209600i64), "2 weeks ago");
+    test.equal(hu.relative(5184000i64), "in 2 months");
+    test.equal(hu.relative(-63072000i64), "2 years ago");
+    test.equal(hu.relative(-9223372036854775807i64 - 1i64), "292471208677 years ago");
+    trials(|n| {
+        let k = 2 + n % 58;
+        let seconds = option_ok_or(to_i64(k * 60), "minutes")?;
+        test.equal(hu.relative(-seconds), int_text(k) + " minutes ago");
+        ok(())
+    })
+}
+
+fn test_counts() -> result<unit> {
+    test.equal(hu.ordinal(0), "0th");
+    test.equal(hu.ordinal(1), "1st");
+    test.equal(hu.ordinal(2), "2nd");
+    test.equal(hu.ordinal(3), "3rd");
+    test.equal(hu.ordinal(4), "4th");
+    test.equal(hu.ordinal(11), "11th");
+    test.equal(hu.ordinal(12), "12th");
+    test.equal(hu.ordinal(13), "13th");
+    test.equal(hu.ordinal(21), "21st");
+    test.equal(hu.ordinal(102), "102nd");
+    test.equal(hu.ordinal(111), "111th");
+    test.equal(hu.thousands(0, ","), "0");
+    test.equal(hu.thousands(999, ","), "999");
+    test.equal(hu.thousands(1000, " "), "1 000");
+    test.equal(hu.thousands(1234567, ","), "1,234,567");
+    test.equal(hu.thousands(18446744073709551615, "_"), "18_446_744_073_709_551_615");
+    test.equal(hu.thousands(123456, "’"), "123’456");
+    test.equal(hu.compact(999), "999");
+    test.equal(hu.compact(1000), "1K");
+    test.equal(hu.compact(1234), "1.2K");
+    test.equal(hu.compact(1250), "1.3K");
+    test.equal(hu.compact(9950), "10K");
+    test.equal(hu.compact(12345), "12K");
+    test.equal(hu.compact(999499), "999K");
+    test.equal(hu.compact(999500), "1M");
+    test.equal(hu.compact(1500000), "1.5M");
+    test.equal(hu.compact(123456789), "123M");
+    test.equal(hu.compact(1000000000000), "1T");
+    test.equal(hu.compact(18446744073709551615), "18,446,744T");
+    test.equal(hu.plural(0, "file", "files"), "0 files");
+    test.equal(hu.plural(1, "file", "files"), "1 file");
+    test.equal(hu.plural(2, "mouse", "mice"), "2 mice");
+    trials(|n| {
+        let groups = 1 + n % 999;
+        let count = groups * 1000 + 1;
+        test.equal(hu.compact(groups), int_text(groups));
+        test.equal(hu.ordinal(count), int_text(count) + "st");
+        test.equal(hu.plural(count, "cat", "cats"), int_text(count) + " cats");
+        test.equal(hu.thousands(count, "_"), int_text(groups) + "_001");
+        ok(())
+    })
+}
+
+fn test_roman_numerals() -> result<unit> {
+    test.equal(hu.roman(0), none());
+    test.equal(hu.roman(4000), none());
+    test.equal(hu.roman(4), some("IV"));
+    test.equal(hu.roman(1994), some("MCMXCIV"));
+    test.equal(hu.roman(3888), some("MMMDCCCLXXXVIII"));
+    test.equal(hu.parse_roman("MCMXCIV"), some(1994));
+    test.equal(hu.parse_roman("mcmxciv"), some(1994));
+    test.equal(hu.parse_roman("ı"), none());
+    test.equal(hu.parse_roman("ıv"), none());
+    test.equal(hu.parse_roman("IV"), some(4));
+    for numeral in ["", "IIII", "IC", "VX", "IIV", "MMMM", "ABC", "XM", "IL", "MMMDCCCLXXXVIIII"] {
+        test.equal(hu.parse_roman(numeral), none());
+    }
+    for n in 1..4000 {
+        test.equal(hu.parse_roman(option_ok_or(hu.roman(n), "roman")?), some(n));
+    }
+    trials(|n| {
+        let k = 1 + n % 3;
+        let roman = text.repeat("M", k);
+        test.equal(hu.roman(k * 1000), some(roman));
+        test.equal(hu.parse_roman(roman), some(k * 1000));
+        ok(())
+    })
+}
+
+fn test_words_and_lists() -> result<unit> {
+    test.equal(hu.words(0), "zero");
+    test.equal(hu.words(7), "seven");
+    test.equal(hu.words(15), "fifteen");
+    test.equal(hu.words(42), "forty-two");
+    test.equal(hu.words(90), "ninety");
+    test.equal(hu.words(100), "one hundred");
+    test.equal(hu.words(101), "one hundred one");
+    test.equal(hu.words(1000), "one thousand");
+    test.equal(hu.words(1000001), "one million one");
+    test.equal(hu.words(1234567), "one million two hundred thirty-four thousand five hundred sixty-seven");
+    test.equal(hu.words(18446744073709551615),
+        "eighteen quintillion four hundred forty-six quadrillion seven hundred forty-four trillion " +
+        "seventy-three billion seven hundred nine million five hundred fifty-one thousand six hundred fifteen");
+    test.equal(hu.join(list<text>(), "and"), "");
+    test.equal(hu.join(["tea"], "and"), "tea");
+    test.equal(hu.join(["tea", "coffee"], "or"), "tea or coffee");
+    test.equal(hu.join(["red", "green", "blue"], "and"), "red, green and blue");
+    trials(|n| {
+        let digits = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+        let at = n % 9;
+        let a = hu.words(at + 1);
+        let b = hu.words(9 - at);
+        test.equal(hu.join([a, b], "plus"), digits[at] + " plus " + digits[8 - at]);
+        ok(())
+    })
+}
+
+fn test_size_ordering_property() -> result<unit> {
+    trials(|n| {
+        // A displayed size reads back within half of its last digit. Sizes
+        // near 16 EiB display as 16.0 EiB, which does not fit in an int.
+        if n < 17293822569102704640 {
+            let back = hu.parse_size(hu.size(n))?;
+            let error = if back > n { back - n } else { n - back };
+            test.expect(error <= n / 20 + 1, f"{n} read back as {back}");
+        }
+        test.equal(hu.parse_duration(hu.duration(n))?, n);
+        test.equal(hu.thousands(n, ""), int_text(n));
+        ok(())
+    })
+}
+
+fn test_humanize_number_forms() -> result<unit> {
+    trials(|n| {
+        let value = 1 + n%3999;
+        test.equal(hu.parse_roman(option_ok_or(hu.roman(value), "roman number")?), some(value));
+        let count = n%1000;
+        let label = int_text(count);
+        test.equal(hu.compact(count), label);
+        test.equal(hu.si_size(count), label + " B");
+        test.equal(hu.plural(count, "file", "files"), label + if count == 1 { " file" } else { " files" });
+        test.equal(hu.join([label, "more"], "or"), label + " or more");
+        let h = 1 + n%1000;
+        test.equal(hu.clock(h*3600), int_text(h) + ":00:00");
+        let secs = 2 + n%58;
+        test.equal(hu.relative(option_ok_or(to_i64(secs), "seconds")?), "in " + int_text(secs) + " seconds");
+        let teen = 11 + 100*(n%100);
+        test.equal(hu.ordinal(teen), int_text(teen) + "th");
+        let digits = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+        test.equal(hu.words(n%10), digits[n%10]);
+        ok(())
+    })
+}

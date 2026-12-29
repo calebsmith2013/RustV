@@ -614,3 +614,261 @@ fn moving_iqr(list<f64> values, int width) -> result<list<f64>> {
     }
     ok(out)
 }
+
+fn geometric_mean(list<f64> values) -> result<f64> {
+    if list_len(values) == 0 { return err("geometric mean needs at least one observation"); }
+    for x in values {
+        if !math.finite64(x) || x <= 0f64 { return err("geometric mean needs positive finite observations"); }
+    }
+    // Logarithms stay within about 745 of zero, so their mean cannot overflow.
+    ok(math.exp64(mean([for x in values { math.ln64(x) }])?))
+}
+
+fn harmonic_mean(list<f64> values) -> result<f64> {
+    let n = list_len(values);
+    if n == 0 { return err("harmonic mean needs at least one observation"); }
+    let mut smallest = 0f64;
+    for i, x in values {
+        if !math.finite64(x) || x <= 0f64 { return err("harmonic mean needs positive finite observations"); }
+        if i == 0 || x < smallest { smallest = x; }
+    }
+    // Each ratio lies in (0, 1], so reciprocals of tiny values cannot overflow.
+    let total = sum([for x in values { smallest / x }])?;
+    ok(math.real(n) / total * smallest)
+}
+
+fn mode(list<f64> values) -> result<list<f64>> {
+    if list_len(values) == 0 { return err("mode needs at least one observation"); }
+    for x in values { if !math.finite64(x) { return err("expected finite observations"); } }
+    let data = sorted_with(values, |a, b| a < b);
+    let n = list_len(data);
+    let mut best = 0;
+    let mut out = list<f64>();
+    let mut start = 0;
+    while start < n {
+        let mut end = start + 1;
+        while end < n && data[end] == data[start] { end += 1; }
+        if end - start > best {
+            best = end - start;
+            out = list<f64>();
+        }
+        if end - start == best { push(out, data[start]); }
+        start = end;
+    }
+    ok(out)
+}
+
+// Population moments of centered offsets. The common scale cancels in
+// the ratios, so it is discarded.
+fn _moments(list<f64> values) -> result<(f64, f64, f64)> {
+    let (offsets, _) = centered(values)?;
+    let n = math.real(list_len(values));
+    let m2 = sum([for d in offsets { d * d }])? / n;
+    let m3 = sum([for d in offsets { d * d * d }])? / n;
+    let m4 = sum([for d in offsets { d * d * d * d }])? / n;
+    if m2 == 0f64 { return err("shape is undefined for a constant sample"); }
+    ok((m2, m3, m4))
+}
+
+fn skewness(list<f64> values) -> result<f64> {
+    let n = list_len(values);
+    if n < 3 { return err("skewness needs at least three observations"); }
+    let (m2, m3, _) = _moments(values)?;
+    let count = math.real(n);
+    ok(m3 / (m2 * math.sqrt64(m2)) * math.sqrt64(count * (count - 1f64)) / (count - 2f64))
+}
+
+fn kurtosis(list<f64> values) -> result<f64> {
+    let n = list_len(values);
+    if n < 4 { return err("kurtosis needs at least four observations"); }
+    let (m2, _, m4) = _moments(values)?;
+    let count = math.real(n);
+    let excess = m4 / (m2 * m2) - 3f64;
+    ok(((count + 1f64) * excess + 6f64) * (count - 1f64) / ((count - 2f64) * (count - 3f64)))
+}
+
+// Count pairs i < j with values[i] > values[j] by merging sorted runs.
+fn _inversions(list<f64> values) -> int {
+    let n = list_len(values);
+    let mut source = values;
+    let mut count = 0;
+    let mut width = 1;
+    while width < n {
+        let mut target = list<f64>();
+        let mut start = 0;
+        while start < n {
+            let middle = if start + width < n { start + width } else { n };
+            let end = if middle + width < n { middle + width } else { n };
+            let mut i = start;
+            let mut j = middle;
+            while i < middle && j < end {
+                if source[j] < source[i] {
+                    push(target, source[j]);
+                    count += middle - i;
+                    j += 1;
+                } else {
+                    push(target, source[i]);
+                    i += 1;
+                }
+            }
+            while i < middle { push(target, source[i]); i += 1; }
+            while j < end { push(target, source[j]); j += 1; }
+            start = end;
+        }
+        source = target;
+        width *= 2;
+    }
+    count
+}
+
+// Pairs within runs of equal neighbours, for runs where `same` holds.
+fn _tied_pairs(list<f64> first, list<f64> second, bool joint) -> int {
+    let n = list_len(first);
+    let mut pairs = 0;
+    let mut start = 0;
+    while start < n {
+        let mut end = start + 1;
+        while end < n && first[end] == first[start] && (!joint || second[end] == second[start]) { end += 1; }
+        pairs += (end - start) * (end - start - 1) / 2;
+        start = end;
+    }
+    pairs
+}
+
+fn kendall(list<f64> x, list<f64> y) -> result<f64> {
+    let n = list_len(x);
+    if n != list_len(y) || n < 2 { return err("Kendall correlation needs at least two paired observations"); }
+    for i in 0..n {
+        if !math.finite64(x[i]) || !math.finite64(y[i]) { return err("expected finite observations"); }
+    }
+    let order = sorted_with([for i in 0..n { i }], |a, b| x[a] < x[b] || (x[a] == x[b] && y[a] < y[b]));
+    let xs = [for i in order { x[i] }];
+    let ys = [for i in order { y[i] }];
+    let total = n * (n - 1) / 2;
+    let x_ties = _tied_pairs(xs, xs, false);
+    let y_ties = _tied_pairs(sorted_with(ys, |a, b| a < b), ys, false);
+    if x_ties == total || y_ties == total { return err("Kendall correlation needs both series to vary"); }
+    // Sorting by x, then y, leaves exactly the discordant pairs inverted in y.
+    let untied = total + _tied_pairs(xs, ys, true) - x_ties - y_ties;
+    let difference = math.real(untied) - 2f64 * math.real(_inversions(ys));
+    let tau = difference / math.sqrt64(math.real(total - x_ties)) / math.sqrt64(math.real(total - y_ties));
+    ok(math.clamp64(tau, -1f64, 1f64))
+}
+
+
+fn entropy(list<f64> weights) -> result<f64> {
+    let mut largest = 0f64;
+    for w in weights {
+        if !math.finite64(w) || w < 0f64 { return err("expected finite nonnegative weights"); }
+        largest = math.max64(largest, w);
+    }
+    if largest == 0f64 { return err("expected at least one positive weight"); }
+    let scaled = [for w in weights { w / largest }];
+    let total = sum(scaled)?;
+    let mut bits = list<f64>();
+    for w in scaled {
+        // Dividing a positive subnormal by the total can round to zero.
+        let probability = w / total;
+        if probability > 0f64 { push(bits, -probability * math.log2_64(probability)); }
+    }
+    ok(math.max64(sum(bits)?, 0f64))
+}
+
+const _INV_SQRT_PI = 0.5641895835477563f64;
+const _INV_SQRT_TAU = 0.3989422804014327f64;
+const _SQRT_HALF = 0.7071067811865476f64;
+
+// exp(-scale * x * x) for x >= 0. Splitting x avoids the rounding error of
+// squaring it, which would otherwise grow with x * x in the result.
+fn _gaussian(f64 x, f64 scale) -> f64 {
+    // Both supported scales are at least one half. Even exp(-800)
+    // rounds to zero before a larger argument can overflow the split.
+    if x >= 40f64 { return 0f64; }
+    let head = math.floor64(x * 16f64) / 16f64;
+    math.exp64(-scale * head * head) * math.exp64(-scale * (x - head) * (x + head))
+}
+
+// The complementary error function for x >= 0. A series without
+// cancellation covers x < 1 and a continued fraction the rest.
+fn _erfc(f64 x) -> f64 {
+    if x < 1f64 {
+        let mut term = x;
+        let mut total = x;
+        let twice = 2f64 * x * x;
+        let mut k = 1f64;
+        while term > total * 1e-17f64 {
+            k += 2f64;
+            term = term * twice / k;
+            total += term;
+        }
+        return 1f64 - 2f64 * _INV_SQRT_PI * _gaussian(x, 1f64) * total;
+    }
+    if x > 27.5f64 { return 0f64; }
+    let mut f = x;
+    let mut c = x;
+    let mut d = 0f64;
+    let mut i = 1f64;
+    while i < 1000f64 {
+        let a = i * 0.5f64;
+        d = 1f64 / (x + a * d);
+        c = x + a / c;
+        let delta = c * d;
+        f *= delta;
+        if math.abs64(delta - 1f64) < 1e-16f64 { break; }
+        i += 1f64;
+    }
+    _gaussian(x, 1f64) * _INV_SQRT_PI / f
+}
+
+fn normal_pdf(f64 z) -> f64 {
+    _INV_SQRT_TAU * _gaussian(math.abs64(z), 0.5f64)
+}
+
+fn normal_cdf(f64 z) -> f64 {
+    if z < 0f64 { 0.5f64 * _erfc(-z * _SQRT_HALF) } else { 1f64 - 0.5f64 * _erfc(z * _SQRT_HALF) }
+}
+
+// Wichura's algorithm AS 241, accurate to about 1e-16.
+fn normal_quantile(f64 probability) -> result<f64> {
+    if !(probability > 0f64 && probability < 1f64) { return err("probability must lie strictly between 0 and 1"); }
+    let q = probability - 0.5f64;
+    if math.abs64(q) <= 0.425f64 {
+        let r = 0.180625f64 - q * q;
+        let num = (((((((2.5090809287301226727e3f64 * r + 3.3430575583588128105e4f64) * r
+            + 6.7265770927008700853e4f64) * r + 4.5921953931549871457e4f64) * r
+            + 1.3731693765509461125e4f64) * r + 1.9715909503065514427e3f64) * r
+            + 1.3314166789178437745e2f64) * r + 3.3871328727963666080e0f64) * q;
+        let den = ((((((5.2264952788528545610e3f64 * r + 2.8729085735721942674e4f64) * r
+            + 3.9307895800092710610e4f64) * r + 2.1213794301586595867e4f64) * r
+            + 5.3941960214247511077e3f64) * r + 6.8718700749205790830e2f64) * r
+            + 4.2313330701600911252e1f64) * r + 1f64;
+        return ok(num / den);
+    }
+    let tail = if q < 0f64 { probability } else { 1f64 - probability };
+    let mut r = math.sqrt64(-math.ln64(tail));
+    let mut x = 0f64;
+    if r <= 5f64 {
+        r -= 1.6f64;
+        let num = ((((((7.7454501427834140764e-4f64 * r + 2.2723844989269184583e-2f64) * r
+            + 2.4178072517745061177e-1f64) * r + 1.2704582524523683826e0f64) * r
+            + 3.6478483247632046050e0f64) * r + 5.7694972214606914055e0f64) * r
+            + 4.6303378461565452959e0f64) * r + 1.4234371107496835773e0f64;
+        let den = ((((((1.0507500716444168432e-9f64 * r + 5.4759380849953449460e-4f64) * r
+            + 1.5198666563616457197e-2f64) * r + 1.4810397642748007459e-1f64) * r
+            + 6.8976733498510000455e-1f64) * r + 1.6763848301838038494e0f64) * r
+            + 2.0531916266377588219e0f64) * r + 1f64;
+        x = num / den;
+    } else {
+        r -= 5f64;
+        let num = ((((((2.0103343992922881326e-7f64 * r + 2.7115555687434875782e-5f64) * r
+            + 1.2426609473880784386e-3f64) * r + 2.6532189526576123093e-2f64) * r
+            + 2.9656057182850489123e-1f64) * r + 1.7848265399172913358e0f64) * r
+            + 5.4637849111641143699e0f64) * r + 6.6579046435011037772e0f64;
+        let den = ((((((2.0442631033899397856e-15f64 * r + 1.4215117583164458887e-7f64) * r
+            + 1.8463183175100546818e-5f64) * r + 7.8686913114561325910e-4f64) * r
+            + 1.4875361290850614852e-2f64) * r + 1.3692988092273580531e-1f64) * r
+            + 5.9983220655588793769e-1f64) * r + 1f64;
+        x = num / den;
+    }
+    ok(if q < 0f64 { -x } else { x })
+}

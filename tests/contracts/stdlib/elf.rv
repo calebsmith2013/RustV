@@ -643,3 +643,74 @@ fn test_elf_header_and_part_limits() -> result<unit> {
         ok(())
     })
 }
+
+fn test_elf_symbol_lookup() -> result<unit> {
+    let code = elf.Part(".text", 6, 16, sample_bytes(7, 64), 0);
+    let file = elf.relocatable64(62, true, [code], [
+        elf.Symbol("$x", 0, 0, 0, 1, 0, 0),
+        elf.Symbol("helper", 0, 2, 0, 1, 0x10, 8),
+        elf.Symbol("spin", 0, 0, 0, 1, 0x30, 0),
+        elf.Symbol("kmain_alias", 2, 2, 0, 1, 0, 16),
+        elf.Symbol("kmain", 1, 2, 0, 1, 0, 16),
+        elf.Symbol("table", 1, 1, 0, 1, 0x20, 8),
+        elf.Symbol("panic", 1, 2, 0, 0, 0, 0),
+    ], list<elf.Relocation>())?;
+    let map = elf.symbol_map(elf.parse(file)?)?;
+    test.equal([for s in map { s.name }], ["kmain", "kmain_alias", "helper", "table", "spin"]);
+    test.equal(elf.describe(map, 4), "kmain+0x4/0x10");
+    test.equal(elf.describe(map, 0x17), "helper+0x7/0x8");
+    // Padding after a sized function has no symbol.
+    test.equal(elf.symbolize(map, 0x18), none());
+    test.equal(elf.describe(map, 0x18), "0x18");
+    test.equal(elf.describe(map, 0x1000), "spin+0xfd0");
+    test.equal(elf.symbolize(list<elf.Symbol>(), 4), none());
+    let stripped = elf.relocatable64(62, true, [code], list<elf.Symbol>(), list<elf.Relocation>())?;
+    test.equal(elf.symbol_map(elf.parse(stripped)?)?, list<elf.Symbol>());
+    trials(|n| {
+        let raw = elf.relocatable64(62, n % 2 == 0, [code],
+            [elf.Symbol("init", 1, 2, 0, 1, 0, 64)], list<elf.Relocation>())?;
+        let index = elf.symbol_map(elf.parse(raw)?)?;
+        let offset = 1 + n % 9;
+        test.equal(elf.describe(index, offset), "init+0x" + int_text(offset) + "/0x40");
+        let count = 1 + n % 24;
+        let mut symbols = list<elf.Symbol>();
+        for i in 0..count {
+            let value = draw(n, 3 * i) % 512;
+            let size = if draw(n, 3 * i + 1) % 3 == 0 { 0 } else { 1 + draw(n, 3 * i + 2) % 48 };
+            push(symbols, elf.Symbol(f"f{i}", 1 + draw(n, 100 + i) % 2, 2, 0, 1, value, size));
+        }
+        let ordered = sorted_by(symbols, |s| (s.value, if s.binding == 1 { 0 } else { 1 }, s.name));
+        let address = draw(n, 200) % 600;
+        // Linear scan: the closest start at or below the address, then the
+        // first symbol there that covers it.
+        let mut start = none::<int>();
+        for s in ordered {
+            if s.value <= address && (is_none(start) || s.value > option_unwrap_or(start, 0)) { start = some(s.value); }
+        }
+        let mut expected = none::<(elf.Symbol, int)>();
+        if let some(base) = start {
+            for s in ordered {
+                if s.value == base && is_none(expected) && (s.size == 0 || address - base < s.size) {
+                    expected = some((s, address - base));
+                }
+            }
+        }
+        test.equal(elf.symbolize(ordered, address), expected);
+        ok(())
+    })
+}
+
+fn test_elf_named_symbol() -> result<unit> {
+    trials(|n| {
+        let code = elf.Part(".text", 6, 16, sample_bytes(n, 64), 0);
+        let pos = n%48;
+        let name = "handler_" + int_text(n);
+        let label = elf.Symbol(name, 1, 2, 0, 1, pos, 16);
+        let file = elf.relocatable64(62, n%2==0, [code], [label], list<elf.Relocation>())?;
+        let symbols = elf.symbol_map(elf.parse(file)?)?;
+        test.equal(symbols, [label]);
+        test.equal(elf.describe(symbols, pos + 7), name + "+0x7/0x10");
+        test.equal(elf.symbolize(symbols, pos + 16), none());
+        ok(())
+    })
+}

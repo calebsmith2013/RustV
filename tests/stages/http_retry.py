@@ -83,7 +83,7 @@ def main():
         exe = source.with_name("check" + SUFFIX)
         generated = []
         for stage in STAGES:
-            modules = ("time/calendar", "http/http_link", "http/http_request", "http/http_date", "http/http_retry")
+            modules = ("time/civil_calendar", "http/http_link", "http/http_request", "http/http_date", "http/http_retry")
             subprocess.run([stage, "emit-sync", *(ROOT / f"core/{m}.rv" for m in modules),
                             "-o", source], check=True, timeout=30)
             generated.append(source.read_bytes())

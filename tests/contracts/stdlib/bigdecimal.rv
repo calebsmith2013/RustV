@@ -1,0 +1,288 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std bigdecimal as dec;
+use std math;
+use std text;
+use std test;
+
+fn d(text value) -> dec.Decimal { match dec.parse(value) { ok(x) { x } err(problem) { dec.zero() } } }
+
+fn t(dec.Decimal value) -> text { dec.to_text(value) }
+
+fn test_bigdecimal_parse_and_text() -> result<unit> {
+    let cases = [("0", "0"), ("-0", "0"), ("-0.00", "0.00"), ("+1.50", "1.50"), (".5", "0.5"), ("5.", "5"),
+        ("0001.0", "1.0"), ("1e3", "1000"), ("1.2E-3", "0.0012"), ("-12.3400", "-12.3400"),
+        ("1.20e1", "12.0"), ("12e-1", "1.2"), ("-7E+2", "-700"), ("0e-3", "0.000"),
+        ("123456789012345678901234567890.000000001", "123456789012345678901234567890.000000001")];
+    for (input, expected) in cases {
+        test.equal(t(dec.parse(input)?), expected);
+    }
+    for bad in ["", "-", "+", ".", "e5", "1e", "1e+", "1.2.3", " 1", "1 ", "1_000", "NaN", "inf", "0x10", "--1", "1e5.0"] {
+        test.expect(is_err(dec.parse(bad)), f"accepted \"{bad}\"");
+    }
+    // At most 20,000 digits on either side of the point, however the
+    // exponent is written.
+    test.equal(text.byte_len(t(dec.parse("1e19999")?)), 20000);
+    test.expect(is_err(dec.parse("1e20000")), "20,001 integer digits");
+    test.equal(dec.places(dec.parse("1e-20000")?), 20000);
+    test.expect(is_err(dec.parse("1e-20001")), "20,001 places");
+    test.expect(is_err(dec.parse("1e99999999999999999999999")), "huge exponent");
+    test.equal(t(dec.parse("0.000e30000")?), "0");
+    test.expect(is_err(dec.parse("0e80001")), "exponent above 80,000");
+    test.equal(dec.grouped(d("-1234567.891"), ",", "."), "-1,234,567.891");
+    test.equal(dec.grouped(d("1234567.5"), ".", ","), "1.234.567,5");
+    test.equal(dec.grouped(d("999"), ",", "."), "999");
+    trials(|n| {
+        let amount = int_text(n % 1000) + ".00";
+        let value = dec.parse("00" + amount)?;
+        test.equal(t(value), amount);
+        test.equal(dec.places(value), 2);
+        test.equal(dec.grouped(value, ",", "."), amount);
+        test.equal(d(amount + "x"), dec.zero());
+        ok(())
+    })
+}
+
+fn test_bigdecimal_arithmetic() -> result<unit> {
+    test.equal(t(dec.add(d("0.1"), d("0.2"))), "0.3");
+    test.equal(t(dec.add(d("1.20"), d("1"))), "2.20");
+    test.equal(t(dec.sub(d("1"), d("1.000"))), "0.000");
+    test.equal(t(dec.sub(d("0.5"), d("2"))), "-1.5");
+    test.equal(t(dec.mul(d("1.5"), d("1.25"))), "1.875");
+    test.equal(t(dec.mul(d("-0.10"), d("0.10"))), "-0.0100");
+    test.equal(t(dec.add(d("999999999999999999999999999"), d("1"))), "1000000000000000000000000000");
+    test.equal(t(dec.mul(d("123456789123456789"), d("987654321987654321"))), "121932631356500531347203169112635269");
+    test.equal(t(dec.sum([d("19.99"), d("5.01"), d("-0.5")])), "24.50");
+    test.equal(t(dec.sum(list<dec.Decimal>())), "0");
+    test.equal(t(dec.power(d("1.05"), 10)), "1.62889462677744140625");
+    test.equal(t(dec.power(d("-2"), 63)), "-9223372036854775808");
+    test.equal(t(dec.power(d("1.50"), 0)), "1");
+    test.equal(t(dec.trim(d("1.5000"))), "1.5");
+    test.equal(t(dec.trim(d("100"))), "100");
+    test.equal(t(dec.trim(d("0.000"))), "0");
+    test.equal(t(dec.abs(d("-3.25"))), "3.25");
+    test.equal(t(dec.negate(d("0.0"))), "0.0");
+    test.equal((dec.sign(d("-0.01")), dec.sign(d("0.00")), dec.sign(d("7"))), (-1i64, 0i64, 1i64));
+    test.equal(dec.compare(d("1.0"), d("1.00")), 0i64);
+    test.expect(d("1.0") != d("1.00"), "equality includes places");
+    test.equal(dec.compare(d("-2"), d("-10")), 1i64);
+    test.equal(dec.compare(d("0.001"), d("-1000")), 1i64);
+    trials(|n| {
+        let x = 1 + n % 10000;
+        let value = dec.trim(dec.parse(int_text(x) + ".0")?);
+        let negative = dec.negate(value);
+        test.equal(dec.sign(negative), -1i64);
+        test.equal(dec.abs(negative), value);
+        test.equal(dec.compare(value, negative), 1i64);
+        test.equal(dec.sub(dec.add(value, value), value), value);
+        test.equal(dec.sum([value, negative]), dec.zero());
+        test.equal(dec.power(negative, 2), dec.mul(value, value));
+        test.equal(t(dec.mul(value, value)), int_text(x * x));
+        ok(())
+    })
+}
+
+// The rounding table from the documentation of Java's RoundingMode.
+fn test_bigdecimal_rounding_modes() -> result<unit> {
+    let inputs = ["5.5", "2.5", "1.6", "1.1", "1.0", "-1.0", "-1.1", "-1.6", "-2.5", "-5.5"];
+    let table = [
+        (dec.Rounding::Up, ["6", "3", "2", "2", "1", "-1", "-2", "-2", "-3", "-6"]),
+        (dec.Rounding::Down, ["5", "2", "1", "1", "1", "-1", "-1", "-1", "-2", "-5"]),
+        (dec.Rounding::Ceiling, ["6", "3", "2", "2", "1", "-1", "-1", "-1", "-2", "-5"]),
+        (dec.Rounding::Floor, ["5", "2", "1", "1", "1", "-1", "-2", "-2", "-3", "-6"]),
+        (dec.Rounding::HalfUp, ["6", "3", "2", "1", "1", "-1", "-1", "-2", "-3", "-6"]),
+        (dec.Rounding::HalfDown, ["5", "2", "2", "1", "1", "-1", "-1", "-2", "-2", "-5"]),
+        (dec.Rounding::HalfEven, ["6", "2", "2", "1", "1", "-1", "-1", "-2", "-2", "-6"]),
+    ];
+    for (mode, expected) in table {
+        test.equal([for x in inputs { t(dec.round(d(x), 0, mode)) }], expected);
+    }
+    test.equal(t(dec.round(d("-0.004"), 2, dec.Rounding::HalfUp)), "0.00");
+    test.equal(t(dec.round(d("2.675"), 2, dec.Rounding::HalfEven)), "2.68");
+    test.equal(t(dec.round(d("2.665"), 2, dec.Rounding::HalfEven)), "2.66");
+    test.equal(t(dec.round(d("0.4999999999999999999999"), 0, dec.Rounding::HalfUp)), "0");
+    test.equal(t(dec.round(d("0.5000000000000000000001"), 0, dec.Rounding::HalfDown)), "1");
+    test.equal(t(dec.round(d("999.9995"), 3, dec.Rounding::HalfUp)), "1000.000");
+    test.equal(t(dec.round(d("1.5"), 3, dec.Rounding::Floor)), "1.500");
+    trials(|n| {
+        let units = n % 1000000;
+        let tie = dec.parse(int_text(units) + ".5")?;
+        test.equal(t(dec.round(tie, 0, dec.Rounding::HalfEven)), int_text(units + units % 2));
+        test.equal(t(dec.round(tie, 0, dec.Rounding::HalfUp)), int_text(units + 1));
+        test.equal(dec.round(d("0." + int_text(n % 10)), 0, dec.Rounding::Down), dec.zero());
+        ok(())
+    })
+}
+
+fn test_bigdecimal_division() -> result<unit> {
+    test.equal(t(dec.divide(d("1"), d("3"), 10, dec.Rounding::HalfEven)?), "0.3333333333");
+    test.equal(t(dec.divide(d("2"), d("3"), 10, dec.Rounding::HalfEven)?), "0.6666666667");
+    test.equal(t(dec.divide(d("-1"), d("8"), 2, dec.Rounding::HalfEven)?), "-0.12");
+    test.equal(t(dec.divide(d("-1"), d("8"), 2, dec.Rounding::HalfUp)?), "-0.13");
+    test.equal(t(dec.divide(d("100.00"), d("0.07"), 4, dec.Rounding::Down)?), "1428.5714");
+    test.equal(t(dec.divide(d("123456789012345678901234567890"), d("987654321098765432.1"), 20, dec.Rounding::HalfEven)?),
+        "124999998860.93750001548828123831");
+    test.expect(is_err(dec.divide(d("1"), d("0.000"), 2, dec.Rounding::HalfEven)), "division by zero");
+    trials(|n| {
+        let units = n % 100000;
+        let divisor = dec.parse(int_text(1 + n % 97))?;
+        let product = dec.parse(int_text(units * (1 + n % 97)))?;
+        test.equal(t(dec.divide(product, divisor, 0, dec.Rounding::Down)?), int_text(units));
+        test.expect(is_err(dec.divide(product, dec.zero(), n % 8, dec.Rounding::Down)), "zero divisor");
+        ok(())
+    })
+}
+
+fn _sample(int n, int salt) -> dec.Decimal {
+    let size = draw(n, salt) % 40;
+    let mut digits = "";
+    for i in 0..size + 1 { digits += f"{draw(n, salt + 1 + i) % 10}"; }
+    let places = draw(n, salt + 60) % 25;
+    let sign = if draw(n, salt + 61) % 2 == 0 { "-" } else { "" };
+    let value = d(f"{sign}{digits}e-{places}");
+    value
+}
+
+fn test_bigdecimal_properties() -> result<unit> {
+    let modes = [dec.Rounding::HalfEven, dec.Rounding::HalfUp, dec.Rounding::HalfDown, dec.Rounding::Up,
+        dec.Rounding::Down, dec.Rounding::Ceiling, dec.Rounding::Floor];
+    trials(|n| {
+        let a = _sample(n, 0);
+        test.equal(dec.add(a, dec.zero()), a);
+        let b = _sample(n, 100);
+        let c = _sample(n, 200);
+        test.equal(dec.parse(t(a))?, a);
+        test.equal(dec.compare(dec.sub(dec.add(a, b), b), a), 0i64);
+        test.equal(dec.add(a, b), dec.add(b, a));
+        test.equal(dec.compare(dec.mul(a, dec.add(b, c)), dec.add(dec.mul(a, b), dec.mul(a, c))), 0i64);
+        test.equal(dec.compare(a, b), 0i64 - dec.compare(b, a));
+        let p = draw(n, 300) % 30;
+        let mode = modes[draw(n, 301) % 7];
+        let r = dec.round(a, p, mode);
+        test.equal(dec.places(r), p);
+        // The rounded value is within one unit in the last place.
+        let unit = dec.from_units(1i64, p);
+        test.expect(dec.compare(dec.abs(dec.sub(r, a)), unit) < 0i64, "rounding error below one unit");
+        // Down truncates toward zero and Up moves away from it.
+        test.expect(dec.compare(dec.abs(dec.round(a, p, dec.Rounding::Down)), dec.abs(a)) <= 0i64, "down");
+        test.expect(dec.compare(dec.abs(dec.round(a, p, dec.Rounding::Up)), dec.abs(a)) >= 0i64, "up");
+        test.expect(dec.compare(dec.round(a, p, dec.Rounding::Floor), a) <= 0i64, "floor");
+        test.expect(dec.compare(dec.round(a, p, dec.Rounding::Ceiling), a) >= 0i64, "ceiling");
+        if dec.sign(b) != 0i64 {
+            // a = q × b + r with r between zero and b × 10^-p in a's direction.
+            let q = dec.divide(a, b, p, dec.Rounding::Down)?;
+            let rest = dec.sub(a, dec.mul(q, b));
+            test.expect(dec.sign(rest) == 0i64 || dec.sign(rest) == dec.sign(a), "remainder sign");
+            test.expect(dec.compare(dec.abs(rest), dec.mul(dec.abs(b), unit)) < 0i64, "remainder size");
+        }
+        ok(())
+    })
+}
+
+fn test_bigdecimal_units() -> result<unit> {
+    test.equal(dec.units(d("19.99"), 2)?, 1999i64);
+    test.equal(dec.units(d("19.9"), 2)?, 1990i64);
+    test.equal(dec.units(d("-0.050"), 2)?, -5i64);
+    test.expect(is_err(dec.units(d("19.999"), 2)), "extra places");
+    test.equal(dec.units(d("9223372036854775807"), 0)?, 9223372036854775807i64);
+    test.equal(dec.units(d("-9223372036854775808"), 0)?, -9223372036854775807i64 - 1i64);
+    test.expect(is_err(dec.units(d("9223372036854775808"), 0)), "i64 overflow");
+    test.expect(is_err(dec.units(d("-9223372036854775809"), 0)), "i64 underflow");
+    test.expect(is_err(dec.units(d("92233720368547758.08"), 2)), "scaled overflow");
+    test.expect(is_err(dec.units(d("1e30"), 0)), "wide value");
+    test.equal(t(dec.from_units(-1999i64, 2)), "-19.99");
+    test.equal(t(dec.from_units(5i64, 3)), "0.005");
+    test.equal(t(dec.from_int(-9223372036854775807i64 - 1i64)), "-9223372036854775808");
+    trials(|n| {
+        let units = option_unwrap_or(to_i64(n >> 1), 0i64);
+        let value = if n % 2 == 0 { units } else { 0i64 - units - 1i64 };
+        test.equal(dec.from_int(value), dec.from_units(value, 0));
+        test.equal(dec.from_int(0i64), dec.zero());
+        test.equal(dec.parse(t(dec.from_int(value)))?, dec.from_int(value));
+        let places = draw(n, 1) % 20;
+        test.equal(dec.units(dec.from_units(value, places), places)?, value);
+        let scaled = dec.units(dec.from_units(value, places), places + 1);
+        if math.magnitude(value) <= 922337203685477580 { test.equal(scaled?, value * 10i64); }
+        else { test.expect(is_err(scaled), "overflow after scaling"); }
+        ok(())
+    })
+}
+
+fn test_bigdecimal_allocate() -> result<unit> {
+    test.equal([for x in dec.allocate(d("100.00"), [1, 1, 1])? { t(x) }], ["33.34", "33.33", "33.33"]);
+    test.equal([for x in dec.allocate(d("-0.05"), [1, 1])? { t(x) }], ["-0.03", "-0.02"]);
+    test.equal([for x in dec.allocate(d("10"), [0, 3, 1])? { t(x) }], ["0", "8", "2"]);
+    test.equal([for x in dec.allocate(d("0.10"), [70, 20, 10])? { t(x) }], ["0.07", "0.02", "0.01"]);
+    test.expect(is_err(dec.allocate(d("1"), list<int>())), "no weights");
+    test.expect(is_err(dec.allocate(d("1"), [0, 0])), "zero weights");
+    // Leftover units are assigned after one sort, so many parts stay fast.
+    let many = dec.allocate(dec.from_units(19999i64, 2), [for _ in 0..20000 { 1 }])?;
+    test.equal(list_len(many), 20000);
+    test.equal((t(many[0]), t(many[19998]), t(many[19999])), ("0.01", "0.01", "0.00"));
+    test.equal(dec.compare(dec.sum(many), d("199.99")), 0i64);
+    test.equal([for x in dec.allocate(d("1"), [18446744073709551615, 18446744073709551615, 1])? { t(x) }], ["1", "0", "0"]);
+    trials(|n| {
+        let total = _sample(n, 0);
+        test.equal(dec.parse(t(total))?, total);
+        let weights = [for i in 0..1 + draw(n, 400) % 6 { draw(n, 401 + i) % 4 * (draw(n, 420 + i) % 1000) }];
+        let mut whole = 0;
+        for w in weights { whole += w; }
+        let parts = dec.allocate(total, weights);
+        if whole == 0 { test.expect(is_err(parts), "zero weights"); return ok(()); }
+        let shares = parts?;
+        test.equal(list_len(shares), list_len(weights));
+        test.equal(dec.compare(dec.sum(shares), total), 0i64);
+        // Each share is within one unit of its exact proportion.
+        let unit = dec.mul(dec.from_int(option_unwrap_or(to_i64(whole), 0i64)), dec.from_units(1i64, dec.places(total)));
+        for i in 0..list_len(weights) {
+            test.equal(dec.places(shares[i]), dec.places(total));
+            let exact = dec.mul(total, dec.from_int(option_unwrap_or(to_i64(weights[i]), 0i64)));
+            let scaled = dec.mul(shares[i], dec.from_int(option_unwrap_or(to_i64(whole), 0i64)));
+            test.expect(dec.compare(dec.abs(dec.sub(scaled, exact)), unit) < 0i64, "share within one unit");
+        }
+        ok(())
+    })
+}
+
+fn test_bigdecimal_floats() -> result<unit> {
+    test.equal(t(option_unwrap_or(dec.exact_f64(0.1f64), dec.zero())), "0.1000000000000000055511151231257827021181583404541015625");
+    test.equal(t(option_unwrap_or(dec.exact_f64(-2.5f64), dec.zero())), "-2.5");
+    test.equal(t(option_unwrap_or(dec.exact_f64(-0.0f64), dec.zero())), "0");
+    test.equal(t(option_unwrap_or(dec.exact_f64(1152921504606846976.0f64), dec.zero())), "1152921504606846976");
+    test.expect(is_none(dec.exact_f64(math.from_bits64(0x7ff8000000000000))), "NaN");
+    test.expect(is_none(dec.exact_f64(math.from_bits64(0x7ff0000000000000))), "infinity");
+    let tiny = option_unwrap_or(dec.exact_f64(math.from_bits64(1)), dec.zero());
+    test.equal(dec.places(tiny), 1074);
+    test.equal(dec.to_f64(d("0.1")), 0.1f64);
+    test.equal(math.bits64(dec.to_f64(tiny)), 1);
+    test.equal(math.bits64(dec.to_f64(d("1e400"))), 0x7ff0000000000000);
+    test.equal(math.bits64(dec.to_f64(d("-1e400"))), 0xfff0000000000000);
+    test.equal(math.bits64(dec.to_f64(d("1.7976931348623158e308"))), 0x7fefffffffffffff);
+    test.equal(math.bits64(dec.to_f64(d("-1e-400"))), 0x8000000000000000);
+    trials(|n| {
+        let x = math.from_bits64(draw(n, 1));
+        let unit = dec.from_units(0i64, n % 50);
+        test.equal(dec.places(unit), n % 50);
+        test.equal(dec.trim(unit), dec.zero());
+        if let some(exact) = dec.exact_f64(x) {
+            let expected = if x == 0.0f64 { 0 } else { math.bits64(x) };
+            test.equal(math.bits64(dec.to_f64(exact)), expected);
+            test.equal(dec.parse(t(exact))?, exact);
+        }
+        ok(())
+    })
+}
+
+fn test_bigdecimal_scale_and_sign() -> result<unit> {
+    trials(|n| {
+        let k = n % 22;
+        let p = dec.power(dec.parse("2")?, k);
+        test.equal(dec.to_text(p), int_text(1 << k));
+        test.equal(dec.to_text(dec.negate(p)), "-" + int_text(1 << k));
+        let suffix = int_text(100 + n % 900);
+        let amount = dec.parse("1" + suffix + ".0500")?;
+        test.equal(dec.grouped(amount, ",", "."), "1," + suffix + ".0500");
+        test.equal(dec.to_text(dec.trim(amount)), "1" + suffix + ".05");
+        test.equal(dec.to_text(dec.negate(dec.zero())), "0");
+        ok(())
+    })
+}

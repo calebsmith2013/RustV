@@ -9,6 +9,7 @@ Read and build ELF files. Import with `use std elf;`.
 | Describe an object file | `elf.relocatable64`, `elf.parse`, `elf.header` |
 | Plan a static image | `elf.executable64`, `elf.segments`, `elf.plan` |
 | Inspect a static library | `elf.archive` |
+| Name addresses in a crash report | `elf.symbol_map`, `elf.symbolize`, `elf.describe` |
 
 ## Source files
 

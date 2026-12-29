@@ -1,0 +1,215 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Probabilistic summaries of large streams in fixed memory: membership
+// (Bloom filter), frequency (Count-Min sketch) and distinct counts
+// (HyperLogLog). Hashes are stable, so sketches built on different targets
+// or runs can be compared and merged.
+use std math;
+use std text;
+
+eq struct Bloom(private int bits, private int hashes, private list<int> words);
+eq struct CountMin(private int width, private int depth, private list<int> cells, private int total);
+eq struct HyperLogLog(private int precision, private list<int> registers);
+
+const _MAX_BITS = 4294967296;
+const _MAX_CELLS = 16777216;
+const _LN2 = 0.6931471805599453f64;
+
+// MurmurHash3's 64-bit finalizer. Every input bit affects every output bit.
+fn _mix(int value) -> int {
+    let mut h = value;
+    h = h ^ (h >> 33);
+    h = math.wrapping_mul(h, 0xff51afd7ed558ccd);
+    h = h ^ (h >> 33);
+    h = math.wrapping_mul(h, 0xc4ceb9fe1a85ec53);
+    h ^ (h >> 33)
+}
+
+// FNV-1a over the UTF-8 bytes, started from a seeded offset and finished
+// with _mix. Seed zero starts from the standard FNV offset basis.
+fn hash(text value, int seed) -> int {
+    let mut state = 0xcbf29ce484222325 ^ _mix(seed);
+    for i in 0..text.byte_len(value) {
+        state = math.wrapping_mul(state ^ text_byte_at(value, i), 0x100000001b3);
+    }
+    _mix(state)
+}
+
+// Kirsch and Mitzenmacher: probe i is first + i * step. The step is a
+// second mix of the hash and is odd, so it never stays on one position.
+fn _step(int first) -> int { _mix(first ^ 0x9e3779b97f4a7c15) | 1 }
+
+fn bloom(int capacity, f64 error_rate) -> result<Bloom> {
+    if capacity == 0 { return err("a Bloom filter needs a capacity of at least one"); }
+    if !(error_rate > 0f64 && error_rate < 1f64) { return err("the error rate must lie strictly between 0 and 1"); }
+    let n = math.real(capacity);
+    let size = math.ceil64(-n * math.ln64(error_rate) / (_LN2 * _LN2));
+    if !(size <= math.real(_MAX_BITS)) { return err("a Bloom filter is limited to 2^32 bits"); }
+    let bits = math.saturating_int64(math.max64(size, 64f64));
+    let hashes = math.saturating_int64(math.max64(math.round64(math.real(bits) / n * _LN2), 1f64));
+    let rounded = (bits + 63) / 64 * 64;
+    ok(Bloom(rounded, if hashes > 32 { 32 } else { hashes }, [for _ in 0..rounded / 64 { 0 }]))
+}
+
+fn bloom_add(mut Bloom filter, text value) -> Bloom {
+    let first = hash(value, 0);
+    let step = _step(first);
+    for i in 0..filter.hashes {
+        let bit = math.wrapping_add(first, math.wrapping_mul(i, step)) % filter.bits;
+        filter.words[bit / 64] |= 1 << (bit % 64);
+    }
+    filter
+}
+
+fn bloom_has(Bloom filter, text value) -> bool {
+    let first = hash(value, 0);
+    let step = _step(first);
+    for i in 0..filter.hashes {
+        let bit = math.wrapping_add(first, math.wrapping_mul(i, step)) % filter.bits;
+        if (filter.words[bit / 64] & (1 << (bit % 64))) == 0 { return false; }
+    }
+    true
+}
+
+fn bloom_union(Bloom first, Bloom second) -> result<Bloom> {
+    if first.bits != second.bits || first.hashes != second.hashes {
+        return err("Bloom filters must have the same size and hash count");
+    }
+    ok(Bloom(first.bits, first.hashes, [for i, word in first.words { word | second.words[i] }]))
+}
+
+// Swamidass and Baldi's estimate of the number of distinct values added.
+fn bloom_count(Bloom filter) -> f64 {
+    let mut set = 0;
+    for word in filter.words { set += math.count_ones(word); }
+    let m = math.real(filter.bits);
+    -m / math.real(filter.hashes) * math.ln64(1f64 - math.real(set) / m)
+}
+
+// The chance that a value never added is reported present, from the share
+// of bits already set.
+fn bloom_error(Bloom filter) -> f64 {
+    let mut set = 0;
+    for word in filter.words { set += math.count_ones(word); }
+    math.pow64(math.real(set) / math.real(filter.bits), math.real(filter.hashes))
+}
+
+fn bloom_size(Bloom filter) -> (int, int) { (filter.bits, filter.hashes) }
+
+fn count_min(f64 epsilon, f64 delta) -> result<CountMin> {
+    if !(epsilon > 0f64 && epsilon < 1f64) || !(delta > 0f64 && delta < 1f64) {
+        return err("epsilon and delta must lie strictly between 0 and 1");
+    }
+    let width = math.saturating_int64(math.ceil64(2.718281828459045f64 / epsilon));
+    let depth = math.saturating_int64(math.max64(math.ceil64(-math.ln64(delta)), 1f64));
+    if width > _MAX_CELLS / depth { return err("a Count-Min sketch is limited to 2^24 counters"); }
+    ok(CountMin(width, depth, [for _ in 0..width * depth { 0 }], 0))
+}
+
+// A linear progression modulo a power of two depends only on two
+// residues. Two keys sharing them hit all the same counters, however
+// many rows we add. Mix the row into the full hash before reducing it.
+fn _column(int first, int row, int width) -> int {
+    _mix(first ^ _mix(row)) % width
+}
+
+fn count_min_add(mut CountMin sketch, text value, int count) -> CountMin {
+    let first = hash(value, 0);
+    for row in 0..sketch.depth {
+        let cell = row * sketch.width + _column(first, row, sketch.width);
+        sketch.cells[cell] = math.saturating_add(sketch.cells[cell], count);
+    }
+    sketch.total = math.saturating_add(sketch.total, count);
+    sketch
+}
+
+// Take the smallest counter. See the statistical assumptions in the API guide.
+fn count_min_get(CountMin sketch, text value) -> int {
+    let first = hash(value, 0);
+    let mut best = sketch.total;
+    for row in 0..sketch.depth {
+        let cell = sketch.cells[row * sketch.width + _column(first, row, sketch.width)];
+        if cell < best { best = cell; }
+    }
+    best
+}
+
+fn count_min_total(CountMin sketch) -> int { sketch.total }
+
+fn count_min_merge(CountMin first, CountMin second) -> result<CountMin> {
+    if first.width != second.width || first.depth != second.depth {
+        return err("Count-Min sketches must have the same width and depth");
+    }
+    let cells = [for i, cell in first.cells { math.saturating_add(cell, second.cells[i]) }];
+    ok(CountMin(first.width, first.depth, cells, math.saturating_add(first.total, second.total)))
+}
+
+fn hyperloglog(int precision) -> result<HyperLogLog> {
+    if precision < 4 || precision > 18 { return err("HyperLogLog precision must be between 4 and 18"); }
+    ok(HyperLogLog(precision, [for _ in 0..1 << precision { 0 }]))
+}
+
+// The first bits choose a register. It keeps the longest run of leading
+// zeros, plus one, seen in the remaining bits.
+fn hyperloglog_add(mut HyperLogLog sketch, text value) -> HyperLogLog {
+    let h = hash(value, 0);
+    let p = sketch.precision;
+    let index = h >> (64 - p);
+    let rest = h << p;
+    let rank = if rest == 0 { 65 - p } else { math.leading_zeros(rest) + 1 };
+    if rank > sketch.registers[index] { sketch.registers[index] = rank; }
+    sketch
+}
+
+// Ertl's improved estimator ("New cardinality estimation algorithms for
+// HyperLogLog sketches", 2017). It needs no bias tables or range switches:
+// sigma corrects for empty registers and tau for saturated ones.
+// The caller returns zero for an empty sketch, so share is below one.
+fn _sigma(f64 share) -> f64 {
+    let mut x = share;
+    let mut y = 1f64;
+    let mut z = share;
+    loop {
+        x = x * x;
+        let previous = z;
+        z += x * y;
+        y += y;
+        if z == previous { return z; }
+    }
+}
+
+fn _tau(f64 share) -> f64 {
+    if share == 0f64 || share == 1f64 { return 0f64; }
+    let mut x = share;
+    let mut y = 1f64;
+    let mut z = 1f64 - share;
+    loop {
+        x = math.sqrt64(x);
+        let previous = z;
+        y *= 0.5f64;
+        z -= (1f64 - x) * (1f64 - x) * y;
+        if z == previous { return z / 3f64; }
+    }
+}
+
+fn hyperloglog_count(HyperLogLog sketch) -> int {
+    let m = 1 << sketch.precision;
+    let q = 64 - sketch.precision;
+    let mut counts = [for _ in 0..q + 2 { 0 }];
+    for rank in sketch.registers { counts[rank] += 1; }
+    if counts[0] == m { return 0; }
+    let size = math.real(m);
+    let mut z = size * _tau(1f64 - math.real(counts[q + 1]) / size);
+    let mut k = q;
+    while k > 0 {
+        z = 0.5f64 * (z + math.real(counts[k]));
+        k -= 1;
+    }
+    z += size * _sigma(math.real(counts[0]) / size);
+    math.saturating_int64(math.round64(size * size / (2f64 * _LN2 * z)))
+}
+
+fn hyperloglog_merge(HyperLogLog first, HyperLogLog second) -> result<HyperLogLog> {
+    if first.precision != second.precision { return err("HyperLogLog sketches must have the same precision"); }
+    let registers = [for i, rank in first.registers { if rank > second.registers[i] { rank } else { second.registers[i] } }];
+    ok(HyperLogLog(first.precision, registers))
+}

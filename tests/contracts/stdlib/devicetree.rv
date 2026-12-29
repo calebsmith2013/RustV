@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std devicetree as dt;
+use std bytes;
+use std encoding;
+use std test;
+use std text;
+
+// A QEMU-style RISC-V board written by the independent encoder in
+// tests/stages/devicetree.py, with NOP tokens and a reversed string table in
+// which "phandle" points into "linux,phandle".
+fn board() -> result<bytes> {
+    encoding.unhex(text_join([
+    "d00dfeed0000057a00000048000004b000000028000000110000001000000000000000ca000004680000000080000000",
+    "00000000000800000000000000000000000000000000000000000001000000000000000300000004000000bb00000002",
+    "0000000300000004000000af0000000200000004000000030000000d000000a472697363762d76697274696f00000000",
+    "0000000400000003000000120000009e72697363762d76697274696f2c71656d750000000000000163686f73656e0000",
+    "00000004000000030000000e00000095636f6e736f6c653d74747953300000000000000300000015000000892f736f63",
+    "2f73657269616c403130303030303030000000000000000200000001616c696173657300000000030000001500000081",
+    "2f736f632f73657269616c403130303030303030000000000000000200000004000000016d656d6f7279403830303030",
+    "303030000000000300000007000000756d656d6f72790000000000040000000300000010000000710000000080000000",
+    "00000000080000000000000200000004000000016d656d6f727940393030303030303000000000030000000700000075",
+    "6d656d6f7279000000000004000000030000001000000071000000009000000000000000010000000000000300000009",
+    "0000006a64697361626c656400000000000000020000000163707573000000000000000300000004000000bb00000001",
+    "000000040000000300000004000000af0000000000000004000000030000000400000057009896800000000163707540",
+    "300000000000000300000004000000756370750000000004000000030000000400000071000000000000000300000005",
+    "0000006a6f6b6179000000000000000300000006000000a472697363760000000000000400000001696e746572727570",
+    "742d636f6e74726f6c6c6572000000000000000300000004000000460000000100000004000000030000000000000031",
+    "000000030000000f000000a472697363762c6370752d696e746300000000000300000004000000220000000100000004",
+    "000000020000000200000004000000016370754031000000000000040000000300000004000000756370750000000003",
+    "00000004000000710000000100000003000000090000006a64697361626c656400000000000000020000000200000001",
+    "736f63000000000300000004000000bb00000002000000040000000300000004000000af000000020000000300000000",
+    "0000002a000000030000000b000000a473696d706c652d627573000000000001706c6963406330303030303000000000",
+    "000000030000001e000000a47369666976652c706c69632d312e302e300072697363762c706c69633000000000000003",
+    "0000001000000071000000000c000000000000000060000000000003000000040000001c000000030000000300000004",
+    "000000220000000300000002000000040000000173657269616c40313030303030303000000000040000000300000009",
+    "000000a46e73313635353061000000000000000300000010000000710000000010000000000000000000010000000003",
+    "00000004000000110000000a000000030000000400000000000000030000000200000004000000020000000200000009",
+    "696e746572727570742d706172656e7400696e7465727275707473006c696e75782c7068616e646c650072616e676573",
+    "00696e746572727570742d636f6e74726f6c6c65720023696e746572727570742d63656c6c730074696d65626173652d",
+    "6672657175656e63790073746174757300726567006465766963655f747970650073657269616c30007374646f75742d",
+    "7061746800626f6f7461726773006d6f64656c00636f6d70617469626c65002373697a652d63656c6c73002361646472",
+    "6573732d63656c6c7300",
+    ], ""))
+}
+
+fn test_devicetree_board_queries() -> result<unit> {
+    let tree = dt.parse(board()?)?;
+    let h = dt.header(tree);
+    test.equal((h.version, h.last_compatible, h.boot_cpu, h.size), (17, 16, 0, 1402));
+    test.equal(dt.reserved(tree), [dt.Region(0x80000000, 0x80000)]);
+    test.equal(list_len(dt.paths(tree)), 12);
+    test.equal(dt.find(tree, "/memory"), some("/memory@80000000"));
+    test.equal(dt.find(tree, "serial0"), some("/soc/serial@10000000"));
+    test.equal(dt.find(tree, "/cpus/cpu/interrupt-controller"), some("/cpus/cpu@0/interrupt-controller"));
+    test.equal(dt.find(tree, "/cpus/cpu@2"), none());
+    test.equal(dt.find(tree, "serial1"), none());
+    test.equal(dt.memory(tree)?, [dt.Region(0x80000000, 0x8000000)]);
+    test.equal(dt.regions(tree, "/cpus/cpu@1")?, [dt.Region(1, 0)]);
+    test.equal(dt.regions(tree, "/soc/plic@c000000")?, [dt.Region(0xc000000, 0x600000)]);
+    test.equal(dt.regions(tree, "/chosen")?, list<dt.Region>());
+    test.equal(dt.compatible(tree, "riscv,plic0"), ["/soc/plic@c000000"]);
+    test.equal(dt.phandle(tree, 3), some("/soc/plic@c000000"));
+    test.equal(dt.phandle(tree, 1), some("/cpus/cpu@0/interrupt-controller"));
+    test.equal(dt.phandle(tree, 0), none());
+    test.equal(dt.phandle(tree, 2), none());
+    test.expect(dt.enabled(tree, "/cpus/cpu@0") && !dt.enabled(tree, "/cpus/cpu@1"), "status");
+    test.expect(dt.enabled(tree, "/soc") && !dt.enabled(tree, "/missing"), "default status");
+    test.equal(dt.bootargs(tree), some("console=ttyS0"));
+    test.equal(dt.property(tree, "/cpus/cpu@0/interrupt-controller", "interrupt-controller"), some(b""));
+    test.equal(dt.property(tree, "/missing", "reg"), none());
+    test.equal(dt.strings(option_ok_or(dt.property(tree, "/soc/plic@c000000", "compatible"), "plic")?)?,
+        ["sifive,plic-1.0.0", "riscv,plic0"]);
+    test.equal(dt.cells(option_ok_or(dt.property(tree, "/cpus", "timebase-frequency"), "timebase")?)?, [10000000]);
+    test.equal(dt.children(tree, "/cpus")?, ["/cpus/cpu@0", "/cpus/cpu@1"]);
+    test.equal(list_len(dt.properties(tree, "/")?), 4);
+    test.expect(is_err(dt.children(tree, "/missing")) && is_err(dt.properties(tree, "/missing")), "unknown node");
+    // NOP tokens and shared names disappear in a canonical copy.
+    let copy = dt.encode(dt.entries(tree), dt.reserved(tree), 0)?;
+    test.expect(bytes.len(copy) < 1402, "canonical copy is smaller");
+    test.equal(dt.entries(dt.parse(copy)?), dt.entries(tree));
+    test.equal(dt.encode(dt.entries(dt.parse(copy)?), dt.reserved(tree), 0)?, copy);
+    trials(|n| {
+        let cpu = n % 16;
+        let image = dt.encode(dt.entries(tree), dt.reserved(tree), cpu)?;
+        let decoded = dt.parse(image)?;
+        test.equal(dt.header(decoded).boot_cpu, cpu);
+        test.equal(dt.paths(decoded), dt.paths(tree));
+        test.equal(dt.children(decoded, "/cpus")?, ["/cpus/cpu@0", "/cpus/cpu@1"]);
+        let controller = "/soc/plic@c000000";
+        test.equal(dt.find(decoded, "/soc/plic"), some(controller));
+        test.equal(dt.compatible(decoded, "riscv,plic0"), [controller]);
+        test.equal(dt.phandle(decoded, 3), some(controller));
+        test.expect(dt.enabled(decoded, "/soc"), "soc enabled");
+        test.equal(dt.memory(decoded)?, dt.regions(decoded, "/memory@80000000")?);
+        test.equal(dt.bootargs(decoded), some("console=ttyS0"));
+        test.equal(dt.properties(decoded, controller)?, dt.properties(tree, controller)?);
+        let names = option_ok_or(dt.property(decoded, controller, "compatible"), "compatible")?;
+        test.equal(dt.strings(names)?, ["sifive,plic-1.0.0", "riscv,plic0"]);
+        let hz = option_ok_or(dt.property(decoded, "/cpus", "timebase-frequency"), "timebase")?;
+        test.equal(dt.cells(hz)?, [10000000]);
+        ok(())
+    })
+}
+
+fn test_devicetree_round_trips() -> result<unit> {
+    let names = ["cpu", "uart@1000", "soc", "memory@0", "a,b", "x_y", "virtio_mmio@10001000", "#c"];
+    trials(|n| {
+        let mut nodes = list<dt.Entry>();
+        let mut used = map<text, bool>();
+        for i in 0..draw(n, 0) % 12 {
+            let parent = if list_len(nodes) == 0 || draw(n, 10 + i) % 3 == 0 { "" }
+                else { nodes[draw(n, 30 + i) % list_len(nodes)].path };
+            let path = parent + "/" + names[draw(n, 50 + i) % list_len(names)];
+            if map_contains(used, path) { continue; }
+            put(used, path, true);
+            let mut props = list<dt.Property>();
+            for j in 0..draw(n, 70 + i) % 4 {
+                let value = sample_bytes(draw(n, 90 + 8 * i + j), draw(n, 190 + 8 * i + j) % 9);
+                push(props, dt.Property(f"p{j},{i}", value));
+            }
+            push(nodes, dt.Entry(path, props));
+        }
+        let reserve = [for i in 0..draw(n, 300) % 3 { dt.Region(4096 * (i + 1), draw(n, 301 + i) % 65536) }];
+        let blob = dt.encode(nodes, reserve, draw(n, 310) % 8)?;
+        let tree = dt.parse(blob)?;
+        test.equal(dt.reserved(tree), reserve);
+        test.equal(dt.header(tree).boot_cpu, draw(n, 310) % 8);
+        for node in nodes {
+            test.equal(dt.properties(tree, node.path)?, node.properties);
+            test.equal(dt.find(tree, node.path), some(node.path));
+        }
+        test.equal(dt.encode(dt.entries(tree), reserve, draw(n, 310) % 8)?, blob);
+        ok(())
+    })
+}
+
+fn test_devicetree_damaged_blobs() -> result<unit> {
+    // A reservation map must occupy its own space, even if a node
+    // value or the strings table contains a run of zero bytes.
+    let encoded = dt.encode([dt.Entry("/", [dt.Property("x", hex"000000000000000000000000000000000000000000000000")])], [], 0)?;
+    let overlap = bytes.join([encoded[..16], hex"00000050", encoded[20..]], b"");
+    test.expect(is_err(dt.parse(overlap)), "reservation map inside a property");
+    let original = board()?;
+    trials(|n| fuzz_bytes(original, n, |blob| {
+        if let ok(tree) = dt.parse(blob) {
+            let copy = dt.encode(dt.entries(tree), dt.reserved(tree), dt.header(tree).boot_cpu)?;
+            test.equal(dt.entries(dt.parse(copy)?), dt.entries(tree));
+        }
+        ok(())
+    }))
+}
+
+fn test_devicetree_values() -> result<unit> {
+    test.equal(dt.encode_cells([0, 0xffffffff])?, hex"00000000ffffffff");
+    test.expect(is_err(dt.encode_cells([0x100000000])), "cell overflow");
+    test.equal(dt.cells(hex"0000000a0000000b")?, [10, 11]);
+    test.expect(is_err(dt.cells(hex"000000")), "partial cell");
+    test.equal(dt.encode_strings(["a", "", "bc"])?, b"a\0\0bc\0");
+    test.equal(dt.strings(b"a\0\0bc\0")?, ["a", "", "bc"]);
+    test.equal(dt.strings(b"")?, list<text>());
+    test.expect(is_err(dt.strings(b"abc")) && is_err(dt.strings(hex"ff00")), "unterminated or invalid strings");
+    test.expect(is_err(dt.encode_strings(["a\0b"])), "embedded NUL");
+    test.equal(dt.encode_regions([dt.Region(0x10000000, 0x100)], 1, 1)?, hex"1000000000000100");
+    test.equal(dt.encode_regions([dt.Region(7, 0)], 1, 0)?, hex"00000007");
+    test.expect(is_err(dt.encode_regions([dt.Region(0x100000000, 1)], 1, 1)), "address needs two cells");
+    test.expect(is_err(dt.encode_regions([dt.Region(1, 1)], 3, 1)) && is_err(dt.encode_regions([], 0, 0)), "cell counts");
+    let bad = [dt.encode([dt.Entry("relative", [])], [], 0), dt.encode([dt.Entry("/a/", [])], [], 0),
+               dt.encode([dt.Entry("/a//b", [])], [], 0), dt.encode([dt.Entry("/a b", [])], [], 0),
+               dt.encode([dt.Entry("/a", []), dt.Entry("/a", [])], [], 0),
+               dt.encode([dt.Entry("/", [dt.Property("x", b""), dt.Property("x", b"1")])], [], 0),
+               dt.encode([dt.Entry("/", [dt.Property("", b"")])], [], 0),
+               dt.encode([], [dt.Region(0, 0)], 0), dt.encode([], [dt.Region(0xfffffffffffff000, 0x2000)], 0),
+               dt.encode([], [], 0x100000000)];
+    for i, outcome in bad { test.expect(is_err(outcome), f"invalid encoding {i}"); }
+    // An empty list still writes the root node.
+    test.equal(dt.paths(dt.parse(dt.encode([], [], 0)?)?), ["/"]);
+    trials(|n| {
+        let parts = [n >> 32, n & 0xffffffff];
+        let data = dt.encode_cells(parts)?;
+        test.equal(dt.cells(data)?, parts);
+        test.equal(dt.encode_regions([dt.Region(n, 0)], 2, 0)?, data);
+        let labels = ["uart", "device-" + int_text(n)];
+        test.equal(dt.strings(dt.encode_strings(labels)?)?, labels);
+        let path = "/uart@" + int_text(n);
+        let tree = dt.parse(dt.encode([dt.Entry(path, [])], [], 0)?)?;
+        test.equal(dt.paths(tree), ["/", path]);
+        ok(())
+    })
+}
+
+fn test_devicetree_depth_limit() -> result<unit> {
+    // Root is level one. Each path component adds one more level.
+    let deepest = text.repeat("/x", 63);
+    let blob = dt.encode([dt.Entry(deepest, [])], [], 0)?;
+    test.equal(list_len(dt.paths(dt.parse(blob)?)), 64);
+    test.expect(is_err(dt.encode([dt.Entry(deepest + "/x", [])], [], 0)), "65 levels");
+    trials(|n| {
+        let depth = 1 + n % 63;
+        let path = text.repeat("/bus", depth);
+        let image = dt.encode([dt.Entry(path, [])], [], 0)?;
+        let routes = dt.paths(dt.parse(image)?);
+        test.equal(list_len(routes), depth + 1);
+        test.equal(routes[depth], path);
+        ok(())
+    })
+}
+
+fn test_devicetree_memory_bus() -> result<unit> {
+    trials(|n| {
+        let size = 1 + draw(n, 0)%0xfffffffe;
+        let area = [dt.Region(n, size)];
+        let handle = 1 + n%0xfffffffe;
+        let name = "memory-" + int_text(n);
+        let tree = dt.parse(dt.encode([
+            dt.Entry("/", [dt.Property("#address-cells", dt.encode_cells([2])?),
+                           dt.Property("#size-cells", dt.encode_cells([1])?)]),
+            dt.Entry("/chosen", [dt.Property("bootargs", dt.encode_strings([name])?)]),
+            dt.Entry("/memory", [dt.Property("device_type", dt.encode_strings(["memory"])?),
+                                 dt.Property("reg", dt.encode_regions(area, 2, 1)?),
+                                 dt.Property("compatible", dt.encode_strings([name, "ram"])?),
+                                 dt.Property("phandle", dt.encode_cells([handle])?)])
+        ], [], 0)?)?;
+        test.equal(dt.paths(tree), ["/", "/chosen", "/memory"]);
+        test.equal(dt.children(tree, "/")?, ["/chosen", "/memory"]);
+        test.equal(dt.bootargs(tree), some(name));
+        test.equal(dt.phandle(tree, handle), some("/memory"));
+        test.expect(dt.enabled(tree, "/memory"), "memory should be enabled");
+        test.equal(dt.memory(tree)?, area);
+        test.equal(dt.regions(tree, "/memory")?, area);
+        test.equal(dt.compatible(tree, name), ["/memory"]);
+        test.equal(dt.strings(option_ok_or(dt.property(tree, "/memory", "compatible"), "name")?)?, [name, "ram"]);
+        test.equal(dt.cells(option_ok_or(dt.property(tree, "/memory", "reg"), "reg")?)?, [n >> 32, n & 0xffffffff, size]);
+        ok(())
+    })
+}

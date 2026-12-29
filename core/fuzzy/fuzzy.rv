@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Edit distances, similarity scores and fuzzy subsequence search. Text
+// functions compare Unicode scalar values as written. Only the search
+// functions fold ASCII letters, and only when the pattern is lowercase.
+use std math;
+use std text as utf8;
+
+eq struct Match(int index, i64 score, list<int> positions);
+
+// Bound the quadratic search table. Longer inputs never match.
+const _MAX_PATTERN = 128;
+const _MAX_CANDIDATE = 4096;
+const _NONE = -4611686018427387904i64;
+
+fn _min(int a, int b) -> int { if a < b { a } else { b } }
+
+fn _max(int a, int b) -> int { if a > b { a } else { b } }
+
+// Keep both rows as short as the smaller input.
+fn distance<T: eq>(list<T> a, list<T> b) -> int {
+    let (rows, cols) = if list_len(a) < list_len(b) { (b, a) } else { (a, b) };
+    let n = list_len(rows);
+    let m = list_len(cols);
+    if n == 0 { return m; }
+    if m == 0 { return n; }
+    let mut previous = [for j in 0..=m { j }];
+    let mut current = [for _ in 0..=m { 0 }];
+    for i in 1..=n {
+        current[0] = i;
+        let item = rows[i - 1];
+        for j in 1..=m {
+            let replace = previous[j - 1] + (if item == cols[j - 1] { 0 } else { 1 });
+            current[j] = _min(replace, _min(previous[j], current[j - 1]) + 1);
+        }
+        let old = previous;
+        previous = current;
+        current = old;
+    }
+    previous[m]
+}
+
+fn levenshtein(text a, text b) -> int {
+    if a == b { return 0; }
+    distance(utf8.codepoints(a), utf8.codepoints(b))
+}
+
+// Ukkonen's band: only cells within limit of the diagonal can stay
+// within limit. Stop as soon as a whole row exceeds it.
+fn levenshtein_within(text a, text b, int limit) -> option<int> {
+    let s = utf8.codepoints(a);
+    let t = utf8.codepoints(b);
+    let n = list_len(s);
+    let m = list_len(t);
+    let gap = if n > m { n - m } else { m - n };
+    if gap > limit { return none(); }
+    if limit >= _max(n, m) { return some(distance(s, t)); }
+    let big = limit + 1;
+    let mut previous = [for j in 0..=m { if j <= limit { j } else { big } }];
+    let mut current = [for _ in 0..=m { big }];
+    for i in 1..=n {
+        let low = if i > limit { i - limit } else { 1 };
+        let high = _min(m, i + limit);
+        current[low - 1] = if low == 1 && i <= limit { i } else { big };
+        let mut best = current[low - 1];
+        let item = s[i - 1];
+        for j in low..=high {
+            let replace = previous[j - 1] + (if item == t[j - 1] { 0 } else { 1 });
+            let value = _min(_min(replace, _min(previous[j], current[j - 1]) + 1), big);
+            current[j] = value;
+            best = _min(best, value);
+        }
+        if high < m { current[high + 1] = big; }
+        if best > limit { return none(); }
+        let old = previous;
+        previous = current;
+        current = old;
+    }
+    if previous[m] > limit { return none(); }
+    some(previous[m])
+}
+
+// Optimal string alignment: adjacent transpositions cost one edit, and
+// no substring is edited more than once.
+fn damerau(text a, text b) -> int {
+    let s = utf8.codepoints(a);
+    let t = utf8.codepoints(b);
+    let n = list_len(s);
+    let m = list_len(t);
+    if n == 0 { return m; }
+    if m == 0 { return n; }
+    let mut before = [for _ in 0..=m { 0 }];
+    let mut previous = [for j in 0..=m { j }];
+    let mut current = [for _ in 0..=m { 0 }];
+    for i in 1..=n {
+        current[0] = i;
+        for j in 1..=m {
+            let replace = previous[j - 1] + (if s[i - 1] == t[j - 1] { 0 } else { 1 });
+            let mut value = _min(replace, _min(previous[j], current[j - 1]) + 1);
+            if i > 1 && j > 1 && s[i - 1] == t[j - 2] && s[i - 2] == t[j - 1] {
+                value = _min(value, before[j - 2] + 1);
+            }
+            current[j] = value;
+        }
+        let old = before;
+        before = previous;
+        previous = current;
+        current = old;
+    }
+    previous[m]
+}
+
+fn hamming(text a, text b) -> option<int> {
+    let s = utf8.codepoints(a);
+    let t = utf8.codepoints(b);
+    if list_len(s) != list_len(t) { return none(); }
+    let mut count = 0;
+    for i, c in s { if c != t[i] { count += 1; } }
+    some(count)
+}
+
+fn lcs_length(text a, text b) -> int {
+    let s = utf8.codepoints(a);
+    let t = utf8.codepoints(b);
+    let m = list_len(t);
+    let mut previous = [for _ in 0..=m { 0 }];
+    let mut current = [for _ in 0..=m { 0 }];
+    for c in s {
+        for j in 1..=m {
+            current[j] = if c == t[j - 1] { previous[j - 1] + 1 } else { _max(previous[j], current[j - 1]) };
+        }
+        let old = previous;
+        previous = current;
+        current = old;
+    }
+    previous[m]
+}
+
+fn similarity(text a, text b) -> f64 {
+    let longest = _max(utf8.char_count(a), utf8.char_count(b));
+    if longest == 0 { return 1.0f64; }
+    1.0f64 - math.real(levenshtein(a, b)) / math.real(longest)
+}
+
+fn jaro(text a, text b) -> f64 {
+    let s = utf8.codepoints(a);
+    let t = utf8.codepoints(b);
+    let n = list_len(s);
+    let m = list_len(t);
+    if n == 0 && m == 0 { return 1.0f64; }
+    if n == 0 || m == 0 { return 0.0f64; }
+    let half = _max(n, m) / 2;
+    let window = if half > 0 { half - 1 } else { 0 };
+    let mut used = [for _ in 0..m { false }];
+    let mut matched = [for _ in 0..n { false }];
+    let mut matches = 0;
+    for i in 0..n {
+        let low = if i > window { i - window } else { 0 };
+        let high = _min(i + window + 1, m);
+        for j in low..high {
+            if !used[j] && s[i] == t[j] {
+                used[j] = true;
+                matched[i] = true;
+                matches += 1;
+                break;
+            }
+        }
+    }
+    if matches == 0 { return 0.0f64; }
+    let mut k = 0;
+    let mut swapped = 0;
+    for i in 0..n {
+        if !matched[i] { continue; }
+        while !used[k] { k += 1; }
+        if s[i] != t[k] { swapped += 1; }
+        k += 1;
+    }
+    let found = math.real(matches);
+    (found / math.real(n) + found / math.real(m) + (found - math.real(swapped) / 2.0f64) / found) / 3.0f64
+}
+
+// Winkler's adjustment rewards up to four shared leading scalars once
+// the Jaro similarity exceeds 0.7.
+fn jaro_winkler(text a, text b) -> f64 {
+    let score = jaro(a, b);
+    if score <= 0.7f64 { return score; }
+    let s = utf8.codepoints(a);
+    let t = utf8.codepoints(b);
+    let mut prefix = 0;
+    while prefix < 4 && prefix < list_len(s) && prefix < list_len(t) && s[prefix] == t[prefix] {
+        prefix += 1;
+    }
+    score + 0.1f64 * math.real(prefix) * (1.0f64 - score)
+}
+
+// Sørensen-Dice coefficient over the multiset of adjacent scalar pairs.
+fn dice(text a, text b) -> f64 {
+    let s = utf8.codepoints(a);
+    let t = utf8.codepoints(b);
+    let n = list_len(s);
+    let m = list_len(t);
+    if n < 2 || m < 2 { return if s == t { 1.0f64 } else { 0.0f64 }; }
+    let mut pairs = map<int, int>();
+    for i in 1..n {
+        let key = s[i - 1] * 1114112 + s[i];
+        put(pairs, key, option_unwrap_or(map_get(pairs, key), 0) + 1);
+    }
+    let mut shared = 0;
+    for j in 1..m {
+        let key = t[j - 1] * 1114112 + t[j];
+        let count = option_unwrap_or(map_get(pairs, key), 0);
+        if count > 0 {
+            shared += 1;
+            put(pairs, key, count - 1);
+        }
+    }
+    2.0f64 * math.real(shared) / math.real(n - 1 + m - 1)
+}
+
+// American Soundex. Vowels separate repeated codes, while H and W do not.
+// Characters other than ASCII letters are skipped.
+fn soundex(text word) -> text {
+    let codes = "01230120022455012623010202";
+    let mut out = "";
+    let mut last = 0;
+    for c in utf8.codepoints(word) {
+        let letter = if c >= 97 && c <= 122 { c - 32 } else { c };
+        if letter < 65 || letter > 90 { continue; }
+        let code = text_byte_at(codes, letter - 65);
+        if out == "" {
+            text_push_codepoint(out, letter);
+            last = code;
+            continue;
+        }
+        if letter == 72 || letter == 87 { continue; }
+        if code != 48 && code != last {
+            text_push_codepoint(out, code);
+            if utf8.byte_len(out) == 4 { return out; }
+        }
+        last = code;
+    }
+    if out == "" { return out; }
+    while utf8.byte_len(out) < 4 { out += "0"; }
+    out
+}
+
+// Candidates within max_distance edits, nearest first and then in input
+// order. Repeated candidates appear once.
+fn suggest(text query, list<text> candidates, int max_distance) -> list<text> {
+    let mut found = list<(int, int)>();
+    let mut seen = set<text>();
+    for i, candidate in candidates {
+        if !set_insert(seen, candidate) { continue; }
+        if let some(d) = levenshtein_within(query, candidate, max_distance) { push(found, (d, i)); }
+    }
+    [for pair in sorted_by(found, |p| p.0) { candidates[pair.1] }]
+}
+
+fn closest(text query, list<text> candidates, int max_distance) -> option<text> {
+    list_first(suggest(query, candidates, max_distance))
+}
+
+fn _separator(int c) -> bool {
+    c == 32 || c == 9 || c == 95 || c == 45 || c == 47 || c == 46 || c == 58 || c == 92 ||
+        c == 44 || c == 59 || c == 124
+}
+
+fn _upper(int c) -> bool { c >= 65 && c <= 90 }
+
+fn _lower(int c) -> bool { c >= 97 && c <= 122 }
+
+fn _digit(int c) -> bool { c >= 48 && c <= 57 }
+
+// A match at the start of a word earns more than one inside it.
+fn _bonus(list<int> chars, int j) -> i64 {
+    let c = chars[j];
+    if _separator(c) { return 0i64; }
+    if j == 0 || _separator(chars[j - 1]) { return 8i64; }
+    let p = chars[j - 1];
+    if (_lower(p) && _upper(c)) || (!_digit(p) && _digit(c)) { return 6i64; }
+    0i64
+}
+
+fn _best(i64 a, i64 b) -> i64 { if a > b { a } else { b } }
+
+// Smith-Waterman style alignment of the pattern as a subsequence. Each
+// matched scalar earns 16 plus its boundary bonus, doubled for the first
+// pattern scalar. A scalar that directly follows the previous match earns
+// at least 4 and inherits the bonus of the run's first scalar, unless it
+// starts a stronger word itself. A gap between matches costs 3 plus 1 for
+// each further skipped scalar.
+fn search(text pattern, text candidate) -> option<Match> {
+    if utf8.byte_len(pattern) > 4 * _MAX_PATTERN || utf8.byte_len(candidate) > 4 * _MAX_CANDIDATE { return none(); }
+    let wanted = utf8.codepoints(pattern);
+    let chars = utf8.codepoints(candidate);
+    let n = list_len(wanted);
+    let m = list_len(chars);
+    if n > _MAX_PATTERN || m > _MAX_CANDIDATE || n > m { return none(); }
+    if n == 0 { return some(Match(0, 0i64, list<int>())); }
+    let mut exact = false;
+    for c in wanted { if _upper(c) { exact = true; } }
+    let folded = [for c in chars { if !exact && _upper(c) { c + 32 } else { c } }];
+    let mut k = 0;
+    for c in folded { if k < n && c == wanted[k] { k += 1; } }
+    if k < n { return none(); }
+    let bonus = [for j in 0..m { _bonus(chars, j) }];
+    // A weaker prefix can win later by carrying a larger bonus. Keep a
+    // score and predecessor per possible run bonus at each match. Only
+    // opening a gap discards the previous run's bonus.
+    let rewards = [0i64, 6i64, 8i64];
+    let states = [for score in bonus { if score == 8i64 { 2 } else if score == 6i64 { 1 } else { 0 } }];
+    let width = 3 * m;
+    let mut previous = [for _ in 0..width { _NONE }];
+    for j in 0..m {
+        if folded[j] == wanted[0] { previous[3 * j + states[j]] = 16i64 + 2i64 * bonus[j]; }
+    }
+    let mut from = [for _ in 0..n * width { 0 }];
+    for i in 1..n {
+        let mut current = [for _ in 0..width { _NONE }];
+        let mut gap = _NONE;
+        let mut gap_at = 0;
+        for j in 1..m {
+            if j >= 2 {
+                if gap != _NONE { gap -= 1i64; }
+                for state in 0..3 {
+                    let pos = 3 * (j - 2) + state;
+                    let score = previous[pos];
+                    if score != _NONE && score - 3i64 >= gap {
+                        gap = score - 3i64;
+                        gap_at = pos;
+                    }
+                }
+            }
+            if folded[j] != wanted[i] { continue; }
+            let own = bonus[j];
+            for state in 0..3 {
+                let prior = 3 * (j - 1) + state;
+                if previous[prior] == _NONE { continue; }
+                let next = 3 * j + (if own == 8i64 { 2 } else { state });
+                let score = previous[prior] + 16i64 + _best(own, _best(4i64, rewards[state]));
+                if score > current[next] {
+                    current[next] = score;
+                    from[i * width + next] = prior;
+                }
+            }
+            let restart = 3 * j + states[j];
+            if gap != _NONE && gap + 16i64 + own > current[restart] {
+                current[restart] = gap + 16i64 + own;
+                from[i * width + restart] = gap_at;
+            }
+        }
+        previous = current;
+    }
+    let mut at = width;
+    let mut top = _NONE;
+    for pos in 0..width {
+        if previous[pos] > top {
+            top = previous[pos];
+            at = pos;
+        }
+    }
+    if at == width { return none(); }
+    let mut positions = [for _ in 0..n { 0 }];
+    let mut i = n;
+    while i > 0 {
+        i -= 1;
+        positions[i] = at / 3;
+        if i > 0 { at = from[i * width + at]; }
+    }
+    some(Match(0, top, positions))
+}
+
+// Best scores first. Shorter candidates win ties, then input order.
+fn rank(text pattern, list<text> candidates) -> list<Match> {
+    let mut found = list<Match>();
+    let mut sizes = list<int>();
+    for i, candidate in candidates {
+        push(sizes, utf8.char_count(candidate));
+        if let some(hit) = search(pattern, candidate) {
+            push(found, Match(i, hit.score, hit.positions));
+        }
+    }
+    sorted_with(found, |a, b| a.score > b.score ||
+        (a.score == b.score && (sizes[a.index] < sizes[b.index] ||
+            (sizes[a.index] == sizes[b.index] && a.index < b.index))))
+}
+
+// Wrap each matched scalar with the given markers, merging adjacent runs.
+fn highlight(text candidate, list<int> positions, text open, text close) -> text {
+    let mut marked = set<int>();
+    for p in positions { set_insert(marked, p); }
+    let mut out = "";
+    let mut inside = false;
+    for j, c in utf8.codepoints(candidate) {
+        let hit = set_contains(marked, j);
+        if hit && !inside { out += open; }
+        if !hit && inside { out += close; }
+        inside = hit;
+        text_push_codepoint(out, c);
+    }
+    if inside { out += close; }
+    out
+}

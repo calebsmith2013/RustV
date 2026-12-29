@@ -9,6 +9,43 @@
 - After changing an export run `python3 tools/standard_signatures.py --write`. Commit `bootstrap/standard.api`, `bootstrap/records.api`, `bootstrap/library_types.api` and `bootstrap/lsp/catalog.api` with the source. All four use `tools/docs_api.py`. The compiler and editor share generic signatures and field layouts. The editor table adds parameter names and full signatures for native ABI calls. Public SDK package signatures live alongside the standard signatures under `sdk/`. `check-bootstrap` runs `python3 tools/standard_signatures.py` to check all four tables and `python3 tests/compiler/lsp.py --catalog` to verify completions.
 - Rebuild the API index and manual with `make docs`. The same metadata feeds the language server. Run `node tests/browser/docs_api.cjs` and `python3 tests/sdk/docs_read.py`. Add native execution checks to `check-standard` and cover browser behavior in the playground tests.
 
+## Portable modules added for 0.1.0
+
+The 16 modules from PR #63 live in `core/<name>/<name>.rv` and share
+`stdlib/modules/shared_modules.rv` across host, standalone and web builds.
+They add no Cargo dependencies. `calendar` owns the public module name.
+The private `time` helper is `core/time/civil_calendar.rv` because Make
+locates source files by basename. Use `emit-module --sdk-module NAME`
+for stage comparisons so public type aliases are emitted as in the SDK.
+
+- `calendar` maps years 1 through 9999 to day numbers. `cron` takes UTC
+  milliseconds, advances to a strictly later minute and preserves whether
+  each day field starts with a wildcard. That detail determines how the
+  two day tests combine, including stepped wildcards.
+- `case` splits identifiers, `humanize` handles decimal fractions by
+  carrying from the least significant digit, and `fuzzy` indexes Unicode
+  scalars. Its search retains alternatives with different run bonuses.
+  A lower score at one character can win after a continuation.
+- `diff` splits lines with their endings and represents changes as
+  half-open ranges. Check `tests/stages/merge3.py` for the independent
+  three-way comparison. Repeated lines can permit different minimal
+  alignments. Compare GNU output only where the changes agree.
+- `semver.requirement` and `semver.range` lower Cargo and npm forms to
+  alternatives of comparator lists. Prereleases require a comparator
+  for the same major, minor and patch in the matching alternative.
+- `bigdecimal` uses base 10^9 limbs. `cbor` preserves the full unsigned
+  argument of a negative integer. `crc` supports custom models and
+  incremental updates. The stage checks compare all three against
+  independent arithmetic or byte models.
+- `sketch` estimates membership, frequency and cardinality. Keep the
+  Count-Min rows separately seeded. `algorithms` builds suffix order
+  by doubling prefix ranks. Its cycle budget includes every callback.
+  `stats` centers and scales samples for higher moments and checks
+  tied rankings against pair counts.
+- The [kernel notes](kernels.md#boot-data-and-file-formats) cover
+  `devicetree`, `multiboot`, `tar`, `psf`, `packet` and ELF symbolization.
+  Verify API examples and the `tween` curves with the [build checks](verification.md).
+
 ## Application runtime
 
 - Keep the parallel entry point and the default `block_on` on the same `block_on_native` driver. The optional shared runtime uses its own `block_on` and can still enter RustV for a borrowed call. `trace::Site` implements `Display` to write frames straight into the diagnostic. Check both schedulers with `python3 tools/contracts.py stdlib.runtime_dispatch --stage 2 --cases 64`, then repeat with `--sdk-coverage`. Run `python3 tests/stages/runtime_sites.py` for full panic messages.
@@ -1764,7 +1801,7 @@ uses raw peers to check the two protocol versions, response replacement,
 limits, interim replies, trailers and private handler failures.
 
 `core/http_stream/http_stream.rv` implements single-request HTTP/1.1 framing on
-all five targets. Keep `core/time/calendar.rv` and `core/time/utc.rv` in the same
+all five targets. Keep `core/time/civil_calendar.rv` and `core/time/utc.rv` in the same
 module for Date formatting. The decoder buffers bounded bodies. Trailers
 stay separate. `core/http/http.rv` runs `serve_streams` over `std net` on the
 full SDK. The server writes a chunk before requesting another and ends

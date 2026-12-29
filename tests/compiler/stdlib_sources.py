@@ -98,7 +98,7 @@ def main():
     assert {"lfs.sync", "lfs.sync_https"} <= set(functions["lfs"]["rustv"])
     assert {"lfs.checkout_step", "lfs.checkout_step_https", "lfs.checkout_step_ssh"} <= set(functions["lfs"]["rustv"])
     readers = {path.stem for path in (docs_api.ROOT / "core/git").glob("*.rv")}
-    assert sorted(contracts.COMPANIONS["stdlib.git"]) == sorted(readers | {"calendar"})
+    assert sorted(contracts.COMPANIONS["stdlib.git"]) == sorted(readers | {"civil_calendar"})
     assert "git.status_report" in functions["git"]["rustv"]
     assert {"git.commit", "git.head_commit", "git.blob", "git.snapshot_text", "git.sha256_checkout"} <= set(functions["git"]["rustv"])
     assert {"git.open", "git.https_credentials", "git.clone", "git.clone_public",
@@ -304,7 +304,7 @@ def main():
     assert len(functions["uuid"]["rustv"]) == 25 and not functions["uuid"]["other"]
     for record in ("ids.Ulid", "ids.Sequence", "ids.ObjectId", "uuid.Value", "uuid.Timestamp"):
         assert not any(item["name"] == record for item in api)
-    assert len(functions["stats"]["rustv"]) == 44 and not functions["stats"]["other"]
+    assert len(functions["stats"]["rustv"]) == 54 and not functions["stats"]["other"]
     for name in ("stats.Table", "stats.Column", "stats.Frequency", "stats.Series", "stats.Summary"):
         assert not any(item["name"] == name for item in api)
     assert set(functions["time"]["rustv"]) == {

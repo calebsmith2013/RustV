@@ -1028,7 +1028,7 @@ assert {"test_listener_limits", "test_local_listener_authority", "test_local_pag
         "test_buffered_protocol_flags", "test_loopback_queue", "test_loopback_serve",
         "test_loopback_poll_order"} <= set(listener["properties"])
 retry, = contracts.select(report["suites"], ["stdlib.http_retry"])
-assert {"http_stream", "local_page", "local_listener", "utc", "calendar"} == set(contracts.COMPANIONS[listener["name"]])
+assert {"http_stream", "local_page", "local_listener", "utc", "civil_calendar"} == set(contracts.COMPANIONS[listener["name"]])
 assert "core/http/local_listener.rv" in listener["input_files"]
 # Even selection around the usual eight-program boundary links the
 # calendar only once, with the formatting and parsing tests together.

@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fuzzy as fz;
+use std test;
+use std text;
+
+fn test_edit_distances() -> result<unit> {
+    test.equal(fz.levenshtein("kitten", "sitting"), 3);
+    test.equal(fz.levenshtein("flaw", "lawn"), 2);
+    test.equal(fz.levenshtein("", "abc"), 3);
+    test.equal(fz.levenshtein("abc", ""), 3);
+    test.equal(fz.levenshtein("same", "same"), 0);
+    test.equal(fz.levenshtein("café", "cafe"), 1);
+    test.equal(fz.levenshtein("ab", "ba"), 2);
+    test.equal(fz.levenshtein("日本語", "日本"), 1);
+    test.equal(fz.distance([1, 2, 3, 4], [1, 3, 4, 5]), 2);
+    test.equal(fz.distance(["the", "quick", "fox"], ["the", "slow", "fox"]), 1);
+    test.equal(fz.distance(list<int>(), list<int>()), 0);
+    test.equal(fz.damerau("ab", "ba"), 1);
+    test.equal(fz.damerau("ca", "abc"), 3);
+    test.equal(fz.damerau("recieve", "receive"), 1);
+    test.equal(fz.damerau("", "xy"), 2);
+    test.equal(fz.hamming("karolin", "kathrin"), some(3));
+    test.equal(fz.hamming("1011101", "1001001"), some(2));
+    test.equal(fz.hamming("a", "ab"), none());
+    test.equal(fz.hamming("", ""), some(0));
+    test.equal(fz.lcs_length("ABCBDAB", "BDCABA"), 4);
+    test.equal(fz.lcs_length("", "x"), 0);
+    test.equal(fz.lcs_length("ünïcode", "unicode"), 5);
+    trials(|n| {
+        let prefix = int_text(n);
+        let a = prefix + "ab";
+        let b = prefix + "ba";
+        test.equal(fz.levenshtein(a, b), 2);
+        test.equal(fz.damerau(a, b), 1);
+        test.equal(fz.distance(text.codepoints(a), text.codepoints(b)), 2);
+        test.equal(fz.hamming(a, b), some(2));
+        test.equal(fz.lcs_length(a, b), list_len(text.codepoints(prefix)) + 1);
+        ok(())
+    })
+}
+
+fn test_bounded_distance() -> result<unit> {
+    test.equal(fz.levenshtein_within("kitten", "sitting", 3), some(3));
+    test.equal(fz.levenshtein_within("kitten", "sitting", 2), none());
+    test.equal(fz.levenshtein_within("a", "abcdef", 4), none());
+    test.equal(fz.levenshtein_within("abc", "abc", 0), some(0));
+    test.equal(fz.levenshtein_within("abc", "abd", 0), none());
+    test.equal(fz.levenshtein_within("", "", 0), some(0));
+    test.equal(fz.levenshtein_within("abcdefgh", "hgfedcba", 18446744073709551615), some(8));
+    let words = ["", "a", "ab", "ba", "abc", "acb", "bca", "kitten", "sitting", "mitten", "abcdefg", "gfedcba", "xabcx"];
+    for left in words {
+        for right in words {
+            let full = fz.levenshtein(left, right);
+            for limit in 0..9 {
+                let expected = if full <= limit { some(full) } else { none() };
+                test.equal(fz.levenshtein_within(left, right, limit), expected);
+            }
+        }
+    }
+    trials(|n| {
+        let size = 1 + n % 30;
+        let a = text.repeat("α", size);
+        let b = text.repeat("β", size);
+        test.equal(fz.levenshtein(a, b), size);
+        test.equal(fz.levenshtein_within(a, b, size), some(size));
+        test.equal(fz.levenshtein_within(a, b, size - 1), none());
+        ok(())
+    })
+}
+
+fn test_similarity_scores() -> result<unit> {
+    test.close64(fz.jaro("MARTHA", "MARHTA"), 0.9444444444444445f64, 1e-12f64);
+    test.close64(fz.jaro_winkler("MARTHA", "MARHTA"), 0.9611111111111111f64, 1e-12f64);
+    test.close64(fz.jaro("DWAYNE", "DUANE"), 0.8222222222222223f64, 1e-12f64);
+    test.close64(fz.jaro_winkler("DWAYNE", "DUANE"), 0.84f64, 1e-12f64);
+    test.close64(fz.jaro("DIXON", "DICKSONX"), 0.7666666666666666f64, 1e-12f64);
+    test.close64(fz.jaro_winkler("DIXON", "DICKSONX"), 0.8133333333333332f64, 1e-12f64);
+    test.equal(fz.jaro("", ""), 1.0f64);
+    test.equal(fz.jaro("a", ""), 0.0f64);
+    test.equal(fz.jaro("abc", "xyz"), 0.0f64);
+    test.equal(fz.jaro_winkler("same", "same"), 1.0f64);
+    test.close64(fz.jaro_winkler("ab", "xy"), 0.0f64, 0.0f64);
+    test.close64(fz.dice("night", "nacht"), 0.25f64, 1e-12f64);
+    test.equal(fz.dice("aaaa", "aaa"), 0.8f64);
+    test.equal(fz.dice("a", "a"), 1.0f64);
+    test.equal(fz.dice("a", "b"), 0.0f64);
+    test.equal(fz.dice("", ""), 1.0f64);
+    test.equal(fz.similarity("", ""), 1.0f64);
+    test.equal(fz.similarity("kitten", "sitting"), 1.0f64 - 3.0f64 / 7.0f64);
+    test.equal(fz.similarity("abc", "abc"), 1.0f64);
+    trials(|n| {
+        let chars = text.repeat("a", 2 + n % 12);
+        let others = text.repeat("β", 2 + n % 7);
+        test.equal(fz.similarity(chars, others), 0.0f64);
+        test.equal(fz.dice(chars, others), 0.0f64);
+        test.equal(fz.jaro(chars, others), 0.0f64);
+        test.equal(fz.jaro_winkler(chars, others), 0.0f64);
+        ok(())
+    })
+}
+
+fn test_soundex() -> result<unit> {
+    for (name, code) in [("Robert", "R163"), ("Rupert", "R163"), ("Rubin", "R150"), ("Ashcraft", "A261"),
+                         ("Ashcroft", "A261"), ("Tymczak", "T522"), ("Pfister", "P236"), ("Honeyman", "H555"),
+                         ("Lee", "L000"), ("o'hara", "O600"), ("", ""), ("1234", ""), ("Washington", "W252")] {
+        test.equal(fz.soundex(name), code);
+    }
+    trials(|n| {
+        let repeated = text.repeat("b", 1 + n % 24);
+        test.equal(fz.soundex("A" + repeated + "d"), "A130");
+        ok(())
+    })
+}
+
+fn test_suggestions() -> result<unit> {
+    let commands = ["status", "stash", "start", "stats", "push", "pull", "stash"];
+    test.equal(fz.suggest("stat", commands, 1), ["start", "stats"]);
+    test.equal(fz.suggest("stat", commands, 2), ["start", "stats", "status", "stash"]);
+    test.equal(fz.suggest("psuh", commands, 2), ["push"]);
+    test.equal(fz.suggest("psuh", commands, 3), ["push", "pull"]);
+    test.equal(fz.suggest("zzz", commands, 1), list<text>());
+    test.equal(fz.closest("pul", commands, 1), some("pull"));
+    test.equal(fz.closest("commit", commands, 2), none());
+    trials(|n| {
+        let query = "item" + int_text(n);
+        let choices = [query + "s", query + "xyz"];
+        test.equal(fz.suggest(query, choices, 1), [query + "s"]);
+        test.equal(fz.closest(query, choices, 1), some(query + "s"));
+        ok(())
+    })
+}
+
+fn test_subsequence_search() -> result<unit> {
+    let hit = option_ok_or(fz.search("fb", "foo_bar"), "no match")?;
+    test.equal(hit.positions, [0, 4]);
+    test.equal(hit.score, 16i64 + 16i64 + 16i64 + 8i64 - 3i64 - 2i64);
+    test.equal(fz.search("fb", "fab"), some(fz.Match(0, 16i64 + 16i64 + 16i64 - 3i64, [0, 2])));
+    test.equal(fz.search("ab", "ab"), some(fz.Match(0, 16i64 + 16i64 + 16i64 + 8i64, [0, 1])));
+    test.equal(fz.search("", "anything"), some(fz.Match(0, 0i64, list<int>())));
+    test.equal(fz.search("abc", "acb"), none());
+    test.equal(fz.search("abcd", "abc"), none());
+    let camel = option_ok_or(fz.search("gfn", "getFileName"), "camel")?;
+    test.equal(camel.positions, [0, 3, 7]);
+    let folded = option_ok_or(fz.search("readme", "README.md"), "folded")?;
+    test.equal(folded.positions, [0, 1, 2, 3, 4, 5]);
+    test.equal(fz.search("Readme", "README.md"), none());
+    test.equal(option_ok_or(fz.search("README", "README.md"), "exact")?.positions, [0, 1, 2, 3, 4, 5]);
+    let unicode = option_ok_or(fz.search("éa", "café_au"), "unicode")?;
+    test.equal(unicode.positions, [3, 5]);
+    let better = option_ok_or(fz.search("abc", "a_b_c abc"), "best alignment")?;
+    test.equal(better.positions, [6, 7, 8]);
+    test.equal(fz.search(text.repeat("a", 129), text.repeat("a", 200)), none());
+    test.equal(fz.search("a", text.repeat("a", 4097)), none());
+    test.equal(fz.search("", text.repeat("é", 4097)), none());
+    test.equal(fz.rank("", [text.repeat("é", 4097), "x"]), [fz.Match(1, 0i64, [])]);
+    test.equal(fz.search("bbba", "abbBba"), some(fz.Match(0, 79i64, [1, 3, 4, 5])));
+    test.equal(fz.distance(["z"], [for i in 0..1024 { "z" }]), 1023);
+    test.expect(is_some(fz.search(text.repeat("a", 128), text.repeat("a", 4096))), "largest table");
+    trials(|n| {
+        let span = n % 60;
+        let label = "a" + text.repeat("-", span) + "z";
+        let best = option_ok_or(fz.search("az", label), "missing subsequence")?;
+        test.equal(best.positions, [0, span + 1]);
+        test.equal(fz.rank("az", [label]), [best]);
+        test.equal(fz.distance(text.codepoints("az"), text.codepoints(label)), span);
+        ok(())
+    })
+}
+
+fn test_ranking_and_highlight() -> result<unit> {
+    let files = ["src/main.rv", "docs/manual.md", "tests/main_test.rv", "make.rv", "README.md"];
+    let ranked = fz.rank("mrv", files);
+    test.equal([for m in ranked { files[m.index] }], ["make.rv", "src/main.rv", "tests/main_test.rv"]);
+    test.equal(fz.highlight(files[ranked[0].index], ranked[0].positions, "[", "]"), "[m]ake.[rv]");
+    test.equal(fz.highlight("abc", list<int>(), "<", ">"), "abc");
+    test.equal(fz.highlight("日本語", [0, 2], "<", ">"), "<日>本<語>");
+    let ties = fz.rank("a", ["ba", "ab", "a", "xa"]);
+    test.equal([for m in ties { m.index }], [2, 1, 0, 3]);
+    test.equal(fz.rank("q", ["a", "b"]), list<fz.Match>());
+    trials(|n| {
+        let code = int_text(n);
+        let choices = ["abc", "v" + code];
+        let matches = fz.rank(code, choices);
+        test.equal(list_len(matches), 1);
+        test.equal(matches[0].index, 1);
+        test.equal(fz.highlight(choices[1], matches[0].positions, "{", "}"), "v{" + code + "}");
+        ok(())
+    })
+}
+
+fn test_distance_properties() -> result<unit> {
+    trials(|n| {
+        let alphabet = ["a", "b", "c", "é"];
+        let mut left = "";
+        let mut right = "";
+        for i in 0..(n % 9) { left += alphabet[(n >> (i * 2 + 4)) % 4]; }
+        for i in 0..((n >> 40) % 9) { right += alphabet[(n >> (i * 2 + 44)) % 4]; }
+        let d = fz.levenshtein(left, right);
+        test.equal(fz.levenshtein(right, left), d);
+        test.expect(fz.damerau(left, right) <= d, "transpositions never cost more");
+        test.equal(fz.levenshtein_within(left, right, d), some(d));
+        if d > 0 { test.equal(fz.levenshtein_within(left, right, d - 1), none()); }
+        let a = text.char_count(left);
+        let b = text.char_count(right);
+        let longest = if a > b { a } else { b };
+        test.expect(d <= longest && d + fz.lcs_length(left, right) >= longest, "distance bounds");
+        let j = fz.jaro_winkler(left, right);
+        test.expect(j >= 0.0f64 && j <= 1.0f64, "similarity range");
+        ok(())
+    })
+}
+
+fn test_fuzzy_identity() -> result<unit> {
+    trials(|n| {
+        let name = "R" + int_text(n);
+        let other = "X" + int_text(n);
+        let keys = [other, name];
+        test.equal(fz.distance([n, 7, 8], [n, 9, 8]), 1);
+        test.equal(fz.hamming(name, other), some(1));
+        test.equal(fz.dice(name, name), 1.0f64);
+        test.equal(fz.jaro(name, name), 1.0f64);
+        test.equal(fz.similarity(name, name), 1.0f64);
+        test.equal(fz.soundex(name), "R000");
+        test.equal(fz.closest(name, keys, 1), some(name));
+        test.equal(fz.suggest(name, keys, 0), [name]);
+        let exact = option_ok_or(fz.search(name, name), "exact match")?;
+        let ranked = fz.rank(name, keys);
+        test.equal(list_len(ranked), 1);
+        test.equal(ranked[0].index, 1);
+        test.equal(ranked[0].positions, exact.positions);
+        test.equal(fz.highlight(name, exact.positions, "[", "]"), "[" + name + "]");
+        ok(())
+    })
+}

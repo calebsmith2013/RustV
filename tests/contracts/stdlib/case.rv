@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std case;
+use std test;
+
+fn test_word_boundaries() -> result<unit> {
+    test.equal(case.words("XMLHttpRequest"), ["XML", "Http", "Request"]);
+    test.equal(case.words("HTTPServer"), ["HTTP", "Server"]);
+    test.equal(case.words("Hello2World"), ["Hello2", "World"]);
+    test.equal(case.words("ABC123Def"), ["ABC123", "Def"]);
+    test.equal(case.words("iOS"), ["i", "OS"]);
+    test.equal(case.words("  --foo--bar  "), ["foo", "bar"]);
+    test.equal(case.words("snake_case_123"), ["snake", "case", "123"]);
+    test.equal(case.words("Straße Öl"), ["Straße", "Öl"]);
+    test.equal(case.words("ǅemal"), ["ǅemal"]);
+    test.equal(case.words("日本語テキスト"), ["日本語テキスト"]);
+    test.equal(case.words(""), list<text>());
+    test.equal(case.words("-_ ."), list<text>());
+    trials(|n| {
+        let digit = int_text(n);
+        test.equal(case.words("HTTPServer" + digit + "Name"), ["HTTP", "Server" + digit, "Name"]);
+        ok(())
+    })
+}
+
+fn test_styles() -> result<unit> {
+    let name = "XMLHttpRequest v2Beta";
+    test.equal(case.snake(name), "xml_http_request_v2_beta");
+    test.equal(case.kebab(name), "xml-http-request-v2-beta");
+    test.equal(case.dot(name), "xml.http.request.v2.beta");
+    test.equal(case.constant(name), "XML_HTTP_REQUEST_V2_BETA");
+    test.equal(case.camel(name), "xmlHttpRequestV2Beta");
+    test.equal(case.pascal(name), "XmlHttpRequestV2Beta");
+    test.equal(case.title(name), "Xml Http Request V2 Beta");
+    test.equal(case.train(name), "Xml-Http-Request-V2-Beta");
+    test.equal(case.sentence(name), "Xml http request v2 beta");
+    test.equal(case.snake("ΣΊΣΥΦΟΣ"), "σίσυφος");
+    test.equal(case.pascal("ßtraße"), "SStraße");
+    test.equal(case.camel("user_ID"), "userId");
+    test.equal(case.camel("B xY"), "bXY");
+    test.equal(case.words("bXY"), ["b", "XY"]);
+    test.equal(case.constant(""), "");
+    trials(|n| {
+        let id = int_text(n);
+        let value = "ticket_" + id + "-status";
+        test.equal(case.words(value), ["ticket", id, "status"]);
+        test.equal(case.snake(value), "ticket_" + id + "_status");
+        test.equal(case.camel(value), "ticket" + id + "Status");
+        test.equal(case.pascal(value), "Ticket" + id + "Status");
+        test.equal(case.kebab(value), "ticket-" + id + "-status");
+        test.equal(case.constant(value), "TICKET_" + id + "_STATUS");
+        test.equal(case.title(value), "Ticket " + id + " Status");
+        test.equal(case.train(value), "Ticket-" + id + "-Status");
+        test.equal(case.dot(value), "ticket." + id + ".status");
+        test.equal(case.sentence(value), "Ticket " + id + " status");
+        ok(())
+    })
+}
+
+// ß is left out: uppercase styles turn it into SS, which lowers to ss.
+fn _identifier(int n) -> text {
+    let pieces = ["a", "b", "x", "Z", "Q", "AB", "0", "9", "_", "-", " ", ".", "é", "Ø", "日"];
+    let mut out = "";
+    for i in 0..draw(n, 0) % 12 { out += pieces[draw(n, i + 1) % list_len(pieces)]; }
+    out
+}
+
+fn test_style_properties() -> result<unit> {
+    trials(|n| {
+        let value = _identifier(n);
+        let snake = case.snake(value);
+        for styled in [snake, case.kebab(value), case.dot(value), case.constant(value), case.title(value), case.train(value), case.sentence(value)] {
+            test.equal(case.snake(styled), snake);
+        }
+        test.equal(case.kebab(case.kebab(value)), case.kebab(value));
+        test.equal(case.constant(case.constant(value)), case.constant(value));
+        test.equal(case.title(case.title(value)), case.title(value));
+        test.equal(case.sentence(case.sentence(value)), case.sentence(value));
+        test.equal(case.slug(case.slug(value)), case.slug(value));
+        ok(())
+    })
+}
+
+fn test_slugs() -> result<unit> {
+    test.equal(case.slug("Crème Brûlée & Café"), "creme-brulee-cafe");
+    test.equal(case.slug("Don’t Stop Me Now!"), "dont-stop-me-now");
+    test.equal(case.slug("Łódź, Kraków"), "lodz-krakow");
+    test.equal(case.slug("Æsir Œuvre Straße"), "aesir-oeuvre-strasse");
+    test.equal(case.slug("Привет, мир"), "привет-мир");
+    test.equal(case.slug("2×3 = 6"), "2-3-6");
+    test.equal(case.slug("  --  "), "");
+    test.equal(case.slug("v1.2.3"), "v1-2-3");
+    trials(|n| {
+        let suffix = int_text(n);
+        test.equal(case.slug("...Café / " + suffix + " !"), "cafe-" + suffix);
+        ok(())
+    })
+}
+
+fn test_case_numbered_identifiers() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let sep = ["_", "-", " ", "::"][n % 4];
+        let input = "item" + id + sep + "count";
+        test.equal(case.words(input), ["item"+id, "count"]);
+        test.equal(case.camel(input), "item"+id+"Count");
+        test.equal(case.pascal(input), "Item"+id+"Count");
+        ok(())
+    })
+}

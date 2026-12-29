@@ -1,0 +1,483 @@
+// POSIX tar archives in memory. Reading accepts ustar, pax extended
+// headers, GNU long names and base-256 numbers, and the old V7 layout.
+// Writing produces ustar headers, splitting long names at a slash into
+// the prefix field and adding a pax header only when a value does not fit.
+// Member names are relative, use '/' and never contain "..".
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+use std text;
+
+const BLOCK = 512;
+const HOPS = 32;
+const WRITE_LIMIT = 134217728;
+
+eq struct Entry(text name, text kind, int mode, int uid, int gid, int size, int modified, text link,
+    text user, text group, int major, int minor);
+eq struct Member(Entry entry, bytes data);
+eq struct Archive(private list<Entry> items, private list<int> starts, private bytes data,
+    private map<text, int> index);
+
+fn _fits(int start, int count, int length) -> bool {
+    start <= length && count <= length - start
+}
+
+fn _round(int size) -> int { (size + 511) & ~511 }
+
+fn _zero(bytes block) -> bool {
+    for c in block {
+        if c != 0 { return false; }
+    }
+    true
+}
+
+// Octal digits with optional leading or trailing spaces, ending at a NUL,
+// or GNU base-256 when the first byte has its top bit set.
+fn _number(bytes block, int at, int width, text what) -> result<int> {
+    let first = block[at];
+    if first >= 0xc0 { return err(f"negative {what}"); }
+    if first >= 0x80 {
+        let mut value = first & 0x3f;
+        for i in 1..width {
+            if (value >> 56) != 0 { return err(f"{what} is too large"); }
+            value = (value << 8) | block[at + i];
+        }
+        return ok(value);
+    }
+    let mut value = 0;
+    let mut seen = false;
+    let mut ended = false;
+    for i in at..at + width {
+        let c = block[i];
+        if c == 0 { break; }
+        if c == 32 {
+            if seen { ended = true; }
+            continue;
+        }
+        if c < 48 || c > 55 || ended { return err(f"invalid {what}"); }
+        if (value >> 61) != 0 { return err(f"{what} is too large"); }
+        value = value * 8 + (c - 48);
+        seen = true;
+    }
+    ok(value)
+}
+
+// Readers accept the unsigned sum and the signed sum that some old tar
+// programs wrote; both count the checksum field as eight spaces.
+fn _checksum(bytes block) -> result<unit> {
+    let stored = _number(block, 148, 8, "checksum")?;
+    let mut sum = 256;
+    let mut high = 0;
+    for i, c in block {
+        if i >= 148 && i < 156 { continue; }
+        sum += c;
+        if c >= 128 { high += 1; }
+    }
+    if stored != sum && stored + 256 * high != sum { return err("tar header checksum does not match"); }
+    ok(())
+}
+
+fn _cstr(bytes block, int at, int width) -> bytes {
+    let end = at + width;
+    if let some(stop) = buf.find_byte(block, at, 0) {
+        if stop < end { return block[at..stop]; }
+    }
+    block[at..end]
+}
+
+fn _utf8(bytes raw, text what) -> result<text> {
+    let ok(value) = encoding.text(raw) else { return err(f"{what} is not UTF-8"); };
+    ok(value)
+}
+
+// Member names reject absolute paths and "..". Lookups treat a leading
+// slash as the archive root and resolve ".." without leaving it.
+fn _parts(text path, bool member) -> result<list<text>> {
+    if member && text.starts_with(path, "/") { return err(f"absolute member name {path}"); }
+    let mut out = list<text>();
+    for part in text_split(path, "/") {
+        if part == "" || part == "." { continue; }
+        if part == ".." {
+            if member { return err(f"member name {path} leaves the archive"); }
+            if list_len(out) == 0 { return err(f"{path} leaves the archive root"); }
+            out = [for i in 0..list_len(out) - 1 { out[i] }];
+            continue;
+        }
+        push(out, part);
+    }
+    ok(out)
+}
+
+fn _clean(text path, bool member) -> result<text> {
+    ok(text_join(_parts(path, member)?, "/"))
+}
+
+// A pax time may have a fraction of a second, which is dropped.
+fn _decimal(text value, text what, bool fraction) -> result<int> {
+    let mut out = 0;
+    let mut decimal = false;
+    let raw = encoding.bytes(value);
+    let n = buf.len(raw);
+    if n == 0 { return err(f"invalid pax {what}"); }
+    for i in 0..n {
+        let c = raw[i];
+        if c == 46 && fraction && !decimal && i > 0 && i + 1 < n {
+            decimal = true;
+            continue;
+        }
+        if c < 48 || c > 57 { return err(f"invalid pax {what}"); }
+        if !decimal {
+            let digit = c - 48;
+            if out > (~0 - digit) / 10 { return err(f"pax {what} is too large"); }
+            out = out * 10 + digit;
+        }
+    }
+    ok(out)
+}
+
+fn _pax(bytes body, map<text, text> start) -> result<map<text, text>> {
+    let mut out = start;
+    let size = buf.len(body);
+    let mut at = 0;
+    while at < size && body[at] != 0 {
+        let some(space) = buf.find_byte(body, at, 32) else { return err("invalid pax record"); };
+        let length = _decimal(_utf8(body[at..space], "pax record")?, "record length", false)?;
+        if length <= space - at + 1 || !_fits(at, length, size) || body[at + length - 1] != 10 {
+            return err("invalid pax record length");
+        }
+        let record = body[space + 1..at + length - 1];
+        let some(equals) = buf.find_byte(record, 0, 61) else { return err("invalid pax record"); };
+        let key = _utf8(record[0..equals], "pax keyword")?;
+        let value = _utf8(record[equals + 1..buf.len(record)], "pax value")?;
+        if text.starts_with(key, "GNU.sparse.") { return err("sparse members are not supported"); }
+        put(out, key, value);
+        at += length;
+    }
+    ok(out)
+}
+
+fn _kind(int flag) -> result<text> {
+    if flag == 48 || flag == 0 || flag == 55 { return ok("file"); }
+    if flag == 49 { return ok("hardlink"); }
+    if flag == 50 { return ok("symlink"); }
+    if flag == 51 { return ok("character"); }
+    if flag == 52 { return ok("block"); }
+    if flag == 53 || flag == 68 { return ok("directory"); }
+    if flag == 54 { return ok("fifo"); }
+    err(f"unsupported tar member type {flag}")
+}
+
+// An empty pax value removes the keyword, restoring the header field.
+fn _get(map<text, text> local, map<text, text> global, text key) -> option<text> {
+    let value = if let some(v) = map_get(local, key) { v } else { option_unwrap_or(map_get(global, key), "") };
+    if value == "" { none() } else { some(value) }
+}
+
+fn parse(bytes data) -> result<Archive> {
+    let size = buf.len(data);
+    let mut archive = Archive(list<Entry>(), list<int>(), data, map<text, int>());
+    let mut global = map<text, text>();
+    let mut local = map<text, text>();
+    let mut long_name = "";
+    let mut long_link = "";
+    let mut at = 0;
+    // The archive ends at a zero block, at the end of the data or at a
+    // final block shorter than 512 bytes.
+    while _fits(at, BLOCK, size) {
+        let block = data[at..at + BLOCK];
+        if _zero(block) { break; }
+        _checksum(block)?;
+        let flag = block[156];
+        let mut length = _number(block, 124, 12, "size")?;
+        let body = at + BLOCK;
+        if flag == 120 || flag == 103 || flag == 76 || flag == 75 {
+            if !_fits(body, length, size) { return err("tar extension header is truncated"); }
+            let content = data[body..body + length];
+            if flag == 120 { local = _pax(content, local)?; }
+            else if flag == 103 { global = _pax(content, global)?; }
+            else if flag == 76 { long_name = _utf8(_cstr(content, 0, length), "long name")?; }
+            else { long_link = _utf8(_cstr(content, 0, length), "long link name")?; }
+            at = body + _round(length);
+            continue;
+        }
+        let ustar = block[257..263] == b"ustar\0";
+        let gnu = block[257..265] == b"ustar  \0";
+        // A pax or GNU name supersedes the short field. Existing writers
+        // can leave a partial UTF-8 scalar at the end of that field.
+        let raw = if let some(name) = _get(local, global, "path") { name }
+            else if long_name != "" { long_name }
+            else {
+                let name = _utf8(_cstr(block, 0, 100), "member name")?;
+                let prefix = if ustar { _utf8(_cstr(block, 345, 155), "member name")? } else { "" };
+                if prefix == "" { name } else { prefix + "/" + name }
+            };
+        let mut link = if let some(target) = _get(local, global, "linkpath") { target }
+            else if long_link != "" { long_link }
+            else { _utf8(_cstr(block, 157, 100), "link name")? };
+        let mut kind = _kind(flag)?;
+        if flag == 0 && text.ends_with(raw, "/") { kind = "directory"; }
+        let mut uid = _number(block, 108, 8, "uid")?;
+        let mut gid = _number(block, 116, 8, "gid")?;
+        let mut modified = _number(block, 136, 12, "modification time")?;
+        let user = if let some(v) = _get(local, global, "uname") { v }
+            else if ustar || gnu { _utf8(_cstr(block, 265, 32), "user name")? } else { "" };
+        let group = if let some(v) = _get(local, global, "gname") { v }
+            else if ustar || gnu { _utf8(_cstr(block, 297, 32), "group name")? } else { "" };
+        if let some(v) = _get(local, global, "size") { length = _decimal(v, "size", false)?; }
+        if let some(v) = _get(local, global, "uid") { uid = _decimal(v, "uid", false)?; }
+        if let some(v) = _get(local, global, "gid") { gid = _decimal(v, "gid", false)?; }
+        if let some(v) = _get(local, global, "mtime") { modified = _decimal(v, "mtime", true)?; }
+        let devices = kind == "character" || kind == "block";
+        let major = if devices && (ustar || gnu) { _number(block, 329, 8, "device major")? } else { 0 };
+        let minor = if devices && (ustar || gnu) { _number(block, 337, 8, "device minor")? } else { 0 };
+        if !_fits(body, length, size) { return err(f"data for {raw} is truncated"); }
+        // A GNU dump directory carries a listing; other non-files must not
+        // claim data, because readers disagree on whether to skip it.
+        let skip = if kind == "file" || flag == 68 { _round(length) } else { 0 };
+        if kind != "file" && flag != 68 && length != 0 { return err(f"{raw} is a {kind} with data"); }
+        if kind != "file" { length = 0; }
+        let name = _clean(raw, true)?;
+        if kind == "hardlink" { link = _clean(link, true)?; }
+        else if kind != "symlink" { link = ""; }
+        if (kind == "hardlink" || kind == "symlink") && link == "" { return err(f"{raw} has no link target"); }
+        if name == "" && kind != "directory" { return err("member has an empty name"); }
+        if name != "" {
+            let mode = _number(block, 100, 8, "mode")? & 4095;
+            put(archive.index, name, list_len(archive.items));
+            push(archive.items, Entry(name, kind, mode, uid, gid, length, modified, link, user, group, major, minor));
+            push(archive.starts, body);
+        }
+        local = map<text, text>();
+        long_name = "";
+        long_link = "";
+        at = body + skip;
+    }
+    ok(archive)
+}
+
+fn entries(Archive archive) -> list<Entry> { archive.items }
+
+fn find(Archive archive, text name) -> option<Entry> {
+    let ok(path) = _clean(name, false) else { return none(); };
+    let some(i) = map_get(archive.index, path) else { return none(); };
+    some(archive.items[i])
+}
+
+// Follows symbolic links in every component, relative to the directory
+// that holds the link, or from the archive root for an absolute target.
+fn _lookup(Archive archive, text path, mut int hops) -> result<(int, int)> {
+    let mut parts = text_split(path, "/");
+    let mut done = list<text>();
+    let mut i = 0;
+    while i < list_len(parts) {
+        let part = parts[i];
+        if part == "" || part == "." { i += 1; continue; }
+        if part == ".." {
+            if list_len(done) == 0 { return err(f"{path} leaves the archive root"); }
+            list_pop(done);
+            i += 1;
+            continue;
+        }
+        push(done, part);
+        let here = text_join(done, "/");
+        if let some(k) = map_get(archive.index, here) {
+            let item = archive.items[k];
+            if item.kind == "symlink" {
+                hops += 1;
+                if hops > HOPS { return err(f"too many symbolic links in {path}"); }
+                // Resolve the directory before interpreting ".." in
+                // the link target or the unconsumed suffix.
+                list_pop(done);
+                if text.starts_with(item.link, "/") { done = list<text>(); }
+                let mut target = text_split(item.link, "/");
+                for j in i + 1..list_len(parts) { push(target, parts[j]); }
+                parts = target;
+                i = 0;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    let target = text_join(done, "/");
+    let some(k) = map_get(archive.index, target) else { return err(f"no member named {path}"); };
+    ok((k, hops))
+}
+
+fn read(Archive archive, text name) -> result<bytes> {
+    let mut path = name;
+    let mut hops = 0;
+    loop {
+        let (k, used) = _lookup(archive, path, hops)?;
+        let item = archive.items[k];
+        if item.kind == "file" {
+            let start = archive.starts[k];
+            return ok(archive.data[start..start + item.size]);
+        }
+        if item.kind != "hardlink" { return err(f"{item.name} is a {item.kind}"); }
+        hops = used + 1;
+        if hops > HOPS { return err(f"too many links in {name}"); }
+        path = item.link;
+    }
+}
+
+// Lists the immediate children of a directory in archive order, including
+// directories that only appear in longer member names.
+fn children(Archive archive, text directory) -> list<text> {
+    let ok(dir) = _clean(directory, false) else { return list<text>(); };
+    let lead = if dir == "" { "" } else { dir + "/" };
+    let mut seen = map<text, bool>();
+    let mut out = list<text>();
+    for item in archive.items {
+        if !text.starts_with(item.name, lead) || item.name == dir { continue; }
+        let rest = item.name[text.byte_len(lead)..text.byte_len(item.name)];
+        let first = if let some(slash) = text.find(rest, "/") { rest[0..slash] } else { rest };
+        let child = lead + first;
+        if !map_contains(seen, child) {
+            put(seen, child, true);
+            push(out, child);
+        }
+    }
+    out
+}
+
+fn members(Archive archive) -> list<Member> {
+    let mut out = list<Member>();
+    for k, item in archive.items {
+        let start = archive.starts[k];
+        push(out, Member(item, archive.data[start..start + item.size]));
+    }
+    out
+}
+
+fn file(text name, bytes data) -> Member {
+    Member(Entry(name, "file", 420, 0, 0, buf.len(data), 0, "", "", "", 0, 0), data)
+}
+
+fn directory(text name) -> Member {
+    Member(Entry(name, "directory", 493, 0, 0, 0, 0, "", "", "", 0, 0), b"")
+}
+
+fn symlink(text name, text target) -> Member {
+    Member(Entry(name, "symlink", 511, 0, 0, 0, 0, target, "", "", 0, 0), b"")
+}
+
+fn _flag(text kind) -> result<int> {
+    if kind == "file" { return ok(48); }
+    if kind == "hardlink" { return ok(49); }
+    if kind == "symlink" { return ok(50); }
+    if kind == "character" { return ok(51); }
+    if kind == "block" { return ok(52); }
+    if kind == "directory" { return ok(53); }
+    if kind == "fifo" { return ok(54); }
+    err(f"unknown member kind {kind}")
+}
+
+fn _octal(int value, int width) -> result<bytes> {
+    let digits = width - 1;
+    if (value >> (3 * digits)) != 0 { return err("value does not fit its octal field"); }
+    let mut out = [for i in 0..digits { 48 + ((value >> (3 * (digits - 1 - i))) & 7) }];
+    push(out, 0);
+    option_ok_or(buf.from_octets(out), "invalid octal field")
+}
+
+fn _field(text value, int width) -> bytes {
+    encoding.bytes(text.truncate_utf8(value, width))
+}
+
+// Python's tarfile and GNU tar take the shortest prefix that lets both
+// parts fit.
+fn _split(text name) -> option<(text, text)> {
+    if buf.len(encoding.bytes(name)) <= 100 { return some(("", name)); }
+    let parts = text_split(name, "/");
+    for i in 1..list_len(parts) {
+        let prefix = text_join([for j in 0..i { parts[j] }], "/");
+        let rest = text_join([for j in i..list_len(parts) { parts[j] }], "/");
+        if buf.len(encoding.bytes(prefix)) <= 155 && buf.len(encoding.bytes(rest)) <= 100 {
+            return some((prefix, rest));
+        }
+    }
+    none()
+}
+
+fn _header(text name, int mode, int uid, int gid, int size, int mtime, int flag, text link, text user,
+           text group, bool devices, int major, int minor, text prefix) -> result<bytes> {
+    let mut patches = [b.Patch(0, _field(name, 100)), b.Patch(100, _octal(mode, 8)?), b.Patch(108, _octal(uid, 8)?),
+        b.Patch(116, _octal(gid, 8)?), b.Patch(124, _octal(size, 12)?), b.Patch(136, _octal(mtime, 12)?),
+        b.Patch(148, b"        "), b.Patch(156, option_unwrap_or(buf.from_octets([flag]), b"0")), b.Patch(157, _field(link, 100)),
+        b.Patch(257, hex"7573746172003030"), b.Patch(265, _field(user, 32)), b.Patch(297, _field(group, 32))];
+    if devices {
+        push(patches, b.Patch(329, _octal(major, 8)?));
+        push(patches, b.Patch(337, _octal(minor, 8)?));
+    }
+    push(patches, b.Patch(345, _field(prefix, 155)));
+    let block = b.build(BLOCK, 0, patches)?;
+    let mut sum = 0;
+    for c in block { sum += c; }
+    b.patch(block, [b.Patch(148, _octal(sum, 7)?)])
+}
+
+fn _record(text key, text value) -> text {
+    let size = buf.len(encoding.bytes(key)) + buf.len(encoding.bytes(value)) + 3;
+    let mut total = 0;
+    loop {
+        let next = size + text.byte_len(f"{total}");
+        if next == total { break; }
+        total = next;
+    }
+    f"{total} {key}={value}\n"
+}
+
+fn _no_nul(text value, text what) -> result<unit> {
+    if buf.contains(encoding.bytes(value), 0) { return err(f"{what} contains a NUL byte"); }
+    ok(())
+}
+
+fn encode(list<Member> items) -> result<bytes> {
+    let mut w = b.writer(WRITE_LIMIT)?;
+    for m in items {
+        let e = m.entry;
+        let flag = _flag(e.kind)?;
+        for (value, what) in [(e.name, "member name"), (e.link, "link name"), (e.user, "user name"), (e.group, "group name")] {
+            _no_nul(value, what)?;
+        }
+        let name = _clean(e.name, true)?;
+        if name == "" { return err("member has an empty name"); }
+        if e.mode > 4095 { return err(f"mode of {name} has bits above 0o7777"); }
+        let size = buf.len(m.data);
+        if e.kind == "file" {
+            if e.size != size { return err(f"size of {name} does not match its data"); }
+        } else if size != 0 || e.size != 0 {
+            return err(f"{name} is a {e.kind} and cannot carry data");
+        }
+        let devices = e.kind == "character" || e.kind == "block";
+        if !devices && (e.major != 0 || e.minor != 0) { return err(f"{name} is not a device"); }
+        let link = if e.kind == "hardlink" { _clean(e.link, true)? } else { e.link };
+        if (e.kind == "hardlink" || e.kind == "symlink") == (link == "") {
+            return err(f"only links have a target, and links need one: {name}");
+        }
+        let stored = if e.kind == "directory" { name + "/" } else { name };
+        let mut records = list<text>();
+        let (prefix, short) = if let some(split) = _split(stored) { split } else {
+            push(records, _record("path", stored));
+            ("", stored)
+        };
+        if buf.len(encoding.bytes(link)) > 100 { push(records, _record("linkpath", link)); }
+        if buf.len(encoding.bytes(e.user)) > 32 { push(records, _record("uname", e.user)); }
+        if buf.len(encoding.bytes(e.group)) > 32 { push(records, _record("gname", e.group)); }
+        let uid = if e.uid >= 2097152 { push(records, _record("uid", f"{e.uid}")); 0 } else { e.uid };
+        let gid = if e.gid >= 2097152 { push(records, _record("gid", f"{e.gid}")); 0 } else { e.gid };
+        let mtime = if e.modified >= 8589934592 { push(records, _record("mtime", f"{e.modified}")); 0 } else { e.modified };
+        if list_len(records) != 0 {
+            let body = encoding.bytes(text_join(records, ""));
+            w = b.append(w, _header("././@PaxHeader", 0, 0, 0, buf.len(body), 0, 120, "", "", "", false, 0, 0, "")?)?;
+            w = b.append(w, body)?;
+            w = b.pad(w, BLOCK, 0)?;
+        }
+        w = b.append(w, _header(short, e.mode, uid, gid, size, mtime, flag, link, e.user, e.group, devices,
+            e.major, e.minor, prefix)?)?;
+        w = b.append(w, m.data)?;
+        w = b.pad(w, BLOCK, 0)?;
+    }
+    w = b.append(w, b.fill(2 * BLOCK, 0)?)?;
+    ok(b.finish(w))
+}

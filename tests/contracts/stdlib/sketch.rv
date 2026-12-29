@@ -1,0 +1,207 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std sketch;
+use std math;
+use std test;
+
+fn test_stable_hash() -> result<unit> {
+    test.equal(sketch.hash("", 0), 17280346270528514342);
+    test.equal(sketch.hash("a", 0), 9413272369427828315);
+    test.equal(sketch.hash("foobar", 0), 3180132088784447275);
+    test.equal(sketch.hash("a", 1), 8349795030178734730);
+    test.equal(sketch.hash("café", 7), 14578078363218529199);
+    trials(|n| {
+        let value = f"{math.rotate_left(n, 17)}";
+        test.expect(sketch.hash(value, 0) != sketch.hash(value, 1), "seeds select independent hashes");
+        test.equal(sketch.hash(value, n), sketch.hash(value, n));
+        ok(())
+    })
+}
+
+fn test_bloom_filter() -> result<unit> {
+    test.expect(is_err(sketch.bloom(0, 0.01f64)), "zero capacity is rejected");
+    test.expect(is_err(sketch.bloom(10, 0f64)), "a zero error rate is rejected");
+    test.expect(is_err(sketch.bloom(10, 1f64)), "an error rate of one is rejected");
+    test.expect(is_err(sketch.bloom(1000000000000, 0.000001f64)), "more than 2^32 bits is rejected");
+    test.equal(sketch.bloom_size(sketch.bloom(10000, 0.01f64)?), (95872, 7));
+    test.equal(sketch.bloom_size(sketch.bloom(1, 0.5f64)?), (64, 32));
+    let mut filter = sketch.bloom(2000, 0.01f64)?;
+    test.equal(sketch.bloom_count(filter), 0f64);
+    test.equal(sketch.bloom_error(filter), 0f64);
+    for i in 0..2000 {
+        let member = f"member-{i}";
+        filter = sketch.bloom_add(filter, member);
+    }
+    for i in 0..2000 { test.expect(sketch.bloom_has(filter, f"member-{i}"), "a Bloom filter has no false negatives"); }
+    let mut false_positives = 0;
+    for i in 0..20000 { if sketch.bloom_has(filter, f"stranger-{i}") { false_positives += 1; } }
+    test.expect(false_positives < 400, f"false-positive rate near 1%, saw {false_positives} in 20000");
+    test.expect(math.abs64(sketch.bloom_error(filter) - 0.01f64) < 0.004f64, "the predicted rate is near the target");
+    test.expect(math.abs64(sketch.bloom_count(filter) - 2000f64) < 100f64, "the distinct estimate is within 5%");
+    trials(|n| {
+        let count = 1 + n % 8;
+        let mut sample = sketch.bloom(100, 0.01f64)?;
+        let dims = sketch.bloom_size(sample);
+        test.equal(dims, (960, 7));
+        for i in 0..count {
+            sample = sketch.bloom_add(sample, "id-" + int_text(i));
+        }
+        for i in 0..count {
+            test.expect(sketch.bloom_has(sample, "id-" + int_text(i)), "inserted value missing");
+        }
+        test.expect(sketch.bloom_count(sample) > 0.0f64, "nonempty estimate");
+        test.expect(sketch.bloom_error(sample) < 0.01f64, "lightly loaded filter");
+        ok(())
+    })
+}
+
+fn test_bloom_union() -> result<unit> {
+    trials(|n| {
+        let mut left = sketch.bloom(64, 0.05f64)?;
+        let mut right = sketch.bloom(64, 0.05f64)?;
+        let mut both = sketch.bloom(64, 0.05f64)?;
+        let size = draw(n, 0) % 40;
+        for i in 0..size {
+            let value = f"{draw(n, i + 1) % 1000}";
+            if draw(n, i + 100) % 2 == 0 { left = sketch.bloom_add(left, value); } else { right = sketch.bloom_add(right, value); }
+            both = sketch.bloom_add(both, value);
+            test.expect(sketch.bloom_has(both, value), "an added value is present");
+        }
+        test.equal(sketch.bloom_union(left, right)?, both);
+        test.equal(sketch.bloom_union(right, left)?, both);
+        test.equal(sketch.bloom_add(both, "again"), sketch.bloom_add(sketch.bloom_add(both, "again"), "again"));
+        ok(())
+    })?;
+    test.expect(is_err(sketch.bloom_union(sketch.bloom(10, 0.01f64)?, sketch.bloom(1000, 0.01f64)?)), "sizes must match");
+    ok(())
+}
+
+fn test_count_min() -> result<unit> {
+    test.expect(is_err(sketch.count_min(0f64, 0.1f64)), "epsilon must be positive");
+    test.expect(is_err(sketch.count_min(0.1f64, 1f64)), "delta must be below one");
+    test.expect(is_err(sketch.count_min(0.0000001f64, 0.01f64)), "more than 2^24 counters is rejected");
+    trials(|n| {
+        let mut counts = sketch.count_min(0.05f64, 0.05f64)?;
+        let mut left = counts;
+        let mut right = counts;
+        let mut exact = [for _ in 0..30 { 0 }];
+        let mut total = 0;
+        for i in 0..draw(n, 0) % 300 {
+            let key = draw(n, i + 1) % 30;
+            let amount = draw(n, i + 1000) % 5;
+            let name = f"key-{key}";
+            counts = sketch.count_min_add(counts, name, amount);
+            if i % 2 == 0 { left = sketch.count_min_add(left, name, amount); }
+            else { right = sketch.count_min_add(right, name, amount); }
+            exact[key] += amount;
+            total += amount;
+        }
+        test.equal(sketch.count_min_total(counts), total);
+        test.equal(sketch.count_min_merge(left, right)?, counts);
+        for key, expected in exact {
+            let estimate = sketch.count_min_get(counts, f"key-{key}");
+            test.expect(estimate >= expected, "Count-Min never underestimates");
+            test.expect(estimate <= total, "no estimate exceeds the total");
+        }
+        ok(())
+    })?;
+    let mut counts = sketch.count_min(0.001f64, 0.01f64)?;
+    let mut even = sketch.count_min(0.001f64, 0.01f64)?;
+    let mut odd = sketch.count_min(0.001f64, 0.01f64)?;
+    for i in 0..20000 {
+        let key = f"k{i % 500}";
+        let amount = 1 + i % 3;
+        counts = sketch.count_min_add(counts, key, amount);
+        if i % 2 == 0 {
+            even = sketch.count_min_add(even, key, amount);
+        } else {
+            odd = sketch.count_min_add(odd, key, amount);
+        }
+    }
+    test.equal(sketch.count_min_total(counts), 39999);
+    test.equal(sketch.count_min_get(counts, "k0"), 79);
+    test.equal(sketch.count_min_get(counts, "absent"), 0);
+    let mut beyond = 0;
+    for key in 0..500 {
+        let exact = 40 * 2 - (if key % 3 == 0 { 1 } else { 0 });
+        if sketch.count_min_get(counts, f"k{key}") > exact + 40 { beyond += 1; }
+    }
+    test.expect(beyond <= 25, f"few estimates exceed epsilon times the total, saw {beyond}");
+    test.equal(sketch.count_min_merge(even, odd)?, counts);
+    test.expect(is_err(sketch.count_min_merge(counts, sketch.count_min(0.01f64, 0.01f64)?)), "shapes must match");
+    ok(())
+}
+
+fn test_count_min_distinguishes_rows() -> result<unit> {
+    // Eight columns used to produce identical collisions at depths 3 and 14.
+    let counts = sketch.count_min_add(sketch.count_min(0.34f64, 0.000001f64)?, "apple", 100);
+    test.equal(sketch.count_min_get(counts, "apple"), 100);
+    for i in 0..1024 {
+        test.equal(sketch.count_min_get(counts, f"k-{i}"), 0);
+    }
+    trials(|n| {
+        let k = "k-" + int_text(n % 1024);
+        let amount = 1 + n % 1000;
+        let sample = sketch.count_min_add(sketch.count_min(0.34f64, 0.000001f64)?, k, amount);
+        test.equal(sketch.count_min_get(sample, k), amount);
+        test.equal(sketch.count_min_get(sample, "apple"), 0);
+        ok(())
+    })
+}
+
+fn test_hyperloglog() -> result<unit> {
+    test.expect(is_err(sketch.hyperloglog(3)), "precision below 4 is rejected");
+    test.expect(is_err(sketch.hyperloglog(19)), "precision above 18 is rejected");
+    test.equal(sketch.hyperloglog_count(sketch.hyperloglog(14)?), 0);
+    let mut small = sketch.hyperloglog(14)?;
+    for i in 0..200 {
+        let value = f"v{i}";
+        small = sketch.hyperloglog_add(small, value);
+        let estimate = sketch.hyperloglog_count(small);
+        test.expect(estimate + 1 >= i + 1 && estimate <= i + 2, f"small sets count within one, {estimate} for {i + 1}");
+    }
+    for (precision, size, tolerance) in [(4, 1000, 400), (12, 20000, 1000), (18, 100000, 1000)] {
+        let mut many = sketch.hyperloglog(precision)?;
+        for i in 0..size * 2 {
+            let value = f"x{i % size}";
+            many = sketch.hyperloglog_add(many, value);
+        }
+        let estimate = sketch.hyperloglog_count(many);
+        test.expect(estimate + tolerance >= size && estimate <= size + tolerance, f"precision {precision} estimated {estimate} for {size}");
+    }
+    trials(|n| {
+        let mut left = sketch.hyperloglog(6)?;
+        let mut right = sketch.hyperloglog(6)?;
+        let mut both = sketch.hyperloglog(6)?;
+        for i in 0..draw(n, 0) % 100 {
+            let value = f"{draw(n, i + 1) % 500}";
+            if draw(n, i + 200) % 3 == 0 { left = sketch.hyperloglog_add(left, value); } else { right = sketch.hyperloglog_add(right, value); }
+            both = sketch.hyperloglog_add(both, value);
+        }
+        let merged = sketch.hyperloglog_merge(left, right)?;
+        test.equal(merged, both);
+        test.equal(sketch.hyperloglog_count(merged), sketch.hyperloglog_count(both));
+        test.equal(sketch.hyperloglog_add(both, "0"), sketch.hyperloglog_add(sketch.hyperloglog_add(both, "0"), "0"));
+        ok(())
+    })?;
+    test.expect(is_err(sketch.hyperloglog_merge(sketch.hyperloglog(4)?, sketch.hyperloglog(5)?)), "precisions must match");
+    ok(())
+}
+
+fn test_sketch_singleton() -> result<unit> {
+    trials(|n| {
+        let key = int_text(n);
+        let cap = 100 + n%1000;
+        let empty = sketch.bloom(cap, 0.01f64)?;
+        let (bits, hashes) = sketch.bloom_size(empty);
+        test.expect(bits >= cap * 9 && bits%64 == 0 && hashes >= 6, "Bloom dimensions");
+        test.equal(sketch.bloom_count(empty), 0.0f64);
+        let filled = sketch.bloom_add(sketch.bloom_add(empty, key), key);
+        test.close64(sketch.bloom_count(filled), 1.0f64, 0.02f64);
+        test.expect(sketch.bloom_error(filled) > 0.0f64 && sketch.bloom_error(filled) < 0.01f64, "singleton false positive estimate");
+        let start = sketch.hyperloglog(8 + n%3)?;
+        test.equal(sketch.hyperloglog_count(start), 0);
+        let once = sketch.hyperloglog_add(start, key);
+        test.equal(sketch.hyperloglog_count(sketch.hyperloglog_add(once, key)), 1);
+        ok(())
+    })
+}

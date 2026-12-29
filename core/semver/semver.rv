@@ -1,0 +1,532 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Semantic Versioning 2.0.0 values and Cargo or npm style requirements.
+// Precedence ignores build metadata. Every requirement lowers to sets of
+// primitive comparators. A set admits a prerelease only when one of its
+// own comparators names a prerelease of the same major.minor.patch.
+use std math;
+use std text as utf8;
+
+eq struct Version(int major, int minor, int patch, list<text> pre, list<text> build);
+eq struct Comparator(text op, Version version);
+eq struct Requirement(private list<list<Comparator>> sets);
+
+// A partially written version from a requirement. Absent or wildcard
+// components are none. Once one component is absent, the rest must be.
+struct _Partial(option<int> major, option<int> minor, option<int> patch, list<text> pre);
+
+fn version(int major, int minor, int patch) -> Version {
+    Version(major, minor, patch, list<text>(), list<text>())
+}
+
+fn _slice(text value, int start, int end) -> text {
+    option_unwrap_or(utf8.get_range(value, start, some(end), false), "")
+}
+
+fn _rest(text value, int start) -> text {
+    option_unwrap_or(utf8.get_range(value, start, none(), false), "")
+}
+
+fn _digit(int c) -> bool { c >= 48 && c <= 57 }
+
+fn _is_numeric(text id) -> bool {
+    let n = utf8.byte_len(id);
+    if n == 0 { return false; }
+    for i in 0..n { if !_digit(text_byte_at(id, i)) { return false; } }
+    true
+}
+
+fn _number(text part, text what) -> result<int> {
+    let n = utf8.byte_len(part);
+    if n == 0 { return err(f"missing {what} version number"); }
+    if !_is_numeric(part) { return err(f"invalid {what} version number `{part}`"); }
+    if n > 1 && text_byte_at(part, 0) == 48 { return err(f"leading zero in {what} version number `{part}`"); }
+    let mut value = 0;
+    for i in 0..n {
+        let scaled = option_ok_or(math.checked_mul(value, 10), f"{what} version number `{part}` is too large")?;
+        value = option_ok_or(math.checked_add(scaled, text_byte_at(part, i) - 48),
+                             f"{what} version number `{part}` is too large")?;
+    }
+    ok(value)
+}
+
+// Identifiers use ASCII letters, digits and hyphens. Numeric prerelease
+// identifiers cannot have leading zeros. Build identifiers can.
+fn _identifiers(text value, bool prerelease) -> result<list<text>> {
+    let what = if prerelease { "prerelease" } else { "build" };
+    let parts = text_split(value, ".");
+    for id in parts {
+        let n = utf8.byte_len(id);
+        if n == 0 { return err(f"empty {what} identifier in `{value}`"); }
+        for i in 0..n {
+            let c = text_byte_at(id, i);
+            if !(_digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45) {
+                return err(f"invalid character in {what} identifier `{id}`");
+            }
+        }
+        if prerelease && n > 1 && _is_numeric(id) && text_byte_at(id, 0) == 48 {
+            return err(f"leading zero in prerelease identifier `{id}`");
+        }
+    }
+    ok(parts)
+}
+
+// Split off "+build" and then "-pre". A prerelease can contain hyphens.
+fn _split_suffixes(text value) -> result<(text, list<text>, list<text>)> {
+    let mut main = value;
+    let mut build = list<text>();
+    if let some(plus) = utf8.find(value, "+") {
+        main = _slice(value, 0, plus);
+        build = _identifiers(_rest(value, plus + 1), false)?;
+    }
+    let mut pre = list<text>();
+    if let some(dash) = utf8.find(main, "-") {
+        pre = _identifiers(_rest(main, dash + 1), true)?;
+        main = _slice(main, 0, dash);
+    }
+    ok((main, pre, build))
+}
+
+fn parse(text value) -> result<Version> {
+    if utf8.byte_len(value) > 1024 { return err("version text is longer than 1024 bytes"); }
+    let (main, pre, build) = _split_suffixes(value)?;
+    let numbers = text_split(main, ".");
+    if list_len(numbers) != 3 { return err(f"expected MAJOR.MINOR.PATCH in `{value}`"); }
+    ok(Version(_number(numbers[0], "major")?, _number(numbers[1], "minor")?,
+               _number(numbers[2], "patch")?, pre, build))
+}
+
+// Accept surrounding whitespace, a leading "v" or "=" and a missing
+// minor or patch number, as found in tags and hand-written manifests.
+fn parse_loose(text value) -> result<Version> {
+    let mut rest = utf8.trim(value);
+    if let some(tail) = utf8.strip_prefix(rest, "=") { rest = utf8.trim(tail); }
+    if let some(tail) = utf8.strip_prefix(rest, "v") { rest = tail; }
+    else if let some(tail) = utf8.strip_prefix(rest, "V") { rest = tail; }
+    if utf8.byte_len(rest) > 1024 { return err("version text is longer than 1024 bytes"); }
+    let (main, pre, build) = _split_suffixes(rest)?;
+    let numbers = text_split(main, ".");
+    let count = list_len(numbers);
+    if count == 0 || count > 3 { return err(f"expected MAJOR[.MINOR[.PATCH]] in `{value}`"); }
+    let major = _number(numbers[0], "major")?;
+    let minor = if count > 1 { _number(numbers[1], "minor")? } else { 0 };
+    let patch = if count > 2 { _number(numbers[2], "patch")? } else { 0 };
+    ok(Version(major, minor, patch, pre, build))
+}
+
+fn text(Version v) -> text {
+    let mut out = f"{v.major}.{v.minor}.{v.patch}";
+    if list_len(v.pre) > 0 { out += "-" + text_join(v.pre, "."); }
+    if list_len(v.build) > 0 { out += "+" + text_join(v.build, "."); }
+    out
+}
+
+fn _order(int a, int b) -> i64 {
+    if a < b { return -1i64; }
+    if a > b { return 1i64; }
+    0i64
+}
+
+// Valid numeric identifiers have no leading zeros, so a longer one is
+// larger. This also orders identifiers beyond the range of int.
+fn _compare_identifier(text a, text b) -> i64 {
+    let numeric_a = _is_numeric(a);
+    let numeric_b = _is_numeric(b);
+    if numeric_a && numeric_b {
+        let by_length = _order(utf8.byte_len(a), utf8.byte_len(b));
+        if by_length != 0i64 { return by_length; }
+    } else if numeric_a {
+        return -1i64;
+    } else if numeric_b {
+        return 1i64;
+    }
+    if a < b { return -1i64; }
+    if a > b { return 1i64; }
+    0i64
+}
+
+fn compare(Version a, Version b) -> i64 {
+    let mut order = _order(a.major, b.major);
+    if order == 0i64 { order = _order(a.minor, b.minor); }
+    if order == 0i64 { order = _order(a.patch, b.patch); }
+    if order != 0i64 { return order; }
+    let left = list_len(a.pre);
+    let right = list_len(b.pre);
+    if left == 0 || right == 0 { return _order(right, left); }
+    let shared = if left < right { left } else { right };
+    for i in 0..shared {
+        let step = _compare_identifier(a.pre[i], b.pre[i]);
+        if step != 0i64 { return step; }
+    }
+    _order(left, right)
+}
+
+fn less(Version a, Version b) -> bool { compare(a, b) < 0i64 }
+
+fn sort(list<Version> versions) -> list<Version> { sorted_with(versions, less) }
+
+fn max(list<Version> versions) -> option<Version> {
+    let mut best = list_first(versions)?;
+    for v in versions { if compare(v, best) > 0i64 { best = v; } }
+    some(best)
+}
+
+fn is_prerelease(Version v) -> bool { list_len(v.pre) > 0 }
+
+fn release(Version v) -> Version { version(v.major, v.minor, v.patch) }
+
+// Bumping a prerelease publishes the release it leads up to when the
+// prerelease already belongs to that position, as npm does.
+fn bump_major(Version v) -> option<Version> {
+    if is_prerelease(v) && v.minor == 0 && v.patch == 0 { return some(release(v)); }
+    some(version(math.checked_add(v.major, 1)?, 0, 0))
+}
+
+fn bump_minor(Version v) -> option<Version> {
+    if is_prerelease(v) && v.patch == 0 { return some(release(v)); }
+    some(version(v.major, math.checked_add(v.minor, 1)?, 0))
+}
+
+fn bump_patch(Version v) -> option<Version> {
+    if is_prerelease(v) { return some(release(v)); }
+    some(version(v.major, v.minor, math.checked_add(v.patch, 1)?))
+}
+
+// Start or continue a numbered prerelease series. A release first moves
+// to the next patch. Another label restarts the count at zero.
+fn bump_pre(Version v, text label) -> result<Version> {
+    if utf8.find(label, ".") != none() { return err(f"prerelease label `{label}` must be one identifier"); }
+    if label != "" { _identifiers(label, true)?; }
+    let start = if label == "" { ["0"] } else { [label, "0"] };
+    if !is_prerelease(v) {
+        let next = option_ok_or(math.checked_add(v.patch, 1), "patch version number is too large")?;
+        return ok(Version(v.major, v.minor, next, start, list<text>()));
+    }
+    if label != "" && v.pre[0] != label {
+        return ok(Version(v.major, v.minor, v.patch, start, list<text>()));
+    }
+    let mut pre = v.pre;
+    let mut i = list_len(pre);
+    while i > 0 {
+        i -= 1;
+        if _is_numeric(pre[i]) {
+            let count = option_ok_or(utf8.parse_u64(pre[i]), "prerelease number is too large")?;
+            pre[i] = int_text(option_ok_or(math.checked_add(count, 1), "prerelease number is too large")?);
+            return ok(Version(v.major, v.minor, v.patch, pre, list<text>()));
+        }
+    }
+    push(pre, "0");
+    ok(Version(v.major, v.minor, v.patch, pre, list<text>()))
+}
+
+fn with_pre(Version v, text pre) -> result<Version> {
+    let ids = if pre == "" { list<text>() } else { _identifiers(pre, true)? };
+    ok(Version(v.major, v.minor, v.patch, ids, v.build))
+}
+
+fn with_build(Version v, text build) -> result<Version> {
+    let ids = if build == "" { list<text>() } else { _identifiers(build, false)? };
+    ok(Version(v.major, v.minor, v.patch, v.pre, ids))
+}
+
+// Cargo treats versions as compatible when the leftmost nonzero
+// component of major.minor.patch matches.
+fn compatible(Version a, Version b) -> bool {
+    if a.major != b.major { return false; }
+    if a.major != 0 { return true; }
+    if a.minor != b.minor { return false; }
+    a.minor != 0 || a.patch == b.patch
+}
+
+fn difference(Version a, Version b) -> text {
+    if a.major != b.major { return "major"; }
+    if a.minor != b.minor { return "minor"; }
+    if a.patch != b.patch { return "patch"; }
+    if a.pre != b.pre { return "prerelease"; }
+    if a.build != b.build { return "build"; }
+    ""
+}
+
+fn _wild(text part, bool npm) -> bool {
+    part == "*" || (npm && (part == "x" || part == "X"))
+}
+
+fn _partial(text value, bool npm) -> result<_Partial> {
+    let mut rest = value;
+    if npm {
+        if let some(tail) = utf8.strip_prefix(rest, "v") { rest = tail; }
+    }
+    if rest == "" { return err("missing version after operator"); }
+    let (main, pre, _) = _split_suffixes(rest)?;
+    let parts = text_split(main, ".");
+    let count = list_len(parts);
+    if count > 3 { return err(f"too many version numbers in `{value}`"); }
+    let names = ["major", "minor", "patch"];
+    let mut numbers = list<option<int>>();
+    let mut open = false;
+    for i in 0..3 {
+        if i >= count || _wild(parts[i], npm) {
+            open = true;
+            push(numbers, none());
+        } else if open {
+            return err(f"version number after wildcard in `{value}`");
+        } else {
+            push(numbers, some(_number(parts[i], names[i])?));
+        }
+    }
+    if list_len(pre) > 0 && open { return err(f"prerelease requires a full version in `{value}`"); }
+    ok(_Partial(numbers[0], numbers[1], numbers[2], pre))
+}
+
+fn _bump(int value) -> result<int> {
+    option_ok_or(math.checked_add(value, 1), "version number is too large for a range bound")
+}
+
+fn _floor(_Partial p) -> Version {
+    Version(option_unwrap_or(p.major, 0), option_unwrap_or(p.minor, 0),
+            option_unwrap_or(p.patch, 0), p.pre, list<text>())
+}
+
+// The smallest prerelease of a version. Anything below it is below
+// every prerelease and release of that major.minor.patch.
+fn _before(int major, int minor, int patch) -> Version {
+    Version(major, minor, patch, ["0"], list<text>())
+}
+
+// The exclusive upper bound when only some leading components are fixed.
+fn _ceiling(_Partial p) -> result<option<Version>> {
+    let major = p.major;
+    if major == none() { return ok(none()); }
+    let m = option_unwrap_or(major, 0);
+    match p.minor {
+        none() { ok(some(_before(_bump(m)?, 0, 0))) }
+        some(minor) {
+            if p.patch == none() { return ok(some(_before(m, _bump(minor)?, 0))); }
+            ok(none())
+        }
+    }
+}
+
+fn _nothing() -> Comparator { Comparator("<", _before(0, 0, 0)) }
+
+fn _lower(_Partial p) -> Comparator { Comparator(">=", _floor(p)) }
+
+// Lower one operator and partial version to primitive comparators.
+fn _desugar(text op, _Partial p) -> result<list<Comparator>> {
+    let full = p.patch != none();
+    let open = p.major == none();
+    if op == "=" {
+        if full { return ok([Comparator("=", _floor(p))]); }
+        let mut out = [_lower(p)];
+        if let some(top) = _ceiling(p)? { push(out, Comparator("<", top)); }
+        return ok(out);
+    }
+    if op == "^" {
+        if open { return ok([_lower(p)]); }
+        let major = option_unwrap_or(p.major, 0);
+        let minor = option_unwrap_or(p.minor, 0);
+        let patch = option_unwrap_or(p.patch, 0);
+        let top = if major > 0 || p.minor == none() { _before(_bump(major)?, 0, 0) }
+                  else if minor > 0 || !full { _before(0, _bump(minor)?, 0) }
+                  else { _before(0, 0, _bump(patch)?) };
+        return ok([_lower(p), Comparator("<", top)]);
+    }
+    if op == "~" {
+        if open { return ok([_lower(p)]); }
+        let major = option_unwrap_or(p.major, 0);
+        let top = if p.minor == none() { _before(_bump(major)?, 0, 0) }
+                  else { _before(major, _bump(option_unwrap_or(p.minor, 0))?, 0) };
+        return ok([_lower(p), Comparator("<", top)]);
+    }
+    if op == ">" {
+        if open { return ok([_nothing()]); }
+        if full { return ok([Comparator(">", _floor(p))]); }
+        let major = option_unwrap_or(p.major, 0);
+        let next = if p.minor == none() { version(_bump(major)?, 0, 0) }
+                   else { version(major, _bump(option_unwrap_or(p.minor, 0))?, 0) };
+        return ok([Comparator(">=", next)]);
+    }
+    if op == ">=" { return ok([_lower(p)]); }
+    if op == "<" {
+        if open { return ok([_nothing()]); }
+        if full { return ok([Comparator("<", _floor(p))]); }
+        let floor = _floor(p);
+        return ok([Comparator("<", _before(floor.major, floor.minor, 0))]);
+    }
+    if op == "<=" {
+        if open { return ok([_lower(p)]); }
+        if full { return ok([Comparator("<=", _floor(p))]); }
+        let mut out = list<Comparator>();
+        if let some(top) = _ceiling(p)? { push(out, Comparator("<", top)); }
+        return ok(out);
+    }
+    err(f"unknown operator `{op}`")
+}
+
+// Split a leading operator from a comparator. "~>" is accepted as "~".
+fn _operator(text value) -> (text, text) {
+    for op in ["~>", ">=", "<=", "=", ">", "<", "^", "~"] {
+        if let some(tail) = utf8.strip_prefix(value, op) {
+            return (if op == "~>" { "~" } else { op }, utf8.trim(tail));
+        }
+    }
+    ("", value)
+}
+
+fn _limit(text value) -> result<unit> {
+    if utf8.byte_len(value) > 4096 { return err("requirement text is longer than 4096 bytes"); }
+    ok(())
+}
+
+// When a partial Cargo comparator excludes prereleases of a prefix,
+// convert a bound on one of those prereleases to its release equivalent.
+// This also prevents it from granting admission to that prefix.
+fn _release_bound(Comparator c) -> Comparator {
+    let v = c.version;
+    if c.op == "=" { return _nothing(); }
+    if c.op == "<" || c.op == "<=" { return Comparator("<", _before(v.major, v.minor, v.patch)); }
+    Comparator(">=", version(v.major, v.minor, v.patch))
+}
+
+// Cargo comparators are joined by commas. A partial caret tests only
+// the written prefix. Its zero-filled lower bound must still admit a
+// prerelease expressly requested by another comparator of the same set.
+fn requirement(text value) -> result<Requirement> {
+    _limit(value)?;
+    let mut parts = list<(text, _Partial)>();
+    let mut majors = set<int>();
+    let mut minors = set<(int,int)>();
+    let mut named = set<(int,int,int)>();
+    let trimmed = utf8.trim(value);
+    if trimmed == "" { return err("empty version requirement"); }
+    for piece in text_split(trimmed, ",") {
+        let item = utf8.trim(piece);
+        if item == "" { return err(f"empty comparator in `{value}`"); }
+        let (prefix, rest) = _operator(item);
+        if utf8.find(rest, " ") != none() { return err(f"expected a comma between comparators in `{item}`"); }
+        let bare = if utf8.find(rest, "*") != none() { "=" } else { "^" };
+        let op = if prefix == "" { bare } else { prefix };
+        let part = _partial(rest, false)?;
+        let v = _floor(part);
+        if part.major == none() && trimmed != "*" { return err("expected a major version"); }
+        if part.patch == none() && (op == "=" || op == "~" || op == ">=" || op == "<=") {
+            if part.minor == none() { set_insert(majors, v.major); }
+            else { set_insert(minors, (v.major, v.minor)); }
+        }
+        if is_prerelease(v) { set_insert(named, (v.major, v.minor, v.patch)); }
+        push(parts, (op, part));
+    }
+    let mut bounds = list<Comparator>();
+    for pair in parts {
+        let (op, part) = pair;
+        for c in _desugar(op, part)? {
+            let v = c.version;
+            let blocked = set_contains(majors, v.major) || set_contains(minors, (v.major, v.minor));
+            if blocked && is_prerelease(v) {
+                push(bounds, _release_bound(c));
+            } else if !blocked && part.patch == none() && c.op == ">=" && (op == "^" || op == ">") &&
+                      set_contains(named, (v.major, v.minor, v.patch)) {
+                push(bounds, Comparator(">=", _before(v.major, v.minor, v.patch)));
+            } else { push(bounds, c); }
+        }
+    }
+    ok(Requirement([bounds]))
+}
+
+// npm syntax: alternatives separated by "||". Within one, whitespace
+// separates comparators and "A - B" is an inclusive range. A bare
+// version, x-range or wildcard matches exactly what it fixes.
+fn range(text value) -> result<Requirement> {
+    _limit(value)?;
+    let mut sets = list<list<Comparator>>();
+    for alternative in text_split(value, "||") {
+        let mut tokens = list<text>();
+        for word in utf8.iter_words(alternative) { push(tokens, word); }
+        let mut set = list<Comparator>();
+        let n = list_len(tokens);
+        let mut i = 0;
+        while i < n {
+            let word = tokens[i];
+            i += 1;
+            if i + 1 < n && tokens[i] == "-" {
+                let low = _partial(word, true)?;
+                let high = _partial(tokens[i + 1], true)?;
+                i += 2;
+                if low.major != none() { push(set, _lower(low)); }
+                if high.patch != none() { push(set, Comparator("<=", _floor(high))); }
+                else if let some(top) = _ceiling(high)? { push(set, Comparator("<", top)); }
+                continue;
+            }
+            let (op, rest) = _operator(word);
+            let mut target = rest;
+            if rest == "" && op != "" {
+                if i >= n { return err(f"missing version after `{op}`"); }
+                target = tokens[i];
+                i += 1;
+            }
+            if target == "-" { return err(f"incomplete hyphen range in `{alternative}`"); }
+            let partial = _partial(target, true)?;
+            // An unconstrained wildcard contributes no lower bound.
+            if partial.major == none() && op != ">" && op != "<" { continue; }
+            list_extend(set, _desugar(if op == "" { "=" } else { op }, partial)?);
+        }
+        if list_len(set) == 0 { push(set, Comparator(">=", version(0, 0, 0))); }
+        push(sets, set);
+    }
+    ok(Requirement(sets))
+}
+
+fn _holds(Comparator c, Version v) -> bool {
+    let order = compare(v, c.version);
+    if c.op == "=" { return order == 0i64; }
+    if c.op == ">" { return order > 0i64; }
+    if c.op == ">=" { return order >= 0i64; }
+    if c.op == "<" { return order < 0i64; }
+    order <= 0i64
+}
+
+fn _set_matches(list<Comparator> set, Version v) -> bool {
+    for c in set { if !_holds(c, v) { return false; } }
+    if !is_prerelease(v) { return true; }
+    for c in set {
+        let w = c.version;
+        if is_prerelease(w) && w.major == v.major && w.minor == v.minor && w.patch == v.patch {
+            return true;
+        }
+    }
+    false
+}
+
+fn matches(Requirement req, Version v) -> bool {
+    for set in req.sets { if _set_matches(set, v) { return true; } }
+    false
+}
+
+fn max_satisfying(Requirement req, list<Version> versions) -> option<Version> {
+    let mut best = none();
+    for v in versions {
+        if !matches(req, v) { continue; }
+        if let some(current) = best { if compare(v, current) <= 0i64 { continue; } }
+        best = some(v);
+    }
+    best
+}
+
+fn min_satisfying(Requirement req, list<Version> versions) -> option<Version> {
+    let mut best = none();
+    for v in versions {
+        if !matches(req, v) { continue; }
+        if let some(current) = best { if compare(v, current) >= 0i64 { continue; } }
+        best = some(v);
+    }
+    best
+}
+
+fn comparators(Requirement req) -> list<list<Comparator>> { req.sets }
+
+fn describe(Requirement req) -> text {
+    let mut sets = list<text>();
+    for set in req.sets {
+        push(sets, text_join([for c in set { c.op + text(c.version) }], " "));
+    }
+    text_join(sets, " || ")
+}

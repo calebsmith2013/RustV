@@ -1,0 +1,641 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare sequences and text. `edits` finds a shortest edit script with
+// Myers' linear-space algorithm, then groups it into opcodes in the style
+// of Python's difflib. `unified` and `apply` read and write GNU unified diffs.
+// `three_way` and `merge` combine two edits of a common base as diff3 does.
+use std math;
+use std text as utf8;
+
+eq struct Edit(text tag, int old_start, int old_end, int new_start, int new_end);
+
+const _EQUAL = 0;
+const _DELETE = 1;
+const _INSERT = 2;
+const _NO_NEWLINE = "\\ No newline at end of file";
+
+fn _min(int a, int b) -> int { if a < b { a } else { b } }
+
+// Return a point on a shortest path through old[a0..a1] and new[b0..b1],
+// found where a forward and a reverse search meet. Both ranges are nonempty
+// and differ at both ends. Return none() when they share no element.
+//
+// Diagonal k = x - y is stored at index offset + k, and each entry holds
+// x + 1 so that zero marks a diagonal the search has not reached. Reverse
+// entries count from the ends of both ranges.
+fn _bisect<T:eq>(list<T> a, int a0, int a1, list<T> b, int b0, int b1) -> option<(int, int)> {
+    let n = a1 - a0;
+    let m = b1 - b0;
+    let max_d = (n + m + 1) / 2;
+    let offset = max_d;
+    let size = 2 * max_d + 2;
+    let mut forward = [for _ in 0..size { 0 }];
+    let mut reverse = [for _ in 0..size { 0 }];
+    forward[offset + 1] = 1;
+    reverse[offset + 1] = 1;
+    // The reverse diagonal facing forward index i is mirror - i.
+    let mirror = 2 * offset + n;
+    let odd = (n + m) % 2 == 1;
+    let mut k1start = 0;
+    let mut k1end = 0;
+    let mut k2start = 0;
+    let mut k2end = 0;
+    for d in 0..max_d {
+        let low = offset - d;
+        let high = offset + d;
+        let mut i = low + k1start;
+        while i + k1end <= high {
+            let mut x = if i == low || (i != high && forward[i - 1] < forward[i + 1]) { forward[i + 1] - 1 }
+                        else { forward[i - 1] };
+            let mut y = x + offset - i;
+            while x < n && y < m && a[a0 + x] == b[b0 + y] {
+                x += 1;
+                y += 1;
+            }
+            forward[i] = x + 1;
+            if x > n {
+                k1end += 2;
+            } else if y > m {
+                k1start += 2;
+            } else if odd && mirror >= m + i && mirror - m - i < size {
+                let other = reverse[mirror - m - i];
+                if other > 0 && x + other >= n + 1 { return some((x, y)); }
+            }
+            i += 2;
+        }
+        let mut j = low + k2start;
+        while j + k2end <= high {
+            let mut x = if j == low || (j != high && reverse[j - 1] < reverse[j + 1]) { reverse[j + 1] - 1 }
+                        else { reverse[j - 1] };
+            let mut y = x + offset - j;
+            while x < n && y < m && a[a1 - 1 - x] == b[b1 - 1 - y] {
+                x += 1;
+                y += 1;
+            }
+            reverse[j] = x + 1;
+            if x > n {
+                k2end += 2;
+            } else if y > m {
+                k2start += 2;
+            } else if !odd && mirror >= m + j && mirror - m - j < size {
+                let other = forward[mirror - m - j];
+                if other > 0 && other + x >= n + 1 {
+                    let x1 = other - 1;
+                    return some((x1, x1 + offset - (mirror - m - j)));
+                }
+            }
+            j += 2;
+        }
+    }
+    none()
+}
+
+// One step per element: keep, delete from old or insert from new.
+fn _script<T:eq>(list<T> a, list<T> b) -> list<int> {
+    let mut steps = list<int>();
+    // A task either solves a range pair or emits a run of kept elements.
+    let mut tasks = [(false, 0, list_len(a), 0, list_len(b))];
+    while list_len(tasks) > 0 {
+        let (keep, s0, s1, t0, t1) = option_unwrap_or(list_pop(tasks), (true, 0, 0, 0, 0));
+        if keep {
+            for _ in s0..s1 { push(steps, _EQUAL); }
+            continue;
+        }
+        let mut x0 = s0;
+        let mut y0 = t0;
+        while x0 < s1 && y0 < t1 && a[x0] == b[y0] {
+            x0 += 1;
+            y0 += 1;
+        }
+        let mut x1 = s1;
+        let mut y1 = t1;
+        while x1 > x0 && y1 > y0 && a[x1 - 1] == b[y1 - 1] {
+            x1 -= 1;
+            y1 -= 1;
+        }
+        for _ in s0..x0 { push(steps, _EQUAL); }
+        push(tasks, (true, x1, s1, y1, t1));
+        if x0 == x1 || y0 == y1 {
+            for _ in x0..x1 { push(steps, _DELETE); }
+            for _ in y0..y1 { push(steps, _INSERT); }
+            continue;
+        }
+        match _bisect(a, x0, x1, b, y0, y1) {
+            some((x, y)) {
+                push(tasks, (false, x0 + x, x1, y0 + y, y1));
+                push(tasks, (false, x0, x0 + x, y0, y0 + y));
+            }
+            none() {
+                for _ in x0..x1 { push(steps, _DELETE); }
+                for _ in y0..y1 { push(steps, _INSERT); }
+            }
+        }
+    }
+    steps
+}
+
+fn _opcodes(list<int> steps) -> list<Edit> {
+    let mut out = list<Edit>();
+    let n = list_len(steps);
+    let mut i = 0;
+    let mut j = 0;
+    let mut at = 0;
+    while at < n {
+        if steps[at] == _EQUAL {
+            let start = at;
+            while at < n && steps[at] == _EQUAL { at += 1; }
+            let run = at - start;
+            push(out, Edit("equal", i, i + run, j, j + run));
+            i += run;
+            j += run;
+            continue;
+        }
+        let mut deleted = 0;
+        let mut inserted = 0;
+        while at < n && steps[at] != _EQUAL {
+            if steps[at] == _DELETE { deleted += 1; } else { inserted += 1; }
+            at += 1;
+        }
+        let tag = if deleted == 0 { "insert" } else if inserted == 0 { "delete" } else { "replace" };
+        push(out, Edit(tag, i, i + deleted, j, j + inserted));
+        i += deleted;
+        j += inserted;
+    }
+    out
+}
+
+fn edits<T:eq>(list<T> old, list<T> new) -> list<Edit> {
+    _opcodes(_script(old, new))
+}
+
+fn lcs<T:eq>(list<T> old, list<T> new) -> list<T> {
+    let mut out = list<T>();
+    for edit in edits(old, new) {
+        if edit.tag == "equal" {
+            for i in edit.old_start..edit.old_end { push(out, old[i]); }
+        }
+    }
+    out
+}
+
+fn deleted(list<Edit> edits) -> int {
+    let mut count = 0;
+    for edit in edits {
+        if edit.tag != "equal" { count += edit.old_end - edit.old_start; }
+    }
+    count
+}
+
+fn inserted(list<Edit> edits) -> int {
+    let mut count = 0;
+    for edit in edits {
+        if edit.tag != "equal" { count += edit.new_end - edit.new_start; }
+    }
+    count
+}
+
+// Lines keep their LF terminator. A final line without one stays distinct
+// from the same line with one, as in GNU diff.
+fn split(text value) -> list<text> {
+    let fields = text_split(value, "\n");
+    let count = list_len(fields);
+    let mut out = list<text>();
+    for i, field in fields {
+        if i + 1 < count { push(out, field + "\n"); } else if field != "" { push(out, field); }
+    }
+    out
+}
+
+// Number equal items alike so the search compares integers.
+fn _intern(list<text> old, list<text> new) -> (list<int>, list<int>) {
+    let mut ids = map<text, int>();
+    let mut a = list<int>();
+    let mut b = list<int>();
+    for item in old {
+        if !map_contains(ids, item) { map_set(ids, item, map_len(ids)); }
+        push(a, option_unwrap_or(map_get(ids, item), 0));
+    }
+    for item in new {
+        if !map_contains(ids, item) { map_set(ids, item, map_len(ids)); }
+        push(b, option_unwrap_or(map_get(ids, item), 0));
+    }
+    (a, b)
+}
+
+fn lines(text old, text new) -> list<Edit> {
+    let (a, b) = _intern(split(old), split(new));
+    edits(a, b)
+}
+
+// Split edits into hunks with up to `context` unchanged items around each
+// change. Changes closer than twice the context share a hunk.
+fn group(list<Edit> edits, int context) -> list<list<Edit>> {
+    let mut groups = list<list<Edit>>();
+    let n = list_len(edits);
+    if n == 0 { return groups; }
+    let mut codes = edits;
+    let first = codes[0];
+    if first.tag == "equal" {
+        let start = if first.old_end - first.old_start > context { first.old_end - context } else { first.old_start };
+        codes[0] = Edit("equal", start, first.old_end, first.new_end - (first.old_end - start), first.new_end);
+    }
+    let last = codes[n - 1];
+    if last.tag == "equal" {
+        let length = _min(last.old_end - last.old_start, context);
+        codes[n - 1] = Edit("equal", last.old_start, last.old_start + length, last.new_start, last.new_start + length);
+    }
+    let mut current = list<Edit>();
+    for code in codes {
+        let mut edit = code;
+        let span = edit.old_end - edit.old_start;
+        if edit.tag == "equal" && span > context && span - context > context {
+            push(current, Edit("equal", edit.old_start, edit.old_start + context, edit.new_start, edit.new_start + context));
+            push(groups, current);
+            current = list<Edit>();
+            edit = Edit("equal", edit.old_end - context, edit.old_end, edit.new_end - context, edit.new_end);
+        }
+        push(current, edit);
+    }
+    if list_len(current) > 0 && !(list_len(current) == 1 && current[0].tag == "equal") {
+        push(groups, current);
+    }
+    groups
+}
+
+fn _range(int start, int end) -> text {
+    let length = end - start;
+    if length == 1 { return int_text(start + 1); }
+    let first = if length == 0 { start } else { start + 1 };
+    f"{first},{length}"
+}
+
+fn _line(text prefix, text line) -> text {
+    if utf8.ends_with(line, "\n") { prefix + line } else { prefix + line + "\n" + _NO_NEWLINE + "\n" }
+}
+
+fn unified(text old, text new, text old_name, text new_name, int context) -> text {
+    let a = split(old);
+    let b = split(new);
+    let (ids_a, ids_b) = _intern(a, b);
+    let hunks = group(edits(ids_a, ids_b), context);
+    if list_len(hunks) == 0 { return ""; }
+    let mut out = f"--- {old_name}\n+++ {new_name}\n";
+    for hunk in hunks {
+        let first = hunk[0];
+        let last = hunk[list_len(hunk) - 1];
+        out += "@@ -" + _range(first.old_start, last.old_end) + " +" + _range(first.new_start, last.new_end) + " @@\n";
+        for edit in hunk {
+            if edit.tag == "equal" {
+                for i in edit.old_start..edit.old_end { out += _line(" ", a[i]); }
+                continue;
+            }
+            for i in edit.old_start..edit.old_end { out += _line("-", a[i]); }
+            for j in edit.new_start..edit.new_end { out += _line("+", b[j]); }
+        }
+    }
+    out
+}
+
+fn _number(text value, int start) -> option<(int, int)> {
+    let n = utf8.byte_len(value);
+    let mut end = start;
+    let mut number = 0;
+    while end < n && text_byte_at(value, end) >= 48 && text_byte_at(value, end) <= 57 {
+        number = math.checked_add(math.checked_mul(number, 10)?, text_byte_at(value, end) - 48)?;
+        end += 1;
+    }
+    if end == start { return none(); }
+    some((number, end))
+}
+
+// Read "-start[,count]" or "+start[,count]" from a hunk header.
+fn _span(text header, int start, int sign) -> option<(int, int, int)> {
+    if start >= utf8.byte_len(header) || text_byte_at(header, start) != sign { return none(); }
+    let (first, after) = _number(header, start + 1)?;
+    if after >= utf8.byte_len(header) || text_byte_at(header, after) != 44 { return some((first, 1, after)); }
+    let (count, end) = _number(header, after + 1)?;
+    some((first, count, end))
+}
+
+fn _header(text line) -> option<(int, int, int, int)> {
+    if !utf8.starts_with(line, "@@ ") { return none(); }
+    let (old_start, old_count, after) = _span(line, 3, 45)?;
+    if after >= utf8.byte_len(line) || text_byte_at(line, after) != 32 { return none(); }
+    let (new_start, new_count, end) = _span(line, after + 1, 43)?;
+    if !utf8.starts_with(option_unwrap_or(utf8.get_range(line, end, none(), false), ""), " @@") { return none(); }
+    some((old_start, old_count, new_start, new_count))
+}
+
+fn _strip_newline(text line) -> text {
+    if !utf8.ends_with(line, "\n") { return line; }
+    option_unwrap_or(utf8.get_range(line, 0, some(utf8.byte_len(line) - 1), false), line)
+}
+
+fn _matches(list<text> lines, int at, list<text> expected) -> bool {
+    if at + list_len(expected) > list_len(lines) { return false; }
+    for i, line in expected {
+        if lines[at + i] != line { return false; }
+    }
+    true
+}
+
+// Prefer the stated location. Search outwards on a mismatch, keeping
+// the earlier occurrence on a tie and never crossing a previous hunk.
+fn _locate(list<text> lines, int cursor, int wanted, list<text> expected) -> option<int> {
+    if cursor > list_len(lines) || list_len(expected) > list_len(lines) - cursor { return none(); }
+    let last = list_len(lines) - list_len(expected);
+    let mut low = if wanted < cursor { cursor } else { _min(last, wanted) };
+    let mut high = low;
+    if _matches(lines, low, expected) { return some(low); }
+    while low > cursor || high < last {
+        if low > cursor {
+            low -= 1;
+            if _matches(lines, low, expected) { return some(low); }
+        }
+        if high < last {
+            high += 1;
+            if _matches(lines, high, expected) { return some(high); }
+        }
+    }
+    none()
+}
+
+// Apply a unified diff for one file. Each hunk must match exactly, but it
+// may sit at a different line than its header states, as with GNU patch.
+fn apply(text old, text patch) -> result<text> {
+    let source = split(old);
+    let rows = split(patch);
+    let mut out = "";
+    let mut cursor = 0;
+    let mut hunks = 0;
+    let mut i = 0;
+    while i < list_len(rows) {
+        let row = rows[i];
+        i += 1;
+        if utf8.starts_with(row, "--- ") && hunks > 0 { return err("apply reads a patch for one file"); }
+        if hunks > 0 && (utf8.starts_with(row, "+") || utf8.starts_with(row, "-") ||
+                         utf8.starts_with(row, " ") || row == "\n") {
+            return err(f"hunk {hunks} has more lines than its header states");
+        }
+        if !utf8.starts_with(row, "@@") { continue; }
+        hunks += 1;
+        let (old_start, old_count, _, new_count) = option_ok_or(_header(utf8.trim_end(row)), f"invalid hunk header `{utf8.trim_end(row)}`")?;
+        let mut before = list<text>();
+        let mut after = list<text>();
+        // The last body line's side: 0 for context, 1 for removed, 2 for added.
+        let mut side = 0;
+        while list_len(before) < old_count || list_len(after) < new_count || (i < list_len(rows) && utf8.starts_with(rows[i], "\\")) {
+            if i == list_len(rows) { return err(f"hunk {hunks} ends early"); }
+            let body = rows[i];
+            i += 1;
+            let mark = text_byte_at(body, 0);
+            let line = if body == "\n" { "\n" } else { option_unwrap_or(utf8.get_range(body, 1, none(), false), "") };
+            if mark == 92 {
+                if side != 2 && list_len(before) > 0 {
+                    let last = list_len(before) - 1;
+                    before[last] = _strip_newline(before[last]);
+                }
+                if side != 1 && list_len(after) > 0 {
+                    let last = list_len(after) - 1;
+                    after[last] = _strip_newline(after[last]);
+                }
+                continue;
+            }
+            if mark == 32 || body == "\n" {
+                push(before, line);
+                push(after, line);
+                side = 0;
+            } else if mark == 45 {
+                push(before, line);
+                side = 1;
+            } else if mark == 43 {
+                push(after, line);
+                side = 2;
+            } else {
+                return err(f"unexpected line in hunk {hunks}: `{utf8.trim_end(body)}`");
+            }
+            if list_len(before) > old_count || list_len(after) > new_count {
+                return err(f"hunk {hunks} has more lines than its header states");
+            }
+        }
+        let wanted = if old_count == 0 { old_start } else { old_start - _min(old_start, 1) };
+        let best = _locate(source, cursor, wanted, before);
+        let place = option_ok_or(best, f"hunk {hunks} does not match the text near line {old_start}")?;
+        for k in cursor..place { out += source[k]; }
+        for line in after { out += line; }
+        cursor = place + list_len(before);
+    }
+    if hunks == 0 { return err("patch has no hunks"); }
+    for k in cursor..list_len(source) { out += source[k]; }
+    ok(out)
+}
+
+fn _space(int c) -> bool { c == 32 || c == 9 || c == 10 || c == 13 || c == 11 || c == 12 }
+
+// Runs of ASCII whitespace and runs of other characters, in order.
+fn _tokens(text value) -> list<text> {
+    let mut out = list<text>();
+    let mut current = "";
+    let mut blank = false;
+    for c in utf8.codepoints(value) {
+        if current != "" && _space(c) != blank {
+            push(out, current);
+            current = "";
+        }
+        blank = _space(c);
+        text_push_codepoint(current, c);
+    }
+    if current != "" { push(out, current); }
+    out
+}
+
+// Mark removed words with [-…-] and added words with {+…+}, as in
+// `git diff --word-diff=plain`.
+fn words(text old, text new) -> text {
+    let a = _tokens(old);
+    let b = _tokens(new);
+    let (ids_a, ids_b) = _intern(a, b);
+    let mut out = "";
+    for edit in edits(ids_a, ids_b) {
+        if edit.tag == "equal" {
+            for i in edit.old_start..edit.old_end { out += a[i]; }
+            continue;
+        }
+        if edit.old_end > edit.old_start {
+            out += "[-";
+            for i in edit.old_start..edit.old_end { out += a[i]; }
+            out += "-]";
+        }
+        if edit.new_end > edit.new_start {
+            out += "{+";
+            for j in edit.new_start..edit.new_end { out += b[j]; }
+            out += "+}";
+        }
+    }
+    out
+}
+
+// Three-way merge, following GNU diff3. Changes from base to ours and from
+// base to theirs that overlap or touch in base form one chunk. Chunk ranges
+// cover all three lists in order without gaps.
+eq struct Chunk(text tag, int base_start, int base_end, int ours_start, int ours_end,
+    int theirs_start, int theirs_end);
+
+eq struct Merge(text merged, int conflicts);
+
+fn _max(int a, int b) -> int { if a > b { a } else { b } }
+
+fn _changes(list<Edit> edits) -> list<Edit> {
+    let mut out = list<Edit>();
+    for edit in edits {
+        if edit.tag != "equal" { push(out, edit); }
+    }
+    out
+}
+
+fn _same<T:eq>(list<T> a, int a0, int a1, list<T> b, int b0, int b1) -> bool {
+    if a1 - a0 != b1 - b0 { return false; }
+    for k in 0..(a1 - a0) {
+        if a[a0 + k] != b[b0 + k] { return false; }
+    }
+    true
+}
+
+fn three_way<T:eq>(list<T> base, list<T> ours, list<T> theirs) -> list<Chunk> {
+    let a = _changes(edits(base, ours));
+    let b = _changes(edits(base, theirs));
+    let na = list_len(a);
+    let nb = list_len(b);
+    let mut out = list<Chunk>();
+    let mut i = 0;
+    let mut j = 0;
+    let mut base_at = 0;
+    let mut ours_at = 0;
+    let mut theirs_at = 0;
+    while i < na || j < nb {
+        let start = if j >= nb || (i < na && a[i].old_start <= b[j].old_start) { a[i].old_start } else { b[j].old_start };
+        if start > base_at {
+            let run = start - base_at;
+            push(out, Chunk("equal", base_at, start, ours_at, ours_at + run, theirs_at, theirs_at + run));
+            ours_at += run;
+            theirs_at += run;
+        }
+        let first_a = i;
+        let first_b = j;
+        let mut end = start;
+        loop {
+            if i < na && a[i].old_start <= end { end = _max(end, a[i].old_end); i += 1; continue; }
+            if j < nb && b[j].old_start <= end { end = _max(end, b[j].old_end); j += 1; continue; }
+            break;
+        }
+        let mut ours_start = ours_at;
+        let mut ours_end = ours_at + (end - start);
+        if i > first_a {
+            ours_start = a[first_a].new_start - (a[first_a].old_start - start);
+            ours_end = a[i - 1].new_end + (end - a[i - 1].old_end);
+        }
+        let mut theirs_start = theirs_at;
+        let mut theirs_end = theirs_at + (end - start);
+        if j > first_b {
+            theirs_start = b[first_b].new_start - (b[first_b].old_start - start);
+            theirs_end = b[j - 1].new_end + (end - b[j - 1].old_end);
+        }
+        let tag = if j == first_b { "ours" } else if i == first_a { "theirs" }
+            else if _same(ours, ours_start, ours_end, theirs, theirs_start, theirs_end) { "both" }
+            else { "conflict" };
+        push(out, Chunk(tag, start, end, ours_start, ours_end, theirs_start, theirs_end));
+        base_at = end;
+        ours_at = ours_end;
+        theirs_at = theirs_end;
+    }
+    let size = list_len(base);
+    if size > base_at {
+        let run = size - base_at;
+        push(out, Chunk("equal", base_at, size, ours_at, ours_at + run, theirs_at, theirs_at + run));
+    }
+    out
+}
+
+fn conflicts(list<Chunk> chunks) -> int {
+    let mut count = 0;
+    for chunk in chunks {
+        if chunk.tag == "conflict" { count += 1; }
+    }
+    count
+}
+
+fn resolve<T:eq>(list<T> base, list<T> ours, list<T> theirs, text favor) -> result<list<T>> {
+    if favor != "none" && favor != "ours" && favor != "theirs" && favor != "union" {
+        return err("favor must be none, ours, theirs or union");
+    }
+    let chunks = three_way(base, ours, theirs);
+    let count = conflicts(chunks);
+    if favor == "none" && count > 0 {
+        return err(if count == 1 { "1 conflict" } else { f"{count} conflicts" });
+    }
+    let mut out = list<T>();
+    for chunk in chunks {
+        let take_ours = chunk.tag != "theirs" && !(chunk.tag == "conflict" && favor == "theirs");
+        let take_theirs = chunk.tag == "theirs" || (chunk.tag == "conflict" && favor != "ours");
+        if take_ours {
+            for k in chunk.ours_start..chunk.ours_end { push(out, ours[k]); }
+        }
+        if take_theirs {
+            for k in chunk.theirs_start..chunk.theirs_end { push(out, theirs[k]); }
+        }
+    }
+    ok(out)
+}
+
+fn _intern3(list<text> base, list<text> ours, list<text> theirs) -> (list<int>, list<int>, list<int>) {
+    let mut ids = map<text, int>();
+    let mut out = list<list<int>>();
+    for lines in [base, ours, theirs] {
+        let mut numbers = list<int>();
+        for item in lines {
+            if !map_contains(ids, item) { map_set(ids, item, map_len(ids)); }
+            push(numbers, option_unwrap_or(map_get(ids, item), 0));
+        }
+        push(out, numbers);
+    }
+    (out[0], out[1], out[2])
+}
+
+fn _marker(text mark, text name) -> text {
+    if name == "" { mark + "\n" } else { mark + " " + name + "\n" }
+}
+
+// A conflict section always ends with a newline so the next marker starts
+// its own line, as in git merge-file.
+fn _section(list<text> lines, int start, int end) -> text {
+    let mut out = "";
+    for k in start..end { out += lines[k]; }
+    if end > start && !utf8.ends_with(lines[end - 1], "\n") { out += "\n"; }
+    out
+}
+
+fn merge_labeled(text base, text ours, text theirs, text ours_name, text base_name, text theirs_name,
+    bool show_base) -> Merge {
+    let b = split(base);
+    let o = split(ours);
+    let t = split(theirs);
+    let (ids_b, ids_o, ids_t) = _intern3(b, o, t);
+    let mut out = "";
+    let mut count = 0;
+    for chunk in three_way(ids_b, ids_o, ids_t) {
+        if chunk.tag == "theirs" {
+            for k in chunk.theirs_start..chunk.theirs_end { out += t[k]; }
+        } else if chunk.tag != "conflict" {
+            for k in chunk.ours_start..chunk.ours_end { out += o[k]; }
+        } else {
+            count += 1;
+            out += _marker("<<<<<<<", ours_name) + _section(o, chunk.ours_start, chunk.ours_end);
+            if show_base { out += _marker("|||||||", base_name) + _section(b, chunk.base_start, chunk.base_end); }
+            out += "=======\n" + _section(t, chunk.theirs_start, chunk.theirs_end) + _marker(">>>>>>>", theirs_name);
+        }
+    }
+    Merge(out, count)
+}
+
+fn merge(text base, text ours, text theirs) -> Merge {
+    merge_labeled(base, ours, theirs, "ours", "base", "theirs", false)
+}

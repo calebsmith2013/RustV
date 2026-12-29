@@ -189,6 +189,38 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/editing.rs build/editing-stage2.rs
 	build/rustv2 emit-module --sdk-module graph core/graph/graph.rv -o build/graph-stage2.rs
 	cmp build/graph.rs build/graph-stage2.rs
+	build/rustv2 emit-module --sdk-module bigdecimal core/bigdecimal/bigdecimal.rv -o build/bigdecimal-stage2.rs
+	cmp build/bigdecimal.rs build/bigdecimal-stage2.rs
+	build/rustv2 emit-module --sdk-module calendar core/calendar/calendar.rv -o build/calendar-stage2.rs
+	cmp build/calendar.rs build/calendar-stage2.rs
+	build/rustv2 emit-module --sdk-module case core/case/case.rv -o build/case-stage2.rs
+	cmp build/case.rs build/case-stage2.rs
+	build/rustv2 emit-module --sdk-module cbor core/cbor/cbor.rv -o build/cbor-stage2.rs
+	cmp build/cbor.rs build/cbor-stage2.rs
+	build/rustv2 emit-module --sdk-module crc core/crc/crc.rv -o build/crc-stage2.rs
+	cmp build/crc.rs build/crc-stage2.rs
+	build/rustv2 emit-module --sdk-module cron core/cron/cron.rv -o build/cron-stage2.rs
+	cmp build/cron.rs build/cron-stage2.rs
+	build/rustv2 emit-module --sdk-module devicetree core/devicetree/devicetree.rv -o build/devicetree-stage2.rs
+	cmp build/devicetree.rs build/devicetree-stage2.rs
+	build/rustv2 emit-module --sdk-module diff core/diff/diff.rv -o build/diff-stage2.rs
+	cmp build/diff.rs build/diff-stage2.rs
+	build/rustv2 emit-module --sdk-module fuzzy core/fuzzy/fuzzy.rv -o build/fuzzy-stage2.rs
+	cmp build/fuzzy.rs build/fuzzy-stage2.rs
+	build/rustv2 emit-module --sdk-module humanize core/humanize/humanize.rv -o build/humanize-stage2.rs
+	cmp build/humanize.rs build/humanize-stage2.rs
+	build/rustv2 emit-module --sdk-module multiboot core/multiboot/multiboot.rv -o build/multiboot-stage2.rs
+	cmp build/multiboot.rs build/multiboot-stage2.rs
+	build/rustv2 emit-module --sdk-module packet core/packet/packet.rv -o build/packet-stage2.rs
+	cmp build/packet.rs build/packet-stage2.rs
+	build/rustv2 emit-module --sdk-module psf core/psf/psf.rv -o build/psf-stage2.rs
+	cmp build/psf.rs build/psf-stage2.rs
+	build/rustv2 emit-module --sdk-module semver core/semver/semver.rv -o build/semver-stage2.rs
+	cmp build/semver.rs build/semver-stage2.rs
+	build/rustv2 emit-module --sdk-module sketch core/sketch/sketch.rv -o build/sketch-stage2.rs
+	cmp build/sketch.rs build/sketch-stage2.rs
+	build/rustv2 emit-module --sdk-module tar core/tar/tar.rv -o build/tar-stage2.rs
+	cmp build/tar.rs build/tar-stage2.rs
 	build/rustv2 emit-module core/algorithms/algorithms.rv -o build/algorithms-stage2.rs
 	cmp build/algorithms.rs build/algorithms-stage2.rs
 	build/rustv2 emit-module --sdk-module binary core/binary/binary.rv -o build/binary-stage2.rs
@@ -253,7 +285,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	cmp build/dsp.rs build/dsp-stage2.rs
 	build/rustv2 emit-module --sdk-module transformer core/transformer/transformer.rv core/transformer/transformer_lora.rv core/transformer/transformer_batch.rv -o build/transformer-stage2.rs
 	cmp build/transformer.rs build/transformer-stage2.rs
-	build/rustv2 emit-module --sdk-module http_stream core/http_stream/http_stream.rv core/time/calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv core/http/http_response.rv core/http/http_tus.rv -o build/http_stream-stage2.rs
+	build/rustv2 emit-module --sdk-module http_stream core/http_stream/http_stream.rv core/time/civil_calendar.rv core/time/utc.rv core/http/http_date.rv core/http/http_content.rv core/http/http_response.rv core/http/http_tus.rv -o build/http_stream-stage2.rs
 	cmp build/http_stream.rs build/http_stream-stage2.rs
 	build/rustv2 emit-module --sdk-module tokenizer core/tokenizer/tokenizer.rv -o build/tokenizer-stage2.rs
 	cmp build/tokenizer.rs build/tokenizer-stage2.rs

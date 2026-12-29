@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std semver as sv;
+use std test;
+
+fn v(text value) -> result<sv.Version> { sv.parse(value) }
+
+fn rule(text value) -> result<text> { ok(sv.describe(sv.requirement(value)?)) }
+
+fn npm(text value) -> result<text> { ok(sv.describe(sv.range(value)?)) }
+
+fn test_parse_and_format() -> result<unit> {
+    let full = v("1.20.3-rc.1.x-y+build.007")?;
+    test.equal(full.major, 1);
+    test.equal(full.minor, 20);
+    test.equal(full.patch, 3);
+    test.equal(full.pre, ["rc", "1", "x-y"]);
+    test.equal(full.build, ["build", "007"]);
+    test.equal(sv.text(full), "1.20.3-rc.1.x-y+build.007");
+    test.equal(sv.text(sv.version(0, 0, 0)), "0.0.0");
+    test.equal(v("18446744073709551615.0.0")?.major, 18446744073709551615);
+    for bad in ["", "1", "1.2", "1.2.3.4", "01.2.3", "1.02.3", "1.2.03", "1.2.3-", "1.2.3+",
+                "1.2.3-01", "1.2.3-a..b", "1.2.3-a_b", "v1.2.3", " 1.2.3", "1.2.3+a+b",
+                "18446744073709551616.0.0", "1.-2.3", "1.2.x"] {
+        test.expect(is_err(sv.parse(bad)), f"accepted {bad}");
+    }
+    test.equal(v("1.2.3-0")?.pre, ["0"]);
+    test.equal(v("1.2.3-0a")?.pre, ["0a"]);
+    test.equal(v("1.2.3+001")?.build, ["001"]);
+    test.equal(sv.parse_loose("  v1.2-beta+7 ")?, v("1.2.0-beta+7")?);
+    test.equal(sv.parse_loose("=V3")?, sv.version(3, 0, 0));
+    test.expect(is_err(sv.parse_loose("1.2.3.4")), "four numbers");
+    test.expect(is_err(sv.parse_loose("")), "empty loose text");
+    trials(|n| {
+        let number = int_text(n);
+        let label = number + ".0.0";
+        let value = sv.version(n, 0, 0);
+        test.equal(sv.parse(label)?, value);
+        test.equal(sv.parse_loose("v" + number)?, value);
+        test.equal(sv.text(value), label);
+        ok(())
+    })
+}
+
+fn test_precedence() -> result<unit> {
+    let ordered = ["1.0.0-alpha", "1.0.0-alpha.1", "1.0.0-alpha.beta", "1.0.0-beta",
+                   "1.0.0-beta.2", "1.0.0-beta.11", "1.0.0-rc.1", "1.0.0", "1.0.1", "1.1.0", "2.0.0"];
+    let mut versions = list<sv.Version>();
+    for item in ordered { push(versions, v(item)?); }
+    for i in 0..list_len(versions) {
+        for j in 0..list_len(versions) {
+            let expected = if i < j { -1i64 } else if i > j { 1i64 } else { 0i64 };
+            test.equal(sv.compare(versions[i], versions[j]), expected);
+            test.equal(sv.less(versions[i], versions[j]), i < j);
+        }
+    }
+    let shuffled = [versions[4], versions[10], versions[0], versions[7], versions[2]];
+    test.equal(sv.sort(shuffled), [versions[0], versions[2], versions[4], versions[7], versions[10]]);
+    test.equal(sv.max(shuffled), some(versions[10]));
+    test.equal(sv.max(list<sv.Version>()), none());
+    test.equal(sv.compare(v("1.0.0+a")?, v("1.0.0+b")?), 0i64);
+    test.equal(sv.sort([v("1.0.0+b")?, v("1.0.0+a")?]), [v("1.0.0+b")?, v("1.0.0+a")?]);
+    let long = v("1.0.0-123456789012345678901234567890")?;
+    test.equal(sv.compare(v("1.0.0-99999999999999999999")?, long), -1i64);
+    test.equal(sv.compare(long, v("1.0.0-a")?), -1i64);
+    trials(|n| {
+        let prefix = "1.0.0-preview.";
+        let low = sv.parse(prefix + int_text(n % 1000))?;
+        let high = sv.parse(prefix + int_text(n % 1000 + 1))?;
+        test.equal(sv.compare(low, high), -1i64);
+        test.expect(sv.less(low, high), "numeric prerelease order");
+        test.equal(sv.max([high, low]), some(high));
+        test.equal(sv.sort([high, low]), [low, high]);
+        ok(())
+    })
+}
+
+fn test_bumps() -> result<unit> {
+    let base = v("1.2.3+meta")?;
+    test.equal(sv.bump_major(base), some(sv.version(2, 0, 0)));
+    test.equal(sv.bump_minor(base), some(sv.version(1, 3, 0)));
+    test.equal(sv.bump_patch(base), some(sv.version(1, 2, 4)));
+    test.equal(sv.bump_major(v("2.0.0-rc.1")?), some(sv.version(2, 0, 0)));
+    test.equal(sv.bump_major(v("2.1.0-rc.1")?), some(sv.version(3, 0, 0)));
+    test.equal(sv.bump_minor(v("2.1.0-rc.1")?), some(sv.version(2, 1, 0)));
+    test.equal(sv.bump_minor(v("2.1.1-rc.1")?), some(sv.version(2, 2, 0)));
+    test.equal(sv.bump_patch(v("2.1.1-rc.1")?), some(sv.version(2, 1, 1)));
+    test.equal(sv.bump_patch(sv.version(0, 0, 18446744073709551615)), none());
+    test.equal(sv.bump_major(sv.version(18446744073709551615, 4, 4)), none());
+    test.equal(sv.text(sv.bump_pre(base, "beta")?), "1.2.4-beta.0");
+    test.equal(sv.text(sv.bump_pre(base, "")?), "1.2.4-0");
+    test.equal(sv.text(sv.bump_pre(v("1.2.4-beta.0")?, "beta")?), "1.2.4-beta.1");
+    test.equal(sv.text(sv.bump_pre(v("1.2.4-beta.9.x")?, "")?), "1.2.4-beta.10.x");
+    test.equal(sv.text(sv.bump_pre(v("1.2.4-beta")?, "beta")?), "1.2.4-beta.0");
+    test.equal(sv.text(sv.bump_pre(v("1.2.4-beta.3")?, "rc")?), "1.2.4-rc.0");
+    test.expect(is_err(sv.bump_pre(base, "a.b")), "dotted label is one identifier");
+    test.expect(is_err(sv.bump_pre(base, "01")), "label with a leading zero");
+    test.expect(is_err(sv.bump_pre(v("1.0.0-18446744073709551615")?, "")), "counter overflow");
+    test.equal(sv.release(v("3.1.4-pre+b")?), sv.version(3, 1, 4));
+    test.equal(sv.text(sv.with_pre(base, "alpha.2")?), "1.2.3-alpha.2+meta");
+    test.equal(sv.text(sv.with_build(v("1.2.3-x")?, "")?), "1.2.3-x");
+    test.expect(is_err(sv.with_build(base, "a+b")), "plus in build");
+    trials(|n| {
+        let component = n % 1000;
+        let initial = sv.parse("1.2." + int_text(component))?;
+        test.equal(sv.bump_major(initial), some(sv.version(2, 0, 0)));
+        test.equal(sv.bump_minor(initial), some(sv.version(1, 3, 0)));
+        let patched = sv.version(1, 2, component + 1);
+        test.equal(sv.bump_patch(initial), some(patched));
+        let trial = sv.bump_pre(initial, "rc")?;
+        test.equal(trial, sv.with_pre(patched, "rc.0")?);
+        let tagged = sv.with_build(trial, int_text(n))?;
+        test.equal(sv.text(tagged), sv.text(trial) + "+" + int_text(n));
+        test.equal(sv.release(tagged), patched);
+        ok(())
+    })
+}
+
+fn test_compatibility_and_difference() -> result<unit> {
+    test.expect(sv.compatible(v("1.2.3")?, v("1.9.0")?), "same major");
+    test.expect(!sv.compatible(v("1.2.3")?, v("2.0.0")?), "new major");
+    test.expect(sv.compatible(v("0.3.1")?, v("0.3.9")?), "same zero minor");
+    test.expect(!sv.compatible(v("0.3.1")?, v("0.4.0")?), "new zero minor");
+    test.expect(!sv.compatible(v("0.0.3")?, v("0.0.4")?), "new zero patch");
+    test.expect(sv.compatible(v("0.0.3-a")?, v("0.0.3")?), "prerelease of the same patch");
+    test.equal(sv.difference(v("1.2.3")?, v("2.2.3")?), "major");
+    test.equal(sv.difference(v("1.2.3")?, v("1.3.3")?), "minor");
+    test.equal(sv.difference(v("1.2.3")?, v("1.2.4")?), "patch");
+    test.equal(sv.difference(v("1.2.3-a")?, v("1.2.3")?), "prerelease");
+    test.equal(sv.difference(v("1.2.3+a")?, v("1.2.3")?), "build");
+    test.equal(sv.difference(v("1.2.3")?, v("1.2.3")?), "");
+    trials(|n| {
+        let major = 1 + n % 10000;
+        let start = sv.parse(int_text(major) + ".0.0")?;
+        let within = sv.parse(int_text(major) + ".1.0")?;
+        let next = sv.parse(int_text(major + 1) + ".0.0")?;
+        test.expect(sv.compatible(start, within) && !sv.compatible(start, next), "major change");
+        test.equal(sv.difference(start, within), "minor");
+        test.equal(sv.difference(start, next), "major");
+        ok(())
+    })
+}
+
+fn test_cargo_requirements() -> result<unit> {
+    test.equal(rule("^1.2.3")?, ">=1.2.3 <2.0.0-0");
+    test.equal(rule("1.2.3")?, ">=1.2.3 <2.0.0-0");
+    test.equal(rule("^1.2")?, ">=1.2.0 <2.0.0-0");
+    test.equal(rule("^1")?, ">=1.0.0 <2.0.0-0");
+    test.equal(rule("^0.2.3")?, ">=0.2.3 <0.3.0-0");
+    test.equal(rule("^0.2")?, ">=0.2.0 <0.3.0-0");
+    test.equal(rule("^0.0.3")?, ">=0.0.3 <0.0.4-0");
+    test.equal(rule("^0.0")?, ">=0.0.0 <0.1.0-0");
+    test.equal(rule("^0")?, ">=0.0.0 <1.0.0-0");
+    test.equal(rule("~1.2.3")?, ">=1.2.3 <1.3.0-0");
+    test.equal(rule("~1.2")?, ">=1.2.0 <1.3.0-0");
+    test.equal(rule("~1")?, ">=1.0.0 <2.0.0-0");
+    test.equal(rule("*")?, ">=0.0.0");
+    test.equal(rule("1.*")?, ">=1.0.0 <2.0.0-0");
+    test.equal(rule("1.2.*")?, ">=1.2.0 <1.3.0-0");
+    test.equal(rule("=1.2.3")?, "=1.2.3");
+    test.equal(rule("=1.2")?, ">=1.2.0 <1.3.0-0");
+    test.equal(rule(">1.2")?, ">=1.3.0");
+    test.equal(rule(">1")?, ">=2.0.0");
+    test.equal(rule(">= 1.2, < 1.5")?, ">=1.2.0 <1.5.0-0");
+    test.equal(rule("<=1.4")?, "<1.5.0-0");
+    test.equal(rule("<=1.4.2")?, "<=1.4.2");
+    test.equal(rule("^1.2.3-beta.2")?, ">=1.2.3-beta.2 <2.0.0-0");
+    for bad in ["", " , ", "1.2.3 1.4", "^1.x", "v1.2.3", "^1.2.3.4", "^1.*.3", "1.2-beta", ">=", "~>",
+                "^18446744073709551615"] {
+        test.expect(is_err(sv.requirement(bad)), f"accepted {bad}");
+    }
+    let beta = v("1.2.0-beta")?;
+    for partial in ["^1.2", "1", "1.2", ">1.1"] {
+        test.expect(sv.matches(sv.requirement(partial + ", >=1.2.0-alpha")?, beta), partial);
+        test.expect(!sv.matches(sv.requirement(partial)?, beta), "implicit prerelease");
+    }
+    for partial in ["~1.2", "1.2.*", "=1.2", ">=1.2", "<=1.2"] {
+        let bounded = sv.requirement(partial + ", >=1.2.1-alpha")?;
+        test.expect(!sv.matches(bounded, v("1.2.1-beta")?), partial);
+        test.expect(sv.matches(bounded, v("1.2.1")?), "release after prerelease");
+        test.expect(!sv.matches(sv.requirement(partial + ", =1.2.1-beta")?, v("1.2.1-beta")?), "exact exclusion");
+        test.expect(!sv.matches(sv.requirement(partial + ", <=1.2.1-beta")?, v("1.2.1")?), "upper endpoint");
+    }
+    let req = sv.requirement(">=1.2.0, <2.0.0")?;
+    test.expect(sv.matches(req, v("1.2.0")?), "lower bound");
+    test.expect(sv.matches(req, v("1.9.9+build")?), "build metadata");
+    test.expect(!sv.matches(req, v("2.0.0")?), "upper bound");
+    test.expect(!sv.matches(req, v("1.5.0-rc.1")?), "unrelated prerelease");
+    let pre = sv.requirement("^1.2.3-beta.2")?;
+    test.expect(sv.matches(pre, v("1.2.3-beta.3")?), "same patch prerelease");
+    test.expect(sv.matches(pre, v("1.2.3")?), "release");
+    test.expect(sv.matches(pre, v("1.9.0")?), "later release");
+    test.expect(!sv.matches(pre, v("1.2.3-beta.1")?), "earlier prerelease");
+    test.expect(!sv.matches(pre, v("1.2.4-beta.9")?), "prerelease of another patch");
+    test.expect(!sv.matches(sv.requirement("^1.2.3")?, v("2.0.0-alpha")?), "next major prerelease");
+    test.expect(!sv.matches(sv.requirement("*")?, v("1.0.0-alpha")?), "wildcard prerelease");
+    trials(|n| {
+        let prefix = "1." + int_text(n % 1000);
+        let exact = prefix + ".1-beta";
+        let tagged = sv.parse(exact)?;
+        let wildcard = prefix + ".*";
+        let spec = sv.requirement(wildcard + ", >=" + exact)?;
+        test.expect(!sv.matches(spec, tagged), "wildcards match releases only");
+        test.expect(sv.matches(spec, sv.parse(prefix + ".1")?), "release in wildcard range");
+        let blocked = sv.requirement(wildcard + ", =" + exact)?;
+        test.expect(!sv.matches(blocked, tagged), "empty release intersection");
+        test.equal(sv.describe(sv.requirement("=" + exact)?), "=" + exact);
+        ok(())
+    })
+}
+
+fn test_npm_ranges() -> result<unit> {
+    for space in [" ", "\t", "\n", "\r\n", " \t\n"] {
+        test.equal(npm(">=1.2.0"+space+"<2.0.0")?, ">=1.2.0 <2.0.0");
+        for any in ["*", "x", "X", "^*", "~x", "<=*"] {
+            test.expect(sv.matches(sv.range(any+space+">=0.0.0-alpha")?, v("0.0.0-alpha")?), any);
+        }
+    }
+    test.equal(npm("1.2.3 - 2.3.4")?, ">=1.2.3 <=2.3.4");
+    test.equal(npm("1.2 - 2.3.4")?, ">=1.2.0 <=2.3.4");
+    test.equal(npm("1.2.3 - 2.3")?, ">=1.2.3 <2.4.0-0");
+    test.equal(npm("1.2.3 - 2")?, ">=1.2.3 <3.0.0-0");
+    test.equal(npm("1.x")?, ">=1.0.0 <2.0.0-0");
+    test.equal(npm("1.2.X")?, ">=1.2.0 <1.3.0-0");
+    test.equal(npm("")?, ">=0.0.0");
+    test.equal(npm("1.2.3")?, "=1.2.3");
+    test.equal(npm("v1.2.3")?, "=1.2.3");
+    test.equal(npm(">= 1.2.7 <1.3.0")?, ">=1.2.7 <1.3.0");
+    test.equal(npm("~> 1.2")?, ">=1.2.0 <1.3.0-0");
+    test.equal(npm("1.2.7 || >=1.2.9 <2.0.0")?, "=1.2.7 || >=1.2.9 <2.0.0");
+    test.equal(npm(">*")?, "<0.0.0-0");
+    test.equal(npm("<=*")?, ">=0.0.0");
+    test.equal(npm("<1.2")?, "<1.2.0-0");
+    let alternatives = sv.range("1.2.7 || >=1.2.9 <2.0.0")?;
+    test.equal(list_len(sv.comparators(alternatives)), 2);
+    test.equal(sv.comparators(alternatives)[1][0], sv.Comparator(">=", v("1.2.9")?));
+    for (item, expected) in [("1.2.7", true), ("1.2.8", false), ("1.2.9", true), ("1.4.6", true), ("2.0.0", false)] {
+        test.equal(sv.matches(alternatives, v(item)?), expected);
+    }
+    let alpha = sv.range(">1.2.3-alpha.3")?;
+    test.expect(sv.matches(alpha, v("1.2.3-alpha.7")?), "same tuple prerelease");
+    test.expect(!sv.matches(alpha, v("3.4.5-alpha.9")?), "other tuple prerelease");
+    test.expect(sv.matches(alpha, v("3.4.5")?), "later release");
+    for bad in ["1.2.3 -", "- 1.2.3", ">=", "1.2.3 ||| 2", "a.b.c", "1.x.3"] {
+        test.expect(is_err(sv.range(bad)), f"accepted {bad}");
+    }
+    let tags = [v("1.2.0")?, v("1.4.1")?, v("1.4.2-beta")?, v("2.0.0")?, v("1.3.9")?];
+    test.equal(sv.max_satisfying(sv.requirement("^1.2")?, tags), some(v("1.4.1")?));
+    test.equal(sv.min_satisfying(sv.requirement(">1.2")?, tags), some(v("1.3.9")?));
+    test.equal(sv.max_satisfying(sv.requirement("^3")?, tags), none());
+    trials(|n| {
+        let m = n % 1000;
+        let label = "1." + int_text(m);
+        let low = sv.parse(label + ".0")?;
+        let high = sv.parse(label + ".1")?;
+        let items = [sv.parse("2.0.0")?, high, low];
+        let spec = sv.range(label + ".x")?;
+        test.equal(list_len(sv.comparators(spec)), 1);
+        test.equal(sv.describe(spec), ">=" + label + ".0 <1." + int_text(m + 1) + ".0-0");
+        test.expect(sv.matches(spec, high), "included patch");
+        test.equal(sv.min_satisfying(spec, items), some(low));
+        test.equal(sv.max_satisfying(spec, items), some(high));
+        test.equal(sv.max_satisfying(sv.requirement(label + ".*")?, items), some(high));
+        ok(())
+    })
+}
+
+fn test_round_trip_property() -> result<unit> {
+    trials(|n| {
+        let core = sv.version(n % 1000, (n >> 10) % 1000, (n >> 20) % 1000);
+        let tagged = if (n >> 30) % 2 == 0 { core } else { sv.with_pre(core, f"rc.{(n >> 31) % 50}")? };
+        let parsed = sv.parse(sv.text(tagged))?;
+        test.equal(parsed, tagged);
+        test.equal(sv.compare(parsed, tagged), 0i64);
+        if let some(next) = sv.bump_patch(tagged) {
+            test.equal(sv.compare(tagged, next), -1i64);
+            test.equal(sv.compare(next, tagged), 1i64);
+            let base = sv.release(tagged);
+            test.equal(base, core);
+            let caret = sv.requirement("^" + sv.text(base))?;
+            test.equal(sv.matches(caret, next), core.major != 0 || core.minor != 0 || next == core);
+        }
+        ok(())
+    })
+}
+
+fn test_semver_open_interval() -> result<unit> {
+    trials(|n| {
+        let major = 1 + n%1000;
+        let minor = draw(n, 0)%1000;
+        let first = sv.version(major, minor, 0);
+        let a = sv.text(first);
+        let b = sv.version(major, minor + 1, 0);
+        let beyond = sv.version(major + 1, 0, 0);
+        test.equal(sv.parse_loose("v" + int_text(major) + "." + int_text(minor))?, first);
+        test.equal(sv.bump_major(first), some(beyond));
+        test.equal(sv.bump_minor(first), some(b));
+        test.expect(sv.compatible(first, b) && sv.less(first, b), "minor compatibility");
+        test.equal(sv.difference(first, b), "minor");
+        let pre = sv.bump_pre(first, "rc")?;
+        test.expect(sv.is_prerelease(pre), "prerelease");
+        test.equal(sv.text(sv.with_build(pre, int_text(n))?), sv.text(pre) + "+" + int_text(n));
+        let versions = [beyond, b, first];
+        test.equal(sv.max(versions), some(beyond));
+        test.equal(sv.sort(versions), [first, b, beyond]);
+        let spec = ">=" + a + " <" + sv.text(beyond);
+        let req = sv.range(spec)?;
+        test.equal(sv.describe(req), spec);
+        test.equal(list_len(sv.comparators(req)), 1);
+        test.equal(sv.max_satisfying(req, versions), some(b));
+        test.equal(sv.min_satisfying(req, versions), some(first));
+        ok(())
+    })
+}

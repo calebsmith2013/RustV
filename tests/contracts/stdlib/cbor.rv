@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std cbor;
+use std bytes;
+use std encoding;
+use std math;
+use std option;
+use std test;
+
+// RFC 8949 Appendix A. The third column is the diagnostic notation after
+// decoding, which joins indefinite-length items and shows bignums as tags.
+// Rows marked true are the preferred serialization of their value.
+fn appendix() -> list<(text, text, bool)> {
+    [
+        ("00", "0", true), ("01", "1", true), ("0a", "10", true), ("17", "23", true),
+        ("1818", "24", true), ("1819", "25", true), ("1864", "100", true), ("1903e8", "1000", true),
+        ("1a000f4240", "1000000", true), ("1b000000e8d4a51000", "1000000000000", true),
+        ("1bffffffffffffffff", "18446744073709551615", true),
+        ("c249010000000000000000", "2(h'010000000000000000')", true),
+        ("3bffffffffffffffff", "-18446744073709551616", true),
+        ("c349010000000000000000", "3(h'010000000000000000')", true),
+        ("20", "-1", true), ("29", "-10", true), ("3863", "-100", true), ("3903e7", "-1000", true),
+        ("f90000", "0.0", true), ("f98000", "-0.0", true), ("f93c00", "1.0", true),
+        ("fb3ff199999999999a", "1.1", true), ("f93e00", "1.5", true), ("f97bff", "65504.0", true),
+        ("fa47c35000", "100000.0", true), ("fa7f7fffff", "3.4028234663852886e+38", true),
+        ("fb7e37e43c8800759c", "1.0e+300", true), ("f90001", "5.960464477539063e-8", true),
+        ("f90400", "0.00006103515625", true), ("f9c400", "-4.0", true),
+        ("fbc010666666666666", "-4.1", true), ("f97c00", "Infinity", true), ("f97e00", "NaN", true),
+        ("f9fc00", "-Infinity", true), ("fa7f800000", "Infinity", false), ("fa7fc00000", "NaN", false),
+        ("faff800000", "-Infinity", false), ("fb7ff0000000000000", "Infinity", false),
+        ("fb7ff8000000000000", "NaN", false), ("fbfff0000000000000", "-Infinity", false),
+        ("f4", "false", true), ("f5", "true", true), ("f6", "null", true), ("f7", "undefined", true),
+        ("f0", "simple(16)", true), ("f8ff", "simple(255)", true),
+        ("c074323031332d30332d32315432303a30343a30305a", "0(\"2013-03-21T20:04:00Z\")", true),
+        ("c11a514b67b0", "1(1363896240)", true), ("c1fb41d452d9ec200000", "1(1363896240.5)", true),
+        ("d74401020304", "23(h'01020304')", true), ("d818456449455446", "24(h'6449455446')", true),
+        ("d82076687474703a2f2f7777772e6578616d706c652e636f6d", "32(\"http://www.example.com\")", true),
+        ("40", "h''", true), ("4401020304", "h'01020304'", true), ("60", "\"\"", true),
+        ("6161", "\"a\"", true), ("6449455446", "\"IETF\"", true), ("62225c", "\"\\\"\\\\\"", true),
+        ("62c3bc", "\"\\u00fc\"", true), ("63e6b0b4", "\"\\u6c34\"", true),
+        ("64f0908591", "\"\\ud800\\udd51\"", true), ("80", "[]", true), ("83010203", "[1, 2, 3]", true),
+        ("8301820203820405", "[1, [2, 3], [4, 5]]", true),
+        ("98190102030405060708090a0b0c0d0e0f101112131415161718181819",
+            "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]", true),
+        ("a0", "{}", true), ("a201020304", "{1: 2, 3: 4}", true),
+        ("a26161016162820203", "{\"a\": 1, \"b\": [2, 3]}", true),
+        ("826161a161626163", "[\"a\", {\"b\": \"c\"}]", true),
+        ("a56161614161626142616361436164614461656145",
+            "{\"a\": \"A\", \"b\": \"B\", \"c\": \"C\", \"d\": \"D\", \"e\": \"E\"}", true),
+        ("5f42010243030405ff", "h'0102030405'", false),
+        ("7f657374726561646d696e67ff", "\"streaming\"", false), ("9fff", "[]", false),
+        ("9f018202039f0405ffff", "[1, [2, 3], [4, 5]]", false),
+        ("9f01820203820405ff", "[1, [2, 3], [4, 5]]", false),
+        ("83018202039f0405ff", "[1, [2, 3], [4, 5]]", false),
+        ("83019f0203ff820405", "[1, [2, 3], [4, 5]]", false),
+        ("9f0102030405060708090a0b0c0d0e0f101112131415161718181819ff",
+            "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25]", false),
+        ("bf61610161629fffff", "{\"a\": 1, \"b\": []}", false),
+        ("826161bf61626163ff", "[\"a\", {\"b\": \"c\"}]", false),
+        ("bf6346756ef563416d7421ff", "{\"Fun\": true, \"Amt\": -2}", false),
+    ]
+}
+
+fn test_cbor_appendix_a() -> result<unit> {
+    for (code, shown, preferred) in appendix() {
+        let data = encoding.unhex(code)?;
+        let value = cbor.decode(data)?;
+        test.equal(cbor.diagnostic(value), shown);
+        if preferred { test.equal(encoding.hex(cbor.encode(value)?), code); }
+        let again = cbor.decode(cbor.encode(value)?)?;
+        test.equal(cbor.diagnostic(again), shown);
+    }
+    trials(|n| {
+        let vectors = appendix();
+        let (encoded, expected, _) = vectors[n % list_len(vectors)];
+        let original = cbor.decode(encoding.unhex(encoded)?)?;
+        let pair = cbor.list_of([original, cbor.unsigned(n)]);
+        let decoded = cbor.decode(cbor.encode(pair)?)?;
+        test.equal(cbor.diagnostic(decoded), "[" + expected + ", " + int_text(n) + "]");
+        ok(())
+    })
+}
+
+fn test_cbor_values() -> result<unit> {
+    test.equal(cbor.decode(hex"3903e7")?, cbor.integer(-1000i64));
+    test.equal(cbor.integer(0i64), cbor.unsigned(0));
+    test.equal(cbor.integer(-9223372036854775807i64 - 1i64), cbor.negative(9223372036854775807));
+    test.equal(cbor.as_i64(cbor.unsigned(9223372036854775807)), some(9223372036854775807i64));
+    test.equal(cbor.as_i64(cbor.unsigned(9223372036854775808)), none());
+    test.equal(cbor.as_i64(cbor.negative(0)), some(-1i64));
+    test.equal(cbor.as_i64(cbor.text_string("1")), none());
+    let map = cbor.decode(hex"a3616101026162a06161")?;
+    test.equal(cbor.field(map, "a"), some(cbor.unsigned(1)));
+    test.equal(cbor.lookup(map, cbor.unsigned(2)), some(cbor.text_string("b")));
+    test.equal(cbor.field(map, "z"), none());
+    test.equal(cbor.field(cbor.null(), "a"), none());
+    let tagged = cbor.decode(hex"d82076687474703a2f2f7777772e6578616d706c652e636f6d")?;
+    test.equal((cbor.kind(tagged), cbor.tag_number(tagged)), ("tag", some(32)));
+    test.equal(option.and_then(cbor.untag(tagged), |v| cbor.as_text(v)), some("http://www.example.com"));
+    test.equal(cbor.untag(cbor.unsigned(32)), none());
+    let mixed = cbor.decode(hex"88f5f6f7f040fa3fc000002000")?;
+    test.equal([for item in cbor.items(mixed) { cbor.kind(item) }],
+        ["bool", "null", "undefined", "simple", "bytes", "float", "negative", "unsigned"]);
+    let parts = cbor.items(mixed);
+    test.equal((cbor.as_bool(parts[0]), cbor.as_simple(parts[3]), cbor.as_bytes(parts[4])), (some(true), some(16), some(hex"")));
+    test.equal((cbor.as_float(parts[5]), cbor.as_negative(parts[6]), cbor.as_unsigned(parts[7])), (some(1.5f64), some(0), some(0)));
+    test.equal((cbor.as_text(parts[0]), cbor.as_unsigned(parts[6]), cbor.items(parts[7])), (none(), none(), list<cbor.Value>()));
+    test.equal(cbor.entries(map)[1], cbor.Entry(cbor.unsigned(2), cbor.text_string("b")));
+    test.equal(cbor.entries(mixed), list<cbor.Entry>());
+    test.equal(cbor.decode_sequence(hex"")?, list<cbor.Value>());
+    test.equal(cbor.decode_sequence(hex"01f66161")?, [cbor.unsigned(1), cbor.null(), cbor.text_string("a")]);
+    test.equal(cbor.decode(hex"01f6"), err("1 byte follows the CBOR item"));
+    test.equal(cbor.decode(hex"01f66161"), err("3 bytes follow the CBOR item"));
+    test.expect(is_err(cbor.decode_sequence(hex"0118")), "truncated sequence");
+    // Longer heads decode to the same value; encode writes the short one.
+    test.equal(encoding.hex(cbor.encode(cbor.decode(hex"1b0000000000000001")?)?), "01");
+    test.equal(encoding.hex(cbor.encode(cbor.decode(hex"7a0000000161")?)?), "6161");
+    test.equal(cbor.diagnostic(cbor.text_string("tab\tnl\nnul\u{0}del\u{7f}")), "\"tab\\tnl\\nnul\\u0000del\\u007f\"");
+    test.equal(cbor.diagnostic(cbor.float(0.1f64 + 0.2f64)), "0.30000000000000004");
+    test.equal(cbor.diagnostic(cbor.float(1.0e21f64)), "1.0e+21");
+    test.equal(cbor.diagnostic(cbor.float(1.0e20f64)), "100000000000000000000.0");
+    test.equal(cbor.diagnostic(cbor.float(1.5e-7f64)), "1.5e-7");
+    test.equal(cbor.diagnostic(cbor.float(-0.000001f64)), "-0.000001");
+    trials(|n| {
+        let x = option_ok_or(to_i64(n % 100000), "integer")?;
+        let key = cbor.text_string(int_text(n));
+        let octets = sample_bytes(n, n % 23);
+        let payload = cbor.list_of([cbor.unsigned(n), cbor.negative(n), cbor.integer(-1i64 - x),
+            cbor.float(math.real(n % 256)), key, cbor.byte_string(octets), cbor.boolean(n % 2 == 0),
+            cbor.simple(32 + n % 224), cbor.null(), cbor.undefined()]);
+        let record = cbor.map_of([cbor.Entry(key, payload)]);
+        let envelope = cbor.tag(n, record);
+        let data = cbor.encode(envelope)?;
+        let item = cbor.decode(data)?;
+        test.equal(cbor.decode_sequence(bytes.concat(data, hex"f6"))?, [envelope, cbor.null()]);
+        test.equal(cbor.tag_number(item), some(n));
+        let contents = option_ok_or(cbor.untag(item), "missing record")?;
+        test.equal(cbor.entries(contents), [cbor.Entry(key, payload)]);
+        test.equal(cbor.field(contents, int_text(n)), some(payload));
+        test.equal(cbor.lookup(contents, key), some(payload));
+        let fields = cbor.items(payload);
+        test.equal(cbor.as_unsigned(fields[0]), some(n));
+        test.equal(cbor.as_negative(fields[1]), some(n));
+        test.equal(cbor.as_i64(fields[2]), some(-1i64 - x));
+        test.equal(cbor.as_float(fields[3]), some(math.real(n % 256)));
+        test.equal(cbor.as_text(fields[4]), some(int_text(n)));
+        test.equal(cbor.as_bytes(fields[5]), some(octets));
+        test.equal(cbor.as_bool(fields[6]), some(n % 2 == 0));
+        test.equal(cbor.as_simple(fields[7]), some(32 + n % 224));
+        test.equal(cbor.kind(fields[8]), "null");
+        test.equal(cbor.kind(fields[9]), "undefined");
+        test.equal(cbor.diagnostic(fields[0]), int_text(n));
+        ok(())
+    })
+}
+
+fn test_cbor_floats() -> result<unit> {
+    // Each value goes to the shortest width that keeps it exactly.
+    let cases = [(65504.0f64, "f97bff"), (65520.0f64, "fa477ff000"), (0.5f64, "f93800"),
+        (math.from_bits64(0x3e70000000000000), "f90001"), (math.from_bits64(0x3e78000000000000), "fa33c00000"),
+        (math.from_bits64(0x36a0000000000000), "fa00000001"), (math.from_bits64(0x3690000000000000), "fb3690000000000000"),
+        (math.from_bits64(0x7ff8000000000001), "fb7ff8000000000001"), (math.from_bits64(0x7ff0000020000000), "fa7f800001"),
+        (math.from_bits64(0xfff4000000000000), "f9fd00"), (math.from_bits64(1), "fb0000000000000001")];
+    for (x, code) in cases {
+        test.equal(encoding.hex(cbor.encode(cbor.float(x))?), code);
+        let back = cbor.decode(encoding.unhex(code)?)?;
+        let some(y) = cbor.as_float(back) else { return err("not a float"); };
+        test.equal(math.bits64(y), math.bits64(x));
+    }
+    trials(|n| {
+        let value = math.real(n % 65536) / 8.0f64;
+        let encoded = cbor.encode(cbor.float(value))?;
+        test.equal(cbor.as_float(cbor.decode(encoded)?), some(value));
+        ok(())
+    })
+}
+
+fn test_cbor_deterministic() -> result<unit> {
+    let map = cbor.map_of([
+        cbor.Entry(cbor.text_string("aa"), cbor.unsigned(1)),
+        cbor.Entry(cbor.text_string("b"), cbor.unsigned(2)),
+        cbor.Entry(cbor.unsigned(100), cbor.unsigned(3)),
+        cbor.Entry(cbor.integer(-1i64), cbor.unsigned(4)),
+        cbor.Entry(cbor.unsigned(10), cbor.unsigned(5)),
+    ]);
+    // Bytewise order of the encoded keys: 0a, 1864, 20, 6162, 626161.
+    test.equal(cbor.diagnostic(cbor.decode(cbor.encode_deterministic(map)?)?), "{10: 5, 100: 3, -1: 4, \"b\": 2, \"aa\": 1}");
+    test.equal(cbor.diagnostic(cbor.decode(cbor.encode(map)?)?), "{\"aa\": 1, \"b\": 2, 100: 3, -1: 4, 10: 5}");
+    test.equal(cbor.is_deterministic(cbor.encode_deterministic(map)?), true);
+    test.equal(cbor.is_deterministic(cbor.encode(map)?), false);
+    for code in ["1817", "5f40ff", "9fff", "fb3ff0000000000000", "fa3f800000", "a2616201616100", "ff", "18"] {
+        test.equal(cbor.is_deterministic(encoding.unhex(code)?), false);
+    }
+    let nested = cbor.list_of([cbor.map_of([cbor.Entry(cbor.null(), cbor.null()), cbor.Entry(cbor.null(), cbor.boolean(true))])]);
+    test.expect(is_err(cbor.encode_deterministic(nested)), "duplicate keys");
+    test.expect(is_ok(cbor.encode(nested)), "plain encoding keeps duplicates");
+    trials(|n| {
+        let key = cbor.text_string("name" + int_text(n));
+        let first = cbor.Entry(cbor.integer(-1i64), cbor.list_of([cbor.unsigned(n), cbor.null()]));
+        let second = cbor.Entry(key, cbor.boolean(n % 2 == 0));
+        let normal = cbor.map_of([first, second]);
+        let reversed = cbor.map_of([second, first]);
+        let sorted = cbor.encode_deterministic(reversed)?;
+        test.expect(cbor.is_deterministic(sorted), "ordered keys");
+        test.equal(sorted, cbor.encode(normal)?);
+        test.equal(cbor.diagnostic(cbor.decode(sorted)?), cbor.diagnostic(normal));
+        ok(())
+    })
+}
+
+fn test_cbor_rejects_bad_input() -> result<unit> {
+    let bad = ["", "18", "1900", "1c", "1d", "1e", "1f", "3f", "df", "ff", "5f01ff", "5f5fffff", "5f6161ff", "7f4161ff",
+        "5f41", "9f", "bf6161ff", "bf616101", "a1", "a16161", "f800", "f81f", "f9", "fa0000", "fb00000000000000",
+        "62c328", "61ff", "0000", "8201", "c0", "9b0000000000000005", "bb0000000000000005", "5b0000000100000000",
+        "7f61ff"];
+    for code in bad {
+        test.expect(is_err(cbor.decode(encoding.unhex(code)?)), f"accepted {code}");
+    }
+    // 256 nested arrays decode; one more is too deep in both directions.
+    let deep = bytes.concat(option_unwrap_or(bytes.from_octets([for _ in 0..256 { 0x81 }]), hex""), hex"00");
+    test.expect(is_ok(cbor.decode(deep)), "256 levels");
+    test.expect(is_err(cbor.decode(bytes.concat(hex"81", deep))), "257 levels");
+    let mut value = cbor.unsigned(0);
+    for _ in 0..257 { value = cbor.list_of([value]); }
+    test.expect(is_err(cbor.encode(value)), "encoder depth");
+    for n in [20, 23, 24, 31, 256] {
+        test.expect(is_err(cbor.encode(cbor.simple(n))), f"simple({n})");
+    }
+    test.equal(encoding.hex(cbor.encode(cbor.simple(19))?), "f3");
+    test.equal(encoding.hex(cbor.encode(cbor.simple(32))?), "f820");
+    trials(|n| {
+        let payload = cbor.encode(cbor.list_of([cbor.unsigned(n)]))?;
+        test.expect(is_err(cbor.decode(payload[..bytes.len(payload) - 1])), "incomplete array");
+        test.expect(is_err(cbor.encode(cbor.simple(20 + n % 12))), "reserved simple value");
+        let data = sample_bytes(n, n % 23);
+        let partial = bytes.join([hex"5f", cbor.encode(cbor.byte_string(data))?], b"");
+        test.expect(is_err(cbor.decode(partial)), "missing string break");
+        test.equal(cbor.decode(bytes.concat(partial, hex"ff"))?, cbor.byte_string(data));
+        ok(())
+    })
+}
+
+fn sample_value(int n, int salt, int depth) -> cbor.Value {
+    let pick = draw(n, salt) % (if depth > 3 { 9 } else { 12 });
+    let k = draw(n, salt + 1);
+    if pick == 0 { return cbor.unsigned(k >> (k % 64)); }
+    if pick == 1 { return cbor.negative(k >> (k % 64)); }
+    if pick == 2 { return cbor.byte_string(sample_bytes(k, k % 30)); }
+    if pick == 3 { return cbor.text_string(sample_text(k)); }
+    if pick == 4 { return cbor.float(math.from_bits64(k)); }
+    if pick == 5 { return cbor.float(math.from_bits64(k & (if k % 2 == 0 { 0xfffffc0000000000 } else { 0xffffffffe0000000 }))); }
+    if pick == 6 { return [cbor.boolean(true), cbor.boolean(false), cbor.null(), cbor.undefined()][k % 4]; }
+    if pick == 7 { let s = k % 236; return cbor.simple(if s < 20 { s } else { s + 12 }); }
+    if pick == 8 { return cbor.float(math.real(k % 1000000) / 64.0f64); }
+    if pick == 9 { return cbor.list_of([for i in 0..(k % 5) { sample_value(n, salt * 7 + 31 * i + 3, depth + 1) }]); }
+    if pick == 10 {
+        return cbor.map_of([for i in 0..(k % 4) {
+            cbor.Entry(sample_value(n, salt * 11 + 37 * i + 5, depth + 1), sample_value(n, salt * 13 + 41 * i + 7, depth + 1))
+        }]);
+    }
+    cbor.tag(k % 70000, (sample_value(n, salt * 3 + 1, depth + 1)))
+}
+
+fn test_cbor_round_trips() -> result<unit> {
+    trials(|n| {
+        let value = sample_value(n, 1, 0);
+        let data = cbor.encode(value)?;
+        let back = cbor.decode(data)?;
+        // NaN never equals itself, so compare the canonical forms.
+        test.equal(cbor.encode(back)?, data);
+        test.equal(cbor.diagnostic(back), cbor.diagnostic(value));
+        let both = cbor.decode_sequence(bytes.concat(data, data))?;
+        test.equal([for item in both { cbor.encode(item)? }], [data, data]);
+        match cbor.encode_deterministic(value) {
+            ok(fixed) {
+                test.expect(cbor.is_deterministic(fixed), "deterministic output checks");
+                test.equal(bytes.len(fixed), bytes.len(data));
+                test.equal(cbor.encode_deterministic(cbor.decode(fixed)?)?, fixed);
+            }
+            err(reason) { test.equal(reason, "duplicate map key"); }
+        }
+        // Every proper prefix is incomplete.
+        let cut = draw(n, 99) % bytes.len(data);
+        test.expect(is_err(cbor.decode(data[..cut])), "prefix accepted");
+        ok(())
+    })
+}

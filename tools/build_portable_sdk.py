@@ -26,17 +26,19 @@ LIBRARIES = {"rustv_std", "rustv_modules"}
 # Primary emit-module targets. The full SDK also builds the HTTP server
 # and SQL Server. Check both lists in tests/compiler/generated_sources.py.
 CORE_MODULES = (
-    "algorithms", "arduino", "atlas", "autodiff", "binary", "buffer", "cli", "collections", "crypto",
-    "csv_file", "cuid", "datagrid", "db", "decimal", "devices", "disk", "docopt", "dotenv", "dsp", "editing",
+    "algorithms", "arduino", "atlas", "autodiff", "bigdecimal", "binary", "buffer", "calendar",
+    "case", "cbor", "cli", "collections", "crc", "cron", "crypto", "csv_file", "cuid", "datagrid",
+    "db", "decimal", "devices", "devicetree", "diff", "disk", "docopt", "dotenv", "dsp", "editing",
     "elf", "encoding", "env", "error_context", "fat", "firmware", "forms", "fs", "fs_stream",
-    "geo", "glob", "graph", "grid", "history", "html", "http_client", "http_stream", "ids",
-    "initrd", "io", "iter", "json", "json_records", "layout", "log", "math", "matrix", "modbus",
-    "mqtt", "multipart", "music", "mysql", "navigation", "net", "neural", "numeric", "object_id",
-    "option", "packed", "parallel", "parquet", "pcm", "pe", "physics", "plot", "postgres",
-    "random", "random_native", "ranges", "regex", "resample", "result", "safetensors", "sensors",
-    "seq", "source", "sse", "stats", "stats_table", "streams", "strokes", "syntax_tree", "task",
-    "tensor", "terminal", "test", "time", "tokenizer", "toml", "tracing", "transformer", "tween",
-    "uefi", "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire",
+    "fuzzy", "geo", "glob", "graph", "grid", "history", "html", "http_client", "http_stream",
+    "humanize", "ids", "initrd", "io", "iter", "json", "json_records", "layout", "log", "math",
+    "matrix", "modbus", "mqtt", "multiboot", "multipart", "music", "mysql", "navigation", "net",
+    "neural", "numeric", "object_id", "option", "packed", "packet", "parallel", "parquet", "pcm",
+    "pe", "physics", "plot", "postgres", "psf", "random", "random_native", "ranges", "regex",
+    "resample", "result", "safetensors", "semver", "sensors", "seq", "sketch", "source", "sse",
+    "stats", "stats_table", "streams", "strokes", "syntax_tree", "tar", "task", "tensor",
+    "terminal", "test", "time", "tokenizer", "toml", "tracing", "transformer", "tween", "uefi",
+    "ui", "unicode", "url", "uuid", "uuid_native", "vision", "webapp", "wire",
 )
 
 
@@ -107,7 +109,7 @@ def source_emitter(seed, generated, env):
 
 def manifest_sources():
     return [core_source(name) for name in (
-        "toml", "calendar", "toml_scalars", "toml_input", "toml_document", "toml_edit",
+        "toml", "civil_calendar", "toml_scalars", "toml_input", "toml_document", "toml_edit",
     )] + [ROOT / "tools/rust-import/dependency.rv"]
 
 
@@ -177,7 +179,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
         embedded = ROOT / "bootstrap/lantern" / (name + ".rs")
         if embedded.read_bytes() != (generated / ("host_" + name + ".rs")).read_bytes():
             raise RuntimeError(f"stale engine seed {embedded.name}, see bootstrap/lantern/README.md")
-    calendar = [ROOT / "core/time/calendar.rv", ROOT / "core/time/utc.rv"]
+    calendar = [ROOT / "core/time/civil_calendar.rv", ROOT / "core/time/utc.rv"]
     translate("file_time", sdk_packages.FILE_TIME_SOURCES, "emit-sync")
     translate("directory_batch", sdk_packages.DIRECTORY_SOURCES, "emit-sync")
     for name in ("host_counters", "pressure_scope"):
@@ -202,7 +204,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
         if name == "json":
             sources.extend(core_source(part) for part in ("record_values", "record_adapter", "json_encode"))
         if name == "toml":
-            sources.append(ROOT / "core/time/calendar.rv")
+            sources.append(ROOT / "core/time/civil_calendar.rv")
             sources.extend(ROOT / f"core/toml/toml_{part}.rv" for part in ("scalars", "input", "document", "edit", "tables"))
             sources.extend(core_source(part) for part in (
                 "record_values", "toml_value", "toml_codec", "record_adapter", "toml_records",
@@ -282,7 +284,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             sources.append(ROOT / "core/physics/physics_contacts.rv")
             sources.append(ROOT / "core/physics/physics_solver.rv")
         if name == "http_stream":
-            sources.append(ROOT / "core/time/calendar.rv")
+            sources.append(ROOT / "core/time/civil_calendar.rv")
             sources.append(ROOT / "core/time/utc.rv")
             sources.append(ROOT / "core/http/http_date.rv")
             sources.append(ROOT / "core/http/http_content.rv")
@@ -293,7 +295,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
                            ("parquet_layout", "parquet_ipc", "parquet_plain", "parquet_footer",
                             "parquet_compact", "parquet_hint", "parquet_types",
                             "parquet_schema", "parquet_catalog",
-                            "calendar", "utc", "parquet_temporal",
+                            "civil_calendar", "utc", "parquet_temporal",
                             "parquet_decode", "parquet_levels", "parquet_pages",
                             "parquet_values", "parquet_rows", "parquet_project",
                             "parquet_storage"))
@@ -417,7 +419,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api", "auth")
     translate("digests", [core_source(name) for name in digests], "emit-sync")
     translate("http_policy", [core_source(name) for name in
-                              ("calendar", "http_link", "http_request", "http_date", "http_retry")], "emit-sync")
+                              ("civil_calendar", "http_link", "http_request", "http_date", "http_retry")], "emit-sync")
     colors = ("color", "color_spaces", "color_gradient", "color_distance", "color_names", "color_terminal", "color_parse", "color_format", "random_draw", "color_palette")
     translate("color", [core_source(name) for name in colors], "emit-sync")
     translate("color_host", [ROOT / "stdlib/modules/color/adapter.rv"], "project", "lower")

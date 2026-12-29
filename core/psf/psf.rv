@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// PC Screen Fonts, the bitmap console fonts read by the Linux console and
+// kbd's setfont. PSF1 has a 4-byte header, 8-pixel-wide glyphs and an
+// optional table of little-endian UCS-2 values. PSF2 has a 32-byte
+// little-endian header and an optional UTF-8 table. In both tables each
+// glyph lists single characters, then sequences that each start with a
+// marker (0xfffe or 0xfe), and ends with a terminator (0xffff or 0xff).
+// Rows are padded to whole bytes and the leftmost pixel is the high bit.
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+use std text;
+
+const WIDTH_LIMIT = 64;
+const HEIGHT_LIMIT = 256;
+const GLYPH_LIMIT = 65536;
+
+eq struct Font(private int version, private int width, private int height, private int count,
+    private bytes glyphs, private list<list<text>> table, private map<text, int> index);
+
+fn _le(bytes data, int at, int width) -> int {
+    let mut value = 0;
+    for i in 0..width { value |= data[at + i] << (8 * i); }
+    value
+}
+
+fn _row_bytes(int width) -> int { (width + 7) / 8 }
+
+fn _check_shape(int width, int height, int count) -> result<unit> {
+    if width < 1 || width > WIDTH_LIMIT { return err(f"glyph width must be from 1 through {WIDTH_LIMIT}"); }
+    if height < 1 || height > HEIGHT_LIMIT { return err(f"glyph height must be from 1 through {HEIGHT_LIMIT}"); }
+    if count < 1 || count > GLYPH_LIMIT { return err(f"glyph count must be from 1 through {GLYPH_LIMIT}"); }
+    ok(())
+}
+
+// Single characters come before sequences in each table entry, and the
+// first glyph that lists a character wins a lookup.
+fn _build(int version, int width, int height, int count, bytes glyphs, list<list<text>> raw) -> Font {
+    let mut table = list<list<text>>();
+    let mut index = map<text, int>();
+    let mut g = 0;
+    for entry in raw {
+        let mut singles = list<text>();
+        let mut sequences = list<text>();
+        for value in entry {
+            if _sequence(value) { push(sequences, value); } else { push(singles, value); }
+        }
+        for value in sequences { push(singles, value); }
+        for value in singles {
+            if !map_contains(index, value) { put(index, value, g); }
+        }
+        push(table, singles);
+        g += 1;
+    }
+    Font(version, width, height, count, glyphs, table, index)
+}
+
+fn _scalars(list<int> values, text what) -> result<text> {
+    let some(value) = text.from_codepoints(values) else { return err(f"{what} has an invalid character"); };
+    ok(value)
+}
+
+fn _psf1_table(bytes data, int at, int count) -> result<list<list<text>>> {
+    let size = buf.len(data);
+    let mut out = list<list<text>>();
+    let mut pos = at;
+    for _ in 0..count {
+        let mut entry = list<text>();
+        let mut sequence = list<int>();
+        let mut in_sequence = false;
+        loop {
+            if pos + 2 > size { return err("PSF1 Unicode table is truncated"); }
+            let value = _le(data, pos, 2);
+            pos += 2;
+            if value == 0xffff || value == 0xfffe {
+                if in_sequence {
+                    if list_len(sequence) == 0 { return err("empty PSF1 Unicode sequence"); }
+                    push(entry, _scalars(sequence, "PSF1 Unicode table")?);
+                    sequence = list<int>();
+                }
+                if value == 0xffff { break; }
+                in_sequence = true;
+            } else if in_sequence {
+                push(sequence, value);
+            } else {
+                push(entry, _scalars([value], "PSF1 Unicode table")?);
+            }
+        }
+        push(out, entry);
+    }
+    ok(out)
+}
+
+fn _utf8(bytes data, int start, int stop) -> result<text> {
+    let ok(value) = encoding.text(data[start..stop]) else { return err("PSF2 Unicode table is not UTF-8"); };
+    ok(value)
+}
+
+fn _psf2_table(bytes data, int at, int count) -> result<list<list<text>>> {
+    let size = buf.len(data);
+    let mut out = list<list<text>>();
+    let mut pos = at;
+    for _ in 0..count {
+        let mut entry = list<text>();
+        let mut start = pos;
+        let mut in_sequence = false;
+        loop {
+            if pos >= size { return err("PSF2 Unicode table is truncated"); }
+            let value = data[pos];
+            if value == 0xff || value == 0xfe {
+                let part = _utf8(data, start, pos)?;
+                if in_sequence {
+                    if part == "" { return err("empty PSF2 Unicode sequence"); }
+                    push(entry, part);
+                } else {
+                    for c in text.codepoints(part) { push(entry, _scalars([c], "PSF2 Unicode table")?); }
+                }
+                pos += 1;
+                start = pos;
+                if value == 0xff { break; }
+                in_sequence = true;
+            } else {
+                pos += 1;
+            }
+        }
+        push(out, entry);
+    }
+    ok(out)
+}
+
+// Bytes after the glyphs, or after the Unicode table when there is one,
+// are ignored.
+fn parse(bytes data) -> result<Font> {
+    let size = buf.len(data);
+    if size >= 4 && data[0] == 0x36 && data[1] == 0x04 {
+        let mode = data[2];
+        let height = data[3];
+        if mode > 7 { return err("unknown PSF1 mode bits"); }
+        let count = if (mode & 1) != 0 { 512 } else { 256 };
+        _check_shape(8, height, count)?;
+        let end = 4 + count * height;
+        if end > size { return err("PSF1 glyph data is truncated"); }
+        let mut table = list<list<text>>();
+        if (mode & 6) != 0 { table = _psf1_table(data, end, count)?; }
+        return ok(_build(1, 8, height, count, data[4..end], table));
+    }
+    if size >= 4 && data[0] == 0x72 && data[1] == 0xb5 && data[2] == 0x4a && data[3] == 0x86 {
+        if size < 32 { return err("PSF2 header is truncated"); }
+        let version = _le(data, 4, 4);
+        let header = _le(data, 8, 4);
+        let flags = _le(data, 12, 4);
+        let count = _le(data, 16, 4);
+        let stride = _le(data, 20, 4);
+        let height = _le(data, 24, 4);
+        let width = _le(data, 28, 4);
+        if version != 0 { return err("unsupported PSF2 version"); }
+        if flags > 1 { return err("unknown PSF2 flags"); }
+        if header < 32 || header > size { return err("invalid PSF2 header size"); }
+        _check_shape(width, height, count)?;
+        if stride != height * _row_bytes(width) { return err("PSF2 glyph size does not match its width and height"); }
+        if count * stride > size - header { return err("PSF2 glyph data is truncated"); }
+        let end = header + count * stride;
+        let mut table = list<list<text>>();
+        if flags == 1 { table = _psf2_table(data, end, count)?; }
+        return ok(_build(2, width, height, count, data[header..end], table));
+    }
+    err("not a PSF1 or PSF2 font")
+}
+
+fn make(int width, int height, list<bytes> glyphs, list<list<text>> unicode) -> result<Font> {
+    let count = list_len(glyphs);
+    _check_shape(width, height, count)?;
+    let stride = height * _row_bytes(width);
+    if list_len(unicode) != 0 && list_len(unicode) != count {
+        return err("the Unicode table must be empty or have one entry per glyph");
+    }
+    for entry in unicode {
+        for value in entry {
+            if value == "" { return err("empty Unicode entry"); }
+        }
+    }
+    let mut w = b.writer(count * stride)?;
+    for glyph in glyphs {
+        if buf.len(glyph) != stride { return err(f"each glyph must be {stride} bytes"); }
+        w = b.append(w, glyph)?;
+    }
+    ok(_build(2, width, height, count, b.finish(w), unicode))
+}
+
+fn version(Font font) -> int { font.version }
+
+fn width(Font font) -> int { font.width }
+
+fn height(Font font) -> int { font.height }
+
+fn glyph_count(Font font) -> int { font.count }
+
+fn has_unicode(Font font) -> bool { list_len(font.table) != 0 }
+
+fn glyph(Font font, int index) -> option<bytes> {
+    if index >= font.count { return none(); }
+    let stride = font.height * _row_bytes(font.width);
+    some(font.glyphs[index * stride..(index + 1) * stride])
+}
+
+// Bit width - 1 - x holds pixel x, so (row >> (width - 1 - x)) & 1 tests it.
+fn row(Font font, int index, int y) -> option<int> {
+    if index >= font.count || y >= font.height { return none(); }
+    let span = _row_bytes(font.width);
+    let at = (index * font.height + y) * span;
+    let mut value = 0;
+    for i in 0..span { value = (value << 8) | font.glyphs[at + i]; }
+    some(value >> (span * 8 - font.width))
+}
+
+fn pixel(Font font, int index, int x, int y) -> bool {
+    if x >= font.width { return false; }
+    let some(bits) = row(font, index, y) else { return false; };
+    ((bits >> (font.width - 1 - x)) & 1) == 1
+}
+
+fn unicode(Font font, int index) -> list<text> {
+    if index >= list_len(font.table) { return list<text>(); }
+    font.table[index]
+}
+
+// Without a Unicode table, glyph n is code point n, as in the Linux console.
+fn lookup(Font font, text value) -> option<int> {
+    if list_len(font.table) != 0 { return map_get(font.index, value); }
+    let points = text.codepoints(value);
+    if list_len(points) == 1 && points[0] < font.count { return some(points[0]); }
+    none()
+}
+
+fn _fallback(Font font) -> int {
+    for value in ["\u{fffd}", "?"] {
+        if let some(g) = lookup(font, value) { return g; }
+    }
+    0
+}
+
+fn render(Font font, text value, text ink, text blank) -> list<text> {
+    let missing = _fallback(font);
+    let mut picks = list<int>();
+    for c in text.codepoints(value) {
+        let some(one) = text.from_codepoint(c) else { continue; };
+        push(picks, option_unwrap_or(lookup(font, one), missing));
+    }
+    let mut lines = list<text>();
+    for y in 0..font.height {
+        let mut parts = list<text>();
+        for g in picks {
+            let bits = option_unwrap_or(row(font, g, y), 0);
+            for x in 0..font.width {
+                push(parts, if ((bits >> (font.width - 1 - x)) & 1) == 1 { ink } else { blank });
+            }
+        }
+        push(lines, text_join(parts, ""));
+    }
+    lines
+}
+
+fn _sequence(text value) -> bool { list_len(text.codepoints(value)) > 1 }
+
+fn encode(Font font) -> result<bytes> {
+    let mut size = 32 + buf.len(font.glyphs);
+    for entry in font.table {
+        size += 1;
+        for value in entry { size += buf.len(encoding.bytes(value)) + (if _sequence(value) { 1 } else { 0 }); }
+    }
+    let mut w = b.writer(size)?;
+    for value in [0x864ab572, 0, 32, if has_unicode(font) { 1 } else { 0 }, font.count,
+                  font.height * _row_bytes(font.width), font.height, font.width] {
+        w = b.write_uint(w, value, 4, true)?;
+    }
+    w = b.append(w, font.glyphs)?;
+    for entry in font.table {
+        for value in entry {
+            if _sequence(value) { w = b.write_uint(w, 0xfe, 1, true)?; }
+            let raw = encoding.bytes(value);
+            w = b.append(w, raw)?;
+        }
+        w = b.write_uint(w, 0xff, 1, true)?;
+    }
+    ok(b.finish(w))
+}
+
+fn encode_psf1(Font font) -> result<bytes> {
+    if font.width != 8 { return err("PSF1 glyphs are 8 pixels wide"); }
+    if font.count != 256 && font.count != 512 { return err("PSF1 fonts have 256 or 512 glyphs"); }
+    let mut sequences = false;
+    let mut size = 4 + buf.len(font.glyphs);
+    for entry in font.table {
+        size += 2;
+        for value in entry {
+            let points = text.codepoints(value);
+            for c in points {
+                if c > 0xfffd { return err("PSF1 Unicode tables hold only characters up to U+FFFD"); }
+            }
+            size += 2 * list_len(points);
+            if list_len(points) > 1 { sequences = true; size += 2; }
+        }
+    }
+    // A sequence table includes single characters. PSF1_MAXMODE is 5.
+    let table = if sequences { 4 } else if has_unicode(font) { 2 } else { 0 };
+    let mode = (if font.count == 512 { 1 } else { 0 }) | table;
+    let mut w = b.writer(size)?;
+    for value in [0x36, 0x04, mode, font.height] { w = b.write_uint(w, value, 1, true)?; }
+    w = b.append(w, font.glyphs)?;
+    for entry in font.table {
+        for value in entry {
+            let points = text.codepoints(value);
+            if list_len(points) > 1 { w = b.write_uint(w, 0xfffe, 2, true)?; }
+            for c in points { w = b.write_uint(w, c, 2, true)?; }
+        }
+        w = b.write_uint(w, 0xffff, 2, true)?;
+    }
+    ok(b.finish(w))
+}

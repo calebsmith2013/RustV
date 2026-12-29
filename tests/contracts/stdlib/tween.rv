@@ -131,3 +131,62 @@ fn test_tween_frames_and_steps() -> result<unit> {
         ok(())
     })
 }
+
+fn test_tween_curve_families() -> result<unit> {
+    test.equal(tw.ease_in_out(0.5), 0.5);
+    test.equal(tw.ease_in_out(0.25), 0.0625);
+    test.close(tw.sine_in(0.5), 0.29289322, 0.0000001);
+    test.close(tw.sine_out(0.5), 0.70710677, 0.0000001);
+    test.equal(tw.sine_in_out(0.5), 0.5);
+    test.equal(tw.expo_in(0.5), 0.03125);
+    test.equal(tw.expo_out(0.5), 0.96875);
+    test.equal(tw.expo_in_out(0.25), 0.015625);
+    test.close(tw.circ_out(0.5), 0.8660254, 0.0000001);
+    test.close(tw.circ_in(0.5), 0.13397460, 0.0000001);
+    test.close(tw.circ_in_out(0.25), 0.0669873, 0.0000001);
+    test.close(tw.back_in(0.4), -0.08, 0.0000001);
+    test.close(tw.back_in_out(0.25), -0.08046875, 0.0000001);
+    test.close(tw.elastic_out(0.5), 1.015625, 0.000001);
+    test.close(tw.elastic_in(0.5), -0.015625, 0.000001);
+    test.close(tw.elastic_in_out(0.25), 0.011969444, 0.000001);
+    test.equal(tw.bounce_in(0.5), 1.0 - tw.bounce_out(0.5));
+    test.equal(math.bits(tw.back_in(0.0)), 0);
+    let ends = [tw.ease_in_out(-1.0), tw.sine_in(-1.0), tw.sine_out(-1.0), tw.sine_in_out(-1.0), tw.expo_in(-1.0),
+                tw.expo_out(-1.0), tw.expo_in_out(-1.0), tw.circ_in(-1.0), tw.circ_out(-1.0),
+                tw.circ_in_out(-1.0), tw.back_in(-1.0), tw.back_in_out(-1.0), tw.bounce_in(-1.0),
+                tw.elastic_in(-1.0), tw.elastic_out(-1.0), tw.elastic_in_out(-1.0)];
+    test.equal(ends, [for _ in 0..16 { 0.0 }]);
+    let tops = [tw.ease_in_out(2.0), tw.sine_in(2.0), tw.sine_out(2.0), tw.sine_in_out(2.0), tw.expo_in(2.0),
+                tw.expo_out(2.0), tw.expo_in_out(2.0), tw.circ_in(2.0), tw.circ_out(2.0),
+                tw.circ_in_out(2.0), tw.back_in(2.0), tw.back_in_out(2.0), tw.bounce_in(2.0),
+                tw.elastic_in(2.0), tw.elastic_out(2.0), tw.elastic_in_out(2.0)];
+    test.equal(tops, [for _ in 0..16 { 1.0 }]);
+    trials(|n| {
+        let u = math.from_int(n & 65535) / 65535.0;
+        let v = math.from_int((n & 65535) + 1) / 65535.0;
+        let w = 1.0 - u;
+        // Out curves mirror in curves, and in-out curves are point symmetric.
+        test.close(tw.sine_out(u), 1.0 - tw.sine_in(w), 0.000001);
+        test.close(tw.expo_out(u), 1.0 - tw.expo_in(w), 0.000001);
+        test.close(tw.expo_in_out(u) + tw.expo_in_out(w), 1.0, 0.000001);
+        test.close(tw.circ_out(u), 1.0 - tw.circ_in(w), 0.000001);
+        test.close(tw.circ_in_out(u) + tw.circ_in_out(w), 1.0, 0.000001);
+        test.close(tw.back_in(u), 1.0 - tw.back_out(w), 0.000001);
+        test.close(tw.back_in_out(u) + tw.back_in_out(w), 1.0, 0.000001);
+        test.close(tw.bounce_in(u), 1.0 - tw.bounce_out(w), 0.000001);
+        test.close(tw.elastic_in(u), 1.0 - tw.elastic_out(w), 0.000001);
+        test.close(tw.elastic_in_out(u) + tw.elastic_in_out(w), 1.0, 0.000001);
+        test.close(tw.sine_in_out(u) + tw.sine_in_out(w), 1.0, 0.000001);
+        test.close(tw.ease_in_out(u) + tw.ease_in_out(w), 1.0, 0.000001);
+        // Monotone curves never step back between neighbouring samples.
+        test.expect(tw.ease_in_out(u) <= tw.ease_in_out(v), "ease_in_out decreased");
+        test.expect(tw.sine_in(u) <= tw.sine_in(v) && tw.sine_in_out(u) <= tw.sine_in_out(v), "sine decreased");
+        test.expect(tw.expo_in(u) <= tw.expo_in(v) && tw.expo_in_out(u) <= tw.expo_in_out(v) &&
+                    tw.circ_in(u) <= tw.circ_in(v) && tw.circ_in_out(u) <= tw.circ_in_out(v),
+                    "expo or circ decreased");
+        let envelope = math.narrow(math.pow64(2f64, -10f64 * math.widen(u)));
+        test.expect(math.abs(tw.elastic_out(u) - 1.0) <= envelope + 0.000001, "elastic left its envelope");
+        test.expect(tw.back_in(u) >= -0.0800001 && tw.back_in(u) <= 1.0, "back_in range");
+        ok(())
+    })
+}

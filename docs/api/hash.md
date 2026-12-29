@@ -1,6 +1,6 @@
 # Compute BLAKE3 hashes and file checksums
 
-A BLAKE3 state is an immutable snapshot. Bind the returned state after every update. Branch from a shared prefix to hash related inputs, or hash a reader or a stable file. See the [checksum CLI](../cli.md#hash-a-stream). For formats that specify CRC-32 or Adler-32, [check a stream in chunks](#check-a-compressed-stream).
+A BLAKE3 state is an immutable snapshot. Bind the returned state after every update. Branch from a shared prefix to hash related inputs, or hash a reader or a stable file. See the [checksum CLI](../cli.md#hash-a-stream). For formats that specify CRC-32 or Adler-32, [check a stream in chunks](#check-a-compressed-stream). Use [`std crc`](crc.md) for other CRC widths and parameters.
 
 In-memory operations work on native targets, compiled WebAssembly and the playground. Readers, file access and worker pools require a native target.
 

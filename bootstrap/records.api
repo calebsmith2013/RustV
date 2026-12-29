@@ -22,6 +22,7 @@ record	autodiff.Gates	text weight_ih	text weight_hh	text bias_ih	text bias_hh
 record	autodiff.Gradients
 record	autodiff.Graph
 record	autodiff.Trace
+record	bigdecimal.Decimal
 record	binary.Decoder	int width	int limit	fn(binary.Reader) -> result<binary.Read<T>, binary.Error> load	binary.Pending pending	list<T> items
 record	binary.Error	int offset	text code
 record	binary.Layout	int width	fn(binary.Reader) -> result<binary.Read<T>, binary.Error> load	fn(T) -> result<bytes, binary.Error> store
@@ -37,6 +38,9 @@ record	bytes.Chunks
 record	bytes.Lines
 record	bytes.SplitPair	bytes first	bytes second
 record	bytes.Windows
+record	calendar.Date
+record	cbor.Entry	cbor.Value key	cbor.Value value
+record	cbor.Value
 record	cli.Argument
 record	cli.Command
 record	cli.Diagnostic	text message	int status	bool stderr
@@ -58,6 +62,9 @@ record	color.Iteration	int index	f64 temperature	f64 mean	f64 minimum	int first	
 record	color.Named	text name	color.Value value
 record	color.Palette	list<color.Value> colors	f64 minimum	list<color.Iteration> history
 record	color.Value
+record	crc.Model
+record	crc.Params	int width	int poly	int init	bool reflect_in	bool reflect_out	int xorout
+record	cron.Schedule
 record	crypto.Sealed	bytes nonce	bytes data
 record	crypto.SigningKey
 record	csv.Dialect	int delimiter	bool headers	bool flexible	int quote	bool quoting	bool double_quote	option<int> escape	text quote_style	option<int> record_end	bool crlf
@@ -90,6 +97,14 @@ record	devices.Press	devices.Button button	bool down	bool pressed	bool released	
 record	devices.Rotation	devices.Encoder encoder	devices.Turn turn	bool missed
 record	devices.Summary	int count	int minimum	int maximum	int mean	int median
 record	devices.Timer
+record	devicetree.Entry	text path	list<devicetree.Property> properties
+record	devicetree.Header	int version	int last_compatible	int boot_cpu	int size
+record	devicetree.Property	text name	bytes value
+record	devicetree.Region	int address	int size
+record	devicetree.Tree
+record	diff.Chunk	text tag	int base_start	int base_end	int ours_start	int ours_end	int theirs_start	int theirs_end
+record	diff.Edit	text tag	int old_start	int old_end	int new_start	int new_end
+record	diff.Merge	text merged	int conflicts
 record	directory_reader.Batch	list<directory_reader.Entry> entries	int skipped	bool finished
 record	directory_reader.Entry	path path	text kind	int size	option<int> age_seconds
 record	directory_reader.Paths	list<path> paths	int skipped	bool finished
@@ -150,6 +165,7 @@ record	fs.DirectoryEntry	path path	text kind
 record	fs.FileStamp	int size
 record	fs.ScopedFileInfo	int size	text stamp	int change_stamp
 record	fs.TempDir	path path
+record	fuzzy.Match	int index	i64 score	list<int> positions
 record	geo.Bounds	f64 south	f64 west	f64 north	f64 east
 record	geo.Pixel	f64 x	f64 y
 record	geo.Point	f64 lat	f64 lon
@@ -310,6 +326,14 @@ record	mqtt.Packet	mqtt.Kind kind	int id	bool duplicate	bool session_present	opt
 record	mqtt.Step	mqtt.Client client	list<bytes> writes	list<mqtt.Message> deliveries	int issued	int completed
 record	mssql.Client
 record	mssql.Page	list<json.Value> items	option<text> after
+record	multiboot.BasicMemory	int lower	int upper
+record	multiboot.Framebuffer	int address	int pitch	int width	int height	int bpp	int kind	list<int> channels	list<int> palette
+record	multiboot.Header	int offset	int architecture	list<multiboot.HeaderTag> tags
+record	multiboot.HeaderTag	int kind	bool optional	bytes body
+record	multiboot.Info
+record	multiboot.Module	int start	int end	text command
+record	multiboot.Region	int address	int size	int kind
+record	multiboot.Tag	int kind	bytes body
 record	multipart.Batch	multipart.Decoder next	list<multipart.Piece> pieces
 record	multipart.Decoder
 record	multipart.Message	text content_type	bytes body
@@ -435,6 +459,16 @@ record	numeric.Integral	f64 value	f64 error	int evaluations
 record	numeric.Polynomial	list<f64> coefficients
 record	packed.Field	text name	int offset	int first	int width	bool little	bool signed	int count	bool repeated
 record	packed.Layout
+record	packet.Arp	int operation	bytes sender_mac	bytes sender_ip	bytes target_mac	bytes target_ip
+record	packet.Capture	int link_type	int snap_length	bool nanoseconds	list<packet.Record> records
+record	packet.Ethernet	bytes destination	bytes source	option<int> vlan	int ethertype	bytes payload
+record	packet.Icmp	int kind	int code	int rest	bytes payload
+record	packet.Ipv4	int dscp	int ecn	int identification	bool dont_fragment	bool more_fragments	int fragment_offset	int ttl	int protocol	bytes source	bytes destination	bytes options	bytes payload
+record	packet.Ipv6	int traffic_class	int flow_label	int next_header	int hop_limit	bytes source	bytes destination	bytes payload
+record	packet.Record	int seconds	int fraction	int original_length	bytes data
+record	packet.Tcp	int source_port	int destination_port	int sequence	int acknowledgment	int flags	int window	int urgent	bytes options	bytes payload
+record	packet.TcpOption	int kind	bytes data
+record	packet.Udp	int source_port	int destination_port	bytes payload
 record	parquet.Column	text name	text data_type	bool nullable
 record	parquet.Field
 record	parquet.FileInfo	int rows	list<parquet.Column> columns	list<parquet.RowGroup> groups
@@ -463,6 +497,7 @@ record	plot.Window	int total	int first	int end	int count
 record	pressure_metrics.Group	bool non_root	pressure_metrics.Pressure pressure	option<text> memory_current	option<text> memory_max	option<text> cpu_max	option<text> cpu_stat
 record	pressure_metrics.Pressure	option<text> cpu	option<text> memory	option<text> io
 record	process.CapturedOutput	bool success	text stdout	text stderr
+record	psf.Font
 record	qr.Code
 record	ranges.Band	int start	int end	int count
 record	ranges.Index	list<ranges.Span> spans	list<int> offsets
@@ -485,6 +520,9 @@ record	sdl.Rect	f32 x	f32 y	int width	int height
 record	sdl.Roll	int state	int value
 record	sdl.Vertex	f32 x	f32 y	f32 u	f32 v	int rgba
 record	sdl.Wave	sdl.AudioSpec spec	int frames	text encoding	int bits	bytes samples
+record	semver.Comparator	text op	semver.Version version
+record	semver.Requirement
+record	semver.Version	int major	int minor	int patch	list<text> pre	list<text> build
 record	sensors.Calibration
 record	sensors.Climate	f64 celsius	f64 humidity
 record	sensors.Environment	f64 celsius	option<f64> pascals	option<f64> humidity
@@ -495,6 +533,9 @@ record	sensors.SamplePair	int sequence	int millis	int a	int b	int micros	int int
 record	sensors.TraceBatch	sensors.TraceReader next	list<sensors.Observation> readings	int invalid	int oversized	int corrupt	int duplicates
 record	sensors.TraceReader
 record	seq.Partition	list<T> matched	list<T> rest
+record	sketch.Bloom
+record	sketch.CountMin
+record	sketch.HyperLogLog
 record	source.Change	int start	int end	text replacement
 record	source.Section	int first	int end
 record	source.Token	source.Kind kind	text word	int start	int end	int line	int column
@@ -526,6 +567,9 @@ record	strokes.Point	f64 x	f64 y	f64 pressure	int tick
 record	strokes.Stroke
 record	syntax.Node	int index	int after	int start_line	int end_line	text kind	option<text> field
 record	syntax.Tree
+record	tar.Archive
+record	tar.Entry	text name	text kind	int mode	int uid	int gid	int size	int modified	text link	text user	text group	int major	int minor
+record	tar.Member	tar.Entry entry	bytes data
 record	task.Channel	task.Sender<T> sender	task.Receiver<T> receiver
 record	task.Choice	option<T> left	option<U> right	bool cancelled	bool timed_out	bool closed
 record	task.ReadSlot	int revision	option<T> value

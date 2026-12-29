@@ -80,6 +80,50 @@ Read a static or dynamic symbol table and follow its link to the string table. T
 
 Decode REL or RELA entries after checking their symbol indices and section references. An implicit addend is `none()`. Tables of symbols or relocations can have up to 262,144 entries each.
 
+## Name addresses in a crash report
+
+Turn an instruction pointer from a fault handler or a backtrace into `function+offset/size`, the format Linux uses for kernel stack traces. `symbol_map` reads the static symbol table, or the dynamic one when the file is stripped, keeps defined functions, objects and untyped labels, and sorts them by address. In an executable the values are virtual addresses; in a relocatable object they are offsets within their section.
+
+```rustv playground
+use std elf;
+
+fn main() -> result<unit> {
+    let code = elf.Part(".text", 6, 16, hex"5589e5c9c3cccccccccccccccccccccc31c0c3f4ebfd", 0);
+    let file = elf.relocatable64(62, true, [code], [
+        elf.Symbol("idle", 0, 0, 0, 1, 0x13, 0),
+        elf.Symbol("kmain", 1, 2, 0, 1, 0, 5),
+        elf.Symbol("reset", 1, 2, 0, 1, 0x10, 3),
+    ], list<elf.Relocation>())?;
+    let map = elf.symbol_map(elf.parse(file)?)?;
+    for address in [0x3, 0x8, 0x12, 0x14] { print(elf.describe(map, address)); }
+    if let some(found) = elf.symbolize(map, 0x11) {
+        let (symbol, offset) = found;
+        print(f"{symbol.name} at offset {offset}");
+    }
+    ok(())
+}
+```
+
+```text
+kmain+0x3/0x5
+0x8
+reset+0x2/0x3
+idle+0x1
+reset at offset 1
+```
+
+### `elf.symbol_map`
+
+`symbol_map(elf.Object obj) -> result<list<elf.Symbol>>` returns named functions, objects and untyped symbols defined in a section, sorted by value. At one value, global symbols come before weak ones and weak before local ones. It skips undefined, absolute, common, section, file and thread-local symbols, plus `$x`-style mapping symbols and `.L` local labels. A file without a symbol table gives an empty list.
+
+### `elf.symbolize`
+
+`symbolize(list<elf.Symbol> map, int address) -> option<(elf.Symbol, int)>` finds the closest symbol at or below `address` in a map from `symbol_map` and returns it with the offset. A symbol with a size covers only its own bytes, so addresses in padding after a function return `none()`. A symbol without a size, such as an assembly label, extends to the next symbol.
+
+### `elf.describe`
+
+`describe(list<elf.Symbol> map, int address) -> text` formats the result of `symbolize` as `name+0xoffset/0xsize`, or `name+0xoffset` for a symbol without a size. Addresses without a symbol print as hexadecimal.
+
 ## Plan a static image
 
 Give a page-aligned virtual address to each segment. Here the program has three code bytes and a data page that begins with a two-byte tag. The remaining bytes cost space in memory only.

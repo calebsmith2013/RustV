@@ -1,6 +1,6 @@
 # Write compressed tar archives
 
-Build a deterministic tar stream with Zstandard compression. Choose a destination on disk, add members in a stable order, then publish the finished file. RustV compresses the stream in blocks of up to 128 KiB without a dictionary. Compare the unpacked records when checking exports across SDK versions. The compressed bytes and file size can change. See [repository datasets](../standard.md#git-archives-and-repository-datasets) for a larger export workflow.
+Build a deterministic tar stream with Zstandard compression. Choose a destination on disk, add members in a stable order, then publish the finished file. RustV compresses the stream in blocks of up to 128 KiB without a dictionary. Compare the unpacked records when checking exports across SDK versions. The compressed bytes and file size can change. See [repository datasets](../standard.md#git-archives-and-repository-datasets) for a larger export workflow. To read a tar archive or build one in memory, use [`std tar`](tar.md).
 
 ## Publish an archive with a file and a link
 

@@ -8,8 +8,10 @@ Find a module by task. Each guide contains examples and a reference for its publ
 | --- | --- | --- |
 | [`algorithms`](algorithms.md) | Search, sort and enumerate choices | [core/algorithms](../../core/algorithms/README.md) |
 | [`autodiff`](autodiff.md) | Differentiate a tensor computation | [core/autodiff](../../core/autodiff/README.md) |
+| [`calendar`](calendar.md) | Work with Gregorian dates | [core/calendar](../../core/calendar/README.md) |
 | [`collections`](collections.md) | Work with maps, stacks and queues | [core/collections](../../core/collections/README.md) |
 | [`core`](core.md) | Use built-in values and collections | [bootstrap](../../bootstrap/README.md) |
+| [`cron`](cron.md) | Schedule recurring jobs | [core/cron](../../core/cron/README.md) |
 | [`error`](error.md) | Explain failures with error chains | [core/error](../../core/error/README.md) |
 | [`graph`](graph.md) | Search and order graphs | [core/graph](../../core/graph/README.md) |
 | [`grid`](grid.md) | Work with a rectangular grid | [core/grid](../../core/grid/README.md) |
@@ -41,24 +43,32 @@ Find a module by task. Each guide contains examples and a reference for its publ
 
 | Reference | Task | Source |
 | --- | --- | --- |
+| [`bigdecimal`](bigdecimal.md) | Calculate with exact decimal numbers | [core/bigdecimal](../../core/bigdecimal/README.md) |
 | [`binary`](binary.md) | Read and write binary records | [core/binary](../../core/binary/README.md) |
 | [`buffer`](buffer.md) | Assemble and patch byte buffers | [core/buffer](../../core/buffer/README.md) |
 | [`bytes`](bytes.md) | Inspect and slice binary data | [core/bytes](../../core/bytes/README.md) |
+| [`case`](case.md) | Convert identifier case | [core/case](../../core/case/README.md) |
+| [`cbor`](cbor.md) | Encode and decode CBOR | [core/cbor](../../core/cbor/README.md) |
 | [`compression`](compression.md) | Compress and expand byte buffers | [core/compression](../../core/compression/README.md) |
+| [`crc`](crc.md) | Check data with cyclic redundancy checks | [core/crc](../../core/crc/README.md) |
 | [`crypto`](crypto.md) | Authenticate data and verify signatures | [core/crypto](../../core/crypto/README.md) |
 | [`csv`](csv.md) | Read, write and index CSV records | [core/csv](../../core/csv/README.md) |
 | [`decimal`](decimal.md) | Calculate exact amounts | [core/decimal](../../core/decimal/README.md) |
+| [`diff`](diff.md) | Compare sequences and text and apply patches | [core/diff](../../core/diff/README.md) |
 | [`editing`](editing.md) | Edit a line of text | [core/editing](../../core/editing/README.md) |
 | [`encoding`](encoding.md) | Convert text, bytes and digests | [core/encoding](../../core/encoding/README.md) |
 | [`forms`](forms.md) | Validate and submit a form | [core/forms](../../core/forms/README.md) |
+| [`fuzzy`](fuzzy.md) | Measure text similarity and rank fuzzy matches | [core/fuzzy](../../core/fuzzy/README.md) |
 | [`gzip`](gzip.md) | Compress and expand gzip data | [stdlib/packages/gzip](../../stdlib/packages/gzip/README.md) |
 | [`hash`](hash.md) | Compute BLAKE3 hashes and file checksums | [core/hash](../../core/hash/README.md) |
 | [`html`](html.md) | Compose HTML pages and forms | [core/html](../../core/html/README.md) |
+| [`humanize`](humanize.md) | Format sizes, durations and counts for people | [core/humanize](../../core/humanize/README.md) |
 | [`ids`](ids.md) | Work with sortable and short identifiers | [core/ids](../../core/ids/README.md) |
 | [`json`](json.md) | Parse, query and serialize JSON | [core/json](../../core/json/README.md) |
 | [`packed`](packed.md) | Share packed records with a kernel | [core/packed](../../core/packed/README.md) |
 | [`parquet`](parquet.md) | Read and write typed Parquet files | [core/parquet](../../core/parquet/README.md) |
 | [`regex`](regex.md) | Find and replace patterns | [core/regex](../../core/regex/README.md) |
+| [`sketch`](sketch.md) | Summarize large streams | [core/sketch](../../core/sketch/README.md) |
 | [`source`](source.md) | Inspect and edit RustV source | [core/source](../../core/source/README.md) |
 | [`sqlite`](sqlite.md) | Read a SQLite snapshot | [stdlib/packages/sqlite](../../stdlib/packages/sqlite/README.md) |
 | [`sqlite_store`](sqlite_store.md) | Commit a batch of SQLite changes | [stdlib/packages/sqlite_store](../../stdlib/packages/sqlite_store/README.md) |
@@ -84,8 +94,10 @@ Find a module by task. Each guide contains examples and a reference for its publ
 | [`glob`](glob.md) | Match and discover paths | [core/glob](../../core/glob/README.md) |
 | [`io`](io.md) | Stream files, terminal input and local messages | [core/io](../../core/io/README.md) |
 | [`process`](process.md) | Run programs and communicate with children | [core/process](../../core/process/README.md) |
+| [`semver`](semver.md) | Compare versions and match requirements | [core/semver](../../core/semver/README.md) |
 | [`storage`](storage.md) | Save progress and preferences | [core/storage](../../core/storage/README.md) |
 | [`streams`](streams.md) | Compose byte readers and writers | [core/streams](../../core/streams/README.md) |
+| [`tar`](tar.md) | Read and write tar archives in memory | [core/tar](../../core/tar/README.md) |
 | [`temp_space`](temp_space.md) | Create temporary files and directories | [stdlib/packages/temp_space](../../stdlib/packages/temp_space/README.md) |
 | [`terminal`](terminal.md) | Adapt output to the terminal | [core/terminal](../../core/terminal/README.md) |
 
@@ -111,6 +123,7 @@ Find a module by task. Each guide contains examples and a reference for its publ
 | [`mqtt`](mqtt.md) | Exchange sensor messages with MQTT | [core/mqtt](../../core/mqtt/README.md) |
 | [`multipart`](multipart.md) | Upload files with multipart forms | [core/multipart](../../core/multipart/README.md) |
 | [`net`](net.md) | Connect with TCP, UDP and WebSockets | [core/net](../../core/net/README.md) |
+| [`packet`](packet.md) | Build and read network packets | [core/packet](../../core/packet/README.md) |
 | [`sse`](sse.md) | Read and write server-sent events | [core/sse](../../core/sse/README.md) |
 | [`url`](url.md) | Parse and resolve URLs | [core/url](../../core/url/README.md) |
 | [`webapp`](webapp.md) | Route requests and decode form data | [core/webapp](../../core/webapp/README.md) |
@@ -149,6 +162,7 @@ Find a module by task. Each guide contains examples and a reference for its publ
 | [`clock_metrics`](clock_metrics.md) | Read Linux clock synchronization | [stdlib/packages/clock_metrics](../../stdlib/packages/clock_metrics/README.md) |
 | [`desktop`](desktop.md) | Render and control a desktop form | [core/desktop](../../core/desktop/README.md) |
 | [`devices`](devices.md) | Sample switches, timers and sensors | [core/devices](../../core/devices/README.md) |
+| [`devicetree`](devicetree.md) | Read and build devicetree blobs | [core/devicetree](../../core/devicetree/README.md) |
 | [`directory_reader`](directory_reader.md) | Visit a directory in batches | [stdlib/packages/directory_reader](../../stdlib/packages/directory_reader/README.md) |
 | [`directory_tree`](directory_tree.md) | Traverse a directory tree | [stdlib/packages/directory_tree](../../stdlib/packages/directory_tree/README.md) |
 | [`disk`](disk.md) | Read and build partitioned disks | [core/disk](../../core/disk/README.md) |
@@ -159,9 +173,11 @@ Find a module by task. Each guide contains examples and a reference for its publ
 | [`firmware`](firmware.md) | Read and write device firmware | [core/firmware](../../core/firmware/README.md) |
 | [`host_metrics`](host_metrics.md) | Read memory and CPU counters | [stdlib/packages/host_metrics](../../stdlib/packages/host_metrics/README.md) |
 | [`initrd`](initrd.md) | Pack files for a kernel | [core/initrd](../../core/initrd/README.md) |
+| [`multiboot`](multiboot.md) | Read and build Multiboot2 boot information | [core/multiboot](../../core/multiboot/README.md) |
 | [`native`](native.md) | Borrow buffers and numeric arrays from a host | [core/native](../../core/native/README.md) |
 | [`pe`](pe.md) | Inspect PE files and build EFI applications | [core/pe](../../core/pe/README.md) |
 | [`pressure_metrics`](pressure_metrics.md) | Read Linux pressure and group limits | [stdlib/packages/pressure_metrics](../../stdlib/packages/pressure_metrics/README.md) |
+| [`psf`](psf.md) | Read, draw and write PC Screen Fonts | [core/psf](../../core/psf/README.md) |
 | [`sensors`](sensors.md) | Read environmental sensors and two-channel ADC recordings | [core/sensors](../../core/sensors/README.md) |
 | [`service`](service.md) | Manage a Linux user timer | [core/service](../../core/service/README.md) |
 | [`system`](system.md) | Use the clipboard and notifications | [core/system](../../core/system/README.md) |

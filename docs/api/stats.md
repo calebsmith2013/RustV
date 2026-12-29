@@ -180,6 +180,35 @@ Sort a nonempty finite sample, remove `floor(count * fraction)` observations fro
 
 Give each finite observation a finite, nonnegative weight. At least one weight must be positive. Relative weights work directly, so they need no conversion to percentages. Products and weights accumulate exactly before division. For example, the mean of `[1e308f64, -1e308f64, 3f64]` with three equal weights of `1e308f64` is one.
 
+## Average rates and ratios
+
+The arithmetic mean overstates growth that compounds and speeds measured over equal distances. The geometric mean averages factors that multiply together, and the harmonic mean averages rates over equal amounts of work.
+
+```rustv
+use std stats;
+
+fn main() -> result<unit> {
+    // Yearly growth of 10%, 50% and -20%.
+    let growth = stats.geometric_mean([1.1f64, 1.5f64, 0.8f64])?;
+    // The same distance driven at 40 km/h, then at 60 km/h.
+    let speed = stats.harmonic_mean([40f64, 60f64])?;
+    print(f"growth {growth:.4} per year, average speed {speed:.1} km/h");
+    ok(())
+}
+```
+
+```text
+growth 1.0970 per year, average speed 48.0 km/h
+```
+
+### `stats.geometric_mean`
+
+Return the nth root of the product of positive observations. The function averages logarithms, so the product never overflows. Very large or small results keep about 13 significant digits.
+
+### `stats.harmonic_mean`
+
+Return the count divided by the sum of reciprocals of positive observations. Reciprocals are scaled by the smallest observation, so subnormal values do not overflow.
+
 ## Describe a distribution
 
 Quantiles use probabilities between zero and one. Request several together to sort the observations once. Histogram cut points belong to the bin on their right.
@@ -224,6 +253,46 @@ Return one-based ranks in input order. Ties receive the average of the positions
 ### `stats.histogram`
 
 Count finite observations in `list_len(cuts) + 1` bins using strictly increasing finite cuts. With cuts at three and five the bins contain values below three, from three up to five, and at least five.
+
+## Describe the shape of a sample
+
+Skewness measures how lopsided a sample is and kurtosis how heavy its tails are. The mode lists the most common values. Entropy measures how evenly weight spreads across categories.
+
+```rustv
+use std stats;
+
+fn main() -> result<unit> {
+    let waits = [2f64, 4f64, 4f64, 4f64, 5f64, 5f64, 7f64, 9f64];
+    let common = stats.mode(waits)?;
+    let skew = stats.skewness(waits)?;
+    let tails = stats.kurtosis(waits)?;
+    let bits = stats.entropy([1f64, 1f64, 2f64])?;
+    print(f"mode {common[0]:.0} skewness {skew:.3} kurtosis {tails:.3}");
+    print(f"entropy {bits:.1} bits");
+    ok(())
+}
+```
+
+```text
+mode 4 skewness 0.818 kurtosis 0.941
+entropy 1.5 bits
+```
+
+### `stats.mode`
+
+Return every value that occurs most often, in ascending order. Values compare exactly, so `0.1 + 0.2` and `0.3` count separately. The sample must be finite and nonempty.
+
+### `stats.skewness`
+
+Return the adjusted Fisher–Pearson sample skewness that spreadsheet `SKEW` and pandas report. A long right tail gives a positive value. The sample needs at least three observations and must vary.
+
+### `stats.kurtosis`
+
+Return the sample excess kurtosis that spreadsheet `KURT` and pandas report. Normally distributed data gives about zero and heavier tails give positive values. The sample needs at least four observations and must vary.
+
+### `stats.entropy`
+
+Return the Shannon entropy in bits of a distribution given by nonnegative weights. The weights need not sum to one and zero weights contribute nothing, so two equal weights give one bit.
 
 ## Scale and compare samples
 
@@ -276,6 +345,69 @@ Compute Pearson's linear correlation in the range from minus one to one. Both se
 ### `stats.spearman`
 
 Compute Pearson correlation on the average ranks of both series. This measures a monotone relationship even when it curves. The same restrictions on lengths and constant values apply.
+
+## Compare rankings with ties
+
+Kendall's tau compares two rankings by counting pairs that appear in the same order in both. It is less sensitive than Spearman's correlation to a few large disagreements.
+
+```rustv
+use std stats;
+
+fn main() -> result<unit> {
+    // Two judges score five entries. The second judge ties the last two.
+    let first = [1f64, 2f64, 3f64, 4f64, 5f64];
+    let second = [2f64, 1f64, 3f64, 5f64, 5f64];
+    let tau = stats.kendall(first, second)?;
+    let rho = stats.spearman(first, second)?;
+    print(f"tau {tau:.3} rho {rho:.3}");
+    ok(())
+}
+```
+
+```text
+tau 0.738 rho 0.872
+```
+
+### `stats.kendall`
+
+Compute Kendall's tau-b in the range from minus one to one. Tied pairs shrink the denominator, as in the default variant of SciPy and R. A merge sort counts discordant pairs in `O(n log n)` time. Both series must vary and have equal lengths.
+
+## Use the normal distribution
+
+Convert an observation to a z-score with `(x - mean) / stddev` to read probabilities from the standard normal distribution. Go back with `mean + stddev * z`.
+
+```rustv
+use std stats;
+
+fn main() -> result<unit> {
+    // Heights with a mean of 170 cm and a standard deviation of 8 cm.
+    let z = (186f64 - 170f64) / 8f64;
+    let taller = 100f64 * (1f64 - stats.normal_cdf(z));
+    let cutoff = 170f64 + 8f64 * stats.normal_quantile(0.95f64)?;
+    print(f"{taller:.1}% are taller than 186 cm");
+    print(f"the tallest 5% start at {cutoff:.1} cm");
+    print(f"density at the mean {stats.normal_pdf(0f64):.4}");
+    ok(())
+}
+```
+
+```text
+2.3% are taller than 186 cm
+the tallest 5% start at 183.2 cm
+density at the mean 0.3989
+```
+
+### `stats.normal_pdf`
+
+Return the density of the standard normal distribution at `z`.
+
+### `stats.normal_cdf`
+
+Return the probability that a standard normal value is at most `z`. Far tails such as `normal_cdf(-20.0)` keep about 12 significant digits down to the smallest normal `f64`, and the central range keeps about 14. Infinite `z` gives zero or one.
+
+### `stats.normal_quantile`
+
+Return the `z` at which `normal_cdf` reaches the given probability, using Wichura's algorithm AS 241. The probability must lie strictly between zero and one.
 
 ## Fit a trend line
 

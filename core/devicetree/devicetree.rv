@@ -1,0 +1,558 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Flattened devicetree blobs (Devicetree Specification v0.4, chapter 5).
+// Header, reservation and structure fields are big-endian. A canonical
+// path is "/" for the root or every full node name below it, such as
+// "/soc/uart@10000000".
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+use std text;
+
+const MAGIC = 0xd00dfeed;
+const BLOB_LIMIT = 67108864;
+const NODE_LIMIT = 65536;
+const DEPTH_LIMIT = 64;
+const RESERVE_LIMIT = 4096;
+const BEGIN_NODE = 1;
+const END_NODE = 2;
+const PROP = 3;
+const NOP = 4;
+const END = 9;
+
+eq struct Property(text name, bytes value);
+eq struct Region(int address, int size);
+copy struct Header(int version, int last_compatible, int boot_cpu, int size);
+eq struct Entry(text path, list<Property> properties);
+// Properties precede subnodes, so each node owns a contiguous run that
+// ends where the next node in document order begins.
+eq struct _Node(text path, text name, int parent, int depth, int first);
+eq struct Tree(private Header info, private list<Region> reserved, private list<_Node> nodes,
+    private list<Property> props, private map<text, int> index);
+
+fn _be(bytes data, int at, int width) -> int {
+    let mut value = 0;
+    for i in 0..width { value = (value << 8) | data[at + i]; }
+    value
+}
+
+fn _fits(int start, int count, int length) -> bool {
+    start <= length && count <= length - start
+}
+
+fn _align4(int value) -> int { (value + 3) & ~3 }
+
+// Node and property names are printable ASCII without a slash. The
+// specification's character sets are narrower; firmware often is not.
+fn _name_ok(bytes raw) -> bool {
+    let size = buf.len(raw);
+    if size == 0 || size > 255 { return false; }
+    for c in raw {
+        if c < 33 || c > 126 || c == 47 { return false; }
+    }
+    true
+}
+
+fn _cstring(bytes data, int at, int end, text what) -> result<(text, int)> {
+    let some(stop) = buf.find_byte(data, at, 0) else { return err(f"unterminated {what}"); };
+    if stop >= end { return err(f"unterminated {what}"); }
+    let raw = data[at..stop];
+    if !_name_ok(raw) { return err(f"invalid {what}"); }
+    let ok(value) = encoding.text(raw) else { return err(f"invalid {what}"); };
+    ok((value, stop))
+}
+
+fn _reservations(bytes blob, int at, int limit) -> result<list<Region>> {
+    let mut out = list<Region>();
+    let mut pos = at;
+    loop {
+        if !_fits(pos, 16, limit) { return err("unterminated memory reservation block"); }
+        let address = _be(blob, pos, 8);
+        let size = _be(blob, pos + 8, 8);
+        pos += 16;
+        if address == 0 && size == 0 { return ok(out); }
+        if size != 0 && size - 1 > ~address || list_len(out) >= RESERVE_LIMIT {
+            return err("invalid memory reservation");
+        }
+        push(out, Region(address, size));
+    }
+}
+
+fn _block_end(int start, int total, list<int> others) -> int {
+    let mut limit = total;
+    for other in others {
+        if other > start && other < limit { limit = other; }
+    }
+    limit
+}
+
+fn parse(bytes blob) -> result<Tree> {
+    let size = buf.len(blob);
+    if size < 40 || _be(blob, 0, 4) != MAGIC { return err("not a devicetree blob"); }
+    let total = _be(blob, 4, 4);
+    let structure = _be(blob, 8, 4);
+    let strings = _be(blob, 12, 4);
+    let reserve = _be(blob, 16, 4);
+    let version = _be(blob, 20, 4);
+    let last = _be(blob, 24, 4);
+    let cpu = _be(blob, 28, 4);
+    let strings_size = _be(blob, 32, 4);
+    if total > size || total > BLOB_LIMIT { return err("devicetree size exceeds the input"); }
+    if version < 16 || last > 17 || last > version { return err("unsupported devicetree version"); }
+    let head = if version >= 17 { 40 } else { 36 };
+    if structure > total { return err("structure block outside the blob"); }
+    // Version 16 has no structure size. The block ends at the next block.
+    let structure_size = if version >= 17 { _be(blob, 36, 4) }
+        else { _block_end(structure, total, [strings, reserve]) - structure };
+    if reserve < head || structure < head || strings < head || reserve % 8 != 0 ||
+        structure % 4 != 0 || !_fits(structure, structure_size, total) ||
+        !_fits(strings, strings_size, total) ||
+        (reserve >= structure && reserve - structure < structure_size) ||
+        (reserve >= strings && reserve - strings < strings_size) ||
+        !(structure + structure_size <= strings || strings + strings_size <= structure) {
+        return err("invalid devicetree block layout");
+    }
+    let reserved = _reservations(blob, reserve,
+        _block_end(reserve, total, [structure, strings]))?;
+
+    let end = structure + structure_size;
+    let names_end = strings + strings_size;
+    let mut nodes = list<_Node>();
+    let mut props = list<Property>();
+    let mut index = map<text, int>();
+    let mut stack = list<int>();
+    let mut at = structure;
+    let mut closed = false;
+    loop {
+        if !_fits(at, 4, end) { return err("truncated devicetree structure"); }
+        let token = _be(blob, at, 4);
+        at += 4;
+        if token == NOP { continue; }
+        if closed {
+            if token != END { return err("data after the root node"); }
+            break;
+        }
+        if token == BEGIN_NODE {
+            let depth = list_len(stack);
+            let mut name = "";
+            let mut stop = at;
+            if depth == 0 && list_len(nodes) == 0 {
+                if at >= end || blob[at] != 0 { return err("the root node must have an empty name"); }
+            } else if depth == 0 {
+                return err("more than one root node");
+            } else {
+                let (value, finish) = _cstring(blob, at, end, "node name")?;
+                name = value;
+                stop = finish;
+            }
+            if depth >= DEPTH_LIMIT || list_len(nodes) >= NODE_LIMIT {
+                return err("devicetree nesting or node count exceeds the limit");
+            }
+            let parent = if depth == 0 { 0 } else { stack[depth - 1] };
+            let path = if depth == 0 { "/" } else if parent == 0 { "/" + name }
+                else { nodes[parent].path + "/" + name };
+            if map_contains(index, path) { return err(f"duplicate node {path}"); }
+            put(index, path, list_len(nodes));
+            push(stack, list_len(nodes));
+            push(nodes, _Node(path, name, parent, depth, list_len(props)));
+            at = _align4(stop + 1);
+        } else if token == END_NODE {
+            if list_len(stack) == 0 { return err("unbalanced end of node"); }
+            let _ = list_pop(stack);
+            if list_len(stack) == 0 { closed = true; }
+        } else if token == PROP {
+            let depth = list_len(stack);
+            if depth == 0 { return err("property outside a node"); }
+            let owner = stack[depth - 1];
+            if owner != list_len(nodes) - 1 { return err("property after a subnode"); }
+            if !_fits(at, 8, end) { return err("truncated property"); }
+            let length = _be(blob, at, 4);
+            let offset = _be(blob, at + 4, 4);
+            at += 8;
+            if !_fits(at, length, end) { return err("property value outside the structure block"); }
+            if offset >= strings_size { return err("property name outside the strings block"); }
+            let (name, _) = _cstring(blob, strings + offset, names_end, "property name")?;
+            for i in nodes[owner].first..list_len(props) {
+                if props[i].name == name { return err(f"duplicate property {name}"); }
+            }
+            push(props, Property(name, blob[at..at + length]));
+            at = _align4(at + length);
+        } else if token == END {
+            return err("unclosed node at the end of the structure");
+        } else {
+            return err("unknown devicetree token");
+        }
+    }
+    if list_len(nodes) == 0 { return err("missing root node"); }
+    ok(Tree(Header(version, last, cpu, total), reserved, nodes, props, index))
+}
+
+fn header(Tree tree) -> Header { tree.info }
+
+fn reserved(Tree tree) -> list<Region> { tree.reserved }
+
+fn paths(Tree tree) -> list<text> { [for node in tree.nodes { node.path }] }
+
+fn _span(Tree tree, int i) -> (int, int) {
+    let stop = if i + 1 < list_len(tree.nodes) { tree.nodes[i + 1].first } else { list_len(tree.props) };
+    (tree.nodes[i].first, stop)
+}
+
+fn _value(Tree tree, int i, text name) -> option<bytes> {
+    let (first, stop) = _span(tree, i);
+    for j in first..stop {
+        if tree.props[j].name == name { return some(tree.props[j].value); }
+    }
+    none()
+}
+
+fn _child(Tree tree, int parent, text name) -> option<int> {
+    let depth = tree.nodes[parent].depth + 1;
+    let bare = !text_contains(name, "@");
+    let mut loose = none::<int>();
+    let mut i = parent + 1;
+    while i < list_len(tree.nodes) && tree.nodes[i].depth >= depth {
+        let node = tree.nodes[i];
+        if node.depth == depth {
+            if node.name == name { return some(i); }
+            if bare && is_none(loose) && text.first_segment(node.name, "@") == name { loose = some(i); }
+        }
+        i += 1;
+    }
+    loose
+}
+
+fn _walk(Tree tree, int start, text rest) -> option<int> {
+    let mut current = start;
+    for part in text_split(rest, "/") {
+        if part == "" { continue; }
+        let some(next) = _child(tree, current, part) else { return none(); };
+        current = next;
+    }
+    some(current)
+}
+
+fn _locate(Tree tree, text path) -> option<int> {
+    if let some(i) = map_get(tree.index, path) { return some(i); }
+    if text.starts_with(path, "/") { return _walk(tree, 0, path); }
+    // A relative path starts with an alias from /aliases.
+    let alias = text.first_segment(path, "/");
+    let rest = option_unwrap_or(text.strip_prefix(path, alias), "");
+    let some(aliases) = map_get(tree.index, "/aliases") else { return none(); };
+    let some(raw) = _value(tree, aliases, alias) else { return none(); };
+    let some(target) = _single_string(raw) else { return none(); };
+    if !text.starts_with(target, "/") { return none(); }
+    let some(base) = _walk(tree, 0, target) else { return none(); };
+    _walk(tree, base, rest)
+}
+
+fn find(Tree tree, text path) -> option<text> {
+    let some(i) = _locate(tree, path) else { return none(); };
+    some(tree.nodes[i].path)
+}
+
+fn _need(Tree tree, text path) -> result<int> {
+    option_ok_or(_locate(tree, path), f"unknown devicetree node {path}")
+}
+
+fn children(Tree tree, text path) -> result<list<text>> {
+    let i = _need(tree, path)?;
+    let depth = tree.nodes[i].depth + 1;
+    let mut out = list<text>();
+    let mut j = i + 1;
+    while j < list_len(tree.nodes) && tree.nodes[j].depth >= depth {
+        if tree.nodes[j].depth == depth { push(out, tree.nodes[j].path); }
+        j += 1;
+    }
+    ok(out)
+}
+
+fn properties(Tree tree, text path) -> result<list<Property>> {
+    let i = _need(tree, path)?;
+    let (first, stop) = _span(tree, i);
+    ok([for j in first..stop { tree.props[j] }])
+}
+
+fn property(Tree tree, text path, text name) -> option<bytes> {
+    let some(i) = _locate(tree, path) else { return none(); };
+    _value(tree, i, name)
+}
+
+fn cells(bytes value) -> result<list<int>> {
+    let size = buf.len(value);
+    if size % 4 != 0 { return err("cell value length is not a multiple of four"); }
+    ok([for i in 0..size / 4 { _be(value, 4 * i, 4) }])
+}
+
+fn strings(bytes value) -> result<list<text>> {
+    let size = buf.len(value);
+    if size == 0 { return ok(list<text>()); }
+    if value[size - 1] != 0 { return err("string list must end with a NUL byte"); }
+    let mut out = list<text>();
+    let mut start = 0;
+    for i in 0..size {
+        if value[i] == 0 {
+            push(out, encoding.text(value[start..i])?);
+            start = i + 1;
+        }
+    }
+    ok(out)
+}
+
+fn _single_string(bytes value) -> option<text> {
+    let ok(items) = strings(value) else { return none(); };
+    if list_len(items) != 1 { return none(); }
+    some(items[0])
+}
+
+fn _status_ok(Tree tree, int i) -> bool {
+    let some(raw) = _value(tree, i, "status") else { return true; };
+    let some(status) = _single_string(raw) else { return false; };
+    status == "okay" || status == "ok"
+}
+
+fn enabled(Tree tree, text path) -> bool {
+    let some(i) = _locate(tree, path) else { return false; };
+    _status_ok(tree, i)
+}
+
+fn compatible(Tree tree, text value) -> list<text> {
+    let mut out = list<text>();
+    for i, node in tree.nodes {
+        let some(raw) = _value(tree, i, "compatible") else { continue; };
+        let ok(items) = strings(raw) else { continue; };
+        if list_contains(items, value) { push(out, node.path); }
+    }
+    out
+}
+
+fn phandle(Tree tree, int handle) -> option<text> {
+    if handle == 0 || handle >= 0xffffffff { return none(); }
+    for i, node in tree.nodes {
+        let raw = option_unwrap_or(_value(tree, i, "phandle"), option_unwrap_or(_value(tree, i, "linux,phandle"), b""));
+        if buf.len(raw) == 4 && _be(raw, 0, 4) == handle { return some(node.path); }
+    }
+    none()
+}
+
+fn _cell_count(Tree tree, int i, text name, int fallback) -> result<int> {
+    let some(raw) = _value(tree, i, name) else { return ok(fallback); };
+    if buf.len(raw) != 4 { return err(f"{name} must be one cell"); }
+    ok(_be(raw, 0, 4))
+}
+
+fn _regions(Tree tree, int i) -> result<list<Region>> {
+    let some(raw) = _value(tree, i, "reg") else { return ok(list<Region>()); };
+    let parent = tree.nodes[i].parent;
+    let address_cells = _cell_count(tree, parent, "#address-cells", 2)?;
+    let size_cells = _cell_count(tree, parent, "#size-cells", 1)?;
+    if address_cells > 2 || size_cells > 2 || address_cells + size_cells == 0 {
+        return err("reg needs one or two address cells and at most two size cells");
+    }
+    let stride = 4 * (address_cells + size_cells);
+    if buf.len(raw) % stride != 0 { return err("reg length does not match the cell sizes"); }
+    let mut out = list<Region>();
+    for at in 0..buf.len(raw) / stride {
+        let base = at * stride;
+        push(out, Region(_be(raw, base, 4 * address_cells), _be(raw, base + 4 * address_cells, 4 * size_cells)));
+    }
+    ok(out)
+}
+
+fn regions(Tree tree, text path) -> result<list<Region>> {
+    _regions(tree, _need(tree, path)?)
+}
+
+fn memory(Tree tree) -> result<list<Region>> {
+    let mut out = list<Region>();
+    for i in 0..list_len(tree.nodes) {
+        let some(raw) = _value(tree, i, "device_type") else { continue; };
+        if _single_string(raw) != some("memory") || !_status_ok(tree, i) { continue; }
+        list_extend(out, _regions(tree, i)?);
+    }
+    ok(out)
+}
+
+fn bootargs(Tree tree) -> option<text> {
+    let some(raw) = property(tree, "/chosen", "bootargs") else { return none(); };
+    _single_string(raw)
+}
+
+fn entries(Tree tree) -> list<Entry> {
+    [for i, node in tree.nodes {
+        let (first, stop) = _span(tree, i);
+        Entry(node.path, [for j in first..stop { tree.props[j] }])
+    }]
+}
+
+fn encode_cells(list<int> values) -> result<bytes> {
+    let mut w = b.writer(4 * list_len(values))?;
+    for value in values {
+        if value > 0xffffffff { return err("cell value exceeds 32 bits"); }
+        w = b.write_uint(w, value, 4, false)?;
+    }
+    ok(b.finish(w))
+}
+
+fn encode_strings(list<text> values) -> result<bytes> {
+    let mut parts = list<bytes>();
+    for value in values {
+        let raw = encoding.bytes(value);
+        if buf.contains(raw, 0) { return err("strings cannot contain a NUL byte"); }
+        push(parts, raw);
+        push(parts, hex"00");
+    }
+    ok(buf.join(parts, b""))
+}
+
+fn _fits_cells(int value, int count) -> bool {
+    count >= 2 || value >> (32 * count) == 0
+}
+
+fn encode_regions(list<Region> items, int address_cells, int size_cells) -> result<bytes> {
+    if address_cells > 2 || size_cells > 2 || address_cells + size_cells == 0 {
+        return err("reg needs one or two address cells and at most two size cells");
+    }
+    let mut w = b.writer(4 * (address_cells + size_cells) * list_len(items))?;
+    for item in items {
+        if !_fits_cells(item.address, address_cells) || !_fits_cells(item.size, size_cells) {
+            return err("region does not fit the cell sizes");
+        }
+        if address_cells > 0 { w = b.write_uint(w, item.address, 4 * address_cells, false)?; }
+        if size_cells > 0 { w = b.write_uint(w, item.size, 4 * size_cells, false)?; }
+    }
+    ok(b.finish(w))
+}
+
+fn _parent_path(text path) -> text {
+    let parts = text_split(path, "/");
+    if list_len(parts) <= 2 { return "/"; }
+    text_join([for i in 0..list_len(parts) - 1 { parts[i] }], "/")
+}
+
+fn _valid_path(text path) -> bool {
+    if path == "/" { return true; }
+    if !text.starts_with(path, "/") || text.ends_with(path, "/") { return false; }
+    let parts = text_split(path, "/");
+    for i in 1..list_len(parts) {
+        if !_name_ok(encoding.bytes(parts[i])) { return false; }
+    }
+    list_len(parts) <= DEPTH_LIMIT
+}
+
+// Nodes keep the order in which they are first named, either directly or
+// as an ancestor. Missing ancestors are emitted without properties.
+fn encode(list<Entry> nodes, list<Region> reserve, int boot_cpu) -> result<bytes> {
+    if boot_cpu > 0xffffffff || list_len(reserve) > RESERVE_LIMIT {
+        return err("invalid devicetree header values");
+    }
+    let mut index = map<text, int>();
+    let mut names = list<text>();
+    let mut parent = list<int>();
+    let mut first = list<int>();
+    let mut last = list<int>();
+    let mut next = list<int>();
+    let mut owner = list<int>();
+    put(index, "/", 0);
+    push(names, "");
+    push(parent, 0);
+    push(first, 0);
+    push(last, 0);
+    push(next, 0);
+    push(owner, 0);
+    for k, entry in nodes {
+        if !_valid_path(entry.path) { return err(f"invalid node path {entry.path}"); }
+        let mut seen = map<text, bool>();
+        for p in entry.properties {
+            if !_name_ok(encoding.bytes(p.name)) { return err(f"invalid property name in {entry.path}"); }
+            if map_contains(seen, p.name) { return err(f"duplicate property {p.name} in {entry.path}"); }
+            put(seen, p.name, true);
+        }
+        // Create the chain of ancestors from the root downward.
+        let mut chain = list<text>();
+        let mut cursor = entry.path;
+        while !map_contains(index, cursor) {
+            push(chain, cursor);
+            cursor = _parent_path(cursor);
+        }
+        for j in 0..list_len(chain) {
+            let path = chain[list_len(chain) - 1 - j];
+            if list_len(names) >= NODE_LIMIT { return err("devicetree node count exceeds the limit"); }
+            let id = list_len(names);
+            let up = option_unwrap_or(map_get(index, _parent_path(path)), 0);
+            put(index, path, id);
+            push(names, text.last_segment(path, "/"));
+            push(parent, up);
+            push(first, 0);
+            push(last, 0);
+            push(next, 0);
+            push(owner, 0);
+            if first[up] == 0 { first[up] = id + 1; } else { next[last[up] - 1] = id + 1; }
+            last[up] = id + 1;
+        }
+        let id = option_unwrap_or(map_get(index, entry.path), 0);
+        if owner[id] != 0 { return err(f"duplicate node {entry.path}"); }
+        owner[id] = k + 1;
+    }
+
+    let mut offsets = map<text, int>();
+    let mut table = b.writer(BLOB_LIMIT)?;
+    let mut body = b.writer(BLOB_LIMIT)?;
+    let mut node = 0;
+    loop {
+        body = b.write_uint(body, BEGIN_NODE, 4, false)?;
+        body = b.append(body, encoding.bytes(names[node]))?;
+        body = b.append(body, hex"00")?;
+        body = b.pad(body, 4, 0)?;
+        if owner[node] != 0 {
+            for p in nodes[owner[node] - 1].properties {
+                let offset = if let some(at) = map_get(offsets, p.name) { at } else {
+                    let at = b.position(table);
+                    put(offsets, p.name, at);
+                    table = b.append(table, encoding.bytes(p.name))?;
+                    table = b.append(table, hex"00")?;
+                    at
+                };
+                body = b.write_uint(body, PROP, 4, false)?;
+                body = b.write_uint(body, buf.len(p.value), 4, false)?;
+                body = b.write_uint(body, offset, 4, false)?;
+                body = b.append(body, p.value)?;
+                body = b.pad(body, 4, 0)?;
+            }
+        }
+        if first[node] != 0 { node = first[node] - 1; continue; }
+        let mut done = false;
+        loop {
+            body = b.write_uint(body, END_NODE, 4, false)?;
+            if node == 0 { done = true; break; }
+            if next[node] != 0 { node = next[node] - 1; break; }
+            node = parent[node];
+        }
+        if done { break; }
+    }
+    body = b.write_uint(body, END, 4, false)?;
+
+    let reserve_size = 16 * (list_len(reserve) + 1);
+    let structure = 40 + reserve_size;
+    let structure_size = b.position(body);
+    let strings_size = b.position(table);
+    if structure_size > BLOB_LIMIT - structure || strings_size > BLOB_LIMIT - structure - structure_size {
+        return err("devicetree exceeds 64 MiB");
+    }
+    let total = structure + structure_size + strings_size;
+    let mut out = b.writer(total)?;
+    for value in [MAGIC, total, structure, structure + structure_size, 40, 17, 16, boot_cpu,
+                  strings_size, structure_size] {
+        out = b.write_uint(out, value, 4, false)?;
+    }
+    for item in reserve {
+        if item.address == 0 && item.size == 0 || item.size != 0 && item.size - 1 > ~item.address {
+            return err("invalid memory reservation");
+        }
+        out = b.write_uint(out, item.address, 8, false)?;
+        out = b.write_uint(out, item.size, 8, false)?;
+    }
+    out = b.append(out, b.fill(16, 0)?)?;
+    out = b.append(out, b.finish(body))?;
+    out = b.append(out, b.finish(table))?;
+    ok(b.finish(out))
+}

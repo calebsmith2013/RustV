@@ -220,6 +220,14 @@ The next job and all remaining work after taking it from the queue.
 
 `int priority` · `T value` · [`collections.PriorityQueue<T> rest`](#collectionspriorityqueue)
 
+### `cron.Schedule`
+
+A parsed [cron expression](api/cron.md): the allowed minutes, hours, days, months and weekdays, and whether each day field starts with `*`. Spellings of the same fields, such as names, macros or `7` for Sunday, compare equal.
+
+### `calendar.Date`
+
+A validated [Gregorian calendar date](api/calendar.md) with year, month and day in the supported range 1–9999. Its fields are private; use the calendar operations to inspect and convert it.
+
 ### `numeric.Complex`
 
 A [complex number](api/numeric.md#calculate-with-complex-numbers) in rectangular coordinates. Both components use double precision.
@@ -237,6 +245,14 @@ A [polynomial](api/numeric.md#work-with-polynomials) with the constant term firs
 An [adaptive integration result](api/numeric.md#integrate-a-function). The absolute error is an estimate based on the sampled function.
 
 `f64 value` · `f64 error` · `int evaluations`
+
+### `bigdecimal.Decimal`
+
+An [exact decimal number](api/bigdecimal.md#add-exact-amounts) with any number of digits and a count of decimal places. Create one with `bigdecimal.parse`, `bigdecimal.from_int` or `bigdecimal.from_units`. `==` compares the value and the places, so use `bigdecimal.compare` to compare values alone.
+
+### `bigdecimal.Rounding`
+
+How [`bigdecimal.round` and `bigdecimal.divide`](api/bigdecimal.md#round-and-divide) treat discarded digits: `bigdecimal.Rounding::HalfEven`, `HalfUp`, `HalfDown`, `Up`, `Down`, `Ceiling` or `Floor`, as in Python's `decimal` module.
 
 ### `physics.Point`
 
@@ -909,6 +925,46 @@ A serial frame reader with a format, maximum payload size, optional checksum and
 
 One read returns `wire.Decoder next`, `list<bytes> frames` in receive order, and the counts `int invalid`, `int oversized` and `int corrupt` for the current chunk.
 
+### `packet.Ethernet`
+
+An [Ethernet II frame](api/packet.md#send-and-receive-a-datagram) with `bytes destination`, `bytes source`, `option<int> vlan` for an 802.1Q tag, `int ethertype` and `bytes payload`.
+
+### `packet.Arp`
+
+An [ARP message](api/packet.md#answer-arp-and-ping) for IPv4 over Ethernet with `int operation`, `bytes sender_mac`, `bytes sender_ip`, `bytes target_mac` and `bytes target_ip`.
+
+### `packet.Ipv4`
+
+An [IPv4 packet](api/packet.md#send-and-receive-a-datagram) with `int dscp`, `int ecn`, `int identification`, `bool dont_fragment`, `bool more_fragments`, `int fragment_offset` in bytes, `int ttl`, `int protocol`, `bytes source`, `bytes destination`, `bytes options` and `bytes payload`.
+
+### `packet.Ipv6`
+
+An [IPv6 packet](api/packet.md#inspect-a-tcp-handshake) with `int traffic_class`, `int flow_label`, `int next_header`, `int hop_limit`, `bytes source`, `bytes destination` and `bytes payload`.
+
+### `packet.Udp`
+
+A [UDP datagram](api/packet.md#send-and-receive-a-datagram) with `int source_port`, `int destination_port` and `bytes payload`.
+
+### `packet.Tcp`
+
+A [TCP segment](api/packet.md#inspect-a-tcp-handshake) with `int source_port`, `int destination_port`, `int sequence`, `int acknowledgment`, the 12-bit `int flags`, `int window`, `int urgent`, `bytes options` and `bytes payload`.
+
+### `packet.TcpOption`
+
+A [TCP option](api/packet.md#inspect-a-tcp-handshake) with `int kind` and its `bytes data`.
+
+### `packet.Icmp`
+
+An [ICMP or ICMPv6 message](api/packet.md#answer-arp-and-ping) with `int kind`, `int code`, the 32-bit `int rest` of the header and `bytes payload`.
+
+### `packet.Record`
+
+One frame in a [pcap capture](api/packet.md#split-and-capture-fragments) with `int seconds`, `int fraction`, `int original_length` and `bytes data`.
+
+### `packet.Capture`
+
+A [pcap capture](api/packet.md#split-and-capture-fragments) with `int link_type`, `int snap_length`, `bool nanoseconds` and `list<packet.Record> records`.
+
 ### `modbus.Table`
 
 Choose `modbus.Table::Coils` for writable bits, `Discrete` for input bits, `Holding` for writable registers or `Inputs` for input registers.
@@ -1196,6 +1252,100 @@ One normalized archive name and its metadata. Size counts bytes. The final flag 
 ### `initrd.Archive`
 
 A validated cpio archive and its name index. Use `initrd.entries`, `initrd.stat` and `initrd.read` to inspect it.
+
+### `devicetree.Tree`
+
+A validated [flattened devicetree](api/devicetree.md) with its header, memory reservations, nodes in document order and their properties. Its fields are private; use `devicetree.find`, `devicetree.property` and the other operations to inspect it.
+
+### `devicetree.Header`
+
+The blob version, the oldest version it remains compatible with, the physical ID of the boot CPU and the total size in bytes.
+
+`int version` · `int last_compatible` · `int boot_cpu` · `int size`
+
+### `devicetree.Entry`
+
+One node for `devicetree.encode`, named by its canonical path, with properties in output order.
+
+`text path` · `list<devicetree.Property> properties`
+
+### `devicetree.Property`
+
+A property name and its raw value. Decode cells and string lists with `devicetree.cells` and `devicetree.strings`.
+
+`text name` · `bytes value`
+
+### `devicetree.Region`
+
+A physical address and a size in bytes, from a memory reservation or a decoded `reg` property.
+
+`int address` · `int size`
+
+### `multiboot.Info`
+
+Validated [Multiboot2 boot information](api/multiboot.md) with its tags and the decoded modules, memory map and framebuffer. Its fields are private; use `multiboot.tags`, `multiboot.memory_map` and the other operations to inspect it.
+
+### `multiboot.Tag`
+
+One boot information tag type and its body, without the 8-byte type and size prefix.
+
+`int kind` · `bytes body`
+
+### `multiboot.Module`
+
+A module that the loader placed at physical addresses from `start` up to, but not including, `end`, with its command line.
+
+`int start` · `int end` · `text command`
+
+### `multiboot.Region`
+
+A memory map entry: a physical address, a size in bytes and its type, where 1 is available RAM.
+
+`int address` · `int size` · `int kind`
+
+### `multiboot.BasicMemory`
+
+The KiB of memory below 640 KiB and above 1 MiB from the legacy basic memory tag.
+
+`int lower` · `int upper`
+
+### `multiboot.Framebuffer`
+
+A linear framebuffer: physical address, bytes per row, size, bits per pixel and type, with RGB channel positions and widths or an indexed palette of `0xRRGGBB` values.
+
+`int address` · `int pitch` · `int width` · `int height` · `int bpp` · `int kind` · `list<int> channels` · `list<int> palette`
+
+### `multiboot.HeaderTag`
+
+One image header tag type, its optional flag and its body, without the 8-byte prefix.
+
+`int kind` · `bool optional` · `bytes body`
+
+### `multiboot.Header`
+
+An image header found by `multiboot.find_header`: its byte offset in the file, the architecture and its tags.
+
+`int offset` · `int architecture` · `list<multiboot.HeaderTag> tags`
+
+### `psf.Font`
+
+A validated [PC Screen Font](api/psf.md) with its glyph size, glyph bitmaps and optional Unicode table. Its fields are private; use `psf.glyph`, `psf.row`, `psf.lookup` and the other operations to inspect it.
+
+### `tar.Archive`
+
+A validated [tar archive](api/tar.md) with its entries, the offsets of their data and an index of member names. Its fields are private; use `tar.entries`, `tar.read` and the other operations to inspect it.
+
+### `tar.Entry`
+
+One member's normalized relative name, kind, permission bits, owner IDs, data size, modification time in seconds since the Unix epoch, link target, owner names and device numbers.
+
+`text name` · `text kind` · `int mode` · `int uid` · `int gid` · `int size` · `int modified` · `text link` · `text user` · `text group` · `int major` · `int minor`
+
+### `tar.Member`
+
+An entry and its data for `tar.encode`. Only files carry data.
+
+`tar.Entry entry` · `bytes data`
 
 ### `fat.Source`
 
@@ -1522,6 +1672,46 @@ A labeled `vision.Bounds region` and `int label` in the same coordinates and cla
 ### `vision.Assignment`
 
 A pair of zero-based indices, `int detection` and `int target`, with their intersection over union in `f64 overlap`. [Assignment](api/vision.md#select-detections) uses each index at most once.
+
+### `diff.Edit`
+
+One step of an [edit script](api/diff.md) with a `text tag` of `equal`, `delete`, `insert` or `replace` and the half-open ranges `int old_start` to `int old_end` and `int new_start` to `int new_end`.
+
+### `diff.Chunk`
+
+One step of a [three-way merge](api/diff.md#merge-lists) with a `text tag` of `equal`, `ours`, `theirs`, `both` or `conflict` and half-open ranges in the base, ours and theirs lists: `int base_start`, `int base_end`, `int ours_start`, `int ours_end`, `int theirs_start` and `int theirs_end`.
+
+### `diff.Merge`
+
+The [merged text](api/diff.md#merge-two-edited-copies) in `text merged` and the number of conflicts marked in it, `int conflicts`.
+
+### `fuzzy.Match`
+
+A [fuzzy search](api/fuzzy.md#filter-a-list-as-the-user-types) result with the candidate's `int index` in the searched list, its `i64 score` and the ascending scalar `list<int> positions` of the matched pattern.
+
+### `semver.Version`
+
+A [semantic version](api/semver.md) with `int major`, `int minor` and `int patch` numbers and the identifier lists `list<text> pre` and `list<text> build`.
+
+### `semver.Comparator`
+
+One primitive requirement bound with `text op` of `=`, `>`, `>=`, `<` or `<=` and a `semver.Version version`.
+
+### `semver.Requirement`
+
+A parsed [Cargo or npm requirement](api/semver.md#choose-a-dependency-version). Each alternative holds comparators that must all hold. Read them with `semver.comparators`.
+
+### `sketch.Bloom`
+
+A [Bloom filter](api/sketch.md#skip-values-already-seen) with a fixed number of bits and hash probes. Read its shape with `sketch.bloom_size`.
+
+### `sketch.CountMin`
+
+A [Count-Min sketch](api/sketch.md#find-frequent-values): rows of saturating counters and the total of all added counts.
+
+### `sketch.HyperLogLog`
+
+A [HyperLogLog sketch](api/sketch.md#count-distinct-visitors) with `2^precision` registers for estimating distinct values.
 
 ### `strokes.Point`
 
@@ -1854,6 +2044,14 @@ A parsed source snapshot retained by `syntax.parse`. Use `syntax.nodes` to selec
 A named piece of a syntax tree. The index identifies this node in preorder and `after` marks the first position beyond its subtree. Lines are one-based. Use `syntax.text` for a bounded source excerpt and `syntax.field` for a named child.
 
 `int index` · `int after` · `int start_line` · `int end_line` · `text kind` · `option<text> field`
+
+### `cbor.Value`
+
+One opaque [CBOR item](api/cbor.md#encode-and-decode-a-value). Use `cbor.kind` and the matching accessor to inspect it. Equality compares the kind and contents, including map entry order. As with `f64`, a NaN does not equal itself.
+
+### `cbor.Entry`
+
+One entry in a [CBOR map](api/cbor.md#look-up-fields), with `cbor.Value key` and `cbor.Value value`. Keys need not be text.
 
 ### `json.Stream`
 
@@ -2212,6 +2410,16 @@ An AES-256-GCM message returned by `crypto.seal`. Keep both the 12-byte nonce an
 ### `crypto.SigningKey`
 
 An Ed25519 signing key. Copies share the same handle. `crypto.public_key` returns its public verification key.
+
+### `crc.Params`
+
+The [parameters of a CRC](api/crc.md#define-a-custom-crc) in the Rocksoft model: `int width` from 1 through 64, `int poly` without the top x^width term, `int init`, `bool reflect_in`, `bool reflect_out` and `int xorout`. Pass them to `crc.custom` to build a model.
+
+`int width` · `int poly` · `int init` · `bool reflect_in` · `bool reflect_out` · `int xorout`
+
+### `crc.Model`
+
+A [CRC model](api/crc.md#check-a-message) with its name, parameters and lookup table. Get one from `crc.model` or `crc.custom`. Read it with `crc.name`, `crc.params` and `crc.table`.
 
 ### `hash.Blake3`
 

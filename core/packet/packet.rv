@@ -1,0 +1,627 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Packet headers for a small network stack: Ethernet II with an optional
+// 802.1Q tag, ARP for IPv4 over Ethernet, IPv4 with options and fragments,
+// IPv6, ICMP, ICMPv6, UDP and TCP, the Internet checksum of RFC 1071 and
+// classic pcap capture files. Parsers check lengths and checksums, and
+// builders fill in lengths and checksums. Wire fields are big-endian.
+// MAC addresses are 6 bytes and IP addresses are 4 or 16 bytes.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+use std url;
+
+const MTU_FLOOR = 68;
+
+eq struct Ethernet(bytes destination, bytes source, option<int> vlan, int ethertype, bytes payload);
+
+eq struct Arp(int operation, bytes sender_mac, bytes sender_ip, bytes target_mac, bytes target_ip);
+
+eq struct Ipv4(int dscp, int ecn, int identification, bool dont_fragment, bool more_fragments,
+    int fragment_offset, int ttl, int protocol, bytes source, bytes destination, bytes options, bytes payload);
+
+eq struct Ipv6(int traffic_class, int flow_label, int next_header, int hop_limit, bytes source,
+    bytes destination, bytes payload);
+
+eq struct Udp(int source_port, int destination_port, bytes payload);
+
+eq struct Tcp(int source_port, int destination_port, int sequence, int acknowledgment, int flags,
+    int window, int urgent, bytes options, bytes payload);
+
+eq struct TcpOption(int kind, bytes data);
+
+eq struct Icmp(int kind, int code, int rest, bytes payload);
+
+eq struct Record(int seconds, int fraction, int original_length, bytes data);
+
+eq struct Capture(int link_type, int snap_length, bool nanoseconds, list<Record> records);
+
+fn _octets(list<int> values) -> bytes { option_unwrap_or(buf.from_octets(values), b"") }
+
+fn _be(int value, int width) -> bytes {
+    _octets([for i in 0..width { (value >> (8 * (width - 1 - i))) & 0xff }])
+}
+
+fn _le(int value, int width) -> bytes {
+    _octets([for i in 0..width { (value >> (8 * i)) & 0xff }])
+}
+
+fn _read(bytes data, int at, int width) -> int {
+    let mut value = 0;
+    for i in 0..width { value = (value << 8) | data[at + i]; }
+    value
+}
+
+fn _read_le(bytes data, int at, int width) -> int {
+    let mut value = 0;
+    for i in 0..width { value |= data[at + i] << (8 * i); }
+    value
+}
+
+fn _zeros(int count) -> bytes { _octets([for _ in 0..count { 0 }]) }
+
+// The one's-complement sum is computed in a 64-bit accumulator and folded
+// once at the end; packets are far too short for it to overflow.
+fn _sum(mut int total, bytes data) -> int {
+    let size = buf.len(data);
+    let mut i = 0;
+    while i + 1 < size {
+        total += (data[i] << 8) | data[i + 1];
+        i += 2;
+    }
+    if i < size { total += data[i] << 8; }
+    total
+}
+
+fn _fold(mut int total) -> int {
+    while total > 0xffff { total = (total & 0xffff) + (total >> 16); }
+    total ^ 0xffff
+}
+
+fn checksum(bytes data) -> int { _fold(_sum(0, data)) }
+
+// The IPv4 and IPv6 pseudo-headers hold the same fields, so their sums
+// differ only in the address words.
+fn _pseudo(bytes source, bytes destination, int protocol, int length) -> result<int> {
+    let size = buf.len(source);
+    if size != 4 && size != 16 { return err("IP addresses must be 4 or 16 bytes"); }
+    if buf.len(destination) != size { return err("the source and destination addresses must be the same family"); }
+    ok(_sum(_sum(0, source), destination) + protocol + (length >> 16) + (length & 0xffff))
+}
+
+fn _limit(text name, int value, int bits) -> result<unit> {
+    if value >> bits != 0 { return err(f"{name} must fit in {bits} bits"); }
+    ok(())
+}
+
+fn mac(text value) -> option<bytes> {
+    let parts = if text_contains(value, "-") { text_split(value, "-") } else { text_split(value, ":") };
+    if list_len(parts) != 6 { return none(); }
+    let mut out = list<int>();
+    for part in parts {
+        if utf8.byte_len(part) != 2 { return none(); }
+        let ok(octet) = encoding.unhex(part) else { return none(); };
+        push(out, octet[0]);
+    }
+    buf.from_octets(out)
+}
+
+fn mac_text(bytes address) -> text {
+    text_join([for i in 0..buf.len(address) { encoding.hex(address[i..i + 1]) }], ":")
+}
+
+fn address(text value) -> option<bytes> { some(url.ip(value)?.octets) }
+
+fn address_text(bytes value) -> text {
+    let size = buf.len(value);
+    if size == 4 { return f"{value[0]}.{value[1]}.{value[2]}.{value[3]}"; }
+    if size == 16 {
+        let words = [for i in 0..8 { encoding.hex(value[2 * i..2 * i + 2]) }];
+        if let some(ip) = url.ip(text_join(words, ":")) { return ip.text; }
+    }
+    encoding.hex(value)
+}
+
+fn ethernet(bytes frame) -> result<Ethernet> {
+    let size = buf.len(frame);
+    if size < 14 { return err("an Ethernet frame needs a 14-byte header"); }
+    let tagged = _read(frame, 12, 2) == 0x8100;
+    if tagged && size < 18 { return err("an 802.1Q frame needs an 18-byte header"); }
+    let start = if tagged { 18 } else { 14 };
+    let kind = _read(frame, start - 2, 2);
+    if kind < 0x600 { return err(f"length field {kind} marks an IEEE 802.3 frame, not Ethernet II"); }
+    let vlan = if tagged { some(_read(frame, 14, 2)) } else { none() };
+    ok(Ethernet(frame[0..6], frame[6..12], vlan, kind, frame[start..size]))
+}
+
+fn ethernet_frame(Ethernet frame) -> result<bytes> {
+    if buf.len(frame.destination) != 6 || buf.len(frame.source) != 6 { return err("MAC addresses must be 6 bytes"); }
+    if frame.ethertype < 0x600 || frame.ethertype > 0xffff { return err("the EtherType must be from 0x0600 through 0xffff"); }
+    if frame.ethertype == 0x8100 { return err("set vlan instead of using EtherType 0x8100"); }
+    let mut parts = [frame.destination, frame.source];
+    if let some(tag) = frame.vlan {
+        _limit("an 802.1Q tag", tag, 16)?;
+        push(parts, hex"8100");
+        push(parts, _be(tag, 2));
+    }
+    push(parts, _be(frame.ethertype, 2));
+    push(parts, frame.payload);
+    let out = buf.join(parts, b"");
+    if buf.len(out) < 60 { return ok(buf.concat(out, _zeros(60 - buf.len(out)))); }
+    ok(out)
+}
+
+fn arp(bytes packet) -> result<Arp> {
+    if buf.len(packet) < 28 { return err("an ARP packet for IPv4 over Ethernet is 28 bytes"); }
+    if _read(packet, 0, 6) != 0x000108000604 { return err("only ARP for IPv4 over Ethernet is supported"); }
+    ok(Arp(_read(packet, 6, 2), packet[8..14], packet[14..18], packet[18..24], packet[24..28]))
+}
+
+fn arp_packet(Arp message) -> result<bytes> {
+    _limit("the ARP operation", message.operation, 16)?;
+    if buf.len(message.sender_mac) != 6 || buf.len(message.target_mac) != 6 { return err("MAC addresses must be 6 bytes"); }
+    if buf.len(message.sender_ip) != 4 || buf.len(message.target_ip) != 4 { return err("ARP addresses must be 4-byte IPv4 addresses"); }
+    ok(buf.join([hex"000108000604", _be(message.operation, 2), message.sender_mac, message.sender_ip,
+        message.target_mac, message.target_ip], b""))
+}
+
+fn make_ipv4(int protocol, bytes source, bytes destination, bytes payload) -> Ipv4 {
+    Ipv4(0, 0, 0, true, false, 0, 64, protocol, source, destination, b"", payload)
+}
+
+fn ipv4(bytes packet) -> result<Ipv4> {
+    let size = buf.len(packet);
+    if size < 20 { return err("an IPv4 header is at least 20 bytes"); }
+    if (packet[0] >> 4) != 4 { return err(f"IP version {packet[0] >> 4} is not 4"); }
+    let header = (packet[0] & 15) * 4;
+    if header < 20 { return err(f"IPv4 header length {header} is below 20 bytes"); }
+    let total = _read(packet, 2, 2);
+    if total < header { return err(f"IPv4 total length {total} is shorter than its {header}-byte header"); }
+    if total > size { return err(f"IPv4 total length {total} is longer than the {size} bytes received"); }
+    if checksum(packet[0..header]) != 0 { return err("IPv4 header checksum does not match"); }
+    let word = _read(packet, 6, 2);
+    ok(Ipv4(packet[1] >> 2, packet[1] & 3, _read(packet, 4, 2), (word & 0x4000) != 0, (word & 0x2000) != 0,
+        (word & 0x1fff) * 8, packet[8], packet[9], packet[12..16], packet[16..20], packet[20..header],
+        packet[header..total]))
+}
+
+fn _ipv4_check(Ipv4 packet) -> result<unit> {
+    _limit("dscp", packet.dscp, 6)?;
+    _limit("ecn", packet.ecn, 2)?;
+    _limit("identification", packet.identification, 16)?;
+    _limit("ttl", packet.ttl, 8)?;
+    _limit("protocol", packet.protocol, 8)?;
+    if packet.fragment_offset % 8 != 0 || packet.fragment_offset > 65528 {
+        return err("fragment_offset must be a multiple of 8 from 0 through 65528");
+    }
+    if buf.len(packet.source) != 4 || buf.len(packet.destination) != 4 { return err("IPv4 addresses must be 4 bytes"); }
+    let options = buf.len(packet.options);
+    if options % 4 != 0 || options > 40 { return err("IPv4 options must be a multiple of 4 bytes, at most 40"); }
+    ok(())
+}
+
+fn ipv4_packet(Ipv4 packet) -> result<bytes> {
+    _ipv4_check(packet)?;
+    let header = 20 + buf.len(packet.options);
+    let total = header + buf.len(packet.payload);
+    if total > 0xffff { return err(f"an IPv4 packet of {total} bytes is longer than 65535"); }
+    let mut word = packet.fragment_offset / 8;
+    if packet.dont_fragment { word |= 0x4000; }
+    if packet.more_fragments { word |= 0x2000; }
+    let head = buf.join([_octets([0x40 | (header / 4), (packet.dscp << 2) | packet.ecn]), _be(total, 2),
+        _be(packet.identification, 2), _be(word, 2), _octets([packet.ttl, packet.protocol, 0, 0]), packet.source,
+        packet.destination, packet.options], b"");
+    ok(buf.join([head[0..10], _be(_fold(_sum(0, head)), 2), head[12..header], packet.payload], b""))
+}
+
+// Options whose copy flag (the high bit of the type) is set repeat in every
+// fragment after the first, padded with end-of-list bytes.
+fn _copied_options(bytes options) -> result<bytes> {
+    let size = buf.len(options);
+    let mut out = list<bytes>();
+    let mut at = 0;
+    while at < size {
+        let kind = options[at];
+        if kind == 0 { break; }
+        if kind == 1 {
+            at += 1;
+        } else {
+            if at + 1 >= size || options[at + 1] < 2 || at + options[at + 1] > size {
+                return err(f"IPv4 option {kind} has a bad length");
+            }
+            let end = at + options[at + 1];
+            if (kind & 0x80) != 0 { push(out, options[at..end]); }
+            at = end;
+        }
+    }
+    let joined = buf.join(out, b"");
+    ok(buf.concat(joined, _zeros((4 - buf.len(joined) % 4) % 4)))
+}
+
+// A fragment other than the last must carry a positive multiple of 8 bytes,
+// because the next fragment's offset counts 8-byte units.
+fn _fragment_check(Ipv4 packet) -> result<unit> {
+    _ipv4_check(packet)?;
+    let size = buf.len(packet.payload);
+    if packet.more_fragments && (size == 0 || size % 8 != 0) {
+        return err("a fragment followed by more fragments needs a positive multiple of 8 payload bytes");
+    }
+    ok(())
+}
+
+fn fragment(Ipv4 packet, int mtu) -> result<list<Ipv4>> {
+    _fragment_check(packet)?;
+    if mtu < MTU_FLOOR { return err(f"an IPv4 link MTU is at least {MTU_FLOOR} bytes"); }
+    let size = buf.len(packet.payload);
+    if 20 + buf.len(packet.options) + size <= mtu { return ok([packet]); }
+    if packet.dont_fragment { return err(f"the packet is longer than the {mtu}-byte MTU and must not be fragmented"); }
+    let later = _copied_options(packet.options)?;
+    let mut out = list<Ipv4>();
+    let mut at = 0;
+    while at < size {
+        let options = if at == 0 { packet.options } else { later };
+        // Like Linux, only a piece followed by another is rounded down to 8 bytes.
+        let room = mtu - 20 - buf.len(options);
+        let end = if size - at > room { at + (room / 8) * 8 } else { size };
+        let mut piece = packet;
+        piece.options = options;
+        piece.fragment_offset = packet.fragment_offset + at;
+        piece.more_fragments = end < size || packet.more_fragments;
+        piece.payload = packet.payload[at..end];
+        if piece.fragment_offset > 65528 { return err("the fragment offset passes 65528 bytes"); }
+        push(out, piece);
+        at = end;
+    }
+    ok(out)
+}
+
+fn reassemble(list<Ipv4> fragments) -> result<Ipv4> {
+    if list_len(fragments) == 0 { return err("there are no fragments"); }
+    let first = fragments[0];
+    for piece in fragments {
+        _fragment_check(piece)?;
+        if piece.identification != first.identification || piece.protocol != first.protocol
+            || piece.source != first.source || piece.destination != first.destination {
+            return err("the fragments belong to different datagrams");
+        }
+    }
+    let ordered = sorted_by(fragments, |piece| piece.fragment_offset);
+    let mut parts = list<bytes>();
+    let mut head = ordered[0];
+    let mut end = 0;
+    let mut done = false;
+    let mut previous = ordered[0];
+    for i in 0..list_len(ordered) {
+        let piece = ordered[i];
+        let start = piece.fragment_offset;
+        let stop = start + buf.len(piece.payload);
+        if i > 0 && start == previous.fragment_offset && piece.payload == previous.payload
+            && piece.more_fragments == previous.more_fragments {
+            // An exact duplicate, as when a fragment is retransmitted.
+        } else {
+            if start > end { return err(f"the fragment at byte {end} is missing"); }
+            if start < end || done { return err("the fragments overlap"); }
+            if start == 0 { head = piece; }
+            push(parts, piece.payload);
+            end = stop;
+            done = !piece.more_fragments;
+        }
+        previous = piece;
+    }
+    if !done { return err("the last fragment is missing"); }
+    let mut out = head;
+    out.more_fragments = false;
+    out.fragment_offset = 0;
+    out.payload = buf.join(parts, b"");
+    if 20 + buf.len(out.options) + end > 0xffff { return err("the reassembled packet is longer than 65535 bytes"); }
+    ok(out)
+}
+
+fn make_ipv6(int next_header, bytes source, bytes destination, bytes payload) -> Ipv6 {
+    Ipv6(0, 0, next_header, 64, source, destination, payload)
+}
+
+fn ipv6(bytes packet) -> result<Ipv6> {
+    let size = buf.len(packet);
+    if size < 40 { return err("an IPv6 header is 40 bytes"); }
+    if (packet[0] >> 4) != 6 { return err(f"IP version {packet[0] >> 4} is not 6"); }
+    let length = _read(packet, 4, 2);
+    if 40 + length > size { return err(f"IPv6 payload length {length} is longer than the {size - 40} bytes received"); }
+    let word = _read(packet, 0, 4);
+    ok(Ipv6((word >> 20) & 0xff, word & 0xfffff, packet[6], packet[7], packet[8..24], packet[24..40],
+        packet[40..40 + length]))
+}
+
+fn ipv6_packet(Ipv6 packet) -> result<bytes> {
+    _limit("traffic_class", packet.traffic_class, 8)?;
+    _limit("flow_label", packet.flow_label, 20)?;
+    _limit("next_header", packet.next_header, 8)?;
+    _limit("hop_limit", packet.hop_limit, 8)?;
+    if buf.len(packet.source) != 16 || buf.len(packet.destination) != 16 { return err("IPv6 addresses must be 16 bytes"); }
+    let length = buf.len(packet.payload);
+    if length > 0xffff { return err(f"an IPv6 payload of {length} bytes is longer than 65535"); }
+    ok(buf.join([_be((6 << 28) | (packet.traffic_class << 20) | packet.flow_label, 4), _be(length, 2),
+        _octets([packet.next_header, packet.hop_limit]), packet.source, packet.destination, packet.payload], b""))
+}
+
+fn udp(bytes segment, bytes source, bytes destination) -> result<Udp> {
+    let size = buf.len(segment);
+    if size < 8 { return err("a UDP header is 8 bytes"); }
+    let length = _read(segment, 4, 2);
+    if length < 8 || length > size { return err(f"UDP length {length} does not fit the {size} bytes received"); }
+    let base = _pseudo(source, destination, 17, length)?;
+    if _read(segment, 6, 2) == 0 {
+        if buf.len(source) == 16 { return err("UDP over IPv6 requires a checksum"); }
+    } else if _fold(_sum(base, segment[0..length])) != 0 {
+        return err("UDP checksum does not match");
+    }
+    ok(Udp(_read(segment, 0, 2), _read(segment, 2, 2), segment[8..length]))
+}
+
+fn udp_datagram(Udp datagram, bytes source, bytes destination) -> result<bytes> {
+    _limit("source_port", datagram.source_port, 16)?;
+    _limit("destination_port", datagram.destination_port, 16)?;
+    let length = 8 + buf.len(datagram.payload);
+    if length > 0xffff { return err(f"a UDP datagram of {length} bytes is longer than 65535"); }
+    let head = buf.join([_be(datagram.source_port, 2), _be(datagram.destination_port, 2), _be(length, 2)], b"");
+    let mut sum = _fold(_sum(_sum(_pseudo(source, destination, 17, length)?, head), datagram.payload));
+    if sum == 0 { sum = 0xffff; }
+    ok(buf.join([head, _be(sum, 2), datagram.payload], b""))
+}
+
+fn make_tcp(int source_port, int destination_port, int sequence, int acknowledgment, int flags, bytes payload) -> Tcp {
+    Tcp(source_port, destination_port, sequence, acknowledgment, flags, 65535, 0, b"", payload)
+}
+
+fn tcp(bytes segment, bytes source, bytes destination) -> result<Tcp> {
+    let size = buf.len(segment);
+    if size < 20 { return err("a TCP header is at least 20 bytes"); }
+    let offset = (segment[12] >> 4) * 4;
+    if offset < 20 || offset > size { return err(f"TCP data offset {offset} does not fit the {size} bytes received"); }
+    if _fold(_sum(_pseudo(source, destination, 6, size)?, segment)) != 0 { return err("TCP checksum does not match"); }
+    ok(Tcp(_read(segment, 0, 2), _read(segment, 2, 2), _read(segment, 4, 4), _read(segment, 8, 4),
+        _read(segment, 12, 2) & 0xfff, _read(segment, 14, 2), _read(segment, 18, 2), segment[20..offset],
+        segment[offset..size]))
+}
+
+fn tcp_segment(Tcp segment, bytes source, bytes destination) -> result<bytes> {
+    _limit("source_port", segment.source_port, 16)?;
+    _limit("destination_port", segment.destination_port, 16)?;
+    _limit("sequence", segment.sequence, 32)?;
+    _limit("acknowledgment", segment.acknowledgment, 32)?;
+    _limit("flags", segment.flags, 12)?;
+    _limit("window", segment.window, 16)?;
+    _limit("urgent", segment.urgent, 16)?;
+    let options = buf.concat(segment.options, _zeros((4 - buf.len(segment.options) % 4) % 4));
+    if buf.len(options) > 40 { return err("TCP options are at most 40 bytes"); }
+    let offset = 20 + buf.len(options);
+    let length = offset + buf.len(segment.payload);
+    let head = buf.join([_be(segment.source_port, 2), _be(segment.destination_port, 2), _be(segment.sequence, 4),
+        _be(segment.acknowledgment, 4), _be(((offset / 4) << 12) | segment.flags, 2), _be(segment.window, 2),
+        hex"0000", _be(segment.urgent, 2), options], b"");
+    let sum = _fold(_sum(_sum(_pseudo(source, destination, 6, length)?, head), segment.payload));
+    ok(buf.join([head[0..16], _be(sum, 2), head[18..offset], segment.payload], b""))
+}
+
+fn tcp_options(bytes options) -> result<list<TcpOption>> {
+    let size = buf.len(options);
+    let mut out = list<TcpOption>();
+    let mut at = 0;
+    while at < size {
+        let kind = options[at];
+        if kind == 0 { break; }
+        if kind == 1 {
+            push(out, TcpOption(1, b""));
+            at += 1;
+        } else {
+            if at + 1 >= size { return err(f"TCP option {kind} has no length"); }
+            let length = options[at + 1];
+            if length < 2 || at + length > size { return err(f"TCP option {kind} has a bad length {length}"); }
+            push(out, TcpOption(kind, options[at + 2..at + length]));
+            at += length;
+        }
+    }
+    ok(out)
+}
+
+fn tcp_option_bytes(list<TcpOption> options) -> result<bytes> {
+    let mut parts = list<bytes>();
+    for option in options {
+        if option.kind == 0 || option.kind > 255 { return err(f"TCP option kind {option.kind} must be from 1 through 255"); }
+        if option.kind == 1 {
+            if buf.len(option.data) != 0 { return err("a TCP no-operation option has no data"); }
+            push(parts, hex"01");
+        } else {
+            if buf.len(option.data) > 38 { return err(f"TCP option {option.kind} has more than 38 bytes of data"); }
+            push(parts, _octets([option.kind, buf.len(option.data) + 2]));
+            push(parts, option.data);
+        }
+    }
+    let joined = buf.join(parts, b"");
+    let out = buf.concat(joined, _zeros((4 - buf.len(joined) % 4) % 4));
+    if buf.len(out) > 40 { return err("TCP options are at most 40 bytes"); }
+    ok(out)
+}
+
+fn _icmp_check(Icmp message) -> result<unit> {
+    _limit("kind", message.kind, 8)?;
+    _limit("code", message.code, 8)?;
+    _limit("rest", message.rest, 32)
+}
+
+fn _icmp_head(Icmp message) -> bytes {
+    buf.concat(_octets([message.kind, message.code, 0, 0]), _be(message.rest, 4))
+}
+
+fn icmp(bytes message) -> result<Icmp> {
+    if buf.len(message) < 8 { return err("an ICMP header is 8 bytes"); }
+    if checksum(message) != 0 { return err("ICMP checksum does not match"); }
+    ok(Icmp(message[0], message[1], _read(message, 4, 4), message[8..buf.len(message)]))
+}
+
+fn icmp_message(Icmp message) -> result<bytes> {
+    _icmp_check(message)?;
+    let head = _icmp_head(message);
+    let sum = _fold(_sum(_sum(0, head), message.payload));
+    ok(buf.join([head[0..2], _be(sum, 2), head[4..8], message.payload], b""))
+}
+
+fn icmpv6(bytes message, bytes source, bytes destination) -> result<Icmp> {
+    let size = buf.len(message);
+    if size < 8 { return err("an ICMPv6 header is 8 bytes"); }
+    if buf.len(source) != 16 { return err("ICMPv6 addresses must be 16 bytes"); }
+    if _fold(_sum(_pseudo(source, destination, 58, size)?, message)) != 0 { return err("ICMPv6 checksum does not match"); }
+    ok(Icmp(message[0], message[1], _read(message, 4, 4), message[8..size]))
+}
+
+fn icmpv6_message(Icmp message, bytes source, bytes destination) -> result<bytes> {
+    _icmp_check(message)?;
+    if buf.len(source) != 16 { return err("ICMPv6 addresses must be 16 bytes"); }
+    let head = _icmp_head(message);
+    let length = 8 + buf.len(message.payload);
+    let sum = _fold(_sum(_sum(_pseudo(source, destination, 58, length)?, head), message.payload));
+    ok(buf.join([head[0..2], _be(sum, 2), head[4..8], message.payload], b""))
+}
+
+fn _word(bytes data, int at, int width, bool little) -> int {
+    if little { _read_le(data, at, width) } else { _read(data, at, width) }
+}
+
+fn pcap(bytes file) -> result<Capture> {
+    let size = buf.len(file);
+    if size < 24 { return err("a pcap file starts with a 24-byte header"); }
+    let magic = _read(file, 0, 4);
+    if magic == 0x0a0d0d0a { return err("pcapng files are not supported"); }
+    let little = magic == 0xd4c3b2a1 || magic == 0x4d3cb2a1;
+    if !little && magic != 0xa1b2c3d4 && magic != 0xa1b23c4d { return err("the data is not a pcap file"); }
+    let nanoseconds = magic == 0x4d3cb2a1 || magic == 0xa1b23c4d;
+    let major = _word(file, 4, 2, little);
+    if major != 2 { return err(f"pcap version {major}.{_word(file, 6, 2, little)} is not 2.x"); }
+    let mut records = list<Record>();
+    let mut at = 24;
+    while at < size {
+        if size - at < 16 { return err(f"record {list_len(records) + 1} has a truncated header"); }
+        let length = _word(file, at + 8, 4, little);
+        if length > size - at - 16 { return err(f"record {list_len(records) + 1} is longer than the file"); }
+        push(records, Record(_word(file, at, 4, little), _word(file, at + 4, 4, little), _word(file, at + 12, 4, little),
+            file[at + 16..at + 16 + length]));
+        at += 16 + length;
+    }
+    ok(Capture(_word(file, 20, 4, little), _word(file, 16, 4, little), nanoseconds, records))
+}
+
+fn pcap_file(Capture capture) -> result<bytes> {
+    _limit("link_type", capture.link_type, 32)?;
+    _limit("snap_length", capture.snap_length, 32)?;
+    let unit = if capture.nanoseconds { 1000000000 } else { 1000000 };
+    let magic = if capture.nanoseconds { 0xa1b23c4d } else { 0xa1b2c3d4 };
+    let mut parts = [_le(magic, 4), _le(2, 2), _le(4, 2), _zeros(8), _le(capture.snap_length, 4), _le(capture.link_type, 4)];
+    let mut number = 0;
+    for record in capture.records {
+        number += 1;
+        let length = buf.len(record.data);
+        _limit("seconds", record.seconds, 32)?;
+        if record.fraction >= unit { return err(f"record {number} has a fraction of a second of {record.fraction}"); }
+        if length > capture.snap_length { return err(f"record {number} is longer than the snap length"); }
+        if record.original_length < length || (record.original_length >> 32) != 0 {
+            return err(f"record {number} has an original length shorter than its data");
+        }
+        push(parts, _le(record.seconds, 4));
+        push(parts, _le(record.fraction, 4));
+        push(parts, _le(length, 4));
+        push(parts, _le(record.original_length, 4));
+        push(parts, record.data);
+    }
+    ok(buf.join(parts, b""))
+}
+
+fn _flags(int flags) -> text {
+    let names = [(1, "F"), (2, "S"), (4, "R"), (8, "P"), (16, "."), (32, "U"), (64, "E"), (128, "W"), (256, "e")];
+    let mut out = "";
+    for (bit, name) in names {
+        if (flags & bit) != 0 { out = f"{out}{name}"; }
+    }
+    if out == "" { "none" } else { out }
+}
+
+fn _transport(text family, bytes source, bytes destination, int protocol, bytes payload) -> text {
+    let from = address_text(source);
+    let to = address_text(destination);
+    let six = buf.len(source) == 16;
+    if protocol == 17 {
+        let datagram = match udp(payload, source, destination) {
+            ok(value) { value }
+            err(problem) { return f"{family} {from} > {to}: {problem}"; }
+        };
+        return f"{family} {from}.{datagram.source_port} > {to}.{datagram.destination_port}: UDP, length {buf.len(datagram.payload)}";
+    }
+    if protocol == 6 {
+        let segment = match tcp(payload, source, destination) {
+            ok(value) { value }
+            err(problem) { return f"{family} {from} > {to}: {problem}"; }
+        };
+        let size = buf.len(segment.payload);
+        let mut line = f"{family} {from}.{segment.source_port} > {to}.{segment.destination_port}: Flags [{_flags(segment.flags)}], seq {segment.sequence}";
+        if size > 0 { line = f"{line}:{(segment.sequence + size) & 0xffffffff}"; }
+        if (segment.flags & 16) != 0 { line = f"{line}, ack {segment.acknowledgment}"; }
+        return f"{line}, win {segment.window}, length {size}";
+    }
+    if (protocol == 1 && !six) || (protocol == 58 && six) {
+        let parsed = if six { icmpv6(payload, source, destination) } else { icmp(payload) };
+        let label = if six { "ICMP6, " } else { "ICMP " };
+        let message = match parsed {
+            ok(value) { value }
+            err(problem) { return f"{family} {from} > {to}: {problem}"; }
+        };
+        let request = if six { 128 } else { 8 };
+        let reply = if six { 129 } else { 0 };
+        let size = buf.len(payload);
+        if message.kind == request || message.kind == reply {
+            let what = if message.kind == request { "request" } else { "reply" };
+            return f"{family} {from} > {to}: {label}echo {what}, id {message.rest >> 16}, seq {message.rest & 0xffff}, length {size}";
+        }
+        return f"{family} {from} > {to}: {label}type {message.kind}, code {message.code}, length {size}";
+    }
+    f"{family} {from} > {to}: protocol {protocol}, length {buf.len(payload)}"
+}
+
+fn summary(bytes frame) -> text {
+    let outer = match ethernet(frame) {
+        ok(value) { value }
+        err(problem) { return problem; }
+    };
+    let prefix = match outer.vlan {
+        some(tag) { f"vlan {tag & 0xfff}, " }
+        none() { "" }
+    };
+    let data = outer.payload;
+    if outer.ethertype == 0x0806 {
+        let ok(message) = arp(data) else { return f"{prefix}ARP, truncated"; };
+        if message.operation == 1 {
+            return f"{prefix}ARP, Request who-has {address_text(message.target_ip)} tell {address_text(message.sender_ip)}, length {buf.len(data)}";
+        }
+        if message.operation == 2 {
+            return f"{prefix}ARP, Reply {address_text(message.sender_ip)} is-at {mac_text(message.sender_mac)}, length {buf.len(data)}";
+        }
+        return f"{prefix}ARP, operation {message.operation}, length {buf.len(data)}";
+    }
+    if outer.ethertype == 0x0800 {
+        let packet = match ipv4(data) {
+            ok(value) { value }
+            err(problem) { return f"{prefix}{problem}"; }
+        };
+        if packet.fragment_offset != 0 || packet.more_fragments {
+            return f"{prefix}IP {address_text(packet.source)} > {address_text(packet.destination)}: fragment id {packet.identification}, offset {packet.fragment_offset}, length {buf.len(packet.payload)}";
+        }
+        let line = _transport("IP", packet.source, packet.destination, packet.protocol, packet.payload);
+        return f"{prefix}{line}";
+    }
+    if outer.ethertype == 0x86dd {
+        let packet = match ipv6(data) {
+            ok(value) { value }
+            err(problem) { return f"{prefix}{problem}"; }
+        };
+        let line = _transport("IP6", packet.source, packet.destination, packet.next_header, packet.payload);
+        return f"{prefix}{line}";
+    }
+    f"{prefix}ethertype 0x{encoding.hex(_be(outer.ethertype, 2))}, length {buf.len(data)}"
+}

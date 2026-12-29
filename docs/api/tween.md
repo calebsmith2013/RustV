@@ -91,6 +91,118 @@ Start still and accelerate along a cubic curve. Input is limited to 0 through 1.
 
 Start quickly and slow to a stop along a cubic curve. Input is limited to 0 through 1.
 
+## Choose an easing curve
+
+Easing families differ in how sharply they start and stop. Sine curves are the gentlest, cubic and exponential curves are sharper, and circular curves end almost vertically. Back, bounce and elastic curves leave the range on purpose to suggest weight. Curves that use sines, powers or roots compute in `f64` and round once, so every target prints the same values.
+
+```rustv playground
+use std tween;
+use std seq;
+
+fn main() {
+    print(f32_text(tween.ease_in_out(0.25)));
+    print(f32_text(tween.sine_in(0.5)));
+    print(f32_text(tween.sine_out(0.5)));
+    print(f32_text(tween.circ_in(0.5)));
+    print(f32_text(tween.bounce_in(0.5)));
+    print(f32_text(tween.sine_in_out(0.5)));
+    print(f32_text(tween.expo_in(0.5)));
+    print(f32_text(tween.expo_out(0.5)));
+    print(f32_text(tween.expo_in_out(0.25)));
+    print(f32_text(tween.circ_out(0.5)));
+    print(f32_text(tween.circ_in_out(0.25)));
+    print(f32_text(tween.back_in_out(0.25)));
+    print(f32_text(tween.elastic_in(0.5)));
+    print(f32_text(tween.elastic_in_out(0.25)));
+    print(f32_text(tween.elastic_out(0.5)));
+    let wind_up = seq.map([0.0, 0.25, 0.5, 0.75, 1.0], tween.back_in);
+    print(text_join([for y in wind_up { f32_text(y) }], " "));
+}
+```
+
+```text
+0.0625
+0.2928932309150696
+0.7071067690849304
+0.1339745968580246
+0.234375
+0.5
+0.03125
+0.96875
+0.015625
+0.8660253882408142
+0.0669872984290123
+-0.08046874403953552
+-0.015625
+0.011969444341957569
+1.015625
+0.0 -0.0546875 -0.0625 0.2109375 1.0
+```
+
+### `tween.ease_in_out`
+
+Accelerate along a cubic curve for the first half and slow down symmetrically in the second. Input is limited to 0 through 1.
+
+### `tween.sine_in`
+
+Start still and accelerate along a quarter of a cosine wave, more gently than `ease_in`. Input is limited to 0 through 1.
+
+### `tween.sine_out`
+
+Start quickly and slow to a stop along a quarter of a sine wave. Input is limited to 0 through 1.
+
+### `tween.sine_in_out`
+
+Ease in and out along half a cosine wave, the gentlest of the in-out curves. Input is limited to 0 through 1.
+
+### `tween.expo_in`
+
+Stay near zero, then rise sharply, doubling every tenth of the input. Zero maps exactly to zero. Input is limited to 0 through 1.
+
+### `tween.expo_out`
+
+Rise sharply and approach one, halving the remaining distance every tenth of the input. One maps exactly to one. Input is limited to 0 through 1.
+
+### `tween.expo_in_out`
+
+Accelerate and decelerate exponentially, with the halfway point at 0.5. Both endpoints map exactly. Input is limited to 0 through 1.
+
+### `tween.circ_in`
+
+Follow a quarter circle that starts flat and ends vertical. Input is limited to 0 through 1.
+
+### `tween.circ_out`
+
+Follow a quarter circle that starts vertical and ends flat. Input is limited to 0 through 1.
+
+### `tween.circ_in_out`
+
+Join circular acceleration and deceleration at the halfway point. Input is limited to 0 through 1.
+
+### `tween.back_in_out`
+
+Dip below zero, then pass the destination before settling. The curve is symmetric around `(0.5, 0.5)` and input is limited to 0 through 1.
+
+### `tween.back_in`
+
+Dip up to 8% below zero before accelerating to one. This mirrors `back_out`. Input is limited to 0 through 1.
+
+### `tween.bounce_in`
+
+Play `bounce_out` backwards, so the rebounds grow before the final rise. Input is limited to 0 through 1.
+
+### `tween.elastic_out`
+
+Overshoot one and settle like a released spring. The swing halves every tenth of the input and repeats every three tenths. Zero and one map exactly. Input is limited to 0 through 1.
+
+### `tween.elastic_in`
+
+Pull back like a spring before launching toward one. Zero and one map exactly. Input is limited to 0 through 1.
+
+### `tween.elastic_in_out`
+
+Combine spring-like acceleration and settling around the halfway point. Zero and one map exactly. Input is limited to 0 through 1.
+
 ## Choreograph a jump
 
 Sample evenly spaced heights, or shape a cubic Bézier curve with two control values. Use separate calls for the x and y coordinates. Try a rebound for the landing or a small overshoot for a sign popping into view.

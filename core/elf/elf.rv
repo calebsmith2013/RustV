@@ -576,3 +576,53 @@ fn relocatable64(int machine, bool little, list<Part> parts, list<Symbol> symbol
     push(chunks, b.Patch(end, buf.join(descriptions, b"")));
     b.build(end + n * 64, 0, chunks)
 }
+
+// Prefer global, then weak, then local names at one address, as nm -n
+// lists them and as crash reports usually name them.
+fn _rank(Symbol s) -> int { if s.binding == 1 { 0 } else if s.binding == 2 { 1 } else { 2 } }
+
+fn _addressable(Symbol s) -> bool {
+    let named = s.name != "" && !text.starts_with(s.name, "$") && !text.starts_with(s.name, ".L");
+    named && s.kind <= 2 && s.section != 0 && s.section < 0xff00
+}
+
+fn symbol_map(Object obj) -> result<list<Symbol>> {
+    let mut table = none::<int>();
+    for i, s in obj.sections {
+        if s.kind == 2 { table = some(i); break; }
+        if s.kind == 11 && is_none(table) { table = some(i); }
+    }
+    let some(index) = table else { return ok(list<Symbol>()); };
+    let mut kept = list<Symbol>();
+    for s in symbols(obj, index)? {
+        if _addressable(s) { push(kept, s); }
+    }
+    ok(sorted_by(kept, |s| (s.value, _rank(s), s.name)))
+}
+
+fn symbolize(list<Symbol> map, int address) -> option<(Symbol, int)> {
+    let mut low = 0;
+    let mut high = list_len(map);
+    while low < high {
+        let middle = (low + high) / 2;
+        if map[middle].value <= address { low = middle + 1; } else { high = middle; }
+    }
+    if low == 0 { return none(); }
+    let mut at = low - 1;
+    let start = map[at].value;
+    while at > 0 && map[at - 1].value == start { at -= 1; }
+    // A sized symbol covers only its own bytes; an unsized label runs to
+    // the next address with a symbol.
+    for i in at..low {
+        let s = map[i];
+        if s.size == 0 || address - start < s.size { return some((s, address - start)); }
+    }
+    none()
+}
+
+fn describe(list<Symbol> map, int address) -> text {
+    let some(found) = symbolize(map, address) else { return f"0x{encoding.hex_int(address)}"; };
+    let (s, offset) = found;
+    let base = f"{s.name}+0x{encoding.hex_int(offset)}";
+    if s.size == 0 { base } else { f"{base}/0x{encoding.hex_int(s.size)}" }
+}

@@ -74,6 +74,9 @@ fn library_operation(text module, mut fn() -> text item, mut fn() -> option<bool
             };
             return ok(LibraryCall(false,direct));
         }
+        "bigdecimal" | "calendar" | "case" | "cbor" | "crc" | "cron" |
+        "devicetree" | "diff" | "fuzzy" | "humanize" | "multiboot" | "packet" |
+        "psf" | "semver" | "sketch" | "tar" |
         "collections" | "seq" | "algorithms" | "binary" | "error" | "graph" | "grid" | "history" |
         "iter" | "matrix" | "initrd" | "physics" | "autodiff" | "safetensors" | "multipart" |
         "sse" | "sensors" | "packed" | "datagrid" | "compression" | "decimal" | "tokenizer" | "transformer" | "http_stream" |

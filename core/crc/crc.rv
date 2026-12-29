@@ -1,0 +1,394 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Cyclic redundancy checks in the Rocksoft model used by the CRC RevEng
+// catalogue. A model names a width of 1 through 64 bits, a generator
+// polynomial without its top x^width term, the initial register, whether
+// each input byte enters least significant bit first, whether the final
+// register is reflected and a value XORed into the result. The register
+// advances a byte at a time through a 256-entry table. Reflected models
+// keep the register reflected so each step is
+// `table[(reg ^ byte) & 255] ^ (reg >> 8)`. Other models keep the register
+// aligned to the top of max(width, 8) bits.
+use std bytes as buf;
+use std text;
+
+const _ALL_ONES = 18446744073709551615;
+
+copy struct Params(int width, int poly, int init, bool reflect_in, bool reflect_out, int xorout);
+
+eq struct Model(private text label, private Params spec, private list<int> lookup);
+
+// Name, width, poly, init, reflect_in, reflect_out and xorout. Every check
+// value in the contracts matches an independent bitwise implementation.
+fn _catalog() -> list<(text, int, int, int, bool, bool, int)> {
+    [
+        ("CRC-3/GSM", 3, 0x3, 0x0, false, false, 0x7),
+        ("CRC-3/ROHC", 3, 0x3, 0x7, true, true, 0x0),
+        ("CRC-4/G-704", 4, 0x3, 0x0, true, true, 0x0),
+        ("CRC-4/INTERLAKEN", 4, 0x3, 0xf, false, false, 0xf),
+        ("CRC-5/EPC-C1G2", 5, 0x09, 0x09, false, false, 0x00),
+        ("CRC-5/G-704", 5, 0x15, 0x00, true, true, 0x00),
+        ("CRC-5/USB", 5, 0x05, 0x1f, true, true, 0x1f),
+        ("CRC-6/CDMA2000-A", 6, 0x27, 0x3f, false, false, 0x00),
+        ("CRC-6/CDMA2000-B", 6, 0x07, 0x3f, false, false, 0x00),
+        ("CRC-6/DARC", 6, 0x19, 0x00, true, true, 0x00),
+        ("CRC-6/G-704", 6, 0x03, 0x00, true, true, 0x00),
+        ("CRC-6/GSM", 6, 0x2f, 0x00, false, false, 0x3f),
+        ("CRC-7/MMC", 7, 0x09, 0x00, false, false, 0x00),
+        ("CRC-7/ROHC", 7, 0x4f, 0x7f, true, true, 0x00),
+        ("CRC-7/UMTS", 7, 0x45, 0x00, false, false, 0x00),
+        ("CRC-8/AUTOSAR", 8, 0x2f, 0xff, false, false, 0xff),
+        ("CRC-8/BLUETOOTH", 8, 0xa7, 0x00, true, true, 0x00),
+        ("CRC-8/CDMA2000", 8, 0x9b, 0xff, false, false, 0x00),
+        ("CRC-8/DARC", 8, 0x39, 0x00, true, true, 0x00),
+        ("CRC-8/DVB-S2", 8, 0xd5, 0x00, false, false, 0x00),
+        ("CRC-8/GSM-A", 8, 0x1d, 0x00, false, false, 0x00),
+        ("CRC-8/GSM-B", 8, 0x49, 0x00, false, false, 0xff),
+        ("CRC-8/HITAG", 8, 0x1d, 0xff, false, false, 0x00),
+        ("CRC-8/I-432-1", 8, 0x07, 0x00, false, false, 0x55),
+        ("CRC-8/I-CODE", 8, 0x1d, 0xfd, false, false, 0x00),
+        ("CRC-8/LTE", 8, 0x9b, 0x00, false, false, 0x00),
+        ("CRC-8/MAXIM-DOW", 8, 0x31, 0x00, true, true, 0x00),
+        ("CRC-8/MIFARE-MAD", 8, 0x1d, 0xc7, false, false, 0x00),
+        ("CRC-8/NRSC-5", 8, 0x31, 0xff, false, false, 0x00),
+        ("CRC-8/OPENSAFETY", 8, 0x2f, 0x00, false, false, 0x00),
+        ("CRC-8/ROHC", 8, 0x07, 0xff, true, true, 0x00),
+        ("CRC-8/SAE-J1850", 8, 0x1d, 0xff, false, false, 0xff),
+        ("CRC-8/SMBUS", 8, 0x07, 0x00, false, false, 0x00),
+        ("CRC-8/TECH-3250", 8, 0x1d, 0xff, true, true, 0x00),
+        ("CRC-8/WCDMA", 8, 0x9b, 0x00, true, true, 0x00),
+        ("CRC-10/ATM", 10, 0x233, 0x000, false, false, 0x000),
+        ("CRC-10/CDMA2000", 10, 0x3d9, 0x3ff, false, false, 0x000),
+        ("CRC-10/GSM", 10, 0x175, 0x000, false, false, 0x3ff),
+        ("CRC-11/FLEXRAY", 11, 0x385, 0x01a, false, false, 0x000),
+        ("CRC-11/UMTS", 11, 0x307, 0x000, false, false, 0x000),
+        ("CRC-12/CDMA2000", 12, 0xf13, 0xfff, false, false, 0x000),
+        ("CRC-12/DECT", 12, 0x80f, 0x000, false, false, 0x000),
+        ("CRC-12/GSM", 12, 0xd31, 0x000, false, false, 0xfff),
+        ("CRC-12/UMTS", 12, 0x80f, 0x000, false, true, 0x000),
+        ("CRC-13/BBC", 13, 0x1cf5, 0x0000, false, false, 0x0000),
+        ("CRC-14/DARC", 14, 0x0805, 0x0000, true, true, 0x0000),
+        ("CRC-14/GSM", 14, 0x202d, 0x0000, false, false, 0x3fff),
+        ("CRC-15/CAN", 15, 0x4599, 0x0000, false, false, 0x0000),
+        ("CRC-15/MPT1327", 15, 0x6815, 0x0000, false, false, 0x0001),
+        ("CRC-16/ARC", 16, 0x8005, 0x0000, true, true, 0x0000),
+        ("CRC-16/CDMA2000", 16, 0xc867, 0xffff, false, false, 0x0000),
+        ("CRC-16/CMS", 16, 0x8005, 0xffff, false, false, 0x0000),
+        ("CRC-16/DDS-110", 16, 0x8005, 0x800d, false, false, 0x0000),
+        ("CRC-16/DECT-R", 16, 0x0589, 0x0000, false, false, 0x0001),
+        ("CRC-16/DECT-X", 16, 0x0589, 0x0000, false, false, 0x0000),
+        ("CRC-16/DNP", 16, 0x3d65, 0x0000, true, true, 0xffff),
+        ("CRC-16/EN-13757", 16, 0x3d65, 0x0000, false, false, 0xffff),
+        ("CRC-16/GENIBUS", 16, 0x1021, 0xffff, false, false, 0xffff),
+        ("CRC-16/GSM", 16, 0x1021, 0x0000, false, false, 0xffff),
+        ("CRC-16/IBM-3740", 16, 0x1021, 0xffff, false, false, 0x0000),
+        ("CRC-16/IBM-SDLC", 16, 0x1021, 0xffff, true, true, 0xffff),
+        ("CRC-16/ISO-IEC-14443-3-A", 16, 0x1021, 0xc6c6, true, true, 0x0000),
+        ("CRC-16/KERMIT", 16, 0x1021, 0x0000, true, true, 0x0000),
+        ("CRC-16/LJ1200", 16, 0x6f63, 0x0000, false, false, 0x0000),
+        ("CRC-16/M17", 16, 0x5935, 0xffff, false, false, 0x0000),
+        ("CRC-16/MAXIM-DOW", 16, 0x8005, 0x0000, true, true, 0xffff),
+        ("CRC-16/MCRF4XX", 16, 0x1021, 0xffff, true, true, 0x0000),
+        ("CRC-16/MODBUS", 16, 0x8005, 0xffff, true, true, 0x0000),
+        ("CRC-16/NRSC-5", 16, 0x080b, 0xffff, true, true, 0x0000),
+        ("CRC-16/OPENSAFETY-A", 16, 0x5935, 0x0000, false, false, 0x0000),
+        ("CRC-16/OPENSAFETY-B", 16, 0x755b, 0x0000, false, false, 0x0000),
+        ("CRC-16/PROFIBUS", 16, 0x1dcf, 0xffff, false, false, 0xffff),
+        ("CRC-16/RIELLO", 16, 0x1021, 0xb2aa, true, true, 0x0000),
+        ("CRC-16/SPI-FUJITSU", 16, 0x1021, 0x1d0f, false, false, 0x0000),
+        ("CRC-16/T10-DIF", 16, 0x8bb7, 0x0000, false, false, 0x0000),
+        ("CRC-16/TELEDISK", 16, 0xa097, 0x0000, false, false, 0x0000),
+        ("CRC-16/TMS37157", 16, 0x1021, 0x89ec, true, true, 0x0000),
+        ("CRC-16/UMTS", 16, 0x8005, 0x0000, false, false, 0x0000),
+        ("CRC-16/USB", 16, 0x8005, 0xffff, true, true, 0xffff),
+        ("CRC-16/XMODEM", 16, 0x1021, 0x0000, false, false, 0x0000),
+        ("CRC-17/CAN-FD", 17, 0x1685b, 0x00000, false, false, 0x00000),
+        ("CRC-21/CAN-FD", 21, 0x102899, 0x000000, false, false, 0x000000),
+        ("CRC-24/BLE", 24, 0x00065b, 0x555555, true, true, 0x000000),
+        ("CRC-24/FLEXRAY-A", 24, 0x5d6dcb, 0xfedcba, false, false, 0x000000),
+        ("CRC-24/FLEXRAY-B", 24, 0x5d6dcb, 0xabcdef, false, false, 0x000000),
+        ("CRC-24/INTERLAKEN", 24, 0x328b63, 0xffffff, false, false, 0xffffff),
+        ("CRC-24/LTE-A", 24, 0x864cfb, 0x000000, false, false, 0x000000),
+        ("CRC-24/LTE-B", 24, 0x800063, 0x000000, false, false, 0x000000),
+        ("CRC-24/OPENPGP", 24, 0x864cfb, 0xb704ce, false, false, 0x000000),
+        ("CRC-24/OS-9", 24, 0x800063, 0xffffff, false, false, 0xffffff),
+        ("CRC-30/CDMA", 30, 0x2030b9c7, 0x3fffffff, false, false, 0x3fffffff),
+        ("CRC-31/PHILIPS", 31, 0x04c11db7, 0x7fffffff, false, false, 0x7fffffff),
+        ("CRC-32/AIXM", 32, 0x814141ab, 0x00000000, false, false, 0x00000000),
+        ("CRC-32/AUTOSAR", 32, 0xf4acfb13, 0xffffffff, true, true, 0xffffffff),
+        ("CRC-32/BASE91-D", 32, 0xa833982b, 0xffffffff, true, true, 0xffffffff),
+        ("CRC-32/BZIP2", 32, 0x04c11db7, 0xffffffff, false, false, 0xffffffff),
+        ("CRC-32/CD-ROM-EDC", 32, 0x8001801b, 0x00000000, true, true, 0x00000000),
+        ("CRC-32/CKSUM", 32, 0x04c11db7, 0x00000000, false, false, 0xffffffff),
+        ("CRC-32/ISCSI", 32, 0x1edc6f41, 0xffffffff, true, true, 0xffffffff),
+        ("CRC-32/ISO-HDLC", 32, 0x04c11db7, 0xffffffff, true, true, 0xffffffff),
+        ("CRC-32/JAMCRC", 32, 0x04c11db7, 0xffffffff, true, true, 0x00000000),
+        ("CRC-32/MEF", 32, 0x741b8cd7, 0xffffffff, true, true, 0x00000000),
+        ("CRC-32/MPEG-2", 32, 0x04c11db7, 0xffffffff, false, false, 0x00000000),
+        ("CRC-32/XFER", 32, 0x000000af, 0x00000000, false, false, 0x00000000),
+        ("CRC-40/GSM", 40, 0x0004820009, 0x0000000000, false, false, 0xffffffffff),
+        ("CRC-64/ECMA-182", 64, 0x42f0e1eba9ea3693, 0x0000000000000000, false, false, 0x0000000000000000),
+        ("CRC-64/GO-ISO", 64, 0x000000000000001b, 0xffffffffffffffff, true, true, 0xffffffffffffffff),
+        ("CRC-64/MS", 64, 0x259c84cba6426349, 0xffffffffffffffff, true, true, 0x0000000000000000),
+        ("CRC-64/NVME", 64, 0xad93d23594c93659, 0xffffffffffffffff, true, true, 0xffffffffffffffff),
+        ("CRC-64/WE", 64, 0x42f0e1eba9ea3693, 0xffffffffffffffff, false, false, 0xffffffffffffffff),
+        ("CRC-64/XZ", 64, 0x42f0e1eba9ea3693, 0xffffffffffffffff, true, true, 0xffffffffffffffff)
+    ]
+}
+
+// Common names that predate the catalogue's descriptive names.
+fn _aliases() -> list<(text, text)> {
+    [
+        ("CRC-4/ITU", "CRC-4/G-704"),
+        ("CRC-7", "CRC-7/MMC"),
+        ("CRC-8", "CRC-8/SMBUS"),
+        ("CRC-8/MAXIM", "CRC-8/MAXIM-DOW"),
+        ("DOW-CRC", "CRC-8/MAXIM-DOW"),
+        ("CRC-10", "CRC-10/ATM"),
+        ("CRC-15", "CRC-15/CAN"),
+        ("CRC-16", "CRC-16/ARC"),
+        ("ARC", "CRC-16/ARC"),
+        ("CRC-16/LHA", "CRC-16/ARC"),
+        ("CRC-IBM", "CRC-16/ARC"),
+        ("CRC-16/AUTOSAR", "CRC-16/IBM-3740"),
+        ("CRC-16/CCITT-FALSE", "CRC-16/IBM-3740"),
+        ("CRC-16/X-25", "CRC-16/IBM-SDLC"),
+        ("CRC-16/ISO-HDLC", "CRC-16/IBM-SDLC"),
+        ("X-25", "CRC-16/IBM-SDLC"),
+        ("CRC-16/CCITT", "CRC-16/KERMIT"),
+        ("CRC-16/CCITT-TRUE", "CRC-16/KERMIT"),
+        ("CRC-CCITT", "CRC-16/KERMIT"),
+        ("KERMIT", "CRC-16/KERMIT"),
+        ("CRC-16/MAXIM", "CRC-16/MAXIM-DOW"),
+        ("MODBUS", "CRC-16/MODBUS"),
+        ("CRC-16/BUYPASS", "CRC-16/UMTS"),
+        ("CRC-16/VERIFONE", "CRC-16/UMTS"),
+        ("CRC-16/ACORN", "CRC-16/XMODEM"),
+        ("CRC-16/LTE", "CRC-16/XMODEM"),
+        ("XMODEM", "CRC-16/XMODEM"),
+        ("ZMODEM", "CRC-16/XMODEM"),
+        ("CRC-24", "CRC-24/OPENPGP"),
+        ("CRC-32", "CRC-32/ISO-HDLC"),
+        ("CRC-32/ADCCP", "CRC-32/ISO-HDLC"),
+        ("CRC-32/V-42", "CRC-32/ISO-HDLC"),
+        ("CRC-32/XZ", "CRC-32/ISO-HDLC"),
+        ("PKZIP", "CRC-32/ISO-HDLC"),
+        ("CRC-32/AAL5", "CRC-32/BZIP2"),
+        ("CRC-32/DECT-B", "CRC-32/BZIP2"),
+        ("CRC-32/POSIX", "CRC-32/CKSUM"),
+        ("CKSUM", "CRC-32/CKSUM"),
+        ("CRC-32C", "CRC-32/ISCSI"),
+        ("CRC-32/CASTAGNOLI", "CRC-32/ISCSI"),
+        ("CRC-32/INTERLAKEN", "CRC-32/ISCSI"),
+        ("JAMCRC", "CRC-32/JAMCRC"),
+        ("CRC-64", "CRC-64/ECMA-182"),
+        ("CRC-64/GO-ECMA", "CRC-64/XZ")
+    ]
+}
+
+fn _mask(int width) -> int {
+    if width >= 64 { return _ALL_ONES; }
+    (1 << width) - 1
+}
+
+fn _reflect(int value, int width) -> int {
+    let mut out = 0;
+    let mut rest = value;
+    for _ in 0..width {
+        out = (out << 1) | (rest & 1);
+        rest = rest >> 1;
+    }
+    out
+}
+
+fn _table(Params p) -> list<int> {
+    let mut out = list<int>();
+    if p.reflect_in {
+        let poly = _reflect(p.poly, p.width);
+        for i in 0..256 {
+            let mut c = i;
+            for _ in 0..8 { c = if c & 1 != 0 { (c >> 1) ^ poly } else { c >> 1 }; }
+            push(out, c);
+        }
+        return out;
+    }
+    let width = if p.width < 8 { 8 } else { p.width };
+    let poly = p.poly << (width - p.width);
+    let top = 1 << (width - 1);
+    let mask = _mask(width);
+    for i in 0..256 {
+        let mut c = i << (width - 8);
+        for _ in 0..8 { c = if c & top != 0 { ((c << 1) & mask) ^ poly } else { (c << 1) & mask }; }
+        push(out, c);
+    }
+    out
+}
+
+fn custom(text name, Params spec) -> result<Model> {
+    if spec.width < 1 || spec.width > 64 {
+        return err(f"CRC width {spec.width} is outside 1 through 64");
+    }
+    let mask = _mask(spec.width);
+    if spec.poly > mask || spec.init > mask || spec.xorout > mask {
+        return err(f"poly, init and xorout must fit in {spec.width} bits");
+    }
+    ok(Model(name, spec, _table(spec)))
+}
+
+fn model(text name) -> option<Model> {
+    let mut wanted = text.upper(text.trim(name));
+    for pair in _aliases() {
+        if pair.0 == wanted { wanted = pair.1; }
+    }
+    for entry in _catalog() {
+        if entry.0 == wanted {
+            let spec = Params(entry.1, entry.2, entry.3, entry.4, entry.5, entry.6);
+            return some(Model(entry.0, spec, _table(spec)));
+        }
+    }
+    none()
+}
+
+fn names() -> list<text> {
+    let mut out = list<text>();
+    for entry in _catalog() { push(out, entry.0); }
+    out
+}
+
+fn name(Model m) -> text { m.label }
+
+fn params(Model m) -> Params { m.spec }
+
+fn table(Model m) -> list<int> { m.lookup }
+
+// A finished value becomes the unreflected register and back.
+fn _unfinish(Params p, int value) -> int {
+    let r = (value ^ p.xorout) & _mask(p.width);
+    if p.reflect_out { _reflect(r, p.width) } else { r }
+}
+
+fn _finish(Params p, int register) -> int {
+    let r = if p.reflect_out { _reflect(register, p.width) } else { register };
+    r ^ p.xorout
+}
+
+// The table loop keeps reflected registers reflected and narrow
+// registers at the top of a byte.
+fn _load(Params p, int register) -> int {
+    if p.reflect_in { return _reflect(register, p.width); }
+    if p.width < 8 { return register << (8 - p.width); }
+    register
+}
+
+fn _store(Params p, int register) -> int {
+    if p.reflect_in { return _reflect(register, p.width); }
+    if p.width < 8 { return register >> (8 - p.width); }
+    register
+}
+
+fn _run(Model m, int start, bytes data) -> int {
+    let lookup = m.lookup;
+    let mut reg = start;
+    let n = buf.len(data);
+    if m.spec.reflect_in {
+        for i in 0..n { reg = lookup[(reg ^ data[i]) & 255] ^ (reg >> 8); }
+        return reg;
+    }
+    let width = if m.spec.width < 8 { 8 } else { m.spec.width };
+    let shift = width - 8;
+    let mask = _mask(width);
+    for i in 0..n { reg = ((reg << 8) & mask) ^ lookup[((reg >> shift) ^ data[i]) & 255]; }
+    reg
+}
+
+fn checksum(Model m, bytes data) -> int {
+    let p = m.spec;
+    _finish(p, _store(p, _run(m, _load(p, p.init), data)))
+}
+
+fn update(Model m, int previous, bytes data) -> int {
+    let p = m.spec;
+    _finish(p, _store(p, _run(m, _load(p, _unfinish(p, previous)), data)))
+}
+
+fn check(Model m) -> int { checksum(m, b"123456789") }
+
+// Multiply two registers as polynomials modulo the generator.
+fn _times(Params p, int a, int b) -> int {
+    let top = 1 << (p.width - 1);
+    let mask = _mask(p.width);
+    let mut out = 0;
+    let mut i = p.width;
+    while i > 0 {
+        i = i - 1;
+        out = if out & top != 0 { ((out << 1) & mask) ^ p.poly } else { (out << 1) & mask };
+        if (b >> i) & 1 != 0 { out = out ^ a; }
+    }
+    out
+}
+
+// Advance a register over `count` zero bytes: multiply by x^(8 * count).
+fn _zeros(Params p, int register, int count) -> int {
+    let top = 1 << (p.width - 1);
+    let mask = _mask(p.width);
+    let mut power = 1;
+    for _ in 0..8 { power = if power & top != 0 { ((power << 1) & mask) ^ p.poly } else { (power << 1) & mask }; }
+    let mut out = register;
+    let mut rest = count;
+    while rest > 0 {
+        if rest & 1 != 0 { out = _times(p, out, power); }
+        power = _times(p, power, power);
+        rest = rest >> 1;
+    }
+    out
+}
+
+// The register is linear in its start value and the message, so the
+// register after A then B is the register after A, minus the initial
+// value, shifted over len(B) zero bytes plus the register after B.
+fn combine(Model m, int first, int second, int second_length) -> int {
+    let p = m.spec;
+    let a = _unfinish(p, first);
+    let b = _unfinish(p, second);
+    _finish(p, _zeros(p, a ^ p.init, second_length) ^ b)
+}
+
+// Reflected models send the CRC least significant byte first, as Ethernet,
+// Modbus and X.25 do. Other models send it most significant byte first.
+fn _octet_order(Model m, int value) -> list<int> {
+    let count = m.spec.width / 8;
+    let mut out = list<int>();
+    for i in 0..count {
+        let shift = if m.spec.reflect_out { 8 * i } else { 8 * (count - 1 - i) };
+        push(out, (value >> shift) & 255);
+    }
+    out
+}
+
+fn append(Model m, bytes data) -> result<bytes> {
+    if m.spec.width % 8 != 0 {
+        return err(f"{m.label} is {m.spec.width} bits wide; an appended CRC needs whole bytes");
+    }
+    let tail = option_unwrap_or(buf.from_octets(_octet_order(m, checksum(m, data))), b"");
+    ok(buf.concat(data, tail))
+}
+
+fn verify(Model m, bytes framed) -> bool {
+    let count = m.spec.width / 8;
+    let n = buf.len(framed);
+    if m.spec.width % 8 != 0 || n < count { return false; }
+    let some(body) = buf.get_range(framed, 0, some(n - count), false) else { return false; };
+    let expected = _octet_order(m, checksum(m, body));
+    for i in 0..count {
+        if framed[n - count + i] != expected[i] { return false; }
+    }
+    true
+}
+
+fn identify(bytes data, int value) -> list<text> {
+    let mut out = list<text>();
+    for entry in _catalog() {
+        let spec = Params(entry.1, entry.2, entry.3, entry.4, entry.5, entry.6);
+        if checksum(Model(entry.0, spec, _table(spec)), data) == value { push(out, entry.0); }
+    }
+    out
+}

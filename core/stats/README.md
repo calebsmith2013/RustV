@@ -17,6 +17,8 @@ Summarize measurements and count values. Import with `use std stats;`.
 | Track a changing signal | `stats.moving_mean`, `stats.smooth` |
 | Measure variation in a moving window | `stats.moving_summary`, `stats.moving_variance`, `stats.moving_stddev` |
 | Track moving percentiles | `stats.moving_quantiles`, `stats.moving_quantile`, `stats.moving_median` |
+| Describe a sample or compare rankings | `stats.skewness`, `stats.kurtosis`, `stats.kendall` |
+| Convert normal probabilities | `stats.normal_cdf`, `stats.normal_quantile` |
 
 ## Source files
 

@@ -1,0 +1,375 @@
+// Multiboot2 image headers and boot information (Multiboot2 specification
+// 2.0). Every field is little-endian. Header tags and boot information
+// tags start on 8-byte boundaries. The framebuffer tag follows GRUB's
+// multiboot2.h, which has a 16-bit reserved field and a 16-bit palette
+// size where the specification text shows other widths.
+use std buffer as b;
+use std bytes as buf;
+use std encoding;
+
+const HEADER_MAGIC = 0xe85250d6;
+const SEARCH = 32768;
+const INFO_LIMIT = 67108864;
+const U32 = 0xffffffff;
+
+eq struct Tag(int kind, bytes body);
+eq struct Module(int start, int end, text command);
+eq struct Region(int address, int size, int kind);
+copy struct BasicMemory(int lower, int upper);
+eq struct Framebuffer(int address, int pitch, int width, int height, int bpp, int kind,
+    list<int> channels, list<int> palette);
+eq struct Info(private list<Tag> items, private list<Module> mods, private list<Region> map,
+    private list<Framebuffer> screens);
+eq struct HeaderTag(int kind, bool optional, bytes body);
+eq struct Header(int offset, int architecture, list<HeaderTag> tags);
+
+fn _le(bytes data, int at, int width) -> int {
+    let mut value = 0;
+    for i in 0..width { value |= data[at + i] << (8 * i); }
+    value
+}
+
+fn _fits(int start, int count, int length) -> bool {
+    start <= length && count <= length - start
+}
+
+fn _align8(int value) -> int { (value + 7) & ~7 }
+
+fn _wraps(int address, int size) -> bool {
+    size != 0 && size - 1 > ~address
+}
+
+fn _string(bytes body, int at, text what) -> result<text> {
+    let some(stop) = buf.find_byte(body, at, 0) else { return err(f"unterminated {what}"); };
+    let ok(value) = encoding.text(body[at..stop]) else { return err(f"{what} is not UTF-8"); };
+    ok(value)
+}
+
+fn _need(bytes body, int size, text what) -> result<unit> {
+    if buf.len(body) < size { return err(f"short {what} tag"); }
+    ok(())
+}
+
+fn _regions(bytes body) -> result<list<Region>> {
+    _need(body, 8, "memory map")?;
+    let step = _le(body, 0, 4);
+    let size = buf.len(body);
+    if step < 24 || step % 8 != 0 || (size - 8) % step != 0 {
+        return err("invalid memory map entry size");
+    }
+    let mut out = list<Region>();
+    let mut at = 8;
+    while at < size {
+        let item = Region(_le(body, at, 8), _le(body, at + 8, 8), _le(body, at + 16, 4));
+        if _wraps(item.address, item.size) { return err("memory map entry wraps around"); }
+        push(out, item);
+        at += step;
+    }
+    ok(out)
+}
+
+fn _screen(bytes body) -> result<Framebuffer> {
+    _need(body, 24, "framebuffer")?;
+    let kind = body[21];
+    let mut channels = list<int>();
+    let mut palette = list<int>();
+    if kind == 0 {
+        _need(body, 26, "framebuffer")?;
+        let count = _le(body, 24, 2);
+        _need(body, 26 + 3 * count, "framebuffer")?;
+        for i in 0..count {
+            let at = 26 + 3 * i;
+            push(palette, (body[at] << 16) | (body[at + 1] << 8) | body[at + 2]);
+        }
+    } else if kind == 1 {
+        _need(body, 30, "framebuffer")?;
+        channels = [for i in 0..6 { body[24 + i] }];
+    } else if kind != 2 {
+        return err("unknown framebuffer type");
+    }
+    ok(Framebuffer(_le(body, 0, 8), _le(body, 8, 4), _le(body, 12, 4), _le(body, 16, 4), body[20], kind,
+        channels, palette))
+}
+
+// Checks the layout of every tag this module decodes, so the queries can
+// read them without failing. Unknown tags are kept as raw bytes.
+fn parse(bytes data) -> result<Info> {
+    if !_fits(0, 16, buf.len(data)) { return err("boot information is shorter than 16 bytes"); }
+    let total = _le(data, 0, 4);
+    if total < 16 || total > buf.len(data) || total > INFO_LIMIT {
+        return err("invalid boot information size");
+    }
+    let mut info = Info(list<Tag>(), list<Module>(), list<Region>(), list<Framebuffer>());
+    let mut mapped = false;
+    let mut at = 8;
+    loop {
+        if !_fits(at, 8, total) { return err("boot information has no end tag"); }
+        let kind = _le(data, at, 4);
+        let size = _le(data, at + 4, 4);
+        if size < 8 || !_fits(at, size, total) { return err(f"invalid size for tag {kind}"); }
+        if kind == 0 {
+            if size != 8 { return err("invalid end tag"); }
+            return ok(info);
+        }
+        let body = data[at + 8..at + size];
+        if kind == 1 { _string(body, 0, "command line")?; }
+        else if kind == 2 { _string(body, 0, "boot loader name")?; }
+        else if kind == 3 {
+            _need(body, 9, "module")?;
+            let start = _le(body, 0, 4);
+            let end = _le(body, 4, 4);
+            if end < start { return err("module ends before it starts"); }
+            push(info.mods, Module(start, end, _string(body, 8, "module command line")?));
+        }
+        else if kind == 4 { _need(body, 8, "basic memory")?; }
+        else if kind == 6 {
+            let regions = _regions(body)?;
+            if !mapped { info.map = regions; }
+            mapped = true;
+        }
+        else if kind == 8 {
+            let screen = _screen(body)?;
+            if list_len(info.screens) == 0 { push(info.screens, screen); }
+        }
+        else if kind == 11 || kind == 19 || kind == 21 { _need(body, 4, f"tag {kind}")?; }
+        else if kind == 12 || kind == 20 { _need(body, 8, f"tag {kind}")?; }
+        else if kind == 14 { _need(body, 20, "ACPI RSDP")?; }
+        else if kind == 15 { _need(body, 36, "ACPI XSDP")?; }
+        push(info.items, Tag(kind, body));
+        at = _align8(at + size);
+    }
+}
+
+fn tags(Info info) -> list<Tag> { info.items }
+
+fn _first(Info info, int kind) -> option<bytes> {
+    for tag in info.items {
+        if tag.kind == kind { return some(tag.body); }
+    }
+    none()
+}
+
+fn _text(Info info, int kind) -> option<text> {
+    let some(body) = _first(info, kind) else { return none(); };
+    let ok(value) = _string(body, 0, "string") else { return none(); };
+    some(value)
+}
+
+fn command_line(Info info) -> option<text> { _text(info, 1) }
+
+fn loader_name(Info info) -> option<text> { _text(info, 2) }
+
+fn modules(Info info) -> list<Module> { info.mods }
+
+fn basic_memory(Info info) -> option<BasicMemory> {
+    let some(body) = _first(info, 4) else { return none(); };
+    some(BasicMemory(_le(body, 0, 4), _le(body, 4, 4)))
+}
+
+fn memory_map(Info info) -> list<Region> { info.map }
+
+fn framebuffer(Info info) -> option<Framebuffer> {
+    if list_len(info.screens) == 0 { return none(); }
+    some(info.screens[0])
+}
+
+// The ACPI 2.0 copy wins because it carries the 64-bit XSDT address.
+fn rsdp(Info info) -> option<bytes> {
+    if let some(body) = _first(info, 15) { return some(body); }
+    _first(info, 14)
+}
+
+fn efi_system_table(Info info) -> option<int> {
+    if let some(body) = _first(info, 12) { return some(_le(body, 0, 8)); }
+    let some(body) = _first(info, 11) else { return none(); };
+    some(_le(body, 0, 4))
+}
+
+fn load_base(Info info) -> option<int> {
+    let some(body) = _first(info, 21) else { return none(); };
+    some(_le(body, 0, 4))
+}
+
+fn encode(list<Tag> items) -> result<bytes> {
+    let mut w = b.writer(INFO_LIMIT)?;
+    w = b.write_uint(w, 0, 8, true)?;
+    for tag in items {
+        if tag.kind == 0 || tag.kind > U32 { return err("tag type must be from 1 through 4294967295"); }
+        if buf.len(tag.body) > INFO_LIMIT { return err("boot information exceeds 64 MiB"); }
+        w = b.write_uint(w, tag.kind, 4, true)?;
+        w = b.write_uint(w, 8 + buf.len(tag.body), 4, true)?;
+        w = b.append(w, tag.body)?;
+        w = b.pad(w, 8, 0)?;
+    }
+    w = b.write_uint(w, 0, 4, true)?;
+    w = b.write_uint(w, 8, 4, true)?;
+    let out = b.finish(w);
+    let mut size = b.writer(4)?;
+    size = b.write_uint(size, buf.len(out), 4, true)?;
+    ok(buf.concat(b.finish(size), out[4..buf.len(out)]))
+}
+
+fn _cstring_tag(int kind, text value, text what) -> result<Tag> {
+    let raw = encoding.bytes(value);
+    if buf.contains(raw, 0) { return err(f"{what} contains a NUL byte"); }
+    ok(Tag(kind, buf.concat(raw, hex"00")))
+}
+
+fn command_tag(text line) -> result<Tag> { _cstring_tag(1, line, "command line") }
+
+fn loader_tag(text name) -> result<Tag> { _cstring_tag(2, name, "boot loader name") }
+
+fn module_tag(Module item) -> result<Tag> {
+    if item.end > U32 || item.start > item.end { return err("module range must be 32-bit and ordered"); }
+    let line = _cstring_tag(3, item.command, "module command line")?;
+    ok(Tag(3, buf.concat(encode_words([item.start, item.end])?, line.body)))
+}
+
+fn basic_memory_tag(BasicMemory memory) -> result<Tag> {
+    ok(Tag(4, encode_words([memory.lower, memory.upper])?))
+}
+
+fn memory_map_tag(list<Region> regions) -> result<Tag> {
+    let mut w = b.writer(8 + 24 * list_len(regions))?;
+    w = b.write_uint(w, 24, 4, true)?;
+    w = b.write_uint(w, 0, 4, true)?;
+    for item in regions {
+        if _wraps(item.address, item.size) { return err("memory map entry wraps around"); }
+        w = b.write_uint(w, item.address, 8, true)?;
+        w = b.write_uint(w, item.size, 8, true)?;
+        w = b.write_uint(w, item.kind, 4, true)?;
+        w = b.write_uint(w, 0, 4, true)?;
+    }
+    ok(Tag(6, b.finish(w)))
+}
+
+fn framebuffer_tag(Framebuffer fb) -> result<Tag> {
+    let mut w = b.writer(30 + 3 * list_len(fb.palette))?;
+    w = b.write_uint(w, fb.address, 8, true)?;
+    for value in [fb.pitch, fb.width, fb.height] { w = b.write_uint(w, value, 4, true)?; }
+    w = b.write_uint(w, fb.bpp, 1, true)?;
+    w = b.write_uint(w, fb.kind, 1, true)?;
+    w = b.write_uint(w, 0, 2, true)?;
+    if fb.kind == 0 && list_len(fb.channels) == 0 {
+        w = b.write_uint(w, list_len(fb.palette), 2, true)?;
+        for rgb in fb.palette { w = b.write_uint(w, rgb, 3, false)?; }
+    } else if fb.kind == 1 && list_len(fb.channels) == 6 && list_len(fb.palette) == 0 {
+        for value in fb.channels { w = b.write_uint(w, value, 1, true)?; }
+    } else if fb.kind != 2 || list_len(fb.channels) + list_len(fb.palette) != 0 {
+        return err("framebuffer type does not match its channels or palette");
+    }
+    ok(Tag(8, b.finish(w)))
+}
+
+fn _scale(int value, int width) -> int {
+    (value * ((1 << width) - 1) + 127) / 255
+}
+
+// Converts 8-bit red, green and blue to the value a kernel stores in one
+// pixel. An indexed framebuffer gives the nearest palette entry.
+fn color(Framebuffer fb, int red, int green, int blue) -> result<int> {
+    if red > 255 || green > 255 || blue > 255 { return err("color components must be from 0 through 255"); }
+    if fb.kind == 1 {
+        let c = fb.channels;
+        if list_len(c) != 6 { return err("an RGB framebuffer needs six channel values"); }
+        let mut value = 0;
+        for i, part in [red, green, blue] {
+            let shift = c[2 * i];
+            let width = c[2 * i + 1];
+            if width > 32 || shift > 63 || shift + width > 64 { return err("framebuffer channel does not fit 64 bits"); }
+            value |= _scale(part, width) << shift;
+        }
+        return ok(value);
+    }
+    if fb.kind != 0 { return err("EGA text framebuffers have no pixel colors"); }
+    if list_len(fb.palette) == 0 { return err("framebuffer palette is empty"); }
+    let mut best = 0;
+    let mut distance = 0;
+    for i, rgb in fb.palette {
+        let mut d = 0;
+        for j, part in [red, green, blue] {
+            let entry = (rgb >> (16 - 8 * j)) & 255;
+            let gap = if entry > part { entry - part } else { part - entry };
+            d += gap * gap;
+        }
+        if i == 0 || d < distance {
+            best = i;
+            distance = d;
+        }
+    }
+    ok(best)
+}
+
+fn encode_words(list<int> values) -> result<bytes> {
+    let mut w = b.writer(4 * list_len(values))?;
+    for value in values {
+        if value > U32 { return err("word does not fit 32 bits"); }
+        w = b.write_uint(w, value, 4, true)?;
+    }
+    ok(b.finish(w))
+}
+
+fn decode_words(bytes data) -> result<list<int>> {
+    if buf.len(data) % 4 != 0 { return err("data is not a whole number of 32-bit words"); }
+    ok([for i in 0..buf.len(data) / 4 { _le(data, 4 * i, 4) }])
+}
+
+fn _header_tags(bytes image, int start, int end) -> result<list<HeaderTag>> {
+    let mut out = list<HeaderTag>();
+    let mut at = start;
+    loop {
+        if !_fits(at, 8, end) { return err("Multiboot2 header has no end tag"); }
+        let kind = _le(image, at, 2);
+        let flags = _le(image, at + 2, 2);
+        let size = _le(image, at + 4, 4);
+        if size < 8 || !_fits(at, size, end) { return err(f"invalid size for header tag {kind}"); }
+        if kind == 0 {
+            if size != 8 { return err("invalid header end tag"); }
+            return ok(out);
+        }
+        push(out, HeaderTag(kind, (flags & 1) == 1, image[at + 8..at + size]));
+        at = _align8(at + size);
+    }
+}
+
+// Mirrors GRUB's search: an 8-byte aligned magic with a matching checksum
+// for i386 (0) or MIPS (4) in the first 32768 bytes of the image file.
+fn find_header(bytes image) -> result<Header> {
+    let window = if buf.len(image) < SEARCH { buf.len(image) } else { SEARCH };
+    let mut at = 0;
+    while _fits(at, 16, window) {
+        if _le(image, at, 4) == HEADER_MAGIC {
+            let arch = _le(image, at + 4, 4);
+            let length = _le(image, at + 8, 4);
+            let sum = HEADER_MAGIC + arch + length + _le(image, at + 12, 4);
+            if (sum & U32) == 0 && (arch == 0 || arch == 4) {
+                if length < 24 || !_fits(at, length, window) {
+                    return err("Multiboot2 header must end within the first 32768 bytes");
+                }
+                return ok(Header(at, arch, _header_tags(image, at + 16, at + length)?));
+            }
+        }
+        at += 8;
+    }
+    err("no Multiboot2 header in the first 32768 bytes")
+}
+
+fn encode_header(int architecture, list<HeaderTag> items) -> result<bytes> {
+    if architecture != 0 && architecture != 4 { return err("architecture must be 0 for i386 or 4 for MIPS"); }
+    let mut w = b.writer(SEARCH)?;
+    for tag in items {
+        if tag.kind == 0 || tag.kind > 0xffff { return err("header tag type must be from 1 through 65535"); }
+        w = b.write_uint(w, tag.kind, 2, true)?;
+        w = b.write_uint(w, if tag.optional { 1 } else { 0 }, 2, true)?;
+        w = b.write_uint(w, 8 + buf.len(tag.body), 4, true)?;
+        w = b.append(w, tag.body)?;
+        w = b.pad(w, 8, 0)?;
+    }
+    w = b.write_uint(w, 0, 4, true)?;
+    w = b.write_uint(w, 8, 4, true)?;
+    let tags = b.finish(w);
+    let length = 16 + buf.len(tags);
+    if length > SEARCH { return err("Multiboot2 header exceeds 32768 bytes"); }
+    let checksum = (0x100000000 - ((HEADER_MAGIC + architecture + length) & U32)) & U32;
+    ok(buf.concat(encode_words([HEADER_MAGIC, architecture, length, checksum])?, tags))
+}

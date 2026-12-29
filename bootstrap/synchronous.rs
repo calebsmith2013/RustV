@@ -388,6 +388,22 @@ pub(super) fn sdk_aliases(module: &str) -> String {
 
 embedded_modules! {
     "algorithms" => "",
+    "bigdecimal",
+    "calendar",
+    "case",
+    "cbor",
+    "crc",
+    "cron",
+    "devicetree",
+    "diff",
+    "fuzzy",
+    "humanize",
+    "multiboot",
+    "packet",
+    "psf",
+    "semver",
+    "sketch",
+    "tar",
     "editing",
     "encoding" => "",
     "error" => include_str!("values/error_host.rs"),
@@ -587,7 +603,7 @@ fn compile_imports(
                 inputs.push((Path::new("core/physics/physics_solver.rv"), include_str!("../core/physics/physics_solver.rv")));
             }
             if name == "http_stream" {
-                inputs.push((Path::new("core/time/calendar.rv"), include_str!("../core/time/calendar.rv")));
+                inputs.push((Path::new("core/time/civil_calendar.rv"), include_str!("../core/time/civil_calendar.rv")));
                 inputs.push((Path::new("core/time/utc.rv"), include_str!("../core/time/utc.rv")));
                 inputs.push((Path::new("core/http/http_date.rv"), include_str!("../core/http/http_date.rv")));
                 inputs.push((Path::new("core/http/http_content.rv"), include_str!("../core/http/http_content.rv")));

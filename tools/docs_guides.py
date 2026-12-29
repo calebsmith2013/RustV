@@ -10,15 +10,15 @@ from sdk_packages import GUIDES
 DIRECTORY = ROOT / "docs/api"
 TYPE_NAME = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?")
 GROUPS = {
-    "Language and tasks": ["core", "algorithms", "autodiff", "collections", "error", "graph", "grid", "history", "iter", "log", "math", "matrix", "navigation", "neural", "numeric", "option", "parallel", "random", "ranges", "result", "safetensors",
+    "Language and tasks": ["core", "algorithms", "autodiff", "bigdecimal", "calendar", "collections", "cron", "error", "graph", "grid", "history", "iter", "log", "math", "matrix", "navigation", "neural", "numeric", "option", "parallel", "random", "ranges", "result", "safetensors",
                            "seq", "task", "tensor", "test", "time", "tokenizer", "tracing", "transformer", "tween"],
-    "Text and data": ["binary", "buffer", "bytes", "compression", "crypto", "csv", "decimal", "editing", "encoding", "forms", "hash", "html", "ids", "json", "packed", "parquet",
-                      "regex", "source", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
+    "Text and data": ["binary", "buffer", "bytes", "case", "cbor", "compression", "crc", "crypto", "csv", "decimal", "diff", "editing", "encoding", "forms", "fuzzy", "hash", "html", "humanize", "ids", "json", "packed", "parquet",
+                      "regex", "semver", "sketch", "source", "stats", "syntax", "text", "toml", "unicode", "uuid", "xml"],
     "Files and commands": ["archive", "cli", "docopt", "dotenv", "env", "fs", "glob", "io", "process", "storage", "streams", "terminal"],
     "Databases": ["db", "mssql", "mysql", "postgres"],
-    "Network and repositories": ["git", "http", "http_stream", "lfs", "modbus", "mqtt", "multipart", "net", "sse", "url", "webapp"],
+    "Network and repositories": ["git", "http", "http_stream", "lfs", "modbus", "mqtt", "multipart", "net", "packet", "sse", "url", "webapp"],
     "Graphics and sound": ["atlas", "audio", "color", "datagrid", "dsp", "engine", "geo", "lantern", "layout", "music", "pcm", "physics", "plot", "qr", "raster", "resample", "sdl", "strokes", "ui", "vision", "wav"],
-    "System integration": ["arduino", "desktop", "devices", "disk", "document", "elf", "fat", "firmware", "initrd", "native", "pe", "sensors", "service", "system", "uefi", "vault", "wire"],
+    "System integration": ["arduino", "desktop", "devices", "devicetree", "disk", "document", "elf", "fat", "firmware", "initrd", "multiboot", "native", "pe", "psf", "sensors", "service", "system", "tar", "uefi", "vault", "wire"],
 }
 for package, category in GUIDES.items():
     if category not in GROUPS:
