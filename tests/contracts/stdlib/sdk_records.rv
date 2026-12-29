@@ -83,6 +83,28 @@ fn test_package_backup() -> result<unit> {
     })
 }
 
+// The repeated INSERT shares its SQL but not its bindings. A failure on
+// a cached statement rolls back the first row along with the later one.
+fn test_package_repeated_changes() -> result<unit> {
+    trials(|n| {
+        let temp = fs.temporary()?;
+        let file = fs.join(temp.path,"changes.sqlite");
+        let schema = ["CREATE TABLE entries(id INTEGER PRIMARY KEY, name TEXT UNIQUE)"];
+        let sql = "INSERT INTO entries(name) VALUES(?1)";
+        let first = sqlite_store.change(sql,[json.value(f"first {n}")?],1);
+        let next = sqlite_store.change(sql,[json.value(f"second {n}")?],1);
+        let _ = await_rust(sqlite_store.create(file,1,0,schema,[]))?;
+        test.expect(is_err(await_rust(sqlite_store.apply(file,1,0,[first,first]))),"constraint");
+        let batch = await_rust(sqlite_store.apply(file,1,0,[first,next]))?;
+        test.equal(batch.changes,[1,1]);
+        test.equal(batch.total_changes,2);
+        let data = await_rust(sqlite.read_snapshot(file,"SELECT name FROM entries ORDER BY id",[],2,256))?;
+        test.equal(list_len(data.rows),2);
+        test.equal(json.get(data.rows[1],"name"),some(json.value(f"second {n}")?));
+        ok(())
+    })
+}
+
 // Observe committed state across separate handles and verify rollback on an incorrect row count.
 fn test_package_transactions() -> result<unit> {
     trials(|n| {

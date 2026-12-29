@@ -249,7 +249,13 @@ Generate `sqlite_system.rs` from `stdlib/sqlite_driver/system.rv` alongside
 the shared driver in native and portable SDK source sets. Only
 `rustv_command_sdk` uses these declarations. Run `python3
 tests/compiler/generated_sources.py` to compare the package inputs with
-the Makefile, including headless generation. `sqlite_store.backup` runs `_sql_backup` from `core/database/sqlite_policy.rv`.
+the Makefile, including headless generation. `_sql_slot` selects one of eight prepared statements by exact SQL equality
+and least recent use. Store only indices in RustV. The driver's `repeat`
+resets and clears bindings even on failure. The `rows` callback holds an
+immutable connection borrow and drops every handle before `clear` changes
+authorization. Keep `tests/programs/packages/sqlite_store_tests.rv`'s
+authorizer count and `test_sqlite_prepared_slots` in sync.
+`sqlite_store.backup` runs `_sql_backup` from `core/database/sqlite_policy.rv`.
 Hold one source transaction from the page count through the final step.
 `stdlib/sqlite_driver/lib.rv` owns the handle. Finish before checking
 the destination or publishing its private file. Run `python3

@@ -463,21 +463,22 @@ fn test_sqlite_phases() -> result<unit> {
         let size = |i| 5+i;
         let describe = |i| _SqlInput(0,i+1);
         let phases = [_SqlWork::Schema(mode),_SqlWork::Define(0),_SqlWork::Define(1),
-                      _SqlWork::Rows,_SqlWork::Execute(0,room-11),_SqlWork::Execute(1,room-12),
-                      _SqlWork::Clear];
+                      _SqlWork::Rows(begin,room-11),_SqlWork::Clear];
         let effect = |op| {
-            match op {
-                _SqlWork::Rows { _SqlEffect::Start(start) }
-                _SqlWork::Execute(i,left) {
-                    _SqlEffect::Update(_SqlUpdate(left-1,i+1,start+3+i*2,-1i64))
-                }
-                _ { _SqlEffect::Ready }
+            if let _SqlWork::Rows(first,budget) = op {
+                let result = _sql_rows(first,start,2,budget,describe,|a,b| false,|i,left,slot| {
+                    test.equal(slot,_SqlSlot(i,false));
+                    test.equal(left,budget-i);
+                    ok(_SqlUpdate(left-1,i+1,start+3+i*2,-1i64))
+                })?;
+                return ok(_SqlEffect::Applied(result));
             }
+            ok(_SqlEffect::Ready)
         };
         let mut seen = list<_SqlWork>();
-        let result = _sql_apply(batch,2,2,size,describe,|op| {
+        let result = _sql_apply(batch,2,size,|op| {
             push(seen,op);
-            ok(effect(op))
+            effect(op)
         })?;
         test.equal(seen,phases);
         test.equal(result.counts,[1,2]);
@@ -485,44 +486,87 @@ fn test_sqlite_phases() -> result<unit> {
         test.equal(result.total,5);
         test.equal(result.remaining,room-13);
         test.equal(_sql_ready(_SqlEffect::Ready),ok(()));
-        test.equal(_sql_ready(_SqlEffect::Start(0)),err("unexpected SQLite phase result"));
+        test.equal(_sql_ready(_SqlEffect::Applied(result)),err("unexpected SQLite phase result"));
         for stop in 0..list_len(phases) {
             let mut step = 0;
-            let failure = _sql_apply(batch,2,2,size,describe,|op| {
+            let failure = _sql_apply(batch,2,size,|op| {
                 test.equal(op,phases[step]);
                 step+=1;
                 if step==stop+1 { return err("phase error"); }
-                ok(effect(op))
+                effect(op)
             });
             test.expect(is_err(failure),"phase failure");
             test.equal(step,stop+1);
         }
+        // Even a successful callback must return the right shape. A row
+        // receipt is invalid during setup, schema execution and cleanup.
+        for bad in [phases[0],phases[1],phases[2],_SqlWork::Clear] {
+            let malformed = _sql_apply(batch,2,size,|op| {
+                if op==bad { return ok(_SqlEffect::Applied(result)); }
+                effect(op)
+            });
+            let err(message) = malformed else { return err("accepted a misplaced receipt"); };
+            test.equal(message,"unexpected SQLite phase result");
+        }
         let plain = _sql_batch(begin,room,false,0);
         let mut events = list<_SqlWork>();
-        let no_data = _sql_apply(plain,0,0,size,describe,|op| {
+        let no_data = _sql_apply(plain,0,size,|op| {
             push(events,op);
-            ok(effect(op))
+            if let _SqlWork::Rows(first,budget) = op {
+                let empty = _sql_rows(first,start,0,budget,describe,|a,b| false,
+                                      |i,left,slot| err("extra change"))?;
+                return ok(_SqlEffect::Applied(empty));
+            }
+            ok(_SqlEffect::Ready)
         })?;
-        test.equal(events,[_SqlWork::Rows,_SqlWork::Clear]);
+        test.equal(events,[_SqlWork::Rows(begin,room),_SqlWork::Clear]);
         test.equal(no_data.total,0);
         test.equal(no_data.remaining,room);
-        test.expect(is_err(_sql_apply(plain,1,1,size,describe,|op| ok(effect(op)))),"missing guard");
-        test.expect(is_err(_sql_apply(plain,0,1,size,describe,|op| ok(_SqlEffect::Ready))),"counter");
-        test.expect(is_err(_sql_apply(plain,0,1,size,describe,|op| ok(_SqlEffect::Start(start)))),"update");
-        let ahead = _sql_batch(start+1,room,false,0);
-        test.expect(is_err(_sql_apply(ahead,0,0,size,describe,|op| ok(effect(op)))),"start regressed");
-        let one = |total,budget| _sql_apply(plain,0,1,size,describe,|op| {
-            if let _SqlWork::Execute(i,left) = op {
-                return ok(_SqlEffect::Update(_SqlUpdate(budget,1,total,0i64)));
-            }
-            ok(effect(op))
-        });
+        test.expect(is_err(_sql_apply(plain,1,size,effect)),"missing guard");
+        test.expect(is_err(_sql_apply(plain,0,size,|op| ok(_SqlEffect::Ready))),"missing receipt");
+        test.expect(is_err(_sql_rows(start+1,start,0,room,describe,|a,b| false,
+                                     |i,left,slot| err("extra change"))),"start regressed");
+        let one = |total,budget| _sql_rows(begin,start,1,room,describe,|a,b| false,
+            |i,left,slot| ok(_SqlUpdate(budget,1,total,0i64)));
         test.expect(is_err(one(start-1,room)),"regressed counter");
         test.expect(is_err(one(start+1,room+1)),"refund");
         let limit = one(begin+1000000,room)?;
         test.equal(limit.total,1000000-previous);
         let err(reason) = one(begin+1000001,room) else { return err("ignored prior versions"); };
         test.equal(reason,"SQLite transaction exceeds row limit");
+        ok(())
+    })
+}
+
+fn test_sqlite_prepared_slots() -> result<unit> {
+    trials(|n| {
+        let base = n%100;
+        let keys = [0,1,2,3,4,5,6,7,0,8,1,8,9,0];
+        let positions = [0,1,2,3,4,5,6,7,0,1,2,1,3,0];
+        let mut seen = 0;
+        let result = _sql_rows(base,base,list_len(keys),100,|i| _SqlInput(1,1),
+            |a,b| keys[a]==keys[b],|i,left,slot| {
+                test.equal(slot.index,positions[i]);
+                test.equal(slot.reuse,i==8 || i==11 || i==13);
+                seen+=1;
+                ok(_SqlUpdate(left-1,1,base+i+1,0i64))
+            })?;
+        test.equal((seen,result.total),(list_len(keys),list_len(keys)));
+        // A hit refreshes the oldest slot. Vary the slot to check every
+        // outcome of the replacement search, including the final entry.
+        let oldest = n%8;
+        let mut recent = [11,12,13,14,15,16,17,18];
+        recent[oldest] = 1;
+        test.equal(_sql_slot(recent,20,|a,b| false),_SqlSlot(oldest,false));
+        test.equal(_sql_slot(recent,20,|a,b| a==1 && b==20),_SqlSlot(oldest,true));
+        let mut writes = 0;
+        let failed = _sql_rows(0,0,4,100,|i| _SqlInput(1,1),|a,b| true,|i,left,slot| {
+            writes+=1;
+            if slot.reuse { return err("bind failure"); }
+            ok(_SqlUpdate(left-1,1,i+1,0i64))
+        });
+        test.expect(is_err(failed),"lost cache error");
+        test.equal(writes,2);
         ok(())
     })
 }
@@ -645,6 +689,19 @@ fn test_sqlite_transaction() -> result<unit> {
         let reading = mode == _SqlMode::Snapshot;
         let app = 2147483648+n%2147483648;
         let version = n%4294967296;
+        // Invalid upgrades fail before BEGIN so a caller cannot take a
+        // write lock for a stale or unrepresentable version.
+        for (kind,next) in [(_SqlMode::Write,version),(_SqlMode::Write,4294967296),
+                            (_SqlMode::Schema,1),(_SqlMode::Snapshot,1)] {
+            let mut opened = false;
+            let outcome = _sql_transaction(kind,app,version,some(next),|operation| {
+                opened=true;
+                ok(0)
+            });
+            let err(message) = outcome else { return err("accepted invalid upgrade"); };
+            test.equal(message,"invalid SQLite schema upgrade");
+            test.equal(opened,false);
+        }
         let upgrade = if n%4==3 && version<4294967295 { some(version+1) } else { none() };
         let mut expected = [if reading { "BEGIN" } else { "BEGIN IMMEDIATE" },
                             "PRAGMA application_id","PRAGMA user_version"];

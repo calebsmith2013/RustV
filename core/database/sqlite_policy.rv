@@ -479,23 +479,57 @@ fn _sql_write(int count, int budget, fn(int) -> _SqlInput describe,
     ok(_SqlReceipt(counts,ids,total,remaining))
 }
 
-// The connection stays on its owning thread. Only the driver installs
-// authorizers and executes prepared statements. It reports SQLite's
-// absolute change counter so RustV can check both accounting scopes.
-eq enum _SqlWork { Schema(_SqlMode), Define(int), Rows, Execute(int,int), Clear }
-enum _SqlEffect { Ready, Start(int), Update(_SqlUpdate) }
+// Each entry names the most recent use of one SQL string. The driver
+// compares borrowed strings byte for byte. Never copy a whole statement
+// or hold on to a parameter to look up a prepared handle.
+eq struct _SqlSlot(int index, bool reuse);
 
-// A setup operation cannot stand in for an executed data change.
+fn _sql_slot(list<int> recent, int current, fn(int,int) -> bool same) -> _SqlSlot {
+    let mut oldest = 0;
+    for i in 0..list_len(recent) {
+        if same(recent[i],current) { return _SqlSlot(i,true); }
+        if recent[i]<recent[oldest] { oldest=i; }
+    }
+    if list_len(recent)<8 { return _SqlSlot(list_len(recent),false); }
+    _SqlSlot(oldest,false)
+}
+
+// Keep one cache per write authorization. Neither a migration boundary
+// nor a change of schema may leave an old statement in a later batch.
+// Check total effects against the whole transaction but report only rows
+// from this version, including cascades.
+fn _sql_rows(int begin, int start, int count, int room,
+             fn(int) -> _SqlInput describe, fn(int,int) -> bool same,
+             mut fn(int,int,_SqlSlot) -> result<_SqlUpdate> execute) -> result<_SqlReceipt> {
+    if start<begin { return err("invalid SQLite change counter"); }
+    let mut last = start;
+    let mut recent = list<int>();
+    let result = _sql_write(count,room,describe,|i,budget| {
+        let slot = _sql_slot(recent,i,same);
+        let change = execute(i,budget,slot)?;
+        if change.total<last { return err("invalid SQLite change counter"); }
+        if change.remaining>budget { return err("invalid SQLite byte allowance"); }
+        if slot.index==list_len(recent) { push(recent,i); }
+        else { recent[slot.index]=i; }
+        last=change.total;
+        ok(_SqlUpdate(change.remaining,change.affected,change.total-begin,change.id))
+    })?;
+    ok(_SqlReceipt(result.counts,result.ids,last-start,result.remaining))
+}
+
+// Prepare and release all data statements inside the Rows callback. The
+// caller can only change authorization after every handle is finalized.
+eq enum _SqlWork { Schema(_SqlMode), Define(int), Rows(int,int), Clear }
+enum _SqlEffect { Ready, Applied(_SqlReceipt) }
+
+// A setup operation cannot stand in for an executed data batch.
 fn _sql_ready(_SqlEffect effect) -> result<unit> {
     if let _SqlEffect::Ready = effect { return ok(()); }
     err("unexpected SQLite phase result")
 }
 
-// A batch may start partway through a migration. The transaction limit
-// includes earlier versions and cascades. The receipt starts at the
-// current version's first data change and omits schema operations.
-fn _sql_apply(_SqlBatch batch, int definitions, int count,
-              fn(int) -> int size, fn(int) -> _SqlInput describe,
+// Finish schema changes before starting the bounded statement cache.
+fn _sql_apply(_SqlBatch batch, int definitions, fn(int) -> int size,
               mut fn(_SqlWork) -> result<_SqlEffect> run) -> result<_SqlReceipt> {
     let mut room = batch.remaining;
     if let some(mode) = batch.schema {
@@ -504,20 +538,9 @@ fn _sql_apply(_SqlBatch batch, int definitions, int count,
             _sql_ready(run(_SqlWork::Define(i))?)
         })?;
     } else if definitions!=0 { return err("missing SQLite schema phase"); }
-    let _SqlEffect::Start(start) = run(_SqlWork::Rows)? else {
-        return err("missing SQLite change counter");
+    let _SqlEffect::Applied(result) = run(_SqlWork::Rows(batch.start,room))? else {
+        return err("missing SQLite change receipt");
     };
-    if start<batch.start { return err("invalid SQLite change counter"); }
-    let mut last = start;
-    let result = _sql_write(count,room,describe,|i,budget| {
-        let _SqlEffect::Update(change) = run(_SqlWork::Execute(i,budget))? else {
-            return err("missing SQLite change result");
-        };
-        if change.total<last { return err("invalid SQLite change counter"); }
-        if change.remaining>budget { return err("invalid SQLite byte allowance"); }
-        last=change.total;
-        ok(_SqlUpdate(change.remaining,change.affected,change.total-batch.start,change.id))
-    })?;
     _sql_ready(run(_SqlWork::Clear)?)?;
-    ok(_SqlReceipt(result.counts,result.ids,last-start,result.remaining))
+    ok(result)
 }

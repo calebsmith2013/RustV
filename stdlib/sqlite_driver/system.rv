@@ -79,6 +79,10 @@ unsafe extern "C" {
         *mut *mut sqlite3_stmt stmt, *mut *const c_char tail) -> c_int;
     // Release a successfully prepared statement exactly once.
     pub(super) fn sqlite3_finalize(*mut sqlite3_stmt stmt) -> c_int;
+    // Rewind the compiled program before rebinding for the next change.
+    pub(super) fn sqlite3_reset(*mut sqlite3_stmt stmt) -> c_int;
+    // Free the prior bound data without discarding the prepared program.
+    pub(super) fn sqlite3_clear_bindings(*mut sqlite3_stmt stmt) -> c_int;
     // Check SQLite's write classification before the first step.
     pub(super) fn sqlite3_stmt_readonly(*mut sqlite3_stmt stmt) -> c_int;
     // Read the largest one-based binding index, or zero.

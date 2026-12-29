@@ -381,7 +381,7 @@ impl<'db> Statement<'db> {
     }
 
     // Step a command once and report only its direct changes.
-    pub fn execute(mut self, &[Parameter] values) -> result<int, text> {
+    fn command_step(&mut self, &[Parameter] values) -> result<int, text> {
         self.bind(values)?;
         // SAFETY: The statement is bound and its connection remains live.
         match unsafe { ffi::sqlite3_step(self.handle) } {
@@ -389,6 +389,25 @@ impl<'db> Statement<'db> {
             ffi::SQLITE_ROW => err("unexpected SQLite result row".into()),
             _ => err(self.db.message()),
         }
+    }
+
+    // A single execution releases its statement immediately.
+    pub fn execute(mut self, &[Parameter] values) -> result<int, text> {
+        self.command_step(values)
+    }
+
+    // Reset the cursor and release all previous bindings before reuse,
+    // including after a partial bind. Keep the original error diagnostic.
+    pub fn repeat(&mut self, &[Parameter] values) -> result<int, text> {
+        let count = self.command_step(values);
+        // SAFETY: Both operations use the exclusively borrowed statement.
+        // sqlite3_reset alone would leave the previous arguments bound.
+        let reset = self.db.check(unsafe { ffi::sqlite3_reset(self.handle) });
+        let cleared = self.db.check(unsafe { ffi::sqlite3_clear_bindings(self.handle) });
+        let value = count?;
+        reset?;
+        cleared?;
+        ok(value)
     }
 
     // Transfer the bound statement to a cursor that will finalize it on drop.

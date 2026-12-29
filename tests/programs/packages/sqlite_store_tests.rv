@@ -65,3 +65,52 @@ fn migrations_serialize_on_the_expected_version() {
     assert_eq!(db.integer("PRAGMA user_version").unwrap(), 2);
     assert_eq!(db.integer("SELECT count(*) FROM notes").unwrap(), 1);
 }
+
+// Count authorizer calls at prepare time, including one eviction. A new
+// row phase must prepare afresh under a replacement policy.
+#[test]
+fn statements_are_cached_per_phase() {
+    let mut db = binding::open(std::path::Path::new(":memory:"), true).unwrap();
+    db.execute("CREATE TABLE notes(id INTEGER PRIMARY KEY, value TEXT UNIQUE)").unwrap();
+    let prepared = Rc::new(Cell::new(0));
+    let seen = Rc::clone(&prepared);
+    db.authorize(move |ctx| {
+        if ctx.code == 18 && ctx.first == some("notes") { seen.set(seen.get()+1); }
+        true
+    }).unwrap();
+    let inserts: Vec<Change> = [0,1,2,3,4,5,6,7,0,8,1,8,9,0].iter().enumerate().map(|(i,key)| {
+        let sql = format!("INSERT INTO notes(value) VALUES(?1) /* {key} */");
+        change(sql, RvList::new(vec![Value::from(format!("entry {i}"))]), 1)
+    }).collect();
+    let receipt = rows(&db, &inserts, 0, 65536).unwrap();
+    assert_eq!(receipt.p_total, 14);
+    assert_eq!(prepared.get(), 11);
+    assert_eq!(db.integer("SELECT count(*) FROM notes").unwrap(), 14);
+    assert_eq!(db.integer("SELECT id FROM notes WHERE value='entry 13'").unwrap(), 14);
+    db.clear().unwrap();
+    db.authorize(|ctx| ctx.code != 18).unwrap();
+    let first = change("INSERT INTO notes(value) VALUES(?1) /* 0 */".to_owned(),
+        RvList::new(vec![Value::from("unseen".to_owned())]), 1);
+    let forbidden = rows(&db, &[first], 14, 65536);
+    assert!(forbidden.is_err());
+    db.clear().unwrap();
+    assert_eq!(db.integer("SELECT count(*) FROM notes").unwrap(),14);
+}
+
+// A failed reset must preserve the original statement error. Rebinding
+// after either a missing value or a failed constraint always starts clean.
+#[test]
+fn repeated_statements_clear_their_bindings() {
+    let db = binding::open(std::path::Path::new(":memory:"), true).unwrap();
+    db.execute("CREATE TABLE numbers(a INTEGER UNIQUE, b INTEGER)").unwrap();
+    let mut stmt = binding::statement(&db, "INSERT INTO numbers VALUES(?1,?2)", false).unwrap();
+    let args = [rustv_sqlite::Parameter::Integer(1),rustv_sqlite::Parameter::Integer(2)];
+    assert_eq!(stmt.repeat(&args).unwrap(),1);
+    let duplicate = stmt.repeat(&args).unwrap_err();
+    assert!(duplicate.contains("UNIQUE"));
+    let missing = stmt.repeat(&args[..1]);
+    assert!(missing.is_err());
+    let fresh = [rustv_sqlite::Parameter::Integer(3),rustv_sqlite::Parameter::Null];
+    assert_eq!(stmt.repeat(&fresh).unwrap(),1);
+    assert_eq!(db.integer("SELECT count(*) FROM numbers WHERE b IS NULL").unwrap(),1);
+}

@@ -70,6 +70,38 @@ fn commit(
     ok(receipt)
 }
 
+// The immutable borrow keeps the authorizer fixed for the entire cache.
+// Keys and replacement choices live in RustV. Only this stack frame owns
+// the prepared handles, including on an early budget or execution error.
+fn rows(&Connection db, &[Change] changes, int begin, int room) -> result<policy::rv__SqlReceipt, text> {
+    let mut statements = Vec::new();
+    policy::rv__sql_rows(
+        begin, db.total_changes(), len(changes) as int, room,
+        |i| changes[i as usize].0.p_input.clone(),
+        |i, j| changes[i as usize].0.p_sql == changes[j as usize].0.p_sql,
+        |i, budget, slot| {
+            let item = &changes[i as usize].0;
+            let (values, left) = binding::parameters(item.p_values.as_slice(), item.p_octets, some(budget))?;
+            let index = slot.p_index as usize;
+            if !slot.p_reuse {
+                let stmt = binding::statement(db, &item.p_sql, false)?;
+                if index == len(statements) {
+                    push(statements, stmt);
+                } else {
+                    statements[index] = stmt;
+                }
+            }
+            let count = statements[index].repeat(&values)?;
+            ok(policy::rv__SqlUpdate {
+                p_remaining: left,
+                p_affected: count,
+                p_total: db.total_changes(),
+                p_id: db.last_insert_rowid(),
+            })
+        },
+    )
+}
+
 // Install the per-phase authorizer while the transaction owns the lock.
 fn write(
     &mut Connection db, &[text] schema, &[Change] changes, policy::rv__SqlBatch batch,
@@ -77,9 +109,7 @@ fn write(
     use policy::{rv__SqlEffect as Effect, rv__SqlWork as Work};
     let mut marker = none();
     let receipt = policy::rv__sql_apply(
-        batch, len(schema) as int, len(changes) as int,
-        |i| len(schema[i as usize]) as int,
-        |i| changes[i as usize].0.p_input.clone(),
+        batch, len(schema) as int, |i| len(schema[i as usize]) as int,
         |op| {
             match op {
                 Work::v_Schema(mode) => {
@@ -97,21 +127,9 @@ fn write(
                     }
                     ddl.execute(&[])?;
                 }
-                Work::v_Rows => {
+                Work::v_Rows(begin, room) => {
                     db.authorize(|ctx| binding::authorize(ctx, Mode::v_Write, none()))?;
-                    return ok(Effect::v_Start(db.total_changes()));
-                }
-                Work::v_Execute(i, budget) => {
-                    let item = &changes[i as usize].0;
-                    let (values, left) = binding::parameters(item.p_values.as_slice(), item.p_octets, some(budget))?;
-                    let stmt = binding::statement(db, &item.p_sql, false)?;
-                    let count = stmt.execute(&values)?;
-                    return ok(Effect::v_Update(policy::rv__SqlUpdate {
-                        p_remaining: left,
-                        p_affected: count,
-                        p_total: db.total_changes(),
-                        p_id: db.last_insert_rowid(),
-                    }));
+                    return ok(Effect::v_Applied(rows(db, changes, begin, room)?));
                 }
                 Work::v_Clear => db.clear()?,
             }

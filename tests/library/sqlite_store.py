@@ -126,6 +126,20 @@ def exercise(driver, root):
         with closing(sqlite3.connect(database)) as db:
             return db.execute("SELECT * FROM samples ORDER BY id").fetchall()
 
+    # Repeat across the cache capacity, including transient bindings
+    # and a late failure. Only the successful batch may leave rows.
+    repeated = root / "many.sqlite"
+    run(path=repeated, schema=["CREATE TABLE batch(i INTEGER PRIMARY KEY, value TEXT UNIQUE)"])
+    actions = [change(f"INSERT INTO batch VALUES(?1,?2) /* {i % 3} */", i, f"value {i} 雪")
+               for i in range(512)]
+    run(*actions[:-1], actions[0], path=repeated, reject=True)
+    run(*actions[:-1], change(actions[-1]["statement"], 511), path=repeated, reject=True)
+    report = run(*actions, path=repeated)
+    assert report["changes"] == [1] * 512 and report["total"] == 512
+    with closing(sqlite3.connect(repeated)) as db:
+        assert db.execute("SELECT i,value FROM batch ORDER BY i").fetchall() == [
+            (i, f"value {i} 雪") for i in range(512)]
+
     seed = change(ADD, "O'Brien 雪", True, -0.25, None)
     other = change(ADD, "second", 2, 0.125, "text")
     run(seed, reject=True)

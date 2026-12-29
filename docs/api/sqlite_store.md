@@ -39,6 +39,12 @@ Check the application ID and schema version inside an immediate transaction on a
 
 Creation and updates run on a worker. A batch accepts at most 512 statements, 16 MiB of SQL and parameter data and one million changes reported by SQLite. Strings count as UTF-8 bytes and other parameters count as eight bytes. Writers wait up to one second for a busy database. A progress callback checks a five-second budget every 10,000 SQLite instructions. It cannot interrupt a blocked filesystem call.
 
+A batch keeps up to eight prepared statements for data changes. For
+repeated inserts, reuse the exact SQL text and supply new values through
+parameters. The byte limit counts each change, including repeated SQL.
+A failed execution rolls back the batch. Migration steps have separate
+caches.
+
 ### `sqlite_store.backup`
 
 Call `let size = await_rust(sqlite_store.backup(source,target,67108864))?;`
