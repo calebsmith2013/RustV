@@ -433,6 +433,17 @@ def exercise(app, work):
         (status_dir / "destination").write_bytes(b"new content")
         flagged_status(b"DM destination\0R  destination\0source\0")
         git(status_dir, "reset", "-q", "--hard", "HEAD")
+        # Exchange the two entries. The rename and the type change
+        # display the same path, but attach to different working files.
+        (status_dir / "destination").unlink()
+        (status_dir / "source").rename(status_dir / "destination")
+        (status_dir / "source").symlink_to("before")
+        git(status_dir, "add", "-A")
+        flagged_status(b"R  destination\0source\0T  destination\0")
+        (status_dir / "source").unlink()
+        (status_dir / "destination").write_bytes(b"new content")
+        flagged_status(b"RM destination\0source\0TD destination\0")
+        git(status_dir, "reset", "-q", "--hard", "HEAD")
         git(status_dir, "rm", "-q", "destination")
     git(status_dir, "rm", "-q", "source")
     git(status_dir, "commit", "-qm", "remove source")

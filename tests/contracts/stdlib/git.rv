@@ -5264,7 +5264,10 @@ fn test_git_split_rename() -> result<unit> {
             else { return err("untracked report"); };
         test.equal(unsorted.changes[2].code,"??");
         test.equal(unsorted.changes[3].path,some("x"));
-        test.expect(is_none(_staged_changes([file,link],[replacement,moved],1000,|oid| none())),"double split");
+        let some(both) = _staged_changes([file,link],[replacement,moved],1000,|oid| none())
+            else { return err("double split"); };
+        test.equal(map_get(both.flags,b"b"),some(16));
+        test.equal(map_get(both.previous,b"b"),some(b"aa"));
         ok(())
     })
 }
@@ -5922,6 +5925,52 @@ fn test_git_checkout_modes() -> result<unit> {
         test.equal(_checkout_modes(true,per_entry),(0,0));
         test.equal(_checkout_modes(false,true),(511,65536));
         test.equal(_checkout_modes(false,false),(511,0));
+        ok(())
+    })
+}
+
+fn test_git_type_exchange() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        for forward in [true,false] {
+            let source = if forward { b"a" } else { b"z" };
+            let target = if forward { b"z" } else { b"a" };
+            let file = _StatusEntry(source,id,0o100644);
+            let link = _StatusEntry(target,"link",0o120000);
+            let moved = _StatusFile(target,id,0o100755,b"",0,false,false);
+            let replacement = _StatusFile(source,"link",0o120000,b"",0,false,false);
+            let some(stage) = _staged_changes([file,link],[replacement,moved],1000,|oid| none())
+                else { return err("missing exchange"); };
+            let names = _CheckoutNames([b"a",b"z"],map<bytes,bytes>(),false,false);
+            let rows = _paired_changes(stage.flags,stage.previous);
+            test.equal(list_len(rows),2);
+            let r = if forward { 1 } else { 0 };
+            test.equal(rows[r].previous,some(source));
+            test.equal(rows[r].path,target);
+            test.equal(rows[1-r].path,target);
+            test.equal(rows[1-r].indexed,source);
+            test.equal(rows[1-r].flags,16);
+            let budget = 8+n%14;
+            let some(short) = _checkout_status("main",budget,stage,[replacement,moved],names,|entry| some(0))
+                else { return err("limited exchange"); };
+            let one = if forward { 13 } else { 15 };
+            let count = if budget<one { 0 } else if budget<20 { 1 } else { 2 };
+            test.equal(list_len(short.changes),count);
+            test.equal(short.truncated,budget<20);
+            let some(full) = _checkout_status("main",80,stage,[replacement,moved],names,
+                |item| some(if item.path==source { 512 } else { 256 }))
+                else { return err("modified exchange"); };
+            if forward {
+                test.equal(list_len(full.changes),3);
+                test.equal(full.changes[0].code," D");
+                test.equal(full.changes[1].code,"T ");
+                test.equal(full.changes[2].code,"RM");
+            } else {
+                test.equal(list_len(full.changes),2);
+                test.equal(full.changes[0].code,"RM");
+                test.equal(full.changes[1].code,"TD");
+            }
+        }
         ok(())
     })
 }

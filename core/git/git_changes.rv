@@ -298,9 +298,12 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_
         let source = map_get(previous,key)?;
         let replaced = map_get(flags,source)?==16;
         let occupied = map_get(flags,key)?==16;
-        // Two simultaneous type changes can exchange an old path and
-        // a new path in one delta. Preserve the provider's tie order.
-        if replaced && occupied { return none(); }
+        // When both paths change type the rename carries the regular
+        // file. Retain the other change at its old (destination) path.
+        if replaced && occupied {
+            map_take(flags,source);
+            continue;
+        }
         if replaced { put(flags,source,1); }
         else { map_take(flags,source); }
         put(flags,key,if occupied { 4 } else { 8 });
@@ -393,33 +396,85 @@ fn _checkout_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames 
     some(true)
 }
 
-// A deleted symlink and the file renamed onto it have the same path.
-// Git keeps the checkout flags with the deletion. Preserve that pair
-// before sorting untracked paths last and charging each visible row.
+struct _PairedChange(bytes path, bytes indexed, int flags, option<bytes> previous);
+
+// A regular file and a link can trade places in a single staged rename.
+// Pair working changes against the new index name, even though a type
+// change displays its old path. Walk the two lists in provider order:
+// consuming an earlier checkout edit can leave a later delta unpaired.
+fn _paired_changes(map<bytes,int> flags, map<bytes,bytes> previous) -> list<_PairedChange> {
+    let mut staged = list<_PairedChange>();
+    let mut working = list<_PairedChange>();
+    for path in map_keys(flags) {
+        let bits = option_unwrap_or(map_get(flags,path),0);
+        let work = bits & (128 | 256 | 512 | 1024);
+        let index = bits-work;
+        if work!=0 { push(working,_PairedChange(path,path,work,none())); }
+        if index==0 { continue; }
+        let prior = map_get(previous,path);
+        if let some(source) = prior {
+            if index==16 {
+                push(staged,_PairedChange(path,path,8,prior));
+                push(staged,_PairedChange(path,source,16,none()));
+                continue;
+            }
+            if index==4 {
+                push(staged,_PairedChange(path,path,4,none()));
+                push(staged,_PairedChange(path,path,8,prior));
+                continue;
+            }
+        }
+        push(staged,_PairedChange(path,path,index,prior));
+    }
+
+    // Keep the original order of equal index names before the final
+    // porcelain sort by visible path. Each row has its own byte cost.
+    let mut groups = map<bytes,list<_PairedChange>>();
+    let mut i = 0;
+    let mut j = 0;
+    while i<list_len(staged) || j<list_len(working) {
+        let row = if i==list_len(staged) ||
+                     (j<list_len(working) && working[j].indexed<staged[i].indexed) {
+            j+=1;
+            working[j-1]
+        } else {
+            let mut change = staged[i];
+            i+=1;
+            if j<list_len(working) && change.indexed==working[j].indexed {
+                change.flags=change.flags | working[j].flags;
+                j+=1;
+            }
+            change
+        };
+        let mut group = option_unwrap_or(map_take(groups,row.indexed),list<_PairedChange>());
+        push(group,row);
+        put(groups,row.indexed,group);
+    }
+    let mut rows = list<_PairedChange>();
+    for key in map_keys(groups) {
+        if let some(group) = map_take(groups,key) {
+            for item in group { push(rows,item); }
+        }
+    }
+    rows
+}
+
+// A replacement may produce two staged rows at the same visible path.
 fn _replacement_report(text branch, int limit, _StageChanges stage, mut map<bytes,int> flags,
                        list<bytes> extra) -> option<StatusReport> {
     for path in extra { put(flags,path,128); }
-    let mut rows = list<(bytes,int,option<bytes>,int)>();
-    for rank, path in map_keys(flags) {
-        let bits = map_get(flags,path)?;
-        let previous = map_get(stage.previous,path);
-        if is_some(previous) && (bits&4)!=0 {
-            push(rows,(path,bits,none(),rank));
-            push(rows,(path,8,previous,rank));
-        } else {
-            push(rows,(path,bits,previous,rank));
-        }
-    }
+    let rows = _paired_changes(flags,stage.previous);
     let report = _ordered_status(branch,limit,list_len(rows),|i,j| {
-        let (_,a,_,left) = rows[i];
-        let (_,b,_,right) = rows[j];
-        ok((a,b,left<right))
+        ok((rows[i].flags,rows[j].flags,rows[i].path<rows[j].path))
     },|i| {
-        let (path,_,prior,_) = rows[i];
+        let path = rows[i].path;
+        let prior = rows[i].previous;
         if let some(old) = prior { return ok((buf.len(path),some(buf.len(old)))); }
         ok((buf.len(path),none()))
     },|i| {
-        let (path,bits,prior,_) = rows[i];
+        let path = rows[i].path;
+        let bits = rows[i].flags;
+        let prior = rows[i].previous;
         let code = _status_flags(bits,map_get(stage.stages,path));
         let mut previous = none::<text>();
         if let some(old) = prior {
@@ -447,7 +502,7 @@ fn _checkout_status(text branch, int limit, _StageChanges stage, list<_StatusFil
     }
     let extra = _untracked_paths(stage.tracked,visible,flags);
     for path in map_keys(stage.previous) {
-        if (map_get(flags,path)?&4)==0 { continue; }
+        if (map_get(flags,path)?&(4 | 16))==0 { continue; }
         if visible.fold && list_len(extra)>0 { return none(); }
         return _replacement_report(branch,limit,stage,flags,extra);
     }
