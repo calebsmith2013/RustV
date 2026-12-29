@@ -857,6 +857,18 @@ def exercise(app, work):
         log.write(noise.encode("ascii") * 4100)
     assert subprocess.check_output([app, "read", "@{-1}", "dir/é 7", "5"], cwd=sibling,
                                    env=env, timeout=30) == b"=plain"
+    # An unborn branch has no own history. Its linked checkout still
+    # has a HEAD log, including names from previous checkout moves.
+    head_file = movements.parent.parent / "HEAD"
+    old_head = head_file.read_bytes()
+    try:
+        head_file.write_bytes(b"ref: refs/heads/newborn\n")
+        for expr, path, contents in (("HEAD@{1}", "plain", b"=plain"), ("@{1}", "plain", b"-"),
+                                     ("@{-1}", "dir/é 7", b"=plain"), ("HEAD@{9999}", "plain", b"-")):
+            assert subprocess.check_output([app, "read", expr, path, "5"], cwd=sibling,
+                                           env=env, timeout=30) == contents, expr
+    finally:
+        head_file.write_bytes(old_head)
     git(objects, "worktree", "remove", str(sibling))
     git(objects, "branch", "-D", "logged")
 

@@ -158,7 +158,8 @@ impl Repository {
     // Load grafts only for expressions that actually need parents.
     fn revision_item(&self, &Database<'_> odb, &str name, bool commit) -> rustv::rv__RevisionRead<rustv::rv__RevisionValue> {
         let read = std::cell::OnceCell::new();
-        let some(revision) = rustv::rv__revision_selector(name.to_owned(),
+        use rustv::rv__RevisionRead as Read;
+        let revision = match rustv::rv__revision_selector(name.to_owned(),
             |value| {
                 let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()
                     .map(|t| t.as_secs());
@@ -168,17 +169,23 @@ impl Repository {
                 })
             },
             |key| self.file_reference(odb, key),
-            |branch| self.upstream_name(&branch).ok().flatten(),
+            |branch| self.upstream_name(&branch).map_err(|e| e.to_string()),
             |log, position, checkout| {
                 let base = if log == "HEAD" { self.path() } else { self.commondir() };
                 let key = format!("logs/{log}");
-                let path = reference_path(base, Arc::from(key.as_bytes())).ok()??;
+                let some(path) = reference_path(base, Arc::from(key.as_bytes())).ok()? else {
+                    return some(none());
+                };
                 if !path.is_file() { return none(); }
                 let file = std::fs::File::open(path).ok()?;
                 let size = file.metadata().ok()?.len();
                 rustv::rv__reflog_query(size, position, checkout,
                     |at, count| stored_range(&file, at, count))
-            }) else { return rustv::rv__RevisionRead::v_Retry; };
+            }) {
+                Read::v_Found(name) => name,
+                Read::v_Missing => return Read::v_Missing,
+                Read::v_Retry => return Read::v_Retry,
+            };
         rustv::rv__revision_root(revision, commit,
             |key| self.file_reference(odb, key.clone()).map(|found| found.map(|(_, tip)| tip.p_id))
                 .or_else(|_| self.reference_id(key)),

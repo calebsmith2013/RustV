@@ -4182,11 +4182,11 @@ fn test_git_timestamp_selection() -> result<unit> {
         let current = |key| ok(some(("refs/heads/main",_RefTarget(idc,none()))));
         let history = |key,position,checkout| read_log(if key=="HEAD" { negative } else { log },position,checkout);
         let selector = "@{"+int_text(tick)+"}^";
-        test.equal(_revision_selector("HEAD"+selector,|value| _log_position(value,|| none()),current,|s| none(),history),some(c+"^"));
-        test.equal(_revision_selector(selector,|value| _log_position(value,|| none()),current,|s| none(),history),some(b+"^"));
-        test.equal(_revision_selector("main"+selector,|value| _log_position(value,|| none()),current,|s| none(),history),some(b+"^"));
-        test.equal(_revision_selector("main@{2147483648}",|value| _log_position(value,|| none()),current,|s| none(),history),some(c));
-        test.equal(_revision_selector("main@{2017-07-14 02:40 UTC}^",|value| _log_position(value,|| none()),current,|s| none(),history),some(c+"^"));
+        test.equal(select_revision("HEAD"+selector,|value| _log_position(value,|| none()),current,|s| none(),history),some(c+"^"));
+        test.equal(select_revision(selector,|value| _log_position(value,|| none()),current,|s| none(),history),some(b+"^"));
+        test.equal(select_revision("main"+selector,|value| _log_position(value,|| none()),current,|s| none(),history),some(b+"^"));
+        test.equal(select_revision("main@{2147483648}",|value| _log_position(value,|| none()),current,|s| none(),history),some(c));
+        test.equal(select_revision("main@{2017-07-14 02:40 UTC}^",|value| _log_position(value,|| none()),current,|s| none(),history),some(c+"^"));
         ok(())
     })
 }
@@ -4812,8 +4812,8 @@ fn test_git_reflog_window() -> result<unit> {
         let moved = b+" "+a+site+"checkout: moving from "+name+" to main\n";
         test.equal(_reflog_move(encoding.bytes("checkout: moving from "+name+" to main")),some(some(name)));
         test.equal(_reflog_move(hex"ff"),none::<option<text>>());
-        test.equal(_reflog_query(1,0,false,|at,size| some(b"")),none::<text>());
-        test.equal(_reflog_query(65537,1,true,|at,size| none()),none::<text>());
+        test.equal(_reflog_query(1,0,false,|at,size| some(b"")),none::<option<text>>());
+        test.equal(_reflog_query(65537,1,true,|at,size| none()),none::<option<text>>());
         if n%8==0 {
             let width = 65536+n%7-3;
             let trailing = entry+text.repeat("x",width-text.byte_len(entry)-1)+"\n";
@@ -4822,7 +4822,7 @@ fn test_git_reflog_window() -> result<unit> {
             test.equal(_reflog_query(size,0,false,|at,count| {
                 if at+count!=size || count>131072 { return none(); }
                 some(data[at..at+count])
-            }),some(b));
+            }),some(some(b)));
             test.equal(read_log(data,1,false),some(a));
             test.equal(read_log(data,1500000000,false),some(a));
             test.equal(read_log(data,1,true),some(name));
@@ -4832,8 +4832,20 @@ fn test_git_reflog_window() -> result<unit> {
     })
 }
 
+// The spelling checks below need only the selected object. The
+// result tests distinguish a verified miss from an incomplete read.
+fn select_revision(text expression, fn(text) -> option<int> date,
+                   fn(text) -> result<option<(text,_RefTarget)>> read,
+                   fn(text) -> option<bytes> tracking,
+                   fn(text,int,bool) -> option<text> history) -> option<text> {
+    let result = _revision_selector(expression,date,read,|key| ok(tracking(key)),
+        |key,position,checkout| some(history(key,position,checkout)));
+    if let _RevisionRead::Found(name) = result { return some(name); }
+    none()
+}
+
 fn read_log(bytes data, int position, bool checkout) -> option<text> {
-    _reflog_query(bytes.len(data),position,checkout,|at,count| some(data[at..at+count]))
+    _reflog_query(bytes.len(data),position,checkout,|at,count| some(data[at..at+count]))?
 }
 
 fn logged_id(bytes data, int position) -> option<bytes> {
@@ -5463,7 +5475,7 @@ fn test_git_selector_chain() -> result<unit> {
             if !checkout && name==b && position==1 { return some(encoding.hex(one)); }
             none()
         };
-        let select = |expr| _revision_selector(expr,|value| _log_position(value,|| none()),read,tracking,log);
+        let select = |expr| select_revision(expr,|value| _log_position(value,|| none()),read,tracking,log);
         for prefix in ["@{u}","main@{upstream}","@{-1}","HEAD@{u}"] {
             test.equal(select(prefix+"@{0}^0"),some(encoding.hex(two)+"^0"));
             test.equal(select(prefix+"@{1}"),some(encoding.hex(one)));
@@ -6905,7 +6917,7 @@ fn test_git_at_lookup() -> result<unit> {
             if name==alias[pos] { return ok(some((name,_RefTarget(raw,none())))); }
             ok(none())
         };
-        let spec0 = _revision_selector("@@{0}",|part| some(0),read,|name| none(),|name,i,swap| none());
+        let spec0 = select_revision("@@{0}",|part| some(0),read,|name| none(),|name,i,swap| none());
         test.equal(spec0,some(id));
         let message = _message_revision("@^{/line}",|base| {
             test.equal(base,"@");
@@ -6965,6 +6977,65 @@ fn test_git_message_base() -> result<unit> {
         for expr in ["unknown^{/stop}",stem+"^{/wait}",found+"^{/wait}"] {
             test.equal(_message_value(expr,read,look),_RevisionRead::Retry);
         }
+        ok(())
+    })
+}
+
+fn test_git_reflog_results() -> result<unit> {
+    trials(|n| {
+        let name = "branch-"+int_text(n);
+        let local = "refs/heads/"+name;
+        let upstream = "refs/remotes/origin/"+name;
+        let token = text.repeat("ab",20);
+        let raw = encoding.unhex(token)?;
+        let target = _RefTarget(raw,none());
+        let read = |key| {
+            if key==local || key==upstream || key=="refs/tags/tag" { return ok(some((key,target))); }
+            if key=="FAIL" { return err("denied"); }
+            ok(none())
+        };
+        let prior = text.repeat("cd",20);
+        let row = encoding.bytes(token+" "+prior+" Log <a@b> 1700000000 +0000\tcheckout: moving from "+name+" to tip\n");
+        let size = bytes.len(row);
+        let block = |at,count| some(row[at..at+count]);
+        let empty = some(none::<text>());
+        let unavailable = none::<option<text>>();
+        test.equal(_reflog_query(0,n,false,block),empty);
+        test.equal(_reflog_query(size,n%10000+1,false,block),empty);
+        test.equal(_reflog_query(size,2,true,block),empty);
+        test.equal(_reflog_query(size,0,false,block),some(some(prior)));
+        test.equal(_reflog_query(size,1,true,block),some(some(name)));
+        test.equal(_reflog_query(size-1,1,false,block),unavailable);
+        test.equal(_reflog_query(size,1,false,|at,count| none()),unavailable);
+        let missing = _RevisionRead::<text>::Missing;
+        let retry = _RevisionRead::<text>::Retry;
+        test.equal(_selector_log(empty,""),missing);
+        test.equal(_selector_log(unavailable,"^"),retry);
+        test.equal(_selector_log(some(some(prior)),"~"),_RevisionRead::Found(prior+"~"));
+        let history = |log,position,move| {
+            if position==2 { return unavailable; }
+            if position==3 && move { return some(some("lost")); }
+            if log=="HEAD" && position==1 { return some(some(if move { name } else { prior })); }
+            empty
+        };
+        let date = |word| text.parse_u64(word);
+        let choose = |expr| _revision_selector(expr,date,read,|label| ok(some(encoding.bytes(upstream))),history);
+        test.equal(choose("HEAD@{1}~"),_RevisionRead::Found(prior+"~"));
+        test.equal(choose("@{-1}"),_RevisionRead::Found(token));
+        test.equal(choose("@{-1}@{u}@{0}^0"),_RevisionRead::Found(token+"^0"));
+        for expr in ["@{1}","HEAD@{0}","HEAD@{9}","@{-3}","@{-4}","absent@{0}","absent@{u}",
+                     "tag@{u}",name+"@{1}",name+"@{u}@{1}",name+"@{u}@{u}"] {
+            test.equal(choose(expr),missing);
+        }
+        for expr in ["@{-2}","HEAD@{2}","FAIL@{0}",name+"@{2}",name+"@{u}@{2}","@{-2147483648}"] {
+            test.equal(choose(expr),retry);
+        }
+        let follow = |read_upstream| _revision_selector(name+"@{upstream}",date,read,read_upstream,history);
+        test.equal(follow(|key| ok(none())),missing);
+        test.equal(follow(|key| ok(some(b"refs/remotes/missing"))),missing);
+        test.equal(follow(|key| err("incomplete configuration")),retry);
+        test.equal(follow(|key| ok(some(b"FAIL"))),retry);
+        test.equal(follow(|key| ok(some(hex"ff"))),retry);
         ok(())
     })
 }
@@ -7211,23 +7282,23 @@ fn test_git_revision_selector() -> result<unit> {
         let tracking = |label| if label==branch { some(encoding.bytes(remote)) } else { none() };
         for prefix in ["","HEAD","@",name,branch] {
             for rest in ["","~1","^0","^{tree}"] {
-                test.equal(_revision_selector(prefix+"@{0}"+rest,|value| _log_position(value,|| none()),keys,|label| none(),|log,position,checkout| none()),
+                test.equal(select_revision(prefix+"@{0}"+rest,|value| _log_position(value,|| none()),keys,|label| none(),|log,position,checkout| none()),
                            some(encoding.hex(current)+rest));
                 for kind in ["u","upstream"] {
-                    test.equal(_revision_selector(prefix+"@{"+kind+"}"+rest,|value| _log_position(value,|| none()),keys,tracking,|log,position,checkout| none()),
+                    test.equal(select_revision(prefix+"@{"+kind+"}"+rest,|value| _log_position(value,|| none()),keys,tracking,|log,position,checkout| none()),
                                some(encoding.hex(previous)+rest));
                 }
             }
         }
-        test.equal(_revision_selector("v1@{0}",|value| _log_position(value,|| none()),keys,tracking,|log,position,checkout| none()),some(encoding.hex(current)));
-        test.equal(_revision_selector(name,|value| _log_position(value,|| none()),keys,tracking,|log,position,checkout| none()),some(name));
+        test.equal(select_revision("v1@{0}",|value| _log_position(value,|| none()),keys,tracking,|log,position,checkout| none()),some(encoding.hex(current)));
+        test.equal(select_revision(name,|value| _log_position(value,|| none()),keys,tracking,|log,position,checkout| none()),some(name));
         for bad in ["v1@{u}","@{1}","@{-1}","HEAD@{u","@{u}not-a-step","@{0}@{u}",
                     "missing@{0}","FAIL@{0}","HEAD^@{0}","HEAD~@{u}",text.repeat("a",4097)] {
-            test.equal(_revision_selector(bad,|value| _log_position(value,|| none()),keys,tracking,|log,position,checkout| none()),none::<text>());
+            test.equal(select_revision(bad,|value| _log_position(value,|| none()),keys,tracking,|log,position,checkout| none()),none::<text>());
         }
-        test.equal(_revision_selector("@{u}",|value| _log_position(value,|| none()),keys,|label| none(),|log,position,checkout| none()),none::<text>());
+        test.equal(select_revision("@{u}",|value| _log_position(value,|| none()),keys,|label| none(),|log,position,checkout| none()),none::<text>());
         for other in [hex"ff",b"MISSING",b"HEAD"] {
-            test.equal(_revision_selector("@{upstream}",|value| _log_position(value,|| none()),keys,|label| some(other),|log,position,checkout| none()),none::<text>());
+            test.equal(select_revision("@{upstream}",|value| _log_position(value,|| none()),keys,|label| some(other),|log,position,checkout| none()),none::<text>());
         }
         ok(())
     })
@@ -7258,11 +7329,11 @@ fn test_git_reflog_at() -> result<unit> {
         }
         let keys = |key| ok(some(("refs/heads/main",_RefTarget(b,none()))));
         let log = |key,position,checkout| read_log(if key=="HEAD" { encoding.bytes(second+first) } else { both },position,checkout);
-        test.equal(_revision_selector("HEAD@{1}",|value| _log_position(value,|| none()),keys,|s| none(),log),some(encoding.hex(b)));
-        test.equal(_revision_selector("@{1}^",|value| _log_position(value,|| none()),keys,|s| none(),log),some(name+"^"));
-        test.equal(_revision_selector("main@{1}^{tree}",|value| _log_position(value,|| none()),keys,|s| none(),log),some(name+"^{tree}"));
-        test.equal(_revision_selector("main@{0}",|value| _log_position(value,|| none()),keys,|s| none(),|s,position,checkout| none()),some(encoding.hex(b)));
-        test.equal(_revision_selector("main@{4097}",|value| _log_position(value,|| none()),keys,|s| none(),log),none::<text>());
+        test.equal(select_revision("HEAD@{1}",|value| _log_position(value,|| none()),keys,|s| none(),log),some(encoding.hex(b)));
+        test.equal(select_revision("@{1}^",|value| _log_position(value,|| none()),keys,|s| none(),log),some(name+"^"));
+        test.equal(select_revision("main@{1}^{tree}",|value| _log_position(value,|| none()),keys,|s| none(),log),some(name+"^{tree}"));
+        test.equal(select_revision("main@{0}",|value| _log_position(value,|| none()),keys,|s| none(),|s,position,checkout| none()),some(encoding.hex(b)));
+        test.equal(select_revision("main@{4097}",|value| _log_position(value,|| none()),keys,|s| none(),log),none::<text>());
         ok(())
     })
 }
@@ -7301,15 +7372,15 @@ fn test_git_checkout_from() -> result<unit> {
             ok(none())
         };
         let history = |key,position,checkout| if key=="HEAD" { read_log(log,position,checkout) } else { none() };
-        test.equal(_revision_selector("@{-1}",|value| _log_position(value,|| none()),keys,|s| none(),history),some(b));
-        test.equal(_revision_selector("@{-1}~",|value| _log_position(value,|| none()),keys,|s| none(),history),some(b+"~"));
-        test.equal(_revision_selector("@{-2}^{tree}",|value| _log_position(value,|| none()),keys,|s| none(),history),some(a+"^{tree}"));
-        test.equal(_revision_selector("@{-1}",|value| _log_position(value,|| none()),keys,|s| none(),|s,position,checkout| read_log(encoding.bytes(move("a1b2")),position,checkout)),some("a1b2"));
+        test.equal(select_revision("@{-1}",|value| _log_position(value,|| none()),keys,|s| none(),history),some(b));
+        test.equal(select_revision("@{-1}~",|value| _log_position(value,|| none()),keys,|s| none(),history),some(b+"~"));
+        test.equal(select_revision("@{-2}^{tree}",|value| _log_position(value,|| none()),keys,|s| none(),history),some(a+"^{tree}"));
+        test.equal(select_revision("@{-1}",|value| _log_position(value,|| none()),keys,|s| none(),|s,position,checkout| read_log(encoding.bytes(move("a1b2")),position,checkout)),some("a1b2"));
         for bad in ["HEAD@{-1}","main@{-1}","@{-3}","@{-1}tail","@{-0}","@{-}","@{-+1}","@{--1}"] {
-            test.equal(_revision_selector(bad,|value| _log_position(value,|| none()),keys,|s| none(),history),none::<text>());
+            test.equal(select_revision(bad,|value| _log_position(value,|| none()),keys,|s| none(),history),none::<text>());
         }
         let exact = |key| ok(some((key,_RefTarget(idb,none()))));
-        test.equal(_revision_selector("@{-2}",|value| _log_position(value,|| none()),exact,|s| none(),history),some(b));
+        test.equal(select_revision("@{-2}",|value| _log_position(value,|| none()),exact,|s| none(),history),some(b));
         ok(())
     })
 }

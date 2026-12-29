@@ -173,8 +173,9 @@ fn _reflog_move(bytes message) -> option<option<text>> {
 // Read from the end in windows. If the oldest row straddles a boundary,
 // request it again with the next window. Double the window only when a
 // single row fills it. Reserve one byte for the preceding newline.
+// Only a completely scanned log may report an absent entry.
 fn _reflog_query(int size, int position, bool checkout, mut fn(int,int) -> option<bytes> read)
-                 -> option<text> {
+                 -> option<option<text>> {
     if checkout && position==0 { return none(); }
     let by_time = position>100000000;
     let mut count = 0;
@@ -199,7 +200,7 @@ fn _reflog_query(int size, int position, bool checkout, mut fn(int,int) -> optio
                 if last<stop-1 {
                     if let some(from) = _reflog_move(data[last+1..stop-1])? {
                         count+=1;
-                        if count==position { return some(from); }
+                        if count==position { return some(some(from)); }
                     }
                 }
             } else {
@@ -207,9 +208,9 @@ fn _reflog_query(int size, int position, bool checkout, mut fn(int,int) -> optio
                 // An earlier date selects the oldest available new ID.
                 if by_time {
                     if negative || seconds<=position || (offset==0 && start==0) {
-                        return some(encoding.hex(id));
+                        return some(some(encoding.hex(id)));
                     }
-                } else if count==position { return some(encoding.hex(id)); }
+                } else if count==position { return some(some(encoding.hex(id))); }
                 count+=1;
             }
             stop=start;
@@ -217,7 +218,7 @@ fn _reflog_query(int size, int position, bool checkout, mut fn(int,int) -> optio
         end=offset+first;
         window=65536;
     }
-    none()
+    some(none())
 }
 
 // Preserve the resolved branch name for a following upstream or
@@ -232,11 +233,21 @@ fn _selector_branch(text name, fn(text) -> result<option<(text,_RefTarget)>> rea
     ok(none())
 }
 
-// A numeric or dated reflog position produces an object. It is no
-// longer a branch and cannot introduce another reference selector.
-fn _selector_object(text id, text rest) -> option<text> {
-    if rest!="" && !utf8.starts_with(rest,"^") && !utf8.starts_with(rest,"~") { return none(); }
-    some(id+rest)
+// Once the selection is an object, only a parent or peel operator
+// can follow. Keep unsupported continuations on the full parser.
+fn _selector_object(text id, text rest) -> _RevisionRead<text> {
+    if rest!="" && !utf8.starts_with(rest,"^") && !utf8.starts_with(rest,"~") {
+        return _RevisionRead::Retry;
+    }
+    _RevisionRead::Found(id+rest)
+}
+
+// A complete log can be empty or shorter than the requested offset.
+// An incomplete read cannot establish either fact.
+fn _selector_log(option<option<text>> row, text rest) -> _RevisionRead<text> {
+    let some(entry) = row else { return _RevisionRead::Retry; };
+    let some(id) = entry else { return _RevisionRead::Missing; };
+    _selector_object(id,rest)
 }
 
 // Previous checkouts and upstream selectors can return a reference.
@@ -244,58 +255,69 @@ fn _selector_object(text id, text rest) -> option<text> {
 // cycle is finite because every hop consumes another explicit marker.
 fn _revision_selector(text expression, fn(text) -> option<int> date,
                       fn(text) -> result<option<(text,_RefTarget)>> read,
-                      fn(text) -> option<bytes> tracking,
-                      fn(text,int,bool) -> option<text> history) -> option<text> {
+                      fn(text) -> result<option<bytes>> tracking,
+                      fn(text,int,bool) -> option<option<text>> history) -> _RevisionRead<text> {
     let size = utf8.byte_len(expression);
-    if size>4096 { return none(); }
-    let ok(pair) = utf8.split_once(expression,"@{") else { return some(expression); };
+    if size>4096 { return _RevisionRead::Retry; }
+    let ok(pair) = utf8.split_once(expression,"@{") else { return _RevisionRead::Found(expression); };
     let name = pair[0];
-    if text_contains(name,"~") || text_contains(name,"^") { return none(); }
+    if text_contains(name,"~") || text_contains(name,"^") { return _RevisionRead::Retry; }
     let mut cursor = utf8.byte_len(name);
     let mut selected = none::<(text,_RefTarget)>();
     while cursor<size && text_byte_at(expression,cursor)==64 {
-        if cursor+1>=size || text_byte_at(expression,cursor+1)!=123 { return none(); }
+        if cursor+1>=size || text_byte_at(expression,cursor+1)!=123 { return _RevisionRead::Retry; }
         let start = cursor+2;
         cursor=start;
         while cursor<size && text_byte_at(expression,cursor)!=125 { cursor+=1; }
-        if cursor==size { return none(); }
+        if cursor==size { return _RevisionRead::Retry; }
         let kind = expression[start..cursor];
         cursor+=1;
         let first = is_none(selected);
         if let some(digits) = utf8.strip_prefix(kind,"-") {
-            if !first || name!="" || digits=="" || utf8.starts_with(digits,"+") { return none(); }
-            let position = utf8.parse_u64(digits)?;
-            if position==0 { return none(); }
-            let ok(some(current)) = read("HEAD") else { return none(); };
-            let from = history("HEAD",position,true)?;
+            if !first || name!="" || digits=="" || utf8.starts_with(digits,"+") { return _RevisionRead::Retry; }
+            let some(position) = utf8.parse_u64(digits) else { return _RevisionRead::Retry; };
+            if position==0 || position>2147483647 || is_err(read("HEAD")) { return _RevisionRead::Retry; }
+            let some(entry) = history("HEAD",position,true) else { return _RevisionRead::Retry; };
+            let some(from) = entry else { return _RevisionRead::Missing; };
             // Previous checkouts try names before even a full hexadecimal ID.
-            let ok(branch) = _selector_branch(from,read) else { return none(); };
+            let ok(branch) = _selector_branch(from,read) else { return _RevisionRead::Retry; };
             if is_none(branch) {
-                if is_err(_ref_oid(from)) && is_none(_revision_range(from)) { return none(); }
+                if is_err(_ref_oid(from)) && is_none(_revision_range(from)) { return _RevisionRead::Missing; }
                 return _selector_object(from,expression[cursor..]);
             }
             selected=branch;
             continue;
         }
+        let upstream = kind=="u" || kind=="upstream";
+        let position = if upstream { 0 } else {
+            let some(value) = date(kind) else { return _RevisionRead::Retry; };
+            value
+        };
+        // A positive, explicit HEAD position uses the per-worktree log
+        // even when the symbolic target does not have a commit yet.
+        if first && name=="HEAD" && position>0 {
+            if is_err(read("HEAD")) { return _RevisionRead::Retry; }
+            return _selector_log(history("HEAD",position,false),expression[cursor..]);
+        }
         if first {
-            let ok(branch) = _selector_branch(name,read) else { return none(); };
+            let ok(branch) = _selector_branch(name,read) else { return _RevisionRead::Retry; };
             selected=branch;
         }
-        let (resolved,target) = selected?;
-        if kind!="u" && kind!="upstream" {
-            let position = date(kind)?;
-            // Only an explicit HEAD uses its own checkout log.
-            let log = if first && name=="HEAD" { "HEAD" } else { resolved };
-            let id = if position==0 { encoding.hex(target.id) } else { history(log,position,false)? };
-            return _selector_object(id,expression[cursor..]);
+        let some((resolved,target)) = selected else { return _RevisionRead::Missing; };
+        if !upstream {
+            if position==0 { return _selector_object(encoding.hex(target.id),expression[cursor..]); }
+            return _selector_log(history(resolved,position,false),expression[cursor..]);
         }
-        if !utf8.starts_with(resolved,"refs/heads/") { return none(); }
-        let ok(remote) = encoding.text(tracking(resolved)?) else { return none(); };
-        let ok(some((actual,tip))) = read(remote) else { return none(); };
-        if actual!=remote { return none(); }
+        if !utf8.starts_with(resolved,"refs/heads/") { return _RevisionRead::Missing; }
+        let ok(found) = tracking(resolved) else { return _RevisionRead::Retry; };
+        let some(key) = found else { return _RevisionRead::Missing; };
+        let ok(remote) = encoding.text(key) else { return _RevisionRead::Retry; };
+        let ok(value) = read(remote) else { return _RevisionRead::Retry; };
+        let some((actual,tip)) = value else { return _RevisionRead::Missing; };
+        if actual!=remote { return _RevisionRead::Retry; }
         selected=some((actual,tip));
     }
-    let (label,tip) = selected?;
+    let some((label,tip)) = selected else { return _RevisionRead::Retry; };
     _selector_object(encoding.hex(tip.id),expression[cursor..])
 }
 
