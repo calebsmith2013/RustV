@@ -2138,62 +2138,100 @@ impl Parser {
             ClosureMode::Action { arity, .. } => (Some(arity), true),
             ClosureMode::Job(arity) => (Some(arity), false),
         };
+        #[cfg(rv_scanner)]
+        let layout = syntax::rv_closure_layout(function_values::closure_style(mode), self.synchronous);
+        #[cfg(rv_scanner)]
+        let (stored, send, tupled) = (layout.p_stored, layout.p_send, layout.p_tupled);
+        #[cfg(not(rv_scanner))]
+        let (stored, send, tupled) = {
+            let stored = matches!(mode, ClosureMode::Stored | ClosureMode::Job(_));
+            (stored, !self.synchronous && stored,
+             !self.synchronous && matches!(mode, ClosureMode::Stored | ClosureMode::Action { .. }))
+        };
         let mut inner = scope.callable_scope();
-        inner.stored_body |= matches!(mode, ClosureMode::Stored | ClosureMode::Job(_));
+        inner.stored_body |= stored;
         let uses = inner.begin_capture(mode, writable);
         let mut params = Vec::new();
         let mut parts = Vec::new();
         let mut setup = String::new();
-        if self.take()? == "|" {
-            while !self.at("|") {
-                let ty = self.declarations.typing.graph.fresh();
-                params.push(self.callback_pattern(&mut inner, params.len(), &mut setup, ty)?);
-                if self.at(":") {
+        #[cfg(rv_scanner)]
+        let result = {
+            use syntax::rv_ClosureRead::*;
+            let mut output = None;
+            let end = syntax::rv_closure_header(
+                syntax::shared_tokens(self.words.all.clone()), first as u64, expected.map(|n| n as u64),
+                |at, step| {
+                    self.words.pos = at as usize;
+                    match step {
+                        v_Pattern(index) => {
+                            let ty = self.declarations.typing.graph.fresh();
+                            let pattern = self.callback_pattern(&mut inner, index as usize, &mut setup, ty)
+                                .map_err(|e| (self.words.pos as u64, e))?;
+                            params.push(pattern);
+                            parts.push(ty);
+                        }
+                        v_Input | v_Output => {
+                            let value = self.read_type(true).map_err(|e| (self.words.pos as u64, e))?;
+                            let declared = self.declarations.annotation(&self.words.all[at as usize..self.words.pos]);
+                            if matches!(step, v_Output) {
+                                output = Some(value);
+                                inner.return_type = declared;
+                            } else {
+                                self.declarations.typing.graph.expect(at as usize, declared, *parts.last().unwrap());
+                            }
+                        }
+                    }
+                    Ok(self.words.pos as u64)
+                },
+            ).map_err(|(at, error)| { self.words.pos = at as usize; error })?;
+            self.words.pos = end as usize;
+            if output.is_none() { inner.return_type = self.declarations.typing.graph.fresh(); }
+            output
+        };
+        #[cfg(not(rv_scanner))]
+        let result = {
+            if self.take()? == "|" {
+                while !self.at("|") {
+                    let ty = self.declarations.typing.graph.fresh();
+                    params.push(self.callback_pattern(&mut inner, params.len(), &mut setup, ty)?);
+                    if self.at(":") {
+                        self.discard()?;
+                        let at = self.words.pos;
+                        self.read_type(true)?;
+                        let declared = self.declarations.annotation(&self.words.all[at..self.words.pos]);
+                        self.declarations.typing.graph.expect(at, declared, ty);
+                    }
+                    parts.push(ty);
+                    if !self.at(",") { break; }
                     self.discard()?;
-                    let at = self.words.pos;
-                    self.read_type(true)?;
-                    let declared = self.declarations.annotation(&self.words.all[at..self.words.pos]);
-                    self.declarations.typing.graph.expect(at, declared, ty);
                 }
-                parts.push(ty);
-                if !self.at(",") { break; }
+                self.expect("|")?;
+            }
+            if let Some(arity) = expected {
+                if params.len() != arity {
+                    let noun = if arity == 1 { "argument" } else { "arguments" };
+                    return Err(format!("inline callback must take {arity} {noun}, got {}", params.len()));
+                }
+            }
+            // A leading minus can also start an expression such as |n| -n.
+            if self.at("-") && self.words.as_slice().get(1).is_some_and(|word| word == ">") {
                 self.discard()?;
+                self.expect(">")?;
+                let start = self.words.pos;
+                let result = self.read_type(true)?;
+                inner.return_type = self.declarations.annotation(&self.words.all[start..self.words.pos]);
+                if !self.at("{") {
+                    return Err("inline callback with a return type needs a block".into());
+                }
+                Some(result)
+            } else {
+                inner.return_type = self.declarations.typing.graph.fresh();
+                None
             }
-            self.expect("|")?;
-        }
-        if let Some(arity) = expected {
-            #[cfg(rv_scanner)]
-            {
-                let issue = syntax::rv_callback_issue(
-                    syntax::rv_CallbackInput::v_Inline(params.len() as u64),
-                    arity as u64, writable, String::new,
-                );
-                if !issue.is_empty() { return Err(issue); }
-            }
-            #[cfg(not(rv_scanner))]
-            if params.len() != arity {
-                let noun = if arity == 1 { "argument" } else { "arguments" };
-                return Err(format!("inline callback must take {arity} {noun}, got {}", params.len()));
-            }
-        }
-        // A leading minus can also start an expression such as |n| -n.
-        let result = if self.at("-") && self.words.as_slice().get(1).is_some_and(|word| word == ">") {
-            self.discard()?;
-            self.expect(">")?;
-            let start = self.words.pos;
-            let result = self.read_type(true)?;
-            inner.return_type = self.declarations.annotation(&self.words.all[start..self.words.pos]);
-            if !self.at("{") {
-                return Err("inline callback with a return type needs a block".into());
-            }
-            Some(result)
-        } else {
-            inner.return_type = self.declarations.typing.graph.fresh();
-            None
         };
         // A stored asynchronous closure moves its parameters into a Send
         // future even when there are no captures from its enclosing scope.
-        if !self.synchronous && matches!(mode, ClosureMode::Stored | ClosureMode::Job(_)) {
+        if send {
             for &ty in &parts {
                 self.declarations.typing.graph.bound(first, ty, "send", None);
             }
@@ -2202,18 +2240,24 @@ impl Parser {
         let id = self.declarations.typing.graph.closure(first, parts);
         let body_start = self.words.pos;
         self.flow.push(FlowOp::v_Closure);
-        let body = if self.at("{") {
+        let block = self.at("{");
+        let body = if block {
             self.callable_body(inner, result.as_deref())?
         } else {
             self.probe(&mut setup);
             let value = self.expression(&inner, 0)?;
             self.expect_expression(&inner, body_start, inner.return_type);
-            format!("{{ {value} }}")
+            value
         };
         self.flow.close();
         self.declarations.typing.graph.remember(first, self.words.pos, id);
-        let body = if setup.is_empty() { body } else { format!("{{ {setup}{body} }}") };
-        let tupled = !self.synchronous && matches!(mode, ClosureMode::Stored | ClosureMode::Action { .. });
+        #[cfg(rv_scanner)]
+        let body = syntax::rv_closure_body(setup, body, block);
+        #[cfg(not(rv_scanner))]
+        let body = {
+            let body = if block { body } else { format!("{{ {body} }}") };
+            if setup.is_empty() { body } else { format!("{{ {setup}{body} }}") }
+        };
         let args = self.closure_inputs.register(id, params, tupled, self.synchronous);
         self.finish_closure(scope, uses, mode, args, result, body)
     }

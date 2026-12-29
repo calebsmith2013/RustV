@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+eq enum ClosureRead { Pattern(int), Input, Output }
+eq struct ClosureLayout(bool stored, bool send, bool tupled);
+
+// An asynchronous job, like a stored value, moves its arguments into
+// a future. Only stored values and actions have tupled input slots.
+fn closure_layout(ClosureStyle style, bool synchronous) -> ClosureLayout {
+    let stored = style==ClosureStyle::Stored || style==ClosureStyle::Job;
+    let tupled = style==ClosureStyle::Stored || style==ClosureStyle::Action;
+    ClosureLayout(stored,!synchronous && stored,!synchronous && tupled)
+}
+
+// The pattern reader owns inner commas. Each annotation applies to
+// the pattern immediately before it. Check arity before reading the
+// return type, and leave a leading minus with the expression body.
+fn closure_header(list<text> tokens, int first, option<int> expected,
+                  mut fn(int,ClosureRead) -> result<int,(int,text)> read) -> result<int,(int,text)> {
+    if first>=list_len(tokens) { return err((first,"unexpected end of file")); }
+    let mut at = first+1;
+    let mut count = 0;
+    if tokens[first]=="|" {
+        while type_token(tokens,at)!="|" {
+            let next = read(at,ClosureRead::Pattern(count))?;
+            if next<=at || next>list_len(tokens) { return err((at,"invalid callback pattern cursor")); }
+            at=next;
+            count+=1;
+            if type_token(tokens,at)==":" {
+                let end = read(at+1,ClosureRead::Input)?;
+                if end<=at+1 || end>list_len(tokens) { return err((at+1,"invalid callback type cursor")); }
+                at=end;
+            }
+            if type_token(tokens,at)!="," { break; }
+            at+=1;
+        }
+        at=pattern_close(tokens,at,"|")?;
+    }
+    if let some(arity) = expected {
+        let issue = callback_issue(CallbackInput::Inline(count),arity,false,|| "");
+        if issue!="" { return err((at,issue)); }
+    }
+    if type_token(tokens,at)=="-" && type_token(tokens,at+1)==">" {
+        let next = read(at+2,ClosureRead::Output)?;
+        if next<=at+2 || next>list_len(tokens) { return err((at+2,"invalid callback return cursor")); }
+        if type_token(tokens,next)!="{" { return err((next,"inline callback with a return type needs a block")); }
+        at=next;
+    }
+    ok(at)
+}
+
+// Destructuring and probes run inside the callback on every call.
+fn closure_body(text setup, text body, bool block) -> text {
+    let value = if block { body } else { "{ "+body+" }" };
+    if setup=="" { value } else { "{ "+setup+value+" }" }
+}

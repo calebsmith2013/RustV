@@ -22,7 +22,7 @@ pub(super) fn callable_source(scope: &Scope, name: &str) -> syntax::rv_CallableS
 }
 
 #[cfg(rv_scanner)]
-fn closure_style(mode: ClosureMode) -> syntax::rv_ClosureStyle {
+pub(super) fn closure_style(mode: ClosureMode) -> syntax::rv_ClosureStyle {
     use syntax::rv_ClosureStyle as Style;
     match mode {
         ClosureMode::Stored => Style::v_Stored,

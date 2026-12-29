@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_closure_headers() -> result<unit> {
+    trials(|n| {
+        let name = "arg"+int_text(n);
+        let tokens = ["=","|","(",name,",","_",")",":","Pair",",","y",",","|","-",">","T","{"];
+        let mut seen = list<(int,ClosureRead)>();
+        let parsed = closure_header(tokens,1,some(2),|at,step| {
+            push(seen,(at,step));
+            if step==ClosureRead::Pattern(0) { ok(at+5) } else { ok(at+1) }
+        });
+        test.equal(parsed,ok(16));
+        test.equal(seen,[(2,ClosureRead::Pattern(0)),(8,ClosureRead::Input),
+                         (10,ClosureRead::Pattern(1)),(15,ClosureRead::Output)]);
+        let next = |at,_| ok(at+1);
+        test.equal(closure_header(["|",name,"|","-",name],0,none(),next),ok(3));
+        test.equal(closure_header(["|","|","v"],0,some(0),next),ok(2));
+        test.equal(closure_header(["||","x"],0,some(0),next),ok(1));
+        test.equal(closure_header([],0,none(),next),err((0,"unexpected end of file")));
+        test.equal(closure_header(["|",name,"?","|"],0,none(),next),err((3,"expected |, got ?")));
+        test.equal(closure_header(["|",name],0,none(),next),err((2,"unexpected end of file")));
+        test.equal(closure_header(["||","-",">","T","x"],0,some(1),next),
+                   err((1,"inline callback must take 1 argument, got 0")));
+        test.equal(closure_header(["||","-",">","T","x"],0,none(),next),
+                   err((4,"inline callback with a return type needs a block")));
+        for amount in [0,21] {
+            test.equal(closure_header(["|","x","|"],0,none(),|at,_| ok(at+amount)),
+                       err((1,"invalid callback pattern cursor")));
+            test.equal(closure_header(["|","x",":","T","|"],0,none(),|at,_| ok(if at==1 { 2 } else { at+amount })),
+                       err((3,"invalid callback type cursor")));
+            test.equal(closure_header(["||","-",">","T"],0,none(),|at,_| ok(at+amount)),
+                       err((3,"invalid callback return cursor")));
+        }
+        for (words,offset) in [(["|"],1),(["|",name,":"],3),(["||","-",">"],3)] {
+            test.equal(closure_header(words,0,none(),|at,_| {
+                if at==offset { return err((at,name)); }
+                ok(at+1)
+            }),err((offset,name)));
+        }
+        test.equal(closure_layout(ClosureStyle::Stored,false),ClosureLayout(true,true,true));
+        test.equal(closure_layout(ClosureStyle::Job,false),ClosureLayout(true,true,false));
+        test.equal(closure_layout(ClosureStyle::Borrowed,false),ClosureLayout(false,false,false));
+        test.equal(closure_layout(ClosureStyle::Action,false),ClosureLayout(false,false,true));
+        test.equal(closure_layout(ClosureStyle::Stored,true),ClosureLayout(true,false,false));
+        test.equal(closure_body("","{ x }",true),"{ x }");
+        test.equal(closure_body("",name,false),"{ "+name+" }");
+        test.equal(closure_body("probe();","{ y }",true),"{ probe();{ y } }");
+        test.equal(closure_body("probe();",name,false),"{ probe();{ "+name+" } }");
+        ok(())
+    })
+}
