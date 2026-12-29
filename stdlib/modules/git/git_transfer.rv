@@ -456,13 +456,20 @@ pub(super) async fn smart_clone(text address, &TransportAuth auth) -> result<opt
         some((refs, wants))
     }));
     let some((remote, wants)) = listing else { return ok(none()); };
-    let some(reply) = await_rust(smart_exchange(client, next, some(wants), &address, auth))? else { return ok(none()); };
+    let reply = if wants.is_empty() { none() } else {
+        let some(data) = await_rust(smart_exchange(client, next, some(wants), &address, auth))?
+            else { return ok(none()); };
+        some(data)
+    };
     ok(await_rust(rustv_std::worker(move || {
-        let pack = received_pack(rustv::rv__smart_response(reply)?, remote.p_wants.clone(), |_, _| false)?;
+        let (source, objects) = if let some(data) = reply {
+            let pack = received_pack(rustv::rv__smart_response(data)?, remote.p_wants.clone(), |_, _| false)?;
+            (CloneSource::Pack(pack.p_files), pack.p_objects)
+        } else { (CloneSource::Empty, rustv::RvMap::new()) };
         let (epoch, local) = reflog_clock();
-        let (refs, plan) = rustv::rv__smart_checkout(remote, pack.p_objects, address, config,
+        let (refs, plan) = rustv::rv__smart_checkout(remote, objects, address, config,
             clone_attributes()?, epoch, local)?;
-        some(CloneTree { source: CloneSource::Pack(pack.p_files), refs, plan: some(plan) })
+        some(CloneTree { source, refs, plan })
     })))
 }
 

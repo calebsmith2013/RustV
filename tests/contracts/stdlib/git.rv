@@ -8610,7 +8610,7 @@ fn test_git_http_clone_plan() -> result<unit> {
             test.expect(is_none(_smart_checkout(remote,objects,base,settings,[],1,0)),"incomplete pack");
             put(objects,oid,(kind,record));
         }
-        let some((refs,plan)) = _smart_checkout(remote,objects,base,settings,[],1,0)
+        let some((refs,some(plan))) = _smart_checkout(remote,objects,base,settings,[],1,0)
             else { return err("checkout plan"); };
         test.equal((refs.branch,refs.tip),("main",some(tip)));
         test.equal(list_len(plan.added),1);
@@ -9256,6 +9256,59 @@ fn test_git_unborn_clone() -> result<unit> {
             else { return err("sole commit"); };
         test.equal(only.tip,some(id));
         test.equal(_clone_tips([],only),some([id]));
+        ok(())
+    })
+}
+
+fn test_git_unborn_http() -> result<unit> {
+    trials(|n| {
+        let pkt = |body| {
+            let ok(size) = encoding.uint_be(bytes.len(body)+4,2) else { return b""; };
+            bytes.concat(encoding.bytes(encoding.hex(size)),body)
+        };
+        let service = b"001e# service=git-upload-pack\n0000";
+        let caps = "side-band-64k ofs-delta";
+        let zero = text.repeat("0",40);
+        let sha = text.repeat("ab",20);
+        let id = encoding.unhex(sha)?;
+        let branch = "topic/"+int_text(n);
+        let first = |name,extra| pkt(encoding.bytes(sha+" "+name+"\0"+caps+extra));
+        let row = first("refs/heads/"+branch,"");
+        let empty = pkt(encoding.bytes(zero+" capabilities^{}\0"+caps+"\n"));
+        let read = |rows| _smart_discovery(bytes.join([service,bytes.join(rows,b""),b"0000"],b""));
+        let cfg = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
+        let mut objects = map<bytes,(int,bytes)>();
+        for line in [empty,first("refs/notes/x","")] {
+            let some(blank) = read([line]) else { return err("empty advertisement"); };
+            test.equal(blank.head,b"");
+            test.equal(list_len(blank.refs),0);
+            test.equal(_smart_wants(blank),some(b""));
+            let some((refs,plan)) = _smart_checkout(blank,objects,"/repo",cfg,[],0,0)
+                else { return err("empty checkout"); };
+            test.equal(refs.tip,none::<bytes>());
+            test.expect(is_none(plan),"empty remote checkout");
+        }
+        let release = pkt(encoding.bytes(sha+" refs/tags/v1"));
+        let some(remote) = read([row,release]) else { return err("missing branch"); };
+        test.equal(remote.head,b"");
+        test.equal(remote.wants,[id]);
+        test.expect(is_none(_smart_checkout(remote,objects,"/repo",cfg,[],0,0)),"missing tip");
+        put(objects,id,(1,b""));
+        let some((refs,plan)) = _smart_checkout(remote,objects,"/repo",cfg,[],0,0)
+            else { return err("unborn checkout"); };
+        test.equal(refs.tip,none::<bytes>());
+        test.expect(is_none(plan),"unborn tree");
+        test.equal(map_get(refs.files,"refs/remotes/origin/"+branch),some(encoding.bytes(sha+"\n")));
+        test.equal(map_get(refs.files,"refs/tags/v1"),some(encoding.bytes(sha+"\n")));
+        test.equal(map_get(refs.files,"HEAD"),none::<bytes>());
+        test.equal(map_get(refs.files,"refs/remotes/origin/HEAD"),none::<bytes>());
+        let symbol = " symref=HEAD:refs/heads/"+branch;
+        for bad in [first("refs/heads/"+branch,symbol),first("capabilities^{}",""),
+                    pkt(encoding.bytes(zero+" HEAD\0"+caps)),pkt(encoding.bytes(zero+" refs/tags/v1\0"+caps))] {
+            test.expect(is_none(read([bad])),"unexpected first reference");
+        }
+        test.expect(is_none(read([empty,release])),"mixed empty and real refs");
+        test.expect(is_none(read([row,pkt(encoding.bytes(sha+" refs/heads/"+branch))])),"duplicate first ref");
         ok(())
     })
 }

@@ -2096,6 +2096,31 @@ def exercise(app, work):
             assert not git(unnamed, "for-each-ref", "refs/heads")
             assert not git(unnamed, "status", "--porcelain")
             git(unnamed, "fsck", "--no-dangling")
+            git(remote, "symbolic-ref", "HEAD", "refs/heads/not-created")
+            partial = work / "http-unborn"
+            calls.clear()
+            subprocess.run([app, "clone-public", url, partial], cwd=work, env=env,
+                           check=True, timeout=45)
+            assert [call[0] for call in calls] == ["GET", "POST"], calls
+            assert git(partial, "rev-parse", "origin/main") == final
+            assert git(partial, "rev-parse", "v2^{}") == after
+            assert not git(partial, "for-each-ref", "refs/heads")
+            assert not (partial / ".git/index").exists()
+            assert not (partial / ".git/refs/remotes/origin/HEAD").exists()
+            git(partial, "fsck", "--no-dangling")
+            # Empty advertisements finish at discovery. Never send an
+            # upload request without an advertised object to fetch.
+            populated = remote
+            remote = work / "empty-http"
+            git(work, "init", "-q", "-b", "blank", str(remote))
+            blank = work / "http-blank"
+            calls.clear()
+            subprocess.run([app, "clone-public", url, blank], cwd=work, env=env,
+                           check=True, timeout=45)
+            assert [call[0] for call in calls] == ["GET"], calls
+            assert not git(blank, "for-each-ref")
+            assert not (blank / ".git/index").exists()
+            remote = populated
             git(remote, "checkout", "--quiet", "main")
             git(checkout, "config", "remote.origin.url", "team:source")
             git(checkout, "config", f"url.{url}.insteadOf", "team:source")

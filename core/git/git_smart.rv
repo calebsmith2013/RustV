@@ -77,18 +77,30 @@ fn _smart_discovery(bytes data) -> option<_SmartRefs> {
         if buf.len(line)<42 || byte_at(line,40)!=32 { return none(); }
         let ok(hex_id) = encoding.text(line[..40]) else { return none(); };
         let ok(id) = _ref_oid(hex_id) else { return none(); };
-        if is_none(buf.find_not(id,0,0)) { return none(); }
+        let zero_id = is_none(buf.find_not(id,0,0));
+        let mut key = line[41..];
         if first {
             let zero = buf.find_byte(line,41,0)?;
-            if line[41..zero]!=b"HEAD" { return none(); }
-            let (key,silent) = _smart_capabilities(line[zero+1..])?;
+            key=line[41..zero];
+            let (target,silent) = _smart_capabilities(line[zero+1..])?;
             quiet=silent;
-            branch=key;
-            head=id;
+            branch=target;
             first=false;
-            continue;
+            if key==b"HEAD" {
+                if zero_id { return none(); }
+                head=id;
+                continue;
+            }
+            // With no default commit the first real ref carries the
+            // capabilities, or a zero ID stands in for an empty list.
+            if branch!="" { return none(); }
+            if key==b"capabilities^{}" {
+                if !zero_id || data[at..]!=b"0000" { return none(); }
+                return some(_SmartRefs(b"",refs,wants,quiet));
+            }
         }
-        let ok(name) = encoding.text(line[41..]) else { return none(); };
+        if zero_id { return none(); }
+        let ok(name) = encoding.text(key) else { return none(); };
         if let some(tag) = utf8.strip_suffix(name,"^{}") {
             if tag!=previous || !utf8.starts_with(tag,"refs/tags/") { return none(); }
             previous="";
@@ -106,6 +118,7 @@ fn _smart_discovery(bytes data) -> option<_SmartRefs> {
         if set_insert(targets,id) { push(wants,id); }
     }
     if first || at!=buf.len(data) { return none(); }
+    if head==b"" { return some(_SmartRefs(b"",refs,wants,quiet)); }
     if branch=="" {
         // HEAD may be the only name for this commit. Include it even
         // when no branch or tag reaches it. Fetch still uses refs only.
@@ -119,6 +132,7 @@ fn _smart_discovery(bytes data) -> option<_SmartRefs> {
 // Request only advertised objects. Without any haves or a thin-pack
 // capability, the result can be verified without a local object store.
 fn _smart_wants(_SmartRefs remote) -> option<bytes> {
+    if remote.head==b"" && list_len(remote.wants)==0 { return some(b""); }
     _smart_request_body(remote.wants,remote.quiet,[])
 }
 
@@ -280,12 +294,15 @@ fn _smart_reply(_SmartRequest request, int status, list<text> media) -> result<b
 // verified objects. Resolve attributes against the same committed tree.
 fn _smart_checkout(_SmartRefs remote, map<bytes,(int,bytes)> objects, text address,
                    _GitSettings settings, list<bytes> defaults, int epoch, int local)
-    -> option<(_CloneRefs,_InstallPlan)> {
+    -> option<(_CloneRefs,option<_InstallPlan>)> {
     let initial = _clone_initial(settings)?;
-    let refs = _clone_refs(remote.head,remote.refs,address,initial,settings,epoch,local,|id,branch| {
+    let (name,detached) = if remote.head==b"" { ("",none::<bytes>()) }
+        else { _clone_target(remote.head,remote.refs,initial)? };
+    let refs = _clone_selection(name,detached,remote.refs,address,initial,settings,epoch,local,|id,branch| {
         let some((kind,_)) = map_get(objects,id) else { return false; };
         !branch || kind==1
     })?;
+    if remote.head==b"" { return some((refs,none::<_InstallPlan>())); }
     let (kind,commit) = map_get(objects,refs.tip?)?;
     if kind!=1 { return none(); }
     let ok((tree,_)) = _commit_headers(true,buf.len(commit),|i| byte_at(commit,i),none()) else { return none(); };
@@ -298,7 +315,7 @@ fn _smart_checkout(_SmartRefs remote, map<bytes,(int,bytes)> objects, text addre
         let (tag,body) = map_get(objects,id)?;
         if tag==3 && buf.len(body)<=room { some(body) } else { none() }
     })?;
-    some((refs,plan))
+    some((refs,some(plan)))
 }
 
 // Negotiate only the changes in the selected ref transaction. Advertise

@@ -177,6 +177,14 @@ fn _clone_tips(list<(bytes,_LiveRef)> rows, _CloneRefs refs) -> option<list<byte
 fn _clone_refs(bytes head, list<(bytes,_LiveRef)> refs, text url, text initial,
                _GitSettings settings, int epoch, int local, fn(bytes,bool) -> bool present) -> option<_CloneRefs> {
     let (name,detached) = _clone_target(head,refs,initial)?;
+    _clone_selection(name,detached,refs,url,initial,settings,epoch,local,present)
+}
+
+// An empty selection with no ID represents a remote that advertised
+// branches and tags without a default tip. Keep malformed local HEAD
+// files separate from a valid remote with an unborn default branch.
+fn _clone_selection(text name, option<bytes> detached, list<(bytes,_LiveRef)> refs, text url, text initial,
+                    _GitSettings settings, int epoch, int local, fn(bytes,bool) -> bool present) -> option<_CloneRefs> {
     let mut files = map<text,bytes>();
     let mut selected = none::<bytes>();
     let author = option_unwrap_or(_update_ident(settings),b"unknown <unknown>");
