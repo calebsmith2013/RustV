@@ -1893,6 +1893,26 @@ def exercise(app, work):
         assert not list((target_dir / ".git").glob(".checkout-*"))
         assert not git(target_dir, "status", "--porcelain")
 
+        # A directory can become a leaf only after every old child is
+        # accounted for. An ignored edit is still someone else's data.
+        git(first, "rm", "-qr", "one/b")
+        leaf.write_bytes(b"again")
+        git(first, "add", "one")
+        git(first, "commit", "-qm", "replace directory with file")
+        extra = dest / "more/untracked"
+        (target_dir / ".git/info/exclude").write_text("untracked\n")
+        extra.write_bytes(b"kept")
+        tip = git(target_dir, "rev-parse", "HEAD")
+        assert first_update().startswith("error ")
+        assert git(target_dir, "rev-parse", "HEAD") == tip
+        assert extra.read_bytes() == b"kept" and (dest / "more/end").read_bytes() == b"new child\n"
+        assert not list((target_dir / ".git").glob(".checkout-*"))
+        extra.unlink()
+        assert first_update() == "pulled"
+        assert dest.read_bytes() == b"again"
+        assert git(target_dir, "write-tree") == git(first, "rev-parse", "HEAD^{tree}")
+        assert not list((target_dir / ".git").glob(".checkout-*"))
+
     # A removed tracked subtree can contain ignored data. Never clean
     # recursively, including after the last tracked file is gone.
     ignored = target_dir / "one/new/sub/kept"

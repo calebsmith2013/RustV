@@ -6,7 +6,7 @@ use std encoding;
 
 struct _InstallFile(bytes name, bytes oid, int mode, bytes data);
 struct _InstallMoves(int replacements, list<bytes> create, list<bytes> missing,
-                     list<bytes> backup, list<bytes> prune);
+                     list<bytes> backup, list<bytes> prune, list<_InstallDirectory> blocked);
 struct _InstallPlan(int version, map<bytes,bytes> kept, list<_InstallFile> added);
 
 // Keep the fixed portion of each checked entry. The previous name can
@@ -258,6 +258,53 @@ fn _install_missing(list<bytes> create, set<bytes> expanded) -> list<bytes> {
     absent
 }
 
+// Count immediate children of each directory that must move before
+// creating a leaf. A tracked subtree is eligible only if every child
+// is accounted for. Reserve private rollback names outside the old tree.
+eq struct _InstallDirectory(bytes name, int children, bytes saved);
+
+fn _install_retire(list<bytes> obsolete, list<_InstallFile> prior, set<bytes> collapsed)
+    -> (list<bytes>,list<_InstallDirectory>) {
+    let mut prune = list<bytes>();
+    let mut counts = map<bytes,int>();
+    let mut roots = set<bytes>();
+    for key in obsolete {
+        let mut remove = set_contains(collapsed,key);
+        if let some(slash) = buf.rfind(key,b"/") {
+            let parent = key[..slash];
+            if let some(count) = map_get(counts,parent) {
+                put(counts,parent,count+1);
+                remove=true;
+            }
+        }
+        if remove { put(counts,key,0); } else { push(prune,key); }
+    }
+    for file in prior {
+        let key = file.name;
+        let end = option_unwrap_or(buf.find(key,b"/"),buf.len(key));
+        set_insert(roots,key[..end]);
+        if let some(slash) = buf.rfind(key,b"/") {
+            let parent = key[..slash];
+            if let some(count) = map_get(counts,parent) { put(counts,parent,count+1); }
+        }
+    }
+    // Move children before parents. The inverse order restores the
+    // original hierarchy before the rollback guard returns any leaves.
+    let mut names = map_keys(counts);
+    let mut moves = list<_InstallDirectory>();
+    let mut next = 0;
+    while let some(key) = list_pop(names) {
+        let mut saved = encoding.bytes(".folder-"+int_text(next));
+        while set_contains(roots,saved) {
+            next+=1;
+            saved=encoding.bytes(".folder-"+int_text(next));
+        }
+        next+=1;
+        push(moves,_InstallDirectory(key,option_unwrap_or(map_get(counts,key),0),saved));
+    }
+    (prune,moves)
+}
+
 // Both the old and the incoming link must be leaf entries. No checkout
 // filter can transform a link into a file or change its stored bytes.
 fn _install_payload(bytes key, text id, int mode, bytes raw, int room,
@@ -366,13 +413,19 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
     let missing = _install_missing(create,expanded);
     if rules_changed { retained=_install_refresh(attrs,active,policy.automatic,files,retained)?; }
     // The inverse comparison identifies directories that lose their
-    // last tracked file. Replacing an existing directory with a file
-    // still requires the full checkout.
+    // last tracked file. A directory becoming a leaf must move before
+    // the write phase, while ordinary empty ancestors can wait.
     let mut final_names = retained;
-    for item in added { put(final_names,item.name,b""); }
-    let prune = _install_folders(_InstallPlan(version,final_names,prior))?;
+    let mut collapsed = set<bytes>();
+    let previous_paths = map_keys(kept);
+    for item in added {
+        put(final_names,item.name,b"");
+        if _install_prefix(buf.concat(item.name,b"/"),previous_paths) { set_insert(collapsed,item.name); }
+    }
+    let obsolete = _install_directories(_InstallPlan(version,final_names,prior),collapsed)?;
+    let (prune,blocked) = _install_retire(obsolete,prior,collapsed);
     let backup = _install_folders(_InstallPlan(2,map<bytes,bytes>(),prior))?;
-    let moves = _InstallMoves(replacements,create,missing,backup,prune);
+    let moves = _InstallMoves(replacements,create,missing,backup,prune,blocked);
     some((_InstallPlan(version,retained,added),prior,moves))
 }
 

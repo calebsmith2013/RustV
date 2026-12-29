@@ -1230,6 +1230,14 @@ def git_fixture(root):
     reduced = store("tree", b"100644 z\0" + body, growing)
     deleted = revision(reduced, "Removed", f"parent {edited.hex()}\n", growing)
     (root.parent / "growing-delete").write_bytes(deleted.hex().encode("ascii") + b"\n")
+    # Both directions of a file/directory replacement, including a
+    # nested child. Each caller advances the same branch in order.
+    deep = store("tree", b"40000 sub\0" + nested, growing)
+    directory = store("tree", b"40000 z\0" + deep, growing)
+    opened = revision(directory, "Directory", f"parent {deleted.hex()}\n", growing)
+    closed = revision(reduced, "File", f"parent {opened.hex()}\n", growing)
+    (root.parent / "growing-tree").write_bytes(opened.hex().encode("ascii") + b"\n")
+    (root.parent / "growing-file").write_bytes(closed.hex().encode("ascii") + b"\n")
 
     backup = root.parent / "mirror.git"
     shutil.copytree(root, backup)

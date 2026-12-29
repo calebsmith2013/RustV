@@ -731,6 +731,77 @@ impl CheckoutOriginal {
     }
 }
 
+// A directory becoming a leaf must contain exactly the original tracked
+// children. Pin both sides and move the empty directory without replacing
+// an existing name. The descriptor keeps its inode and permissions intact.
+#[cfg(target_os = "linux")]
+struct CheckoutDirectory {
+    CheckoutParent parent,
+    PathBuf name,
+    CheckoutParent child,
+    PathBuf held,
+    usize children,
+    PathBuf slot,
+    option<(CheckoutParent, PathBuf)> saved,
+}
+
+#[cfg(target_os = "linux")]
+impl CheckoutDirectory {
+    // Capture only directories on the same volume as our rollback area.
+    fn capture(&Path root, &rustv::rv__InstallDirectory dir, u32 owner, int device) -> option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let relative = Path::new(stored_git_name(&dir.p_name)?);
+        let (parent, folder) = CheckoutParent::pin(root, relative.parent()?).ok()?;
+        let name = folder.join(relative.file_name()?);
+        let (child, held) = CheckoutParent::pin(root, relative).ok()?;
+        let info = child.handle.metadata().ok()?;
+        if info.uid() != owner || info.dev() != device { return none(); }
+        let slot = PathBuf::from(stored_git_name(&dir.p_saved)?);
+        some(Self { parent, name, child, held, children: dir.p_children as usize, slot, saved: none() })
+    }
+
+    // Other guards verify every expected child separately. Count entries
+    // through this descriptor, stopping as soon as an extra entry appears.
+    fn contains_only(&self, usize expected) -> bool {
+        if !self.child.unchanged() { return false; }
+        let ok(mut entries) = std::fs::read_dir(&self.held) else { return false; };
+        for _ in 0..expected {
+            if !matches!(entries.next(), Some(Ok(_))) { return false; }
+        }
+        entries.next().is_none()
+    }
+
+    // The old file guards still refer to this descriptor. For the last
+    // verification they must reopen it under its new, private name.
+    fn save(&mut self, &Path stage, &mut [CheckoutOriginal] entries) -> result<(), text> {
+        let (parent, path) = CheckoutParent::pin(stage, Path::new(""))?;
+        let saved = path.join(&self.slot);
+        if !self.parent.unchanged() || !self.contains_only(0) {
+            return err("Git checkout directory changed".into());
+        }
+        rustv_temp::publish_new(&self.name, &saved).map_err(|e| e.to_string())?;
+        self.saved = some((parent, saved));
+        for item in entries {
+            if item.parent.relative == self.child.relative {
+                item.parent.root = stage.into();
+                item.parent.relative = self.slot.clone();
+            }
+        }
+        self.child.root = stage.into();
+        self.child.relative = self.slot.clone();
+        if !self.contains_only(0) { return err("Git checkout directory changed".into()); }
+        ok(())
+    }
+
+    // Preserve concurrent additions. Never recurse into the saved folder.
+    fn finish(&self, bool restore) {
+        let some((parent, saved)) = &self.saved else { return; };
+        if !parent.unchanged() || !self.child.unchanged() { return; }
+        if restore { let _ = rustv_temp::publish_new(saved, &self.name); }
+        else { let _ = std::fs::remove_dir(saved); }
+    }
+}
+
 // This guard must outlive the guards for replacement files, so they
 // can remove the attempted writes before the originals are restored.
 #[cfg(target_os = "linux")]
@@ -738,6 +809,7 @@ struct CheckoutEdits {
     Vec<CheckoutOriginal> entries,
     usize replacements,
     CheckoutFolders retired,
+    Vec<CheckoutDirectory> blocked,
     option<rustv_temp::Entry> stage,
     rustv::RvList<Arc<[u8]>> folders,
     option<CheckoutFolders> created,
@@ -751,15 +823,19 @@ impl CheckoutEdits {
                rustv::rv__InstallMoves moves) -> option<Self> {
         use std::os::unix::fs::MetadataExt;
         let mut entries = Vec::new();
+        let mut blocked = Vec::new();
         if !prior.as_slice().is_empty() {
             let owner = repository_user().ok()?;
             let device = gitdir.metadata().ok()?.dev();
             for old in prior.as_slice() {
                 entries.push(CheckoutOriginal::capture(root, old, owner, device)?);
             }
+            for dir in moves.p_blocked.as_slice() {
+                blocked.push(CheckoutDirectory::capture(root, dir, owner, device)?);
+            }
         }
         let retired = CheckoutFolders::retire(root, &moves.p_prune)?;
-        some(Self { entries, replacements: moves.p_replacements as usize, retired,
+        some(Self { entries, replacements: moves.p_replacements as usize, retired, blocked,
             stage: none(), folders: moves.p_backup, created: none(), pending: true })
     }
 
@@ -767,6 +843,9 @@ impl CheckoutEdits {
     // for each original. A saved file can never replace another writer.
     fn save(&mut self, &Path gitdir) -> result<(), text> {
         if self.entries.is_empty() { return ok(()); }
+        if self.blocked.iter().any(|dir| !dir.contains_only(dir.children)) {
+            return err("Git checkout directory contains other entries".into());
+        }
         let dir = rustv_temp::Entry::directory(gitdir, ".checkout-").map_err(|e| e.to_string())?;
         self.stage = some(dir);
         let stage = self.stage.as_ref().ok_or("missing checkout rollback directory")?;
@@ -779,12 +858,19 @@ impl CheckoutEdits {
             rustv_temp::publish_new(&item.name, &saved).map_err(|e| e.to_string())?;
             item.saved = some((parent, saved));
         }
+        for dir in &mut self.blocked {
+            stage.verify().map_err(|e| e.to_string())?;
+            dir.save(stage.path(), &mut self.entries)?;
+        }
         self.verify()
     }
 
     // Do not install the new index while an original is being edited.
     fn verify(&self) -> result<(), text> {
         if let some(stage) = self.stage.as_ref() { stage.verify().map_err(|e| e.to_string())?; }
+        if self.blocked.iter().any(|dir| !dir.contains_only(0)) {
+            return err("Git checkout directory changed".into());
+        }
         for item in self.entries.iter().skip(self.replacements) {
             if !item.name.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
                 return err("removed Git checkout path reappeared".into());
@@ -808,6 +894,9 @@ impl Drop for CheckoutEdits {
         let same = is_ok(stage.verify());
         let directory = stage.keep();
         if !same { return; }
+        if self.pending {
+            for dir in self.blocked.iter().rev() { dir.finish(true); }
+        }
         for item in self.entries.iter().rev() {
             let some((_, saved)) = item.saved.as_ref() else { continue; };
             if self.pending {
@@ -822,6 +911,9 @@ impl Drop for CheckoutEdits {
             } else if item.matches(saved) {
                 let _ = std::fs::remove_file(saved);
             }
+        }
+        if !self.pending {
+            for dir in &self.blocked { dir.finish(false); }
         }
         drop(self.created.take());
         let _ = std::fs::remove_dir(directory);
