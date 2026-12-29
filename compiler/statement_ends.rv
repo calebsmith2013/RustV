@@ -29,3 +29,33 @@ fn statement_end(list<text> words, int first, int end, bool branch, bool evaluat
                    is_some(mutation_call(words[first]));
     StatementEnd::Discard(explicit,last,mutation)
 }
+
+eq enum BlockStep { Open, Statement(int), Close }
+
+// A function can transfer an argument from the outer scope. Inside a
+// nested block, keep the first token as the transfer boundary. Elided
+// bodies in partial checks contribute no statements or flow operations.
+fn statement_block(list<text> words, int first, bool function,
+                   mut fn(BlockStep,int) -> result<int,(int,text)> read)
+        -> result<int,(int,text)> {
+    let limit = list_len(words);
+    if first>=limit { return err((limit,"unexpected end of file")); }
+    if words[first]!="{" { return err((first+1,required_token(words[first],"{"))); }
+    let mut at = first+1;
+    if at<limit && words[at]=="@elided" {
+        at+=1;
+    } else {
+        let boundary = if function { 0 } else { at };
+        read(BlockStep::Open,at)?;
+        while at<limit && words[at]!="}" {
+            let next = read(BlockStep::Statement(boundary),at)?;
+            if next<=at || next>limit { return err((at,"invalid statement boundary")); }
+            at=next;
+        }
+        if at==limit { return err((at,"unexpected end of file")); }
+        read(BlockStep::Close,at)?;
+    }
+    if at==limit { return err((at,"unexpected end of file")); }
+    if words[at]!="}" { return err((at+1,required_token(words[at],"}"))); }
+    ok(at+1)
+}

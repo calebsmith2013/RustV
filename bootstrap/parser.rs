@@ -3391,6 +3391,36 @@ impl Parser {
         self.write_block(scope, code, prefix, tail_type, false)
     }
 
+    #[cfg(rv_scanner)]
+    fn write_block(&mut self, mut scope: Scope, code: &mut String, prefix: &str,
+                   tail_type: super::inference::Id, function: bool) -> Result<()> {
+        use syntax::rv_BlockStep::*;
+        scope.tail_type = tail_type;
+        let opening = self.words.pos;
+        let words = syntax::shared_tokens(self.words.all.clone());
+        code.push_str("{\n");
+        code.push_str(prefix);
+        let result = syntax::rv_statement_block(words, opening as u64, function, |step, at| {
+            self.words.pos = at as usize;
+            match step {
+                v_Open => self.flow.push(FlowOp::v_Block),
+                v_Statement(block) => self.statement(&mut scope, code, block as usize)
+                    .map_err(|error| (self.words.pos as u64, error))?,
+                v_Close => self.flow.block(self.words.pos, tail_type),
+            }
+            Ok(self.words.pos as u64)
+        });
+        let end = result.map_err(|(at, error)| {
+            self.words.pos = at as usize;
+            error
+        })?;
+        self.finish_block(&scope, code, opening);
+        self.words.pos = end as usize;
+        code.push_str("}\n");
+        Ok(())
+    }
+
+    #[cfg(not(rv_scanner))]
     fn write_block(&mut self, mut scope: Scope, code: &mut String, prefix: &str,
                    tail_type: super::inference::Id, function: bool) -> Result<()> {
         // An arm supplies the value of its branch. An explicit return

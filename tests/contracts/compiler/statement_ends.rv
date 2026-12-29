@@ -37,3 +37,48 @@ fn test_compiler_statement_ends() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_statement_block() -> result<unit> {
+    trials(|n| {
+        let start = n%9;
+        let before = ["x";start];
+        let first = start+1;
+        let words = [..before,"{","v",";","z","}","after"];
+        for function in [true,false] {
+            let boundary = if function { 0 } else { first };
+            let mut calls = list<(BlockStep,int)>();
+            let end = statement_block(words,start,function,|step,at| {
+                push(calls,(step,at));
+                if at==first { ok(at+2) } else { ok(at+1) }
+            });
+            test.equal(end,ok(first+4));
+            test.equal(calls,[(BlockStep::Open,first),(BlockStep::Statement(boundary),first),
+                              (BlockStep::Statement(boundary),first+2),(BlockStep::Close,first+3)]);
+        }
+        let avoid = |step,pos| { test.expect(false,"unexpected block step"); ok(pos) };
+        test.equal(statement_block([..before,"{","@elided","}"],start,true,avoid),ok(first+2));
+        test.equal(statement_block([..before,"{","@elided","@"],start,true,avoid),
+                   err((first+2,"expected }, got @")));
+        test.equal(statement_block([..before,"{","@elided"],start,true,avoid),
+                   err((first+1,"unexpected end of file")));
+        test.equal(statement_block([..before,"@}"],start,false,avoid),
+                   err((first,"expected { before the end of the interpolation field")));
+        test.equal(statement_block(before,18446744073709551615,true,avoid),
+                   err((start,"unexpected end of file")));
+        test.equal(statement_block([..before,"{","}"],start,false,|step,at| ok(at)),ok(first+1));
+        for missing in [[..before,"{"],[..before,"{","x"]] {
+            test.equal(statement_block(missing,start,false,|step,at| ok(at+1)),
+                       err((list_len(missing),"unexpected end of file")));
+        }
+        for bad in [0,first,list_len(words)+1,18446744073709551615] {
+            test.equal(statement_block(words,start,true,|step,at| ok(bad)),
+                       err((first,"invalid statement boundary")));
+        }
+        for fail in [BlockStep::Open,BlockStep::Statement(0),BlockStep::Close] {
+            test.equal(statement_block(words,start,true,|step,at| {
+                if step==fail { err((n,"stop")) } else { ok(at+1) }
+            }),err((n,"stop")));
+        }
+        ok(())
+    })
+}
