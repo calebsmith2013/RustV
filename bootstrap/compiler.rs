@@ -2354,8 +2354,14 @@ mod scanner {
             exit.attempt as u64, synchronous, value)
     }
 
-    pub(super) fn length_argument_end(words: Arc<Vec<String>>, start: usize) -> usize {
-        rv_length_argument_end(RvList(words), start as u64) as usize
+    pub(super) fn array_arguments(
+        words: Arc<Vec<String>>, start: usize, slot: u64,
+        mut read: impl FnMut(usize, rv_ArrayArgument) -> Result<(usize, String), String>,
+    ) -> Result<(usize, Vec<String>), String> {
+        let (end, types) = rv_array_arguments(RvList(words), start as u64, slot, |at, part| {
+            read(at as usize, part).map(|(pos, code)| (pos as u64, code))
+        })?;
+        Ok((end as usize, types.into_vec()))
     }
 
     fn known_kind(name: &str) -> Option<rv_TypeKind> {

@@ -41,7 +41,7 @@ impl Parser {
             if self.at(",") {
                 self.discard()?;
                 let length = self.take()?;
-                wanted = Some(length.strip_prefix("@#").unwrap_or(&length).to_owned());
+                wanted = Some(syntax::rv_array_hint(length));
             }
             self.expect(">")?;
         }
@@ -60,19 +60,20 @@ impl Parser {
         // Errors refer to the last consumed token. Highlight the expression
         // (or its closing delimiter if empty) instead of the preceding comma.
         self.discard()?;
-        if end == first + 1 && self.declarations.lengths.contains(&self.words.all[first]) {
-            let id = self.declarations.annotation(&self.words.all[first..end]);
-            return Ok((format!("rv_{}", self.words.all[first]), id));
-        }
-        if self.words.all[first..end].iter().any(|name| self.declarations.lengths.contains(name)) {
-            return Err("use the const length on its own. Arithmetic on generic lengths is unsupported".into());
-        }
-        let n = super::super::constants::array_length(
-            &self.words.all[first..end], &self.declarations.constants)?;
+        let (code, parameter) = syntax::rv_array_dimension(first as u64, end as u64, |at| {
+            let name = &self.words.all[at as usize];
+            self.declarations.lengths.contains(name).then(|| name.clone())
+        }, || {
+            super::super::constants::array_length(
+                &self.words.all[first..end], &self.declarations.constants).map(|n| n as u64)
+        })?;
         self.words.pos = end;
-        let n = n.to_string();
-        let id = self.declarations.typing.graph.atom(&n);
-        Ok((n, id))
+        let id = if parameter {
+            self.declarations.annotation(&self.words.all[first..end])
+        } else {
+            self.declarations.typing.graph.atom(&code)
+        };
+        Ok((code, id))
     }
 
     // Resolve the callee before interpreting an argument as a constant.
@@ -80,35 +81,34 @@ impl Parser {
     pub(super) fn call_instantiation(&mut self, target: &str) -> Result<(Vec<String>, Vec<Id>)> {
         // Use the resolved declaration key, including the method owner.
         // Two methods with the same name can have different length slots.
-        let builtin = super::operations::fixed_array(target) && !self.declarations.is_function(target)
-            && self.declarations.constructor_fields(target).is_none();
-        let slot = if builtin { 1 } else if let Some(n) = self.declarations.typing.length_slot(target) {
-            n
-        } else {
+        use syntax::rv_ArrayArgument as Arg;
+        let Some((slot, builtin)) = syntax::rv_array_slot(
+            target.to_owned(),
+            || self.declarations.is_function(target)
+                || self.declarations.constructor_fields(target).is_some(),
+            || self.declarations.typing.length_slot(target).map(|n| n as u64),
+        ) else {
             return self.instantiation();
         };
-        let mut types = Vec::new();
         let mut ids = Vec::new();
-        loop {
-            let (code, id) = if types.len() != slot {
-                self.collection_argument(true)?
-            } else if self.at("_") {
-                self.discard()?;
-                self.collection_argument(false)?
-            } else {
-                let end = syntax::length_argument_end(self.words.all.clone(), self.words.pos);
-                self.read_array_length(end)?
-            };
-            types.push(code);
-            ids.push(id);
-            if !self.at(",") { break; }
-            self.discard()?;
-            if self.at(">") && types.len() > slot { break; }
-        }
+        let (end, types) = syntax::array_arguments(
+            self.words.all.clone(), self.words.pos, slot, |at, part| {
+                self.words.pos = at;
+                let (code, id) = match part {
+                    Arg::v_Type => self.collection_argument(true)?,
+                    Arg::v_Infer => {
+                        self.discard()?;
+                        self.collection_argument(false)?
+                    }
+                    Arg::v_Length(stop) => self.read_array_length(stop as usize)?,
+                };
+                ids.push(id);
+                Ok((self.words.pos, code))
+            },
+        )?;
+        self.words.pos = end;
         self.expect(">")?;
-        if builtin && types.len() != 2 {
-            return Err(format!("{} expects an element type and a constant length", &target[3..]));
-        }
+        syntax::rv_array_count(target.to_owned(), builtin, types.len() as u64)?;
         Ok((types, ids))
     }
 

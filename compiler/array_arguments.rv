@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+eq enum ArrayArgument { Type, Infer, Length(int) }
+
+// Use the resolved callee. User functions and constructors can shadow
+// a prelude operation. Method owners can have different length slots.
+fn array_slot(text target, fn() -> bool declared, fn() -> option<int> slot) -> option<(int,bool)> {
+    if core_operation(target,CoreUse::Array) && !declared() { return some((1,true)); }
+    some((slot()?,false))
+}
+
+// Separate the length placeholder from a type placeholder. A comma
+// before the missing length starts another argument, even before >.
+fn array_arguments(list<text> words, mut int at, int slot,
+                   mut fn(int,ArrayArgument) -> result<(int,text)> read) -> result<(int,list<text>)> {
+    let count = list_len(words);
+    let mut types = list<text>();
+    loop {
+        let part = if list_len(types)!=slot { ArrayArgument::Type }
+            else if at<count && words[at]=="_" { ArrayArgument::Infer }
+            else { ArrayArgument::Length(length_argument_end(words,at)) };
+        let (end,code) = read(at,part)?;
+        push(types,code);
+        at=end;
+        if at>=count || words[at]!="," { break; }
+        at+=1;
+        if at<count && words[at]==">" && list_len(types)>slot { break; }
+    }
+    ok((at,types))
+}
+
+// Retain the emitted length parameter when used alone. Evaluate only
+// expressions independent of generic lengths.
+fn array_dimension(int first, int end, fn(int) -> option<text> parameter,
+                   fn() -> result<int> evaluate) -> result<(text,bool)> {
+    for i in first..end {
+        if let some(name) = parameter(i) {
+            if end-first==1 { return ok(("rv_"+name,true)); }
+            return err("use the const length on its own. Arithmetic on generic lengths is unsupported");
+        }
+    }
+    ok((int_text(evaluate()?),false))
+}
+
+// Keep the original spelling for source-level constant names.
+fn array_hint(text token) -> text {
+    option_unwrap_or(utf8.strip_prefix(token,"@#"),token)
+}
+
+// Check arity after closing the generic argument list so a malformed
+// delimiter retains the more specific parser diagnostic.
+fn array_count(text target, bool builtin, int count) -> result<unit> {
+    if builtin && count!=2 {
+        let name = option_unwrap_or(utf8.strip_prefix(target,"rv_"),target);
+        return err(name+" expects an element type and a constant length");
+    }
+    ok(())
+}

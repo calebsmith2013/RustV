@@ -1123,6 +1123,72 @@ fn transfer_bounds() {
     assert_eq!(local_list(partial, 0, 1), None);
 }
 
+// Seed equivalent of compiler/array_arguments.rv.
+pub(super) enum rv_ArrayArgument {
+    v_Type,
+    v_Infer,
+    v_Length(u64),
+}
+
+pub(super) fn rv_array_slot(
+    target: String, declared: impl FnOnce() -> bool, slot: impl FnOnce() -> Option<u64>,
+) -> Option<(u64, bool)> {
+    if super::operations::fixed_array(&target) && !declared() {
+        Some((1, true))
+    } else {
+        Some((slot()?, false))
+    }
+}
+
+pub(super) fn array_arguments(
+    words: Arc<Vec<String>>, start: usize, slot: u64,
+    mut read: impl FnMut(usize, rv_ArrayArgument) -> Result<(usize, String), String>,
+) -> Result<(usize, Vec<String>), String> {
+    let mut at = start;
+    let mut types = Vec::new();
+    loop {
+        let part = if types.len() as u64 != slot {
+            rv_ArrayArgument::v_Type
+        } else if words.get(at).is_some_and(|w| w == "_") {
+            rv_ArrayArgument::v_Infer
+        } else {
+            rv_ArrayArgument::v_Length(length_argument_end(words.clone(), at) as u64)
+        };
+        let (end, code) = read(at, part)?;
+        types.push(code);
+        at = end;
+        if !words.get(at).is_some_and(|w| w == ",") { break; }
+        at += 1;
+        if words.get(at).is_some_and(|w| w == ">") && types.len() as u64 > slot { break; }
+    }
+    Ok((at, types))
+}
+
+pub(super) fn rv_array_dimension(
+    first: u64, end: u64, parameter: impl Fn(u64) -> Option<String>,
+    evaluate: impl FnOnce() -> Result<u64, String>,
+) -> Result<(String, bool), String> {
+    for i in first..end {
+        if let Some(name) = parameter(i) {
+            if end - first == 1 { return Ok((format!("rv_{name}"), true)); }
+            return Err("use the const length on its own. Arithmetic on generic lengths is unsupported".into());
+        }
+    }
+    Ok((evaluate()?.to_string(), false))
+}
+
+pub(super) fn rv_array_hint(token: String) -> String {
+    token.strip_prefix("@#").unwrap_or(&token).to_owned()
+}
+
+pub(super) fn rv_array_count(target: String, builtin: bool, count: u64) -> Result<(), String> {
+    if builtin && count != 2 {
+        let name = target.strip_prefix("rv_").unwrap_or(&target);
+        return Err(format!("{name} expects an element type and a constant length"));
+    }
+    Ok(())
+}
+
 // Seed equivalent of compiler/arrays.rv for explicit length arguments.
 pub(super) fn length_argument_end(words: Arc<Vec<String>>, start: usize) -> usize {
     let mut depth = 0;

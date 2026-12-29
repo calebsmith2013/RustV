@@ -26,11 +26,6 @@ pub(super) fn core_function(target: &str) -> bool {
 }
 
 // These three prelude functions take an element type and a constant length.
-#[cfg(rv_scanner)]
-pub(super) fn fixed_array(target: &str) -> bool {
-    rv_core_operation(target.into(), CoreUse::v_Array)
-}
-
 #[cfg(not(rv_scanner))]
 pub(super) fn fixed_array(target: &str) -> bool {
     matches!(target, "rv_array_len" | "rv_array_get" | "rv_array_to_list")

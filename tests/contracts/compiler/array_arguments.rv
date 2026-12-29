@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_array_arguments() -> result<unit> {
+    trials(|n| {
+        let unused = || { test.expect(false,"unused length slot"); none::<int>() };
+        let skip = || { test.expect(false,"unexpected declaration lookup"); false };
+        let name = "N"+int_text(n);
+        for method in ["array_get","array_to_list","array_len"] {
+            let target = "rv_"+method;
+            test.equal(array_slot(target,|| false,unused),some((1,true)));
+            test.equal(array_slot(target,|| true,|| some(n)),some((n,false)));
+            test.equal(array_count(target,true,2),ok(()));
+            for count in [0,1,3] {
+                test.equal(array_count(target,true,count),err(method+" expects an element type and a constant length"));
+            }
+        }
+        test.equal(array_slot(name,skip,|| none()),none::<(int,bool)>());
+        test.equal(array_slot(name,skip,|| some(n)),some((n,false)));
+        test.equal(array_count(name,false,0),ok(()));
+        test.equal(array_hint(name),name);
+        test.equal(array_hint("@#"+name),name);
+        let no_eval = || err::<int>("unexpected evaluation");
+        let parameter = |at| if at==3 { some(name) } else { none() };
+        test.equal(array_dimension(3,4,parameter,no_eval),ok(("rv_"+name,true)));
+        let issue = "use the const length on its own. Arithmetic on generic lengths is unsupported";
+        test.equal(array_dimension(1,4,parameter,no_eval),err(issue));
+        test.equal(array_dimension(0,2,parameter,|| ok(n)),ok((int_text(n),false)));
+        test.equal(array_dimension(2,2,parameter,|| err("empty")),err("empty"));
+        let mut visits = 0;
+        let tokens = ["T",",","(",name,">",">","1",")",",","U",",",">"];
+        let actual = array_arguments(tokens,0,1,|pos,part| {
+            visits+=1;
+            match part {
+                ArrayArgument::Type { ok((pos+1,tokens[pos])) }
+                ArrayArgument::Length(end) { ok((end,"dimension")) }
+                ArrayArgument::Infer { err("unexpected hole") }
+            }
+        });
+        test.equal(actual,ok((11,["T","dimension","U"])));
+        test.equal(visits,3);
+        let read = |pos,part| {
+            if part==ArrayArgument::Infer { return ok((pos+1,"_")); }
+            if part==ArrayArgument::Type { return ok((pos+1,"type")); }
+            err("missing length")
+        };
+        test.equal(array_arguments(["_",">"],0,0,read),ok((1,["_"])));
+        test.equal(array_arguments(["_"],0,0,read),ok((1,["_"])));
+        test.equal(array_arguments(["T",",",">"],0,1,read),err("missing length"));
+        test.equal(array_arguments(["T",","],0,1,read),err("missing length"));
+        test.equal(array_arguments(["T",",","_",">"],0,1,read),ok((3,["type","_"])));
+        test.equal(array_arguments([],0,0,read),err("missing length"));
+        ok(())
+    })
+}
