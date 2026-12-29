@@ -2637,6 +2637,8 @@ safetensors	source	result<safetensors.Source>	text	tensor.Tensor	text
 safetensors	stat	option<safetensors.Entry>	safetensors.Archive	text
 safetensors	tensors	result<map<text, tensor.Tensor>>	safetensors.Archive
 sdk/clock_metrics	linux_discipline	option<clock_metrics.Discipline>
+sdk/directory_auth	bind	result<text>	text	text	text	text	text	text	text	text
+sdk/directory_auth	verify	result<bool>	text	text	text
 sdk/directory_reader	next	Future<result<directory_reader.Batch>>	directory_reader.Reader	int
 sdk/directory_reader	next_paths	Future<result<directory_reader.Paths>>	directory_reader.Reader	int
 sdk/directory_reader	open	Future<result<directory_reader.Reader>>	path
@@ -2654,13 +2656,23 @@ sdk/host_metrics	memory	option<host_metrics.Memory>
 sdk/host_metrics	parallelism	option<int>
 sdk/host_metrics	topology	host_metrics.Topology
 sdk/host_metrics	uptime	option<int>
+sdk/jwt_hs256	sign	result<text>	text	text
+sdk/jwt_hs256	verify	result<text>	text	text
 sdk/local_http	listen	Future<result<local_http.Listener>>	int
 sdk/local_http	next	Future<result<option<local_http.Request>>>	local_http.Listener	int
 sdk/local_http	page	result<local_http.Page>	int	text	text
 sdk/local_http	reply	result<unit>	local_http.Request	local_http.Page
 sdk/local_http	shutdown	Future<result<unit>>	local_http.Listener
+sdk/mail_smtp	send	result<bool>	text	text	text	text
+sdk/mail_smtp	verify	result<bool>	text
+sdk/password_bcrypt	hash	result<text>	text	int
+sdk/password_bcrypt	verify	result<bool>	text	text
 sdk/pressure_metrics	current_group	Future<option<pressure_metrics.Group>>
 sdk/pressure_metrics	system	Future<pressure_metrics.Pressure>	bool	bool	bool
+sdk/saml_sp	finish	result<text>	text	text	text
+sdk/saml_sp	login	result<text>	text	text
+sdk/saml_sp	logout	result<text>	text	text
+sdk/saml_sp	metadata	result<text>	text
 sdk/sqlite	read_snapshot	Future<result<sqlite.Snapshot>>	path	text	list<json.Value>	int	int
 sdk/sqlite_store	apply	Future<result<sqlite_store.Receipt>>	path	int	int	list<sqlite_store.Change>
 sdk/sqlite_store	change	sqlite_store.Change	text	list<json.Value>	int

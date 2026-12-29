@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk saml_sp;
+use std io;
+
+fn line() -> result<text> {
+    option_ok_or(io.read_line()?, "Missing fixture input")
+}
+
+fn main() -> result<unit> {
+    let action = line()?;
+    let config = line()?;
+    let response = match action {
+        "metadata" { saml_sp.metadata(config) }
+        "login" { saml_sp.login(config, "example") }
+        "finish" {
+            let snapshot = line()?;
+            saml_sp.finish(config, snapshot, line()?)
+        }
+        "logout" { saml_sp.logout(config, line()?) }
+        _ { return err("Invalid fixture operation"); }
+    };
+    print(response?);
+    ok(())
+}

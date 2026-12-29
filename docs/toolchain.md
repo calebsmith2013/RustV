@@ -1234,6 +1234,8 @@ Run `make check-interop` for an executable test of successful and failed URL par
 
 ## Precompiled SDK packages
 
+For LDAP authentication, bcrypt, HS256 JWT, SAML or SMTP, build the [optional host service clients](../stdlib/service_clients/README.md). These packages have a separate Cargo lockfile and install into `build/clients-sdk`.
+
 You can check code using the documented SDK packages before
 installing them. Run `rustv check --fast` for call and argument checks or
 `rustv types` to inspect inferred values. The editor shows which calls need

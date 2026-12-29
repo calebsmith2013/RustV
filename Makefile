@@ -21,6 +21,16 @@ include mk/docs.mk
 bootstrap: build/rustv0 build/rustv-import build/sdk.version $(SDK_HELPERS)
 compiler: build/rustv build/rustv-import build/sdk.version $(SDK_HELPERS)
 
+.PHONY: sdk-service-clients check-service-clients
+sdk-service-clients: compiler
+	python3 tools/build_service_clients.py
+
+check-service-clients: sdk-service-clients
+	build/clients-sdk/rustv1 check --fast tests/programs/service_clients/clients.rv
+	build/clients-sdk/rustv1 build --sdk-only tests/programs/service_clients/clients.rv -o build/check-clients
+	build/check-clients
+	python3 tests/sdk/service_clients.py
+
 sdk: compiler compiler-arduino compiler-os build/sdk-deps.list
 	tar -C build -czf build/rustv-sdk.tar.gz rustv rustv1 rustv-import rustv-arduino rustv-os sdk.version $(notdir $(SDK_HELPERS)) $(SDK_LIBS) -T build/sdk-deps.list -C .. VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES)
 

@@ -630,7 +630,7 @@ NATIVE_INTERFACES = {
 }
 
 
-def collect(*, records=None, rustv_functions=None):
+def collect(*, records=None, rustv_functions=None, service_clients=False):
     """Collect signatures, optionally recording fields and std functions defined in RustV."""
     index = {}
     lib = host_source(with_includes((STDLIB / "lib.rv").read_text(), STDLIB))
@@ -652,7 +652,7 @@ def collect(*, records=None, rustv_functions=None):
             if full in index and "_" in args:
                 continue
             item = dict(name=full, args=args, module=group, platform=platform,
-                        statement=import_line(group, full),
+                        statement=f"use sdk {group};" if platform == "sdk" else import_line(group, full),
                         types=[type_name(group, raw) for raw in types],
                         returns=type_name(group, result))
             if platform == "sdk" and result.startswith("TaskFuture<"):
@@ -683,6 +683,12 @@ def collect(*, records=None, rustv_functions=None):
                 add(group, [entry])
         if rustv_functions is not None:
             rustv_functions.update(f"{group}.{name}" for name, *_ in entries if name[0].islower())
+
+    if service_clients:
+        # Opt-in host packages have compiler signatures even in a clean
+        # checkout. Keep them out of the bundled SDK and playground.
+        for path in sorted((ROOT / "stdlib/service_clients").glob("*/lib.rv")):
+            add(path.parent.name, rust_exports(path.read_text(), prefix="", top_level=True, native=True), "sdk")
 
     for group in SDK_PACKAGES:
         folder = ROOT / "stdlib/packages" / group

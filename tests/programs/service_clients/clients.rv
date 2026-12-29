@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk directory_auth;
+use sdk jwt_hs256;
+use sdk mail_smtp;
+use sdk password_bcrypt;
+use sdk saml_sp;
+use std crypto;
+use std encoding;
+use std json;
+use std time;
+
+fn main() -> result<unit> {
+    let secret = encoding.hex(crypto.random_bytes(32)?);
+    let hash = password_bcrypt.hash(secret, 4)?;
+    if !password_bcrypt.verify(secret, hash)? || password_bcrypt.verify("", hash)? {
+        return err("bcrypt verification failed");
+    }
+    let expires = time.unix_ms()? / 1000 + 60;
+    let payload = "{\"exp\":" + int_text(expires) + ",\"sub\":\"example\"}";
+    let token = jwt_hs256.sign(payload, secret)?;
+    let verified = jwt_hs256.verify(token, secret)?;
+    if json.encode(json.parse(verified)?) != json.encode(json.parse(payload)?) ||
+        is_ok(jwt_hs256.sign(payload, "")) || is_ok(jwt_hs256.sign("{}", secret)) || is_ok(jwt_hs256.sign("{\"exp\":0}", secret)) {
+        return err("Unexpected token claims");
+    }
+    // Reject incomplete configuration locally. The tests never open a socket.
+    if is_ok(directory_auth.verify("file:///tmp", "", "")) ||
+        directory_auth.bind("", "", "", "", "", "", "", "")? != "" ||
+        is_ok(directory_auth.bind("ldaps://example.test:636", "a", secret, "a", "?", "dc=test", "", "")) ||
+        is_ok(mail_smtp.verify("{}")) || is_ok(mail_smtp.send("{}", "", "", "")) ||
+        is_ok(saml_sp.metadata("{}")) || is_ok(saml_sp.login("{}", "")) ||
+        is_ok(saml_sp.finish("{}", "", "")) || is_ok(saml_sp.logout("{}", "")) {
+        return err("Invalid configuration accepted");
+    }
+    print("Service clients passed");
+    ok(())
+}

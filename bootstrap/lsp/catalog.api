@@ -572,6 +572,8 @@ args	devices.summarize	state
 args	devices.timer	now	interval	repeat
 args	devices.voltage	raw	bits	reference_uv
 args	devices.window	capacity
+args	directory_auth.bind	url	principal	password	login	attribute	base	ca	peer
+args	directory_auth.verify	url	ca	peer
 args	directory_reader.next	reader	limit
 args	directory_reader.next_paths	reader	limit
 args	directory_reader.open	path
@@ -1510,6 +1512,8 @@ args	json.text	value
 args	json.value	value
 args	json.with_field	object	key	value
 args	json_string	text
+args	jwt_hs256.sign	claims	secret
+args	jwt_hs256.verify	token	secret
 args	lantern.Aabb	min	max
 args	lantern.Animation	name	frames	fps	repeat
 args	lantern.Animator	clips	clip	frame	position	next	finished	looped
@@ -1917,6 +1921,8 @@ args	log.debug	message
 args	log.error	message
 args	log.info	message
 args	log.warn	message
+args	mail_smtp.send	settings	to	subject	body
+args	mail_smtp.verify	settings
 args	map
 args	map_clear	entries
 args	map_contains	values	key
@@ -2371,6 +2377,8 @@ args	parquet.write	path	fields	rows
 args	parquet.write_with_mode	path	fields	rows	mode
 args	parse_i64	value
 args	parse_int	text
+args	password_bcrypt.hash	password	cost
+args	password_bcrypt.verify	password	digest
 args	path	text
 args	path_text	path
 args	pcm.Bin	real	imaginary
@@ -2614,6 +2622,10 @@ args	safetensors.read_slice	archive	name	start	end
 args	safetensors.source	name	input	dtype
 args	safetensors.stat	archive	name
 args	safetensors.tensors	archive
+args	saml_sp.finish	config	saved	fields
+args	saml_sp.login	config	relay
+args	saml_sp.logout	config	query
+args	saml_sp.metadata	config
 args	sdk_path
 args	sdl.audio_frames	data	spec
 args	sdl.audio_spec	format	channels	rate

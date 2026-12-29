@@ -201,7 +201,7 @@ if __name__ == "__main__":
     parser.add_argument("--write", action="store_true", help="refresh compiler and editor signatures")
     args = parser.parse_args()
     records = {}
-    api = collect(records=records)
+    api = collect(records=records, service_clients=True)
     signatures = render(api)
     types = type_metadata(api, records)
     for path, text in [(DESTINATION, signatures), (EDITOR, editor_metadata(api)),
