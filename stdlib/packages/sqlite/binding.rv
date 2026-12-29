@@ -4,12 +4,12 @@ use rust native;
 // module owns the common acceptance rules for both packages.
 use rustv_sqlite::{Access, Connection, Parameter as SqlValue, Statement};
 use rustv_modules::json::Value;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::cell::Cell;
 
 include!(concat!(env!("RUSTV_CORE_DIR"), "/sqlite_policy.rs"));
 
 pub(super) use rustv::rv__SqlMode as Mode;
-use rustv::{rv__SqlAction as Action, rv__SqlArgument as Argument, rv__SqlValue as Input};
+use rustv::{rv__SqlArgument as Argument, rv__SqlValue as Input};
 
 // Apply the connection profile before registering application callbacks.
 pub(super) fn open(&std::path::Path path, bool writing) -> result<Connection, text> {
@@ -29,12 +29,15 @@ pub(super) fn statement<'a>(
     &'a Connection db, &str sql, bool reading,
 ) -> result<Statement<'a>, text> {
     let (first, rest) = db.prepare(sql)?;
-    let item = ok_or(first, if reading { "expected one query" } else { "empty SQL statement" })?;
-    rustv::rv__sql_statement(reading, item.readonly(), item.column_count() as int, || {
+    let shape = first.as_ref().map(|item| rustv::rv__SqlStatement {
+        p_readonly: item.readonly(),
+        p_columns: item.column_count() as int,
+    });
+    rustv::rv__sql_statement(reading, shape, || {
         let (next, _) = db.prepare(rest)?;
         ok(is_some(next))
     })?;
-    ok(item)
+    ok_or(first, "missing prepared statement".into())
 }
 
 // Describe one borrowed JSON scalar without copying a text or collection.
@@ -85,18 +88,15 @@ pub(super) fn parameters(
 
 // Translate a database callback into the shared policy for snapshots, schema setup or changes.
 pub(super) fn authorize(
-    Access<'_> ctx, Mode mode, option<&AtomicBool> created,
+    Access<'_> ctx, Mode mode, option<&Cell<bool>> created,
 ) -> bool {
-    let action = rustv::rv__sql_action(ctx.code, ctx.first.map(str::to_owned), ctx.second.map(str::to_owned));
-    let creation = matches!(action, Action::v_Create);
-    let foreign = ctx.database.is_some_and(|name| name != "main");
-    if !rustv::rv__sql_allows(mode, action, ctx.indirect, foreign) {
-        return false;
-    }
-    if let (true, some(mark)) = (creation, created) {
-        mark.store(true, Ordering::Relaxed);
-    }
-    true
+    rustv::rv__sql_authorize(
+        mode, ctx.code, ctx.first.map(str::to_owned), ctx.second.map(str::to_owned),
+        ctx.database.map(str::to_owned), ctx.indirect,
+        || {
+            if let some(mark) = created { mark.set(true); }
+        },
+    )
 }
 
 // Return the body result only after the driver confirms commit. Taking

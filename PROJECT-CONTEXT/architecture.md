@@ -840,8 +840,11 @@ Run the million-row migration check at normal priority. The five-second
 writer deadline includes time waiting to be scheduled.
 
 `_sql_open` selects the waits, startup statements and writer budget.
-`_sql_action` classifies the SQLite authorizer codes before `_sql_allows`
-checks the current phase. Keep the codes aligned with the bundled header
+`_sql_authorize` checks the database name and indirect access along
+with the action and current phase. Mark a schema creation only after
+all checks succeed. The connection stays on its worker, so the callback
+and writer can share a local cell. Test with `test_sqlite_callback`
+and `test_sqlite_statements`. Keep the codes aligned with the bundled header
 when updating `libsqlite3-sys`. Unknown codes are denied.
 Run `python3 tools/contracts.py stdlib.sqlite stdlib.sdk_records --stage 2`
 for the policy and file-backed operations. The 10,000-row count crosses

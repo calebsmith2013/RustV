@@ -84,7 +84,7 @@ fn _sql_action(int code, option<text> first, option<text> second) -> _SqlAction 
 }
 
 // Distinguish the reader, the creation phase and ordinary writes.
-// The host reports indirect access and foreign database names separately.
+// An indirect access or foreign database is ineligible for writes.
 fn _sql_allows(_SqlMode mode, _SqlAction action, bool indirect, bool foreign) -> bool {
     let snapshot = mode == _SqlMode::Snapshot;
     let schema = mode == _SqlMode::Schema || mode == _SqlMode::Upgrade;
@@ -103,6 +103,18 @@ fn _sql_allows(_SqlMode mode, _SqlAction action, bool indirect, bool foreign) ->
         _SqlAction::Delete { mode == _SqlMode::Write }
         _SqlAction::Other { false }
     }
+}
+
+// Apply an authorizer callback to the current phase. SQLite can omit the
+// database name. An explicit name must refer to main for a write. Mark a
+// creation only after the action has passed all checks.
+fn _sql_authorize(_SqlMode mode, int code, option<text> first, option<text> second,
+                  option<text> database, bool indirect, mut fn() -> unit mark) -> bool {
+    let action = _sql_action(code,first,second);
+    let foreign = option_unwrap_or(database,"main")!="main";
+    if !_sql_allows(mode,action,indirect,foreign) { return false; }
+    if let _SqlAction::Create = action { mark(); }
+    true
 }
 
 // Check counts before opening a file. Use subtraction to avoid wrapping
@@ -235,9 +247,17 @@ fn _sql_row(int count, int limit) -> result<unit> {
     ok(())
 }
 
+struct _SqlStatement(bool readonly, int columns);
+
 // Check the prepared statement before asking SQLite to prepare any tail.
 // A parse error on the tail must not hide a wrong kind of first statement.
-fn _sql_statement(bool reading, bool readonly, int columns, mut fn() -> result<bool> extra) -> result<unit> {
+fn _sql_statement(bool reading, option<_SqlStatement> first,
+                  mut fn() -> result<bool> extra) -> result<unit> {
+    let some(statement) = first else {
+        return err(if reading { "expected one query" } else { "empty SQL statement" });
+    };
+    let readonly = statement.readonly;
+    let columns = statement.columns;
     if reading {
         if !readonly || columns == 0 || extra()? { return err("expected one read-only query"); }
     } else {

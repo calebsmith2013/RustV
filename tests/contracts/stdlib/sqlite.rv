@@ -138,6 +138,37 @@ fn test_sqlite_batch_boundaries() -> result<unit> {
     })
 }
 
+fn test_sqlite_callback() -> result<unit> {
+    trials(|n| {
+        let table = some("data"+int_text(n));
+        for database in [none(),some("main"),some("temp"),some("attached"+int_text(n))] {
+            for indirect in [false,true] {
+                let direct = !indirect && (database==none() || database==some("main"));
+                for mode in [_SqlMode::Snapshot,_SqlMode::Write,_SqlMode::Schema,_SqlMode::Upgrade] {
+                    let create = direct && (mode==_SqlMode::Schema || mode==_SqlMode::Upgrade);
+                    let mut marks = 0;
+                    for code in [1,2] {
+                        test.equal(_sql_authorize(mode,code,table,none(),database,indirect,
+                                                || { marks+=1; }),create);
+                    }
+                    test.equal(_sql_authorize(mode,20,table,none(),database,indirect,
+                                            || { marks+=1; }),mode==_SqlMode::Snapshot || direct);
+                    test.equal(_sql_authorize(mode,18,table,none(),database,indirect,
+                                            || { marks+=1; }),mode==_SqlMode::Write && direct);
+                    test.equal(_sql_authorize(mode,31,none(),some("length"),database,indirect,
+                                            || { marks+=1; }),mode==_SqlMode::Snapshot || direct);
+                    test.equal(_sql_authorize(mode,31,none(),some("load_extension"),database,indirect,
+                                            || { marks+=1; }),mode==_SqlMode::Snapshot);
+                    test.equal(_sql_authorize(mode,34+n%1000,table,none(),database,indirect,
+                                              || { marks+=1; }),false);
+                    test.equal(marks,if create { 2 } else { 0 });
+                }
+            }
+        }
+        ok(())
+    })
+}
+
 fn test_sqlite_statements() -> result<unit> {
     trials(|n| {
         let read = n%2 == 0;
@@ -146,14 +177,20 @@ fn test_sqlite_statements() -> result<unit> {
         let more = (n/16)%2 == 0;
         let valid = read == readonly && (columns > 0) == read;
         let mut checked = false;
-        let outcome = _sql_statement(read,readonly,columns,|| {
+        let empty = _sql_statement(read,none(),|| {
+            checked = true;
+            err("unexpected tail")
+        });
+        test.equal(empty,err(if read { "expected one query" } else { "empty SQL statement" }));
+        test.equal(checked,false);
+        let outcome = _sql_statement(read,some(_SqlStatement(readonly,columns)),|| {
             checked = true;
             ok(more)
         });
         test.equal(checked,valid);
         test.equal(is_ok(outcome),valid && !more);
         let size = if read { 1 } else { 0 };
-        test.equal(_sql_statement(read,read,size,|| err("tail")),err("tail"));
+        test.equal(_sql_statement(read,some(_SqlStatement(read,size)),|| err("tail")),err("tail"));
         let key = "雪"+int_text(n);
         let names = ["x","X","",key];
         test.equal(_sql_columns(names),ok(names));

@@ -16,10 +16,8 @@ use std::{
     error::Error,
     fs,
     path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc,
-    },
+    cell::Cell,
+    rc::Rc,
 };
 
 type StoreResult<T> = result<T, Box<dyn Error>>;
@@ -85,15 +83,16 @@ fn write(
         |op| {
             match op {
                 Work::v_Schema(mode) => {
-                    let created = Arc::new(AtomicBool::new(false));
-                    marker = some(Arc::clone(&created));
+                    // The connection and its callbacks stay on this worker.
+                    let created = Rc::new(Cell::new(false));
+                    marker = some(Rc::clone(&created));
                     db.authorize(move |ctx| binding::authorize(ctx, mode, some(&created)))?;
                 }
                 Work::v_Define(i) => {
                     let created = ok_or(marker.as_ref(), "missing SQLite schema authorizer")?;
-                    created.store(false, Ordering::Relaxed);
+                    created.set(false);
                     let ddl = binding::statement(db, &schema[i as usize], false)?;
-                    if !created.load(Ordering::Relaxed) {
+                    if !created.get() {
                         return err("expected CREATE TABLE or CREATE INDEX".into());
                     }
                     ddl.execute(&[])?;
