@@ -58,10 +58,25 @@ def check(driver, work):
         attrs = repo / ".git/info/attributes"
         attrs.parent.mkdir(exist_ok=True)
         attrs.write_bytes(b"* binary\0\n")
-        expect("modified, untracked, or ignored")
+        expect("checkout comparison is incomplete")
         attrs.unlink()
         assert (repo / ".git/index").read_bytes() == index
         git("update-index", "--no-" + flag, tracked.name)
+        # A new staged path can also have its status suppressed.
+        saved = repo / "local"
+        saved.write_text("only in the index and checkout")
+        git("add", saved.name)
+        git("update-index", "--" + flag, saved.name)
+        index = (repo / ".git/index").read_bytes()
+        expect("modified, untracked, or ignored")
+        assert (repo / ".git/index").read_bytes() == index
+        git("update-index", "--no-" + flag, saved.name)
+        git("rm", "--cached", "-q", saved.name)
+        saved.unlink()
+    attrs.write_bytes(b"* binary\0\n")
+    expect("checkout comparison is incomplete")
+    attrs.unlink()
+    expect("eligible")
     operation = repo / ".git/rebase-apply"
     operation.mkdir()
     expect("operation is in progress")
@@ -80,6 +95,24 @@ def check(driver, work):
         expect("modified, untracked, or ignored")
         (folder / "queue").unlink()
         folder.rmdir()
+    # The parent stores a commit ID. It cannot establish that files
+    # or private history inside a populated module were exported.
+    child = repo / "module"
+    git("update-index", "--add", "--cacheinfo", f"160000,{base},module")
+    git("commit", "-qm", "module")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    child.mkdir(exist_ok=True)
+    expect("eligible")
+    (child / "private").write_text("unpublished")
+    expect("modified, untracked, or ignored")
+    (child / "private").unlink()
+    git("init", "-q", "-b", "child", str(child))
+    expect("modified, untracked, or ignored")
+    shutil.rmtree(child)
+    expect("modified, untracked, or ignored")
+    git("reset", "-q", "--hard", base)
+    git("update-ref", "refs/remotes/origin/main", base)
+    expect("eligible")
     # An empty untracked directory is harmless. An ignored directory,
     # even if empty, and a nested Git repository must be retained.
     empty = repo / "empty"

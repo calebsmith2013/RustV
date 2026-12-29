@@ -5338,7 +5338,7 @@ fn test_git_nested_checkout() -> result<unit> {
         test.equal(_link_clean(staged,[link],just,true,|file| some(256)),some(false));
         test.equal(_checkout_clean(staged,[link],just,false,|file| some(0)),some(true));
         test.equal(_checkout_clean(staged,[link],just,false,|file| some(256)),some(false));
-        test.equal(_checkout_clean(staged,[link],just,true,|file| some(0)),none::<bool>());
+        test.equal(_checkout_clean(staged,[link],just,true,|file| some(0)),some(true));
         let tracked = _StatusFile(b"sub",id,0o100644,b"",0,false,false);
         let some(plain) = _staged_changes([_StatusEntry(b"sub",id,0o100644)],[tracked],0,|oid| none())
             else { return err("file"); };
@@ -5895,7 +5895,6 @@ fn test_git_status_options() -> result<unit> {
         test.equal(_status_options(_StatusScan::Report(rename)),(1,if rename { 4225 } else { 4097 }));
         test.equal(_status_options(_StatusScan::Files),(1,25));
         test.equal(_status_options(_StatusScan::Update),(1,17));
-        test.equal(_status_options(_StatusScan::Export),(1,19));
         ok(())
     })
 }
@@ -6443,8 +6442,8 @@ fn test_git_masked_cleanup() -> result<unit> {
     trials(|n| {
         let stamp = some((n,n%1000));
         let bad = |files,cache| { test.expect(false,"missing index must stop comparison"); none::<bool>() };
-        test.equal(_preflight_scan(true,none(),bad),some(false));
-        test.equal(_preflight_scan(false,none(),bad),none::<bool>());
+        test.equal(_preflight_scan(true,none(),bad),err("refusing cleanup because the Git index could not be verified"));
+        test.equal(_preflight_scan(false,none(),bad),ok(none::<bool>()));
         let path = encoding.bytes("saved"+int_text(n));
         let normal = _StatusFile(b"first","b",0o100644,b"",0,false,false);
         let head = [_StatusEntry(b"first","b",0o100644),_StatusEntry(path,"a",0o100644)];
@@ -6456,19 +6455,21 @@ fn test_git_masked_cleanup() -> result<unit> {
             let some(stage) = _staged_changes(head,files,0,|oid| none()) else { return err("known paths"); };
             test.equal(_preflight_scan(false,index,|rows,time| {
                 test.equal(time,stamp);
+                test.expect(rows[1].assume==assume && rows[1].skip==skip,"update honors suppression");
                 none::<bool>()
-            }),none::<bool>());
+            }),ok(none::<bool>()));
             test.equal(_preflight_scan(true,index,|rows,time| none()),
-                       if assume || skip { some(false) } else { none() });
+                       err("refusing cleanup because the checkout comparison is incomplete"));
             for status in [0,256,512,1024] {
                 let result = _preflight_scan(true,index,|rows,time| {
                     test.expect(is_none(time),"cleanup cannot trust timestamps");
+                    test.expect(!rows[1].assume && !rows[1].skip,"staged changes must also be visible");
                     _checkout_clean(stage,rows,listing,true,|entry| {
                         test.expect(!entry.assume && !entry.skip,"cleanup must read the file");
                         some(if entry.path==path { status } else { 0 })
                     })
                 });
-                test.equal(result,some(status==0));
+                test.equal(result,ok(some(status==0)));
             }
             test.expect(files[1].assume==assume && files[1].skip==skip,"preserve index flags");
         }
@@ -6757,12 +6758,15 @@ fn test_git_work_content() -> result<unit> {
             some(false)
         };
         let rules = _LinkRules(some(_LinkIgnore::Untracked),map<bytes,_LinkIgnore>(),set<bytes>());
-        test.equal(_work_change(child,policy,0o040000,5,[],none(),none(),skip,nested,reject,digest),none::<int>());
-        test.equal(_work_change(child,policy,0o040000,5,[],none(),some(rules),|| some(true),nested,reject,digest),some(256));
-        test.equal(_work_change(file,policy,0,0,[],none(),none(),skip,nested,reject,digest),some(512));
-        test.equal(_work_change(file,policy,0o100755,5,[],none(),none(),skip,nested,reject,digest),some(256));
+        test.equal(_work_change(child,policy,0o040000,5,[],none(),none(),false,|probe| skip(),nested,reject,digest),none::<int>());
+        test.equal(_work_change(child,policy,0o040000,5,[],none(),some(rules),false,|probe| {
+            test.equal(probe,_LinkProbe::Marker);
+            some(true)
+        },nested,reject,digest),some(256));
+        test.equal(_work_change(file,policy,0,0,[],none(),none(),false,|probe| skip(),nested,reject,digest),some(512));
+        test.equal(_work_change(file,policy,0o100755,5,[],none(),none(),false,|probe| skip(),nested,reject,digest),some(256));
         for mode in [0o120000,0o100644] {
-            let flags = _work_change(link,policy,mode,5,[],none(),none(),skip,nested,reject,|header,normalize,ident| {
+            let flags = _work_change(link,policy,mode,5,[],none(),none(),false,|probe| skip(),nested,reject,|header,normalize,ident| {
                 test.equal(header,b"blob 5\0");
                 test.expect(is_none(normalize) && !ident,"literal link bytes");
                 some(oid)
@@ -6770,7 +6774,7 @@ fn test_git_work_content() -> result<unit> {
             test.equal(flags,some(0));
         }
         for conversion in [none::<bool>(),some(false),some(true)] {
-            let flags = _work_change(file,policy,0o100644,5,[],none(),none(),skip,nested,|path,auto| {
+            let flags = _work_change(file,policy,0o100644,5,[],none(),none(),false,|probe| skip(),nested,|path,auto| {
                 test.equal(path,key);
                 test.expect(auto,"automatic line mode");
                 (conversion,true)
@@ -6799,7 +6803,7 @@ fn test_git_special_entries() -> result<unit> {
             for original in [0o100644,0o120000,0o160000] {
                 let file = _StatusFile(key,"tip",original,b"",0,false,n%2==0);
                 let flags = _work_change(file,_WorkPolicy(true,true,false,true),mode,n,[],none(),none(),
-                    skip,|a,b,c| skip(),|path,automatic| {
+                    false,|probe| skip(),|a,b,c| skip(),|path,automatic| {
                         test.expect(false,"unexpected attributes");
                         (none(),false)
                     },|header,normalize,ident| {
@@ -6820,6 +6824,47 @@ fn test_git_special_entries() -> result<unit> {
             test.equal(list_len(names.paths),0);
             test.equal(_checkout_clean(stage,[],names,false,|file| none()),some(true));
             test.equal(_checkout_clean(stage,[],names,true,|file| none()),some(!other));
+        }
+        ok(())
+    })
+}
+
+fn test_git_export_comparison() -> result<unit> {
+    trials(|n| {
+        let key = encoding.bytes("local"+int_text(n));
+        let file = _StatusFile(key,"new",0o100644,b"",0,true,false);
+        let inspect = |files,stamp| {
+            let stage = _staged_changes([],files,0,|oid| none())?;
+            let names = _CheckoutNames([key],map<bytes,bytes>(),false,false);
+            _checkout_clean(stage,files,names,true,|entry| some(0))
+        };
+        let index = some(([file],some((n,n))));
+        test.equal(_preflight_scan(true,index,inspect),ok(some(false)));
+        test.equal(_preflight_scan(false,index,|files,stamp| {
+            test.expect(files[0].assume,"update still honors index flags");
+            some(true)
+        }),ok(some(true)));
+        let link = _StatusFile(key,"child",0o160000,b"",0,false,false);
+        let check = |mode,probe| _work_change(link,_WorkPolicy(true,true,false,true),
+            mode,0,[],none(),none(),true,probe,|id,check,others| {
+                test.expect(false,"cleanup must not inspect a nested repository");
+                none()
+            },|path,automatic| (none(),false),|header,lines,ident| none());
+        for mode in [0,0o100644,0o120000] {
+            test.equal(check(mode,|probe| {
+                test.expect(false,"never descend through a link or missing directory");
+                none()
+            }),some(512));
+        }
+        for contents in [some(true),some(false),none::<bool>()] {
+            let change = check(0o040000|(n&0o777),|probe| {
+                test.equal(probe,_LinkProbe::Contents);
+                contents
+            });
+            let expected = if let some(occupied) = contents {
+                some(if occupied { 256 } else { 0 })
+            } else { none() };
+            test.equal(change,expected);
         }
         ok(())
     })

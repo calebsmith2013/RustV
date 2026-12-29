@@ -4,14 +4,13 @@
 use std encoding;
 use std bytes as buf;
 
-enum _StatusScan { Report(bool), Files, Update, Export }
+enum _StatusScan { Report(bool), Files, Update }
 
 // Version 1 scans compare the index to HEAD and the work tree. Reports
 // group new directories and leave the index untouched. Only a file list
-// skips submodules, and only export cleanup must see ignored files.
+// skips submodules. Export cleanup always uses the direct comparison.
 fn _status_options(_StatusScan scan) -> (int,int) {
     let untracked = 1;
-    let ignored = 2;
     let skip_submodules = 8;
     let recursive = 16;
     let renames = 128;
@@ -22,7 +21,6 @@ fn _status_options(_StatusScan scan) -> (int,int) {
         }
         _StatusScan::Files { recursive+skip_submodules }
         _StatusScan::Update { recursive }
-        _StatusScan::Export { recursive+ignored }
     };
     (1,untracked+flags)
 }
@@ -354,17 +352,27 @@ fn _special_entry(int mode) -> bool {
     kind==0o010000 || kind==0o020000 || kind==0o060000 || kind==0o140000
 }
 
+eq enum _LinkProbe { Marker, Contents }
+
 // Defer attribute lookup until a content comparison is unavoidable.
 // A stored symlink always compares literal target bytes, even when
 // the platform represents it with a plain file.
 fn _work_change(_StatusFile file, _WorkPolicy policy, int mode, int size, list<int> fields,
                 option<(int,int)> stamp, option<_LinkRules> links,
-                fn() -> option<bool> present, fn(text,bool,bool) -> option<bool> nested,
+                bool cleanup, fn(_LinkProbe) -> option<bool> probe, fn(text,bool,bool) -> option<bool> nested,
                 fn(bytes,bool) -> (option<bool>,bool) attributes,
                 fn(bytes,option<(text,bool)>,bool) -> option<text> digest) -> option<int> {
     if _special_entry(mode) { return some(512); }
     if file.mode==0o160000 {
-        return _link_change(file,mode,links?,present,|content,untracked| nested(file.oid,content,untracked));
+        // An export of the parent records only the nested commit ID.
+        // A populated module can contain local files or its own history.
+        if cleanup {
+            if (mode&0o170000)!=0o040000 { return some(512); }
+            if probe(_LinkProbe::Contents)? { return some(256); }
+            return some(0);
+        }
+        return _link_change(file,mode,links?,|| probe(_LinkProbe::Marker),
+                            |content,untracked| nested(file.oid,content,untracked));
     }
     _work_flags(file,policy,mode,size,fields,stamp,|header| {
         if file.mode==0o120000 { return digest(header,none(),false); }
@@ -406,29 +414,36 @@ fn _checkout_file(mut _StatusFile file, _CheckoutNames visible) -> _StatusFile {
     file
 }
 
-// A status provider can suppress local edits at the index's request.
-// For deletion, require a verified index and never let an incomplete
-// comparison of a suppressed file fall back to ordinary status.
+// File status may suppress local changes. Export cleanup needs the
+// unsuppressed index for both the HEAD comparison and the checkout.
+// Only an ordinary update can retry with a status provider.
 fn _preflight_scan(bool cleanup, option<(list<_StatusFile>,option<(int,int)>)> index,
-                   fn(list<_StatusFile>,option<(int,int)>) -> option<bool> inspect) -> option<bool> {
-    let some((files,stamp)) = index else { return if cleanup { some(false) } else { none() }; };
-    if !cleanup { return inspect(files,stamp); }
-    if let some(clean) = inspect(files,none()) { return some(clean); }
-    for file in files {
-        if file.assume || file.skip { return some(false); }
+                   fn(list<_StatusFile>,option<(int,int)>) -> option<bool> inspect) -> result<option<bool>> {
+    if !cleanup {
+        if let some((files,stamp)) = index { return ok(inspect(files,stamp)); }
+        return ok(none());
     }
-    none()
+    let some((entries,stamp)) = index else { return err("refusing cleanup because the Git index could not be verified"); };
+    let mut files = entries;
+    for i in 0..list_len(files) {
+        let mut file = files[i];
+        if !file.assume && !file.skip { continue; }
+        file.assume=false;
+        file.skip=false;
+        files[i]=file;
+    }
+    if let some(clean) = inspect(files,none()) { return ok(some(clean)); }
+    err("refusing cleanup because the checkout comparison is incomplete")
 }
 
 // Preflight checks have no display budget. Stop on the first discrepancy.
 // Update checks permit ignored files. Cleanup must also account for
-// ignored entries and unregistered nested repositories. A failed probe
-// requires the caller to check whether a status retry is safe.
+// ignored entries and unregistered nested repositories. Only an
+// update can use ordinary status after an incomplete scan.
 fn _checkout_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames visible,
                    bool cleanup, fn(_StatusFile) -> option<int> change) -> option<bool> {
     if map_len(stage.flags)!=0 { return some(false); }
     if cleanup && visible.hidden { return some(false); }
-    if cleanup && set_len(stage.links)!=0 { return none(); }
     if list_len(visible.paths)!=set_len(stage.tracked) { return some(false); }
     for file in files {
         let mut actual = _checkout_file(file,visible);
