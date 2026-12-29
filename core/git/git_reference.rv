@@ -3,6 +3,53 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
+enum _RefNode { Missing, Directory, Regular(int), Other }
+
+// A missing loose path permits a packed lookup. Never follow a link or
+// open a special file. For a bounded read, reject an oversized file
+// before opening it. A directory can still be listed by the live reader.
+fn _reference_walk(bytes key, bool windows, option<int> limit,
+                   mut fn(int,int) -> result<_RefNode> inspect) -> result<option<bool>> {
+    if buf.contains(key,0) || (windows && (buf.contains(key,92) || buf.contains(key,58))) {
+        return err("invalid reference path");
+    }
+    let size = buf.len(key);
+    let mut start = 0;
+    loop {
+        let end = option_unwrap_or(buf.find_byte(key,start,47),size);
+        let part = key[start..end];
+        if part==b"" || part==b"." || part==b".." { return err("invalid reference component"); }
+        match inspect(start,end)? {
+            _RefNode::Missing { return ok(none()); }
+            _RefNode::Other { return err("unsupported reference file"); }
+            _RefNode::Regular(length) {
+                if let some(maximum) = limit {
+                    if length>maximum { return err("unsupported reference file"); }
+                    if end<size { return err("expected reference directory"); }
+                }
+                if end<size { return ok(none()); }
+                return ok(some(false));
+            }
+            _RefNode::Directory {
+                if end==size {
+                    if is_some(limit) { return err("expected reference file"); }
+                    return ok(some(true));
+                }
+            }
+        }
+        start=end+1;
+    }
+}
+
+// A file can grow between the metadata probe and the read. Ask for
+// one extra byte so the caller cannot consume a truncated record.
+fn _reference_prefix(int limit, mut fn(int) -> result<bytes> read) -> result<bytes> {
+    if limit==18446744073709551615 { return err("invalid reference limit"); }
+    let data = read(limit+1)?;
+    if buf.len(data)>limit { return err("large reference file"); }
+    ok(data)
+}
+
 // Work on the namespace before decoding any name. An invalid tail still
 // counts as a local branch and must not be displayed as a detached ID.
 fn _ref_prefix(bytes name) -> (bool,int) {

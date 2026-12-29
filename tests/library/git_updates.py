@@ -1025,6 +1025,15 @@ def exercise(app, work):
     git(objects, "branch", described, seed)
     assert read(described, "dir/é 7") == b"-"
     git(objects, "pack-refs", "--all")
+    # A loose tag directory has the same short spelling as a branch.
+    # Check both the packed branch and a nested loose tag before listing.
+    git(objects, "tag", "main/sub/name", seed)
+    try:
+        assert read("main", "dir/é 7") == b"=plain"
+        assert read("main/sub/name", "dir/é 7") == b"-"
+        assert read("main@{0}", "dir/é 7") == b"=plain"
+    finally:
+        git(objects, "tag", "-d", "main/sub/name")
     # A neighboring packed name need not decode as UTF-8.
     packed_file = objects / ".git/packed-refs"
     prior = packed_file.read_bytes()

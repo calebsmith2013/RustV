@@ -42,28 +42,17 @@ pub(super) struct Stored {
     usize offset,
 }
 
-// Never traverse a link on the direct path. A cache miss can still
-// use the full reference reader or revision parser.
-pub(super) fn ref_file(mut PathBuf path, &str name, int limit) -> result<option<Arc<[u8]>>, text> {
-    for part in Path::new(name).components() {
-        if !matches!(part, std::path::Component::Normal(_)) {
-            return err("invalid reference component".into());
-        }
-        path.push(part);
-        match path.symlink_metadata() {
-            err(e) if e.kind() == std::io::ErrorKind::NotFound => return ok(none()),
-            err(e) => return err(e.to_string()),
-            ok(info) if info.is_dir() => continue,
-            ok(info) if info.is_file() && info.len() <= limit => (),
-            _ => return err("unsupported reference file".into()),
-        }
-    }
-    if !path.is_file() { return err("expected reference file".into()); }
-    let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
-    let mut raw = Vec::new();
-    crate::io::read_prefix(file, limit + 1, &mut raw).map_err(|e| e.to_string())?;
-    if len(raw) as int > limit { return err("large reference file".into()); }
-    ok(some(Arc::from(raw)))
+// Open a bounded regular file only after checking all path components.
+pub(super) fn ref_file(PathBuf root, &str name, int limit) -> result<option<Arc<[u8]>>, text> {
+    let some((path, _)) = reference_path(root, Arc::from(name.as_bytes()), some(limit))? else {
+        return ok(none());
+    };
+    rustv::rv__reference_prefix(limit, |size| {
+        let file = std::fs::File::open(&path).map_err(|e| e.to_string())?;
+        let mut raw = Vec::new();
+        crate::io::read_prefix(file, size, &mut raw).map_err(|e| e.to_string())?;
+        ok(Arc::from(raw))
+    }).map(Some)
 }
 
 impl Repository {
@@ -173,10 +162,10 @@ impl Repository {
             |log, position, checkout| {
                 let base = if log == "HEAD" { self.path() } else { self.commondir() };
                 let key = format!("logs/{log}");
-                let some(path) = reference_path(base, Arc::from(key.as_bytes())).ok()? else {
+                let some((path, directory)) = reference_path(base, Arc::from(key.as_bytes()), none()).ok()? else {
                     return some(none());
                 };
-                if !path.is_file() { return none(); }
+                if directory { return none(); }
                 let file = std::fs::File::open(path).ok()?;
                 let size = file.metadata().ok()?.len();
                 rustv::rv__reflog_query(size, position, checkout,

@@ -6,29 +6,28 @@ pub(super) struct Reference {
     rustv::rv__LiveRef value,
 }
 
-// Resolve native path components individually, without traversing links
-// through an intermediate directory. The root is owned by the repository.
-fn reference_path(mut PathBuf root, Arc<[u8]> raw) -> result<option<PathBuf>, text> {
-    let name = stored_git_path(raw).ok_or("invalid reference path")?;
-    for part in name.components() {
-        if !matches!(part, std::path::Component::Normal(_)) {
-            return err("invalid reference component".into());
-        }
-        root.push(part);
+// Read a component at a time. The shared reader selects the next
+// range and decides which missing paths allow a packed lookup.
+fn reference_path(mut PathBuf root, Arc<[u8]> raw, option<int> limit)
+        -> result<option<(PathBuf, bool)>, text> {
+    use rustv::rv__RefNode as Node;
+    let directory = rustv::rv__reference_walk(raw.clone(), cfg!(windows), limit, |a, b| {
+        let name = stored_git_name(&raw[a as usize..b as usize]).ok_or("invalid reference path")?;
+        root.push(name);
         match root.symlink_metadata() {
-            err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return ok(none()),
-            err(e) => return err(e.to_string()),
-            ok(info) if info.is_dir() || info.is_file() => (),
-            ok(_) => return err("unsupported reference file".into()),
+            err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => ok(Node::v_Missing),
+            err(e) => err(e.to_string()),
+            ok(info) if info.is_dir() => ok(Node::v_Directory),
+            ok(info) if info.is_file() => ok(Node::v_Regular(info.len())),
+            ok(_) => ok(Node::v_Other),
         }
-    }
-    ok(some(root))
+    })?;
+    ok(directory.map(|folder| (root, folder)))
 }
 
 // A directory at a shorter prefix does not hide a packed name.
 fn reference_bytes(PathBuf root, Arc<[u8]> key) -> result<option<Arc<[u8]>>, text> {
-    let some(path) = reference_path(root, key)? else { return ok(none()); };
-    if path.is_dir() { return ok(none()); }
+    let some((path, false)) = reference_path(root, key, none())? else { return ok(none()); };
     std::fs::read(path).map(|data| some(Arc::from(data))).map_err(|e| e.to_string())
 }
 
@@ -37,7 +36,7 @@ fn reference_bytes(PathBuf root, Arc<[u8]> key) -> result<option<Arc<[u8]>>, tex
 fn reference_entries(PathBuf root, Arc<[u8]> key)
         -> result<rustv::RvList<(Arc<[u8]>, bool)>, text> {
     let mut entries = Vec::new();
-    if let some(path) = reference_path(root, key)? {
+    if let some((path, _)) = reference_path(root, key, none())? {
         for item in std::fs::read_dir(path).map_err(|e| e.to_string())? {
             let entry = item.map_err(|e| e.to_string())?;
             let dir = entry.file_type().map_err(|e| e.to_string())?.is_dir();

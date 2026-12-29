@@ -7192,6 +7192,68 @@ fn test_git_checkout_path() -> result<unit> {
     })
 }
 
+fn test_git_reference_walk() -> result<unit> {
+    trials(|n| {
+        let suffix = if n%2==0 { hex"ff" } else { encoding.bytes("feature"+int_text(n)) };
+        let name = bytes.concat(b"refs/heads/",suffix);
+        let parts = [b"refs",b"heads",suffix];
+        let limit = n%8192;
+        for size in [limit,limit+1] {
+            let mut seen = 0;
+            let found = _reference_walk(name,false,some(limit),|a,b| {
+                test.equal(name[a..b],parts[seen]);
+                seen+=1;
+                ok(if seen==3 { _RefNode::Regular(size) } else { _RefNode::Directory })
+            });
+            test.equal(seen,3);
+            test.equal(found,if size==limit { ok(some(false)) } else { err("unsupported reference file") });
+        }
+        for stop in 0..3 {
+            for kind in 0..5 {
+                let mut seen = 0;
+                let found = _reference_walk(name,false,none(),|a,b| {
+                    let index = seen;
+                    test.equal(name[a..b],parts[index]);
+                    seen+=1;
+                    if index!=stop { return ok(_RefNode::Directory); }
+                    if kind==0 { return err("metadata"); }
+                    if kind==1 { return ok(_RefNode::Missing); }
+                    if kind==2 { return ok(_RefNode::Other); }
+                    if kind==3 { return ok(_RefNode::Regular(limit)); }
+                    ok(_RefNode::Directory)
+                });
+                test.equal(seen,if kind==4 { 3 } else { stop+1 });
+                let expected = if kind==0 { err("metadata") }
+                    else if kind==1 || (kind==3 && stop<2) { ok(none()) }
+                    else if kind==2 { err("unsupported reference file") }
+                    else { ok(some(kind==4)) };
+                test.equal(found,expected);
+            }
+        }
+        test.equal(_reference_walk(name,false,some(limit),|a,b| ok(_RefNode::Regular(0))),
+                   err("expected reference directory"));
+        test.equal(_reference_walk(b"HEAD",true,some(limit),|a,b| ok(_RefNode::Directory)),
+                   err("expected reference file"));
+        for bad in [b"",b"/name",b"src/",b"src//x",b"src/.",b"../file"] {
+            test.equal(_reference_walk(bad,false,none(),|a,b| ok(_RefNode::Directory)),
+                       err("invalid reference component"));
+        }
+        for bad in [b"refs\\main",b"logs/C:file",b"refs/heads/bad\0key"] {
+            test.equal(_reference_walk(bad,true,none(),|a,b| err("unexpected probe")),
+                       err("invalid reference path"));
+        }
+        let width = bytes.len(suffix);
+        test.equal(_reference_prefix(width,|count| {
+            test.equal(count,width+1);
+            ok(suffix)
+        }),ok(suffix));
+        test.equal(_reference_prefix(width-1,|count| ok(suffix)),err("large reference file"));
+        test.equal(_reference_prefix(width,|count| err("read failed")),err("read failed"));
+        test.equal(_reference_prefix(18446744073709551615,|count| ok(b"")),err("invalid reference limit"));
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

@@ -12,16 +12,22 @@ fn worktree_pointer(PathBuf dir, text file) -> option<Arc<[u8]>> {
     some(Arc::from(raw))
 }
 
+// Preserve byte names on Unix. Other targets require UTF-8.
+fn stored_git_name(&[u8] raw) -> option<&std::ffi::OsStr> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        some(std::ffi::OsStr::from_bytes(raw))
+    }
+    #[cfg(not(unix))]
+    {
+        some(std::ffi::OsStr::new(std::str::from_utf8(raw).ok()?))
+    }
+}
+
 // Keep Git links and object paths native on Unix. Windows uses UTF-8.
 fn stored_git_path(Arc<[u8]> link) -> option<PathBuf> {
-    #[cfg(unix)]
-    let name = {
-        use std::os::unix::ffi::OsStrExt;
-        std::ffi::OsStr::from_bytes(&link)
-    };
-    #[cfg(not(unix))]
-    let name = std::str::from_utf8(&link).ok()?;
-    some(PathBuf::from(name))
+    stored_git_name(&link).map(PathBuf::from)
 }
 
 // Read a Git configuration file without opening a database.
@@ -325,14 +331,7 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
     let mut meta = none();
     use rustv::rv__CheckoutEntry as Entry;
     let present = rustv::rv__checkout_path(file.p_path.clone(), cfg!(windows), |start, end| {
-        let name = &file.p_path[start as usize..end as usize];
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            path.push(std::ffi::OsStr::from_bytes(name));
-        }
-        #[cfg(not(unix))]
-        path.push(std::str::from_utf8(name).ok()?);
+        path.push(stored_git_name(&file.p_path[start as usize..end as usize])?);
         match path.symlink_metadata() {
             ok(info) => {
                 let kind = if info.is_dir() { Entry::v_Directory } else { Entry::v_Leaf };
