@@ -148,6 +148,21 @@ def exercise(app, work):
 
     assert branch_line(group) == "## No commits yet on main"
     tip = commit(group, "start")
+    # The two branch names can independently require the full reader.
+    main = group / ".git/refs/heads/main"
+    tracked = main.with_name("tracked")
+    original = main.read_bytes()
+    git(group, "config", "branch.main.remote", ".")
+    git(group, "config", "branch.main.merge", "refs/heads/tracked")
+    for head_bytes in (original, original.rstrip() + b" \n"):
+        main.write_bytes(head_bytes)
+        assert branch_line(group) == "## main...tracked [gone]"
+        for other_bytes in (original, original.rstrip() + b" \r\n"):
+            tracked.write_bytes(other_bytes)
+            assert branch_line(group) == "## main...tracked"
+        tracked.unlink()
+    git(group, "config", "--remove-section", "branch.main")
+    main.write_bytes(original)
     # HEAD has already been read. Its target may be followed through
     # another five symbolic references, but never a sixth.
     head_file = group / ".git/HEAD"

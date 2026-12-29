@@ -217,3 +217,43 @@ fn _status_head(text name, _RefTarget local, fn(text) -> option<bytes> upstream,
         ok(some(compare(current,tracking)?))
     })
 }
+
+
+enum _StatusHead { Detached, Unborn, Named(text,_RefTarget) }
+
+// A cached HEAD and its upstream share the same packed reference table.
+// Fall back independently for either name. An unborn branch takes its
+// label from the first symbolic reference, even after a longer chain.
+fn _status_branch(fn(text) -> option<(text,_RefTarget)> cached,
+                  fn() -> result<_StatusHead> live, fn() -> result<option<text>> symbolic,
+                  fn(text) -> option<bytes> upstream, fn(text) -> result<option<_RefTarget>> lookup,
+                  fn(bytes,bytes) -> result<(int,int)> compare) -> result<text> {
+    let (name,local) = match cached("HEAD") {
+        some(head) { head }
+        none() {
+            match live()? {
+                _StatusHead::Detached { return ok("HEAD (no branch)"); }
+                _StatusHead::Unborn { return ok(_unborn_line(option_unwrap_or(symbolic()?,"HEAD"))); }
+                _StatusHead::Named(key,value) { (key,value) }
+            }
+        }
+    };
+    _status_head(name,local,upstream,|key| {
+        if let some((_,target)) = cached(key) { return ok(some(target)); }
+        lookup(key)
+    },compare)
+}
+
+// The direct comparison and the provider must agree on rename detection.
+// A complete direct report can be truncated and is still authoritative.
+fn _worktree_status(_GitSettings config, fn(int,_WorkPolicy) -> option<StatusReport> direct,
+                    fn(bool) -> result<StatusReport> provider) -> result<StatusReport> {
+    let rename = _status_renames(|key| {
+        let ok(value) = _setting_text(config,key) else { return none(); };
+        value
+    });
+    if let some(policy) = _status_policy(config) {
+        if let some(report) = direct(_rename_limit(config,rename),policy) { return ok(report); }
+    }
+    provider(rename)
+}

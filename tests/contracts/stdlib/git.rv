@@ -7332,6 +7332,67 @@ fn test_git_checkout_inputs() -> result<unit> {
     })
 }
 
+fn test_git_status_dispatch() -> result<unit> {
+    trials(|n| {
+        let name = "topic-"+int_text(n);
+        let branch = "refs/heads/"+name;
+        let remote = "refs/heads/base";
+        let local = _RefTarget(b"one",none());
+        let tracked = _RefTarget(b"two",none());
+        let unset = |key| none::<(text,_RefTarget)>();
+        let first = || ok(some(branch));
+        let upstream = |key| some(encoding.bytes(remote));
+        let gone = |key| ok(none::<_RefTarget>());
+        let counts = |a,b| ok((1,0));
+        test.equal(_status_branch(unset,|| ok(_StatusHead::Detached),first,upstream,gone,counts),ok("HEAD (no branch)"));
+        let unborn = || ok(_StatusHead::Unborn);
+        test.equal(_status_branch(unset,unborn,first,upstream,gone,counts),ok("No commits yet on "+name));
+        test.equal(_status_branch(unset,unborn,|| ok(none()),upstream,gone,counts),ok("No commits yet on HEAD"));
+        test.equal(_status_branch(unset,unborn,|| err("broken"),upstream,gone,counts),err("broken"));
+        test.equal(_status_branch(unset,|| err("bad HEAD"),first,upstream,gone,counts),err("bad HEAD"));
+        let live = || ok(_StatusHead::Named(branch,local));
+        test.equal(_status_branch(unset,live,first,upstream,gone,counts),ok(name+"...base [gone]"));
+        for current in [false,true] {
+            for other in [false,true] {
+                let cached = |key| {
+                    if key=="HEAD" && current { return some((branch,local)); }
+                    if key==remote && other { return some((remote,tracked)); }
+                    none()
+                };
+                let full = || if current { err("reopened head") } else { ok(_StatusHead::Named(branch,local)) };
+                let lookup = |key| if other { err("reopened upstream") } else { ok(some(tracked)) };
+                test.equal(_status_branch(cached,full,first,upstream,lookup,counts),ok(name+"...base [ahead 1]"));
+            }
+        }
+
+        let mut options = map<bytes,option<bytes>>();
+        put(options,b"diff.renames",some(b"off"));
+        put(options,b"diff.renamelimit",some(b"15"));
+        for mode in 0..4 {
+            if mode==1 { put(options,b"status.renames",some(b"yes")); }
+            if mode==2 { put(options,b"status.renames",some(hex"ff")); }
+            if mode==3 { put(options,b"core.filemode",some(b"bad")); }
+            let cfg = _GitSettings(options,set<bytes>(),list<(bytes,option<bytes>)>());
+            let expected = mode==1;
+            let direct = |limit,policy| {
+                test.equal(limit,if expected { 15 } else { 0 });
+                test.expect(mode!=3,"no direct policy");
+                some(StatusReport(name,[],true))
+            };
+            let fallback = |rename| {
+                test.equal(rename,expected);
+                ok(StatusReport("fallback",[],false))
+            };
+            let report = _worktree_status(cfg,direct,fallback)?;
+            test.equal(report.branch,if mode==3 { "fallback" } else { name });
+            test.equal(report.truncated,mode!=3);
+            test.equal(_worktree_status(cfg,|a,b| none(),fallback)?.branch,"fallback");
+            test.expect(is_err(_worktree_status(cfg,|a,b| none(),|flag| err("closed"))),"provider failure");
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

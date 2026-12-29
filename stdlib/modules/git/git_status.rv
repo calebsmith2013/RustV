@@ -17,27 +17,26 @@ pub struct StatusReport {
 // Format the branch or detached HEAD information for a status report.
 fn branch_line(&Repository repo) -> result<text, Error> {
     let odb = repo.odb();
-    let (name, local) = match repo.file_reference(&odb, "HEAD".into()) {
-        ok(some(head)) => head,
-        _ => match repo.head() {
+    use rustv::rv__StatusHead as Head;
+    rustv::rv__status_branch(
+        |key| repo.file_reference(&odb, key).ok().flatten(),
+        || match repo.head() {
             ok(head) => {
-                if !head.is_branch() { return ok("HEAD (no branch)".into()); }
-                head.shorthand()?;
-                (head.name()?.to_owned(), head.status_target(&odb)?)
+                if !head.is_branch() { return ok(Head::v_Detached); }
+                head.shorthand().map_err(|e| e.to_string())?;
+                let name = head.name().map_err(|e| e.to_string())?.to_owned();
+                let local = head.status_target(&odb).map_err(|e| e.to_string())?;
+                ok(Head::v_Named(name, local))
             }
-            err(error) if error.unborn() => {
-                let symbolic = repo.find_reference("HEAD")?;
-                let name = unwrap_or(symbolic.symbolic_target()?, "HEAD");
-                return ok(rustv::rv__unborn_line(name.to_owned()));
-            }
-            err(error) => return err(error),
+            err(error) if error.unborn() => ok(Head::v_Unborn),
+            err(error) => err(error.to_string()),
         },
-    };
-    rustv::rv__status_head(name, local, |branch| repo.upstream_name(&branch).ok().flatten(),
+        || {
+            let head = repo.find_reference("HEAD").map_err(|e| e.to_string())?;
+            head.symbolic_target().map(|key| key.map(str::to_owned)).map_err(|e| e.to_string())
+        },
+        |branch| repo.upstream_name(&branch).ok().flatten(),
         |key| {
-            if let ok(some((_, target))) = repo.file_reference(&odb, key.clone()) {
-                return ok(some(target));
-            }
             match repo.find_reference(&key) {
                 ok(target) => target.status_target(&odb).map(Some).map_err(|e| e.to_string()),
                 err(issue) if issue.missing() => ok(none()),
@@ -55,50 +54,44 @@ fn branch_line(&Repository repo) -> result<text, Error> {
 fn worktree_report(&Repository repo, int limit) -> result<StatusReport, Error> {
     let branch = branch_line(repo)?;
     let config = repo.config()?;
-    let rename = rustv::rv__status_renames(|key| rustv::rv__setting_text(config.clone(), key).ok().flatten());
-    let rename_limit = rustv::rv__rename_limit(config.clone(), rename);
-    if let some(policy) = rustv::rv__status_policy(config) {
-        if let some(report) = repo.checkout_report(branch.clone(), limit, rename_limit, policy) {
-            return ok(StatusReport {
-                p_branch: report.p_branch,
-                p_changes: RvList::from_shared(report.p_changes.into_shared()),
-                p_truncated: report.p_truncated,
-            });
-        }
-    }
-    let status = repo.statuses(Scan::v_Report(rename))?;
-    // Budget original bytes, including paths that cannot be converted to text.
-    let read = |i: int| status.row(i as usize).map_err(|e| e.to_string());
-    let (count, has_conflicts) = rustv::rv__status_conflicts(|i| ok(read(i)?.map(|e| e.flags)))
-        .map_err(Error::new)?;
-    let row = |i| read(i)?.ok_or_else(|| "missing Git status entry".to_owned());
-    let index = has_conflicts.then(std::cell::OnceCell::new);
-    let report = rustv::rv__ordered_status(
-        branch,
-        limit,
-        count,
-        |i, j| {
-            let a = row(i)?;
-            let b = row(j)?;
-            ok((a.flags, b.flags, a.path.to_bytes() < b.path.to_bytes()))
-        },
-        |i| {
-            let entry = row(i)?;
-            ok((len(entry.path.to_bytes()) as int, entry.previous.map(|name| len(name) as int)))
-        },
-        |i| {
-            let entry = row(i)?;
-            let code = rustv::rv__visible_status(entry.flags, || {
-                let index = index.as_ref().ok_or_else(|| "missing Git conflict index".to_owned())?;
-                let stages = index.get_or_init(|| repo.conflict_stages()).clone()?;
-                ok(rustv::rv__index_conflict(stages, std::sync::Arc::from(entry.path.to_bytes())))
-            })?;
-            let name = |raw: &[u8]| std::str::from_utf8(raw).ok().map(str::to_owned);
-            ok(rustv::rv_StatusPath(
-                code,
-                name(entry.path.to_bytes()),
-                entry.previous.and_then(name),
-            ))
+    let report = rustv::rv__worktree_status(
+        config,
+        |budget, policy| repo.checkout_report(branch.clone(), limit, budget, policy),
+        |rename| {
+            let status = repo.statuses(Scan::v_Report(rename)).map_err(|e| e.to_string())?;
+            // Budget original bytes, including paths that cannot be converted to text.
+            let read = |i: int| status.row(i as usize).map_err(|e| e.to_string());
+            let (count, has_conflicts) = rustv::rv__status_conflicts(|i| ok(read(i)?.map(|e| e.flags)))?;
+            let row = |i| read(i)?.ok_or_else(|| "missing Git status entry".to_owned());
+            let index = has_conflicts.then(std::cell::OnceCell::new);
+            rustv::rv__ordered_status(
+                branch.clone(),
+                limit,
+                count,
+                |i, j| {
+                    let a = row(i)?;
+                    let b = row(j)?;
+                    ok((a.flags, b.flags, a.path.to_bytes() < b.path.to_bytes()))
+                },
+                |i| {
+                    let entry = row(i)?;
+                    ok((len(entry.path.to_bytes()) as int, entry.previous.map(|name| len(name) as int)))
+                },
+                |i| {
+                    let entry = row(i)?;
+                    let code = rustv::rv__visible_status(entry.flags, || {
+                        let index = index.as_ref().ok_or_else(|| "missing Git conflict index".to_owned())?;
+                        let stages = index.get_or_init(|| repo.conflict_stages()).clone()?;
+                        ok(rustv::rv__index_conflict(stages, std::sync::Arc::from(entry.path.to_bytes())))
+                    })?;
+                    let name = |raw: &[u8]| std::str::from_utf8(raw).ok().map(str::to_owned);
+                    ok(rustv::rv_StatusPath(
+                        code,
+                        name(entry.path.to_bytes()),
+                        entry.previous.and_then(name),
+                    ))
+                },
+            )
         },
     ).map_err(Error::new)?;
     ok(StatusReport {
