@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Find local control-flow mistakes before deciding which names bind to
-// variables. Each pair is a source token and a rule number. The driver
+// variables. Each pair is a source token and a rule number. source_lints
 // checks bindings and proposes edits only for unambiguous source spans.
 fn flow_warnings(list<text> words) -> list<(int, int)> {
     let mut warnings = list<(int, int)>();

@@ -626,7 +626,7 @@ enum ClosureMode {
     Job(usize),
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(rv_scanner), not(target_arch = "wasm32")))]
 pub(super) fn mutates_argument(name: &str) -> bool {
     Mutation::named(name).is_some()
 }

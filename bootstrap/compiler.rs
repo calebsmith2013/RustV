@@ -2499,12 +2499,6 @@ mod scanner {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(super) fn flow_warnings(words: &[String]) -> Vec<(usize, u8)> {
-        let warnings = rv_flow_warnings(RvList::new(words.to_vec()));
-        warnings.0.iter().map(|&(pos, kind)| (pos as usize, kind as u8)).collect()
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn definition_ranges(words: &[&str]) -> Vec<(usize, usize)> {
         let words = RvList::new(words.iter().map(|w| (*w).to_owned()).collect());
         rv_definition_ranges(words).0.iter().map(|&(a, b)| (a as usize, b as usize)).collect()

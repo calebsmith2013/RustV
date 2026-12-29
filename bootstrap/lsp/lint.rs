@@ -8,6 +8,7 @@ use super::{
     protocol::quote,
     Result,
 };
+#[cfg(not(rv_scanner))]
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::Path;
@@ -16,7 +17,7 @@ const LINT: &str = "usage: rustv lint [--json] [--deny-warnings] [PROJECT | SOUR
 const FIX: &str = "usage: rustv fix [--check | --dry-run] [PROJECT | SOURCE...]";
 
 #[cfg(rv_scanner)]
-use super::super::scanner::flow_warnings;
+use super::super::scanner::{self, RvList};
 
 // Independent seed for compiler/lints.rv. Closing an inner block cannot
 // finish the return statement in the block that contains it.
@@ -67,7 +68,7 @@ fn flow_warnings(words: &[String]) -> Vec<(usize, u8)> {
 
 pub(super) struct Warning {
     pub pos: usize,
-    pub code: &'static str,
+    pub code: String,
     pub message: String,
     pub edit: Option<Edit>,
 }
@@ -76,12 +77,13 @@ impl Warning {
     fn new(pos: usize, code: &'static str, message: impl Into<String>) -> Self {
         Self {
             pos,
-            code,
+            code: code.into(),
             message: message.into(),
             edit: None,
         }
     }
 
+    #[cfg(not(rv_scanner))]
     fn with(mut self, edit: Edit) -> Self {
         self.edit = Some(edit);
         self
@@ -93,7 +95,7 @@ impl Warning {
             format!(
                 r#"{{"path":{},"line":{line},"column":{column},"code":{},"message":{},"fixable":{}}}"#,
                 quote(&path.to_string_lossy()),
-                quote(self.code),
+                quote(&self.code),
                 quote(&self.message),
                 self.edit.is_some()
             )
@@ -113,6 +115,7 @@ impl Warning {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn flow(doc: &Document, warnings: &mut Vec<Warning>) {
     for (i, issue) in flow_warnings(&doc.names) {
         let name = doc.word(i);
@@ -158,6 +161,7 @@ fn flow(doc: &Document, warnings: &mut Vec<Warning>) {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn unused_import(doc: &Document, start: usize) -> Option<Warning> {
     if !matches!(doc.word(start + 1), "std" | "local") {
         return None;
@@ -199,6 +203,7 @@ fn unused_import(doc: &Document, start: usize) -> Option<Warning> {
     Some(warning)
 }
 
+#[cfg(not(rv_scanner))]
 fn possible_write(doc: &Document, i: usize) -> bool {
     matches!(
         doc.word(i + 1),
@@ -207,6 +212,7 @@ fn possible_write(doc: &Document, i: usize) -> bool {
         || i >= 2 && doc.word(i - 1) == "(" && super::super::parser::mutates_argument(doc.word(i - 2))
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn warnings(index: &Index, doc: &Document) -> Vec<Warning> {
     let mut issues = Vec::new();
     let mut uses = BTreeMap::<&str, Vec<usize>>::new();
@@ -277,6 +283,43 @@ pub(super) fn warnings(index: &Index, doc: &Document) -> Vec<Warning> {
             );
         }
     }
+    issues.sort_by_key(|issue| issue.pos);
+    issues
+}
+
+#[cfg(rv_scanner)]
+pub(super) fn warnings(index: &Index, doc: &Document) -> Vec<Warning> {
+    let definitions = doc.definitions.iter().map(|def| scanner::rv_LintDefinition {
+        p_index: def.index as u64,
+        p_limit: def.limit as u64,
+        p_kind: def.kind as u64,
+        p_exported: def.public,
+        p_name: def.name.clone(),
+    }).collect();
+    let warnings = scanner::rv_source_lints(
+        RvList::new(doc.names.clone()),
+        RvList::new(definitions),
+        |i| doc.binding_at(doc.word(i as usize), i as usize).is_some(),
+        |name, i| index.files.values().any(|file| {
+            file.namespace == doc.namespace && file.names.iter().enumerate().any(|(j, n)| {
+                *n == name && (file.uri != doc.uri || j != i as usize)
+            })
+        }),
+        |i| scanner::rv_LintSpan {
+            p_first: doc.offset(i as usize) as u64,
+            p_end: doc.end(i as usize) as u64,
+            p_plain: doc.gap(i as usize).is_some_and(|s| s.trim().is_empty()),
+        },
+        |at| doc.text.as_bytes().get(at as usize).map_or(256, |&b| b as u64),
+    );
+    let mut issues = warnings.into_vec().into_iter().map(|issue| Warning {
+        pos: issue.p_pos as usize,
+        code: issue.p_code,
+        message: issue.p_message,
+        edit: issue.p_edit.map(|edit| Edit::new(
+            edit.p_first as usize..edit.p_end as usize, edit.p_replacement,
+        )),
+    }).collect::<Vec<_>>();
     issues.sort_by_key(|issue| issue.pos);
     issues
 }

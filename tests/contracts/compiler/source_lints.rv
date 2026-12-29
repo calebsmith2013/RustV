@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn lint_test_span(int i) -> LintSpan { LintSpan(i*4,i*4+2,true) }
+
+fn lint_test_import(list<text> words, text source, int first) -> option<LintWarning> {
+    lint_import(words,lint_occurrences(words),0,|i| LintSpan(first+i*2,first+i*2+1,true),
+                |i| text_byte_at(source,i))
+}
+
+fn lint_test_local(list<text> words, int i, int limit, bool plain) -> list<LintWarning> {
+    lint_definition(words,lint_occurrences(words),LintDefinition(i,limit,13,false,words[i]),
+                    |name,j| false,|j| LintSpan(j*4,j*4+2,plain))
+}
+
+fn test_compiler_source_lints() -> result<unit> {
+    trials(|n| {
+        let name = "v"+int_text(n);
+        let base = n%1000;
+        let slots = [base,base+1,base+3];
+        test.equal(lint_bound(slots,base),1);
+        test.equal(lint_bound(slots,base+2),2);
+        test.equal(lint_bound(slots,18446744073709551615),3);
+        test.equal(lint_bound([],n),0);
+        let uses = lint_occurrences([name,"=",name,";",name]);
+        test.equal(map_get(uses,name),some([0,2,4]));
+        for op in ["=","+=","-=","*=","/=","%=","[","."] {
+            test.equal(lint_write([name,op],0),true);
+        }
+        for op in ["&","^","|"] { test.equal(lint_write([name,op,"="],0),true); }
+        test.equal(lint_write([name,">",">","="],0),true);
+        test.equal(lint_write(["push","(",name],2),true);
+        test.equal(lint_write(["print","(",name],2),false);
+        test.equal(lint_write(["return",";",name],2),false);
+        test.equal(lint_write([name],0),false);
+
+        let flow = [name,"==","false"];
+        test.equal(lint_flow(flow,0,4,|i| true,lint_test_span),
+                   some(LintWarning(0,"boolean-comparison","condition can be written as `!"+name+"`",
+                                    some(LintEdit(0,10,"!"+name)))));
+        for gap in 0..2 {
+            test.equal(lint_flow([name,"!=","false"],0,4,|i| true,|i| LintSpan(0,2,i!=gap)),
+                       some(LintWarning(0,"boolean-comparison","condition can be written as `"+name+"`",none())));
+        }
+        test.equal(lint_flow(flow,0,2,|i| false,lint_test_span),none::<LintWarning>());
+        let control = ["return",";",name,"=",name,";","if","true","{","}",
+                       "while",name,"||",name,"{","}","if","x","==","true","{","}"];
+        test.equal(source_lints(control,[],|i| i!=17,|s,i| false,lint_test_span,|i| 256),
+                   [LintWarning(2,"unreachable","statement after an unconditional exit",none()),
+                    LintWarning(2,"self-assignment","assignment leaves "+name+" unchanged",none()),
+                    LintWarning(7,"constant-condition","condition is always true",none()),
+                    LintWarning(11,"repeated-condition","condition can be written as `"+name+"`",
+                                some(LintEdit(44,54,name)))]);
+
+        let direct = ["use","std","math",";"];
+        let alias = ["use","local","m","as","k",";"];
+        let unused = "unused-import";
+        test.equal(lint_test_import(alias,"u l m a k ;\r\n",0),
+                   some(LintWarning(4,unused,"unused import k",some(LintEdit(0,13,"")))));
+        for (source,stop) in [(" u s m ;\n",8),("\nu s m ;\n",9),("\nu s m ;\r",8),("\nu s m ;",8)] {
+            test.equal(lint_test_import(direct,source,1),
+                       some(LintWarning(2,unused,"unused import math",some(LintEdit(1,stop,"")))));
+        }
+        test.equal(lint_import(direct,lint_occurrences(direct),0,|i| LintSpan(0,1,i!=2),|i| 256),
+                   some(LintWarning(2,unused,"unused import math",none())));
+        for words in [["use"],["use","rust","m",";"],["use","std","native",";"],
+                      ["use","std","iter",";"],["use","local","m","as"],
+                      ["use","local","m","as","k",";","m"],["use","local","m","as","k",";","k"]] {
+            test.equal(lint_test_import(words,"",0),none::<LintWarning>());
+        }
+
+        let local = ["let","mut",name,"=",name,";","_"+name,"__"+name];
+        let binding = LintWarning(2,"unused-binding","unused binding "+name,some(LintEdit(8,10,"___"+name)));
+        let immutable = LintWarning(1,"unused-mut",name+" is never mutated",some(LintEdit(4,8,"")));
+        test.equal(lint_test_local(local,2,3,true),[binding,immutable]);
+        test.equal(lint_test_local(local,2,4,false),
+                   [LintWarning(1,"unused-mut",name+" is never mutated",some(LintEdit(4,6,"")))]);
+        test.equal(lint_test_local(local,2,1,true),list<LintWarning>());
+        test.equal(lint_test_local(["let","mut",name,";",name,"="],2,5,true),list<LintWarning>());
+        test.equal(lint_test_local(["let",name,";",name],1,3,true),list<LintWarning>());
+        for words in [[name],["mut",name],["for","mut",name],["let","(",name]] {
+            test.equal(lint_test_local(words,list_len(words)-1,10,true),list<LintWarning>());
+        }
+        let defs = [LintDefinition(0,0,12,false,"hidden"),LintDefinition(1,0,12,true,"public"),
+                    LintDefinition(2,0,12,false,"test_x"),LintDefinition(3,0,12,false,"bench_x"),
+                    LintDefinition(4,0,12,false,name),LintDefinition(5,0,12,false,"_skip")];
+        let file = ["use","std","math",";","use","std","iter",";"];
+        test.equal(source_lints(file,defs,|i| false,|s,i| i==4 && s==name,lint_test_span,|i| 256),
+                   [LintWarning(2,unused,"unused import math",some(LintEdit(0,14,""))),
+                    LintWarning(0,"unused-function","unused private function hidden",none())]);
+        ok(())
+    })
+}

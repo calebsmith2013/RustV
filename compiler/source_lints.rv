@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Token indices identify warnings. Edits use byte offsets and preserve comments
+// between tokens. A binding fix renames the variable and keeps its initializer.
+eq struct LintEdit(int first, int end, text replacement);
+eq struct LintWarning(int pos, text code, text message, option<LintEdit> edit);
+struct LintDefinition(int index, int limit, int kind, bool exported, text name);
+struct LintSpan(int first, int end, bool plain);
+
+fn lint_occurrences(list<text> words) -> map<text,list<int>> {
+    let mut uses = map<text,list<int>>();
+    for i in 0..list_len(words) {
+        let name = words[i];
+        let mut indices = option_unwrap_or(map_take(uses,name),list<int>());
+        push(indices,i);
+        put(uses,name,indices);
+    }
+    uses
+}
+
+// Return the first slot strictly after the token, including a binding's last
+// in-scope use when this is called with the inclusive end of its scope.
+fn lint_bound(list<int> positions, int token) -> int {
+    let mut low = 0;
+    let mut high = list_len(positions);
+    while low < high {
+        let mid = low+(high-low)/2;
+        if positions[mid] <= token { low = mid+1; } else { high = mid; }
+    }
+    low
+}
+
+// A projection can lead to a field or indexed write. Keep mutability when
+// uncertain and use the same operators and mutating calls as the parser.
+fn lint_write(list<text> words, int i) -> bool {
+    let op = type_token(words,i+1);
+    if op == "=" || op == "+=" || op == "-=" || op == "*=" || op == "/=" ||
+        op == "%=" || op == "[" || op == "." { return true; }
+    if is_some(bit_update(operator_chars(op),operator_chars(type_token(words,i+2)),
+                           operator_chars(type_token(words,i+3)))) { return true; }
+    i >= 2 && words[i-1] == "(" && is_some(mutation_call(words[i-2]))
+}
+
+fn lint_flow(list<text> words, int i, int issue, fn(int) -> bool bound,
+             fn(int) -> LintSpan span) -> option<LintWarning> {
+    let name = words[i];
+    if issue == 1 {
+        return some(LintWarning(i,"unreachable","statement after an unconditional exit",none()));
+    }
+    if issue == 3 {
+        return some(LintWarning(i,"constant-condition","condition is always "+name,none()));
+    }
+    if !bound(i) { return none(); }
+    if issue == 2 {
+        return some(LintWarning(i,"self-assignment","assignment leaves "+name+" unchanged",none()));
+    }
+    let positive = issue == 5 || ((words[i+1] == "==") == (words[i+2] == "true"));
+    let value = if positive { name } else { "!"+name };
+    let code = if issue == 5 { "repeated-condition" } else { "boolean-comparison" };
+    let start = span(i);
+    let edit = if start.plain && span(i+1).plain {
+        some(LintEdit(start.first,span(i+2).end,value))
+    } else { none() };
+    some(LintWarning(i,code,"condition can be written as `"+value+"`",edit))
+}
+
+fn lint_import(list<text> words, map<text,list<int>> uses, int start,
+               fn(int) -> LintSpan span, fn(int) -> int byte) -> option<LintWarning> {
+    let source = type_token(words,start+1);
+    if source != "std" && source != "local" { return none(); }
+    let name = type_token(words,start+2);
+    let alias = if type_token(words,start+3) == "as" { start+4 } else { start+2 };
+    let end = alias+1;
+    // Importing iter can affect loop lowering without a qualified call.
+    if type_token(words,end) != ";" || name == "native" || name == "iter" { return none(); }
+    for key in [name,words[alias]] {
+        let indices = option_unwrap_or(map_get(uses,key),list<int>());
+        if lint_bound(indices,end) < list_len(indices) { return none(); }
+    }
+    let message = "unused import "+words[alias];
+    for i in start..end {
+        if !span(i).plain { return some(LintWarning(alias,"unused-import",message,none())); }
+    }
+    let first = span(start).first;
+    let mut stop = span(end).end;
+    if first == 0 || byte(first-1) == 10 {
+        if byte(stop) == 13 && byte(stop+1) == 10 { stop += 2; }
+        else if byte(stop) == 10 { stop += 1; }
+    }
+    some(LintWarning(alias,"unused-import",message,some(LintEdit(first,stop,""))))
+}
+
+fn lint_definition(list<text> words, map<text,list<int>> uses, LintDefinition def,
+                   fn(text,int) -> bool referenced, fn(int) -> LintSpan span) -> list<LintWarning> {
+    let mut issues = list<LintWarning>();
+    let name = def.name;
+    if utf8.starts_with(name,"_") { return issues; }
+    let i = def.index;
+    if def.kind == 12 && !def.exported && !utf8.starts_with(name,"test_") &&
+        !utf8.starts_with(name,"bench_") && !referenced(name,i) {
+        push(issues,LintWarning(i,"unused-function","unused private function "+name,none()));
+    }
+    if def.kind != 13 || i == 0 || (words[i-1] != "let" &&
+        !(i >= 2 && words[i-2] == "let" && words[i-1] == "mut")) { return issues; }
+    let positions = option_unwrap_or(map_get(uses,name),list<int>());
+    let first = lint_bound(positions,i);
+    let end = lint_bound(positions,def.limit);
+    if first > end { return issues; }
+    if first == end {
+        let mut value = "_"+name;
+        while map_contains(uses,value) { value = "_"+value; }
+        let token = span(i);
+        push(issues,LintWarning(i,"unused-binding","unused binding "+name,
+                                some(LintEdit(token.first,token.end,value))));
+    }
+    if words[i-1] == "mut" {
+        for slot in first..end {
+            if lint_write(words,positions[slot]) { return issues; }
+        }
+        let token = span(i-1);
+        let stop = if token.plain { span(i).first } else { token.end };
+        push(issues,LintWarning(i-1,"unused-mut",name+" is never mutated",
+                                some(LintEdit(token.first,stop,""))));
+    }
+    issues
+}
+
+fn source_lints(list<text> words, list<LintDefinition> definitions, fn(int) -> bool bound,
+                fn(text,int) -> bool referenced, fn(int) -> LintSpan span,
+                fn(int) -> int byte) -> list<LintWarning> {
+    let mut issues = list<LintWarning>();
+    let uses = lint_occurrences(words);
+    for i in 0..list_len(words) {
+        if words[i] == "use" {
+            if let some(issue) = lint_import(words,uses,i,span,byte) { push(issues,issue); }
+        }
+    }
+    for (i,kind) in flow_warnings(words) {
+        if let some(issue) = lint_flow(words,i,kind,bound,span) { push(issues,issue); }
+    }
+    for def in definitions {
+        for issue in lint_definition(words,uses,def,referenced,span) { push(issues,issue); }
+    }
+    issues
+}
