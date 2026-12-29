@@ -18,6 +18,20 @@ fn _local_origin(text branch, option<text> expected, path file,
 // from it is ever interpreted as a local object directory.
 fn _fetch_origin(text branch, option<text> expected, bool network, path file,
                  fn(path) -> result<option<bytes>> read) -> option<_LocalOrigin> {
+    let (url,short) = _origin_config(branch,network,file,read)?;
+    if let some(wanted) = expected { if wanted!=url { return none(); } }
+    if network {
+        if is_none(expected) || is_none(_smart_requests(url)) { return none(); }
+        return some(_LocalOrigin(url,b"",short));
+    }
+    let directory = if utf8.starts_with(url,"/") && _clone_path(url) { encoding.bytes(url) }
+                    else { _clone_file_url(url)? };
+    some(_LocalOrigin(url,directory,short))
+}
+
+// Parse local and HTTP origin candidates with the same exclusions.
+fn _origin_config(text branch, bool network, path file, fn(path) -> result<option<bytes>> read)
+    -> option<(text,text)> {
     let ok(remote) = _branch_key(branch,"remote") else { return none(); };
     let ok(merge) = _branch_key(branch,"merge") else { return none(); };
     let mut direct = true;
@@ -44,15 +58,18 @@ fn _fetch_origin(text branch, option<text> expected, bool network, path file,
     let short = utf8.strip_prefix(full,"refs/heads/")?;
     if !_clone_branch(short) { return none(); }
     let ok(url) = encoding.text(map_get(entries,b"remote.origin.url")?) else { return none(); };
-    if let some(wanted) = expected { if wanted!=url { return none(); } }
     if utf8.byte_len(url)>12288 { return none(); }
-    if network {
-        if is_none(expected) || is_none(_smart_requests(url)) { return none(); }
-        return some(_LocalOrigin(url,b"",short));
-    }
-    let directory = if utf8.starts_with(url,"/") && _clone_path(url) { encoding.bytes(url) }
-                    else { _clone_file_url(url)? };
-    some(_LocalOrigin(url,directory,short))
+    some((url,short))
+}
+
+// Default fetches have no user pin. Limit discovery to an ordinary
+// branch with one origin and the conventional fetch mapping. Both URL
+// readers must agree before the network client can use this candidate.
+fn _default_http(text branch, path file, fn(path) -> result<option<bytes>> read,
+                 fn(text) -> bool validate) -> option<text> {
+    let (url,_) = _origin_config(branch,true,file,read)?;
+    if is_none(_smart_requests(url)) || !validate(url) { return none(); }
+    some(url)
 }
 
 // The merge branch is always first. The rest of the branch and tag

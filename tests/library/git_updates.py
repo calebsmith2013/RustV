@@ -1891,6 +1891,23 @@ def exercise(app, work):
             public("update-public", "pulled")
             assert (checkout / "new").read_bytes() == b"new"
             public("update-public", "up_to_date")
+            # Ordinary Git entry points can also select this HTTP path.
+            # A mismatched explicit origin must make no new requests.
+            calls.clear()
+            public("fetch", "origin_mismatch", url + "-other")
+            assert not calls
+            public("fetch-default", "up_to_date")
+            final = commit(remote, "default")
+            public("fetch", "behind")
+            assert not (checkout / "default").exists()
+            public("update", "pulled")
+            assert git(checkout, "rev-parse", "HEAD") == final
+            extra = work / "plain-checkout"
+            subprocess.run([app, "clone", url, extra], cwd=work, env=env,
+                           check=True, timeout=45)
+            assert git(extra, "rev-parse", "HEAD") == final
+            assert (extra / "default").read_bytes() == b"default"
+            assert not any(auth for _, _, auth in calls)
         finally:
             server.shutdown()
             thread.join()

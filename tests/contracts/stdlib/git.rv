@@ -2030,6 +2030,8 @@ fn test_git_local_transport() -> result<unit> {
         test.equal(git.apply_update(step)?,"pulled");
         test.equal(git.head_commit(pending),initial);
         test.equal(git.update_public(checkout,url)?,"up_to_date");
+        test.equal(git.fetch_update(checkout)?.status,"up_to_date");
+        test.equal(git.fetch_update_at(checkout,url)?.status,"up_to_date");
         test.equal(fs.read_text_bounded(fs.join(pending,"d/a"),6)?,"hello\n");
         ok(())
     });
@@ -8610,6 +8612,29 @@ fn test_git_smart_negotiation() -> result<unit> {
         test.expect(!_receive_connected([prior],objects,|_,_| true),"missing requested id");
         put(objects,target,(1,b""));
         test.expect(_smart_targets(fetched,objects),"branch points to commit");
+        ok(())
+    })
+}
+
+fn test_git_http_origins() -> result<unit> {
+    trials(|n| {
+        let url = "https://example.test/branch/"+int_text(n);
+        let branch = "refs/heads/ready";
+        let prefix = "[branch \"ready\"]\nremote = origin\nmerge = "+branch+"\n"+
+            "[remote \"origin\"]\nfetch = +refs/heads/*:refs/remotes/origin/*\nurl = ";
+        let file = path("cfg");
+        let data = encoding.bytes(prefix+url+"\n");
+        let read = |key| if key==file { ok(some(data)) } else { err("unexpected read") };
+        test.equal(_origin_config(branch,true,file,read),some((url,"ready")));
+        test.equal(_default_http(branch,file,read,|value| value==url),some(url));
+        test.equal(_default_http(branch,file,read,|_| false),none::<text>());
+        test.equal(_default_http("refs/heads/other",file,read,|_| true),none::<text>());
+        for remote in ["/repo","file:///repo.git","http://user@example.test/repo",
+                       "ssh://example.test/repo",url+"?query","\""+url+"#fragment\"",
+                       url+"\nurl = "+url,url+"\n[http]\nproxy = configured"] {
+            let config = encoding.bytes(prefix+remote+"\n");
+            test.expect(is_none(_default_http(branch,file,|_| ok(some(config)),|_| true)),remote);
+        }
         ok(())
     })
 }

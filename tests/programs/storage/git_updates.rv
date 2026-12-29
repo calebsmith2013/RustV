@@ -90,6 +90,7 @@ fn main() -> result<unit> {
     }
     if mode == "status" { return io.write_line(git.update_status(repo, address)?); }
     if mode == "fetch-public" { return io.write_line(git.fetch_update_public(repo,address)?.status); }
+    if mode == "fetch-default" { return io.write_line(git.fetch_update(repo)?.status); }
     if mode == "update-public" { return io.write_line(git.update_public(repo,address)?); }
     if mode == "update" {
         match git.update(repo) {

@@ -408,6 +408,17 @@ pub(super) async fn smart_clone(text address) -> result<option<CloneTree>, text>
 // able to reread every setting after yielding to the HTTP client.
 #[cfg(target_os = "linux")]
 impl Repository {
+    // A default fetch may finish entirely on this worker for a local
+    // repository. Only a checked HTTP origin needs a network future.
+    pub(super) fn default_http(&self) -> option<text> {
+        self.original.as_ref()?;
+        if self.raw.get().is_some() { return none(); }
+        let head = self.head().ok()?;
+        if !head.is_branch() { return none(); }
+        rustv::rv__default_http(head.name().ok()?.into(), self.path().join("config"),
+            config_bytes, |url| super::public_http(&url))
+    }
+
     fn public_checkout(&self, &str address) -> option<(text, Oid, rustv::rv__LocalOrigin)> {
         self.original.as_ref()?;
         if self.raw.get().is_some() { return none(); }
@@ -451,7 +462,7 @@ impl Repository {
 // state. If another operation changed that state during either network
 // wait, stop before committing a plan based on the previous checkout.
 #[cfg(target_os = "linux")]
-pub(super) async fn smart_fetch(super::Repository handle, text address)
+pub(super) async fn smart_fetch(super::Repository handle, text address, bool pinned)
         -> result<option<super::FetchedUpdate>, text> {
     use super::{repository_lock, update_preflight};
     use rustv_std::worker;
@@ -520,7 +531,7 @@ pub(super) async fn smart_fetch(super::Repository handle, text address)
         } else { none() };
         let branch = repo.head().map_err(|e| e.to_string())?;
         repo.transaction().publish_transfer(fetch.p_plan, pack, validate)?;
-        super::after_fetch(handle.clone(), &repo, some(address), branch, state.0, state.1)
+        super::after_fetch(handle.clone(), &repo, pinned.then_some(address), branch, state.0, state.1)
             .map(|fetched| some(fetched)).map_err(|e| e.to_string())
     }))
 }
