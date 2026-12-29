@@ -1091,6 +1091,39 @@ fn test_git_workspace_refusals() -> result<unit> {
     })
 }
 
+// Start from a populated index. Each private origin advertises a
+// descendant that adds files both beside and inside a tracked folder.
+fn test_git_additive_update() -> result<unit> {
+    let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing source"); };
+    let some(parent) = fs.parent(root) else { return err("missing parent"); };
+    let template = fs.join(parent,"growing.git");
+    let tip = fs.read_text_bounded(fs.join(parent,"growing-tip"),41)?;
+    trials(|n| {
+        let tmp = fs.temporary()?;
+        let source = fs.join(tmp.path,"origin.git");
+        let dest = fs.join(tmp.path,"checkout");
+        let _ = fs.copy_tree(template,source,128,65536)?;
+        git.clone(path_text(source)?,dest)?;
+        let repo = git.open(dest)?;
+        let before = git.head(repo)?;
+        test.equal(list_len(before.entries),2);
+        fs.replace_text(fs.join(source,"refs/heads/main"),tip)?;
+        let pending = git.fetch_update(repo)?;
+        test.equal(pending.status,"behind");
+        test.equal(git.head_commit(dest),some(before.commit));
+        test.equal(git.apply_update(pending)?,"pulled");
+        let after = git.head(repo)?;
+        test.equal(after.commit+"\n",tip);
+        test.equal(list_len(after.entries),4);
+        let leaf = if draw(n,0)%2==0 { "extra" } else { "d/b" };
+        test.equal(fs.read_text_bounded(fs.join(dest,leaf),6)?,"hello\n");
+        test.equal(git.snapshot_text(dest,none(),leaf,6),some("hello\n"));
+        test.equal(git.update_status(repo,"")?,"ready");
+        test.expect(!fs.exists(fs.join(dest,".git/index.lock"))?,"retained checkout lock");
+        ok(())
+    })
+}
+
 // Fetch from a separate, entirely local repository. A file appearing
 // after the fetch must veto publication even when the plan is current.
 fn test_git_local_fast_forward() -> result<unit> {
@@ -1358,8 +1391,10 @@ fn test_read_object_ids_and_bounds() -> result<unit> {
         test.equal(git.snapshot_text(root,some("absent"),name,limit),none());
         test.equal(git.snapshot_text(root,some("HEAD^9"),name,limit),none());
         test.equal(git.snapshot_text(root,some("HEAD^{/^[[:upper:]]ixture}"),name,limit),expected);
-        // The end anchor keeps this expression in the provider grammar.
+        // The final anchor is supported directly by the bundled engine.
         test.equal(git.snapshot_text(root,some("HEAD^{/^Fixture|absent$}"),name,limit),expected);
+        // An anchor inside an alternative still needs the provider.
+        test.equal(git.snapshot_text(root,some("HEAD^{/^absent$|^Fixture}"),name,limit),expected);
         ok(())
     })?;
     let repo = git.open(root)?;

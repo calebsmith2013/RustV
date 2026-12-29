@@ -1149,10 +1149,10 @@ def git_fixture(root):
     (root / "HEAD").write_text("ref: refs/heads/main\n", encoding="ascii")
     (root / "config").write_text("[core]\n\tbare = true\n", encoding="ascii")
 
-    def store(kind, data):
+    def store(kind, data, repo=root):
         content = f"{kind} {len(data)}\0".encode("ascii") + data
         oid = hashlib.sha1(content, usedforsecurity=False).hexdigest()
-        folder = root / "objects" / oid[:2]
+        folder = repo / "objects" / oid[:2]
         folder.mkdir(parents=True, exist_ok=True)
         (folder / oid[2:]).write_bytes(zlib.compress(content))
         return bytes.fromhex(oid)
@@ -1161,9 +1161,9 @@ def git_fixture(root):
     child = store("tree", b"100644 a\0" + blob)
     tree = store("tree", b"40000 d\0" + child + b"100644 z\0" + blob)
     person = "Fixture <person@example.test> 1000000000 +0000"
-    def revision(oid, label, parent=""):
+    def revision(oid, label, parent="", repo=root):
         record = f"tree {oid.hex()}\n{parent}author {person}\ncommitter {person}\n\n{label}\n"
-        return store("commit", record.encode("ascii"))
+        return store("commit", record.encode("ascii"), repo)
 
     # An empty parent needs no index. A local fetch brings in the first
     # two files, so both a stale plan and a successful checkout are observable.
@@ -1178,6 +1178,15 @@ def git_fixture(root):
         '[branch "main"]\n\tremote = origin\n\tmerge = refs/heads/main\n', encoding="ascii")
     commit = revision(tree, "Fixture", f"parent {initial.hex()}\n")
     (root / "refs/heads/main").write_text(commit.hex() + "\n", encoding="ascii")
+
+    # Keep the extra objects out of the abbreviation and empty-index
+    # fixtures. A test advances its own copy only after the first clone.
+    growing = root.parent / "growing.git"
+    shutil.copytree(root, growing)
+    nested = store("tree", b"100644 a\0" + blob + b"100644 b\0" + blob, growing)
+    expanded = store("tree", b"40000 d\0" + nested + b"100644 extra\0" + blob + b"100644 z\0" + blob, growing)
+    tip = revision(expanded, "Added", f"parent {commit.hex()}\n", growing)
+    (root.parent / "growing-tip").write_bytes(tip.hex().encode("ascii") + b"\n")
 
     backup = root.parent / "mirror.git"
     shutil.copytree(root, backup)
