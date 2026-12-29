@@ -3,6 +3,7 @@ use rust native;
 //! A linked camera for two frozen frames. Keep the running app at its
 //! original size while the reviewer pans or drags the reveal handle.
 use crate::gtk::*;
+use crate::marks::{Overlay,Positions};
 use crate::surface::{Png,Surface,draw_handle,placement};
 use crate::widgets::{connect,event_id,send,widget};
 use std::{cell::RefCell,collections::HashMap};
@@ -14,8 +15,8 @@ struct Frames {
     Surface before,
     Surface after,
     option<(Surface,int)> difference,
-    option<Point> first,
-    option<Point> second,
+    Overlay first,
+    Overlay second,
     bool pins,
     text mode,
     f64 zoom,
@@ -79,8 +80,8 @@ impl Frames {
         let (w,h)=view;
         let (origin,span)=self.range(view);
         let separator=(origin+span*self.split).round();
-        let first=if self.pins { self.first } else { none() };
-        let second=if self.pins { self.second } else { none() };
+        let first=self.pins.then_some(&self.first);
+        let second=self.pins.then_some(&self.second);
         let full=(0.0,0.0,w,h);
         let left=self.position(false,view);
         let right=self.position(true,view);
@@ -90,7 +91,8 @@ impl Frames {
                 "after"=>self.after.draw_part(cr,full,right,second,true),
                 "changes"=>{
                     if let Some((image,_))=&self.difference {
-                        image.draw_part(cr,full,left,first.or(second),first.is_none());
+                        let earlier=self.first.target().is_some();
+                        image.draw_part(cr,full,left,if earlier { first } else { second },!earlier);
                     }
                 }
                 "wipe"=>{
@@ -166,7 +168,7 @@ pub unsafe fn area(&str id) -> Obj {
 }
 
 pub async fn rv_comparison(text id, Png before, Png after, (int,int) original, (int,int) current,
-    option<(int,int)> first, option<(int,int)> second) -> result<(),text> {
+    option<(int,int)> first, option<(int,int)> second, Positions prior, Positions current_marks) -> result<(),text> {
     let before=Surface::load(&before)?;
     let after=Surface::load(&after)?;
     for (image,expected) in [(&before,original),(&after,current)] {
@@ -175,7 +177,7 @@ pub async fn rv_comparison(text id, Png before, Png after, (int,int) original, (
     }
     let frames=Frames {
         before,after,difference:none(),pins:true,mode:"both".into(),zoom:1.0,center:(0.5,0.5),
-        first:first.map(|(x,y)|(x as f64,y as f64)),second:second.map(|(x,y)|(x as f64,y as f64)),
+        first:Overlay::new(first,prior),second:Overlay::new(second,current_marks),
         split:0.5,sliding:false,drag:none(),
     };
     PAIRS.with_borrow_mut(|m| m.insert(id.clone(),frames));
@@ -190,7 +192,7 @@ pub async fn rv_comparison_view(text id, text mode, int percent, bool pins, int 
             f.difference=some(f.before.differences(&f.after)?);
         }
         if f.zoom==1.0 || percent==100 {
-            f.center=f.first.map(|p|relative(&f.before,p)).or_else(||f.second.map(|p|relative(&f.after,p))).unwrap_or((0.5,0.5));
+            f.center=f.first.target().map(|p|relative(&f.before,p)).or_else(||f.second.target().map(|p|relative(&f.after,p))).unwrap_or((0.5,0.5));
         }
         f.sliding=false;
         f.drag=none();

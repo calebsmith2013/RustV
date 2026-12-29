@@ -61,6 +61,12 @@ fn test_review_references() -> result<unit> {
         moved[0].notes[0].pin=some(Pin(1,0));
         let after=context_scope("Codex","","Ask","Auto send","",[],moved,pictures,true);
         test.expect(before!=after,"moving a review pin changes the outgoing context");
+        let mut arrow=selected;
+        arrow[0].notes[0].marks=some([drawn_callout("arrow",1,0,0,0)]);
+        let marked=context_scope("Codex","","Ask","Auto send","",[],arrow,pictures,true);
+        test.expect(before!=marked,"a numbered arrow changes the outgoing context");
+        test.expect(text_contains(agent_prompt("Read arrow 1",arrow,"","",pictures)?,
+            "1. Arrow (1, 0) to (0, 0)"),"include coordinates with or without a screenshot");
     }
     let prompt = agent_prompt("Compare these backgrounds",selected,"","",true)?;
     test.expect(text_contains(prompt,"Earlier background.") && text_contains(prompt,"New background.")

@@ -141,7 +141,12 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
             && !NODES.with_borrow(|nodes|nodes.values().any(|n|n.widget==focus && n.kind=="source")) {
             return 0;
         }
-        if id=="submit" && !["note-text","request"].iter().any(|name|lookup(name).is_some_and(|node|node.widget==focus)) {
+        if id.starts_with("mark-") {
+            let tool=if id=="mark-toggle" { "photo" } else { "mark-tools" };
+            if !lookup(tool).is_some_and(|n|unsafe { gtk_widget_get_mapped(n.slot)!=0 }) { return 0; }
+        }
+        if id=="submit" && !lookup("request").is_some_and(|n|n.widget==focus)
+            && !lookup("composer").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.slot)!=0 }) {
             return 0;
         }
         if id=="viewport" && NODES.with_borrow(|nodes|nodes.values().any(|n|n.widget==focus && n.kind=="web")) {

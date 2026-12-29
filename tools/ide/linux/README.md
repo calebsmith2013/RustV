@@ -26,6 +26,9 @@ and forwards scaled keyboard and pointer input. It loads XTEST only for
 a desktop preview. [web.rv](web.rv) handles a per-run WebKitGTK view
 and its snapshot callback. [surface.rv](surface.rv) shares Cairo drawing,
 PNG conversion and screenshot coordinates between views.
+[marks.rv](marks.rv) renders pins, numbers, boxes and arrows onto the
+destination context only. Drag events use the inverse camera transform.
+Text drafts use a GtkSourceBuffer with undo history cleared on reset.
 [comparison.rv](comparison.rv) pans and zooms two captures together. Its
 divider stays inside the visible image. Pins and changed pixels are
 overlays and never enter the saved evidence.

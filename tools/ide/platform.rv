@@ -73,11 +73,13 @@ host fn job_write(int id, text data, bool close) -> result<unit>;
 host fn job_event(int id) -> (text,text);
 host fn stop_job(int id);
 host fn snapshot(text id) -> result<bytes>;
-host fn photo_pin(text id, option<(int,int)> pin);
+host fn photo_overlay(text id, option<(int,int)> pin, list<(text,int,int,int,int)> marks, text tool, bool hidden);
+host fn photo_center(text id, int x, int y);
 host fn photo_zoom(text id, int percent);
-host fn picture(text id, bytes png, option<(int,int)> pin) -> result<unit>;
+host fn picture(text id, bytes png, option<(int,int)> pin, list<(text,int,int,int,int)> marks) -> result<unit>;
 host fn comparison(text id, bytes before, bytes after, (int,int) original, (int,int) current,
-    option<(int,int)> first, option<(int,int)> second) -> result<unit>;
+    option<(int,int)> first, option<(int,int)> second,
+    list<(text,int,int,int,int)> prior_marks, list<(text,int,int,int,int)> current_marks) -> result<unit>;
 host fn comparison_view(text id, text mode, int percent, bool pins, int shift) -> result<int>;
 host fn navigate_web(text id, text action);
 host fn web_status(text id) -> (text,bool,bool);

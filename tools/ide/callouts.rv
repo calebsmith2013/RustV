@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Review overlays use original image pixels. Number by list position so
+// a saved reference to box 2 still means box 2 on a different display.
+use std json;
+use std text;
+
+const CALLOUT_LIMIT=8;
+json struct Callout(text shape, int x, int y, int end_x, int end_y);
+
+fn check_callouts(list<Callout> marks, int width, int height) -> result<unit> {
+    if list_len(marks)>CALLOUT_LIMIT { return err(f"A screenshot can have up to {CALLOUT_LIMIT} numbered marks."); }
+    for item in marks {
+        if item.x>=width || item.y>=height || item.end_x>=width || item.end_y>=height {
+            return err("The mark extends outside the captured image.");
+        }
+        if item.shape=="box" {
+            if item.x>=item.end_x || item.y>=item.end_y { return err("Drag across an area to draw a box."); }
+        } else if item.shape=="arrow" {
+            if item.x==item.end_x && item.y==item.end_y { return err("Drag toward the target to draw an arrow."); }
+        } else { return err("Unknown screenshot mark."); }
+    }
+    ok(())
+}
+
+fn drawn_callout(text shape, int x, int y, int u, int v) -> Callout {
+    if shape!="box" { return Callout(shape,x,y,u,v); }
+    Callout(shape,if x<u { x } else { u },if y<v { y } else { v },
+        if x>u { x } else { u },if y>v { y } else { v })
+}
+
+fn note_marks(ReviewNote note) -> list<Callout> {
+    option_unwrap_or(note.marks,[])
+}
+
+fn mark_summary(list<Callout> marks) -> text {
+    let count=list_len(marks);
+    if count==0 { "" } else if count==1 { "1 mark" } else { f"{count} marks" }
+}
+
+fn describe_mark(Callout item) -> text {
+    let shape=if item.shape=="box" { "Box" } else { "Arrow" };
+    shape+f" ({item.x}, {item.y}) to ({item.end_x}, {item.end_y})"
+}
+
+fn mark_locations(list<Callout> marks) -> text {
+    if list_len(marks)==0 { return ""; }
+    let mut lines="\nMarks in original pixels from the top left. Arrows point to the second coordinate.";
+    for i,item in marks { text_append(lines,f"\n{i+1}. "+describe_mark(item)); }
+    lines
+}
+
+// Keep the non-native policy separate from the Cairo drawing adapter.
+// Scale each endpoint only for thumbnails, after verifying dimensions.
+fn mark_positions(list<Callout> marks) -> list<(text,int,int,int,int)> {
+    [for m in marks { (m.shape,m.x,m.y,m.end_x,m.end_y) }]
+}
+
+fn reduced_marks(ReviewNote note, int width, int height) -> list<(text,int,int,int,int)> {
+    [for m in note_marks(note) { (m.shape,m.x*width/note.width,m.y*height/note.height,
+        m.end_x*width/note.width,m.end_y*height/note.height) }]
+}
+
+struct Annotations(option<Pin> pin, list<Callout> marks);
+struct MarkHistory(text tool, bool hidden, list<Annotations> undo, list<Annotations> redo);
+
+fn no_marks() -> MarkHistory { MarkHistory("pin",false,[],[]) }
+
+fn annotations(Capture shot) -> Annotations { Annotations(shot.pin,shot.marks) }
+
+fn mark_change(mut MarkHistory history, Capture previous) -> MarkHistory {
+    push(history.undo,annotations(previous));
+    if list_len(history.undo)>64 { list_remove(history.undo,0); }
+    history.redo=[];
+    history.hidden=false;
+    history
+}
+
+fn step_mark(mut MarkHistory history, mut Capture shot, bool redo) -> (MarkHistory,Capture) {
+    let mut stack=if redo { history.redo } else { history.undo };
+    let some(next)=list_pop(stack) else { return (history,shot); };
+    if redo { history.redo=stack; push(history.undo,annotations(shot)); }
+    else { history.undo=stack; push(history.redo,annotations(shot)); }
+    shot.pin=next.pin;
+    shot.marks=next.marks;
+    history.hidden=false;
+    (history,shot)
+}
+
+// Choose the closest of Fit, 1.5x and 2x that still shows the whole
+// mark and its badge. Cross-multiply against Fit to avoid rounding the
+// scale for a tall screenshot or a smaller window.
+fn mark_zoom(Callout item, int width, int height, int pane_width, int pane_height) -> int {
+    if width==0 || height==0 || width>8192 || height>8192 || pane_width<40 || pane_height<40 ||
+        pane_width>65536 || pane_height>65536 || is_err(check_callouts([item],width,height)) { return 0; }
+    let dx=if item.end_x>=item.x { item.end_x-item.x } else { item.x-item.end_x };
+    let dy=if item.end_y>=item.y { item.end_y-item.y } else { item.y-item.end_y };
+    let narrow=pane_width*height<pane_height*width;
+    let (view,original)=if narrow { (pane_width,width) } else { (pane_height,height) };
+    for (index,percent) in [(2,200),(1,150)] {
+        if (dx+1)*view*percent<=(pane_width-32)*original*100 &&
+            (dy+1)*view*percent<=(pane_height-32)*original*100 { return index; }
+    }
+    0
+}
+
+// Link ordinary numbered lines without storing hidden anchors in the
+// user's text. Repeating a number visits its line instead of rewriting it.
+fn mark_line(text body, int number) -> (int,text) {
+    let prefix=int_text(number)+".";
+    let mut at=0;
+    for line in text.iter_split(body,"\n") {
+        at+=text.char_count(line);
+        let clean=text.trim(line);
+        if clean==prefix || text.starts_with(clean,prefix+" ") || text.starts_with(clean,prefix+"\t") {
+            return (at,"");
+        }
+        at+=1;
+    }
+    let separator=if body=="" || text.ends_with(body,"\n") { "" } else { "\n" };
+    (text.char_count(body),separator+prefix+" ")
+}

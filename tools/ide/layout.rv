@@ -12,7 +12,7 @@ fn shows_code(Workspace w) -> bool { w.page=="code" || w.page=="split" }
 fn shows_preview(Workspace w) -> bool { w.page=="preview" || w.page=="split" }
 
 fn show_explorer(Workspace w) -> bool {
-    if w.page=="welcome" && w.project.target=="" { return false; }
+    if w.page=="still" || w.page=="welcome" && w.project.target=="" { return false; }
     if !w.explorer { return false; }
     if w.page=="split" && w.layout.span!=0 && w.layout.span<1010 && !w.layout.split_tools { return false; }
     let minimum = if w.page=="split" { 1340 } else { 1130 };
@@ -53,7 +53,7 @@ fn mode_actions(Workspace w) {
     let room = w.layout.center;
     let source = visible && language(w.file)=="rustv";
     let wide = room==0 || room>=620;
-    show("modes",w.page!="welcome" || w.project.target!="");
+    show("modes",w.page!="still" && (w.page!="welcome" || w.project.target!=""));
     show("return-code",w.file!="");
     if w.page=="welcome" && room>1 { resize_start(room,w.layout.height); }
     show("format",source && wide);
@@ -98,6 +98,7 @@ fn responsive(mut Workspace w) -> Workspace {
         w.layout.height = tall;
         class("app","compact-window",compact);
         class("app","short-window",tall<725);
+        size("note-text",-1i32,if tall<640 { 108i32 } else if tall>=820 { 190i32 } else { 138i32 });
         if w.page=="split" { w.layout.balance = true; }
         if w.drawer!="" && (height("drawer")<94 || height("drawer")*2>height("middle")) {
             fit_drawer();

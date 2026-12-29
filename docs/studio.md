@@ -1,6 +1,6 @@
 # RustV Studio
 
-Open a RustV project, try the real app, and press **F8** when you see something you want to change. Studio captures the app before you begin typing. The note, screenshot and optional pin stay together under the run that produced them.
+Open a RustV project, try the real app, and press **F8** when you see something you want to change. Studio captures the app before you begin typing. The note, screenshot and any marks stay together under the run that produced them.
 
 Studio is part of the **0.1.0-dev** Linux developer kit and Linux release packaging. For the 0.0.9 downloads, follow the [command-line guide](toolchain.md).
 
@@ -90,15 +90,24 @@ The Web view restricts top-level navigation to the app’s origin. Web pages can
 
 In **Review**, pick a run and filter by **All**, **Open** or **Resolved**. Click a thumbnail to inspect a screenshot. Scroll to zoom toward the pin, drag to pan and press **Ctrl+0** to fit. The source link on a note opens the recorded editor line. Studio warns when the source may have changed. Your app can keep running while you inspect another run.
 
-Press **F8** in Preview to freeze the visible app before typing. Click the image to place or move a pin. **Ctrl+Enter** saves. **Save and attach to Assistant** also prepares that note for your next message. For web apps the PNG contains the visible web viewport, excluding the gutters and browser controls.
+Press **F8** in Preview to freeze the visible app before typing. For web apps the PNG contains the visible web viewport, excluding the gutters and browser controls.
+
+### Point out several issues on one screen
+
+![A numbered box around two dates and an arrow pointing to a checkbox on a captured form](assets/rustv-studio-marks.png)
+
+1. Click once with **Pin** (**Alt+1**) to place or move a single point. For several issues, choose **Box** (**Alt+2**) and drag across an area, or **Arrow** (**Alt+3**) and drag toward a target. Each screenshot can hold up to eight numbered marks and one pin.
+2. Click a number beside **Describe** to start a line in the note or return to that line. The same number under the screenshot zooms to the mark. Scroll to zoom, use **Shift+drag** to pan while drawing and **Ctrl+0** to fit.
+3. Use **Alt+Backspace** and **Alt+Shift+Backspace** to undo and redo marks. **Ctrl+Z** and **Ctrl+Shift+Z** edit the text independently. Hiding marks with **Alt+0** keeps them in the note.
+4. **Ctrl+Enter** saves. **Save and attach to Assistant** also prepares the note for your next message. Preview the request to see each mark’s number and coordinates. These details stay in the text even with **Images** off. With **Images** on, the assistant receives the original PNG alongside the text.
 
 **Copy** copies Markdown with relative screenshot links. **Ask Assistant** prepares a request for that run’s open notes. Use **+** on a card for just that note. **All runs** (**Ctrl+Shift+R**) searches earlier notes by text, file, date or run number. Try `#3` or a phrase from the note. Select open notes across runs to attach them together. You can inspect the outgoing request before sending.
 
 ### Compare two screenshots
 
-**Retest** captures the app before opening a comparison. This preserves a responsive web layout at its current width. For a fleeting moment in a game, capture with **F8** first, then choose **Compare with an earlier note** or press **Ctrl+Shift+R**. Select the earlier note. The text, pin and frame in your draft stay together, even if the app exits. For a live comparison, use the play icon beside **Retest**. Sharing space with an earlier screenshot can change the live app’s layout.
+**Retest** captures the app before opening a comparison. This preserves a responsive web layout at its current width. For a fleeting moment in a game, capture with **F8** first, then choose **Compare with an earlier note** or press **Ctrl+Shift+R**. Select the earlier note. The text, marks and frame in your draft stay together, even if the app exits. For a live comparison, use the play icon beside **Retest**. Sharing space with an earlier screenshot can change the live app’s layout.
 
-- Press **Ctrl+1** or **Ctrl+2** to inspect either frame and **Ctrl+3** to see both. Scroll to zoom, drag to pan both images and press **Ctrl+P** to hide or show pins. **Ctrl+0** resets the view.
+- Press **Ctrl+1** or **Ctrl+2** to inspect either frame and **Ctrl+3** to see both. Scroll to zoom, drag to pan both images and press **Ctrl+P** to hide or show pins and numbered marks. **Ctrl+0** resets the view.
 - For matching dimensions, **Wipe** (**Ctrl+4**) lets you drag the divider or move it with **Alt+Left** and **Alt+Right**. **Changes** (**Ctrl+5**) highlights differing pixels in orange. Animation, time and input can change pixels independently of an edit.
 - **Follow up** links the new screenshot to the earlier note and leaves its status alone. **Verify fix** prepares a draft with **Resolve earlier note on save** checked. You can add details or clear the check. **Save & resolve** records the new screenshot and marks both notes resolved. Use **Reopen** if the issue returns.
 - Click a saved link to compare the original frames without running the app again. If both notes are open, **Attach both** adds them to Assistant. It keeps your **Images** choice. Attaching one note never adds the other automatically.
@@ -116,13 +125,13 @@ run-1/
     screen.png
 ```
 
-The run records its command, target and a bounded snapshot of source hashes. The note includes the capture time, elapsed time, screenshot dimensions, editor location, resolution state and optional pin measured from the top left. Studio verifies the PNG digest when reopening or attaching the image. If capture fails, Studio leaves the note unsaved. The pin and comparison pane are overlays. They do not alter the saved PNG.
+The run records its command, target and a bounded snapshot of source hashes. The note includes the capture time, elapsed time, screenshot dimensions, editor location, resolution state and optional marks in pixels from the top left. Studio verifies the PNG digest when reopening or attaching the image. If capture fails, Studio leaves the note unsaved. Studio draws pins, boxes and arrows over the image when you view it. The saved PNG keeps its original pixels.
 
 Keep the directory private if it contains personal data. A Git exclusion does not remove previously tracked files. Check screenshots, output and source before sharing. Studio stores reviews locally. An assistant runs only after you send a request.
 
 ## Work with an assistant
 
-Open **Assistant** with **Ctrl+3**. Pick the provider, enter a model if needed, and choose the level of access. Studio remembers separate model names for each provider until you close the window. Press **Ctrl+Shift+P** and type a few words to search available commands, including assistant actions.
+Open **Assistant** with **Ctrl+3**. Use **Ctrl+Z** and **Ctrl+Shift+Z** while writing a message. Changing chats or submitting a message resets that field’s undo history. Pick the provider, enter a model if needed, and choose the level of access. Studio remembers separate model names for each provider until you close the window. Press **Ctrl+Shift+P** and type a few words to search available commands, including assistant actions.
 
 Choose **Effort** under the mode controls to adjust how the model responds. **Default** keeps the provider settings. Codex and Claude can request low, medium, high or extra high effort. Available levels depend on the model. In Ollama, **Quick** requests a direct answer using `think=false`. Return to Default if the installed model or CLI rejects a setting. Each provider keeps its own choice in this window. Changing effort requires fresh approval.
 
@@ -168,7 +177,7 @@ File references use the latest open buffer, including unsaved changes. Selected 
 
 ### Review and follow a request
 
-Use the preview icon beside Send to inspect the outgoing text. Select a row under **Included** to jump to that exact section, even if names or note numbers repeat. Click a verified thumbnail to inspect the original with its pin. **Esc** returns to the text. **Ctrl+F** searches it. The request is checked again before sending.
+Use the preview icon beside Send to inspect the outgoing text. Select a row under **Included** to jump to that exact section, even if names or note numbers repeat. Click a verified thumbnail to inspect the original. Use **Marks** to show or hide annotations. **Esc** returns to the text. **Ctrl+F** searches it. The request is checked again before sending.
 
 After the first send, choose **Since last send** or press **Ctrl+2** in the preview. Select a changed file, review, setting, message or chat history. Switch between **Diff**, **Last sent** and **Current** with **Ctrl+3**, **Ctrl+4** and **Ctrl+5**. **All request text** includes the surrounding instructions. **Show in request** selects the current attachment. **Ctrl+1** returns to the outgoing request. Studio keeps the comparison local.
 
@@ -232,6 +241,8 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Switch tabs, previous tab | Ctrl+Tab, Ctrl+Shift+Tab |
 | Check, test, build | Ctrl+Shift+B, Ctrl+Shift+T, Ctrl+B |
 | Run, stop app, capture visible preview | F5, Shift+F5, F8 |
+| Pin, draw a box, draw an arrow | Alt+1, Alt+2, Alt+3 |
+| Hide or show marks, undo a mark | Alt+0, Alt+Backspace |
 | Code, Preview, split, Assistant | Ctrl+1, Ctrl+2, Ctrl+Alt+2, Ctrl+3 |
 | Toggle review panel, explorer, output | Ctrl+J, Ctrl+backslash, Ctrl+grave |
 | Attach selection, add context, prepare edit | Ctrl+L, Ctrl+Shift+A, Ctrl+I |

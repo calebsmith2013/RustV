@@ -155,8 +155,14 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
             next_controls(s.chat.job!=0,s.chat.mode=="Ask",is_some(s.chat.queued));
             if visible("draft-alert") { followup_notice(""); }
         }
-        if data=="note-text" { note_ready(s.chat.job!=0); }
+        if data=="note-text" && is_some(s.book.draft) {
+            note_ready(s.chat.job!=0);
+            link_state(list_len(visible_marks(s.book).marks));
+        }
         return ok(s);
+    }
+    if s.editor.page=="still" && (text.starts_with(action,"mark-") || list_contains(["add-mark","pin","clear-pin"],action)) {
+        return mark_action(s,action,data);
     }
     if s.editor.page=="still" && list_contains(["photo-in","photo-out","photo-fit","font-up","font-down","font-default"],action) {
         s.book=zoom_photo(s.book,action);

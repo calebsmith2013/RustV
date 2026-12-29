@@ -344,7 +344,7 @@ fn context_events(mut Studio s, int now) -> Studio {
                 match result {
                     ok(checked) {
                         let note=check.1;
-                        match picture("picker-photo",checked.png,marker(note.pin)) {
+                        match picture("picker-photo",checked.png,marker(note.pin),mark_positions(note_marks(note))) {
                             ok(_) {
                                 set_value("picker-pages","picker-note");
                                 set_value("picker-meta",f"Verified   ·   {note.width} × {note.height}");

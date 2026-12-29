@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Draft tools operate on capture metadata. A saved screenshot can be
+// inspected using the same controls, but never changes the stored record.
+use std text;
+
+struct PhotoTools(MarkHistory history, Annotations saved, (int,int) dimensions, int selected);
+
+fn empty_photo() -> box<PhotoTools> { box(PhotoTools(no_marks(),Annotations(none(),[]),(0,0),0)) }
+
+fn drawing_controls() {
+    row("photo-bar","mark-tools",5);
+    row("mark-tools","mark-options",1,"mark-options");
+    button("mark-options","mark-pin","Pin","compact option","","Click to place or move a single pin   Alt+1");
+    button("mark-options","mark-box","Box","compact option","","Drag a numbered rectangle   Alt+2");
+    button("mark-options","mark-arrow","Arrow","compact option","","Drag from the number to the target   Alt+3");
+    button("mark-tools","mark-undo","","icon quiet","edit-undo","Undo a screenshot mark   Alt+Backspace");
+    button("mark-tools","mark-redo","","icon quiet","edit-redo","Redo a screenshot mark   Alt+Shift+Backspace");
+    button("mark-tools","clear-pin","","icon quiet","edit-clear","Remove the pin and keep numbered marks");
+}
+
+fn mark_navigation() {
+    row("photo-footer","photo-marks",4);
+    for i in 1..CALLOUT_LIMIT+1 {
+        button("photo-marks",f"mark-focus:{i}",int_text(i),"mark-index");
+    }
+    button("photo-footer","mark-toggle","","icon quiet","view-reveal","Show or hide marks   Alt+0");
+}
+
+fn visible_marks(Notebook b) -> Annotations {
+    if let some(shot)=b.draft { return annotations(shot); }
+    unbox(b.tools).saved
+}
+
+fn has_mark(Notebook b) -> bool {
+    let a=visible_marks(b);
+    is_some(a.pin) || list_len(a.marks)>0
+}
+
+fn drawing_hint(Annotations a, MarkHistory h) -> text {
+    let count=list_len(a.marks);
+    if h.hidden { return "Marks hidden. They stay with the note. Press Alt+0 to show them."; }
+    if count==CALLOUT_LIMIT { return f"{count} marks. Undo a mark to draw another. Use the numbers in your note."; }
+    if h.tool=="arrow" { return f"Drag to draw arrow {count+1}. Shift+drag to pan."; }
+    if h.tool=="box" { return f"Drag around issue {count+1}. Shift+drag to pan."; }
+    if let some(p)=a.pin { return f"Pin at ({p.x}, {p.y}). Click to move it or drag to pan."; }
+    "Click to pin one point. Choose Box or Arrow to number several areas."
+}
+
+fn display_marks(Notebook b) {
+    let shape=visible_marks(b);
+    let history=unbox(b.tools).history;
+    let editing=is_some(b.draft);
+    let count=list_len(shape.marks);
+    let tool=if editing { history.tool } else { "" };
+    photo_overlay("photo",marker(shape.pin),mark_positions(shape.marks),tool,history.hidden);
+    show("mark-tools",editing);
+    show("mark-toggle",has_mark(b));
+    class("mark-toggle","active",history.hidden);
+    icon("mark-toggle",if history.hidden { "view-conceal-symbolic" } else { "view-reveal-symbolic" });
+    tip("mark-toggle",if history.hidden { "Show marks   Alt+0" } else { "Hide marks   Alt+0" });
+    show("photo-marks",count>0);
+    for i in 1..CALLOUT_LIMIT+1 {
+        let button=f"mark-focus:{i}";
+        show(button,i<=count);
+        class(button,"active",i==unbox(b.tools).selected);
+        if i<=count { tip(button,f"Zoom to {i}   ·   "+describe_mark(shape.marks[i-1])); }
+    }
+    if editing {
+        link_state(count);
+        show("clear-pin",is_some(shape.pin));
+        for name in ["pin","box","arrow"] {
+            class("mark-"+name,"active",tool==name && !history.hidden);
+        }
+        enable("mark-undo",list_len(history.undo)>0);
+        enable("mark-redo",list_len(history.redo)>0);
+        set_value("pin-label",drawing_hint(shape,history));
+        class("pin-label","warm-text",history.hidden || count==CALLOUT_LIMIT);
+        tip("photo","");
+        focus("note-text");
+    }
+}
+
+fn focus_mark(mut Notebook b, int number) -> Notebook {
+    let state=unbox(b.tools);
+    let a=visible_marks(b);
+    if number==0 || number>list_len(a.marks) { return b; }
+    let item=a.marks[number-1];
+    let (w,h)=if let some(shot)=b.draft { (shot.width,shot.height) } else { state.dimensions };
+    let zoom=mark_zoom(item,w,h,width("photo"),height("photo"));
+    b.zoom=if zoom==0 { zoom_view("photo",0,"photo-fit") } else { zoom_view("photo",zoom-1,"photo-in") };
+    if zoom>0 { photo_center("photo",(item.x+item.end_x)/2,(item.y+item.end_y)/2); }
+    b
+}
+
+fn mark_action(mut Studio s, text action, text data) -> result<Studio> {
+    if let some(raw)=text.strip_prefix(action,"mark-write:") { return describe_target(s,parse_int(raw)?); }
+    let mut state=unbox(s.book.tools);
+    let mut history=state.history;
+    let selected=state.selected;
+    state.selected=0;
+    if action=="mark-toggle" {
+        if !has_mark(s.book) { return ok(s); }
+        history.hidden=!history.hidden;
+    } else if let some(raw)=text.strip_prefix(action,"mark-focus:") {
+        let number=parse_int(raw)?;
+        if selected==number { s.book=zoom_photo(s.book,"photo-fit"); }
+        else {
+            s.book=focus_mark(s.book,number);
+            state.selected=number;
+        }
+        history.hidden=false;
+    } else {
+        let some(frame)=s.book.draft else { return ok(s); };
+        if list_contains(["mark-pin","mark-box","mark-arrow"],action) {
+            history.tool=text.drop_chars(action,5);
+            history.hidden=false;
+        } else if action=="mark-undo" || action=="mark-redo" {
+            let (next,updated)=step_mark(history,frame,action=="mark-redo");
+            s.book.draft=some(updated);
+            history=next;
+        } else {
+            let mut shot=frame;
+            let parts=text_split(data,",");
+            if action=="pin" && list_len(parts)==2 {
+                shot.pin=some(Pin(parse_int(parts[0])?,parse_int(parts[1])?));
+                check_pin(shot.pin,shot.width,shot.height)?;
+            } else if action=="clear-pin" { shot.pin=none(); }
+            else if action=="add-mark" && list_len(parts)==5 && parts[0]==history.tool {
+                let item=drawn_callout(parts[0],parse_int(parts[1])?,parse_int(parts[2])?,parse_int(parts[3])?,parse_int(parts[4])?);
+                push(shot.marks,item);
+                if let err(why)=check_callouts(shot.marks,shot.width,shot.height) {
+                    set_value("pin-label",why);
+                    class("pin-label","warm-text",true);
+                    focus("note-text");
+                    return ok(s);
+                }
+            } else { return ok(s); }
+            history=mark_change(history,frame);
+            s.book.draft=some(shot);
+        }
+    }
+    state.history=history;
+    s.book.tools=box(state);
+    display_marks(s.book);
+    ok(s)
+}
+
+fn mark_links() {
+    row("composer","note-links",4);
+    label("note-links","note-link-title","Describe","caption",true);
+    for i in 1..CALLOUT_LIMIT+1 {
+        button("note-links",f"mark-write:{i}",int_text(i),"mark-reference");
+    }
+}
+
+fn link_state(int count) {
+    show("note-links",count>0);
+    if count==0 { return; }
+    let body=value("note-text");
+    for i in 1..CALLOUT_LIMIT+1 {
+        let key=f"mark-write:{i}";
+        show(key,i<=count);
+        if i>count { continue; }
+        let (_,add)=mark_line(body,i);
+        class(key,"active",add=="");
+        tip(key,if add=="" { f"Go to note line {i}" } else { f"Add a line for mark {i}" });
+    }
+}
+
+fn describe_target(mut Studio s, int number) -> result<Studio> {
+    if is_none(s.book.draft) || number==0 || number>list_len(visible_marks(s.book).marks) { return ok(s); }
+    let body=value("note-text");
+    let (at,add)=mark_line(body,number);
+    if text.byte_len(body)+text.byte_len(add)>NOTE_LIMIT { return err("Shorten the review note first."); }
+    if add!="" { replace_range("note-text",at,at,add); }
+    let end=at+text.char_count(add);
+    select_range("note-text",end,end);
+    let mut state=unbox(s.book.tools);
+    state.history.hidden=false;
+    state.selected=number;
+    s.book.tools=box(state);
+    s.book=focus_mark(s.book,number);
+    display_marks(s.book);
+    status(f"Mark {number}   ·   Ctrl+0 to fit the screenshot");
+    ok(s)
+}

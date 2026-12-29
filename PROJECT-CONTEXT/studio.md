@@ -66,10 +66,17 @@ account or test mode in the shipped executable is required.
   `reviews.rv` publishes the note record and its PNG together. Run and
   note numbers are local to the project and run respectively. Rebuild
   `review.md` from the records. Never use a path supplied in a note to
-  open an image. Keep comparison pins out of the PNG. `gallery.rv` and
+  open an image. Keep annotations out of the PNG. `gallery.rv` and
   `archive.rv` limit thumbnail work to the visible page and search note
   metadata without decoding every PNG. A web capture must use the web
   widget itself so a phone-width capture never includes side gutters.
+- `callouts.rv` validates the optional `marks` field. `annotations.rv`
+  handles drawing tools, shot-local undo and numbered lines. Only
+  `linux/marks.rv` draws the overlay. Preserve `OriginalEvidence` encoding
+  for unmarked records so saved retest links survive the schema change.
+  Include coordinates in both text-only and image approvals. Run
+  `test_numbered_screenshot_marks` and the desktop suite. Reset composer
+  undo on programmatic draft changes so it cannot expose a different draft.
 - `retest.rv` takes a second frame before changing the layout or reuses
   the exact F8 draft. `linux/comparison.rv` shares one camera and compares
   decoded pixels for equal sizes. The optional `prior` and `proof` fields

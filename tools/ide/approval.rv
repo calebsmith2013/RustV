@@ -67,7 +67,9 @@ fn attached_card(ReviewNote note, int index, bool images) {
         tip(photo,"Open the verified screenshot   ·   Scroll to zoom");
         image_slot(photo,"attach-image:"+int_text(index),208i32,126i32);
         let pin=if let some(point)=note.pin { f"   ·   Pin {point.x}, {point.y}" } else { "" };
-        label(id,id+"-size",f"{note.width} × {note.height}"+pin,"caption",true);
+        let summary=mark_summary(note_marks(note));
+        let detail=if summary!="" { "   ·   "+summary } else { pin };
+        label(id,id+"-size",f"{note.width} × {note.height}"+detail,"caption",true);
     }
     widget(id,id+"-body","paragraph",brief(note.body,128),"small",false);
     tip(id,note_location(note)+"\n"+note.body);
@@ -208,7 +210,7 @@ fn next_attachment(mut Approval a) -> result<Approval> {
         let small=checked.tile;
         a.total+=small.original_size;
         if a.total>16777216 { return err(IMAGE_BUDGET); }
-        picture("attach-image:"+int_text(a.shown),small.png,small.pin)?;
+        picture("attach-image:"+int_text(a.shown),small.png,small.pin,small.marks)?;
         image_state("attach-image:"+int_text(a.shown));
         enable("share-image:"+int_text(a.shown),true);
         push(a.originals,checked.png);
@@ -306,6 +308,8 @@ fn request_viewer() {
     widget("request-viewer","request-photo","picture","","canvas",true);
     row("request-viewer","request-tools",5);
     label("request-tools","request-info","","caption",true);
+    widget("request-tools","request-photo-marks","check","Marks","small",false);
+    tip("request-photo-marks","Toggle the overlay. The request includes the original PNG and mark coordinates.");
     button("request-tools","request-photo-out","","icon quiet","zoom-out","Zoom out   Ctrl+minus");
     button("request-tools","request-photo-fit","Fit","quiet compact","","Fit screenshot   Ctrl+0");
     button("request-tools","request-photo-in","","icon quiet","zoom-in","Zoom in   Ctrl++");
@@ -325,22 +329,31 @@ fn inspect_attachment(mut Studio s, text action) -> Studio {
         if index>=list_len(a.originals) { return s; }
         let note=a.images[index];
         let pin=if let some(p)=note.pin { some((p.x,p.y)) } else { none() };
-        if let err(why)=picture("request-photo",a.originals[index],pin) {
+        if let err(why)=picture("request-photo",a.originals[index],pin,mark_positions(note_marks(note))) {
             set_value("request-progress",why);
             tip("request-progress",why);
             return s;
         }
         if visible("log-find:sheet") { close_sheet_find("request-body",false); }
         let title=f"Run #{note.run}   ·   Note {note.id}";
-        let info=note_location(note);
+        let info=note_caption(note);
         set_value("request-note",title);
         tip("request-note",note.body);
         set_value("request-info",info);
-        tip("request-info",info);
+        tip("request-info",note_location(note));
+        show("request-photo-marks",is_some(note.pin) || list_len(note_marks(note))>0);
+        set_value("request-photo-marks","1");
         set_value("request-pages","request-viewer");
         a.zoom=zoom_view("request-photo",0,"fit");
         a.current=action;
         focus("request-back");
+    } else if action=="request-photo-marks" {
+        if value("request-pages")!="request-viewer" { return s; }
+        let some(raw)=text.strip_prefix(a.current,"share-image:") else { return s; };
+        let ok(index)=parse_int(raw) else { return s; };
+        if index>=list_len(a.images) { return s; }
+        let note=a.images[index];
+        photo_overlay("request-photo",marker(note.pin),mark_positions(note_marks(note)),"",value(action)!="1");
     } else if text.starts_with(action,"request-photo-") {
         if value("request-pages")=="request-viewer" { a.zoom=zoom_view("request-photo",a.zoom,action); }
     } else {

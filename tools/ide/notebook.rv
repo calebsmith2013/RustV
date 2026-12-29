@@ -9,9 +9,9 @@ use std time;
 
 struct Notebook(option<Review> selected, option<Capture> draft, int shown, text back,
     text filter, int page, int zoom, list<Miniature> thumbnails, list<ReviewNote> pending,
-    option<task.Group<result<Miniature>>> worker, option<FollowUp> follow);
+    option<task.Group<result<Miniature>>> worker, option<FollowUp> follow, box<PhotoTools> tools);
 
-fn empty_book() -> Notebook { Notebook(none(),none(),0,"code","all",0,0,[],[],none(),none()) }
+fn empty_book() -> Notebook { Notebook(none(),none(),0,"code","all",0,0,[],[],none(),none(),empty_photo()) }
 
 fn book_id(Notebook book) -> int {
     if let some(review) = book.selected { return review.run.id; }
@@ -114,7 +114,7 @@ fn note_row(ReviewNote n, bool showing) {
 
 fn draw_miniature(Miniature small) {
     let key=int_text(small.note);
-    if let err(why)=picture("mini:"+key,small.png,small.pin) {
+    if let err(why)=picture("mini:"+key,small.png,small.pin,small.marks) {
         tip("photo:"+key,why);
         image_state("mini:"+key,"#failed");
         return;
@@ -175,7 +175,7 @@ fn empty_review(bool started, text filter) {
     let body=if !started { "Run the project, then press F8 in Preview to save a screenshot with your feedback." }
         else if filter=="open" { "Each note in this run has been resolved." }
         else if filter=="done" { "Resolve a note when you’ve verified the change." }
-        else { "Press F8 in Preview. Add a note and click the screenshot to mark the exact spot." };
+        else { "Press F8 in Preview. Pin one point or draw numbered boxes and arrows." };
     label("review-empty","empty-title",title,"title");
     widget("review-empty","empty-body","paragraph",body,"muted",false);
     if !started { button("review-empty","review-run","Run project    F5","primary","media-playback-start"); }
@@ -292,22 +292,17 @@ fn zoom_view(text image, mut int index, text action) -> int {
 
 fn zoom_photo(mut Notebook b, text action) -> Notebook {
     b.zoom=zoom_view("photo",b.zoom,action);
+    if is_some(b.draft) {
+        tip("photo","");
+        status("Screenshot captured   ·   Ctrl+Enter saves   ·   Esc cancels");
+    }
+    let mut state=unbox(b.tools);
+    if state.selected!=0 {
+        class("mark-focus:"+int_text(state.selected),"active",false);
+        state.selected=0;
+        b.tools=box(state);
+    }
     b
-}
-
-fn pin_draft(mut Studio s, option<Pin> pin) -> result<Studio> {
-    let some(frame) = s.book.draft else { return ok(s); };
-    let mut shot = frame;
-    check_pin(pin,shot.width,shot.height)?;
-    shot.pin = pin;
-    let location = if let some(p) = pin { some((p.x,p.y)) } else { none() };
-    photo_pin("photo",location);
-    show("clear-pin",is_some(pin));
-    set_value("pin-label",if let some(p) = pin { f"Pin at ({p.x}, {p.y})   ·   Click to move" }
-        else { "Click the screenshot to pin a location." });
-    s.book.draft = some(shot);
-    focus("note-text");
-    ok(s)
 }
 
 fn capture_note(mut Studio s) -> result<Studio> {
@@ -334,15 +329,18 @@ fn begin_note(mut Studio s, int id, Capture shot, option<FollowUp> follow) -> re
     let next_book = open_history(s.editor.project,id)?;
     let _ = cancel_thumbnails(s.book);
     if book_id(next_book)!=id { return err("The running app's review directory is missing."); }
-    picture("photo",shot.png,none())?;
+    picture("photo",shot.png,marker(shot.pin),mark_positions(shot.marks))?;
     s.book = next_book;
     s.book.follow=follow;
     s.book.draft = some(shot);
     s.book=zoom_photo(s.book,"photo-fit");
     s.book.back = s.editor.page;
     for control in ["top","arguments","railbar","left","dockbar","modes","footer"] { enable(control,false); }
+    for control in ["top","railbar","dockbar"] { show(control,false); }
     set_value("photo-number",f"Run #{id}");
-    set_value("photo-title","Captured   ·   "+shot.view);
+    set_value("photo-title","Frozen   ·   "+shot.view);
+    tip("photo-title",shot.view);
+    tip("photo-info",shot.captured);
     set_value("photo-info",f"{shot.width} × {shot.height}    ·    {note_elapsed(shot.elapsed_ms)}");
     set_value("shot-label","Screenshot attached   ·   "+note_elapsed(shot.elapsed_ms));
     show("back",false);
@@ -352,13 +350,16 @@ fn begin_note(mut Studio s, int id, Capture shot, option<FollowUp> follow) -> re
     s.editor = set_page(s.editor,"still");
     s.book=render_book(s.book);
     note_ready(s.chat.job!=0);
-    status("Screenshot captured. Ctrl+Enter saves the note.");
-    pin_draft(s,none())
+    status("Screenshot captured   ·   Ctrl+Enter saves   ·   Esc cancels");
+    display_marks(s.book);
+    ok(s)
 }
 
 fn close_draft(mut Studio s) -> Studio {
     s.book.draft = none();
     s.book.follow=none();
+    s.book.tools=empty_photo();
+    for control in ["top","railbar","dockbar"] { show(control,true); }
     for control in ["top","arguments","railbar","left","dockbar","modes","footer"] { enable(control,true); }
     setup_project(s.editor);
     activity(s);
@@ -403,17 +404,12 @@ fn draft_action(mut Studio s, text action, text data) -> result<Studio> {
         return ok(s);
     }
     if action=="cancel-note" || action=="escape" {
-        if value("note-text")!="" && is_none(prompt("Discard note","Discard this draft and its screenshot?","Discard",none())) {
+        if (value("note-text")!="" || has_mark(s.book)) && is_none(prompt("Discard note","Discard this draft and its screenshot?","Discard",none())) {
             return ok(s);
         }
         status("Draft discarded");
         return ok(close_draft(s));
     }
-    if action=="pin" {
-        let parts = text_split(data,",");
-        if list_len(parts)==2 { return pin_draft(s,some(Pin(parse_int(parts[0])?,parse_int(parts[1])?))); }
-    }
-    if action=="clear-pin" { return pin_draft(s,none()); }
     if action=="save-note" || action=="save-attach" || action=="submit" {
         let id = book_id(s.book);
         let shot = option_ok_or(s.book.draft,"No screenshot attached.")?;
@@ -461,15 +457,18 @@ fn show_note(Studio s, ReviewNote note, path store) -> result<Studio> {
 
 fn show_photo(mut Studio s, ReviewNote note, bytes png) -> result<Studio> {
     let pin = if let some(p) = note.pin { some((p.x,p.y)) } else { none() };
-    picture("photo",png,pin)?;
+    picture("photo",png,pin,mark_positions(note_marks(note)))?;
     s.book=zoom_photo(s.book,"photo-fit");
     if s.editor.page!="still" { s.book.back = s.editor.page; }
     s.book.shown = if book_id(s.book)==note.run { note.id } else { 0 };
-    show("clear-pin",false);
+    s.book.tools=box(PhotoTools(no_marks(),Annotations(note.pin,note_marks(note)),(note.width,note.height),0));
+    display_marks(s.book);
     show("back",true);
     set_value("photo-number",f"Run #{note.run}   /   Note {note.id}");
     set_value("photo-title",note.view);
-    set_value("photo-info",note_location(note));
+    tip("photo-title",note.view);
+    set_value("photo-info",note_caption(note));
+    tip("photo-info",note_location(note));
     s.editor = set_page(s.editor,"still");
     s.book=render_book(s.book);
     status(note.captured);
@@ -559,7 +558,7 @@ fn history_action(mut Studio s, text action) -> result<Studio> {
             if !s.runner.ready { return err("Run the app, then choose a note to compare with it."); }
             let png = read_screen(store_path(s.editor.project)?,note)?;
             let pin = if let some(p) = note.pin { some((p.x,p.y)) } else { none() };
-            picture("earlier",png,pin)?;
+            picture("earlier",png,pin,mark_positions(note_marks(note)))?;
             set_value("reference-title",f"Run #{id}   /   Note {note.id}");
             let short = text_replace(text.take_chars(note.body,140),"\n"," ");
             set_value("reference-note",short);

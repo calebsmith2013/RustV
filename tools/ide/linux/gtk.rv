@@ -50,6 +50,8 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub fn gdk_screen_get_default() -> Obj;
     pub fn gdk_display_get_default() -> Obj;
+    pub fn gdk_cursor_new_from_name(display: Obj, name: Str) -> Obj;
+    pub fn gdk_window_set_cursor(window: Obj, cursor: Obj);
     pub fn gdk_display_get_primary_monitor(display: Obj) -> Obj;
     pub fn gdk_display_get_monitor(display: Obj, index: i32) -> Obj;
     pub fn gdk_monitor_get_workarea(monitor: Obj, rect: *mut [i32;4]);
@@ -153,6 +155,8 @@ unsafe extern "C" {
     pub fn gtk_widget_set_visible(widget: Obj, visible: i32);
     pub fn gtk_widget_get_visible(widget: Obj) -> i32;
     pub fn gtk_widget_get_mapped(widget: Obj) -> i32;
+    pub fn gtk_widget_get_has_window(widget: Obj) -> i32;
+    pub fn gtk_widget_get_window(widget: Obj) -> Obj;
     pub fn gtk_widget_is_ancestor(widget: Obj, ancestor: Obj) -> i32;
     pub fn gtk_widget_grab_focus(widget: Obj);
     pub fn gtk_widget_set_can_focus(widget: Obj, yes: i32);
@@ -238,7 +242,6 @@ unsafe extern "C" {
     pub fn gtk_list_box_get_row_at_index(list: Obj, index: i32) -> Obj;
     pub fn gtk_list_box_select_row(list: Obj, row: Obj);
     pub fn gtk_list_box_row_get_index(row: Obj) -> i32;
-    pub fn gtk_text_view_new() -> Obj;
     pub fn gtk_text_view_new_with_buffer(buffer: Obj) -> Obj;
     pub fn gtk_text_view_window_to_buffer_coords(view: Obj, area: i32, x: i32, y: i32, bx: *mut i32, by: *mut i32);
     pub fn gtk_text_view_get_iter_at_location(view: Obj, pos: *mut Iter, x: i32, y: i32) -> i32;

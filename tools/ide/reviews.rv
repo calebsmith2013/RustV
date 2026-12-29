@@ -21,12 +21,18 @@ json struct Pin(int x, int y);
 json struct ReviewLink(int run, int id, text digest, bool fixed);
 json struct ReviewNote(int run, int id, text captured, int elapsed_ms, text view,
     text file, int line, text body, int width, int height, option<Pin> pin,
+    text screenshot, text sha256, bool resolved, option<ReviewLink> prior, option<ReviewLink> proof,
+    option<list<Callout>> marks);
+// Preserve the exact original encoding of unmarked evidence, including
+// the nullable link fields used by older pairs.
+json struct OriginalEvidence(int run, int id, text captured, int elapsed_ms, text view,
+    text file, int line, text body, int width, int height, option<Pin> pin,
     text screenshot, text sha256, bool resolved, option<ReviewLink> prior, option<ReviewLink> proof);
 struct FollowUp(ReviewNote prior, bool fixed);
 struct Recorded(ReviewNote note, text warning);
 struct Review(Run run, list<ReviewNote> notes);
 struct Capture(text captured, int elapsed_ms, text view, text file, int line,
-               bytes png, int width, int height, option<Pin> pin);
+               bytes png, int width, int height, option<Pin> pin, list<Callout> marks);
 
 // Keep private project state out of source selection and Git, including
 // for projects that predate the .rustv exclusion in the starter templates.
@@ -75,9 +81,11 @@ fn quoted_block(text value) -> text {
     "    "+text_replace(text_replace(value,"\r",""),"\n","\n    ")+"\n"
 }
 
-fn note_location(ReviewNote note) -> text {
+fn note_caption(ReviewNote note) -> text {
     let mut location = f"{note.width} × {note.height}";
     if let some(pin) = note.pin { text_append(location,f" · pin ({pin.x}, {pin.y})"); }
+    let summary=mark_summary(note_marks(note));
+    if summary!="" { text_append(location," · "+summary); }
     if note.file != "" { text_append(location,f" · editor {note.file} line {note.line}"); }
     if let some(previous)=note.prior {
         let kind=if previous.fixed { "verification of" } else { "follow-up to" };
@@ -87,10 +95,14 @@ fn note_location(ReviewNote note) -> text {
     location
 }
 
+fn note_location(ReviewNote note) -> text {
+    note_caption(note)+mark_locations(note_marks(note))
+}
+
 fn review_heading(Run run) -> text {
     let mut out = "# "+run_title(run.id)+"\n\n";
     text_append(out,quoted_block(run.project+" · "+run.target+" · "+run.started+"\n"+run.command));
-    text_append(out,"\nEach pin is measured in pixels from the top left of its screenshot.\n");
+    text_append(out,"\nPins and numbered marks use pixels from the top left. The PNG is the original capture.\n");
     out
 }
 
@@ -148,7 +160,7 @@ fn capture_frame(bytes data, text stamp, int elapsed, text view,
                  text file, int line) -> result<Capture> {
     if buf.len(data) > SCREEN_LIMIT { return err("The screenshot exceeds 32 MiB."); }
     let image = raster.decode_as(data,"png")?;
-    ok(Capture(stamp,elapsed,view,file,line,data,image_width(image),image_height(image),none()))
+    ok(Capture(stamp,elapsed,view,file,line,data,image_width(image),image_height(image),none(),[]))
 }
 
 fn read_note(path folder, int run, int id) -> result<ReviewNote> {
@@ -159,6 +171,7 @@ fn read_note(path folder, int run, int id) -> result<ReviewNote> {
         return err(f"Invalid review record for run {run}, note {id}.");
     }
     check_pin(note.pin,note.width,note.height)?;
+    check_callouts(note_marks(note),note.width,note.height)?;
     ok(note)
 }
 
@@ -192,7 +205,12 @@ fn evidence_link(mut ReviewNote note, bool fixed) -> result<ReviewLink> {
     note.resolved=false;
     note.prior=none();
     note.proof=none();
-    let digest=encoding.sha256(encoding.bytes(json.encode_record(note)?));
+    let data=if list_len(note_marks(note))==0 {
+        json.encode_record(OriginalEvidence(note.run,note.id,note.captured,note.elapsed_ms,note.view,
+            note.file,note.line,note.body,note.width,note.height,note.pin,note.screenshot,note.sha256,
+            false,none(),none()))?
+    } else { json.encode_record(note)? };
+    let digest=encoding.sha256(encoding.bytes(data));
     ok(ReviewLink(note.run,note.id,digest,fixed))
 }
 
@@ -215,6 +233,7 @@ fn record_note(path store, int run, Capture shot, text message, option<FollowUp>
         return err(f"Enter a review of 1 to {NOTE_LIMIT} UTF-8 bytes.");
     }
     check_pin(shot.pin,shot.width,shot.height)?;
+    check_callouts(shot.marks,shot.width,shot.height)?;
     let folder=run_dir(store,run)?;
     let other=if let some(link)=follow { link.prior.run } else { run };
     let first=if run<other { run } else { other };
@@ -238,7 +257,8 @@ fn record_note(path store, int run, Capture shot, text message, option<FollowUp>
     let review=load_review(store,run)?;
     let id = next_id([for n in review.notes { n.id }],0)?;
     let note = ReviewNote(run,id,shot.captured,shot.elapsed_ms,shot.view,shot.file,
-        shot.line,body,shot.width,shot.height,shot.pin,note_image(id),encoding.sha256(shot.png),is_some(resolve),origin,none());
+        shot.line,body,shot.width,shot.height,shot.pin,note_image(id),encoding.sha256(shot.png),is_some(resolve),origin,none(),
+        if list_len(shot.marks)>0 { some(shot.marks) } else { none() });
     let mut update=none::<(path,text)>();
     if let some(prior)=resolve {
         let mut resolved=prior;

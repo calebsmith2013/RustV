@@ -7,7 +7,9 @@ verification, guarded edits, restoration, stale merge choices and project
 rename. Project replacement covers filtered search, keyboard navigation,
 literal edits, attaching a diff, concurrent updates, grouped undo and
 redo on both sides of a save. Large edits exercise early Enter, paging,
-the match limit, tab groups and background buffer lifetimes. It checks
+the match limit, tab groups and background buffer lifetimes. The review
+tests cover numbered marks, note lines, undo, inspection, retests, the
+verified PNG and coordinates in the outgoing text. Studio also checks
 inline attachments, changing the next draft during a reply, the last sent request, filtering across groups, oversized sources,
 cross-run screenshot previews and resetting attachment choices. It compares
 the outgoing prompt with the last send, checks a changed file against a

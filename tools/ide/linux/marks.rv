@@ -1,0 +1,185 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Draw on the destination context only. Coordinates belong to the
+//! original image. Strokes, numbers and arrowheads use display pixels.
+use crate::gtk::*;
+use crate::surface::{cairo_save,cairo_restore,cairo_scale,cairo_set_source_rgb,cairo_fill,cairo_arc,cairo_rectangle};
+use rustv_std::RvList;
+
+type Color=(f64,f64,f64);
+type Point=(f64,f64);
+pub type Positions=RvList<(text,int,int,int,int)>;
+
+#[link(name="libcairo.so.2",kind="dylib",modifiers="+verbatim")]
+unsafe extern "C" {
+    fn cairo_set_line_width(cr: Obj, width: f64);
+    fn cairo_set_line_cap(cr: Obj, cap: i32);
+    fn cairo_set_line_join(cr: Obj, join: i32);
+    fn cairo_move_to(cr: Obj, x: f64, y: f64);
+    fn cairo_line_to(cr: Obj, x: f64, y: f64);
+    fn cairo_stroke(cr: Obj);
+    fn cairo_select_font_face(cr: Obj, family: Str, slant: i32, weight: i32);
+    fn cairo_set_font_size(cr: Obj, size: f64);
+    fn cairo_text_extents(cr: Obj, text: Str, extent: *mut [f64;6]);
+    fn cairo_show_text(cr: Obj, value: Str);
+}
+
+const DARK:Color=(0.06,0.08,0.12);
+const WARM:Color=(1.0,0.62,0.40);
+const MINT:Color=(0.38,0.90,0.76);
+
+#[derive(Clone,Copy)]
+struct Stroke {
+    bool arrow,
+    Point start,
+    Point end,
+}
+
+impl Stroke {
+    fn anchor(&self) -> Point {
+        if self.arrow { self.start }
+        else { (self.start.0.min(self.end.0),self.start.1.min(self.end.1)) }
+    }
+
+    fn target(&self) -> Point {
+        if self.arrow { self.end }
+        else { ((self.start.0+self.end.0)/2.0,(self.start.1+self.end.1)/2.0) }
+    }
+
+    unsafe fn line(&self, Obj cr, f64 scale, f64 ratio, Color ink) {
+        let (x,y)=pixel(self.start,scale);
+        let (u,v)=pixel(self.end,scale);
+        unsafe {
+            for (width,color) in [(5.0,DARK),(2.5,ink)] {
+                cairo_set_source_rgb(cr,color.0,color.1,color.2);
+                cairo_set_line_width(cr,width*ratio);
+                if self.arrow {
+                    let length=(u-x).hypot(v-y).max(0.001);
+                    let size=(14.0*ratio).min(length*0.55);
+                    let dx=(u-x)/length*size;
+                    let dy=(v-y)/length*size;
+                    cairo_move_to(cr,x,y);
+                    cairo_line_to(cr,u,v);
+                    cairo_move_to(cr,u-dx+dy*0.55,v-dy-dx*0.55);
+                    cairo_line_to(cr,u,v);
+                    cairo_line_to(cr,u-dx-dy*0.55,v-dy+dx*0.55);
+                } else {
+                    cairo_rectangle(cr,x.min(u),y.min(v),(u-x).abs().max(1.0),(v-y).abs().max(1.0));
+                }
+                cairo_stroke(cr);
+            }
+        }
+    }
+}
+
+fn pixel(Point point, f64 scale) -> Point { ((point.0+0.5)*scale,(point.1+0.5)*scale) }
+
+unsafe fn disc(Obj cr, Point p, f64 radius, Color color) {
+    unsafe {
+        cairo_set_source_rgb(cr,color.0,color.1,color.2);
+        cairo_arc(cr,p.0,p.1,radius,0.0,std::f64::consts::TAU);
+        cairo_fill(cr);
+    }
+}
+
+unsafe fn badge(Obj cr, Point center, usize number, Color color) {
+    let label=c(&number.to_string());
+    let mut bounds=[0.0;6];
+    unsafe {
+        disc(cr,center,12.0,DARK);
+        disc(cr,center,10.0,color);
+        cairo_select_font_face(cr,c"Sans".as_ptr(),0,1);
+        cairo_set_font_size(cr,12.0);
+        cairo_text_extents(cr,label.as_ptr(),&mut bounds);
+        cairo_set_source_rgb(cr,DARK.0,DARK.1,DARK.2);
+        cairo_move_to(cr,(center.0-bounds[0]-bounds[2]/2.0).round(),
+            (center.1-bounds[1]-bounds[3]/2.0).round());
+        cairo_show_text(cr,label.as_ptr());
+    }
+}
+
+#[derive(Default)]
+pub struct Overlay {
+    pub option<Point> pin,
+    Vec<Stroke> strokes,
+    option<Stroke> preview,
+    pub text tool,
+    pub bool hidden,
+}
+
+impl Overlay {
+    pub fn new(option<(int,int)> point, Positions marks) -> Self {
+        let strokes=marks.as_slice().iter().map(|(shape,x,y,u,v)|Stroke {
+            arrow:shape=="arrow",start:(*x as f64,*y as f64),end:(*u as f64,*v as f64),
+        }).collect();
+        Self { pin:point.map(|(x,y)|(x as f64,y as f64)),strokes,..Self::default() }
+    }
+
+    pub fn target(&self) -> Option<Point> {
+        self.pin.or_else(||self.strokes.first().map(Stroke::target))
+    }
+
+    pub fn start(&mut self, Point point) {
+        self.preview=some(Stroke {arrow:self.tool=="arrow",start:point,end:point});
+    }
+
+    pub fn pending(&self) -> bool { self.preview.is_some() }
+
+    pub fn move_end(&mut self, Point point) {
+        if let Some(stroke)=&mut self.preview { stroke.end=point; }
+    }
+
+    pub fn cancel(&mut self) { self.preview=None; }
+
+    pub fn finish(&mut self, Point point) -> Option<String> {
+        let start=self.preview.take()?.start;
+        Some(format!("{},{},{},{},{}",self.tool,start.0,start.1,point.0,point.1))
+    }
+
+    pub unsafe fn draw(&self, Obj cr, f64 scale, (i32,i32) size, bool small, bool later) {
+        if self.hidden || self.pin.is_none() && self.strokes.is_empty() && self.preview.is_none() { return; }
+        let ink=if later { MINT } else { WARM };
+        let ratio=if small { 0.46 } else { 1.0 };
+        unsafe {
+            cairo_save(cr);
+            cairo_scale(cr,1.0/scale,1.0/scale);
+            cairo_set_line_join(cr,1);
+            cairo_set_line_cap(cr,1);
+            for stroke in self.strokes.iter().chain(self.preview.iter()) { stroke.line(cr,scale,ratio,ink); }
+            if let Some(point)=self.pin {
+                let at=pixel(point,scale);
+                disc(cr,at,10.0*ratio,DARK);
+                disc(cr,at,8.0*ratio,ink);
+                disc(cr,at,3.0*ratio,(1.0,1.0,1.0));
+            }
+            if !small {
+                let w=size.0 as f64*scale;
+                let h=size.1 as f64*scale;
+                let dx=(w/2.0).min(13.0);
+                let dy=(h/2.0).min(13.0);
+                for (i,stroke) in self.strokes.iter().chain(self.preview.iter()).enumerate() {
+                    let (x,y)=pixel(stroke.anchor(),scale);
+                    badge(cr,(x.clamp(dx,w-dx),y.clamp(dy,h-dy)),i+1,ink);
+                }
+            }
+            cairo_restore(cr);
+        }
+    }
+}
+
+#[test]
+fn callout_preview_and_labels_use_original_pixels() {
+    let mut marks=Overlay { tool:"arrow".into(),..Overlay::default() };
+    marks.start((24.0,7.0));
+    marks.move_end((16.0,15.0));
+    assert_eq!(marks.finish((6.0,20.0)).unwrap(),"arrow,24,7,6,20");
+    assert!(!marks.pending());
+    let bounds=Stroke {arrow:false,start:(28.0,19.0),end:(4.0,11.0)};
+    assert_eq!(bounds.anchor(),(4.0,11.0));
+    assert_eq!(bounds.target(),(16.0,15.0));
+    assert_eq!(pixel(bounds.anchor(),2.0),(9.0,23.0));
+    assert_eq!(Stroke{arrow:true,..bounds}.target(),(4.0,11.0));
+    marks.start((5.0,5.0));
+    marks.cancel();
+    assert!(marks.finish((1.0,1.0)).is_none());
+}

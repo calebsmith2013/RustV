@@ -167,11 +167,12 @@ fn still_view() {
     row("still","photo-bar",6,"inset");
     label("photo-bar","photo-number","","accent");
     label("photo-bar","photo-title","","muted",true);
-    button("photo-bar","clear-pin","Clear pin","outline");
+    drawing_controls();
     button("photo-bar","back","Back","outline","go-previous");
     widget("still","photo","picture","","canvas",true);
     row("still","photo-footer",4,"photo-footer");
     label("photo-footer","photo-info","","caption",true);
+    mark_navigation();
     button("photo-footer","photo-out","","icon quiet","zoom-out","Zoom out   Ctrl+minus");
     button("photo-footer","photo-fit","Fit","quiet compact","","Fit screenshot   Ctrl+0");
     button("photo-footer","photo-in","","icon quiet","zoom-in","Zoom in   Ctrl++   ·   Drag to pan");
@@ -259,6 +260,7 @@ fn review_view() {
     label("composer","note-label","WHAT SHOULD CHANGE?","eyebrow");
     widget("composer","note-text","memo","Describe what you noticed…","memo",false);
     size("note-text",-1i32,138i32);
+    mark_links();
     row("composer","note-actions",6);
     button("note-actions","cancel-note","Cancel","quiet compact","","Discard this draft   Esc");
     button("note-actions","save-note","Save note","primary compact","","Save note and screenshot   Ctrl+Enter",true);

@@ -3,6 +3,7 @@ use rust native;
 //! Keep each surface tied to its application view. A capture never reads
 //! the desktop, the editor or the note composer.
 use crate::gtk::*;
+use crate::marks::{Overlay,Positions};
 use crate::widgets::{connect,event_id,lookup,send,widget};
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
@@ -12,14 +13,14 @@ pub type Png = Arc<[u8]>;
 unsafe extern "C" {
     fn cairo_create(surface: Obj) -> Obj;
     fn cairo_destroy(cr: Obj);
-    fn cairo_save(cr: Obj);
-    fn cairo_restore(cr: Obj);
+    pub fn cairo_save(cr: Obj);
+    pub fn cairo_restore(cr: Obj);
     fn cairo_translate(cr: Obj, x: f64, y: f64);
-    fn cairo_scale(cr: Obj, x: f64, y: f64);
+    pub fn cairo_scale(cr: Obj, x: f64, y: f64);
     fn cairo_set_source_surface(cr: Obj, image: Obj, x: f64, y: f64);
-    fn cairo_set_source_rgb(cr: Obj, r: f64, g: f64, b: f64);
-    fn cairo_arc(cr: Obj, x: f64, y: f64, radius: f64, start: f64, end: f64);
-    fn cairo_fill(cr: Obj);
+    pub fn cairo_set_source_rgb(cr: Obj, r: f64, g: f64, b: f64);
+    pub fn cairo_arc(cr: Obj, x: f64, y: f64, radius: f64, start: f64, end: f64);
+    pub fn cairo_fill(cr: Obj);
     fn cairo_paint(cr: Obj);
     fn cairo_surface_status(surface: Obj) -> i32;
     fn cairo_surface_destroy(surface: Obj);
@@ -27,7 +28,7 @@ unsafe extern "C" {
     fn cairo_surface_mark_dirty(surface: Obj);
     fn cairo_image_surface_get_width(surface: Obj) -> i32;
     fn cairo_image_surface_get_height(surface: Obj) -> i32;
-    fn cairo_rectangle(cr: Obj, x: f64, y: f64, width: f64, height: f64);
+    pub fn cairo_rectangle(cr: Obj, x: f64, y: f64, width: f64, height: f64);
     fn cairo_clip(cr: Obj);
     fn cairo_image_surface_get_format(surface: Obj) -> i32;
     fn cairo_image_surface_get_stride(surface: Obj) -> i32;
@@ -119,7 +120,7 @@ impl Surface {
 
 struct Picture {
     Surface surface,
-    option<(f64,f64)> pin,
+    Overlay overlay,
     bool live,
     Pose pose,
 }
@@ -166,15 +167,9 @@ unsafe extern "C" fn paint(Obj view, Obj cr, Obj data) -> i32 {
             cairo_scale(cr,scale,scale);
             cairo_set_source_surface(cr,picture.surface.0,0.0,0.0);
             cairo_paint(cr);
-            // Paint the pin only in the viewer. The original PNG stays exact.
-            if let Some((a,b)) = picture.pin {
-                let factor=if gtk_widget_get_allocated_width(view)<180 { 0.58 } else { 1.0 };
-                for (radius,r,g,b1) in [(10.0,0.06,0.08,0.11),(8.0,1.0,0.58,0.37),(3.0,1.0,1.0,1.0)] {
-                    cairo_set_source_rgb(cr,r,g,b1);
-                    cairo_arc(cr,a+0.5,b+0.5,factor*radius/scale,0.0,std::f64::consts::TAU);
-                    cairo_fill(cr);
-                }
-            }
+            picture.overlay.draw(cr,scale,picture.surface.dimensions(),
+                gtk_widget_get_allocated_width(view)<180 || gtk_widget_get_allocated_height(view)<180,false);
+
             cairo_restore(cr);
         }
     });
@@ -183,12 +178,13 @@ unsafe extern "C" fn paint(Obj view, Obj cr, Obj data) -> i32 {
 
 unsafe extern "C" fn pointer(Obj view, Obj event, Obj data) -> i32 {
     let (mut x,mut y) = (0.0,0.0);
-    let (mut button,mut direction) = (0,-1);
+    let (mut button,mut direction,mut state) = (0,-1,0);
     let name = unsafe { event_id(data) };
     let (kind,id) = name.split_once(':').unwrap_or_default();
     unsafe {
         gdk_event_get_coords(event,&mut x,&mut y);
         gdk_event_get_button(event,&mut button);
+        gdk_event_get_state(event,&mut state);
         gdk_event_get_scroll_direction(event,&mut direction);
         if kind=="down" { gtk_widget_grab_focus(view); }
     }
@@ -201,8 +197,18 @@ unsafe extern "C" fn pointer(Obj view, Obj event, Obj data) -> i32 {
         if pic.live {
             crate::display::pointer(kind,px.clamp(0,w-1),py.clamp(0,h-1),button,direction);
         } else if id=="photo" || id=="request-photo" {
-            if kind=="down" && button==1 {
-                pic.pose.drag=some((x,y,dx,dy));
+            let inside=(0..w).contains(&px) && (0..h).contains(&py);
+            let end=(px.clamp(0,w-1) as f64,py.clamp(0,h-1) as f64);
+            if kind=="down" && matches!(button,1|2) {
+                pic.overlay.cancel();
+                pic.pose.drag=None;
+                if id=="photo" && button==1 && state&1==0 &&
+                    !pic.overlay.hidden && matches!(pic.overlay.tool.as_str(),"box"|"arrow") {
+                    if inside { pic.overlay.start(end); }
+                } else { pic.pose.drag=some((x,y,dx,dy)); }
+            } else if kind=="move" && pic.overlay.pending() {
+                pic.overlay.move_end(end);
+                unsafe { gtk_widget_queue_draw(view); }
             } else if kind=="move" && pic.pose.zoom>1.0 {
                 if let Some((a,b,origin_x,origin_y))=pic.pose.drag {
                     let vw=unsafe { gtk_widget_get_allocated_width(view) } as f64;
@@ -213,12 +219,17 @@ unsafe extern "C" fn pointer(Obj view, Obj event, Obj data) -> i32 {
                         unsafe { gtk_widget_queue_draw(view); }
                     }
                 }
-            } else if kind=="up" && button==1 {
-                if let Some((a,b,_,_))=pic.pose.drag.take() {
-                    if id=="photo" && (x-a).abs().max((y-b).abs())<4.0 && (0..w).contains(&px) && (0..h).contains(&py) {
+            } else if kind=="up" && matches!(button,1|2) {
+                if let Some(stroke)=pic.overlay.finish(end) {
+                    if button==1 { send("add-mark",&stroke); }
+                    unsafe { gtk_widget_queue_draw(view); }
+                } else if let Some((a,b,_,_))=pic.pose.drag.take() {
+                    if button==1 && state&1==0 && pic.overlay.tool=="pin" && !pic.overlay.hidden &&
+                        (x-a).abs().max((y-b).abs())<4.0 && inside {
                         send("pin",&format!("{px},{py}"));
                     }
                 }
+
             } else if kind=="scroll" && (direction==0 || direction==1) {
                 let step=if direction==0 { "in" } else { "out" };
                 send(&format!("{id}-{step}"),"");
@@ -252,6 +263,27 @@ pub unsafe fn thumbnail(&str id) -> Obj {
     }
 }
 
+fn photo_cursor(&str id, Obj area) {
+    unsafe {
+        // A windowless widget shares a cursor with its parent.
+        if gtk_widget_get_has_window(area)==0 { return; }
+        let window=gtk_widget_get_window(area);
+        if window.is_null() { return; }
+        let shape=PICTURES.with_borrow(|map|map.get(id).and_then(|pic| {
+            if !pic.overlay.hidden && !pic.overlay.tool.is_empty() { Some(c"crosshair") }
+            else if pic.pose.zoom>1.0 { Some(c"grab") }
+            else { None }
+        }));
+        let pointer=shape.map(|key|gdk_cursor_new_from_name(gdk_display_get_default(),key.as_ptr())).unwrap_or(NIL);
+        gdk_window_set_cursor(window,pointer);
+        if !pointer.is_null() { g_object_unref(pointer); }
+    }
+}
+
+unsafe extern "C" fn mapped_photo(Obj area, Obj data) {
+    photo_cursor(unsafe { event_id(data) },area);
+}
+
 pub unsafe fn area(&str id, bool live) -> Obj {
     unsafe {
         let w = gtk_drawing_area_new();
@@ -259,6 +291,7 @@ pub unsafe fn area(&str id, bool live) -> Obj {
         gtk_widget_add_events(w,(1<<2)|(1<<8)|(1<<9)|(1<<10)|(1<<11)|(1<<14)|(1<<21));
         connect(w,c"draw",paint as *const (),id);
         connect(w,c"button-press-event",pointer as *const (),&format!("down:{id}"));
+        if id=="photo" || id=="request-photo" { connect(w,c"map",mapped_photo as *const (),id); }
         if live || id=="photo" || id=="request-photo" {
             for (event,kind) in [(c"button-release-event","up"),(c"motion-notify-event","move"),(c"scroll-event","scroll")] {
                 connect(w,event,pointer as *const (),&format!("{kind}:{id}"));
@@ -273,18 +306,34 @@ pub unsafe fn area(&str id, bool live) -> Obj {
     }
 }
 
-pub async fn rv_picture(text id, Png png, option<(int,int)> point) -> result<(),text> {
+pub async fn rv_picture(text id, Png png, option<(int,int)> point, Positions marks) -> result<(),text> {
     let surface = Surface::load(&png)?;
-    let pin = point.map(|(x,y)|(x as f64,y as f64));
-    PICTURES.with_borrow_mut(|m| m.insert(id.clone(),Picture {surface,pin,live:false,pose:Pose::default()}));
+    let overlay=Overlay::new(point,marks);
+    PICTURES.with_borrow_mut(|m| m.insert(id.clone(),Picture {surface,overlay,live:false,pose:Pose::default()}));
     unsafe { gtk_widget_queue_draw(widget(&id)); }
     ok(())
 }
 
-pub async fn rv_photo_pin(text id, option<(int,int)> point) {
+pub async fn rv_photo_overlay(text id, option<(int,int)> point, Positions marks, text tool, bool hidden) {
     PICTURES.with_borrow_mut(|map| {
         if let Some(pic)=map.get_mut(&id) {
-            pic.pin=point.map(|(x,y)|(x as f64,y as f64));
+            let mut overlay=Overlay::new(point,marks);
+            overlay.tool=tool;
+            overlay.hidden=hidden;
+            pic.overlay=overlay;
+            pic.pose.drag=None;
+        }
+    });
+    photo_cursor(&id,widget(&id));
+    unsafe { gtk_widget_queue_draw(widget(&id)); }
+}
+
+pub async fn rv_photo_center(text id, int x, int y) {
+    PICTURES.with_borrow_mut(|map| {
+        if let Some(pic)=map.get_mut(&id) {
+            pic.pose.center=Some((x as f64+0.5,y as f64+0.5));
+            pic.pose.drag=None;
+            pic.overlay.cancel();
         }
     });
     unsafe { gtk_widget_queue_draw(widget(&id)); }
@@ -293,20 +342,22 @@ pub async fn rv_photo_pin(text id, option<(int,int)> point) {
 pub async fn rv_photo_zoom(text id, int percent) {
     PICTURES.with_borrow_mut(|map| {
         let Some(pic)=map.get_mut(&id) else { return; };
+        pic.overlay.cancel();
         if percent==100 { pic.pose=Pose::default(); }
         else {
-            if pic.pose.center.is_none() { pic.pose.center=pic.pin; }
+            if pic.pose.center.is_none() { pic.pose.center=pic.overlay.target(); }
             pic.pose.zoom=(percent as f64/100.0).clamp(1.0,8.0);
             pic.pose.drag=none();
         }
     });
+    photo_cursor(&id,widget(&id));
     unsafe { gtk_widget_queue_draw(widget(&id)); }
 }
 
 pub fn publish(&str id, i32 width, i32 height, &[u8] bytes) -> result<(),text> {
     PICTURES.with_borrow_mut(|m| {
         if m.get(id).is_none_or(|pic|pic.surface.dimensions()!=(width,height)) {
-            m.insert(id.into(), Picture {surface:Surface::blank(width,height)?,pin:none(),live:true,pose:Pose::default()});
+            m.insert(id.into(), Picture {surface:Surface::blank(width,height)?,overlay:Overlay::default(),live:true,pose:Pose::default()});
         }
         m.get_mut(id).unwrap().surface.frame(bytes)
     })?;
@@ -396,7 +447,7 @@ impl Surface {
     }
 
     pub unsafe fn draw_part(&self, Obj cr, (f64,f64,f64,f64) clip, (f64,f64,f64) placement,
-                           option<(f64,f64)> pin, bool later) {
+                           Option<&Overlay> marks, bool later) {
         let (left,top,width,height)=clip;
         let (x,y,scale)=placement;
         unsafe {
@@ -407,14 +458,8 @@ impl Surface {
             cairo_scale(cr,scale,scale);
             cairo_set_source_surface(cr,self.0,0.0,0.0);
             cairo_paint(cr);
-            if let Some((a,b))=pin {
-                let (r,g,blue)=if later { (0.38,0.90,0.76) } else { (1.0,0.58,0.37) };
-                for (radius,red,green,ink) in [(10.0,0.06,0.08,0.11),(8.0,r,g,blue),(3.0,1.0,1.0,1.0)] {
-                    cairo_set_source_rgb(cr,red,green,ink);
-                    cairo_arc(cr,a+0.5,b+0.5,radius/scale,0.0,std::f64::consts::TAU);
-                    cairo_fill(cr);
-                }
-            }
+            if let Some(overlay)=marks { overlay.draw(cr,scale,self.dimensions(),false,later); }
+
             cairo_restore(cr);
         }
     }

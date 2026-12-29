@@ -7,7 +7,7 @@ use std raster;
 use std text;
 
 const NOTE_PAGE = 6;
-struct Miniature(int note, bytes png, option<(int,int)> pin, int original_size);
+struct Miniature(int note, bytes png, option<(int,int)> pin, int original_size, list<(text,int,int,int,int)> marks);
 struct GalleryPage(list<ReviewNote> notes, int index, int pages, int open, int total);
 
 fn note_page(Review review, text filter, int requested) -> GalleryPage {
@@ -56,7 +56,8 @@ fn render_miniature(bytes data, ReviewNote note) -> result<Miniature> {
     let point=if let some(pin)=note.pin {
         some((pin.x*image_width(reduced)/note.width,pin.y*image_height(reduced)/note.height))
     } else { none() };
-    ok(Miniature(note.id,raster.encode(reduced,"png")?,point,buf.len(data)))
+    ok(Miniature(note.id,raster.encode(reduced,"png")?,point,buf.len(data),
+        reduced_marks(note,image_width(reduced),image_height(reduced))))
 }
 
 // Search review metadata without opening or decoding any screenshots.

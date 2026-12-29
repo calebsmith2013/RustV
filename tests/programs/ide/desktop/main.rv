@@ -65,6 +65,32 @@ fn record_frame(mut Studio s, text message, int id, bool stop) -> result<Studio>
     s = dispatch(s,"pin","31,23")?;
     s=dispatch(s,"photo-fit","")?;
     if s.book.zoom!=0 { return err("Screenshot zoom did not reset."); }
+    if message=="Console review" {
+        let until=time.monotonic_ms()+5000;
+        while width("photo")<200 || height("photo")<150 {
+            s=pump(s,60)?;
+            if time.monotonic_ms()>until { return err("The screenshot did not receive a display area."); }
+        }
+        if visible("left") || !visible("mark-tools") { return err("The note did not get its own canvas."); }
+        s=dispatch(s,"mark-box","")?;
+        s=dispatch(s,"add-mark","box,53,28,7,5")?;
+        s=dispatch(s,"mark-arrow","")?;
+        s=dispatch(s,"add-mark","arrow,91,51,38,19")?;
+        s=dispatch(s,"mark-undo","")?;
+        if list_len(visible_marks(s.book).marks)!=1 { return err("Did not undo a mark."); }
+        s=dispatch(s,"mark-redo","")?;
+        s=dispatch(s,"mark-toggle","")?;
+        if !unbox(s.book.tools).history.hidden { return err("Could not hide marks."); }
+        s=dispatch(s,"mark-focus:2","")?;
+        if s.book.zoom!=2 || unbox(s.book.tools).history.hidden { return err("Could not inspect a numbered mark."); }
+        s=dispatch(s,"mark-write:1","")?;
+        replace_range("note-text",3,3,"Before 🌕");
+        s=dispatch(s,"mark-write:2","")?;
+        s=dispatch(s,"mark-write:1","")?;
+        let (_,_,offset)=cursor("note-text");
+        if value("note-text")!="1. Before 🌕\n2. " || offset!=11 { return err("Lost the numbered note line."); }
+        s=dispatch(s,"photo-fit","")?;
+    }
     if stop { s = dispatch(s,"stop","")?; }
     set_value("note-text",message);
     s = dispatch(s,"save-note","")?;
@@ -90,6 +116,16 @@ fn record_frame(mut Studio s, text message, int id, bool stop) -> result<Studio>
     s = dispatch(s,f"photo:{id}","")?;
     s = pump(s,60)?;
     if s.editor.page!="still" || s.book.shown!=id { return err("Cannot reopen note."); }
+    if message=="Console review" {
+        let before=mark_positions(visible_marks(s.book).marks);
+        s=dispatch(s,"mark-undo","")?;
+        if visible("mark-tools") || !visible("mark-focus:2") ||
+            before!=[("box",7,5,53,28),("arrow",91,51,38,19)] ||
+            mark_positions(visible_marks(s.book).marks)!=before || !text_contains(markdown,"2. Arrow (91, 51) to (38, 19)") {
+            return err("Saved screenshot markings were missing or editable.");
+        }
+        print("ok  numbered box and arrow, visibility, independent undo, zoom target and original PNG");
+    }
     dispatch(s,"back","")
 }
 
@@ -211,10 +247,15 @@ fn approval_checks(mut Studio s, text source) -> result<Studio> {
     }
     s=dispatch(s,"share-jump:note-0","")?;
     let (entry,_,_)=selection("request-body");
-    if !text_contains(entry,"Console review") || text_contains(entry,"Current editor buffer") {
+    if !text_contains(entry,"Console review") || !text_contains(entry,"1. Box (7, 5) to (53, 28)") || text_contains(entry,"Current editor buffer") {
         return err("Jumping to a screenshot selected the wrong note.");
     }
     s=dispatch(s,"share-image:0","")?;
+    if !visible("request-photo-marks") { return err("Could not inspect the original PNG without marks."); }
+    set_value("request-photo-marks","0");
+    s=pump(s,75)?;
+    set_value("request-photo-marks","1");
+    s=pump(s,75)?;
     s=dispatch(s,"request-photo-in","")?;
     if value("request-pages")!="request-viewer" || unbox(option_ok_or(s.pending,"Lost request.")?).zoom!=1 {
         return err("Could not zoom a verified screenshot before sending.");
@@ -1120,6 +1161,8 @@ fn retest_web(mut Studio s) -> result<Studio> {
     s=dispatch(s,"take-note","")?;
     let frame=option_ok_or(s.book.draft,"Missing capture.")?;
     s=dispatch(s,"pin","29,40")?;
+    s=dispatch(s,"mark-arrow","")?;
+    s=dispatch(s,"add-mark","arrow,86,60,26,8")?;
     set_value("note-text","Button looks right now.");
     s=dispatch(s,"stop","")?;
     s=dispatch(s,"draft-retest","")?;
@@ -1131,7 +1174,7 @@ fn retest_web(mut Studio s) -> result<Studio> {
     s=dispatch(s,"retest-view-changes","")?;
     if unbox(option_ok_or(s.retest,"Missing frames.")?).mode!="both" { return err("Compared pixels from different sizes."); }
     s=dispatch(s,"retest-details","")?;
-    if !text_contains(value("retest-notes"),"Button looks right now.") { return err("Missing draft in details."); }
+    if !text_contains(value("retest-notes"),"Button looks right now.") || !text_contains(value("retest-notes"),"1. Arrow (86, 60) to (26, 8)") { return err("Missing draft in details."); }
     s=dispatch(s,"retest-verify","")?;
     s=pump(s,120)?;
     if !option_ok_or(s.book.follow,"Lost link.")?.fixed || s.editor.side!="review" || visible("save-attach") {
@@ -1144,7 +1187,7 @@ fn retest_web(mut Studio s) -> result<Studio> {
     let first=load_review(store,1)?.notes[0];
     let check=load_review(store,3)?.notes[0];
     if !first.resolved || !check.resolved || read_screen(store,check)?!=frame.png ||
-        option_ok_or(check.pin,"Lost pin.")?.y!=40 || list_len(s.chat.refs)!=1 {
+        option_ok_or(check.pin,"Lost pin.")?.y!=40 || list_len(note_marks(check))!=1 || list_len(s.chat.refs)!=1 {
         return err("Verification saved the wrong evidence or left a resolved note attached.");
     }
     s=dispatch(s,"prior:1","")?;

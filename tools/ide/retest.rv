@@ -45,7 +45,7 @@ fn draft_link(Notebook b) {
 
 fn capture_of(path store, ReviewNote note) -> result<Capture> {
     ok(Capture(note.captured,note.elapsed_ms,note.view,note.file,note.line,read_screen(store,note)?,
-        note.width,note.height,note.pin))
+        note.width,note.height,note.pin,note_marks(note)))
 }
 
 fn compare_saved(Studio s, ReviewNote source, bool earlier) -> result<Studio> {
@@ -101,8 +101,8 @@ fn retest_controls(Retest pair) {
         }
     }
     label("retest-tools","retest-space","","",true);
-    button("retest-tools","retest-pins","","icon quiet","mark-location","Show or hide pins   Ctrl+P");
-    show("retest-pins",is_some(before.pin) || is_some(pair.after.pin));
+    button("retest-tools","retest-pins","","icon quiet","mark-location","Show or hide pins and marks   Ctrl+P");
+    show("retest-pins",is_some(before.pin) || is_some(pair.after.pin) || list_len(note_marks(before))+list_len(pair.after.marks)>0);
     button("retest-tools","retest-out","","icon quiet","zoom-out","Zoom out   Ctrl+−");
     button("retest-tools","retest-fit","Fit","compact quiet","","Reset view   Ctrl+0");
     button("retest-tools","retest-in","","icon quiet","zoom-in","Zoom in   Ctrl++");
@@ -120,7 +120,9 @@ fn retest_controls(Retest pair) {
     widget("retest-content","retest-notes","output","","terminal",true);
     let second=if let some(old)=pair.stored { old.body } else { value("note-text") };
     let details=f"{lead}\n{before.captured}   ·   {before.view}\n{note_location(before)}\n\n{before.body}\n\n";
-    set_value("retest-notes",details+f"{later}\n{pair.after.captured}   ·   {pair.after.view}\n\n{second}");
+    let spot=if let some(point)=pair.after.pin { f"\nPin ({point.x}, {point.y})" } else { "" };
+    let marked=spot+mark_locations(pair.after.marks);
+    set_value("retest-notes",details+f"{later}\n{pair.after.captured}   ·   {pair.after.view}{marked}\n\n{second}");
     set_value("retest-content","retest-photos");
     row("retest-main","retest-state",5);
     label("retest-state","retest-info","","caption",true);
@@ -191,7 +193,7 @@ fn open_retest(mut Studio s, Retest pair) -> result<Studio> {
     sheet("retest-sheet",if is_some(pair.stored) { "Saved comparison" } else { "Retest note" },1120,775,"retest-close");
     retest_controls(pair);
     if let err(why)=comparison("retest-frame",original,after.png,(prior.width,prior.height),(after.width,after.height),
-        marker(prior.pin),marker(after.pin)) {
+        marker(prior.pin),marker(after.pin),mark_positions(note_marks(prior)),mark_positions(after.marks)) {
         remove_widget("retest-sheet");
         return err(why);
     }

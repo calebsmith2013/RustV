@@ -144,7 +144,16 @@ pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
                 } else { gtk_text_view_new_with_buffer(buffer) };
                 g_object_unref(buffer);
                 output
-            } else { gtk_text_view_new() };
+            } else {
+                // The note and assistant composers use ordinary text.
+                // Give them the toolkit's native Ctrl+Z and redo actions.
+                let buffer=gtk_source_buffer_new(NIL);
+                gtk_source_buffer_set_highlight_matching_brackets(buffer,0);
+                gtk_source_buffer_set_max_undo_levels(buffer,96);
+                let memo=gtk_source_view_new_with_buffer(buffer);
+                g_object_unref(buffer);
+                memo
+            };
             gtk_text_view_set_wrap_mode(view,3);
             if kind=="output" {
                 gtk_text_view_set_editable(view,0);
@@ -204,7 +213,9 @@ fn view_for(&str id) -> Obj {
 
 pub unsafe fn fill(Obj view, &str kind, &str value) {
     unsafe {
-        fill_buffer(gtk_text_view_get_buffer(view),kind=="source",value);
+        // A programmatic reset marks a new draft. Never let undo cross
+        // chats, bring back a submitted prompt or revive a closed note.
+        fill_buffer(gtk_text_view_get_buffer(view),matches!(kind,"source"|"memo"),value);
     }
 }
 

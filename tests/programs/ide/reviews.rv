@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std encoding;
 use std fs;
 use std json;
 use std raster;
@@ -76,7 +77,9 @@ fn test_linked_retests_and_older_records() -> result<unit> {
     let second=sample_capture(0x22cc66ff)?;
     let record=save_note(root,1,first,"First")?;
     let file=fs.join(root,"run-1/note-1/note.json");
-    let legacy=text_replace(text_replace(json.encode_record(record)?,",\"prior\":null",""),",\"proof\":null","");
+    let old=text_replace(json.encode_record(record)?,",\"marks\":null","");
+    test.equal(evidence_link(record,false)?.digest,encoding.sha256(encoding.bytes(old)));
+    let legacy=text_replace(text_replace(old,",\"prior\":null",""),",\"proof\":null","");
     test.expect(!text_contains(legacy,"\"proof\"") && !text_contains(legacy,"\"prior\""),"earlier schema");
     fs.replace_text(file,legacy)?;
     let prior=load_review(root,1)?.notes[0];
@@ -114,5 +117,53 @@ fn test_linked_retests_and_older_records() -> result<unit> {
     fs.replace_text(file,text_replace(legacy,"First","Reused"))?;
     test.expect(is_err(linked_note(root,origin)),"changed evidence");
     test.equal(list_len(load_review(root,2)?.notes),1);
+    ok(())
+}
+
+fn test_numbered_screenshot_marks() -> result<unit> {
+    let dir=fs.temporary()?;
+    let root=review_root(dir.path)?;
+    let _=start_run(root,"Review","Desktop","rustv run",[])?;
+    let tile=image_from_pixels(48,24,[for i in 0..1152 { 0x429696ff }])?;
+    let frame=capture_frame(raster.encode(tile,"png")?,"2026-01-01T00:01:00Z",78,"Desktop","main.rv",11)?;
+    let area=drawn_callout("box",38,4,12,13);
+    let arrow=drawn_callout("arrow",40,23,2,1);
+    test.equal(describe_mark(area),"Box (12, 4) to (38, 13)");
+    test.equal(describe_mark(arrow),"Arrow (40, 23) to (2, 1)");
+    test.equal(mark_zoom(area,48,24,800,400),1);
+    test.equal(mark_zoom(arrow,48,24,800,400),0);
+    test.equal(mark_zoom(drawn_callout("box",1,2,5,6),48,24,800,400),2);
+    test.equal(mark_zoom(drawn_callout("box",153,334,690,527),839,722,616,480),1);
+    let mut shot=frame;
+    shot.pin=some(Pin(5,5));
+    shot.marks=[area,arrow];
+    let saved=save_note(root,1,shot,"1. Move label.\n2. Check alignment.")?;
+    let key=evidence_link(saved,false)?;
+    let original=linked_note(root,key)?;
+    test.equal(read_screen(root,original)?,frame.png);
+    test.equal(mark_positions(note_marks(original)),[("box",12,4,38,13),("arrow",40,23,2,1)]);
+    test.equal(reduced_marks(original,24,12),[("box",6,2,19,6),("arrow",20,11,1,0)]);
+    test.expect(text_contains(review_entry(original),"2. Arrow (40, 23) to (2, 1)"),"numbered review");
+    test.equal(mark_line("",1),(0,"1. "));
+    test.equal(mark_line("雪 🌕\n2. Test\n3. Other",2),(11,""));
+    test.equal(mark_line("1.5 times\n",1),(10,"1. "));
+    test.equal(mark_line("Some text",4),(9,"\n4. "));
+    let history=mark_change(no_marks(),frame);
+    let (back,empty)=step_mark(history,shot,false);
+    test.expect(is_none(empty.pin) && list_len(empty.marks)==0,"restored original overlays");
+    let (_,again)=step_mark(back,empty,true);
+    test.equal(mark_positions(again.marks),mark_positions(shot.marks));
+    test.equal(again.png,frame.png);
+    for invalid in [drawn_callout("arrow",0,0,0,0),drawn_callout("arrow",48,0,3,1),
+        drawn_callout("box",4,1,4,10),drawn_callout("circle",5,7,9,10)] {
+        shot.marks=[invalid];
+        test.expect(is_err(save_note(root,1,shot,"Bad coordinates")),"reject corrupt or empty markings");
+    }
+    shot.marks=[for i in 0..CALLOUT_LIMIT+1 { area }];
+    test.expect(is_err(save_note(root,1,shot,"Too many")),"limit marks");
+    let mut moved=original;
+    moved.marks=some([arrow,area]);
+    fs.replace_text(fs.join(root,"run-1/note-1/note.json"),json.encode_record(moved)?)?;
+    test.expect(is_err(linked_note(root,key)),"reordering marks invalidates evidence");
     ok(())
 }

@@ -10,6 +10,7 @@ mod follow;
 mod picker;
 mod jobs;
 mod surface;
+mod marks;
 mod comparison;
 mod web;
 mod display;
