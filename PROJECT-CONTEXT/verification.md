@@ -4204,6 +4204,15 @@ no longer forces that path. Check `Reference.shorthand`, `status_target`
 and `Database.checked_peel` with `python3 tools/contracts.py stdlib.git
 --stage 2 --sdk-coverage`.
 
+Run `python3 tools/contracts.py stdlib.git stdlib.http_listener
+stdlib.http_retry stdlib.time --stage 2` to reproduce the combined batch.
+Declarations for `stream` and `header` in `core/http_stream/http_stream.rv`
+take precedence over same-named locals in direct calls and bare callback
+arguments. Give checkout callbacks distinct names so the same test works alone and
+in that batch. In both views of `git_fixture`, `refs/heads/main` names a
+branch and `refs//heads/main` is an invalid revision. A live reference
+lookup can normalize separators, but revision parsing rejects empty parts.
+
 Replay `python3 tools/contracts.py stdlib.git --stage 2 --replay 18446744073709551614`.
 This unsigned input cannot be used directly as the magnitude of a negative
 signed timestamp. Check its rejection and reduce the magnitude only for

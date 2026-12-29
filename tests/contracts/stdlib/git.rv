@@ -976,9 +976,10 @@ fn test_linked_checkout_names() -> result<unit> {
         test.equal(git.head_commit(entries[1].root),some(current));
         let key = if n%3==0 { "d/a" } else { "z" };
         let prefix = current[..4+n%36];
-        let label = if n%2==0 { "refs//heads/main" } else { "HEAD^{/Fixture}" };
+        let label = if n%2==0 { "refs/heads/main" } else { "HEAD^{/Fixture}" };
         test.equal(git.snapshot_text(site,some(prefix),key,6),some("hello\n"));
         test.equal(git.snapshot_text(site,some(label),key,6),some("hello\n"));
+        test.equal(git.snapshot_text(site,some("refs//heads/main"),key,6),none());
         ok(())
     })
 }
@@ -7085,8 +7086,8 @@ fn test_git_checkout_stream() -> result<unit> {
         let width = n%11+1;
         let raw = b"A$Id: key $\r\nB\r\nlast\r";
         let want = b"A$Id$\nB\nlast\r";
-        let join = |state,data| bytes.concat(state,data);
-        let stream = |source,size,ident,normalize,indexed,stop| {
+        let collect_chunk = |state,data| bytes.concat(state,data);
+        let read_checkout_chunks = |source,size,ident,normalize,indexed,stop| {
             let mut pos = 0;
             let mut calls = 0;
             let value = _checkout_stream(size,_blob_header(size),ident,normalize,|op| {
@@ -7105,28 +7106,28 @@ fn test_git_checkout_stream() -> result<unit> {
                         some(source[start..pos])
                     }
                 }
-            },|id| if id=="index" { indexed } else { none() },b"",join);
+            },|id| if id=="index" { indexed } else { none() },b"",collect_chunk);
             (value,calls)
         };
         let forced = some(("index",false));
         let auto = some(("index",true));
         let size = bytes.len(raw);
-        let (value,count) = stream(raw,size,true,forced,none(),0);
+        let (value,count) = read_checkout_chunks(raw,size,true,forced,none(),0);
         test.equal(value,some(bytes.concat(_blob_header(bytes.len(want)),want)));
         // Inject failures at the cursor transitions and the last EOF probe.
         for stop in 1..count+1 {
-            test.equal(stream(raw,size,true,forced,none(),stop),(none::<bytes>(),stop));
+            test.equal(read_checkout_chunks(raw,size,true,forced,none(),stop),(none::<bytes>(),stop));
         }
         let full = some(bytes.concat(_blob_header(size),raw));
-        test.equal(stream(raw,size,false,none(),none(),0).0,full);
-        test.equal(stream(raw,size,false,auto,some(false),0).0,full);
-        test.equal(stream(b"",0,true,forced,none(),0).0,some(_blob_header(0)));
-        test.equal(stream(b"a\r\n",3,false,auto,some(true),0).0,some(bytes.concat(_blob_header(3),b"a\r\n")));
-        test.equal(stream(b"a\r\n",3,false,auto,some(false),0).0,some(bytes.concat(_blob_header(2),b"a\n")));
-        test.equal(stream(b"a\r\n",3,false,auto,none(),0).0,none::<bytes>());
-        test.equal(stream(raw,size-1,false,none(),none(),0).0,none::<bytes>());
-        test.equal(stream(raw,size+1,false,none(),none(),0).0,none::<bytes>());
-        test.equal(stream(b"x",0,false,none(),none(),0).0,none::<bytes>());
+        test.equal(read_checkout_chunks(raw,size,false,none(),none(),0).0,full);
+        test.equal(read_checkout_chunks(raw,size,false,auto,some(false),0).0,full);
+        test.equal(read_checkout_chunks(b"",0,true,forced,none(),0).0,some(_blob_header(0)));
+        test.equal(read_checkout_chunks(b"a\r\n",3,false,auto,some(true),0).0,some(bytes.concat(_blob_header(3),b"a\r\n")));
+        test.equal(read_checkout_chunks(b"a\r\n",3,false,auto,some(false),0).0,some(bytes.concat(_blob_header(2),b"a\n")));
+        test.equal(read_checkout_chunks(b"a\r\n",3,false,auto,none(),0).0,none::<bytes>());
+        test.equal(read_checkout_chunks(raw,size-1,false,none(),none(),0).0,none::<bytes>());
+        test.equal(read_checkout_chunks(raw,size+1,false,none(),none(),0).0,none::<bytes>());
+        test.equal(read_checkout_chunks(b"x",0,false,none(),none(),0).0,none::<bytes>());
         // The second pass can have the same raw length but a different
         // number of CRLF pairs. Reject both underflow and overflow.
         for second in [b"abcd",b"\r\n\r\n"] {
@@ -7134,7 +7135,7 @@ fn test_git_checkout_stream() -> result<unit> {
             let changed = _checkout_stream(4,_blob_header(4),false,forced,|op| {
                 if op==_CheckoutIo::Seek(0) { data=second; return some(b""); }
                 some(data)
-            },|id| none(),b"",join);
+            },|id| none(),b"",collect_chunk);
             test.equal(changed,none::<bytes>());
         }
         let plain = (0,0,1);
@@ -7292,15 +7293,15 @@ fn test_git_checkout_inputs() -> result<unit> {
         let id = encoding.hex(oid);
         let rules = b"*.txt text\n";
         let size = bytes.len(rules);
-        let header = |key| if key==oid { some((size,true)) } else { none() };
+        let checkout_header = |key| if key==oid { some((size,true)) } else { none() };
         let read = |key| if key==oid { some(rules) } else { none() };
-        test.equal(_checkout_blob(id,size,header,read),some(rules));
-        test.equal(_checkout_blob(id,size-1,header,read),none());
-        test.equal(_checkout_blob("z",size,header,read),none());
-        test.equal(_checkout_blob("1",size,header,read),none());
+        test.equal(_checkout_blob(id,size,checkout_header,read),some(rules));
+        test.equal(_checkout_blob(id,size-1,checkout_header,read),none());
+        test.equal(_checkout_blob("z",size,checkout_header,read),none());
+        test.equal(_checkout_blob("1",size,checkout_header,read),none());
         test.equal(_checkout_blob(id,size,|key| some((size,false)),read),none());
-        test.equal(_checkout_blob(id,size,header,|key| some(b"")),none());
-        test.equal(_checkout_blob(id,size,header,|key| none()),none());
+        test.equal(_checkout_blob(id,size,checkout_header,|key| some(b"")),none());
+        test.equal(_checkout_blob(id,size,checkout_header,|key| none()),none());
         let path = b"src/.gitattributes";
         let file = _StatusFile(path,id,0o100644,b"",0,false,false);
         let gitlink = _StatusFile(b"sub",id,0o160000,b"",0,false,false);
@@ -7311,21 +7312,21 @@ fn test_git_checkout_inputs() -> result<unit> {
             some((visible,list<(bytes,bytes)>(),[b"*.txt -text\n"]))
         };
         let empty = |key| some(b"");
-        let some((stage,names,attrs)) = _checkout_inputs(none(),|| true,files,0,empty,header,read,scan,|| some(b""))
+        let some((stage,names,attrs)) = _checkout_inputs(none(),|| true,files,0,empty,checkout_header,read,scan,|| some(b""))
             else { return err("unborn branch with staged attributes"); };
         test.equal(map_get(stage.flags,path),some(1));
         test.equal(names.paths,[path]);
         test.equal(_attribute_mode(attrs,b"src/a.txt",false).0,some(false));
         test.equal(_attribute_mode(attrs,b"a.txt",false).0,none::<bool>());
         let root = some(oid);
-        let some((_,_,overrides)) = _checkout_inputs(root,|| false,files,0,empty,header,read,scan,
+        let some((_,_,overrides)) = _checkout_inputs(root,|| false,files,0,empty,checkout_header,read,scan,
             || some(b"*.txt -text\n")) else { return err("repository override"); };
         test.equal(_attribute_mode(overrides,b"src/a.txt",false).0,none::<bool>());
-        test.expect(is_none(_checkout_inputs(none(),|| false,files,0,empty,header,read,scan,|| some(b""))),"unknown head");
-        test.expect(is_none(_checkout_inputs(root,|| true,files,0,|key| none(),header,read,scan,|| some(b""))),"unreadable tree");
-        test.expect(is_none(_checkout_inputs(root,|| true,[file,file],0,empty,header,read,scan,|| some(b""))),"duplicate file");
-        test.expect(is_none(_checkout_inputs(root,|| true,[file],0,empty,header,read,scan,|| some(b""))),"failed listing");
-        test.expect(is_none(_checkout_inputs(root,|| true,files,0,empty,header,read,scan,|| none())),"missing information");
+        test.expect(is_none(_checkout_inputs(none(),|| false,files,0,empty,checkout_header,read,scan,|| some(b""))),"unknown head");
+        test.expect(is_none(_checkout_inputs(root,|| true,files,0,|key| none(),checkout_header,read,scan,|| some(b""))),"unreadable tree");
+        test.expect(is_none(_checkout_inputs(root,|| true,[file,file],0,empty,checkout_header,read,scan,|| some(b""))),"duplicate file");
+        test.expect(is_none(_checkout_inputs(root,|| true,[file],0,empty,checkout_header,read,scan,|| some(b""))),"failed listing");
+        test.expect(is_none(_checkout_inputs(root,|| true,files,0,empty,checkout_header,read,scan,|| none())),"missing information");
         test.expect(is_none(_checkout_inputs(root,|| true,files,0,empty,|key| some((2097153,true)),read,scan,
             || some(b""))),"oversized attributes");
         ok(())
