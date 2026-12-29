@@ -153,7 +153,7 @@ $(STANDALONE) $(STANDALONE_DEPS):
 	mkdir -p "$@"
 
 $(STANDALONE_LIBS): mk/standalone.mk build/toolchain.id
-$(STANDALONE_DEPS)/librustv_sys.rlib: $(SYSTEM_BINDINGS) | $(STANDALONE_DEPS)
+$(STANDALONE_DEPS)/librustv_sys.rlib: $(SYSTEM_BINDINGS) build/publish_policy.rs | $(STANDALONE_DEPS)
 	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" rustc $(STANDALONE_FLAGS) \
 	    --crate-name rustv_sys build/rustv_sys.rs)
 

@@ -792,7 +792,7 @@ with tempfile.TemporaryDirectory() as folder:
             actual = (Path(folder) / "blocks.rs").read_text(encoding="utf-8")
             assert actual == code.replace(binding, "    #[cfg(any())]\n" + binding)
     plain = "fn wide() { probe(); }\n"
-    variants(Path(folder), "rustv_temp_named.rs", plain)
+    variants(Path(folder), "rustv_temp_publish.rs", plain)
     assert (Path(folder) / "wide.rs").read_text(encoding="utf-8") == plain
 
 for file in ("socket_io", "tcp_stream"):

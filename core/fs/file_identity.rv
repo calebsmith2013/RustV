@@ -138,15 +138,6 @@ fn publish(Temporary entry, path destination, bool replace,
 // including on platforms where the file mode itself is ignored.
 fn _temporary_mode(int mode) -> bool { mode <= 511 }
 
-// Pass native UTF-16 code units through unchanged. An embedded zero would
-// let the Windows rename call see only a prefix of the checked path.
-fn _temporary_windows_name(int size, fn(int) -> int read) -> bool {
-    for index in 0..size {
-        if read(index) == 0 { return false; }
-    }
-    true
-}
-
 // Only INVALID_FUNCTION, NOT_SUPPORTED or INVALID_PARAMETER may mean that
 // this filesystem cannot return a wide identifier. Preserve every other error.
 fn _identity_windows_fallback(int code) -> bool {

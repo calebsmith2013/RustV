@@ -125,10 +125,13 @@ build/rustv1: $(COMPILER_SOURCES) $(STAGE1) build/manifest.rs build/sdk_image.rs
 	$(call compile_stage,)
 
 # The bundled compiler needs the system adapter before the SDK exists.
-build/driver-sys/librustv_sys.rlib: $(SYSTEM_BINDINGS) build/toolchain.id
+build/driver-sys/librustv_sys.rlib: $(SYSTEM_BINDINGS) build/publish_policy.rs build/toolchain.id
 	@mkdir -p "$(@D)"
 	$(call compile_staged,RUSTV_CORE_DIR="$(abspath build)" rustc --edition=2021 \
 	    -C target-feature=+crt-static --crate-name rustv_sys --crate-type=rlib build/rustv_sys.rs)
+
+build/publish_policy.rs: core/fs/temporary_unix.rv core/fs/unix_open.rv build/rustv0 $(GENERATOR_RULES)
+	$(call emit_source,build/rustv0 emit-sync --inline $(filter %.rv,$^))
 
 build/unix_open.rs: core/fs/unix_open.rv build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $<)

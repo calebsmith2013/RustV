@@ -118,6 +118,7 @@ def generate_frontend(translate):
     translate("sdk_image", [], "--emit-embedded-sdk")
     translate("mount_table", [core_source("mount_table")], "emit-sync")
     translate("unix_open", [core_source("unix_open")], "emit-sync", "--inline")
+    translate("publish_policy", [core_source("temporary_unix"), core_source("unix_open")], "emit-sync", "--inline")
 
 
 def generate_runtime(translate, prepare_importer):

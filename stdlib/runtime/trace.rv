@@ -399,16 +399,22 @@ fn publish(&PathBuf path, text snapshot, bool first) -> io::Result<()> {
     let result = output.write_all(snapshot.as_bytes());
     drop(output);
     let result = result.and_then(|_| {
-        if first {
-            snapshot_file::access(|| fs::hard_link(&temp, path))
-        } else {
-            snapshot_file::access(|| fs::rename(&temp, path))
+        if !first {
+            return snapshot_file::access(|| fs::rename(&temp, path)).map(|_| true);
         }
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        match snapshot_file::access(|| rustv_sys::publish_new(std::path::Path::new(&temp), path)) {
+            err(e) if rustv_sys::exclusive_unsupported(&e) => (),
+            moved => return moved.map(|_| true),
+        }
+        snapshot_file::access(|| fs::hard_link(&temp, path)).map(|_| false)
     });
-    if first || is_err(result) {
+    // After a rename, the staging name is free for another publisher.
+    // Remove it only while it still belongs to this attempt.
+    if !result.as_ref().is_ok_and(|moved| *moved) {
         let _ = snapshot_file::access(|| fs::remove_file(&temp));
     }
-    result
+    result.map(|_| ())
 }
 
 // Initialize diagnostics and optionally start a task snapshot session.

@@ -249,7 +249,7 @@ def source_inputs():
                 output.touch()
 
         package_native_sdk.generate_native(work, record, "core", prepare_importer)
-        core_runtime = {"scanner", "manifest", "sdk_image", "mount_table", "unix_open", "compression",
+        core_runtime = {"scanner", "manifest", "sdk_image", "mount_table", "unix_open", "publish_policy", "compression",
                         "library_archive", "import_manifest", "native_builder", "rustv-import", "blocking_jobs", "child_jobs", "clock_session",
                         "texture_pixels", "texture_png", "glb_reader", "ready_tasks", "timer_queue", "task_blocking", "task_budget", "task_children",
                         "task_serial", "task_timers", "task_session", "task_replay"}

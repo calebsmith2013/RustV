@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 // Exclusive, named staging files. RustV verifies the source and chooses
 // which filesystem operation may publish it.
-use super::{id, Entry};
+use super::{id, Entry, publish::{publish_new, unsupported}};
 use std::{
     fs::{self, File},
     io::{self, Write},
@@ -111,60 +111,5 @@ impl Write for NamedFile {
     // Forward pending output to the file without promising storage durability.
     fn flush(&mut self) -> io::Result<()> {
         self.as_file().flush()
-    }
-}
-
-// Ask whether this platform error permits a hard-link fallback.
-fn unsupported(&io::Error error) -> bool {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        use std::env::consts;
-        if let some(code) = error.raw_os_error() {
-            return id::rv__rename_fallback(consts::OS.into(), consts::ARCH.into(), code as int);
-        }
-    }
-    error.kind() == io::ErrorKind::Unsupported
-}
-
-/// Never replace an entry another publisher has just created.
-pub fn publish_new(&Path source, &Path destination) -> io::Result<()> {
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
-    {
-        super::unix::publish(source, destination)
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::ffi::OsStrExt;
-        const MOVEFILE_WRITE_THROUGH: u32 = 8;
-        #[link(name = "kernel32")]
-        unsafe extern "system" {
-            // Move a terminated UTF-16 path using the selected replacement flags.
-            fn MoveFileExW(*const u16 source, *const u16 destination, u32 flags) -> i32;
-        }
-        // Reject interior NULs before appending the Windows path terminator.
-        fn wide(&Path path) -> io::Result<list<u16>> {
-            let mut name: list<_> = path.as_os_str().encode_wide().collect();
-            if !id::rv__temporary_windows_name(len(name) as int, |i| name[i as usize].into()) {
-                return err(io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"));
-            }
-            push(name, 0);
-            ok(name)
-        }
-        let from = wide(source)?;
-        let to = wide(destination)?;
-        // Both buffers are NUL-terminated and live through the call. Omit
-        // REPLACE_EXISTING so a concurrent publisher keeps its entry.
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
-            return err(io::Error::last_os_error());
-        }
-        ok(())
-    }
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    {
-        let _ = (source, destination);
-        err(io::Error::new(
-            io::ErrorKind::Unsupported,
-            "atomic publication unavailable",
-        ))
     }
 }

@@ -583,6 +583,7 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	build/rustv2 emit-sync $(IDENTITY_SOURCES) -o build/file_identity-stage2.rs
 	cmp build/file_identity.rs build/file_identity-stage2.rs
 	@set -e; for pair in lib:rustv_temp anonymous:rustv_temp_anonymous identity:rustv_temp_identity \
+	    ../../native/system/publish:rustv_temp_publish \
 	    named:rustv_temp_named unix:rustv_temp_unix ../modules/random/entropy:rustv_temp_entropy \
 	    ../modules/random/getentropy:rustv_temp_getentropy \
 	    ../../tests/programs/temporary/handles:rustv_temp_tests \
@@ -635,6 +636,9 @@ check-bootstrap: compiler build/rustv2 check-scalar-roots build/sdl_slices.rs bu
 	build/rustv2 emit-sync core/system/mount_table.rv -o build/mount_table-stage2.rs
 	cmp build/mount_table.rs build/mount_table-stage2.rs
 	build/rustv2 emit-sync --inline core/fs/unix_open.rv -o build/unix_open-stage2.rs
+	build/rustv2 emit-sync --inline core/fs/temporary_unix.rv core/fs/unix_open.rv -o build/publish_policy-stage2.rs
+	cmp build/publish_policy.rs build/publish_policy-stage2.rs
+	cmp build/rustv_sys_publish.rs build/rustv_temp_publish.rs
 	cmp build/unix_open.rs build/unix_open-stage2.rs
 	build/rustv2 emit-sync core/system/pressure_scope.rv $(METRIC_SOURCES) -o build/pressure_scope-stage2.rs
 	cmp build/pressure_scope.rs build/pressure_scope-stage2.rs

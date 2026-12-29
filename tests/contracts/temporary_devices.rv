@@ -38,6 +38,18 @@ pub fn exercise(&[u8] first, &[u8] second, &str leaf, usize request, int mode) -
     let file = Arc::try_unwrap(staged).expect("temporary handle still shared");
     let data = round_trip(file,first,second)?;
     assert_eq!(data,direct);
+    // Only a missing exclusive operation permits a hard-link fallback.
+    // A collision must leave the first publisher's bytes untouched.
+    use std::io::Write;
+    let target = name.join("published");
+    let mut winner = NamedFile::new_in(&name)?;
+    winner.write_all(first)?;
+    winner.persist_noclobber(&target)?;
+    let mut other = NamedFile::new_in(&name)?;
+    other.write_all(second)?;
+    assert_eq!(other.persist_noclobber(&target).unwrap_err().kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(std::fs::read(&target)?, first);
+    std::fs::remove_file(&target)?;
     assert!(std::fs::read_dir(&name)?.next().is_none());
     scratch.close()?;
     assert!(!name.try_exists()?);

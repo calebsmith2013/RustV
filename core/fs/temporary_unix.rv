@@ -63,3 +63,12 @@ fn _rename_fallback(text system, text arch, int code) -> bool {
     let some(policy) = _linux_temp(arch) else { return false; };
     code==22 || code==policy.unsupported || code==policy.missing
 }
+
+// Pass native UTF-16 code units through unchanged. An embedded zero would
+// let the Windows rename call see only a prefix of the checked path.
+fn _temporary_windows_name(int size, fn(int) -> int read) -> bool {
+    for index in 0..size {
+        if read(index) == 0 { return false; }
+    }
+    true
+}

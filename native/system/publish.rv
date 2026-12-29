@@ -1,0 +1,112 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared by the core runtime and the temporary-file library. Each
+// supplies the same RustV platform policy through its own id module.
+use std::{io, path::Path};
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+use super::id;
+
+// Attempt an exclusive rename using native path bytes on supported Unix targets.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn publish(&std::path::Path source, &std::path::Path destination) -> io::Result<()> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
+
+    let from = CString::new(source.as_os_str().as_bytes())?;
+    let to = CString::new(destination.as_os_str().as_bytes())?;
+    #[cfg(target_os = "linux")]
+    let result = {
+        const AT_FDCWD: c_long = -100;
+        const RENAME_NOREPLACE: u32 = 1;
+        use std::{env::consts::ARCH, ffi::c_long};
+        unsafe extern "C" {
+            // Pass the native argument order for renameat2.
+            fn syscall(c_long number, ...) -> c_long;
+        }
+        let calls = id::rv__linux_calls(ARCH.to_owned(), cfg!(target_pointer_width = "32"))
+            .ok_or(io::ErrorKind::Unsupported)?;
+        let number = calls.p_rename as c_long;
+        // SAFETY: renameat2 borrows both NUL-terminated names and resolves
+        // relative paths from AT_FDCWD. Refuse replacement in the kernel.
+        unsafe {
+            syscall(
+                number,
+                AT_FDCWD,
+                from.as_ptr(),
+                AT_FDCWD,
+                to.as_ptr(),
+                RENAME_NOREPLACE,
+            )
+        }
+    };
+    #[cfg(target_os = "macos")]
+    let result = {
+        use std::ffi::c_char;
+        const RENAME_EXCL: u32 = 4;
+        unsafe extern "C" {
+            // Request a Darwin rename using the supplied exclusive operation flags.
+            fn renamex_np(*const c_char from, *const c_char to, u32 flags) -> i32;
+        }
+        // SAFETY: both names stay live and NUL-terminated for renamex_np.
+        unsafe { renamex_np(from.as_ptr(), to.as_ptr(), RENAME_EXCL) }
+    };
+    if result == 0 {
+        ok(())
+    } else {
+        err(io::Error::last_os_error())
+    }
+}
+
+// Ask whether this platform error permits a hard-link fallback.
+pub fn unsupported(&io::Error error) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        use std::env::consts;
+        if let some(code) = error.raw_os_error() {
+            return id::rv__rename_fallback(consts::OS.into(), consts::ARCH.into(), code as int);
+        }
+    }
+    error.kind() == io::ErrorKind::Unsupported
+}
+
+/// Never replace an entry another publisher has just created.
+pub fn publish_new(&Path source, &Path destination) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        publish(source, destination)
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        const MOVEFILE_WRITE_THROUGH: u32 = 8;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            // Move a terminated UTF-16 path using the selected replacement flags.
+            fn MoveFileExW(*const u16 source, *const u16 destination, u32 flags) -> i32;
+        }
+        // Reject interior NULs before appending the Windows path terminator.
+        fn wide(&Path path) -> io::Result<list<u16>> {
+            let mut name: list<_> = path.as_os_str().encode_wide().collect();
+            if !id::rv__temporary_windows_name(len(name) as int, |i| name[i as usize].into()) {
+                return err(io::Error::new(io::ErrorKind::InvalidInput, "NUL in path"));
+            }
+            push(name, 0);
+            ok(name)
+        }
+        let from = wide(source)?;
+        let to = wide(destination)?;
+        // Both buffers are NUL-terminated and live through the call. Omit
+        // REPLACE_EXISTING so a concurrent publisher keeps its entry.
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+            return err(io::Error::last_os_error());
+        }
+        ok(())
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    {
+        let _ = (source, destination);
+        err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "atomic publication unavailable",
+        ))
+    }
+}

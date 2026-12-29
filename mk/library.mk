@@ -446,8 +446,9 @@ IMAGE_ADAPTERS := build/color_host.rs build/qr_host.rs build/raster_host.rs buil
 NATIVE_ADAPTERS += build/storage_host.rs
 NATIVE_ADAPTERS += $(SDL_ADAPTERS) $(IMAGE_ADAPTERS) build/rustv_audio.rs build/rustv_audio_device.rs $(PCM_DRIVERS)
 # The command SDK and older SQLite kits use the same temporary entry policy.
-TEMP_HOST := build/rustv_temp.rs $(addprefix build/rustv_temp_,$(addsuffix .rs,anonymous identity named unix entropy getentropy))
+TEMP_HOST := build/rustv_temp.rs $(addprefix build/rustv_temp_,$(addsuffix .rs,anonymous identity named unix publish entropy getentropy))
 TEMP_TESTS := build/rustv_temp_tests.rs build/rustv_temp_test_entropy.rs
+build/rustv_temp_publish.rs: native/system/publish.rv
 build/rustv_temp.rs: stdlib/temporary/lib.rv
 build/rustv_temp_anonymous.rs build/rustv_temp_identity.rs build/rustv_temp_named.rs \
     build/rustv_temp_unix.rs: build/rustv_temp_%.rs: stdlib/temporary/%.rv
@@ -689,7 +690,7 @@ SDK_SUPPORT := build/git_tree.rs build/git_history.rs build/lfs_checkout.rs buil
     build/file_identity.rs build/tree_walk.rs build/directory_batch.rs build/http_policy.rs
 SDK_SUPPORT += build/sdl_api.rs build/bytes.rs build/checksum.rs build/hash.rs build/compression.rs \
     build/zstandard.rs build/block_io.rs build/snappy.rs build/digests.rs build/native_core.rs
-SDK_SUPPORT += build/compression_api.rs $(NATIVE_ADAPTERS)
+SDK_SUPPORT += build/compression_api.rs build/publish_policy.rs $(NATIVE_ADAPTERS)
 SDK_SUPPORT += build/syntax_machine.rs build/parquet_number.rs build/local_page.rs build/local_listener.rs build/websocket.rs build/tls_io.rs \
     build/texture_pixels.rs build/texture_png.rs build/glb_reader.rs build/blocking_jobs.rs build/ready_tasks.rs build/timer_queue.rs build/clock_session.rs build/child_jobs.rs build/url_scope.rs build/task_state.rs build/host_counters.rs build/volume_roots.rs build/windows_counters.rs build/clock_state.rs build/mount_table.rs build/unix_open.rs build/pressure_scope.rs build/sqlite_policy.rs build/zip_writer.rs build/stats_columns.rs build/glob_walk.rs \
     $(NATIVE_CORE) $(GITBOX_STORAGE_RS) build/gitbox_training_text.rs build/gitbox_storage.rs $(GITBOX_HOST_RS)

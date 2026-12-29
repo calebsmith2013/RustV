@@ -104,7 +104,7 @@ VALUE_HOST["zip_members"] = ROOT / "stdlib/packages/zip_writer/member.rv"
 SYSTEM_HOST = {
     "rustv_sys": ROOT / "native/system/sys.rv",
     **{f"rustv_sys_{name}": ROOT / f"native/system/{name}.rv"
-       for name in ("attributes", "linux", "open", "space")},
+       for name in ("attributes", "linux", "open", "publish", "space")},
 }
 RUNTIME_HOST = {
     **SYSTEM_HOST,
@@ -119,6 +119,7 @@ RUNTIME_HOST = {
 }
 TEMPORARY_HOST = {
     "rustv_temp": ROOT / "stdlib/temporary/lib.rv",
+    "rustv_temp_publish": SYSTEM_HOST["rustv_sys_publish"],
     **{f"rustv_temp_{name}": ROOT / f"stdlib/temporary/{name}.rv"
        for name in ("anonymous", "identity", "named", "unix")},
     **{f"rustv_temp_{name}": ROOT / f"stdlib/modules/random/{name}.rv"

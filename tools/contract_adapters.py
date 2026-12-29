@@ -397,7 +397,7 @@ def temporary_variants(output, file, code):
     # fixture supplies their signatures, extension methods and results.
     variants = {
         "rustv_temp_anonymous.rs": {"named_only.rs": ("named_only",)},
-        "rustv_temp_named.rs": {"wide.rs": ("wide",)},
+        "rustv_temp_publish.rs": {"wide.rs": ("wide",)},
         "rustv_temp_identity.rs": {"windows_handle.rs": (
             "open_entry_windows", "information_windows", "observe_portable",
             "open_entry_unsupported", "information_unsupported")},

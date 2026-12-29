@@ -3,6 +3,13 @@ use rust native;
 #[cfg(windows)]
 use std::{io, path::Path};
 
+#[allow(unused, nonstandard_style)]
+mod id {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/publish_policy.rs"));
+}
+mod publish { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_sys_publish.rs")); }
+pub use publish::{publish_new, unsupported as exclusive_unsupported};
+
 #[cfg(target_os = "linux")]
 pub mod attributes { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_sys_attributes.rs")); }
 #[cfg(target_os = "linux")]

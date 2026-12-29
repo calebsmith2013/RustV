@@ -72,7 +72,9 @@ METRIC_ADAPTERS = {
 # recorder. The contract fixture measures the exact lowered functions.
 SYSTEM_ADAPTERS = {stem + ".rs": path.relative_to(ROOT).as_posix()
                    for stem, path in docs_api.sdk_packages.SYSTEM_HOST.items()}
-STANDALONE_OUTPUTS = {*SYSTEM_ADAPTERS, *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
+# The system crate has no recorder. Exercise the shared policy through
+# file_identity.rs and the native publication calls through rustv_temp.
+STANDALONE_OUTPUTS = {*SYSTEM_ADAPTERS, "publish_policy.rs", *CODEC_MODULES, *CODEC_ADAPTERS, "block_io.rs", *PCM_OUTPUTS, *METRIC_ADAPTERS}
 
 
 def worker_environment(parent, *, timed=False):

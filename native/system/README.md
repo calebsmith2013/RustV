@@ -8,6 +8,7 @@ and the [filesystem module](../../docs/api/fs.md).
 | Source | What it handles |
 | --- | --- |
 | [System interface](sys.rv) | Target selection and available, total and free bytes for the Windows volume containing a path |
+| [Exclusive publication](publish.rv) | Install a staged file without replacing another publisher's destination |
 | [Unix capacity](space.rv) | Block size, fragment size and six raw counters from `statvfs` |
 | [Relative opens](open.rv) | A new file handle relative to a live directory descriptor, preserving native name bytes |
 | [Linux filesystems](linux.rv) | The filesystem type of an open descriptor, with the target’s field width |

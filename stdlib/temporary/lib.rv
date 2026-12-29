@@ -4,14 +4,16 @@ use rust native;
 // Share one native entropy provider with the standard modules.
 mod provider { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_entropy.rs")); }
 pub mod entropy { pub use super::provider::fill; }
-#[cfg(any(target_os = "linux", target_os = "android", target_os = "macos"))]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod unix { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_unix.rs")); }
 mod file_identity { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_identity.rs")); }
 
 mod anonymous { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_anonymous.rs")); }
 pub use anonymous::anonymous;
 mod named { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_named.rs")); }
-pub use named::{publish_new, NamedFile};
+mod publish { include!(concat!(env!("RUSTV_CORE_DIR"), "/rustv_temp_publish.rs")); }
+pub use named::NamedFile;
+pub use publish::publish_new;
 
 use file_identity::rustv as id;
 use std::{

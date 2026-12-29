@@ -164,7 +164,7 @@ GITBOX_PORT_FILES := $(wildcard ports/gitbox/*.rv ports/gitbox/examples/*.rv por
     ports/gitbox/gui/icons/hicolor/*/apps/README.md) ports/gitbox/LICENSE stdlib/packages/gitbox_storage/Cargo.toml
 
 # The bundled compiler, standalone tools and SDK share one system interface.
-SYSTEM_BINDINGS := build/rustv_sys.rs $(addprefix build/rustv_sys_,$(addsuffix .rs,attributes linux open space))
+SYSTEM_BINDINGS := build/rustv_sys.rs $(addprefix build/rustv_sys_,$(addsuffix .rs,attributes linux open publish space))
 
 # Track only the bootstrap files included by native_runtime.rs and runtime.rs.
 # A frontend edit still regenerates the RustV modules below.
