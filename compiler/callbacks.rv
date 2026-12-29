@@ -280,3 +280,37 @@ fn send_definition(text signature, text entry, text output, option<text> body) -
     }
     header + ";\n"
 }
+
+// A borrowed callback wins over a declaration with the same name.
+// A plain local only takes precedence when no such function exists.
+enum NamedInvocation { Resolved, Local, Callback(bool), Update(MutationCall) }
+
+fn named_invocation(text name, CallableSource source, bool immediate, fn() -> bool declared)
+    -> result<NamedInvocation> {
+    if source==CallableSource::Frozen {
+        return err(callback_issue(CallbackInput::Frozen,0,false,|| name));
+    }
+    if !immediate { return ok(NamedInvocation::Resolved); }
+    if source==CallableSource::Writable || source==CallableSource::Callback {
+        return ok(NamedInvocation::Callback(source==CallableSource::Writable));
+    }
+    if source!=CallableSource::Named && !declared() { return ok(NamedInvocation::Local); }
+    if let some(update) = mutation_call(name) { return ok(NamedInvocation::Update(update)); }
+    ok(NamedInvocation::Resolved)
+}
+
+// A mutable asynchronous loan accepts one tuple. Other callbacks use
+// the normal argument setup before the call is awaited, if necessary.
+fn callback_invocation(text target, bool synchronous, bool writable, text setup,
+                       list<text> values, bool omitted) -> text {
+    if !synchronous && writable { return target+".rv_invoke("+tuple_type(values)+").await"; }
+    let code = argument_call(setup,target,values,omitted,false);
+    if synchronous { return code; }
+    "Box::pin("+code+").await"
+}
+
+// A user declaration or constructor can shadow the built-in bit cast.
+// Resolve these only for the built-in's exact qualified spelling.
+fn intrinsic_cast(text target, fn() -> bool declared, fn() -> bool constructor) -> bool {
+    target=="rv_bit_cast" && !declared() && !constructor()
+}

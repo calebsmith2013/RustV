@@ -63,6 +63,7 @@ pub(super) struct Instruction {
 }
 
 pub(super) struct Checked {
+    #[cfg(not(rv_scanner))]
     pub instruction: Instruction,
     pub result: Id,
     #[cfg(not(rv_scanner))]

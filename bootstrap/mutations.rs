@@ -16,9 +16,10 @@ impl Parser {
     }
 }
 
-pub(super) struct Mutation(syntax::rv_MutationCall);
+pub(super) struct Mutation(pub(super) syntax::rv_MutationCall);
 
 impl Mutation {
+    #[cfg(not(rv_scanner))]
     pub(super) fn named(name: &str) -> Option<Self> {
         syntax::rv_mutation_call(name.to_owned()).map(Self)
     }

@@ -1268,7 +1268,7 @@ impl Graph {
             (left.token as u64, left.ty), (right.token as u64, right.ty),
             |action| self.operand_action(action),
         );
-        Checked { instruction, result }
+        Checked { result }
     }
 
     #[cfg(not(rv_scanner))]

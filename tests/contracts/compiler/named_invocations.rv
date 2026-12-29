@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_named_invocations() -> result<unit> {
+    trials(|n| {
+        let name = "step"+int_text(n);
+        let frozen = named_invocation(name,CallableSource::Frozen,false,|| false);
+        let err(message) = frozen else { return err("frozen callback accepted"); };
+        test.equal(message,"cannot use mutable callback "+name+" inside a read-only callback");
+        for source in [CallableSource::Local,CallableSource::LocalList] {
+            let NamedInvocation::Local = named_invocation("push",source,true,|| false)? else { return err("local hidden"); };
+            let NamedInvocation::Resolved = named_invocation(name,source,true,|| true)? else { return err("function hidden"); };
+            let NamedInvocation::Resolved = named_invocation("push",source,false,|| false)? else { return err("missing call"); };
+        }
+        let NamedInvocation::Update(op) = named_invocation("push",CallableSource::Named,true,|| true)?
+            else { return err("missing mutation"); };
+        test.equal(op.method,"RvList::append");
+        let NamedInvocation::Resolved = named_invocation(name,CallableSource::Named,true,|| false)?
+            else { return err("missing ordinary target"); };
+        for source in [CallableSource::Callback,CallableSource::Writable] {
+            let NamedInvocation::Callback(writable) = named_invocation("push",source,true,|| true)?
+                else { return err("callback hidden"); };
+            let can_write = source==CallableSource::Writable;
+            test.equal(writable,can_write);
+            test.equal(callback_invocation(name,true,writable,"",["v"],false),name+"(v)");
+            let code = callback_invocation(name,false,writable,"",["x","y"],false);
+            let expected = if can_write { name+".rv_invoke((x,y,)).await" } else { "Box::pin("+name+"(x,y)).await" };
+            test.equal(code,expected);
+        }
+        test.equal(callback_invocation(name,false,true,"",[],false),name+".rv_invoke(()).await");
+        test.equal(callback_invocation(name,true,false,"let a = 1; ",["a"],true),"{ let a = 1; __defaults_"+name+"(a) }");
+        test.expect(intrinsic_cast("rv_bit_cast",|| false,|| false),"cast hidden");
+        test.expect(!intrinsic_cast("rv_bit_cast",|| false,|| true),"constructor hidden");
+        test.expect(!intrinsic_cast("rv_bit_cast",|| true,|| false),"function hidden");
+        test.expect(!intrinsic_cast("module::rv_bit_cast",|| false,|| false),"qualified cast");
+        ok(())
+    })
+}

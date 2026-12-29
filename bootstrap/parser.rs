@@ -346,10 +346,8 @@ impl Scope {
     }
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn tuple_code(items: Vec<String>) -> String {
-    #[cfg(rv_scanner)]
-    return syntax::rv_tuple_type(syntax::RvList::new(items));
-    #[cfg(not(rv_scanner))]
     if items.is_empty() { "()".into() } else { format!("({},)", items.join(",")) }
 }
 
@@ -2787,6 +2785,19 @@ impl Parser {
         Ok(())
     }
 
+    fn intrinsic_cast(&self, target: &str) -> bool {
+        #[cfg(rv_scanner)]
+        return syntax::rv_intrinsic_cast(
+            target.to_owned(), || self.declarations.is_function(target),
+            || self.declarations.constructor_fields(target).is_some(),
+        );
+        #[cfg(not(rv_scanner))]
+        {
+            target == "rv_bit_cast" && !self.declarations.is_function(target)
+                && self.declarations.constructor_fields(target).is_none()
+        }
+    }
+
     // Keep the declaration key independent of the rendered path. Callback
     // slots, record fields and arity checks still use the unadorned name.
     fn explicit_call(&mut self, token: String, scope: &Scope) -> Result<String> {
@@ -2796,9 +2807,7 @@ impl Parser {
         self.expect("<")?;
         let (mut types, mut slots) = self.call_instantiation(&target)?;
         let n = types.len();
-        if target == "rv_bit_cast" && !self.declarations.is_function(&target)
-            && self.declarations.constructor_fields(&target).is_none()
-        {
+        if self.intrinsic_cast(&target) {
             check_arity("", "bit_cast", 1, n)?;
             self.expect("(")?;
             let start = self.words.pos;
@@ -2858,6 +2867,38 @@ impl Parser {
         self.resolved_call(pos, target, &suffix, &slots, scope, None)
     }
 
+    #[cfg(rv_scanner)]
+    fn named_call(&mut self, token: String, scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
+        use syntax::rv_NamedInvocation::*;
+        let pos = self.words.pos - 1;
+        let source = function_values::callable_source(scope, &token);
+        match syntax::rv_named_invocation(token.clone(), source, self.at("("), || {
+            self.declarations.is_function(&format!("rv_{token}"))
+        })? {
+            v_Callback(writable) => {
+                scope.record(&token, pos);
+                let target = format!("p_{token}");
+                let args = self.call_arguments(&target, scope, pos, &[])?;
+                Ok(syntax::rv_callback_invocation(
+                    target, self.synchronous, writable, args.setup, syntax::RvList::new(args.values), args.omitted,
+                ))
+            }
+            v_Local => {
+                scope.record(&token, pos);
+                self.invoke_value(pos, &scope.place(&token), scope)
+            }
+            v_Update(op) => Mutation(op).parse(self, scope),
+            v_Resolved => {
+                let target = self.qualified(token)?;
+                if self.intrinsic_cast(&target) {
+                    return Err("specify a destination type with bit_cast::<T>(value)".into());
+                }
+                self.resolved_call(pos, target, "", &[], scope, loop_source)
+            }
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     fn named_call(&mut self, token: String, scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
         if matches!(scope.bindings.get(&token), Some(Binding::FrozenCallback)) {
             return Err(format!("cannot use mutable callback {token} inside a read-only callback"));
@@ -2884,8 +2925,7 @@ impl Parser {
         }
         let pos = self.words.pos - 1;
         let target = self.qualified(token)?;
-        if target == "rv_bit_cast" && !self.declarations.is_function(&target)
-            && self.declarations.constructor_fields(&target).is_none() {
+        if self.intrinsic_cast(&target) {
             return Err("specify a destination type with bit_cast::<T>(value)".into());
         }
         self.resolved_call(pos, target, "", &[], scope, loop_source)
