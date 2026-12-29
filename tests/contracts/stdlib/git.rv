@@ -8402,6 +8402,78 @@ fn test_git_smart_discovery() -> result<unit> {
     })
 }
 
+fn test_git_receive_pack() -> result<unit> {
+    trials(|n| {
+        let old = hex"0123456789abcdef0123456789abcdef01234567";
+        let new_id = hex"1123456789abcdef0123456789abcdef01234567";
+        let last = hex"2123456789abcdef0123456789abcdef01234567";
+        let checksum = hex"3123456789abcdef0123456789abcdef01234567";
+        let index_sum = hex"4123456789abcdef0123456789abcdef01234567";
+        let digest = |prefix,data| {
+            if prefix==b"" {
+                if bytes.starts_with(data,b"PACK") { return encoding.hex(checksum); }
+                return encoding.hex(index_sum);
+            }
+            if data==b"one" { return encoding.hex(old); }
+            if data==b"two!" { return encoding.hex(new_id); }
+            encoding.hex(last)
+        };
+        test.equal(_pack_object_header(3,3),some(b"blob 3\0"));
+        test.equal(_pack_object_header(7,n),none::<bytes>());
+        let version = if n%2==0 { 2 } else { 3 };
+        let head = bytes.join([b"PACK",encoding.uint_be(version,4)?,hex"00000001"],b"");
+        let record = hex"33789c0000000b";
+        let raw = bytes.concat(head,record);
+        let image = bytes.concat(raw,checksum);
+        let unpack = |start,end,size| {
+            test.equal((start,end,size),(13,15,3));
+            some((15,b"one",11))
+        };
+        test.equal(_receive_header(raw,12,19,3),some((3,3,13,b"")));
+        test.expect(is_none(_receive_header(raw,12,19,2)),"over budget");
+        let offset = bytes.join([raw,hex"6307789c0000000b"],b"");
+        test.equal(_receive_header(offset,19,27,3),some((6,3,21,hex"0000000c")));
+        let relative = bytes.join([head,hex"73",old,record[1..]],b"");
+        test.equal(_receive_header(relative,12,39,3),some((7,3,33,old)));
+        let some(rows) = _receive_entries(raw,1,19,unpack,|_| n%256) else { return err("entries"); };
+        test.equal((rows[0].kind,rows[0].data,rows[0].checksum),(3,b"one",n%256));
+        let some(received) = _receive_pack(image,[old],unpack,|_| n%256,digest)
+            else { return err("pack"); };
+        test.equal(received.files.pack,image);
+        test.equal(received.files.name,"pack-"+encoding.hex(checksum));
+        test.equal(bytes.len(received.files.index),1100);
+        test.equal(received.files.index[1060..],bytes.concat(checksum,index_sum));
+        test.equal(map_get(received.objects,old),some((3,b"one")));
+        for invalid in [b"",image[..31],bytes.concat(raw,old),bytes.concat(image,b"tail")] {
+            test.expect(is_none(_receive_pack(invalid,[old],unpack,|_| 0,digest)),"trailer");
+        }
+        for part in [(14,b"one",11),(16,b"one",11),(15,b"one",12),(15,b"o",11)] {
+            test.expect(is_none(_receive_entries(raw,1,19,|_,_,_| some(part),|_| 0)),"inflate");
+        }
+        test.expect(is_none(_receive_entries(raw,2,19,unpack,|_| 0)),"short pack");
+        test.expect(is_none(_receive_entries(raw,65537,19,unpack,|_| 0)),"entry count");
+        let forward = _Incoming(12,7,7,old,hex"03040474776f21");
+        let source = _Incoming(25,8,3,b"",b"one");
+        let backward = _Incoming(35,9,6,hex"0000000c",hex"040303656e64");
+        let some((objects,positions)) = _receive_objects([forward,source,backward],digest)
+            else { return err("delta chain"); };
+        test.equal(map_get(objects,last),some((3,b"end")));
+        test.equal(map_get(positions,new_id),some((7,12)));
+        test.expect(is_none(_receive_objects([forward,backward],digest)),"missing base");
+        test.expect(is_none(_receive_objects([source,source],digest)),"duplicate ID");
+        test.expect(!_receive_connected([old],objects),"extra objects");
+        test.expect(_receive_connected([old,new_id,last,old],objects),"named blobs");
+        let mut files = map<bytes,(int,bytes)>();
+        put(files,last,(2,bytes.concat(b"100644 file\0",old)));
+        test.expect(!_receive_connected([last],files),"missing child");
+        put(files,old,(2,b""));
+        test.expect(!_receive_connected([last],files),"wrong kind");
+        put(files,old,(3,b"one"));
+        test.expect(_receive_connected([last],files),"complete tree");
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

@@ -232,11 +232,16 @@ fn _pack_stream(bytes wire, int length,
     some(data)
 }
 
+// Share the canonical object preimage between received and indexed packs.
+fn _pack_object_header(int kind, int length) -> option<bytes> {
+    let label = if kind==1 { "commit " } else if kind==2 { "tree " }
+        else if kind==3 { "blob " } else if kind==4 { "tag " } else { return none(); };
+    some(encoding.bytes(label+int_text(length)+"\0"))
+}
+
 // Recreate the canonical object header for the final identity check.
 fn _packed_identity(int kind, bytes data, bytes id, fn(bytes,bytes) -> text digest) -> bool {
-    let label = if kind==1 { "commit " } else if kind==2 { "tree " }
-        else if kind==3 { "blob " } else if kind==4 { "tag " } else { return false; };
-    let prefix = encoding.bytes(label+int_text(buf.len(data))+"\0");
+    let some(prefix) = _pack_object_header(kind,buf.len(data)) else { return false; };
     digest(prefix,data)==encoding.hex(id)
 }
 

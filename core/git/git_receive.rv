@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Rebuild a version-two index for a self-contained upload-pack result.
+// Check the wire image and every reachable object before publication.
+use std bytes as buf;
+use std encoding;
+
+struct _Incoming(int offset, int checksum, int kind, bytes base, bytes data);
+struct _ReceivedPack(_PackOutput files, map<bytes,(int,bytes)> objects);
+
+// A delta can depend on a physical offset or an object ID. Represent
+// offsets in four bytes to keep the two namespaces disjoint.
+fn _receive_header(bytes data, int offset, int end, int room) -> option<(int,int,int,bytes)> {
+    if offset<12 || offset>=end || end>buf.len(data) { return none(); }
+    let stop = if end-offset>10 { offset+10 } else { end };
+    let (kind,size,length) = _pack_header(data[offset..stop],room)?;
+    let mut at = offset+length;
+    let mut base = b"";
+    if kind==6 {
+        let (position,next) = _index_strip(data,at,end,offset)?;
+        if position<12 || position>=offset { return none(); }
+        let ok(key) = encoding.uint_be(position,4) else { return none(); };
+        base=key;
+        at=next;
+    } else if kind==7 {
+        if end-at<20 { return none(); }
+        base=data[at..at+20];
+        at+=20;
+    }
+    if end-at<6 || !_git_zlib_header(data[at..at+6]) { return none(); }
+    some((kind,size,at,base))
+}
+
+// Use one shared input buffer. The inflater reports its own end and
+// Adler checksum. A following object is never part of this entry's CRC.
+fn _receive_entries(bytes data, int count, int end,
+                    mut fn(int,int,int) -> option<(int,bytes,int)> inflate,
+                    fn(bytes) -> int crc) -> option<list<_Incoming>> {
+    if end>buf.len(data) || end<12 || count==0 || count>65536 { return none(); }
+    let mut at = 12;
+    let mut room = 33554432;
+    let mut rows = list<_Incoming>();
+    while list_len(rows)<count {
+        let (kind,size,start,base) = _receive_header(data,at,end,room)?;
+        let (stop,body,adler) = inflate(start,end-4,size)?;
+        if stop<start+2 || stop>end-4 || buf.len(body)!=size { return none(); }
+        if encoding.read_uint_be(data,stop,4)!=some(adler) { return none(); }
+        let next = stop+4;
+        push(rows,_Incoming(at,crc(data[at..next]),kind,base,body));
+        at=next;
+        room-=size;
+    }
+    if at!=end { return none(); }
+    some(rows)
+}
+
+// Queue a delta once its base is known. A forward reference is legal.
+// A cycle or an omitted base leaves at least one unresolved row. Bound
+// the expanded objects separately from the compressed instructions.
+fn _receive_objects(list<_Incoming> rows, fn(bytes,bytes) -> text digest)
+    -> option<(map<bytes,(int,bytes)>,map<bytes,(int,int)>)> {
+    let mut waiting = map<bytes,list<int>>();
+    let mut ready = list<(int,bytes)>();
+    for i in 0..list_len(rows) {
+        let base = rows[i].base;
+        if base==b"" {
+            push(ready,(i,base));
+        } else {
+            let mut children = option_unwrap_or(map_take(waiting,base),list<int>());
+            push(children,i);
+            put(waiting,base,children);
+        }
+    }
+    let mut room = 33554432;
+    let mut objects = map<bytes,(int,bytes)>();
+    let mut positions = map<bytes,(int,int)>();
+    while let some((i,base)) = list_pop(ready) {
+        let item = rows[i];
+        let (kind,data) = if base==b"" { (item.kind,item.data) } else {
+            let (tag,source) = map_get(objects,base)?;
+            (tag,_apply_delta(source,item.data,room)?)
+        };
+        if buf.len(data)>room { return none(); }
+        room-=buf.len(data);
+        let prefix = _pack_object_header(kind,buf.len(data))?;
+        let ok(id) = _ref_oid(digest(prefix,data)) else { return none(); };
+        if map_contains(objects,id) { return none(); }
+        put(objects,id,(kind,data));
+        put(positions,id,(item.checksum,item.offset));
+        let ok(offset) = encoding.uint_be(item.offset,4) else { return none(); };
+        for key in [id,offset] {
+            if let some(children) = map_take(waiting,key) {
+                for child in children { push(ready,(child,id)); }
+            }
+        }
+    }
+    if map_len(objects)!=list_len(rows) { return none(); }
+    some((objects,positions))
+}
+
+// Follow typed links, including tag targets and all commit parents.
+// A full clone cannot rely on objects from a different repository.
+fn _receive_connected(list<bytes> tips, map<bytes,(int,bytes)> objects) -> bool {
+    if list_len(tips)==0 || list_len(tips)>65536 { return false; }
+    let mut pending = [for id in tips { (id,0) }];
+    let mut visited = set<bytes>();
+    while let some((id,expected)) = list_pop(pending) {
+        let some((kind,body)) = map_get(objects,id) else { return false; };
+        if expected!=0 && kind!=expected { return false; }
+        if !set_insert(visited,id) { continue; }
+        let some(edges) = _pack_children(kind,body) else { return false; };
+        if list_len(edges)>131072-list_len(pending) { return false; }
+        for edge in edges { push(pending,edge); }
+    }
+    set_len(visited)==map_len(objects)
+}
+
+// Bind the index to the verified pack trailer and then append the
+// checksum of the complete fanout, IDs, checksums and offsets table.
+fn _receive_pack(bytes data, list<bytes> tips, mut fn(int,int,int) -> option<(int,bytes,int)> inflate,
+                 fn(bytes) -> int crc, fn(bytes,bytes) -> text digest) -> option<_ReceivedPack> {
+    if buf.len(data)<32 || buf.len(data)>41943040 || data[..4]!=b"PACK" { return none(); }
+    let version = encoding.read_uint_be(data,4,4)?;
+    if version!=2 && version!=3 { return none(); }
+    let count = encoding.read_uint_be(data,8,4)?;
+    let end = buf.len(data)-20;
+    let trailer = data[end..];
+    if digest(b"",data[..end])!=encoding.hex(trailer) { return none(); }
+    let rows = _receive_entries(data,count,end,inflate,crc)?;
+    let (objects,positions) = _receive_objects(rows,digest)?;
+    if !_receive_connected(tips,objects) { return none(); }
+    let table = _pack_tables(positions,trailer)?;
+    let ok(check) = _ref_oid(digest(b"",table)) else { return none(); };
+    let files = _PackOutput("pack-"+encoding.hex(trailer),data,buf.concat(table,check));
+    some(_ReceivedPack(files,objects))
+}
