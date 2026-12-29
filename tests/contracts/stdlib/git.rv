@@ -1175,6 +1175,12 @@ fn test_git_local_fast_forward() -> result<unit> {
         let temp = fs.temporary()?;
         let root = fs.join(temp.path,"work-"+int_text(n));
         let _ = fs.copy_tree(template,root,128,65536)?;
+        // Keep the case-folding checkout and the direct writer under
+        // the same stale, dirty and successful fast-forward checks.
+        if n%2==1 {
+            let config = fs.join(root,".git/config");
+            fs.replace_text(config,fs.read_text_bounded(config,65536)?+"\n[core]\nignoreCase = true\n")?;
+        }
         let repo = git.open(root)?;
         let initial = git.head(repo)?;
         test.equal(list_len(initial.entries), 0);
@@ -1539,6 +1545,17 @@ fn test_mirror_references() -> result<unit> {
         git.mirror(repo,address)?;
         test.equal(git.head_commit(backup),some(main));
         test.expect(!fs.exists(obsolete)? && !fs.exists(stale)?,"stale backup branch");
+        // A backup with reflogs enabled uses the provider. Exercise an
+        // actual removal on that path as well as the plain bare copy.
+        let tmp = fs.temporary()?;
+        let logged = fs.join(tmp.path,"logged.git");
+        let _ = fs.copy_tree(backup,logged,256,131072)?;
+        fs.replace_text(fs.join(logged,"config"),"[core]\n\tbare = true\n\tlogAllRefUpdates = true\n")?;
+        let extra = fs.join(logged,name);
+        test.expect(fs.create_text(extra,main+"\n")?,"logged stale branch exists");
+        git.mirror(repo,path_text(logged)?)?;
+        test.equal(git.head_commit(logged),some(main));
+        test.expect(!fs.exists(extra)?,"retained stale branch in logged backup");
         test.equal(git.commit(repo)?,main);
 
         let tag = "refs/tags/t";
@@ -2004,7 +2021,10 @@ fn test_git_local_transport() -> result<unit> {
 
         // The public client has no identity to offer. A local challenge
         // must leave no directory behind, even before the next attempt.
-        let private_url = "http://"+address+"/private-"+int_text(n);
+        // The direct transport leaves paths with an empty component
+        // to the provider. Neither transport may offer an identity.
+        let suffix = if n%2==0 { "" } else { "//nested" };
+        let private_url = "http://"+address+"/private-"+int_text(n)+suffix;
         let err(unavailable) = git.clone_public(private_url,dest)
             else { return err("anonymous clone accepted a private repository"); };
         test.expect(text_contains(unavailable,"remote authentication unavailable"),unavailable);
