@@ -1,8 +1,11 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 pub use crate::widgets::*;
+pub use crate::follow::rv_unread_output;
+pub use crate::menus::rv_context_menu;
 pub use crate::editor::*;
+pub use crate::picker::*;
 pub use crate::jobs::*;
-pub use crate::surface::{rv_snapshot,rv_picture};
-pub use crate::web::rv_reload_web;
+pub use crate::surface::{rv_snapshot,rv_picture,rv_photo_zoom,rv_photo_pin};
+pub use crate::web::{rv_navigate_web,rv_web_status,rv_web_margins};
 pub use crate::display::{rv_connect_display,rv_display_frame,rv_disconnect_display};

@@ -1,0 +1,118 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Paths stay relative to the project. The display name can be shortened,
+// but each action carries the full name, even for two main.rv files.
+use std text;
+
+eq struct Place(text name, int offset);
+struct FileRow(text name, text base, text folder, int depth, bool directory);
+struct Navigation(set<text> folded, list<Place> back, list<Place> forward, int limit);
+
+fn basename(text name) -> text {
+    let components = text_split(name,"/");
+    components[list_len(components)-1]
+}
+
+fn parent_folder(text name) -> text {
+    let some(at) = text.rfind(name,"/") else { return ""; };
+    name[0..at]
+}
+
+fn first_folders(list<text> files) -> set<text> {
+    let mut folded = set<text>();
+    for file in files {
+        if let some(at) = text.find(file,"/") { set_insert(folded,file[0..at]); }
+    }
+    folded
+}
+
+fn expand_to(mut set<text> folded, text name) -> set<text> {
+    let mut folder = parent_folder(name);
+    while folder!="" {
+        set_remove(folded,folder);
+        folder = parent_folder(folder);
+    }
+    folded
+}
+
+// Prefix each segment by its kind to sort folders before files at each
+// level. A filter searches all paths, independent of expansion state.
+fn explorer_rows(list<text> files, text query, set<text> folded) -> list<FileRow> {
+    let needle = text.ascii_lower(text.trim(query));
+    let mut rows = list<FileRow>();
+    let mut items = map<text,FileRow>();
+    let mut keys = list<text>();
+    let mut seen = set<text>();
+    for file in files {
+        if needle!="" {
+            if text_contains(text.ascii_lower(file),needle) {
+                push(rows,FileRow(file,basename(file),parent_folder(file),0,false));
+            }
+            continue;
+        }
+        let parts = text_split(file,"/");
+        let mut key = "";
+        let mut folder = "";
+        for i,part in parts {
+            let name = if folder=="" { part } else { folder+"/"+part };
+            let directory = i+1<list_len(parts);
+            text_append(key,if directory { "0"+part+"\t" } else { "1"+part });
+            if set_insert(seen,name) {
+                push(keys,key);
+                map_set(items,key,FileRow(name,part,folder,i,directory));
+            }
+            if directory && set_contains(folded,name) { break; }
+            folder = name;
+        }
+    }
+    list_sort(keys);
+    for key in keys {
+        if let some(item) = map_get(items,key) { push(rows,item); }
+    }
+    rows
+}
+
+fn remember_place(mut list<Place> stack, Place item) -> list<Place> {
+    let count = list_len(stack);
+    if item.name=="" || count>0 && stack[count-1]==item { return stack; }
+    if count>=80 { let _ = list_remove(stack,0); }
+    push(stack,item);
+    stack
+}
+
+fn next_tab_after_close(int count, int index) -> int {
+    if count==0 { return 0; }
+    if index<count { index } else { count-1 }
+}
+
+fn tab_title(list<text> names, text name) -> text {
+    let base = basename(name);
+    let mut matches=list<text>();
+    for item in names {
+        if item!=name && basename(item)==base { push(matches,parent_folder(item)); }
+    }
+    if list_len(matches)==0 { return base; }
+    let dir=parent_folder(name);
+    if dir=="" { return base+"   ·   /"; }
+    let mut part=basename(dir);
+    let mut suffix=parent_folder(dir);
+    while suffix!="" {
+        let mut longer=false;
+        for other in matches {
+            if other==part || text.ends_with(other,"/"+part) { longer=true; break; }
+        }
+        if !longer { break; }
+        part=basename(suffix)+"/"+part;
+        suffix=parent_folder(suffix);
+    }
+    base+"   ·   "+part
+}
+
+fn split_width(int available) -> int {
+    if available<600 { return available/2; }
+    available*52/100
+}
+
+fn slot_for_dock(int available) -> int {
+    let desired = available*29/100;
+    if desired<318 { 318 } else if desired>440 { 440 } else { desired }
+}

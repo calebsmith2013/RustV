@@ -1,0 +1,110 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Build menus only when a target receives a secondary click. All menu
+//! contents and action names belong to the RustV application.
+use crate::gtk::*;
+use crate::widgets::{connect,event_id,lookup,send,styled};
+use rustv_std::RvList;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+struct Menu {
+    RvList<(text,text,text)> items,
+    text control,
+    text middle,
+}
+
+thread_local! {
+    static MENUS: RefCell<HashMap<String,Menu>> = RefCell::default();
+}
+
+pub fn forget(&str name) {
+    MENUS.with_borrow_mut(|all| all.remove(name));
+}
+
+unsafe extern "C" fn activated(Obj _item, Obj data) {
+    send(unsafe { event_id(data) },"");
+}
+
+unsafe extern "C" fn append_items(Obj _parent, Obj menu, Obj data) {
+    let id=unsafe { event_id(data) };
+    MENUS.with_borrow(|all| {
+        let Some(info)=all.get(id) else { return; };
+        unsafe {
+            styled(menu,"studio-menu",true);
+            for (action,label,key) in info.items.as_slice() {
+                let item=if action.is_empty() { gtk_separator_menu_item_new() } else {
+                    let entry=gtk_menu_item_new();
+                    let row=gtk_box_new(0,26);
+                    let name=gtk_label_new(c(label).as_ptr());
+                    gtk_label_set_xalign(name,0.0);
+                    gtk_box_pack_start(row,name,1,1,0);
+                    if !key.is_empty() {
+                        let hint=gtk_label_new(c(key).as_ptr());
+                        styled(hint,"caption",true);
+                        gtk_box_pack_start(row,hint,0,0,0);
+                    }
+                    gtk_container_add(entry,row);
+                    connect(entry,c"activate",activated as *const (),action);
+                    entry
+                };
+                gtk_menu_shell_append(menu,item);
+                gtk_widget_show_all(item);
+            }
+        }
+    });
+}
+
+unsafe extern "C" fn finished(Obj menu, Obj _data) {
+    unsafe { gtk_widget_destroy(menu); }
+}
+
+unsafe fn popup(Obj target, Obj event, Obj data) {
+    unsafe {
+        let menu=gtk_menu_new();
+        gtk_menu_attach_to_widget(menu,target,NIL);
+        connect(menu,c"selection-done",finished as *const (),"");
+        append_items(target,menu,data);
+        if event.is_null() { gtk_menu_popup_at_widget(menu,target,7,1,NIL); }
+        else { gtk_menu_popup_at_pointer(menu,event); }
+    }
+}
+
+unsafe extern "C" fn key_menu(Obj target, Obj data) -> i32 {
+    unsafe { popup(target,NIL,data); }
+    1
+}
+
+unsafe extern "C" fn press(Obj target, Obj event, Obj data) -> i32 {
+    let (mut button,mut state)=(0,0);
+    unsafe {
+        gdk_event_get_button(event,&mut button);
+        gdk_event_get_state(event,&mut state);
+        if button==3 { popup(target,event,data); return 1; }
+    }
+    let control=button==1 && state & 4!=0;
+    if !control && button!=2 { return 0; }
+    let id=unsafe { event_id(data) };
+    MENUS.with_borrow(|all| {
+        let Some(info)=all.get(id) else { return 0; };
+        let action=if control { &info.control } else { &info.middle };
+        if action.is_empty() { return 0; }
+        send(action,"");
+        1
+    })
+}
+
+pub async fn rv_context_menu(text id, RvList<(text,text,text)> items, text control, text middle) {
+    let Some(target)=lookup(&id) else { return; };
+    let fresh=MENUS.with_borrow_mut(|all| all.insert(id.clone(),Menu {items,control,middle}).is_none());
+    if !fresh { return; }
+    unsafe {
+        if target.kind=="source" {
+            // Preserve the toolkit's normal cut, copy, paste and undo actions.
+            connect(target.widget,c"populate-popup",append_items as *const (),&id);
+        } else {
+            connect(target.widget,c"button-press-event",press as *const (),&id);
+            connect(target.widget,c"popup-menu",key_menu as *const (),&id);
+        }
+    }
+}

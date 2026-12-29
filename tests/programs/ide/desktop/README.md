@@ -1,11 +1,12 @@
 # Studio desktop workflow
 
 [main.rv](main.rv) replaces only Studio’s entry point. It pumps the native
-event loop, edits the console starter, checks diagnostics and formatting,
-uses its own executable as an assistant fixture, checks model isolation,
-live changes and edit recovery, previews a web form,
-opens the visual designer and compares two frames of a Lantern game.
-Each note is read back from a temporary project with its original PNG.
+event loop against temporary projects and uses its own executable as the
+local assistant. It exercises streaming, chat switching, approval
+verification, guarded edits, restoration, stale merge choices and project
+rename. It also runs the console, WebKit at a phone width, the designer
+and a Lantern game. Review checks read the original PNG and exercise
+zoom, search, comparison and attachments across runs.
 
-Run `make check-ide-desktop` from the repository root. Look for the four
-success lines. The fixture does not use a connected AI provider.
+Run `make check-ide-desktop` from the repository root. Each completed
+workflow prints a success line. The fixture does not use a connected AI provider.

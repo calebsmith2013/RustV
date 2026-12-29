@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn line_result(text source, LineEdit patch) -> result<text> {
+    option_ok_or(text.replace_chars(source,patch.start,patch.end,patch.replacement),"Invalid line range")
+}
+
+fn test_line_motion_and_selection() -> result<unit> {
+    let s="🌙x\nbb\nlast";
+    let up=line_edit(s,6,3,"rustv","move-up")?;
+    test.equal(line_result(s,up)?,"bb\n🌙x\nlast");
+    test.equal((up.anchor,up.caret),(3,0));
+    let down=line_edit(s,0,6,"rustv","move-down")?;
+    test.equal(line_result(s,down)?,"last\n🌙x\nbb");
+    test.equal((down.anchor,down.caret),(5,10));
+    let back=line_edit(line_result(s,down)?,5,10,"rustv","move-up")?;
+    test.equal(line_result("last\n🌙x\nbb",back)?,s);
+    let copy=line_edit(s,6,0,"text","duplicate")?;
+    test.equal(line_result(s,copy)?,"🌙x\nbb\n🌙x\nbb\nlast");
+    test.equal((copy.anchor,copy.caret),(12,6));
+    let last=line_edit(s,8,8,"text","duplicate")?;
+    test.equal(line_result(s,last)?,s+"\nlast");
+    test.equal((last.anchor,last.caret),(13,13));
+    test.expect(is_err(line_edit("top\n",2,2,"text","move-down")),"keep the terminal newline");
+    test.expect(is_err(line_edit("top\n",4,4,"text","move-up")),"leave the empty last line");
+    test.equal(line_result("a\nb\n",line_edit("a\nb\n",2,2,"text","move-up")?)?,"b\na\n");
+    ok(())
+}
+
+fn test_line_comments() -> result<unit> {
+    let source="  α\n    b\n\n  c\nd";
+    let last=text.char_count(source)-1;
+    let patch=line_edit(source,last,2,"rustv","comment")?;
+    let shown=line_result(source,patch)?;
+    test.equal(shown,"  // α\n  //   b\n\n  // c\nd");
+    test.equal((patch.anchor,patch.caret),(last+9,5));
+    let undo=line_edit(shown,patch.anchor,patch.caret,"rustv","comment")?;
+    test.equal(line_result(shown,undo)?,source);
+    test.equal((undo.anchor,undo.caret),(last,2));
+    for (language,sample) in [("css","/* x */"),("toml","# x"),("html","<!-- x -->"),("js","// x")] {
+        let add=line_edit("x",1,1,language,"comment")?;
+        test.equal(line_result("x",add)?,sample);
+        let remove=line_edit(sample,add.anchor,add.caret,language,"comment")?;
+        test.equal(line_result(sample,remove)?,"x");
+        test.equal((remove.anchor,remove.caret),(1,1));
+    }
+    test.equal(line_result("",line_edit("",0,0,"rustv","comment")?)?,"// ");
+    test.expect(is_err(line_edit("x--y",0,0,"html","comment")),"refuse invalid paired comments");
+    test.expect(is_err(line_edit("{}",0,0,"json","comment")),"JSON does not support comments");
+    ok(())
+}

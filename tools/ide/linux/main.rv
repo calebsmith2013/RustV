@@ -4,7 +4,10 @@ use rust native;
 // stay on the main thread, with the same runtime as a standalone program.
 mod gtk;
 mod widgets;
+mod menus;
 mod editor;
+mod follow;
+mod picker;
 mod jobs;
 mod surface;
 mod web;

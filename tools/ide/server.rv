@@ -9,13 +9,11 @@ use std time;
 struct Tracked(text name, int version, int due);
 struct Inquiry(int id, text command, text file, int offset, list<text> snapshot);
 struct Service(int job, bool ready, int version, int next_check, list<Tracked> files,
-               list<Location> diagnostics, Inquiry query);
+               list<Location> diagnostics, Inquiry query, option<DesignSources> design, Suggestions help);
 
 fn no_query() -> Inquiry { Inquiry(0,"","",0,[]) }
 
-fn no_server() -> Service { Service(0,false,0,0,[],[],no_query()) }
-
-fn document_uri(Project p, text name) -> result<text> { file_uri(fs.join(p.root,name)) }
+fn no_server() -> Service { Service(0,false,0,0,[],[],no_query(),none(),no_suggestions()) }
 
 fn render_issues(Workspace w, list<Location> issues) {
     let count = list_len(issues);
@@ -36,8 +34,16 @@ fn render_issues(Workspace w, list<Location> issues) {
         let message = location+"    "+text_replace(issue.name,"\n","  ");
         let row_id = f"issue-row:{i}";
         row("diagnostics",row_id,5);
-        button(row_id,f"issue:{i}",text.take_chars(message,84),"item","dialog-warning",message,true);
-        button(row_id,f"fix-issue:{i}","Fix","outline compact","document-edit","Prepare an assistant edit for this problem");
+        let action = f"issue:{i}";
+        action_row(row_id,action,"item",message+"\nDrag to Assistant to attach",true,8);
+        drag_item(action);
+        let line = action+"#line";
+        glyph(line,action+"#severity","dialog-warning","error");
+        column(line,action+"#label",1,"",true);
+        label(action+"#label",action+"#message",text_replace(issue.name,"\n"," "),"",true);
+        label(action+"#label",action+"#location",location,"caption",true);
+        button(row_id,f"local-fix:{i}","Quick fix","outline compact","","Preview a compiler fix   Ctrl+period");
+        button(row_id,f"fix-issue:{i}","AI edit","quiet compact","","Prepare an assistant edit for this problem");
     }
     for file in w.docs {
         if language(file.name)!="rustv" { continue; }
@@ -54,6 +60,7 @@ fn render_issues(Workspace w, list<Location> issues) {
 }
 
 fn stop_server(Service server) {
+    if is_some(server.help.menu) { remove_widget("suggestions"); }
     if server.job!=0 { stop_job(server.job); }
 }
 
@@ -61,7 +68,7 @@ fn init_service(path driver, Project p) -> result<Service> {
     let uri = json.encode_record(file_uri(p.root)?)?;
     let params = "{\"capabilities\":{},\"rootUri\":"+uri+"}";
     let id = start_job(driver,["lsp","--stdio"],p.root,[],"rpc",lsp_message("initialize",params,1))?;
-    ok(Service(id,false,1,0,[],[],no_query()))
+    ok(Service(id,false,1,0,[],[],no_query(),none(),no_suggestions()))
 }
 
 fn restart_service(mut Studio s) -> Studio {
@@ -104,11 +111,24 @@ fn schedule(mut Service lsp, text action, text data) -> Service {
 }
 
 fn sync_overlays(mut Service lsp, Workspace w, int now, bool flush) -> result<Service> {
+    if is_none(lsp.design) && needs_designer(w.project,w.docs) {
+        match design_folder(w.project) {
+            ok(design) { lsp.design = some(design); }
+            err(why) { log_line("Designer analysis   "+why); }
+        }
+    }
     let mut retained = list<Tracked>();
     lsp.next_check = 0;
     for doc in lsp.files {
-        let uri = document_uri(w.project,doc.name)?;
+        let uri = analysis_uri(w.project,lsp.design,doc.name)?;
         if is_none(document_index(w,doc.name)) {
+            if let some(design) = lsp.design {
+                if list_contains(design.files.files,doc.name) {
+                    if let ok(saved) = read_document(w.project.root,doc.name) {
+                        fs.replace_text(fs.join(design.folder.path,doc.name),saved.original)?;
+                    }
+                }
+            }
             let params = "{\"textDocument\":"+text_document_id(uri)?+"}";
             job_write(lsp.job,lsp_message("textDocument/didClose",params),false)?;
         } else if doc.due!=0 && (now>=doc.due || flush) {
@@ -123,7 +143,7 @@ fn sync_overlays(mut Service lsp, Workspace w, int now, bool flush) -> result<Se
     lsp.files = retained;
     for doc in w.docs {
         if language(doc.name)!="rustv" || is_some(track_index(lsp,doc.name)) { continue; }
-        let uri = document_uri(w.project,doc.name)?;
+        let uri = analysis_uri(w.project,lsp.design,doc.name)?;
         lsp.version+=1;
         job_write(lsp.job,open_packet(uri,lsp.version,value("doc:"+doc.name))?,false)?;
         push(lsp.files,Tracked(doc.name,lsp.version,0));
@@ -133,7 +153,7 @@ fn sync_overlays(mut Service lsp, Workspace w, int now, bool flush) -> result<Se
 
 fn diagnostics(mut Studio s, json.Value packet) -> result<Studio> {
     let some(uri) = jtext(packet,"/params/uri") else { return ok(s); };
-    let some(name) = member_from_uri(s.editor.project,uri) else { return ok(s); };
+    let some(name) = editor_member(s.editor.project,s.server.design,uri) else { return ok(s); };
     if let some(version) = jint(packet,"/params/version") {
         let some(i) = track_index(s.server,name) else { return ok(s); };
         let doc = s.server.files[i];
@@ -166,18 +186,47 @@ fn server_message(mut Studio s, text raw) -> result<Studio> {
         set_value("server","RustV  ·  Ready");
         return ok(s);
     }
-    if id!=s.server.query.id || is_some(s.book.draft) { return ok(s); }
+    if id!=s.server.query.id { return ok(s); }
     let request = s.server.query;
     s.server.query = no_query();
-    if let some(why) = jtext(packet,"/error/message") { status(why,true); return ok(s); }
+    // Retire replies even while another workflow owns the input. Never
+    // raise a picker or mutate a buffer behind a capture or review.
+    if is_some(s.book.draft) || reviewing(s) { return ok(s); }
+    if request.command=="codeAction" || request.command=="rename" {
+        if request.id!=s.refactor.waiting { return ok(s); }
+        if let some(why)=jtext(packet,"/error/message") { return ok(refactor_message(s,"No changes",why)); }
+        if let some(reply)=json.get(packet,"result") {
+            match offer_patch(s,request,reply) {
+                ok(preview) { return ok(preview); }
+                err(why) { return ok(refactor_message(s,"No changes",why)); }
+            }
+        }
+        return ok(refactor_message(s,"No changes","The compiler did not return a proposal."));
+    }
+    if let some(why) = jtext(packet,"/error/message") {
+        if request.command!="members" { status(why,true); }
+        return ok(s);
+    }
     if let some(data) = json.get(packet,"result") {
-        if request.command=="attach-symbol" {
+        if completion_request(request) {
+            match offer_completions(s,request,data) {
+                ok(updated) { return ok(updated); }
+                err(why) { if request.command!="members" { status(why,true); } return ok(s); }
+            }
+        }
+        if request.command=="project-symbol" || request.command=="attach-project" {
+            match choose_symbol(s,request,data) {
+                ok(updated) { return ok(updated); }
+                err(why) { status(why,true); return ok(s); }
+            }
+        }
+        if request.command=="attach-symbol" || request.command=="attach-both" {
             match attach_declarations(s,request,data) {
                 ok(updated) { return ok(updated); }
                 err(why) { status(why,true); return ok(s); }
             }
         }
-        match feature_reply(s.editor,request,data) {
+        match feature_reply(s.editor,request,data,s.server.design) {
             ok(w) { s.editor = w; s.server = due_soon(s.server,time.monotonic_ms()); }
             err(why) { status(why,true); }
         }
@@ -196,6 +245,7 @@ fn offline(mut Studio s, text why) -> Studio {
 
 fn service_events(mut Studio s, int now) -> Studio {
     if s.server.job==0 { return s; }
+    if s.server.help.due!=0 && now>=s.server.help.due { s=request_members(s); }
     if s.server.ready && s.server.next_check!=0 && now>=s.server.next_check {
         match sync_overlays(s.server,s.editor,now,false) {
             ok(lsp) { s.server=lsp; }

@@ -1,9 +1,10 @@
 # Studio checks
 
 Run `make check-ide` on Linux for the RustV [Studio](../../../tools/ide/README.md)
-model and native adapter checks. These exercise project boundaries, file
-conflicts, language-server positions, simultaneous review writes, image
-integrity, context selection, provider events and edit validation.
+logic and native adapter checks. These cover navigation, search, line
+commands, merge choices, language-server coordinates, simultaneous review
+writes, image integrity, attachment offsets, approval scope and provider
+events. Adapter tests include picker ranking and zoom coordinates.
 The Ollama fixture binds an ephemeral loopback port.
 
 Run `make check-ide-desktop` for the [desktop workflow](desktop/README.md).

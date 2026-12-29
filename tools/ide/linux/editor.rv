@@ -2,7 +2,7 @@ use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Text controls use character offsets. The LSP client converts to UTF-16.
 use crate::gtk::*;
-use crate::widgets::{connect,event_id,lookup,send,styled,widget};
+use crate::widgets::{connect,event_id,lookup,send};
 use rustv_std::RvList;
 
 pub unsafe fn configure(&str directory) {
@@ -29,7 +29,32 @@ unsafe extern "C" fn changed(Obj _buffer, Obj data) {
     send("changed",unsafe { event_id(data) });
 }
 
-pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
+unsafe extern "C" fn modified(Obj _buffer, Obj data) {
+    send("modified",unsafe { event_id(data) });
+}
+
+// A period inserted by typing can trigger member help. Ignore larger
+// insertions (load, paste and format), comments and string literals.
+unsafe extern "C" fn inserted(Obj buffer, *const Iter at, Str raw, i32 size, Obj data) {
+    unsafe {
+        if size!=1 || *raw!=46 { return; }
+        let mut prev=*at;
+        if gtk_text_iter_backward_char(&mut prev)!=0 &&
+            gtk_source_buffer_iter_has_context_class(buffer,&prev,c"comment".as_ptr())==0 &&
+            gtk_source_buffer_iter_has_context_class(buffer,&prev,c"string".as_ptr())==0 {
+            send("member-start",event_id(data));
+        }
+    }
+}
+
+unsafe extern "C" fn outside(Obj _view, Obj _event, Obj data) -> i32 {
+    if lookup("suggestions").is_some_and(|n|n.parent==unsafe { event_id(data) }) {
+        send("suggest-close","");
+    }
+    0
+}
+
+pub unsafe fn view(&str kind, &str language, &str id, &str initial) -> Obj {
     unsafe {
         let w = if kind=="source" {
             let buffer = gtk_source_buffer_new(NIL);
@@ -47,22 +72,47 @@ pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
             gtk_source_view_set_auto_indent(view,1);
             gtk_source_view_set_insert_spaces_instead_of_tabs(view,(language!="form").into());
             gtk_source_view_set_smart_home_end(view,1);
+            // Initial text precedes the change listeners. Opening a search
+            // result must not schedule a new search or reset its scroll.
+            fill(view,"source",initial);
+            if language=="rustv" {
+                connect(buffer,c"insert-text",inserted as *const (),id);
+                for signal in [c"scroll-event",c"button-press-event",c"focus-out-event"] {
+                    connect(view,signal,outside as *const (),id);
+                }
+            }
             connect(buffer,c"changed",changed as *const (),id);
+            connect(buffer,c"modified-changed",modified as *const (),id);
             g_object_unref(buffer);
             view
         } else {
-            let view = gtk_text_view_new();
+            let view=if kind=="output" {
+                // Reuse GtkSourceView search, including Unicode folding and
+                // incremental matches. A streamed log needs no undo history.
+                let buffer=gtk_source_buffer_new(NIL);
+                gtk_source_buffer_set_max_undo_levels(buffer,0);
+                gtk_source_buffer_set_highlight_matching_brackets(buffer,0);
+                let theme=gtk_source_style_scheme_manager_get_scheme(
+                    gtk_source_style_scheme_manager_get_default(),c"studio".as_ptr());
+                if !theme.is_null() { gtk_source_buffer_set_style_scheme(buffer,theme); }
+                let output=gtk_text_view_new_with_buffer(buffer);
+                g_object_unref(buffer);
+                output
+            } else { gtk_text_view_new() };
             gtk_text_view_set_wrap_mode(view,3);
             if kind=="output" {
                 gtk_text_view_set_editable(view,0);
                 gtk_text_view_set_cursor_visible(view,0);
                 let buffer = gtk_text_view_get_buffer(view);
-                for (name,color,weight) in [("user","#b4caff",600),("author","#67e3c1",700),
+                for (name,color,weight) in [("user","#b4caff",700),("author","#67e3c1",700),
                     ("event","#98a8c2",400),("tool","#99c0ed",500),("problem","#ff98a5",500),
-                    ("change","#ffb58b",600),("title","#f0f4fa",700)] {
+                    ("change","#ffb58b",600),("title","#f0f4fa",700),("notice","#efbf8b",400)] {
                     gtk_text_buffer_create_tag(buffer,c(name).as_ptr(),
                         c"foreground".as_ptr(),c(color).as_ptr(),c"weight".as_ptr(),weight,NIL);
                 }
+                gtk_text_buffer_create_tag(buffer,c"request".as_ptr(),c"paragraph-background".as_ptr(),
+                    c"#202f44".as_ptr(),c"foreground".as_ptr(),c"#e7f0ff".as_ptr(),
+                    c"pixels-above-lines".as_ptr(),5i32,c"pixels-below-lines".as_ptr(),5i32,NIL);
                 gtk_text_buffer_create_tag(buffer,c"snippet".as_ptr(),c"family".as_ptr(),
                     c"monospace".as_ptr(),c"background".as_ptr(),c"#202937".as_ptr(),NIL);
                 for (style,ink,paper) in [("remove","#ffb6b9","#39212d"),("insert","#a0efd2","#16362f"),
@@ -70,9 +120,17 @@ pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
                     gtk_text_buffer_create_tag(buffer,c(style).as_ptr(),c"foreground".as_ptr(),c(ink).as_ptr(),
                         c"paragraph-background".as_ptr(),c(paper).as_ptr(),NIL);
                 }
+                let tag=gtk_text_buffer_create_tag(buffer,c"source-link".as_ptr(),
+                    c"foreground".as_ptr(),c"#99caff".as_ptr(),c"underline".as_ptr(),1i32,NIL);
+                connect(tag,c"event",link_event as *const (),"open-link");
+                // An output view retains its own buffer and tag table for life.
+                gtk_widget_set_has_tooltip(view,1);
+                g_signal_connect_data(view,c"query-tooltip".as_ptr(),link_hint as *const (),tag,None,0);
             }
             view
         };
+        gtk_text_view_set_pixels_above_lines(w,1);
+        gtk_text_view_set_pixels_below_lines(w,1);
         gtk_text_view_set_left_margin(w,12);
         gtk_text_view_set_right_margin(w,12);
         gtk_text_view_set_top_margin(w,10);
@@ -142,6 +200,75 @@ pub async fn rv_mark_saved(text id) {
     unsafe { gtk_text_buffer_set_modified(gtk_text_view_get_buffer(view_for(&id)),0); }
 }
 
+// GTK_TEXT_WINDOW_WIDGET coordinates include the source gutter. Keep
+// keyboard focus on the editor while the non-modal menu follows typing.
+pub async fn rv_anchor_menu(text id) {
+    let menu=lookup(&id).expect("missing menu");
+    let view=view_for(&menu.parent);
+    unsafe {
+        let buffer=gtk_text_view_get_buffer(view);
+        let mut pos=Iter::default();
+        let mut rect=[0;4];
+        gtk_text_buffer_get_iter_at_mark(buffer,&mut pos,gtk_text_buffer_get_insert(buffer));
+        gtk_text_view_get_iter_location(view,&pos,&mut rect);
+        let (mut x,mut y)=(0,0);
+        gtk_text_view_buffer_to_window_coords(view,1,rect[0],rect[1],&mut x,&mut y);
+        gtk_popover_set_pointing_to(menu.widget,&[x,y,rect[2].max(1),rect[3]]);
+        gtk_widget_set_visible(menu.widget,1);
+    }
+}
+
+pub async fn rv_selection_anchor(text id) -> int {
+    let mut iter=Iter::default();
+    unsafe {
+        let buffer=gtk_text_view_get_buffer(view_for(&id));
+        gtk_text_buffer_get_iter_at_mark(buffer,&mut iter,gtk_text_buffer_get_selection_bound(buffer));
+        gtk_text_iter_get_offset(&iter) as int
+    }
+}
+
+// An Inspector or Output panel can cover the active selection. Wait
+// for the new GTK allocation before revealing the insertion mark. Never
+// jump to a caret that was already off screen when the panel opened.
+thread_local! {
+    static CARET: std::cell::RefCell<Option<(String,i32,i32,std::time::Instant)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub async fn rv_keep_caret(text id) {
+    let Some(node)=lookup(&id) else { return; };
+    let view=node.widget;
+    unsafe {
+        if gtk_widget_get_mapped(view)==0 { return; }
+        let buffer=gtk_text_view_get_buffer(view);
+        let mut pos=Iter::default();
+        let (mut caret,mut rect)=([0;4],[0;4]);
+        gtk_text_buffer_get_iter_at_mark(buffer,&mut pos,gtk_text_buffer_get_insert(buffer));
+        gtk_text_view_get_iter_location(view,&pos,&mut caret);
+        gtk_text_view_get_visible_rect(view,&mut rect);
+        if caret[1]>=rect[1] && caret[1]<rect[1]+rect[3] &&
+            caret[0]>=rect[0] && caret[0]<rect[0]+rect[2] {
+            CARET.with_borrow_mut(|slot| *slot=Some((id,gtk_text_iter_get_offset(&pos),
+                gtk_widget_get_allocated_height(view),std::time::Instant::now())));
+        }
+    }
+}
+
+pub fn after_layout() {
+    CARET.with_borrow_mut(|slot| unsafe {
+        let Some((id,offset,old,start))=slot.as_ref() else { return; };
+        let Some(node)=lookup(id) else { *slot=None; return; };
+        let view=node.widget;
+        if start.elapsed().as_millis()>950 || gtk_widget_get_mapped(view)==0 { *slot=None; return; }
+        if gtk_widget_get_allocated_height(view)>=*old { return; }
+        let buffer=gtk_text_view_get_buffer(view);
+        let mut pos=Iter::default();
+        gtk_text_buffer_get_iter_at_mark(buffer,&mut pos,gtk_text_buffer_get_insert(buffer));
+        if gtk_text_iter_get_offset(&pos)==*offset { reveal(view,buffer); }
+        *slot=None;
+    });
+}
+
 pub async fn rv_cursor(text id) -> (int,int,int) {
     let mut iter = Iter::default();
     unsafe {
@@ -162,13 +289,33 @@ pub unsafe fn word_boundary(Obj view) -> bool {
     }
 }
 
+// The end iterator is exclusive. A full-line selection ending at
+// column zero should name the last line actually included.
+unsafe fn selected_rows(&Iter a, &Iter b) -> (int,int,int) {
+    unsafe {
+        let mut last=gtk_text_iter_get_line(b)+1;
+        if gtk_text_iter_get_line_offset(b)==0 { last-=1; }
+        (gtk_text_iter_get_line(a) as int+1,last as int,
+            (gtk_text_iter_get_offset(b)-gtk_text_iter_get_offset(a)) as int)
+    }
+}
+
+pub async fn rv_selected_lines(text id) -> (int,int,int) {
+    let (mut a,mut b)=(Iter::default(),Iter::default());
+    unsafe {
+        let buffer=gtk_text_view_get_buffer(view_for(&id));
+        if gtk_text_buffer_get_selection_bounds(buffer,&mut a,&mut b)==0 { return (0,0,0); }
+        selected_rows(&a,&b)
+    }
+}
+
 pub async fn rv_selection(text id) -> (text,int,int) {
     let (mut a,mut b) = (Iter::default(),Iter::default());
     unsafe {
         let buffer = gtk_text_view_get_buffer(view_for(&id));
         if gtk_text_buffer_get_selection_bounds(buffer,&mut a,&mut b)==0 { return ("".into(),0,0); }
-        (take(gtk_text_buffer_get_text(buffer,&a,&b,1)),gtk_text_iter_get_line(&a) as int+1,
-            gtk_text_iter_get_line(&b) as int+1)
+        let (first,last,_)=selected_rows(&a,&b);
+        (take(gtk_text_buffer_get_text(buffer,&a,&b,1)),first,last)
     }
 }
 
@@ -184,7 +331,11 @@ pub async fn rv_select_range(text id, int start, int end) {
         gtk_text_buffer_get_iter_at_offset(buffer,&mut a,start as i32);
         gtk_text_buffer_get_iter_at_offset(buffer,&mut b,end as i32);
         gtk_text_buffer_select_range(buffer,&b,&a);
-        reveal(view,buffer);
+        // Navigate a long request section from its beginning, even if
+        // that line was just visible at the bottom of the previous page.
+        if id=="request-body" && start>end {
+            gtk_text_view_scroll_to_mark(view,gtk_text_buffer_get_insert(buffer),0.0,1,0.0,0.05);
+        } else { reveal(view,buffer); }
     }
 }
 
@@ -198,9 +349,41 @@ pub async fn rv_replace_range(text id, int start, int end, text value) {
         gtk_text_buffer_begin_user_action(buffer);
         gtk_text_buffer_delete(buffer,&mut a,&mut b);
         gtk_text_buffer_insert(buffer,&mut a,c(&value).as_ptr(),-1);
-        gtk_text_buffer_place_cursor(buffer,&a);
+        let output=lookup(&id).is_some_and(|n|n.kind=="output");
+        if !output { gtk_text_buffer_place_cursor(buffer,&a); }
         gtk_text_buffer_end_user_action(buffer);
-        reveal(view,buffer);
+        if !output { reveal(view,buffer); }
+    }
+}
+
+// Apply validated, disjoint character ranges from back to front.
+// GtkTextBuffer keeps the cursor, marks and scroll position in the
+// unaffected text. Group all replacements into a single undo action.
+pub async fn rv_replace_spans(text id, RvList<(int,int,text)> edits) {
+    let view=view_for(&id);
+    let (mut a,mut b)=(Iter::default(),Iter::default());
+    unsafe {
+        let buffer=gtk_text_view_get_buffer(view);
+        gtk_text_buffer_begin_user_action(buffer);
+        for (from,to,value) in edits.as_slice().iter().rev() {
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut a,*from as i32);
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut b,*to as i32);
+            gtk_text_buffer_delete(buffer,&mut a,&mut b);
+            gtk_text_buffer_insert(buffer,&mut a,c(value).as_ptr(),-1);
+        }
+        gtk_text_buffer_end_user_action(buffer);
+    }
+}
+
+pub async fn rv_follow_output(text id) {
+    let view=view_for(&id);
+    unsafe {
+        let mut end=Iter::default();
+        let buffer=gtk_text_view_get_buffer(view);
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut end,-1);
+        gtk_text_buffer_place_cursor(buffer,&end);
+        crate::follow::reset(&id);
+        crate::follow::appended(&id);
     }
 }
 
@@ -217,9 +400,6 @@ fn append(&str id, &str value, &str style) {
     let (mut a,mut b) = (Iter::default(),Iter::default());
     unsafe {
         let buffer = gtk_text_view_get_buffer(view);
-        let adj = gtk_scrollable_get_vadjustment(view);
-        let follow = adj.is_null() || gtk_adjustment_get_value(adj)+gtk_adjustment_get_page_size(adj)
-            >= gtk_adjustment_get_upper(adj)-42.0;
         let previous = gtk_text_buffer_get_char_count(buffer);
         gtk_text_buffer_get_iter_at_offset(buffer,&mut b,-1);
         gtk_text_buffer_insert(buffer,&mut b,c(value).as_ptr(),-1);
@@ -232,43 +412,113 @@ fn append(&str id, &str value, &str style) {
             gtk_text_buffer_get_iter_at_offset(buffer,&mut a,0);
             gtk_text_buffer_get_iter_at_offset(buffer,&mut b,size-245760);
             gtk_text_buffer_delete(buffer,&mut a,&mut b);
-            gtk_text_buffer_get_iter_at_offset(buffer,&mut b,-1);
         }
-        if follow && gtk_text_buffer_get_selection_bounds(buffer,&mut a,&mut b)==0 {
-            gtk_text_buffer_get_iter_at_offset(buffer,&mut b,-1);
-            gtk_text_buffer_place_cursor(buffer,&b);
-            reveal(view,buffer);
-        }
+        crate::follow::appended(id);
     }
 }
 
-pub async fn rv_find_next(text id, text query, option<text> replace) -> bool {
-    if query.is_empty() { return false; }
-    let view = view_for(&id);
-    let (mut at,mut start,mut end) = (Iter::default(),Iter::default(),Iter::default());
-    unsafe {
-        let buffer = gtk_text_view_get_buffer(view);
-        if let some(value) = replace {
-            if gtk_text_buffer_get_selection_bounds(buffer,&mut start,&mut end)!=0 &&
-                take(gtk_text_buffer_get_text(buffer,&start,&end,1))==query {
-                gtk_text_buffer_begin_user_action(buffer);
-                gtk_text_buffer_delete(buffer,&mut start,&mut end);
-                gtk_text_buffer_insert(buffer,&mut start,c(&value).as_ptr(),-1);
-                gtk_text_buffer_place_cursor(buffer,&start);
-                gtk_text_buffer_end_user_action(buffer);
-            }
+// Separate editor and output searches. GtkSourceView updates the count
+// as the user edits. Release the context before destroying the source tab.
+struct Search {
+    Obj buffer,
+    Obj context,
+}
+
+impl Drop for Search {
+    fn drop(&mut self) { unsafe { g_object_unref(self.context); } }
+}
+
+thread_local! {
+    static SEARCH: std::cell::RefCell<Option<Search>> = const { std::cell::RefCell::new(None) };
+    static SHEET_SEARCH: std::cell::RefCell<Option<Search>> = const { std::cell::RefCell::new(None) };
+    static LOG_SEARCH: std::cell::RefCell<Option<Search>> = const { std::cell::RefCell::new(None) };
+}
+
+pub fn forget_sheet_search() {
+    SHEET_SEARCH.with_borrow_mut(|slot| *slot=None);
+}
+
+fn search_for(&str id) -> &'static std::thread::LocalKey<std::cell::RefCell<Option<Search>>> {
+    if id.is_empty() || id.starts_with("doc:") { &SEARCH }
+    else if matches!(id,"request-body"|"observed-body"|"revision-body"|"merge-text") { &SHEET_SEARCH }
+    else { &LOG_SEARCH }
+}
+
+pub async fn rv_mark_matches(text id, text term, bool exact, bool word) {
+    search_for(&id).with_borrow_mut(|slot| {
+        *slot=None;
+        if term.is_empty() { return; }
+        unsafe {
+            let buffer=gtk_text_view_get_buffer(view_for(&id));
+            let settings=gtk_source_search_settings_new();
+            gtk_source_search_settings_set_search_text(settings,c(&term).as_ptr());
+            gtk_source_search_settings_set_case_sensitive(settings,exact.into());
+            gtk_source_search_settings_set_at_word_boundaries(settings,word.into());
+            gtk_source_search_settings_set_wrap_around(settings,1);
+            let context=gtk_source_search_context_new(buffer,settings);
+            g_object_unref(settings);
+            *slot=Some(Search { buffer,context });
         }
-        gtk_text_buffer_get_iter_at_mark(buffer,&mut at,gtk_text_buffer_get_insert(buffer));
-        for _ in 0..2 {
-            if gtk_text_iter_forward_search(&at,c(&query).as_ptr(),0,&mut start,&mut end,std::ptr::null())!=0 {
-                gtk_text_buffer_select_range(buffer,&end,&start);
-                reveal(view,buffer);
-                return true;
-            }
-            gtk_text_buffer_get_iter_at_offset(buffer,&mut at,0);
+    });
+}
+
+pub async fn rv_match_counts(text id) -> (int,int,bool) {
+    let mut bounds=(Iter::default(),Iter::default());
+    search_for(&id).with_borrow(|slot| unsafe {
+        let Some(search) = slot else { return (0,0,false); };
+        let buffer=gtk_text_view_get_buffer(view_for(&id));
+        if search.buffer!=buffer { return (0,0,false); }
+        let total=gtk_source_search_context_get_occurrences_count(search.context);
+        let position=if total>0 && gtk_text_buffer_get_selection_bounds(buffer,&mut bounds.0,&mut bounds.1)!=0 {
+            gtk_source_search_context_get_occurrence_position(search.context,&bounds.0,&bounds.1)
+        } else { 0 };
+        (position.max(0) as int,total.max(0) as int,total<0)
+    })
+}
+
+pub async fn rv_find_step(text id, bool previous, bool include) -> int {
+    let view=view_for(&id);
+    search_for(&id).with_borrow(|slot| unsafe {
+        let Some(search) = slot else { return 0; };
+        let buffer=gtk_text_view_get_buffer(view);
+        if search.buffer!=buffer { return 0; }
+        let (mut a,mut b,mut wrapped)=(Iter::default(),Iter::default(),0);
+        // The unselected bounds are both at the insertion point.
+        gtk_text_buffer_get_selection_bounds(buffer,&mut a,&mut b);
+        let from=if previous!=include { a } else { b };
+        let found=if previous {
+            gtk_source_search_context_backward(search.context,&from,&mut a,&mut b,&mut wrapped)
+        } else {
+            gtk_source_search_context_forward(search.context,&from,&mut a,&mut b,&mut wrapped)
+        };
+        if found==0 { return 0; }
+        gtk_text_buffer_select_range(buffer,&b,&a);
+        reveal(view,buffer);
+        if wrapped!=0 { 2 } else { 1 }
+    })
+}
+
+pub async fn rv_replace_matches(text id, text replacement, bool all) -> int {
+    if !id.starts_with("doc:") { return 0; }
+    let view=view_for(&id);
+    SEARCH.with_borrow(|slot| unsafe {
+        let Some(search) = slot else { return 0; };
+        let buffer=gtk_text_view_get_buffer(view);
+        if search.buffer!=buffer { return 0; }
+        let context=search.context;
+        let encoded=c(&replacement);
+        if all {
+            // GtkSourceView groups all replacements into one user action.
+            return gtk_source_search_context_replace_all(context,encoded.as_ptr(),-1,NIL) as int;
         }
-        false
-    }
+        let (mut a,mut b)=(Iter::default(),Iter::default());
+        if gtk_text_buffer_get_selection_bounds(buffer,&mut a,&mut b)==0 ||
+            gtk_source_search_context_get_occurrence_position(context,&a,&b)<=0 { return 0; }
+        if gtk_source_search_context_replace(context,&mut a,&mut b,encoded.as_ptr(),-1,NIL)==0 { return 0; }
+        gtk_text_buffer_place_cursor(buffer,&b);
+        reveal(view,buffer);
+        1
+    })
 }
 
 pub async fn rv_underline(text id, RvList<(int,int)> ranges) {
@@ -285,161 +535,47 @@ pub async fn rv_underline(text id, RvList<(int,int)> ranges) {
     }
 }
 
-unsafe extern "C" fn picked(Obj list, Obj row, Obj dialog) {
+unsafe extern "C" fn link_hint(Obj view, i32 x, i32 y, i32 keyboard, Obj tooltip, Obj tag) -> i32 {
+    if keyboard!=0 { return 0; }
+    let (mut bx,mut by,mut iter)=(0,0,Iter::default());
     unsafe {
-        gtk_list_box_select_row(list,row);
-        gtk_dialog_response(dialog,-3);
+        gtk_text_view_window_to_buffer_coords(view,1,x,y,&mut bx,&mut by);
+        if gtk_text_view_get_iter_at_location(view,&mut iter,bx,by)==0 || gtk_text_iter_has_tag(&iter,tag)==0 { return 0; }
+        gtk_tooltip_set_text(tooltip,c"Ctrl+click to open in the editor".as_ptr());
     }
+    1
 }
 
-// Keep the full index for searching but materialize at most 100 rows.
-// The modal owns the callbacks only for the lifetime of gtk_dialog_run.
-struct Picker {
-    Obj list,
-    RvList<(text,text)> items,
-    Vec<usize> visible,
-    Vec<Obj> boxes,
-    Vec<bool> marked,
-}
-
-// Keep choices indexed by the full set while the filter replaces rows.
-unsafe fn save_marks(&mut Picker picker) {
-    for (box_id,index) in picker.boxes.iter().zip(picker.visible.iter()) {
-        picker.marked[*index] = unsafe { gtk_toggle_button_get_active(*box_id)!=0 };
-    }
-}
-
-unsafe extern "C" fn filter_picker(Obj field, Obj state) {
-    let picker = unsafe { &mut *state.cast::<Picker>() };
-    let list = picker.list;
+// Keep plain click and drag available for copying. Send only the text
+// under Ctrl+click. The editor checks the current project before jumping.
+unsafe extern "C" fn link_event(Obj tag, Obj _view, Obj event, *const Iter at, Obj data) -> i32 {
     unsafe {
-        let query = string(gtk_entry_get_text(field)).to_lowercase();
-        let words: Vec<_> = query.split_whitespace().collect();
-        save_marks(picker);
-        picker.boxes.clear();
-        for _ in 0..picker.visible.len() {
-            gtk_widget_destroy(gtk_list_box_get_row_at_index(list,0));
-        }
-        picker.visible.clear();
-        for (index,(title,detail)) in picker.items.as_slice().iter().enumerate() {
-            if !words.is_empty() {
-                let haystack = format!("{title} {detail}").to_lowercase();
-                if !words.iter().all(|word|haystack.contains(*word)) { continue; }
-            }
-            picker.visible.push(index);
-            let item = gtk_box_new(1,0);
-            for (line,style) in [(title,"accent"),(detail,"caption")] {
-                let label = gtk_label_new(c(&line.replace('\n'," ")).as_ptr());
-                gtk_label_set_ellipsize(label,3);
-                gtk_label_set_xalign(label,0.0);
-                styled(label,style,true);
-                gtk_box_pack_start(item,label,0,1,1);
-            }
-            if picker.marked.is_empty() {
-                gtk_container_add(list,item);
-            } else {
-                let row = gtk_box_new(0,6);
-                let toggle = gtk_check_button_new_with_label(c"".as_ptr());
-                gtk_toggle_button_set_active(toggle,picker.marked[index].into());
-                gtk_box_pack_start(row,toggle,0,0,3);
-                gtk_box_pack_start(row,item,1,1,0);
-                gtk_container_add(list,row);
-                picker.boxes.push(toggle);
-            }
-            if picker.visible.len()>=100 { break; }
-        }
-        gtk_widget_show_all(list);
-        gtk_list_box_select_row(list,gtk_list_box_get_row_at_index(list,0));
-    }
-}
-
-unsafe extern "C" fn navigate_picker(Obj _field, Obj event, Obj state) -> i32 {
-    let picker = unsafe { &*state.cast::<Picker>() };
-    let list = picker.list;
-    let mut key = 0;
-    unsafe {
-        gdk_event_get_keyval(event,&mut key);
-        let mut modifiers = 0;
-        gdk_event_get_state(event,&mut modifiers);
-        let toggle = key==32 && modifiers&4!=0 && !picker.marked.is_empty();
-        if key!=0xff54 && key!=0xff52 && !toggle { return 0; }
-        let row = gtk_list_box_get_selected_row(list);
-        if row.is_null() { return 1; }
-        if toggle {
-            if let Some(check) = picker.boxes.get(gtk_list_box_row_get_index(row) as usize) {
-                gtk_toggle_button_set_active(*check,(gtk_toggle_button_get_active(*check)==0).into());
-            }
-            return 1;
-        }
-        let next = gtk_list_box_row_get_index(row)+if key==0xff54 { 1 } else { -1 };
-        if next>=0 {
-            let item = gtk_list_box_get_row_at_index(list,next);
-            if !item.is_null() { gtk_list_box_select_row(list,item); }
-        }
+        if gdk_event_get_event_type(event)!=4 { return 0; }
+        let (mut button,mut state)=(0,0);
+        gdk_event_get_button(event,&mut button);
+        gdk_event_get_state(event,&mut state);
+        if button!=1 || state & 4==0 { return 0; }
+        let (mut a,mut b)=(*at,*at);
+        if gtk_text_iter_starts_tag(at,tag)==0 { gtk_text_iter_backward_to_tag_toggle(&mut a,tag); }
+        gtk_text_iter_forward_to_tag_toggle(&mut b,tag);
+        let selected=take(gtk_text_buffer_get_text(gtk_text_iter_get_buffer(at),&a,&b,0));
+        send(event_id(data),&selected);
         1
     }
 }
 
-pub async fn rv_pick(text title, RvList<(text,text)> items) -> option<int> {
-    selection_dialog(title,items,false).first().copied()
-}
-
-pub async fn rv_pick_many(text title, RvList<(text,text)> items) -> RvList<int> {
-    RvList::from_vec(selection_dialog(title,items,true))
-}
-
-fn selection_dialog(text title, RvList<(text,text)> items, bool multiple) -> Vec<int> {
-    if items.as_slice().is_empty() { return Vec::new(); }
+pub async fn rv_link_output(text id, RvList<(int,int)> ranges) {
+    let node=lookup(&id).expect("missing output view");
+    assert_eq!(node.kind,"output");
     unsafe {
-        let dialog = gtk_dialog_new_with_buttons(c(&title).as_ptr(),widget("window"),3,
-            c"Cancel".as_ptr(),-6i32,c"Select".as_ptr(),-3i32,NIL);
-        let height = 156+48*items.as_slice().len().min(9) as i32;
-        gtk_window_set_default_size(dialog,640,height);
-        gtk_dialog_set_default_response(dialog,-3);
-        let body = gtk_dialog_get_content_area(dialog);
-        styled(body,"question",true);
-        let filter = gtk_entry_new();
-        let hint = if multiple { c"Type to filter…    Ctrl+Space  Check    Enter  Attach" }
-            else { c"Type to filter…    ↑ ↓  Select    Enter  Confirm" };
-        gtk_entry_set_placeholder_text(filter,hint.as_ptr());
-        gtk_entry_set_activates_default(filter,1);
-        gtk_box_pack_start(body,filter,0,1,5);
-        if multiple {
-            let help = gtk_label_new(c"Check several across searches or choose one. Enter attaches checked items.".as_ptr());
-            gtk_label_set_xalign(help,0.0);
-            styled(help,"caption",true);
-            gtk_box_pack_start(body,help,0,1,4);
+        let buffer=gtk_text_view_get_buffer(node.widget);
+        let (mut a,mut b)=(Iter::default(),Iter::default());
+        gtk_text_buffer_get_bounds(buffer,&mut a,&mut b);
+        gtk_text_buffer_remove_tag_by_name(buffer,c"source-link".as_ptr(),&a,&b);
+        for (start,end) in ranges.as_slice() {
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut a,*start as i32);
+            gtk_text_buffer_get_iter_at_offset(buffer,&mut b,*end as i32);
+            gtk_text_buffer_apply_tag_by_name(buffer,c"source-link".as_ptr(),&a,&b);
         }
-        let scroll = gtk_scrolled_window_new(NIL,NIL);
-        gtk_scrolled_window_set_policy(scroll,2,1);
-        let list = gtk_list_box_new();
-        styled(list,"suggestions",true);
-        gtk_container_add(scroll,list);
-        gtk_box_pack_start(body,scroll,1,1,0);
-        let marked = if multiple { vec![false;items.as_slice().len()] } else { Vec::new() };
-        let mut picker = Picker { list,items,visible:Vec::new(),boxes:Vec::new(),marked };
-        let state = std::ptr::from_mut(&mut picker).cast();
-        filter_picker(filter,state);
-        g_signal_connect_data(filter,c"changed".as_ptr(),filter_picker as *const (),state,None,0);
-        g_signal_connect_data(filter,c"key-press-event".as_ptr(),navigate_picker as *const (),state,None,0);
-        g_signal_connect_data(list,c"row-activated".as_ptr(),picked as *const (),dialog,None,0);
-        gtk_widget_show_all(dialog);
-        gtk_widget_grab_focus(filter);
-        let accepted = gtk_dialog_run(dialog)==-3;
-        let row = gtk_list_box_get_selected_row(list);
-        let mut answer = Vec::new();
-        if accepted {
-            save_marks(&mut picker);
-            for (index,flag) in picker.marked.iter().enumerate() {
-                if *flag { answer.push(index as int); }
-            }
-            if answer.is_empty() && !row.is_null() {
-                if let Some(index) = picker.visible.get(gtk_list_box_row_get_index(row) as usize) {
-                    answer.push(*index as int);
-                }
-            }
-        }
-        gtk_widget_destroy(dialog);
-        answer
     }
 }

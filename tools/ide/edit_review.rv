@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The provider may suggest text replacements in one shared document.
+// Always calculate the preview and the applied spans from the same version.
+use std text;
+
+struct EditReview(text file, text version, list<int> lines, list<int> selected, text page, text blocked);
+
+fn revision_text(Workspace w, text name) -> result<text> {
+    let index=option_ok_or(document_index(w,name),"Reopen "+name+" to review this edit.")?;
+    let disk=read_document(w.project.root,name)?;
+    if disk.original!=w.docs[index].original {
+        return err("The file changed on disk. Compare the versions in the editor first.");
+    }
+    ok(value("doc:"+name))
+}
+
+fn close_revision(mut Studio s) -> Studio {
+    if is_some(s.editing) {
+        remove_widget("revision-sheet");
+        s.editing=none();
+    }
+    s
+}
+
+fn clear_revision(mut Studio s) -> Studio {
+    s=close_revision(s);
+    s.chat.changes=[];
+    s.chat.shared=[];
+    show("inspect-edit",false);
+    show("edits-tab",false);
+    set_value("change-body","");
+    conversation_pane("answer");
+    s
+}
+
+fn insert_revision(mut Studio s, Revision chosen, bool manual) -> Studio {
+    let file=s.chat.shared[0].name;
+    let total=list_len(s.chat.changes[0].edits);
+    let id="doc:"+file;
+    s=clear_revision(s);
+    if manual { s.editor=activate_file(s.editor,file); }
+    replace_spans(id,chosen.replacements);
+    if manual {
+        select_range(id,chosen.offset,chosen.offset+text.char_count(chosen.edits[0].after));
+        focus(id);
+    }
+    render_references(s);
+    let applied=if total>1 { f"Applied {list_len(chosen.edits)} of {total}" } else { "Applied" };
+    append_styled("answer",applied+" to "+file+"   ·   Ctrl+Z to undo\n\n","change");
+    status("Applied to "+file+"   ·   Review before saving");
+    s
+}
+
+fn automatic_edit(Studio s) -> result<Studio> {
+    let source=s.chat.shared[0];
+    if is_none(document_index(s.editor,source.name)) || value("doc:"+source.name)!=source.original {
+        return err("The original buffer changed or closed. Review the edit to check for remaining matches.");
+    }
+    let _=revision_text(s.editor,source.name)?;
+    ok(insert_revision(s,s.chat.changes[0],false))
+}
+
+fn revision_row(Revision edit, int index, int line, bool selected, bool blocked) {
+    let id=int_text(index);
+    let row_id="revision-part:"+id;
+    let button_id="revision-item:"+id;
+    let check="revision-toggle:"+id;
+    let caption=if line==0 { "No unique match" } else { f"Line {line}" };
+    let change=edit.edits[index];
+    row("revision-list",row_id,2,"revision-part");
+    widget(row_id,check,"check","","",false);
+    set_value(check,if selected { "1" } else { "0" });
+    widget(row_id,button_id,"action","","item revision-item",true);
+    column(button_id,button_id+"-lines",3);
+    label(button_id+"-lines",button_id+"-name",f"{index+1}   ·   "+caption,if line==0 { "error small" } else { "accent small" },true);
+    label(button_id+"-lines",button_id+"-summary",brief(change.before,84),"small mono",true);
+    tip(row_id,brief(change.before,180)+"   →   "+brief(change.after,180));
+    enable(check,line!=0 && !blocked);
+    enable(button_id,line!=0 && !blocked);
+}
+
+fn revision_message(text message, bool error) {
+    set_value("revision-caption",message);
+    tip("revision-caption",message);
+    class("revision-caption","error",error);
+}
+
+fn draw_revision(EditReview current, Revision edit) {
+    let total=list_len(current.lines);
+    let count=list_len(current.selected);
+    set_value("revision-apply",f"Apply   {count} of {total}");
+    let mut available=0;
+    for i,line in current.lines {
+        if line!=0 { available+=1; }
+        class("revision-part:"+int_text(i),"included",list_contains(current.selected,i));
+    }
+    enable("revision-all",current.blocked=="" && count<available);
+    enable("revision-none",count>0);
+    enable("revision-apply",false);
+    for item in ["changes","result","current"] { class("revision-"+item,"active",current.page==item); }
+    if current.blocked!="" {
+        revision_message(current.blocked,true);
+        set_diff("revision-body",text_join(edit.comparisons,"\n\n"));
+        return;
+    }
+    if current.page=="current" { set_value("revision-body",current.version); }
+    if count==0 {
+        revision_message(if available>0 { "Choose a change to preview and apply." }
+            else { "No unique matches remain in the tab." },available==0);
+        if current.page=="result" { set_value("revision-body",current.version); }
+        if current.page=="changes" {
+            set_diff("revision-body","Original proposal   ·   No changes selected\n\n"+text_join(edit.comparisons,"\n\n"));
+        }
+        return;
+    }
+    match selected_edits(current.version,edit,current.selected) {
+        err(why) {
+            revision_message(why,true);
+            if current.page!="current" { set_value("revision-body","Choose non-overlapping changes in file order."); }
+        }
+        ok(prepared) {
+            if current.page=="result" { set_value("revision-body",prepared.updated); }
+            if current.page=="changes" {
+                set_diff("revision-body",change_preview(DiskChange(current.file,"Modified",current.version,prepared.updated)));
+            }
+            revision_message("One undo   ·   Save separately with Ctrl+S",false);
+            enable("revision-apply",true);
+        }
+    }
+}
+
+fn open_revision(mut Studio s) -> Studio {
+    if list_len(s.chat.shared)!=1 || list_len(s.chat.changes)!=1 || reviewing(s) { return s; }
+    let source=s.chat.shared[0];
+    let edit=s.chat.changes[0];
+    let mut blocked="";
+    let mut version=source.original;
+    match revision_text(s.editor,source.name) {
+        ok(contents) { version=contents; }
+        err(why) { blocked=why; }
+    }
+    let lines=review_locations(version,edit);
+    let moved=version!=source.original;
+    let mut initial=list<int>();
+    if !moved && blocked=="" { for i,_ in lines { push(initial,i); } }
+    let review=EditReview(source.name,version,lines,initial,"changes",blocked);
+    sheet("revision-sheet","Review changes to "+source.name,996,670,"revision-close");
+    column("revision-sheet","revision-panel",0,"studio");
+    column("revision-panel","revision-header",6,"request-header");
+    row("revision-header","revision-title",7);
+    glyph("revision-title","revision-icon","document-edit","accent");
+    label("revision-title","revision-file",source.name,"title",true);
+    tip("revision-file",source.name);
+    label("revision-title","revision-kind","Proposed edit","kbd-hint");
+    let message=if blocked!="" { blocked } else if moved {
+        "The tab changed. Select the replacements you still want. Only unique matches are available."
+    } else { brief(edit.summary,144) };
+    widget("revision-header","revision-summary","label",message,if moved || blocked!="" { "warm-text" } else { "muted" },false);
+    tip("revision-summary",message);
+    row("revision-panel","revision-content",14,"request-content",true);
+    column("revision-content","revision-left",8);
+    row("revision-left","revision-choices",4);
+    label("revision-choices","revision-changes-label","CHANGES","eyebrow",true);
+    button("revision-choices","revision-all","All","compact quiet","","Select matching edits");
+    button("revision-choices","revision-none","None","compact quiet","","Clear the selection");
+    widget("revision-left","revision-scroll","scroll","","",true);
+    size("revision-scroll",222i32,-1i32);
+    column("revision-scroll","revision-list",6);
+    for i,line in lines { revision_row(edit,i,line,list_contains(initial,i),blocked!=""); }
+    column("revision-content","revision-right",8,"",true);
+    row("revision-right","revision-tabs",0);
+    for (page,name) in [("changes","Diff"),("current","Current"),("result","Result")] {
+        button("revision-tabs","revision-"+page,name,"section compact");
+        enable("revision-"+page,page=="changes" || blocked=="");
+    }
+    sheet_find("revision-sheet","revision-title","revision-right");
+    widget("revision-right","revision-body","output","","terminal",true);
+    row("revision-panel","revision-actions",8,"request-actions");
+    button("revision-actions","revision-discard","Discard","compact quiet stop","","Dismiss this suggestion");
+    label("revision-actions","revision-caption","","caption",true);
+    button("revision-actions","revision-close","Cancel","outline","","Keep the suggestion for later   Esc");
+    button("revision-actions","revision-apply","Apply selected","primary");
+    s.editing=some(review);
+    draw_revision(review,edit);
+    focus("revision-close");
+    present_sheet("revision-sheet");
+    s
+}
+
+fn confirm_revision(Studio s, EditReview current) -> result<Studio> {
+    if current.blocked!="" { return err(current.blocked); }
+    let contents=revision_text(s.editor,current.file)?;
+    if contents!=current.version { return err("The tab changed again. Reopen the edit to review it."); }
+    let prepared=selected_edits(contents,s.chat.changes[0],current.selected)?;
+    ok(insert_revision(s,prepared,true))
+}
+
+fn revision_action(mut Studio s, text action) -> Studio {
+    let some(pending)=s.editing else { return s; };
+    if action=="revision-close" { return close_revision(s); }
+    if action=="revision-discard" {
+        append_styled("answer","Discarded the suggestion for "+pending.file+".\n\n","event");
+        return clear_revision(s);
+    }
+    if action=="revision-apply" {
+        match confirm_revision(s,pending) {
+            ok(done) { return done; }
+            err(why) {
+                revision_message(why,true);
+                enable("revision-apply",false);
+                return s;
+            }
+        }
+    }
+    let mut review=pending;
+    if let some(raw)=text.strip_prefix(action,"revision-item:") {
+        let target="revision-toggle:"+raw;
+        set_value(target,if value(target)=="1" { "0" } else { "1" });
+        return s;
+    }
+    if list_contains(["revision-changes","revision-result","revision-current"],action) {
+        review.page=text.drop_chars(action,9);
+    } else {
+        let mut selected=list<int>();
+        for i,line in review.lines {
+            let id="revision-toggle:"+int_text(i);
+            let checked=value(id)=="1";
+            let on=review.blocked=="" && line!=0 && (action=="revision-all" || checked && action!="revision-none");
+            if checked!=on { set_value(id,if on { "1" } else { "0" }); }
+            if on { push(selected,i); }
+        }
+        if review.selected==selected { return s; }
+        review.selected=selected;
+    }
+    s.editing=some(review);
+    draw_revision(review,s.chat.changes[0]);
+    s
+}

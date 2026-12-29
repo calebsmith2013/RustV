@@ -197,3 +197,25 @@ fn decode_events(text provider, text previous, mut bool skipping, text chunk, bo
     }
     Events(pending,skipping,updates)
 }
+
+// Keep the last few public operations visible while reading the chat.
+// Activity retains every event, including both ends of each operation.
+struct PublicStep(text kind, text label, int elapsed);
+
+fn latest_steps(mut list<PublicStep> steps, Signal event, int elapsed) -> list<PublicStep> {
+    if !list_contains(["step","tool","change"],event.kind) { return steps; }
+    let label=brief(event.body,168);
+    if label=="" { return steps; }
+    let count=list_len(steps);
+    if count>0 {
+        let previous=steps[count-1];
+        let tool=option_unwrap_or(text.strip_prefix(previous.label,"Running   ·   "),"");
+        let finished=option_unwrap_or(text.strip_prefix(label,"Done   ·   "),
+            option_unwrap_or(text.strip_prefix(label,"Failed   ·   "),""));
+        let complete=tool!="" && (finished==tool || text.starts_with(finished,tool+"   ·   "));
+        if label==previous.label || complete { let _=list_remove(steps,count-1); }
+    }
+    if list_len(steps)>=3 { let _=list_remove(steps,0); }
+    push(steps,PublicStep(event.kind,label,elapsed));
+    steps
+}

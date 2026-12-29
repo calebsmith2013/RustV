@@ -6,7 +6,8 @@ use std text;
 
 json struct Change(text before, text after);
 json struct Proposal(text summary, list<Change> edits);
-struct Revision(text summary, text updated, list<text> comparisons, int offset, list<Change> edits);
+struct Revision(text summary, text updated, list<text> comparisons, int offset, list<Change> edits,
+    list<(int,int,text)> replacements);
 
 fn proposal_request() -> text {
     "\nReturn only a JSON object with a short summary and up to 16 exact replacements for the shared buffer. "+
@@ -38,6 +39,7 @@ fn validate_edits(text original, Proposal changes) -> result<Revision> {
     if list_len(changes.edits)==0 || list_len(changes.edits)>16 { return err("Expected 1 to 16 replacements."); }
     let mut updated = "";
     let mut comparisons = list<text>();
+    let mut replacements=list<(int,int,text)>();
     let mut start = 0;
     let mut cursor = 0;
     for index,edit in changes.edits {
@@ -45,7 +47,9 @@ fn validate_edits(text original, Proposal changes) -> result<Revision> {
         if before=="" || before==edit.after || text_contains(edit.after,"\0") { return err("Invalid replacement."); }
         let at = option_ok_or(text.find(original,before),"A replacement does not match the original.")?;
         if at<cursor || text.rfind(original,before)!=some(at) { return err("Replacements overlap or are ambiguous."); }
-        if index==0 { start = text.char_count(original[0..at]); }
+        let offset=text.char_count(original[0..at]);
+        if index==0 { start=offset; }
+        push(replacements,(offset,offset+text.char_count(before),edit.after));
         text_append(updated,original[cursor..at]+edit.after);
         cursor = at+text.byte_len(before);
         let line = list_len(text_split(original[0..at],"\n"));
@@ -54,5 +58,23 @@ fn validate_edits(text original, Proposal changes) -> result<Revision> {
     }
     text_append(updated,original[cursor..text.byte_len(original)]);
     if text.byte_len(updated)>SOURCE_LIMIT || updated==original { return err("No usable change to apply."); }
-    ok(Revision(changes.summary,updated,comparisons,start,changes.edits))
+    ok(Revision(changes.summary,updated,comparisons,start,changes.edits,replacements))
+}
+
+// One exact match per selected edit is mandatory. Users can keep writing
+// while a suggestion is pending, so locate each match in the current text.
+// Line zero marks a conflict. Never infer a replacement from nearby text.
+fn review_locations(text current, Revision revision) -> list<int> {
+    let mut lines=list<int>();
+    for edit in revision.edits {
+        let start=text.find(current,edit.before);
+        if let some(at)=start {
+            if text.rfind(current,edit.before)==start {
+                push(lines,list_len(text_split(current[0..at],"\n")));
+                continue;
+            }
+        }
+        push(lines,0);
+    }
+    lines
 }

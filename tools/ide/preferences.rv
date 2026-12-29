@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep view preferences separate from project files. No conversations,
+// approvals, drafts, model names or credentials belong in this file.
+use std encoding;
+use std env;
+use std fs;
+use std json;
+use std text;
+
+json struct Preferences(int font, bool wrap, bool remember, list<text> recent, option<bool> members);
+struct ViewState(option<path> dir, Preferences saved);
+
+fn default_preferences() -> Preferences { Preferences(14,false,true,[],none()) }
+
+fn automatic_members(Preferences p) -> bool { option_unwrap_or(p.members,true) }
+
+fn state_dir() -> option<path> {
+    if let some(root) = env.path("XDG_STATE_HOME") {
+        if text.starts_with(fs.display(root),"/") { return some(fs.join(root,"rustv")); }
+    }
+    let home=env.path("HOME")?;
+    if !text.starts_with(fs.display(home),"/") { return none(); }
+    some(fs.join(home,".local/state/rustv"))
+}
+
+fn read_preferences(path dir) -> result<Preferences> {
+    if !fs.entry_exists(dir)? || !fs.entry_exists(fs.checked_join(dir,"studio.json")?)? {
+        return ok(default_preferences());
+    }
+    let bytes=fs.read_scoped_regular(dir,"studio.json",65536)?;
+    let mut saved: Preferences = json.decode(encoding.text(bytes)?)?;
+    if saved.font<10 || saved.font>26 { saved.font=14; }
+    let mut recent=list<text>();
+    if saved.remember {
+        for location in saved.recent {
+            if text.starts_with(location,"/") && !text_contains(location,"\0") &&
+                text.byte_len(location)<=4096 && !list_contains(recent,location) {
+                push(recent,location);
+            }
+            if list_len(recent)==6 { break; }
+        }
+    }
+    saved.recent=recent;
+    ok(saved)
+}
+
+fn project_location(Project p) -> text {
+    if p.target=="" { return ""; }
+    let item=if p.target=="." { p.root } else { fs.join(p.root,p.entry) };
+    let ok(location)=path_text(item) else { return ""; };
+    if text.byte_len(location)>4096 { return ""; }
+    location
+}
+
+fn preference_change(mut Preferences saved, text action, text location, int font, bool wrap) -> Preferences {
+    if action=="members" { saved.members=some(!automatic_members(saved)); }
+    if action=="clear" { saved.recent=[]; }
+    if action=="remember" {
+        saved.remember = !saved.remember;
+        if !saved.remember { saved.recent=[]; }
+    }
+    if action=="font" { saved.font=font; }
+    if action=="wrap" { saved.wrap=wrap; }
+    if location!="" && saved.remember && (action=="open" || action=="forget") {
+        let mut recent=list<text>();
+        if action=="open" { push(recent,location); }
+        for item in saved.recent {
+            if item!=location { push(recent,item); }
+            if list_len(recent)==6 { break; }
+        }
+        saved.recent=recent;
+    }
+    saved
+}
+
+fn save_preferences(ViewState state, text action, text location, int font, bool wrap) -> result<Preferences> {
+    let some(dir)=state.dir else { return ok(preference_change(state.saved,action,location,font,wrap)); };
+    fs.create_dirs(dir)?;
+    let guard=fs.lock_dir(dir)?;
+    // Merge a single change with recent projects opened by other windows.
+    let saved=read_preferences(dir)?;
+    let next=preference_change(saved,action,location,font,wrap);
+    let body=json.encode_record(next)?;
+    if text.byte_len(body)>65536 { return err("Studio preferences exceed 64 KiB."); }
+    if body!=json.encode_record(saved)? {
+        fs.replace_text(fs.checked_join(dir,"studio.json")?,body)?;
+    }
+    ok(next)
+}

@@ -2,12 +2,25 @@
 use std json;
 use std text;
 
+fn line_caption(int a, int b) -> text {
+    if a==b { f"L{a}" } else { f"L{a}–{b}" }
+}
+
+fn selection_caption(Workspace w, int a, int b) {
+    if w.file=="" { set_value("quick-name","Current file"); return; }
+    let file=basename(w.file);
+    let selected=a!=0;
+    let lines=if selected { line_caption(a,b)+"   ·   " } else { "" };
+    set_value("quick-name",lines+file);
+    class("quick-source","accent",selected);
+}
+
 fn source_reference(Workspace w) -> result<Reference> {
     if w.file=="" { return err("Open a file to attach it."); }
     let (snippet,a,b) = selection("doc:"+w.file);
     if snippet=="" { return ok(Reference("file",w.file,"")); }
     if text.byte_len(snippet)>131072 { return err("Select up to 128 KiB."); }
-    let lines = if a==b { f"L{a}" } else { f"L{a}–{b}" };
+    let lines = line_caption(a,b);
     ok(Reference("selection",w.file+" "+lines,snippet))
 }
 
@@ -34,7 +47,7 @@ fn choose_references(Studio s) -> list<Reference> {
     if w.file!="" {
         push(items,Reference("file",w.file,""));
         push(options,(w.file,"Current file   ·   includes unsaved edits"));
-        if w.page=="code" && language(w.file)=="rustv" && s.server.ready {
+        if shows_code(w) && language(w.file)=="rustv" && s.server.ready {
             push(items,Reference("symbols",w.file,""));
             push(options,("Declarations   ·   "+w.file,"Choose signatures from the RustV outline"));
         }
@@ -42,6 +55,10 @@ fn choose_references(Studio s) -> list<Reference> {
             push(items,Reference("unsaved",w.file,""));
             push(options,("Unsaved changes   ·   "+w.file,"Diff against the last saved version"));
         }
+    }
+    if s.server.ready {
+        push(items,Reference("project-symbols","",""));
+        push(options,("Project symbols","Choose source lines by RustV symbol name"));
     }
     if list_len(s.server.diagnostics)>0 {
         let issues = issue_context(s.server.diagnostics);
@@ -79,15 +96,15 @@ fn choose_references(Studio s) -> list<Reference> {
 
 fn attach_references(mut Studio s) -> result<Studio> {
     let mut outline = false;
+    let mut project = false;
     let mut pin = false;
     for item in choose_references(s) {
         if item.kind=="symbols" { outline=true; continue; }
+        if item.kind=="project-symbols" { project=true; continue; }
         if item.kind=="note" { pin=true; }
         let mut reference = item;
         if item.kind=="unsaved" {
-            let doc = s.editor.docs[option_ok_or(document_index(s.editor,item.name),"Missing tab.")?];
-            let change = DiskChange(item.name,"Unsaved",editor_text(doc),value("doc:"+item.name));
-            reference = Reference("diff","Unsaved   ·   "+item.name,change_preview(change));
+            reference=file_reference(s,item.name,true)?;
         }
         if item.kind=="disk" {
             let change = s.chat.disk[parse_int(item.body)?];
@@ -95,7 +112,10 @@ fn attach_references(mut Studio s) -> result<Studio> {
         }
         s.chat = add_reference(s.chat,reference)?;
     }
-    if outline { s = language_action(s,"attach-symbol")?; }
+    if outline {
+        s=language_action(s,"attach-symbol")?;
+        if project { s.server.query.command="attach-both"; }
+    } else if project { s=request_symbols(s,true)?; }
     if pin { set_value("include-notes","0"); }
     ok(s)
 }
@@ -113,6 +133,7 @@ fn attach_declarations(mut Studio s, Inquiry request, json.Value data) -> result
     for i in pick_many("Attach declarations",rows) { s.chat = add_reference(s.chat,items[i])?; }
     render_references(s);
     focus("request");
+    if request.command=="attach-both" { return request_symbols(s,true); }
     ok(s)
 }
 
@@ -141,9 +162,11 @@ fn resolve_references(Workspace w, list<Reference> items, text target) -> result
 }
 
 fn add_reference(mut Conversation chat, Reference item) -> result<Conversation> {
+    chat.layout.context="open";
     if text.byte_len(item.body)>131072 { return err("Select a smaller reference. The limit is 128 KiB."); }
     for i,reference in chat.refs {
         if item.name==reference.name && item.kind==reference.kind {
+            if reference.body!=item.body { chat.grant=[]; }
             chat.refs[i] = item;
             return ok(chat);
         }
@@ -156,43 +179,182 @@ fn add_reference(mut Conversation chat, Reference item) -> result<Conversation> 
     ok(chat)
 }
 
+fn open_note_count(Studio s) -> int {
+    if let some(history) = s.book.selected { return list_len(open_notes(history).notes); }
+    0
+}
+
+fn edit_destination(Studio s) -> text {
+    if s.chat.pinned!="" { s.chat.pinned } else { s.editor.file }
+}
+
+fn pick_destination(mut Studio s) -> Studio {
+    let mut items=[("Follow active tab","Change the target as you navigate")];
+    let mut names=[""];
+    for doc in s.editor.docs {
+        let hint=if doc.name==s.chat.pinned { "Pinned" } else { "Pin this file for editing" };
+        push(items,(doc.name,hint));
+        push(names,doc.name);
+    }
+    if let some(i)=pick("Edit target",items) {
+        if s.chat.pinned!=names[i] { s.chat.grant=[]; }
+        s.chat.pinned=names[i];
+    }
+    focus("request");
+    s
+}
+
 fn ref_caption(Studio s) -> text {
     let mut parts = list<text>();
-    if value("include-notes")=="1" {
-        if let some(history) = s.book.selected {
-            let count = list_len(open_notes(history).notes);
-            if count>0 {
-                let unit = if count==1 { "note" } else { "notes" };
-                push(parts,f"Run #{history.run.id}   ·   {count} {unit}");
-            }
+    let mut count = 0;
+    let mut pins = 0;
+    let current = value("include-notes")=="1";
+    let target=edit_destination(s);
+    for ref in s.chat.refs {
+        if ref.kind=="note" {
+            if !current || !text.starts_with(ref.body,f"{book_id(s.book)}/") { pins+=1; }
+        } else if ref.kind!="file" || s.chat.mode!="Edit" || ref.name!=target { count+=1; }
+    }
+    if current { pins+=open_note_count(s); }
+    if s.chat.mode=="Edit" && target!="" { count+=1; }
+    if count!=0 { push(parts,if count==1 { "1 reference" } else { f"{count} references" }); }
+    if pins!=0 { push(parts,if pins==1 { "1 note" } else { f"{pins} notes" }); }
+    if pins!=0 && value("include-images")=="1" { push(parts,f"{pins} PNG"); }
+    if list_len(parts)==0 { return "Preview context"; }
+    text_join(parts,"  ·  ")
+}
+
+fn context_view(mut Studio s, int index) -> result<Studio> {
+    if index>=list_len(s.chat.refs) { return ok(s); }
+    let item=s.chat.refs[index];
+    if item.kind=="note" {
+        let parts=text_split(item.body,"/");
+        if list_len(parts)!=2 { return err("Invalid review reference."); }
+        let store=store_path(s.editor.project)?;
+        let review=load_review(store,parse_int(parts[0])?)?;
+        for note in review.notes {
+            if int_text(note.id)==parts[1] { return show_note(s,note,store); }
         }
+        return err("This note is no longer available.");
     }
-    if list_len(parts)==0 {
-        if list_len(s.chat.refs)>0 { push(parts,f"{list_len(s.chat.refs)} attached"); }
-        else { push(parts,"@  Reference"); }
-    }
-    text_join(parts,"   ·   ")
+    let ready=resolve_references(s.editor,[item],"")?;
+    let kind=if item.kind=="file" { "Current contents" } else { "Attached snapshot" };
+    let size=text.byte_len(ready[0].body);
+    let title=item.name+f"   ·   {kind}   ·   {size} bytes";
+    let body=title+"\n\n"+ready[0].body;
+    if item.kind=="diff" { set_diff("info",body); } else { set_value("info",body); }
+    s.editor=open_drawer(s.editor,"info");
+    status("Attached context   ·   Ctrl+F to search");
+    focus("info");
+    ok(s)
+}
+
+fn reference_row(text parent, Reference ref, int index) {
+    let id=f"reference:{index}";
+    let view=f"show-context:{index}";
+    row(parent,id,1,"chip");
+    let face = if ref.kind=="file" { glyph_for(ref.name) }
+        else if ref.kind=="note" { "camera-photo" } else { "edit-copy" };
+    action_row(id,view,"compact","Inspect "+ref.kind+"   ·   "+ref.name,true,5);
+    glyph(view+"#line",id+"#icon",face);
+    label(view+"#line",id+"#name",ref.name,"",true);
+    button(id,f"remove-context:{index}","","icon small-icon","window-close","Remove "+ref.name);
 }
 
 fn render_references(Studio s) {
     remove_widget("chips");
-    row("rail","chips",4);
-    let edit = value("agent-mode")=="Edit";
+    column("context-list","chips",3);
+    let edit = s.chat.mode=="Edit";
+    let active = s.editor.file!="";
+    let count=list_len(s.chat.refs);
+    let expanded=s.chat.expanded && count>2;
     if edit {
-        let name = if s.editor.file!="" { s.editor.file } else { "Open a file" };
-        button("chips","edit-target",short_name(name,24),"chip target compact","document-edit","Target buffer   ·   "+name);
+        let target=edit_destination(s);
+        let name=if target!="" { target } else { "Open a file" };
+        let state=if target!="" && is_none(document_index(s.editor,target)) { "Closed" }
+            else if s.chat.pinned!="" { "Pinned" } else { "Edit" };
+        row("chips","target-bar",1,"chip target");
+        action_row("target-bar","edit-target","compact","Go to edit target   ·   "+name,true,4);
+        glyph("edit-target#line","target-icon","document-edit");
+        label("edit-target#line","target-name",state+"   ·   "+name,"",true);
+        button("target-bar","choose-target","","icon small-icon","pan-down","Pin an edit target or follow the active tab");
+    }
+    let mut parent="chips";
+    if expanded {
+        widget("chips","refs-scroll","scroll","","",false);
+        size("refs-scroll",-1i32,114i32);
+        column("refs-scroll","all-refs",2);
+        parent="all-refs";
     }
     for i,reference in s.chat.refs {
-        let icon = if reference.kind=="file" { glyph_for(reference.name) }
-            else if reference.kind=="note" { "camera-photo" } else { "edit-copy" };
-        button("chips",f"remove-context:{i}",short_name(reference.name,23)+"  ×","chip compact",icon,
-            "Remove "+reference.kind+"   ·   "+reference.name);
+        if !expanded && count>2 && i+1<count { continue; }
+        reference_row(parent,reference,i);
     }
-    show("reference-strip",edit || list_len(s.chat.refs)!=0);
-    set_value("ref-count",ref_caption(s));
-    set_value("quick-source",if s.editor.file!="" { short_name(s.editor.file,13) } else { "Selection" });
-    enable("quick-source",s.editor.file!="" && s.chat.job==0);
-    enable("include-images",s.chat.job==0 && (value("include-notes")=="1" || has_notes(s.chat.refs)));
+    if count>2 {
+        button("chips","more-references",if expanded { "Show less" } else { f"Show all {count} references" },
+            "compact quiet",if expanded { "pan-up" } else { "pan-down" });
+    }
+    let note_count=open_note_count(s);
+    let notes_on=note_count>0 && value("include-notes")=="1";
+    let pins=has_notes(s.chat.refs);
+    let history=list_len(s.chat.history)>0;
+    show("include-notes",note_count>0);
+    tip("include-notes",f"Run #{book_id(s.book)}   ·   Include all {note_count} open notes");
+    show("include-images",notes_on || pins);
+    show("include-history",history);
+    let caption=ref_caption(s);
+    set_value("ref-count",caption);
+    tip("preview-agent",caption+"   ·   Preview before sending");
+    let (first,last,_)=if active { selected_lines("doc:"+s.editor.file) } else { (0,0,0) };
+    selection_caption(s.editor,first,last);
+    enable("quick-source",active && s.chat.job==0);
+    enable("include-images",s.chat.job==0 && (notes_on || pins));
+    let agent=s.chat.mode=="Agent";
+    show("guide-code",active && !agent);
+    show("guide-edit",active && !agent);
+    show("guide-review",note_count>0);
+    show("guide-test",agent || note_count==0);
+    set_value("guide-review#caption",f"Review Run #{book_id(s.book)}   ·   {note_count} open");
+    set_value("guide-test#caption",if agent { "Run tests and fix failures" } else { "Plan tests for this file" });
+    let trusted=list_len(s.chat.grant)!=0;
+    set_value("scope-note",if trusted { "Matching sends skip preview" } else { "Approve the next request" });
+    tip("send-agent",if trusted { "Send directly if the approved scope still matches   Ctrl+Enter" }
+        else { "Review before sending   Ctrl+Enter" });
+    chat_layout(s);
+}
+
+fn guided_prompt(mut Studio s, text action) -> result<Studio> {
+    let mut message="";
+    let agent=s.chat.mode=="Agent";
+    if action=="guide-edit" { return chat_action(s,"quick-edit"); }
+    if action=="guide-review" {
+        if !agent { s=chat_mode(s,"Ask"); }
+        return history_action(s,"ask-review");
+    }
+    if action=="guide-code" || action=="guide-test" && !agent {
+        let item=source_reference(s.editor)?;
+        s=chat_mode(s,"Ask");
+        s.chat=add_reference(s.chat,item)?;
+        set_value("include-notes","0");
+        message=if action=="guide-code" { "Explain the attached RustV code, its inputs and how the state changes." }
+            else { "Propose focused RustV tests for the attached code, including an edge case." };
+    }
+    if action=="guide-test" && agent {
+        message="Run the RustV tests, fix failures in this project and report what changed.";
+    }
+    if text.trim(value("request"))=="" { set_value("request",message); }
+    render_references(s);
+    focus("request");
+    ok(s)
+}
+
+fn append_prompt(text message) {
+    let current=value("request");
+    let next=if text.trim(current)=="" || current==message { message } else { current+"\n"+message };
+    set_value("request",next);
+    let end=text.char_count(next);
+    select_range("request",end,end);
+    focus("request");
 }
 
 fn prompt_library() -> option<text> {
@@ -206,4 +368,66 @@ fn prompt_library() -> option<text> {
     ];
     let i = pick("Choose a prompt",items)?;
     some(items[i].1)
+}
+
+// Keep the reply visible on short screens. The summary still names the
+// policy and target, and the controls are available during a request.
+fn chat_layout(Studio s) {
+    let h=s.editor.layout.height;
+    let compact=h>0 && h<735;
+    let active=list_len(s.chat.question)>0;
+    let chat=s.chat;
+    let edit=chat.mode=="Edit";
+    let names=list_len(chat.refs)>0 || edit;
+    let toggles=open_note_count(s)>0 || has_notes(chat.refs) || list_len(chat.history)>0;
+    let any=names || toggles;
+    let reading=active && (compact || chat.job!=0);
+    let collapse=chat.layout.setup=="closed" || chat.layout.setup=="" && reading;
+    let fold=any && (chat.layout.context=="closed" || chat.layout.context=="" && reading);
+    show("assistant-head",collapse);
+    show("configure-agent",!collapse);
+    enable("fresh-chat",chat.job==0);
+    enable("threads-compact",chat.job==0);
+    let model=text.trim(value("model"));
+    let mode=value("provider")+"   ·   "+chat.mode+if model!="" { "   ·   "+model } else { "" };
+    set_value("provider-mode",mode);
+    tip("provider-mode",mode);
+    set_value("provider-permission",value("approval"));
+    class("provider-permission","warm-text",value("approval")!="Preview first");
+    show("context-list",names && !fold);
+    show("context-checks",toggles && !fold);
+    show("quick-source",!fold);
+    show("fold-refs",any && !fold);
+    show("unfold-refs",fold);
+    let target=edit_destination(s);
+    let caption=if edit && target!="" { "Edit  "+basename(target) }
+        else if names || open_note_count(s)>0 { ref_caption(s) }
+        else if value("include-history")=="1" { "Recent chat" } else { "History off" };
+    set_value("short-context",caption);
+    tip("unfold-refs","Show attachments   ·   "+ref_caption(s));
+    size("request",-1i32,if compact || chat.job!=0 { 60i32 } else { 88i32 });
+}
+
+// Only Explorer files, tabs, current results, problems and unresolved
+// screenshots opt into dragging. A drop never sends a message or runs a tool.
+fn dropped_reference(mut Studio s, text source) -> result<Studio> {
+    if s.chat.job!=0 { return err("Finish or stop the active request before changing its context."); }
+    for prefix in ["file:","tab:"] {
+        if let some(name)=text.strip_prefix(source,prefix) { return file_context(s,name,"file"); }
+    }
+    if let some(hit)=text.strip_prefix(source,"hit:") { return search_action(s,"cite:"+hit); }
+    if let some(id)=text.strip_prefix(source,"photo:") { return chat_action(s,"attach-note:"+id); }
+    if let some(raw)=text.strip_prefix(source,"issue:") {
+        let index=parse_int(raw)?;
+        if index<list_len(s.server.diagnostics) {
+            let issue=s.server.diagnostics[index];
+            let name=issue.file+f":{issue.span.start.line+1}";
+            s.chat=add_reference(s.chat,Reference("problem",name,issue_context([issue])))?;
+            s.editor=open_side(s.editor,"assistant");
+            render_references(s);
+            status("Added problem   ·   "+name);
+            focus("request");
+        }
+    }
+    ok(s)
 }

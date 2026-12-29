@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std text;
+
+fn mark_source_links(Project project, text id) {
+    let links=source_links(project,value(id));
+    link_output(id,[for link in links { (link.start,link.end) }]);
+    if id=="answer" { show("chat-links",list_len(links)>0); }
+}
+
+fn pick_link(Project project, text id) -> option<FilePoint> {
+    let links=source_links(project,value(id));
+    let mut shown=set<text>();
+    let mut items=list<FilePoint>();
+    let mut titles=list<(text,text)>();
+    let count=list_len(links);
+    for i in 0..count {
+        let point=links[count-1-i].point;
+        let label=point_title(point);
+        if set_contains(shown,label) { continue; }
+        set_insert(shown,label);
+        push(items,point);
+        let hint=if point.line!=0 { "Go to location" } else { "Open project file" };
+        push(titles,(label,hint));
+    }
+    if list_len(items)==0 {
+        status("No project file links in this view.");
+        return none();
+    }
+    let index=pick("Referenced files",titles)?;
+    some(items[index])
+}
+
+fn follow_source(mut Studio s, text action, text data) -> result<Studio> {
+    let w=s.editor;
+    let p=w.project;
+    let mut target=none::<FilePoint>();
+    if action=="open-link" {
+        target=file_point(data,fs.display(p.root)+"/",link_files(p));
+        if is_none(target) { return err("This location is no longer in the project."); }
+    } else {
+        let view=log_target(s,log_area());
+        let id=if action=="output-links" || action=="pick-link" && view=="logs" { "logs" }
+            else if action=="pick-link" && view=="events-log" { "events-log" } else { "answer" };
+        target=pick_link(p,id);
+    }
+    let some(point)=target else { return ok(s); };
+    let mut next=open_document(w,point.file)?;
+    if point.line>0 && point.file==w.file {
+        next.nav.back=remember_place(w.nav.back,active_place(w));
+        next.nav.forward=[];
+        navigation_state(next);
+    }
+    let id="doc:"+point.file;
+    focus(id);
+    status(point_title(point));
+    if point.line!=0 {
+        match point_offsets(value(id),point) {
+            ok(pair) { select_range(id,pair.0,pair.1); }
+            err(why) { status(why,true); }
+        }
+    }
+    s.editor=next;
+    ok(s)
+}

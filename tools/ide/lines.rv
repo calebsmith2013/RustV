@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// GTK selections can point either way. All positions here count Unicode
+// scalars. The editor normalizes CRLF on load and restores it on save.
+use std text;
+
+struct LineEdit(int start, int end, text replacement, int anchor, int caret);
+
+fn comment_tokens(text syntax) -> option<(text,text)> {
+    if syntax=="rustv" || syntax=="js" { return some(("//","")); }
+    if syntax=="toml" { return some(("#","")); }
+    if syntax=="css" { return some(("/*","*/")); }
+    if list_contains(["html","xml","markdown"],syntax) { return some(("<!--","-->")); }
+    none()
+}
+
+fn shift_point(int point, int start, int removed, int added) -> int {
+    if point<start { return point; }
+    if point<start+removed { return start+added; }
+    point-removed+added
+}
+
+fn comment_lines(list<text> lines, text syntax, int start, int end, mut int anchor, mut int caret) -> result<LineEdit> {
+    let some(tokens)=comment_tokens(syntax) else { return err("This file type has no comment syntax in Studio."); };
+    let (open,close)=tokens;
+    let mut uncomment=true;
+    let mut shared=end-start;
+    let mut blank=true;
+    for line in lines {
+        let trimmed=text.trim_start(line);
+        if trimmed=="" { continue; }
+        blank=false;
+        let indent=text.char_count(line)-text.char_count(trimmed);
+        if indent<shared { shared=indent; }
+        if !text.starts_with(trimmed,open) || !text.ends_with(trimmed,close) ||
+            text.byte_len(trimmed)<text.byte_len(open+close) { uncomment=false; }
+    }
+    if blank { uncomment=false; }
+    let mut out=list<text>();
+    let mut at=start;
+    for line in lines {
+        let trimmed=text.trim_start(line);
+        if trimmed=="" && !blank {
+            push(out,line);
+            at+=text.char_count(line)+1;
+            continue;
+        }
+        let indent=text.char_count(line)-text.char_count(trimmed);
+        let column=if uncomment || blank { indent } else { shared };
+        let prefix=text.take_chars(line,column);
+        let tail=text.drop_chars(line,column);
+        let mut updated="";
+        if uncomment {
+            let raw=text.drop_chars(tail,text.char_count(open));
+            let clean=option_unwrap_or(text.strip_prefix(raw," "),raw);
+            let remove=text.char_count(tail)-text.char_count(clean);
+            anchor=shift_point(anchor,at+column,remove,0);
+            caret=shift_point(caret,at+column,remove,0);
+            updated=prefix+clean;
+            if close!="" {
+                let core=option_unwrap_or(text.strip_suffix(clean,close),clean);
+                updated=prefix+option_unwrap_or(text.strip_suffix(core," "),core);
+                let cut=at+text.char_count(updated);
+                let count=text.char_count(prefix+clean)-text.char_count(updated);
+                anchor=shift_point(anchor,cut,count,0);
+                caret=shift_point(caret,cut,count,0);
+            }
+        } else {
+            if close=="*/" && text_contains(tail,"*/") || close=="-->" && text_contains(tail,"--") {
+                return err("This selection already contains a comment delimiter. Select the inner lines separately.");
+            }
+            let suffix=if close=="" { "" } else { " "+close };
+            let len=text.char_count(line);
+            // Keep the caret inside a paired comment at end of line.
+            if anchor>at+len { anchor+=text.char_count(suffix); }
+            if caret>at+len { caret+=text.char_count(suffix); }
+            let count=text.char_count(open)+1;
+            anchor=shift_point(anchor,at+column,0,count);
+            caret=shift_point(caret,at+column,0,count);
+            updated=prefix+open+" "+tail+suffix;
+        }
+        push(out,updated);
+        at+=text.char_count(updated)+1;
+    }
+    ok(LineEdit(start,end,text_join(out,"\n"),anchor,caret))
+}
+
+fn line_edit(text source, int anchor, int caret, text syntax, text action) -> result<LineEdit> {
+    let first=if anchor<caret { anchor } else { caret };
+    let end=if anchor<caret { caret } else { anchor };
+    // A selection that ends at column zero excludes that last line.
+    let last=if first==end { end } else { end-1 };
+    let rows=text_split(source,"\n");
+    let mut start=0;
+    let mut a=0;
+    let mut b=0;
+    let mut stop=0;
+    let mut offset=0;
+    for i,line in rows {
+        if offset<=first { a=i; start=offset; }
+        if offset>last { break; }
+        b=i;
+        stop=offset+text.char_count(line);
+        offset=stop+1;
+    }
+    let length=text.char_count(source);
+    if end>length { return err("The selection has moved."); }
+    let block=[for i in a..b+1 { rows[i] }];
+    if action=="comment" { return comment_lines(block,syntax,start,stop,anchor,caret); }
+    let body=text_join(block,"\n");
+    if action=="duplicate" {
+        let count=stop-start+1;
+        return ok(LineEdit(stop,stop,"\n"+body,anchor+count,caret+count));
+    }
+    // Keep the last newline attached to the file when moving a block.
+    let final_break=text.ends_with(source,"\n") && b+1>=list_len(rows);
+    if action=="move-up" {
+        if a==0 || final_break { return err("Cannot move these lines up."); }
+        let previous=rows[a-1];
+        let count=text.char_count(previous)+1;
+        return ok(LineEdit(start-count,stop,body+"\n"+previous,anchor-count,caret-count));
+    }
+    if action!="move-down" || b+1>=list_len(rows) || b+2==list_len(rows) && rows[b+1]=="" {
+        return err("Cannot move these lines down.");
+    }
+    let next=rows[b+1];
+    let count=text.char_count(next)+1;
+    let left=if anchor+count>length { length } else { anchor+count };
+    let right=if caret+count>length { length } else { caret+count };
+    ok(LineEdit(start,stop+count,next+"\n"+body,left,right))
+}

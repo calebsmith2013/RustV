@@ -40,3 +40,60 @@ fn test_completion_with_import() -> result<unit> {
     test.equal(edited.cursor,text.char_count(edited.updated));
     ok(())
 }
+
+fn test_typing_during_completion() -> result<unit> {
+    let source="🌙 text. + n";
+    test.expect(member_dot(source,7),"member receiver");
+    test.expect(member_dot("r2.",3),"receiver may end in a digit");
+    for s in ["", ".", "42.", "0..", "text. "] {
+        test.expect(!member_dot(s,text.char_count(s)),"no completion here");
+    }
+    let some(word)=continued_word(source,7,"🌙 text.tr + n",9) else { return err("typing should narrow suggestions"); };
+    test.equal((word.prefix,word.start,word.end),("tr",7,9));
+    test.expect(is_none(continued_word(source,7,"🌙 text. t + n",9)),"word boundary");
+    test.expect(is_none(continued_word(source,7,"🌙 math.tr + n",9)),"changed receiver");
+    test.expect(is_none(continued_word(source,7,"🌙 text.tr + m",9)),"changed suffix");
+    test.expect(is_none(continued_word(source,7,source,5)),"moved caret");
+    let old="text.trail";
+    let some(middle)=continued_word(old,6,"text.trrail",7) else { return err("preserve the identifier suffix"); };
+    test.equal(middle.end,11);
+    ok(())
+}
+
+fn test_workspace_edits() -> result<unit> {
+    let before="🌙.run(é)\nrun()";
+    let points=[Point(0,3),Point(0,6),Point(1,0),Point(1,3)];
+    test.equal(edit_coordinates(before,points)?,[(2,5),(5,8),(9,13),(12,16)]);
+    let upper=Replacement(Span(points[0],points[1]),"start");
+    let lower=Replacement(Span(points[2],points[3]),"start");
+    let preview=proposed_source(before,[upper,lower],"run","start",10)?;
+    test.equal(preview.updated,"🌙.start(é)\nstart()");
+    test.equal(preview.replacements,[(2,5,"start"),(9,12,"start")]);
+    test.equal((preview.start,preview.end),(11,16));
+    test.expect(is_err(proposed_source(before,[lower,upper],"run","start",0)),"reverse order");
+    test.expect(is_err(proposed_source(before,[upper,upper],"run","start",0)),"overlap");
+    test.expect(is_err(proposed_source(before,[lower],"bad","start",0)),"stale symbol");
+    test.expect(is_err(proposed_source(before,[lower],"run","other",0)),"unexpected replacement");
+    test.expect(is_err(edit_coordinates(before,[Point(0,1)])),"split surrogate pair");
+    let end=Point(1,5);
+    let insert=Replacement(Span(end,end),";");
+    test.equal(proposed_source(before,[insert],"","",4)?.updated,before+";");
+    for bad in ["","_","3d","two words","a.b"] { test.expect(!rename_identifier(bad),"invalid identifier"); }
+    test.expect(rename_identifier("café")==false && rename_identifier("_entry32"),"compiler identifier grammar");
+    ok(())
+}
+
+fn test_project_symbols() -> result<unit> {
+    let root=Project(path("/tmp/Blue #1"),"","","",["src/🌙.rv"]);
+    let uri=file_uri(path("/tmp/Blue #1/src/🌙.rv"))?;
+    let range=json.encode_record(Span(Point(1,6),Point(1,11)))?;
+    let part="{\"name\":\"score\",\"kind\":12,\"containerName\":\"day\",\"location\":{\"range\":"+range+",\"uri\":";
+    let data=json.parse("["+part+"\"file:///somewhere/else.rv\"}},"+part+json.encode_record(uri)?+"}}]")?;
+    let items=project_symbols(root,none(),data)?;
+    test.equal(list_len(items),1);
+    test.equal(items[0].title,"day.score");
+    test.equal(items[0].target.file,"src/🌙.rv");
+    test.equal(symbol_line(items[0],"// 🐝\n🌙 fn score() {}\n")?,"🌙 fn score() {}");
+    test.expect(is_err(symbol_line(items[0],"// 🐝\n🌙 fn other() {}\n")),"stale symbol");
+    ok(())
+}

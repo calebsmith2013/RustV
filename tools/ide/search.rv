@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A search reads editor snapshots and the same scoped sources as Explorer.
+// Results use character offsets, including in a file with mixed line endings.
+use std text;
+
+const HIT_LIMIT = 200;
+const SEARCH_BYTES = 134217728;
+eq struct SearchQuery(text term, bool exact, bool word);
+struct SearchInput(Project project, SearchQuery query, map<text,text> buffers);
+struct SearchHit(text file, int row, int column, int offset, int length,
+                 text before, text matched, text after);
+struct SearchResult(list<SearchHit> hits, int files, int skipped, bool limited);
+
+fn search_identifier(int ch) -> bool { ch==95 || text.is_alphanumeric(ch) }
+
+fn hit_line(SearchHit hit) -> text { hit.before+hit.matched+hit.after }
+
+// Clip the sides on byte boundaries so a minified asset never needs a
+// full-line copy or a scan from the start for each result.
+fn search_clip(text line, int from, int to) -> text {
+    let view = text.view(line);
+    let mut a = from;
+    let mut b = to;
+    while a<b && is_none(text.view_scalar(view,a)) { a+=1; }
+    while b>a && b<text.byte_len(line) && is_none(text.view_scalar(view,b)) { b-=1; }
+    line[a..b]
+}
+
+fn search_hit(text file, text line, int row, int column, int offset, int at, int size, int chars) -> SearchHit {
+    let end = at+size;
+    let leading = if at<=22 { line[0..at] } else { search_clip(line,at-22,at) };
+    let stop = if end+180<text.byte_len(line) { end+180 } else { text.byte_len(line) };
+    let before = text.trim_start(leading);
+    let after = text.trim_end(search_clip(line,end,stop));
+    SearchHit(file,row,column,offset,chars,before,line[at..end],after)
+}
+
+fn matches_in(text file, text source, SearchQuery query, int limit) -> list<SearchHit> {
+    let needle = if query.exact { query.term } else { text.ascii_lower(query.term) };
+    let mut hits = list<SearchHit>();
+    if needle=="" || limit==0 || text_contains(needle,"\n") { return hits; }
+    let size = text.byte_len(needle);
+    let chars = text.char_count(needle);
+    let mut start = 0;
+    for row,line in text.iter_split(source,"\n") {
+        let content = if query.exact { line } else { text.ascii_lower(line) };
+        if text_contains(content,needle) {
+            let points = if query.word { text.codepoints(line) } else { [] };
+            let mut column = 0;
+            let mut pos = 0;
+            for part in text.iter_split(content,needle) {
+                column+=text.char_count(part);
+                pos+=text.byte_len(part);
+                if pos==text.byte_len(line) { break; }
+                let left = query.word && column>0 && search_identifier(points[column-1]);
+                let right = query.word && column+chars<list_len(points) && search_identifier(points[column+chars]);
+                if !left && !right {
+                    push(hits,search_hit(file,line,row,column,start+column,pos,size,chars));
+                    if list_len(hits)>=limit { return hits; }
+                }
+                pos+=size;
+                column+=chars;
+            }
+        }
+        start+=text.char_count(line)+1;
+    }
+    hits
+}
+
+fn search_project(SearchInput input) -> SearchResult {
+    let mut hits = list<SearchHit>();
+    let mut total = 0;
+    let mut files = 0;
+    let mut skipped = 0;
+    for file in input.project.files {
+        if total>=SEARCH_BYTES || list_len(hits)>=HIT_LIMIT { return SearchResult(hits,files,skipped,true); }
+        let mut contents = "";
+        if let some(buffer) = map_get(input.buffers,file) { contents=buffer; }
+        else {
+            let ok(doc) = read_document(input.project.root,file) else { skipped+=1; continue; };
+            contents = editor_text(doc);
+        }
+        total+=text.byte_len(contents);
+        let found = matches_in(file,contents,input.query,HIT_LIMIT+1-list_len(hits));
+        if list_len(found)>0 { files+=1; }
+        for item in found {
+            if list_len(hits)>=HIT_LIMIT { return SearchResult(hits,files,skipped,true); }
+            push(hits,item);
+        }
+    }
+    SearchResult(hits,files,skipped,false)
+}
+
+fn valid_hit(SearchHit hit, text contents) -> bool {
+    let prefix = text.char_count(hit.before);
+    let stop = hit.offset+hit.length+text.char_count(hit.after);
+    if hit.offset<prefix || text.slice_chars(contents,hit.offset-prefix,stop)!=some(hit_line(hit)) {
+        return false;
+    }
+    let mut row = 0;
+    let mut column = 0;
+    for i,ch in text.iter_codepoints(contents) {
+        if i>=hit.offset { break; }
+        if ch==10 { row+=1; column=0; } else { column+=1; }
+    }
+    row==hit.row && column==hit.column
+}
+
+fn search_summary(SearchResult results) -> text {
+    let count = list_len(results.hits);
+    let file = if results.files==1 { "file" } else { "files" };
+    let result = if count==1 { "match" } else { "matches" };
+    let prefix = if results.limited { "First " } else { "" };
+    let summary = if count==0 { "No matches" } else { f"{prefix}{count} {result} in {results.files} {file}" };
+    if results.skipped==0 { summary } else { summary+f"   ·   {results.skipped} skipped" }
+}

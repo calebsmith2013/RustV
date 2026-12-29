@@ -3,10 +3,10 @@ use std fs;
 use std text;
 
 struct Workspace(Project project, list<Document> docs, text file, text page,
-                 text side, text drawer, bool find, bool explorer);
+                 text side, text drawer, Finder find, bool explorer, Navigation nav, Layout layout, DiskNotice notice);
 
 fn empty_workspace() -> Workspace {
-    Workspace(Project(path(""),"","","",[]),[],"","welcome","review","",false,true)
+    Workspace(Project(path(""),"","","",[]),[],"","welcome","review","",empty_finder(),true,Navigation(set<text>(),[],[],300),initial_layout(),no_notice())
 }
 
 fn status(text message, bool problem=false) {
@@ -18,34 +18,55 @@ fn status(text message, bool problem=false) {
 
 fn log_line(text message) { append_output("logs",message+"\n"); }
 
+fn fit_drawer() {
+    let available = height("middle");
+    if available>150 {
+        let want = if available>930 { 310 } else { available/3 };
+        set_value("middle",int_text(available-want));
+    }
+}
+
 fn open_drawer(mut Workspace w, text page) -> Workspace {
+    if page!="" && w.drawer=="" {
+        if shows_code(w) && w.file!="" { keep_caret("doc:"+w.file); }
+        fit_drawer();
+    }
     show("drawer",page!="");
     if page!="" { set_value("drawer-pages",page); }
-    for name in ["logs","issues","info"] { class(name+"-tab","active",page==name); }
+    for name in ["logs","issues","info","patch"] { class(name+"-tab","active",page==name); }
+    show("find-drawer",page!="issues");
     w.drawer = page;
+    class("rail-output","current",page!="");
+    class("show-drawer","active",page!="");
     w
 }
 
 fn open_side(mut Workspace w, text side) -> Workspace {
     show("dock",side!="");
     if side!="" { set_value("dock-pages",side); }
-    class("review-tab","active",side=="review");
+    class("review-tab","active",side=="review" || side=="archive");
     class("assistant-tab","active",side=="assistant");
     w.side = side;
+    if side!="" { w.layout.panel = side; }
+    panel_visibility(w);
     w
 }
 
 fn set_page(mut Workspace w, text page) -> Workspace {
-    let name = if page=="code" && w.file=="" { "welcome" } else { page };
-    set_value("surface",name);
-    class("edit-mode","active",name=="code" || name=="welcome");
-    class("run-mode","active",name=="preview");
-    show("format",name=="code" && language(w.file)=="rustv");
-    show("outline",name=="code" && language(w.file)=="rustv");
-    show("find-open",name=="code");
-    set_value("position-title",if name=="code" { w.file } else { "" });
-    if name=="code" && w.file!="" { focus("doc:"+w.file); }
+    let name = if (page=="code" || page=="split") && w.file=="" { "welcome" } else { page };
+    let entering = name=="split" && w.page!="split";
     w.page = name;
+    if name!="preview" { set_value("surface",if name=="split" { "code" } else { name }); }
+    show("surface",name!="preview");
+    show("preview",shows_preview(w));
+    if entering {
+        w.layout.split_tools=false;
+        w.layout.balance = true;
+        if w.layout.span!=0 && w.layout.span<1090 && w.side!="" { w = open_side(w,""); }
+    }
+    mode_actions(w);
+    panel_visibility(w);
+    if shows_code(w) && w.file!="" { focus("doc:"+w.file); }
     w
 }
 
@@ -56,21 +77,39 @@ fn setup_project(Workspace w) {
     for id in ["check","build","run","test","target","add-file","refresh","files-query"] {
         enable(id,available);
     }
-    for id in ["form-designer","design-mode"] { show(id,design); }
-    set_value("project",p.title);
+    for id in ["save","check","test","run","edit-args","railbar"] {
+        show(id,available);
+    }
+    if w.layout.span==0 {
+        for id in ["rule","build","target","dock-toggle","nav-back","nav-forward"] { show(id,available); }
+    }
+    show("start-keys",!available);
+    show("start-settings",!available);
+    show("design-mode",design);
+    show("fold-all",available && list_len(p.files)>0);
+    set_value("root-title",p.title);
+    set_value("file-count",if list_len(p.files)==1 { "1 file" } else { int_text(list_len(p.files))+" files" });
+    show("file-count",available);
+    navigation_state(w);
+    set_value("project",if available { p.title } else { "Open a project" });
     set_value("window",if available { p.title+"  ·  RustV Studio" } else { "RustV Studio" });
     tip("project",fs.display(p.root));
     enable("save",w.file!="");
 }
 
 fn show_cursor(Workspace w) {
-    if w.file=="" || w.page!="code" {
+    if w.file=="" || !shows_code(w) {
         set_value("position","");
         set_value("language","");
         return;
     }
+    display_find_count(w);
     let (line,col,_) = cursor("doc:"+w.file);
-    set_value("position",f"Ln {line+1}, Col {col+1}");
+    let (first,last,count)=selected_lines("doc:"+w.file);
+    if w.side=="assistant" { selection_caption(w,first,last); }
+    let position=f"Ln {line+1}, Col {col+1}";
+    set_value("position",if count==0 { position } else if w.layout.span<1000 { f"{count} selected" }
+        else { position+f"    ·    {count} selected" });
     let mode = language(w.file);
     set_value("language",if mode=="rustv" { "RustV" } else { mode });
 }
@@ -90,29 +129,69 @@ fn glyph_for(text name) -> text {
     }
 }
 
-fn matches_query(list<text> files, text query) -> list<text> {
-    let needle = text.ascii_lower(text.trim(query));
-    let mut names = list<text>();
-    for file in files {
-        if needle=="" || text_contains(text.ascii_lower(file),needle) { push(names,file); }
-        if list_len(names)>=200 { break; }
+fn file_button(FileRow item, bool active, bool folded, bool filtered) {
+    let directory = item.directory;
+    let id = if directory { "folder:"+item.name+"/" } else { "file:"+item.name };
+    let line = id+"#line";
+    let style = if directory { "folder" } else { language(item.name) };
+    action_row("files",id,"item "+style,item.name,false,6);
+    indent(id,item.depth*12);
+    if directory {
+        glyph(line,id+"#arrow",if folded { "pan-end" } else { "pan-down" },"muted");
     }
-    names
+    let face = if directory { if folded { "folder" } else { "folder-open" } } else { glyph_for(item.name) };
+    glyph(line,id+"#type",face,style);
+    if filtered && item.folder!="" {
+        column(line,id+"#path",1,"",true);
+        label(id+"#path",id+"#base",item.base,"",true);
+        label(id+"#path",id+"#dir",item.folder,"caption",true);
+    } else {
+        label(line,id+"#base",item.base,"",true);
+    }
+    if !directory {
+        file_actions(id,item.name,false);
+        label(line,id+"#dot","●","dirty-dot");
+        show(id+"#dot",false);
+    }
+    class(id,"active",active);
 }
 
 fn render_files(Workspace w) {
     remove_widget("files");
-    column("file-list","files",0,"list");
-    let items = matches_query(w.project.files,value("files-query"));
-    for file in items {
-        let id = "file:"+file;
-        button("files",id,short_name(file,21),"item "+language(file),glyph_for(file),file);
-        class(id,"active",file==w.file);
+    column("file-list","files",1,"list");
+    let query = text.trim(value("files-query"));
+    let items = explorer_rows(w.project.files,query,w.nav.folded);
+    for i,item in items {
+        if i>=w.nav.limit { break; }
+        file_button(item,item.name==w.file,set_contains(w.nav.folded,item.name),query!="");
     }
+    for doc in w.docs { show("file:"+doc.name+"#dot",modified("doc:"+doc.name)); }
     if list_len(items)==0 {
-        label("files","no-files",if w.project.target=="" { "Open a project to begin" } else { "No files found" },"caption");
+        widget("files","no-files","paragraph",if w.project.target=="" { "Open a project to begin." }
+            else { "No matching files" },"caption inset",false);
     }
-    if list_len(items)==200 { label("files","limit","Filter to see more files","caption"); }
+    if list_len(items)>w.nav.limit {
+        button("files","more-files",f"Show more   ·   {list_len(items)-w.nav.limit} left","quiet compact");
+    }
+}
+
+fn quick_file(Workspace w) -> result<Workspace> {
+    let mut names = list<text>();
+    let mut options = list<(text,text)>();
+    let mut open = set<text>();
+    for doc in w.docs {
+        push(names,doc.name);
+        set_insert(open,doc.name);
+        push(options,(basename(doc.name),"Open    "+doc.name));
+    }
+    for name in w.project.files {
+        if set_contains(open,name) { continue; }
+        push(names,name);
+        push(options,(basename(name),name));
+    }
+    if list_len(names)==0 { status("No project files"); return ok(w); }
+    let some(index) = pick("Go to file",options) else { return ok(w); };
+    open_document(w,names[index])
 }
 
 fn document_index(Workspace w, text name) -> option<int> {
@@ -120,36 +199,113 @@ fn document_index(Workspace w, text name) -> option<int> {
     none()
 }
 
-fn activate_file(mut Workspace w, text name) -> Workspace {
+fn update_tabs(Workspace w) {
+    let names = [for file in w.docs { file.name }];
     for file in w.docs {
-        class("tab:"+file.name,"active",file.name==name);
-        class("file:"+file.name,"active",file.name==name);
+        let tab = "tab:"+file.name;
+        let active = file.name==w.file;
+        class("tabline:"+file.name,"active",active);
+        class(tab,"active",active);
+        class("file:"+file.name,"active",active);
+        set_value(tab+"#title",short_name(tab_title(names,file.name),26));
     }
+    show("list-tabs",list_len(w.docs)>1);
+    if w.file!="" { reveal_item("tabarea","tabline:"+w.file); }
+    navigation_state(w);
+}
+
+fn active_place(Workspace w) -> Place {
+    if w.file=="" { return Place("",0); }
+    let (_,_,offset) = cursor("doc:"+w.file);
+    Place(w.file,offset)
+}
+
+fn activate_file(mut Workspace w, text name) -> Workspace {
+    if w.file!="" && w.file!=name && is_some(document_index(w,w.file)) {
+        w.nav.back = remember_place(w.nav.back,active_place(w));
+        w.nav.forward = [];
+    }
+    if w.file!=name { w=clear_notice(w); }
     w.file = name;
     enable("save",name!="");
-    if name!="" { set_value("documents","doc:"+name); }
-    set_page(w,"code")
+    if name!="" {
+        let expanded = expand_to(w.nav.folded,name);
+        if expanded!=w.nav.folded { w.nav.folded=expanded; render_files(w); }
+        set_value("documents","doc:"+name);
+        reveal_item("tree","file:"+name);
+    }
+    if name=="" && w.find.active { w=finder_action(w,"hide-find"); }
+    else { sync_finder(w); }
+    update_tabs(w);
+    set_page(w,if w.page=="split" { "split" } else { "code" })
+}
+
+// Install a validated file without changing the active tab or history.
+// Project edits preflight all their inputs before creating any tabs.
+fn mount_document(mut Workspace w, Document file) -> Workspace {
+    let name=file.name;
+    let kind = language(name);
+    source_view("documents","doc:"+name,kind,editor_text(file));
+    source_actions("doc:"+name,kind);
+    wrap_lines("doc:"+name,w.layout.wrap);
+    let group = "tabline:"+name;
+    let tab = "tab:"+name;
+    row("tabs",group,0,"tabline");
+    action_row(group,tab,"tab "+kind,name,false,7);
+    file_actions(tab,name,true);
+    glyph(tab+"#line",tab+"#icon",glyph_for(name),kind);
+    label(tab+"#line",tab+"#title",basename(name),"");
+    button(group,"dismiss:"+name,"","icon close-tab","window-close","Close "+name);
+    push(w.docs,file);
+    w
 }
 
 fn open_document(mut Workspace w, text name) -> result<Workspace> {
-    if !list_contains(w.project.files,name) { return err("Refresh the project file list."); }
     if is_none(document_index(w,name)) {
+        if !list_contains(w.project.files,name) { return err("Refresh the project file list."); }
         let file = read_document(w.project.root,name)?;
-        widget("documents","doc:"+name,"source",language(name),"code",true);
-        set_value("doc:"+name,editor_text(file));
-        button("tabs","tab:"+name,short_name(name,24),"tab "+language(name),glyph_for(name),name);
-        push(w.docs,file);
+        w=mount_document(w,file);
     }
     status(name);
     ok(activate_file(w,name))
 }
 
+fn travel(Workspace w, bool going_back) -> result<Workspace> {
+    let mut from = if going_back { w.nav.back } else { w.nav.forward };
+    let mut to = if going_back { w.nav.forward } else { w.nav.back };
+    let here = active_place(w);
+    while let some(at) = list_pop(from) {
+        if at==here || !list_contains(w.project.files,at.name) { continue; }
+        let mut next = open_document(w,at.name)?;
+        select_range("doc:"+at.name,at.offset,at.offset);
+        to = remember_place(to,here);
+        next.nav.back = if going_back { from } else { to };
+        next.nav.forward = if going_back { to } else { from };
+        navigation_state(next);
+        return ok(next);
+    }
+    let mut next = w;
+    if going_back { next.nav.back=[]; } else { next.nav.forward=[]; }
+    navigation_state(next);
+    ok(next)
+}
+
+fn show_dirty(Workspace w) {
+    let mut count = 0;
+    for file in w.docs { if modified("doc:"+file.name) { count+=1; } }
+    show("dirty-count",count>0);
+    if count!=0 { set_value("dirty-count",f"●  {count} unsaved"); }
+}
+
 fn mark_edit(Workspace w, text name) {
     if is_none(document_index(w,name)) { return; }
     let dirty = modified("doc:"+name);
-    let suffix = if dirty { "  ●" } else { "" };
-    set_value("tab:"+name,short_name(name,24)+suffix);
-    class("tab:"+name,"dirty",dirty);
+    set_value("dismiss:"+name,if dirty { "●" } else { "" });
+    class("dismiss:"+name,"dirty",dirty);
+    icon("dismiss:"+name,if dirty { "" } else { "window-close-symbolic" });
+    show("file:"+name+"#dot",dirty);
+    if name==w.file { refresh_notice(w); }
+    show_dirty(w);
 }
 
 fn any_unsaved(Workspace w) -> bool {
@@ -157,40 +313,78 @@ fn any_unsaved(Workspace w) -> bool {
     false
 }
 
-fn allow_close(Workspace w) -> bool {
-    !any_unsaved(w) || is_some(prompt("Unsaved documents",
-        "Closing the project discards unsaved edits in all tabs.","Discard edits",none()))
+// A single tab can be closed from its own button while a different
+// buffer remains active. Save exactly the files named in this dialog.
+fn allow_close(mut Workspace w, text only="") -> (Workspace,bool) {
+    let mut pending=list<text>();
+    for file in w.docs {
+        if (only=="" || file.name==only) && modified("doc:"+file.name) { push(pending,file.name); }
+    }
+    let count=list_len(pending);
+    if count==0 { return (w,true); }
+    let mut names=list<text>();
+    for i,name in pending {
+        if i==6 { push(names,f"+ {count-6} more"); break; }
+        push(names,short_name(name,60));
+    }
+    let title=if count==1 { "Save changes before closing?" } else { f"Save changes to {count} files?" };
+    let action=decide(title,text_join(names,"\n"),"Discarding removes the unsaved edits in these tabs.",
+        if count==1 { "Save" } else { "Save all" },"Discard");
+    if action!="primary" { return (w,action=="secondary"); }
+    let (next,problem)=save_selection(w,only);
+    if problem!="" {
+        status(problem,true);
+        log_line(problem);
+        let _=prompt("Could not save",problem,"Keep editing",none());
+        return (next,false);
+    }
+    (next,true)
 }
 
-fn close_document(mut Workspace w) -> Workspace {
-    let name = w.file;
+fn close_named(mut Workspace w, text name) -> Workspace {
     let some(index) = document_index(w,name) else { return w; };
-    if modified("doc:"+name) && is_none(prompt("Unsaved file","Discard edits to "+name+"?","Discard",none())) {
-        return w;
-    }
+    let (next_workspace,allowed)=allow_close(w,name);
+    if !allowed { return next_workspace; }
+    w=next_workspace;
+    if w.file==name && w.find.active { mark_matches("","",false,false); }
     remove_widget("doc:"+name);
-    remove_widget("tab:"+name);
+    remove_widget("tabline:"+name);
     class("file:"+name,"active",false);
+    show("file:"+name+"#dot",false);
     let mut docs = w.docs;
     let _ = list_remove(docs,index);
     w.docs = docs;
-    let next = if list_len(docs)>0 { docs[list_len(docs)-1].name } else { "" };
+    show_dirty(w);
+    if w.file!=name { update_tabs(w); return w; }
+    let next = if list_len(docs)>0 { docs[next_tab_after_close(list_len(docs),index)].name } else { "" };
     activate_file(w,next)
 }
 
-fn save_tabs(mut Workspace w, bool all) -> (Workspace,text) {
+fn close_document(Workspace w) -> Workspace { close_named(w,w.file) }
+
+fn save_tabs(Workspace w, bool all) -> (Workspace,text) {
+    if !all && w.file=="" { return (w,""); }
+    save_selection(w,if all { "" } else { w.file })
+}
+
+fn save_selection(mut Workspace w, text only) -> (Workspace,text) {
     let mut count = 0;
     for i,file in w.docs {
         let id = "doc:"+file.name;
-        if (all || file.name==w.file) && modified(id) {
+        if (only=="" || file.name==only) && modified(id) {
             match save_document(w.project.root,file,value(id)) {
                 ok(updated) {
                     w.docs[i] = updated;
+                    if file.name==w.file { w=clear_notice(w); }
                     mark_saved(id);
                     mark_edit(w,file.name);
                     count += 1;
                 }
-                err(why) { return (w,why); }
+                err(why) {
+                    w=activate_file(w,file.name);
+                    w=clear_notice(w);
+                    return (check_disk(w,0),why);
+                }
             }
         }
     }
@@ -207,10 +401,16 @@ fn reload_document(mut Workspace w, text name, bool explicit) -> result<Workspac
     }
     let file = read_document(w.project.root,name)?;
     if explicit || file.original!=w.docs[i].original {
+        if name==w.file { w=clear_notice(w); }
         let (_,_,offset) = cursor(id);
+        let anchor=selection_anchor(id);
+        let edits=document_changes(value(id),editor_text(file));
+        if list_len(edits)>0 {
+            replace_spans(id,edits);
+            select_range(id,moved_offset(anchor,edits),moved_offset(offset,edits));
+        }
         w.docs[i] = file;
-        set_value(id,editor_text(file));
-        select_range(id,offset,offset);
+        mark_saved(id);
         mark_edit(w,name);
         status("Reloaded "+name);
     }
@@ -229,14 +429,24 @@ fn refresh_project(mut Workspace w) -> result<Workspace> {
 }
 
 fn switch_project(Workspace old, Project p) -> result<Workspace> {
+    mark_matches("","",false,false);
+    for id in ["find","replacement"] { set_value(id,""); }
     for doc in old.docs {
         remove_widget("doc:"+doc.name);
-        remove_widget("tab:"+doc.name);
+        remove_widget("tabline:"+doc.name);
     }
     let mut w = empty_workspace();
     w.project = p;
-    for id in ["logs","info","console","files-query","request","answer"] { set_value(id,""); }
-    introduce_chat();
+    w.layout.font = old.layout.font;
+    w.layout.wrap = old.layout.wrap;
+    vertical("stage-panes",false);
+    w.nav.folded = first_folders(p.files);
+    show("dirty-count",false);
+    show("file-notice",false);
+    show("search-bar",false);
+    set_value("search-query","");
+    for id in ["logs","info","console","files-query","request","answer","change-body","events-log"] { set_value(id,""); }
+    set_value("live-tag","RUN");
     set_value("live-title","");
     set_value("wait-title","Run your project");
     set_value("wait-body","Press F5 to build and launch the app.");
@@ -244,7 +454,7 @@ fn switch_project(Workspace old, Project p) -> result<Workspace> {
     choice("target",["Auto","Desktop","Web","Console"],0);
     setup_project(w);
     render_files(w);
-    w = open_side(w,"review");
+    w = open_side(w,if p.target=="" { "" } else { "review" });
     w = open_drawer(w,"");
     w = set_page(w,"welcome");
     if p.entry!="" {
@@ -256,79 +466,77 @@ fn switch_project(Workspace old, Project p) -> result<Workspace> {
     ok(w)
 }
 
-fn shortcuts() {
-    for (key,id) in [("<Control>s","save"),("<Control><Shift>s","save-all"),("<Control>o","open"),
-        ("<Control>n","add-file"),("<Control>w","close-file"),("<Control>q","close-window"),
-        ("<Control>p","focus-find"),("<Control>f","find-open"),("<Control>g","line"),
-        ("<Control>b","build"),("<Control><Shift>b","check"),("<Control><Shift>t","test"),
-        ("<Control><Shift>i","format"),("<Control>1","edit-mode"),("<Control>2","run-mode"),
-        ("<Control>j","dock-toggle"),("<Control>grave","show-drawer"),("<Control>Tab","next-tab"),
-        ("<Control>r","reload-file"),("<Control>space","complete"),("<Control>k","hover"),
-        ("<Control><Shift>o","outline"),("<Shift>F12","references"),("<Control><Shift>space","signature"),
-        ("<Control>backslash","toggle-explorer"),("F1","help"),("F3","match-next"),
-        ("F5","run"),("<Shift>F5","stop"),("F8","take-note"),("F12","definition"),
-        ("<Control>l","quick-source"),("<Control><Shift>a","add-context"),("<Control>3","focus-chat"),
-        ("<Control>i","quick-edit"),("<Control><Shift>p","commands"),
-        ("<Control>Return","submit"),("Escape","escape")] {
-        shortcut(key,id);
-    }
-}
-
-fn help_text() -> text {
-    text_join(["FILES     Ctrl+O  Open project     Ctrl+P  Find file     Ctrl+N  New file",
-        "          Ctrl+S  Save     Ctrl+Shift+S  Save all     Ctrl+R  Reload from disk",
-        "          Ctrl+Tab  Next tab     Ctrl+W  Close tab     Ctrl+Q  Quit",
-        "EDIT      Ctrl+F  Find and replace     F3  Next match     Ctrl+G  Go to line",
-        "          Ctrl+Space  Complete     Ctrl+K  Hover     F12  Definition     Ctrl+Shift+I  Format",
-        "          Ctrl+Shift+Space  Signature     Shift+F12  References     Ctrl+Shift+O  Outline",
-        "BUILD     Ctrl+Shift+B  Check     Ctrl+B  Build     Ctrl+Shift+T  Test",
-        "RUN       F5  Run     Shift+F5  Stop     F8  Capture a review note",
-        "PANELS    Ctrl+1  Code     Ctrl+2  Preview     Ctrl+J  Review and assistant",
-        "          Ctrl+\\  Explorer     Ctrl+grave  Output     Ctrl+Shift+P  Commands",
-        "ASSIST    Ctrl+3  Assistant     Ctrl+L  Attach selection or file",
-        "          Ctrl+Shift+A  Add context     Ctrl+I  Edit with AI     Ctrl+Enter  Send"],"\n")
-}
-
 fn editor_action(mut Workspace w, text action, text data) -> result<Workspace> {
+    if let some(name)=text.strip_prefix(action,"copy-path:") {
+        copy_text(name);
+        status("Copied   ·   "+name);
+        return ok(w);
+    }
+    if let some(name)=text.strip_prefix(action,"reveal:") { return ok(reveal_file(w,name)); }
+    if let some(name)=text.strip_prefix(action,"close-saved:") { return ok(close_saved_tabs(w,name)); }
     if let some(name) = text.strip_prefix(action,"file:") { return open_document(w,name); }
     if let some(name) = text.strip_prefix(action,"tab:") { return open_document(w,name); }
     if let some(name) = text.strip_suffix(action,"-tab") {
         if name=="assistant" || name=="review" { return ok(open_side(w,name)); }
-        if list_contains(["logs","info","issues"],name) { return ok(open_drawer(w,name)); }
+        if list_contains(["logs","info","issues","patch"],name) { return ok(open_drawer(w,name)); }
     }
-    if action=="edit-mode" { return ok(set_page(w,"code")); }
+    if action=="list-tabs" {
+        let names = [for file in w.docs { file.name }];
+        if let some(i) = pick("Open tabs",[for file in names { (tab_title(names,file),file) }]) {
+            return ok(activate_file(w,names[i]));
+        }
+    }
+    if action=="nav-back" || action=="nav-forward" { return travel(w,action=="nav-back"); }
+    if action=="home" { return ok(set_page(w,"welcome")); }
+    if action=="split-mode" {
+        return ok(set_page(w,if w.page=="split" { "code" } else { "split" }));
+    }
+    if action=="expand-preview" || action=="rail-preview" { return ok(set_page(w,"preview")); }
+    if let some(name) = text.strip_prefix(action,"dismiss:") { return ok(close_named(w,name)); }
+    if list_contains(["toggle-wrap","toggle-explorer","rail-files","rail-search","project-search",
+        "font-up","font-down","font-default","size-dock"],action) { return ok(layout_action(w,action)); }
+    if action=="dirty-count" { return editor_action(w,"save-all",""); }
+    if action=="position" { return editor_action(w,"line",""); }
+    if action=="rail-output" { return editor_action(w,"show-drawer",""); }
+    if action=="edit-mode" || action=="return-code" { return ok(set_page(w,"code")); }
     if action=="run-mode" { return ok(set_page(w,"preview")); }
     if action=="close-file" { return ok(close_document(w)); }
-    if action=="changed" {
+    if list_contains(["move-up","move-down","duplicate","comment"],action) && w.file!="" && shows_code(w) {
+        let id="doc:"+w.file;
+        let (_,_,caret)=cursor(id);
+        let source=value(id);
+        let edit=line_edit(source,selection_anchor(id),caret,language(w.file),action)?;
+        let old=text.take_chars(text.drop_chars(source,edit.start),edit.end-edit.start);
+        if text.byte_len(source)-text.byte_len(old)+text.byte_len(edit.replacement)>SOURCE_LIMIT {
+            return err("The edit would exceed the source size limit.");
+        }
+        replace_range(id,edit.start,edit.end,edit.replacement);
+        select_range(id,edit.anchor,edit.caret);
+        focus(id);
+        return ok(w);
+    }
+    if action=="modified" {
         if let some(name) = text.strip_prefix(data,"doc:") { mark_edit(w,name); }
     }
-    if action=="next-tab" && list_len(w.docs)>1 {
-        let next = (option_unwrap_or(document_index(w,w.file),0)+1)%list_len(w.docs);
+    if (action=="next-tab" || action=="previous-tab") && list_len(w.docs)>1 {
+        let step = if action=="next-tab" { 1 } else { list_len(w.docs)-1 };
+        let next = (option_unwrap_or(document_index(w,w.file),0)+step)%list_len(w.docs);
         return ok(activate_file(w,w.docs[next].name));
     }
     if action=="show-drawer" || action=="hide-drawer" {
         return ok(open_drawer(w,if w.drawer=="" && action=="show-drawer" { "logs" } else { "" }));
     }
     if action=="dock-toggle" || action=="hide-dock" {
-        return ok(open_side(w,if w.side=="" && action=="dock-toggle" { "review" } else { "" }));
+        return ok(open_side(w,if w.side=="" && action=="dock-toggle" { w.layout.panel } else { "" }));
     }
-    if action=="size-dock" {
-        let current = width("content");
-        let large = width("dock")*10>=current*4;
-        if current>640 {
-            set_value("content",int_text(if large { current-325 } else { current*47/100 }));
-            icon("size-dock",if large { "view-fullscreen-symbolic" } else { "view-restore-symbolic" });
-        }
-    }
-    if action=="toggle-explorer" { w.explorer = !w.explorer; show("left",w.explorer); }
     if action=="clear-output" { set_value("logs",""); }
-    if action=="new" { return ok(set_page(w,"welcome")); }
     if action=="refresh" { return refresh_project(w); }
     if action=="save" || action=="save-all" {
         let (next,error) = save_tabs(w,action=="save-all");
         if error!="" { status(error,true); }
         return ok(next);
     }
+    if action=="save-copy" { return save_copy(w); }
     if action=="reload-file" { return reload_document(w,w.file,true); }
     if action=="add-file" && w.project.target!="" {
         let some(name) = prompt("New file","Filename relative to this project","Create",some("helpers.rv")) else { return ok(w); };
@@ -336,27 +544,40 @@ fn editor_action(mut Workspace w, text action, text data) -> result<Workspace> {
         w = refresh_project(w)?;
         return open_document(w,name);
     }
-    if action=="focus-find" { w.explorer=true; show("left",true); focus("files-query"); }
-    if action=="filter" { render_files(w); }
+    if action=="switch-file" || action=="focus-find" { return quick_file(w); }
+    if action=="fold-all" {
+        w.nav.folded = first_folders(w.project.files);
+        render_files(w);
+    }
+    if let some(key) = text.strip_prefix(action,"folder:") {
+        let folder = option_unwrap_or(text.strip_suffix(key,"/"),key);
+        let mut folded = w.nav.folded;
+        if !set_remove(folded,folder) { set_insert(folded,folder); }
+        w.nav.folded = folded;
+        render_files(w);
+        focus(action);
+    }
+    if action=="filter:files-query" || action=="more-files" {
+        w.nav.limit = if action=="more-files" { w.nav.limit+300 } else { 300 };
+        render_files(w);
+    }
     if action=="files-query" {
-        let names = matches_query(w.project.files,value("files-query"));
-        if list_len(names)>0 { return open_document(w,names[0]); }
+        let items = explorer_rows(w.project.files,value("files-query"),w.nav.folded);
+        for item in items {
+            if !item.directory {
+                set_value("files-query","");
+                return open_document(w,item.name);
+            }
+        }
     }
-    if action=="help" {
-        set_value("info",help_text());
-        return ok(open_drawer(w,"info"));
-    }
-    if w.file=="" || w.page!="code" { return ok(w); }
+
+    if w.file=="" || !shows_code(w) { return ok(w); }
     let id = "doc:"+w.file;
-    if action=="find-open" || action=="hide-find" {
-        w.find = action!="hide-find";
-        show("search-bar",w.find);
-        focus(if w.find { "find" } else { id });
+    if list_contains(["find-open","replace-open","hide-find","toggle-replace","filter:find","find-case","find-word",
+        "find","match-next","match-previous","replacement","replace","replace-all"],action) {
+        return ok(finder_action(w,action));
     }
-    if list_contains(["find","match-next","replacement","replace"],action) {
-        let next = if action=="replace" || action=="replacement" { some(value("replacement")) } else { none() };
-        if !find_next(id,value("find"),next) { status("No matching text."); }
-    }
+
     if action=="line" {
         if let some(raw) = prompt("Go to line","Line number","Go",some("")) {
             let line = parse_int(text.trim(raw))?;

@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A provider can name a location but cannot introduce a file, scheme,
+// command or URI handler. Resolve against the current Explorer again on click.
+use std fs;
+use std regex;
+use std text;
+
+eq struct FilePoint(text file, int line, int column, int through);
+struct SourceLink(int start, int end, FilePoint point);
+
+fn link_number(text digits) -> option<int> {
+    if text.byte_len(digits)>9 || digits=="" { return none(); }
+    for code in text.iter_codepoints(digits) { if code<48 || code>57 { return none(); } }
+    let ok(n)=parse_int(digits) else { return none(); };
+    if n>0 { some(n) } else { none() }
+}
+
+fn file_point(text raw, text root, set<text> allowed) -> option<FilePoint> {
+    let path=option_unwrap_or(text.strip_prefix(raw,root),raw);
+    let relative=option_unwrap_or(text.strip_prefix(path,"./"),path);
+    let parts=text_split(text_replace(relative,"#L",":"),":");
+    let name=parts[0];
+    if !set_contains(allowed,name) { return none(); }
+    if list_len(parts)==1 { return some(FilePoint(name,0,0,0)); }
+    if list_len(parts)>3 { return none(); }
+    let span=text_split(parts[1],"-");
+    let line=link_number(span[0])?;
+    if list_len(span)==1 {
+        let column=if list_len(parts)==3 { link_number(parts[2])? } else { 0 };
+        return some(FilePoint(name,line,column,0));
+    }
+    if list_len(span)==2 && list_len(parts)==2 {
+        let last=link_number(option_unwrap_or(text.strip_prefix(span[1],"L"),span[1]))?;
+        if last>=line { return some(FilePoint(name,line,0,last)); }
+    }
+    none()
+}
+
+fn link_files(Project project) -> set<text> {
+    let mut files=set<text>();
+    for name in project.files { set_insert(files,name); }
+    files
+}
+
+fn source_links(Project project, text body) -> list<SourceLink> {
+    if !text_contains(body,".") || list_len(project.files)==0 { return []; }
+    let root=fs.display(project.root)+"/";
+    let allowed=link_files(project);
+    // The root can contain spaces. Include ordinary paths with spaces in
+    // the literal part of the pattern within a fixed compilation budget.
+    let mut paths="";
+    for file in project.files {
+        if text_contains(file," ") && text.byte_len(file)<512 {
+            text_append(paths,regex.escape(file)+"|");
+            if text.byte_len(paths)>4096 { break; }
+        }
+    }
+    let word="[^\\s\\[\\]{}()<>\\x22\\x27\\x60,;!?*|]";
+    let lead="(?:"+regex.escape(root)+"|\\./)?";
+    let ok(pattern)=regex.compile(lead+"(?:"+paths+word+"*\\."+word+"+)"+word+"*") else { return []; };
+    let mut out=list<SourceLink>();
+    // Limit the number of styled ranges. Prefer references in the
+    // newest replies when a long transcript reaches the limit.
+    let mut offset=text.char_count(body);
+    let mut last=text.byte_len(body);
+    let matches=regex.find_all(pattern,body);
+    let count=list_len(matches);
+    for i in 0..count {
+        let hit=matches[count-i-1];
+        let token=option_unwrap_or(text.strip_suffix(hit.text,"."),hit.text);
+        let trimmed=option_unwrap_or(text.strip_suffix(token,":"),token);
+        if let some(point)=file_point(trimmed,root,allowed) {
+            let from=hit.start;
+            let to=from+text.byte_len(trimmed);
+            let end=offset-text.char_count(body[to..last]);
+            offset=end-text.char_count(trimmed);
+            last=from;
+            push(out,SourceLink(offset,end,point));
+            if list_len(out)>=512 { break; }
+        }
+    }
+    list_reverse(out);
+    out
+}
+
+fn point_title(FilePoint point) -> text {
+    let mut label=point.file;
+    if point.line>0 { text_append(label,f":{point.line}"); }
+    if point.column>0 { text_append(label,f":{point.column}"); }
+    if point.through>0 { text_append(label,f"-{point.through}"); }
+    label
+}
+
+fn point_offsets(text source, FilePoint point) -> result<(int,int)> {
+    let mut offset=0;
+    let mut start=0;
+    for i,line in text.iter_split(source,"\n") {
+        let n=i+1;
+        let count=text.char_count(line);
+        if n==point.line {
+            start=offset;
+            if point.column!=0 {
+                if point.column>count+1 { return err("The referenced column is outside the line."); }
+                let at=start+point.column-1;
+                return ok((at,at));
+            }
+        }
+        if n==point.through || point.through==0 && n==point.line { return ok((start,offset+count)); }
+        offset+=count+1;
+    }
+    err("The referenced line is outside the current file.")
+}

@@ -109,6 +109,22 @@ struct Picture {
     Surface surface,
     option<(f64,f64)> pin,
     bool live,
+    Pose pose,
+}
+
+struct Pose {
+    f64 zoom,
+    option<(f64,f64)> center,
+    option<(f64,f64,f64,f64)> drag,
+}
+
+impl Default for Pose {
+    fn default() -> Self { Self { zoom:1.0,center:none(),drag:none() } }
+}
+
+fn placement(f64 view, f64 image, f64 scale, f64 center) -> f64 {
+    let spare=view-scale*image;
+    if spare>=0.0 { spare/2.0 } else { (view/2.0-center*scale).clamp(spare,0.0) }
 }
 
 thread_local! {
@@ -122,8 +138,10 @@ fn fit(Obj view, &Picture picture) -> (f64,f64,f64) {
     let (vw,vh) = unsafe {
         (gtk_widget_get_allocated_width(view) as f64,gtk_widget_get_allocated_height(view) as f64)
     };
-    let scale = (vw/w as f64).min(vh/h as f64);
-    ((vw-scale*w as f64)*0.5,(vh-scale*h as f64)*0.5,scale)
+    let (w,h)=(w as f64,h as f64);
+    let scale=((vw/w).min(vh/h)*picture.pose.zoom).max(0.0001);
+    let (x,y)=picture.pose.center.unwrap_or((w/2.0,h/2.0));
+    (placement(vw,w,scale,x),placement(vh,h,scale,y),scale)
 }
 
 unsafe extern "C" fn paint(Obj view, Obj cr, Obj data) -> i32 {
@@ -138,9 +156,10 @@ unsafe extern "C" fn paint(Obj view, Obj cr, Obj data) -> i32 {
             cairo_paint(cr);
             // Paint the pin only in the viewer. The original PNG stays exact.
             if let Some((a,b)) = picture.pin {
+                let factor=if gtk_widget_get_allocated_width(view)<180 { 0.58 } else { 1.0 };
                 for (radius,r,g,b1) in [(10.0,0.06,0.08,0.11),(8.0,1.0,0.58,0.37),(3.0,1.0,1.0,1.0)] {
                     cairo_set_source_rgb(cr,r,g,b1);
-                    cairo_arc(cr,a+0.5,b+0.5,radius/scale,0.0,std::f64::consts::TAU);
+                    cairo_arc(cr,a+0.5,b+0.5,factor*radius/scale,0.0,std::f64::consts::TAU);
                     cairo_fill(cr);
                 }
             }
@@ -161,16 +180,37 @@ unsafe extern "C" fn pointer(Obj view, Obj event, Obj data) -> i32 {
         gdk_event_get_scroll_direction(event,&mut direction);
         if kind=="down" { gtk_widget_grab_focus(view); }
     }
-    PICTURES.with_borrow(|pictures| {
-        let Some(pic) = pictures.get(id) else { return; };
+    PICTURES.with_borrow_mut(|pictures| {
+        let Some(pic) = pictures.get_mut(id) else { return; };
         let (dx,dy,scale) = fit(view,pic);
         let (w,h) = pic.surface.dimensions();
         let px = ((x-dx)/scale).floor() as i32;
         let py = ((y-dy)/scale).floor() as i32;
         if pic.live {
             crate::display::pointer(kind,px.clamp(0,w-1),py.clamp(0,h-1),button,direction);
-        } else if kind=="down" && (0..w).contains(&px) && (0..h).contains(&py) {
-            send("pin",&format!("{px},{py}"));
+        } else if id=="photo" || id=="request-photo" {
+            if kind=="down" && button==1 {
+                pic.pose.drag=some((x,y,dx,dy));
+            } else if kind=="move" && pic.pose.zoom>1.0 {
+                if let Some((a,b,origin_x,origin_y))=pic.pose.drag {
+                    let vw=unsafe { gtk_widget_get_allocated_width(view) } as f64;
+                    let vh=unsafe { gtk_widget_get_allocated_height(view) } as f64;
+                    if (x-a).abs().max((y-b).abs())>=4.0 {
+                        pic.pose.center=some((((vw/2.0-origin_x+a-x)/scale).clamp(0.0,w as f64),
+                            ((vh/2.0-origin_y+b-y)/scale).clamp(0.0,h as f64)));
+                        unsafe { gtk_widget_queue_draw(view); }
+                    }
+                }
+            } else if kind=="up" && button==1 {
+                if let Some((a,b,_,_))=pic.pose.drag.take() {
+                    if id=="photo" && (x-a).abs().max((y-b).abs())<4.0 && (0..w).contains(&px) && (0..h).contains(&py) {
+                        send("pin",&format!("{px},{py}"));
+                    }
+                }
+            } else if kind=="scroll" && (direction==0 || direction==1) {
+                let step=if direction==0 { "in" } else { "out" };
+                send(&format!("{id}-{step}"),"");
+            }
         }
     });
     1
@@ -191,6 +231,15 @@ unsafe extern "C" fn blur(Obj _view, Obj _event, Obj _data) -> i32 {
     0
 }
 
+pub unsafe fn thumbnail(&str id) -> Obj {
+    unsafe {
+        let area=gtk_drawing_area_new();
+        // Draw into the parent button so it owns hover, click and focus.
+        connect(area,c"draw",paint as *const (),id);
+        area
+    }
+}
+
 pub unsafe fn area(&str id, bool live) -> Obj {
     unsafe {
         let w = gtk_drawing_area_new();
@@ -198,10 +247,12 @@ pub unsafe fn area(&str id, bool live) -> Obj {
         gtk_widget_add_events(w,(1<<2)|(1<<8)|(1<<9)|(1<<10)|(1<<11)|(1<<14)|(1<<21));
         connect(w,c"draw",paint as *const (),id);
         connect(w,c"button-press-event",pointer as *const (),&format!("down:{id}"));
-        if live {
+        if live || id=="photo" || id=="request-photo" {
             for (event,kind) in [(c"button-release-event","up"),(c"motion-notify-event","move"),(c"scroll-event","scroll")] {
                 connect(w,event,pointer as *const (),&format!("{kind}:{id}"));
             }
+        }
+        if live {
             connect(w,c"key-press-event",keyboard as *const (),"press");
             connect(w,c"key-release-event",keyboard as *const (),"release");
             connect(w,c"focus-out-event",blur as *const (),id);
@@ -213,15 +264,37 @@ pub unsafe fn area(&str id, bool live) -> Obj {
 pub async fn rv_picture(text id, Png png, option<(int,int)> point) -> result<(),text> {
     let surface = Surface::load(&png)?;
     let pin = point.map(|(x,y)|(x as f64,y as f64));
-    PICTURES.with_borrow_mut(|m| m.insert(id.clone(),Picture {surface,pin,live:false}));
+    PICTURES.with_borrow_mut(|m| m.insert(id.clone(),Picture {surface,pin,live:false,pose:Pose::default()}));
     unsafe { gtk_widget_queue_draw(widget(&id)); }
     ok(())
+}
+
+pub async fn rv_photo_pin(text id, option<(int,int)> point) {
+    PICTURES.with_borrow_mut(|map| {
+        if let Some(pic)=map.get_mut(&id) {
+            pic.pin=point.map(|(x,y)|(x as f64,y as f64));
+        }
+    });
+    unsafe { gtk_widget_queue_draw(widget(&id)); }
+}
+
+pub async fn rv_photo_zoom(text id, int percent) {
+    PICTURES.with_borrow_mut(|map| {
+        let Some(pic)=map.get_mut(&id) else { return; };
+        if percent==100 { pic.pose=Pose::default(); }
+        else {
+            if pic.pose.center.is_none() { pic.pose.center=pic.pin; }
+            pic.pose.zoom=(percent as f64/100.0).clamp(1.0,8.0);
+            pic.pose.drag=none();
+        }
+    });
+    unsafe { gtk_widget_queue_draw(widget(&id)); }
 }
 
 pub fn publish(&str id, i32 width, i32 height, &[u8] bytes) -> result<(),text> {
     PICTURES.with_borrow_mut(|m| {
         if m.get(id).is_none_or(|pic|pic.surface.dimensions()!=(width,height)) {
-            m.insert(id.into(), Picture {surface:Surface::blank(width,height)?,pin:none(),live:true});
+            m.insert(id.into(), Picture {surface:Surface::blank(width,height)?,pin:none(),live:true,pose:Pose::default()});
         }
         m.get_mut(id).unwrap().surface.frame(bytes)
     })?;
@@ -244,5 +317,21 @@ pub async fn rv_snapshot(text id) -> result<Png,text> {
             image.png()
         }
         _ => err("This view cannot be captured.".into()),
+    }
+}
+
+#[test]
+fn zoom_and_pin_coordinates() {
+    // Keep small images centered, clamp panning at each edge, and
+    // invert the same transform used to draw a pin on a zoomed image.
+    assert_eq!(placement(400.0,100.0,2.0,30.0),100.0);
+    assert_eq!(placement(400.0,600.0,2.0,-4.0),0.0);
+    assert_eq!(placement(400.0,600.0,2.0,598.0),-800.0);
+    for scale in [1.0,1.5,3.0,8.0] {
+        for center in [0.0,110.0,480.0] {
+            let left=placement(330.0,480.0,scale,center);
+            let pixel=(140.0_f64-left)/scale;
+            assert!((pixel*scale+left-140.0).abs()<0.00001);
+        }
     }
 }

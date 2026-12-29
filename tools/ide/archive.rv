@@ -1,0 +1,241 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// An archive selection belongs to this project. Keep it across filters
+// and resolve the exact run/note IDs again before attaching.
+use std task;
+use std text;
+use std time;
+
+struct Archive(text query, bool unresolved, int due, option<task.Group<result<NoteResults>>> job,
+    NoteResults results, list<Reference> selected, int limit, int serial, bool jump);
+
+fn empty_archive() -> Archive { Archive("",true,0,none(),NoteResults([],0,false),[],24,0,false) }
+
+fn archive_view() {
+    column("dock-pages","archive",0,"review");
+    column("archive","archive-tools",6,"review-tools");
+    row("archive-tools","archive-header",5);
+    button("archive-header","archive-back","","icon quiet","go-previous","Return to the selected run   Esc");
+    label("archive-header","archive-title","Notes across runs","panel-title",true);
+    widget("archive-header","archive-busy","spinner","","accent",false);
+    show("archive-busy",false);
+    button("archive-header","archive-again","","icon quiet","view-refresh","Refresh all runs");
+    widget("archive-tools","archive-filter","search","Search notes, files or #run","",false);
+    tip("archive-filter","Match words from a note, filename or date. Use #3 for Run #3. Enter opens the first match.");
+    row("archive-tools","archive-summary",6);
+    button("archive-summary","archive-open","Open only","compact option active","","Include or exclude resolved notes");
+    label("archive-summary","archive-count","","caption",true);
+    widget("archive","archive-scroll","scroll","","",true);
+    column("archive-scroll","archive-list",0,"note-list");
+    column("archive-list","archive-items",4);
+    row("archive","archive-actions",5,"review-actions border");
+    button("archive-actions","archive-clear","Clear","quiet compact","","Clear selected notes");
+    button("archive-actions","archive-attach","Attach to Assistant","primary","mail-forward","Prepare the selected notes without sending",true);
+}
+
+fn archive_selection(list<Reference> selected, ReviewNote note) -> bool {
+    let key=note_reference(note).body;
+    for item in selected { if key==item.body { return true; } }
+    false
+}
+
+fn archive_choice(Archive state, int index) {
+    let chosen=archive_selection(state.selected,state.results.rows[index]);
+    let id=f"archive-pick:{state.serial}:{index}";
+    class(id,"active",chosen);
+    icon(id,if chosen { "object-select-symbolic" } else { "list-add-symbolic" });
+    tip(id,if chosen { "Remove from selection" } else { "Select for the Assistant" });
+}
+
+fn archive_actions(Archive state) {
+    let n=list_len(state.selected);
+    set_value("archive-attach",if n==0 { "Select notes to attach" } else { f"Attach {n} to Assistant" });
+    enable("archive-attach",n!=0);
+    enable("archive-clear",n!=0);
+}
+
+fn archive_rows(Archive state) {
+    remove_widget("archive-items");
+    column("archive-list","archive-items",5);
+    let records=state.results;
+    let count=list_len(records.rows);
+    let mut summary=if records.more { "200+ matches" } else if count==1 { "1 note" } else { f"{count} notes" };
+    if records.skipped>0 { text_append(summary,f"   ·   {records.skipped} unreadable"); }
+    set_value("archive-count",summary);
+    for i,note in records.rows {
+        if i>=state.limit { break; }
+        let card=f"archive-row:{i}";
+        let id=f"archive-show:{state.serial}:{i}";
+        row("archive-items",card,4,"review-card");
+        action_row(card,id,"quiet archive-item",note.body,true,2);
+        column(id+"#line",id+"#body",4,"",true);
+        let title=f"Run #{note.run}   /   Note {note.id}";
+        label(id+"#body",id+"#title",title,if note.resolved { "muted small" } else { "accent small" },true);
+        let short=brief(note.body,110);
+        widget(id+"#body",id+"#excerpt","paragraph",short,"note-text in-button",true);
+        let name=if note.file!="" { basename(note.file)+f":{note.line}   ·   " } else { "" };
+        let state_label=if note.resolved { "Resolved   ·   " } else { "" };
+        label(id+"#body",id+"#date",state_label+name+run_date(note.captured),"caption",true);
+        if !note.resolved {
+            button(card,f"archive-pick:{state.serial}:{i}","","icon option","list-add");
+            archive_choice(state,i);
+        }
+    }
+    if count==0 {
+        widget("archive-items","no-notes","paragraph",
+            if text.trim(state.query)=="" && !state.unresolved { "No notes yet. Run the project and press F8 to capture the first one." }
+            else if state.unresolved { "No open notes match. Turn off Open only to include resolved notes." }
+            else { "No notes match. Try a filename, a date or fewer words." },"caption inset",false);
+    }
+    if count>state.limit { button("archive-items","archive-more","Show more","quiet compact"); }
+    if records.more { label("archive-items","narrow-query","Refine the search to find older notes.","caption"); }
+    archive_actions(state);
+}
+
+fn stop_archive(mut Archive a) -> Archive {
+    if let some(job)=a.job { task.cancel_group(job); }
+    a.job=none();
+    a.jump=false;
+    a.due=0;
+    show("archive-busy",false);
+    a
+}
+
+fn reload_archive(mut Archive state, int delay) -> Archive {
+    state=stop_archive(state);
+    state.serial+=1;
+    state.query=value("archive-filter");
+    state.limit=24;
+    state.results=NoteResults([],0,false);
+    remove_widget("archive-items");
+    column("archive-list","archive-items",5);
+    archive_actions(state);
+    class("archive-open","active",state.unresolved);
+    if text.byte_len(state.query)>1024 { set_value("archive-count","Use fewer words"); return state; }
+    set_value("archive-count","Searching…");
+    show("archive-busy",true);
+    state.due=time.monotonic_ms()+delay;
+    state
+}
+
+fn visit_note(mut Studio s, int index) -> result<Studio> {
+    if index>=list_len(s.archive.results.rows) { return ok(s); }
+    let hit=s.archive.results.rows[index];
+    let store=store_path(s.editor.project)?;
+    let review=load_review(store,hit.run)?;
+    for note in review.notes {
+        if note.id!=hit.id { continue; }
+        let png=read_screen(store,note)?;
+        s.editor=open_side(s.editor,"review");
+        s=show_history(s,note.run);
+        if book_id(s.book)!=note.run { return ok(s); }
+        s.book.page=page_containing(review,note.id);
+        s=show_photo(s,note,png)?;
+        reveal_item("note-scroll",f"review:{note.id}");
+        return ok(s);
+    }
+    err("This note is no longer available. Refresh the search.")
+}
+
+fn archive_command(text action) -> bool {
+    text.starts_with(action,"archive-") || action=="filter:archive-filter"
+}
+
+fn archive_action(mut Studio s, text action) -> result<Studio> {
+    if action=="archive-search" {
+        if s.editor.project.target=="" { return ok(s); }
+        s.editor=open_side(s.editor,"archive");
+        s.archive=reload_archive(s.archive,1);
+        focus("archive-filter");
+        return ok(s);
+    }
+    if s.editor.side!="archive" { return ok(s); }
+    if action=="archive-back" || action=="escape" {
+        s.archive=stop_archive(s.archive);
+        s.editor=open_side(s.editor,"review");
+        return ok(s);
+    }
+    if action=="archive-filter" {
+        if s.archive.due==0 && is_none(s.archive.job) { return visit_note(s,0); }
+        s.archive.jump=true;
+    }
+    if action=="archive-open" { s.archive.unresolved=!s.archive.unresolved; }
+    if action=="filter:archive-filter" || action=="archive-open" || action=="archive-again" {
+        s.archive=reload_archive(s.archive,if action=="filter:archive-filter" { 220 } else { 1 });
+    }
+    if action=="archive-more" || action=="archive-clear" {
+        if action=="archive-more" { s.archive.limit+=24; } else { s.archive.selected=[]; }
+        if s.archive.due==0 && is_none(s.archive.job) { archive_rows(s.archive); }
+        else { archive_actions(s.archive); }
+    }
+    if text.starts_with(action,"archive-show:") || text.starts_with(action,"archive-pick:") {
+        let parts=text_split(action,":");
+        if list_len(parts)!=3 || parts[1]!=int_text(s.archive.serial) { return ok(s); }
+        let i=parse_int(parts[2])?;
+        if i>=list_len(s.archive.results.rows) { return ok(s); }
+        if parts[0]=="archive-show" { return visit_note(s,i); }
+        let note=s.archive.results.rows[i];
+        let item=note_reference(note);
+        if archive_selection(s.archive.selected,note) {
+            s.archive.selected=[for pick in s.archive.selected if pick.body!=item.body { pick }];
+        } else if !note.resolved {
+            if list_len(s.archive.selected)>=16 { return err("Select up to 16 references."); }
+            push(s.archive.selected,item);
+        }
+        archive_choice(s.archive,i);
+        archive_actions(s.archive);
+    }
+    if action=="archive-attach" && list_len(s.archive.selected)>0 {
+        if s.chat.job!=0 { return err("Finish or stop the request before adding notes."); }
+        let _=selected_reviews(store_path(s.editor.project)?,0,s.archive.selected)?;
+        for item in s.archive.selected { s.chat=add_reference(s.chat,item)?; }
+        s.archive.selected=[];
+        set_value("include-notes","0");
+        s.editor=open_side(s.editor,"assistant");
+        render_references(s);
+        focus("request");
+    }
+    ok(s)
+}
+
+fn archive_events(mut Studio s, int now) -> Studio {
+    if s.editor.side!="archive" { s.archive=stop_archive(s.archive); return s; }
+    if s.archive.due!=0 && now>=s.archive.due {
+        s.archive.due=0;
+        let ok(store)=store_path(s.editor.project) else {
+            s.archive=stop_archive(s.archive);
+            set_value("archive-count","Review storage unavailable");
+            return s;
+        };
+        let job: task.Group<result<NoteResults>>=task.group();
+        task.submit(job,(store,s.archive.query,s.archive.unresolved),|input| search_notes(input.0,input.1,input.2));
+        s.archive.job=some(job);
+    }
+    let some(job)=s.archive.job else { return s; };
+    let reply=task.next_timeout(job,0);
+    if let ok(value)=reply { if is_none(value) { return s; } }
+    let jump=s.archive.jump && focused()=="archive-filter";
+    s.archive=stop_archive(s.archive);
+    if let ok(done)=reply {
+        if let some(item)=done {
+            if let some(result)=item {
+                match result {
+                    ok(found) {
+                        s.archive.results=found;
+                        archive_rows(s.archive);
+                        reveal_item("archive-scroll","archive-items");
+                        if jump {
+                            match visit_note(s,0) {
+                                ok(next) { return next; }
+                                err(why) { status(why,true); }
+                            }
+                        }
+                        return s;
+                    }
+                    err(why) { status(why,true); }
+                }
+            }
+        }
+    }
+    set_value("archive-count","Search unavailable");
+    s
+}

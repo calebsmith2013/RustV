@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Threads live in one Studio project window. Keep the transcript and the
+// smaller provider history distinct. Only the current chat can start work.
+use std text;
+
+const OTHER_CHATS=5;
+struct SavedChat(int id, Conversation chat, text model, text effort, text draft, int run,
+    text images, text history, text stage, text elapsed);
+struct Chats(list<SavedChat> saved, int next, bool open, option<int> removing);
+
+fn empty_chats() -> Chats { Chats([],1,false,none()) }
+
+fn chat_slot(int id) -> text { "chat-slot:"+int_text(id) }
+
+fn thread_count(int count) {
+    for id in ["threads-compact","threads-open"] {
+        class(id,"accent",count>0);
+        tip(id,if count==0 { "Project chats   Ctrl+Alt+H" }
+            else { f"Project chats   ·   {count} other chats in this window   Ctrl+Alt+H" });
+    }
+}
+
+fn forget_project_chats(Chats chats) -> Chats {
+    for saved in chats.saved { remove_widget(chat_slot(saved.id)); }
+    thread_count(0);
+    empty_chats()
+}
+
+fn has_chat(Studio s) -> bool {
+    list_len(s.chat.question)>0 || list_len(s.chat.refs)>0 || list_len(s.chat.changes)>0 ||
+    list_len(s.chat.disk)>0 || text.trim(value("request"))!="" || s.chat.pinned!=""
+}
+
+fn thread_snapshot(Studio s, int id) -> SavedChat {
+    let mut chat=s.chat;
+    chat.grant=[];
+    chat.approval="Preview first";
+    chat.monitor=no_monitor();
+    let run=if value("include-notes")=="1" { book_id(s.book) } else { 0 };
+    SavedChat(id,chat,value("model"),effort_level(s.models,value("provider")),value("request"),
+        run,value("include-images"),value("include-history"),value("agent-stage"),value("agent-elapsed"))
+}
+
+fn transfer_output(int id) {
+    let slot=chat_slot(id);
+    exchange_output("answer",slot+"-chat");
+    exchange_output("events-log",slot+"-events");
+}
+
+fn clear_active_chat(mut Studio s, bool keep) -> Studio {
+    if s.reading.area=="assistant" { s=stop_log_find(s,false); }
+    set_value("log-query:assistant","");
+    if keep && has_chat(s) {
+        let id=s.chats.next;
+        let saved=thread_snapshot(s,id);
+        let slot=chat_slot(id);
+        column("other-chats",slot,0);
+        widget(slot,slot+"-chat","output","","response",false);
+        widget(slot,slot+"-events","output","","response",false);
+        drop_target(slot+"-chat");
+        drop_target(slot+"-events");
+        transfer_output(id);
+        let mut previous=s.chats.saved;
+        push(previous,saved);
+        s.chats.saved=previous;
+        s.chats.next+=1;
+    }
+    if text.starts_with(s.server.query.command,"attach-") { s.server.query=no_query(); }
+    s.models=stop_discovery(s.models);
+    s.chat=reset_chat(s.chat);
+    thread_count(list_len(s.chats.saved));
+    s
+}
+
+fn start_chat(mut Studio s) -> Studio {
+    if s.chat.job!=0 || s.editor.project.target=="" { return s; }
+    if has_chat(s) && list_len(s.chats.saved)>=OTHER_CHATS {
+        status("Six chats are open. Close one in Project chats to make room.",true);
+        return open_chats(s);
+    }
+    s=clear_active_chat(s,true);
+    s.editor=open_side(s.editor,"assistant");
+    render_references(s);
+    focus("request");
+    status("New chat   ·   Preview first   ·   Project chats   Ctrl+Alt+H");
+    s
+}
+
+fn resume_chat(mut Studio s, int index) -> Studio {
+    if s.chat.job!=0 || index>=list_len(s.chats.saved) { return s; }
+    let mut others=s.chats.saved;
+    let saved=list_remove(others,index);
+    s.chats.saved=others;
+    s=clear_active_chat(close_chats(s),true);
+    for i,name in ["Codex","Claude","Ollama","Custom"] {
+        if name==saved.chat.provider { set_value("provider",int_text(i)); }
+    }
+    s.models=provider_changed(s.models,saved.chat.provider);
+    let mut levels=s.models.levels;
+    put(levels,saved.chat.provider,saved.effort);
+    s.models.levels=levels;
+    show_effort(s.models);
+    set_value("model",saved.model);
+    s.chat=saved.chat;
+    set_approvals(s.chat.mode);
+    let changed=saved.run!=0 && saved.run!=book_id(s.book);
+    set_value("include-notes",if saved.run==0 || changed { "0" } else { "1" });
+    set_value("include-images",saved.images);
+    set_value("include-history",saved.history);
+    set_value("request",saved.draft);
+    transfer_output(saved.id);
+    remove_widget(chat_slot(saved.id));
+    let chat=s.chat;
+    if list_len(chat.question)>0 {
+        conversation_pane("answer");
+        set_value("agent-stage",saved.stage);
+        set_value("agent-elapsed",saved.elapsed);
+        class("agent-stage","error",chat.flow.failed || saved.stage=="Request failed");
+        set_value("events-tab",f"Activity  {chat.flow.events+1}");
+        warning_badge(chat.flow);
+        show("retry-agent",true);
+        let reply=text_join(chat.flow.response,"");
+        show("copy-answer",text.trim(reply)!="");
+        show("copy-code",chat.mode!="Edit" && list_len(reply_view(reply).snippets)>0);
+        mark_source_links(s.editor.project,"answer");
+        follow_output("answer");
+    }
+    if list_len(chat.changes)>0 || list_len(chat.disk)>0 {
+        change_panel(s);
+        let button=if list_len(chat.changes)>0 && list_len(chat.shared)>0 {
+            "Review edit   ·   "+short_name(chat.shared[0].name,20)
+        } else { f"Review disk changes   ·   {list_len(chat.disk)}" };
+        set_value("inspect-edit",button);
+        show("inspect-edit",true);
+    }
+    s.editor=open_side(s.editor,"assistant");
+    render_references(s);
+    send_ready(false);
+    focus("request");
+    status(if changed { f"Run #{saved.run} is no longer selected. Open notes are off. Review the references." }
+        else { "Chat resumed   ·   Review context before sending" });
+    s
+}
+
+fn thread_title(SavedChat item) -> text {
+    let chat=item.chat;
+    if list_len(chat.question)>0 { return brief(chat.question[0],132); }
+    if text.trim(item.draft)!="" { return brief(item.draft,132); }
+    if chat.pinned!="" { return "Edit "+chat.pinned; }
+    if list_len(chat.refs)>0 { return chat.refs[0].name; }
+    "New chat"
+}
+
+fn thread_row(SavedChat item) {
+    let active=item.id==0;
+    let id=int_text(item.id);
+    let line="thread-row:"+id;
+    let action="threads-resume:"+id;
+    let chat=item.chat;
+    let mut parts=[chat.provider,chat.mode];
+    if text.trim(item.draft)!="" { push(parts,"Draft"); }
+    if list_len(chat.changes)>0 { push(parts,"Edit pending"); }
+    if list_len(chat.disk)>0 { push(parts,"Changes"); }
+    if list_len(chat.refs)>0 { push(parts,f"{list_len(chat.refs)} attached"); }
+    if item.run!=0 { push(parts,f"Run #{item.run}"); }
+    row("thread-list",line,4,"thread-row");
+    class(line,"current",active);
+    action_row(line,action,"item thread",if active { "Continue this chat" } else { "Resume with Preview first" },true,10);
+    glyph(action+"#line",line+"-icon",if active { "object-select" } else { "mail-message-new" },
+        if active { "accent" } else { "muted" });
+    column(action+"#line",line+"-content",4,"",true);
+    let title=thread_title(item);
+    label(line+"-content",line+"-title",title,"panel-title",true);
+    tip(line+"-title",title);
+    label(line+"-content",line+"-about",text_join(parts,"   ·   "),"caption",true);
+    if active { label(action+"#line",line+"-current","Active","accent small"); }
+    button(line,"threads-forget:"+id,"","icon quiet","user-trash","Clear this chat and its attachments");
+}
+
+fn list_chats(Studio s) {
+    remove_widget("thread-list");
+    column("thread-content","thread-list",6);
+    thread_row(thread_snapshot(s,0));
+    let count=list_len(s.chats.saved);
+    for i in 0..count { thread_row(s.chats.saved[count-1-i]); }
+    let full=count>=OTHER_CHATS && has_chat(s);
+    enable("threads-new",!full);
+    set_value("thread-capacity",if full { "Close a chat to make room" } else { f"{count+1} of 6 chats" });
+    enable("thread-list",true);
+    show("thread-actions",true);
+    show("thread-confirm",false);
+}
+
+fn open_chats(mut Studio s) -> Studio {
+    if s.chat.job!=0 || s.editor.project.target=="" || reviewing(s) { return s; }
+    sheet("threads-sheet","Project chats",580,250+66*list_len(s.chats.saved),"threads-close");
+    column("threads-sheet","thread-panel",0,"studio");
+    column("thread-panel","thread-header",6,"request-header");
+    widget("thread-header","thread-title","label",s.editor.project.title+"   ·   Chats","title",false);
+    widget("thread-header","thread-help","paragraph",
+        "Chats stay in this window until you close the project. Switching chats resets approvals.","muted",false);
+    widget("thread-panel","thread-scroll","scroll","","thread-scroll",true);
+    column("thread-scroll","thread-content",0);
+    row("thread-panel","thread-actions",7,"request-actions");
+    label("thread-actions","thread-capacity","","caption",true);
+    button("thread-actions","threads-close","Close","outline","","Continue the active chat   Esc");
+    button("thread-actions","threads-new","New chat","primary","list-add");
+    row("thread-panel","thread-confirm",7,"request-actions");
+    label("thread-confirm","thread-confirm-text","Clear this chat and its draft?","warm-text",true);
+    button("thread-confirm","threads-cancel","Cancel","outline");
+    button("thread-confirm","threads-clear","Clear chat","warm");
+    s.chats.open=true;
+    list_chats(s);
+    focus("threads-resume:0");
+    present_sheet("threads-sheet");
+    s
+}
+
+fn close_chats(mut Studio s) -> Studio {
+    if s.chats.open {
+        remove_widget("threads-sheet");
+        s.chats.open=false;
+        s.chats.removing=none();
+    }
+    s
+}
+
+fn thread_action(mut Studio s, text action) -> Studio {
+    if s.chat.job!=0 { status("Finish or stop the active request before switching chats."); return s; }
+    if action=="threads-open" || action=="threads-compact" { return open_chats(s); }
+    if !s.chats.open { return s; }
+    if action=="threads-close" || action=="threads-resume:0" { return close_chats(s); }
+    if action=="threads-new" { return start_chat(close_chats(s)); }
+    if let some(raw)=text.strip_prefix(action,"threads-resume:") {
+        for i,saved in s.chats.saved {
+            if int_text(saved.id)==raw { return resume_chat(s,i); }
+        }
+    }
+    if let some(raw)=text.strip_prefix(action,"threads-forget:") {
+        if let ok(id)=parse_int(raw) {
+            s.chats.removing=some(id);
+            show("thread-actions",false);
+            enable("thread-list",false);
+            show("thread-confirm",true);
+            focus("threads-cancel");
+        }
+    }
+    if action=="threads-cancel" || action=="threads-clear" {
+        if action=="threads-clear" {
+            if let some(id)=s.chats.removing {
+                if id==0 {
+                    s=clear_active_chat(s,false);
+                    render_references(s);
+                } else {
+                    for i,item in s.chats.saved {
+                        if item.id!=id { continue; }
+                        let mut others=s.chats.saved;
+                        let _=list_remove(others,i);
+                        s.chats.saved=others;
+                        remove_widget(chat_slot(id));
+                        thread_count(list_len(others));
+                        break;
+                    }
+                }
+            }
+        }
+        s.chats.removing=none();
+        list_chats(s);
+        focus("threads-resume:0");
+    }
+    s
+}

@@ -1,0 +1,58 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! GTK lays out wrapped output asynchronously. Follow the changing scroll
+//! range until a reader scrolls up or selects text. Using the old range
+//! when each chunk arrives can strand a long response at its first page.
+use crate::gtk::*;
+use crate::widgets::lookup;
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+#[derive(Default)]
+struct Reader {
+    f64 position,
+    f64 end,
+    bool paused,
+    bool appended,
+    bool unread,
+}
+
+thread_local! {
+    static READERS: RefCell<HashMap<String,Reader>> = RefCell::default();
+}
+
+pub fn reset(&str id) {
+    READERS.with_borrow_mut(|readers|readers.remove(id));
+}
+
+pub fn appended(&str id) {
+    READERS.with_borrow_mut(|readers|readers.entry(id.to_owned()).or_default().appended=true);
+}
+
+pub async fn rv_unread_output(text id) -> bool {
+    READERS.with_borrow(|readers|readers.get(&id).is_some_and(|r|r.unread))
+}
+
+pub fn sync() {
+    READERS.with_borrow_mut(|readers|readers.retain(|id,r| {
+        let Some(view)=lookup(id) else { return false; };
+        unsafe {
+            let adj=gtk_scrollable_get_vadjustment(view.widget);
+            if adj.is_null() || gtk_widget_get_mapped(view.widget)==0 { return true; }
+            let buffer=gtk_text_view_get_buffer(view.widget);
+            let end=(gtk_adjustment_get_upper(adj)-gtk_adjustment_get_page_size(adj)).max(0.0);
+            let pos=gtk_adjustment_get_value(adj);
+            let selected=gtk_text_buffer_get_has_selection(buffer)!=0;
+            // A smaller document or a taller window can move the thumb
+            // upward without any input from the reader.
+            if selected || pos+1.0<r.position && end+1.0>=r.end { r.paused=true; }
+            if !selected && pos+1.0>=end { r.paused=false; r.unread=false; }
+            if !r.paused && pos+1.0<end { gtk_adjustment_set_value(adj,end); }
+            if r.paused && r.appended { r.unread=true; }
+            r.position=gtk_adjustment_get_value(adj);
+            r.end=end;
+            r.appended=false;
+        }
+        true
+    }));
+}

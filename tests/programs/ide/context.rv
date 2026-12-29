@@ -55,6 +55,13 @@ fn test_review_references() -> result<unit> {
     let pins = [note_reference(a),note_reference(b)];
     let selected = selected_reviews(store,0,pins)?;
     test.equal(list_len(selected),2);
+    for pictures in [false,true] {
+        let before=context_scope("Codex","","Ask","Auto send","",[],selected,pictures,true);
+        let mut moved=selected;
+        moved[0].notes[0].pin=some(Pin(1,0));
+        let after=context_scope("Codex","","Ask","Auto send","",[],moved,pictures,true);
+        test.expect(before!=after,"moving a review pin changes the outgoing context");
+    }
     let prompt = agent_prompt("Compare these backgrounds",selected,"","",true)?;
     test.expect(text_contains(prompt,"Earlier background.") && text_contains(prompt,"New background.")
         && !text_contains(prompt,"Unrelated."),"only named notes");

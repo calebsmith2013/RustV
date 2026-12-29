@@ -1,0 +1,347 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only the matching RustV server supplies workspace edits. Keep a pending
+// rename or quick fix distinct from assistant suggestions and disk changes.
+use std fs;
+use std json;
+use std text;
+
+json struct ProblemKey(text message, text source, Span range);
+struct PlannedTab(Document file, text before, SourcePatch patch);
+struct Refactor(text phase, text back, text file, int offset, text old, text name, int waiting,
+    list<(text,fs.FileStamp)> stamps, list<PlannedTab> tabs, option<Location> problem);
+
+fn no_refactor() -> Refactor { Refactor("","","",0,"","",0,[],[],none()) }
+
+fn rename_bar() {
+    row("code","rename-bar",6,"findbar");
+    label("rename-bar","rename-label","Rename","muted small");
+    widget("rename-bar","new-name","search","New symbol name","",true);
+    tip("new-name","Preview project edits with Enter. Cancel with Esc.");
+    button("rename-bar","preview-name","Preview","primary compact","","Check this name and preview the changes   Enter");
+    button("rename-bar","cancel-name","","icon quiet","window-close","Cancel rename   Esc");
+    show("rename-bar",false);
+}
+
+fn patch_view() {
+    column("drawer-pages","patch",0,"",true);
+    row("patch","patch-actions",6,"patch-actions");
+    widget("patch-actions","patch-busy","spinner","","accent",false);
+    label("patch-actions","patch-title","","file-name",true);
+    button("patch-actions","patch-assistant","AI edit","compact outline","","Attach this diagnostic to an assistant edit for review");
+    button("patch-actions","patch-apply","Apply to tabs","primary compact","","Apply as unsaved changes. Undo separately in each tab.");
+    button("patch-actions","patch-close","Cancel","compact quiet","","Close this preview   Esc");
+    widget("patch","patch-body","output","","terminal",true);
+}
+
+fn close_refactor(mut Studio s) -> Studio {
+    if s.refactor.waiting!=0 && s.server.query.id==s.refactor.waiting { s.server.query=no_query(); }
+    show("rename-bar",false);
+    show("patch-busy",false);
+    if s.editor.drawer=="patch" { s.editor=open_drawer(s.editor,s.refactor.back); }
+    show("patch-tab",false);
+    set_value("new-name","");
+    set_value("patch-body","");
+    s.refactor=no_refactor();
+    s
+}
+
+fn refactor_message(mut Studio s, text title, text body, bool offer=false) -> Studio {
+    s.refactor.phase="message";
+    s.refactor.waiting=0;
+    s.refactor.stamps=[];
+    s.refactor.tabs=[];
+    show("patch-busy",false);
+    show("patch-assistant",offer && is_some(s.refactor.problem));
+    show("patch-apply",false);
+    set_value("patch-close","Close");
+    set_value("patch-title",title);
+    tip("patch-title",title);
+    set_value("patch-body",body);
+    s
+}
+
+fn start_rename(mut Studio s) -> result<Studio> {
+    let w=s.editor;
+    if !shows_code(w) || language(w.file)!="rustv" { return err("Open a RustV tab and place the caret on a symbol."); }
+    if !s.server.ready { return err("The language server is not ready."); }
+    let id="doc:"+w.file;
+    let (_,_,offset)=cursor(id);
+    let source=value(id);
+    let word=current_word(source,offset)?;
+    let old=text.take_chars(text.drop_chars(source,word.start),word.end-word.start);
+    if !rename_identifier(old) { return err("Place the caret on a symbol to rename it."); }
+    s=close_refactor(s);
+    if w.find.active { s.editor=finder_action(s.editor,"hide-find"); }
+    s.refactor.phase="typing";
+    s.refactor.file=w.file;
+    s.refactor.offset=offset;
+    s.refactor.old=old;
+    set_value("rename-label",if width("code")>518 { "Rename "+short_name(old,23)+" to" } else { "Rename" });
+    tip("rename-label",old+"   ·   "+w.file);
+    set_value("new-name",old);
+    show("rename-bar",true);
+    enable("preview-name",false);
+    focus("new-name");
+    status("Rename "+old+" across this project   ·   Enter to preview");
+    ok(s)
+}
+
+fn request_patch(mut Studio s, text method, text options, text title) -> result<Studio> {
+    let w=s.editor;
+    let mut stamps=list<(text,fs.FileStamp)>();
+    for name in w.project.files {
+        if language(name)!="rustv" || method=="codeAction" && name!=w.file { continue; }
+        if let some(stamp)=disk_stamp(w.project.root,name) { push(stamps,(name,stamp)); }
+    }
+    s=language_action(s,method,options)?;
+    s.refactor.phase="waiting";
+    s.refactor.stamps=stamps;
+    s.refactor.waiting=s.server.query.id;
+    s.refactor.back=w.drawer;
+    show("rename-bar",false);
+    show("patch-tab",true);
+    show("patch-busy",true);
+    show("patch-assistant",false);
+    show("patch-apply",false);
+    set_value("patch-close","Cancel");
+    set_value("patch-title",title);
+    tip("patch-title",title);
+    set_value("patch-body","Checking the current source with the RustV language server…");
+    status(title);
+    s.editor=open_drawer(w,"patch");
+    focus("doc:"+w.file);
+    ok(s)
+}
+
+fn submit_rename(mut Studio s) -> result<Studio> {
+    if s.refactor.phase!="typing" { return ok(s); }
+    let name=text.trim(value("new-name"));
+    if !rename_identifier(name) || name==s.refactor.old {
+        status("Enter a different RustV identifier.",true);
+        return ok(s);
+    }
+    let id="doc:"+s.editor.file;
+    let (_,_,offset)=cursor(id);
+    let source=value(id);
+    let word=current_word(source,offset)?;
+    let old=text.take_chars(text.drop_chars(source,word.start),word.end-word.start);
+    if s.refactor.file!=s.editor.file || offset!=s.refactor.offset || old!=s.refactor.old {
+        status("The symbol moved. Select it and press F2 again.",true);
+        return ok(close_refactor(s));
+    }
+    s.refactor.name=name;
+    request_patch(s,"rename",",\"newName\":"+json.encode_record(name)?,"Checking "+old+" → "+name)
+}
+
+fn issue_under_cursor(Studio s) -> option<int> {
+    let w=s.editor;
+    if !shows_code(w) || language(w.file)!="rustv" { return none(); }
+    let id="doc:"+w.file;
+    let (line,_,at)=cursor(id);
+    let mut choices=list<int>();
+    for i,problem in s.server.diagnostics {
+        if problem.file!=w.file || line<problem.span.start.line || line>problem.span.end.line { continue; }
+        if let ok(range)=offsets(value(id),problem.span) {
+            if at>=range.0 && at<=range.1 { return some(i); }
+        }
+        push(choices,i);
+    }
+    if list_len(choices)==1 { return some(choices[0]); }
+    if list_len(choices)==0 { return none(); }
+    let selected=pick("Quick fix",[for i in choices { (s.server.diagnostics[i].name,"Line "+int_text(line+1)) }])?;
+    some(choices[selected])
+}
+
+fn local_fix(mut Studio s, text action) -> result<Studio> {
+    let index=if let some(raw)=text.strip_prefix(action,"local-fix:") { some(parse_int(raw)?) }
+        else { issue_under_cursor(s) };
+    let some(i)=index else {
+        s.editor=open_drawer(s.editor,"issues");
+        status("Choose Quick fix beside a compiler diagnostic.");
+        return ok(s);
+    };
+    if i>=list_len(s.server.diagnostics) { return err("This problem has been resolved."); }
+    let issue=s.server.diagnostics[i];
+    let selector=json.encode_record(ProblemKey(issue.name,"RustV",issue.span))?;
+    let options=",\"range\":"+json.encode_record(issue.span)?+
+        ",\"context\":{\"only\":[\"quickfix\"],\"diagnostics\":["+selector+"]}";
+    s=close_refactor(s);
+    s.editor=jump_to(s.editor,issue)?;
+    s.refactor.file=issue.file;
+    s.refactor.problem=some(issue);
+    request_patch(s,"codeAction",options,"Looking for a compiler fix")
+}
+
+fn file_stamp_matches(Refactor action, path root, text name) -> bool {
+    for entry in action.stamps {
+        if entry.0==name { return disk_stamp(root,name)==some(entry.1); }
+    }
+    false
+}
+
+fn plan_tab(Studio s, text uri, list<Replacement> edits) -> result<PlannedTab> {
+    let w=s.editor;
+    let state=s.refactor;
+    let name=option_ok_or(editor_member(w.project,s.server.design,uri),"The edit reaches outside this project.")?;
+    if language(name)!="rustv" || analysis_uri(w.project,s.server.design,name)?!=uri ||
+        is_some(state.problem) && name!=state.file { return err("Unexpected edit target."); }
+    if !file_stamp_matches(state,w.project.root,name) { return err(name+" changed while the compiler was working."); }
+    let file=read_document(w.project.root,name)?;
+    let mut before=editor_text(file);
+    if let some(i)=document_index(w,name) {
+        if w.docs[i].original!=file.original { return err("Review changes on disk in "+name+" first."); }
+        before=value("doc:"+name);
+    } else if let some(design)=s.server.design {
+        if list_contains(design.files.files,name) && read_document(design.folder.path,name)?.original!=file.original {
+            return err("Restart the language server to reload the designer sources.");
+        }
+    }
+    let at=if name==state.file { state.offset } else { 0 };
+    let patch=proposed_source(before,edits,state.old,state.name,at)?;
+    ok(PlannedTab(file,before,patch))
+}
+
+fn offer_patch(mut Studio s, Inquiry request, json.Value data) -> result<Studio> {
+    let state=s.refactor;
+    if request.id!=state.waiting { return ok(s); }
+    if request.file!=s.editor.file || list_len(request.snapshot)!=1 ||
+        request.snapshot[0]!=value("doc:"+request.file) { return err("The active tab changed. Try the edit again."); }
+    let mut title=state.old+"  →  "+state.name;
+    let mut change=data;
+    if request.command=="codeAction" {
+        let fixes=json.array(data)?;
+        if list_len(fixes)==0 {
+            return ok(refactor_message(s,"No automatic fix",
+                "The compiler has no quick fix for this diagnostic. AI edit can prepare a request for you to review.",true));
+        }
+        let mut index=0;
+        if list_len(fixes)>1 {
+            let rows=[for item in fixes { (option_unwrap_or(jtext(item,"/title"),"Quick fix"),request.file) }];
+            let some(chosen)=pick("Choose a fix",rows) else { return ok(close_refactor(s)); };
+            index=chosen;
+        }
+        title=option_unwrap_or(jtext(fixes[index],"/title"),"Quick fix");
+        change=option_ok_or(json.get(fixes[index],"edit"),"Missing compiler edit.")?;
+    }
+    let edits=option_ok_or(json.get(change,"changes"),"Choose an editable RustV symbol.")?;
+    let uris=option_ok_or(json.keys(edits),"Expected a list of file edits.")?;
+    let mut plan=list<PlannedTab>();
+    let mut details="";
+    let mut count=0;
+    let mut affected=false;
+    for uri in uris {
+        let records=option_ok_or(json.get(edits,uri),"No file edits.")?;
+        let replacements: list<Replacement> = json.from_value(records)?;
+        let tab=plan_tab(s,uri,replacements)?;
+        let name=tab.file.name;
+        if name==state.file { affected=true; }
+        if list_contains([for p in plan { p.file.name }],name) { return err("Repeated file edit."); }
+        count+=list_len(replacements);
+        let diff=change_preview(DiskChange(name,"Modified",tab.before,tab.patch.updated));
+        text_append(details,name+"\n"+diff+"\n");
+        push(plan,tab);
+    }
+    if !affected { return err("No edits for the selected symbol."); }
+    let files=list_len(plan);
+    let file_count=if files==1 { "1 file" } else { f"{files} files" };
+    let edits_count=if count==1 { "1 change" } else { f"{count} changes" };
+    let heading=title+"    ·    "+file_count+"    ·    "+edits_count;
+    set_value("patch-title",heading);
+    tip("patch-title",heading);
+    set_diff("patch-body",details);
+    show("patch-busy",false);
+    show("patch-apply",true);
+    set_value("patch-apply",if files==1 { "Apply to tab" } else { f"Apply to {files} tabs" });
+    status("Review the changes   ·   Apply leaves them unsaved");
+    s.refactor.phase="review";
+    s.refactor.tabs=plan;
+    s.refactor.waiting=0;
+    s.refactor.stamps=[];
+    ok(s)
+}
+
+fn unchanged_tabs(Workspace w, list<PlannedTab> tabs) -> result<unit> {
+    for tab in tabs {
+        let file=tab.file;
+        let name=file.name;
+        if !list_contains(w.project.files,name) || read_document(w.project.root,name)?.original!=file.original {
+            return err(name+" changed on disk. Review it and request a fresh preview.");
+        }
+        let current=if let some(i)=document_index(w,name) {
+            if w.docs[i].original!=file.original { return err(name+" changed after the preview."); }
+            value("doc:"+name)
+        } else { editor_text(file) };
+        if current!=tab.before { return err(name+" has new edits. Request a fresh preview."); }
+    }
+    ok(())
+}
+
+fn apply_patch_tabs(mut Studio s) -> Studio {
+    let state=s.refactor;
+    if state.phase!="review" || list_len(state.tabs)==0 { return s; }
+    if let err(why)=unchanged_tabs(s.editor,state.tabs) {
+        return refactor_message(s,"Nothing applied",why);
+    }
+    // No I/O, dialogs or fallible conversions past this point. Keep the
+    // compiler's edit atomic across tabs. Each tab has one undo record.
+    for tab in state.tabs {
+        let name=tab.file.name;
+        if is_none(document_index(s.editor,name)) { s.editor=mount_document(s.editor,tab.file); }
+    }
+    for tab in state.tabs {
+        let id="doc:"+tab.file.name;
+        replace_spans(id,tab.patch.replacements);
+        if tab.file.name==state.file { select_range(id,tab.patch.start,tab.patch.end); }
+    }
+    s=close_refactor(s);
+    s.editor=activate_file(s.editor,state.file);
+    status("Applied to editor tabs   ·   Ctrl+Z in each tab to undo   ·   Ctrl+Shift+S to save all");
+    s
+}
+
+fn patch_command(text action) -> bool {
+    list_contains(["rename","quick-fix","new-name","filter:new-name","preview-name","cancel-name",
+        "patch-apply","patch-close","patch-assistant"],action) || text.starts_with(action,"local-fix:")
+}
+
+fn patch_action(mut Studio s, text action) -> result<Studio> {
+    if action=="rename" { return start_rename(s); }
+    if action=="quick-fix" || text.starts_with(action,"local-fix:") { return local_fix(s,action); }
+    if action=="filter:new-name" {
+        let name=text.trim(value("new-name"));
+        let valid=rename_identifier(name);
+        class("new-name","invalid",!valid && name!="");
+        enable("preview-name",valid && name!=s.refactor.old);
+        return ok(s);
+    }
+    if action=="new-name" || action=="preview-name" { return submit_rename(s); }
+    if action=="patch-apply" { return ok(apply_patch_tabs(s)); }
+    if action=="patch-assistant" {
+        if s.chat.job!=0 { return err("Finish the active request first."); }
+        if let some(old)=s.refactor.problem {
+            for i,issue in s.server.diagnostics {
+                if issue.file==old.file && issue.name==old.name && json.encode_record(issue.span)?==json.encode_record(old.span)? {
+                    return chat_action(close_refactor(s),f"fix-issue:{i}");
+                }
+            }
+        }
+        return err("The diagnostic has changed. Check Problems again.");
+    }
+    s=close_refactor(s);
+    if shows_code(s.editor) { focus("doc:"+s.editor.file); }
+    status(s.editor.file);
+    ok(s)
+}
+
+fn check_refactor(mut Studio s, text action="", text data="") -> Studio {
+    let phase=s.refactor.phase;
+    if phase=="typing" && (s.editor.file!=s.refactor.file || !shows_code(s.editor) ||
+        action=="find-open" || action=="replace-open" || action=="changed" && data=="doc:"+s.refactor.file) {
+        return close_refactor(s);
+    }
+    if phase=="waiting" && (s.server.query.id!=s.refactor.waiting || action=="changed" && text.starts_with(data,"doc:")) {
+        if s.server.query.id==s.refactor.waiting { s.server.query=no_query(); }
+        return refactor_message(s,"Request ended","The source or language server request changed. Try again.");
+    }
+    s
+}

@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep attaching a file independent of activating a tab. In Edit mode the
+// target can follow the current tab, so raising a new tab would retarget it.
+use std text;
+
+fn file_actions(text id, text name, bool tab) {
+    let attach="attach-file:"+name;
+    let mut items=[(attach,"Add to assistant","Ctrl+click"),("pin-file:"+name,"Edit with assistant","")];
+    if tab { push(items,("share-diff:"+name,"Attach unsaved changes","")); }
+    push(items,("","",""));
+    push(items,("copy-path:"+name,"Copy relative path",""));
+    if tab {
+        push(items,("reveal:"+name,"Reveal in Explorer",""));
+        push(items,("","",""));
+        push(items,("dismiss:"+name,"Close tab","Middle click"));
+        push(items,("close-saved:"+name,"Close other saved tabs",""));
+    } else { push(items,("file:"+name,"Open in editor","")); }
+    context_menu(id,items,attach,if tab { "dismiss:"+name } else { "" });
+    drag_item(id);
+    tip(id,name+"\nCtrl+click or drag to Assistant   ·   Right-click for actions");
+}
+
+fn source_actions(text id, text syntax) {
+    let mut items=[("","",""),("quick-source","Add to assistant","Ctrl+L"),("quick-edit","Edit with assistant","Ctrl+I")];
+    if syntax=="rustv" {
+        push(items,("","",""));
+        push(items,("definition","Go to definition","F12"));
+        push(items,("references","Find references","Shift+F12"));
+        push(items,("rename","Rename symbol","F2"));
+        push(items,("quick-fix","Quick fix","Ctrl+."));
+        push(items,("format","Format file","Ctrl+Shift+I"));
+    }
+    context_menu(id,items,"","");
+}
+
+fn file_reference(Studio s, text name, bool changes) -> result<Reference> {
+    if !list_contains(s.editor.project.files,name) { return err("Refresh Explorer to check this file."); }
+    if !changes { return ok(Reference("file",name,"")); }
+    let index=option_ok_or(document_index(s.editor,name),"Open this tab again to share a diff.")?;
+    let change=DiskChange(name,"Unsaved",editor_text(s.editor.docs[index]),value("doc:"+name));
+    if change.before==change.after { return err("No unsaved changes in "+name+"."); }
+    ok(Reference("diff","Unsaved   ·   "+name,change_preview(change)))
+}
+
+fn file_context(mut Studio s, text name, text kind) -> result<Studio> {
+    if s.chat.job!=0 { return err("Finish or stop the active request before changing its context."); }
+    if kind=="edit" {
+        s.editor=open_document(s.editor,name)?;
+        s=chat_mode(s,"Edit");
+        if s.chat.pinned!=name { s.chat.grant=[]; }
+        s.chat.pinned=name;
+        set_value("include-notes","0");
+        status("Edit target   ·   "+name);
+    } else if kind=="file" && s.chat.mode=="Edit" && edit_destination(s)==name {
+        status("Already included as the edit target   ·   "+name);
+    } else {
+        let item=file_reference(s,name,kind=="diff")?;
+        s.chat=add_reference(s.chat,item)?;
+        status("Added to assistant   ·   "+item.name);
+    }
+    s.editor=open_side(s.editor,"assistant");
+    render_references(s);
+    focus("request");
+    ok(s)
+}
+
+fn reveal_file(mut Workspace w, text name) -> Workspace {
+    if !show_explorer(w) || w.layout.tool!="browse" { w=layout_action(w,"rail-files"); }
+    w.nav.folded=expand_to(w.nav.folded,name);
+    let rows=explorer_rows(w.project.files,"",w.nav.folded);
+    let mut filter="";
+    for i,item in rows {
+        if item.name==name && i>=w.nav.limit { filter=name; }
+    }
+    set_value("files-query",filter);
+    render_files(w);
+    reveal_item("tree","file:"+name);
+    focus("file:"+name);
+    w
+}
+
+fn close_saved_tabs(mut Workspace w, text keep) -> Workspace {
+    if is_none(document_index(w,keep)) { return w; }
+    w=activate_file(w,keep);
+    let docs=w.docs;
+    for file in docs {
+        if file.name!=keep && !modified("doc:"+file.name) { w=close_named(w,file.name); }
+    }
+    status("Closed other saved tabs   ·   Kept unsaved changes open");
+    w
+}

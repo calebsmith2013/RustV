@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A run observes project files. It cannot attribute a write to one
+// process, and its snapshots must never be treated as the latest disk state.
+use std text;
+
+struct FileReview(list<int> matches, int selected, text page);
+
+const REVIEW_ROWS=40;
+
+fn close_file_review(mut Studio s) -> Studio {
+    if is_some(s.files) {
+        remove_widget("observed-sheet");
+        s.files=none();
+        focus("inspect-edit");
+    }
+    s
+}
+
+fn observed_panel(int count) {
+    sheet("observed-sheet","Changes on disk",1010,690,"observed-close");
+    column("observed-sheet","observed-panel",0,"studio");
+    column("observed-panel","observed-header",6,"request-header");
+    row("observed-header","observed-title",7);
+    glyph("observed-title","observed-icon","document-edit","accent");
+    label("observed-title","observed-caption",if count==1 { "1 file changed" } else { f"{count} files changed" },"title",true);
+    label("observed-title","observed-kind","On disk","kbd-hint warm-text");
+    widget("observed-header","observed-description","label",
+        "Source changes during this request can include edits from other programs.","muted",false);
+    row("observed-panel","observed-content",14,"request-content",true);
+    column("observed-content","observed-left",8);
+    widget("observed-left","observed-filter","search","Filter changes","",false);
+    tip("observed-filter","Search by file path or change type. Enter advances to the next file.");
+    widget("observed-left","observed-scroll","scroll","","",true);
+    size("observed-scroll",232i32,-1i32);
+    column("observed-scroll","observed-results",0);
+    row("observed-left","observed-navigation",5);
+    button("observed-navigation","observed-previous","","icon quiet","go-previous","Previous file");
+    label("observed-navigation","observed-position","","caption",true);
+    button("observed-navigation","observed-next","","icon quiet","go-next","Next file");
+    column("observed-content","observed-right",8,"",true);
+    row("observed-right","observed-tabs",0);
+    for (page,name) in [("diff","Diff"),("before","Before"),("after","After")] {
+        button("observed-tabs","observed-"+page,name,"section compact");
+    }
+    label("observed-tabs","observed-stats","","caption",true);
+    button("observed-tabs","observed-copy","","icon quiet","edit-copy","Copy this diff");
+    widget("observed-right","observed-file","label","","file-name",false);
+    sheet_find("observed-sheet","observed-title","observed-right");
+    tip("observed-previous","Previous file   Alt+Left");
+    tip("observed-next","Next file   Alt+Right");
+    sheet_keys("observed-sheet",[("<Alt>Left","observed-previous"),("<Alt>Right","observed-next")]);
+    widget("observed-right","observed-body","output","","terminal",true);
+    widget("observed-panel","observed-hint","label","","caption request-disclosure",false);
+    row("observed-panel","observed-actions",7,"request-actions");
+    button("observed-actions","observed-attach","Attach diff","outline","mail-attachment","Add this diff to the next message");
+    label("observed-actions","observed-gap","","",true);
+    button("observed-actions","observed-close","Close","quiet","","Close the review   Esc");
+    button("observed-actions","observed-restore","Restore to editor","outline","","Load the earlier contents into an unsaved tab");
+    button("observed-actions","observed-open","Open file","primary");
+}
+
+fn observed_rows(FileReview review, list<DiskChange> changes) {
+    remove_widget("observed-list");
+    column("observed-results","observed-list",3);
+    let first=(review.selected/REVIEW_ROWS)*REVIEW_ROWS;
+    if list_len(review.matches)==0 { label("observed-list","observed-empty","No matching files","caption inset"); }
+    for pos in first..list_len(review.matches) {
+        if pos>=first+REVIEW_ROWS { break; }
+        let file=changes[review.matches[pos]];
+        let id="observed-pick:"+int_text(pos);
+        let style=if file.operation=="Added" { "accent" } else if file.operation=="Removed" { "error" } else { "warm-text" };
+        action_row("observed-list",id,"item observed-file",file.name,false,6);
+        glyph(id+"#line",id+"#type",glyph_for(file.name),language(file.name));
+        column(id+"#line",id+"#parts",3,"",true);
+        label(id+"#parts",id+"#name",basename(file.name),"",true);
+        label(id+"#parts",id+"#folder",file.name,"caption",true);
+        show(id+"#folder",parent_folder(file.name)!="");
+        label(id+"#line",id+"#op",text.take_chars(file.operation,1),style+" small");
+        tip(id+"#op",file.operation);
+    }
+}
+
+fn observed_hint(text message, bool problem=false) {
+    set_value("observed-hint",message);
+    tip("observed-hint",message);
+    class("observed-hint","error",problem);
+}
+
+fn draw_observed(FileReview review, list<DiskChange> changes, bool reload) {
+    let count=list_len(review.matches);
+    if reload { observed_rows(review,changes); }
+    let valid=review.selected<count;
+    for id in ["observed-open","observed-attach","observed-copy","observed-restore",
+        "observed-diff","observed-before","observed-after"] { enable(id,valid); }
+    enable("observed-previous",count>1);
+    enable("observed-next",count>1);
+    if !valid {
+        for id in ["observed-file","observed-body","observed-stats","observed-position","observed-hint"] { set_value(id,""); }
+        return;
+    }
+    let pos=review.selected;
+    let file=changes[review.matches[pos]];
+    let first=(pos/REVIEW_ROWS)*REVIEW_ROWS;
+    for i in first..count {
+        if i>=first+REVIEW_ROWS { break; }
+        class("observed-pick:"+int_text(i),"active",i==pos);
+    }
+    reveal_item("observed-scroll","observed-pick:"+int_text(pos));
+    set_value("observed-position",f"File {pos+1} of {count}");
+    for page in ["diff","before","after"] { class("observed-"+page,"active",page==review.page); }
+    let title=file.operation+"   ·   "+file.name;
+    set_value("observed-file",title);
+    tip("observed-file",title);
+    let diff=change_preview(file);
+    let mut added=0;
+    let mut removed=0;
+    for line in text_split(diff,"\n") {
+        if text.starts_with(line,"+ ") { added+=1; }
+        if text.starts_with(line,"− ") { removed+=1; }
+    }
+    set_value("observed-stats",if text.ends_with(diff,"… preview truncated\n") { "   Partial diff" }
+        else { f"    +{added}    −{removed}" });
+    if review.page=="diff" { set_diff("observed-body",if diff=="" { "Empty file" } else { diff }); }
+    else if review.page=="before" {
+        set_value("observed-body",if file.operation=="Added" { "This file was added." } else { file.before });
+    } else {
+        set_value("observed-body",if file.operation=="Removed" { "This file was removed." } else { file.after });
+    }
+    enable("observed-open",file.operation!="Removed");
+    enable("observed-restore",file.operation=="Modified");
+    enable("observed-attach",diff!="");
+    enable("observed-copy",diff!="");
+    observed_hint(if file.operation=="Modified" {
+        "Restore loads the earlier version into the editor. Review it before saving."
+    } else { "Only modified files can be restored to a tab." });
+}
+
+fn inspect_disk(mut Studio s) -> Studio {
+    let count=list_len(s.chat.disk);
+    if count==0 || reviewing(s) { return s; }
+    observed_panel(count);
+    let state=FileReview([for i in 0..count { i }],0,"diff");
+    draw_observed(state,s.chat.disk,true);
+    s.files=some(state);
+    focus("observed-filter");
+    present_sheet("observed-sheet");
+    s
+}
+
+fn use_observed(mut Studio s, text action, DiskChange change) -> result<Studio> {
+    if action=="observed-open" {
+        if change.operation=="Removed" { return err("The file was removed."); }
+        s.editor=open_document(s.editor,change.name)?;
+    } else if action=="observed-restore" { s=restore_version(s,change)?; }
+    else if action=="observed-attach" {
+        let body=change_preview(change);
+        if body=="" { return err("This file is empty."); }
+        s.chat=add_reference(s.chat,Reference("diff",change.operation+"   ·   "+change.name,body))?;
+        s.editor=open_side(s.editor,"assistant");
+        render_references(s);
+    }
+    s=close_file_review(s);
+    if action=="observed-attach" { focus("request"); status("Attached changes to "+change.name); }
+    else { focus("doc:"+change.name); }
+    ok(s)
+}
+
+fn file_review_action(mut Studio s, text action) -> Studio {
+    let some(previous)=s.files else { return s; };
+    if action=="observed-close" { return close_file_review(s); }
+    let mut review=previous;
+    let count=list_len(review.matches);
+    let pos=review.selected;
+    let filter=action=="filter:observed-filter";
+    if filter {
+        let query=text.ascii_lower(text.trim(value("observed-filter")));
+        let mut found=list<int>();
+        for i,file in s.chat.disk {
+            if text_contains(text.ascii_lower(file.name+" "+file.operation),query) { push(found,i); }
+        }
+        review.matches=found;
+        review.selected=0;
+    } else if count==0 { return s; }
+    else if action=="observed-previous" { review.selected=(pos+count-1)%count; }
+    else if action=="observed-next" || action=="observed-filter" { review.selected=(pos+1)%count; }
+    else if let some(raw)=text.strip_prefix(action,"observed-pick:") {
+        if let ok(index)=parse_int(raw) { if index<count { review.selected=index; } }
+    } else if list_contains(["observed-diff","observed-before","observed-after"],action) {
+        review.page=text.drop_chars(action,9);
+    } else {
+        let change=s.chat.disk[review.matches[pos]];
+        if action=="observed-copy" {
+            copy_text(change.name+"\n"+change_preview(change));
+            observed_hint("Diff copied");
+        } else if list_contains(["observed-attach","observed-restore","observed-open"],action) {
+            match use_observed(s,action,change) {
+                ok(updated) { return updated; }
+                err(why) { observed_hint(why,true); }
+            }
+        }
+        return s;
+    }
+    draw_observed(review,s.chat.disk,filter || pos/REVIEW_ROWS!=review.selected/REVIEW_ROWS);
+    s.files=some(review);
+    s
+}

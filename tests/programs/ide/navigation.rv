@@ -1,0 +1,251 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+use std text;
+
+fn test_project_tree_and_tabs() {
+    let files=["main.rv","src/editor/model.rv","src/main.rv","assets/site.css","RustV.toml"];
+    let folded=first_folders(files);
+    let top=explorer_rows(files,"",folded);
+    test.equal([for row in top { row.name }],["assets","src","RustV.toml","main.rv"]);
+    test.expect(top[0].directory && !top[2].directory,"folders before files");
+    let mut nested=folded;
+    set_insert(nested,"src/editor");
+    let opened=explorer_rows(files,"",expand_to(nested,"src/editor/model.rv"));
+    test.equal(opened[3].name,"src/editor/model.rv");
+    test.equal(opened[3].depth,2);
+    let matched=explorer_rows(files,"MAIN",folded);
+    test.equal(list_len(matched),2);
+    test.equal(matched[1].folder,"src");
+    test.expect(tab_title(files,"main.rv")!=tab_title(files,"src/main.rv"),"distinguish root and nested tabs");
+    let nested_tabs=["one/src/main.rv","two/src/main.rv","src/main.rv","three/model.rv"];
+    test.equal(tab_title(nested_tabs,nested_tabs[0]),"main.rv   ·   one/src");
+    test.equal(tab_title(nested_tabs,nested_tabs[1]),"main.rv   ·   two/src");
+    test.equal(tab_title(nested_tabs,nested_tabs[2]),"main.rv   ·   src");
+    test.equal(tab_title(nested_tabs,nested_tabs[3]),"model.rv");
+    test.equal(next_tab_after_close(2,2),1);
+    test.equal(next_tab_after_close(2,0),0);
+    let mut places=list<Place>();
+    for i in 0..100 { places=remember_place(places,Place("x.rv",i)); }
+    places=remember_place(places,Place("x.rv",99));
+    test.equal(list_len(places),80);
+    test.equal(places[0],Place("x.rv",20));
+    test.equal(slot_for_dock(1260),365);
+    test.equal(split_width(580),290);
+}
+
+fn test_designer_source_mapping() -> result<unit> {
+    let dir=fs.temporary()?;
+    fs.create_dirs(fs.join(dir.path,"designer"))?;
+    for name in ["layout.form","designer/main.rv","designer/model.rv","main.rv"] {
+        fs.replace_text(fs.join(dir.path,name),"// "+name)?;
+    }
+    let p=project(dir.path)?;
+    test.expect(!needs_designer(p,[read_document(p.root,"main.rv")?]),"outer package stays local");
+    let docs=[read_document(p.root,"designer/main.rv")?];
+    test.expect(needs_designer(p,docs),"designer uses sibling sources");
+    let design=design_folder(p)?;
+    let name="designer/model.rv";
+    let uri=analysis_uri(p,some(design),name)?;
+    test.expect(uri!=file_uri(fs.join(p.root,name))?,"private package");
+    test.equal(editor_member(p,some(design),uri),some(name));
+    test.equal(analysis_uri(p,some(design),"main.rv")?,file_uri(fs.join(p.root,"main.rv"))?);
+    let local=fs.join(p.root,"designer/RustV.toml");
+    test.expect(!fs.entry_exists(local)?,"analysis must not change any project files");
+    fs.replace_text(local,"[package]\nname=\"actual\"\n")?;
+    test.expect(!needs_designer(project(dir.path)?,docs),"respect an existing manifest");
+    ok(())
+}
+
+fn test_search_positions_and_snapshots() -> result<unit> {
+    let dir=fs.temporary()?;
+    fs.replace_text(fs.join(dir.path,"main.rv"),"no hits")?;
+    fs.replace_text(fs.join(dir.path,"app.css"),"/* hello */\r\n.hello {}\r\n")?;
+    let source="🎮 雪 helloHello\nHello HELLO_2 hello 雪hello\n";
+    let mut buffers=map<text,text>();
+    map_set(buffers,"main.rv",source);
+    let q=SearchQuery("hello",false,true);
+    let found=search_project(SearchInput(project(dir.path)?,q,buffers));
+    test.equal(found.files,2);
+    test.equal(search_summary(found),"4 matches in 2 files");
+    let first=found.hits[2];
+    test.equal(first.file,"main.rv");
+    test.equal(first.matched,"Hello");
+    test.equal(first.row,1);
+    test.equal(first.offset,15);
+    test.expect(valid_hit(first,source),"valid character range");
+    test.expect(!valid_hit(first,"☀"+source),"reject a moved result");
+    test.expect(!valid_hit(first,text_replace(source,"Hello\nHello","Hello Hello")),"line changed at same offset");
+    test.equal(list_len(matches_in("x",source,SearchQuery("hello",true,false),10)),3);
+    let many=matches_in("x","🌕🌕🌕",SearchQuery("🌕",true,false),2);
+    test.equal(list_len(many),2);
+    test.equal(many[1].offset,1);
+    test.equal(many[1].length,1);
+    test.expect(valid_hit(many[1],"🌕🌕🌕"),"adjacent match");
+    let long="雪雪雪雪雪雪雪雪雪hello"+text_join([for i in 0..70 { "雪" }],"");
+    let clipped=matches_in("x",long,q,1);
+    test.equal(list_len(clipped),0);
+    let tokens=matches_in("x",long,SearchQuery("hello",false,false),1);
+    test.expect(valid_hit(tokens[0],long),"clipping respects UTF-8 boundaries");
+    ok(())
+}
+
+fn test_review_gallery() -> result<unit> {
+    let dir=fs.temporary()?;
+    let store=review_root(dir.path)?;
+    let run=start_run(store,"Preview","Desktop","rustv run .",[])?;
+    let mut frame=sample_capture(0xffAA88ff)?;
+    frame.pin=some(Pin(1,0));
+    for i in 0..7 { let _=save_note(store,run.id,frame,f"Note {i}")?; }
+    resolve_note(store,run.id,3,true)?;
+    let review=load_review(store,run.id)?;
+    let other=start_run(store,"Preview","Desktop","rustv run .",[])?;
+    let _=save_note(store,other.id,frame,"Another view of the SKY.")?;
+    let matches=search_notes(store,"sky view",true)?;
+    test.equal(list_len(matches.rows),1);
+    test.equal(matches.rows[0].run,other.id);
+    test.equal(list_len(search_notes(store,"#1",true)?.rows),6);
+    test.equal(list_len(search_notes(store,"#1",false)?.rows),7);
+    test.equal(list_len(search_notes(store,"#2 note",false)?.rows),0);
+    test.equal(page_containing(review,1),1);
+    test.equal(page_containing(review,6),0);
+    let first=note_page(review,"all",0);
+    test.equal(first.open,6);
+    test.equal(first.pages,2);
+    test.equal(first.notes[0].id,7);
+    test.equal(note_page(review,"all",1).notes[0].id,1);
+    test.equal(note_page(review,"open",1).index,0);
+    let done=note_page(review,"done",0);
+    test.equal(list_len(done.notes),1);
+    test.equal(done.notes[0].id,3);
+    test.equal(note_elapsed(62004),"+1:02");
+    let item=miniature(store,done.notes[0])?;
+    test.equal(item.pin,some((1,0)));
+    let mut changed=done.notes[0];
+    changed.sha256="changed";
+    test.expect(is_err(miniature(store,changed)),"a thumbnail must verify the original");
+    ok(())
+}
+
+fn test_studio_preferences() -> result<unit> {
+    let tmp=fs.temporary()?;
+    let state=ViewState(some(tmp.path),default_preferences());
+    for i in 0..9 { let _=save_preferences(state,"open",f"/projects/{i}",14,false)?; }
+    let first=read_preferences(tmp.path)?;
+    test.equal(list_len(first.recent),6);
+    test.equal(first.recent[0],"/projects/8");
+    let _=save_preferences(state,"open","/projects/4",14,false)?;
+    let _=save_preferences(state,"font","",19,false)?;
+    let other=save_preferences(state,"wrap","",14,true)?;
+    test.equal(other.font,19);
+    test.expect(other.wrap,"other window must merge preferences");
+    test.equal(other.recent,["/projects/4","/projects/8","/projects/7","/projects/6","/projects/5","/projects/3"]);
+    test.expect(automatic_members(other),"new state enables dot completion");
+    let manual=save_preferences(state,"members","",14,true)?;
+    test.expect(!automatic_members(manual) && !automatic_members(read_preferences(tmp.path)?),"persist manual-only mode");
+    let lost=save_preferences(state,"forget","/projects/8",14,false)?;
+    test.equal(list_len(lost.recent),5);
+    let _=save_preferences(state,"remember","",14,false)?;
+    let _=save_preferences(state,"open","/projects/9",14,false)?;
+    let private=read_preferences(tmp.path)?;
+    test.expect(!private.remember && list_len(private.recent)==0,"disabling recents should forget paths");
+    test.equal(private.font,19);
+    ok(())
+}
+
+fn test_program_arguments() -> result<unit> {
+    test.equal(program_arguments(" \t " )?,list<text>());
+    test.equal(program_arguments("inventory.db add 'Blue cord'")?,["inventory.db","add","Blue cord"]);
+    test.equal(program_arguments("  \"日 雪\" a\\ b --id=\"a\\\"z\"  '' \"\"  'c:\\data' ")?,["日 雪","a b","--id=a\"z","","","c:\\data"]);
+    test.equal(program_arguments("$PATH * > ~/*.rv $(test) && |")?,["$PATH","*",">","~/*.rv","$(test)","&&","|"]);
+    test.equal(program_arguments("one'two' \\\\ \\a b\\")?,["onetwo","\\","\\a","b\\"]);
+    for bad in ["'open","a \"","line\nbreak","line\rbreak","a\0b"] {
+        test.expect(is_err(program_arguments(bad)),"an invalid line should not run");
+    }
+    ok(())
+}
+
+fn test_review_merge() {
+    let original="top\nmiddle\nlast\n";
+    let mine="TOP\nmiddle\nlast\n";
+    let disk="top\nmiddle\n雪\nlast\n";
+    let together="TOP\nmiddle\n雪\nlast\n";
+    test.equal(merge_lines(original,mine,disk),some(together));
+    test.equal(merge_lines(original,disk,mine),some(together));
+    test.equal(merge_lines(original,"middle\nlast\n","top\nmiddle\nEND"),some("middle\nEND"));
+    test.equal(merge_lines(original,"x\n"+original,"x\n"+original+"more"),some("x\n"+original+"more"));
+    test.equal(merge_lines(original,mine,"top\nMIDDLE\nlast\n"),some("TOP\nMIDDLE\nlast\n"));
+    test.expect(is_none(merge_lines(original,mine,"start\nmiddle\nlast\n")),"different edits to one line");
+    test.expect(is_none(merge_lines(original,"a\n"+original,"b\n"+original)),"concurrent insertions");
+    test.expect(is_none(merge_lines(original,"last\n","top\nMIDDLE\nlast\n")),"overlapping deletion");
+    test.equal(merge_lines("","new",""),some("new"));
+    test.equal(copy_name("components/Model.rv"),"components/Model.copy.rv");
+}
+
+fn test_project_source_links() {
+    let files=["main.rv","src/main.rv","café/menu.rv","ui/sign up.css","RustV.toml"];
+    let p=Project(path("/work/Two words"),"Two words",".","main.rv",files);
+    let body="🟢 Go to [the widget](src/main.rv#L4-L7), ./main.rv:2:6:\n"+
+        "Read café/menu.rv:9 and ui/sign up.css:2-3. Try /work/Two words/RustV.toml.";
+    let links=source_links(p,body);
+    test.equal([for item in links { point_title(item.point) }],
+        ["src/main.rv:4-7","main.rv:2:6","café/menu.rv:9","ui/sign up.css:2-3","RustV.toml"]);
+    test.equal([for item in links { text.slice_chars(body,item.start,item.end) }],
+        [some("src/main.rv#L4-L7"),some("./main.rv:2:6"),some("café/menu.rv:9"),
+         some("ui/sign up.css:2-3"),some("/work/Two words/RustV.toml")]);
+    let outside="https://example.org/main.rv ../main.rv ./.env file:///work/main.rv /other/path/main.rv "+
+        "main.rv:0 main.rv:5-2 main.rv:123abc main.rv#L0 main.rv:2:0 missing.rv";
+    test.equal(list_len(source_links(p,outside)),0);
+    let many=text_join([for i in 1..530 { f"main.rv:{i}" }]," ");
+    let recent=source_links(p,many);
+    test.equal(list_len(recent),512);
+    test.equal(recent[511].point.line,529);
+    test.equal(text.slice_chars(many,recent[0].start,recent[0].end),some("main.rv:18"));
+    let first=FilePoint("main.rv",2,0,3);
+    test.equal(point_offsets("abc\n😊dé\nf",first),ok((4,9)));
+    test.equal(point_offsets("abc\n😊dé\nf",FilePoint("main.rv",2,2,0)),ok((5,5)));
+    test.expect(is_err(point_offsets("abc\né",first)),"a link cannot jump past the last line");
+}
+
+fn test_explicit_merge_choices() {
+    let original="A\nB\nC\nD\nE\nF\nG";
+    let mine="A\nmine B\nC\nD\nmine E\nF\nmine G";
+    let disk="A\ndisk B\nC\nD\ndisk E\nF\nG\nnew";
+    let plan=prepare_merge(original,mine,disk);
+    test.equal(list_len(plan.conflicts),2);
+    test.expect(is_err(merge_result(plan,["editor",""])),"partial choices cannot be applied");
+    test.equal(merge_result(plan,["editor","disk"]),ok("A\nmine B\nC\nD\ndisk E\nF\nmine G\nnew"));
+    test.equal(merge_result(plan,["disk","editor"]),ok("A\ndisk B\nC\nD\nmine E\nF\nmine G\nnew"));
+    let picks=["editor","disk"];
+    test.equal(kept_choices(plan,picks,prepare_merge(original,mine,disk+"\nmore")),picks);
+    test.equal(kept_choices(plan,picks,prepare_merge(original,mine,text_replace(disk,"disk B","new B"))),["","disk"]);
+    test.equal(kept_choices(plan,picks,prepare_merge(original,text_replace(mine,"mine E","changed"),disk)),["editor",""]);
+    test.equal(kept_choices(plan,picks,prepare_merge(original,mine,text_replace(disk,"disk B","B"))),["disk"]);
+    test.equal(kept_choices(plan,picks,prepare_merge("A\nQ\nC\nD\nE\nF\nG",mine,disk)),["",""]);
+    let span=prepare_merge(original,"A\nF\nG",disk);
+    test.equal(list_len(span.conflicts),1);
+    test.equal(merge_result(span,["disk"]),ok(disk));
+    test.equal(merge_result(span,["editor"]),ok("A\nF\nG\nnew"));
+    let insert=prepare_merge("A\nB","A\nnew\nB","A\nmore\nB");
+    test.equal(merge_result(insert,["disk"]),ok("A\nmore\nB"));
+    test.equal(merge_result(prepare_merge(original,mine,mine),[]),ok(mine));
+}
+
+fn test_reload_ranges() {
+    let samples=["","a","\n","one\ntwo\n","one\n\n","α🌌","a\nb","a\nb\n","a\nc\nd\nb\n"];
+    for before in samples {
+        for after in samples {
+            let mut rebuilt="";
+            let mut left=0;
+            for (a,b,body) in document_changes(before,after) {
+                test.expect(a>=left && a<=b && b<=text.char_count(before),"ordered document spans");
+                rebuilt+=text.take_chars(text.drop_chars(before,left),a-left)+body;
+                left=b;
+            }
+            test.equal(rebuilt+text.drop_chars(before,left),after);
+        }
+    }
+    let changes=document_changes("old\none\nalpha\nβ","雪\nold\none\nalpha\nθ🌕");
+    test.equal(moved_offset(8,changes),10);
+    test.equal(moved_offset(15,changes),18);
+}

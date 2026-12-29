@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Arguments are passed to the program as individual strings. No shell,
+// expansion, file lookup or interpretation of program-specific flags.
+use std text;
+
+struct RunOptions(bool editing, text raw, list<text> arguments);
+
+fn default_options() -> RunOptions { RunOptions(false,"",[]) }
+
+fn program_arguments(text raw) -> result<list<text>> {
+    if text.byte_len(raw)>16384 { return err("Limit arguments to 16 KiB."); }
+    let mut words=list<text>();
+    let mut token=list<int>();
+    let mut started=false;
+    let mut quote=0;
+    let mut escape=false;
+    for ch in text.iter_codepoints(raw) {
+        if ch==0 || ch==10 || ch==13 { return err("Use a single line."); }
+        if escape {
+            escape=false;
+            if ch!=92 && ch!=34 && ch!=39 && ch!=32 && ch!=9 { push(token,92); }
+            push(token,ch);
+        } else if ch==92 && quote!=39 {
+            escape=true;
+            started=true;
+        } else if quote!=0 {
+            if ch==quote { quote=0; } else { push(token,ch); }
+        } else if ch==39 || ch==34 {
+            quote=ch;
+            started=true;
+        } else if ch==32 || ch==9 {
+            if started {
+                push(words,option_ok_or(text.from_codepoints(token),"Invalid argument.")?);
+                token=[];
+                started=false;
+            }
+        } else {
+            push(token,ch);
+            started=true;
+        }
+    }
+    if quote!=0 { return err("Close the quote."); }
+    if escape { push(token,92); }
+    if started { push(words,option_ok_or(text.from_codepoints(token),"Invalid argument.")?); }
+    ok(words)
+}
+
+fn argument_count(list<text> items) -> text {
+    let n=list_len(items);
+    if n==0 { "No arguments" } else if n==1 { "1 argument" } else { f"{n} arguments" }
+}

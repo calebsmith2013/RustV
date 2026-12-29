@@ -4,7 +4,12 @@ use std text;
 use std time;
 
 fn jump_to(Workspace w, Location location) -> result<Workspace> {
-    let next = open_document(w,location.file)?;
+    let mut next = open_document(w,location.file)?;
+    if w.file==location.file {
+        next.nav.back = remember_place(w.nav.back,active_place(w));
+        next.nav.forward = [];
+        navigation_state(next);
+    }
     let id = "doc:"+location.file;
     match offsets(value(id),location.span) {
         ok(pair) {
@@ -17,7 +22,7 @@ fn jump_to(Workspace w, Location location) -> result<Workspace> {
     ok(next)
 }
 
-fn language_action(mut Studio s, text action) -> result<Studio> {
+fn language_action(mut Studio s, text action, text extra="") -> result<Studio> {
     if action=="restart-server" { return ok(restart_service(s)); }
     if action=="server" {
         s.editor = open_drawer(s.editor,"issues");
@@ -29,28 +34,34 @@ fn language_action(mut Studio s, text action) -> result<Studio> {
         return ok(s);
     }
     let w = s.editor;
-    if w.page!="code" || language(w.file)!="rustv" { return err("Open a RustV source file first."); }
+    if !shows_code(w) || language(w.file)!="rustv" { return err("Open a RustV source file first."); }
     if !s.server.ready { return err("The language server is not ready. Restart it in Output if needed."); }
     let lsp = sync_overlays(s.server,w,time.monotonic_ms(),true)?;
     let method = match action {
         "format" { "formatting" }
         "complete" { "completion" }
+        "members" { "completion" }
         "outline" { "documentSymbol" }
         "attach-symbol" { "documentSymbol" }
         "signature" { "signatureHelp" }
         _ { action }
     };
     let id = "doc:"+w.file;
+    if action=="complete" { focus(id); }
     let source = value(id);
     let (line,col,offset) = cursor(id);
-    let point = position(source,line,col)?;
-    let doc = text_document_id(document_uri(w.project,w.file)?)?;
+    let mut point = position(source,line,col)?;
+    if action=="rename" {
+        let word=current_word(source,offset)?;
+        point=position(source,line,col-(offset-word.start))?;
+    }
+    let doc = text_document_id(analysis_uri(w.project,lsp.design,w.file)?)?;
     let options = match action {
         "references" { ",\"context\":{\"includeDeclaration\":true}" }
         "format" { ",\"options\":{\"tabSize\":4,\"insertSpaces\":true}" }
         _ { "" }
     };
-    let params = "{\"textDocument\":"+doc+",\"position\":"+json.encode_record(point)?+options+"}";
+    let params = "{\"textDocument\":"+doc+",\"position\":"+json.encode_record(point)?+options+extra+"}";
     s.server = lsp;
     s.server.version+=1;
     s.server.query = Inquiry(s.server.version,action,w.file,offset,[source]);
@@ -58,39 +69,14 @@ fn language_action(mut Studio s, text action) -> result<Studio> {
     ok(s)
 }
 
-fn apply_completion(text id, text source, int offset, json.Value data) -> result<unit> {
-    let word = current_word(source,offset)?;
-    let items = completion_items(data,word)?;
-    if list_len(items)==0 { status("No completion found"); return ok(()); }
-    let mut index = 0;
-    if list_len(items)>1 {
-        let mut rows = list<(text,text)>();
-        for item in items {
-            push(rows,(item.label,item.detail));
-            if list_len(rows)>=250 { break; }
-        }
-        let some(chosen) = pick("Complete   ·   "+word.prefix,rows) else { return ok(()); };
-        index = chosen;
-    }
-    let edit = complete_word(source,word,items[index])?;
-    if edit.updated!=source {
-        if list_len(items[index].imports)==0 {
-            replace_range(id,word.start,word.end,items[index].insert);
-        } else { replace_range(id,0,text.char_count(source),edit.updated); }
-    }
-    select_range(id,edit.cursor,edit.cursor);
-    status(items[index].detail);
-    ok(())
-}
-
-fn choose_location(Workspace w, text command, json.Value data) -> result<Workspace> {
+fn choose_location(Workspace w, text command, json.Value data, option<DesignSources> design) -> result<Workspace> {
     let records = if command=="definition" { [data] } else { json.array(data)? };
     let mut locations = list<Location>();
     let mut rows = list<(text,text)>();
     for item in records {
         let mut name = w.file;
         if let some(uri) = jtext(item,"/uri") {
-            let some(member) = member_from_uri(w.project,uri) else { continue; };
+            let some(member) = editor_member(w.project,design,uri) else { continue; };
             name=member;
         }
         let some(range) = json.get(item,"range") else { continue; };
@@ -110,15 +96,14 @@ fn choose_location(Workspace w, text command, json.Value data) -> result<Workspa
     jump_to(w,locations[index])
 }
 
-fn feature_reply(Workspace w, Inquiry request, json.Value data) -> result<Workspace> {
-    if w.file!=request.file || w.page!="code" || list_len(request.snapshot)!=1 { return ok(w); }
+fn feature_reply(Workspace w, Inquiry request, json.Value data, option<DesignSources> design) -> result<Workspace> {
+    if w.file!=request.file || !shows_code(w) || list_len(request.snapshot)!=1 { return ok(w); }
     let id = "doc:"+w.file;
     let source = value(id);
     let (_,_,offset) = cursor(id);
     if source!=request.snapshot[0] || offset!=request.offset { return ok(w); }
     let command = request.command;
     if json.is_null(data) { status("Nothing found at this position"); return ok(w); }
-    if command=="complete" { apply_completion(id,source,offset,data)?; }
     if command=="format" {
         let edits: list<Replacement> = json.from_value(data)?;
         if list_len(edits)==0 { status("Already formatted"); return ok(w); }
@@ -133,6 +118,55 @@ fn feature_reply(Workspace w, Inquiry request, json.Value data) -> result<Worksp
         set_value("info",option_unwrap_or(jtext(data,field),"No symbol information."));
         return ok(open_drawer(w,"info"));
     }
-    if list_contains(["definition","outline","references"],command) { return choose_location(w,command,data); }
+    if list_contains(["definition","outline","references"],command) { return choose_location(w,command,data,design); }
     ok(w)
+}
+
+fn request_symbols(mut Studio s, bool attach) -> result<Studio> {
+    if !s.server.ready { return err("The language server is not ready."); }
+    if attach && s.chat.job!=0 { return err("Finish the current request first."); }
+    let w=s.editor;
+    let mut server=sync_overlays(s.server,w,time.monotonic_ms(),true)?;
+    server.version+=1;
+    let snapshot=if w.file=="" { list<text>() } else { [value("doc:"+w.file)] };
+    let command=if attach { "attach-project" } else { "project-symbol" };
+    server.query=Inquiry(server.version,command,w.file,0,snapshot);
+    job_write(server.job,lsp_message("workspace/symbol","{\"query\":\"\"}",server.version),false)?;
+    status("Finding RustV symbols…");
+    s.server=server;
+    ok(s)
+}
+
+fn symbol_source(Workspace w, ProjectSymbol item) -> result<text> {
+    let file=item.target.file;
+    let source=if is_some(document_index(w,file)) { value("doc:"+file) }
+        else { editor_text(read_document(w.project.root,file)?) };
+    symbol_line(item,source)
+}
+
+fn choose_symbol(mut Studio s, Inquiry request, json.Value data) -> result<Studio> {
+    let w=s.editor;
+    let attach=request.command=="attach-project";
+    if w.file!=request.file || w.file!="" && request.snapshot!=[value("doc:"+w.file)] ||
+        attach && (s.chat.job!=0 || w.side!="assistant") { return ok(s); }
+    let items=project_symbols(w.project,s.server.design,data)?;
+    if list_len(items)==0 { return err("No RustV symbols found in the project."); }
+    let rows=[for item in items { (item.title,item.detail) }];
+    status(w.file);
+    if !attach {
+        let some(i)=pick("Go to symbol in project",rows) else { return ok(s); };
+        let _=symbol_source(w,items[i])?;
+        s.editor=jump_to(w,items[i].target)?;
+        s.server=due_soon(s.server,time.monotonic_ms());
+        return ok(s);
+    }
+    for i in pick_many("Attach symbol lines",rows) {
+        let item=items[i];
+        let line=item.target.span.start.line+1;
+        let label=item.target.file+f" L{line}   "+item.title;
+        s.chat=add_reference(s.chat,Reference("symbol",label,symbol_source(w,item)?))?;
+    }
+    render_references(s);
+    focus("request");
+    ok(s)
 }

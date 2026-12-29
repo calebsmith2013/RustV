@@ -4,13 +4,13 @@ Studio is a RustV program. Run `make ide` on Linux and open
 `build/lantern-developer/rustv ide`. The [Studio guide](../../docs/studio.md)
 covers desktop libraries, review storage, assistant permissions and controls.
 
-- [main.rv](main.rv) owns the session and dispatches actions. [views.rv](views.rv) builds the native interface. [commands.rv](commands.rv) presents the command palette.
-- [project.rv](project.rv) discovers sources and handles checked writes. [editor.rv](editor.rv) owns tabs, shortcuts and navigation.
-- [server.rv](server.rv), [protocol.rv](protocol.rv) and [features.rv](features.rv) connect the matching language server.
-- [runner.rv](runner.rv) builds and runs a program in Preview. [notebook.rv](notebook.rv) freezes frames and compares notes. [reviews.rv](reviews.rv) publishes numbered runs and note directories.
-- [chat.rv](chat.rv) handles requests and approvals. [references.rv](references.rv) and [context.rv](context.rv) select context. [assistant.rv](assistant.rv) launches providers. [activity.rv](activity.rv) and [progress.rv](progress.rv) handle public messages and status. [proposals.rv](proposals.rv) validates edits.
-- [replies.rv](replies.rv) turns plain-text messages into styled spans and copyable code blocks. [changes.rv](changes.rv) monitors source edits in Agent mode and displays the live diff.
-- [models.rv](models.rv) remembers separate model names for each provider and runs Ollama discovery in a background task.
+- [main.rv](main.rv) owns the event loop. [views.rv](views.rv), [layout.rv](layout.rv) and [start.rv](start.rv) build the responsive workspace. [shortcuts.rv](shortcuts.rv) registers the bindings shown in F1.
+- [project.rv](project.rv) handles project discovery and checked writes. [editor.rv](editor.rv), [navigation.rv](navigation.rv) and [search_panel.rv](search_panel.rv) manage tabs, file navigation and background search. [external.rv](external.rv) detects outside changes. [merge_review.rv](merge_review.rv) previews and rechecks conflict choices before updating a tab.
+- [server.rv](server.rv), [protocol.rv](protocol.rv) and [designer.rv](designer.rv) manage the compiler service. [completions.rv](completions.rv) filters suggestions as you type. [refactor.rv](refactor.rv) previews compiler edits using [workspace_edits.rv](workspace_edits.rv).
+- [runner.rv](runner.rv) builds and runs programs. [browser.rv](browser.rv) sizes a WebKit viewport. [notebook.rv](notebook.rv) freezes and compares frames. [reviews.rv](reviews.rv) stores notes. [gallery.rv](gallery.rv) and [archive.rv](archive.rv) load thumbnails and search past runs.
+- [chat.rv](chat.rv) and [threads.rv](threads.rv) control conversations. [references.rv](references.rv) and [context.rv](context.rv) select context. [approval.rv](approval.rv) reviews the request before [assistant.rv](assistant.rv) passes it to the provider.
+- [models.rv](models.rv) keeps provider settings and queries Ollama on request. [activity.rv](activity.rv) and [progress.rv](progress.rv) handle public events. [replies.rv](replies.rv) formats answers. [links.rv](links.rv) resolves only paths in the project.
+- [proposals.rv](proposals.rv) and [edit_review.rv](edit_review.rv) validate and preview proposed edits. [changes.rv](changes.rv) and [file_review.rv](file_review.rv) monitor, compare and restore disk changes.
 - [platform.rv](platform.rv) declares the adapter interface. The [Linux implementation](linux/README.md) is written in native RustV.
 
 Run [the Studio tests](../../tests/programs/ide/README.md) before changing the kit. [The build rules](../../mk/ide.mk) embed source assets and link against the same SDK as the compiler beside Studio.

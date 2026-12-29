@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Both sets of edits are in line coordinates of the last saved document.
+// This only prepares a candidate. The user reviews it before it reaches
+// the editor, and a subsequent save still checks the new disk version.
+use std text;
+
+struct MergeBlock(int start, int end, list<text> local, list<text> disk, text origin);
+struct MergePlan(list<text> base, list<MergeBlock> blocks, list<int> conflicts);
+
+// Include unchanged lines inside a connected group of changes. A single
+// deletion on one side can overlap several replacements on the other.
+fn changed_block(list<text> base, list<text> lines, list<DiffRange> edits, int first, int limit,
+                 int start, int end) -> list<text> {
+    let mut next=start;
+    let mut body=list<text>();
+    for index in first..limit {
+        let diff=edits[index];
+        for i in next..diff.start { push(body,base[i]); }
+        for i in diff.first..diff.last { push(body,lines[i]); }
+        next=diff.end;
+    }
+    for i in next..end { push(body,base[i]); }
+    body
+}
+
+fn prepare_merge(text original, text mine, text theirs) -> MergePlan {
+    let base=text_split(original,"\n");
+    let local=text_split(mine,"\n");
+    let disk=text_split(theirs,"\n");
+    let left=diff_ranges(base,local);
+    let right=diff_ranges(base,disk);
+    let mut changes=list<MergeBlock>();
+    let mut conflicts=list<int>();
+    let mut i=0;
+    let mut j=0;
+    while i<list_len(left) || j<list_len(right) {
+        let a=i;
+        let b=j;
+        let start=if j==list_len(right) || i<list_len(left) && left[i].start<right[j].start {
+            left[i].start
+        } else { right[j].start };
+        let mut end=start;
+        // Two insertions at the same point have no unambiguous order.
+        // Adjacent replacements of separate lines stay independent.
+        loop {
+            if i<list_len(left) && (left[i].start==start || left[i].start<end) {
+                if left[i].end>end { end=left[i].end; }
+                i+=1;
+            } else if j<list_len(right) && (right[j].start==start || right[j].start<end) {
+                if right[j].end>end { end=right[j].end; }
+                j+=1;
+            } else { break; }
+        }
+        let ours=changed_block(base,local,left,a,i,start,end);
+        let incoming=changed_block(base,disk,right,b,j,start,end);
+        let origin=if a==i { "disk" } else if b==j || ours==incoming { "editor" } else { "conflict" };
+        if origin=="conflict" { push(conflicts,list_len(changes)); }
+        push(changes,MergeBlock(start,end,ours,incoming,origin));
+    }
+    MergePlan(base,changes,conflicts)
+}
+
+// Rechecking a sheet is common while another tool is saving a project.
+// Reuse a decision only for the exact same triple and source interval.
+fn kept_choices(MergePlan previous, list<text> choices, MergePlan latest) -> list<text> {
+    let mut out=[for _ in latest.conflicts { "" }];
+    if previous.base!=latest.base || list_len(previous.conflicts)!=list_len(choices) { return out; }
+    let mut old=0;
+    for i,index in latest.conflicts {
+        let now=latest.blocks[index];
+        while old<list_len(previous.conflicts) {
+            let earlier=previous.blocks[previous.conflicts[old]];
+            if earlier.start>now.start { break; }
+            if earlier.start==now.start && earlier.end==now.end && earlier.local==now.local && earlier.disk==now.disk {
+                out[i]=choices[old];
+            }
+            old+=1;
+        }
+    }
+    out
+}
+
+fn merge_result(MergePlan plan, list<text> choices) -> result<text> {
+    if list_len(plan.conflicts)!=list_len(choices) { return err("Resolve each conflict first."); }
+    let mut out=list<text>();
+    let mut at=0;
+    let mut i=0;
+    for block in plan.blocks {
+        for line in at..block.start { push(out,plan.base[line]); }
+        let mut origin=block.origin;
+        if origin=="conflict" {
+            if i>=list_len(choices) { return err("Missing merge choice."); }
+            origin=choices[i];
+            i+=1;
+        }
+        if origin!="editor" && origin!="disk" { return err("Resolve each conflict first."); }
+        let selected=if origin=="editor" { block.local } else { block.disk };
+        for line in selected { push(out,line); }
+        at=block.end;
+    }
+    for line in at..list_len(plan.base) { push(out,plan.base[line]); }
+    let merged=text_join(out,"\n");
+    if text.byte_len(merged)>SOURCE_LIMIT { return err("The merged document exceeds 2 MiB."); }
+    ok(merged)
+}
+
+fn merge_lines(text original, text mine, text theirs) -> option<text> {
+    let ok(merged)=merge_result(prepare_merge(original,mine,theirs),[]) else { return none(); };
+    some(merged)
+}
+
+fn copy_name(text name) -> text {
+    let some(dot)=text.rfind(name,".") else { return name+".copy.rv"; };
+    name[0..dot]+".copy"+name[dot..text.byte_len(name)]
+}
+
+// Preserve undo history when refreshing a clean editor after a designer
+// or agent writes the file. Include the terminators in the ranges so a
+// trailing newline and a final empty line are distinct changes.
+fn document_rows(text body) -> list<text> {
+    let rows=text_split(body,"\n");
+    [for i,row in rows { if i+1<list_len(rows) { row+"\n" } else { row } }]
+}
+
+fn document_changes(text original, text updated) -> list<(int,int,text)> {
+    let before=document_rows(original);
+    let after=document_rows(updated);
+    let mut spans=list<(int,int,text)>();
+    let mut offset=0;
+    let mut line=0;
+    for delta in diff_ranges(before,after) {
+        while line<delta.start { offset+=text.char_count(before[line]); line+=1; }
+        let start=offset;
+        while line<delta.end { offset+=text.char_count(before[line]); line+=1; }
+        let replacement=text_join(after[delta.first..delta.last],"");
+        if start!=offset || replacement!="" { push(spans,(start,offset,replacement)); }
+    }
+    spans
+}
+
+fn moved_offset(int pos, list<(int,int,text)> spans) -> int {
+    let mut removed=0;
+    let mut added=0;
+    for (start,end,body) in spans {
+        if pos<start { break; }
+        let n=text.char_count(body);
+        if pos<end {
+            let inside=if pos-start<n { pos-start } else { n };
+            return start-removed+added+inside;
+        }
+        removed+=end-start;
+        added+=n;
+    }
+    pos-removed+added
+}

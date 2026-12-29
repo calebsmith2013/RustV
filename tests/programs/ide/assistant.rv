@@ -6,6 +6,7 @@ use std io;
 use std json;
 use std task;
 use std test;
+use std text;
 
 fn test_provider_requests() -> result<unit> {
     let work = fs.temporary()?;
@@ -91,4 +92,42 @@ fn test_ollama_exchange() -> result<unit> {
     test.equal(response.updates[0].body,"Ready");
     let some(done) = task.next(jobs)? else { return err("No chat request."); };
     done
+}
+
+fn test_indexed_request() -> result<unit> {
+    let tmp=fs.temporary()?;
+    let store=review_root(tmp.path)?;
+    let mut reviews=list<Review>();
+    for i in 1..3 {
+        let _=start_run(store,"Night","Desktop","rustv run",[])?;
+        let _=save_note(store,i,sample_capture(0x9365ddff)?,"Same wording 🌕")?;
+        push(reviews,load_review(store,i)?);
+    }
+    let refs=[Reference("selection","same","α\n🌒"),Reference("selection","same","β")];
+    let prefix="Example\nCurrent editor buffer\n\n    main.rv\n    text";
+    let chat=follow_up([Exchange("Codex","m","🌙","夜")],"Codex","m");
+    for images in [true,false] {
+        let parts=agent_parts(prefix,reviews,"main.rv","text",images)?;
+        let draft=request_context(parts,refs,chat,proposal_request())?;
+        let body=draft.body;
+        let prompt=agent_prompt(prefix,reviews,"main.rv","text",images)?;
+        test.equal(body,context_prompt(prompt,refs,chat)?+proposal_request());
+        let mut labels=list<text>();
+        let mut selected=list<text>();
+        for item in draft.sections {
+            push(labels,item.key);
+            push(selected,text.take_chars(text.drop_chars(body,item.start),item.end-item.start));
+        }
+        test.equal(labels,["message","note-0","note-1","editor","reference-0","reference-1","history"]);
+        test.equal(selected[0],prefix+"\n");
+        test.equal(selected[3],"\nCurrent editor buffer\n\n"+quoted_block("main.rv\ntext"));
+        test.expect(text_contains(selected[1],"Same wording 🌕") && text_contains(selected[2],"Same wording 🌕"),"each note");
+        if images {
+            test.expect(text_contains(selected[1],"![Run 1,") && text_contains(selected[2],"![Run 2,"),"run-specific notes");
+            for review in reviews { test.expect(text_contains(body,review_text(review)),"same review markdown"); }
+        }
+        test.expect(text_contains(selected[4],"🌒") && !text_contains(selected[4],"β") && text_contains(selected[5],"β"),"scoped refs");
+        test.equal(selected[6],chat);
+    }
+    ok(())
 }

@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Change the actual width allocated to the running WebKit view. Nothing
+// is reloaded, scripted or scaled, and F8 reads the same viewport.
+use std text;
+
+struct Browser(int requested, int applied, text view, text url, int pixels, int rows, int room);
+
+fn empty_browser() -> Browser { Browser(0,0,"","",0,0,0) }
+
+fn browser_bar() {
+    row("preview","browser-bar",2,"browser-bar");
+    button("browser-bar","web-back","","icon quiet","go-previous","Previous page in this app");
+    button("browser-bar","web-forward","","icon quiet","go-next","Next page in this app");
+    button("browser-bar","reload","","icon quiet","view-refresh","Reload the current page");
+    label("browser-bar","web-location","","caption",true);
+    button("browser-bar","viewport","Fit","outline compact","video-display","Set the web preview width   Ctrl+Shift+M");
+    show("browser-bar",false);
+}
+
+fn preview_width(int current) -> result<option<int>> {
+    let choices=[(0,"Fit","Use all available space"),(320,"320 px","Small phone"),
+        (390,"390 px","Phone"),(430,"430 px","Large phone"),
+        (768,"768 px","Tablet"),(1024,"1024 px","Wide tablet"),(1,"Custom width","Enter a width in pixels")];
+    let mut items=list<(text,text)>();
+    for (px,title,hint) in choices {
+        push(items,(title,if current==px { "Current   ·   "+hint } else { hint }));
+    }
+    let some(i)=pick("Web preview width",items) else { return ok(none()); };
+    let width=choices[i].0;
+    if width!=1 { return ok(some(width)); }
+    let initial=if current==0 { "390" } else { int_text(current) };
+    let some(raw)=prompt("Custom width","Choose 240 to 4096 px. The preview fits the available space.",
+        "Resize",some(initial)) else { return ok(none()); };
+    let ok(n)=parse_int(text.trim(raw)) else { return err("Enter the width in pixels."); };
+    if n<240 || n>4096 { return err("Use a width between 240 and 4096 px."); }
+    ok(some(n))
+}
+
+fn sync_browser(mut Browser b, text view) -> Browser {
+    let room=width("screens");
+    if room<=1 { return b; }
+    let fit=b.requested==0 || b.requested>=room;
+    let want=if fit { 0 } else { room-b.requested };
+    let fresh=b.view!=view;
+    if fresh || b.applied!=want {
+        web_margins("web-frame",want);
+        b.view=view;
+        b.applied=want;
+    }
+    let (url,back,next)=web_status(view);
+    enable("web-back",back);
+    enable("web-forward",next);
+    let actual=width(view);
+    let rows=height(view);
+    if url!=b.url || fresh {
+        b.url=url;
+        set_value("web-location",url);
+        tip("web-location",url);
+    }
+    if b.pixels!=actual || b.rows!=rows || room!=b.room || fresh {
+        b.room=room;
+        b.pixels=actual;
+        b.rows=rows;
+        show("web-forward",room>=305);
+        show("live-time",room>=400);
+        set_value("viewport",f"{actual} × {rows}");
+        let hint=if b.requested==0 { "Fit preview" } else if b.requested>room {
+            f"{b.requested} px requested   ·   Widen Preview to see the full width"
+        } else { f"Width set to {b.requested} px" };
+        tip("viewport",hint+"   ·   Ctrl+Shift+M");
+        class("viewport","accent",b.requested!=0);
+    }
+    b
+}
+
+fn browser_action(mut Studio s, text action, text data) -> result<Studio> {
+    let view=s.runner.view;
+    if !text.starts_with(view,"web:") { return ok(s); }
+    if action=="viewport" {
+        if let some(size)=preview_width(s.browser.requested)? {
+            s.browser.requested=size;
+            s.browser.pixels=0;
+            s.browser=sync_browser(s.browser,view);
+            status(if size==0 { "Web preview fits the pane" } else { f"Web preview   ·   Up to {size} px wide" });
+        }
+    }
+    if action=="web-loading" && view==data { s.runner.ready=false; }
+    if action=="web-loaded" && view==data {
+        s.runner.ready=true;
+        s.browser=sync_browser(s.browser,view);
+        status(s.browser.url);
+    }
+    if list_contains(["web-back","web-forward","reload"],action) {
+        if action=="reload" { s.runner.ready=false; }
+        navigate_web(view,action);
+        focus(view);
+    }
+    ok(s)
+}

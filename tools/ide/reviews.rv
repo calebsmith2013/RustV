@@ -77,22 +77,35 @@ fn note_location(ReviewNote note) -> text {
     location
 }
 
-fn review_text(Review review) -> text {
-    let run = review.run;
+fn review_heading(Run run) -> text {
     let mut out = "# "+run_title(run.id)+"\n\n";
     text_append(out,quoted_block(run.project+" · "+run.target+" · "+run.started+"\n"+run.command));
     text_append(out,"\nEach pin is measured in pixels from the top left of its screenshot.\n");
-    for note in review.notes {
-        let status = if note.resolved { "Resolved" } else { "Open" };
-        text_append(out,f"\n## {status} · Note {note.id} · +{note.elapsed_ms} ms\n\n");
-        text_append(out,quoted_block(note.captured+" · "+note.view+"\n"+note_location(note)+"\n\n"+note.body));
-        text_append(out,f"\n![Run {run.id}, note {note.id}]({note.screenshot})\n");
-    }
+    out
+}
+
+fn review_entry(ReviewNote note) -> text {
+    let mut out="";
+    let status = if note.resolved { "Resolved" } else { "Open" };
+    text_append(out,f"\n## {status} · Note {note.id} · +{note.elapsed_ms} ms\n\n");
+    text_append(out,quoted_block(note.captured+" · "+note.view+"\n"+note_location(note)+"\n\n"+note.body));
+    text_append(out,f"\n![Run {note.run}, note {note.id}]({note.screenshot})\n");
+    out
+}
+
+fn review_sources(Run run) -> text {
+    let mut out="";
     if list_len(run.sources) > 0 {
         text_append(out,"\n## Source files at launch (SHA-256)\n\n");
         for source in run.sources { text_append(out,quoted_block(source.sha256+"  "+source.name)); }
     }
     out
+}
+
+fn review_text(Review review) -> text {
+    let mut out=review_heading(review.run);
+    for note in review.notes { text_append(out,review_entry(note)); }
+    out+review_sources(review.run)
 }
 
 fn start_run(path store, text name, text target, text command,

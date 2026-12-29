@@ -1,0 +1,315 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! Shared chooser for files, commands, settings and references. GTK owns
+//! each rendered page. Preserve the model indices when ranking or paging.
+use crate::gtk::*;
+use crate::widgets::{accent_ranges,styled,widget};
+use rustv_std::RvList;
+use std::cell::Cell;
+
+const PAGE: usize=80;
+
+// Prefer consecutive letters, word beginnings and a short distance from
+// the first match to the last. Only the title supports abbreviated matches.
+// A search in prose (for example a review note) must match literal words.
+fn rank_term(&str title, &str detail, &str word) -> option<usize> {
+    if word==title { return some(0); }
+    if title.starts_with(word) { return some(1); }
+    if let some(at)=title.find(word) { return some(3+at.min(24)); }
+    if let some(at)=detail.find(word) { return some(30+at.min(32)); }
+    if word.len()<2 { return none(); }
+    let mut term=word.chars().peekable();
+    let mut distance=0usize;
+    let mut cost=68usize;
+    let mut boundary=true;
+    for ch in title.chars() {
+        if term.peek()==Some(&ch) {
+            term.next();
+            if !boundary { cost+=2; }
+            cost+=distance.min(18);
+            distance=0;
+            if term.peek().is_none() { return some(cost); }
+        } else { distance+=1; }
+        boundary=!ch.is_alphanumeric();
+    }
+    none()
+}
+
+fn ranked(&[(text,text)] items, &[&str] words) -> Vec<usize> {
+    if words.is_empty() { return (0..items.len()).collect(); }
+    let mut candidates=Vec::new();
+    for (index,(title,detail)) in items.iter().enumerate() {
+        let rank=words.iter().try_fold(0usize,|total,word| {
+            Some(total+rank_term(title,detail,word)?)
+        });
+        if let Some(score)=rank { candidates.push((score,index)); }
+    }
+    candidates.sort_unstable();
+    candidates.into_iter().map(|(_,index)|index).collect()
+}
+
+struct Counter {
+    Obj label,
+    Obj action,
+    Cell<usize> checked,
+    Cell<usize> count,
+    Cell<usize> start,
+}
+
+impl Counter {
+    unsafe fn update(&self) {
+        let count=self.count.get();
+        let selected=self.checked.get();
+        let start=self.start.get();
+        let summary=if count==0 { "No matches  ·  Try a shorter search".to_owned() }
+            else if count>PAGE { format!("{}–{} of {count}",start+1,(start+PAGE).min(count)) }
+            else if count==1 { "1 result".to_owned() } else { format!("{count} results") };
+        let caption=if selected==0 { summary } else { format!("{summary}    ·    {selected} selected") };
+        unsafe {
+            gtk_label_set_text(self.label,c(&caption).as_ptr());
+            gtk_widget_set_sensitive(self.action,(selected>0 || count>0).into());
+        }
+    }
+}
+
+struct Picker {
+    Obj list,
+    Obj scroll,
+    Obj dialog,
+    RvList<(text,text)> items,
+    Vec<(text,text)> keys,
+    Vec<usize> matches,
+    Vec<usize> visible,
+    Vec<Obj> boxes,
+    Vec<bool> marked,
+    text query,
+    Box<Counter> counter,
+}
+
+unsafe extern "C" fn changed(Obj toggle, Obj state) {
+    let counter=unsafe { &*state.cast::<Counter>() };
+    let old=counter.checked.get();
+    let active=unsafe { gtk_toggle_button_get_active(toggle)!=0 };
+    counter.checked.set(if active { old+1 } else { old.saturating_sub(1) });
+    unsafe { counter.update(); }
+}
+
+unsafe fn save_marks(&mut Picker picker) {
+    for (box_id,index) in picker.boxes.iter().zip(picker.visible.iter()) {
+        picker.marked[*index] = unsafe { gtk_toggle_button_get_active(*box_id)!=0 };
+    }
+}
+
+unsafe fn toggle_at(&Picker picker, Obj row) {
+    unsafe {
+        let index=gtk_list_box_row_get_index(row);
+        if let Some(check)=picker.boxes.get(index as usize) {
+            gtk_toggle_button_set_active(*check,(gtk_toggle_button_get_active(*check)==0).into());
+        }
+    }
+}
+
+unsafe extern "C" fn picked(Obj list, Obj row, Obj state) {
+    let picker=unsafe { &*state.cast::<Picker>() };
+    unsafe {
+        gtk_list_box_select_row(list,row);
+        if picker.marked.is_empty() { gtk_dialog_response(picker.dialog,-3); }
+        else { toggle_at(picker,row); }
+    }
+}
+
+unsafe fn picker_label(&str source, &str style, &[&str] words) -> Obj {
+    let line=source.replace(['\n','\r']," ");
+    unsafe {
+        let label=gtk_label_new(c(&line).as_ptr());
+        gtk_label_set_ellipsize(label,3);
+        gtk_label_set_xalign(label,0.0);
+        styled(label,style,true);
+        let folded=line.to_ascii_lowercase();
+        let ranges:Vec<_>=words.iter().filter_map(|word| {
+            let at=folded.find(*word)?;
+            Some((at,at+word.len()))
+        }).collect();
+        if !ranges.is_empty() { accent_ranges(label,&ranges); }
+        label
+    }
+}
+
+unsafe fn render_page(&mut Picker picker, usize start, usize index) {
+    let list=picker.list;
+    unsafe {
+        save_marks(picker);
+        picker.boxes.clear();
+        for _ in 0..picker.visible.len() {
+            gtk_widget_destroy(gtk_list_box_get_row_at_index(list,0));
+        }
+        picker.visible.clear();
+        let words:Vec<_>=picker.query.split_whitespace().collect();
+        for &key in picker.matches.iter().skip(start).take(PAGE) {
+            picker.visible.push(key);
+            let (title,detail)=&picker.items.as_slice()[key];
+            let item=gtk_box_new(1,2);
+            for (line,style) in [(title,"file-name"),(detail,"caption")] {
+                if line.is_empty() { continue; }
+                gtk_box_pack_start(item,picker_label(line,style,&words),0,1,0);
+            }
+            if picker.marked.is_empty() {
+                gtk_container_add(list,item);
+            } else {
+                let row=gtk_box_new(0,6);
+                let toggle=gtk_check_button_new_with_label(c"".as_ptr());
+                gtk_toggle_button_set_active(toggle,picker.marked[key].into());
+                let count=std::ptr::from_ref(&*picker.counter).cast_mut().cast();
+                g_signal_connect_data(toggle,c"toggled".as_ptr(),changed as *const (),count,None,0);
+                gtk_box_pack_start(row,toggle,0,0,3);
+                gtk_box_pack_start(row,item,1,1,0);
+                gtk_container_add(list,row);
+                picker.boxes.push(toggle);
+            }
+        }
+        picker.counter.start.set(start);
+        picker.counter.count.set(picker.matches.len());
+        picker.counter.update();
+        gtk_widget_show_all(list);
+        let row=gtk_list_box_get_row_at_index(list,index.saturating_sub(start) as i32);
+        gtk_list_box_select_row(list,row);
+        let adj=gtk_scrolled_window_get_vadjustment(picker.scroll);
+        let top=if index<start+PAGE/2 { 0.0 } else { gtk_adjustment_get_upper(adj) };
+        gtk_adjustment_set_value(adj,top);
+    }
+}
+
+unsafe extern "C" fn filter_picker(Obj field, Obj state) {
+    let picker=unsafe { &mut *state.cast::<Picker>() };
+    picker.query=unsafe { string(gtk_entry_get_text(field)) }.to_lowercase();
+    let words:Vec<_>=picker.query.split_whitespace().collect();
+    picker.matches=ranked(&picker.keys,&words);
+    unsafe { render_page(picker,0,0); }
+}
+
+unsafe extern "C" fn navigate_picker(Obj _field, Obj event, Obj state) -> i32 {
+    let picker=unsafe { &mut *state.cast::<Picker>() };
+    let mut key=0;
+    let mut modifiers=0;
+    unsafe {
+        gdk_event_get_keyval(event,&mut key);
+        gdk_event_get_state(event,&mut modifiers);
+        let row=gtk_list_box_get_selected_row(picker.list);
+        if row.is_null() { return 0; }
+        let step=match key {
+            32 if modifiers&4!=0 && !picker.marked.is_empty() => { toggle_at(picker,row); return 1; }
+            0xff54 => 1, 0xff52 => -1, 0xff55 => -7, 0xff56 => 7,
+            _ => return 0,
+        };
+        let start=picker.counter.start.get();
+        let index=start+gtk_list_box_row_get_index(row) as usize;
+        let next=index.saturating_add_signed(step).min(picker.matches.len().saturating_sub(1));
+        if next<start || next>=start+PAGE {
+            render_page(picker,next/PAGE*PAGE,next);
+            return 1;
+        }
+        let item=gtk_list_box_get_row_at_index(picker.list,(next-start) as i32);
+        if !item.is_null() {
+            gtk_list_box_select_row(picker.list,item);
+            let (mut x,mut y)=(0,0);
+            if gtk_widget_translate_coordinates(item,picker.list,0,0,&mut x,&mut y)!=0 {
+                let adj=gtk_scrolled_window_get_vadjustment(picker.scroll);
+                let end=y+gtk_widget_get_allocated_height(item);
+                gtk_adjustment_clamp_page(adj,y as f64,end as f64);
+            }
+        }
+        1
+    }
+}
+
+pub async fn rv_pick(text title, RvList<(text,text)> items) -> option<int> {
+    selection_dialog(title,items,false).first().copied()
+}
+
+pub async fn rv_pick_many(text title, RvList<(text,text)> items) -> RvList<int> {
+    RvList::from_vec(selection_dialog(title,items,true))
+}
+
+fn selection_dialog(text title, RvList<(text,text)> items, bool multiple) -> Vec<int> {
+    let count=items.as_slice().len();
+    if count==0 { return Vec::new(); }
+    unsafe {
+        let owner=widget("window");
+        let dialog=gtk_dialog_new_with_buttons(c(&title).as_ptr(),owner,3,c"Cancel".as_ptr(),-6i32,NIL);
+        let accept=if multiple { c"Attach" } else { c"Select" };
+        let action=gtk_dialog_add_button(dialog,accept.as_ptr(),-3);
+        styled(action,"primary",true);
+        let width=(gtk_widget_get_allocated_width(owner)-56).clamp(380,662);
+        let height=(185+52*count.min(9) as i32).min((gtk_widget_get_allocated_height(owner)-66).max(310));
+        gtk_window_set_default_size(dialog,width,height);
+        gtk_dialog_set_default_response(dialog,-3);
+        let body=gtk_dialog_get_content_area(dialog);
+        styled(body,"question",true);
+        let filter=gtk_entry_new();
+        let hint=if multiple { c"Search by name or path" } else { c"Type to filter" };
+        gtk_entry_set_placeholder_text(filter,hint.as_ptr());
+        gtk_entry_set_activates_default(filter,1);
+        gtk_box_pack_start(body,filter,0,1,4);
+        let summary=gtk_box_new(0,6);
+        let label=gtk_label_new(c"".as_ptr());
+        gtk_label_set_xalign(label,0.0);
+        styled(label,"caption",true);
+        gtk_box_pack_start(summary,label,1,1,0);
+        let hint=if multiple { c"Ctrl+Space  Choose    Enter  Attach" } else { c"↑ ↓  Navigate    Enter  Select" };
+        let help=gtk_label_new(hint.as_ptr());
+        styled(help,"caption",true);
+        gtk_box_pack_start(summary,help,0,1,0);
+        gtk_box_pack_start(body,summary,0,1,7);
+        let scroll=gtk_scrolled_window_new(NIL,NIL);
+        gtk_scrolled_window_set_policy(scroll,2,1);
+        let list=gtk_list_box_new();
+        styled(list,"suggestions",true);
+        gtk_container_add(scroll,list);
+        gtk_box_pack_start(body,scroll,1,1,2);
+        let keys=items.as_slice().iter().map(|(a,b)|(a.to_lowercase(),b.to_lowercase())).collect();
+        let marked=if multiple { vec![false;count] } else { Vec::new() };
+        let counter=Box::new(Counter { label,action,checked:Cell::new(0),count:Cell::new(count),start:Cell::new(0) });
+        let mut picker=Picker { list,scroll,dialog,items,keys,matches:Vec::new(),visible:Vec::new(),
+            boxes:Vec::new(),marked,query:String::new(),counter };
+        // The dialog and all callbacks are destroyed before the state drops.
+        let state=std::ptr::from_mut(&mut picker).cast();
+        filter_picker(filter,state);
+        g_signal_connect_data(filter,c"changed".as_ptr(),filter_picker as *const (),state,None,0);
+        g_signal_connect_data(filter,c"key-press-event".as_ptr(),navigate_picker as *const (),state,None,0);
+        g_signal_connect_data(list,c"row-activated".as_ptr(),picked as *const (),state,None,0);
+        gtk_widget_show_all(dialog);
+        gtk_widget_grab_focus(filter);
+        let accepted=gtk_dialog_run(dialog)==-3;
+        let row=gtk_list_box_get_selected_row(list);
+        let mut answer=Vec::new();
+        if accepted {
+            save_marks(&mut picker);
+            for (index,flag) in picker.marked.iter().enumerate() {
+                if *flag { answer.push(index as int); }
+            }
+            if answer.is_empty() && !row.is_null() {
+                if let Some(index)=picker.visible.get(gtk_list_box_row_get_index(row) as usize) {
+                    answer.push(*index as int);
+                }
+            }
+        }
+        gtk_widget_destroy(dialog);
+        answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn palette_order() {
+        let rows=vec![("main.rv".to_owned(),"app".to_owned()),("model.rv".into(),"designer".into()),
+            ("main.rv".into(),"designer".into()),("edit".into(),"main.rv".into())];
+        assert_eq!(ranked(&rows,&[]),vec![0,1,2,3]);
+        assert_eq!(ranked(&rows,&["main.rv"]),vec![0,2,3]);
+        assert_eq!(ranked(&rows,&["mdrv"]),vec![1]);
+        assert_eq!(ranked(&rows,&["designer","main"]),vec![2]);
+        assert!(ranked(&rows,&["rmrv"]).is_empty());
+    }
+}

@@ -128,7 +128,7 @@ fn save_document(path root, Document file, text contents) -> result<Document> {
     let dest = fs.checked_join(root,file.name)?;
     let _ = fs.update_text(dest,SOURCE_LIMIT,|previous| -> result<text> {
         if previous != some(file.original) {
-            return err(file.name+" changed on disk. Copy your changes before reloading.");
+            return err(file.name+" changed on disk. Review the differences before saving.");
         }
         ok(value)
     })?;

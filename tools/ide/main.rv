@@ -3,11 +3,29 @@ use std fs;
 use std text;
 use std time;
 
-struct Studio(path driver, Workspace editor, Runner runner, int command, text operation,
-    Notebook book, Conversation chat, Service server, ModelMenu models);
+struct Studio(path driver, Workspace editor, Runner runner, int command, text operation, int command_at,
+    RunOptions options, Browser browser, Notebook book, Archive archive, Conversation chat, Service server,
+    ModelMenu models, Searches search, ViewState view, Refactor refactor, option<Approval> pending,
+    option<EditReview> editing, option<FileReview> files, Chats chats, LogFind reading, bool keys, option<MergeReview> merge);
+
+fn reviewing(Studio s) -> bool {
+    is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge)
+}
+
+fn close_reviews(mut Studio s) -> Studio {
+    s=close_keys(close_chats(close_merge(s)));
+    close_file_review(close_revision(dismiss_request(s)))
+}
 
 fn choose_project(Studio s, text action) -> result<option<Project>> {
     let folder = fs.display(s.editor.project.root);
+    if let some(raw)=text.strip_prefix(action,"recent:") {
+        let index=parse_int(raw)?;
+        if index>=list_len(s.view.saved.recent) { return ok(none()); }
+        let name=s.view.saved.recent[index];
+        if !fs.entry_exists(path(name))? { return err("Recent project unavailable. Open its folder or remove it from the list."); }
+        return ok(some(project(path(name))?));
+    }
     if let some(template) = text.strip_prefix(action,"starter:") {
         let destination = select_path("New "+template+" project",folder,"new");
         if destination=="" { return ok(none()); }
@@ -20,27 +38,179 @@ fn choose_project(Studio s, text action) -> result<option<Project>> {
     ok(some(project(path(selected))?))
 }
 
+fn leave_project(Studio s) -> bool {
+    let mut lines=list<text>();
+    if s.chat.job!=0 { push(lines,"An assistant request is running. Changes already made on disk will remain."); }
+    if s.runner.mode=="Design" && s.runner.process_id!=0 {
+        push(lines,"Save any layout changes in Form Studio first. Closing stops the designer.");
+    }
+    if text.trim(value("request"))!="" { push(lines,"Your unsent assistant message will be discarded."); }
+    if list_len(s.chat.changes)!=0 { push(lines,"An assistant edit is still awaiting review."); }
+    for thread in s.chats.saved {
+        if text.trim(thread.draft)!="" || list_len(thread.chat.changes)>0 {
+            push(lines,"Other chats in this project contain drafts or unapplied changes.");
+            break;
+        }
+    }
+    if list_len(lines)==0 { return true; }
+    let action=if s.chat.job!=0 || s.runner.mode=="Design" && s.runner.process_id!=0 { "Stop and continue" } else { "Discard and continue" };
+    is_some(prompt("Leave project",text_join(lines,"\n\n"),action,none()))
+}
+
 fn load_studio(mut Studio s, Project p) -> result<Studio> {
+    s = close_reviews(s);
+    s=stop_log_find(s,false);
+    for area in ["assistant","drawer","shell"] { set_value("log-query:"+area,""); }
+    s.chats=forget_project_chats(s.chats);
+    s = close_refactor(s);
     s = stop_all(s);
     s.models = stop_discovery(s.models);
     s.chat = reset_chat(s.chat);
+    s.search = clear_search(s.search);
+    let _=stop_archive(s.archive);
+    s.archive=empty_archive();
+    set_value("archive-filter","");
+    archive_rows(s.archive);
     s.runner = idle();
+    s.options = finish_options(default_options());
+    s.browser=empty_browser();
     s.editor = switch_project(s.editor,p)?;
     s = restart_service(show_history(s,0));
+    if p.target!="" { s=preferences_action(s,"open",project_location(p)); }
     render_references(s);
     ok(s)
 }
 
-fn dispatch(mut Studio s, mut text action, text data) -> result<Studio> {
+fn sync_reference_target(mut Studio s, text previous, text target, bool closed=false) -> Studio {
+    if previous!=s.editor.file || closed {
+        if s.chat.mode=="Edit" && target!=edit_destination(s) { s.chat.grant=[]; }
+        render_references(s);
+    }
+    s
+}
+
+fn dispatch(mut Studio s, text action, text data) -> result<Studio> {
+    if action=="member-start" { return ok(queue_members(s,data)); }
+    if text.starts_with(action,"suggest-") { return navigate_suggestions(s,action); }
+    let escape=action=="escape" && (is_some(s.server.help.menu) || completion_request(s.server.query) || s.server.help.due!=0);
+    s=update_suggestions(s,action,data);
+    if escape { return ok(s); }
+    let old=s.editor.file;
+    let target=edit_destination(s);
+    let count=list_len(s.editor.docs);
+    let next=check_refactor(handle_action(s,action,data)?,action,data);
+    ok(sync_reference_target(next,old,target,list_len(next.editor.docs)<count))
+}
+
+fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
+    if text.starts_with(action,"share-jump:") || text.starts_with(action,"share-image:")
+        || text.starts_with(action,"request-photo-") || action=="request-back" {
+        return ok(inspect_attachment(s,action));
+    }
+    if action=="sheet-search" || text.ends_with(action,":sheet") && (text.starts_with(action,"log-") || action=="filter:log-query:sheet") {
+        sheet_search(s,action);
+        return ok(s);
+    }
+    if text.starts_with(action,"merge-") { return ok(merge_action(s,action)); }
+    if text.starts_with(action,"threads-") { return ok(thread_action(s,action)); }
+    if text.starts_with(action,"observed-") || action=="filter:observed-filter" { return ok(file_review_action(s,action)); }
+    if text.starts_with(action,"revision-") { return ok(revision_action(s,action)); }
+    if action=="cancel-request" { return ok(dismiss_request(s)); }
+    if action=="remember-request" {
+        if let some(approval)=s.pending {
+            if !approval.preview { remember_approval(s.chat.mode); }
+        }
+        return ok(s);
+    }
+    if action=="approve-request" { return ok(confirm_request(s)); }
+    if log_command(s,action) { return ok(search_log(s,action)); }
+    if action=="composed" {
+        if data=="request" { send_ready(s.chat.job!=0); }
+        if data=="note-text" { note_ready(s.chat.job!=0); }
+        return ok(s);
+    }
+    if s.editor.page=="still" && list_contains(["photo-in","photo-out","photo-fit","font-up","font-down","font-default"],action) {
+        s.book=zoom_photo(s.book,action);
+        return ok(s);
+    }
     if is_some(s.book.draft) { return draft_action(s,action,data); }
+    if action=="keys-close" { return ok(close_keys(s)); }
+    if action=="filter:keys-filter" {
+        if s.keys { filter_keys(); }
+        return ok(s);
+    }
+    if action=="keys-commands" { s=close_keys(s); action="commands"; }
     if action=="commands" {
         let some(chosen) = choose_command(s) else { return ok(s); };
         action = chosen;
     }
+    if action=="start-keys" || action=="help" { return ok(open_keys(s)); }
+    if action=="preferences" || action=="start-settings" {
+        let some(chosen) = settings_menu(s.editor,s.view.saved) else { return ok(s); };
+        action = chosen;
+    }
+    if action=="pick-recent" {
+        let recent=s.view.saved.recent;
+        let choices=[for location in recent { (basename(location),start_location(location)) }];
+        let some(index)=pick("Recent projects",choices) else { return ok(s); };
+        action=f"recent:{index}";
+    }
+    if action=="members" { return ok(preferences_action(s,"members")); }
+    if action=="clear-recent" { return ok(preferences_action(s,"clear")); }
+    if action=="remember" { return ok(preferences_action(s,"remember")); }
+    if let some(raw)=text.strip_prefix(action,"forget:") {
+        let index=parse_int(raw)?;
+        if index<list_len(s.view.saved.recent) { s=preferences_action(s,"forget",s.view.saved.recent[index]); }
+        return ok(s);
+    }
+    if action=="new" || action=="browse-starters" {
+        let some(template) = choose_starter() else { return ok(s); };
+        action="starter:"+template;
+    }
+    if patch_command(action) || action=="escape" && (s.refactor.phase=="typing" ||
+        s.editor.drawer=="patch" && text.starts_with(focused(),"doc:")) {
+        return patch_action(s,action);
+    }
+    if list_contains(["open-link","pick-link","chat-links","output-links"],action) { return follow_source(s,action,data); }
+    if action=="disk-review" || action=="disk-merge" || action=="reload-file" &&
+        s.editor.file!="" && s.editor.notice.name==s.editor.file && s.editor.notice.different && !s.editor.notice.missing {
+        return compare_disk(s,action=="disk-merge");
+    }
+    if action=="project-symbol" { return request_symbols(s,false); }
     if list_contains(["complete","definition","hover","format","references","outline","signature",
         "server","restart-server"],action) || text.starts_with(action,"issue:") { return language_action(s,action); }
+    if action=="edit-args" || s.options.editing &&
+        list_contains(["clear-args","args-input","filter:args-input","apply-args","close-args","escape"],action) {
+        if s.editor.project.target!="" { s.options=argument_action(s.options,action); }
+        return ok(s);
+    }
+    if archive_command(action) || action=="escape" && s.editor.side=="archive" && focused()=="archive-filter" {
+        return archive_action(s,action);
+    }
+    if action=="rail-review" || action=="rail-chat" {
+        let name = if action=="rail-review" { "review" } else { "assistant" };
+        if s.editor.side==name { s.editor = open_side(s.editor,""); return ok(s); }
+        action = if name=="review" { "review-tab" } else { "focus-chat" };
+    }
+    if list_contains(["project-search","rail-search","search-query","filter:search-query","search-case",
+        "search-word","search-again","clear-search","more-hits"],action) ||
+        text.starts_with(action,"hit:") || text.starts_with(action,"cite:") {
+        return search_action(s,action);
+    }
+    if action=="escape" && (focused()=="search-query" || focused()=="files-query") {
+        if shows_code(s.editor) { focus("doc:"+s.editor.file); }
+        else { s.editor=layout_action(s.editor,"toggle-explorer"); }
+        return ok(s);
+    }
+    if action=="drop-item" { return dropped_reference(s,data); }
+    if let some(name)=text.strip_prefix(action,"attach-file:") { return file_context(s,name,"file"); }
+    if let some(name)=text.strip_prefix(action,"pin-file:") { return file_context(s,name,"edit"); }
+    if let some(name)=text.strip_prefix(action,"share-diff:") { return file_context(s,name,"diff"); }
     if chat_command(action) { return chat_action(s,action); }
-    if list_contains(["runs","refresh-runs","take-note","capture","back","copy-review","ask-review","escape"],action)
+    if action=="review-run" { return ok(start_operation(s,"run")); }
+    if action=="to-preview" { s.editor=set_page(s.editor,"preview"); return ok(s); }
+    if list_contains(["notes-all","notes-open","notes-done","page-next","page-back"],action)
+        || text.starts_with(action,"note-source:") || list_contains(["runs","refresh-runs","take-note","capture","back","copy-review","ask-review","escape"],action)
         || action=="end-compare" || text.starts_with(action,"compare:")
         || text.starts_with(action,"resolve:") || text.starts_with(action,"photo:") {
         return history_action(s,action);
@@ -48,40 +218,99 @@ fn dispatch(mut Studio s, mut text action, text data) -> result<Studio> {
     if list_contains(["run","check","test","build","form-designer","design-mode"],action) {
         return ok(start_operation(s,action));
     }
-    if list_contains(["stop","stdin","send-line","eof","web-blocked","web-loaded","reload"],action) {
+    if list_contains(["stop","stdin","send-line","eof","web-blocked","web-loading","web-loaded","reload","web-back","web-forward","viewport"],action) {
         return run_action(s,action,data);
     }
+    if action=="switch-file" && s.editor.project.target=="" { action = "open"; }
     if list_contains(["open","open-file","welcome-file","welcome-folder"],action)
-        || text.starts_with(action,"starter:") {
-        if !allow_close(s.editor) { return ok(s); }
-        if let some(p) = choose_project(s,action)? { return load_studio(s,p); }
+        || text.starts_with(action,"recent:") || text.starts_with(action,"starter:") {
+        let starter=text.starts_with(action,"starter:");
+        let mut selected=none::<Project>();
+        if !starter {
+            selected=choose_project(s,action)?;
+            if is_none(selected) { return ok(s); }
+        }
+        if !leave_project(s) { return ok(s); }
+        let (ready,allowed)=allow_close(s.editor);
+        s.editor=ready;
+        if !allowed { return ok(s); }
+        if starter {
+            match choose_project(s,action) {
+                ok(chosen) { selected=chosen; }
+                err(why) { status(why,true); log_line(why); return ok(s); }
+            }
+        }
+        if let some(p)=selected { return load_studio(s,p); }
         return ok(s);
     }
-    let old = s.editor.file;
+    let layout=s.editor.layout;
     s.editor = editor_action(s.editor,action,data)?;
-    if old!=s.editor.file { render_references(s); }
+    if layout.font!=s.editor.layout.font { s=preferences_action(s,"font"); }
+    if layout.wrap!=s.editor.layout.wrap { s=preferences_action(s,"wrap"); }
+    if s.search.query.term!="" && (action=="changed" && text.starts_with(data,"doc:")
+        || list_contains(["refresh","reload-file","close-file","add-file"],action) || text.starts_with(action,"dismiss:")) {
+        s.search=queue_search(s.search,430);
+    }
     ok(s)
 }
 
 fn initialize_studio(path driver, path assets) -> result<Studio> {
     setup(assets)?;
     shortcuts();
-    ok(Studio(driver,empty_workspace(),idle(),0,"",empty_book(),empty_chat(),no_server(),model_menu()))
+    ok(Studio(driver,empty_workspace(),idle(),0,"",0,default_options(),empty_browser(),empty_book(),
+        empty_archive(),empty_chat(),no_server(),model_menu(),empty_search(),ViewState(none(),default_preferences()),
+        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none()))
+}
+
+fn update_layout(mut Studio s) -> Studio {
+    let height=s.editor.layout.height;
+    s.editor=responsive(s.editor);
+    if s.editor.layout.height!=height { chat_layout(s); }
+    if shows_preview(s.editor) && text.starts_with(s.runner.view,"web:") {
+        s.browser=sync_browser(s.browser,s.runner.view);
+    }
+    s=sync_log_find(s);
+    if reviewing(s) && visible("log-find:sheet") { sheet_count(s); }
+    if s.editor.side=="assistant" {
+        class("latest","new-output",unread_output("answer"));
+        class("latest-event","new-output",unread_output("events-log"));
+    }
+    show_cursor(s.editor);
+    s
 }
 
 fn update_studio(mut Studio s, int now) -> Studio {
     let previous = s.runner.run;
+    let old=s.editor.file;
     if s.runner.process_id!=0 || s.runner.display!=0 || s.command!=0 { s = tick_runner(s,now); }
     if s.chat.job!=0 { s = chat_events(s,now); }
+    if is_some(s.pending) { s = approval_events(s); }
     if is_some(s.models.loading) { s = model_events(s); }
     if s.server.job!=0 { s = service_events(s,now); }
+    if s.refactor.phase!="" { s=check_refactor(s); }
+    if s.search.due!=0 || is_some(s.search.job) { s=search_events(s,now); }
+    if s.archive.due!=0 || is_some(s.archive.job) { s=archive_events(s,now); }
     if previous!=s.runner.run && s.runner.run!=0 { s = show_history(s,s.runner.run); }
-    enable_capture(s);
+    if s.editor.side=="review" && is_none(s.book.draft) && list_len(s.book.pending)>0 {
+        s.book=thumbnail_events(s.book,s.editor.project);
+    }
+    if is_none(s.book.draft) && (s.editor.file!=s.editor.notice.name || now>=s.editor.notice.due) {
+        s.editor=check_disk(s.editor,now);
+    }
+    enable_capture(s.runner.ready && s.runner.run!=0 && is_none(s.book.draft),shows_preview(s.editor),s.editor.side);
+    if s.editor.file!=old {
+        let target=if s.chat.pinned=="" { old } else { s.chat.pinned };
+        return sync_reference_target(s,old,target);
+    }
     s
 }
 
 fn shutdown_studio(Studio s) {
+    let _ = close_reviews(s);
     let _ = stop_discovery(s.models);
+    let _ = cancel_search(s.search);
+    let _ = cancel_thumbnails(s.book);
+    let _=stop_archive(s.archive);
     if s.chat.job!=0 { stop_job(s.chat.job); }
     stop_server(s.server);
     let _ = stop_all(s);
@@ -98,6 +327,7 @@ fn launch_studio() -> result<unit> {
     }
     let assets = fs.temporary()?;
     let mut s = initialize_studio(compiler_path()?,assets.path)?;
+    s=startup_view(s,state_dir());
     let start = if list_len(options)==1 { project(options[0])? }
         else if fs.entry_exists(path("RustV.toml"))? || fs.entry_exists(path("main.rv"))? { project(path("."))? }
         else { s.editor.project };
@@ -105,15 +335,25 @@ fn launch_studio() -> result<unit> {
     if assistant { s = chat_action(s,"focus-chat")?; }
     present();
     let mut update = 0;
+    let mut active = time.monotonic_ms()+500;
+    let mut period=12;
+    let mut polled=0;
     loop {
-        let (action,data) = next_event();
-        if action=="close-window" {
-            if allow_close(s.editor) && (is_none(s.book.draft)
-                || is_some(prompt("Discard note","Discard the unsaved note and exit?","Discard",none()))) { break; }
+        let (action,data) = next_event(period);
+        if action=="close-window" && reviewing(s) {
+            s=close_reviews(s);
+        } else if action=="close-window" {
+            if leave_project(s) && (is_none(s.book.draft)
+                || is_some(prompt("Discard note","Discard the unsaved note and exit?","Discard",none()))) {
+                let (next,allowed)=allow_close(s.editor);
+                s.editor=next;
+                if allowed { break; }
+            }
         } else if action!="" {
             match dispatch(s,action,data) {
                 ok(next) { s = next; }
                 err(message) {
+                    s.server=dismiss_suggestions(s.server);
                     if chat_command(action) { chat_problem(message); } else { status(message,true); }
                     log_line(message);
                 }
@@ -121,9 +361,20 @@ fn launch_studio() -> result<unit> {
             s.server = schedule(s.server,action,data);
         }
         let now = time.monotonic_ms();
+        // Input is dispatched immediately. Bound background polls even
+        // when the compositor or a web app is generating frequent events.
+        if action!="" { active=now+420; }
+        else if now<polled+6 { continue; }
+        polled=now;
         s = update_studio(s,now);
-        if now>=update { show_cursor(s.editor); update=now+120; }
-        if action=="" { time.sleep(10); }
+        if now>=update { s=update_layout(s); update=now+120; }
+        let typing=s.server.job!=0 && (!s.server.ready || s.server.next_check!=0 ||
+            s.server.query.id!=0 || s.server.help.due!=0);
+        let pending=s.search.due!=0 || is_some(s.search.job) || s.archive.due!=0 || is_some(s.archive.job)
+            || is_some(s.models.loading) || is_some(s.pending) || s.editor.side=="review" && list_len(s.book.pending)>0;
+        period=if now<active || s.runner.display!=0 || typing { 12 }
+            else if s.chat.job!=0 || s.command!=0 || s.runner.process_id!=0 || pending { 24 }
+            else { 140 };
     }
     shutdown_studio(s);
     ok(())

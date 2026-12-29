@@ -6,7 +6,14 @@ The build supplies `RUSTV_IDE_MODULE` and embeds the module at compile time.
 
 [gtk.rv](gtk.rv) declares the GTK 3 and GtkSourceView 4 interfaces.
 [widgets.rv](widgets.rv) and [editor.rv](editor.rv) retain controls by ID
-and queue application events. [jobs.rv](jobs.rv) moves pipe I/O off the
+and queue application events. [picker.rv](picker.rv) ranks commands and
+tracks checked items across filters. [menus.rv](menus.rv) handles context
+menus. Widget drag and drop accepts only sources within this window.
+[follow.rv](follow.rv) handles
+scrolling while GTK lays out streaming text. Editor, log and review
+search contexts have independent lifetimes.
+
+[jobs.rv](jobs.rv) moves pipe I/O off the
 main thread and keeps each child in a separate process group.
 
 [display.rv](display.rv) gets the mapped window from a private X server

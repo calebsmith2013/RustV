@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Notice external writes to the active tab without interrupting typing.
+// A stamp avoids re-reading an unchanged document on each poll.
+use std fs;
+use std text;
+
+struct DiskNotice(text name, option<fs.FileStamp> stamp, int due, bool different, bool missing);
+
+fn no_notice() -> DiskNotice { DiskNotice("",none(),0,false,false) }
+
+fn disk_banner() {
+    row("code","file-notice",5,"file-notice");
+    glyph("file-notice","disk-icon","dialog-warning","warm-text");
+    label("file-notice","disk-message","","",true);
+    button("file-notice","save-copy","Save copy","compact quiet","","Save this text to a new file in the project");
+    button("file-notice","disk-review","Compare","compact outline","","Compare the editor with the version on disk");
+    button("file-notice","disk-merge","Merge","compact outline","","Merge separate changes and resolve conflicts in this tab");
+    show("file-notice",false);
+}
+
+fn clear_notice(mut Workspace w) -> Workspace {
+    show("file-notice",false);
+    w.notice=no_notice();
+    w
+}
+
+fn refresh_notice(Workspace w) {
+    let notice=w.notice;
+    show("file-notice",notice.name==w.file && notice.different);
+    if notice.name!=w.file || !notice.different { return; }
+    let dirty=modified("doc:"+w.file);
+    let message=if notice.missing { "File unavailable" } else if dirty { "Both versions changed" } else { "Changed on disk" };
+    tip("disk-message",w.file+"   ·   "+message);
+    set_value("disk-message",message);
+    show("save-copy",notice.missing);
+    show("disk-review",!notice.missing);
+    show("disk-merge",dirty && !notice.missing);
+}
+
+fn disk_stamp(path root, text name) -> option<fs.FileStamp> {
+    let ok(file)=fs.checked_join(root,name) else { return none(); };
+    let ok(stamp)=fs.file_stamp(file) else { return none(); };
+    some(stamp)
+}
+
+fn check_disk(mut Workspace w, int now) -> Workspace {
+    if w.file=="" || !shows_code(w) || w.notice.name==w.file && now<w.notice.due { return w; }
+    let some(i)=document_index(w,w.file) else { return w; };
+    let root=w.project.root;
+    let stamp=disk_stamp(root,w.file);
+    w.notice.due=now+950;
+    if w.notice.name==w.file && is_some(stamp) && stamp==w.notice.stamp && !w.notice.missing { return w; }
+    w.notice.name=w.file;
+    w.notice.stamp=stamp;
+    match read_document(root,w.file) {
+        ok(disk) {
+            w.notice.different=disk.original!=w.docs[i].original;
+            w.notice.missing=false;
+        }
+        err(why) {
+            w.notice.different=true;
+            w.notice.missing=true;
+            tip("disk-icon",why);
+        }
+    }
+    refresh_notice(w);
+    w
+}
+
+// Establish an undo point at the new disk version. No accepted choice
+// writes a file. A later Ctrl+S uses the ordinary checked save.
+fn use_disk_version(mut Workspace w, Document disk, text chosen) -> result<Workspace> {
+    let name=disk.name;
+    let i=option_ok_or(document_index(w,name),"The tab has closed.")?;
+    let fresh=read_document(w.project.root,name)?;
+    if fresh.original!=disk.original { return err("The file changed again. Compare the latest version."); }
+    let id="doc:"+name;
+    let (_,_,offset)=cursor(id);
+    let saved=editor_text(disk);
+    let previous=value(id);
+    if previous!=saved { replace_range(id,0,text.char_count(previous),saved); }
+    mark_saved(id);
+    w.docs[i]=disk;
+    if chosen!=saved {
+        // Restore the user's exact draft above the disk checkpoint.
+        // Undoing a merge once should keep the user's own edits intact.
+        if previous!=saved { replace_range(id,0,text.char_count(saved),previous); }
+        if chosen!=previous { replace_range(id,0,text.char_count(previous),chosen); }
+    }
+    select_range(id,offset,offset);
+    focus(id);
+    mark_edit(w,name);
+    status(if chosen==saved { "Using the version on disk" }
+        else { "Updated the editor   ·   Review and save with Ctrl+S" });
+    ok(clear_notice(w))
+}
+
+fn save_copy(Workspace w) -> result<Workspace> {
+    if w.file=="" { return ok(w); }
+    let some(name)=prompt("Save a copy","New filename in this project","Save copy",some(copy_name(w.file)))
+        else { return ok(w); };
+    if !source_name(name) { return err("Choose a relative source filename."); }
+    let dest=fs.checked_join(w.project.root,name)?;
+    let body=value("doc:"+w.file);
+    if text.byte_len(body)>SOURCE_LIMIT { return err("File exceeds 2 MiB."); }
+    if !fs.create_text(dest,body)? { return err("That file already exists. Choose another name."); }
+    open_document(refresh_project(w)?,name)
+}

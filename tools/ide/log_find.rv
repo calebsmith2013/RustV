@@ -1,0 +1,165 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A read-only search can coexist with Find and Replace in the editor.
+// The current pane owns the search, including while new output arrives.
+use std text;
+
+struct LogFind(text area, text view);
+
+fn log_bar(text area, text parent="") {
+    let id="log-find:"+area;
+    row(if parent=="" { area } else { parent },id,3,"findbar log-find");
+    widget(id,"log-query:"+area,"search","Find","",true);
+    label(id,"log-count:"+area,"","caption");
+    button(id,"log-prev:"+area,"","icon small-icon quiet","go-up","Previous match   Shift+F3");
+    button(id,"log-next:"+area,"","icon small-icon quiet","go-down","Next match   F3");
+    button(id,"log-close:"+area,"","icon small-icon quiet","window-close","Close find   Esc");
+    show(id,false);
+}
+
+fn log_target(Studio s, text area) -> text {
+    if area=="assistant" && s.editor.side=="assistant" {
+        let page=value("dialogue");
+        if page=="chat-page" { return "answer"; }
+        if page=="changes-page" { return "change-body"; }
+        if page=="events-log" { return page; }
+    }
+    if area=="drawer" {
+        if s.editor.drawer=="patch" { return "patch-body"; }
+        if list_contains(["logs","info"],s.editor.drawer) { return s.editor.drawer; }
+    }
+    if area=="shell" && s.runner.view=="console" && shows_preview(s.editor) { return "console"; }
+    ""
+}
+
+fn log_area() -> text {
+    for area in ["assistant","drawer","shell"] {
+        if focus_within(area) { return area; }
+    }
+    ""
+}
+
+fn log_command(Studio s, text action) -> bool {
+    if action=="find-chat" || action=="find-drawer" || text.starts_with(action,"filter:log-query:") || text.starts_with(action,"log-") {
+        return true;
+    }
+    if !list_contains(["find-open","match-next","match-previous","escape"],action) { return false; }
+    let area=log_area();
+    if area=="" || log_target(s,area)=="" { return false; }
+    action!="escape" || area==s.reading.area
+}
+
+fn stop_log_find(mut Studio s, bool return_focus) -> Studio {
+    let search=s.reading;
+    if search.area=="" { return s; }
+    mark_matches(search.view,"",false,false);
+    show("log-find:"+search.area,false);
+    s.reading=LogFind("","");
+    if return_focus { focus(search.view); }
+    s
+}
+
+fn log_counts(LogFind search) {
+    let area=search.area;
+    let term=value("log-query:"+area);
+    let (at,count,busy)=match_counts(search.view);
+    let ready=term!="" && (busy || count>0);
+    let caption=if term=="" { "" } else if busy { "…" }
+        else if at==0 { int_text(count) } else { f"{at}/{count}" };
+    set_value("log-count:"+area,caption);
+    class("log-count:"+area,"error",!ready && term!="");
+    enable("log-next:"+area,ready);
+    enable("log-prev:"+area,ready);
+}
+
+fn sync_log_find(mut Studio s) -> Studio {
+    if s.reading.area=="" { return s; }
+    let area=s.reading.area;
+    let view=log_target(s,area);
+    if view=="" { return stop_log_find(s,false); }
+    if view!=s.reading.view {
+        s.reading.view=view;
+        mark_matches(view,value("log-query:"+area),false,false);
+        let _=find_step(view,false,true);
+    }
+    log_counts(s.reading);
+    s
+}
+
+fn search_log(mut Studio s, text action) -> Studio {
+    let opening=action=="find-chat" || action=="find-drawer" || action=="find-open";
+    let area=if action=="find-chat" { "assistant" } else if action=="find-drawer" { "drawer" }
+        else if opening || action=="match-next" || action=="match-previous" { log_area() }
+        else { s.reading.area };
+    let view=log_target(s,area);
+    if view=="" { return s; }
+    if action=="escape" || action=="log-close:"+area { return stop_log_find(s,true); }
+    let entry="log-query:"+area;
+    let first=s.reading.area!=area || s.reading.view!=view;
+    let changed=text.starts_with(action,"filter:log-query:");
+    if changed && action!="filter:"+entry { return s; }
+    if first {
+        s=stop_log_find(s,false);
+        s.reading=LogFind(area,view);
+        show("log-find:"+area,true);
+    }
+    if opening {
+        let (selected,_,_)=selection(view);
+        if selected!="" && !text_contains(selected,"\n") && text.byte_len(selected)<=128 { set_value(entry,selected); }
+    }
+    if first || opening || changed { mark_matches(view,value(entry),false,false); }
+    if value(entry)!="" {
+        let backward=action=="match-previous" || action=="log-prev:"+area;
+        let _=find_step(view,backward,opening || changed);
+    }
+    log_counts(s.reading);
+    if opening || first { focus(entry); }
+    s
+}
+
+// A review can be opened above an existing editor or transcript search.
+// Give it its own short-lived query and keep the other matches intact.
+fn sheet_find(text window, text bar, text pane) {
+    button(bar,"sheet-search","","icon quiet","edit-find","Find in this preview   Ctrl+F");
+    log_bar("sheet",pane);
+    sheet_keys(window,[("<Control>f","sheet-search"),("F3","log-next:sheet"),("<Shift>F3","log-prev:sheet")]);
+}
+
+fn sheet_output(Studio s) -> text {
+    if is_some(s.pending) { return "request-body"; }
+    if is_some(s.files) { return "observed-body"; }
+    if is_some(s.editing) { return "revision-body"; }
+    if let some(review)=s.merge { if review.page!="choose" { return "merge-text"; } }
+    ""
+}
+
+fn close_sheet_find(text view, bool restore) {
+    show("log-find:sheet",false);
+    mark_matches(view,"",false,false);
+    if restore { focus(view); }
+}
+
+fn sheet_count(Studio s) {
+    let view=sheet_output(s);
+    if view!="" { log_counts(LogFind("sheet",view)); }
+}
+
+fn sheet_search(Studio s, text action) {
+    let view=sheet_output(s);
+    if view=="" { return; }
+    if action=="log-close:sheet" { close_sheet_find(view,true); return; }
+    let open=action=="sheet-search";
+    let field="log-query:sheet";
+    if open {
+        if view=="request-body" { set_value("request-pages","request-left"); }
+        show("log-find:sheet",true);
+        let (selected,_,_)=selection(view);
+        if selected!="" && !text_contains(selected,"\n") && text.byte_len(selected)<=128 {
+            set_value(field,selected);
+        }
+    } else if !visible("log-find:sheet") { return; }
+    let update=open || action=="filter:log-query:sheet";
+    if update { mark_matches(view,value(field),false,false); }
+    if value(field)!="" { let _=find_step(view,action=="log-prev:sheet",update); }
+    log_counts(LogFind("sheet",view));
+    if open { focus(field); }
+}

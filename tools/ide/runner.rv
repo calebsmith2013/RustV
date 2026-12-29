@@ -10,17 +10,75 @@ use std time;
 
 struct Runner(text phase, text mode, text target, option<fs.TempDir> staging,
     int process_id, int display, bytes secret, text pending, list<SourceVersion> versions,
-    int run, int started, int next_frame, text view, text address, bool ready);
+    int run, int started, int next_frame, text view, text address, bool ready,
+    list<text> arguments, bool detect_url, int since, int next_status);
 
-fn idle() -> Runner { Runner("","","",none(),0,0,b"","",[],0,0,0,"","",false) }
+fn idle() -> Runner { Runner("","","",none(),0,0,b"","",[],0,0,0,"","",false,[],false,0,0) }
+
+fn finish_options(mut RunOptions options) -> RunOptions {
+    let count=list_len(options.arguments);
+    options.editing=false;
+    show("arguments",false);
+    set_value("args-input","");
+    set_value("edit-args",if count==0 { "" } else { int_text(count) });
+    class("edit-args","accent",count!=0);
+    class("edit-args","active",false);
+    tip("edit-args",argument_count(options.arguments)+" for the next run   Ctrl+Alt+R");
+    options
+}
+
+fn argument_action(mut RunOptions options, text action) -> RunOptions {
+    if action=="close-args" || action=="escape" || action=="edit-args" && options.editing {
+        return finish_options(options);
+    }
+    if action=="edit-args" {
+        options.editing=true;
+        show("arguments",true);
+        class("edit-args","active",true);
+        set_value("args-input",options.raw);
+        focus("args-input");
+    }
+    if action=="clear-args" { set_value("args-input",""); focus("args-input"); }
+    let raw=value("args-input");
+    let apply=action=="apply-args" || action=="args-input";
+    match program_arguments(raw) {
+        err(why) {
+            set_value("args-valid",why);
+            class("args-valid","error",true);
+            enable("apply-args",false);
+            if apply { focus("args-input"); }
+        }
+        ok(words) {
+            set_value("args-valid",argument_count(words));
+            class("args-valid","error",false);
+            enable("apply-args",true);
+            if apply {
+                options.raw=raw;
+                options.arguments=words;
+                status(argument_count(words)+" for the next run");
+                return finish_options(options);
+            }
+        }
+    }
+    options
+}
 
 fn activity(Studio s) {
+    activity_state(s);
+    set_value("activity",if s.command!=0 { "Running rustv "+s.operation+"…" }
+        else if s.runner.process_id!=0 { "Running  ·  "+s.runner.mode } else { "" });
+}
+
+fn activity_state(Studio s) {
     let running = s.runner.process_id!=0 || s.runner.display!=0;
+    show("stop",running || s.command!=0);
     enable("stop",running || s.command!=0);
+    set_value("run",if running { "Restart" } else { "Run" });
+    show("launching",running && !s.runner.ready);
+    class("rail-preview","running",running);
     let available = s.editor.project.target!="" && s.command==0;
     for id in ["build","check","test"] { enable(id,available); }
-    set_value("activity",if s.command!=0 { "Running rustv "+s.operation+"…" }
-        else if running { "Running  ·  "+s.runner.mode } else { "" });
+    show("live-time",running);
 }
 
 fn wait_for(text title, text message) {
@@ -33,9 +91,10 @@ fn release_runner(Runner r) {
     if r.process_id!=0 { stop_job(r.process_id); }
     if r.display!=0 { disconnect_display(); stop_job(r.display); }
     if text.starts_with(r.view,"web:") { remove_widget(r.view); }
-    show("reload",false);
+    show("browser-bar",false);
     show("reference",false);
     enable("stdin-bar",false);
+    show("stdin-bar",false);
     enable("capture",false);
     enable("take-note",false);
 }
@@ -51,9 +110,11 @@ fn end_preview(mut Studio s, text message, bool failed=false) -> Studio {
         // Keep the completed program available for review. The console
         // contents remain untouched until the next launch.
         s.runner = Runner("finished",r.mode,r.target,none(),0,0,b"","",[],
-            r.run,r.started,0,"console","",true);
+            r.run,r.started,0,"console","",true,[],false,0,0);
         set_value("live-title",message);
     } else {
+        set_value("live-title",message);
+        set_value("live-tag",if failed { "ERROR" } else { "RUN" });
         wait_for(message,if failed { "See Output for details." } else { "Press F5 to launch again." });
     }
     if failed { s.editor = open_drawer(s.editor,"logs"); }
@@ -80,19 +141,26 @@ fn run_mode(Project p, bool designer, text selection) -> text {
 
 fn prepare(Studio s, bool designer) -> result<Runner> {
     let p = s.editor.project;
-    let mode = run_mode(p,designer,value("target"));
+    let selected=value("target");
+    let mode = run_mode(p,designer,selected);
+    let words=if designer { [] } else { s.options.arguments };
     let target = if designer { "designer" } else { p.target };
     let tmp = fs.temporary()?;
     let exe = path_text(fs.join(tmp.path,"program"))?;
     let versions = source_versions(p)?;
     let id = start_job(s.driver,["build",target,"-o",exe],p.root,[],"none","")?;
-    ok(Runner("building",mode,target,some(tmp),id,0,b"","",versions,0,0,0,"","",false))
+    ok(Runner("building",mode,target,some(tmp),id,0,b"","",versions,0,0,0,"","",false,
+        words,selected!="Console",time.monotonic_ms(),0))
 }
 
 fn start_operation(mut Studio s, text action) -> Studio {
     if s.editor.project.target=="" { status("Open a RustV project first."); return s; }
     let designer = action=="form-designer" || action=="design-mode";
     let launch = action=="run" || designer;
+    if action=="run" && s.options.editing {
+        s.options=argument_action(s.options,"apply-args");
+        if s.options.editing { return s; }
+    }
     if !launch && s.command!=0 { status("A compiler command is already running."); return s; }
     if designer && s.runner.mode=="Design" {
         s.editor = set_page(s.editor,"preview");
@@ -113,7 +181,7 @@ fn start_operation(mut Studio s, text action) -> Studio {
         log_line("\n› rustv "+action+" "+p.target);
         s.editor = open_drawer(s.editor,"logs");
         match start_job(s.driver,[action,p.target],p.root,[],"none","") {
-            ok(id) { s.command=id; s.operation=action; status("Running rustv "+action+"…"); }
+            ok(id) { s.command=id; s.operation=action; s.command_at=time.monotonic_ms(); status("Running rustv "+action+"…"); }
             err(why) { log_line(why); status(why,true); }
         }
         activity(s);
@@ -125,11 +193,12 @@ fn start_operation(mut Studio s, text action) -> Studio {
             s.runner = r;
             set_value("console","");
             set_value("stdin","");
+            set_value("live-time","0:00");
             set_value("live-tag",if designer { "DESIGN" } else { "BUILD" });
             set_value("live-title",p.title+"   /   "+r.mode);
             wait_for("Building "+p.title,"rustv build "+r.target);
             s.editor = open_drawer(s.editor,"");
-            s.editor = set_page(s.editor,"preview");
+            s.editor = set_page(s.editor,if s.editor.page=="split" && !designer { "split" } else { "preview" });
             status("Building "+r.target+"…");
             log_line("\n› rustv build "+r.target+"   ·   "+r.mode);
             activity(s);
@@ -146,7 +215,10 @@ fn command_events(mut Studio s) -> Studio {
         if kind=="" { break; }
         if kind=="exit" {
             s.command = 0;
-            let message = "rustv "+s.operation+if data=="0" { " succeeded" } else { " exited with "+data };
+            mark_source_links(s.editor.project,"logs");
+            let elapsed=clock_face(time.monotonic_ms()-s.command_at);
+            let result = if data=="0" { " succeeded" } else { " exited with "+data };
+            let message = "rustv "+s.operation+result+"   ·   "+elapsed;
             log_line(message);
             status(message,data!="0");
             activity(s);
@@ -189,11 +261,15 @@ fn launch_program(mut Runner r, Project p, list<(text,text)> settings) -> result
     r.run = run.id;
     r.started = time.monotonic_ms();
     r.phase = "running";
-    r.process_id = start_job(executable,[],p.root,settings,"pipe","")?;
+    r.since = r.started;
+    r.next_status = 0;
+    r.process_id = start_job(executable,r.arguments,p.root,settings,"pipe","")?;
+    r.arguments=[];
     r.versions = [];
     r.pending = "";
     let tag = f"Run #{r.run}";
     set_value("live-tag",tag);
+    set_value("live-time","0:00");
     set_value("live-title",p.title+"   /   "+r.mode);
     status(tag+"   ·   "+r.mode);
     log_line(tag+"   ·   "+run.command);
@@ -204,6 +280,7 @@ fn launch_program(mut Runner r, Project p, list<(text,text)> settings) -> result
         r.ready = r.mode=="Console";
         set_value("screens","shell");
         enable("stdin-bar",true);
+        show("stdin-bar",true);
         if r.mode=="Web" { set_value("live-title","Waiting for a loopback URL on standard output…"); }
         else { focus("stdin"); }
     }
@@ -240,7 +317,7 @@ fn display_events(mut Studio s) -> Studio {
 }
 
 fn url_output(mut Runner r, text chunk) -> Runner {
-    if r.view!="console" || (r.mode=="Console" && value("target")=="Console") { return r; }
+    if r.view!="console" || !r.detect_url { return r; }
     let lines = text_split(r.pending+chunk,"\n");
     // Do not load a port from a partial read (e.g. ":80" + "80/\n").
     for i in 0..list_len(lines)-1 {
@@ -249,10 +326,11 @@ fn url_output(mut Runner r, text chunk) -> Runner {
             r.ready = false;
             r.mode = "Web";
             r.view = f"web:{r.run}";
-            widget("screens",r.view,"web",address,"",true);
-            set_value("screens",r.view);
-            set_value("live-title",address);
-            show("reload",true);
+            web_margins("web-frame",0);
+            widget("web-frame",r.view,"web",address,"",true);
+            set_value("screens","web-stage");
+            set_value("live-title","Web preview");
+            show("browser-bar",true);
             r.pending = "";
             return r;
         }
@@ -268,6 +346,7 @@ fn program_events(mut Studio s) -> Studio {
         if kind=="" { break; }
         if kind=="exit" {
             s.runner.process_id = 0;
+            mark_source_links(s.editor.project,"logs");
             if s.runner.phase=="building" {
                 if data!="0" { return end_preview(s,"Build failed",true); }
                 let r = s.runner;
@@ -294,8 +373,28 @@ fn tick_runner(mut Studio s, int now) -> Studio {
     s = command_events(s);
     s = display_events(s);
     s = program_events(s);
+    if (s.command!=0 || s.runner.process_id!=0 || s.runner.display!=0) && now>=s.runner.next_status {
+        s.runner.next_status=now+400;
+        let r=s.runner;
+        let elapsed=if now>r.since { clock_face(now-r.since) } else { "0:00" };
+        if r.process_id!=0 || r.display!=0 {
+            set_value("live-time",elapsed);
+            if r.phase=="building" {
+                let hint=if now>=r.since+12000 { "   ·   See Output for details" } else { "" };
+                set_value("wait-body","rustv build "+r.target+"   ·   "+elapsed+hint);
+            }
+        }
+        if s.command!=0 {
+            let spent=if now>s.command_at { clock_face(now-s.command_at) } else { "0:00" };
+            set_value("activity","rustv "+s.operation+"   ·   "+spent);
+        } else {
+            let label=if r.phase=="building" { "Build" } else { r.mode };
+            set_value("activity",label+"   ·   "+elapsed);
+        }
+        show("launching",(r.process_id!=0 || r.display!=0) && !r.ready);
+    }
     if s.runner.display!=0 && s.runner.phase=="running" && now>=s.runner.next_frame
-        && s.editor.page=="preview" {
+        && shows_preview(s.editor) {
         s.runner.next_frame = now+30;
         match display_frame("live") {
             err(why) { return end_preview(s,why,true); }
@@ -303,7 +402,7 @@ fn tick_runner(mut Studio s, int now) -> Studio {
                 if visible && !s.runner.ready {
                     s.runner.view = "live";
                     set_value("screens","live");
-                    focus("live");
+                    if s.editor.page=="preview" { focus("live"); }
                 }
                 if !visible && s.runner.ready { wait_for("Waiting for the app window",""); }
                 s.runner.ready = visible;
@@ -316,13 +415,8 @@ fn tick_runner(mut Studio s, int now) -> Studio {
 fn run_action(mut Studio s, text action, text data) -> result<Studio> {
     if action=="stop" { return ok(stop_all(s)); }
     if action=="web-blocked" { status("Preview links stay within the launched app.",true); }
-    if action=="web-loaded" && s.runner.view==data {
-        s.runner.ready = true;
-        status(s.runner.address);
-    }
-    if action=="reload" && s.runner.mode=="Web" && s.runner.address!="" {
-        s.runner.ready = false;
-        reload_web(s.runner.view);
+    if text.starts_with(action,"web-") || action=="reload" || action=="viewport" {
+        return browser_action(s,action,data);
     }
     if s.runner.phase=="running" && s.runner.view=="console" {
         if action=="stdin" || action=="send-line" {

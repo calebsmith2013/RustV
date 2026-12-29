@@ -9,7 +9,7 @@ use std url;
 json struct Point(int line, int character);
 json struct Span(Point start, Point end);
 json struct Replacement(Span range, text newText);
-struct Completion(text label, text detail, text insert, list<Replacement> imports);
+struct Completion(text label, text detail, text insert, list<Replacement> imports, int kind, text summary);
 struct Word(text prefix, int start, int end);
 struct Edit(text updated, int cursor);
 struct Location(text name, text file, Span span);
@@ -118,9 +118,31 @@ fn completion_items(json.Value response, Word word) -> result<list<Completion>> 
         if let some(extra) = json.get(record,"additionalTextEdits") {
             imports = json.from_value(extra)?;
         }
-        push(items,Completion(label,detail,insert,imports));
+        let kind=option_unwrap_or(jint(record,"/kind"),0);
+        let summary=option_unwrap_or(jtext(record,"/documentation"),"");
+        push(items,Completion(label,detail,insert,imports,kind,summary));
     }
     ok(items)
+}
+
+// A completion can arrive while the user keeps typing. Only the
+// identifier prefix may have grown. Edits elsewhere invalidate the menu
+// and any import positions returned with the original response.
+fn continued_word(text snapshot, int initial, text source, int offset) -> option<Word> {
+    if offset<initial { return none(); }
+    let some(old)=text.split_at_char(snapshot,initial) else { return none(); };
+    let some(now)=text.split_at_char(source,offset) else { return none(); };
+    if !text.starts_with(now.first,old.first) || now.second!=old.second { return none(); }
+    let ok(word)=current_word(source,offset) else { return none(); };
+    if word.start>initial { return none(); }
+    some(word)
+}
+
+fn member_dot(text source, int offset) -> bool {
+    if offset==0 || !text.starts_with(text.drop_chars(source,offset-1),".") { return false; }
+    let ok(owner)=current_word(source,offset-1) else { return false; };
+    for c in text.iter_codepoints(owner.prefix) { return c<48 || c>57; }
+    false
 }
 
 fn lsp_message(text method, text params, int id=0) -> text {
@@ -143,4 +165,56 @@ fn change_packet(text uri, int version, text contents) -> result<text> {
     let doc = "{\"uri\":"+json.encode_record(uri)?+",\"version\":"+int_text(version)+"}";
     let edits = "[{\"text\":"+json.encode_record(contents)?+"}]";
     ok(lsp_message("textDocument/didChange","{\"textDocument\":"+doc+",\"contentChanges\":"+edits+"}"))
+}
+
+// Workspace symbols may refer to SDK packages or files outside this
+// project. Retain only locations mapped back to the editor's file list.
+struct ProjectSymbol(text title, text detail, Location target);
+
+fn symbol_kind(int kind) -> text {
+    match kind {
+        2 { "module" }
+        6 { "method" }
+        8 { "field" }
+        10 { "enum" }
+        11 { "trait" }
+        12 { "fn" }
+        14 { "const" }
+        22 { "variant" }
+        23 { "struct" }
+        _ { "item" }
+    }
+}
+
+fn project_symbols(Project project, option<DesignSources> design, json.Value data) -> result<list<ProjectSymbol>> {
+    let mut items=list<ProjectSymbol>();
+    let mut members=map<text,text>();
+    for record in json.array(data)? {
+        let some(name)=jtext(record,"/name") else { continue; };
+        let some(uri)=jtext(record,"/location/uri") else { continue; };
+        let some(range)=json.pointer(record,"/location/range") else { continue; };
+        if is_none(map_get(members,uri)) {
+            map_set(members,uri,option_unwrap_or(editor_member(project,design,uri),""));
+        }
+        let file=option_unwrap_or(map_get(members,uri),"");
+        if file=="" || name=="" { continue; }
+        let span: Span=json.from_value(range)?;
+        let owner=option_unwrap_or(jtext(record,"/containerName"),"");
+        let kind=symbol_kind(option_unwrap_or(jint(record,"/kind"),0));
+        let title=if owner=="" { name } else { owner+"."+name };
+        let detail=kind+"   ·   "+file+f"   ·   L{span.start.line+1}";
+        push(items,ProjectSymbol(title,detail,Location(name,file,span)));
+    }
+    ok(items)
+}
+
+// The server's range spans only the identifier. Attach exactly one
+// labelled line and verify the name against the latest tab or disk text.
+fn symbol_line(ProjectSymbol item, text current) -> result<text> {
+    let location=item.target;
+    let (start,end)=offsets(current,location.span)?;
+    if text.take_chars(text.drop_chars(current,start),end-start)!=location.name {
+        return err("The symbol moved. Search for it again.");
+    }
+    ok(text_split(current,"\n")[location.span.start.line])
 }

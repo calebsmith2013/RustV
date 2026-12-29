@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Review lists only retain thumbnails for the current page. A click
+// always verifies and opens the original, full-resolution screenshot.
+use std bytes as buf;
+use std fs;
+use std raster;
+use std text;
+
+const NOTE_PAGE = 6;
+struct Miniature(int note, bytes png, option<(int,int)> pin, int original_size);
+struct GalleryPage(list<ReviewNote> notes, int index, int pages, int open, int total);
+
+fn note_page(Review review, text filter, int requested) -> GalleryPage {
+    let mut chosen = list<ReviewNote>();
+    let mut open = 0;
+    for note in review.notes {
+        if !note.resolved { open+=1; }
+        if filter=="all" || (filter=="done")==note.resolved { push(chosen,note); }
+    }
+    let count=list_len(chosen);
+    let pages=(count+NOTE_PAGE-1)/NOTE_PAGE;
+    let index=if pages==0 { 0 } else if requested>=pages { pages-1 } else { requested };
+    let mut page=list<ReviewNote>();
+    for i in index*NOTE_PAGE..count {
+        push(page,chosen[count-i-1]);
+        if list_len(page)==NOTE_PAGE { break; }
+    }
+    GalleryPage(page,index,pages,open,list_len(review.notes))
+}
+
+fn note_elapsed(int elapsed) -> text {
+    let minutes=elapsed/60000;
+    let seconds=elapsed/1000%60;
+    let pad=if seconds<10 { "0" } else { "" };
+    f"+{minutes}:{pad}{seconds}"
+}
+
+fn run_date(text stamp) -> text {
+    let parts=text_split(stamp,"T");
+    if list_len(parts)!=2 || text.char_count(parts[0])!=10 { return text.take_chars(stamp,32); }
+    let hour=text.take_chars(parts[1],5);
+    let zone=if text.ends_with(stamp,"Z") || text.ends_with(stamp,"+00:00") { " UTC" } else { "" };
+    parts[0]+"   "+hour+zone
+}
+
+fn miniature(path store, ReviewNote note) -> result<Miniature> {
+    render_miniature(read_screen(store,note)?,note)
+}
+
+fn render_miniature(bytes data, ReviewNote note) -> result<Miniature> {
+    let image=raster.decode_as(data,"png")?;
+    if image_width(image)!=note.width || image_height(image)!=note.height {
+        return err("Screenshot dimensions differ from the review record.");
+    }
+    let reduced=raster.thumbnail(image,216,144)?;
+    let point=if let some(pin)=note.pin {
+        some((pin.x*image_width(reduced)/note.width,pin.y*image_height(reduced)/note.height))
+    } else { none() };
+    ok(Miniature(note.id,raster.encode(reduced,"png")?,point,buf.len(data)))
+}
+
+// Search review metadata without opening or decoding any screenshots.
+// The displayed subset is bounded, but a narrower search visits older runs.
+struct NoteResults(list<ReviewNote> rows, int skipped, bool more);
+
+fn matching_note(ReviewNote note, list<text> words) -> bool {
+    let key=text.ascii_lower(note.file+" "+note.body+" "+note.captured);
+    for word in words {
+        if word=="" { continue; }
+        if let some(id)=text.strip_prefix(word,"#") {
+            if text.ascii_digits(id) {
+                if int_text(note.run)!=id { return false; }
+                continue;
+            }
+        }
+        if !text_contains(key,word) { return false; }
+    }
+    true
+}
+
+fn search_notes(path store, text query, bool unresolved) -> result<NoteResults> {
+    if !fs.entry_exists(store)? { return ok(NoteResults([],0,false)); }
+    let words=text_split(text.ascii_lower(text.trim(query))," ");
+    let mut ids=numbered(store,"run-")?;
+    list_reverse(ids);
+    let mut rows=list<ReviewNote>();
+    let mut failed=0;
+    for run in ids {
+        let ok(folder)=run_dir(store,run) else { failed+=1; continue; };
+        let ok(listing)=numbered(folder,"note-") else { failed+=1; continue; };
+        let mut numbers=listing;
+        list_reverse(numbers);
+        for id in numbers {
+            let ok(note)=read_note(folder,run,id) else { failed+=1; continue; };
+            if unresolved && note.resolved || !matching_note(note,words) { continue; }
+            if list_len(rows)==200 { return ok(NoteResults(rows,failed,true)); }
+            push(rows,note);
+        }
+    }
+    ok(NoteResults(rows,failed,false))
+}
+
+fn page_containing(Review review, int id) -> int {
+    let count=list_len(review.notes);
+    for i,n in review.notes { if n.id==id { return (count-1-i)/NOTE_PAGE; } }
+    0
+}

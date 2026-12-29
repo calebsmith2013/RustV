@@ -8,6 +8,7 @@ fn test_proposal_boundaries() -> result<unit> {
     let update = revision(original,json.encode_record(proposal)?)?;
     test.equal(update.updated,"// 🌌\nfn greet() {\n    print(\"Welcome\");\n}\n");
     test.equal(update.offset,8);
+    test.equal(update.replacements,[(8,13,"greet"),(29,31,"Welcome")]);
     test.expect(text_contains(update.comparisons[1],"Line 3"),"line preview");
     let greeting = selected_edits(original,update,[1])?;
     test.equal(greeting.updated,"// 🌌\nfn hello() {\n    print(\"Welcome\");\n}\n");
@@ -21,5 +22,18 @@ fn test_proposal_boundaries() -> result<unit> {
         test.expect(is_err(revision(original,json.encode_record(Proposal("",edits))?)),"bad proposal");
     }
     test.expect(is_err(revision(original,"no JSON here")),"free text");
+    ok(())
+}
+
+fn test_review_after_typing() -> result<unit> {
+    let src="a\nb\nc\n";
+    let patch=validate_edits(src,Proposal("case",[Change("a","A"),Change("c","C")]))?;
+    let changed="🌠\na\nb\nc\n";
+    test.equal(review_locations(changed,patch),[2,4]);
+    test.equal(selected_edits(changed,patch,[1])?.updated,"🌠\na\nb\nC\n");
+    test.equal(review_locations("a\nb\na\n",patch),[0,0]);
+    test.equal(review_locations("x\nc",patch),[0,2]);
+    test.expect(is_err(selected_edits("c\na",patch,[0,1])),"changed order");
+    test.expect(is_err(selected_edits("a\na\nc",patch,[0])),"ambiguous match");
     ok(())
 }

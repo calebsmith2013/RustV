@@ -44,3 +44,21 @@ fn test_streaming_activity() {
     test.equal(local.updates[0].body,"ok");
     test.equal(local.updates[1].kind,"failed");
 }
+
+fn test_public_steps() {
+    let mut shown=list<PublicStep>();
+    for item in [Signal("step","Connected"),Signal("step","Working"),Signal("tool","Running   ·   check"),
+        Signal("tool","Done   ·   check   ·   exit 0"),Signal("change","Modified   ·   main.rv"),
+        Signal("warning","A long diagnostic"),Signal("delta","A reply")] {
+        shown=latest_steps(shown,item,2500);
+    }
+    test.equal(list_len(shown),3);
+    test.equal(shown[0].label,"Working");
+    test.equal(shown[1].label,"Done   ·   check   ·   exit 0");
+    test.equal(shown[2].kind,"change");
+    test.equal(shown[2].elapsed,2500);
+    let running=latest_steps([],Signal("tool","Running   ·   rustv"),100);
+    let other=latest_steps(running,Signal("tool","Done   ·   rustv1"),200);
+    test.equal(list_len(other),2);
+    test.equal(list_len(latest_steps(running,Signal("tool","Failed   ·   rustv"),210)),1);
+}

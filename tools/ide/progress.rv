@@ -4,12 +4,33 @@
 use std text;
 
 struct Progress(int start, int last, int next, text stage, text pending, bool skipping,
-    bool failed, text usage, list<text> response, int bytes, bool writing, int reported, int delivered, int received);
+    bool failed, text usage, list<text> response, int bytes, bool writing, int reported, int delivered, int received, int events,
+    list<PublicStep> steps, int warnings, text last_warning);
 
-fn initial_progress() -> Progress { Progress(0,0,0,"","",false,false,"",[],0,false,0,0,0) }
+fn initial_progress() -> Progress { Progress(0,0,0,"","",false,false,"",[],0,false,0,0,0,0,[],0,"") }
 
 fn progress_line(text style, text message, int elapsed) {
-    append_styled("answer",clock_face(elapsed)+"    "+message+"\n",style);
+    append_styled("events-log",clock_face(elapsed)+"    ","event");
+    append_styled("events-log",message+"\n",style);
+    if style=="problem" || style=="change" { append_styled("answer",message+"\n",style); }
+}
+
+fn warning_badge(Progress flow) {
+    show("provider-warnings",flow.warnings>0);
+    tip("provider-warnings",f"Provider warnings   ·   {flow.warnings}   ·   Show latest in Activity\n"+brief(flow.last_warning,270));
+}
+
+fn show_warning(Progress flow) {
+    let log=value("events-log");
+    if flow.last_warning!="" {
+        if let some(at)=text.rfind(log,flow.last_warning+"\n") {
+            let start=text.char_count(log[0..at]);
+            select_range("events-log",start,start+text.char_count(flow.last_warning));
+            focus("events-log");
+            return;
+        }
+    }
+    follow_output("events-log");
 }
 
 fn start_progress(int now, text provider) -> Progress {
@@ -19,7 +40,9 @@ fn start_progress(int now, text provider) -> Progress {
     set_value("agent-status",provider+"   0:00");
     set_value("agent-elapsed","0:00");
     progress_line("event",stage,0);
-    Progress(now,now,0,stage,"",false,false,"",[],0,false,0,now,0)
+    append_styled("answer",stage+"…\n","event");
+    set_value("events-tab","Activity  1");
+    Progress(now,now,0,stage,"",false,false,"",[],0,false,0,now,0,1,[],0,"")
 }
 
 fn display_message(text body) {
@@ -30,7 +53,8 @@ fn display_message(text body) {
 // event or a trimmed transcript must never remove earlier messages.
 fn end_stream(text body) {
     let current = value("answer");
-    if body!="" && text.ends_with(current,body) && text.byte_len(body)<=131072 {
+    let (_,_,selected)=selected_lines("answer");
+    if body!="" && text.ends_with(current,body) && text.byte_len(body)<=131072 && selected==0 && !unread_output("answer") {
         let last = text.char_count(current);
         replace_range("answer",last-text.char_count(body),last,"");
         display_message(body);
@@ -45,6 +69,11 @@ fn report(mut Progress flow, Signal update, int now, bool edit) -> Progress {
     if kind!="delta" || !flow.writing { flow.next = 0; }
     if kind=="usage" { flow.usage = message; return flow; }
     if kind=="delta" {
+        if !flow.writing {
+            progress_line("event",if edit { "Receiving edit" } else { "Receiving reply" },now-flow.start);
+            flow.events+=1;
+            set_value("events-tab",f"Activity  {flow.events}");
+        }
         if flow.bytes+text.byte_len(message)>1048576 {
             if !flow.failed { append_styled("answer","\nReply exceeds 1 MiB.\n","problem"); }
             flow.failed = true;
@@ -60,7 +89,10 @@ fn report(mut Progress flow, Signal update, int now, bool edit) -> Progress {
         if !edit { append_output("answer",message); }
         return flow;
     }
+    flow.events+=1;
+    set_value("events-tab",f"Activity  {flow.events}");
     if kind=="message" || kind=="snapshot" {
+        progress_line("event",if edit { "Checking edit" } else { "Message received" },now-flow.start);
         let previous = text_join(flow.response,"");
         let same = text.trim(previous)==text.trim(message);
         if flow.writing && !edit { end_stream(previous); }
@@ -79,10 +111,20 @@ fn report(mut Progress flow, Signal update, int now, bool edit) -> Progress {
     flow.writing = false;
     let warning = kind=="warning" || kind=="failed";
     if kind=="failed" { flow.failed = true; }
-    let style = if warning { "problem" } else if kind=="tool" || kind=="change" { kind } else { "event" };
-    flow.stage = brief(message);
+    let style=if kind=="failed" { "problem" } else if warning { "notice" }
+        else if kind=="tool" || kind=="change" { kind } else { "event" };
     if warning { log_line(message); }
-    progress_line(style,brief(message,if warning { 420 } else { 165 }),now-flow.start);
+    if kind=="warning" {
+        flow.warnings+=1;
+        flow.last_warning=brief(message,420);
+        warning_badge(flow);
+    } else { flow.stage=brief(message); }
+    let elapsed=now-flow.start;
+    progress_line(style,brief(message,if warning { 420 } else { 165 }),elapsed);
+    if !warning {
+        flow.steps=latest_steps(flow.steps,update,elapsed);
+        recent_activity(flow.steps);
+    }
     flow
 }
 
@@ -107,6 +149,7 @@ fn receive(mut Conversation chat, text data, int now, bool end) -> Conversation 
 
 fn refresh_changes(mut Studio s) -> Studio {
     let old = s.editor.project;
+    let earlier=s.chat.disk;
     show("inspect-edit",false);
     match source_files(old.root) {
         ok(current) {
@@ -115,7 +158,7 @@ fn refresh_changes(mut Studio s) -> Studio {
             if count==0 { append_styled("answer","No tracked source changes found.\n","event"); }
             for i,item in s.chat.disk {
                 if i>=12 { append_styled("answer",f"… and {count-12} more\n","change"); break; }
-                append_styled("answer",item.operation+"   ·   "+item.name+"\n","change");
+                if !list_contains(earlier,item) { append_styled("answer",item.operation+"   ·   "+item.name+"\n","change"); }
             }
             if count>0 {
                 set_value("inspect-edit",f"Review disk changes   ·   {count}");
@@ -128,17 +171,28 @@ fn refresh_changes(mut Studio s) -> Studio {
         }
         err(why) { append_styled("answer","Could not check disk changes. "+why+"\n","problem"); }
     }
+    change_panel(s);
+    if s.search.query.term!="" { s.search=queue_search(s.search,10); }
+    if is_some(s.server.design) { s=restart_service(s); }
     if s.chat.monitor.visible && s.editor.drawer=="info" { s = inspect_live(s); }
     s.chat.monitor = no_monitor();
     s.chat.shared = [];
     s
 }
 
-fn finish_chat(mut Studio s, text code, int now) -> Studio {
+fn finish_chat(Studio s, text code, int now) -> Studio {
+    let next=finish_response(s,code,now);
+    mark_source_links(next.editor.project,"answer");
+    mark_source_links(next.editor.project,"events-log");
+    next
+}
+
+fn finish_response(mut Studio s, text code, int now) -> Studio {
     let cancelled = code=="cancel";
     if !cancelled { s.chat = receive(s.chat,"",now,true); }
     s.chat.job = 0;
     chat_busy(false);
+    if is_some(s.book.draft) { note_ready(false); }
     render_references(s);
     let chat = s.chat;
     let flow = chat.flow;
@@ -148,6 +202,8 @@ fn finish_chat(mut Studio s, text code, int now) -> Studio {
     let elapsed = clock_face(now-flow.start);
     let stage = if cancelled { "Stopped" } else if failed { "Request failed" } else { "Complete" };
     let detail = if flow.usage!="" { stage+"   ·   "+flow.usage } else { stage };
+    progress_line("event",detail,now-flow.start);
+    set_value("events-tab",f"Activity  {flow.events+1}");
     set_value("agent-stage",detail);
     tip("agent-stage",detail);
     set_value("agent-elapsed",elapsed);
@@ -165,7 +221,7 @@ fn finish_chat(mut Studio s, text code, int now) -> Studio {
     }
     if failed {
         let why = if code!="0" { chat.provider+" exited with "+code+". Check Output for details." }
-            else if flow.failed { "Request failed. Check the messages above." }
+            else if flow.failed { "Request failed. Check Activity for details." }
             else { "No answer received. Check the provider, model and sign-in." };
         append_styled("answer",why+"\n\n","problem");
         return s;
@@ -176,11 +232,12 @@ fn finish_chat(mut Studio s, text code, int now) -> Studio {
             ok(change) {
                 answer = change.summary;
                 s.chat.changes = [change];
+                change_panel(s);
                 set_value("inspect-edit","Review edit   ·   "+short_name(chat.shared[0].name,20));
                 show("inspect-edit",true);
                 append_styled("answer","\n"+change.summary+"\n","change");
                 if chat.approval=="Auto apply" {
-                    match apply_revision(s,false) {
+                    match automatic_edit(s) {
                         ok(updated) { s = updated; }
                         err(why) { chat_problem(why); }
                     }
@@ -199,6 +256,7 @@ fn finish_chat(mut Studio s, text code, int now) -> Studio {
     if list_len(history)>=3 { let _ = list_remove(history,0); }
     push(history,Exchange(chat.provider,chat.model,chat.question[0],answer));
     s.chat.history = history;
+    render_references(s);
     append_styled("answer",elapsed+"    "+detail+"\n\n","event");
     s
 }
@@ -215,7 +273,7 @@ fn chat_events(mut Studio s, int now) -> Studio {
             if count<6 {
                 s.chat.flow = report(s.chat.flow,Signal("warning",text.trim(data)),now,s.chat.mode=="Edit");
                 s.chat.flow.reported+=1;
-                if count==5 { append_styled("answer","Further diagnostics appear in Output.\n","event"); }
+                if count==5 { append_styled("events-log","Further diagnostics appear in Output.\n","event"); }
             } else { append_output("logs",data); }
         }
     }
@@ -223,11 +281,45 @@ fn chat_events(mut Studio s, int now) -> Studio {
     if now>=flow.next {
         let elapsed = clock_face(now-flow.start);
         let stage = activity_stage(flow.stage,now,flow.last,flow.delivered,flow.received);
-        set_value("agent-stage",stage);
+        // Chat already shows the full operation in its recent activity list.
+        let recent=list_len(flow.steps);
+        let duplicate=recent>0 && value("dialogue")=="chat-page" && stage==brief(flow.steps[recent-1].label);
+        let label=if duplicate { s.chat.provider+"   ·   Active" } else { stage };
+        set_value("agent-stage",label);
+        class("progress","quiet-agent",text.starts_with(stage,"No update"));
         tip("agent-stage",flow.stage);
         set_value("agent-status",s.chat.provider+"   "+elapsed);
         set_value("agent-elapsed",elapsed);
         s.chat.flow.next = now+500;
     }
     s
+}
+
+fn recent_activity(list<PublicStep> steps) {
+    let count=list_len(steps);
+    let mut lines=list<text>();
+    for i in 0..3 {
+        let id="event-line:"+int_text(i);
+        show(id,i<count);
+        if i>=count { continue; }
+        let step=steps[i];
+        let check=text.starts_with(step.label,"Done") || step.label=="Tool finished";
+        let error=text.starts_with(step.label,"Failed") || step.label=="Tool failed";
+        let changed=step.kind=="change";
+        let face=if changed { "document-edit" } else if error { "dialog-error" }
+            else if check { "object-select" } else if step.kind=="tool" { "utilities-terminal" }
+            else { "pan-end" };
+        icon(id+"-icon",face+"-symbolic");
+        class(id+"-icon","accent",check);
+        class(id+"-icon","error",error);
+        class(id+"-icon","warm-text",changed);
+        class(id+"-what","muted",i+1<count);
+        class(id+"-what","error",error);
+        let when=clock_face(step.elapsed);
+        set_value(id+"-when",when);
+        set_value(id+"-what",step.label);
+        push(lines,when+"   "+step.label);
+    }
+    tip("recent-activity",text_join(lines,"\n")+"\nOpen Activity for the full list");
+    show("recent-activity",count>0);
 }

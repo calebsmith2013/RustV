@@ -33,7 +33,18 @@ account or test mode in the shipped executable is required.
 - Keep GTK calls on the main thread. Signal handlers enqueue actions.
   `linux/jobs.rv` moves subprocess pipes off the UI thread. The editor
   uses Unicode character offsets, LSP uses UTF-16, and packet length is
-  in bytes. `protocol.rv` is the conversion boundary.
+  in bytes. `protocol.rv` is the conversion boundary. `refactor.rv` preflights
+  the entire workspace edit and opens any missing tabs before applying
+  spans. Recheck all affected buffers and disk versions at Apply. The
+  designer uses a separate temporary package for analysis because its
+  sources are compiled independently from the generated app.
+- `external.rv` samples the active file stamp. `reconcile.rv` and
+  `merge_review.rv` work in line ranges of the last saved version. Reload
+  and merge preserve undo. Save is a separate checked write. Do not
+  recycle choices if the base, interval or either replacement changed.
+- `preferences.rv` stores view options and a bounded recent list outside
+  the project. Merge only the changed setting under the state lock.
+  Search workers use unsaved buffers and recheck a hit before using it.
 - `runner.rv` runs the actual compiler output. Desktop previews use
   authenticated Xvfb and forward input to the app. Web previews load
   an explicit loopback origin from a complete stdout line. A preview
@@ -42,7 +53,10 @@ account or test mode in the shipped executable is required.
   `reviews.rv` publishes the note record and its PNG together. Run and
   note numbers are local to the project and run respectively. Rebuild
   `review.md` from the records. Never use a path supplied in a note to
-  open an image. Keep comparison pins out of the PNG.
+  open an image. Keep comparison pins out of the PNG. `gallery.rv` and
+  `archive.rv` limit thumbnail work to the visible page and search note
+  metadata without decoding every PNG. A web capture must use the web
+  widget itself so a phone-width capture never includes side gutters.
 - `chat.rv` and `context.rv` hold approval scopes and conversation in
   memory. A project cannot grant itself permission. `models.rv` keeps
   model names and effort separate and queries Ollama's model list
@@ -55,8 +69,18 @@ account or test mode in the shipped executable is required.
   subsets before applying a single undoable edit. Agent mode can write to
   disk. `changes.rv` watches the snapshot’s parent folders and refreshes
   Inspector. Keep the line alignment and final before/after list bounded.
-  Recheck the current file
-  before offering restoration. Preserve dirty tabs and concurrent edits.
+  Recheck the current file before restoring it into an unsaved buffer.
+- `approval.rv` reviews an immutable request. Use the Unicode offsets
+  recorded during construction for jumps. Never infer section boundaries
+  from user text. Recheck the prompt and attachments at launch even
+  after successful thumbnail verification. `threads.rv` keeps six chats
+  per open project and always clears the grant on a switch. Move output
+  views with their buffers so GTK selection and layout marks stay valid.
+- A sheet is a transient GTK window. Keep polling jobs, frames and
+  diagnostics while it is open. `shortcuts.rv` supplies the main bindings
+  and searchable keyboard guide. `linux/follow.rv` follows the final GTK
+  scroll range until manual scroll or selection. Avoid setting unchanged
+  button labels on every tick because GTK recreates the child widget.
 
 Live account compatibility depends on provider versions. Verify new
 flags against the provider CLI and add synthetic responses to

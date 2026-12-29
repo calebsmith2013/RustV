@@ -13,6 +13,11 @@ unsafe extern "C" {
     fn webkit_web_view_new_with_context(context: Obj) -> Obj;
     fn webkit_web_view_load_uri(view: Obj, uri: Str);
     fn webkit_web_view_reload(view: Obj);
+    fn webkit_web_view_get_uri(view: Obj) -> Str;
+    fn webkit_web_view_can_go_back(view: Obj) -> i32;
+    fn webkit_web_view_can_go_forward(view: Obj) -> i32;
+    fn webkit_web_view_go_back(view: Obj);
+    fn webkit_web_view_go_forward(view: Obj);
     fn webkit_navigation_policy_decision_get_navigation_action(decision: Obj) -> Obj;
     fn webkit_navigation_action_get_request(action: Obj) -> Obj;
     fn webkit_uri_request_get_uri(request: Obj) -> Str;
@@ -38,7 +43,45 @@ unsafe extern "C" fn navigation(Obj _view, Obj decision, i32 kind, Obj data) -> 
 }
 
 unsafe extern "C" fn loaded(Obj _view, i32 stage, Obj data) {
+    if stage==0 { send("web-loading",unsafe { event_id(data) }); }
     if stage==3 { send("web-loaded",unsafe { event_id(data) }); }
+}
+
+// WebKit queues key events across processes. A snapshot requested on
+// the same tick as a burst of typing can overtake the last keystrokes.
+// Observe native redraws without looking at the key values or page DOM.
+#[derive(Default)]
+struct WebFrame {
+    option<Instant> typed,
+    option<Instant> painted,
+}
+
+thread_local! {
+    static FRAME: RefCell<WebFrame> = RefCell::default();
+}
+
+unsafe extern "C" fn input(Obj _view, Obj _event, Obj _data) -> i32 {
+    FRAME.with_borrow_mut(|frame| frame.typed=Some(Instant::now()));
+    0
+}
+
+unsafe extern "C" fn painted(Obj _view, Obj _cr, Obj _data) -> i32 {
+    FRAME.with_borrow_mut(|frame| frame.painted=Some(Instant::now()));
+    0
+}
+
+fn finish_typing() {
+    let Some(last)=FRAME.with_borrow_mut(|frame| frame.typed.take()) else { return; };
+    if last.elapsed()>=Duration::from_millis(180) { return; }
+    // Wait for the paint after input, with two quiet frames for the IPC
+    // queue. Animated pages and keys that do not paint have a hard limit.
+    while last.elapsed()<Duration::from_millis(420) {
+        if last.elapsed()>=Duration::from_millis(52) && FRAME.with_borrow(|frame|
+            frame.painted.is_some_and(|at| at>=last && at.elapsed()>=Duration::from_millis(40))) {
+            break;
+        }
+        unsafe { g_main_context_iteration(NIL,1); }
+    }
 }
 
 pub unsafe fn web_view(&str id, &str address) -> Obj {
@@ -47,6 +90,9 @@ pub unsafe fn web_view(&str id, &str address) -> Obj {
         let context = webkit_web_context_new_ephemeral();
         let view = webkit_web_view_new_with_context(context);
         g_object_unref(context);
+        FRAME.with_borrow_mut(|frame| *frame=WebFrame::default());
+        connect(view,c"key-press-event",input as *const (),id);
+        connect(view,c"draw",painted as *const (),id);
         connect(view,c"decide-policy",navigation as *const (),&origin);
         connect(view,c"load-changed",loaded as *const (),id);
         webkit_web_view_load_uri(view,c(address).as_ptr());
@@ -54,10 +100,37 @@ pub unsafe fn web_view(&str id, &str address) -> Obj {
     }
 }
 
-pub async fn rv_reload_web(text id) {
-    if let Some(n) = lookup(&id).filter(|n|n.kind=="web") {
-        unsafe { webkit_web_view_reload(n.widget); }
+pub async fn rv_navigate_web(text id, text action) {
+    if let Some(n)=lookup(&id).filter(|n|n.kind=="web") {
+        unsafe {
+            match action.as_str() {
+                "web-back" => webkit_web_view_go_back(n.widget),
+                "web-forward" => webkit_web_view_go_forward(n.widget),
+                "reload" => webkit_web_view_reload(n.widget),
+                _ => {}
+            }
+        }
     }
+}
+
+pub async fn rv_web_status(text id) -> (text,bool,bool) {
+    let Some(n)=lookup(&id).filter(|n|n.kind=="web") else { return (String::new(),false,false); };
+    unsafe {
+        (string(webkit_web_view_get_uri(n.widget)),webkit_web_view_can_go_back(n.widget)!=0,
+            webkit_web_view_can_go_forward(n.widget)!=0)
+    }
+}
+
+pub async fn rv_web_margins(text id, int spare) {
+    let Some(frame)=lookup(&id).filter(|n|n.kind=="column") else { return; };
+    // WebKit can report the previous allocation as its natural width.
+    // Distribute extra space on a separate frame to constrain it exactly.
+    unsafe {
+        gtk_widget_set_margin_start(frame.widget,(spare/2) as i32);
+        gtk_widget_set_margin_end(frame.widget,(spare-spare/2) as i32);
+    }
+    // A responsive layout may paint asynchronously, just like text input.
+    FRAME.with_borrow_mut(|frame|frame.typed=Some(Instant::now()));
 }
 
 // WebKit completes on the main context. Give a late callback its own
@@ -73,6 +146,7 @@ unsafe extern "C" fn ready(Obj view, Obj reply, Obj data) {
 }
 
 pub fn snapshot(Obj view) -> result<Arc<[u8]>,text> {
+    finish_typing();
     let slot = Rc::new(Slot::default());
     unsafe {
         webkit_web_view_get_snapshot(view,0,1,NIL,ready,Rc::into_raw(slot.clone()).cast_mut().cast());
@@ -81,6 +155,6 @@ pub fn snapshot(Obj view) -> result<Arc<[u8]>,text> {
     loop {
         if let some(result) = slot.take() { return result?.png(); }
         if Instant::now()>=deadline { return err("Timed out capturing the web app. Try again.".into()); }
-        if unsafe { g_main_context_iteration(NIL,0) }==0 { std::thread::sleep(Duration::from_millis(2)); }
+        unsafe { g_main_context_iteration(NIL,1); }
     }
 }

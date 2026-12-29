@@ -57,12 +57,33 @@ fn live_diff(Project p, list<SharedFile> originals, text name) -> option<DiskCha
     none()
 }
 
-fn inspect_live(mut Studio s) -> Studio {
-    let mut out = "Source changes during this run   ·   unsaved editor buffers are preserved\n\n";
+fn changed_sources(Studio s) -> text {
+    let mut out = "";
     for item in s.chat.disk {
         text_append(out,item.operation+"   ·   "+item.name+"\n"+change_preview(item)+"\n");
         if text.byte_len(out)>262144 { text_append(out,"…\n"); break; }
     }
+    out
+}
+
+fn change_panel(Studio s) {
+    if list_len(s.chat.changes)>0 && list_len(s.chat.shared)==1 {
+        let edit=s.chat.changes[0];
+        set_value("edits-tab",f"Changes  {list_len(edit.edits)}");
+        set_value("change-summary","Proposed   ·   "+short_name(s.chat.shared[0].name,26));
+        set_diff("change-body",text_join(edit.comparisons,"\n\n"));
+    } else {
+        let count=list_len(s.chat.disk);
+        set_value("edits-tab",if count==0 { "Changes" } else { f"Changes  {count}" });
+        set_value("change-summary",if s.chat.job!=0 { "Live   ·   Changes on disk" } else { "On disk during this request" });
+        set_diff("change-body",if count!=0 { changed_sources(s) }
+            else if s.chat.job!=0 { "Watching project files…" } else { "No tracked changes." });
+    }
+    show("edits-tab",true);
+}
+
+fn inspect_live(mut Studio s) -> Studio {
+    let out="Source changes during this run   ·   unsaved editor buffers are preserved\n\n"+changed_sources(s);
     set_diff("info",out);
     s.editor = open_drawer(s.editor,"info");
     s.chat.monitor.visible = true;
@@ -105,6 +126,7 @@ fn monitor_changes(mut Studio s, int now) -> Studio {
     s.chat.monitor.names = queue;
     s.chat.disk = edits;
     if changed {
+        change_panel(s);
         let count = list_len(edits);
         set_value("inspect-edit",f"Live changes   ·   {count}");
         show("inspect-edit",count!=0);

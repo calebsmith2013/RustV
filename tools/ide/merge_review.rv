@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A merge is an in-memory preview. Validate both snapshots at the last
+// click, since an editor or agent can update the project under this sheet.
+use std text;
+
+struct MergeReview(Document base, Document disk, text draft, bool dirty, bool merging,
+    MergePlan plan, list<text> choices, int index, text page);
+
+fn merge_controls() {
+    column("merge-sheet","merge-panel",0,"studio");
+    column("merge-panel","merge-header",7,"request-header");
+    row("merge-header","merge-byline",8);
+    glyph("merge-byline","merge-icon","document-open-recent","warm-text");
+    label("merge-byline","merge-title","","title",true);
+    button("merge-byline","merge-switch","","outline compact");
+    label("merge-header","merge-help","","muted",true);
+    column("merge-panel","merge-content",9,"request-content",true);
+    row("merge-content","merge-tabs",4);
+    for (action,title) in [("choose","Conflicts"),("diff","Diff"),("result","Result"),("original","Original"),("editor","Editor"),("disk","Disk")] {
+        button("merge-tabs","merge-show-"+action,title,"section");
+    }
+    label("merge-tabs","merge-state","","caption",true);
+    sheet_find("merge-sheet","merge-byline","merge-content");
+    widget("merge-content","merge-pages","stack","","",true);
+    widget("merge-pages","merge-text","output","","terminal",true);
+    column("merge-pages","merge-compare",9);
+    row("merge-compare","merge-nav",6);
+    button("merge-nav","merge-back","","icon quiet","go-previous","Previous conflict");
+    label("merge-nav","merge-index","","panel-title");
+    button("merge-nav","merge-next","","icon quiet","go-next","Next conflict");
+    label("merge-nav","merge-line","","caption",true);
+    row("merge-compare","merge-sides",10,"equal",true);
+    for (side,label) in [("editor","Use editor"),("disk","Use disk")] {
+        let id="merge-"+side;
+        column("merge-sides",id+"-area",7,"merge-side",true);
+        row(id+"-area",id+"-top",5);
+        button(id+"-top",id,label,"outline compact");
+        widget(id+"-top",id+"-status","label","","caption",true);
+        widget(id+"-area",id+"-body","output","","terminal",true);
+    }
+    row("merge-panel","merge-actions",7,"request-actions");
+    label("merge-actions","merge-hint","","caption",true);
+    button("merge-actions","merge-refresh","Recheck","outline","view-refresh","Compare the latest versions again");
+    show("merge-refresh",false);
+    button("merge-actions","merge-close","Cancel","outline","","Leave both versions alone   Esc");
+    button("merge-actions","merge-reload","Use disk","outline");
+    button("merge-actions","merge-continue","Review result","primary","go-next");
+    button("merge-actions","merge-apply","Apply merge","primary","object-select");
+    tip("merge-editor","Choose the editor text   Ctrl+1");
+    tip("merge-disk","Choose the disk text   Ctrl+2");
+    tip("merge-back","Previous conflict   Alt+Left");
+    tip("merge-next","Next conflict   Alt+Right");
+    tip("merge-continue","Continue review   Ctrl+Enter");
+    sheet_keys("merge-sheet",[("<Control>1","merge-editor"),("<Control>2","merge-disk"),
+        ("<Alt>Left","merge-back"),("<Alt>Right","merge-next"),("<Control>Return","merge-continue")]);
+}
+
+fn merge_hint(text message, bool problem=false) {
+    set_value("merge-hint",message);
+    tip("merge-hint",message);
+    class("merge-hint","error",problem);
+}
+
+// Show the same original context on both sides. Prefixes survive
+// plain-text copy and distinguish a double blank from a deletion.
+fn merge_excerpt(list<text> base, MergeBlock block, list<text> side) -> text {
+    let mut out="";
+    let start=if block.start<2 { 0 } else { block.start-2 };
+    for i in start..block.start { text_append(out,"  "+text.take_chars(base[i],1024)+"\n"); }
+    for i in block.start..block.end {
+        if text.byte_len(out)+text.byte_len(base[i])>131072 { return out+"… open Original to see all lines\n"; }
+        text_append(out,"− "+base[i]+"\n");
+    }
+    for line in side {
+        if text.byte_len(out)+text.byte_len(line)>262144 { return out+"… open the full version to see all lines\n"; }
+        text_append(out,"+ "+line+"\n");
+    }
+    for i in block.end..block.end+2 {
+        if i>=list_len(base) { break; }
+        text_append(out,"  "+text.take_chars(base[i],1024)+"\n");
+    }
+    out
+}
+
+fn merge_side(text id, list<text> base, MergeBlock block, list<text> lines, bool chosen, bool refresh) {
+    let count=list_len(lines);
+    let description=if count==0 { "Deletion" } else if count==1 { "1 line" } else { f"{count} lines" };
+    class(id+"-area","included",chosen);
+    class(id,"active",chosen);
+    icon(id,if chosen { "object-select-symbolic" } else { "" });
+    set_value(id+"-status",if chosen { "Selected" } else { description });
+    if refresh { set_diff(id+"-body",merge_excerpt(base,block,lines)); }
+}
+
+fn merge_pair(MergeReview review, bool refresh) {
+    let index=review.index;
+    let count=list_len(review.choices);
+    let block=review.plan.blocks[review.plan.conflicts[index]];
+    let selected=review.choices[index];
+    set_value("merge-index",f"Conflict {index+1} of {count}");
+    let position=if block.end==0 { "Insertion at start" }
+        else if block.end==block.start { f"Insertion after line {block.start}" }
+        else if block.end==block.start+1 { f"Original line {block.end}" }
+        else { f"Original lines {block.start+1}–{block.end}" };
+    set_value("merge-line",position);
+    enable("merge-back",index>0);
+    enable("merge-next",index+1<count);
+    merge_side("merge-editor",review.plan.base,block,block.local,selected=="editor",refresh);
+    merge_side("merge-disk",review.plan.base,block,block.disk,selected=="disk",refresh);
+}
+
+fn merge_tabs(MergeReview review, bool refresh=true) {
+    let name=review.base.name;
+    let merging=review.merging;
+    let count=list_len(review.choices);
+    let choosing=review.page=="choose";
+    let remaining=list_len([for item in review.choices if item=="" { item }]);
+    let title=if merging { "Merge   ·   "+name } else { "Compare   ·   "+name };
+    set_value("merge-title",title);
+    tip("merge-title",title);
+    show("merge-switch",review.dirty);
+    show("sheet-search",!choosing);
+    if choosing && visible("log-find:sheet") { close_sheet_find("merge-text",false); }
+    set_value("merge-switch",if merging { "Compare versions" } else { "Merge changes" });
+    let description=if choosing { "Choose one version per conflict. Separate changes from both sides are included." }
+        else if merging { "Review the combined changes. Applying updates the tab, then Ctrl+S saves." }
+        else if review.dirty { "Both versions changed. Choose a whole version or merge the changes." }
+        else { "This file changed outside Studio. You can undo a reload with Ctrl+Z." };
+    set_value("merge-help",description);
+    tip("merge-help",description);
+    show("merge-show-choose",merging && count>0);
+    show("merge-show-result",merging);
+    show("merge-show-original",review.dirty);
+    enable("merge-show-diff",!merging || remaining==0);
+    enable("merge-show-result",remaining==0);
+    for action in ["choose","diff","result","original","editor","disk"] {
+        class("merge-show-"+action,"active",review.page==action);
+    }
+    set_value("merge-state",if !merging || count==0 { "" } else { f"{count-remaining} of {count} chosen" });
+    class("merge-state","accent",remaining==0);
+    let can_apply=!merging || remaining==0 && (review.page=="diff" || review.page=="result");
+    show("merge-reload",review.dirty && !merging);
+    set_value("merge-apply",if merging { "Apply merge" } else if review.dirty { "Keep editor" } else { "Reload" });
+    show("merge-apply",can_apply);
+    show("merge-continue",!can_apply);
+    set_value("merge-continue",if remaining==0 { "Review result" } else if choosing { "Next unresolved" } else { "Choose changes" });
+    enable("merge-continue",!choosing || remaining==0 || remaining>1 || review.choices[review.index]!="");
+    set_value("merge-pages",if choosing { "merge-compare" } else { "merge-text" });
+    if merging && remaining>0 { merge_hint(if remaining==1 { "1 conflict left" } else { f"{remaining} conflicts left" }); }
+    else if !can_apply { merge_hint("Open Result or Diff to review before applying."); }
+    else { merge_hint("Updates your tab only. Ctrl+S saves."); }
+    if choosing { merge_pair(review,refresh); return; }
+    if review.page=="original" { set_value("merge-text",editor_text(review.base)); return; }
+    let disk=editor_text(review.disk);
+    if review.page=="disk" || review.page=="editor" {
+        set_value("merge-text",if review.page=="disk" { disk } else { review.draft });
+        return;
+    }
+    let mut before=if review.dirty { disk } else { review.draft };
+    let mut after=if review.dirty { review.draft } else { disk };
+    let mut label=if review.dirty { "Changes from disk (−) to editor (+)" } else { "Changes from editor (−) to disk (+)" };
+    if merging {
+        match merge_result(review.plan,review.choices) {
+            ok(merged) { before=review.draft; after=merged; label="Changes from editor (−) to merged result (+)"; }
+            err(why) {
+                enable("merge-apply",false);
+                merge_hint(why,true);
+                set_value("merge-text",why);
+                return;
+            }
+        }
+    }
+    if review.page=="result" { set_value("merge-text",after); return; }
+    let preview=change_preview(DiskChange(name,"Compare",before,after));
+    if preview=="" { set_value("merge-text","No text differences from your editor."); }
+    else { set_diff("merge-text",label+"\n\n"+preview); }
+}
+
+fn merge_page(MergeReview review) -> text {
+    if review.merging && list_len(review.choices)>0 { "choose" } else { "diff" }
+}
+
+fn compare_disk(mut Studio s, bool merge, option<MergeReview> earlier=none()) -> result<Studio> {
+    if reviewing(s) { return ok(s); }
+    let w=s.editor;
+    let name=w.file;
+    let some(i)=document_index(w,name) else { return ok(s); };
+    let disk=read_document(w.project.root,name)?;
+    let base=w.docs[i];
+    if base.original==disk.original { s.editor=clear_notice(w); return ok(s); }
+    let saved=editor_text(disk);
+    let local=value("doc:"+name);
+    let original=editor_text(base);
+    if local==saved { s.editor=use_disk_version(w,disk,local)?; return ok(s); }
+    let dirty=local!=original;
+    let plan=if dirty { prepare_merge(original,local,saved) } else { MergePlan([],[],[]) };
+    let mut state=MergeReview(base,disk,local,dirty,merge && dirty,plan,[for _ in plan.conflicts { "" }],0,"");
+    if let some(previous)=earlier {
+        if previous.base.name==name && previous.base.original==base.original {
+            state.choices=kept_choices(previous.plan,previous.choices,plan);
+            for pos,choice in state.choices { if choice=="" { state.index=pos; break; } }
+        }
+    }
+    state.page=merge_page(state);
+    if state.merging && !list_contains(state.choices,"") { state.page="diff"; }
+    sheet("merge-sheet","File changes   ·   "+name,980,640,"merge-close");
+    merge_controls();
+    merge_tabs(state);
+    focus(if state.page=="choose" { "merge-editor" } else { "merge-close" });
+    present_sheet("merge-sheet");
+    s.merge=some(state);
+    ok(s)
+}
+
+fn close_merge(mut Studio s) -> Studio {
+    if is_some(s.merge) {
+        remove_widget("merge-sheet");
+        s.merge=none();
+        if s.editor.file!="" { focus("doc:"+s.editor.file); }
+    }
+    s
+}
+
+fn finish_merge(Workspace w, MergeReview review, bool reload) -> result<Workspace> {
+    let name=review.base.name;
+    let i=option_ok_or(document_index(w,name),"The tab has closed.")?;
+    if name!=w.file || w.docs[i].original!=review.base.original || value("doc:"+name)!=review.draft {
+        return err("The editor changed. Compare the latest versions.");
+    }
+    let mut chosen=if reload || !review.dirty { editor_text(review.disk) } else { review.draft };
+    if review.merging {
+        if !list_contains(["result","diff"],review.page) { return err("Review the combined result first."); }
+        chosen=merge_result(review.plan,review.choices)?;
+    }
+    use_disk_version(w,review.disk,chosen)
+}
+
+fn merge_action(mut Studio s, text action) -> Studio {
+    let some(previous)=s.merge else { return s; };
+    if action=="merge-close" { return close_merge(s); }
+    let mut review=previous;
+    if action=="merge-refresh" {
+        s=close_merge(s);
+        match compare_disk(s,review.merging,some(review)) {
+            ok(next) { return next; }
+            err(why) { status(why,true); return s; }
+        }
+    }
+    if action=="merge-apply" || action=="merge-reload" {
+        match finish_merge(s.editor,review,action=="merge-reload") {
+            ok(editor) {
+                s.editor=editor;
+                return close_merge(s);
+            }
+            err(why) {
+                merge_hint(why,true);
+                show("merge-refresh",true);
+                enable("merge-content",false);
+                enable("merge-switch",false);
+                enable("merge-apply",false);
+                enable("merge-continue",false);
+                enable("merge-reload",false);
+                return s;
+            }
+        }
+    }
+    if action=="merge-switch" && review.dirty {
+        review.merging=!review.merging;
+        review.page=merge_page(review);
+    }
+    let count=list_len(review.choices);
+    if let some(page)=text.strip_prefix(action,"merge-show-") {
+        if page=="choose" && (!review.merging || count==0) { return s; }
+        if page=="result" && !review.merging { return s; }
+        if review.merging && (page=="diff" || page=="result") && list_contains(review.choices,"") { return s; }
+        review.page=page;
+    }
+    if action=="merge-continue" && review.merging {
+        review.page="result";
+        for n in 1..count+1 {
+            let i=(review.index+n)%count;
+            if review.choices[i]=="" {
+                review.index=i;
+                review.page="choose";
+                break;
+            }
+        }
+    }
+    if review.page=="choose" && count>0 {
+        if action=="merge-next" && review.index+1<count { review.index+=1; }
+        if action=="merge-back" && review.index>0 { review.index-=1; }
+        if action=="merge-editor" { review.choices[review.index]="editor"; }
+        if action=="merge-disk" { review.choices[review.index]="disk"; }
+    }
+    merge_tabs(review,review.page!=previous.page || review.index!=previous.index);
+    s.merge=some(review);
+    s
+}

@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text;
+
+struct Finder(bool active, bool replace, SearchQuery query);
+
+fn empty_finder() -> Finder { Finder(false,false,SearchQuery("",false,false)) }
+
+fn find_controls() {
+    column("code","search-bar",4,"findbar");
+    row("search-bar","find-line",2);
+    button("find-line","toggle-replace","","icon small-icon quiet","pan-end","Find and replace   Ctrl+H");
+    widget("find-line","find","search","Find","",true);
+    button("find-line","find-case","Aa","option compact","","Match case");
+    button("find-line","find-word","ab","option compact word","","Match whole words");
+    label("find-line","find-count","","caption");
+    button("find-line","match-previous","","icon small-icon quiet","go-up","Previous match   Shift+F3");
+    button("find-line","match-next","","icon small-icon quiet","go-down","Next match   F3");
+    button("find-line","hide-find","","icon small-icon quiet","window-close","Close find   Esc");
+    row("search-bar","replace-line",4);
+    widget("replace-line","replacement","entry","Replace with","",true);
+    button("replace-line","replace","Replace","compact outline","","Replace selected match   Enter");
+    button("replace-line","replace-all","All","compact outline","","Replace all in this tab   ·   Undo with Ctrl+Z");
+    show("replace-line",false);
+    show("search-bar",false);
+}
+
+fn display_find_count(Workspace w) {
+    if !w.find.active || !shows_code(w) || w.file=="" { return; }
+    let (position,count,busy) = match_counts("doc:"+w.file);
+    let empty = w.find.query.term=="";
+    let label = if empty { "" } else if busy { "…" } else if count==0 { "0" }
+        else if position==0 { int_text(count) } else { f"{position}/{count}" };
+    set_value("find-count",label);
+    class("find-count","error",!empty && !busy && count==0);
+    for name in ["match-next","match-previous","replace","replace-all"] {
+        enable(name,!empty && (busy || count!=0));
+    }
+}
+
+fn sync_finder(Workspace w) {
+    if w.file=="" || !w.find.active { return; }
+    let query=w.find.query;
+    mark_matches("doc:"+w.file,query.term,query.exact,query.word);
+    display_find_count(w);
+}
+
+fn stepping(Workspace w, bool previous, bool include) {
+    if w.find.query.term=="" { return; }
+    let step=find_step("doc:"+w.file,previous,include);
+    if step==0 { status("No matches in "+w.file); }
+    else if step==2 && !include { status(if previous { "Continued from the end" } else { "Continued from the start" }); }
+    else { status(w.file); }
+    display_find_count(w);
+}
+
+fn finder_action(mut Workspace w, text action) -> Workspace {
+    let id = "doc:"+w.file;
+    if action=="hide-find" {
+        w.find.active=false;
+        show("search-bar",false);
+        mark_matches("","",false,false);
+        focus(id);
+        return w;
+    }
+    if action=="filter:find" && (!w.find.active || value("find")==w.find.query.term) { return w; }
+    let open = action=="find-open" || action=="replace-open";
+    let first = !w.find.active;
+    if open || first {
+        if open {
+            let (part,_,_) = selection(id);
+            if part!="" && !text_contains(part,"\n") && text.byte_len(part)<=1024 { set_value("find",part); }
+        }
+        w.find.active=true;
+        show("search-bar",true);
+    }
+    if open || first || action=="toggle-replace" {
+        w.find.replace = if action=="toggle-replace" { !w.find.replace } else { action=="replace-open" };
+        show("replace-line",w.find.replace);
+        icon("toggle-replace",if w.find.replace { "pan-down-symbolic" } else { "pan-end-symbolic" });
+    }
+    if action=="find-case" { w.find.query.exact = !w.find.query.exact; }
+    if action=="find-word" { w.find.query.word = !w.find.query.word; }
+    if open || first || action=="filter:find" || action=="find-case" || action=="find-word" {
+        w.find.query.term=value("find");
+        class("find-case","active",w.find.query.exact);
+        class("find-word","active",w.find.query.word);
+        sync_finder(w);
+        if open || !first { stepping(w,false,true); }
+        if open || w.find.query.term=="" { focus("find"); }
+    }
+    if action=="toggle-replace" { focus(if w.find.replace { "replacement" } else { "find" }); }
+    if list_contains(["find","match-next","match-previous"],action) { stepping(w,action=="match-previous",false); }
+    if action=="replace" || action=="replacement" || action=="replace-all" {
+        let all = action=="replace-all";
+        let count=replace_matches(id,value("replacement"),all);
+        if !all { stepping(w,false,false); }
+        else { focus(id); }
+        if count!=0 {
+            let unit=if count==1 { "match" } else { "matches" };
+            status(f"Replaced {count} {unit}   ·   Ctrl+Z to undo");
+        }
+        display_find_count(w);
+    }
+    w
+}

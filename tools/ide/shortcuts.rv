@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the guide and the keys dispatched to Studio in the same order.
+// A blank command documents input handled by a focused control.
+use std text;
+
+struct Binding(text group, text keys, text command, text title);
+
+fn bindings() -> list<Binding> {
+    [
+        Binding("Studio","Ctrl+Shift+P","commands","Command palette"),
+        Binding("Studio","F1","help","Keyboard shortcuts"),
+        Binding("Studio","Ctrl+,","preferences","View settings"),
+        Binding("Studio","Ctrl+\\","toggle-explorer","Toggle Explorer"),
+        Binding("Studio","Ctrl+J","dock-toggle","Toggle side panel"),
+        Binding("Studio","Ctrl+grave","show-drawer","Toggle Output"),
+        Binding("Studio","Ctrl+1","edit-mode","Show code"),
+        Binding("Studio","Ctrl+2","run-mode","Show preview"),
+        Binding("Studio","Ctrl+Alt+2","split-mode","Split code and preview"),
+        Binding("Studio","Alt+Z","toggle-wrap","Toggle word wrap"),
+        Binding("Studio","Ctrl+plus","font-up","Zoom in on code or a screenshot"),
+        Binding("Studio","Ctrl+-","font-down","Zoom out"),
+        Binding("Studio","Ctrl+0","font-default","Reset text size or fit screenshot"),
+        Binding("Studio","Esc","escape","Dismiss current action"),
+        Binding("Studio","Ctrl+Q","close-window","Close Studio"),
+        Binding("Files","Ctrl+P","switch-file","Go to file"),
+        Binding("Files","Ctrl+O","open","Open project"),
+        Binding("Files","Ctrl+Shift+N","new","New project"),
+        Binding("Files","Ctrl+N","add-file","New file"),
+        Binding("Files","Ctrl+S","save","Save file"),
+        Binding("Files","Ctrl+Shift+S","save-all","Save all"),
+        Binding("Files","Ctrl+R","reload-file","Reload from disk"),
+        Binding("Files","Ctrl+Tab","next-tab","Next tab"),
+        Binding("Files","Ctrl+Shift+Tab","previous-tab","Previous tab"),
+        Binding("Files","Ctrl+W","close-file","Close tab"),
+        Binding("Search and navigation","Ctrl+Shift+F","project-search","Search project files"),
+        Binding("Search and navigation","Ctrl+F","find-open","Find in the editor, chat or output"),
+        Binding("Search and navigation","Ctrl+H","replace-open","Find and replace in file"),
+        Binding("Search and navigation","F3","match-next","Next match"),
+        Binding("Search and navigation","Shift+F3","match-previous","Previous match"),
+        Binding("Search and navigation","Ctrl+G","line","Go to line"),
+        Binding("Search and navigation","Ctrl+Shift+L","pick-link","Referenced files in chat, activity or output"),
+        Binding("Search and navigation","Ctrl+T","project-symbol","Go to symbol in project"),
+        Binding("Search and navigation","Ctrl+Shift+O","outline","Outline symbols in file"),
+        Binding("Search and navigation","Alt+Left","nav-back","Go back"),
+        Binding("Search and navigation","Alt+Right","nav-forward","Go forward"),
+        Binding("Editor","Ctrl+Space","complete","Show completions"),
+        Binding("Editor","Tab","","Accept a completion"),
+        Binding("Editor","Ctrl+Shift+Space","signature","Signature help"),
+        Binding("Editor","Ctrl+K","hover","Inspect symbol"),
+        Binding("Editor","F12","definition","Go to definition"),
+        Binding("Editor","Shift+F12","references","Find references"),
+        Binding("Editor","F2","rename","Rename symbol"),
+        Binding("Editor","Ctrl+.","quick-fix","Quick fix"),
+        Binding("Editor","Ctrl+Shift+I","format","Format file"),
+        Binding("Editor","Ctrl+/","comment","Toggle line comment"),
+        Binding("Editor","Ctrl+Shift+D","duplicate","Duplicate lines"),
+        Binding("Editor","Alt+Up","move-up","Move lines up"),
+        Binding("Editor","Alt+Down","move-down","Move lines down"),
+        Binding("Run and review","Ctrl+Shift+B","check","Check project"),
+        Binding("Run and review","Ctrl+Shift+T","test","Test project"),
+        Binding("Run and review","Ctrl+B","build","Build project"),
+        Binding("Run and review","F5","run","Run project"),
+        Binding("Run and review","Shift+F5","stop","Stop project"),
+        Binding("Run and review","Ctrl+Alt+R","edit-args","Edit program arguments"),
+        Binding("Run and review","Ctrl+Shift+M","viewport","Set web preview width"),
+        Binding("Run and review","F8","take-note","Capture screenshot and write a review note"),
+        Binding("Run and review","Ctrl+Shift+R","archive-search","Search notes across runs"),
+        Binding("Run and review","Ctrl+Enter","submit","Save a review note"),
+        Binding("Assistant","Ctrl+3","focus-chat","Focus chat"),
+        Binding("Assistant","Ctrl+Alt+N","new-chat","New chat"),
+        Binding("Assistant","Ctrl+Alt+H","threads-open","Switch project chats"),
+        Binding("Assistant","Ctrl+Shift+A","add-context","Add context and references"),
+        Binding("Assistant","@","","Add context while writing a message"),
+        Binding("Assistant","Ctrl+Space","","Select multiple references in a picker"),
+        Binding("Assistant","Ctrl+L","quick-source","Attach selection or file"),
+        Binding("Assistant","Ctrl+I","quick-edit","Edit current file with AI"),
+        Binding("Assistant","Ctrl+Enter","","Send a message")
+    ]
+}
+
+fn keycap(text part) -> text {
+    if part=="plus" { return "+"; }
+    if part=="grave" { return "`"; }
+    part
+}
+
+fn accelerator(text chord) -> text {
+    let mut result="";
+    for part in text_split(chord,"+") {
+        if part=="Ctrl" { result+="<Control>"; }
+        else if part=="Alt" || part=="Shift" { result+="<"+part+">"; }
+        else if part=="Enter" { result+="Return"; }
+        else if part=="Esc" { result+="Escape"; }
+        else if part=="." { result+="period"; }
+        else if part=="," { result+="comma"; }
+        else if part=="\\" { result+="backslash"; }
+        else if part=="/" { result+="slash"; }
+        else if part=="-" { result+="minus"; }
+        else if part=="Space" || text.char_count(part)==1 { result+=text.ascii_lower(part); }
+        else { result+=part; }
+    }
+    result
+}
+
+fn shortcuts() {
+    for item in bindings() {
+        if item.command!="" { shortcut(accelerator(item.keys),item.command); }
+    }
+    shortcut("<Control>equal","font-up");
+    shortcut("<Control><Shift>plus","font-up");
+}
+
+fn shortcut_match(Binding item, text query) -> bool {
+    let chord=text_join([for key in text_split(item.keys,"+") { keycap(key) }],"+");
+    let target=text.ascii_lower(item.title+" "+item.group+" "+item.keys+" "+chord+" "+accelerator(item.keys));
+    for word in text_split(text.ascii_lower(text.trim(query))," ") {
+        if word!="" && !text_contains(target,word) { return false; }
+    }
+    true
+}
+
+fn filter_keys(bool create=false) {
+    let query=value("keys-filter");
+    let mut count=0;
+    let mut group="";
+    let mut first="";
+    for i,item in bindings() {
+        let section="keys-section:"+item.group;
+        if group!=item.group {
+            group=item.group;
+            if create { label("keys-list",section,group,"key-section"); }
+            show(section,false);
+        }
+        let id="key-row:"+int_text(i);
+        if create {
+            row("keys-list",id,5,"key-row");
+            label(id,id+"-title",item.title,"",true);
+            tip(id,item.title);
+            for j,key in text_split(item.keys,"+") {
+                label(id,id+"-"+int_text(j),keycap(key),"keycap");
+            }
+        }
+        let visible=query=="" || shortcut_match(item,query);
+        show(id,visible);
+        if !visible { continue; }
+        if first=="" { first=section; }
+        show(section,true);
+        count+=1;
+    }
+    if first!="" { reveal_item("keys-scroll",first); }
+    set_value("keys-count",if count==1 { "1 shortcut" } else { f"{count} shortcuts" });
+    show("keys-empty",count==0);
+}
+
+fn open_keys(mut Studio s) -> Studio {
+    if reviewing(s) { return s; }
+    sheet("keys-sheet","Keyboard shortcuts",620,690,"keys-close");
+    column("keys-sheet","keys-panel",0,"studio");
+    column("keys-panel","keys-head",10,"request-header");
+    row("keys-head","keys-titles",9);
+    glyph("keys-titles","keys-icon","input-keyboard","accent");
+    label("keys-titles","keys-title","Keyboard shortcuts","title",true);
+    label("keys-titles","keys-count","","caption");
+    widget("keys-head","keys-filter","search","Search actions or keys, e.g. rename or Ctrl+Alt","",false);
+    widget("keys-panel","keys-scroll","scroll","","",true);
+    column("keys-scroll","keys-list",0,"key-list");
+    label("keys-list","keys-empty","No shortcuts found. Try a key or a shorter term.","muted");
+    row("keys-panel","keys-foot",8,"request-actions");
+    label("keys-foot","keys-hint","Shortcuts depend on the focused pane.","caption",true);
+    button("keys-foot","keys-commands","Commands","outline","system-run","Open command palette   Ctrl+Shift+P");
+    button("keys-foot","keys-close","Close","primary","","Close shortcuts   Esc");
+    s.keys=true;
+    filter_keys(true);
+    focus("keys-filter");
+    present_sheet("keys-sheet");
+    s
+}
+
+fn close_keys(mut Studio s) -> Studio {
+    if s.keys { remove_widget("keys-sheet"); s.keys=false; }
+    s
+}

@@ -1,0 +1,235 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std task;
+use std text;
+use std time;
+
+struct Searches(SearchQuery query, int due, option<task.Group<SearchResult>> job,
+    SearchResult result, int limit, int serial, bool jump);
+
+fn empty_search() -> Searches {
+    Searches(SearchQuery("",false,false),0,none(),SearchResult([],0,0,false),36,0,false)
+}
+
+fn search_panel() {
+    column("explorer-pages","search",0);
+    row("search","search-field",2,"filter-bar");
+    widget("search-field","search-query","search","Find in project","",true);
+    tip("search-query","Literal text   ·   Enter opens the first match");
+    button("search-field","clear-search","","icon small-icon quiet","edit-clear","Clear search");
+    row("search","search-options",4,"search-options");
+    button("search-options","search-case","Aa","compact option","","Match case   ·   Default ignores ASCII case");
+    button("search-options","search-word","Word","compact option","","Match whole words, including underscores");
+    label("search-options","search-gap","","",true);
+    widget("search-options","search-busy","spinner","","accent",false);
+    button("search-options","search-again","","icon small-icon quiet","view-refresh","Search again");
+    widget("search","search-summary","paragraph","Search project files and open tabs.","caption search-summary",false);
+    widget("search","search-scroll","scroll","","",true);
+    column("search-scroll","search-list",0);
+    column("search-list","matches",1,"list");
+    show("search-busy",false);
+    show("clear-search",false);
+}
+
+fn render_search(Searches state) {
+    remove_widget("matches");
+    column("search-list","matches",1,"list");
+    let hits = state.result.hits;
+    let mut name = "";
+    for index,hit in hits {
+        if index>=state.limit { break; }
+        if name!=hit.file {
+            name=hit.file;
+            let id = f"hit-group:{index}";
+            row("matches",id,5,"search-file");
+            glyph(id,id+"#icon",glyph_for(name),language(name));
+            label(id,id+"#title",basename(name),"file-name",true);
+            tip(id,name);
+            if parent_folder(name)!="" {
+                row("matches",id+"#folder",0,"search-path");
+                label(id+"#folder",id+"#path",parent_folder(name),"caption",true);
+            }
+        }
+        let group = f"found:{index}";
+        let id = f"hit:{state.serial}:{index}";
+        let detail = f"{name}   ·   {hit.row+1}:{hit.column+1}\n"+hit_line(hit);
+        row("matches",group,0);
+        action_row(group,id,"item match",detail+"\nDrag to Assistant to attach",true,0);
+        drag_item(id);
+        let row_id = id+"#line";
+        label(row_id,id+"#row",int_text(hit.row+1),"row-index");
+        let before=short_name(hit.before,if text.char_count(hit.matched)>8 { 2 } else { 6 });
+        label(row_id,id+"#snippet",before+hit.matched+hit.after,"",true);
+        highlight_label(id+"#snippet",text.byte_len(before),text.byte_len(before)+text.byte_len(hit.matched));
+        button(group,f"cite:{state.serial}:{index}","","icon small-icon quiet attach","list-add",
+            f"Attach {name} line {hit.row+1} to the Assistant");
+    }
+    if list_len(hits)>state.limit {
+        button("matches","more-hits",f"Show more   ·   {list_len(hits)-state.limit} left","compact quiet");
+    }
+}
+
+fn cancel_search(mut Searches state) -> Searches {
+    if let some(job) = state.job { task.cancel_group(job); }
+    state.job=none();
+    state.due=0;
+    state.jump=false;
+    show("search-busy",false);
+    state
+}
+
+fn clear_search(Searches previous) -> Searches {
+    let old = cancel_search(previous);
+    let mut fresh = empty_search();
+    fresh.serial = old.serial+1;
+    class("search-case","active",false);
+    class("search-word","active",false);
+    set_value("search-summary","Search project files and open tabs.");
+    show("clear-search",false);
+    render_search(fresh);
+    fresh
+}
+
+fn queue_search(mut Searches state, int delay) -> Searches {
+    state=cancel_search(state);
+    state.serial+=1;
+    state.query.term=value("search-query");
+    state.limit=36;
+    state.result=SearchResult([],0,0,false);
+    let empty = state.query.term=="";
+    class("search-case","active",state.query.exact);
+    class("search-word","active",state.query.word);
+    show("clear-search",!empty);
+    render_search(state);
+    if empty { set_value("search-summary","Search project files and open tabs."); }
+    else if text.byte_len(state.query.term)>1024 { set_value("search-summary","Search for up to 1 KiB of text."); }
+    else {
+        state.due=time.monotonic_ms()+delay;
+        set_value("search-summary","Searching…");
+        show("search-busy",true);
+    }
+    state
+}
+
+fn open_search_hit(mut Studio s, int index, bool cite) -> result<Studio> {
+    if index>=list_len(s.search.result.hits) { return ok(s); }
+    let hit = s.search.result.hits[index];
+    if cite && s.chat.job!=0 { return err("Finish or stop the active request before attaching a line."); }
+    let w = s.editor;
+    let contents = if is_some(document_index(w,hit.file)) { value("doc:"+hit.file) }
+        else { editor_text(read_document(w.project.root,hit.file)?) };
+    if !valid_hit(hit,contents) {
+        s.search=queue_search(s.search,0);
+        status("The source changed. Refreshing results…");
+        return ok(s);
+    }
+    if cite {
+        for i,line in text.iter_split(contents,"\n") {
+            if i==hit.row {
+                let name = hit.file+f" L{i+1}";
+                s.chat=add_reference(s.chat,Reference("selection",name,line))?;
+                s.editor=open_side(w,"assistant");
+                render_references(s);
+                focus("request");
+                status("Attached "+name);
+                break;
+            }
+        }
+        return ok(s);
+    }
+    let from = active_place(w);
+    s.editor=open_document(w,hit.file)?;
+    if hit.file==w.file {
+        s.editor.nav.back=remember_place(w.nav.back,from);
+        s.editor.nav.forward=[];
+        navigation_state(s.editor);
+    }
+    let id = "doc:"+hit.file;
+    if !valid_hit(hit,value(id)) {
+        s.search=queue_search(s.search,0);
+        status("The source changed. Refreshing results…");
+        return ok(s);
+    }
+    select_range(id,hit.offset,hit.offset+hit.length);
+    render_references(s);
+    status(hit.file+f"   ·   {hit.row+1}:{hit.column+1}");
+    ok(s)
+}
+
+fn search_action(mut Studio s, text action) -> result<Studio> {
+    if action=="project-search" || action=="rail-search" {
+        if s.editor.project.target=="" { return ok(s); }
+        let mut term = value("search-query");
+        if action=="project-search" && shows_code(s.editor) {
+            let (part,_,_) = selection("doc:"+s.editor.file);
+            if part!="" && !text_contains(part,"\n") && text.byte_len(part)<=1024 { term=part; }
+        }
+        if term!=value("search-query") { set_value("search-query",term); }
+        s.editor=layout_action(s.editor,action);
+        if show_explorer(s.editor) && term!="" { s.search=queue_search(s.search,1); }
+        return ok(s);
+    }
+    if action=="more-hits" {
+        s.search.limit+=40;
+        render_search(s.search);
+        return ok(s);
+    }
+    if text.starts_with(action,"hit:") || text.starts_with(action,"cite:") {
+        let parts = text_split(action,":");
+        if list_len(parts)==3 && parts[1]==int_text(s.search.serial) {
+            return open_search_hit(s,parse_int(parts[2])?,parts[0]=="cite");
+        }
+        return ok(s);
+    }
+    if action=="search-query" {
+        if s.search.due!=0 || is_some(s.search.job) {
+            s.search.jump=true;
+            if s.search.due!=0 { s.search.due=time.monotonic_ms(); }
+            return ok(s);
+        }
+        return open_search_hit(s,0,false);
+    }
+    if action=="clear-search" { set_value("search-query",""); focus("search-query"); }
+    if action=="search-case" { s.search.query.exact = !s.search.query.exact; }
+    if action=="search-word" { s.search.query.word = !s.search.query.word; }
+    if action=="filter:search-query" && value("search-query")==s.search.query.term { return ok(s); }
+    s.search=queue_search(s.search,if action=="filter:search-query" { 190 } else { 1 });
+    ok(s)
+}
+
+fn search_events(mut Studio s, int now) -> Studio {
+    if s.search.due!=0 && now>=s.search.due {
+        let mut buffers = map<text,text>();
+        for doc in s.editor.docs {
+            let id = "doc:"+doc.name;
+            let source = if modified(id) { value(id) } else { editor_text(doc) };
+            map_set(buffers,doc.name,source);
+        }
+        let group: task.Group<SearchResult> = task.group();
+        let input = SearchInput(s.editor.project,s.search.query,buffers);
+        task.submit(group,input,|work| search_project(work));
+        s.search.job=some(group);
+        s.search.due=0;
+    }
+    let some(job) = s.search.job else { return s; };
+    let pending = task.next_timeout(job,0);
+    if let ok(item) = pending { if is_none(item) { return s; } }
+    let jump = s.search.jump && focused()=="search-query";
+    s.search=cancel_search(s.search);
+    match pending {
+        ok(item) {
+            let some(found) = item else { return s; };
+            let some(result) = found else { return s; };
+            s.search.result=result;
+            set_value("search-summary",search_summary(result));
+            render_search(s.search);
+            if jump && is_none(s.book.draft) {
+                match open_search_hit(s,0,false) {
+                    ok(next) { return next; }
+                    err(why) { status(why,true); }
+                }
+            }
+        }
+        err(why) { set_value("search-summary",why); }
+    }
+    s
+}

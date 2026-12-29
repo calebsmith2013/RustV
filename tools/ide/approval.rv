@@ -1,0 +1,292 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The reviewed request lives only until this sheet closes. The grant in
+// Conversation has a separate lifetime and intentionally tracks file names.
+use std fs;
+use std task;
+use std text;
+
+struct VerifiedImage(Miniature tile, bytes png);
+struct Approval(list<text> key, bool preview, path store, list<ReviewNote> images,
+    int shown, int total, option<task.Group<result<VerifiedImage>>> worker, bool failed,
+    list<Passage> sections, list<bytes> originals, int zoom, text current);
+
+fn verified_image(path store, ReviewNote note) -> result<VerifiedImage> {
+    let data=read_screen(store,note)?;
+    ok(VerifiedImage(render_miniature(data,note)?,data))
+}
+
+fn permission_summary(text provider, text mode, text policy) -> text {
+    let mut line=if mode=="Agent" {
+        if provider=="Codex" { "Can write files and run commands in the workspace." }
+        else { "Can read and write files directly on disk." }
+    } else if mode=="Edit" {
+        if policy=="Auto apply" { "Matching changes go into the tab automatically. Save separately." }
+        else { "Review suggested changes before applying them to the tab." }
+    } else if provider=="Custom" { "Requests a read-only answer. The custom program runs with your permissions." }
+    else { "Requests an answer without edits." };
+    if mode=="Agent" { text_append(line," Stop leaves completed changes in place."); }
+    if policy=="Auto review" { text_append(line," Codex reviews tool approvals."); }
+    line
+}
+
+fn remember_approval(text mode) {
+    let remember=value("remember-request")=="1";
+    let action=if mode=="Agent" { if remember { "Approve & run" } else { "Run once" } }
+        else if remember { "Approve & send" } else { "Send once" };
+    set_value("approve-request",action);
+    class("remember-request","accent",remember);
+    let line=if remember {
+        "Matching requests skip preview, including updated file contents. New references, notes or models need approval."
+    } else { "Ask again next time. Remembering only skips the preview for matching requests." };
+    set_value("scope-hint",line);
+    class("scope-hint","warm-text",remember);
+}
+
+fn attached_item(text id, text name, text kind, text detail) {
+    let jump="share-jump:"+id;
+    action_row("shared-items",jump,"item shared-item",name+"   ·   "+detail+"   ·   Show in request");
+    glyph(jump+"#line",jump+"-kind",kind,"muted");
+    label(jump+"#line",jump+"-name",name,"small",true);
+    glyph(jump+"#line",jump+"-arrow","go-jump","muted");
+}
+
+fn attached_card(ReviewNote note, int index, bool images) {
+    let id="attached:"+int_text(index);
+    column("shared-items",id,5,"review-card");
+    let jump=f"share-jump:note-{index}";
+    action_row(id,jump,"item note-jump","Show this note in the request");
+    label(jump+"#line",id+"-number",f"Run #{note.run}   ·   Note {note.id}","accent small",true);
+    glyph(jump+"#line",id+"-jump","go-jump","muted");
+    if images {
+        let photo=f"share-image:{index}";
+        widget(id,photo,"action","","review-image",false);
+        enable(photo,false);
+        tip(photo,"Open the verified screenshot   ·   Scroll to zoom");
+        widget(photo,"attach-image:"+int_text(index),"thumbnail","","canvas",false);
+        size("attach-image:"+int_text(index),208i32,126i32);
+        let pin=if let some(point)=note.pin { f"   ·   Pin {point.x}, {point.y}" } else { "" };
+        label(id,id+"-size",f"{note.width} × {note.height}"+pin,"caption",true);
+    }
+    widget(id,id+"-body","paragraph",brief(note.body,128),"small",false);
+    tip(id,note_location(note)+"\n"+note.body);
+}
+
+fn review_request(mut Studio s, bool preview, list<text> key, text provider, text title, text details,
+                  text mode, text policy, text program, text file, list<Reference> refs, bool history,
+                  list<Review> review, bool images, path store, list<Passage> sections) -> Studio {
+    let mut photos=list<ReviewNote>();
+    let context=file!="" || list_len(refs)>0 || history || list_len(review)>0;
+    let name=if let some(file_name)=fs.file_name(path(program)) { fs.display(file_name) } else { program };
+    let destination=if provider=="Ollama" {
+        "Ollama   ·   127.0.0.1:11434   ·   Cloud models can forward requests to their service."
+    } else { s.editor.project.title+"   ·   "+name+"   ·   "+fs.display(s.editor.project.root) };
+    let titlebar=if preview { "Outgoing context" } else { "Send to "+provider+"?" };
+    sheet("request-sheet",titlebar,if context { 942 } else { 710 },686,"cancel-request");
+    column("request-sheet","request-panel",0,"studio");
+    column("request-panel","request-header",7,"request-header");
+    row("request-header","request-byline",9);
+    glyph("request-byline","request-icon",if mode=="Agent" { "changes-allow" } else { "mail-send" },"accent");
+    label("request-byline","request-title",title,"title",true);
+    tip("request-title",title);
+    label("request-byline","request-policy",policy,if policy=="Preview first" { "kbd-hint" } else { "kbd-hint warm-text" });
+    widget("request-header","request-host","label",destination,"caption",false);
+    tip("request-host",if provider=="Ollama" { destination } else { program+"\n"+fs.display(s.editor.project.root) });
+    widget("request-header","request-rights","paragraph",permission_summary(provider,mode,policy),
+        if mode=="Agent" || policy!="Preview first" { "warm-text" } else { "muted" },false);
+    row("request-panel","request-content",13,"request-content",true);
+    widget("request-content","request-pages","stack","","",true);
+    column("request-pages","request-left",8,"",true);
+    row("request-left","request-text-title",8);
+    label("request-text-title","request-caption","REQUEST TEXT","eyebrow",true);
+    label("request-text-title","request-size",int_text(text.byte_len(details))+" bytes","caption");
+    sheet_find("request-sheet","request-byline","request-left");
+    widget("request-left","request-body","output","","terminal",true);
+    set_value("request-body",details);
+    if images { request_viewer(); }
+    set_value("request-pages","request-left");
+    if context {
+        column("request-content","request-right",8);
+        label("request-right","request-includes","INCLUDED","eyebrow");
+        widget("request-right","shared-scroll","scroll","","",true);
+        size("shared-scroll",246i32,-1i32);
+        column("shared-scroll","shared-items",7);
+        attached_item("message","Message","mail-message-new","Your request");
+        if file!="" { attached_item("editor","Edit   ·   "+file,"document-edit","Current buffer"); }
+        for i,item in refs { attached_item("reference-"+int_text(i),item.name,"mail-attachment",item.kind); }
+        if history { attached_item("history","Recent chat","user-available","Up to three exchanges"); }
+        let mut count=0;
+        for run in review {
+            for note in run.notes {
+                if count<24 { attached_card(note,count,images); }
+                if images { push(photos,note); }
+                count+=1;
+            }
+        }
+        if count>24 { label("shared-items","extra-notes",f"{count-24} more in request text","caption",true); }
+    }
+    if provider!="Ollama" {
+        let notice=if provider=="Custom" { "The custom program runs with your permissions and can access files and services." }
+            else { "The installed tool can access project files and may send data to its service." };
+        widget("request-panel","request-disclosure","label",notice,"caption request-disclosure",false);
+        tip("request-disclosure",notice);
+    }
+    if !preview {
+        column("request-panel","remember-area",4,"remember-area");
+        widget("remember-area","remember-request","check","Remember approval in this chat","",false);
+        tip("remember-request","Only for this scope. Switching chats or choosing Reset clears approval.");
+        set_value("remember-request",if policy=="Preview first" { "0" } else { "1" });
+        widget("remember-area","scope-hint","paragraph","","caption",false);
+    }
+    row("request-panel","request-actions",9,"request-actions");
+    widget("request-actions","request-busy","spinner","","",false);
+    let summary=if list_len(review)>0 { attachment_summary(review,images) } else { "No screenshots attached" };
+    label("request-actions","request-progress",summary,"caption",true);
+    button("request-actions","cancel-request",if preview { "Close preview" } else { "Cancel" },"outline","","Close without sending   Esc");
+    button("request-actions","approve-request","",if mode=="Agent" { "warm" } else { "primary" },"mail-send");
+    if !preview { remember_approval(mode); }
+    show("approve-request",!preview);
+    enable("approve-request",!preview && list_len(photos)==0);
+    show("request-busy",images);
+    s.pending=some(Approval(key,preview,store,photos,0,0,none(),false,sections,[],0,""));
+    focus("cancel-request");
+    present_sheet("request-sheet");
+    s
+}
+
+// Decode one image at a time to keep peak memory bounded and the project
+// responsive. Index by position because two runs can both have Note 1.
+fn next_attachment(mut Approval a) -> result<Approval> {
+    if let some(job)=a.worker {
+        let some(reply)=task.next_timeout(job,0)? else { return ok(a); };
+        let some(response)=reply else { return err("Screenshot preview stopped."); };
+        let checked=response?;
+        let small=checked.tile;
+        a.total+=small.original_size;
+        if a.total>16777216 { return err(IMAGE_BUDGET); }
+        picture("attach-image:"+int_text(a.shown),small.png,small.pin)?;
+        enable("share-image:"+int_text(a.shown),true);
+        push(a.originals,checked.png);
+        a.shown+=1;
+        a.worker=none();
+    }
+    let count=list_len(a.images);
+    if a.shown==count {
+        show("request-busy",false);
+        let kind=if count==1 { "screenshot" } else { "screenshots" };
+        let size=(a.total+1023)/1024;
+        set_value("request-progress",f"{count} {kind} verified   ·   {size} KiB");
+        class("request-progress","accent",true);
+        enable("approve-request",!a.preview);
+    } else {
+        set_value("request-progress",f"Checking screenshot {a.shown+1} of {count}…");
+        let job: task.Group<result<VerifiedImage>> = task.group();
+        task.submit(job,(a.store,a.images[a.shown]),|work| verified_image(work.0,work.1));
+        a.worker=some(job);
+    }
+    ok(a)
+}
+
+fn approval_events(mut Studio s) -> Studio {
+    let some(state)=s.pending else { return s; };
+    let mut a=state;
+    if a.failed || a.shown==list_len(a.images) { return s; }
+    match next_attachment(a) {
+        ok(next) { s.pending=some(next); }
+        err(why) {
+            show("request-busy",false);
+            set_value("request-progress",why);
+            tip("request-progress",why);
+            class("request-progress","error",true);
+            a.failed=true;
+            s.pending=some(a);
+        }
+    }
+    s
+}
+
+fn dismiss_request(mut Studio s) -> Studio {
+    let some(a)=s.pending else { return s; };
+    if let some(worker)=a.worker { task.cancel_group(worker); }
+    s.pending=none();
+    remove_widget("request-sheet");
+    focus("request");
+    s
+}
+
+fn confirm_request(mut Studio s) -> Studio {
+    let some(a)=s.pending else { return s; };
+    if a.preview || a.failed || a.shown!=list_len(a.images) { return s; }
+    let remember=value("remember-request")=="1";
+    s=dismiss_request(s);
+    match ask(s,false,a.key,remember) {
+        ok(next) { next }
+        err(why) {
+            chat_problem(why);
+            log_line(why);
+            s
+        }
+    }
+}
+
+fn request_viewer() {
+    column("request-pages","request-viewer",6,"",true);
+    row("request-viewer","request-controls",6);
+    button("request-controls","request-back","Request text","quiet compact","go-previous","Return to request   Esc");
+    label("request-controls","request-note","","panel-title",true);
+    widget("request-viewer","request-photo","picture","","canvas",true);
+    row("request-viewer","request-tools",5);
+    label("request-tools","request-info","","caption",true);
+    button("request-tools","request-photo-out","","icon quiet","zoom-out","Zoom out   Ctrl+minus");
+    button("request-tools","request-photo-fit","Fit","quiet compact","","Fit screenshot   Ctrl+0");
+    button("request-tools","request-photo-in","","icon quiet","zoom-in","Zoom in   Ctrl++");
+    sheet_keys("request-sheet",[("<Control>minus","request-photo-out"),("<Control>0","request-photo-fit"),
+        ("<Control>equal","request-photo-in"),("<Control><Shift>plus","request-photo-in")]);
+}
+
+// Open the exact verified bytes the user saw in the thumbnail. A new
+// read could silently substitute a screenshot or pin during approval.
+// Sending independently verifies the stored file and the complete request.
+fn inspect_attachment(mut Studio s, text action) -> Studio {
+    let some(state)=s.pending else { return s; };
+    let mut a=state;
+    if let some(raw)=text.strip_prefix(action,"share-image:") {
+        let ok(index)=parse_int(raw) else { return s; };
+        if index>=list_len(a.originals) { return s; }
+        let note=a.images[index];
+        let pin=if let some(p)=note.pin { some((p.x,p.y)) } else { none() };
+        if let err(why)=picture("request-photo",a.originals[index],pin) {
+            set_value("request-progress",why);
+            tip("request-progress",why);
+            return s;
+        }
+        if visible("log-find:sheet") { close_sheet_find("request-body",false); }
+        let title=f"Run #{note.run}   ·   Note {note.id}";
+        let info=note_location(note);
+        set_value("request-note",title);
+        tip("request-note",note.body);
+        set_value("request-info",info);
+        tip("request-info",info);
+        set_value("request-pages","request-viewer");
+        a.zoom=zoom_view("request-photo",0,"fit");
+        a.current=action;
+        focus("request-back");
+    } else if text.starts_with(action,"request-photo-") {
+        if value("request-pages")=="request-viewer" { a.zoom=zoom_view("request-photo",a.zoom,action); }
+    } else {
+        set_value("request-pages","request-left");
+        if action=="request-back" { focus(a.current); }
+        if let some(target)=text.strip_prefix(action,"share-jump:") {
+            if visible("log-find:sheet") { close_sheet_find("request-body",false); }
+            for passage in a.sections {
+                if target==passage.key {
+                    // Scroll the first line into view, even for a long buffer.
+                    select_range("request-body",passage.end,passage.start);
+                    focus("request-body");
+                    break;
+                }
+            }
+        }
+    }
+    s.pending=some(a);
+    s
+}

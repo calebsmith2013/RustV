@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Freeze the rendered pixels when the reviewer presses F8. Always bind
 // the draft to the run that produced those pixels, even if it then exits.
+use std encoding;
 use std fs;
+use std task;
 use std text;
 use std time;
 
-struct Notebook(option<Review> selected, option<Capture> draft, int shown, text back);
+struct Notebook(option<Review> selected, option<Capture> draft, int shown, text back,
+    text filter, int page, int zoom, list<Miniature> thumbnails, list<ReviewNote> pending,
+    option<task.Group<result<Miniature>>> worker);
 
-fn empty_book() -> Notebook { Notebook(none(),none(),0,"code") }
+fn empty_book() -> Notebook { Notebook(none(),none(),0,"code","all",0,0,[],[],none()) }
 
 fn book_id(Notebook book) -> int {
     if let some(review) = book.selected { return review.run.id; }
@@ -19,71 +23,179 @@ fn store_path(Project p) -> result<path> {
     fs.checked_join(p.root,".rustv/studio")
 }
 
-fn enable_capture(Studio s) {
-    let ready = s.runner.ready && s.runner.run!=0 && is_none(s.book.draft)
-        && s.editor.page=="preview";
+fn note_ready(bool busy) {
+    let body=text.trim(value("note-text"));
+    let valid=body!="" && text.byte_len(body)<=NOTE_LIMIT;
+    enable("save-attach",valid && !busy);
+    enable("save-note",valid);
+    set_value("note-label",if text.byte_len(body)>NOTE_LIMIT { "SHORTEN NOTE   ·   8 KiB LIMIT" } else { "WHAT SHOULD CHANGE?" });
+    class("note-label","error",text.byte_len(body)>NOTE_LIMIT);
+}
+
+fn enable_capture(bool live, bool showing, text side) {
+    let ready = live && showing;
     enable("capture",ready);
     enable("take-note",ready);
+    show("take-note",live && ready);
+    show("to-preview",live && !ready);
+    show("capture",side!="review" || !live);
 }
 
 fn note_row(ReviewNote n, bool showing) {
     let id = int_text(n.id);
-    let row_id = "review:"+id;
-    column("notes",row_id,4,"review-card");
-    class(row_id,"resolved",n.resolved);
-    row(row_id,"head:"+id,2);
-    label("head:"+id,"number:"+id,"#"+id+"   "+if n.resolved { "Resolved" } else { "Open" },
-        if n.resolved { "caption" } else { "accent" },true);
-    button("head:"+id,"resolve:"+id,if n.resolved { "Reopen" } else { "Resolve" },"quiet small");
-    let preview = if showing || text.char_count(n.body)<=180 { n.body }
-        else { text.take_chars(n.body,180)+"…" };
-    widget(row_id,"body:"+id,"paragraph",preview,"",false);
-    let pin = if let some(p) = n.pin { f"   ·   {p.x}, {p.y}" } else { "" };
-    row(row_id,"links:"+id,4);
-    button("links:"+id,"photo:"+id,f"+{n.elapsed_ms/1000}s"+pin,
-        if showing { "outline active" } else { "outline" },"image-x-generic","View screenshot   ·   "+note_location(n),true);
-    button("links:"+id,"compare:"+id,"Compare","outline","","Compare with the running app");
+    let card = "review:"+id;
+    let head = "head:"+id;
+    let link = "links:"+id;
+    let main = "content:"+id;
+    let view = "photo:"+id;
+    column("notes",card,6,"review-card");
+    class(card,"resolved",n.resolved);
+    class(card,"showing",showing);
+    row(card,head,6);
+    label(head,"number:"+id,"#"+id,if n.resolved { "caption" } else { "accent" });
+    label(head,"elapsed:"+id,note_elapsed(n.elapsed_ms),"caption",true);
+    tip("elapsed:"+id,n.captured+"   ·   "+n.view);
+    button(head,"resolve:"+id,if n.resolved { "Reopen" } else { "Resolve" },
+        "quiet compact",if n.resolved { "edit-undo" } else { "object-select" },
+        if n.resolved { "Mark this note open" } else { "Mark resolved and exclude from open review context" });
+    row(card,main,9);
+    widget(main,view,"action","","review-image",false);
+    tip(view,"View original screenshot   ·   "+note_location(n));
+    widget(view,"mini:"+id,"thumbnail","","canvas",false);
+    size("mini:"+id,90i32,62i32);
+    let preview = if showing || text.char_count(n.body)<=136 { n.body }
+        else { text.take_chars(n.body,136)+"…" };
+    widget(main,"body:"+id,"paragraph",preview,"note-text",true);
+    row(card,link,3);
+    if n.file!="" && n.line>0 {
+        let source="note-source:"+id;
+        action_row(link,source,"quiet compact note-source",f"Go to {n.file} line {n.line}",true,3);
+        glyph(source+"#line","source-icon:"+id,"text-x-generic");
+        label(source+"#line","source-file:"+id,f"{basename(n.file)}:{n.line}","caption",true);
+    } else { label(link,"no-source:"+id,"","",true); }
+    button(link,"compare:"+id,"Compare","quiet compact","view-dual","Compare this screenshot with the live app");
     if !n.resolved {
-        button("links:"+id,"attach-note:"+id,"","icon quiet","mail-forward","Attach this note in Assistant");
+        drag_item(view);
+        tip(view,"View screenshot   ·   Drag to Assistant to attach\n"+note_location(n));
+        button(link,"attach-note:"+id,"","icon quiet","list-add","Attach this note to the Assistant");
     }
 }
 
-fn render_book(Notebook b) {
+fn draw_miniature(Miniature small) {
+    let key=int_text(small.note);
+    if let err(why)=picture("mini:"+key,small.png,small.pin) { tip("photo:"+key,why); }
+}
+
+fn cancel_thumbnails(mut Notebook b) -> Notebook {
+    if let some(job)=b.worker { task.cancel_group(job); }
+    b.worker=none();
+    b.pending=[];
+    b
+}
+
+// Decode just one screenshot at a time off the UI thread. The page owns
+// its queue so an older run can never fill a newer card with the same ID.
+fn thumbnail_events(mut Notebook b, Project p) -> Notebook {
+    if let some(group)=b.worker {
+        let reply=task.next_timeout(group,0);
+        if let ok(item)=reply { if is_none(item) { return b; } }
+        b.worker=none();
+        let note=list_remove(b.pending,0);
+        let mut failure="Could not read screenshot.";
+        if let ok(item)=reply {
+            if let some(ready)=item {
+                if let some(response)=ready {
+                    match response {
+                        ok(small) {
+                            draw_miniature(small);
+                            push(b.thumbnails,small);
+                            return b;
+                        }
+                        err(why) { failure=why; }
+                    }
+                }
+            }
+        }
+        let id=int_text(note.id);
+        class("photo:"+id,"unavailable",true);
+        tip("photo:"+id,failure);
+        remove_widget("mini:"+id);
+        glyph("photo:"+id,"failed:"+id,"image-missing","error");
+        return b;
+    }
+    if list_len(b.pending)==0 { return b; }
+    let ok(store)=store_path(p) else { return b; };
+    let job: task.Group<result<Miniature>> = task.group();
+    task.submit(job,(store,b.pending[0]),|work| miniature(work.0,work.1));
+    b.worker=some(job);
+    b
+}
+
+fn empty_review(bool started, text filter) {
+    column("notes","review-empty",9,"empty-review");
+    let title=if !started { "Review a run" }
+        else if filter=="open" { "All caught up" }
+        else if filter=="done" { "No resolved notes" } else { "Capture a moment" };
+    let body=if !started { "Run the project, then press F8 in Preview to save a screenshot with your feedback." }
+        else if filter=="open" { "Each note in this run has been resolved." }
+        else if filter=="done" { "Resolve a note when you’ve verified the change." }
+        else { "Press F8 in Preview. Add a note and click the screenshot to mark the exact spot." };
+    label("review-empty","empty-title",title,"title");
+    widget("review-empty","empty-body","paragraph",body,"muted",false);
+    if !started { button("review-empty","review-run","Run project    F5","primary","media-playback-start"); }
+}
+
+fn render_book(mut Notebook b) -> Notebook {
+    b=cancel_thumbnails(b);
     remove_widget("notes");
     column("review-list","notes",8);
-    let drafting = is_some(b.draft);
+    let drafting=is_some(b.draft);
+    let active=is_some(b.selected);
     show("composer",drafting);
-    for id in ["take-note","history-bar","copy-review","ask-review","note-scroll"] {
-        show(id,!drafting);
+    show("review-tools",!drafting && active);
+    show("review-actions",!drafting && active);
+    show("note-scroll",!drafting);
+    show("note-pages",false);
+    if drafting {
+        set_value("draft-heading",f"Run #{book_id(b)}   ·   New note");
+        return b;
     }
-    for id in ["assistant-tab","hide-dock","dock-toggle","edit-mode","design-mode","run-mode",
-        "check","build","test","run","open","new","add-file","open-file","form-designer","save"] {
-        if drafting { enable(id,false); }
-    }
-    enable("copy-review",is_some(b.selected));
-    enable("ask-review",is_some(b.selected));
-    let some(review) = b.selected else {
-        set_value("run-heading","Review notes");
-        set_value("run-meta","Press F5 to run your project, then F8 to capture the app with a note.");
-        return;
-    };
-    let run = review.run;
-    let mut open = 0;
-    for note in review.notes { if !note.resolved { open += 1; } }
-    set_value("run-heading",run_title(run.id));
-    let detail = if drafting { "Screenshot attached" } else { f"{open} open   ·   {list_len(review.notes)} total" };
-    set_value("run-meta",run.target+"   /   "+run.started+"\n"+detail);
-    if !drafting {
-        for i in 0..list_len(review.notes) {
-            let n = review.notes[list_len(review.notes)-1-i];
-            note_row(n,b.shown==n.id);
+    let some(review)=b.selected else { empty_review(false,"all"); return b; };
+    let run=review.run;
+    let page=note_page(review,b.filter,b.page);
+    b.page=page.index;
+    set_value("run-target",run.target);
+    set_value("run-meta",run_date(run.started));
+    tip("run-meta",run.command+"   ·   "+run.started);
+    set_value("notes-all",f"All  {page.total}");
+    set_value("notes-open",f"Open  {page.open}");
+    set_value("notes-done",f"Resolved  {page.total-page.open}");
+    enable("copy-review",page.total!=0);
+    enable("ask-review",page.open!=0);
+    show("review-actions",page.total!=0);
+    show("review-filters",page.total!=0);
+    for filter in ["all","open","done"] { class("notes-"+filter,"active",b.filter==filter); }
+    let mut cache=list<Miniature>();
+    for n in page.notes {
+        note_row(n,b.shown==n.id);
+        let mut loaded=false;
+        for small in b.thumbnails {
+            if n.id!=small.note { continue; }
+            draw_miniature(small);
+            push(cache,small);
+            loaded=true;
         }
-        if list_len(review.notes)==0 {
-            widget("notes","empty-notes","paragraph",
-                "Capture a moment as you test. You can point out a detail in the screenshot before saving.",
-                "caption spaced",false);
-        }
+        if !loaded { push(b.pending,n); }
     }
+    b.thumbnails=cache;
+    if list_len(page.notes)==0 { empty_review(true,b.filter); }
+    if page.pages>1 {
+        show("note-pages",true);
+        set_value("page-index",f"Page {page.index+1} of {page.pages}");
+        enable("page-back",page.index!=0);
+        enable("page-next",page.index+1<page.pages);
+    }
+    b
 }
 
 fn open_history(Project p, int selected) -> result<Notebook> {
@@ -105,22 +217,45 @@ fn open_history(Project p, int selected) -> result<Notebook> {
         enable("runs",true);
     }
     enable("refresh-runs",p.target!="");
-    render_book(book);
     ok(book)
 }
 
 fn show_history(mut Studio s, int id) -> Studio {
+    let before=book_id(s.book);
+    s.book=cancel_thumbnails(s.book);
     match open_history(s.editor.project,id) {
-        ok(book) { s.book = book; }
+        ok(book) { s.book = render_book(book); }
         err(why) {
             s.book = empty_book();
-            render_book(s.book);
+            s.book=render_book(s.book);
             status(why,true);
             log_line(why);
         }
     }
-    set_value("ref-count",ref_caption(s));
+    if before!=book_id(s.book) && value("include-notes")=="1" { s.chat.grant=[]; }
+    render_references(s);
     s
+}
+
+fn zoom_view(text image, mut int index, text action) -> int {
+    let levels=[(100,"Fit"),(150,"1.5×"),(200,"2×"),(300,"3×"),(400,"4×"),(600,"6×"),(800,"8×")];
+    if action==image+"-in" || action=="font-up" {
+        if index+1<list_len(levels) { index+=1; }
+    } else if action==image+"-out" || action=="font-down" {
+        if index>0 { index-=1; }
+    } else { index=0; }
+    photo_zoom(image,levels[index].0);
+    set_value(image+"-fit",levels[index].1);
+    enable(image+"-in",index+1<list_len(levels));
+    enable(image+"-out",index!=0);
+    tip(image,if index>0 { "Drag to pan   ·   Scroll to zoom   ·   Ctrl+0 to fit" }
+        else { "Scroll to zoom" });
+    index
+}
+
+fn zoom_photo(mut Notebook b, text action) -> Notebook {
+    b.zoom=zoom_view("photo",b.zoom,action);
+    b
 }
 
 fn pin_draft(mut Studio s, option<Pin> pin) -> result<Studio> {
@@ -129,7 +264,7 @@ fn pin_draft(mut Studio s, option<Pin> pin) -> result<Studio> {
     check_pin(pin,shot.width,shot.height)?;
     shot.pin = pin;
     let location = if let some(p) = pin { some((p.x,p.y)) } else { none() };
-    picture("photo",shot.png,location)?;
+    photo_pin("photo",location);
     show("clear-pin",is_some(pin));
     set_value("pin-label",if let some(p) = pin { f"Pin at ({p.x}, {p.y})   ·   Click to move" }
         else { "Click the screenshot to pin a location." });
@@ -140,7 +275,7 @@ fn pin_draft(mut Studio s, option<Pin> pin) -> result<Studio> {
 
 fn capture_note(mut Studio s) -> result<Studio> {
     if !s.runner.ready || s.runner.run==0 { return err("Wait for the running app to appear before taking a note."); }
-    if s.editor.page!="preview" {
+    if !shows_preview(s.editor) {
         s.editor = set_page(s.editor,"preview");
         status("Press F8 again to capture this view.");
         return ok(s);
@@ -153,32 +288,38 @@ fn capture_note(mut Studio s) -> result<Studio> {
     let line = if name=="" { 0 } else { let (y,_,_) = cursor("doc:"+name); y+1 };
     let view = if s.runner.address!="" { s.runner.address } else { s.runner.mode };
     let shot = capture_frame(image,stamp,elapsed,view,name,line)?;
-    s.book = open_history(s.editor.project,id)?;
+    let next_book = open_history(s.editor.project,id)?;
+    let _ = cancel_thumbnails(s.book);
+    s.book = next_book;
     if book_id(s.book)!=id { return err("The running app's review directory is missing."); }
+    picture("photo",shot.png,none())?;
     s.book.draft = some(shot);
-    s.book.back = "preview";
+    s.book=zoom_photo(s.book,"photo-fit");
+    s.book.back = s.editor.page;
+    for control in ["top","arguments","railbar","left","dockbar","modes","footer"] { enable(control,false); }
     set_value("photo-number",f"Run #{id}");
     set_value("photo-title","Captured   ·   "+view);
-    set_value("photo-info",f"{shot.width} × {shot.height}    /    Captured at +{elapsed} ms");
+    set_value("photo-info",f"{shot.width} × {shot.height}    ·    {note_elapsed(elapsed)}");
+    set_value("shot-label","Screenshot attached   ·   "+note_elapsed(elapsed));
     show("back",false);
     set_value("note-text","");
+    note_ready(s.chat.job!=0);
     s.editor = open_side(s.editor,"review");
     s.editor = open_drawer(s.editor,"");
     s.editor = set_page(s.editor,"still");
-    render_book(s.book);
+    s.book=render_book(s.book);
     status("Screenshot captured. Ctrl+Enter saves the note.");
     pin_draft(s,none())
 }
 
 fn close_draft(mut Studio s) -> Studio {
     s.book.draft = none();
-    for id in ["assistant-tab","hide-dock","dock-toggle","edit-mode","design-mode","run-mode",
-        "run","open","new","add-file","open-file","form-designer"] { enable(id,true); }
+    for control in ["top","arguments","railbar","left","dockbar","modes","footer"] { enable(control,true); }
     setup_project(s.editor);
     activity(s);
     set_value("note-text","");
     s.editor = set_page(s.editor,s.book.back);
-    render_book(s.book);
+    s.book=render_book(s.book);
     s
 }
 
@@ -193,7 +334,9 @@ fn refresh_notes(mut Studio s, path store, int id) -> Studio {
             log_line(why);
         }
     }
-    render_book(s.book);
+    s.book=render_book(s.book);
+    if value("include-notes")=="1" || has_notes(s.chat.refs) { s.chat.grant=[]; }
+    render_references(s);
     s
 }
 
@@ -210,33 +353,49 @@ fn draft_action(mut Studio s, text action, text data) -> result<Studio> {
         if list_len(parts)==2 { return pin_draft(s,some(Pin(parse_int(parts[0])?,parse_int(parts[1])?))); }
     }
     if action=="clear-pin" { return pin_draft(s,none()); }
-    if action=="save-note" || action=="submit" {
+    if action=="save-note" || action=="save-attach" || action=="submit" {
         let id = book_id(s.book);
         let shot = option_ok_or(s.book.draft,"No screenshot attached.")?;
         let store = store_path(s.editor.project)?;
         let note = save_note(store,id,shot,value("note-text"))?;
         s = close_draft(s);
         status(f"Run #{id}   ·   Note {note.id} and screenshot saved");
-        return ok(refresh_notes(s,store,id));
+        s=refresh_notes(s,store,id);
+        if action=="save-attach" {
+            if s.chat.job!=0 { status("Note saved. Finish or stop the current request before attaching it."); }
+            else {
+                // The note and PNG have already been published. An attachment
+                // failure must not put the saved draft back into the composer.
+                match chat_action(s,f"attach-note:{note.id}") {
+                    ok(next) { s=next; }
+                    err(why) { status("Note saved. "+why,true); }
+                }
+            }
+        }
+        return ok(s);
     }
     if action=="stop" { return ok(stop_all(s)); }
     if action=="take-note" { focus("note-text"); }
     ok(s)
 }
 
-fn show_note(mut Studio s, ReviewNote note, path store) -> result<Studio> {
-    let png = read_screen(store,note)?;
+fn show_note(Studio s, ReviewNote note, path store) -> result<Studio> {
+    show_photo(s,note,read_screen(store,note)?)
+}
+
+fn show_photo(mut Studio s, ReviewNote note, bytes png) -> result<Studio> {
     let pin = if let some(p) = note.pin { some((p.x,p.y)) } else { none() };
     picture("photo",png,pin)?;
+    s.book=zoom_photo(s.book,"photo-fit");
     if s.editor.page!="still" { s.book.back = s.editor.page; }
-    s.book.shown = note.id;
+    s.book.shown = if book_id(s.book)==note.run { note.id } else { 0 };
     show("clear-pin",false);
     show("back",true);
     set_value("photo-number",f"Run #{note.run}   /   Note {note.id}");
     set_value("photo-title",note.view);
     set_value("photo-info",note_location(note));
     s.editor = set_page(s.editor,"still");
-    render_book(s.book);
+    s.book=render_book(s.book);
     status(note.captured);
     ok(s)
 }
@@ -253,8 +412,8 @@ fn history_action(mut Studio s, text action) -> result<Studio> {
         if s.editor.page=="still" {
             s.editor = set_page(s.editor,s.book.back);
             s.book.shown = 0;
-            render_book(s.book);
-        } else if s.editor.find { s.editor = editor_action(s.editor,"hide-find","")?; }
+            s.book=render_book(s.book);
+        } else if s.editor.find.active { s.editor = editor_action(s.editor,"hide-find","")?; }
         return ok(s);
     }
     if action=="runs" || action=="refresh-runs" {
@@ -265,6 +424,18 @@ fn history_action(mut Studio s, text action) -> result<Studio> {
         return ok(show_history(s,next));
     }
     let some(review) = s.book.selected else { return ok(s); };
+    if list_contains(["notes-all","notes-open","notes-done","page-next","page-back"],action) {
+        if let some(filter)=text.strip_prefix(action,"notes-") {
+            s.book.filter=filter;
+            s.book.page=0;
+        } else if action=="page-next" { s.book.page+=1; }
+        else if s.book.page>0 { s.book.page-=1; }
+        if s.editor.page=="still" { s.editor=set_page(s.editor,s.book.back); }
+        s.book.shown=0;
+        s.book=render_book(s.book);
+        reveal_item("note-scroll","notes");
+        return ok(s);
+    }
     if action=="copy-review" {
         copy_text(review_text(review));
         status("Copied review with relative screenshot links");
@@ -283,6 +454,31 @@ fn history_action(mut Studio s, text action) -> result<Studio> {
         focus("request");
     }
     for note in review.notes {
+        if action==f"note-source:{note.id}" {
+            if note.line==0 || !list_contains(s.editor.project.files,note.file) {
+                return err("The recorded file is no longer in this project.");
+            }
+            s.editor=open_document(s.editor,note.file)?;
+            let doc=s.editor.docs[option_unwrap_or(document_index(s.editor,note.file),0)];
+            let target="doc:"+note.file;
+            let mut same=false;
+            for source in review.run.sources {
+                if source.name==note.file && !modified(target) {
+                    same=source.sha256==encoding.sha256(encoding.bytes(doc.original));
+                    break;
+                }
+            }
+            let row=Point(note.line-1,0);
+            if let ok(at)=source_offset(value(target),row) {
+                select_range(target,at,at);
+                if same { status(f"Run #{id}   ·   {note.file}:{note.line}"); }
+                else { status(f"Run #{id}   ·   The source may have changed since capture. Line {note.line} is approximate.",true); }
+            } else { status("The recorded line no longer exists.",true); }
+            s.book.shown=0;
+            s.book=render_book(s.book);
+            render_references(s);
+            return ok(s);
+        }
         if action==f"compare:{note.id}" {
             if !s.runner.ready { return err("Run the app, then choose a note to compare with it."); }
             let png = read_screen(store_path(s.editor.project)?,note)?;
@@ -293,6 +489,7 @@ fn history_action(mut Studio s, text action) -> result<Studio> {
             set_value("reference-note",short);
             tip("reference-note",text.take_chars(note.body,2048));
             show("reference",true);
+            set_value("preview-panes",int_text(width("stage")/2));
             s.editor = set_page(s.editor,"preview");
             status(f"Run #{s.runner.run} on the left   ·   F8 captures only the running app");
             return ok(s);
@@ -301,6 +498,18 @@ fn history_action(mut Studio s, text action) -> result<Studio> {
         if action==f"resolve:{note.id}" {
             let store = store_path(s.editor.project)?;
             resolve_note(store,id,note.id,!note.resolved)?;
+            if !note.resolved {
+                let key=note_reference(note).body;
+                s.archive.selected=[for reference in s.archive.selected if reference.body!=key { reference }];
+            }
+            if !note.resolved && s.chat.job==0 {
+                let item=note_reference(note);
+                s.chat.refs=[for reference in s.chat.refs if reference.kind!="note" || reference.body!=item.body { reference }];
+            }
+            if s.book.filter!="all" && s.book.shown==note.id {
+                s.book.shown=0;
+                if s.editor.page=="still" { s.editor=set_page(s.editor,s.book.back); }
+            }
             status(if note.resolved { "Note reopened" } else { "Note resolved" });
             return ok(refresh_notes(s,store,id));
         }

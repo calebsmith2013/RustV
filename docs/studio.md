@@ -25,7 +25,7 @@ Keep `rustv-ide` next to the matching SDK. Set `RUSTV_IDE_COMPILER` to a compile
 
 ## Try a game or form
 
-1. Choose **New → Game**. Give the new project a folder name such as `parade`. Studio generates a Lantern game and its tests.
+1. Choose **Game** on the start screen or press **Ctrl+Shift+N** and pick **Game**. Give the new project a folder name such as `parade`. Studio generates a Lantern game and its tests.
 2. Press **F5**. Choose **Preview** to return to the running app after editing. Click the sky to add a light. Press **F8** while the preview is visible.
 3. Click the still image to mark a location. Type a specific observation such as “Make the newest light easier to spot against the clouds.” Press **Ctrl+Enter** to save the note with its screenshot.
 4. Return to **Code**, change a color and press **F5** again. In **Review**, choose the previous run and press **Compare** on the note. The earlier image and pin appear beside the new live app. Capture another note or mark the old one **Resolved**. Use **Reopen** if the issue returns.
@@ -42,22 +42,47 @@ rustv ide parade/main.rv
 rustv ide --assistant parade
 ```
 
+## Find and edit code
+
+Press **Ctrl+P** to find a file by name or path. Use **Ctrl+T** for a RustV symbol across the project or **Ctrl+Shift+O** for this file’s outline. **Alt+Left** and **Alt+Right** return to places you visited. The Explorer groups files by folder. Right-click a file or tab for its actions. A dot marks an unsaved tab.
+
+- **Ctrl+Shift+F** searches project text, including unsaved tabs. Choose a match to jump to it. Search stops at 200 hits or 128 MiB of input. Use a longer query or turn on case or whole-word matching to narrow the results.
+- **Ctrl+F** searches the active editor, chat, activity list, console, output or review preview. **Enter** or **F3** finds the next match, **Shift+F3** the previous one. In the editor, use **Ctrl+H** to replace one or all matches. One **Ctrl+Z** undoes a replacement across the tab.
+- In RustV, type a dot after a module name for members or press **Ctrl+Space** to request completions. Use **Tab** to accept. An item marked **+ import** adds the import and the completion together. **Esc** closes the list.
+- Use **F2** on a RustV name to preview a rename. **Ctrl+.** requests compiler fixes for a diagnostic. Review the affected files in **Edits**, then apply the changes to tabs. A stale file or editor blocks the batch. **Ctrl+Z** undoes the edits in one tab. **Ctrl+Shift+S** saves all tabs.
+
+### Work alongside other editors and agents
+
+When a file changes outside Studio, the active tab offers **Compare**. Use it to inspect both versions and choose which one to keep. If both changed, **Merge** combines separate changes automatically. For each conflict, choose **Use editor** (**Ctrl+1**) or **Use disk** (**Ctrl+2**). Press **Ctrl+Enter** to visit the next unresolved conflict or review the result. **Alt+Left** and **Alt+Right** revisit earlier choices.
+
+Open **Diff** or **Result** before applying a merge. If another save arrives, **Recheck** keeps decisions for identical conflicts. Applying updates the tab. Check the result and press **Ctrl+S** to write it. **Ctrl+Z** brings back your draft. If the file disappeared, use **Save copy** to create a new project file.
+
+### Adjust your workspace
+
+Press **Ctrl+comma** for View settings. Studio keeps text size, word wrap, the member suggestion preference and up to six recent project paths in `studio.json` under `$XDG_STATE_HOME/rustv` or `~/.local/state/rustv`. Turn off **Remember recent projects** to clear the list and stop recording paths. Removing a project from Recent leaves its files in place.
+
 ## Use Preview
 
-**Run**, **Check**, **Test** and **Build** save edited tabs first. Studio refuses to overwrite a file that changed on disk. Copy any edits you want to keep before using **Ctrl+R** to reload. **Check**, **Test** and **Build** show the compiler output below the editor.
+**Run**, **Check**, **Test** and **Build** save edited tabs first. A conflicting disk change stops the save. **Check**, **Test** and **Build** show compiler output below the editor.
+
+Press **Ctrl+Alt+2** to use the editor and preview together. Drag the divider to adjust the split. Studio stacks the panes in a narrow space. **Ctrl+2** gives the preview the full center area. Use **Ctrl+Alt+R** to edit arguments for the next run. Quote a value such as `"two words"` to pass it as one argument. Studio passes the strings directly without a shell. It clears the arguments when you change projects and omits them from the run record.
 
 | Target | What to expect |
 | --- | --- |
 | Auto | Studio looks for Lantern, SDL and HTTP server code. Override the target for wrappers or unusual entry points. |
 | Desktop | The app runs on a private X display. Studio shows the mapped window and forwards keyboard and pointer input. |
-| Web | Print the loopback URL on a line by itself, such as `http://127.0.0.1:8080/`. Studio loads it in a fresh WebKitGTK view. Use **Reload** after changing assets. |
+| Web | Print the loopback URL on a line by itself, such as `http://127.0.0.1:8080/`. Studio loads it in a fresh WebKitGTK view. Use Back, Forward or Reload. **Ctrl+Shift+M** selects a phone, tablet or custom viewport width between 240 and 4096 pixels. The viewport fits the available space. |
 | Console | Read output and send input lines or EOF. You can capture the visible console after the process exits. |
 
 The Web view restricts top-level navigation to the app’s origin. Web pages can still fetch external resources. Project programs run with your operating-system permissions. Use trusted projects. Studio does not provide an execution sandbox for your app.
 
 ## Review a run
 
-Choose a run in **Review**. The list survives closing the project. **Copy review** copies Markdown with relative screenshot links. **Ask assistant** prepares a request for open notes. Click the arrow on a single open note to attach just that observation. The current app can keep running while you inspect an older screenshot.
+In **Review**, pick a run and filter by **All**, **Open** or **Resolved**. Click a thumbnail to inspect a screenshot. Scroll to zoom toward the pin, drag to pan and press **Ctrl+0** to fit. The source link on a note opens the recorded editor line. Studio warns when the source may have changed. Your app can keep running while you inspect another run.
+
+Press **F8** in Preview to freeze the visible app before typing. Click the image to place or move a pin. **Ctrl+Enter** saves. **Save and attach to Assistant** also prepares that note for your next message. For web apps the PNG contains the visible web viewport, excluding the gutters and browser controls.
+
+**Copy** copies Markdown with relative screenshot links. **Ask Assistant** prepares a request for that run’s open notes. Use **+** on a card for just that note. **All runs** (**Ctrl+Shift+R**) searches earlier notes by text, file, date or run number. Try `#3` or a phrase from the note. Select open notes across runs to attach them together. You can inspect the outgoing request before sending.
 
 Each project has a `.rustv/studio/` directory with a local Git exclusion and a run counter. An example of the first run is shown below.
 
@@ -80,38 +105,48 @@ Open **Assistant** with **Ctrl+3**. Pick the provider, enter a model if needed, 
 
 Choose **Effort** under the mode controls to adjust how the model responds. **Default** keeps the provider settings. Codex and Claude can request low, medium, high or extra high effort. Available levels depend on the model. In Ollama, **Quick** requests a direct answer using `think=false`. Return to Default if the installed model or CLI rejects a setting. Each provider keeps its own choice in this window. Changing effort requires fresh approval.
 
-![A selected line of RustV, assistant progress and the live diff for a speed change](assets/rustv-studio-assistant.png)
+![The assistant reporting a color edit while Inspector shows the live diff](assets/rustv-studio-assistant.png)
 
-This example uses a local fixture that sends Codex-format events. Click **Live changes** during an Agent request to follow source edits in **Inspector**. Studio watches folders containing the initial source snapshot. A final scan also checks for new files. The expand button in the panel header gives long answers more room. The document icon beside Copy copies a complete code block. Choose a block if the reply contains several.
+The example shows the Codex CLI with local test responses. **Live changes** opens the current diff in **Inspector**. Studio watches the folders in the initial source snapshot and checks for new files again when the request finishes. The expand button gives long answers more room. The document icon beside Copy copies a complete code block. Choose a block if the reply contains several.
 
 | Mode | What happens |
 | --- | --- |
 | Ask | Get an explanation, review or plan. Studio requests a read-only session from supported CLIs. |
-| Edit | Share the current editor buffer. Review the suggested replacements, uncheck any you want to skip, and choose **Apply selected**. Undo them together with Ctrl+Z or save with Ctrl+S. |
+| Edit | Share one editor buffer. Check the target above the message, review **Diff**, **Current** or **Result**, and uncheck any changes you want to skip. Apply selected changes together. Undo them with Ctrl+Z or save with Ctrl+S. |
 | Agent | Let Codex or Claude edit files on disk. Save open tabs first. Codex can also run commands. Review the changed files after completion, cancellation or failure. |
 
-Choose **Add context** or type `@` at the start of a word. Filter by file name, select a result with the arrow keys and press Enter. For several references, check the items you want with **Ctrl+Space** or the mouse. The checks persist across searches in the picker. Press Enter to attach the checked items. Remove a reference with its **×**.
+### Attach references
 
-- **Ctrl+L** attaches the selection or current file. **Ctrl+I** prepares an edit.
+Choose **+ Context** or type `@` at the start of a word. Filter by file name, select a result with the arrow keys and press Enter. For several references, check the items you want with **Ctrl+Space** or the mouse. The checks persist across searches in the picker. Press Enter to attach the checked items. Remove a reference with its **×**.
+
+- **Ctrl+L** attaches the selection or current file. **Ctrl+I** pins the current file as an edit target and includes your selection. You can now browse other files without changing the destination.
+- Drag a file, tab, search result, diagnostic or open note thumbnail to Assistant. Ctrl-click a file or tab to attach it without switching files. Click an attached name to inspect the contents or screenshot.
+- **Project symbols** lets you search declarations across files and attach the matching source lines.
 - **Declarations** lets you attach one or more signatures from the active RustV file’s outline. Select the source yourself to include a function body.
 - **Unsaved changes** includes the diff from the tab’s last saved version. After an Agent request, choose **Diff** to attach a file’s recorded changes.
-- **Problems** supplies compiler diagnostics. **Fix** on an individual problem opens its source and prepares an edit.
+- **Problems** supplies compiler diagnostics. A compiler quick fix previews local edits. The assistant action on a diagnostic opens the source and prepares a request.
 - **Output** and **Console** attach up to the last 6,000 characters of compiler logs or app output. Check these for sensitive values before sending.
 
-File references use the latest open buffer, including unsaved changes. Selected lines, output and diagnostics are snapshots. Each file or selection can use up to 128 KiB. A request can use 16 references and 512 KiB of text. Turn off **All notes** to omit the selected run’s open notes. Attaching individual notes turns it off automatically. Combine notes from several runs and leave **Images** selected to attach the matching PNGs, up to 12 images totaling 16 MiB. Resolved notes stay out of requests.
+File references use the latest open buffer, including unsaved changes. Selected lines, output and diagnostics are snapshots. Each file or selection can use up to 128 KiB. A request can use 16 references and 512 KiB of text. Turn off **Open notes** to omit the selected run’s open notes. Attaching individual notes turns it off automatically. Combine notes from several runs and leave **Images** selected to attach the matching PNGs, up to 12 images totaling 16 MiB. Resolved notes stay out of requests.
 
-**History** adds up to three recent exchanges with the same provider and model within 32 KiB. The conversation and approvals are in memory. The **+** beside the model clears them and the attached references. Switching projects also clears them. An installed provider may retain its own records.
+**History** adds up to three recent exchanges with the same provider and model within 32 KiB. Press **Ctrl+Alt+N** for a new chat or **Ctrl+Alt+H** to switch between up to six chats in this project. Studio keeps drafts, references, pending edits and messages in the window. Switching chats resets approvals. If the selected run changed, review which notes are included. Switching projects or closing the window clears these conversations. Providers may keep their own records.
 
-Use the preview icon beside Send to check the outgoing text, its size and the number of notes and screenshots. **Ctrl+Enter** sends it. The assistant shows elapsed time, public messages, tool activity, errors and available token counts. If data arrives before a public update, the panel shows the byte count. A quiet timer appears after 15 seconds without activity. **Stop** cancels the running process. The circular arrow restores the previous request for editing. An answer may arrive in chunks or as a completed message according to the provider.
+### Review and follow a request
+
+Use the preview icon beside Send to inspect the outgoing text. Select a row under **Included** to jump to that exact section, even if names or note numbers repeat. Click a verified thumbnail to inspect the original with its pin. **Esc** returns to the text. **Ctrl+F** searches it. The request is checked again before sending.
+
+With the message field focused, **Ctrl+Enter** starts a request or opens its approval. **Chat** shows the conversation and recent public steps. **Activity** lists events with elapsed time. Click the warning indicator for details. **Changes** shows source diffs. Depending on the provider, a reply may arrive in chunks or as a completed message. The panel shows bytes received before a public update, a quiet timer after 15 seconds and usage counts when available.
+
+Scroll up or select text to pause automatic scrolling. The down arrow highlights as new output arrives. Click it to resume following. Ctrl-click an underlined project reference such as `main.rv:26` to open the location. **Ctrl+Shift+L** lists referenced files. **Stop** cancels the process. The circular arrow restores the previous request for editing.
 
 ### Choose approvals
 
-- **Preview first** asks you to confirm each request. This is the default.
-- **Auto send** asks once for the current context scope. Later sends still require a click or Ctrl+Enter. Reusing a file by name can send updated contents. A change of provider, model, mode, target or attachments requires fresh approval.
+- **Preview first** is the default. Send once or check **Remember approval in this chat** for matching requests. Use **Reset** in the panel to revoke approval.
+- **Auto send** asks once for the current context scope. Later sends still require a click or Ctrl+Enter. Reusing a file by name can send updated contents. Changing the provider, model, effort, mode, edit target, history setting or references requires fresh approval.
 - **Auto apply** in Edit mode also applies a valid response without another prompt. It requires a matching original buffer. Undo with **Ctrl+Z**. It does not save the file.
 - **Auto review** in Codex Agent mode also delegates tool approval decisions to [Codex automatic review](https://developers.openai.com/codex/cli/reference/). It uses the workspace-write sandbox. Project trust and provider configuration still matter.
 
-An Agent request authorizes direct changes. Stopping it does not reverse completed writes. Studio compares up to 256 existing source files within 8 MiB and looks for new files. Other processes can also change those files. **Review disk changes** shows the differences. **Restore to editor** brings a modified file’s earlier contents into a clean tab if the disk and editor still match the observed result. Review and save separately. Use version control for the complete project history.
+An Agent request authorizes direct changes. Stopping it does not reverse completed writes. Studio compares up to 256 existing source files within 8 MiB and looks for new files. Other processes can also change those files. **Review disk changes** filters by file or change type and offers **Diff**, **Before** and **After**. Press **Alt+Left** or **Alt+Right** to move between files. **Attach diff** adds the changes to your next message. **Restore to editor** brings a modified file’s earlier contents into a clean tab if the disk and editor still match the observed result. Review and save separately. Use version control for the complete project history.
 
 ### Set up providers
 
@@ -131,12 +166,14 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Search commands | Ctrl+Shift+P |
 | Open project, find file, create file | Ctrl+O, Ctrl+P, Ctrl+N |
 | Save current tab, save all, reload, close tab | Ctrl+S, Ctrl+Shift+S, Ctrl+R, Ctrl+W |
-| Find and replace, next match, go to line | Ctrl+F, F3, Ctrl+G |
+| Find, replace, project search, go to line | Ctrl+F, Ctrl+H, Ctrl+Shift+F, Ctrl+G |
 | Complete, signature help, hover | Ctrl+Space, Ctrl+Shift+Space, Ctrl+K |
 | Definition, references, outline, format | F12, Shift+F12, Ctrl+Shift+O, Ctrl+Shift+I |
+| Comment, duplicate, move selected lines | Ctrl+/, Ctrl+Shift+D, Alt+Up or Alt+Down |
+| Switch tabs, previous tab | Ctrl+Tab, Ctrl+Shift+Tab |
 | Check, test, build | Ctrl+Shift+B, Ctrl+Shift+T, Ctrl+B |
 | Run, stop app, capture visible preview | F5, Shift+F5, F8 |
-| Code, Preview, Assistant | Ctrl+1, Ctrl+2, Ctrl+3 |
+| Code, Preview, split, Assistant | Ctrl+1, Ctrl+2, Ctrl+Alt+2, Ctrl+3 |
 | Toggle review panel, explorer, output | Ctrl+J, Ctrl+backslash, Ctrl+grave |
 | Attach selection, add context, prepare edit | Ctrl+L, Ctrl+Shift+A, Ctrl+I |
 | Save note or send assistant request | Ctrl+Enter |

@@ -91,8 +91,13 @@ fn context_scope(text provider, text model, text mode, text approval, text targe
     }
     for run in review {
         push(key,f"run-{run.run.id}");
+        // The visual request includes captions, pins, file locations
+        // and the build snapshot. A changed note must prompt again
+        // even if its number and screenshot bytes are unchanged.
+        if pictures { push(key,review_text(run)); }
         for note in run.notes {
             push(key,int_text(note.id));
+            push(key,note_location(note));
             push(key,note.body);
             if pictures { push(key,note.sha256); }
         }
@@ -100,17 +105,20 @@ fn context_scope(text provider, text model, text mode, text approval, text targe
     key
 }
 
-fn context_prompt(text prompt, list<Reference> refs, text thread) -> result<text> {
-    let mut result = prompt;
-    for item in refs {
+fn request_context(mut list<Fragment> parts, list<Reference> refs, text thread, text contract="") -> result<RequestText> {
+    for i,item in refs {
         if text.byte_len(item.body)>131072 {
             return err(item.name+" exceeds 128 KiB. Attach a selection instead.");
         }
-        text_append(result,"\nReference   ·   "+item.kind+"\n"+quoted_block(item.name+"\n"+item.body));
+        push(parts,Fragment(f"reference-{i}","\nReference   ·   "+item.kind+"\n"+quoted_block(item.name+"\n"+item.body)));
     }
-    text_append(result,thread);
-    if text.byte_len(result)>524288 { return err("The request exceeds 512 KiB. Remove some context."); }
-    ok(result)
+    if thread!="" { push(parts,Fragment("history",thread)); }
+    if contract!="" { push(parts,Fragment("",contract)); }
+    index_request(parts)
+}
+
+fn context_prompt(text prompt, list<Reference> refs, text thread) -> result<text> {
+    ok(request_context([Fragment("",prompt)],refs,thread)?.body)
 }
 
 // These bounded snapshots power a summary of on-disk changes. They do

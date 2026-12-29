@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// "rustv run designer" compiles the whole subdirectory. The application
+// manifest owns only the outer program, so a bare designer file otherwise
+// looks like a one-file program to the language server. Give that server a
+// private package with the same siblings. Never modify a generated project
+// to make an editor feature work.
+use std fs;
+use std text;
+
+struct DesignSources(fs.TempDir folder, Project files);
+
+fn design_source(text name) -> bool {
+    parent_folder(name)=="designer" && language(name)=="rustv"
+}
+
+fn design_folder(Project p) -> result<DesignSources> {
+    let folder = fs.temporary()?;
+    let dir = fs.join(folder.path,"designer");
+    fs.create_dirs(dir)?;
+    fs.replace_text(fs.join(dir,"RustV.toml"),"[package]\nname = \"designer\"\nversion = \"0.1.0\"\n")?;
+    let mut names = list<text>();
+    let mut total = 0;
+    for name in p.files {
+        if !design_source(name) { continue; }
+        let file = read_document(p.root,name)?;
+        total += text.byte_len(file.original);
+        if list_len(names)>=256 || total>8388608 { return err("Designer sources exceed the editor limit."); }
+        fs.replace_text(fs.join(folder.path,name),file.original)?;
+        push(names,name);
+    }
+    ok(DesignSources(folder,Project(folder.path,p.title,"designer","designer/main.rv",names)))
+}
+
+fn editor_member(Project p, option<DesignSources> design, text uri) -> option<text> {
+    if let some(local) = design {
+        if let some(name) = member_from_uri(local.files,uri) { return some(name); }
+    }
+    member_from_uri(p,uri)
+}
+
+fn analysis_uri(Project p, option<DesignSources> design, text name) -> result<text> {
+    if let some(local) = design {
+        if list_contains(local.files.files,name) { return file_uri(fs.join(local.folder.path,name)); }
+    }
+    file_uri(fs.join(p.root,name))
+}
+
+fn needs_designer(Project p, list<Document> open) -> bool {
+    if !list_contains(p.files,"layout.form") || !list_contains(p.files,"designer/main.rv")
+        || list_contains(p.files,"designer/RustV.toml") { return false; }
+    for doc in open { if design_source(doc.name) { return true; } }
+    false
+}

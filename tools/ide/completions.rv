@@ -1,0 +1,211 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The editor owns focus. Filter a compiler response locally while the
+// user extends its prefix, and validate the source again on acceptance.
+use std json;
+use std text;
+use std time;
+
+struct CompletionMenu(Inquiry request, list<Completion> items, list<int> matches,
+                      int offset, int selected, int rows, bool enter);
+struct Suggestions(int after_dot, int due, option<CompletionMenu> menu);
+
+fn no_suggestions() -> Suggestions { Suggestions(0,0,none()) }
+
+fn completion_request(Inquiry query) -> bool { query.command=="complete" || query.command=="members" }
+
+fn dismiss_suggestions(mut Service lsp) -> Service {
+    if is_some(lsp.help.menu) { remove_widget("suggestions"); }
+    lsp.help=no_suggestions();
+    if completion_request(lsp.query) { lsp.query=no_query(); }
+    lsp
+}
+
+fn queue_members(mut Studio s, text id) -> Studio {
+    s.server=dismiss_suggestions(s.server);
+    if !s.server.ready || s.server.query.id!=0 || !automatic_members(s.view.saved) ||
+        id!="doc:"+s.editor.file || !shows_code(s.editor) || focused()!=id { return s; }
+    let (_,_,at)=cursor(id);
+    if member_dot(value(id),at) { s.server.help=Suggestions(at,time.monotonic_ms()+140,none()); }
+    s
+}
+
+fn request_members(mut Studio s) -> Studio {
+    let id="doc:"+s.editor.file;
+    let at=s.server.help.after_dot;
+    s.server.help=no_suggestions();
+    if !shows_code(s.editor) || focused()!=id || s.server.query.id!=0 || s.editor.file=="" { return s; }
+    let (_,_,offset)=cursor(id);
+    let source=value(id);
+    let ok(word)=current_word(source,offset) else { return s; };
+    if word.start!=at || !member_dot(source,at) || selection_anchor(id)!=offset { return s; }
+    let ok(next)=language_action(s,"members") else { return s; };
+    next
+}
+
+fn completion_kind(int kind) -> text {
+    if kind==2 || kind==3 { return "fn"; }
+    if kind==5 { return "field"; }
+    if kind==6 { return "let"; }
+    if kind==9 { return "mod"; }
+    if kind==14 { return "key"; }
+    if kind==21 { return "const"; }
+    if list_contains([7,8,13,20,22,25],kind) { return "type"; }
+    "·"
+}
+
+fn suggestion_view(text id, int rows) {
+    widget(id,"suggestions","popover","","completion",false);
+    column("suggestions","suggest-box",2,"suggest-box");
+    let span=width("window");
+    size("suggest-box",if span<875 { 325i32 } else { 407i32 },-1i32);
+    for i in 0..rows {
+        let action=f"suggest-pick:{i}";
+        action_row("suggest-box",action,"keep suggestion","",false,8);
+        label(action+"#line",action+"-kind","","type-badge");
+        size(action+"-kind",44i32,-1i32);
+        label(action+"#line",action+"-name","","candidate",true);
+        label(action+"#line",action+"-import","+ import","accent small");
+    }
+    label("suggest-box","suggest-detail","","signature",true);
+    label("suggest-box","suggest-doc","","caption description",true);
+    row("suggest-box","suggest-footer",6,"suggest-footer");
+    label("suggest-footer","suggest-count","","small muted",true);
+    label("suggest-footer","suggest-tab","Tab","kbd-hint");
+    label("suggest-footer","suggest-return","Enter","kbd-hint");
+    label("suggest-footer","suggest-use","Insert","small");
+    label("suggest-footer","suggest-cancel","Esc   Close","small muted");
+}
+
+fn render_suggestions(CompletionMenu menu, Word word) {
+    let count=list_len(menu.matches);
+    let start=(menu.selected/menu.rows)*menu.rows;
+    for i in 0..menu.rows {
+        let id=f"suggest-pick:{i}";
+        let at=start+i;
+        show(id,at<count);
+        if at>=count { continue; }
+        let item=menu.items[menu.matches[at]];
+        set_value(id+"-kind",completion_kind(item.kind));
+        set_value(id+"-name",item.label);
+        highlight_label(id+"-name",0,text.byte_len(word.prefix));
+        show(id+"-import",list_len(item.imports)>0);
+        class(id,"chosen",menu.selected==at);
+        tip(id,text.trim(item.detail+"\n"+item.summary));
+    }
+    let current=menu.items[menu.matches[menu.selected]];
+    let detail=if current.detail!="" { current.detail } else { current.insert };
+    set_value("suggest-detail",brief(detail,200));
+    tip("suggest-detail",detail);
+    set_value("suggest-doc",brief(current.summary,180));
+    show("suggest-doc",current.summary!="");
+    tip("suggest-doc",current.summary);
+    set_value("suggest-count",f"{menu.selected+1} of {count}");
+    show("suggest-return",menu.enter);
+    anchor_menu("suggestions");
+}
+
+fn matching_menu(Workspace w, Inquiry query) -> option<Word> {
+    let id="doc:"+query.file;
+    if query.file!=w.file || !shows_code(w) || focused()!=id || list_len(query.snapshot)!=1 { return none(); }
+    let (_,_,at)=cursor(id);
+    if selection_anchor(id)!=at { return none(); }
+    continued_word(query.snapshot[0],query.offset,value(id),at)
+}
+
+fn filter_menu(mut Service server, CompletionMenu previous, Word word) -> Service {
+    let prefix=text.ascii_lower(word.prefix);
+    let mut menu=previous;
+    menu.offset=word.start+text.char_count(word.prefix);
+    menu.matches=[];
+    for i,item in menu.items {
+        if text.starts_with(text.ascii_lower(item.label),prefix) { push(menu.matches,i); }
+    }
+    if list_len(menu.matches)==0 { return dismiss_suggestions(server); }
+    menu.selected=0;
+    menu.enter=menu.request.command=="complete";
+    if is_none(server.help.menu) { suggestion_view("doc:"+menu.request.file,menu.rows); }
+    render_suggestions(menu,word);
+    server.help.menu=some(menu);
+    server
+}
+
+fn offer_completions(mut Studio s, Inquiry request, json.Value data) -> result<Studio> {
+    let some(word)=matching_menu(s.editor,request) else { return ok(s); };
+    let original=current_word(request.snapshot[0],request.offset)?;
+    let items=completion_items(data,original)?;
+    if list_len(items)==0 {
+        if request.command=="complete" { status("No completions at this position"); }
+        return ok(s);
+    }
+    let rows=if height("window")<740 { 5 } else { 7 };
+    let menu=CompletionMenu(request,items,[],0,0,rows,false);
+    s.server=filter_menu(s.server,menu,word);
+    ok(s)
+}
+
+fn update_suggestions(mut Studio s, text action, text data) -> Studio {
+    let help=s.server.help;
+    if is_none(help.menu) && help.due==0 && !completion_request(s.server.query) { return s; }
+    if action=="modified" || action=="composed" { return s; }
+    if action=="changed" && data=="doc:"+s.editor.file {
+        if help.due!=0 { s.server.help.due=time.monotonic_ms()+140; }
+        let some(menu)=help.menu else { return s; };
+        if let some(word)=matching_menu(s.editor,menu.request) {
+            s.server=filter_menu(s.server,menu,word);
+            return s;
+        }
+    }
+    s.server=dismiss_suggestions(s.server);
+    s
+}
+
+fn navigate_suggestions(mut Studio s, text action) -> result<Studio> {
+    let some(current)=s.server.help.menu else { return ok(s); };
+    let mut menu=current;
+    let some(word)=matching_menu(s.editor,menu.request) else {
+        s.server=dismiss_suggestions(s.server);
+        return ok(s);
+    };
+    let total=list_len(menu.matches);
+    let mut apply=action=="suggest-apply";
+    if let some(raw)=text.strip_prefix(action,"suggest-pick:") {
+        let index=(menu.selected/menu.rows)*menu.rows+parse_int(raw)?;
+        if index>=total { return ok(s); }
+        menu.selected=index;
+        apply=true;
+    }
+    if apply {
+        let id="doc:"+menu.request.file;
+        let item=menu.items[menu.matches[menu.selected]];
+        let source=value(id);
+        s.server=dismiss_suggestions(s.server);
+        match complete_word(source,word,item) {
+            ok(edit) {
+                if edit.updated!=source {
+                    if list_len(item.imports)==0 { replace_range(id,word.start,word.end,item.insert); }
+                    else {
+                        let extra=item.imports[0];
+                        let (a,b)=offsets(source,extra.range)?;
+                        replace_spans(id,[(a,b,extra.newText),(word.start,word.end,item.insert)]);
+                    }
+                }
+                select_range(id,edit.cursor,edit.cursor);
+                status(if item.detail=="" { item.label } else { item.detail });
+            }
+            err(why) { status(why,true); }
+        }
+        return ok(s);
+    }
+    if action=="suggest-close" { s.server=dismiss_suggestions(s.server); return ok(s); }
+    if action=="suggest-up" { menu.selected=(menu.selected+total-1)%total; }
+    if action=="suggest-down" { menu.selected=(menu.selected+1)%total; }
+    if action=="suggest-prior" { menu.selected=if menu.selected<menu.rows { 0 } else { menu.selected-menu.rows }; }
+    if action=="suggest-next" {
+        menu.selected+=menu.rows;
+        if menu.selected>=total { menu.selected=total-1; }
+    }
+    menu.enter=true;
+    render_suggestions(menu,word);
+    s.server.help.menu=some(menu);
+    ok(s)
+}

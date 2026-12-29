@@ -32,11 +32,14 @@ pub unsafe fn take(*mut c_char raw) -> text {
 unsafe extern "C" {
     pub fn g_free(p: Obj);
     pub fn g_main_context_iteration(context: Obj, wait: i32) -> i32;
+    pub fn g_source_remove(id: u32) -> i32;
+    pub fn g_timeout_add(ms: u32, callback: unsafe extern "C" fn(Obj)->i32, data: Obj) -> u32;
     pub fn g_error_free(error: Obj);
 }
 
 #[link(name="libgobject-2.0.so.0", kind="dylib", modifiers="+verbatim")]
 unsafe extern "C" {
+    pub fn g_object_ref(p: Obj) -> Obj;
     pub fn g_object_unref(p: Obj);
     pub fn g_object_set(p: Obj, name: Str, ...);
     pub fn g_signal_connect_data(instance: Obj, signal: Str, handler: *const (),
@@ -46,6 +49,12 @@ unsafe extern "C" {
 #[link(name="libgdk-3.so.0", kind="dylib", modifiers="+verbatim")]
 unsafe extern "C" {
     pub fn gdk_screen_get_default() -> Obj;
+    pub fn gdk_display_get_default() -> Obj;
+    pub fn gdk_display_get_primary_monitor(display: Obj) -> Obj;
+    pub fn gdk_display_get_monitor(display: Obj, index: i32) -> Obj;
+    pub fn gdk_monitor_get_workarea(monitor: Obj, rect: *mut [i32;4]);
+    pub fn gdk_drag_status(context: Obj, action: u32, time: u32);
+    pub fn gdk_event_get_event_type(event: Obj) -> i32;
     pub fn gdk_event_get_keyval(event: Obj, key: *mut u32) -> i32;
     pub fn gdk_event_get_state(event: Obj, mask: *mut u32) -> i32;
     pub fn gdk_event_get_coords(event: Obj, x: *mut f64, y: *mut f64) -> i32;
@@ -56,6 +65,26 @@ unsafe extern "C" {
     pub fn gdk_atom_intern_static_string(name: Str) -> Obj;
 }
 
+// Pango attributes refer to UTF-8 byte ranges in plain text.
+#[repr(C)]
+pub struct Attribute {
+    pub Obj class,
+    pub u32 start,
+    pub u32 end,
+}
+
+#[link(name="libpango-1.0.so.0", kind="dylib", modifiers="+verbatim")]
+unsafe extern "C" {
+    pub fn pango_attr_list_new() -> Obj;
+    pub fn pango_attr_foreground_new(r: u16, g: u16, b: u16) -> *mut Attribute;
+    pub fn pango_attr_background_new(r: u16, g: u16, b: u16) -> *mut Attribute;
+    pub fn pango_attr_list_insert(list: Obj, attr: *mut Attribute);
+    pub fn pango_attr_list_unref(list: Obj);
+}
+
+#[repr(C)]
+pub struct DragType { pub Str target, pub u32 flags, pub u32 info }
+
 #[link(name="libgtk-3.so.0", kind="dylib", modifiers="+verbatim")]
 unsafe extern "C" {
     pub fn gtk_init_check(argc: Obj, argv: Obj) -> i32;
@@ -65,14 +94,46 @@ unsafe extern "C" {
     pub fn gtk_window_set_default_size(window: Obj, w: i32, h: i32);
     pub fn gtk_window_set_position(window: Obj, pos: i32);
     pub fn gtk_window_present(window: Obj);
+    pub fn gtk_window_set_transient_for(window: Obj, owner: Obj);
+    pub fn gtk_window_set_modal(window: Obj, modal: i32);
+    pub fn gtk_window_set_destroy_with_parent(window: Obj, active: i32);
     pub fn gtk_window_get_focus(window: Obj) -> Obj;
+    pub fn gtk_menu_new() -> Obj;
+    pub fn gtk_menu_item_new() -> Obj;
+    pub fn gtk_separator_menu_item_new() -> Obj;
+    pub fn gtk_menu_shell_append(menu: Obj, item: Obj);
+    pub fn gtk_menu_attach_to_widget(menu: Obj, widget: Obj, detach: Obj);
+    pub fn gtk_menu_popup_at_pointer(menu: Obj, event: Obj);
+    pub fn gtk_menu_popup_at_widget(menu: Obj, widget: Obj, anchor: i32, gravity: i32, event: Obj);
+    pub fn gtk_popover_new(relative: Obj) -> Obj;
+    pub fn gtk_popover_set_modal(popover: Obj, modal: i32);
+    pub fn gtk_popover_set_position(popover: Obj, position: i32);
+    pub fn gtk_popover_set_pointing_to(popover: Obj, rect: *const [i32;4]);
+    pub fn gtk_popover_set_transitions_enabled(popover: Obj, animate: i32);
     pub fn gtk_spinner_new() -> Obj;
     pub fn gtk_spinner_start(widget: Obj);
     pub fn gtk_spinner_stop(widget: Obj);
     pub fn gtk_scrollable_get_vadjustment(widget: Obj) -> Obj;
+    pub fn gtk_adjustment_clamp_page(adj: Obj, lower: f64, upper: f64);
+    pub fn gtk_adjustment_set_value(adj: Obj, value: f64);
+    pub fn gtk_scrolled_window_get_hadjustment(area: Obj) -> Obj;
+    pub fn gtk_scrolled_window_get_vadjustment(area: Obj) -> Obj;
+    pub fn gtk_widget_translate_coordinates(source: Obj, dest: Obj, x: i32, y: i32, dx: *mut i32, dy: *mut i32) -> i32;
+    pub fn gtk_orientable_set_orientation(widget: Obj, orientation: i32);
+    pub fn gtk_box_set_homogeneous(widget: Obj, yes: i32);
+    pub fn gtk_widget_set_margin_end(widget: Obj, margin: i32);
+    pub fn gtk_widget_set_margin_top(widget: Obj, margin: i32);
+    pub fn gtk_widget_set_margin_start(widget: Obj, margin: i32);
+    pub fn gtk_widget_set_halign(widget: Obj, align: i32);
+    pub fn gtk_widget_set_valign(widget: Obj, align: i32);
+    pub fn gtk_widget_set_focus_on_click(widget: Obj, yes: i32);
+    pub fn gtk_bin_get_child(widget: Obj) -> Obj;
     pub fn gtk_adjustment_get_value(adj: Obj) -> f64;
     pub fn gtk_adjustment_get_page_size(adj: Obj) -> f64;
     pub fn gtk_adjustment_get_upper(adj: Obj) -> f64;
+    pub fn gtk_accel_group_new() -> Obj;
+    pub fn gtk_window_add_accel_group(window: Obj, group: Obj);
+    pub fn gtk_widget_add_accelerator(widget: Obj, signal: Str, group: Obj, key: u32, mask: u32, flags: u32);
     pub fn gtk_accelerator_parse(value: Str, key: *mut u32, mask: *mut u32);
     pub fn gtk_accelerator_get_default_mod_mask() -> u32;
     pub fn gtk_css_provider_new() -> Obj;
@@ -84,10 +145,14 @@ unsafe extern "C" {
     pub fn gtk_widget_get_allocated_width(widget: Obj) -> i32;
     pub fn gtk_widget_get_allocated_height(widget: Obj) -> i32;
     pub fn gtk_widget_set_size_request(widget: Obj, width: i32, height: i32);
+    pub fn gtk_widget_set_has_tooltip(widget: Obj, yes: i32);
+    pub fn gtk_tooltip_set_text(tip: Obj, value: Str);
     pub fn gtk_widget_set_tooltip_text(widget: Obj, hint: Str);
     pub fn gtk_widget_set_sensitive(widget: Obj, enabled: i32);
     pub fn gtk_widget_set_visible(widget: Obj, visible: i32);
+    pub fn gtk_widget_get_visible(widget: Obj) -> i32;
     pub fn gtk_widget_get_mapped(widget: Obj) -> i32;
+    pub fn gtk_widget_is_ancestor(widget: Obj, ancestor: Obj) -> i32;
     pub fn gtk_widget_grab_focus(widget: Obj);
     pub fn gtk_widget_set_can_focus(widget: Obj, yes: i32);
     pub fn gtk_widget_add_events(widget: Obj, events: i32);
@@ -95,12 +160,22 @@ unsafe extern "C" {
     pub fn gtk_widget_draw(widget: Obj, context: Obj);
     pub fn gtk_widget_show_all(widget: Obj);
     pub fn gtk_widget_destroy(widget: Obj);
+    pub fn gtk_drag_source_set(widget: Obj, mask: u32, targets: *const DragType, count: i32, actions: u32);
+    pub fn gtk_drag_source_set_icon_name(widget: Obj, name: Str);
+    pub fn gtk_drag_dest_set(widget: Obj, defaults: u32, targets: *const DragType, count: i32, actions: u32);
+    pub fn gtk_drag_get_source_widget(context: Obj) -> Obj;
+    pub fn gtk_drag_finish(context: Obj, success: i32, delete: i32, time: u32);
     pub fn gtk_container_add(container: Obj, child: Obj);
+    pub fn gtk_container_remove(container: Obj, child: Obj);
     pub fn gtk_box_new(orientation: i32, spacing: i32) -> Obj;
     pub fn gtk_box_pack_start(parent: Obj, child: Obj, expand: i32, fill: i32, padding: u32);
+    pub fn gtk_overlay_new() -> Obj;
+    pub fn gtk_overlay_add_overlay(overlay: Obj, child: Obj);
+    pub fn gtk_overlay_set_overlay_pass_through(overlay: Obj, child: Obj, pass: i32);
     pub fn gtk_stack_new() -> Obj;
     pub fn gtk_stack_set_homogeneous(stack: Obj, yes: i32);
     pub fn gtk_stack_add_named(stack: Obj, child: Obj, name: Str);
+    pub fn gtk_stack_get_visible_child_name(stack: Obj) -> Str;
     pub fn gtk_stack_set_visible_child_name(stack: Obj, name: Str);
     pub fn gtk_paned_new(orientation: i32) -> Obj;
     pub fn gtk_paned_get_child1(pane: Obj) -> Obj;
@@ -111,18 +186,23 @@ unsafe extern "C" {
     pub fn gtk_scrolled_window_set_policy(widget: Obj, horizontal: i32, vertical: i32);
     pub fn gtk_label_new(label: Str) -> Obj;
     pub fn gtk_label_set_text(label: Obj, value: Str);
+    pub fn gtk_label_get_text(label: Obj) -> Str;
+    pub fn gtk_label_set_attributes(label: Obj, attrs: Obj);
     pub fn gtk_label_set_xalign(label: Obj, x: f32);
     pub fn gtk_label_set_ellipsize(label: Obj, mode: i32);
     pub fn gtk_label_set_line_wrap(label: Obj, yes: i32);
     pub fn gtk_label_set_line_wrap_mode(label: Obj, mode: i32);
     pub fn gtk_label_set_max_width_chars(label: Obj, width: i32);
     pub fn gtk_label_set_selectable(label: Obj, yes: i32);
+    pub fn gtk_button_new() -> Obj;
     pub fn gtk_button_new_with_label(label: Str) -> Obj;
+    pub fn gtk_button_get_label(button: Obj) -> Str;
     pub fn gtk_button_set_label(button: Obj, label: Str);
     pub fn gtk_button_set_alignment(button: Obj, x: f32, y: f32);
     pub fn gtk_button_set_image(button: Obj, image: Obj);
     pub fn gtk_button_set_always_show_image(button: Obj, yes: i32);
     pub fn gtk_image_new_from_icon_name(name: Str, size: i32) -> Obj;
+    pub fn gtk_image_set_from_icon_name(image: Obj, name: Str, size: i32);
     pub fn gtk_check_button_new_with_label(title: Str) -> Obj;
     pub fn gtk_toggle_button_set_active(button: Obj, active: i32);
     pub fn gtk_toggle_button_get_active(button: Obj) -> i32;
@@ -157,10 +237,19 @@ unsafe extern "C" {
     pub fn gtk_list_box_select_row(list: Obj, row: Obj);
     pub fn gtk_list_box_row_get_index(row: Obj) -> i32;
     pub fn gtk_text_view_new() -> Obj;
+    pub fn gtk_text_view_new_with_buffer(buffer: Obj) -> Obj;
+    pub fn gtk_text_view_window_to_buffer_coords(view: Obj, area: i32, x: i32, y: i32, bx: *mut i32, by: *mut i32);
+    pub fn gtk_text_view_get_iter_at_location(view: Obj, pos: *mut Iter, x: i32, y: i32) -> i32;
+    pub fn gtk_text_iter_has_tag(pos: *const Iter, tag: Obj) -> i32;
+    pub fn gtk_text_view_get_visible_rect(view: Obj, rect: *mut [i32;4]);
+    pub fn gtk_text_view_get_iter_location(view: Obj, pos: *const Iter, rect: *mut [i32;4]);
+    pub fn gtk_text_view_buffer_to_window_coords(view: Obj, kind: i32, x: i32, y: i32, wx: *mut i32, wy: *mut i32);
     pub fn gtk_text_view_get_buffer(view: Obj) -> Obj;
     pub fn gtk_text_view_set_wrap_mode(view: Obj, mode: i32);
     pub fn gtk_text_view_set_editable(view: Obj, yes: i32);
     pub fn gtk_text_view_set_cursor_visible(view: Obj, yes: i32);
+    pub fn gtk_text_view_set_pixels_above_lines(view: Obj, n: i32);
+    pub fn gtk_text_view_set_pixels_below_lines(view: Obj, n: i32);
     pub fn gtk_text_view_set_top_margin(view: Obj, width: i32);
     pub fn gtk_text_view_set_left_margin(view: Obj, width: i32);
     pub fn gtk_text_view_set_right_margin(view: Obj, width: i32);
@@ -175,14 +264,20 @@ unsafe extern "C" {
     pub fn gtk_text_buffer_end_user_action(buffer: Obj);
     pub fn gtk_text_buffer_set_modified(buffer: Obj, yes: i32);
     pub fn gtk_text_buffer_get_modified(buffer: Obj) -> i32;
+    pub fn gtk_text_buffer_get_selection_bound(buffer: Obj) -> Obj;
     pub fn gtk_text_buffer_get_insert(buffer: Obj) -> Obj;
     pub fn gtk_text_buffer_get_iter_at_mark(buffer: Obj, pos: *mut Iter, mark: Obj);
     pub fn gtk_text_buffer_get_iter_at_offset(buffer: Obj, pos: *mut Iter, offset: i32);
     pub fn gtk_text_buffer_create_tag(buffer: Obj, name: Str, attribute: Str, ...) -> Obj;
     pub fn gtk_text_buffer_apply_tag_by_name(buffer: Obj, name: Str, a: *const Iter, b: *const Iter);
     pub fn gtk_text_buffer_remove_tag_by_name(buffer: Obj, name: Str, a: *const Iter, b: *const Iter);
+    pub fn gtk_text_buffer_get_has_selection(buffer: Obj) -> i32;
     pub fn gtk_text_buffer_get_char_count(buffer: Obj) -> i32;
     pub fn gtk_text_iter_backward_char(iter: *mut Iter) -> i32;
+    pub fn gtk_text_iter_get_buffer(iter: *const Iter) -> Obj;
+    pub fn gtk_text_iter_starts_tag(iter: *const Iter, tag: Obj) -> i32;
+    pub fn gtk_text_iter_backward_to_tag_toggle(iter: *mut Iter, tag: Obj) -> i32;
+    pub fn gtk_text_iter_forward_to_tag_toggle(iter: *mut Iter, tag: Obj) -> i32;
     pub fn gtk_text_iter_get_char(iter: *const Iter) -> u32;
     pub fn gtk_text_buffer_get_selection_bounds(buffer: Obj, start: *mut Iter, end: *mut Iter) -> i32;
     pub fn gtk_text_buffer_select_range(buffer: Obj, point: *const Iter, anchor: *const Iter);
@@ -190,12 +285,26 @@ unsafe extern "C" {
     pub fn gtk_text_iter_get_line(pos: *const Iter) -> i32;
     pub fn gtk_text_iter_get_line_offset(pos: *const Iter) -> i32;
     pub fn gtk_text_iter_get_offset(pos: *const Iter) -> i32;
-    pub fn gtk_text_iter_forward_search(pos: *const Iter, query: Str, flags: i32, start: *mut Iter,
-        end: *mut Iter, limit: *const Iter) -> i32;
 }
 
 #[link(name="libgtksourceview-4.so.0", kind="dylib", modifiers="+verbatim")]
 unsafe extern "C" {
+    pub fn gtk_source_buffer_iter_has_context_class(buffer: Obj, pos: *const Iter, name: Str) -> i32;
+    pub fn gtk_source_search_settings_new() -> Obj;
+    pub fn gtk_source_search_settings_set_search_text(settings: Obj, value: Str);
+    pub fn gtk_source_search_settings_set_at_word_boundaries(settings: Obj, active: i32);
+    pub fn gtk_source_search_settings_set_case_sensitive(settings: Obj, active: i32);
+    pub fn gtk_source_search_settings_set_wrap_around(settings: Obj, active: i32);
+    pub fn gtk_source_search_context_new(buffer: Obj, settings: Obj) -> Obj;
+    pub fn gtk_source_search_context_get_occurrences_count(context: Obj) -> i32;
+    pub fn gtk_source_search_context_get_occurrence_position(context: Obj, a: *const Iter, b: *const Iter) -> i32;
+    pub fn gtk_source_search_context_forward(context: Obj, from: *const Iter, a: *mut Iter,
+        b: *mut Iter, wrapped: *mut i32) -> i32;
+    pub fn gtk_source_search_context_backward(context: Obj, from: *const Iter, a: *mut Iter,
+        b: *mut Iter, wrapped: *mut i32) -> i32;
+    pub fn gtk_source_search_context_replace(context: Obj, a: *mut Iter, b: *mut Iter, text: Str,
+        len: i32, error: Obj) -> i32;
+    pub fn gtk_source_search_context_replace_all(context: Obj, text: Str, len: i32, error: Obj) -> u32;
     pub fn gtk_source_language_manager_get_default() -> Obj;
     pub fn gtk_source_language_manager_get_language(manager: Obj, id: Str) -> Obj;
     pub fn gtk_source_language_manager_get_search_path(manager: Obj) -> *const Str;
@@ -204,6 +313,8 @@ unsafe extern "C" {
     pub fn gtk_source_style_scheme_manager_append_search_path(manager: Obj, path: Str);
     pub fn gtk_source_style_scheme_manager_get_scheme(manager: Obj, name: Str) -> Obj;
     pub fn gtk_source_buffer_new(table: Obj) -> Obj;
+    pub fn gtk_source_buffer_set_highlight_matching_brackets(buffer: Obj, enabled: i32);
+    pub fn gtk_source_buffer_set_max_undo_levels(buffer: Obj, levels: i32);
     pub fn gtk_source_buffer_set_language(buffer: Obj, language: Obj);
     pub fn gtk_source_buffer_set_style_scheme(buffer: Obj, style: Obj);
     pub fn gtk_source_buffer_begin_not_undoable_action(buffer: Obj);

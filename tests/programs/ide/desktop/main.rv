@@ -11,15 +11,17 @@ use std time;
 
 fn pump(mut Studio s, int duration) -> result<Studio> {
     let until = time.monotonic_ms()+duration;
+    let mut view=0;
     loop {
-        let (action,data) = next_event();
+        let (action,data) = next_event(12);
         if action!="" {
             s = dispatch(s,action,data)?;
             s.server = schedule(s.server,action,data);
         }
-        s = update_studio(s,time.monotonic_ms());
+        let now=time.monotonic_ms();
+        s = update_studio(s,now);
+        if now>=view { s=update_layout(s); view=now+120; }
         if time.monotonic_ms()>=until { return ok(s); }
-        if action=="" { time.sleep(10); }
     }
 }
 
@@ -40,13 +42,23 @@ fn record_frame(mut Studio s, text message, int id, bool stop) -> result<Studio>
     let frame = option_ok_or(s.book.draft,"Missing draft.")?;
     let image = raster.decode_as(frame.png,"png")?;
     if frame.width<120 || frame.height<80 { return err("Empty application frame."); }
-    let first = image_pixel(image,0,0);
-    let mut visible = false;
-    for i in 1..80 {
-        if first!=image_pixel(image,(i*frame.width)/80,(i*frame.height)/80) { visible=true; break; }
+    // Sparse diagonal samples can miss the entire first console line
+    // when the pane or font changes. Inspect a reduced full frame.
+    let sample=raster.thumbnail(image,192,144)?;
+    let first=image_pixel(sample,0,0);
+    let mut visible=false;
+    for y in 0..image_height(sample) {
+        for x in 0..image_width(sample) {
+            if first!=image_pixel(sample,x,y) { visible=true; break; }
+        }
+        if visible { break; }
     }
     if !visible { return err("The "+s.runner.mode+" screenshot was blank."); }
+    s=dispatch(s,"font-up","")?;
+    if s.book.zoom!=1 || s.editor.layout.font!=14 { return err("Screenshot zoom changed editor settings."); }
     s = dispatch(s,"pin","31,23")?;
+    s=dispatch(s,"photo-fit","")?;
+    if s.book.zoom!=0 { return err("Screenshot zoom did not reset."); }
     if stop { s = dispatch(s,"stop","")?; }
     set_value("note-text",message);
     s = dispatch(s,"save-note","")?;
@@ -63,6 +75,12 @@ fn record_frame(mut Studio s, text message, int id, bool stop) -> result<Studio>
     if !text_contains(markdown,run_title(run)) || !text_contains(markdown,note_image(id)) {
         return err("Missing Markdown attachment.");
     }
+    let deadline=time.monotonic_ms()+15000;
+    while list_len(s.book.pending)!=0 {
+        s=pump(s,60)?;
+        if time.monotonic_ms()>deadline { return err("Thumbnail queue did not finish."); }
+    }
+    if !list_contains([for mini in s.book.thumbnails { mini.note }],id) { return err("Missing verified thumbnail."); }
     s = dispatch(s,f"photo:{id}","")?;
     s = pump(s,60)?;
     if s.editor.page!="still" || s.book.shown!=id { return err("Cannot reopen note."); }
@@ -82,9 +100,11 @@ fn edit_checks(mut Studio s) -> result<Studio> {
     let (_,_,offset) = cursor(id);
     if offset==0 { return err("The selected issue did not move the cursor."); }
     s = dispatch(s,"fix-issue:0","")?;
-    if value("agent-mode")!="Edit" || s.chat.refs[0].kind!="diagnostic" || s.chat.job!=0 {
+    if s.chat.mode!="Edit" || s.chat.refs[0].kind!="diagnostic" || s.chat.job!=0 {
         return err("Fix did not prepare the diagnostic for review.");
     }
+    if text.trim(value("request"))=="" { return err("Fix left the composer empty."); }
+    set_value("request","");
     s = dispatch(s,"new-chat","")?;
     let version = s.server.version;
     set_value(id,"fn main(){print(\"🌟\");}\n");
@@ -132,15 +152,181 @@ fn wait_reply(mut Studio s) -> result<Studio> {
 
 fn configure_fixture(mut Studio s) -> result<Studio> {
     set_value("provider","3");
-    set_value("agent-mode","1");
-    s = dispatch(s,"agent-mode","")?;
+    s = dispatch(s,"provider","")?;
+    s = dispatch(s,"mode-edit","")?;
     set_value("approval","2");
     s = dispatch(s,"approval","")?;
     s = pump(s,220)?;
-    if value("approval")!="Auto apply" || value("agent-mode")!="Edit" ||
+    if value("approval")!="Auto apply" || s.chat.mode!="Edit" ||
         value("provider")!="Custom" || value("include-history")!="1" || value("include-images")!="1" {
         return err("The provider, mode or approval changed before send.");
     }
+    ok(s)
+}
+
+fn await_review(mut Studio s) -> result<Studio> {
+    let deadline=time.monotonic_ms()+10000;
+    loop {
+        let state=option_ok_or(s.pending,"Missing request review.")?;
+        if state.failed || state.shown==list_len(state.images) { return ok(s); }
+        if time.monotonic_ms()>deadline { return err("Request preview timed out."); }
+        s=pump(s,40)?;
+    }
+}
+
+fn approval_checks(mut Studio s, text source) -> result<Studio> {
+    let message="🌒  Change the greeting";
+    set_value("request",message);
+    s=dispatch(s,"preview-agent","")?;
+    s=approval_events(s);
+    s=dispatch(s,"approve-request","")?;
+    if !text_contains(value("request-body"),"Console review") || !text_contains(value("request-body"),quoted_block("main.rv\n"+source))
+        || s.chat.job!=0 { return err("Preview changed the request or sent an incomplete one."); }
+    s=await_review(s)?;
+    s=dispatch(s,"share-jump:editor","")?;
+    let (contents,_,_)=selection("request-body");
+    if !text_contains(contents,quoted_block("main.rv\n"+source)) || text_contains(contents,"Console review") {
+        return err("Jumping to the buffer selected the wrong part of the request.");
+    }
+    s=dispatch(s,"share-jump:note-0","")?;
+    let (entry,_,_)=selection("request-body");
+    if !text_contains(entry,"Console review") || text_contains(entry,"Current editor buffer") {
+        return err("Jumping to a screenshot selected the wrong note.");
+    }
+    s=dispatch(s,"share-image:0","")?;
+    s=dispatch(s,"request-photo-in","")?;
+    if value("request-pages")!="request-viewer" || option_ok_or(s.pending,"Lost request.")?.zoom!=1 {
+        return err("Could not zoom a verified screenshot before sending.");
+    }
+    s=dispatch(s,"request-back","")?;
+    if value("request-pages")!="request-left" || value("request")!=message { return err("Lost request after zoom."); }
+    select_range("request-body",0,0);
+    s=dispatch(s,"sheet-search","")?;
+    set_value("log-query:sheet","console review");
+    s=pump(s,170)?;
+    let (match_note,_,_)=selection("request-body");
+    if match_note!="Console review" || value("request")!=message || s.chat.job!=0 {
+        return err("Finding an attached note in a request modified the draft.");
+    }
+    s=dispatch(s,"log-close:sheet","")?;
+    if visible("log-find:sheet") || is_none(s.pending) { return err("Find closed the entire preview."); }
+    s=dispatch(s,"cancel-request","")?;
+    if is_some(s.pending) || list_len(s.chat.grant)!=0 || value("request")!=message {
+        return err("Closing preview should preserve the draft and grant nothing.");
+    }
+    let store=store_path(s.editor.project)?;
+    let record=fs.checked_join(store,"run-1/note-1/note.json")?;
+    let saved=fs.read_text_bounded(record,131072)?;
+    let mut note: ReviewNote=json.decode(saved)?;
+    note.sha256="changed";
+    fs.replace_text(record,json.encode_record(note)?)?;
+    s=await_review(dispatch(s,"send-agent","")?)?;
+    s=dispatch(s,"approve-request","")?;
+    fs.replace_text(record,saved)?;
+    let failed=option_ok_or(s.pending,"Invalid screenshot sent.")?;
+    if !failed.failed || s.chat.job!=0 { return err("The preview did not check the screenshot."); }
+    s=dispatch(s,"cancel-request","")?;
+    s=await_review(dispatch(s,"send-agent","")?)?;
+    let pending=option_ok_or(s.pending,"No approval before automatic mode.")?;
+    if pending.shown!=1 || pending.total==0 || pending.failed || pending.preview || s.chat.job!=0 {
+        return err("Original screenshot was not ready for approval.");
+    }
+    replace_range("doc:main.rv",0,0,"// work during review\n");
+    s=dispatch(s,"approve-request","")?;
+    if s.chat.job!=0 || is_some(s.pending) || value("request")!=message ||
+        !text_contains(value("answer"),"Context changed") || list_len(s.chat.grant)>0 {
+        return err("Stale approval launched or cleared the draft.");
+    }
+    set_value("doc:main.rv",source);
+    s=await_review(dispatch(s,"send-agent","")?)?;
+    dispatch(s,"approve-request","")
+}
+
+fn thread_checks(mut Studio s) -> result<Studio> {
+    let warning="Retrying after a short delay";
+    s.chat.flow=report(s.chat.flow,Signal("warning",warning),time.monotonic_ms(),true);
+    s=dispatch(s,"provider-warnings","")?;
+    let (selected,_,_)=selection("events-log");
+    if value("dialogue")!="events-log" || selected!=warning { return err("Could not locate the latest warning."); }
+    s=dispatch(s,"messages-tab","")?;
+    s=dispatch(s,"find-chat","")?;
+    set_value("log-query:assistant","keep in this chat");
+    s=pump(s,120)?;
+    let body=value("answer");
+    let events=value("events-log");
+    let refs=list_len(s.chat.refs);
+    let stored=list_len(s.chats.saved);
+    let turns=list_len(s.chat.history);
+    let key=s.chats.next;
+    let draft="Keep this request here";
+    set_value("request",draft);
+    s=dispatch(s,"new-chat","")?;
+    if s.reading.area!="" || value("log-query:assistant")!="" || text.trim(value("answer"))!="" ||
+        value("request")!="" || list_len(s.chats.saved)!=stored+1 ||
+        list_len(s.chats.saved[stored].chat.grant)!=0 || list_len(s.chat.grant)!=0 {
+        return err("New chat retained messages or saved an approval.");
+    }
+    set_value("provider","2");
+    s=dispatch(s,"provider","")?;
+    set_value("model","example:local");
+    set_value("request","A separate task");
+    s=dispatch(s,"threads-open","")?;
+    s=dispatch(s,f"threads-resume:{key}","")?;
+    s=pump(s,220)?;
+    if s.chats.open || s.chat.job!=0 || list_len(s.chat.changes)!=1 || list_len(s.chat.refs)!=refs ||
+        value("request")!=draft || value("answer")!=body || value("events-log")!=events ||
+        value("provider")!="Custom" || value("model")!="" || s.chat.mode!="Edit" ||
+        value("approval")!="Preview first" || list_len(s.chat.grant)!=0 || list_len(s.chat.history)!=turns || turns==0 {
+        return err("A resumed chat lost its state or reused an approval.");
+    }
+    s=dispatch(s,"threads-open","")?;
+    s=dispatch(s,f"threads-forget:{key+1}","")?;
+    s=dispatch(s,"threads-cancel","")?;
+    if list_len(s.chats.saved)!=stored+1 { return err("Cancelled removal lost a draft."); }
+    s=dispatch(s,f"threads-forget:{key+1}","")?;
+    s=dispatch(s,"threads-clear","")?;
+    s=dispatch(s,"threads-close","")?;
+    if list_len(s.chats.saved)!=stored || value("request")!=draft || value("answer")!=body {
+        return err("Clearing another chat touched this one.");
+    }
+    set_value("request","");
+    print("ok  in-memory chats, unsent draft, edit review, transcript, provider and approval isolation");
+    ok(s)
+}
+
+fn remembered_approval_checks(mut Studio s) -> result<Studio> {
+    for remember in [false,true] {
+        set_value("request","delay the fixture");
+        s=await_review(dispatch(s,"send-agent","")?)?;
+        if is_none(s.pending) || value("remember-request")!="0" {
+            return err("Preview first must be a single send by default.");
+        }
+        if remember { set_value("remember-request","1"); }
+        s=dispatch(s,"approve-request","")?;
+        s=pump(s,40)?;
+        let expected=if remember { "Auto send" } else { "Preview first" };
+        if s.chat.job==0 || value("approval")!=expected || s.chat.approval!=expected || (list_len(s.chat.grant)>0)!=remember {
+            return err("The approval sheet did not respect the selected lifetime.");
+        }
+        s=dispatch(s,"cancel-agent","")?;
+    }
+    set_value("request","delay the fixture again");
+    s=dispatch(s,"send-agent","")?;
+    if s.chat.job==0 || is_some(s.pending) || s.chat.approval!="Auto send" {
+        return err("Remembered approval must only skip the matching preview.");
+    }
+    s=dispatch(s,"cancel-agent","")?;
+    s=dispatch(s,"drop-item","file:RustV.toml")?;
+    set_value("request","delay the fixture with changed references");
+    s=await_review(dispatch(s,"send-agent","")?)?;
+    if s.chat.job!=0 || value("remember-request")!="1" { return err("A changed reference needs a fresh approval."); }
+    set_value("remember-request","0");
+    s=dispatch(s,"approve-request","")?;
+    if s.chat.job==0 || list_len(s.chat.grant)!=0 || value("approval")!="Preview first" {
+        return err("One-time approval should clear automatic sending.");
+    }
+    s=dispatch(s,"cancel-agent","")?;
+    print("ok  send once, remember within this chat, changed references and revoke");
     ok(s)
 }
 
@@ -161,14 +347,46 @@ fn assistant_checks(mut Studio s) -> result<Studio> {
     set_value("provider","0");
     s = dispatch(s,"provider","")?;
     s = dispatch(s,"attach-note:1","")?;
+    s = dispatch(s,"drop-item","photo:1")?;
     if !has_notes(s.chat.refs) || value("include-notes")=="1" { return err("Missing pinned note."); }
     s = configure_fixture(s)?;
     let selected = selected_reviews(store_path(s.editor.project)?,0,s.chat.refs)?;
-    s.chat.grant = context_scope("Custom","","Edit","Auto apply","main.rv",[],selected,true,true);
-    set_value("request","Change the greeting");
-    s = dispatch(s,"send-agent","")?;
+    s = approval_checks(s,source)?;
+    if s.chat.grant!=context_scope("Custom","","Edit","Auto apply","main.rv",[],selected,true,true) {
+        return err("An approved request did not grant exactly the reviewed scope.");
+    }
+    print("ok  image approval, cancellation, failed verification and context recheck");
     if s.chat.job==0 || !text_contains(value("answer"),"Starting Custom") { return err("Missing live activity."); }
     s = wait_reply(s)?;
+    if !text_contains(value("events-log"),"Complete") || !text_contains(value("answer"),"Applied") {
+        return err("The last activity or edit status is missing.");
+    }
+    s=dispatch(s,"edit-mode","")?;
+    focus(id);
+    s=dispatch(s,"find-open","")?;
+    set_value("find","Studio");
+    s=pump(s,150)?;
+    s=dispatch(s,"find-chat","")?;
+    set_value("log-query:assistant","greeting");
+    s=pump(s,200)?;
+    let (found,_,_)=selection("answer");
+    let (_,source_count,_)=match_counts(id);
+    if found!="greeting" || source_count==0 || !s.editor.find.active || replace_matches("answer","",true)!=0 {
+        return err("Chat and source search must be independent and output read-only.");
+    }
+    s=dispatch(s,"events-tab","")?;
+    s=pump(s,180)?;
+    set_value("log-query:assistant","Complete");
+    s=pump(s,180)?;
+    let (stage,_,_)=selection("events-log");
+    if stage!="Complete" { return err("Find did not follow the active assistant view."); }
+    s=dispatch(s,"log-close:assistant","")?;
+    s=dispatch(s,"messages-tab","")?;
+    s=dispatch(s,"hide-find","")?;
+    print("ok  independent source, transcript and tool activity search");
+    if is_ok(dispatch(s,"send-agent","")) || s.chat.job!=0 {
+        return err("An empty draft should not start another approved request.");
+    }
     if !modified(id) || !text_contains(value(id),"Hello, Studio!") || editor_text(read_document(root,"main.rv")?)!=source {
         return err("Auto apply should change only the buffer.\n"+value("answer"));
     }
@@ -180,6 +398,25 @@ fn assistant_checks(mut Studio s) -> result<Studio> {
     if value(id)!="// new work\n"+source || !text_contains(value("answer"),"changed or closed") {
         return err("An outdated suggestion replaced newer work.");
     }
+    s=thread_checks(s)?;
+    s=dispatch(s,"inspect-edit","")?;
+    let edit=option_ok_or(s.editing,"No review after typing.")?;
+    if edit.selected!=[] || edit.lines[0]==0 { return err("The moved edit must be opt-in."); }
+    s=dispatch(s,"revision-all","")?;
+    s=dispatch(s,"revision-result","")?;
+    let expected="// new work\n"+text_replace(source,"Hello, RustV!","Hello, Studio!");
+    if value("revision-body")!=expected { return err("The proposed result lost new work."); }
+    replace_range(id,0,0,"// another line\n");
+    s=dispatch(s,"revision-apply","")?;
+    if is_none(s.editing) || text_contains(value(id),"Hello, Studio!") { return err("The reviewed target moved again."); }
+    s=dispatch(s,"revision-close","")?;
+    s=dispatch(s,"inspect-edit","")?;
+    s=dispatch(s,"revision-all","")?;
+    s=dispatch(s,"revision-apply","")?;
+    if value(id)!="// another line\n"+expected || is_some(s.editing) || list_len(s.chat.changes)>0 {
+        return err("The selected proposal did not preserve the newer text.");
+    }
+    print("ok  stale automatic edits, explicit recheck, preview and manual selection");
     s = dispatch(s,"new-chat","")?;
     if list_len(s.chat.grant)!=0 || list_len(s.chat.refs)!=0 || list_len(s.chat.history)!=0 {
         return err("New chat retained prior grants or context.");
@@ -191,7 +428,10 @@ fn assistant_checks(mut Studio s) -> result<Studio> {
     s = dispatch(s,"send-agent","")?;
     s = pump(s,80)?;
     s = dispatch(s,"cancel-agent","")?;
+    s = dispatch(s,"revoke","")?;
+    if list_len(s.chat.grant)!=0 || value("approval")!="Preview first" { return err("Could not revoke approval."); }
     if s.chat.job!=0 || !text_contains(value("answer"),"Stopped after") { return err("Failed to stop agent."); }
+    s=remembered_approval_checks(s)?;
     let change = DiskChange("main.rv","Modified","// earlier\n"+source,source);
     s = restore_version(s,change)?;
     if value(id)!=change.before || is_ok(restore_version(s,change)) { return err("Unsafe restore."); }
@@ -211,16 +451,74 @@ fn assistant_checks(mut Studio s) -> result<Studio> {
         time.sleep(20);
     }
     s = inspect_live(s);
-    if !text_contains(value("info"),"+ // update") || value(id)!=source {
+    if !text_contains(value("info"),"+ // update") || !text_contains(value("change-body"),"+ // update") || value(id)!=source {
         return err("Live diff did not preserve the editor.");
     }
     s = refresh_changes(s);
     if value(id)!=updated || list_len(s.chat.disk)!=1 || is_some(s.chat.monitor.watch) {
         return err("Failed to reconcile the clean editor after an agent change.");
     }
+    let observed=s.chat.disk[0];
+    s.chat.disk=[observed,DiskChange("folder/extra.rv","Added","","// new file")];
+    s=dispatch(s,"inspect-edit","")?;
+    s=dispatch(s,"observed-before","")?;
+    if value("observed-body")!=source { return err("The earlier file is missing."); }
+    s=dispatch(s,"observed-next","")?;
+    s=dispatch(s,"observed-after","")?;
+    if value("observed-body")!="// new file" { return err("Could not move to the added file."); }
+    set_value("observed-filter","modified");
+    s=pump(s,200)?;
+    if value("observed-body")!=updated { return err("Filter did not select the modified file."); }
+    replace_range(id,0,0,"// more\n");
+    s=dispatch(s,"observed-restore","")?;
+    if is_none(s.files) || value(id)!="// more\n"+updated { return err("Restore overwrote later work."); }
+    s=dispatch(s,"observed-attach","")?;
+    if is_some(s.files) || list_len(s.chat.refs)!=1 || !text_contains(s.chat.refs[0].body,"+ // update") {
+        return err("Missing observed change in assistant context.");
+    }
+    set_value(id,updated);
+    s=dispatch(s,"inspect-edit","")?;
+    s=dispatch(s,"observed-restore","")?;
+    if is_some(s.files) || value(id)!=source || !modified(id) || editor_text(read_document(root,"main.rv")?)!=updated {
+        return err("Restore did not prepare an unsaved edit.");
+    }
+    set_value(id,updated);
+    print("ok  filter observed edits, inspect snapshots, attach a diff and restore with a stale file guard");
     s = dispatch(s,"new-chat","")?;
     s.editor = open_side(s.editor,"review");
     pump(s,200)
+}
+
+fn output_checks(mut Studio s) -> result<Studio> {
+    let previous=value("logs");
+    s.editor=open_drawer(s.editor,"logs");
+    set_value("logs","First line\n");
+    let page=text_join([for _ in 0..200 { "A line of streaming output\n" }],"");
+    append_output("logs",page);
+    s=pump(s,170)?;
+    if unread_output("logs") { return err("New output should follow the end."); }
+    select_range("logs",0,5);
+    append_output("logs",page);
+    s=pump(s,170)?;
+    let (selected,_,_)=selection("logs");
+    if selected!="First" || !unread_output("logs") {
+        return err("Output must pause with the reader and preserve selected text.");
+    }
+    follow_output("logs");
+    s=pump(s,180)?;
+    let (cleared,_,_)=selection("logs");
+    if unread_output("logs") || cleared!="" { return err("Could not resume output."); }
+    focus("logs-tab");
+    s=dispatch(s,"find-open","")?;
+    set_value("log-query:drawer","first");
+    s=pump(s,140)?;
+    let (match_text,_,_)=selection("logs");
+    if match_text!="First" || s.reading.view!="logs" { return err("Output tab focus sent Find to the editor."); }
+    s=dispatch(s,"log-close:drawer","")?;
+    set_value("logs",previous);
+    s.editor=open_drawer(s.editor,"");
+    print("ok  streaming output follows, selection holds, resume and panel search");
+    ok(s)
 }
 
 fn studio_main() -> result<unit> {
@@ -231,25 +529,71 @@ fn studio_main() -> result<unit> {
     present();
     let console = new_project(driver,"Console",fs.join(tmp.path,"Console app"))?;
     s = load_studio(s,console)?;
+    s=dispatch(s,"help","")?;
+    set_value("keys-filter","ctrl+alt+h");
+    s=pump(s,150)?;
+    if !s.keys || value("keys-count")!="1 shortcut" { return err("Keyboard shortcut search lost Ctrl+Alt+H."); }
+    set_value("keys-filter","assistant context");
+    s=pump(s,150)?;
+    if value("keys-count")!="2 shortcuts" { return err("Could not search shortcuts by group and action."); }
+    s=dispatch(s,"keys-close","")?;
+    if reviewing(s) { return err("Keyboard help did not close."); }
+    print("ok  keyboard guide with scoped command and shortcut search");
+    s=output_checks(s)?;
     s = wait_ready(dispatch(s,"run","")?,"Console")?;
     if !text_contains(value("console"),"Hello, RustV!") { return err("Missing console output."); }
+    focus("console");
+    s=dispatch(s,"find-open","")?;
+    set_value("log-query:shell","rustv");
+    s=pump(s,200)?;
+    let (found,_,_)=selection("console");
+    if s.reading.view!="console" || found!="RustV" { return err("Could not search console output."); }
+    s=dispatch(s,"log-close:shell","")?;
     s = record_frame(s,"Console review",1,false)?;
     s = edit_checks(s)?;
+    s = completion_checks(s)?;
+    print("ok  member suggestions, completion with import and selection commands");
     s = assistant_checks(s)?;
     print("ok  local assistant, review context, automation, stale edits, cancellation, live changes and restore");
     s = dispatch(s,"resolve:1","")?;
     let review = load_review(store_path(console)?,1)?;
     if list_len(open_notes(review).notes)!=0 { return err("Resolution was lost."); }
     print("ok  console, LSP diagnostics and undoable formatting");
+    s=workspace_checks(s,tmp.path)?;
+    print("ok  argument snapshots, pinned edit targets, external updates, stale comparison and merge");
+    s=merge_checks(s,tmp.path)?;
+    print("ok  separate conflict choices, combined preview, recheck, cancel and save");
+    s=refactor_checks(s,tmp.path)?;
+    print("ok  project rename, concurrent edit rejection, CRLF and local quick fix");
     let form = new_project(driver,"Web form",fs.join(tmp.path,"Web form"))?;
     s = load_studio(s,form)?;
+    if s.options.raw!="" || s.chat.pinned!="" { return err("Project options leaked to another project."); }
+    s = navigation_checks(s)?;
+    print("ok  designer analysis, navigation, unsaved project search, references and find");
+    s = dispatch(s,"split-mode","")?;
     s = wait_ready(dispatch(s,"run","")?,"Web")?;
+    if s.editor.page!="split" || width("surface")<200 || width("preview")<200 {
+        return err("Split layout lost a pane.");
+    }
     if !text.starts_with(s.runner.view,"web:") { return err("Missing WebKit view."); }
+    s=dispatch(s,"run-mode","")?;
+    s=pump(s,380)?;
+    s.browser.requested=390;
+    s=pump(s,500)?;
+    if width(s.runner.view)!=390 { return err(f"Requested phone viewport, got {width(s.runner.view)} px."); }
+    let picture=raster.decode_as(snapshot(s.runner.view)?,"png")?;
+    if image_width(picture)!=390 { return err("Capture included the gutters around the phone viewport."); }
+    s=dispatch(s,"split-mode","")?;
+    s=pump(s,500)?;
+    if width(s.runner.view)>390 || width(s.runner.view)>width("screens") { return err("Preview overflow in split mode."); }
     s = record_frame(s,"Web form in WebKit",1,true)?;
+    if s.editor.page!="split" { return err("Closing a snapshot lost split mode."); }
+    s=dispatch(s,"note-source:1","")?;
+    if s.editor.file!="main.rv" { return err("Recorded source did not reopen."); }
     s = wait_ready(dispatch(s,"design-mode","")?,"Design")?;
     if s.runner.run!=2 || s.runner.view!="live" { return err("Wrong designer session."); }
     s = record_frame(s,"The visual layout editor",1,true)?;
-    print("ok  web app and Form Studio, capture before stop");
+    print("ok  responsive WebKit width, Form Studio, capture before stop");
     let game = new_project(driver,"Game",fs.join(tmp.path,"Game"))?;
     s = load_studio(s,game)?;
     s = wait_ready(dispatch(s,"run","")?,"Desktop")?;
@@ -266,7 +610,392 @@ fn studio_main() -> result<unit> {
     if book_id(s.book)!=2 { return err("Run history was lost on reopen."); }
     s = dispatch(s,"photo:1","")?;
     if s.book.shown!=1 { return err("Could not display saved screenshot."); }
+    s=dispatch(s,"archive-search","")?;
+    s=wait_archive(s)?;
+    if list_len(s.archive.results.rows)!=2 { return err("Missing review history."); }
+    s=dispatch(s,f"archive-pick:{s.archive.serial}:0","")?;
+    set_value("archive-filter","#1 form");
+    s=dispatch(s,"filter:archive-filter","")?;
+    s=wait_archive(s)?;
+    if list_len(s.archive.results.rows)!=1 || s.archive.results.rows[0].run!=1 {
+        return err("Wrong review search results.");
+    }
+    s=dispatch(s,f"archive-pick:{s.archive.serial}:0","")?;
+    s=dispatch(s,"archive-attach","")?;
+    let selected=selected_reviews(store_path(s.editor.project)?,0,s.chat.refs)?;
+    if list_len(selected)!=2 || value("include-notes")=="1" || s.chat.job!=0 {
+        return err("Incorrect cross-run selection.");
+    }
+    s=dispatch(s,"archive-search","")?;
+    s=wait_archive(s)?;
+    s=dispatch(s,"archive-filter","")?;
+    if book_id(s.book)!=1 || s.book.shown!=1 || s.editor.page!="still" {
+        return err("Opening a result lost its source run.");
+    }
+    print("ok  screenshot zoom, review search and cross-run attachments");
     shutdown_studio(s);
     print("ok  game, frame identity and saved history");
     ok(())
+}
+
+fn navigation_checks(mut Studio s) -> result<Studio> {
+    let deadline=time.monotonic_ms()+45000;
+    s=dispatch(s,"file:designer/main.rv","")?;
+    s.server=schedule(s.server,"file:designer/main.rv","");
+    while is_none(s.server.design) || !s.server.ready {
+        s=pump(s,50)?;
+        if s.server.job==0 || time.monotonic_ms()>deadline { return err("Missing designer analysis."); }
+    }
+    let nested="doc:designer/main.rv";
+    let contents=value(nested);
+    let byte=option_ok_or(text.find(contents,"open_project("),"Designer entry point changed.")?;
+    let offset=option_ok_or(text.char_index(contents,byte),"Invalid source offset.")?;
+    select_range(nested,offset+2,offset+2);
+    s=dispatch(s,"definition","")?;
+    while s.editor.file!="designer/model.rv" {
+        s=pump(s,50)?;
+        if s.server.job==0 || time.monotonic_ms()>deadline { return err("Could not navigate to designer definition.\n"+value("logs")); }
+    }
+    if list_len(s.server.diagnostics)!=0 { return err("Unexpected designer errors."); }
+    s=dispatch(s,"nav-back","")?;
+    let (_,_,returned)=cursor(nested);
+    if s.editor.file!="designer/main.rv" || returned!=offset+2 { return err("Lost the previous cursor."); }
+    s=dispatch(s,"nav-forward","")?;
+    if s.editor.file!="designer/model.rv" { return err("Missing forward history."); }
+    s=dispatch(s,"file:main.rv","")?;
+    let id="doc:main.rv";
+    let original=value(id);
+    let inserted="// 🚀 UnsavedToken unsavedtoken\n";
+    replace_range(id,0,0,inserted);
+    s=dispatch(s,"project-search","")?;
+    set_value("search-query","unsavedtoken");
+    s=dispatch(s,"filter:search-query","")?;
+    while list_len(s.search.result.hits)<2 {
+        s=pump(s,40)?;
+        if time.monotonic_ms()>deadline { return err("Search skipped unsaved changes."); }
+    }
+    let serial=s.search.serial;
+    s=dispatch(s,f"hit:{serial}:0","")?;
+    let (part,_,_)=selection(id);
+    if part!="UnsavedToken" { return err("Wrong UTF-8 range in project search."); }
+    s=dispatch(s,f"cite:{serial}:0","")?;
+    s=dispatch(s,"drop-item",f"hit:{serial}:0")?;
+    if list_len(s.chat.refs)!=1 || s.chat.refs[0].body!=text.trim(inserted) || s.chat.job!=0 {
+        return err("Search result should attach exactly one source line.");
+    }
+    s=dispatch(s,"new-chat","")?;
+    s=dispatch(s,"clear-search","")?;
+    s=dispatch(s,"rail-files","")?;
+    s=dispatch(s,"replace-open","")?;
+    s=pump(s,150)?;
+    let (_,count,scanning)=match_counts(id);
+    if scanning || count!=2 || value("find")!="UnsavedToken" { return err("Find did not pick up the selection."); }
+    set_value("replacement","match");
+    s=dispatch(s,"replace-all","")?;
+    if value(id)!="// 🚀 match match\n"+original { return err("Replace all missed or corrupted a match."); }
+    s=dispatch(s,"escape","")?;
+    set_value(id,original);
+    s=dispatch(s,"review-tab","")?;
+    pump(s,240)
+}
+
+fn workspace_checks(mut Studio s, path tmp) -> result<Studio> {
+    let p=new_project(s.driver,"Console",fs.join(tmp,"Arguments"))?;
+    let file=fs.join(p.root,"main.rv");
+    let id="doc:main.rv";
+    let source="// 🌌\nfn main() -> result<unit> {\n    for item in args() { print(path_text(item)?); }\n    ok(())\n}\n";
+    fs.replace_text(file,source)?;
+    s=load_studio(s,p)?;
+    if list_len(s.chats.saved)!=0 || value("answer")!="" { return err("Chats crossed a project boundary."); }
+    s=dispatch(s,"edit-args","")?;
+    set_value("args-input","\"no end");
+    s=dispatch(s,"run","")?;
+    if !s.options.editing || s.runner.phase!="" { return err("Launched with invalid arguments."); }
+    set_value("args-input","\"two words\" '雪' $HOME");
+    s=dispatch(s,"run","")?;
+    if s.options.editing || list_len(s.options.arguments)!=3 { return err("Arguments were not accepted."); }
+    s=dispatch(s,"edit-args","")?;
+    set_value("args-input","next");
+    s=dispatch(s,"apply-args","")?;
+    s=wait_ready(s,"Console")?;
+    if text.trim(value("console"))!="two words\n雪\n$HOME" { return err("Incorrect argument snapshot."); }
+    let record=load_review(store_path(s.editor.project)?,s.runner.run)?;
+    if text_contains(review_text(record),"two words") { return err("Arguments stored in review data."); }
+    s=dispatch(s,"edit-mode","")?;
+    s=dispatch(s,"open-link","main.rv#L2-L3")?;
+    let (lines,_,_)=selection(id);
+    if lines!="fn main() -> result<unit> {\n    for item in args() { print(path_text(item)?); }" ||
+        is_ok(dispatch(s,"open-link","../main.rv:1")) || is_ok(dispatch(s,"open-link","https://example.org/main.rv")) {
+        return err("Source links must select exactly the project location and reject external targets.");
+    }
+    select_range(id,0,5);
+    let (a,b,size)=selected_lines(id);
+    if a!=1 || b!=1 || size!=5 || source_reference(s.editor)?.name!="main.rv L1" {
+        return err("Wrong line range for a selection ending at the start of the next line.");
+    }
+    s=dispatch(s,"quick-edit","")?;
+    let tabs=list_len(s.editor.docs);
+    s=dispatch(s,"drop-item","file:RustV.toml")?;
+    if list_len(s.chat.refs)!=2 { return err("The drop did not attach the file."); }
+    s=dispatch(s,"attach-file:RustV.toml","")?;
+    if list_len(s.editor.docs)!=tabs || list_len(s.chat.refs)!=2 || s.editor.file!="main.rv"
+        || s.chat.refs[1].name!="RustV.toml" || s.chat.job!=0 {
+        return err("Attaching a reference should preserve the active tab and selection.");
+    }
+    s=dispatch(s,"show-context:1","")?;
+    s=dispatch(s,"find-open","")?;
+    set_value("log-query:drawer","RustV");
+    s=pump(s,160)?;
+    let (prefix,_,_)=selection("info");
+    if s.editor.drawer!="info" || s.reading.view!="info" || prefix!="RustV" || !text_contains(value("info"),"Current contents") {
+        return err("Could not inspect and search attached contents.");
+    }
+    s=dispatch(s,"log-close:drawer","")?;
+    s=dispatch(s,"open-link","RustV.toml")?;
+    if s.editor.file!="RustV.toml" { return err("Could not jump to the referenced file."); }
+    if edit_destination(s)!="main.rv" { return err("The edit destination followed a reference tab."); }
+    s=dispatch(s,"edit-target","")?;
+    if s.editor.file!="main.rv" { return err("Could not revisit pinned target."); }
+    let updated="// 外部\n"+source;
+    let mine=source+"// mine\n";
+    replace_range(id,text.char_count(source),text.char_count(source),"// mine\n");
+    s=dispatch(s,"share-diff:main.rv","")?;
+    if list_len(s.chat.refs)!=3 || !text_contains(s.chat.refs[2].body,"+ // mine") { return err("Missing diff attachment."); }
+    s=dispatch(s,"close-saved:RustV.toml","")?;
+    if list_len(s.editor.docs)!=2 || !modified(id) { return err("Closing saved tabs lost work."); }
+    s=dispatch(s,"pin-file:main.rv","")?;
+    s=dispatch(s,"close-saved:main.rv","")?;
+    if list_len(s.editor.docs)!=1 || s.editor.file!="main.rv" || s.chat.pinned!="main.rv" {
+        return err("Could not pin a tab and keep just the active file.");
+    }
+    fs.replace_text(file,updated)?;
+    s=dispatch(s,"save","")?;
+    if !s.editor.notice.different || value(id)!=mine { return err("Silent write conflict."); }
+    let disk=read_document(p.root,"main.rv")?;
+    if disk.original!=updated { return err("Overwrote external changes."); }
+    let candidate=option_ok_or(merge_lines(source,mine,updated),"No merge candidate.")?;
+    fs.replace_text(file,updated+"// new\n")?;
+    if is_ok(use_disk_version(s.editor,disk,candidate)) || value(id)!=mine {
+        return err("Accepted a stale comparison.");
+    }
+    fs.replace_text(file,updated)?;
+    s.editor=use_disk_version(s.editor,disk,candidate)?;
+    if value(id)!=updated+"// mine\n" || !modified(id) || read_document(p.root,"main.rv")?.original!=updated {
+        return err("Wrong contents or disk write after merge.");
+    }
+    s=dispatch(s,"save","")?;
+    if modified(id) || read_document(p.root,"main.rv")?.original!=candidate {
+        return err("Could not save the reviewed merge.");
+    }
+    ok(s)
+}
+
+fn merge_checks(mut Studio s, path tmp) -> result<Studio> {
+    let p=new_project(s.driver,"Console",fs.join(tmp,"Shared file"))?;
+    let file=fs.join(p.root,"main.rv");
+    let id="doc:main.rv";
+    let source="// 1\n// a\n// 2\n// b\n// 3\n// c\n// 4\nfn main() {}\n";
+    let draft="// editor🌕\n// a\n// manual\n// b\n// draft\n// c\n// 4\nfn main() {}\n";
+    let disk="// disk\n// a\n// external\n// b\n// 3\n// c\n// remote\nfn main() {}\n";
+    let merged="// editor🌕\n// a\n// external\n// b\n// draft\n// c\n// remote\nfn main() {}\n";
+    fs.replace_text(file,source)?;
+    s=load_studio(s,p)?;
+    replace_range(id,0,text.char_count(source),draft);
+    fs.replace_text(file,disk)?;
+    s=dispatch(s,"disk-review","")?;
+    s=dispatch(s,"merge-switch","")?;
+    s=pump(s,140)?;
+    let state=option_ok_or(s.merge,"No merge sheet.")?;
+    if list_len(state.choices)!=2 || !text_contains(value("merge-editor-body"),"− // 1\n+ // editor🌕") {
+        return err("Conflicts were grouped incorrectly.");
+    }
+    s=dispatch(s,"merge-editor","")?;
+    s=dispatch(s,"merge-continue","")?;
+    s=dispatch(s,"merge-show-result","")?;
+    if option_ok_or(s.merge,"Unresolved merge closed.")?.page!="choose" { return err("Unresolved preview enabled."); }
+    s=dispatch(s,"merge-disk","")?;
+    s=dispatch(s,"merge-show-result","")?;
+    if value("merge-text")!=merged || value(id)!=draft || fs.read_text_bounded(file,4096)?!=disk {
+        return err("Merge preview wrong or applied early.");
+    }
+    s=dispatch(s,"sheet-search","")?;
+    if value("log-query:sheet")!="" { return err("A search crossed reviews."); }
+    set_value("log-query:sheet","external");
+    s=pump(s,120)?;
+    let (match_source,_,_)=selection("merge-text");
+    if match_source!="external" || value(id)!=draft { return err("Could not search the merged result."); }
+    let latest=disk+"// updated again\n";
+    fs.replace_text(file,latest)?;
+    s=dispatch(s,"merge-apply","")?;
+    if is_none(s.merge) || value(id)!=draft || !text_contains(value("merge-hint"),"changed again") {
+        return err("The comparison became stale during review.");
+    }
+    s=dispatch(s,"merge-refresh","")?;
+    let refreshed=option_ok_or(s.merge,"Missing rechecked choices.")?;
+    if refreshed.choices!=["editor","disk"] || refreshed.page!="diff" { return err("Lost unchanged choices."); }
+    s=dispatch(s,"merge-show-result","")?;
+    if value("merge-text")!=merged+"// updated again\n" { return err("Wrong rechecked result."); }
+    s=dispatch(s,"merge-show-disk","")?;
+    if value("merge-text")!=latest { return err("Could not recheck the latest version."); }
+    s=dispatch(s,"merge-close","")?;
+    if is_some(s.merge) || value(id)!=draft { return err("Cancel changed the tab."); }
+    s=dispatch(s,"disk-merge","")?;
+    for action in ["merge-editor","merge-next","merge-disk","merge-show-diff","merge-apply"] {
+        s=dispatch(s,action,"")?;
+    }
+    if is_some(s.merge) || value(id)!=merged+"// updated again\n" || !modified(id)
+        || fs.read_text_bounded(file,4096)?!=latest { return err("Applying a merge must change only the tab."); }
+    s=dispatch(s,"save","")?;
+    if modified(id) || fs.read_text_bounded(file,4096)?!=value(id) { return err("Could not save the merged tab."); }
+    let saved=value(id);
+    select_range(id,3,10);
+    let (selected,_,_)=selection(id);
+    let incoming="// 雨\n"+saved+"// extra\n";
+    fs.replace_text(file,incoming)?;
+    s.editor=refresh_project(s.editor)?;
+    let (kept,_,_)=selection(id);
+    if kept!=selected || kept=="" || value(id)!=incoming || modified(id) {
+        return err("Refreshing a clean tab lost the selection or dirty state.");
+    }
+    ok(s)
+}
+
+fn wait_archive(mut Studio s) -> result<Studio> {
+    let deadline=time.monotonic_ms()+15000;
+    s=pump(s,120)?;
+    while is_some(s.archive.job) || s.archive.due!=0 {
+        s=pump(s,35)?;
+        if time.monotonic_ms()>deadline { return err("Review search did not finish."); }
+    }
+    ok(s)
+}
+
+fn wait_suggestions(mut Studio s) -> result<Studio> {
+    let limit=time.monotonic_ms()+16000;
+    while is_none(s.server.help.menu) {
+        s=pump(s,45)?;
+        if s.server.job==0 || time.monotonic_ms()>limit {
+            return err("No member suggestions. "+value("logs"));
+        }
+    }
+    pump(s,80)
+}
+
+fn completion_checks(mut Studio s) -> result<Studio> {
+    let id="doc:main.rv";
+    let original=value(id);
+    s=dispatch(s,"edit-mode","")?;
+    set_value(id,"fn main() { text }\n");
+    select_range(id,16,16);
+    s=pump(s,300)?;
+    replace_range(id,16,16,".");
+    s=wait_suggestions(s)?;
+    let initial=option_ok_or(s.server.help.menu,"Automatic menu closed too early.")?;
+    if initial.enter || list_len(initial.matches)<10 || focused()!=id {
+        return err("The editor lost focus or Enter was captured during normal typing.");
+    }
+    replace_range(id,17,17,"tr");
+    s=pump(s,85)?;
+    let narrowed=option_ok_or(s.server.help.menu,"Typing dismissed a valid response.")?;
+    if list_len(narrowed.matches)>=list_len(initial.matches) || narrowed.items[narrowed.matches[0]].label!="trim" {
+        return err("Typed prefix did not narrow the list.");
+    }
+    s=dispatch(s,"suggest-down","")?;
+    s=dispatch(s,"suggest-up","")?;
+    s=dispatch(s,"suggest-apply","")?;
+    let updated="use std text;\nfn main() { text.trim }\n";
+    if value(id)!=updated || is_some(s.server.help.menu) { return err("Missing import or incorrect completion."); }
+    s=pump(s,200)?;
+    s=wait_suggestions(dispatch(s,"complete","")?)?;
+    s=dispatch(s,"suggest-close","")?;
+    if value(id)!=updated { return err("Dismissing a suggestion modified the source."); }
+    select_range(id,14,0);
+    s=dispatch(s,"move-down","")?;
+    if value(id)!="fn main() { text.trim }\nuse std text;\n" || selection_anchor(id)!=text.char_count(updated) {
+        return err("Lost the backwards line selection.");
+    }
+    s=dispatch(s,"move-up","")?;
+    s=dispatch(s,"comment","")?;
+    s=dispatch(s,"comment","")?;
+    if value(id)!=updated { return err("Comment round trip failed."); }
+    set_value(id,original);
+    pump(s,440)
+}
+
+fn wait_patch(mut Studio s) -> result<Studio> {
+    let deadline=time.monotonic_ms()+45000;
+    while s.refactor.phase=="waiting" {
+        s=pump(s,35)?;
+        if time.monotonic_ms()>deadline { return err("The compiler did not finish the edit."); }
+    }
+    if s.refactor.phase!="review" { return err("Missing preview. "+value("patch-body")); }
+    ok(s)
+}
+
+fn rename_for_test(mut Studio s, text source) -> result<Studio> {
+    let at=option_ok_or(text.find(source,"day.score"),"Missing the day module.")?;
+    let pos=text.char_count(source[0..at])+6;
+    select_range("doc:main.rv",pos,pos);
+    s=dispatch(s,"rename","")?;
+    if value("new-name")!="score" || focused()!="new-name" { return err("Rename did not select the source word."); }
+    set_value("new-name","points");
+    s=dispatch(s,"preview-name","")?;
+    wait_patch(s)
+}
+
+fn refactor_checks(mut Studio s, path tmp) -> result<Studio> {
+    let dir=fs.join(tmp,"Scoring");
+    fs.create_dirs(dir)?;
+    fs.replace_text(fs.join(dir,"RustV.toml"),"[package]\nname=\"scoring\"\n")?;
+    let source="use local sunrise as day;\nuse local sunset as night;\nfn main() {\n    print(\"🌙\"); print(int_text(day.score(2)+night.score(3)+day.score(4)));\n}\n";
+    let library="module sunrise;\r\npub fn score(int n) -> int { n * 2 }\r\n";
+    let main_file=fs.join(dir,"main.rv");
+    let day=fs.join(dir,"day.rv");
+    fs.replace_text(main_file,source)?;
+    fs.replace_text(day,library)?;
+    fs.replace_text(fs.join(dir,"night.rv"),text_replace(library,"sunrise","sunset"))?;
+    s=load_studio(s,project(dir)?)?;
+    let deadline=time.monotonic_ms()+45000;
+    while !s.server.ready {
+        s=pump(s,45)?;
+        if s.server.job==0 || time.monotonic_ms()>deadline { return err("No language server for rename."); }
+    }
+    let id="doc:main.rv";
+    let dirty="// unsaved heading\n";
+    replace_range(id,0,0,dirty);
+    s=pump(s,290)?;
+    s=rename_for_test(s,dirty+source)?;
+    if list_len(s.refactor.tabs)!=2 || value(id)!=dirty+source || list_len(s.editor.docs)!=1 {
+        return err("Rename should preview two files before opening the second tab.");
+    }
+    fs.replace_text(day,library+"// saved in another window\r\n")?;
+    s=dispatch(s,"patch-apply","")?;
+    if s.refactor.phase!="message" || value(id)!=dirty+source || list_len(s.editor.docs)!=1 {
+        return err("The edit was partially applied despite a concurrent change.");
+    }
+    fs.replace_text(day,library)?;
+    s=dispatch(s,"patch-close","")?;
+    s=rename_for_test(s,dirty+source)?;
+    s=dispatch(s,"patch-apply","")?;
+    s=pump(s,390)?;
+    let renamed=text_replace(dirty+source,"day.score","day.points");
+    if value(id)!=renamed || !modified(id) || !modified("doc:day.rv") ||
+        value("doc:day.rv")!=text_replace(text_replace(library,"\r\n","\n"),"score","points") ||
+        list_len(s.editor.docs)!=2 || fs.read_text_bounded(day,4096)?!=library || fs.read_text_bounded(main_file,4096)?!=source {
+        return err("The rename lost local edits, touched another symbol or wrote to disk.");
+    }
+    s=dispatch(s,"save-all","")?;
+    if fs.read_text_bounded(day,4096)?!=text_replace(library,"score","points") { return err("Saving a rename lost CRLF."); }
+    let typo="fn main() { let name: txt = \"\"; print(name); }\n";
+    replace_range(id,0,text.char_count(renamed),typo);
+    let limit=time.monotonic_ms()+45000;
+    while list_len(s.server.diagnostics)==0 || !text_contains(s.server.diagnostics[0].name,"txt") {
+        s=pump(s,35)?;
+        if time.monotonic_ms()>limit { return err("No type diagnostic for quick fix."); }
+    }
+    s=wait_patch(dispatch(s,"local-fix:0","")?)?;
+    if value(id)!=typo || !text_contains(value("patch-body"),"name: text") { return err("Missing compiler quick fix."); }
+    s=dispatch(s,"patch-apply","")?;
+    if value(id)!=text_replace(typo,"txt","text") || s.chat.job!=0 || !modified(id) { return err("Incorrect quick fix."); }
+    pump(s,280)
 }
