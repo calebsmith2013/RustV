@@ -1737,6 +1737,42 @@ def exercise(app, work):
             assert not git(dst, "status", "--porcelain")
             git(dst, "fsck", "--no-dangling")
 
+    # Start without an index, then add several children under new and
+    # existing folders. No checkout file may be created before index.lock.
+    first = work / "initial-tree"
+    target_dir = work / "initial-checkout"
+    git(work, "init", "-q", "-b", "main", first)
+    git(first, "commit", "--allow-empty", "-qm", "empty")
+    git(work, "clone", "-q", first, target_dir)
+    index_path = target_dir / ".git/index"
+    index_path.unlink(missing_ok=True)
+    (first / "one/two").mkdir(parents=True)
+    (first / "one/two/a").write_bytes(b"new")
+    (first / "one/b").write_bytes(b"next")
+    git(first, "add", "one")
+    git(first, "commit", "-qm", "create directories")
+    def first_update():
+        return subprocess.check_output([app, "update", str(first)], cwd=target_dir, env=env,
+                                       text=True, timeout=30).strip()
+    assert first_update() == "pulled"
+    assert git(target_dir, "write-tree") == git(first, "rev-parse", "HEAD^{tree}")
+    (first / "one/new/sub").mkdir(parents=True)
+    (first / "one/new/sub/b").write_bytes(b"a\0b")
+    git(first, "add", "one")
+    git(first, "commit", "-qm", "add a sibling directory")
+    if sys.platform.startswith("linux") and Path("/proc/self/fd").is_dir():
+        lock = index_path.with_name("index.lock")
+        lock.write_bytes(b"another update")
+        assert first_update().startswith("error ")
+        assert not (target_dir / "one/new").exists()
+        assert lock.read_bytes() == b"another update"
+        lock.unlink()
+    assert first_update() == "pulled"
+    assert (target_dir / "one/two/a").read_bytes() == b"new"
+    assert (target_dir / "one/new/sub/b").read_bytes() == b"a\0b"
+    assert git(target_dir, "write-tree") == git(first, "rev-parse", "HEAD^{tree}")
+    assert not git(target_dir, "status", "--porcelain")
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))

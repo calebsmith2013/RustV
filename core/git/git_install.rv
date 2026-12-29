@@ -146,16 +146,54 @@ fn _install_parent(bytes key, list<bytes> tracked) -> bool {
     low<list_len(tracked) && buf.starts_with(tracked[low],prefix)
 }
 
+// Each component must fit the filesystem, even when no directory in
+// this path has an entry in the original index.
+fn _install_path(bytes key) -> bool {
+    if buf.len(key)>4095 || !_status_path(key) { return false; }
+    let mut start = 0;
+    for end in 0..buf.len(key)+1 {
+        if end<buf.len(key) && byte_at(key,end)!=47 { continue; }
+        if end-start>255 || _index_match(key[start..end],b".gitattributes",true) { return false; }
+        start=end+1;
+    }
+    true
+}
+
+// Only missing subtrees need creation. Stop as soon as a parent
+// contains a tracked path or was included by an earlier sibling.
+// Byte order puts each directory before any of its descendants.
+fn _install_folders(_InstallPlan plan) -> option<list<bytes>> {
+    let tracked = map_keys(plan.kept);
+    let mut directories = set<bytes>();
+    for item in plan.added {
+        let mut key = item.name;
+        if !_install_path(key) { return none(); }
+        while !_install_parent(key,tracked) {
+            let slash = buf.rfind(key,b"/")?;
+            key=key[..slash];
+            if map_contains(plan.kept,key) { return none(); }
+            if !set_insert(directories,key) { break; }
+            if set_len(directories)>128 { return none(); }
+        }
+    }
+    some(set_values(directories))
+}
+
 // Accept only an exact superset of the checked index. Keep changes of
 // attribute files and case-folded names on the provider path. Bound memory and handles
 // across all new blobs, including zero-length files.
-fn _install_plan(bytes index, list<_StatusFile> files, list<_StatusEntry> entries,
+fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry> entries,
                  _Attributes attrs, bool clean, _InstallPolicy policy,
                  fn(text,int) -> option<bytes> load) -> option<_InstallPlan> {
     if !clean || attrs.fold || list_len(entries)<=list_len(files) ||
        list_len(entries)-list_len(files)>128 { return none(); }
-    let kept = _install_rows(index,files)?;
-    let tracked = map_keys(kept);
+    let (version,kept) = if let some(image) = index {
+        let rows = _install_rows(image,files)?;
+        (byte_at(image,7),rows)
+    } else {
+        if list_len(files)!=0 { return none(); }
+        (2,map<bytes,bytes>())
+    };
     let mut original = map<bytes,(text,int)>();
     for file in files { put(original,file.path,(file.oid,file.mode)); }
     let mut added = list<_InstallFile>();
@@ -168,7 +206,7 @@ fn _install_plan(bytes index, list<_StatusFile> files, list<_StatusEntry> entrie
             if pair!=(item.oid,item.mode) { return none(); }
             continue;
         }
-        if (item.mode!=0o100644 && item.mode!=0o100755) || !_install_parent(key,tracked) { return none(); }
+        if (item.mode!=0o100644 && item.mode!=0o100755) || !_install_path(key) { return none(); }
         let ok(oid) = _ref_oid(item.oid) else { return none(); };
         let raw = load(item.oid,room)?;
         let body = _install_body(raw,item.oid,room,_path_attributes(attrs,key),policy)?;
@@ -177,7 +215,7 @@ fn _install_plan(bytes index, list<_StatusFile> files, list<_StatusEntry> entrie
         push(added,_InstallFile(key,oid,item.mode,body));
     }
     if map_len(original)!=0 { return none(); }
-    some(_InstallPlan(byte_at(index,7),kept,added))
+    some(_InstallPlan(version,kept,added))
 }
 
 // On disk each stat field occupies four bytes, even on a 64-bit host.

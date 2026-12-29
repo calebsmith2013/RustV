@@ -483,6 +483,46 @@ impl CheckoutParent {
     }
 }
 
+// The parent and the newly created directory both stay open. Drop
+// follows the inverse of creation order, after the file guards. Never
+// recurse into a directory or remove a replacement or a nonempty path.
+#[cfg(target_os = "linux")]
+struct CheckoutFolders {
+    Vec<(CheckoutParent, PathBuf, CheckoutParent)> created,
+    bool pending,
+}
+
+#[cfg(target_os = "linux")]
+impl CheckoutFolders {
+    // Use paths relative to the pinned parent at each level.
+    fn prepare(&Path root, rustv::RvList<Arc<[u8]>> names) -> result<Self, text> {
+        let mut guard = Self { created: Vec::new(), pending: true };
+        for key in names.as_slice() {
+            let relative = Path::new(stored_git_name(key).ok_or("invalid Git folder")?);
+            let part = relative.parent().ok_or("missing Git checkout parent")?;
+            let (parent, dir) = CheckoutParent::pin(root, part)?;
+            let name = dir.join(relative.file_name().ok_or("missing Git folder name")?);
+            if !parent.unchanged() { return err("Git checkout parent changed".into()); }
+            std::fs::create_dir(&name).map_err(|e| format!("cannot create Git checkout folder: {e}"))?;
+            let (child, _) = CheckoutParent::pin(root, relative)?;
+            if !parent.unchanged() || !child.unchanged() { return err("Git checkout folder changed".into()); }
+            guard.created.push((parent, name, child));
+        }
+        ok(guard)
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for CheckoutFolders {
+    // A concurrently added file prevents remove_dir from succeeding.
+    fn drop(&mut self) {
+        if !self.pending { return; }
+        for (parent, name, child) in self.created.iter().rev() {
+            if parent.unchanged() && child.unchanged() { let _ = std::fs::remove_dir(name); }
+        }
+    }
+}
+
 // An exclusive create never truncates an existing path. If staging
 // fails, remove only an unmodified prefix still owned by this handle.
 #[cfg(unix)]
@@ -559,8 +599,8 @@ fn checkout_stat(&std::fs::Metadata info) -> rustv::RvList<int> {
 // Reserve the worktree-specific index before the first exclusive create.
 // Do not retry a second checkout engine after starting the write phase.
 #[cfg(unix)]
-fn install_additions(&Path root, PathBuf destination, Arc<[u8]> original,
-                     u32 permissions, rustv::rv__InstallPlan plan) -> result<(), text> {
+fn install_additions(&Path root, PathBuf destination, option<Arc<[u8]>> original, u32 permissions,
+                     rustv::rv__InstallPlan plan, rustv::RvList<Arc<[u8]>> folders) -> result<(), text> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let path = destination.with_file_name("index.lock");
@@ -570,9 +610,16 @@ fn install_additions(&Path root, PathBuf destination, Arc<[u8]> original,
         key: "index".into(), destination, path: some(path), file: some(file),
     };
     let current = || {
-        std::fs::read(&lock.destination).is_ok_and(|image| image.as_slice() == original.as_ref())
+        match &original {
+            some(data) => std::fs::read(&lock.destination).is_ok_and(|image| image.as_slice() == data.as_ref()),
+            none() => lock.destination.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound),
+        }
     };
     if !current() { return err("Git index changed during checkout".into()); }
+    #[cfg(target_os = "linux")]
+    let mut dirs = CheckoutFolders::prepare(root, folders)?;
+    #[cfg(not(target_os = "linux"))]
+    if !folders.as_slice().is_empty() { return err("unsupported new Git directories".into()); }
     let mut files = Vec::new();
     let payload = rustv::rv__install_index(plan, |key, mode, data| {
         let relative = Path::new(stored_git_name(&key).ok_or("invalid Git checkout path")?);
@@ -605,6 +652,10 @@ fn install_additions(&Path root, PathBuf destination, Arc<[u8]> original,
     }, |data| object_digest(&data, data.len() as int))?;
     let index = lock.file.as_mut().ok_or("missing Git index lock")?;
     index.write_all(&payload).and_then(|_| index.sync_all()).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    if !dirs.created.iter().all(|(_, _, child)| child.unchanged()) {
+        return err("Git directory changed during checkout".into());
+    }
     if !current() || !files.iter().all(|item| item.matches(true)) {
         return err("Git checkout changed while installing new files".into());
     }
@@ -613,6 +664,8 @@ fn install_additions(&Path root, PathBuf destination, Arc<[u8]> original,
         .map_err(|e| e.to_string())?;
     lock.path = none();
     for item in &mut files { item.pending = false; }
+    #[cfg(target_os = "linux")]
+    { dirs.pending = false; }
     ok(())
 }
 
@@ -624,10 +677,14 @@ impl Repository {
         use std::os::unix::fs::MetadataExt;
         let root = self.workdir()?;
         let destination = self.path().join("index");
-        let info = destination.symlink_metadata().ok()?;
-        if !info.is_file() || info.nlink() != 1 || info.len() > 16777216 { return none(); }
-        let image = self.index_bytes().ok().flatten()?;
-        let files = rustv::rv__status_index(some(image.clone()), |end| object_digest(&image, end))?;
+        let (image, permissions) = match destination.symlink_metadata() {
+            ok(info) if info.is_file() && info.nlink() == 1 && info.len() <= 16777216 => {
+                (some(self.index_bytes().ok()??), info.mode())
+            }
+            err(e) if e.kind() == std::io::ErrorKind::NotFound => (none(), 0o666),
+            _ => return none(),
+        };
+        let files = rustv::rv__status_index(image.clone(), |end| object_digest(image.as_deref().unwrap_or(&[]), end))?;
         let policy = rustv::rv__install_policy(self.config().ok()?)?;
         let odb = self.odb();
         let (id, tree) = odb.revision(target, true).ok()?;
@@ -641,7 +698,14 @@ impl Repository {
             !(cfg!(target_os = "linux") && Path::new("/proc/self/fd").is_dir()) {
             return none();
         }
-        some(install_additions(&root, destination, image, info.mode(), plan).map_err(Error::new))
+        let folders = rustv::rv__install_folders(plan.clone())?;
+        for key in folders.as_slice() {
+            let path = root.join(stored_git_name(key)?);
+            if !path.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                return none();
+            }
+        }
+        some(install_additions(&root, destination, image, permissions, plan, folders).map_err(Error::new))
     }
 }
 
