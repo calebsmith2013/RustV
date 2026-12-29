@@ -19,18 +19,22 @@ CLIENTS = sorted(path.parent.name for path in SOURCE.glob("*/lib.rv"))
 SDK = BUILD / "clients-sdk"
 
 
-def lower(source, output):
+def lower(source, output, transform=None):
     code = subprocess.check_output([BUILD / "rustv-native", source])
+    if transform:
+        code = transform(source, code.decode("utf-8")).encode("utf-8")
     if not output.exists() or output.read_bytes() != code:
         output.write_bytes(code)
 
 
-def rustv_package(source, target):
+def rustv_package(source, target, transform=None):
     """Give ordinary RustV functions the same blocking SDK entry points as host packages."""
     name = source.parent.name
     target.mkdir(parents=True, exist_ok=True)
     module = target / f"{name}_module.rs"
     subprocess.run([BUILD / "rustv1", "emit-module", source, "-o", module], check=True)
+    if transform:
+        module.write_text(transform(source, module.read_text(encoding="utf-8")), encoding="utf-8")
     # All service calls take scalar arguments and return a text error.
     # Generate only the ABI here. Preserve the names in the public catalog.
     types = {"int": "u64", "text": "String", "bool": "bool"}
@@ -67,9 +71,10 @@ def rustv_package(source, target):
     return library
 
 
-def compile_clients():
+def compile_clients(*, output=BUILD, transform=None):
+    """Generate private source and library outputs when collecting coverage."""
     for name in NATIVE:
-        lower(SOURCE / name / "lib.rv", BUILD / f"pkg_{name}.rs")
+        lower(SOURCE / name / "lib.rv", output / f"pkg_{name}.rs", transform)
     # Explicit host targeting keeps build scripts and their dependencies
     # out of the consumer's library search path.
     version = subprocess.check_output(["rustc", "-vV"], text=True)
@@ -79,9 +84,9 @@ def compile_clients():
         "cargo", "build", "--workspace", "--locked", "--message-format=json-render-diagnostics",
         "--manifest-path", SOURCE / "Cargo.toml", "--target-dir", target, "--target", host,
     ]
-    output = subprocess.check_output(cmd, text=True, env=dict(os.environ, RUSTV_CORE_DIR=str(BUILD)))
+    events = subprocess.check_output(cmd, text=True, env=dict(os.environ, RUSTV_CORE_DIR=str(output)))
     artifacts = {}
-    for line in output.splitlines():
+    for line in events.splitlines():
         event = json.loads(line)
         if event["reason"] != "compiler-artifact":
             continue
@@ -100,7 +105,8 @@ def compile_clients():
             artifacts[dest] = file
     for name in CLIENTS:
         if name not in NATIVE:
-            file = rustv_package(SOURCE / name / "lib.rv", target / "rustv")
+            folder = target if output == BUILD else output
+            file = rustv_package(SOURCE / name / "lib.rv", folder / "rustv", transform)
             artifacts[Path("packages") / file.name] = file
         if Path(f"packages/lib{name}.rlib") not in artifacts:
             raise ValueError(f"missing SDK client {name}")

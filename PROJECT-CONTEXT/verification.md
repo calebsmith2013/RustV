@@ -3772,6 +3772,16 @@ name. Allow additional fixed examples. Use this early check when
 run to check actual results and trial hits. The RustV fixtures in
 `tests/programs/runtime/test_lab_index.rv` exercise both paths.
 
+The optional client SDK has its own body inventory. `make check-service-clients`
+tests the installed clients, then runs the same programs with probes in
+a temporary SDK. `tools/contract_services.py` measures RustV and native
+bodies and rejects stale reports. Run `python3 tools/contracts.py --list
+--service-report build/service-clients/coverage.json` to check the report
+against the current sources and fixtures. Pass the same option on a full
+check to include the result. Keep this opt-in so the offline SDK can be
+checked without fetching the clients' dependencies. Only the five known
+source paths are separate. Additional files still need probes.
+
 The standalone HTTP kit has two inventories. In `tools/contract_winhttp.py`
 `SOURCES` covers the shared builder, client, Win64 transport, example and
 checks. `ANDROID_SOURCES` adds the Android client, JNI and JVM fixture.

@@ -20,9 +20,25 @@ import contract_coverage
 import contract_kernels
 import contract_sites
 import contract_winhttp
+import contract_services
 import stdlib_progress
 
 report = contracts.catalog()
+services = report["service_clients"]
+assert contract_services.SOURCES <= report["file_ids"].keys()
+assert services["bodies"] and len(services["bodies"]) == len(set(services["bodies"]))
+assert {key.rsplit("/", 1)[0] for key in services["bodies"]} == contract_services.SOURCES
+complete = dict(source_id=services["source_id"], hits=services["bodies"])
+assert contract_services.validate(complete, services) == complete
+for invalid in [None, {}, dict(complete, source_id=""), dict(complete, hits=complete["hits"][1:]),
+                dict(complete, hits=complete["hits"] + ["extra"]),
+                dict(complete, hits=complete["hits"] + complete["hits"][:1])]:
+    try:
+        contract_services.validate(invalid, services)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted invalid optional client report")
 assert re.fullmatch("[0-9a-f]{64}", report["source_id"])
 
 # Platform evidence is optional for SDK work, but a supplied file must
@@ -106,11 +122,12 @@ def check_platform_run(require_all, supplied=None, supplied_jvm=None):
         return dict(jvm if options.mode == "jvm" else simulation)
 
     args = Namespace(require_all=require_all, strict=True, suites=[], winhttp_report=supplied,
-                     android_http_report=supplied_jvm,
+                     android_http_report=supplied_jvm, service_report=None,
                      json=True, cases=2, stage=2, seed=contracts.MAX_INT, replay=None, from_draw=None,
                      from_input=contracts.MAX_INT - 1, report=None, list=False, measure_stdlib=True,
                      sdk_coverage=True)
-    initial = dict(suites=report["suites"][:1], missing=[], winhttp=dict(kit), android_http=dict(android))
+    initial = dict(suites=report["suites"][:1], missing=[], winhttp=dict(kit), android_http=dict(android),
+                   service_clients=dict(report["service_clients"]))
     with patch.object(contracts, "catalog", return_value=initial), \
             patch.object(contract_winhttp, "execute", side_effect=measured) as platform, \
             patch.object(contract_coverage, "measure"), patch.object(contracts, "execute", return_value=True), \
@@ -1943,6 +1960,8 @@ fn main() {
     assert "Separate Android JNI kit" in mobile and "verification pending" in mobile
     assert data["android_http"]["client"] and not data["android_http"].get("proof")
     assert "compiler functions" in header
+    assert "check separately with make check-service-clients" in header
+    assert data["service_clients"]["bodies"] and "proof" not in data["service_clients"]
     assert "Separate Win64 kit" in platform and "verification pending" in platform
     assert data["winhttp"]["client"] and data["winhttp"]["support"] and not data["winhttp"].get("proof")
     assert [line.split() for line in lines] == [
@@ -2264,11 +2283,15 @@ impl<T: Writer> Writer for Buffer<T> {
 ''', encoding="utf-8")
     assert list(contract_coverage.definitions(extra)) == ["future", *methods]
     extra_copy = work / "new"
+    (first / "stdlib/service_clients/extra.rv").write_text("fn future() {}", encoding="utf-8")
     (first / "stdlib/windows/extra.rv").write_text("fn future() {}", encoding="utf-8")
     (first / "stdlib/android/extra.rv").write_text("fn future() {}", encoding="utf-8")
     contracts.snapshot(extra_copy, first)
     assert contract_winhttp.catalog(extra_copy, android=True) == android
     assert contract_winhttp.catalog(extra_copy) == kit
+    assert contract_services.catalog(extra_copy) == services
+    (extra_copy / "tests/sdk/service_clients.py").write_text("# edited", encoding="utf-8")
+    assert contract_services.catalog(extra_copy)["source_id"] != services["source_id"]
     (extra_copy / "stdlib/platform_http/README.md").write_text("different", encoding="utf-8")
     assert contract_winhttp.fingerprint(extra_copy) != kit["source_id"]
     relative = "stdlib/new/module.rv/"
@@ -2289,6 +2312,8 @@ impl<T: Writer> Writer for Buffer<T> {
             assert bodies and bodies <= set(sources["missing"])
     assert "stdlib/windows/extra.rv/future" in sources["unassigned"]
     assert "stdlib/android/extra.rv/future" in sources["unassigned"]
+    assert "stdlib/service_clients/extra.rv/future" in sources["unassigned"]
+    assert not set(services["bodies"]).intersection(sources["unassigned"])
     assert not set(jvm["hits"]).intersection(sources["unassigned"])
     assert not set(proof["hits"]).intersection(sources["unassigned"])
     assert sources["targets"][note] == [note, "kernel.note_number"]

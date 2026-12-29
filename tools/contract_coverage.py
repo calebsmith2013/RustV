@@ -402,7 +402,7 @@ def instrument_native(generated, names, probe=entry_probe, *, include_browser=Fa
     return "".join([*parts, generated[pos:]])
 
 
-def instrument(generated, names):
+def instrument(generated, names, probe=entry_probe):
     """Insert at body entry, inside the async block for boxed callbacks."""
     # A synchronous SDK file can embed a prelude (including nested RustV
     # modules). Only instrument the definitions owned by this output.
@@ -415,7 +415,7 @@ def instrument(generated, names):
             return match[0]
         found.add(name)
         # The SDK and the standalone slice adapter each supply a sink.
-        return match[0] + entry_probe(names[name])
+        return match[0] + probe(names[name])
 
     body = EMITTED.sub(lambda m: mark(m, m[1]), generated[start:])
     if any("." in name for name in names):

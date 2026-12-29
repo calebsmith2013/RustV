@@ -30,6 +30,7 @@ check-service-clients: sdk-service-clients
 	build/clients-sdk/rustv1 build --sdk-only tests/programs/service_clients/clients.rv -o build/check-clients
 	build/check-clients
 	python3 tests/sdk/service_clients.py
+	python3 tools/contract_services.py --report build/service-clients/coverage.json
 
 sdk: compiler compiler-arduino compiler-os build/sdk-deps.list
 	tar -C build -czf build/rustv-sdk.tar.gz rustv rustv1 rustv-import rustv-arduino rustv-os sdk.version $(notdir $(SDK_HELPERS)) $(SDK_LIBS) -T build/sdk-deps.list -C .. VERSION LICENSE README.md $(SDK_GUIDES) $(GITBOX_PORT_FILES)

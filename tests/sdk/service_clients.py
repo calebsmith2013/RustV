@@ -391,7 +391,9 @@ def check(folder):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--provider", type=Path, help="build only the example.test fixture")
+    parser.add_argument("--sdk", type=Path, default=SDK, help="use a separately measured host SDK")
     args = parser.parse_args()
+    SDK = args.sdk.resolve()
     if args.provider:
         provider(args.provider)
     else:

@@ -16,6 +16,11 @@ The first build needs Cargo registry access or an existing cache for this worksp
 
 The packages are synchronous. Run network and expensive password operations on a worker where blocking would delay other tasks. The [client tests](../../tests/programs/service_clients/clients.rv) exercise every call. The [protocol tests](../../tests/sdk/service_clients.py) use temporary certificates, local processes and loopback sockets.
 
+`make check-service-clients` also measures function entry in a temporary
+SDK. It leaves the installed packages unchanged and writes the verified
+list of functions to `build/service-clients/coverage.json`. Supply that
+file to `tools/contracts.py --service-report` when checking both SDKs.
+
 ## Password verification
 
 Import `use sdk password_bcrypt;`. Both functions take text, except the integer cost.

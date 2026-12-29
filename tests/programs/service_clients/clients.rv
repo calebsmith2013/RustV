@@ -25,6 +25,7 @@ fn main() -> result<unit> {
     }
     // Reject incomplete configuration locally. The tests never open a socket.
     if is_ok(directory_auth.verify("file:///tmp", "", "")) ||
+        is_ok(directory_auth.verify("ldaps://127.0.0.1:1", "", ".")) ||
         directory_auth.bind("", "", "", "", "", "", "", "")? != "" ||
         is_ok(directory_auth.bind("ldaps://example.test:636", "a", secret, "a", "?", "dc=test", "", "")) ||
         is_ok(mail_smtp.verify("{}")) || is_ok(mail_smtp.send("{}", "", "", "")) ||
