@@ -4194,6 +4194,10 @@ The shared checkout resolves a relative alternate from its object directory.
 Keep its primary object store empty and the second packed name byte-valued.
 `test_shared_object_checkout` checks abbreviated IDs, reflogs, missing objects,
 branch status and the included origin without network access.
+The nested fixture keeps its gitlink at the original commit and adds an
+untracked file. The filtered checkout repeats the staged conflict with a
+named filter and no external command. Compare both reports in
+`test_git_nested_and_filtered_status` to catch adapter drift.
 
 Replay `python3 tools/contracts.py stdlib.git --stage 2 --replay 18446744073709551614`.
 This unsigned input cannot be used directly as the magnitude of a negative

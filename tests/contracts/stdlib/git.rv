@@ -2297,6 +2297,30 @@ fn test_git_index_extensions() -> result<unit> {
     })
 }
 
+fn test_git_nested_and_filtered_status() -> result<unit> {
+    let some(nested) = env.path("RUSTV_CONTRACT_MODULE") else { return err("missing nested checkout"); };
+    let some(filtered) = env.path("RUSTV_CONTRACT_FILTERED") else { return err("missing filtered checkout"); };
+    let some(staged) = env.path("RUSTV_CONTRACT_STAGED") else { return err("missing staging area"); };
+    trials(|n| {
+        let limit = 128+n%128;
+        let report = git.status_report(nested,limit)?;
+        test.equal(list_len(report.changes),1);
+        test.equal((report.changes[0].code,report.changes[0].path),(" M",some("module")));
+        test.equal(git.update_status(git.open(nested)?,"")?,"dirty");
+        let direct = git.status_report(staged,limit)?;
+        let other = git.status_report(filtered,limit)?;
+        test.equal(other.branch,direct.branch);
+        test.equal(list_len(other.changes),2);
+        for i in 0..2 {
+            let a = direct.changes[i];
+            let b = other.changes[i];
+            test.equal((a.code,a.path),(b.code,b.path));
+        }
+        test.equal(git.update_status(git.open(filtered)?,"")?,"dirty");
+        ok(())
+    })
+}
+
 fn test_git_staged_contents() -> result<unit> {
     let some(root) = env.path("RUSTV_CONTRACT_STAGED") else { return err("missing staged checkout"); };
     trials(|n| {

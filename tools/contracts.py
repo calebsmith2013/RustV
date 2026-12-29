@@ -1233,6 +1233,26 @@ def git_fixture(root):
     image += stat + merged + b"\0\x01\x03z\0"
     (staged / ".git/index").write_bytes(image + hashlib.sha1(image, usedforsecurity=False).digest())
 
+    # The same conflict is rendered by both the direct reader and the
+    # provider when a named (unconfigured) clean filter is present.
+    filtered = root.parent / "filtered-checkout"
+    shutil.copytree(staged, filtered)
+    (filtered / ".git/info").mkdir(exist_ok=True)
+    (filtered / ".git/info/attributes").write_bytes(b"z filter=fixture\n")
+
+    # Keep the nested checkout on the exact gitlink commit. Its untracked
+    # file is the only change visible to the outer repository.
+    outer = root.parent / "module-checkout"
+    link = revision(store("tree", b"160000 module\0" + initial), "Nested checkout")
+    shutil.copytree(root, outer / ".git")
+    (outer / ".git/config").write_bytes(b"[core]\n\tbare = false\n")
+    (outer / ".git/refs/heads/main").write_text(link.hex() + "\n", encoding="ascii")
+    record = bytes(24) + (0o160000).to_bytes(4, "big") + bytes(12) + initial + b"\0\x06module"
+    index = b"DIRC" + (2).to_bytes(4, "big") + (1).to_bytes(4, "big") + record.ljust(72, b"\0")
+    (outer / ".git/index").write_bytes(index + hashlib.sha1(index, usedforsecurity=False).digest())
+    shutil.copytree(metadata, outer / "module/.git")
+    (outer / "module/new").write_bytes(b"untracked\n")
+
     # Keep the two-entry HEAD and the checkout histories unchanged. Return
     # a separate commit for the snapshot reader, with raw bytes as stored.
     samples = [
@@ -1451,6 +1471,8 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env["RUSTV_CONTRACT_GIT_TEXT"] = git_fixture(work / "history.git")
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
             env["RUSTV_CONTRACT_STAGED"] = str(work / "staged-checkout")
+            env["RUSTV_CONTRACT_FILTERED"] = str(work / "filtered-checkout")
+            env["RUSTV_CONTRACT_MODULE"] = str(work / "module-checkout")
             env["RUSTV_CONTRACT_CHECKOUT"] = str(work / "dirty-checkout")
             env["RUSTV_CONTRACT_SHARED"] = str(work / "shared-checkout")
             env["RUSTV_CONTRACT_LINKED"] = str(work / "linked-checkouts")
