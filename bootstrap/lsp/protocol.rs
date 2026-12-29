@@ -4,12 +4,29 @@ use super::{Result, Value};
 use std::io::{BufRead, Read, Write};
 use std::path::PathBuf;
 
+#[cfg(rv_scanner)]
+use super::super::scanner;
+
 pub(super) use super::json::quote;
 
 pub(super) fn read(input: &mut impl BufRead) -> Result<Option<Vec<u8>>> {
     read_limit(input, 16 * 1024 * 1024)
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn read_limit(input: &mut impl BufRead, limit: usize) -> Result<Option<Vec<u8>>> {
+    let size = scanner::rv_editor_message(limit as u64, usize::MAX as u64, |room| {
+        let mut line = String::new();
+        input.by_ref().take(room).read_line(&mut line).map_err(|e| e.to_string())?;
+        Ok(line)
+    })?;
+    let Some(size) = size else { return Ok(None) };
+    let mut data = vec![0; size as usize];
+    input.read_exact(&mut data).map_err(|e| e.to_string())?;
+    Ok(Some(data))
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn read_limit(input: &mut impl BufRead, limit: usize) -> Result<Option<Vec<u8>>> {
     let mut length = None;
     let mut head = String::new();
@@ -59,35 +76,49 @@ pub(super) fn send(data: &str) -> Result<()> {
 }
 
 pub(super) fn write_message(out: &mut impl Write, data: &str) -> Result<()> {
-    write!(out, "Content-Length: {}\r\n\r\n{data}", data.len())
-        .and_then(|_| out.flush())
+    #[cfg(rv_scanner)]
+    let sent = out.write_all(scanner::rv_editor_frame(data.len() as u64).as_bytes())
+        .and_then(|_| out.write_all(data.as_bytes()));
+    #[cfg(not(rv_scanner))]
+    let sent = write!(out, "Content-Length: {}\r\n\r\n{data}", data.len());
+    sent.and_then(|_| out.flush())
         .map_err(|e| e.to_string())
 }
 
 pub(super) fn path(uri: &str) -> Result<PathBuf> {
-    let raw = uri.strip_prefix("file://").ok_or("expected a file URI")?;
-    let raw = raw
-        .strip_prefix("localhost/")
-        .map(|s| format!("/{s}"))
-        .unwrap_or_else(|| raw.to_owned());
-    if !raw.starts_with('/') || raw.starts_with("//") || raw.contains(['?', '#']) {
-        return Err("expected a local file URI".into());
-    }
-    let mut b = Vec::new();
-    let mut chars = raw.bytes();
-    while let Some(c) = chars.next() {
-        if c == b'%' {
-            let mut digit = || {
-                chars
-                    .next()
-                    .and_then(|c| (c as char).to_digit(16))
-                    .ok_or("invalid URI escape")
-            };
-            b.push((digit()? * 16 + digit()?) as u8);
-        } else {
-            b.push(c);
+    #[cfg(rv_scanner)]
+    let b = {
+        let mut bytes = Vec::with_capacity(uri.len());
+        scanner::rv_editor_uri(uri.to_owned(), |c| bytes.push(c as u8))?;
+        bytes
+    };
+    #[cfg(not(rv_scanner))]
+    let b = {
+        let raw = uri.strip_prefix("file://").ok_or("expected a file URI")?;
+        let raw = raw
+            .strip_prefix("localhost/")
+            .map(|s| format!("/{s}"))
+            .unwrap_or_else(|| raw.to_owned());
+        if !raw.starts_with('/') || raw.starts_with("//") || raw.contains(['?', '#']) {
+            return Err("expected a local file URI".into());
         }
-    }
+        let mut b = Vec::new();
+        let mut chars = raw.bytes();
+        while let Some(c) = chars.next() {
+            if c == b'%' {
+                let mut digit = || {
+                    chars
+                        .next()
+                        .and_then(|c| (c as char).to_digit(16))
+                        .ok_or("invalid URI escape")
+                };
+                b.push((digit()? * 16 + digit()?) as u8);
+            } else {
+                b.push(c);
+            }
+        }
+        b
+    };
     let s = String::from_utf8(b).map_err(|_| "expected UTF-8 file name")?;
     if s.contains('\0') {
         return Err("invalid file name".into());
@@ -118,6 +149,9 @@ impl Position {
         })
     }
     pub fn json(self) -> String {
+        #[cfg(rv_scanner)]
+        { scanner::rv_editor_point(self.line as u64, self.character as u64) }
+        #[cfg(not(rv_scanner))]
         format!(
             "{{\"line\":{},\"character\":{}}}",
             self.line, self.character
@@ -125,7 +159,47 @@ impl Position {
     }
 }
 
+#[cfg(rv_scanner)]
+pub(super) struct Lines(scanner::RvList<u64>);
+
+#[cfg(rv_scanner)]
+impl Lines {
+    pub fn new(source: &str) -> Self {
+        Self(scanner::rv_editor_lines(source.len() as u64, |i| source.as_bytes()[i as usize] as u64))
+    }
+
+    pub fn offset(&self, src: &str, pos: Position) -> usize {
+        scanner::rv_editor_offset(self.0.clone(), src.len() as u64, pos.line as u64, pos.character as u64,
+            false, |i| src.as_bytes()[i as usize] as u64) as usize
+    }
+
+    pub fn scalar(&self, src: &str, line: usize, col: usize) -> usize {
+        scanner::rv_editor_offset(self.0.clone(), src.len() as u64, line as u64, col as u64,
+            true, |i| src.as_bytes()[i as usize] as u64) as usize
+    }
+
+    pub fn human(&self, src: &str, offset: usize) -> (usize, usize) {
+        let (line, col) = scanner::rv_editor_position(self.0.clone(), src.len() as u64, offset as u64,
+            true, |i| src.as_bytes()[i as usize] as u64);
+        (line as usize, col as usize)
+    }
+
+    pub fn at(&self, src: &str, offset: usize) -> Position {
+        let (line, column) = scanner::rv_editor_position(self.0.clone(), src.len() as u64, offset as u64,
+            false, |i| src.as_bytes()[i as usize] as u64);
+        Position { line: line as usize, character: column as usize }
+    }
+
+    pub fn range(&self, src: &str, start: usize, end: usize) -> String {
+        let point = |offset: usize| scanner::rv_editor_position(self.0.clone(), src.len() as u64,
+            offset as u64, false, |i| src.as_bytes()[i as usize] as u64);
+        scanner::rv_editor_range(point(start), point(end))
+    }
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) struct Lines(Vec<usize>);
+#[cfg(not(rv_scanner))]
 impl Lines {
     pub fn new(source: &str) -> Self {
         let mut starts = vec![0];

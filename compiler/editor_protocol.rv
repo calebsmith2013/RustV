@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Language server frames carry a byte count. Bound the entire header,
+// including skipped fields. A clean EOF is valid only between frames.
+use std text as utf8;
+
+fn editor_message(int limit, int maximum, mut fn(int) -> result<text> read)
+        -> result<option<int>> {
+    let mut length = none::<int>();
+    let mut used = 0;
+    while used<8192 {
+        let raw = read(8192-used)?;
+        if raw=="" {
+            if used==0 { return ok(none()); }
+            return err("unexpected end of protocol header");
+        }
+        let width = utf8.byte_len(raw);
+        if width>8192-used { return err("oversized protocol header"); }
+        used+=width;
+        let line = utf8.trim_end(raw);
+        if line=="" {
+            if let some(size) = length {
+                if size<=limit { return ok(some(size)); }
+            }
+            return err("missing or oversized Content-Length");
+        }
+        let ok(fields) = utf8.split_once(line,":") else { return err("invalid header"); };
+        if utf8.ascii_lower(fields[0])!="content-length" { continue; }
+        if is_some(length) { return err("duplicate Content-Length"); }
+        let some(value) = utf8.parse_u64(utf8.trim(fields[1])) else { return err("invalid Content-Length"); };
+        if value>maximum { return err("invalid Content-Length"); }
+        length=some(value);
+    }
+    err("oversized protocol header")
+}
+
+// Keep the payload borrowed while writing it to the output stream.
+fn editor_frame(int size) -> text {
+    "Content-Length: "+int_text(size)+"\r\n\r\n"
+}
+
+// Percent escapes encode UTF-8 bytes, including the bytes of non-ASCII
+// path components. The OS adapter validates the complete sequence and
+// checks absolute paths using the target platform's path semantics.
+fn editor_uri(text uri, mut fn(int) -> unit append) -> result<unit> {
+    let some(raw) = utf8.strip_prefix(uri,"file://") else { return err("expected a file URI"); };
+    let path = if let some(local) = utf8.strip_prefix(raw,"localhost/") { "/"+local } else { raw };
+    if !utf8.starts_with(path,"/") || utf8.starts_with(path,"//") ||
+       text_contains(path,"?") || text_contains(path,"#") { return err("expected a local file URI"); }
+    let mut i = 0;
+    while i<utf8.byte_len(path) {
+        let c = text_byte_at(path,i);
+        i+=1;
+        if c!=37 { append(c); continue; }
+        let hi = hex_value(text_byte_at(path,i));
+        let lo = hex_value(text_byte_at(path,i+1));
+        if hi==16 || lo==16 { return err("invalid URI escape"); }
+        append(hi*16+lo);
+        i+=2;
+    }
+    ok(())
+}
+
+// Keep a single shared table of byte offsets, including an empty final
+// row after LF. The source remains in the editor's document buffer.
+fn editor_lines(int size, fn(int) -> int read) -> list<int> {
+    let mut starts = [0];
+    for i in 0..size {
+        if read(i)==10 { push(starts,i+1); }
+    }
+    starts
+}
+
+// Human diagnostic locations are one-based scalar counts. Protocol
+// positions are zero-based UTF-16 units. Clamp a split surrogate pair to
+// its leading byte and ignore all trailing CR and LF bytes in a row.
+fn editor_offset(list<int> starts, int size, int line, int column, bool human,
+                 fn(int) -> int read) -> int {
+    let row = if human && line!=0 { line-1 } else { line };
+    if row>=list_len(starts) { return size; }
+    let mut at = starts[row];
+    let mut end = if row+1<list_len(starts) { starts[row+1] } else { size };
+    while end>at {
+        let c = read(end-1);
+        if c!=10 && c!=13 { break; }
+        end-=1;
+    }
+    let mut left = if human && column!=0 { column-1 } else { column };
+    while at<end && left!=0 {
+        let c = read(at);
+        let units = if !human && c>=240 { 2 } else { 1 };
+        if left<units { break; }
+        left-=units;
+        at+=1;
+        while at<end && (read(at)&0xc0)==0x80 { at+=1; }
+    }
+    at
+}
+
+// The same document table serves both protocols. Round offsets inside
+// a UTF-8 sequence down before counting the row's complete characters.
+fn editor_position(list<int> starts, int size, int offset, bool human,
+                   fn(int) -> int read) -> (int,int) {
+    let mut end = if offset>size { size } else { offset };
+    while end>0 && end<size && (read(end)&0xc0)==0x80 { end-=1; }
+    let mut lo = 0;
+    let mut hi = list_len(starts);
+    while hi-lo>1 {
+        let mid = lo+(hi-lo)/2;
+        if starts[mid]<=end { lo=mid; } else { hi=mid; }
+    }
+    let mut units = 0;
+    for i in starts[lo]..end {
+        let c = read(i);
+        if (c&0xc0)==0x80 { continue; }
+        units+=if !human && c>=240 { 2 } else { 1 };
+    }
+    if human { return (lo+1,units+1); }
+    (lo,units)
+}
+
+// Serialize coordinates without changing the order of protocol fields.
+fn editor_point(int line, int column) -> text {
+    "{\"line\":"+int_text(line)+",\"character\":"+int_text(column)+"}"
+}
+
+// Range endpoints are independent, including empty insertion ranges.
+fn editor_range((int,int) start, (int,int) end) -> text {
+    let (a,b) = start;
+    let (c,d) = end;
+    "{\"start\":"+editor_point(a,b)+",\"end\":"+editor_point(c,d)+"}"
+}

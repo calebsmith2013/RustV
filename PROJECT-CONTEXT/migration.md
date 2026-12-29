@@ -1355,6 +1355,8 @@ tools/contracts.py compiler.emit_plan compiler.build_options --stage 2` for gene
 invalid operands in the trial loop. In particular, missing and empty
 `--sdk-module` names take different branches with the same diagnostic.
 
+`compiler/editor_protocol.rv` handles framing and local URI escapes. Keep the input borrowed for position lookups and share one row table per open document. The native adapter owns bounded reads, UTF-8 validation and OS path normalization. Use `python3 tests/compiler/lsp.py build/rustv2 --catalog` and `compiler.editor_protocol`.
+
 `compiler/driver_json.rv` reads compiler and editor messages. Preserve
 number spellings, reject duplicate decoded keys after reading the value
 and count nesting from depth zero. This differs from the public dynamic

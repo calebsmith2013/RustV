@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_messages() -> result<unit> {
+    trials(|n| {
+        let header = "Content-Length: "+int_text(n)+"\r\n";
+        test.equal(editor_frame(n),header+"\r\n");
+        let mut limits = list<int>();
+        let result = editor_message(n,~0,|room| {
+            push(limits,room);
+            match list_len(limits) {
+                1 { ok("From: x\n") }
+                2 { ok(header) }
+                _ { ok("\r\n") }
+            }
+        });
+        test.equal(result,ok(some(n)));
+        test.equal(limits,[8192,8184,8184-utf8.byte_len(header)]);
+        let packet = |first,limit,maximum| {
+            let mut initial = true;
+            editor_message(limit,maximum,|room| {
+                if initial { initial=false; return ok(first); }
+                ok("\n")
+            })
+        };
+        test.equal(packet("CoNTenT-lenGTH:\t+0007\u{a0}\r\n",7,8),ok(some(7)));
+        test.equal(packet("Content-Length: 0",0,0),ok(some(0)));
+        test.equal(packet("Content-Length: 9",8,10),err("missing or oversized Content-Length"));
+        test.equal(packet("Content-Length: 9",10,8),err("invalid Content-Length"));
+        test.equal(packet("Content-Length: 18446744073709551616",1,~0),err("invalid Content-Length"));
+        test.equal(packet("Content-Length: -1",n,n),err("invalid Content-Length"));
+        test.equal(packet("Content-Length: 1:2",n,n),err("invalid Content-Length"));
+        test.equal(packet("broken",n,n),err("invalid header"));
+        test.equal(packet("\t\n",n,n),err("missing or oversized Content-Length"));
+        test.equal(editor_message(n,n,|room| ok(header)),err("duplicate Content-Length"));
+        test.equal(editor_message(n,n,|room| err("read error")),err("read error"));
+        test.equal(editor_message(n,n,|room| ok("")),ok(none()));
+        test.equal(editor_message(n,n,|room| ok(if room==8192 { header } else { "" })),
+                   err("unexpected end of protocol header"));
+        let full = "X:"+utf8.repeat("a",8190);
+        test.equal(packet(full,n,n),err("oversized protocol header"));
+        test.equal(packet(full+"x",n,n),err("oversized protocol header"));
+        ok(())
+    })
+}
+
+fn test_editor_uris() -> result<unit> {
+    trials(|n| {
+        let prefix = if n%2==0 { "file://localhost/" } else { "file:///" };
+        let mut data = list<int>();
+        editor_uri(prefix+"A%23%3f%F0%9f%9A%B2",|byte| { push(data,byte); })?;
+        test.equal(data,[47,65,35,63,240,159,154,178]);
+        let parse = |uri| editor_uri(uri,|byte| {});
+        test.equal(parse("https://place/file"),err("expected a file URI"));
+        for uri in ["file://", "file://remote/f", "file:////x", "file:///a?b", "file:///b#c"] {
+            test.equal(parse(uri),err("expected a local file URI"));
+        }
+        for bad in ["%", "%1", "%xz", "%1G"] {
+            test.equal(parse(prefix+bad),err("invalid URI escape"));
+        }
+        ok(())
+    })
+}
+
+fn test_editor_coordinates() -> result<unit> {
+    trials(|n| {
+        let src = "a🚲é\r\n\nx";
+        let size = utf8.byte_len(src);
+        let read = |i| {
+            test.expect(i<size,"editor read past source");
+            text_byte_at(src,i)
+        };
+        let lines = editor_lines(size,read);
+        test.equal(lines,[0,9,10]);
+        test.equal(editor_lines(0,read),[0]);
+        let protocol = |i| editor_offset(lines,size,0,i,false,read);
+        test.equal([for i in 0..6 { protocol(i) }],[0,1,1,5,7,7]);
+        test.equal(editor_offset(lines,size,0,0,true,read),0);
+        test.equal(editor_offset(lines,size,1,3,true,read),5);
+        test.equal(editor_offset(lines,size,2,1,true,read),9);
+        test.equal(editor_offset(lines,size,1,n,false,read),9);
+        test.equal(editor_offset(lines,size,2,~0,false,read),size);
+        test.equal(editor_offset(lines,size,~0,n,false,read),size);
+        let positions = [(0,0),(0,1),(0,1),(0,1),(0,1),(0,3),(0,3),(0,4),(0,5),(1,0),(2,0),(2,1)];
+        for i in 0..size+1 {
+            test.equal(editor_position(lines,size,i,false,read),positions[i]);
+        }
+        test.equal(editor_position(lines,size,~0,false,read),(2,1));
+        test.equal(editor_position(lines,size,6,true,read),(1,3));
+        test.equal(editor_position(lines,size,10,true,read),(3,1));
+        test.equal(editor_position([0],0,0,false,read),(0,0));
+        let a = "{\"line\":"+int_text(n)+",\"character\":1}";
+        let b = "{\"line\":2,\"character\":"+int_text(n)+"}";
+        test.equal(editor_point(n,1),a);
+        test.equal(editor_range((n,1),(2,n)),"{\"start\":"+a+",\"end\":"+b+"}");
+        ok(())
+    })
+}
