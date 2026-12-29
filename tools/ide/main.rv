@@ -10,15 +10,15 @@ struct Studio(path driver, Workspace editor, Runner runner, int command, text op
     ModelMenu models, Searches search, ViewState view, Refactor refactor, option<box<Approval>> pending,
     option<box<EditReview>> editing, option<box<FileReview>> files, Chats chats, LogFind reading, bool keys, option<box<MergeReview>> merge,
     option<box<Retest>> retest, option<box<Mention>> mention, option<box<ContextPicker>> picker, option<box<TimelineView>> timeline,
-    option<box<BlockPanel>> block);
+    option<box<BlockPanel>> block, option<box<ReplaceReview>> replacing, option<box<ProjectEdit>> last_edit);
 
 fn reviewing(Studio s) -> bool {
-    is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge) || is_some(s.retest) || is_some(s.picker) || is_some(s.block)
+    is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge) || is_some(s.retest) || is_some(s.picker) || is_some(s.block) || is_some(s.replacing)
 }
 
 fn close_reviews(mut Studio s) -> Studio {
     s=stop_mentions(close_context(close_retest(s)));
-    s=close_block(s);
+    s=close_block(close_replacements(s));
     s=close_keys(close_chats(close_merge(s)));
     close_file_review(close_revision(dismiss_request(s)))
 }
@@ -73,6 +73,7 @@ fn load_studio(mut Studio s, Project p) -> result<Studio> {
     s = stop_all(s);
     s.models = stop_discovery(s.models);
     s.chat = reset_chat(s.chat);
+    s=clear_project_edit(s);
     s.search = clear_search(s.search);
     let _=stop_archive(s.archive);
     s.archive=empty_archive();
@@ -97,7 +98,10 @@ fn sync_reference_target(mut Studio s, text previous, text target, bool closed=f
 }
 
 fn dispatch(Studio s, text action, text data) -> result<Studio> {
-    let next=route_action(s,action,data)?;
+    let mut next=route_action(s,action,data)?;
+    if next.search.tabs && next.search.query.term!="" && list_len(s.editor.docs)!=list_len(next.editor.docs) {
+        next.search=queue_search(next.search,240);
+    }
     if is_some(next.chat.queued) { return ok(check_draft(next,action,data)); }
     ok(next)
 }
@@ -119,6 +123,7 @@ fn route_action(mut Studio s, text action, text data) -> result<Studio> {
 }
 
 fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
+    if text.starts_with(action,"rewrite-") { return review_replacement_action(s,action); }
     if text.starts_with(action,"block-") { return block_action(s,action,data); }
     if text.starts_with(action,"compare-request:") { return ok(compare_request(s,action)); }
     if text.starts_with(action,"share-jump:") || text.starts_with(action,"share-image:")
@@ -221,16 +226,19 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
         if s.editor.side==name { s.editor = open_side(s.editor,""); return ok(s); }
         action = if name=="review" { "review-tab" } else { "focus-chat" };
     }
-    if list_contains(["project-search","rail-search","search-query","filter:search-query","search-case",
+    if list_contains(["project-search","project-replace","project-next","project-previous","rail-search","search-query",
+        "filter:search-query","search-case","search-replace","search-replacement","filter:search-replacement",
+        "clear-replacement","review-replace","search-filter","search-mask","filter:search-mask","search-tabs","search-any",
         "search-word","search-again","clear-search","more-hits"],action) ||
         text.starts_with(action,"hit:") || text.starts_with(action,"cite:") {
         return search_action(s,action);
     }
-    if action=="escape" && (focused()=="search-query" || focused()=="files-query") {
+    if action=="escape" && list_contains(["search-query","files-query","search-mask","search-replacement"],focused()) {
         if shows_code(s.editor) { focus("doc:"+s.editor.file); }
         else { s.editor=layout_action(s.editor,"toggle-explorer"); }
         return ok(s);
     }
+    if action=="undo-project" || action=="redo-project" { return reverse_project_edit(s,action=="redo-project"); }
     if action=="drop-item" { return dropped_reference(s,data); }
     if let some(name)=text.strip_prefix(action,"attach-file:") { return file_context(s,name,"file"); }
     if let some(name)=text.strip_prefix(action,"pin-file:") { return file_context(s,name,"edit"); }
@@ -290,7 +298,7 @@ fn initialize_studio(path driver, path assets) -> result<Studio> {
     shortcuts();
     ok(Studio(driver,empty_workspace(),idle(),0,"",0,default_options(),empty_browser(),empty_book(),
         empty_archive(),empty_chat(),no_server(),model_menu(),empty_search(),ViewState(none(),default_preferences()),
-        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none(),none()))
+        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none(),none(),none(),none()))
 }
 
 fn update_layout(mut Studio s) -> Studio {
@@ -321,6 +329,7 @@ fn update_studio(mut Studio s, int now) -> Studio {
     if s.chat.job!=0 { s = chat_events(s,now); }
     s=sync_timeline(s,now);
     if is_some(s.pending) { s = approval_events(s); }
+    if is_some(s.replacing) { s=replace_events(s); }
     if is_some(s.picker) { s=context_events(s,now); }
     if is_some(s.models.loading) { s = model_events(s); }
     if s.server.job!=0 { s = service_events(s,now); }
@@ -408,7 +417,7 @@ fn launch_studio() -> result<unit> {
         let typing=s.server.job!=0 && (!s.server.ready || s.server.next_check!=0 ||
             s.server.query.id!=0 || s.server.help.due!=0);
         let pending=s.search.due!=0 || is_some(s.search.job) || s.archive.due!=0 || is_some(s.archive.job)
-            || is_some(s.models.loading) || is_some(s.pending) || is_some(s.picker) || s.editor.side=="review" && list_len(s.book.pending)>0;
+            || is_some(s.models.loading) || is_some(s.pending) || is_some(s.picker) || is_some(s.replacing) || s.editor.side=="review" && list_len(s.book.pending)>0;
         period=if now<active || s.runner.display!=0 || typing { 12 }
             else if s.chat.job!=0 || s.command!=0 || s.runner.process_id!=0 || pending { 24 }
             else { 140 };

@@ -4,8 +4,11 @@
 event loop against temporary projects and uses its own executable as the
 local assistant. It exercises streaming, chat switching, approval
 verification, guarded edits, restoration, stale merge choices and project
-rename. It checks inline attachments, changing the next draft during a
-reply, the last sent request, filtering across groups, oversized sources,
+rename. Project replacement covers filtered search, keyboard navigation,
+literal edits, attaching a diff, concurrent updates, grouped undo and
+redo on both sides of a save. Large edits exercise early Enter, paging,
+the match limit, tab groups and background buffer lifetimes. It checks
+inline attachments, changing the next draft during a reply, the last sent request, filtering across groups, oversized sources,
 cross-run screenshot previews and resetting attachment choices. It compares
 the outgoing prompt with the last send, checks a changed file against a
 version approval and rechecks the tab before sending. It also opens complete

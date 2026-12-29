@@ -10,7 +10,7 @@ host fn widget(text parent, text id, text kind, text caption, text style, bool e
 host fn context_menu(text id, list<(text,text,text)> items, text control, text middle);
 host fn drag_item(text id);
 host fn drop_target(text id);
-host fn source_view(text parent, text id, text syntax, text contents);
+host fn source_buffer(text id, text contents);
 host fn remove_widget(text id);
 host fn show(text id, bool visible);
 host fn visible(text id) -> bool;
@@ -49,6 +49,7 @@ host fn selection(text id) -> (text,int,int);
 host fn selected_lines(text id) -> (int,int,int);
 host fn select_range(text id, int start, int end);
 host fn replace_range(text id, int start, int end, text value);
+host fn project_spans(text id, list<(int,int,text)> edits, bool clean);
 host fn replace_spans(text id, list<(int,int,text)> edits);
 host fn follow_output(text id);
 host fn follow_rows(text id, bool resume);

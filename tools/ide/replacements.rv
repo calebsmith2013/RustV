@@ -1,0 +1,164 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Project replacement is literal. Only matches in the displayed search
+// can enter the review, even when the scan stopped at its result limit.
+use std text;
+
+struct RewriteInput(SearchInput search, SearchResult result, text replacement, list<Document> tabs);
+struct RewriteFile(Document file, text before, list<SearchHit> hits, int first);
+struct RewriteBatch(list<RewriteFile> files, int count, int unchanged);
+
+fn rewrite_source(RewriteInput input, text name) -> result<(Document,text)> {
+    let file=read_document(input.search.project.root,name)?;
+    let some(open)=map_get(input.search.buffers,name) else { return ok((file,editor_text(file))); };
+    for tab in input.tabs {
+        if tab.name==name && file.original==tab.original { return ok((file,open)); }
+    }
+    err(name+" changed on disk. Review it in the editor first.")
+}
+
+fn prepare_replacements(RewriteInput input) -> result<RewriteBatch> {
+    let next=input.replacement;
+    if text_contains(next,"\0") || text_contains(next,"\n") || text_contains(next,"\r") {
+        return err("Enter a single line of replacement text.");
+    }
+    if text.byte_len(next)>SOURCE_LIMIT { return err("Replacement exceeds the source size limit."); }
+    let hits=input.result.hits;
+    let mut files=list<RewriteFile>();
+    let mut at=0;
+    let mut count=0;
+    while at<list_len(hits) {
+        let name=hits[at].file;
+        if !list_contains(input.search.project.files,name) { return err("Search again to refresh the file list."); }
+        let (file,source)=rewrite_source(input,name)?;
+        let first=at;
+        while at<list_len(hits) && hits[at].file==name { at+=1; }
+        // Validate all offsets together, including the byte offset in
+        // non-ASCII text. Accept no additional hits outside this preview.
+        let found=matches_in(name,source,input.search.query,at-first);
+        if found!=hits[first..at] { return err(name+" changed. Search again before replacing."); }
+        let active=[for hit in found if hit.matched!=next { hit }];
+        if list_len(active)>0 {
+            push(files,RewriteFile(file,source,active,count));
+            count+=list_len(active);
+        }
+    }
+    ok(RewriteBatch(files,count,list_len(hits)-count))
+}
+
+fn picked_matches(RewriteFile file, list<int> picks) -> int {
+    let mut checked=0;
+    for i in picks {
+        if i>=file.first && i<file.first+list_len(file.hits) { checked+=1; }
+    }
+    checked
+}
+
+// Build in byte order and retain character ranges for GtkSourceView.
+// Selected matches can be adjacent, or on the same line at different
+// offsets after earlier insertions. A deletion has an empty result span.
+fn rewrite_patch(RewriteFile record, text replacement, list<int> picks, int focus) -> result<SourcePatch> {
+    let source=record.before;
+    let mut spans=list<(int,int,text)>();
+    let mut updated="";
+    let mut previous=0;
+    let mut start=0;
+    let mut end=0;
+    let mut removed=0;
+    let mut added=0;
+    let length=text.char_count(replacement);
+    for n,hit in record.hits {
+        let index=record.first+n;
+        let chosen=list_contains(picks,index);
+        if index==focus {
+            start=hit.offset-removed+added;
+            end=start+if chosen { length } else { hit.length };
+        }
+        if !chosen { continue; }
+        let right=hit.byte+text.byte_len(hit.matched);
+        if hit.byte<previous || right>text.byte_len(source) || source[hit.byte..right]!=hit.matched {
+            return err("Search results changed. Request a fresh preview.");
+        }
+        text_append(updated,source[previous..hit.byte]);
+        text_append(updated,replacement);
+        previous=right;
+        push(spans,(hit.offset,hit.offset+hit.length,replacement));
+        removed+=hit.length;
+        added+=length;
+        if text.byte_len(updated)>SOURCE_LIMIT { return err(record.file.name+" would exceed 2 MiB."); }
+    }
+    text_append(updated,source[previous..text.byte_len(source)]);
+    let saved=if record.file.newline=="\r\n" { text_replace(updated,"\n","\r\n") } else { updated };
+    if text.byte_len(saved)>SOURCE_LIMIT { return err(record.file.name+" would exceed 2 MiB."); }
+    ok(SourcePatch(updated,spans,start,end))
+}
+
+fn replacement_plan(RewriteBatch batch, text next, list<int> picks, int focus) -> result<list<PlannedTab>> {
+    let mut tabs=list<PlannedTab>();
+    for item in batch.files {
+        if picked_matches(item,picks)==0 { continue; }
+        let active=if focus>=item.first && focus<item.first+list_len(item.hits) { focus } else { item.first };
+        let patch=rewrite_patch(item,next,picks,active)?;
+        push(tabs,PlannedTab(item.file,item.before,patch));
+    }
+    if list_len(tabs)==0 { return err("Choose at least one change."); }
+    ok(tabs)
+}
+
+// Literal replacements keep line counts fixed. Follow the selected
+// occurrence through a paired line diff, even with repeated lines or
+// multiple edits in one line. Both offsets refer to the diff, not a file.
+struct ReplacementDiff(text body, int start, int end, bool clipped);
+
+fn replacement_diff(RewriteFile item, text replacement, list<int> picks, int index) -> ReplacementDiff {
+    let mut body="";
+    let mut start=0;
+    let mut end=0;
+    let mut position=0;
+    let mut first=0;
+    let mut byte=0;
+    let size=text.char_count(replacement);
+    for row,line in text.iter_split(item.before,"\n") {
+        if first>=list_len(item.hits) { break; }
+        let offset=byte;
+        byte+=text.byte_len(line)+1;
+        if row!=item.hits[first].row { continue; }
+        let mut previous=0;
+        let mut changed="";
+        let mut column=0;
+        let mut marked=false;
+        let mut edits=0;
+        let mut removed=0;
+        while first<list_len(item.hits) && item.hits[first].row==row {
+            let hit=item.hits[first];
+            let at=item.first+first;
+            first+=1;
+            if !list_contains(picks,at) { continue; }
+            if at==index {
+                column=hit.column-removed+edits*size;
+                marked=true;
+            }
+            let left=hit.byte-offset;
+            text_append(changed,line[previous..left]);
+            text_append(changed,replacement);
+            removed+=hit.length;
+            previous=left+text.byte_len(hit.matched);
+            edits+=1;
+        }
+        if edits==0 { continue; }
+        text_append(changed,line[previous..text.byte_len(line)]);
+        if text.byte_len(body)+text.byte_len(line)+text.byte_len(changed)>262144 {
+            return ReplacementDiff(body+"… Diff truncated. Choose Original or Result for the full file.\n",start,end,true);
+        }
+        let left=f"@@  Line {row+1}\n− "+line+"\n+ ";
+        position+=text.char_count(left);
+        if marked {
+            if size==0 { start=position-3-text.char_count(line)+item.hits[index-item.first].column; }
+            else { start=position+column; }
+            end=start+if size==0 { item.hits[index-item.first].length } else { size };
+        }
+        text_append(body,left);
+        text_append(body,changed+"\n");
+        position+=text.char_count(changed)+1;
+    }
+    ReplacementDiff(body,start,end,false)
+}

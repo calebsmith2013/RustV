@@ -160,7 +160,7 @@ fn change_font(mut Workspace w, int size) -> Workspace {
 fn layout_action(mut Workspace w, text action) -> Workspace {
     if action=="toggle-wrap" {
         w.layout.wrap = !w.layout.wrap;
-        for doc in w.docs { wrap_lines("doc:"+doc.name,w.layout.wrap); }
+        for doc in w.docs { if visible("doc:"+doc.name) { wrap_lines("doc:"+doc.name,w.layout.wrap); } }
         class("toggle-wrap","accent",w.layout.wrap);
         status(if w.layout.wrap { "Word wrap on" } else { "Word wrap off" });
     }
@@ -185,6 +185,7 @@ fn layout_action(mut Workspace w, text action) -> Workspace {
         w.explorer = show;
         if w.page=="split" { w.layout.split_tools=show; }
         if show && !show_explorer(w) { w = open_side(w,""); }
+        if show && tool=="browse" { w=expose_document(w); }
         panel_visibility(w);
         if show { focus(if tool=="search" { "search-query" } else { "files-query" }); }
         else if shows_code(w) { focus("doc:"+w.file); }

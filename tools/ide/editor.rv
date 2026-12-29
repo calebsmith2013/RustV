@@ -6,7 +6,7 @@ struct Workspace(Project project, list<Document> docs, text file, text page,
                  text side, text drawer, Finder find, bool explorer, Navigation nav, Layout layout, DiskNotice notice);
 
 fn empty_workspace() -> Workspace {
-    Workspace(Project(path(""),"","","",[]),[],"","welcome","review","",empty_finder(),true,Navigation(set<text>(),[],[],300),initial_layout(),no_notice())
+    Workspace(Project(path(""),"","","",[]),[],"","welcome","review","",empty_finder(),true,Navigation(set<text>(),[],[],300,0),initial_layout(),no_notice())
 }
 
 fn status(text message, bool problem=false) {
@@ -200,19 +200,48 @@ fn document_index(Workspace w, text name) -> option<int> {
     none()
 }
 
-fn update_tabs(Workspace w) {
-    let names = [for file in w.docs { file.name }];
-    for file in w.docs {
-        let tab = "tab:"+file.name;
-        let active = file.name==w.file;
-        class("tabline:"+file.name,"active",active);
-        class(tab,"active",active);
-        class("file:"+file.name,"active",active);
-        set_value(tab+"#title",short_name(tab_title(names,file.name),26));
+fn expose_document(mut Workspace w) -> Workspace {
+    if w.file=="" { return w; }
+    let expanded=expand_to(w.nav.folded,w.file);
+    if expanded!=w.nav.folded { w.nav.folded=expanded; render_files(w); }
+    reveal_item("tree","file:"+w.file);
+    w
+}
+
+fn reset_strip() {
+    remove_widget("tabs");
+    row("tab-here","tabs",0);
+}
+
+fn update_tabs(mut Workspace w) -> Workspace {
+    let names=[for file in w.docs { file.name }];
+    let count=list_len(names);
+    let at=option_unwrap_or(document_index(w,w.file),0);
+    let first=tab_window(count,at,w.nav.tab_start);
+    if first!=w.nav.tab_start { reset_strip(); }
+    w.nav.tab_start=first;
+    for i in first..count {
+        if i>=first+TAB_WINDOW { break; }
+        let name=names[i];
+        let tab="tab:"+name;
+        if !visible(tab) { tab_button(w,name); }
+        class("tabline:"+name,"active",name==w.file);
+        class(tab,"active",name==w.file);
+        set_value(tab+"#title",short_name(tab_title(names,name),26));
     }
-    show("list-tabs",list_len(w.docs)>1);
-    if w.file!="" { reveal_item("tabarea","tabline:"+w.file); }
+    let remaining=if count>first+TAB_WINDOW { count-first-TAB_WINDOW } else { 0 };
+    show("earlier-tabs",first>0);
+    show("later-tabs",remaining>0);
+    if first>0 { set_value("earlier-tabs",f"{first}"); }
+    if remaining>0 { set_value("later-tabs",f"{remaining}"); }
+    set_value("list-tabs",if count>TAB_WINDOW { int_text(count) } else { "" });
+    show("list-tabs",count>1);
+    if w.file!="" {
+        class("file:"+w.file,"active",true);
+        reveal_item("tabarea","tabline:"+w.file);
+    }
     navigation_state(w);
+    w
 }
 
 fn active_place(Workspace w) -> Place {
@@ -226,18 +255,26 @@ fn activate_file(mut Workspace w, text name) -> Workspace {
         w.nav.back = remember_place(w.nav.back,active_place(w));
         w.nav.forward = [];
     }
-    if w.file!=name { w=clear_notice(w); }
+    if w.file!=name {
+        class("file:"+w.file,"active",false);
+        w=clear_notice(w);
+    }
     w.file = name;
     enable("save",name!="");
     if name!="" {
-        let expanded = expand_to(w.nav.folded,name);
-        if expanded!=w.nav.folded { w.nav.folded=expanded; render_files(w); }
-        set_value("documents","doc:"+name);
-        reveal_item("tree","file:"+name);
+        if w.layout.tool=="browse" { w=expose_document(w); }
+        let id="doc:"+name;
+        if !visible(id) {
+            let kind=language(name);
+            widget("documents",id,"source",kind,"code",true);
+            source_actions(id,kind);
+            wrap_lines(id,w.layout.wrap);
+        }
+        set_value("documents",id);
     }
     if name=="" && w.find.active { w=finder_action(w,"hide-find"); }
     else { sync_finder(w); }
-    update_tabs(w);
+    w=update_tabs(w);
     set_page(w,if w.page=="split" { "split" } else { "code" })
 }
 
@@ -245,10 +282,13 @@ fn activate_file(mut Workspace w, text name) -> Workspace {
 // Project edits preflight all their inputs before creating any tabs.
 fn mount_document(mut Workspace w, Document file) -> Workspace {
     let name=file.name;
-    let kind = language(name);
-    source_view("documents","doc:"+name,kind,editor_text(file));
-    source_actions("doc:"+name,kind);
-    wrap_lines("doc:"+name,w.layout.wrap);
+    source_buffer("doc:"+name,editor_text(file));
+    push(w.docs,file);
+    w
+}
+
+fn tab_button(Workspace w, text name) {
+    let kind=language(name);
     let group = "tabline:"+name;
     let tab = "tab:"+name;
     row("tabs",group,0,"tabline");
@@ -257,8 +297,7 @@ fn mount_document(mut Workspace w, Document file) -> Workspace {
     glyph(tab+"#line",tab+"#icon",glyph_for(name),kind);
     label(tab+"#line",tab+"#title",basename(name),"");
     button(group,"dismiss:"+name,"","icon close-tab","window-close","Close "+name);
-    push(w.docs,file);
-    w
+    if modified("doc:"+name) { mark_tab(w,name); }
 }
 
 fn open_document(mut Workspace w, text name) -> result<Workspace> {
@@ -298,14 +337,21 @@ fn show_dirty(Workspace w) {
     if count!=0 { set_value("dirty-count",f"●  {count} unsaved"); }
 }
 
-fn mark_edit(Workspace w, text name) {
-    if is_none(document_index(w,name)) { return; }
+fn mark_tab(Workspace w, text name) {
     let dirty = modified("doc:"+name);
-    set_value("dismiss:"+name,if dirty { "●" } else { "" });
-    class("dismiss:"+name,"dirty",dirty);
-    icon("dismiss:"+name,if dirty { "" } else { "window-close-symbolic" });
+    let button="dismiss:"+name;
+    if visible(button) {
+        set_value(button,if dirty { "●" } else { "" });
+        class(button,"dirty",dirty);
+        icon(button,if dirty { "" } else { "window-close-symbolic" });
+    }
     show("file:"+name+"#dot",dirty);
     if name==w.file { refresh_notice(w); }
+}
+
+fn mark_edit(Workspace w, text name) {
+    if is_none(document_index(w,name)) { return; }
+    mark_tab(w,name);
     show_dirty(w);
 }
 
@@ -356,7 +402,7 @@ fn close_named(mut Workspace w, text name) -> Workspace {
     let _ = list_remove(docs,index);
     w.docs = docs;
     show_dirty(w);
-    if w.file!=name { update_tabs(w); return w; }
+    if w.file!=name { return update_tabs(w); }
     let next = if list_len(docs)>0 { docs[next_tab_after_close(list_len(docs),index)].name } else { "" };
     activate_file(w,next)
 }
@@ -378,10 +424,11 @@ fn save_selection(mut Workspace w, text only) -> (Workspace,text) {
                     w.docs[i] = updated;
                     if file.name==w.file { w=clear_notice(w); }
                     mark_saved(id);
-                    mark_edit(w,file.name);
+                    mark_tab(w,file.name);
                     count += 1;
                 }
                 err(why) {
+                    show_dirty(w);
                     w=activate_file(w,file.name);
                     w=clear_notice(w);
                     return (check_disk(w,0),why);
@@ -389,7 +436,7 @@ fn save_selection(mut Workspace w, text only) -> (Workspace,text) {
             }
         }
     }
-    if count>0 { status(if count==1 { "Saved 1 file" } else { f"Saved {count} files" }); }
+    if count>0 { show_dirty(w); status(if count==1 { "Saved 1 file" } else { f"Saved {count} files" }); }
     (w,"")
 }
 
@@ -432,10 +479,9 @@ fn refresh_project(mut Workspace w) -> result<Workspace> {
 fn switch_project(Workspace old, Project p) -> result<Workspace> {
     mark_matches("","",false,false);
     for id in ["find","replacement"] { set_value(id,""); }
-    for doc in old.docs {
-        remove_widget("doc:"+doc.name);
-        remove_widget("tabline:"+doc.name);
-    }
+    for doc in old.docs { remove_widget("doc:"+doc.name); }
+    reset_strip();
+    for id in ["list-tabs","earlier-tabs","later-tabs"] { show(id,false); }
     let mut w = empty_workspace();
     w.project = p;
     w.layout.font = old.layout.font;
@@ -481,9 +527,20 @@ fn editor_action(mut Workspace w, text action, text data) -> result<Workspace> {
         if name=="assistant" || name=="review" { return ok(open_side(w,name)); }
         if list_contains(["logs","info","issues","patch"],name) { return ok(open_drawer(w,name)); }
     }
-    if action=="list-tabs" {
+    if action=="earlier-tabs" || action=="later-tabs" {
+        if action=="earlier-tabs" && w.nav.tab_start==0 { return ok(w); }
+        let index=if action=="earlier-tabs" { w.nav.tab_start-1 } else { w.nav.tab_start+TAB_WINDOW };
+        if index<list_len(w.docs) { return ok(activate_file(w,w.docs[index].name)); }
+        return ok(w);
+    }
+    if action=="list-tabs" && list_len(w.docs)>0 {
         let names = [for file in w.docs { file.name }];
-        if let some(i) = pick("Open tabs",[for file in names { (tab_title(names,file),file) }]) {
+        let choices=[for file in names {
+            let state=if modified("doc:"+file) { "●  Unsaved    " } else { "" };
+            let here=if w.file==file { "Active    " } else { "" };
+            (tab_title(names,file),state+here+file)
+        }];
+        if let some(i) = pick("Open tabs",choices) {
             return ok(activate_file(w,names[i]));
         }
     }

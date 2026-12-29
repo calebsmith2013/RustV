@@ -44,12 +44,22 @@ rustv ide --assistant parade
 
 ## Find and edit code
 
-Press **Ctrl+P** to find a file by name or path. Use **Ctrl+T** for a RustV symbol across the project or **Ctrl+Shift+O** for this file’s outline. **Alt+Left** and **Alt+Right** return to places you visited. The Explorer groups files by folder. Right-click a file or tab for its actions. A dot marks an unsaved tab.
+Press **Ctrl+P** to find a file by name or path. Use **Ctrl+T** for a RustV symbol across the project or **Ctrl+Shift+O** for this file’s outline. **Alt+Left** and **Alt+Right** return to places you visited. The Explorer groups files by folder. Right-click a file or tab for its actions. A dot marks an unsaved tab. **Ctrl+Alt+O** searches just your open tabs and shows which ones have unsaved work. For a large group, use the arrows at the ends of the tab strip or cycle through all tabs with **Ctrl+Tab**.
 
-- **Ctrl+Shift+F** searches project text, including unsaved tabs. Choose a match to jump to it. Search stops at 200 hits or 128 MiB of input. Use a longer query or turn on case or whole-word matching to narrow the results.
+- **Ctrl+Shift+F** searches project text, including unsaved tabs. Choose a match to jump to it. **F4** visits the next result and **Shift+F4** goes back. Search stops at 200 hits or 128 MiB of input. Use a longer query or turn on case or whole-word matching to narrow the results.
 - **Ctrl+F** searches the active editor, chat, activity list, console, output or review preview. **Enter** or **F3** finds the next match, **Shift+F3** the previous one. In the editor, use **Ctrl+H** to replace one or all matches. One **Ctrl+Z** undoes a replacement across the tab.
 - In RustV, type a dot after a module name for members or press **Ctrl+Space** to request completions. Use **Tab** to accept. An item marked **+ import** adds the import and the completion together. **Esc** closes the list.
 - Use **F2** on a RustV name to preview a rename. **Ctrl+.** requests compiler fixes for a diagnostic. Review the affected files in **Edits**, then apply the changes to tabs. A stale file or editor blocks the batch. **Ctrl+Z** undoes the edits in one tab. **Ctrl+Shift+S** saves all tabs.
+
+### Replace across project files
+
+Press **Ctrl+Shift+H**. A single-line selection fills in the search. **Tab** and **Shift+Tab** move between the two fields. Use **Aa** for case-sensitive matches or **Word** for whole words. Matching is literal. The default ignores differences in ASCII case. Leave the replacement empty to remove matches.
+
+Click the file filter beside **Word** to narrow the list. For example, `*.rv, web/, !*_test.rv` searches RustV files and the web folder, leaving out those test files. Patterns are case-sensitive. Use a comma between patterns, `*` for any text, `!` for exclusions and `/` for project-relative paths. A trailing slash includes a folder’s contents. **Open tabs** limits the search further. **Reset** clears these filters.
+
+Press **Enter** in the replacement field or click **Review changes**. Only the listed matches can change. Toggle a file or a single match. **Alt+Up** and **Alt+Down** move between matches and **Ctrl+Space** includes or excludes one. **Ctrl+Page Up** and **Ctrl+Page Down** move in groups of 20. Selecting a file includes all its listed matches across pages. **Ctrl+1**, **Ctrl+2** and **Ctrl+3** show the diff, original and result. **Attach diff** puts that file’s proposed changes in your assistant draft without editing anything.
+
+**Ctrl+Enter** applies the checked changes to tabs. Newer edits in any selected file block the whole batch. Undo per tab with **Ctrl+Z**. For the latest multi-file replacement or rename, use **Undo** and **Redo** in the status bar or command palette. Studio skips tabs you already restored and stops if it encounters newer work. Even after a save, undo only changes editor buffers. Switching projects clears the group.
 
 ### Work alongside other editors and agents
 
@@ -214,9 +224,11 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Open project, find file, create file | Ctrl+O, Ctrl+P, Ctrl+N |
 | Save current tab, save all, reload, close tab | Ctrl+S, Ctrl+Shift+S, Ctrl+R, Ctrl+W |
 | Find, replace, project search, go to line | Ctrl+F, Ctrl+H, Ctrl+Shift+F, Ctrl+G |
+| Replace in project, next and previous result | Ctrl+Shift+H, F4, Shift+F4 |
 | Complete, signature help, hover | Ctrl+Space, Ctrl+Shift+Space, Ctrl+K |
 | Definition, references, outline, format | F12, Shift+F12, Ctrl+Shift+O, Ctrl+Shift+I |
 | Comment, duplicate, move selected lines | Ctrl+/, Ctrl+Shift+D, Alt+Up or Alt+Down |
+| Search open tabs | Ctrl+Alt+O |
 | Switch tabs, previous tab | Ctrl+Tab, Ctrl+Shift+Tab |
 | Check, test, build | Ctrl+Shift+B, Ctrl+Shift+T, Ctrl+B |
 | Run, stop app, capture visible preview | F5, Shift+F5, F8 |

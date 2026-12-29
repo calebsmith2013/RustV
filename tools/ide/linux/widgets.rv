@@ -107,13 +107,15 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
     }
     // Keep Tab in the two search fields while Replace is expanded.
     if (value==0xff09 || value==0xfe20) && state & !1==0 {
-        let (source,target)=if state==0 { ("find","replacement") } else { ("replacement","find") };
-        if let (Some(first),Some(next))=(lookup(source),lookup(target)) {
-            unsafe {
-                if first.widget==gtk_window_get_focus(_window) && gtk_widget_get_mapped(next.widget)!=0 {
-                    gtk_widget_grab_focus(next.widget);
-                    gtk_editable_select_region(next.widget,0,-1);
-                    return 1;
+        for (find,replace) in [("find","replacement"),("search-query","search-replacement")] {
+            let (source,target)=if state==0 { (find,replace) } else { (replace,find) };
+            if let (Some(first),Some(next))=(lookup(source),lookup(target)) {
+                unsafe {
+                    if first.widget==gtk_window_get_focus(_window) && gtk_widget_get_mapped(next.widget)!=0 {
+                        gtk_widget_grab_focus(next.widget);
+                        gtk_editable_select_region(next.widget,0,-1);
+                        return 1;
+                    }
                 }
             }
         }
@@ -362,10 +364,6 @@ unsafe fn memo_overlay(&str id, Obj field, Obj area, Str placeholder) -> Obj {
     }
 }
 
-pub async fn rv_widget(text parent, text id, text kind, text caption, text style, bool expand) {
-    create_widget(parent,id,kind,caption,style,expand,"");
-}
-
 // Keep a transcript's text, selection, layout and any pending scrolls
 // together. Changing the buffer under a hidden text view can leave GTK
 // tracking cursor geometry from the previous transcript. Only read-only
@@ -392,11 +390,7 @@ pub async fn rv_exchange_output(text first, text second) {
     });
 }
 
-pub async fn rv_source_view(text parent, text id, text syntax, text contents) {
-    create_widget(parent,id,"source".into(),syntax,"code".into(),true,&contents);
-}
-
-fn create_widget(text parent, text id, text kind, text caption, text style, bool expand, &str initial) {
+pub async fn rv_widget(text parent, text id, text kind, text caption, text style, bool expand) {
     let container = lookup(&parent).expect("missing parent");
     assert!(lookup(&id).is_none(),"duplicate ID {id}");
     let title = c(&caption);
@@ -476,7 +470,7 @@ fn create_widget(text parent, text id, text kind, text caption, text style, bool
                 } else if kind=="label" { gtk_label_set_ellipsize(label,3); }
                 label
             }
-            "source" | "output" | "memo" => crate::editor::view(&kind,&caption,&id,initial),
+            "source" | "output" | "memo" => crate::editor::view(&kind,&caption,&id),
             "web" => crate::web::web_view(&id,&caption),
             "comparison" => crate::comparison::area(&id),
             "thumbnail" => crate::surface::thumbnail(&id),
@@ -511,6 +505,7 @@ fn create_widget(text parent, text id, text kind, text caption, text style, bool
 
 // Remove handles and queued signals before GTK destroys the subtree.
 pub async fn rv_remove_widget(text id) {
+    if id.starts_with("doc:") && crate::editor::release_buffer(&id) { return; }
     let some(root)=lookup(&id) else { return; };
     forget_nodes(vec![id]);
     unsafe { gtk_widget_destroy(root.slot); }
@@ -728,6 +723,7 @@ pub async fn rv_choice(text id, RvList<text> values, int active) {
 }
 
 pub async fn rv_set_value(text id, text value) {
+    if id.starts_with("doc:") { crate::editor::reset_source(&id,&value); return; }
     let n = lookup(&id).unwrap_or_else(|| panic!("unknown ID {id}"));
     let w = n.widget;
     let arg = c(&value);
@@ -759,6 +755,7 @@ pub async fn rv_set_value(text id, text value) {
 }
 
 pub async fn rv_value(text id) -> text {
+    if id.starts_with("doc:") { return crate::editor::source_text(&id); }
     let n = lookup(&id).unwrap_or_else(|| panic!("unknown ID {id}"));
     unsafe {
         match n.kind.as_str() {

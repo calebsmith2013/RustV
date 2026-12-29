@@ -7,7 +7,7 @@ const HIT_LIMIT = 200;
 const SEARCH_BYTES = 134217728;
 eq struct SearchQuery(text term, bool exact, bool word);
 struct SearchInput(Project project, SearchQuery query, map<text,text> buffers);
-struct SearchHit(text file, int row, int column, int offset, int length,
+eq struct SearchHit(text file, int row, int column, int offset, int length, int byte,
                  text before, text matched, text after);
 struct SearchResult(list<SearchHit> hits, int files, int skipped, bool limited);
 
@@ -26,13 +26,13 @@ fn search_clip(text line, int from, int to) -> text {
     line[a..b]
 }
 
-fn search_hit(text file, text line, int row, int column, int offset, int at, int size, int chars) -> SearchHit {
+fn search_hit(text file, text line, int row, int column, int offset, int first_byte, int at, int size, int chars) -> SearchHit {
     let end = at+size;
     let leading = if at<=22 { line[0..at] } else { search_clip(line,at-22,at) };
     let stop = if end+180<text.byte_len(line) { end+180 } else { text.byte_len(line) };
     let before = text.trim_start(leading);
     let after = text.trim_end(search_clip(line,end,stop));
-    SearchHit(file,row,column,offset,chars,before,line[at..end],after)
+    SearchHit(file,row,column,offset,chars,first_byte+at,before,line[at..end],after)
 }
 
 fn matches_in(text file, text source, SearchQuery query, int limit) -> list<SearchHit> {
@@ -42,6 +42,7 @@ fn matches_in(text file, text source, SearchQuery query, int limit) -> list<Sear
     let size = text.byte_len(needle);
     let chars = text.char_count(needle);
     let mut start = 0;
+    let mut first_byte=0;
     for row,line in text.iter_split(source,"\n") {
         let content = if query.exact { line } else { text.ascii_lower(line) };
         if text_contains(content,needle) {
@@ -55,7 +56,7 @@ fn matches_in(text file, text source, SearchQuery query, int limit) -> list<Sear
                 let left = query.word && column>0 && search_identifier(points[column-1]);
                 let right = query.word && column+chars<list_len(points) && search_identifier(points[column+chars]);
                 if !left && !right {
-                    push(hits,search_hit(file,line,row,column,start+column,pos,size,chars));
+                    push(hits,search_hit(file,line,row,column,start+column,first_byte,pos,size,chars));
                     if list_len(hits)>=limit { return hits; }
                 }
                 pos+=size;
@@ -63,16 +64,18 @@ fn matches_in(text file, text source, SearchQuery query, int limit) -> list<Sear
             }
         }
         start+=text.char_count(line)+1;
+        first_byte+=text.byte_len(line)+1;
     }
     hits
 }
 
-fn search_project(SearchInput input) -> SearchResult {
+fn search_project(SearchInput input, list<Mask> masks=[], bool tabs=false) -> SearchResult {
     let mut hits = list<SearchHit>();
     let mut total = 0;
     let mut files = 0;
     let mut skipped = 0;
     for file in input.project.files {
+        if tabs && is_none(map_get(input.buffers,file)) || !search_includes(masks,file) { continue; }
         if total>=SEARCH_BYTES || list_len(hits)>=HIT_LIMIT { return SearchResult(hits,files,skipped,true); }
         let mut contents = "";
         if let some(buffer) = map_get(input.buffers,file) { contents=buffer; }
@@ -113,4 +116,53 @@ fn search_summary(SearchResult results) -> text {
     let prefix = if results.limited { "First " } else { "" };
     let summary = if count==0 { "No matches" } else { f"{prefix}{count} {result} in {results.files} {file}" };
     if results.skipped==0 { summary } else { summary+f"   ·   {results.skipped} skipped" }
+}
+
+// Match the whole basename or a project-relative path. A trailing slash
+// selects that folder. '*' may span folders and never triggers recursion.
+struct Mask(bool exclude, bool whole, list<text> parts);
+
+fn search_masks(text input) -> result<list<Mask>> {
+    let mut masks=list<Mask>();
+    if text.byte_len(input)>1024 { return err("Use up to 1 KiB of file filters."); }
+    for raw in text.iter_split(input,",") {
+        let mut mask=text.trim(raw);
+        if mask=="" { continue; }
+        let exclude=text.starts_with(mask,"!");
+        if exclude { mask=text.trim(mask[1..text.byte_len(mask)]); }
+        if mask=="" { return err("Add a file name after !"); }
+        let whole=text_contains(mask,"/");
+        if text.starts_with(mask,"./") { mask=mask[2..text.byte_len(mask)]; }
+        if text.ends_with(mask,"/") { text_append(mask,"*"); }
+        if mask=="" { mask="*"; }
+        push(masks,Mask(exclude,whole,text_split(mask,"*")));
+    }
+    ok(masks)
+}
+
+fn mask_matches(list<text> parts, text name) -> bool {
+    let n=list_len(parts);
+    if n==1 { return parts[0]==name; }
+    if !text.starts_with(name,parts[0]) || !text.ends_with(name,parts[n-1]) { return false; }
+    let mut start=text.byte_len(parts[0]);
+    let stop=text.byte_len(name)-text.byte_len(parts[n-1]);
+    if start>stop { return false; }
+    for i in 1..n-1 {
+        if parts[i]=="" { continue; }
+        let some(at)=text.find(name[start..stop],parts[i]) else { return false; };
+        start+=at+text.byte_len(parts[i]);
+    }
+    true
+}
+
+fn search_includes(list<Mask> masks, text file) -> bool {
+    let mut include=false;
+    let mut all=true;
+    for mask in masks {
+        if !mask.exclude { all=false; }
+        if !mask_matches(mask.parts,if mask.whole { file } else { basename(file) }) { continue; }
+        if mask.exclude { return false; }
+        include=true;
+    }
+    all || include
 }

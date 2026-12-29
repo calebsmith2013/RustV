@@ -6,7 +6,6 @@ use std json;
 use std text;
 
 json struct ProblemKey(text message, text source, Span range);
-struct PlannedTab(Document file, text before, SourcePatch patch);
 struct Refactor(text phase, text back, text file, int offset, text old, text name, int waiting,
     list<(text,fs.FileStamp)> stamps, list<PlannedTab> tabs, option<Location> problem);
 
@@ -276,25 +275,42 @@ fn unchanged_tabs(Workspace w, list<PlannedTab> tabs) -> result<unit> {
     ok(())
 }
 
+// Both compiler edits and literal replacements preflight the entire
+// batch with unchanged_tabs before the first mutation. No I/O or
+// dialogs here. Each tab gets a single undo record.
+fn mount_patches(mut Studio s, list<PlannedTab> tabs, text selected) -> Studio {
+    let mut w=s.editor;
+    for tab in tabs {
+        if is_none(document_index(w,tab.file.name)) { w=mount_document(w,tab.file); }
+    }
+    for tab in tabs {
+        let id="doc:"+tab.file.name;
+        project_spans(id,tab.patch.replacements,tab.patch.updated==editor_text(tab.file));
+        mark_tab(w,tab.file.name);
+        s.server=schedule(s.server,"changed",id);
+        if is_some(s.chat.queued) { s=check_draft(s,"changed",id); }
+    }
+    show_dirty(w);
+    s.editor=activate_file(w,selected);
+    for tab in tabs {
+        if tab.file.name==selected {
+            select_range("doc:"+selected,tab.patch.start,tab.patch.end);
+            break;
+        }
+    }
+    if s.search.query.term!="" { s.search=queue_search(s.search,100); }
+    s
+}
+
 fn apply_patch_tabs(mut Studio s) -> Studio {
     let state=s.refactor;
     if state.phase!="review" || list_len(state.tabs)==0 { return s; }
     if let err(why)=unchanged_tabs(s.editor,state.tabs) {
         return refactor_message(s,"Nothing applied",why);
     }
-    // No I/O, dialogs or fallible conversions past this point. Keep the
-    // compiler's edit atomic across tabs. Each tab has one undo record.
-    for tab in state.tabs {
-        let name=tab.file.name;
-        if is_none(document_index(s.editor,name)) { s.editor=mount_document(s.editor,tab.file); }
-    }
-    for tab in state.tabs {
-        let id="doc:"+tab.file.name;
-        replace_spans(id,tab.patch.replacements);
-        if tab.file.name==state.file { select_range(id,tab.patch.start,tab.patch.end); }
-    }
     s=close_refactor(s);
-    s.editor=activate_file(s.editor,state.file);
+    s=mount_patches(s,state.tabs,state.file);
+    s=remember_project_edit(s,if is_some(state.problem) { "quick fix" } else { "rename" },state.tabs);
     status("Applied to editor tabs   ·   Ctrl+Z in each tab to undo   ·   Ctrl+Shift+S to save all");
     s
 }

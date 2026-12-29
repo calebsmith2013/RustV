@@ -38,6 +38,19 @@ account or test mode in the shipped executable is required.
   spans. Recheck all affected buffers and disk versions at Apply. The
   designer uses a separate temporary package for analysis because its
   sources are compiled independently from the generated app.
+- `search.rv` records character and byte offsets. File masks narrow
+  the background search before the scan limit. `replacements.rv` validates
+  just the listed hits on a worker. `replace_review.rv` freezes their order
+  and reuses the compiler edit preflight. `project_undo.rv` keeps the latest
+  multi-tab batch in memory. Skip manually restored tabs and reject all
+  on a newer edit. Test with `tests/programs/ide/replacements.rv`,
+  `project_replace_checks` and `large_review_checks` in the desktop suite.
+- Keep project edits responsive up to the search limit. The tab strip in
+  `editor.rv` follows the selected tab. `linux/editor.rv` keeps the original
+  source buffer and undo state even before first display. Create a view only
+  on activation. Grouped edits suppress redundant Studio change signals and
+  explicitly sync the server, queued request, search and dirty badges.
+  Exercise the buffer lifetime with `background_tab_checks`.
 - `external.rv` samples the active file stamp. `reconcile.rv` and
   `merge_review.rv` work in line ranges of the last saved version. Reload
   and merge preserve undo. Save is a separate checked write. Do not

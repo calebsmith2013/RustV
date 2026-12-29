@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+use std text;
+
+fn test_search_masks() -> result<unit> {
+    let filters=search_masks(" *.rv, web/, !*_test.rv, !web/cache/ ")?;
+    for name in ["lib.rv","one/lib.rv","web/readme.txt","web/a/深い.css"] {
+        test.expect(search_includes(filters,name),name);
+    }
+    for name in ["web/cache/output.js","foo_test.rv","web/example_test.rv","RustV.toml","sub/web/style.css"] {
+        test.expect(!search_includes(filters,name),name);
+    }
+    let only=search_masks("!*.css")?;
+    test.expect(search_includes(only,"site/theme.js") && !search_includes(only,"site/theme.css"),"exclusion alone");
+    let names=search_masks("a*δ*δ*end,./lib.rv, ab*ba")?;
+    test.expect(!search_includes(names,"aba") && search_includes(names,"abba"),"disjoint edges");
+    test.expect(search_includes(names,"aδ🌕δend") && !search_includes(names,"aδend"),"UTF-8 segments");
+    test.expect(search_includes(names,"lib.rv") && !search_includes(names,"folder/lib.rv"),"root only");
+    test.expect(is_err(search_masks("!")),"empty exclusion");
+    ok(())
+}
+
+fn test_review_replacements() -> result<unit> {
+    let root=fs.temporary()?;
+    let first=fs.join(root.path,"main.rv");
+    let second=fs.join(root.path,"scene.css");
+    fs.replace_text(first,"// name\r\n// 2\r\n")?;
+    fs.replace_text(second,".name { --name: Name; }\n")?;
+    let original=read_document(root.path,"main.rv")?;
+    let source="// unsaved 🌕\n// name 名NAMEname 🧵 Name\n";
+    let mut opened=map<text,text>();
+    map_set(opened,"main.rv",source);
+    let project=Project(root.path,"fixture",".","main.rv",["main.rv","scene.css"]);
+    let input=SearchInput(project,SearchQuery("name",false,false),opened);
+    let visible=search_project(input,[],true);
+    test.equal(visible.files,1);
+    test.equal(list_len(visible.hits),4);
+    test.equal(list_len(search_project(input,search_masks("*.css")?).hits),3);
+    let results=search_project(input);
+    let prepared=prepare_replacements(RewriteInput(input,results,"Name",[original]))?;
+    test.equal(prepared.count,5);
+    test.equal(prepared.unchanged,2);
+    let plan=replacement_plan(prepared,"Name",[0,2,3],2)?;
+    test.equal(list_len(plan),2);
+    test.equal(plan[0].file.newline,"\r\n");
+    test.equal(plan[0].patch.updated,"// unsaved 🌕\n// Name 名NAMEName 🧵 Name\n");
+    test.equal(plan[1].patch.updated,".Name { --name: Name; }\n");
+    test.equal(plan[0].patch.replacements[1].0,results.hits[2].offset);
+    test.equal(fs.read_text_bounded(first,512)?,original.original);
+    let removing=prepare_replacements(RewriteInput(input,visible,"",[original]))?;
+    let erased=rewrite_patch(removing.files[0],"",[0,1,2],3)?;
+    test.equal(erased.updated,"// unsaved 🌕\n//  名 🧵 Name\n");
+    test.equal(text.slice_chars(erased.updated,erased.start,erased.end),some("Name"));
+    let deleted=replacement_diff(removing.files[0],"",[0,1,2],1);
+    test.equal(text.slice_chars(deleted.body,deleted.start,deleted.end),some("NAME"));
+    let diff=replacement_diff(removing.files[0],"β🌘-changed",[0,1,3],3);
+    test.equal(text.slice_chars(diff.body,diff.start,diff.end),some("β🌘-changed"));
+    let enlarged=rewrite_patch(removing.files[0],"β🌘-changed",[0,1,3],3)?;
+    test.equal(text.slice_chars(enlarged.updated,enlarged.start,enlarged.end),some("β🌘-changed"));
+    test.expect(is_err(replacement_plan(prepared,"Name",[],1)),"empty plan");
+    fs.replace_text(second,".renamed {}\n")?;
+    test.expect(is_err(prepare_replacements(RewriteInput(input,results,"X",[original]))),"stale search");
+    fs.replace_text(first,"// changed elsewhere\n")?;
+    test.expect(is_err(prepare_replacements(RewriteInput(input,visible,"X",[original]))),"another disk version");
+    ok(())
+}
+
+fn test_limited_replacement() -> result<unit> {
+    let root=fs.temporary()?;
+    let source=text_join([for i in 0..HIT_LIMIT+5 { "🌕" }],"");
+    fs.replace_text(fs.join(root.path,"main.rv"),source)?;
+    let project=Project(root.path,"fixture",".","main.rv",["main.rv"]);
+    let input=SearchInput(project,SearchQuery("🌕",true,false),map<text,text>());
+    let results=search_project(input);
+    test.expect(results.limited,"limited search");
+    let prepared=prepare_replacements(RewriteInput(input,results,"",[]))?;
+    let plan=replacement_plan(prepared,"",[for i in 0..prepared.count { i }],0)?;
+    test.equal(plan[0].patch.updated,"🌕🌕🌕🌕🌕");
+    test.expect(is_err(prepare_replacements(RewriteInput(input,results,"\n",[]))),"single line");
+    let mut long="abcdefgh";
+    for _ in 0..11 { long=long+long; }
+    test.expect(is_err(rewrite_patch(prepared.files[0],long,[for i in 0..prepared.count { i }],1)),"oversized source");
+    ok(())
+}

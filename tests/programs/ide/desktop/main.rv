@@ -21,7 +21,13 @@ fn pump(mut Studio s, int duration) -> result<Studio> {
         let now=time.monotonic_ms();
         s = update_studio(s,now);
         if now>=view { s=update_layout(s); view=now+120; }
-        if time.monotonic_ms()>=until { return ok(s); }
+        // A slow layout can exhaust the interval while a control's
+        // changed signal is still queued behind another GTK event.
+        // Reach an idle turn before inspecting selections and badges.
+        if time.monotonic_ms()>=until {
+            if action=="" { return ok(s); }
+            if now>until+10000 { return err("Event queue did not settle after "+action+"."); }
+        }
     }
 }
 
@@ -598,9 +604,12 @@ fn studio_main() -> result<unit> {
     print("ok  separate conflict choices, combined preview, recheck, cancel and save");
     s=refactor_checks(s,tmp.path)?;
     print("ok  project rename, concurrent edit rejection, CRLF and local quick fix");
+    s=project_replace_checks(s,tmp.path)?;
+    s=large_review_checks(s,tmp.path)?;
+    s=background_tab_checks(s,tmp.path)?;
     let form = new_project(driver,"Web form",fs.join(tmp.path,"Web form"))?;
     s = load_studio(s,form)?;
-    if s.options.raw!="" || s.chat.pinned!="" { return err("Project options leaked to another project."); }
+    if s.options.raw!="" || s.chat.pinned!="" || is_some(s.last_edit) { return err("Project options leaked to another project."); }
     s = navigation_checks(s)?;
     print("ok  designer analysis, navigation, unsaved project search, references and find");
     s = dispatch(s,"split-mode","")?;
@@ -1595,4 +1604,212 @@ fn queue_checks(mut Studio s) -> result<Studio> {
     }
     print("ok  single Ask follow-up, pending history, stale review, unchanged approvals and draft recovery");
     ok(clear_active_chat(s,false))
+}
+
+fn wait_matches(mut Studio s, int count) -> result<Studio> {
+    let deadline=time.monotonic_ms()+12000;
+    loop {
+        s=pump(s,60)?;
+        if is_none(s.search.job) && s.search.due==0 && list_len(s.search.result.hits)==count { return ok(s); }
+        if time.monotonic_ms()>deadline { return err(f"Expected {count} matches. "+value("search-summary")); }
+    }
+}
+
+fn preview_project_edits(mut Studio s) -> result<Studio> {
+    s=dispatch(s,"review-replace","")?;
+    let deadline=time.monotonic_ms()+12000;
+    loop {
+        s=pump(s,40)?;
+        let v=unbox(option_ok_or(s.replacing,"No replacement review.")?);
+        if is_none(v.worker) {
+            if v.batch.count==0 { return err("Empty preview. "+value("rewrite-hint")); }
+            return ok(s);
+        }
+        if time.monotonic_ms()>deadline { return err("Replacement preview timed out."); }
+    }
+}
+
+fn project_replace_checks(mut Studio s, path root) -> result<Studio> {
+    let dir=fs.join(root,"Shared styles");
+    fs.create_dirs(dir)?;
+    fs.replace_text(fs.join(dir,"RustV.toml"),"[package]\nname=\"palette\"\n")?;
+    let first=fs.join(dir,"main.rv");
+    let second=fs.join(dir,"theme.css");
+    let app="fn main() { print(\"coral\"); }\n";
+    let style=".coral { color: coral; }\r\n";
+    fs.replace_text(first,app)?;
+    fs.replace_text(second,style)?;
+    fs.replace_text(fs.join(dir,"theme_test.rv"),"// coral\n")?;
+    s=load_studio(s,project(dir)?)?;
+    let id="doc:main.rv";
+    let unsaved="// 🌕 Coral\n";
+    replace_range(id,0,0,unsaved);
+    s=pump(s,150)?;
+    s=dispatch(s,"project-replace","")?;
+    s=dispatch(s,"search-filter","")?;
+    set_value("search-mask","*.rv, *.css, !*_test.rv");
+    set_value("search-query","coral");
+    set_value("search-replacement","sky");
+    s=wait_matches(s,4)?;
+    s=wait_matches(dispatch(s,"search-tabs","")?,2)?;
+    s=dispatch(s,"project-previous","")?;
+    if s.search.active!=1 { return err("Previous project match should wrap to the end."); }
+    s=dispatch(s,"project-next","")?;
+    let (first_match,_,_)=selection(id);
+    if s.search.active!=0 || first_match!="Coral" { return err("Wrong search location."); }
+    s=wait_matches(dispatch(s,"search-tabs","")?,4)?;
+    s=preview_project_edits(s)?;
+    if !text_contains(value("rewrite-body"),"🌕 sky") { return err("Ignored an unsaved match."); }
+    s=dispatch(s,"rewrite-next","")?;
+    s=dispatch(s,"rewrite-toggle","")?;
+    s=dispatch(s,"rewrite-after","")?;
+    if value("rewrite-body")!="// 🌕 sky\n"+app { return err("Unchecked match was changed."); }
+    s=dispatch(s,"sheet-search","")?;
+    set_value("log-query:sheet","sky");
+    s=pump(s,130)?;
+    let (preview,_,_)=selection("rewrite-body");
+    if preview!="sky" { return err("Result search did not find replacement."); }
+    s=dispatch(s,"log-close:sheet","")?;
+    s=dispatch(s,"rewrite-attach","")?;
+    if is_some(s.replacing) || list_len(s.chat.refs)!=1 || !text_contains(s.chat.refs[0].body,"🌕 sky") ||
+        value(id)!=unsaved+app || s.chat.job!=0 { return err("Attaching a diff applied or sent it."); }
+    s=preview_project_edits(s)?;
+    fs.replace_text(second,style+"/* another editor */\r\n")?;
+    s=dispatch(s,"rewrite-apply","")?;
+    if is_none(s.replacing) || value(id)!=unsaved+app || list_len(s.editor.docs)!=1 ||
+        !text_contains(value("rewrite-hint"),"on disk") { return err("Partial replacement after an external edit."); }
+    fs.replace_text(second,style)?;
+    replace_range(id,0,0,"// later\n");
+    s=dispatch(s,"rewrite-apply","")?;
+    if is_none(s.replacing) || !text_contains(value("rewrite-hint"),"new edits") { return err("Draft was overwritten."); }
+    s=dispatch(s,"rewrite-close","")?;
+    s=wait_matches(s,4)?;
+    s=preview_project_edits(s)?;
+    for command in ["rewrite-none","rewrite-group:1","rewrite-check:0","rewrite-before","rewrite-diff","rewrite-apply"] {
+        s=dispatch(s,command,"")?;
+    }
+    if is_some(s.replacing) || value(id)!="// later\n// 🌕 sky\n"+app || value("doc:theme.css")!=".sky { color: sky; }\n"
+        || fs.read_text_bounded(first,4096)?!=app || fs.read_text_bounded(second,4096)?!=style {
+        return err("Project replacement did not preserve drafts and disk files.");
+    }
+    if is_none(s.last_edit) || !visible("undo-project") { return err("Missing undo for replacement."); }
+    let prior=value(id);
+    replace_range(id,0,0,"// more\n");
+    if is_ok(dispatch(s,"undo-project","")) || value("doc:theme.css")!=".sky { color: sky; }\n" {
+        return err("A newer draft allowed a partial group undo.");
+    }
+    replace_range(id,0,8,"");
+    s=dispatch(s,"undo-project","")?;
+    if !visible("redo-project") || value(id)!="// later\n"+unsaved+app || !modified(id) ||
+        value("doc:theme.css")!=".coral { color: coral; }\n" || modified("doc:theme.css") {
+        return err("Group undo lost earlier unsaved changes or a saved version.");
+    }
+    s=dispatch(s,"redo-project","")?;
+    if value(id)!=prior || value("doc:theme.css")!=".sky { color: sky; }\n" { return err("Redo changed the selected subset."); }
+    s=dispatch(s,"save-all","")?;
+    if fs.read_text_bounded(second,4096)?!=".sky { color: sky; }\r\n" { return err("Replacement lost CRLF."); }
+    let saved=fs.read_text_bounded(second,4096)?;
+    s=dispatch(s,"undo-project","")?;
+    if !modified(id) || !modified("doc:theme.css") || fs.read_text_bounded(second,4096)?!=saved {
+        return err("Undo after save must stay in tabs.");
+    }
+    s=dispatch(s,"redo-project","")?;
+    if modified(id) || modified("doc:theme.css") { return err("Redo did not recognize the saved versions."); }
+    print("ok  file filters, F4, selected replacements, diff attachment, disk checks, grouped undo and CRLF");
+    ok(s)
+}
+
+fn large_review_checks(mut Studio s, path tmp) -> result<Studio> {
+    let dir=fs.join(tmp,"Large review");
+    fs.create_dirs(dir)?;
+    fs.replace_text(fs.join(dir,"main.rv"),"fn main() {}\n")?;
+    let name=fs.join(dir,"palette.css");
+    let source=text_join([for i in 0..HIT_LIMIT+1 { f".row-{i} {{ color: red; }}\n" }],"");
+    fs.replace_text(name,source)?;
+    s=load_studio(s,project(dir)?)?;
+    s=dispatch(s,"project-replace","")?;
+    set_value("search-query","red");
+    set_value("search-replacement","blue");
+    s=pump(s,110)?;
+    focus("search-replacement");
+    s.search=queue_search(s.search,500);
+    s=dispatch(s,"search-replacement","")?;
+    let deadline=time.monotonic_ms()+15000;
+    loop {
+        s=pump(s,65)?;
+        if let some(slot)=s.replacing {
+            if is_none(unbox(slot).worker) { break; }
+        }
+        if time.monotonic_ms()>deadline { return err("Enter during search did not open the preview."); }
+    }
+    if !visible("rewrite-pager") || !visible("rewrite-limit") { return err("Missing result limit or paging."); }
+    for action in ["rewrite-none","rewrite-toggle","rewrite-more","rewrite-toggle","rewrite-prior","rewrite-prev"] {
+        s=dispatch(s,action,"")?;
+    }
+    let v=unbox(option_ok_or(s.replacing,"Lost checked matches.")?);
+    if v.checked!=[0,REWRITE_ROWS] || v.index!=HIT_LIMIT-1 { return err("Paging lost edits or the active row."); }
+    s=dispatch(s,"rewrite-group:0","")?;
+    s=dispatch(s,"rewrite-after","")?;
+    let expected=text_join([for i in 0..HIT_LIMIT { f".row-{i} {{ color: blue; }}\n" }],"")+f".row-{HIT_LIMIT} {{ color: red; }}\n";
+    if value("rewrite-body")!=expected { return err("File check reached beyond the initial match limit."); }
+    s=dispatch(s,"rewrite-close","")?;
+    if is_some(s.last_edit) || list_len(s.editor.docs)!=1 || fs.read_text_bounded(name,131072)?!=source {
+        return err("Review cancellation or a project switch retained changes.");
+    }
+    print("ok  early Enter, paging and a partial last file leave hidden results untouched");
+    ok(s)
+}
+
+fn background_tab_checks(mut Studio s, path tmp) -> result<Studio> {
+    let dir=fs.join(tmp,"Project tabs");
+    fs.create_dirs(dir)?;
+    fs.replace_text(fs.join(dir,"main.rv"),"fn main() {}\n")?;
+    let count=TAB_WINDOW*2+3;
+    let old="h1 { color: plum; }\n";
+    let updated="h1 { color: tan; }\n";
+    for i in 0..count { fs.replace_text(fs.join(dir,f"theme-{i}.css"),old)?; }
+    s=load_studio(s,project(dir)?)?;
+    s=dispatch(s,"project-replace","")?;
+    set_value("search-query","plum");
+    set_value("search-replacement","tan");
+    s=preview_project_edits(wait_matches(s,count)?)?;
+    s=dispatch(s,"rewrite-apply","")?;
+    let docs=s.editor.docs;
+    if list_len(docs)!=count+1 { return err("Expected all edited tabs."); }
+    let first=docs[1].name;
+    let last=docs[count].name;
+    let idle=docs[2].name;
+    let id="doc:"+idle;
+    if s.editor.file!=first || visible("doc:"+last) || visible("tab:"+last) ||
+        !visible("later-tabs") || visible(id) || value(id)!=updated || !modified(id) {
+        return err("Background tab had no buffer, missing changes or a premature view.");
+    }
+    s=dispatch(s,"later-tabs","")?;
+    if s.editor.file!=docs[TAB_WINDOW].name || !visible("earlier-tabs") { return err("Could not advance tab group."); }
+    s=dispatch(s,"earlier-tabs","")?;
+    if s.editor.file!=docs[TAB_WINDOW-1].name { return err("Could not return to the previous tabs."); }
+    s=dispatch(s,"toggle-wrap","")?;
+    s=dispatch(s,"tab:"+last,"")?;
+    if !visible("doc:"+last) || value("doc:"+last)!=updated || !visible("tab:"+last) || !modified("doc:"+last) {
+        return err("First display of an edited tab reset its buffer.");
+    }
+    s=dispatch(s,"next-tab","")?;
+    if s.editor.file!="main.rv" || !visible("tab:main.rv") { return err("Tab cycle lost the active strip."); }
+    s=dispatch(s,"toggle-wrap","")?;
+    s=dispatch(s,"save-all","")?;
+    if modified(id) || visible(id) || fs.read_text_bounded(fs.join(dir,idle),4096)?!=updated {
+        return err("Saving background tabs did not preserve their text.");
+    }
+    s=dispatch(s,"undo-project","")?;
+    if !modified(id) || visible(id) || value(id)!=old { return err("Missing background undo."); }
+    s=dispatch(s,"redo-project","")?;
+    s=dispatch(s,"close-saved:main.rv","")?;
+    if list_len(s.editor.docs)!=1 || visible("later-tabs") || !visible("tab:main.rv") {
+        return err("Failed to close clean background tabs.");
+    }
+    fs.replace_text(fs.join(dir,idle),old)?;
+    s=dispatch(s,"file:"+idle,"")?;
+    if value(id)!=old || modified(id) { return err("Reopened a retired buffer."); }
+    print("ok  lazy background tabs, group navigation, save, undo and reopening clean files");
+    ok(s)
 }

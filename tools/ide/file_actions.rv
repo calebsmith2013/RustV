@@ -82,10 +82,15 @@ fn reveal_file(mut Workspace w, text name) -> Workspace {
 fn close_saved_tabs(mut Workspace w, text keep) -> Workspace {
     if is_none(document_index(w,keep)) { return w; }
     w=activate_file(w,keep);
-    let docs=w.docs;
-    for file in docs {
-        if file.name!=keep && !modified("doc:"+file.name) { w=close_named(w,file.name); }
+    let mut remaining=list<Document>();
+    for file in w.docs {
+        if file.name==keep || modified("doc:"+file.name) { push(remaining,file); }
+        else { remove_widget("doc:"+file.name); }
     }
+    w.docs=remaining;
+    reset_strip();
+    w.nav.tab_start=0;
+    w=update_tabs(w);
     status("Closed other saved tabs   ·   Kept unsaved changes open");
     w
 }

@@ -125,6 +125,7 @@ fn sheet_find(text window, text bar, text pane) {
 }
 
 fn sheet_output(Studio s) -> text {
+    if is_some(s.replacing) { return "rewrite-body"; }
     if is_some(s.block) { return "block-text"; }
     if is_some(s.pending) {
         return if value("request-deck")=="request-changes" { "comparison-text" } else { "request-body" };

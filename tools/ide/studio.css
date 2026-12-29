@@ -236,7 +236,22 @@ button.agent-mode.writes { color: #ffceae; background: #533827; }
 .font-25 .code { font-size: 25px; }
 .font-26 .code { font-size: 26px; }
 
-.search-options { padding: 0 10px 4px; }
+.search-options { padding: 0 8px 4px; }
+.search-options button { padding-left: 5px; padding-right: 5px; }
+.filter-bar.replace-field { padding-top: 1px; }
+.search-limits { padding: 1px 10px 7px; }
+.search-limits entry { font-size: 12px; min-height: 23px; }
+.search-review { padding: 2px 10px 4px; }
+.pattern { background: @field; font: 13px monospace; padding: 3px 7px; border-radius: 4px; }
+.rewrite-file { padding: 7px 4px 2px 4px; }
+.rewrite-row { padding: 0 4px 0 17px; }
+button.box-check { padding: 0; min-width: 16px; min-height: 16px; border: 1px solid #4b596f; background: @field; border-radius: 4px; }
+button.box-check:hover, button.box-check:focus { border-color: @bright; }
+button.box-check.included { color: #092820; background: @mint; border-color: transparent; }
+button.box-check.partial { background: #1c383e; color: @mint; border-color: #337e74; }
+button.match.active { background: @selected; color: @bright; }
+button.match.ignored { color: @dim; }
+button.match.active .row-index { color: @mint; }
 .search-summary { padding: 5px 11px 10px; }
 button.option { color: @dim; }
 button.option.active { color: @mint; background: #1c383e; border-color: #2b665e; }

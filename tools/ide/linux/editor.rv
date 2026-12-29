@@ -25,11 +25,20 @@ pub unsafe fn configure(&str directory) {
     }
 }
 
+// Grouped edits are synchronous on the GTK thread. RustV updates dirty
+// badges, language-server overlays and search once for the whole group.
+// Suppress only our callbacks, never GtkSourceBuffer's own undo signals.
+thread_local! {
+    static BATCH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 unsafe extern "C" fn changed(Obj _buffer, Obj data) {
+    if BATCH.with(|flag|flag.get()) { return; }
     send("changed",unsafe { event_id(data) });
 }
 
 unsafe extern "C" fn modified(Obj _buffer, Obj data) {
+    if BATCH.with(|flag|flag.get()) { return; }
     send("modified",unsafe { event_id(data) });
 }
 
@@ -37,7 +46,7 @@ unsafe extern "C" fn modified(Obj _buffer, Obj data) {
 // insertions (load, paste and format), comments and string literals.
 unsafe extern "C" fn inserted(Obj buffer, *const Iter at, Str raw, i32 size, Obj data) {
     unsafe {
-        if size!=1 || *raw!=46 { return; }
+        if size!=1 || *raw!=46 || BATCH.with(|flag|flag.get()) { return; }
         let mut prev=*at;
         if gtk_text_iter_backward_char(&mut prev)!=0 &&
             gtk_source_buffer_iter_has_context_class(buffer,&prev,c"comment".as_ptr())==0 &&
@@ -54,17 +63,56 @@ unsafe extern "C" fn outside(Obj _view, Obj _event, Obj data) -> i32 {
     0
 }
 
-pub unsafe fn view(&str kind, &str language, &str id, &str initial) -> Obj {
+// A project edit may create hundreds of tabs. Keep the exact same
+// buffer, undo manager, marks and diagnostics for the tab's whole life.
+// Only create the scroll area, view, gutter and syntax when it is read.
+struct Pending(Obj);
+impl Drop for Pending {
+    fn drop(&mut self) { unsafe { g_object_unref(self.0); } }
+}
+
+thread_local! {
+    static PENDING: std::cell::RefCell<std::collections::HashMap<String,Pending>> = Default::default();
+}
+
+pub async fn rv_source_buffer(text id, text contents) {
+    assert!(lookup(&id).is_none(),"duplicate tab {id}");
+    unsafe {
+        let buffer=gtk_source_buffer_new(NIL);
+        gtk_text_buffer_create_tag(buffer,c"problem".as_ptr(),c"underline".as_ptr(),4i32,NIL);
+        // Initialize before connecting signals. Opening a search result
+        // must not start another search or reset the result list.
+        fill_buffer(buffer,true,&contents);
+        connect(buffer,c"changed",changed as *const (),&id);
+        connect(buffer,c"modified-changed",modified as *const (),&id);
+        assert!(PENDING.with_borrow_mut(|all|all.insert(id,Pending(buffer))).is_none());
+    }
+}
+
+pub fn release_buffer(&str id) -> bool {
+    PENDING.with_borrow_mut(|all|all.remove(id)).is_some()
+}
+
+fn buffer_for(&str id) -> Obj {
+    if let Some(buffer)=PENDING.with_borrow(|all|all.get(id).map(|b|b.0)) { return buffer; }
+    unsafe { gtk_text_view_get_buffer(view_for(id)) }
+}
+
+pub fn source_text(&str id) -> text { unsafe { buffer_contents(buffer_for(id)) } }
+pub fn reset_source(&str id, &str value) { unsafe { fill_buffer(buffer_for(id),true,value); } }
+
+pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
     unsafe {
         let w = if kind=="source" {
-            let buffer = gtk_source_buffer_new(NIL);
-            gtk_text_buffer_create_tag(buffer,c"problem".as_ptr(),c"underline".as_ptr(),4i32,NIL);
-            let syntax = gtk_source_language_manager_get_language(
-                gtk_source_language_manager_get_default(),c(language).as_ptr());
-            if !syntax.is_null() { gtk_source_buffer_set_language(buffer,syntax); }
+            let owned=PENDING.with_borrow_mut(|all|all.remove(id)).expect("missing source buffer");
+            let buffer=owned.0;
             let theme = gtk_source_style_scheme_manager_get_scheme(
                 gtk_source_style_scheme_manager_get_default(),c"studio".as_ptr());
             if !theme.is_null() { gtk_source_buffer_set_style_scheme(buffer,theme); }
+            let syntax=gtk_source_language_manager_get_language(
+                gtk_source_language_manager_get_default(),c(language).as_ptr());
+            if !syntax.is_null() { gtk_source_buffer_set_language(buffer,syntax); }
+
             let view = gtk_source_view_new_with_buffer(buffer);
             gtk_source_view_set_show_line_numbers(view,1);
             gtk_source_view_set_highlight_current_line(view,1);
@@ -72,18 +120,12 @@ pub unsafe fn view(&str kind, &str language, &str id, &str initial) -> Obj {
             gtk_source_view_set_auto_indent(view,1);
             gtk_source_view_set_insert_spaces_instead_of_tabs(view,(language!="form").into());
             gtk_source_view_set_smart_home_end(view,1);
-            // Initial text precedes the change listeners. Opening a search
-            // result must not schedule a new search or reset its scroll.
-            fill(view,"source",initial);
             if language=="rustv" {
                 connect(buffer,c"insert-text",inserted as *const (),id);
                 for signal in [c"scroll-event",c"button-press-event",c"focus-out-event"] {
                     connect(view,signal,outside as *const (),id);
                 }
             }
-            connect(buffer,c"changed",changed as *const (),id);
-            connect(buffer,c"modified-changed",modified as *const (),id);
-            g_object_unref(buffer);
             view
         } else {
             let view=if kind=="output" {
@@ -95,7 +137,7 @@ pub unsafe fn view(&str kind, &str language, &str id, &str initial) -> Obj {
                 let theme=gtk_source_style_scheme_manager_get_scheme(
                     gtk_source_style_scheme_manager_get_default(),c"studio".as_ptr());
                 if !theme.is_null() { gtk_source_buffer_set_style_scheme(buffer,theme); }
-                let output=if matches!(id,"picker-body"|"comparison-text"|"block-text") {
+                let output=if matches!(id,"rewrite-body"|"picker-body"|"comparison-text"|"block-text") {
                     let preview=gtk_source_view_new_with_buffer(buffer);
                     gtk_source_view_set_tab_width(preview,4);
                     preview
@@ -162,10 +204,15 @@ fn view_for(&str id) -> Obj {
 
 pub unsafe fn fill(Obj view, &str kind, &str value) {
     unsafe {
-        let buffer = gtk_text_view_get_buffer(view);
-        if kind=="source" { gtk_source_buffer_begin_not_undoable_action(buffer); }
+        fill_buffer(gtk_text_view_get_buffer(view),kind=="source",value);
+    }
+}
+
+unsafe fn fill_buffer(Obj buffer, bool source, &str value) {
+    unsafe {
+        if source { gtk_source_buffer_begin_not_undoable_action(buffer); }
         gtk_text_buffer_set_text(buffer,c(value).as_ptr(),-1);
-        if kind=="source" { gtk_source_buffer_end_not_undoable_action(buffer); }
+        if source { gtk_source_buffer_end_not_undoable_action(buffer); }
         gtk_text_buffer_set_modified(buffer,0);
         let mut point = Iter::default();
         gtk_text_buffer_get_iter_at_offset(buffer,&mut point,0);
@@ -174,9 +221,12 @@ pub unsafe fn fill(Obj view, &str kind, &str value) {
 }
 
 pub unsafe fn contents(Obj view) -> text {
+    unsafe { buffer_contents(gtk_text_view_get_buffer(view)) }
+}
+
+unsafe fn buffer_contents(Obj buffer) -> text {
     let (mut a,mut b) = (Iter::default(),Iter::default());
     unsafe {
-        let buffer = gtk_text_view_get_buffer(view);
         gtk_text_buffer_get_bounds(buffer,&mut a,&mut b);
         take(gtk_text_buffer_get_text(buffer,&a,&b,1))
     }
@@ -242,11 +292,18 @@ pub unsafe fn highlight_diff(Obj view, &str details) {
 }
 
 pub async fn rv_modified(text id) -> bool {
-    unsafe { gtk_text_buffer_get_modified(gtk_text_view_get_buffer(view_for(&id)))!=0 }
+    unsafe { gtk_text_buffer_get_modified(buffer_for(&id))!=0 }
 }
 
+// Its caller updates the affected badges synchronously. Avoid
+// scheduling a second status and diagnostic refresh per saved tab.
 pub async fn rv_mark_saved(text id) {
-    unsafe { gtk_text_buffer_set_modified(gtk_text_view_get_buffer(view_for(&id)),0); }
+    let buffer=buffer_for(&id);
+    BATCH.with(|flag| {
+        let previous=flag.replace(true);
+        unsafe { gtk_text_buffer_set_modified(buffer,0); }
+        flag.set(previous);
+    });
 }
 
 // GTK_TEXT_WINDOW_WIDGET coordinates include the source gutter. Keep
@@ -270,7 +327,7 @@ pub async fn rv_anchor_menu(text id) {
 pub async fn rv_selection_anchor(text id) -> int {
     let mut iter=Iter::default();
     unsafe {
-        let buffer=gtk_text_view_get_buffer(view_for(&id));
+        let buffer=buffer_for(&id);
         gtk_text_buffer_get_iter_at_mark(buffer,&mut iter,gtk_text_buffer_get_selection_bound(buffer));
         gtk_text_iter_get_offset(&iter) as int
     }
@@ -321,7 +378,7 @@ pub fn after_layout() {
 pub async fn rv_cursor(text id) -> (int,int,int) {
     let mut iter = Iter::default();
     unsafe {
-        let buffer = gtk_text_view_get_buffer(view_for(&id));
+        let buffer = buffer_for(&id);
         gtk_text_buffer_get_iter_at_mark(buffer,&mut iter,gtk_text_buffer_get_insert(buffer));
         (gtk_text_iter_get_line(&iter) as int,gtk_text_iter_get_line_offset(&iter) as int,
             gtk_text_iter_get_offset(&iter) as int)
@@ -358,7 +415,7 @@ unsafe fn selected_rows(&Iter a, &Iter b) -> (int,int,int) {
 pub async fn rv_selected_lines(text id) -> (int,int,int) {
     let (mut a,mut b)=(Iter::default(),Iter::default());
     unsafe {
-        let buffer=gtk_text_view_get_buffer(view_for(&id));
+        let buffer=buffer_for(&id);
         if gtk_text_buffer_get_selection_bounds(buffer,&mut a,&mut b)==0 { return (0,0,0); }
         selected_rows(&a,&b)
     }
@@ -367,7 +424,7 @@ pub async fn rv_selected_lines(text id) -> (int,int,int) {
 pub async fn rv_selection(text id) -> (text,int,int) {
     let (mut a,mut b) = (Iter::default(),Iter::default());
     unsafe {
-        let buffer = gtk_text_view_get_buffer(view_for(&id));
+        let buffer = buffer_for(&id);
         if gtk_text_buffer_get_selection_bounds(buffer,&mut a,&mut b)==0 { return ("".into(),0,0); }
         let (first,last,_)=selected_rows(&a,&b);
         (take(gtk_text_buffer_get_text(buffer,&a,&b,1)),first,last)
@@ -379,13 +436,14 @@ unsafe fn reveal(Obj view, Obj buffer) {
 }
 
 pub async fn rv_select_range(text id, int start, int end) {
-    let view = view_for(&id);
     let (mut a,mut b) = (Iter::default(),Iter::default());
     unsafe {
-        let buffer = gtk_text_view_get_buffer(view);
+        let buffer = buffer_for(&id);
         gtk_text_buffer_get_iter_at_offset(buffer,&mut a,start as i32);
         gtk_text_buffer_get_iter_at_offset(buffer,&mut b,end as i32);
         gtk_text_buffer_select_range(buffer,&b,&a);
+        let Some(node)=lookup(&id) else { return; };
+        let view=node.widget;
         // Navigate a long request section from its beginning, even if
         // that line was just visible at the bottom of the previous page.
         if id=="request-body" && start>end {
@@ -395,10 +453,9 @@ pub async fn rv_select_range(text id, int start, int end) {
 }
 
 pub async fn rv_replace_range(text id, int start, int end, text value) {
-    let view = view_for(&id);
     let (mut a,mut b) = (Iter::default(),Iter::default());
     unsafe {
-        let buffer = gtk_text_view_get_buffer(view);
+        let buffer = buffer_for(&id);
         gtk_text_buffer_get_iter_at_offset(buffer,&mut a,start as i32);
         gtk_text_buffer_get_iter_at_offset(buffer,&mut b,end as i32);
         gtk_text_buffer_begin_user_action(buffer);
@@ -407,7 +464,7 @@ pub async fn rv_replace_range(text id, int start, int end, text value) {
         let output=lookup(&id).is_some_and(|n|n.kind=="output");
         if !output { gtk_text_buffer_place_cursor(buffer,&a); }
         gtk_text_buffer_end_user_action(buffer);
-        if !output { reveal(view,buffer); }
+        if !output { if let Some(node)=lookup(&id) { reveal(node.widget,buffer); } }
     }
 }
 
@@ -415,10 +472,21 @@ pub async fn rv_replace_range(text id, int start, int end, text value) {
 // GtkTextBuffer keeps the cursor, marks and scroll position in the
 // unaffected text. Group all replacements into a single undo action.
 pub async fn rv_replace_spans(text id, RvList<(int,int,text)> edits) {
-    let view=view_for(&id);
+    apply_spans(buffer_for(&id),edits,false);
+}
+
+pub async fn rv_project_spans(text id, RvList<(int,int,text)> edits, bool clean) {
+    let buffer=buffer_for(&id);
+    BATCH.with(|flag| {
+        let previous=flag.replace(true);
+        apply_spans(buffer,edits,clean);
+        flag.set(previous);
+    });
+}
+
+fn apply_spans(Obj buffer, RvList<(int,int,text)> edits, bool clean) {
     let (mut a,mut b)=(Iter::default(),Iter::default());
     unsafe {
-        let buffer=gtk_text_view_get_buffer(view);
         gtk_text_buffer_begin_user_action(buffer);
         for (from,to,value) in edits.as_slice().iter().rev() {
             gtk_text_buffer_get_iter_at_offset(buffer,&mut a,*from as i32);
@@ -427,6 +495,7 @@ pub async fn rv_replace_spans(text id, RvList<(int,int,text)> edits) {
             gtk_text_buffer_insert(buffer,&mut a,c(value).as_ptr(),-1);
         }
         gtk_text_buffer_end_user_action(buffer);
+        if clean { gtk_text_buffer_set_modified(buffer,0); }
     }
 }
 
@@ -495,7 +564,7 @@ pub fn forget_sheet_search() {
 
 fn search_for(&str id) -> &'static std::thread::LocalKey<std::cell::RefCell<Option<Search>>> {
     if id.is_empty() || id.starts_with("doc:") { &SEARCH }
-    else if matches!(id,"block-text"|"request-body"|"comparison-text"|"observed-body"|"revision-body"|"merge-text") { &SHEET_SEARCH }
+    else if matches!(id,"rewrite-body"|"block-text"|"request-body"|"comparison-text"|"observed-body"|"revision-body"|"merge-text") { &SHEET_SEARCH }
     else { &LOG_SEARCH }
 }
 
@@ -504,7 +573,7 @@ pub async fn rv_mark_matches(text id, text term, bool exact, bool word) {
         *slot=None;
         if term.is_empty() { return; }
         unsafe {
-            let buffer=gtk_text_view_get_buffer(view_for(&id));
+            let buffer=buffer_for(&id);
             let settings=gtk_source_search_settings_new();
             gtk_source_search_settings_set_search_text(settings,c(&term).as_ptr());
             gtk_source_search_settings_set_case_sensitive(settings,exact.into());
@@ -521,7 +590,7 @@ pub async fn rv_match_counts(text id) -> (int,int,bool) {
     let mut bounds=(Iter::default(),Iter::default());
     search_for(&id).with_borrow(|slot| unsafe {
         let Some(search) = slot else { return (0,0,false); };
-        let buffer=gtk_text_view_get_buffer(view_for(&id));
+        let buffer=buffer_for(&id);
         if search.buffer!=buffer { return (0,0,false); }
         let total=gtk_source_search_context_get_occurrences_count(search.context);
         let position=if total>0 && gtk_text_buffer_get_selection_bounds(buffer,&mut bounds.0,&mut bounds.1)!=0 {
@@ -579,7 +648,7 @@ pub async fn rv_replace_matches(text id, text replacement, bool all) -> int {
 pub async fn rv_underline(text id, RvList<(int,int)> ranges) {
     let (mut a,mut b) = (Iter::default(),Iter::default());
     unsafe {
-        let buffer = gtk_text_view_get_buffer(view_for(&id));
+        let buffer = buffer_for(&id);
         gtk_text_buffer_get_bounds(buffer,&mut a,&mut b);
         gtk_text_buffer_remove_tag_by_name(buffer,c"problem".as_ptr(),&a,&b);
         for &(start,end) in ranges.as_slice() {

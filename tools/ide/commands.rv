@@ -8,11 +8,19 @@ fn choose_command(Studio s) -> option<text> {
         ("preferences","View settings","Ctrl+comma"),
         ("toggle-explorer","Toggle explorer","Ctrl+backslash"),("dock-toggle","Toggle side panel","Ctrl+J")];
     if w.project.target!="" {
+        if let some(record)=s.last_edit {
+            let edit=unbox(record);
+            let action=if edit.redo { "redo-project" } else { "undo-project" };
+            let verb=if edit.redo { "Redo" } else { "Undo" };
+            push(commands,(action,verb+" project edit   ·   "+edit.title,f"{list_len(edit.files)} tabs"));
+        }
         for item in [("focus-chat","Assistant   ·   Open chat","Ctrl+3"),
             ("review-tab","Review   ·   Show run history","Review notes and screenshots"),
             ("archive-search","Review   ·   Search notes across runs","Ctrl+Shift+R"),
             ("switch-file","Go to file","Ctrl+P"),
+            ("list-tabs","Search open tabs","Ctrl+Alt+O"),
             ("project-search","Search in project","Ctrl+Shift+F"),
+            ("project-replace","Replace in project","Ctrl+Shift+H"),
             ("split-mode","Split code and preview","Ctrl+Alt+2"),
             ("toggle-wrap","Toggle word wrap","Alt+Z"),
             ("add-file","Create a file","Ctrl+N"),

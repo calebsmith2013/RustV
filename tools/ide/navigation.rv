@@ -5,7 +5,17 @@ use std text;
 
 eq struct Place(text name, int offset);
 struct FileRow(text name, text base, text folder, int depth, bool directory);
-struct Navigation(set<text> folded, list<Place> back, list<Place> forward, int limit);
+struct Navigation(set<text> folded, list<Place> back, list<Place> forward, int limit, int tab_start);
+
+// Keep adjacent tabs stable while moving within a group. Crossing an
+// edge exposes the next group, even when the current file jumps far
+// (Go to file, a compiler edit or switching to the last tab).
+const TAB_WINDOW=18;
+fn tab_window(int count, int at, mut int first) -> int {
+    if count<=TAB_WINDOW { return 0; }
+    if at<first || at>=first+TAB_WINDOW { first=(at/TAB_WINDOW)*TAB_WINDOW; }
+    if first+TAB_WINDOW>count { count-TAB_WINDOW } else { first }
+}
 
 fn basename(text name) -> text {
     let components = text_split(name,"/");

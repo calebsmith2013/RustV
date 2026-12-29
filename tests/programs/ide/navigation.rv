@@ -23,6 +23,12 @@ fn test_project_tree_and_tabs() {
     test.equal(tab_title(nested_tabs,nested_tabs[1]),"main.rv   ·   two/src");
     test.equal(tab_title(nested_tabs,nested_tabs[2]),"main.rv   ·   src");
     test.equal(tab_title(nested_tabs,nested_tabs[3]),"model.rv");
+    test.equal(tab_window(TAB_WINDOW+3,0,0),0);
+    test.equal(tab_window(TAB_WINDOW+3,TAB_WINDOW,0),3);
+    test.equal(tab_window(200,199,0),200-TAB_WINDOW);
+    test.equal(tab_window(200,0,200-TAB_WINDOW),0);
+    test.equal(tab_window(20,3,3),2);
+    test.equal(tab_window(2,1,18),0);
     test.equal(next_tab_after_close(2,2),1);
     test.equal(next_tab_after_close(2,0),0);
     let mut places=list<Place>();

@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A single in-memory group complements per-tab undo. Only a successful
+// project edit can replace the group. Its inverse contains just the tabs
+// we actually changed, so a manual Ctrl+Z never gets redone by accident.
+use std text;
+
+struct TabVersion(text file, text previous, text applied);
+struct ProjectEdit(text title, list<TabVersion> files, bool redo);
+
+fn clear_project_edit(mut Studio s) -> Studio {
+    s.last_edit=none();
+    show("undo-project",false);
+    show("redo-project",false);
+    s
+}
+
+fn remember_project_edit(mut Studio s, text title, list<PlannedTab> tabs, bool redo=false, bool first=true) -> Studio {
+    s=clear_project_edit(s);
+    if list_len(tabs)==0 || first && list_len(tabs)==1 { return s; }
+    let action=if redo { "redo-project" } else { "undo-project" };
+    let verb=if redo { "Redo" } else { "Undo" };
+    let count=list_len(tabs);
+    let names=[for i,t in tabs if i<12 { t.file.name }];
+    let remaining=if count>12 { f"\n… and {count-12} more" } else { "" };
+    let files=[for t in tabs { TabVersion(t.file.name,t.before,t.patch.updated) }];
+    s.last_edit=some(box(ProjectEdit(title,files,redo)));
+    let label=if count==1 { verb+" 1 tab" } else { verb+f" {count} tabs" };
+    set_value(action,label);
+    tip(action,verb+" "+title+" in editor tabs only\n"+text_join(names,"\n")+remaining);
+    show(action,true);
+    s
+}
+
+fn reverse_project_edit(mut Studio s, bool redo) -> result<Studio> {
+    let some(record)=s.last_edit else { return ok(s); };
+    let group=unbox(record);
+    if group.redo!=redo { return ok(s); }
+    let w=s.editor;
+    let mut changes=list<PlannedTab>();
+    let mut selected="";
+    for edit in group.files {
+        let name=edit.file;
+        if !list_contains(w.project.files,name) { return err(name+" left the project. Kept all tabs."); }
+        let file=read_document(w.project.root,name)?;
+        let mut current=editor_text(file);
+        let mut at=0;
+        if let some(i)=document_index(w,name) {
+            if w.docs[i].original!=file.original { return err(name+" changed on disk. Kept all tabs."); }
+            let id="doc:"+name;
+            current=value(id);
+            let (_,_,offset)=cursor(id);
+            at=offset;
+        }
+        if current==edit.previous { continue; }
+        if current!=edit.applied { return err(name+" has other edits. Kept all tabs. Use Ctrl+Z in individual tabs."); }
+        let spans=document_changes(current,edit.previous);
+        let pos=moved_offset(at,spans);
+        push(changes,PlannedTab(file,current,SourcePatch(edit.previous,spans,pos,pos)));
+        if selected=="" || w.file==name { selected=name; }
+    }
+    if list_len(changes)==0 {
+        status("All tabs are already at that version.");
+        return ok(clear_project_edit(s));
+    }
+    unchanged_tabs(w,changes)?;
+    s=close_refactor(s);
+    s=mount_patches(s,changes,selected);
+    s=remember_project_edit(s,group.title,changes,!redo,false);
+    let verb=if redo { "Redid " } else { "Undid " };
+    let skipped=list_len(group.files)-list_len(changes);
+    let info=if skipped==0 { "" } else { f"   ·   {skipped} already restored" };
+    status(verb+group.title+info+"   ·   Disk files unchanged");
+    ok(s)
+}

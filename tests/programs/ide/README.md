@@ -1,7 +1,8 @@
 # Studio checks
 
 Run `make check-ide` on Linux for the RustV [Studio](../../../tools/ide/README.md)
-logic and native adapter checks. These cover navigation, search, line
+logic and native adapter checks. These cover navigation, search, file filters,
+[replacement previews](replacements.rv), line
 commands, merge choices, language-server coordinates, simultaneous review
 writes, older records, evidence links, attachment offsets, file version approvals,
 [request comparison](request_changes.rv), parallel provider operations,

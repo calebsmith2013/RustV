@@ -11,9 +11,12 @@ paths and inline matches. [Context selection](../context_picker.rv) keeps
 checked rows and previews in the Studio event loop. [menus.rv](menus.rv) handles context
 menus. Widget drag and drop accepts only sources within this window.
 [follow.rv](follow.rv) handles scrolling while GTK lays out streaming text and keeps the reader in place when older timeline rows expire. Editor, log and review
-search contexts have independent lifetimes. File previews in the picker, [code blocks](../block_panel.rv)
+search contexts have independent lifetimes. Tab and Shift+Tab move between paired find and replace fields. File previews in the picker, [project replacements](../replace_review.rv), [code blocks](../block_panel.rv)
 and [request comparison](../request_compare.rv) use a read-only GtkSourceView to
-number the actual file lines.
+number the actual file lines. The bridge keeps a reference to each
+background GtkSourceBuffer until it belongs to a text view or the tab
+closes. Saving, undoing and applying grouped edits work on either kind
+of buffer, including one the user has never displayed.
 
 [jobs.rv](jobs.rv) moves pipe I/O off the
 main thread and keeps each child in a separate process group.

@@ -112,8 +112,13 @@ fn code_view() {
     row("code","tabstrip",0,"tabs");
     widget("tabstrip","tabarea","strip","","",true);
     size("tabarea",-1i32,35i32);
-    row("tabarea","tabs",0);
-    button("tabstrip","list-tabs","","icon quiet","pan-down","Open tabs   Ctrl+Tab");
+    row("tabarea","tab-range",0);
+    button("tab-range","earlier-tabs","","quiet compact","go-previous","Previous group of tabs");
+    row("tab-range","tab-here",0);
+    row("tab-here","tabs",0);
+    button("tab-range","later-tabs","","quiet compact","go-next","Next group of tabs");
+    button("tabstrip","list-tabs","","compact quiet","pan-down","Open tabs   Ctrl+Alt+O");
+    for id in ["list-tabs","earlier-tabs","later-tabs"] { show(id,false); }
     disk_banner();
     find_controls();
     rename_bar();
@@ -450,6 +455,10 @@ fn side_panel() {
 fn status_bar() {
     row("app","footer",12,"status");
     label("footer","status","Ready","",true);
+    button("footer","undo-project","","service accent","edit-undo");
+    button("footer","redo-project","","service accent","edit-redo");
+    show("undo-project",false);
+    show("redo-project",false);
     button("footer","agent-status","","service accent","","Open Assistant");
     show("agent-status",false);
     button("footer","dirty-count","","service warm-text","","Save all changes   Ctrl+Shift+S");

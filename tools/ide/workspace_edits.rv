@@ -4,6 +4,7 @@
 // overlapping or out-of-date batch must never be applied partially.
 use std text;
 
+struct PlannedTab(Document file, text before, SourcePatch patch);
 struct SourcePatch(text updated, list<(int,int,text)> replacements, int start, int end);
 
 fn edit_coordinates(text source, list<Point> ends) -> result<list<(int,int)>> {

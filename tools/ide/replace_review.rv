@@ -1,0 +1,376 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The list and preview are one frozen search. Search refreshes, typing
+// and provider events in the main window must never reorder its choices.
+use std task;
+use std text;
+
+// Keep the GTK list bounded, including when every match is in a
+// different file. Checks and group counts always cover the full review.
+const REWRITE_ROWS=20;
+struct ReplaceReview(text next, option<task.Group<result<RewriteBatch>>> worker,
+    RewriteBatch batch, list<int> checked, int file, int index, text page);
+
+fn rewrite_hint(text line, bool problem=false) {
+    set_value("rewrite-hint",line);
+    tip("rewrite-hint",line);
+    class("rewrite-hint","error",problem);
+}
+
+fn rewrite_term(text term) -> text {
+    if term=="" { return "Remove matches"; }
+    let visible=text_replace(text_replace(term," ","·"),"\t","→");
+    if text.char_count(visible)>22 { return text.take_chars(visible,21)+"…"; }
+    visible
+}
+
+fn replace_sheet(Studio s, text next) {
+    let query=s.search.query;
+    let result=s.search.result;
+    let compact=s.editor.layout.height<768;
+    sheet("rewrite-sheet","Replace in project",1010,724,"rewrite-close");
+    column("rewrite-sheet","rewrite-panel",0,if compact { "studio compact-request" } else { "studio" });
+    column("rewrite-panel","rewrite-header",5,"request-header");
+    row("rewrite-header","rewrite-bar",9);
+    glyph("rewrite-bar","rewrite-icon","edit-find-replace","accent");
+    label("rewrite-bar","rewrite-title","Replace in project","title");
+    label("rewrite-bar","rewrite-summary","","caption",true);
+    widget("rewrite-bar","rewrite-busy","spinner","","",false);
+    row("rewrite-header","rewrite-pattern",8);
+    label("rewrite-pattern","rewrite-from",rewrite_term(query.term),"pattern warm-text");
+    tip("rewrite-from",query.term);
+    glyph("rewrite-pattern","rewrite-direction","go-next","muted");
+    label("rewrite-pattern","rewrite-to",rewrite_term(next),"pattern accent");
+    tip("rewrite-to",next);
+    label("rewrite-pattern","rewrite-space","","",true);
+    if query.exact { label("rewrite-pattern","rewrite-case","Match case","kbd-hint"); }
+    if query.word { label("rewrite-pattern","rewrite-word","Whole words","kbd-hint"); }
+    if result.limited || result.skipped!=0 {
+        let warning="Only listed matches are included. "+search_summary(result)+".";
+        widget("rewrite-header","rewrite-limit","paragraph",warning,"small warm-text",false);
+    }
+    sheet_find("rewrite-sheet","rewrite-bar","rewrite-panel");
+    row("rewrite-panel","rewrite-content",14,"request-content",true);
+    column("rewrite-content","rewrite-index",6);
+    row("rewrite-index","rewrite-selection",5);
+    label("rewrite-selection","rewrite-caption","CHANGES","eyebrow",true);
+    button("rewrite-selection","rewrite-all","All","quiet compact","","Select listed changes");
+    button("rewrite-selection","rewrite-none","None","quiet compact","","Clear the selection");
+    widget("rewrite-index","rewrite-scroll","scroll","","",true);
+    column("rewrite-scroll","rewrite-pages",0);
+    size("rewrite-scroll",if compact { 236i32 } else { 282i32 },-1i32);
+    row("rewrite-index","rewrite-pager",3);
+    button("rewrite-pager","rewrite-prior","","quiet icon","go-previous","Previous group   Ctrl+Page Up");
+    label("rewrite-pager","rewrite-range","","caption",true);
+    button("rewrite-pager","rewrite-more","","quiet icon","go-next","Next group   Ctrl+Page Down");
+    show("rewrite-pager",false);
+    column("rewrite-content","rewrite-page",7,"",true);
+    row("rewrite-page","rewrite-tools",4);
+    for (id,caption,key) in [("diff","Diff","1"),("before","Original","2"),("after","Result","3")] {
+        button("rewrite-tools","rewrite-"+id,caption,"compact section","","Preview "+caption+"   Ctrl+"+key);
+    }
+    label("rewrite-tools","rewrite-number","","caption",true);
+    button("rewrite-tools","rewrite-toggle","Exclude","compact outline","","Include or exclude the current match   Ctrl+Space");
+    button("rewrite-tools","rewrite-prev","","quiet icon","go-up","Previous match   Alt+Up");
+    button("rewrite-tools","rewrite-next","","quiet icon","go-down","Next match   Alt+Down");
+    widget("rewrite-page","rewrite-source","label","","caption",false);
+    widget("rewrite-page","rewrite-body","output","","terminal",true);
+    widget("rewrite-panel","rewrite-hint","label","","caption request-disclosure",false);
+    row("rewrite-panel","rewrite-actions",7,"request-actions");
+    button("rewrite-actions","rewrite-attach","Attach diff","outline","mail-attachment","Attach the proposed changes for this file to an assistant draft");
+    label("rewrite-actions","rewrite-gap","","",true);
+    button("rewrite-actions","rewrite-close","Back","quiet","","Return to search without editing   Esc");
+    button("rewrite-actions","rewrite-apply","Apply to tabs","primary","","Apply only checked changes   Ctrl+Enter");
+    sheet_keys("rewrite-sheet",[("<Alt>Up","rewrite-prev"),("<Alt>Down","rewrite-next"),
+        ("<Control>1","rewrite-diff"),("<Control>2","rewrite-before"),("<Control>3","rewrite-after"),
+        ("<Control>Page_Up","rewrite-prior"),("<Control>Page_Down","rewrite-more"),
+        ("<Control>space","rewrite-toggle"),("<Control>Return","rewrite-apply")]);
+    rewrite_hint("Checking matches against open tabs and project files…");
+    for name in ["rewrite-content","rewrite-apply","rewrite-attach","sheet-search"] { enable(name,false); }
+    show("rewrite-busy",true);
+    focus("rewrite-close");
+    present_sheet("rewrite-sheet");
+}
+
+fn open_replacements(mut Studio s) -> result<Studio> {
+    if reviewing(s) || !s.search.replace || s.editor.project.target=="" { return ok(s); }
+    if s.search.query.term=="" { focus("search-query"); return ok(s); }
+    if is_some(s.search.job) || s.search.due!=0 || value("search-query")!=s.search.query.term ||
+        text.trim(value("search-mask"))!=s.search.scope { return err("Wait for the current search to finish."); }
+    if list_len(s.search.result.hits)==0 { return err("No matches to review."); }
+    let replacement=value("search-replacement");
+    let group: task.Group<result<RewriteBatch>> = task.group();
+    let buffers=search_buffers(s.editor);
+    let input=SearchInput(s.editor.project,s.search.query,buffers);
+    let work=RewriteInput(input,s.search.result,replacement,s.editor.docs);
+    task.submit(group,work,|data| prepare_replacements(data));
+    replace_sheet(s,replacement);
+    s.replacing=some(box(ReplaceReview(replacement,some(group),RewriteBatch([],0,0),[],0,0,"diff")));
+    ok(s)
+}
+
+fn close_replacements(mut Studio s) -> Studio {
+    let some(state)=s.replacing else { return s; };
+    let v=unbox(state);
+    if let some(worker)=v.worker { task.cancel_group(worker); }
+    remove_widget("rewrite-sheet");
+    s.replacing=none();
+    focus("search-replacement");
+    s
+}
+
+fn rewrite_list(ReplaceReview v) {
+    let from=(v.index/REWRITE_ROWS)*REWRITE_ROWS;
+    let stop=if from+REWRITE_ROWS<v.batch.count { from+REWRITE_ROWS } else { v.batch.count };
+    show("rewrite-pager",v.batch.count>REWRITE_ROWS);
+    set_value("rewrite-range",f"Matches {from+1}–{stop} of {v.batch.count}");
+    enable("rewrite-prior",from>0);
+    enable("rewrite-more",stop<v.batch.count);
+    remove_widget("rewrite-list");
+    column("rewrite-pages","rewrite-list",2);
+    for file,item in v.batch.files {
+        if item.first>=stop || item.first+list_len(item.hits)<=from { continue; }
+        let name=item.file.name;
+        let group=f"rewrite-file:{file}";
+        row("rewrite-list",group,6,"rewrite-file");
+        button(group,f"rewrite-group:{file}","","centered box-check","object-select","Select or clear this file");
+        let link=f"rewrite-open:{file}";
+        action_row(group,link,"item compact",name,true,6);
+        glyph(link+"#line",link+"-icon",glyph_for(name),language(name));
+        // Keep the filename visible when many directories share a prefix.
+        let title=short_name(name,if width("rewrite-scroll")<270 { 19 } else { 25 });
+        label(link+"#line",link+"-title",title,"small file-name",true);
+        label(link+"#line",link+"-count","","caption");
+        for i,hit in item.hits {
+            let number=item.first+i;
+            if number<from || number>=stop { continue; }
+            let row_name=f"rewrite-row:{number}";
+            let id=f"rewrite-match:{number}";
+            row("rewrite-list",row_name,6,"rewrite-row");
+            button(row_name,f"rewrite-check:{number}","","centered box-check","object-select","Toggle match   Ctrl+Space");
+            let position=f"{hit.row+1}:{hit.column+1}";
+            action_row(row_name,id,"item match",name+"   ·   "+position+"\n"+hit_line(hit),true,0);
+            label(id+"#line",id+"-line",int_text(hit.row+1),"row-index");
+            let before=short_name(hit.before,9);
+            label(id+"#line",id+"-text",before+hit.matched+hit.after,"",true);
+            highlight_label(id+"-text",text.byte_len(before),text.byte_len(before)+text.byte_len(hit.matched));
+        }
+        rewrite_checks(v,file);
+    }
+}
+
+fn rewrite_checks(ReplaceReview v, int file) {
+    let item=v.batch.files[file];
+    let from=(v.index/REWRITE_ROWS)*REWRITE_ROWS;
+    if item.first>=from+REWRITE_ROWS || item.first+list_len(item.hits)<=from { return; }
+    let picked=picked_matches(item,v.checked);
+    let total=list_len(item.hits);
+    let all=picked==total;
+    let group=f"rewrite-group:{file}";
+    class(group,"included",all);
+    class(group,"partial",picked>0 && !all);
+    icon(group,if all { "object-select-symbolic" } else if picked==0 { "" } else { "list-remove-symbolic" });
+    set_value(f"rewrite-open:{file}-count",f"{picked}/{total}");
+    for i,_ in item.hits {
+        let number=item.first+i;
+        let on=list_contains(v.checked,number);
+        if number<from || number>=from+REWRITE_ROWS { continue; }
+        let id=f"rewrite-check:{number}";
+        class(id,"included",on);
+        icon(id,if on { "object-select-symbolic" } else { "" });
+        class(f"rewrite-match:{number}","ignored",!on);
+    }
+}
+
+fn rewrite_count(ReplaceReview v) {
+    let count=list_len(v.checked);
+    let mut files=0;
+    for file in v.batch.files { if picked_matches(file,v.checked)>0 { files+=1; } }
+    let unit=if files==1 { "tab" } else { "tabs" };
+    let summary=f"{count} of {v.batch.count} selected   ·   {files} "+unit;
+    let unchanged=if v.batch.unchanged>0 { f"   ·   {v.batch.unchanged} unchanged" } else { "" };
+    set_value("rewrite-summary",summary+unchanged);
+    enable("rewrite-all",count!=v.batch.count);
+    enable("rewrite-none",count>0);
+    enable("rewrite-apply",count>0);
+    let apply=if count==0 { "Apply to tabs" } else { f"Apply to {files} "+unit };
+    set_value("rewrite-apply",apply);
+}
+
+fn show_replacement(ReplaceReview v) {
+    let item=v.batch.files[v.file];
+    let focus=v.index;
+    let hit=item.hits[focus-item.first];
+    let checked=list_contains(v.checked,focus);
+    let name=item.file.name;
+    class(f"rewrite-match:{focus}","active",true);
+    let where=name+f"   ·   Line {hit.row+1}, column {hit.column+1}"+if checked { "" } else { "   ·   Excluded" };
+    set_value("rewrite-source",where);
+    tip("rewrite-source",where);
+    set_value("rewrite-number",f"{focus+1} of {v.batch.count}");
+    set_value("rewrite-toggle",if checked { "Exclude" } else { "Include" });
+    for tab in ["diff","before","after"] { class("rewrite-"+tab,"active",tab==v.page); }
+    if visible("log-find:sheet") { close_sheet_find("rewrite-body",false); }
+    let count=picked_matches(item,v.checked);
+    enable("rewrite-attach",count>0);
+    let hint="Ctrl+Space toggles a match. Apply updates unsaved tabs. Use Ctrl+Shift+S to save all.";
+    rewrite_hint(hint);
+    let syntax=language(name);
+    if v.page=="before" || count==0 {
+        code_preview("rewrite-body",syntax,item.before,true);
+        mark_insertion("rewrite-body",hit.offset,hit.offset+hit.length);
+        if count==0 { rewrite_hint("Original shown. Select a match to see its replacement."); }
+        return;
+    }
+    match rewrite_patch(item,v.next,v.checked,focus) {
+        ok(patch) {
+            if v.page=="after" {
+                code_preview("rewrite-body",syntax,patch.updated,true);
+                mark_insertion("rewrite-body",patch.start,patch.end);
+            } else {
+                let diff=replacement_diff(item,v.next,v.checked,focus);
+                code_preview("rewrite-body","diff",diff.body,false);
+                if diff.end>diff.start { mark_insertion("rewrite-body",diff.start,diff.end); }
+                enable("rewrite-attach",!diff.clipped);
+            }
+        }
+        err(why) {
+            rewrite_hint(why,true);
+            enable("rewrite-attach",false);
+            code_preview("rewrite-body",syntax,item.before,true);
+        }
+    }
+}
+
+fn replace_events(mut Studio s) -> Studio {
+    let some(slot)=s.replacing else { return s; };
+    let mut v=unbox(slot);
+    let some(job)=v.worker else { return s; };
+    let event=task.next_timeout(job,0);
+    if let ok(item)=event { if is_none(item) { return s; } }
+    show("rewrite-busy",false);
+    v.worker=none();
+    let mut problem="Could not finish checking the project.";
+    match event {
+        err(why) { problem=why; }
+        ok(state) {
+            if let some(reply)=state {
+                if let some(result)=reply {
+                    match result {
+                        err(why) { problem=why; }
+                        ok(batch) { v.batch=batch; problem="All matches already contain this text."; }
+                    }
+                }
+            }
+        }
+    }
+    if v.batch.count==0 {
+        rewrite_hint(problem,true);
+        code_preview("rewrite-body","",problem,false);
+        s.search=queue_search(s.search,5);
+    } else {
+        v.checked=[for i in 0..v.batch.count { i }];
+        rewrite_list(v);
+        for id in ["rewrite-content","sheet-search"] { enable(id,true); }
+        rewrite_count(v);
+        show_replacement(v);
+        focus("rewrite-body");
+    }
+    s.replacing=some(box(v));
+    s
+}
+
+fn review_replacement_action(mut Studio s, text action) -> result<Studio> {
+    if action=="rewrite-close" { return ok(close_replacements(s)); }
+    let some(state)=s.replacing else { return ok(s); };
+    let mut v=unbox(state);
+    let batch=v.batch;
+    if is_some(v.worker) || batch.count==0 { return ok(s); }
+    if action=="rewrite-apply" || action=="rewrite-attach" {
+        match finish_replacement(s,v,action=="rewrite-attach") {
+            ok(next) { return ok(next); }
+            err(why) { rewrite_hint(why,true); return ok(s); }
+        }
+    }
+    let old=v.index;
+    let mut target=v.index;
+    let mut toggle=action=="rewrite-toggle";
+    let mut group=false;
+    if action=="rewrite-all" || action=="rewrite-none" {
+        v.checked=if action=="rewrite-all" { [for i in 0..batch.count { i }] } else { list<int>() };
+        for i,_ in batch.files { rewrite_checks(v,i); }
+    } else if action=="rewrite-prev" { target=(old+batch.count-1)%batch.count; }
+    else if action=="rewrite-next" { target=(old+1)%batch.count; }
+    else if action=="rewrite-more" {
+        target=(v.index/REWRITE_ROWS+1)*REWRITE_ROWS;
+    } else if action=="rewrite-prior" {
+        let from=(v.index/REWRITE_ROWS)*REWRITE_ROWS;
+        if from>0 { target=from-REWRITE_ROWS; }
+    } else if let some(tab)=text.strip_prefix(action,"rewrite-") {
+        if list_contains(["diff","before","after"],tab) { v.page=tab; }
+        else if let some(key)=text.strip_prefix(tab,"match:") { target=parse_int(key)?; }
+        else if let some(key)=text.strip_prefix(tab,"check:") { target=parse_int(key)?; toggle=true; }
+        else if text.starts_with(tab,"open:") || text.starts_with(tab,"group:") {
+            let i=parse_int(text_split(tab,":")[1])?;
+            if i>=list_len(batch.files) { return ok(s); }
+            target=batch.files[i].first;
+            let from=(v.index/REWRITE_ROWS)*REWRITE_ROWS;
+            if target<from { target=from; }
+            group=text.starts_with(tab,"group:");
+        } else if tab!="toggle" { return ok(s); }
+    }
+    if target>=batch.count { return ok(s); }
+    if old!=target {
+        class(f"rewrite-match:{old}","active",false);
+        v.index=target;
+        for i,file in batch.files {
+            if target>=file.first && target<file.first+list_len(file.hits) { v.file=i; break; }
+        }
+        if old/REWRITE_ROWS!=target/REWRITE_ROWS { rewrite_list(v); }
+        reveal_item("rewrite-scroll",f"rewrite-row:{target}");
+    }
+    if group || toggle {
+        let item=batch.files[v.file];
+        let first=if group { item.first } else { target };
+        let last=if group { item.first+list_len(item.hits) } else { target+1 };
+        let clear=if group { picked_matches(item,v.checked)==list_len(item.hits) } else { list_contains(v.checked,target) };
+        let mut keep=[for i in v.checked if i<first || i>=last { i }];
+        if !clear { for i in first..last { push(keep,i); } }
+        v.checked=keep;
+        rewrite_checks(v,v.file);
+    }
+    rewrite_count(v);
+    show_replacement(v);
+    s.replacing=some(box(v));
+    ok(s)
+}
+
+fn finish_replacement(mut Studio s, ReplaceReview v, bool attach) -> result<Studio> {
+    let active=v.batch.files[v.file];
+    if attach {
+        if picked_matches(active,v.checked)==0 { return err("Choose changes to attach."); }
+        let _=rewrite_patch(active,v.next,v.checked,v.index)?;
+        let name=active.file.name;
+        let diff=replacement_diff(active,v.next,v.checked,v.index);
+        if diff.clipped { return err("Select fewer changes to attach the diff."); }
+        let ref=Reference("diff","Proposed replacement   ·   "+name,diff.body);
+        s.chat=add_reference(s.chat,ref)?;
+        s=close_replacements(s);
+        s.editor=open_side(s.editor,"assistant");
+        render_references(s);
+        focus("request");
+        status("Proposed diff attached   ·   No changes applied");
+        return ok(s);
+    }
+    let tabs=replacement_plan(v.batch,v.next,v.checked,v.index)?;
+    unchanged_tabs(s.editor,tabs)?;
+    let name=if picked_matches(active,v.checked)>0 { active.file.name } else { tabs[0].file.name };
+    s=close_replacements(close_refactor(s));
+    s=mount_patches(s,tabs,name);
+    s=remember_project_edit(s,"project replacement",tabs);
+    let total=list_len(v.checked);
+    let count=list_len(tabs);
+    let action=if total==1 { "1 replacement" } else { f"{total} replacements" };
+    let where=if count==1 { "1 tab" } else { f"{count} tabs" };
+    status(action+" in "+where+"   ·   Ctrl+Z in each tab to undo   ·   Ctrl+Shift+S to save all");
+    ok(s)
+}
