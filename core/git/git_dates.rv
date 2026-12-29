@@ -18,9 +18,34 @@ fn _log_zone(text value, mut int at) -> option<(bool,int)> {
     if text_byte_at(value,at)==32 { at+=1; }
     let sign = text_byte_at(value,at);
     if sign!=43 && sign!=45 {
-        let name = utf8.upper(value[at..]);
-        if name=="Z" || name=="UTC" || name=="GMT" { return some((false,0)); }
-        return none();
+        // Git assigns historical fixed offsets to these abbreviations,
+        // including CAT and AST. Avoid platform-specific zone databases.
+        return match utf8.ascii_lower(value[at..]) {
+            "idlw" | "idl" { some((true,12*3600)) }
+            "nt" { some((true,11*3600)) }
+            "cat" | "hst" { some((true,10*3600)) }
+            "hdt" | "yst" { some((true,9*3600)) }
+            "ydt" | "pst" { some((true,8*3600)) }
+            "pdt" | "mst" { some((true,7*3600)) }
+            "mdt" | "cst" { some((true,6*3600)) }
+            "cdt" | "est" { some((true,5*3600)) }
+            "edt" { some((true,4*3600)) }
+            "ast" { some((true,3*3600)) }
+            "adt" { some((true,2*3600)) }
+            "wat" { some((true,1*3600)) }
+            "gmt" | "utc" | "z" | "wet" { some((false,0)) }
+            "bst" | "cet" | "met" | "mewt" | "mew" | "fwt" { some((false,1*3600)) }
+            "mest" | "mes" | "cest" | "ces" | "mesz" | "fst" | "eet" { some((false,2*3600)) }
+            "eest" | "ees" { some((false,3*3600)) }
+            "wast" | "was" { some((false,7*3600)) }
+            "wadt" | "wad" | "cct" { some((false,8*3600)) }
+            "jst" { some((false,9*3600)) }
+            "east" | "eas" | "gst" { some((false,10*3600)) }
+            "eadt" | "ead" { some((false,11*3600)) }
+            "nzt" | "nzst" | "nzs" | "idle" { some((false,12*3600)) }
+            "nzdt" | "nzd" { some((false,13*3600)) }
+            _ { none() }
+        };
     }
     let hour = _log_pair(value,at+1)?;
     at+=3;
@@ -68,6 +93,45 @@ fn _reflog_date(text value) -> option<int> {
     if west { return some(local+offset); }
     if offset>local { return none(); }
     some(local-offset)
+}
+
+// Read dates copied from Git's mail and default log formats. Keep the
+// day and year separate so a one-digit day cannot shift the other fields.
+// All zone, clock and leap-day validation stays in the ISO reader.
+fn _log_mail_date(text value) -> option<int> {
+    let size = utf8.byte_len(value);
+    if size<17 || size>48 { return none(); }
+    for i in 0..size { if text_byte_at(value,i)>127 { return none(); } }
+    let parts = text_words(utf8.ascii_lower(value));
+    let count = list_len(parts);
+    if count!=5 && count!=6 { return none(); }
+    let start = count-5;
+    let mail = utf8.ascii_digits(parts[start]);
+    if start==1 {
+        let suffix = if mail { "," } else { "" };
+        let mut weekday = false;
+        for day in ["mon","tue","wed","thu","fri","sat","sun"] {
+            if parts[0]==day+suffix { weekday=true; break; }
+        }
+        if !weekday { return none(); }
+    }
+    let (day,month,year,clock) = if mail {
+        (parts[start],parts[start+1],parts[start+2],parts[start+3])
+    } else {
+        (parts[start+1],parts[start],parts[start+3],parts[start+2])
+    };
+    if !utf8.ascii_digits(day) || utf8.byte_len(day)>2 || utf8.byte_len(year)!=4 ||
+       !utf8.ascii_digits(year) { return none(); }
+    let width = utf8.byte_len(clock);
+    if width!=5 && width!=8 { return none(); }
+    let dd = if utf8.byte_len(day)==1 { "0"+day } else { day };
+    for i, name in ["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"] {
+        if name==month {
+            let mm = int_text(i+101)[1..];
+            return _reflog_date(year+"-"+mm+"-"+dd+"T"+clock+" "+parts[count-1]);
+        }
+    }
+    none()
 }
 
 // Reflog offsets in seconds through weeks are fixed durations. Months,
@@ -125,6 +189,7 @@ fn _log_words(text value) -> option<list<text>> {
 // observes it once, even if it contains several different units.
 fn _log_position(text value, mut fn() -> option<int> now) -> option<int> {
     if let some(position) = _reflog_date(value) { return some(position); }
+    if let some(position) = _log_mail_date(value) { return some(position); }
     let words = _log_words(utf8.ascii_lower(value))?;
     let mut end = list_len(words);
     if end==0 { return none(); }

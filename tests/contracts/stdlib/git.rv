@@ -5777,6 +5777,99 @@ fn test_git_log_local_dates() -> result<unit> {
     })
 }
 
+fn test_git_log_mail_dates() -> result<unit> {
+    trials(|n| {
+        let sec = n%60;
+        let clock = "02:40:"+int_text(sec+100)[1..];
+        let epoch = 1500000000+sec;
+        let stamp = "2017-07-14T"+clock+" ";
+        let skip = || { test.expect(false,"unexpected time read"); none::<int>() };
+        for zone in ["IDLW","IDL"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+43200));
+        }
+        for zone in ["NT"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+39600));
+        }
+        for zone in ["CAT","HST"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+36000));
+        }
+        for zone in ["HDT","YST"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+32400));
+        }
+        for zone in ["YDT","PST"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+28800));
+        }
+        for zone in ["PDT","MST"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+25200));
+        }
+        for zone in ["MDT","CST"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+21600));
+        }
+        for zone in ["CDT","EST"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+18000));
+        }
+        for zone in ["EDT"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+14400));
+        }
+        for zone in ["AST"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+10800));
+        }
+        for zone in ["ADT"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+7200));
+        }
+        for zone in ["WAT"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch+3600));
+        }
+        for zone in ["GMT","UTC","Z","WET"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch));
+        }
+        for zone in ["BST","CET","MET","MEWT","MEW","FWT"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch-3600));
+        }
+        for zone in ["MEST","MES","CEST","CES","MESZ","FST","EET"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch-7200));
+        }
+        for zone in ["EEST","EES"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch-10800));
+        }
+        for zone in ["WAST","WAS"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch-25200));
+        }
+        for zone in ["WADT","WAD","CCT"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch-28800));
+        }
+        for zone in ["JST"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch-32400));
+        }
+        for zone in ["EAST","EAS","GST"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch-36000));
+        }
+        for zone in ["EADT","EAD"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch-39600));
+        }
+        for zone in ["NZT","NZST","NZS","IDLE"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch-43200));
+        }
+        for zone in ["NZDT","NZD"] {
+            test.equal(_reflog_date(stamp+zone),some(epoch-46800));
+        }
+        test.equal(_log_mail_date("Fri, 14 Jul 2017 "+clock+" +0000"),some(epoch));
+        test.equal(_log_mail_date("Fri Jul 14 "+clock+" 2017 -0030"),some(epoch+1800));
+        test.equal(_log_mail_date("14 JUL 2017 "+clock+" jSt"),some(epoch-32400));
+        test.equal(_log_mail_date("Jul 14 "+clock+" 2017 edt"),some(epoch+14400));
+        test.equal(_log_position("Sat, 1 Jan 2000 01:00 CET",skip),some(946684800));
+        test.equal(_log_position("Sat Jan  1 00:00:00 2000 GMT",skip),some(946684800));
+        for bad in ["","Zzz, 14 Jul 2017 02:40 GMT","14 Jül 2017 02:40 GMT",
+                    "14 Jun 2017 02:40","00 Dec 2017 02:40 GMT","29 Feb 2100 09:00 BST",
+                    "14 Jul 17 02:40 GMT","31 Sep 2017 02:40 GMT","14 Juli 2017 02:40 GMT",
+                    "July xy 02:40 2017 GMT","02 Apr 2000 12:13:0 EDT","02 Apr 2000 12:13 ZZZ",
+                    "01 Dec 1970 06:07 GMT more text goes over the allowed length"] {
+            test.equal(_log_mail_date(bad),none::<int>());
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

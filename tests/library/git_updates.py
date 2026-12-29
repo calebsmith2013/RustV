@@ -709,9 +709,12 @@ def exercise(app, work):
         assert read(f"timeline@{{{when}}}", "dir/é 7") == contents
     assert read("timeline@{1500000000}~", "dir/é 7") == b"-"
     for date in ("2017-07-14T02:40:00Z", "2017-07-14 08:25:00 +0545",
-                 "2017-07-13 23:10:00-03:30", "2017-07-14 02:40 UTC", "2023-11-14T22:13:19Z"):
+                 "2017-07-13 23:10:00-03:30", "2017-07-14 02:40 UTC", "2023-11-14T22:13:19Z",
+                 "Fri, 14 Jul 2017 04:40:00 CEST", "Thu Jul 13 19:40:00 2017 -0700",
+                 "2017-07-13T22:40 EDT", "Tue, 14 Nov 2023 17:13:19 EST"):
         assert read("timeline@{" + date + "}:dir", "é 7") == b"=plain", date
-    for date in ("2017-07-14T02:39:59Z", "2023-11-14T22:13:20Z", "2147483648"):
+    for date in ("2017-07-14T02:39:59Z", "2023-11-14T22:13:20Z", "2147483648",
+                 "Thu, 13 Jul 2017 19:39:59 PDT", "Wed Nov 15 07:13:20 2023 JST"):
         assert read("timeline@{" + date + "}", "dir/é 7") == b"-", date
     # A local ISO time uses the zone in effect at that calendar instant,
     # even if the test is running on the other side of a DST transition.
