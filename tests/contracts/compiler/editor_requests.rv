@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_editor_envelopes() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let raw = "\"λ\n"+id;
+        let quoted = "\"\\\"λ\\n"+id+"\"";
+        test.equal(editor_quote(raw),quoted);
+        test.equal(editor_quote(""),"\"\"");
+        let reply = "{\"jsonrpc\":\"2.0\",\"id\":"+id+",";
+        test.equal(editor_reply(id,ok("[]")),reply+"\"result\":[]}");
+        test.equal(editor_reply(id,err(raw)),reply+"\"error\":{\"code\":-32602,\"message\":"+quoted+"}}");
+        test.equal(editor_error(id,32700,raw),reply+"\"error\":{\"code\":-32700,\"message\":"+quoted+"}}");
+        let bad = EditorAction::Reject(32600,"Invalid request");
+        test.equal(editor_request(none(),false,false),("null",EditorAction::Reject(32700,"Parse error")));
+        test.equal(editor_request(some(DriverValue::Null),false,false),("null",bad));
+        let mut fields = map<text,DriverValue>();
+        test.equal(editor_request(some(DriverValue::Object(fields)),true,false),("null",bad));
+        put(fields,"id",DriverValue::Text(raw));
+        test.equal(editor_request(some(DriverValue::Object(fields)),true,false),(quoted,bad));
+        put(fields,"method",DriverValue::Text("shutdown"));
+        test.equal(editor_request(some(DriverValue::Object(fields)),true,false),(quoted,EditorAction::Shutdown));
+        put(fields,"id",DriverValue::Number(id));
+        test.equal(editor_request(some(DriverValue::Object(fields)),true,false),(id,EditorAction::Shutdown));
+        put(fields,"id",DriverValue::Null);
+        test.equal(editor_request(some(DriverValue::Object(fields)),true,false),("null",bad));
+        map_take(fields,"id");
+        test.equal(editor_request(some(DriverValue::Object(fields)),true,false),("null",EditorAction::Ignore));
+        ok(())
+    })
+}
+
+fn test_editor_commands() -> result<unit> {
+    trials(|n| {
+        let command = |method| editor_command(method,true,true,false);
+        let invalid = EditorAction::Reject(32600,"Invalid request");
+        let unknown = EditorAction::Reject(32601,"Method not found");
+        test.equal(editor_command("initialize",true,false,false),EditorAction::Initialize);
+        test.equal(editor_command("shutdown",true,false,false),EditorAction::Reject(32002,"Server not initialized"));
+        test.equal(editor_command("initialize",false,false,false),EditorAction::Ignore);
+        test.equal(editor_command("exit",false,false,false),EditorAction::Exit(false));
+        test.equal(editor_command("exit",false,true,true),EditorAction::Exit(true));
+        test.equal(editor_command("shutdown",true,true,true),invalid);
+        test.equal(editor_command("textDocument/didOpen",false,true,true),EditorAction::Ignore);
+        test.equal(editor_command("unknown",false,true,false),EditorAction::Ignore);
+        test.equal(command("initialize"),invalid);
+        test.equal(command("exit"),unknown);
+        test.equal(command("unknown"+int_text(n)),unknown);
+        test.equal(command("shutdown"),EditorAction::Shutdown);
+        test.equal(command("workspace/symbol"),EditorAction::Workspace);
+        test.equal(command("textDocument/codeAction"),EditorAction::Actions);
+        for name in ["didOpen","didChange","didSave","didClose"] {
+            let verb = "textDocument/"+name;
+            test.equal(editor_command(verb,false,true,false),EditorAction::Notify(verb));
+            test.equal(command(verb),unknown);
+        }
+        for name in ["prepareRename","rename","documentHighlight","inlayHint","hover","definition",
+                     "references","documentSymbol","completion","signatureHelp","formatting"] {
+            let verb = "textDocument/"+name;
+            test.equal(command(verb),EditorAction::Feature(verb));
+        }
+        ok(())
+    })
+}

@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the spelling of numeric request IDs. Escape text IDs and messages
+// with the same writer used for the driver's machine-readable diagnostics.
+fn editor_quote(text value) -> text {
+    driver_quote(|i| text_byte_at(value,i),|a,b| value[a..b])
+}
+
+// Results are complete JSON values from the selected feature.
+fn editor_reply(text id, result<text> response) -> text {
+    match response {
+        ok(value) { "{\"jsonrpc\":\"2.0\",\"id\":"+id+",\"result\":"+value+"}" }
+        err(message) { editor_error(id,32602,message) }
+    }
+}
+
+// The server only emits the standard negative protocol errors.
+fn editor_error(text id, int code, text message) -> text {
+    "{\"jsonrpc\":\"2.0\",\"id\":"+id+",\"error\":{\"code\":-"+int_text(code)+
+        ",\"message\":"+editor_quote(message)+"}}"
+}
+
+eq enum EditorAction {
+    Ignore, Exit(bool), Notify(text), Reject(int,text),
+    Initialize, Shutdown, Workspace, Actions, Feature(text)
+}
+
+// Notifications have no ID and generate no response. Exit is legal even
+// before initialization, but only succeeds after a shutdown request.
+fn editor_command(text method, bool request, bool initialized, bool shutdown) -> EditorAction {
+    if !request {
+        if method=="exit" { return EditorAction::Exit(shutdown); }
+        if initialized && !shutdown {
+            match method {
+                "textDocument/didOpen" | "textDocument/didChange" |
+                "textDocument/didClose" | "textDocument/didSave" { return EditorAction::Notify(method); }
+                _ {}
+            }
+        }
+        return EditorAction::Ignore;
+    }
+    if !initialized {
+        if method=="initialize" { return EditorAction::Initialize; }
+        return EditorAction::Reject(32002,"Server not initialized");
+    }
+    if shutdown || method=="initialize" { return EditorAction::Reject(32600,"Invalid request"); }
+    match method {
+        "shutdown" { EditorAction::Shutdown }
+        "workspace/symbol" { EditorAction::Workspace }
+        "textDocument/codeAction" { EditorAction::Actions }
+        "textDocument/prepareRename" | "textDocument/rename" | "textDocument/documentHighlight" |
+        "textDocument/inlayHint" | "textDocument/hover" | "textDocument/definition" |
+        "textDocument/references" | "textDocument/documentSymbol" | "textDocument/completion" |
+        "textDocument/signatureHelp" | "textDocument/formatting" { EditorAction::Feature(method) }
+        _ { EditorAction::Reject(32601,"Method not found") }
+    }
+}
+
+// Check the ID before the method. A bad method still gets a reply under
+// a valid ID. An absent ID and an explicit null are distinct inputs.
+fn editor_request(option<DriverValue> incoming, bool initialized, bool shutdown) -> (text,EditorAction) {
+    let invalid = EditorAction::Reject(32600,"Invalid request");
+    let some(request) = incoming else { return ("null",EditorAction::Reject(32700,"Parse error")); };
+    let DriverValue::Object(fields) = request else { return ("null",invalid); };
+    let id = match map_get(fields,"id") {
+        some(value) {
+            match value {
+                DriverValue::Number(raw) { raw }
+                DriverValue::Text(name) { editor_quote(name) }
+                _ { return ("null",invalid); }
+            }
+        }
+        none() { "null" }
+    };
+    let some(DriverValue::Text(method)) = map_get(fields,"method") else { return (id,invalid); };
+    (id,editor_command(method,map_contains(fields,"id"),initialized,shutdown))
+}

@@ -65,10 +65,12 @@ const CAPABILITIES: &str = r#"{"capabilities":{
     "signatureHelpProvider":{"triggerCharacters":["(",","]}
 }}"#;
 
+#[cfg(not(rv_scanner))]
 fn answer(id: &str, body: &str) -> Result<()> {
     protocol::send(&format!(r#"{{"jsonrpc":"2.0","id":{id},{body}}}"#))
 }
 
+#[cfg(not(rv_scanner))]
 fn error(id: &str, code: i32, message: &str) -> Result<()> {
     answer(
         id,
@@ -145,6 +147,69 @@ fn feature(
     features::request(method, params, doc, &index, api, hints)
 }
 
+#[cfg(rv_scanner)]
+fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
+    use super::scanner::{rv_editor_error, rv_editor_reply, rv_editor_request, rv_EditorAction as Action};
+    let mut input = std::io::stdin().lock();
+    let mut open = Buffers::new();
+    let mut initialized = false;
+    let mut roots = Default::default();
+    let mut shutdown = false;
+    let mut catalog = None;
+    let mut hints = hints::Hints::default();
+    let checker = check::Checker::start(target)?;
+    while let Some(data) = protocol::read(&mut input)? {
+        let request = json::parse(&data).ok();
+        let params = request.as_ref().and_then(|req| req.field("params").ok()).cloned().unwrap_or(json::Null);
+        let (id, action) = rv_editor_request(request, initialized, shutdown);
+        let result = match action {
+            Action::v_Ignore => continue,
+            Action::v_Exit(clean) => {
+                return if clean { Ok(()) } else { Err("exit without shutdown".into()) };
+            }
+            Action::v_Reject(code, message) => {
+                protocol::send(&rv_editor_error(id, code, message))?;
+                continue;
+            }
+            Action::v_Notify(method) => {
+                match change(&mut open, &method, &params) {
+                    Ok(true) => {
+                        if open.is_empty() { hints = hints::Hints::default(); }
+                        checker.update(&open);
+                    }
+                    Ok(false) => (),
+                    Err(e) => eprintln!("rustv lsp: {e}"),
+                }
+                continue;
+            }
+            Action::v_Initialize => {
+                initialized = true;
+                roots = search::roots(&params);
+                Ok(CAPABILITIES.to_owned())
+            }
+            Action::v_Shutdown => {
+                shutdown = true;
+                checker.stop();
+                Ok("null".into())
+            }
+            Action::v_Workspace => search::symbols(&params, &roots, &open),
+            Action::v_Actions => file(&params).and_then(|(_, uri, path)| {
+                let Some(buffer) = open.get(&path).filter(|b| b.uri == uri) else {
+                    return Ok("[]".into());
+                };
+                features::actions(buffer, &params, checker.published(uri))
+            }),
+            Action::v_Feature(method) => {
+                let api = catalog.get_or_insert_with(catalog::load);
+                feature(&method, &params, &open, api, &mut hints)
+            }
+        };
+        protocol::send(&rv_editor_reply(id, result))?;
+    }
+    Ok(())
+}
+
+#[cfg(not(rv_scanner))]
 fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
     let mut input = std::io::stdin().lock();
     let mut open = Buffers::new();

@@ -2742,3 +2742,5 @@ Integrity	compiler.callable_slots	test_compiler_callable_slots	compiler.callable
 Integrity	compiler.editor_protocol	test_editor_messages	compiler.editor_message compiler.editor_frame	Bound the byte length of each protocol header and message.
 Integrity	compiler.editor_protocol	test_editor_uris	compiler.editor_uri	Decode local file URI bytes while rejecting remote authorities, queries and malformed escapes.
 Integrity	compiler.editor_protocol	test_editor_coordinates	compiler.editor_lines compiler.editor_offset compiler.editor_position compiler.editor_point compiler.editor_range	Translate between source bytes, diagnostic scalar columns and UTF-16 ranges.
+Integrity	compiler.editor_requests	test_editor_envelopes	compiler.editor_quote compiler.editor_reply compiler.editor_error compiler.editor_request	Validate client IDs and preserve escaping, field order and error codes in language server replies.
+Integrity	compiler.editor_requests	test_editor_commands	compiler.editor_command	Check language server startup, shutdown, notifications, workspace requests and document methods.
