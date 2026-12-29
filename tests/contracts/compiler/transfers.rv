@@ -303,3 +303,43 @@ fn test_compiler_index_ownership() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_statement_transfer() -> result<unit> {
+    trials(|n| {
+        let name = "source"+int_text(n);
+        let block = 1+n%6;
+        let previous = some(7+n%8);
+        let plan = |words,limit,prior,position| {
+            statement_transfer(words,0,limit,prior,|key| key=="lib",
+                |key| key==name,|key| if key==name { position } else { none() })
+        };
+        let empty = (block,0,none::<int>());
+        test.equal(plan(list<text>(),block,previous,none()),(block,0,previous));
+        test.equal(plan([name],block,none(),none()),empty);
+        test.equal(plan(["return"],block,none(),none()),(0,0,none::<int>()));
+        test.equal(plan([name,"}"],block,previous,none()),(block,1,previous));
+        test.equal(plan(["return",name,";","}"],block,none(),none()),(0,2,none::<int>()));
+        test.equal(plan(["lib",".","read","(",name,")","}"],block,none(),none()),(block,6,none::<int>()));
+        test.equal(plan(["x",".","read","(",name,")","}"],block,none(),none()),empty);
+        let subject = ["match",name,"{","_","{","}","}","}"];
+        test.equal(plan(subject,block,previous,none()),empty);
+        test.equal(plan(subject,block,previous,some(block-1)),empty);
+        test.equal(plan(subject,block,none(),some(block)),(block,0,some(1)));
+        test.equal(plan(["return",..subject],block,none(),some(0)),(0,0,some(2)));
+        test.equal(plan(["let","item","=",..subject],block,none(),some(block)),(block,0,some(4)));
+        let assign = ["let","item","=",name,";"];
+        test.equal(plan([..assign,"}"],0,previous,none()),(0,0,some(3)));
+        test.equal(plan(["let","mut","item","=",name,";","}"],0,none(),none()),(0,0,some(4)));
+        let idle = (0,0,none::<int>());
+        for words in [["let","mut"],["let","x","=","unknown",";","}"],["let","x","=",name,"}"],
+                      [..assign,name,"}"],["add","(","out",",",name,")",";","}"],
+                      ["push","(","out",",",name,")",";",name,"}"]] {
+            test.equal(plan(words,0,none(),none()),idle);
+        }
+        let append = ["push","(","out",",",name,")",";","}"];
+        test.equal(plan(append,0,none(),none()),(0,0,some(4)));
+        test.equal(plan(append,block,previous,none()),(block,0,previous));
+        test.equal(plan(append,block,none(),none()),empty);
+        ok(())
+    })
+}

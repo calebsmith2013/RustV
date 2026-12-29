@@ -2603,11 +2603,6 @@ mod scanner {
         (pos != 0).then_some(pos)
     }
 
-    pub fn final_match(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
-        let pos = rv_final_match(RvList(words), first as u64) as usize;
-        (pos != 0).then_some(pos)
-    }
-
     pub fn index_receiver(words: Arc<Vec<String>>, first: usize) -> bool {
         rv_index_receiver(RvList(words), first as u64)
     }
@@ -2632,21 +2627,10 @@ mod scanner {
         rv_subscript_value(RvList(words), first as u64, open as u64, close as u64, input, comparison, stable)
     }
 
-    pub fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -> Option<usize> {
-        let pos = rv_final_input(RvList(words), first as u64, block as u64) as usize;
-        (pos != 0).then_some(pos)
-    }
-
     pub fn final_read(
         words: Arc<Vec<String>>, first: usize, end: usize, block: usize, declared: usize,
     ) -> bool {
         rv_final_read(RvList(words), first as u64, end as u64, block as u64, declared as u64)
-    }
-
-    pub fn return_end(
-        words: Arc<Vec<String>>, start: usize, explicit: bool, imported: impl Fn(&str) -> bool,
-    ) -> usize {
-        rv_return_end(RvList(words), start as u64, explicit, |name| imported(&name)) as usize
     }
 
     pub fn statement(words: Arc<Vec<String>>, pos: usize, in_loop: bool) -> (rv_Statement, usize) {

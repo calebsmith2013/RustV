@@ -3493,8 +3493,26 @@ impl Parser {
         let offset = code.len();
         // A callback can run again with the same captured bindings. In a
         // nested block only a declaration inside that block may transfer.
-        let explicit = self.at("return");
+        #[cfg(rv_scanner)]
         if !scope.in_callback {
+            let (limit, end, transfer) = syntax::rv_statement_transfer(
+                syntax::shared_tokens(self.words.all.clone()), first as u64, block as u64,
+                scope.transfer.map(|i| i as u64),
+                |name| !scope.bindings.contains_key(&name)
+                    && self.standard.contains(self.aliases.get(&name).map_or(name.as_str(), String::as_str)),
+                |name| scope.bindings.contains_key(&name),
+                |name| scope.bindings.lookup(&name).and_then(|local| {
+                    matches!(local.binding, Some(Binding::Immutable | Binding::Mutable))
+                        .then_some(local.declared as u64)
+                }),
+            );
+            scope.return_block = limit as usize;
+            scope.return_end = end as usize;
+            scope.transfer = transfer.map(|i| i as usize);
+        }
+        #[cfg(not(rv_scanner))]
+        if !scope.in_callback {
+            let explicit = self.at("return");
             let start = first + usize::from(explicit);
             let input = self.words.all.get(start..).unwrap_or_default();
             scope.return_block = if explicit { 0 } else { block };

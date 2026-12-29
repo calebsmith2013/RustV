@@ -2617,3 +2617,4 @@ Limits	compiler.type_hints	test_type_rows	compiler.hint_byte compiler.type_rows 
 Integrity	compiler.shapes	test_compiler_shape_scope	compiler.shape_scope compiler.type_views	Preserve view identities and declaration order while resolving imported types.
 Integrity	compiler.named_fields	test_compiler_named_fields	compiler.named_entry compiler.named_fields	Check named constructor order, value positions and early errors for duplicates and base updates.
 Integrity	compiler.interpolation	test_compiler_interpolated_text	compiler.format_parts compiler.interpolated_text	Preserve Unicode alignment, evaluation order and type locations and stop at the first failed interpolation read.
+Integrity	compiler.transfers	test_compiler_statement_transfer	compiler.statement_transfer	Keep inherited moves, respect declaration boundaries and allow only final inputs to mutations and local initializers.

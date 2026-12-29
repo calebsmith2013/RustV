@@ -392,3 +392,39 @@ fn field_binding(list<text> tokens, int first, int end) -> bool {
     }
     false
 }
+
+// Preserve any inherited transfer until a binding or match starts a
+// new search. Only ordinary locals declared in this block can be moved.
+// An explicit return may also consume a binding from an enclosing block.
+fn statement_transfer(list<text> tokens, int first, int block, option<int> previous,
+                      fn(text) -> bool imported, fn(text) -> bool bound,
+                      fn(text) -> option<int> declared) -> (int,int,option<int>) {
+    let size = list_len(tokens);
+    if first>=size { return (block,0,previous); }
+    let explicit = tokens[first]=="return";
+    let start = if explicit { first+1 } else { first };
+    let limit = if explicit { 0 } else { block };
+    let end = return_end(tokens,start,explicit,|name| imported(name));
+    let mut transfer = previous;
+    if start<size && (tokens[start]=="match" || tokens[start]=="let") {
+        transfer=none();
+        let input = final_match(tokens,start);
+        if input!=0 {
+            if let some(at) = declared(tokens[input]) {
+                if at>=limit { transfer=some(input); }
+            }
+        }
+    }
+    if !explicit && end==0 && is_none(transfer) && first+1<size {
+        let mut search = tokens[first+1]=="(" && is_some(mutation_call(tokens[first]));
+        if tokens[first]=="let" {
+            let value = if tokens[first+1]=="mut" { first+4 } else { first+3 };
+            search=value+1<size && tokens[value+1]==";" && bound(tokens[value]);
+        }
+        if search {
+            let input = final_input(tokens,first,block);
+            if input!=0 { transfer=some(input); }
+        }
+    }
+    (limit,end,transfer)
+}
