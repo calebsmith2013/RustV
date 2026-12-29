@@ -1,0 +1,110 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Templates are literal text. References, execution mode, approvals and
+// chat history are deliberately outside this user-level file.
+use std encoding;
+use std fs;
+use std json;
+use std text;
+
+const PROMPTS_FILE="studio-prompts.json";
+const PROMPT_LIMIT=64;
+const PROMPT_SIZE=8192;
+const PROMPT_LIBRARY_SIZE=524288;
+json struct PromptCard(text trigger, text title, text body);
+json struct SavedPrompts(int version, list<PromptCard> prompts);
+
+fn standard_prompts() -> list<PromptCard> {
+    [
+        PromptCard("review","Review run notes","Group the attached notes by what the user was trying to do. Use the screenshot marks to locate each issue. Recommend focused changes and a way to verify each one."),
+        PromptCard("explain","Explain this code","Explain the attached RustV code, the inputs it expects and the state it changes. Walk through a short example."),
+        PromptCard("fix","Fix diagnostics","Resolve the attached diagnostics with the smallest correct change. Identify the root cause and a test that catches it."),
+        PromptCard("test","Test this change","Cover the behavior in the references with focused RustV tests. Include a boundary case and the command to run them."),
+        PromptCard("access","Review accessibility","Review this interface for contrast, labels, keyboard navigation and focus order. Identify the most disruptive issue first."),
+        PromptCard("refactor","Simplify code","Simplify the attached RustV code without changing its behavior. Keep the public API stable."),
+        PromptCard("retest","Compare two runs","Compare the attached screenshots and notes. List what improved, what still needs attention and any regressions. Cite run and note numbers."),
+        PromptCard("form","Check form validation","Review the attached form definition. Trace required fields, page transitions and cross-field rules. Suggest realistic invalid inputs and clear feedback."),
+        PromptCard("plan","Plan a change","Before editing, outline the steps, affected RustV files and tests. Flag any decisions that need my input.")
+    ]
+}
+
+fn prompt_key(text value) -> bool {
+    if value=="" || text.byte_len(value)>32 { return false; }
+    for i,c in text.iter_codepoints(value) {
+        if c>=97 && c<=122 { continue; }
+        if i==0 || !(c>=48 && c<=57 || c==45 || c==95) { return false; }
+    }
+    true
+}
+
+fn prompt_card(text trigger, text title, text body) -> result<PromptCard> {
+    let word=text.ascii_lower(text.trim(trigger));
+    let key=option_unwrap_or(text.strip_prefix(word,"/"),word);
+    if !prompt_key(key) { return err("Start with a letter. Use up to 32 letters a–z, digits, - or _."); }
+    let name=text.trim(title);
+    if name=="" || text.char_count(name)>72 { return err("Give the prompt a title of 1–72 characters."); }
+    for c in text.iter_codepoints(name) {
+        if c<32 || c==127 { return err("Use one line for the title."); }
+    }
+    let source=text_replace(body,"\r\n","\n");
+    if text.trim(source)=="" { return err("Write the text to insert."); }
+    if text.byte_len(source)>PROMPT_SIZE { return err("Shorten the prompt to 8 KiB or less."); }
+    for c in text.iter_codepoints(source) {
+        if c<32 && c!=10 && c!=9 || c==127 { return err("Use plain text without control characters."); }
+    }
+    ok(PromptCard(key,name,source))
+}
+
+fn prompt_fields(PromptCard item) -> (text,text,text) { (item.trigger,item.title,item.body) }
+
+fn validate_prompts(list<PromptCard> cards) -> result<unit> {
+    if list_len(cards)>PROMPT_LIMIT { return err("Remove a prompt to make room. You can keep up to 64."); }
+    let mut known=[for item in standard_prompts() { item.trigger }];
+    for card in cards {
+        if prompt_fields(card)!=prompt_fields(prompt_card(card.trigger,card.title,card.body)?) { return err("Check spelling and spacing in the saved prompt library."); }
+        if list_contains(known,card.trigger) { return err("/"+card.trigger+" is already in use. Pick another shortcut."); }
+        push(known,card.trigger);
+    }
+    ok(())
+}
+
+fn read_prompts(path dir) -> result<list<PromptCard>> {
+    if !fs.entry_exists(dir)? || !fs.entry_exists(fs.checked_join(dir,PROMPTS_FILE)?)? { return ok([]); }
+    let body=fs.read_scoped_regular(dir,PROMPTS_FILE,PROMPT_LIBRARY_SIZE)?;
+    let data: SavedPrompts=json.decode(encoding.text(body)?)?;
+    if data.version!=1 { return err("Unsupported version of the prompt library."); }
+    validate_prompts(data.prompts)?;
+    ok(data.prompts)
+}
+
+// Re-read under the same directory lock used by other Studio windows.
+// A change to another prompt can merge, a change to this one cannot.
+fn revise_prompts(list<PromptCard> cards, option<PromptCard> old, option<PromptCard> next) -> result<list<PromptCard>> {
+    let mut found=false;
+    let mut updated=list<PromptCard>();
+    for item in cards {
+        if let some(prior)=old {
+            if prompt_fields(prior)==prompt_fields(item) { found=true; continue; }
+        }
+        push(updated,item);
+    }
+    if is_some(old) && !found { return err("This prompt changed in another window. Reopen the library or save a new copy."); }
+    if let some(card)=next { list_insert(updated,0,card); }
+    validate_prompts(updated)?;
+    ok(updated)
+}
+
+fn store_prompts(path dir, option<PromptCard> old, option<PromptCard> next) -> result<list<PromptCard>> {
+    fs.create_dirs(dir)?;
+    let guard=fs.lock_dir(dir)?;
+    let updated=revise_prompts(read_prompts(dir)?,old,next)?;
+    let body=json.encode_record_pretty(SavedPrompts(1,updated))?;
+    if text.byte_len(body)>PROMPT_LIBRARY_SIZE { return err("The library is full. Shorten a prompt or remove one."); }
+    fs.replace_text_with_mode(fs.checked_join(dir,PROMPTS_FILE)?,body,0o600)?;
+    ok(updated)
+}
+
+fn prompt_catalog(list<PromptCard> saved) -> list<PromptCard> {
+    let mut all=saved;
+    for item in standard_prompts() { push(all,item); }
+    all
+}

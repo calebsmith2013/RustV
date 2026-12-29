@@ -124,6 +124,13 @@ account or test mode in the shipped executable is required.
   prefers to keep active operations. `linux/follow.rv` compensates for
   removed rows above a paused reader. Exercise turnover and message
   boundaries in `tests/programs/ide/desktop/main.rv`.
+- `prompts.rv` validates shortcut names and literal text. Only an explicit
+  save writes `studio-prompts.json` in the user state directory. Keep the
+  compare and replace under the same directory lock. `prompt_panel.rv`
+  reads on startup and refreshes when opened. Recheck the draft before a
+  library insert. Slash completion shares the @ menu but never its
+  attachment path. A draft change cancels a queued Ask. Test concurrent
+  edits in `tests/programs/ide/prompts.rv` and the UI in `prompt_checks`.
 - `mentions.rv` matches an inline @ query at the caret. Only an explicit
   choice removes the query. `context_picker.rv` uses the same ranked
   rows. Keep checked IDs, selection text and diff snapshots stable across
@@ -139,6 +146,10 @@ account or test mode in the shipped executable is required.
   after successful thumbnail verification. `threads.rv` keeps six chats
   per open project and always clears the grant on a switch. Move output
   views with their buffers so GTK selection and layout marks stay valid.
+- Keep completion timing in the progress strip and Activity. A second
+  footer can displace the entire answer above a long draft. The queue
+  fixture releases each reply only after its preview has loaded so a
+  slow thumbnail cannot change the scenario being tested.
 - `outbox.rv` and `followup.rv` keep one queued Ask tied to the current
   provider job. Always review and recheck the exact draft, live sources,
   note metadata and image digests. Only that successful job may supply

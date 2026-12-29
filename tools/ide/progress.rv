@@ -45,7 +45,10 @@ fn start_progress(int now, text provider) -> Progress {
 }
 
 fn display_message(text body) {
-    for part in reply_view(body).spans { append_styled("answer",part.body,part.kind); }
+    // The renderer already gives each line a terminator. A CLI may
+    // add its own final line break. Keep the original text for Copy.
+    let content=option_unwrap_or(text.strip_suffix(body,"\n"),body);
+    for part in reply_view(content).spans { append_styled("answer",part.body,part.kind); }
 }
 
 // Replace just the plain trailing stream when it matches exactly. A tool
@@ -231,14 +234,14 @@ fn finish_response(mut Studio s, text code, int now) -> Studio {
     s.chat.flow.work=box(finish_work(record,detail,now-flow.start,cancelled,failed));
     status(chat.provider+"   ·   "+stage+"   ·   "+elapsed,failed);
     if cancelled {
-        append_styled("answer","Stopped after "+elapsed+"\n\n","change");
+        append_styled("answer","Stopped after "+elapsed+"\n","change");
         return s;
     }
     if failed {
         let why = if code!="0" { chat.provider+" exited with "+code+". Check Output for details." }
             else if flow.failed { "Request failed. Check Activity for details." }
             else { "No answer received. Check the provider, model and sign-in." };
-        append_styled("answer",why+"\n\n","problem");
+        append_styled("answer",why+"\n","problem");
         return s;
     }
     let mut answer = raw;
@@ -272,8 +275,8 @@ fn finish_response(mut Studio s, text code, int now) -> Studio {
     push(history,Exchange(chat.provider,chat.model,chat.question[0],answer));
     s.chat.history = history;
     render_references(s);
-    let summary=if flow.usage=="" { elapsed } else { elapsed+"   ·   "+flow.usage };
-    append_styled("answer",summary+"\n\n","event");
+    // Timing and usage stay in the progress strip and Activity. Extra
+    // lines here can hide the entire final answer on a short screen.
     s
 }
 

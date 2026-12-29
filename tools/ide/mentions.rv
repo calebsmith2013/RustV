@@ -4,38 +4,44 @@
 use std text;
 
 struct Mention(int start, text query, ContextItems choices, list<int> matches,
-    list<int> checked, int index, int rows);
+    list<int> checked, int index, int rows, list<PromptCard> templates);
 
-fn mention_query(int start) -> option<text> {
+fn mention_query(int start, bool slash=false) -> option<text> {
     if focused()!="request" { return none(); }
     let (_,_,at)=cursor("request");
     if at<=start || at-start>257 || selection_anchor("request")!=at { return none(); }
     let source=value("request");
     let word=text.take_chars(text.drop_chars(source,start),at-start);
+    if slash {
+        let some(key)=text.strip_prefix(word,"/") else { return none(); };
+        if key!="" && !prompt_key(text.ascii_lower(key)) { return none(); }
+        return some(key);
+    }
     let some(query)=text.strip_prefix(word,"@") else { return none(); };
     for ch in ["@","\n","\r","\t"," "] { if text_contains(query,ch) { return none(); } }
     some(query)
 }
 
-fn new_mentions(int rows) {
+fn new_mentions(int rows, bool slash) {
     widget("request","mentions","popover","","completion",false);
     column("mentions","mention-box",2,"suggest-box");
     size("mention-box",if width("window")<900 { 334i32 } else { 402i32 },-1i32);
     row("mention-box","mention-head",4,"mention-head");
-    label("mention-head","mention-title","Add context","panel-title",true);
+    label("mention-head","mention-title",if slash { "Insert a prompt" } else { "Add context" },"panel-title",true);
     label("mention-head","mention-count","","caption");
     for i in 0..rows {
         let id=f"mention-pick:{i}";
         action_row("mention-box",id,"keep suggestion mention","",false,6);
         glyph(id+"#line",id+"-icon","text-x-generic","muted");
-        label(id+"#line",id+"-name","","",true);
+        label(id+"#line",id+"-name","","menu-title",true);
         label(id+"#line",id+"-type","","type-badge");
     }
-    label("mention-box","mention-detail","","caption description",true);
+    label("mention-box","mention-detail","","caption description menu-detail",true);
     row("mention-box","mention-keys",5,"suggest-footer");
-    label("mention-keys","mention-multi","Ctrl+Space   Select","caption",true);
+    label("mention-keys","mention-multi",if slash { "Enter   Insert" } else { "Ctrl+Space   Select" },"caption",true);
+    if slash { button("mention-keys","mention-library","Library…","keep quiet compact","view-list","View or save prompts   Ctrl+Alt+K"); }
     button("mention-keys","mention-close","Esc","keep quiet compact","","Keep the typed text");
-    button("mention-keys","mention-apply","Attach","keep compact primary","","Attach to message   Enter");
+    button("mention-keys","mention-apply",if slash { "Insert" } else { "Attach" },"keep compact primary","","Use in this draft   Enter");
 }
 
 fn mention_kind(text kind, text name) -> (text,text) {
@@ -53,10 +59,11 @@ fn mention_kind(text kind, text name) -> (text,text) {
 fn paint_mentions(Mention m) {
     let count=list_len(m.matches);
     let n=list_len(m.checked);
+    let slash=list_len(m.templates)>0;
     let page=m.index/m.rows*m.rows;
     let lower=text.ascii_lower(m.query);
     set_value("mention-count",if count==0 { "No matches" } else { f"{m.index+1} of {count}" });
-    set_value("mention-apply",if n==0 { "Attach" } else { f"Attach {n}" });
+    set_value("mention-apply",if slash { "Insert" } else if n==0 { "Attach" } else { f"Attach {n}" });
     enable("mention-apply",n>0 || count>0);
     for i in 0..m.rows {
         let at=page+i;
@@ -64,9 +71,13 @@ fn paint_mentions(Mention m) {
         show(id,at<count);
         if at>=count { continue; }
         let pos=m.matches[at];
-        let item=m.choices.items[pos];
         let (title,hint)=m.choices.rows[pos];
-        let (face,kind)=mention_kind(item.kind,item.name);
+        let (face,kind)=if slash {
+            if pos<list_len(m.templates)-list_len(standard_prompts()) { ("user-bookmarks","Mine") }
+            else { ("text-x-generic","Prompt") }
+        } else {
+            mention_kind(m.choices.items[pos].kind,m.choices.items[pos].name)
+        };
         let marked=list_contains(m.checked,pos);
         icon(id+"-icon",if marked { "object-select-symbolic" } else { face+"-symbolic" });
         class(id+"-icon","accent",marked);
@@ -94,15 +105,22 @@ fn stop_mentions(mut Studio s) -> Studio {
     s
 }
 
-fn start_mentions(mut Studio s, int start) -> Studio {
+fn start_mentions(mut Studio s, int start, bool slash=false) -> Studio {
     s=stop_mentions(s);
     if reviewing(s) || s.editor.side!="assistant" || is_some(s.book.draft) { return s; }
-    let some(query)=mention_query(start) else { return s; };
-    let choices=reference_choices(s);
-    if list_len(choices.items)==0 { return s; }
+    let some(query)=mention_query(start,slash) else { return s; };
+    if slash {
+        let (_,col,at)=cursor("request");
+        let before=text.take_chars(text.drop_chars(value("request"),at-col),start-(at-col));
+        if text.trim(before)!="" { return s; }
+    }
+    let cards=if slash { prompt_catalog(s.prompts.saved) } else { [] };
+    let choices=if slash { ContextItems([],prompt_rows(cards),[],[],false) } else { reference_choices(s) };
+    if list_len(choices.rows)==0 { return s; }
     let rows=if height("window")<650 { 4 } else { 6 };
-    let m=Mention(start,query,choices,rank_items(choices.rows,query),[],0,rows);
-    new_mentions(rows);
+    let matches=if slash { prompt_matches(cards,query) } else { rank_items(choices.rows,query) };
+    let m=Mention(start,query,choices,matches,[],0,rows,cards);
+    new_mentions(rows,slash);
     paint_mentions(m);
     s.mention=some(box(m));
     s
@@ -112,10 +130,11 @@ fn update_mentions(mut Studio s, text action, text data) -> Studio {
     let some(previous)=s.mention else { return s; };
     let mut m=unbox(previous);
     if action!="composed" || data!="request" { return stop_mentions(s); }
-    let some(query)=mention_query(m.start) else { return stop_mentions(s); };
+    let slash=list_len(m.templates)>0;
+    let some(query)=mention_query(m.start,slash) else { return stop_mentions(s); };
     if query!=m.query {
         m.query=query;
-        m.matches=rank_items(m.choices.rows,query);
+        m.matches=if slash { prompt_matches(m.templates,query) } else { rank_items(m.choices.rows,query) };
         m.index=0;
         paint_mentions(m);
         s.mention=some(box(m));
@@ -124,12 +143,14 @@ fn update_mentions(mut Studio s, text action, text data) -> Studio {
 }
 
 fn mention_action(mut Studio s, text action, text data) -> Studio {
-    if action=="mention-start" {
-        if let ok(first)=parse_int(data) { return start_mentions(s,first); }
+    if action=="mention-start" || action=="mention-prompts" {
+        if let ok(first)=parse_int(data) { return start_mentions(s,first,action=="mention-prompts"); }
     }
     let some(previous)=s.mention else { return s; };
     let mut m=unbox(previous);
-    if action=="mention-close" || mention_query(m.start)!=some(m.query) { return stop_mentions(s); }
+    let slash=list_len(m.templates)>0;
+    if action=="mention-close" || mention_query(m.start,slash)!=some(m.query) { return stop_mentions(s); }
+    if slash && action=="mention-library" { return open_prompts(stop_mentions(s),some((m.start,m.query))); }
     let count=list_len(m.matches);
     if action=="mention-apply" || text.starts_with(action,"mention-pick:") {
         let mut picks=m.checked;
@@ -142,6 +163,10 @@ fn mention_action(mut Studio s, text action, text data) -> Studio {
         } else if count>0 && list_len(picks)==0 { push(picks,m.matches[m.index]); }
         if list_len(picks)==0 { return stop_mentions(s); }
         s=stop_mentions(s);
+        if slash {
+            prompt_insert(m.templates[picks[0]].body,m.start,m.start+1+text.char_count(m.query));
+            return s;
+        }
         match attach_items(s,m.choices,picks) {
             ok(next) {
                 s=next;
@@ -155,7 +180,7 @@ fn mention_action(mut Studio s, text action, text data) -> Studio {
         return s;
     }
     if count==0 { return s; }
-    if action=="mention-mark" {
+    if action=="mention-mark" && !slash {
         let pos=m.matches[m.index];
         if list_contains(m.checked,pos) { m.checked=[for n in m.checked if n!=pos { n }]; }
         else { push(m.checked,pos); }

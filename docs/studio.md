@@ -183,6 +183,17 @@ The example shows the Codex CLI with local test responses. **Live changes** open
 | Edit | Share one editor buffer. Check the target above the message, review **Diff**, **Current** or **Result**, and uncheck any changes you want to skip. Apply selected changes together. Undo them with Ctrl+Z or save with Ctrl+S. |
 | Agent | Let Codex or Claude edit files on disk. Save open tabs first. Codex can also run commands. Review the changed files after completion, cancellation or failure. |
 
+### Write and reuse prompts
+
+The message field grows as you type. **Ctrl+Alt+M** expands it further. Press **Esc** in the message to restore its size. While a reply is running you can still see progress and choose **Stop**.
+
+1. Type `/` at the start of a line. Try `/review` for notes, `/retest` for a pair of screenshots or `/test` for RustV tests. Choose a suggestion with **Up** or **Down**. **Enter** or **Tab** inserts editable text. **Esc** keeps the literal shortcut.
+2. Attach the files or screenshots you want with `@`. The prompt itself adds no references, changes no permissions and sends nothing. Use **Ctrl+Z** to undo insertion.
+3. Open **Prompt library** with **Ctrl+Alt+K**. Search, preview and insert at the caret. Selected message text is replaced. Use **New prompt**, **Duplicate**, or **From draft** to make a personal prompt. Select part of the draft first to save just that text.
+4. Enter a shortcut like `signup`, a title and your instructions. **Ctrl+S** saves them. Use **F2** to edit a personal prompt, or **Delete** to remove it. Reopen the library to refresh changes from another window.
+
+Studio keeps up to 64 personal prompts across your projects in `studio-prompts.json` alongside [view settings](#adjust-your-workspace). It stores the text you explicitly save, including any pasted content. Avoid saving secrets. Each prompt can contain 8 KiB of text.
+
 ### Use code from a reply
 
 Click **Open code** above a fenced code block or press **Ctrl+Alt+C** to browse recent blocks in this chat. **Copy code** copies the original. **Attach** adds it to the draft. You can also select part of a reply, then open **Context → Chat** to attach that selection or choose from the last six blocks.
@@ -302,6 +313,7 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Try form, check values, open date picker | F6, Ctrl+Enter, Alt+Down |
 | Toggle review panel, explorer, output | Ctrl+J, Ctrl+backslash, Ctrl+grave |
 | Attach selection, add context, prepare edit | Ctrl+L, Ctrl+Shift+A, Ctrl+I |
+| Prompt library, expand message, insert a prompt | Ctrl+Alt+K, Ctrl+Alt+M, / |
 | Inspect last sent request, toggle timeline | Ctrl+Alt+P, Ctrl+Shift+Y |
 | Review code from chat | Ctrl+Alt+C |
 | Restore modified files in a disk review, inspect one section | Alt+R, Ctrl+4 |

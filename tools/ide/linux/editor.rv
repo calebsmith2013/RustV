@@ -347,6 +347,37 @@ pub async fn rv_anchor_menu(text id) {
     }
 }
 
+// GTK knows the actual wrapped line height, including the selected
+// font, the pane width and emoji. Avoid forcing a full layout for a
+// long paste. Those messages go straight to the scrollable limit.
+pub async fn rv_fit_memo(text id, int minimum, int maximum) {
+    let Some(node)=lookup(&id) else { return; };
+    unsafe {
+        if node.kind!="memo" || gtk_widget_get_mapped(node.widget)==0 { return; }
+        let buffer=gtk_text_view_get_buffer(node.widget);
+        let length=gtk_text_buffer_get_char_count(buffer);
+        let natural=if length==0 { minimum }
+            else if length>4096 { maximum+1 }
+            else {
+                let (mut first,mut end)=(Iter::default(),Iter::default());
+                gtk_text_buffer_get_bounds(buffer,&mut first,&mut end);
+                let mut rect=[0;4];
+                gtk_text_view_get_iter_location(node.widget,&end,&mut rect);
+                rect[1].max(0) as int + rect[3].max(0) as int + 22
+            };
+        let wanted=natural.min(maximum).max(minimum);
+        gtk_widget_set_size_request(node.slot,-1,wanted as i32);
+        // A source view may retain its old first visible line after
+        // growing. If the entire draft now fits, show it from the top.
+        if natural<=maximum && gtk_widget_get_allocated_height(node.slot)>=natural as i32 {
+            let adjustment=gtk_scrollable_get_vadjustment(node.widget);
+            if !adjustment.is_null() && gtk_adjustment_get_value(adjustment)>0.0 {
+                gtk_adjustment_set_value(adjustment,0.0);
+            }
+        }
+    }
+}
+
 pub async fn rv_selection_anchor(text id) -> int {
     let mut iter=Iter::default();
     unsafe {

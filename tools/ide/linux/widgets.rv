@@ -186,13 +186,13 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
         }
     }
     if value==0xfe20 { value=0xff09; }
-    // Let the memo insert @ normally. Esc can keep a literal mention.
-    // Pasting source and typing an e-mail address never open this menu.
-    if value==64 && state & !1==0 {
+    // Only typed triggers open completion. Pasting a path or an address
+    // is always literal. Esc keeps a typed slash or mention.
+    if matches!(value,64|47) && state & !1==0 {
         if let Some(node)=lookup("request") {
             if unsafe { node.widget==gtk_window_get_focus(_window) } {
                 if let Some(start)=unsafe { crate::editor::mention_offset(node.widget) } {
-                    send("mention-start",&start.to_string());
+                    send(if value==47 { "mention-prompts" } else { "mention-start" },&start.to_string());
                 }
             }
         }
@@ -308,16 +308,17 @@ unsafe extern "C" fn sheet_key(Obj w, Obj event, Obj data) -> i32 {
         }
         // A bare arrow is otherwise consumed by GTK focus traversal
         // before a sheet accelerator can move through filtered results.
-        if lookup("picker-search").is_some_and(|n|n.widget==gtk_window_get_focus(w)) {
+        for (entry,prefix) in [("library-find","library"),("picker-search","picker")] {
+            if !lookup(entry).is_some_and(|n|n.widget==gtk_window_get_focus(w)) { continue; }
             let mut state=0;
             gdk_event_get_state(event,&mut state);
-            let action=match value {
-                0xff52=>"picker-up", 0xff54=>"picker-down",
-                0xff55=>"picker-prior", 0xff56=>"picker-next",
+            let direction=match value {
+                0xff52=>"up", 0xff54=>"down",
+                0xff55=>"prior", 0xff56=>"next",
                 _=>"",
             };
-            if state & gtk_accelerator_get_default_mod_mask()==0 && !action.is_empty() {
-                send(action,"");
+            if state & gtk_accelerator_get_default_mod_mask()==0 && !direction.is_empty() {
+                send(&format!("{prefix}-{direction}"),"");
                 return 1;
             }
         }
@@ -585,7 +586,7 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
                 grid
             }
             "entry" | "search" | "date" => {
-                let entry = if matches!(id.as_str(),"picker-search"|"timeline-search") { gtk_search_entry_new() } else { gtk_entry_new() };
+                let entry = if matches!(id.as_str(),"picker-search"|"timeline-search"|"library-find") { gtk_search_entry_new() } else { gtk_entry_new() };
                 let columns=if matches!(id.as_str(),"find"|"replacement"|"prop:min"|"prop:max"|"prop:step") { 3 }
                     else if id.starts_with("prop:option-key:") { 4 } else { 9 };
                 gtk_entry_set_width_chars(entry,columns);
@@ -613,7 +614,20 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
                     // that action. Standalone paragraphs remain selectable.
                     let clickable=style.split_whitespace().any(|name|name=="in-button");
                     gtk_label_set_selectable(label,(!clickable).into());
-                } else if kind=="label" { gtk_label_set_ellipsize(label,3); }
+                } else if kind=="label" {
+                    gtk_label_set_ellipsize(label,3);
+                    // Popovers request the natural width of their widest
+                    // row. Keep unusually long paths and prompts bounded.
+                    if style.split_whitespace().any(|name|name=="menu-title") {
+                        gtk_label_set_max_width_chars(label,34);
+                    }
+                    if style.split_whitespace().any(|name|name=="menu-detail") {
+                        gtk_label_set_max_width_chars(label,46);
+                        gtk_label_set_line_wrap(label,1);
+                        gtk_label_set_line_wrap_mode(label,2);
+                        gtk_label_set_lines(label,2);
+                    }
+                }
                 label
             }
             "source" | "output" | "memo" => crate::editor::view(&kind,&caption,&id),

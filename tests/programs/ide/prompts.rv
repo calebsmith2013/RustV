@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+
+fn expect_prompts(list<PromptCard> got, list<PromptCard> expected) {
+    test.equal([for p in got { prompt_fields(p) }],[for p in expected { prompt_fields(p) }]);
+}
+
+fn test_prompt_names_and_literal_text() -> result<unit> {
+    let draft="Check {{title}} in @main.rv.\r\n\t/plan  🌙\n";
+    let prompt=prompt_card(" /First-look  "," Inspect tabs ",draft)?;
+    test.equal(prompt_fields(prompt),("first-look","Inspect tabs","Check {{title}} in @main.rv.\n\t/plan  🌙\n"));
+    test.expect(is_err(revise_prompts([],none(),some(standard_prompts()[0]))),"reserve built-in names");
+    test.expect(is_err(revise_prompts([prompt],none(),some(prompt))),"no duplicate names");
+    let names=[for p in standard_prompts() { p.trigger }];
+    for item in standard_prompts() {
+        test.equal(prompt_fields(prompt_card(item.trigger,item.title,item.body)?),prompt_fields(item));
+        test.equal(list_len([for name in names if name==item.trigger { name }]),1);
+    }
+    for bad in ["","123","section.1","view all","../work","//body","holañ","🌙","abc\0def","xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"] {
+        test.expect(is_err(prompt_card(bad,"Review",draft)),"invalid shortcut");
+    }
+    for bad in ["   ","a\nb","a\0b"] { test.expect(is_err(prompt_card("name",bad,draft)),"invalid title"); }
+    for bad in ["  ","\0","a\rb",text_join([for _ in 0..4097 { "é" }],"")] {
+        test.expect(is_err(prompt_card("name","Title",bad)),"invalid message");
+    }
+    ok(())
+}
+
+fn test_prompt_library_concurrent_writes() -> result<unit> {
+    let tmp=fs.temporary()?;
+    let dir=fs.join(tmp.path,"Studio state");
+    let file=fs.join(dir,PROMPTS_FILE);
+    let a=prompt_card("one","First","A")?;
+    let b=prompt_card("two","Second","B")?;
+    let revised=prompt_card("one","First","A newer draft")?;
+    expect_prompts(read_prompts(dir)?,list<PromptCard>());
+    expect_prompts(store_prompts(dir,none(),some(a))?,[a]);
+    expect_prompts(store_prompts(dir,none(),some(b))?,[b,a]);
+    expect_prompts(store_prompts(dir,some(a),some(revised))?,[revised,b]);
+    test.expect(is_err(store_prompts(dir,some(a),none())),"stale delete");
+    test.expect(is_err(store_prompts(dir,some(a),some(a))),"stale update");
+    test.expect(is_err(store_prompts(dir,some(b),some(revised))),"rename collision");
+    expect_prompts(read_prompts(dir)?,[revised,b]);
+    expect_prompts(store_prompts(dir,some(revised),none())?,[b]);
+    let damaged="{\"version\":2,\"prompts\":[]}";
+    fs.replace_text(file,damaged)?;
+    test.expect(is_err(store_prompts(dir,none(),some(a))),"protect unrecognized library");
+    test.equal(fs.read_text_bounded(file,1024)?,damaged);
+    ok(())
+}

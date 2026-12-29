@@ -30,7 +30,7 @@ and its snapshot callback. [surface.rv](surface.rv) shares Cairo drawing,
 PNG conversion and screenshot coordinates between views.
 [marks.rv](marks.rv) renders pins, numbers, boxes and arrows onto the
 destination context only. Drag events use the inverse camera transform.
-Text drafts use a GtkSourceBuffer with undo history cleared on reset.
+Text drafts use a GtkSourceBuffer with undo history cleared on reset. The message field measures wrapped text in its actual allocation and caps the height of long pastes. Typed @ and / triggers share a bounded non-modal menu. A paste bypasses both triggers.
 [comparison.rv](comparison.rv) pans and zooms two captures together. Its
 divider stays inside the visible image. Pins and changed pixels are
 overlays and never enter the saved evidence.

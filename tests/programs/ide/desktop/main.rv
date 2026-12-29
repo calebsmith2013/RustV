@@ -866,6 +866,7 @@ fn workspace_checks(mut Studio s, path tmp) -> result<Studio> {
     s=load_studio(s,p)?;
     if list_len(s.chats.saved)!=0 || value("answer")!="" { return err("Chats crossed a project boundary."); }
     s=mention_checks(s)?;
+    s=prompt_checks(s,tmp)?;
     s=dispatch(s,"edit-args","")?;
     set_value("args-input","\"no end");
     s=dispatch(s,"run","")?;
@@ -1643,6 +1644,13 @@ fn stage_question(mut Studio s, text scenario) -> result<Studio> {
     s=dispatch(s,"approve-request","")?;
     if s.chat.job==0 || list_len(s.chat.grant)==0 { return err("Could not start the first question."); }
     let job=s.chat.job;
+    if scenario=="history" {
+        s=pump(dispatch(s,"expand-message","")?,120)?;
+        if !visible("cancel-agent") || !visible("dialogue") || !visible("progress") || !s.chat.layout.writing {
+            return err("Expanding a draft hid progress or Stop.");
+        }
+        s=dispatch(s,"expand-message","")?;
+    }
     let include=scenario!="single";
     if !include { set_value("include-history","0"); }
     set_value("request",if include { "Queued question with history" } else { "Queued question without history" });
@@ -1702,7 +1710,7 @@ fn queue_checks(mut Studio s) -> result<Studio> {
         if is_some(s.chat.queued) || is_some(s.pending) || s.chat.job!=0 { return err("Follow-up left active."); }
         if scenario=="history" || scenario=="single" {
             let sent=unbox(option_ok_or(s.chat.sent,"No queued receipt.")?);
-            if value("request")!="" || !text_contains(value("answer"),"Follow-up delivered.") ||
+            if value("request")!="" || !text.ends_with(text.trim(value("answer")),"Follow-up delivered.") ||
                 list_len(s.chat.history)!=2 || sent.history!=(scenario=="history") ||
                 !text_contains(sent.details,"Queued question") || s.chat.grant!=grant {
                 return err("Missing delivery or changed approval, "+scenario+"\n"+value("answer"));
@@ -2340,4 +2348,100 @@ fn restore_checks(mut Studio s, path tmp) -> result<Studio> {
     s=dispatch(s,"undo-project","")?;
     print("ok  selected restores, diff attachments, file preflight, recorded CRLF and group undo");
     ok(s)
+}
+
+fn await_library(mut Studio s) -> result<Studio> {
+    let until=time.monotonic_ms()+12000;
+    while is_some(s.prompts.job) {
+        s=pump(s,40)?;
+        if time.monotonic_ms()>until { return err("Personal prompts did not finish loading."); }
+    }
+    pump(s,80)
+}
+
+fn prompt_checks(mut Studio s, path tmp) -> result<Studio> {
+    let root=fs.join(tmp,"Personal prompts");
+    let previous=s.view.dir;
+    s.view.dir=some(root);
+    s=dispatch(s,"focus-chat","")?;
+    s=pump(s,80)?;
+    let short=height("request");
+    let long=text_join([for _ in 0..21 { "A detailed line about a review.\n" }],"");
+    set_value("request",long);
+    s=pump(s,420)?;
+    let expanded=height("request");
+    if expanded<=short || height("dialogue")<100 { return err("A long message did not fit around the chat."); }
+    s=pump(dispatch(s,"expand-message","")?,200)?;
+    if height("request")<=expanded || visible("dialogue") || !s.chat.layout.writing {
+        return err("Could not give the editor the space of the invitation.");
+    }
+    s=pump(dispatch(s,"escape","")?,180)?;
+    if s.chat.layout.writing || !visible("dialogue") || value("request")!=long { return err("Escape lost the long draft."); }
+    let intro="🌙\n   ";
+    let start=text.char_count(intro);
+    let raw=intro+"/tes 🌼";
+    set_value("request",raw);
+    select_range("request",start+4,start+4);
+    s=dispatch(s,"mention-prompts",int_text(start))?;
+    let menu=unbox(option_ok_or(s.mention,"Missing prompt suggestions.")?);
+    if menu.templates[menu.matches[0]].trigger!="test" { return err("The exact shortcut prefix should rank first."); }
+    s=dispatch(s,"mention-apply","")?;
+    if value("request")!=intro+menu.templates[menu.matches[0]].body+" 🌼" || list_len(s.chat.refs)!=0 || s.chat.job!=0 {
+        return err("A slash prompt changed context, sent the message or lost text.");
+    }
+    let _=tab_history("request","undo");
+    if value("request")!=raw { return err("A single undo did not restore the literal trigger."); }
+    let draft="Consider /test";
+    set_value("request",draft);
+    select_range("request",14,14);
+    s=dispatch(s,"mention-prompts","9")?;
+    if is_some(s.mention) { return err("A path inside a sentence opened the prompt menu."); }
+    let sample="Check @main.rv without sending.\nVerify the label 🌻";
+    set_value("request",sample);
+    select_range("request",0,5);
+    s=await_library(dispatch(s,"templates","")?)?;
+    s=dispatch(s,"library-capture","")?;
+    if value("library-input")!="Check" || fs.entry_exists(root)? { return err("From selection saved more than requested."); }
+    set_value("library-label","UI test");
+    set_value("library-trigger","review");
+    s=await_library(dispatch(s,"library-save","")?)?;
+    if !text_contains(value("library-info"),"already in use") { return err("A built-in shortcut could be overwritten."); }
+    set_value("library-trigger","Look");
+    set_value("library-input","Inspect @main.rv\n/test 🌺");
+    s=await_library(dispatch(s,"library-save","")?)?;
+    let saved=read_prompts(root)?;
+    if list_len(saved)!=1 || saved[0].trigger!="look" || value("library-key")!="/look" || value("request")!=sample {
+        return err("Could not save a personal prompt without changing the message. "+value("library-info"));
+    }
+    s=dispatch(s,"library-insert","")?;
+    if value("request")!=saved[0].body+text.drop_chars(sample,5) || s.chat.job!=0 || list_len(s.chat.refs)!=0 {
+        return err("Template text was evaluated or the selection moved.");
+    }
+    set_value("request","/look");
+    select_range("request",5,5);
+    s=pump(s,100)?;
+    s=dispatch(s,"mention-prompts","0")?;
+    s=await_library(dispatch(s,"mention-library","")?)?;
+    if value("library-find")!="/look" || value("library-key")!="/look" { return err("The chosen prompt did not open in the library."); }
+    s=dispatch(s,"library-edit","")?;
+    set_value("library-trigger","inspect");
+    set_value("library-input","A temporary update");
+    s=dispatch(s,"library-close","")?;
+    if !visible("library-yes") { return err("Lost a prompt draft before confirming."); }
+    s=dispatch(s,"library-keep","")?;
+    s=await_library(dispatch(s,"library-save","")?)?;
+    if value("library-key")!="/inspect" || value("library-text")!="A temporary update" { return err("A personal prompt could not be updated."); }
+    s=dispatch(s,"library-remove","")?;
+    s=dispatch(s,"library-keep","")?;
+    if list_len(read_prompts(root)?)!=1 { return err("Delete was not cancelled."); }
+    s=dispatch(s,"library-remove","")?;
+    s=await_library(dispatch(s,"library-yes","")?)?;
+    if list_len(read_prompts(root)?)!=0 || list_len(s.prompts.saved)!=0 { return err("Deleted prompt remained available."); }
+    s=dispatch(s,"library-close","")?;
+    if value("request")!="/look" || is_some(s.prompts.panel) { return err("Closing the library replaced a literal slash."); }
+    set_value("request","");
+    s.view.dir=previous;
+    s=dispatch(s,"review-tab","")?;
+    print("ok  prompt completion, literal text, local library, undo, rename and delete");
+    pump(s,80)
 }

@@ -204,6 +204,7 @@ unsafe extern "C" {
     pub fn gtk_label_set_line_wrap(label: Obj, yes: i32);
     pub fn gtk_label_set_line_wrap_mode(label: Obj, mode: i32);
     pub fn gtk_label_set_max_width_chars(label: Obj, width: i32);
+    pub fn gtk_label_set_lines(label: Obj, lines: i32);
     pub fn gtk_label_set_selectable(label: Obj, yes: i32);
     pub fn gtk_button_new() -> Obj;
     pub fn gtk_button_new_with_label(label: Str) -> Obj;

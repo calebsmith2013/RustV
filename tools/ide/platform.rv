@@ -49,6 +49,7 @@ host fn tab_history(text id, text command) -> (bool,bool);
 host fn keep_caret(text id);
 host fn cursor(text id) -> (int,int,int);
 host fn anchor_menu(text id);
+host fn fit_memo(text id, int minimum, int maximum);
 host fn selection_anchor(text id) -> int;
 host fn selection(text id) -> (text,int,int);
 host fn selected_lines(text id) -> (int,int,int);

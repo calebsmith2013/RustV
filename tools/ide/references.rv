@@ -438,24 +438,11 @@ fn guided_prompt(mut Studio s, text action) -> result<Studio> {
 
 fn append_prompt(text message) {
     let current=value("request");
-    let next=if text.trim(current)=="" || current==message { message } else { current+"\n"+message };
-    set_value("request",next);
-    let end=text.char_count(next);
-    select_range("request",end,end);
+    let end=text.char_count(current);
+    if current==message { select_range("request",end,end); }
+    else if text.trim(current)=="" { replace_range("request",0,end,message); }
+    else { replace_range("request",end,end,"\n"+message); }
     focus("request");
-}
-
-fn prompt_library() -> option<text> {
-    let items = [
-        ("Fix review notes","Address the open review notes. Use the screenshot pins, keep the change focused and explain how to verify it."),
-        ("Explain selection","Explain the selected RustV code, the inputs it expects and the state it changes."),
-        ("Fix diagnostics","Resolve the attached diagnostics with the smallest correct change."),
-        ("Test this change","Cover the behavior in the references with focused RustV tests, including a boundary case."),
-        ("Review accessibility","Review this interface for contrast, labels, keyboard navigation and focus order."),
-        ("Refactor","Simplify the attached RustV code without changing its behavior. Keep the public API stable.")
-    ];
-    let i = pick("Choose a prompt",items)?;
-    some(items[i].1)
 }
 
 // Keep the reply visible on short screens. The summary still names the
@@ -469,7 +456,15 @@ fn chat_layout(Studio s) {
     let names=list_len(chat.refs)>0 || edit;
     let toggles=open_note_count(s)>0 || has_notes(chat.refs) || list_len(chat.history)>0 || chat.job!=0;
     let any=names || toggles;
-    let reading=active && (compact || chat.job!=0);
+    let writing=chat.layout.writing;
+    let reading=writing || active && (compact || chat.job!=0);
+    show("dialogue",!writing || value("dialogue")!="intro");
+    class("expand-message","accent",writing);
+    icon("expand-message",if writing { "view-restore-symbolic" } else { "view-fullscreen-symbolic" });
+    tip("expand-message",if writing { "Restore message size   Esc" } else { "Expand message   Ctrl+Alt+M" });
+    expand_child("compose",writing);
+    expand_child("request",writing);
+    if writing { size("request",-1i32,88i32); }
     let collapse=chat.layout.setup=="closed" || chat.layout.setup=="" && reading;
     let fold=any && (chat.layout.context=="closed" || chat.layout.context=="" && reading);
     show("assistant-head",collapse);
@@ -494,7 +489,20 @@ fn chat_layout(Studio s) {
         else if value("include-history")=="1" { "Recent chat" } else { "History off" };
     set_value("short-context",caption);
     tip("unfold-refs","Show attachments   ·   "+ref_caption(s));
-    size("request",-1i32,if compact || chat.job!=0 { 60i32 } else { 88i32 });
+    fit_message(s);
+}
+
+// Let longer messages expand into free chat space without covering the
+// response, controls or attachment chips on a short screen.
+fn fit_message(Studio s) {
+    if s.chat.layout.writing { return; }
+    let h=s.editor.layout.height;
+    let low=if h<735 || s.chat.job!=0 { 60 } else { 88 };
+    let room=height("request")+height("dialogue");
+    let reserve=if s.chat.job!=0 { 196 } else { 152 };
+    let limit=if h>870 { 242 } else { h/4 };
+    let available=if room>reserve+low { room-reserve } else { low };
+    fit_memo("request",low,if available<limit || limit<low { available } else { limit });
 }
 
 // Only Explorer files, tabs, current results, problems and unresolved

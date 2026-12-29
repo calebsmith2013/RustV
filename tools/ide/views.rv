@@ -398,7 +398,8 @@ fn compose_view() {
     action_row("references-bar","unfold-refs","quiet compact","Show attachments and context settings",true,4);
     glyph("unfold-refs#line","refs-arrow","pan-end","muted");
     label("unfold-refs#line","short-context","","small",true);
-    button("references-bar","templates","","icon quiet","view-list","Choose a prompt");
+    button("references-bar","templates","","icon quiet","view-list","Prompt library   Ctrl+Alt+K\nType / at the start of a line to insert a prompt");
+    button("references-bar","expand-message","","icon quiet","view-fullscreen","Expand message   Ctrl+Alt+M");
     button("references-bar","fold-refs","","icon small-icon quiet","pan-up","Collapse attachments and context");
     show("unfold-refs",false);
     show("fold-refs",false);

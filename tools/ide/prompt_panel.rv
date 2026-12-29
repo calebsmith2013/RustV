@@ -1,0 +1,418 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A local, searchable prompt library. Every insertion is one ordinary
+// undoable edit to the composer, even during an active request.
+use std task;
+use std text;
+
+struct PromptPanel(int step, list<int> matches, int index, text draft, int start, int end,
+    option<PromptCard> original, PromptCard seed, bool editing, text confirm, text notice);
+struct PromptState(list<PromptCard> saved, option<box<PromptPanel>> panel,
+    option<task.Group<result<list<PromptCard>>>> job, text operation);
+
+fn empty_prompts() -> PromptState { PromptState([],none(),none(),"") }
+fn blank_prompt() -> PromptCard { PromptCard("","","") }
+
+fn prompt_rows(list<PromptCard> cards) -> list<(text,text)> {
+    [for card in cards { ("/"+card.trigger+"   ·   "+card.title,card.body) }]
+}
+
+fn prompt_matches(list<PromptCard> cards, text query) -> list<int> {
+    let names=[for item in cards { (item.trigger,item.title) }];
+    rank_items(names,query)
+}
+
+fn prompt_insert(text body, int start, int end) {
+    replace_range("request",start,end,body);
+    focus("request");
+    status("Inserted into your draft   ·   Ctrl+Z to undo");
+}
+
+fn library_slots(int rows) {
+    remove_widget("library-slots");
+    column("library-track","library-slots",3);
+    for i in 0..rows {
+        let id=f"library-row:{i}";
+        action_row("library-slots",id,"context-row library-row keep","",false,8);
+        glyph(id+"#line",id+"-icon","text-x-generic","muted");
+        column(id+"#line",id+"-label",3,"",true);
+        label(id+"-label",id+"-title","","file-name",true);
+        label(id+"-label",id+"-key","","caption",true);
+    }
+    label("library-slots","library-empty","No matching prompts","muted inset");
+}
+
+fn prompt_controls(int count, bool draft, bool selected) {
+    sheet("library-sheet","Prompt library",892,616,"library-close");
+    column("library-sheet","library-panel",0,"studio");
+    column("library-panel","library-header",10,"request-header");
+    row("library-header","library-heading",7);
+    glyph("library-heading","library-icon","user-bookmarks","accent");
+    label("library-heading","library-title","Prompt library","title",true);
+    label("library-heading","library-caption","Type / at the start of a line to insert a prompt","caption",true);
+    button("library-heading","library-new","New prompt","outline compact","list-add","Create a personal prompt   Ctrl+N");
+    button("library-heading","library-capture",if selected { "From selection" } else { "From draft" },"outline compact","edit-copy",
+        "Start with message text only. References stay in your draft.");
+    show("library-capture",draft);
+    widget("library-header","library-find","search","Search shortcuts, titles and text","",false);
+    row("library-panel","library-columns",14,"request-content",true);
+    column("library-columns","library-list",3);
+    size("library-list",if width("window")>880 { 315i32 } else { 240i32 },-1i32);
+    row("library-list","library-nav",3);
+    label("library-nav","library-count","","caption",true);
+    for (id,face,hint) in [("prior","go-previous","Page Up"),("up","go-up","Up"),
+            ("down","go-down","Down"),("next","go-next","Page Down")] {
+        button("library-nav","library-"+id,"","icon small-icon quiet keep",face,hint);
+    }
+    widget("library-list","library-scroll","scroll","","",true);
+    // Keep the scrolled window's viewport installed when a save or
+    // deletion changes the number of rows.
+    column("library-scroll","library-track",0);
+    library_slots(count);
+    widget("library-columns","library-pages","stack","","context-preview",true);
+    column("library-pages","library-view",9,"",true);
+    row("library-view","library-name",7);
+    label("library-name","library-key","","accent",true);
+    label("library-name","library-origin","","caption");
+    label("library-view","library-name-label","","title");
+    widget("library-view","library-text","output","","response prompt-text",true);
+    row("library-view","library-actions",4);
+    button("library-actions","library-edit","Edit","compact outline","document-edit","Edit this personal prompt   F2");
+    button("library-actions","library-copy","Duplicate","compact quiet","edit-copy","Create a personal copy   Ctrl+D");
+    label("library-actions","library-space","","",true);
+    button("library-actions","library-remove","Delete","compact quiet warm-text","user-trash","Remove this personal prompt");
+    column("library-pages","library-editor",8,"",true);
+    label("library-editor","library-editor-title","New personal prompt","title");
+    row("library-editor","library-fields",7);
+    label("library-fields","library-slash","/","accent");
+    widget("library-fields","library-trigger","entry","Shortcut","",false);
+    tip("library-trigger","Up to 32 letters, numbers, hyphens and underscores");
+    widget("library-fields","library-label","entry","Title","",true);
+    row("library-editor","library-description",5);
+    label("library-description","library-message-label","MESSAGE","eyebrow",true);
+    label("library-description","library-size","","caption");
+    widget("library-editor","library-input","memo","Write the text you want to reuse…","memo",true);
+    widget("library-editor","library-location","paragraph",
+        "Saved on this computer for all your projects. Only this text, title and shortcut are stored.","caption",false);
+    column("library-panel","library-footer",7,"request-actions");
+    row("library-footer","library-buttons",7);
+    widget("library-buttons","library-busy","spinner","","accent",false);
+    label("library-buttons","library-info","","caption",true);
+    button("library-buttons","library-keep","Keep editing","outline compact");
+    button("library-buttons","library-yes","Delete","warm compact");
+    button("library-buttons","library-back","Cancel","outline compact","","Back to the library   Esc");
+    button("library-buttons","library-save","Save prompt","primary compact","document-save","Save to this computer   Ctrl+S");
+    button("library-buttons","library-close","Close","outline compact","","Keep the draft as it is   Esc");
+    button("library-buttons","library-insert",if selected { "Replace selection" } else { "Insert" },"primary compact","list-add",
+        "Insert the previewed text in your draft   Ctrl+Enter");
+    sheet_keys("library-sheet",[("<Control>Return","library-insert"),("<Control>s","library-save"),
+        ("<Control>n","library-new"),("<Control>d","library-copy"),("F2","library-edit")]);
+}
+
+fn library_info(text message, bool error=false) {
+    set_value("library-info",message);
+    tip("library-info",message);
+    class("library-info","error",error);
+}
+
+fn library_status(PromptState state, PromptPanel p) {
+    let busy=is_some(state.job);
+    let selected=list_len(p.matches)>0;
+    let personal=selected && p.matches[p.index]<list_len(state.saved);
+    let checking=p.confirm!="";
+    let editing=p.editing;
+    let browse=!checking && !editing;
+    let saving=busy && state.operation!="load";
+    let writable=p.notice=="" && !busy;
+    for id in ["library-new","library-capture","library-edit","library-remove","library-copy"] {
+        enable(id,browse && writable && (id=="library-new" || id=="library-capture" || selected));
+    }
+    for id in ["library-find","library-list"] { enable(id,browse && !busy); }
+    enable("library-insert",selected && !busy);
+    enable("library-editor",!checking && !saving);
+    enable("library-save",!busy);
+    show("library-edit",personal);
+    show("library-remove",personal);
+    show("library-save",editing && !checking);
+    show("library-back",editing && !checking);
+    show("library-yes",checking);
+    show("library-keep",checking);
+    show("library-insert",browse);
+    show("library-close",browse);
+    show("library-busy",busy);
+    if checking {
+        set_value("library-keep",if editing { "Keep editing" } else { "Cancel" });
+        set_value("library-yes",if editing { "Discard edits" } else { "Delete" });
+    }
+    if busy { library_info(if saving { "Saving prompts…" } else { "Loading personal prompts…" }); }
+    else if checking { library_info(p.confirm); }
+    else if p.notice!="" { library_info(p.notice,true); }
+    else if editing { library_info("Ctrl+S to save   ·   Esc to cancel"); }
+    else { library_info("Inserts text only   ·   References and approval stay as they are"); }
+}
+
+fn library_rows(PromptState state, PromptPanel p) {
+    let cards=prompt_catalog(state.saved);
+    let count=list_len(p.matches);
+    let mine=list_len(state.saved);
+    let location=if count==0 { "0 results" } else { f"{p.index+1} of {count}" };
+    set_value("library-count",location+f"   ·   {mine} personal");
+    show("library-empty",count==0 && is_none(state.job));
+    for id in ["library-up","library-down","library-prior","library-next"] {
+        enable(id,if id=="library-prior" || id=="library-next" { count>p.step } else { count>1 });
+    }
+    for i in 0..list_len(cards) {
+        let at=i;
+        let id=f"library-row:{i}";
+        show(id,at<count);
+        if at>=count { continue; }
+        let pos=p.matches[at];
+        let card=cards[pos];
+        class(id,"chosen",at==p.index);
+        class(id+"-icon","accent",pos<mine);
+        icon(id+"-icon",if pos<mine { "user-bookmarks-symbolic" } else { "text-x-generic-symbolic" });
+        set_value(id+"-key","/"+card.trigger);
+        set_value(id+"-title",card.title);
+        tip(id,card.title+"\n/"+card.trigger);
+    }
+    if count>0 { reveal_item("library-scroll",f"library-row:{p.index}"); }
+    let card=if count>0 { cards[p.matches[p.index]] } else { PromptCard("","No prompt selected","Try a different search or create a personal prompt.") };
+    set_value("library-name-label",card.title);
+    tip("library-name-label",card.title);
+    set_value("library-key",if count>0 { "/"+card.trigger } else { "" });
+    set_value("library-origin",if count==0 { "" } else if p.matches[p.index]<mine { "Personal" } else { "Built in" });
+    set_value("library-text",card.body);
+    show("library-actions",count>0);
+    set_value("library-pages",if p.editing { "library-editor" } else { "library-view" });
+    library_status(state,p);
+}
+
+fn library_filter(PromptState state, mut PromptPanel p) -> PromptPanel {
+    p.index=0;
+    let term=text.trim(value("library-find"));
+    let cards=prompt_catalog(state.saved);
+    p.matches=if let some(key)=text.strip_prefix(term,"/") { prompt_matches(cards,key) }
+        else { rank_items(prompt_rows(cards),term) };
+    library_rows(state,p);
+    p
+}
+
+fn refresh_prompts(mut Studio s) -> Studio {
+    let some(dir)=s.view.dir else { return s; };
+    if is_some(s.prompts.job) { return s; }
+    let job: task.Group<result<list<PromptCard>>>=task.group();
+    task.submit(job,dir,|location| read_prompts(location));
+    s.prompts.job=some(job);
+    s.prompts.operation="load";
+    s
+}
+
+fn open_prompts(mut Studio s, option<(int,text)> slash=none()) -> Studio {
+    if reviewing(s) || is_some(s.book.draft) || s.editor.project.target=="" { return s; }
+    s.editor=open_side(s.editor,"assistant");
+    let draft=value("request");
+    let (_,_,cursor_at)=cursor("request");
+    let anchor=selection_anchor("request");
+    let mut a=if anchor<cursor_at { anchor } else { cursor_at };
+    let mut b=if anchor>cursor_at { anchor } else { cursor_at };
+    let mut term="";
+    if let some(from)=slash {
+        a=from.0;
+        term="/"+from.1;
+        b=a+text.char_count(term);
+    }
+    let selected=a!=b && is_none(slash);
+    let h=height("window");
+    let rows=if h<535 { 3 } else if h<605 { 4 } else if h<660 { 5 } else if h<727 { 6 } else { 7 };
+    let notice=if is_none(s.view.dir) { "Set a user state folder to save personal prompts." } else { "" };
+    let panel=PromptPanel(rows,[],0,draft,a,b,none(),blank_prompt(),false,"",notice);
+    prompt_controls(list_len(prompt_catalog(s.prompts.saved)),text.trim(draft)!="" && is_none(slash),selected);
+    set_value("library-find",term);
+    s=refresh_prompts(s);
+    s.prompts.panel=some(box(library_filter(s.prompts,panel)));
+    focus("library-find");
+    present_sheet("library-sheet");
+    s
+}
+
+fn close_prompts(mut Studio s) -> Studio {
+    if is_some(s.prompts.panel) {
+        remove_widget("library-sheet");
+        s.prompts.panel=none();
+        focus("request");
+    }
+    s
+}
+
+fn prompt_events(mut Studio s) -> Studio {
+    let some(job)=s.prompts.job else { return s; };
+    let event=task.next_timeout(job,0);
+    if let ok(item)=event { if is_none(item) { return s; } }
+    let mut result: result<list<PromptCard>>=err("Prompt storage interrupted.");
+    match event {
+        err(why) { result=err(why); }
+        ok(item) { if let some(ready)=item { if let some(outcome)=ready { result=outcome; } } }
+    }
+    let operation=s.prompts.operation;
+    s.prompts.job=none();
+    s.prompts.operation="";
+    let mut problem="";
+    let old_count=list_len(s.prompts.saved);
+    match result {
+        ok(saved) { s.prompts.saved=saved; }
+        err(why) {
+            if operation=="load" { s.prompts.saved=[]; }
+            problem=why;
+        }
+    }
+    let some(slot)=s.prompts.panel else { return s; };
+    let mut p=unbox(slot);
+    if old_count!=list_len(s.prompts.saved) { library_slots(list_len(prompt_catalog(s.prompts.saved))); }
+    if operation=="load" {
+        if problem!="" { p.notice="Personal prompts unavailable. "+problem; }
+        p=library_filter(s.prompts,p);
+        focus("library-find");
+    } else if problem!="" {
+        library_status(s.prompts,p);
+        library_info(problem,true);
+    } else {
+        p.editing=false;
+        p.original=none();
+        p.seed=blank_prompt();
+        set_value("library-find","");
+        p=library_filter(s.prompts,p);
+        library_info(if operation=="save" { "Saved on this computer. Insert when ready." } else { "Personal prompt deleted." });
+        focus("library-find");
+    }
+    s.prompts.panel=some(box(p));
+    s
+}
+
+fn library_fields() -> PromptCard {
+    PromptCard(value("library-trigger"),value("library-label"),value("library-input"))
+}
+
+fn library_size() {
+    let size=text.byte_len(value("library-input"));
+    set_value("library-size",f"{size} / {PROMPT_SIZE} bytes");
+    class("library-size","error",size>PROMPT_SIZE);
+}
+
+fn library_editor(PromptState state, mut PromptPanel p, PromptCard card, bool edit) -> PromptPanel {
+    p.editing=true;
+    p.seed=card;
+    p.original=if edit { some(card) } else { none() };
+    set_value("library-trigger",card.trigger);
+    set_value("library-label",card.title);
+    set_value("library-input",card.body);
+    set_value("library-editor-title",if edit { "Edit personal prompt" } else { "New personal prompt" });
+    set_value("library-pages","library-editor");
+    library_size();
+    library_status(state,p);
+    focus(if edit { "library-input" } else { "library-trigger" });
+    p
+}
+
+fn library_write(mut Studio s, PromptPanel p, option<PromptCard> previous, option<PromptCard> next) -> Studio {
+    let some(dir)=s.view.dir else { return s; };
+    if is_some(s.prompts.job) || p.notice!="" { return s; }
+    let job: task.Group<result<list<PromptCard>>>=task.group();
+    task.submit(job,(dir,previous,next),|work| store_prompts(work.0,work.1,work.2));
+    s.prompts.operation=if is_some(next) { "save" } else { "delete" };
+    s.prompts.job=some(job);
+    s.prompts.panel=some(box(p));
+    library_status(s.prompts,p);
+    s
+}
+
+fn library_editor_action(mut Studio s, mut PromptPanel p, text action) -> Studio {
+    if action=="composed" { library_size(); }
+    if action=="library-trigger" { focus("library-label"); }
+    if action=="library-label" { focus("library-input"); }
+    if action=="library-save" {
+        let form=library_fields();
+        match prompt_card(form.trigger,form.title,form.body) {
+            err(why) { library_info(why,true); }
+            ok(card) { return library_write(s,p,p.original,some(card)); }
+        }
+    }
+    if action=="library-back" || action=="library-close" || action=="library-yes" {
+        if action!="library-yes" && prompt_fields(library_fields())!=prompt_fields(p.seed) {
+            p.confirm="Discard your unsaved prompt edits?";
+            library_status(s.prompts,p);
+        } else {
+            p.editing=false;
+            p.original=none();
+            p.seed=blank_prompt();
+            library_rows(s.prompts,p);
+            focus("library-find");
+        }
+        s.prompts.panel=some(box(p));
+    }
+    s
+}
+
+fn library_action(mut Studio s, text action) -> Studio {
+    let some(slot)=s.prompts.panel else { return s; };
+    let mut p=unbox(slot);
+    if is_some(s.prompts.job) {
+        if action=="library-close" && s.prompts.operation=="load" { return close_prompts(s); }
+        return s;
+    }
+    let count=list_len(p.matches);
+    let selected=count>0;
+    let personal=selected && p.matches[p.index]<list_len(s.prompts.saved);
+    let item=if selected { prompt_catalog(s.prompts.saved)[p.matches[p.index]] } else { blank_prompt() };
+    if p.confirm!="" {
+        if action=="library-close" || action=="library-keep" {
+            p.confirm="";
+            library_status(s.prompts,p);
+            focus(if p.editing { "library-input" } else { "library-find" });
+            s.prompts.panel=some(box(p));
+        }
+        if action!="library-yes" { return s; }
+        p.confirm="";
+        if !p.editing && personal { return library_write(s,p,some(item),none()); }
+    } else if action=="library-yes" { return s; }
+    if p.editing { return library_editor_action(s,p,action); }
+    if action=="library-close" { return close_prompts(s); }
+    if action=="composed" { return s; }
+    if action=="library-find" || action=="library-insert" {
+        if !selected { return s; }
+        if value("request")!=p.draft {
+            library_info("Draft changed. Reopen the library to insert here.",true);
+            return s;
+        }
+        s=close_prompts(s);
+        prompt_insert(item.body,p.start,p.end);
+        return s;
+    }
+    if action=="filter:library-find" {
+        p=library_filter(s.prompts,p);
+    } else if action=="library-new" || action=="library-edit" || action=="library-copy" || action=="library-capture" {
+        if p.notice!="" || action=="library-edit" && !personal || action=="library-copy" && !selected { return s; }
+        let source=if p.start<p.end { text.take_chars(text.drop_chars(p.draft,p.start),p.end-p.start) } else { p.draft };
+        let card=if action=="library-edit" { item }
+            else if action=="library-copy" { PromptCard("",item.title,item.body) }
+            else if action=="library-capture" { PromptCard("","",source) }
+            else { blank_prompt() };
+        p=library_editor(s.prompts,p,card,action=="library-edit");
+    } else if action=="library-remove" && personal && p.notice=="" {
+        p.confirm="Delete /"+item.trigger+" from your personal prompts?";
+        library_status(s.prompts,p);
+    } else if selected {
+        let step=p.step;
+        if action=="library-up" { p.index=(p.index+count-1)%count; }
+        if action=="library-down" { p.index=(p.index+1)%count; }
+        if action=="library-prior" { p.index=if p.index<step { 0 } else { p.index-step }; }
+        if action=="library-next" { p.index=if p.index+step<count { p.index+step } else { count-1 }; }
+        if let some(raw)=text.strip_prefix(action,"library-row:") {
+            let ok(row)=parse_int(raw) else { return s; };
+            if row>=count { return s; }
+            p.index=row;
+            focus("library-find");
+        }
+        library_rows(s.prompts,p);
+    }
+    s.prompts.panel=some(box(p));
+    s
+}

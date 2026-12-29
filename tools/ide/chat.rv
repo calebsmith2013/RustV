@@ -5,7 +5,7 @@ use std process;
 use std text;
 use std time;
 
-struct ChatLayout(text setup, text context);
+struct ChatLayout(text setup, text context, bool writing);
 
 struct Conversation(int job, text provider, text model, text mode, text approval, text pinned,
     list<Reference> refs, list<Exchange> history, list<text> grant, list<text> question,
@@ -13,7 +13,7 @@ struct Conversation(int job, text provider, text model, text mode, text approval
     option<box<SentRequest>> sent, bool exact, option<box<QueuedAsk>> queued);
 
 fn empty_chat() -> Conversation {
-    Conversation(0,"","","Ask","Preview first","",[],[],[],[],[],[],[],initial_progress(),no_monitor(),ChatLayout("",""),none(),false,none())
+    Conversation(0,"","","Ask","Preview first","",[],[],[],[],[],[],[],initial_progress(),no_monitor(),ChatLayout("","",false),none(),false,none())
 }
 
 fn chat_busy(bool running, bool ask_mode=false) {
@@ -40,6 +40,7 @@ fn chat_busy(bool running, bool ask_mode=false) {
 }
 
 fn conversation_pane(text name) {
+    if name!="intro" { show("dialogue",true); }
     show("chat-sections",name!="intro");
     show("progress",name!="intro");
     for (button,page) in [("messages-tab","answer"),("events-tab","events-log"),("edits-tab","changes-page")] {
@@ -69,7 +70,7 @@ fn mode_detail(text mode, bool grant) {
         if policy=="Auto apply" { "Apply to tab   ·   Save manually" } else { "Review changes before applying" }
     } else { "Read and explain" };
     let hint=if mode=="Edit" { "Describe a change to this file…" }
-        else if mode=="Agent" { "Give the agent a task…" } else { "Ask a question…   @ to attach" };
+        else if mode=="Agent" { "Give the agent a task…" } else { "Ask…   @ for context   / for prompts" };
     set_value("request#hint",hint);
     set_value("mode-caption",description);
     icon("mode-shield",if mode=="Agent" { "changes-allow-symbolic" }
@@ -310,8 +311,9 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
         }
     }
     if list_len(s.chat.question)==0 { set_value("answer",""); }
+    else { append_output("answer","\n"); }
     let mut chat = Conversation(job,provider,model,mode,saved,s.chat.pinned,s.chat.refs,s.chat.history,
-        grant,[question],shared,[],[],initial_progress(),tracker,ChatLayout(s.chat.layout.setup,""),some(box(packet)),exact,none());
+        grant,[question],shared,[],[],initial_progress(),tracker,ChatLayout(s.chat.layout.setup,"",false),some(box(packet)),exact,none());
     followup_notice("");
     chat_busy(true,mode=="Ask");
     mode_detail(mode,list_len(chat.grant)>0);
@@ -352,7 +354,7 @@ fn chat_command(text id) -> bool {
         "provider","models","effort","mode-ask","mode-edit","mode-agent","approval","include-notes",
         "include-history","include-images","quick-source","add-context","edit-target","choose-target","revoke","more-references",
         "guide-code","guide-edit","guide-review","guide-test","messages-tab","events-tab","edits-tab","latest","latest-event",
-        "templates","retry-agent","new-chat","inspect-edit","preview-agent","focus-chat","quick-edit"],id)
+        "templates","expand-message","retry-agent","new-chat","inspect-edit","preview-agent","focus-chat","quick-edit"],id)
         || text.starts_with(id,"show-context:") || text.starts_with(id,"remove-context:") || text.starts_with(id,"attach-note:") || text.starts_with(id,"fix-issue:")
 }
 
@@ -406,8 +408,15 @@ fn chat_action(mut Studio s, text action, option<Reference> attached=none()) -> 
         s.editor = open_side(s.editor,"assistant");
         focus("request");
     }
-    if action=="templates" {
-        if let some(template) = prompt_library() { append_prompt(template); }
+    if action=="templates" { return ok(open_prompts(s)); }
+    if action=="expand-message" {
+        if s.editor.project.target=="" { return ok(s); }
+        s.editor=open_side(s.editor,"assistant");
+        s.chat.layout.writing=!s.chat.layout.writing;
+        chat_layout(s);
+        focus("request");
+        status(if s.chat.layout.writing { "Message expanded   ·   Esc to restore" } else { "Message restored" });
+        return ok(s);
     }
     if action=="inspect-edit" && s.chat.job!=0 { return ok(inspect_live(s)); }
     // The running provider has its own serialized input, mode and edit
