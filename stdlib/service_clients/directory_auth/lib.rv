@@ -1,0 +1,189 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use ldap3::{ldap_escape, Ldap, LdapConnAsync, LdapConnSettings, Scope, SearchEntry};
+use native_tls::{Certificate, TlsConnector};
+use std::{fs, future::Future, thread, time::Duration};
+
+const TIMEOUT: Duration = Duration::from_secs(6);
+
+/// Run the LDAP client outside RustV's executor. No LDAP handle, network
+/// error detail, or directory password crosses back into the application.
+fn run<T: Send + 'static>(
+    impl Future<Output = result<T, text>> + Send + 'static request,
+) -> result<T, text> {
+    thread::Builder::new()
+        .name("directory-client".into())
+        .spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "Cannot start directory client")?;
+            runtime.block_on(async {
+                tokio::time::timeout(Duration::from_secs(18), request)
+                    .await
+                    .map_err(|_| "Directory request timed out")?
+            })
+        })
+        .map_err(|_| "Cannot start directory client")?
+        .join()
+        .map_err(|_| "Directory unavailable")?
+}
+
+/// A private directory may provide only its server certificate. Trust one
+/// configured end entity for this host, without adding a system-wide root.
+/// OpenSSL still checks server usage, validity, hostname and the handshake.
+/// Match the full DER certificate before passing any LDAP data to the stream.
+#[cfg(unix)]
+async fn pinned_connection(&str url, &str peer) -> result<Ldap, Box<dyn std::error::Error>> {
+    use ldap3::StdStream;
+    use openssl::{
+        ssl::{SslConnector, SslMethod, SslVerifyMode, SslVersion},
+        x509::{store::X509StoreBuilder, verify::X509VerifyFlags, X509},
+    };
+    use std::pin::Pin;
+    use tokio::net::{TcpStream, UnixStream};
+
+    let address = ok_or(url.strip_prefix("ldaps://"), "LDAPS required")?;
+    let (host, port) = ok_or(address.rsplit_once(':'), "Missing port")?;
+    let expected = X509::from_pem(&fs::read(peer)?)?;
+    let certificate = expected.to_der()?;
+    let mut store = X509StoreBuilder::new()?;
+    store.set_flags(X509VerifyFlags::PARTIAL_CHAIN)?;
+    store.add_cert(expected)?;
+    let mut builder = SslConnector::builder(SslMethod::tls_client())?;
+    builder.set_cert_store(store.build());
+    builder.set_verify(SslVerifyMode::PEER);
+    builder.set_min_proto_version(some(SslVersion::TLS1_2))?;
+    let ssl = builder.build().configure()?.into_ssl(host)?;
+    let tcp = await_rust(TcpStream::connect((host, port.parse::<u16>()?)))?;
+    let mut tls = tokio_openssl::SslStream::new(ssl, tcp)?;
+    await_rust(Pin::new(&mut tls).connect())?;
+    let actual = ok_or(tls.ssl().peer_certificate(), "No peer certificate")?;
+    if actual.to_der()? != certificate {
+        return err("Directory certificate changed".into());
+    }
+
+    // ldap3 accepts a socket, not an arbitrary AsyncRead + AsyncWrite.
+    // An unnamed pair keeps the verified tunnel private to this process.
+    let (client, relay) = std::os::unix::net::UnixStream::pair()?;
+    relay.set_nonblocking(true)?;
+    let mut local = UnixStream::from_std(relay)?;
+    let settings = LdapConnSettings::new().set_std_stream(StdStream::Unix(client));
+    let (driver, ldap) = await_rust(LdapConnAsync::with_settings(settings, "ldapi:///"))?;
+    tokio::spawn(async move {
+        let _ = await_rust(tokio::io::copy_bidirectional(&mut local, &mut tls));
+    });
+    ldap3::drive!(driver);
+    ok(ldap)
+}
+
+async fn connect(&str url, &str ca, &str peer) -> result<Ldap, text> {
+    // Accept only a server endpoint. Never take bind options or search data from a URL.
+    let server = url.strip_prefix("ldaps://").or_else(|| url.strip_prefix("ldap://"))
+        .ok_or("Invalid directory endpoint")?;
+    if is_empty(server) || server.contains(['/', '?', '#', '@']) || server.chars().any(char::is_whitespace) {
+        return err("Invalid directory endpoint".into());
+    }
+    if !is_empty(peer) {
+        if !is_empty(ca) || !url.starts_with("ldaps://") {
+            return err("Invalid directory trust settings".into());
+        }
+        #[cfg(unix)]
+        return tokio::time::timeout(TIMEOUT, pinned_connection(url, peer))
+            .await
+            .map_err(|_| "Directory connection timed out")?
+            .map_err(|_| "Directory identity verification failed".into());
+        #[cfg(not(unix))]
+        return err("Server certificate pins require a Unix host".into());
+    }
+    if !url.starts_with("ldaps://") && !url.starts_with("ldap://") {
+        return err("Invalid directory configuration".into());
+    }
+    let mut settings = LdapConnSettings::new()
+        .set_conn_timeout(TIMEOUT)
+        .set_starttls(url.starts_with("ldap://"));
+    if !is_empty(ca) {
+        let cert = fs::read(ca).map_err(|_| "Cannot read directory CA")?;
+        let root = Certificate::from_pem(&cert).map_err(|_| "Invalid directory CA")?;
+        let connector = TlsConnector::builder()
+            .add_root_certificate(root)
+            .build()
+            .map_err(|_| "Cannot load directory CA")?;
+        settings = settings.set_connector(connector);
+    }
+    let (driver, ldap) = LdapConnAsync::with_settings(settings, url)
+        .await
+        .map_err(|_| "Directory unavailable")?;
+    ldap3::drive!(driver);
+    ok(ldap)
+}
+
+/// Check only the handshake. Do not bind, search, or use an account.
+pub fn verify(text url, text ca, text peer) -> result<bool, text> {
+    run(async move {
+        let _connection = await_rust(connect(&url, &ca, &peer))?;
+        ok(true)
+    })
+}
+
+pub fn bind(
+    text url,
+    text principal,
+    text password,
+    text login,
+    text attribute,
+    text base,
+    text ca,
+    text peer,
+) -> result<text, text> {
+    if is_empty(password) || is_empty(principal) || is_empty(login) {
+        return ok(String::new());
+    }
+    if !is_empty(base) && (!attribute.starts_with(|c: char| c.is_ascii_alphabetic())
+        || !attribute.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
+        return err("Invalid directory login attribute".into());
+    }
+    run(async move {
+        let mut conn = await_rust(connect(&url, &ca, &peer))?;
+        let result = conn
+            .with_timeout(TIMEOUT)
+            .simple_bind(&principal, &password)
+            .await
+            .map_err(|_| "Directory unavailable")?;
+        // RFC 4511 distinguishes a rejected credential from directory and
+        // protocol failures. Only success may proceed to a profile lookup.
+        match result.rc {
+            0 => {}
+            49 => return ok(String::new()),
+            _ => return err("Directory unavailable".into()),
+        }
+        let mut fullname = String::new();
+        let mut email = String::new();
+        if !is_empty(base) {
+            let filter = format!("({}={})", attribute, ldap_escape(login));
+            let (entries, _) = conn
+                .with_timeout(TIMEOUT)
+                .search(&base, Scope::Subtree, &filter, list!["cn", "mail"])
+                .await
+                .and_then(|response| response.success())
+                .map_err(|_| "Directory search failed")?;
+            let mut entries = entries.into_iter();
+            let (Some(entry), None) = (entries.next(), entries.next()) else {
+                return ok(String::new());
+            };
+            let entry = SearchEntry::construct(entry);
+            let attribute = |name: &str| {
+                entry
+                    .attrs
+                    .get(name)
+                    .and_then(|v| v.first())
+                    .cloned()
+                    .unwrap_or_default()
+            };
+            fullname = attribute("cn");
+            email = attribute("mail");
+        }
+        let _ = await_rust(conn.unbind());
+        ok(serde_json::json!({ "fullname": fullname, "email": email }).to_string())
+    })
+}

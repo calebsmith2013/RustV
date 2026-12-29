@@ -1112,6 +1112,21 @@ order and the original kit's digests. No new package features are selected.
 
 ## SDK package declarations
 
+### Opt-in host service clients
+
+[Service clients](../stdlib/service_clients/README.md) are a separate, locked
+workspace because their protocol dependencies are outside the offline mirror.
+`make sdk-service-clients` lowers the native RustV packages, builds for the
+explicit host triple and stages the libraries and proc macros beside a copy of
+the driver. Keep build scripts and build-only libraries outside the staged
+library paths. The default package inventory and portable releases stay
+independent. Run `make check-service-clients` for SDK-only linking, client
+contracts and a local SAML exchange. Run `python3 tools/standard_signatures.py`
+for compiler and editor metadata. The optional exports are included by
+`collect(service_clients=True)` in the signature generator.
+
+### Bundled packages
+
 Place workspace packages under `stdlib/packages/NAME`. Keep the directory,
 Cargo package and library names identical. The [package list](../tools/sdk_packages.py)
 reads each manifest's `[package.metadata.rustv]`. Set `portable = true`

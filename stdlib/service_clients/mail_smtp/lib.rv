@@ -1,0 +1,96 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+use lettre::transport::smtp::{
+    authentication::Credentials,
+    client::{Certificate, Tls, TlsParameters},
+    extension::ClientId,
+};
+use lettre::{message::Mailbox, Message, SmtpTransport, Transport};
+use serde::Deserialize;
+use std::{fs, time::Duration};
+
+#[derive(Deserialize)]
+struct Smtp {
+    text host,
+    text port,
+    text domain,
+    text sender,
+    text username,
+    text password,
+    text ca,
+}
+
+fn transport(Smtp smtp) -> result<(SmtpTransport, Mailbox), Box<dyn std::error::Error>> {
+    if is_empty(smtp.host) || is_empty(smtp.username) != is_empty(smtp.password) {
+        return err("Incomplete SMTP settings".into());
+    }
+    if smtp.domain.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
+        return err("Invalid SMTP greeting".into());
+    }
+    let sender = smtp.sender.parse()?;
+    let port: u16 = smtp.port.parse()?;
+    let mut tls = TlsParameters::builder(smtp.host.clone());
+    if !is_empty(smtp.ca) {
+        tls = tls.add_root_certificate(Certificate::from_pem(&fs::read(&smtp.ca)?)?);
+    }
+    let security = if port == 465 {
+        Tls::Wrapper(tls.build()?)
+    } else {
+        Tls::Required(tls.build()?)
+    };
+    let mut client = SmtpTransport::starttls_relay(&smtp.host)?
+        .port(port)
+        .tls(security)
+        .timeout(some(Duration::from_secs(10)));
+    if !is_empty(smtp.domain) {
+        client = client.hello_name(ClientId::Domain(smtp.domain));
+    }
+    if !is_empty(smtp.username) {
+        client = client.credentials(Credentials::new(smtp.username, smtp.password));
+    }
+    ok((client.build(), sender))
+}
+
+// Exercise the same verified TLS connection and SMTP authentication as
+// delivery, but issue only NOOP after login. Never return server reply text.
+pub fn verify(text settings) -> result<bool, text> {
+    let smtp: Smtp = serde_json::from_str(&settings).map_err(|_| "Invalid SMTP settings")?;
+    if is_empty(smtp.username) || is_empty(smtp.password) {
+        return err("SMTP credentials required".into());
+    }
+    let (client, _) = transport(smtp).map_err(|_| "Invalid SMTP settings")?;
+    match client.test_connection() {
+        ok(true) => ok(true),
+        err(error) if error.status().is_some_and(|code| code.to_string() == "535") => {
+            err("SMTP authentication rejected (535)".into())
+        }
+        _ => err("SMTP connection check failed".into()),
+    }
+}
+
+fn deliver(
+    &str settings,
+    &str to,
+    &str subject,
+    text body,
+) -> result<(), Box<dyn std::error::Error>> {
+    let (client, sender) = transport(serde_json::from_str(settings)?)?;
+    let message = Message::builder()
+        .from(sender)
+        .to(to.parse()?)
+        .subject(subject)
+        .body(body)?;
+    client.send(&message)?;
+    ok(())
+}
+
+pub fn send(
+    text settings,
+    text to,
+    text subject,
+    text body,
+) -> result<bool, text> {
+    deliver(&settings, &to, &subject, body)
+        .map(|_| true)
+        .map_err(|_| "Email delivery failed".into())
+}

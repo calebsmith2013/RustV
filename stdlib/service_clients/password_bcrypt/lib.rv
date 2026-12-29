@@ -1,0 +1,11 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Use the bcrypt crate's compatibility behavior for existing hashes.
+pub fn hash(text password, int cost) -> result<text, text> {
+    let cost = u32::try_from(cost).map_err(|_| "Invalid bcrypt cost")?;
+    bcrypt::hash(password, cost).map_err(|_| "Password hashing failed".into())
+}
+
+pub fn verify(text password, text digest) -> result<bool, text> {
+    bcrypt::verify(password, &digest).map_err(|_| "Invalid bcrypt digest".into())
+}

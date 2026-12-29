@@ -1,0 +1,64 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Local interop fixture for a disposable pair of example.test providers.
+// Read a redirect query on stdin and return the form fields and logout URL.
+use saml_rs::{
+    CertificatePem, Credentials, EntityId, IdentityProvider, InMemoryReplayCache, LogoutSubject,
+    MetadataTrustPolicy, NameId, PrivateKeyPem, SpDescriptor, SsoAssertion,
+};
+use std::{
+    collections::BTreeMap,
+    fs, io,
+    time::{Duration, SystemTime},
+};
+
+fn main() -> result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let cert = fs::read_to_string(ok_or(args.next(), "Missing test certificate")?)?;
+    let key = fs::read_to_string(ok_or(args.next(), "Missing test key")?)?;
+    let metadata = fs::read_to_string(ok_or(args.next(), "Missing SP metadata")?)?;
+    let user = ok_or(args.next(), "Missing username")?;
+    let query = io::read_to_string(io::stdin())?;
+    let idp = IdentityProvider::builder("https://idp.example.test/metadata")
+        .sso_redirect("https://idp.example.test/login")
+        .slo_redirect("https://idp.example.test/logout")
+        .credentials(Credentials::signing(
+            CertificatePem::new(cert),
+            PrivateKeyPem::new(key),
+        ))
+        .build()?;
+    let sp = SpDescriptor::from_metadata_xml(
+        EntityId::try_new("https://sp.example.test")?,
+        &metadata,
+        MetadataTrustPolicy::Unverified,
+    )?;
+    let peer = idp.service_provider(&sp);
+    let request = peer
+        .receive_login(Duration::from_secs(300))
+        .redirect(query, &mut InMemoryReplayCache::new())?;
+    let name = NameId::email_address(user);
+    let assertion = SsoAssertion::new(name.clone(), SystemTime::now());
+    let response = peer.respond_login(&request, assertion).post()?;
+    let form: map<_, _> = response
+        .post_form()?
+        .fields()
+        .iter()
+        .map(|field| (field.name(), field.value()))
+        .collect();
+    let subject = LogoutSubject::new(name)
+        .with_session_index(ok_or(response.session_index(), "No session index")?.clone());
+    let logout_url = if metadata.contains("SingleLogoutService") {
+        peer.logout(&subject)
+            .redirect()?
+            .outbound
+            .redirect_url()?
+            .to_string()
+    } else {
+        String::new()
+    };
+    println!(
+        "{}",
+        serde_json::json!({"form": form, "logout": logout_url})
+    );
+    ok(())
+}

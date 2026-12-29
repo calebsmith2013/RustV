@@ -1,0 +1,62 @@
+# Optional service clients
+
+These five host packages provide blocking calls for applications that use directory services, password hashes, JSON Web Tokens, SAML or SMTP. They return RustV results with short errors. Leave credentials, trust files and endpoint selection under the control of the host application. Treat configuration, signed messages, tokens and the returned profile data as sensitive.
+
+## Build the host SDK
+
+Use the [source build prerequisites](../../docs/toolchain.md) and the OpenSSL development files. Run these commands on the host that will compile the application. On macOS with Homebrew OpenSSL, add the output of `pkg-config --variable=libdir openssl` to `LIBRARY_PATH` before linking.
+
+```sh
+make sdk-service-clients
+make check-service-clients
+build/clients-sdk/rustv1 build --sdk-only path/to/application -o application
+```
+
+The first build needs Cargo registry access or an existing cache for this workspace's locked dependencies. It leaves the regular SDK and its offline dependency mirror intact. The separate host SDK lives in `build/clients-sdk`. Use the same Rust toolchain for SDK and application builds. Applications only need the imports they use. Build with `--sdk-only` to reject application Cargo imports. The prebuilt release kits do not include these clients.
+
+The packages are synchronous. Run network and expensive password operations on a worker where blocking would delay other tasks. The [client tests](../../tests/programs/service_clients/clients.rv) exercise every call. The [SAML test](../../tests/sdk/service_clients.py) uses throwaway certificates and local processes.
+
+## Password verification
+
+Import `use sdk password_bcrypt;`. Both functions take text, except the integer cost.
+
+- `hash(password, cost)` returns a bcrypt digest with a fresh salt.
+- `verify(password, digest)` returns a boolean. A malformed digest returns an error.
+
+Select a cost for your host. This interface follows the bcrypt crate's compatibility behavior. Enforce the 72-byte input limit for new passwords in the application and preserve the policy of existing digests when migrating them.
+
+## Signed JSON
+
+Import `use sdk jwt_hs256;`. Use a dedicated, high-entropy key with at least 32 bytes. All arguments and successful results are text.
+
+- `sign(claims, secret)` signs a JSON object containing an integer `exp` in Unix seconds.
+- `verify(token, secret)` returns the verified JSON claims. It fixes the algorithm to HS256, requires a future expiry, checks `nbf` when present and uses zero leeway. This interface is for tokens without a target audience. The library rejects audience claims when no audience is configured.
+
+Decode verified claims into the application's own record and enforce issuer, subject, replay and revocation policies before authorizing a request.
+
+## Directory authentication
+
+Import `use sdk directory_auth;`. Supply a server endpoint with a port. Use `ldaps://` for implicit TLS or `ldap://` for required StartTLS. Supply empty strings for both trust paths to use system trust. A PEM file in `ca` adds a trust root. A PEM file in `peer` instead pins a single LDAPS certificate on Unix and still checks the hostname and certificate validity.
+
+- `verify(url, ca, peer)` completes the TLS handshake and returns true. It sends no credentials.
+- `bind(url, principal, password, login, attribute, base, ca, peer)` returns empty text for rejected credentials or an ambiguous profile. Connection and protocol failures return errors. A successful bind returns a JSON object with `fullname` and `email`. With an empty base both fields are empty and there is no search. Otherwise the client performs an escaped, single-attribute lookup of the login under the base DN and reads `cn` and `mail` from one matching entry. Select the attribute and base in trusted configuration.
+
+## Mail submission
+
+Import `use sdk mail_smtp;`. The settings argument is a JSON object with text fields `host`, `port`, `domain` (greeting), `sender`, `username`, `password` and `ca` (optional PEM root path). Use an empty string for an unused field. Port 465 uses implicit TLS. All other ports require StartTLS.
+
+- `verify(settings)` verifies an authenticated connection without submitting mail. It requires a username and password.
+- `send(settings, to, subject, body)` submits one plain-text message. A relay with no authentication requires both credential fields to be empty.
+
+Both return true on success. The caller decides whether and when to retry a delivery.
+
+## SAML service provider
+
+Import `use sdk saml_sp;`. Use a trusted JSON configuration object with text fields `entity`, `acs`, `logout`, `idp_entity`, `idp_xml`, `cert`, `key` and `format`. Supply a trusted, pinned identity provider metadata descriptor in `idp_xml` and a NameID format URI in `format`. The client does no metadata discovery or metadata signature verification. Never source that descriptor from the requester. The certificate and private key must both be present for signed requests and logout. Empty strings for both allow unsigned login requests. Assertions must be signed and include an audience restriction.
+
+- `metadata(config)` returns service provider metadata XML.
+- `login(config, relay)` returns JSON with a redirect `location` and a serialized pending request `snapshot`. Store the snapshot on the server, bound to the initiating browser, with a short lifetime and a one-use relay value.
+- `finish(config, snapshot, fields)` consumes the saved request and the POST fields encoded as JSON pairs. Preserve duplicate fields for protocol validation.
+- `logout(config, query)` receives an identity provider logout request using its original redirect query string.
+
+The last two calls return JSON with `name`, `indexes`, `session_until`, `replay_keys`, `replay_until` and `location`. Times are Unix seconds. A zero session deadline indicates no provider deadline. Persist every replay key together atomically through the replay deadline and reject any duplicate before accepting a result. Apply your own session lifetime, respect any earlier provider deadline, and restrict logout to matching sessions. Send the returned logout redirect only after those checks.

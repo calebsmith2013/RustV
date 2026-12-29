@@ -1,0 +1,32 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Applications own their claims and authorization policies.
+use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
+use serde_json::Value;
+
+fn check(&Value object) -> result<(), text> {
+    let deadline = object.get("exp").and_then(Value::as_u64).ok_or("Missing JWT expiry")?;
+    if deadline <= jsonwebtoken::get_current_timestamp() {
+        return err("Expired token".into());
+    }
+    ok(())
+}
+
+pub fn sign(text claims, text secret) -> result<text, text> {
+    if len(secret) < 32 { return err("Invalid signing key".into()); }
+    let payload: Value = serde_json::from_str(&claims).map_err(|_| "Invalid JWT claims")?;
+    check(&payload)?;
+    let key = EncodingKey::from_secret(secret.as_bytes()).map_err(|_| "Invalid signing key")?;
+    encode(&Header::new(Algorithm::HS256), &payload, &key).map_err(|_| "JWT creation failed".into())
+}
+
+pub fn verify(text token, text secret) -> result<text, text> {
+    if len(secret) < 32 { return err("Invalid signing key".into()); }
+    let mut validation = Validation::new(Algorithm::HS256);
+    validation.leeway = 0;
+    validation.validate_nbf = true;
+    let key = DecodingKey::from_secret(secret.as_bytes()).map_err(|_| "Invalid signing key")?;
+    let data = decode::<Value>(&token, &key, &validation).map_err(|_| "Invalid token")?;
+    check(&data.claims)?;
+    ok(data.claims.to_string())
+}
