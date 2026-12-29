@@ -1982,6 +1982,93 @@ def exercise(app, work):
     assert not git(checkout, "status", "--porcelain")
     git(checkout, "fsck", "--strict")
 
+    # Let a real receive-pack validate the commands and object graph.
+    # A report lost after publication must never cause a second POST.
+    if sys.platform.startswith("linux"):
+        sink = work / "receive.git"
+        git(work, "init", "-q", "--bare", "-b", "main", str(sink))
+        requests = []
+        responses = []
+        behavior = "ok"
+
+        class ReceivePack(BaseHTTPRequestHandler):
+            def receive(self, advert):
+                requests.append((self.command, self.path, self.headers.get("Authorization")))
+                command = ["git", "receive-pack", "--stateless-rpc"]
+                body = b""
+                if advert:
+                    command.append("--advertise-refs")
+                else:
+                    body = self.rfile.read(int(self.headers["Content-Length"]))
+                    if self.headers["Content-Type"] != "application/x-git-receive-pack-request":
+                        self.send_error(400)
+                        return
+                answer = subprocess.check_output([*command, "."], input=body, env=env,
+                                                 cwd=sink, timeout=30, stderr=subprocess.PIPE)
+                if advert:
+                    if behavior == "moved":
+                        git(remote, "branch", "late")
+                    answer = b"001f# service=git-receive-pack\n0000" + answer
+                else:
+                    responses.append(answer)
+                    if behavior == "lost":
+                        answer = answer[:-4]
+                self.send_response(200)
+                media = "advertisement" if advert else "result"
+                self.send_header("Content-Type", "application/x-git-receive-pack-" + media)
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+
+            def do_GET(self):
+                self.receive(True)
+
+            def do_POST(self):
+                self.receive(False)
+
+            def log_message(self, *_):
+                pass
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), ReceivePack) as server:
+            target = f"http://127.0.0.1:{server.server_port}/copy.git"
+            thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+            thread.start()
+            try:
+                def mirror(expected, action="ok", success=True):
+                    nonlocal behavior
+                    requests.clear()
+                    responses.clear()
+                    behavior = action
+                    result = subprocess.run([app, "mirror", target], cwd=remote, env=env,
+                                            text=True, capture_output=True, timeout=45)
+                    assert (result.returncode == 0) == success, result.stderr
+                    assert requests == [("GET", "/copy.git/info/refs?service=git-receive-pack", None)] + (
+                        [("POST", "/copy.git/git-receive-pack", None)] if expected else []), requests
+                    if success or action == "lost":
+                        query = ("for-each-ref", "--format=%(refname) %(objectname)")
+                        assert git(sink, *query) == git(remote, *query)
+                        git(sink, "fsck", "--strict")
+
+                mirror(True)
+                mirror(False)
+                git(sink, "branch", "obsolete")
+                mirror(True)
+                git(remote, "tag", "-d", "v1")
+                git(remote, "branch", "feature")
+                commit(remote, "next-tip")
+                mirror(True)
+                mirror(False, "moved", False)
+                mirror(True, "lost", False)
+                mirror(False)
+                git(sink, "config", "receive.denyDeletes", "true")
+                git(remote, "branch", "-D", "late")
+                mirror(True, "ok", False)
+                assert b"ng refs/heads/late" in responses[0]
+                assert git(sink, "branch", "--list", "late")
+            finally:
+                server.shutdown()
+                thread.join()
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))

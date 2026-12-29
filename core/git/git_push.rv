@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Stateless receive-pack for a designated HTTP backup. Discover all
+// advertised names before assembling a single compare-and-swap request.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+struct _PushRefs(list<(bytes,_LiveRef)> refs, bool remove, bool atomic);
+struct _PushRequest(list<text> names, bytes header, list<bytes> tips);
+
+// Ask for the original status report without side bands. A different
+// object format or a redirected reference requires a different protocol.
+fn _push_features(bytes data) -> option<(bool,bool)> {
+    let ok(caps) = encoding.text(data) else { return none(); };
+    if utf8.has_control(caps) { return none(); }
+    let mut reports = false;
+    let mut remove = false;
+    let mut atomic = false;
+    for value in utf8.iter_split(caps," ") {
+        if value=="report-status" { reports=true; }
+        if value=="delete-refs" { remove=true; }
+        if value=="atomic" { atomic=true; }
+        if utf8.starts_with(value,"object-format=") && value!="object-format=sha1" { return none(); }
+        if utf8.starts_with(value,"symref=") && !utf8.starts_with(value,"symref=HEAD:") { return none(); }
+    }
+    if !reports { return none(); }
+    some((remove,atomic))
+}
+
+// An empty backup advertises a zero ID with the capability marker.
+// Never turn HEAD, the marker or a peeled tag target into a deletion.
+fn _push_discovery(bytes data) -> option<_PushRefs> {
+    if buf.len(data)>8388608 { return none(); }
+    let (header,label) = _smart_packet(data,0)?;
+    if label!=b"# service=git-receive-pack\n" && label!=b"# service=git-receive-pack" { return none(); }
+    let (start,end) = _smart_packet(data,header)?;
+    if end!=b"" { return none(); }
+    let mut at = start;
+    let mut features = none::<(bool,bool)>();
+    let mut empty = false;
+    let mut names = set<text>();
+    let mut refs = list<(bytes,_LiveRef)>();
+    let mut previous = "";
+    while true {
+        let (after,packet) = _smart_packet(data,at)?;
+        at=after;
+        if packet==b"" { break; }
+        if empty { return none(); }
+        let line = option_unwrap_or(buf.strip_suffix(packet,b"\n"),packet);
+        if buf.len(line)<42 || byte_at(line,40)!=32 { return none(); }
+        let ok(hex) = encoding.text(line[..40]) else { return none(); };
+        let ok(id) = _ref_oid(hex) else { return none(); };
+        let mut value = line[41..];
+        if is_none(features) {
+            let zero = buf.find_byte(value,0,0)?;
+            features=some(_push_features(value[zero+1..])?);
+            value=value[..zero];
+            if value==b"capabilities^{}" && is_none(buf.find_not(id,0,0)) {
+                empty=true;
+                continue;
+            }
+        }
+        if is_none(buf.find_not(id,0,0)) { return none(); }
+        let ok(name) = encoding.text(value) else { return none(); };
+        if let some(tag) = utf8.strip_suffix(name,"^{}") {
+            if tag!=previous || !utf8.starts_with(tag,"refs/tags/") { return none(); }
+            previous="";
+            continue;
+        }
+        if !set_insert(names,name) || set_len(names)>65536 { return none(); }
+        previous=name;
+        if name=="HEAD" { continue; }
+        if !_mirror_ref(name) || !_ref_name(name) { return none(); }
+        push(refs,(value,_LiveRef::Direct(id)));
+    }
+    if at!=buf.len(data) { return none(); }
+    let (remove,atomic) = features?;
+    some(_PushRefs(refs,remove,atomic))
+}
+
+// Include the exact advertised ID, including forty zeroes for a new
+// name. Commands are bounded by the same limits as a local mirror.
+fn _push_plan(list<(text,bytes)> local, _PushRefs remote) -> option<_PushRequest> {
+    let (plan,tips) = _mirror_plan(local,remote.refs,|_| some(false))?;
+    if !remote.remove && list_len(plan.stale)>0 { return none(); }
+    let zero = encoding.bytes(utf8.repeat("\0",20));
+    let mut commands = list<(bytes,bytes,text)>();
+    for change in plan.changes {
+        if change.target==zero { return none(); }
+        push(commands,(option_unwrap_or(change.prior,zero),change.target,change.key));
+    }
+    for item in plan.stale { push(commands,(item.prior,zero,item.key)); }
+    let mut rows = list<bytes>();
+    let mut names = list<text>();
+    for (old,target,name) in commands {
+        let mut line = text_join([encoding.hex(old)," ",encoding.hex(target)," ",name],"");
+        if list_len(rows)==0 {
+            line+="\0report-status";
+            if remote.atomic { line+=" atomic"; }
+        }
+        let ok(size) = encoding.uint_be(utf8.byte_len(line)+5,2) else { return none(); };
+        push(rows,encoding.bytes(encoding.hex(size)+line+"\n"));
+        push(names,name);
+    }
+    push(rows,b"0000");
+    some(_PushRequest(names,buf.join(rows,b""),tips))
+}
+
+// Send one complete pack for creations or replacements. A request
+// consisting entirely of deletions ends at the command flush.
+fn _push_body(_PushRequest request, fn(list<bytes>) -> option<bytes> pack) -> option<bytes> {
+    if list_len(request.names)==0 { return some(b""); }
+    if list_len(request.tips)==0 { return some(request.header); }
+    some(buf.concat(request.header,pack(request.tips)?))
+}
+
+// After a POST even a truncated reply may represent a completed write.
+// Require exactly one positive result per command and never replay it.
+fn _push_report(bytes data, list<text> names) -> result<unit> {
+    let issue = "incomplete Git backup report";
+    if list_len(names)==0 || list_len(names)>128 || buf.len(data)>8388608 { return err(issue); }
+    let (start,status) = option_ok_or(_smart_packet(data,0),issue)?;
+    if status!=b"unpack ok\n" && status!=b"unpack ok" { return err("Git backup unpack failed"); }
+    let mut remaining = set<text>();
+    for key in names { if !set_insert(remaining,key) { return err(issue); } }
+    let mut at = start;
+    while true {
+        let (next,line) = option_ok_or(_smart_packet(data,at),issue)?;
+        at=next;
+        if line==b"" { break; }
+        let row = option_unwrap_or(buf.strip_suffix(line,b"\n"),line);
+        if buf.starts_with(row,b"ng ") { return err("Git backup rejected a reference update"); }
+        if !buf.starts_with(row,b"ok ") { return err(issue); }
+        let ok(key) = encoding.text(row[3..]) else { return err(issue); };
+        if !set_remove(remaining,key) { return err(issue); }
+    }
+    if at!=buf.len(data) || set_len(remaining)!=0 { return err(issue); }
+    ok(())
+}

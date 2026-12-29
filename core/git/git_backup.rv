@@ -6,7 +6,7 @@ use std text as utf8;
 
 // Preserve the one-off destination. Defer settings that can rewrite
 // a push, hide refs or require logging in an otherwise bare repository.
-fn _mirror_settings(path file, bool backup, fn(path) -> result<option<bytes>> read) -> bool {
+fn _mirror_settings(path file, bool backup, bool network, fn(path) -> result<option<bytes>> read) -> bool {
     let mut direct = true;
     let mut bare = false;
     let parsed = _config_each(file,read,|_,_,_| err("backup include"),|_,_| false,|key,value| {
@@ -14,6 +14,8 @@ fn _mirror_settings(path file, bool backup, fn(path) -> result<option<bytes>> re
                        b"transfer.",b"receive.",b"uploadpack.",b"push."] {
             if buf.starts_with(key,prefix) { direct=false; }
         }
+        if network && (buf.starts_with(key,b"http.") || buf.starts_with(key,b"https.") ||
+           buf.starts_with(key,b"credential.")) { direct=false; }
         if backup {
             if key==b"core.bare" { bare=_config_boolean(value)==some(true); }
             if key==b"core.logallrefupdates" && _config_boolean(value)!=some(false) { direct=false; }

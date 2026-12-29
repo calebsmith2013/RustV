@@ -1913,6 +1913,16 @@ fn test_git_pinned_transfers() -> result<unit> {
 }
 
 fn git_absent_repository(http.Request request) -> result<http.Reply> {
+    let discover = request.method=="GET" && request.path=="/backup/info/refs" &&
+        request.query=="service=git-receive-pack";
+    let backup = request.method=="POST" && request.path=="/backup/git-receive-pack";
+    if discover || backup {
+        let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing repository"); };
+        let some(parent) = fs.parent(root) else { return err("missing parent"); };
+        let name = if discover { "push-refs" } else { "push-response" };
+        let media = if discover { "advertisement" } else { "result" };
+        return http.reply(200,"application/x-git-receive-pack-"+media,fs.read_bounded(fs.join(parent,name),4096)?);
+    }
     let advert = request.method=="GET" && request.path=="/smart/info/refs" &&
         request.query=="service=git-upload-pack";
     let upload = request.method=="POST" && request.path=="/smart/git-upload-pack";
@@ -2024,6 +2034,7 @@ fn test_git_local_transport() -> result<unit> {
         let cfg = text_join(text_split(contents,remote),url);
         fs.replace_text(fs.join(pending,".git/config"),cfg)?;
         let checkout = git.open(pending)?;
+        git.mirror(checkout,"http://"+address+"/backup")?;
         let step = git.fetch_update_public(checkout,url)?;
         test.equal(step.status,"behind");
         test.equal(git.head_commit(pending),old);
@@ -8204,12 +8215,12 @@ fn test_git_mirror_plan() -> result<unit> {
     trials(|n| {
         let file = path("config");
         let bare = b"[core]\nbare = true\n";
-        test.expect(_mirror_settings(file,true,|_| ok(some(bare))),"bare destination");
-        test.expect(_mirror_settings(file,false,|_| ok(none())),"ordinary source");
-        test.expect(!_mirror_settings(file,true,|_| ok(none())),"unspecified storage");
+        test.expect(_mirror_settings(file,true,false,|_| ok(some(bare))),"bare destination");
+        test.expect(_mirror_settings(file,false,false,|_| ok(none())),"ordinary source");
+        test.expect(!_mirror_settings(file,true,false,|_| ok(none())),"unspecified storage");
         for flag in [b"logAllRefUpdates=true",b"[receive]\nhideRefs=private",b"[url \"x\"]\npushInsteadOf=/"] {
             let data = bytes.concat(bare,flag);
-            test.expect(!_mirror_settings(file,true,|_| ok(some(data))),"nonstandard mirror");
+            test.expect(!_mirror_settings(file,true,false,|_| ok(some(data))),"nonstandard mirror");
         }
         test.equal(_mirror_address("file:///repo%20x"),some(b"/repo x"));
         test.equal(_mirror_address("/repo x"),some(b"/repo x"));
@@ -8667,6 +8678,76 @@ fn test_git_challenge() -> result<unit> {
             test.equal(_smart_authorize(base+"/other",request,[realm],"sam",name,|_| true),none());
             test.equal(_smart_authorize("http://example.test",request,[realm],"sam",name,|_| true),none());
             test.equal(_smart_authorize(base,request,[realm],"sam","",|_| true),none());
+        }
+        ok(())
+    })
+}
+
+fn test_git_push() -> result<unit> {
+    trials(|n| {
+        let pkt = |line| {
+            let body = encoding.bytes(line);
+            let ok(size) = encoding.uint_be(bytes.len(body)+4,2) else { return b""; };
+            bytes.concat(encoding.bytes(encoding.hex(size)),body)
+        };
+        let some((discover,post)) = _smart_service("https://example.test/git/",true)
+            else { return err("push routes"); };
+        test.equal(discover.url,"https://example.test/git/info/refs?service=git-receive-pack");
+        test.equal(post.url,"https://example.test/git/git-receive-pack");
+        test.equal(post.content,"application/x-git-receive-pack-request");
+        let old = text.repeat("ae",20);
+        let current = text.repeat("cd",20);
+        let zero = text.repeat("0",40);
+        let branch = "refs/heads/branch-"+int_text(n);
+        let tag = "refs/tags/v1";
+        let service = b"001f# service=git-receive-pack\n0000";
+        let caps = "report-status report-status-v2 delete-refs atomic object-format=sha1";
+        test.equal(_push_features(encoding.bytes(caps)),some((true,true)));
+        test.equal(_push_features(b"report-status"),some((false,false)));
+        for field in ["report-status-v2","report-status object-format=sha256","report-status\n",
+                      "report-status symref=refs/heads/main:refs/heads/dev"] {
+            test.equal(_push_features(encoding.bytes(field)),none());
+        }
+        let marker = pkt(zero+" capabilities^{}\0"+caps+"\n");
+        let first = pkt(old+" "+branch+"\0"+caps+"\n");
+        let release = pkt(old+" "+tag+"\n");
+        let peel = pkt(current+" "+tag+"^{}\n");
+        let data = bytes.join([service,first,release,peel,b"0000"],b"");
+        let some(remote) = _push_discovery(data) else { return err("push advertisement"); };
+        let some(empty) = _push_discovery(bytes.join([service,marker,b"0000"],b""))
+            else { return err("empty backup"); };
+        let local = [(branch,encoding.unhex(current)?)];
+        let some(create) = _push_plan(local,empty) else { return err("new branch"); };
+        let command = pkt(zero+" "+current+" "+branch+"\0report-status atomic\n");
+        test.equal(create.names,[branch]);
+        test.equal(_push_body(create,|_| some(b"PACK")),some(bytes.concat(command,b"0000PACK")));
+        test.equal(_push_body(create,|_| none()),none());
+        let some(update) = _push_plan(local,remote) else { return err("replace and remove"); };
+        let change = pkt(old+" "+current+" "+branch+"\0report-status atomic\n");
+        let remove = pkt(old+" "+zero+" "+tag+"\n");
+        test.equal(update.header,bytes.join([change,remove,b"0000"],b""));
+        test.equal(update.tips,[encoding.unhex(current)?]);
+        let some(clean) = _push_plan([],empty) else { return err("clean"); };
+        test.equal(_push_body(clean,|_| none()),some(b""));
+        let some(drop) = _push_plan([],remote) else { return err("deletions"); };
+        test.equal(_push_body(drop,|_| none()),some(drop.header));
+        test.expect(is_none(_push_plan([],_PushRefs(remote.refs,false,false))),"missing delete-refs");
+        test.expect(is_none(_push_plan([(branch,encoding.unhex(zero)?)],empty)),"zero ID");
+        for wrong in [[marker,first],[first,first],[first,peel],[first,pkt(zero+" "+tag)],
+                      [first,pkt(old+" refs/bad..name")],[release,peel],[first,b"xxxx"]] {
+            test.expect(is_none(_push_discovery(bytes.join([service,wrong[0],wrong[1],b"0000"],b""))),"bad push refs");
+        }
+        test.expect(is_none(_push_discovery(data[..n%bytes.len(data)])),"short push advertisement");
+        let unpack = pkt("unpack ok\n");
+        let confirmed = pkt("ok "+branch+"\n");
+        let gone = pkt("ok "+tag);
+        let names = [tag,branch];
+        let good = bytes.join([unpack,confirmed,gone,b"0000"],b"");
+        _push_report(good,names)?;
+        for bad in [b"",pkt("unpack bad"),bytes.concat(good,b"x"),good[..n%bytes.len(good)],
+                    bytes.join([unpack,confirmed,b"0000"],b""),bytes.join([unpack,gone,gone,b"0000"],b""),
+                    bytes.join([unpack,confirmed,pkt("ng "+tag+" refused\n"),b"0000"],b"")] {
+            test.expect(is_err(_push_report(bad,names)),"unconfirmed backup");
         }
         ok(())
     })

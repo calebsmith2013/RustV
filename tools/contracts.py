@@ -1203,6 +1203,11 @@ def git_fixture(root):
     remote += packet(tip + b" HEAD\0side-band-64k ofs-delta no-progress object-format=sha1 symref=HEAD:refs/heads/main agent=rustv\n")
     remote += packet(tip + b" refs/heads/main\n") + b"0000"
     (root.parent / "smart-refs").write_bytes(remote)
+    backup = b"001f# service=git-receive-pack\n0000"
+    backup += packet(b"0" * 40 + b" capabilities^{}\0report-status delete-refs atomic object-format=sha1 agent=rustv\n")
+    (root.parent / "push-refs").write_bytes(backup + b"0000")
+    report = packet(b"unpack ok\n") + packet(b"ok refs/heads/main\n") + b"0000"
+    (root.parent / "push-response").write_bytes(report)
     (root.parent / "smart-response").write_bytes(b"0008NAK\n" + packet(b"\x01" + image) + b"0000")
 
     # Keep the extra objects out of the abbreviation and empty-index

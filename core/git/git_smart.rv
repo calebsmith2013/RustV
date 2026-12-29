@@ -176,9 +176,15 @@ fn _smart_ack(bytes data, set<bytes> common) -> option<bytes> {
 
 // Form the only two requests needed for a stateless full clone.
 // The caller has checked the origin with both URL readers.
-struct _SmartRequest(text method, text url, text accept, int limit);
+struct _SmartRequest(text method, text url, text accept, text content, int limit);
 
 fn _smart_requests(text address) -> option<(_SmartRequest,_SmartRequest)> {
+    _smart_service(address,false)
+}
+
+// Only the designated mirror transport uses receive-pack. Derive the
+// service parameter, route and both media types from that one choice.
+fn _smart_service(text address, bool backup) -> option<(_SmartRequest,_SmartRequest)> {
     if utf8.byte_len(address)>8192 || utf8.has_control(address) ||
        utf8.contains_any(address,[32,34,35,37,63,64,92]) { return none(); }
     let ok(parts) = utf8.split_once(address,"://") else { return none(); };
@@ -188,9 +194,12 @@ fn _smart_requests(text address) -> option<(_SmartRequest,_SmartRequest)> {
     for field in utf8.iter_split(parts[1],"/") {
         if field=="." || field==".." { return none(); }
     }
-    let discover = _SmartRequest("GET",base+"/info/refs?service=git-upload-pack",
-        "application/x-git-upload-pack-advertisement",8388608);
-    let fetch = _SmartRequest("POST",base+"/git-upload-pack","application/x-git-upload-pack-result",50331648);
+    let service = if backup { "git-receive-pack" } else { "git-upload-pack" };
+    let media = "application/x-"+service;
+    let discover = _SmartRequest("GET",base+"/info/refs?service="+service,
+        media+"-advertisement","",8388608);
+    let fetch = _SmartRequest("POST",base+"/"+service,media+"-result",media+"-request",
+        if backup { 8388608 } else { 50331648 });
     some((discover,fetch))
 }
 

@@ -673,10 +673,16 @@ pub fn rv_commit(Repository repo) -> TaskFuture<result<text, text>> {
 
 /// Mirror all refs, including removals, to an explicitly selected backup.
 pub fn rv_mirror(Repository repo, text destination) -> TaskFuture<result<(), text>> {
-    Box::pin(worker(move || {
-        let repo = repository_lock(&repo)?;
-        mirror_refs(&repo, &destination).map_err(|e| e.to_string())
-    }))
+    Box::pin(async move {
+        #[cfg(target_os = "linux")]
+        if public_http(&destination) && await_rust(driver::smart_mirror(repo.clone(), destination.clone()))? {
+            return ok(());
+        }
+        await_rust(worker(move || {
+            let repo = repository_lock(&repo)?;
+            mirror_refs(&repo, &destination).map_err(|e| e.to_string())
+        }))
+    })
 }
 
 // Push local refs and remove obsolete refs at the backup destination.

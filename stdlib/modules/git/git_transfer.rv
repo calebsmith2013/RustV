@@ -336,6 +336,43 @@ fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url
     some(CloneTree { refs, plan, source })
 }
 
+// A missing plan may select the original transport only before any
+// command is sent. An uncertain response after POST is a hard error.
+#[cfg(target_os = "linux")]
+pub(super) async fn smart_mirror(super::Repository handle, text address) -> result<bool, text> {
+    use super::repository_lock;
+    use rustv_std::worker;
+    let some((first, next)) = rustv::rv__smart_service(address.clone(), true) else { return ok(false); };
+    let before = await_rust(worker({
+        let handle = handle.clone();
+        move || -> result<_, text> { ok(repository_lock(&handle)?.mirror_source()) }
+    }))?;
+    let some(local) = before else { return ok(false); };
+    let client = await_rust(crate::http::rv_client(1, 30000))?;
+    let auth = TransportAuth::Anonymous;
+    let some(data) = await_rust(smart_exchange(client.clone(), first, none(), &address, &auth))?
+        else { return ok(false); };
+    let plan = await_rust(worker(move || -> result<_, text> {
+        let repo = repository_lock(&handle)?;
+        let validate = || -> result<(), text> {
+            if repo.mirror_source().as_ref() != some(&local) {
+                return err("Git mirror source changed during transfer".into());
+            }
+            ok(())
+        };
+        validate()?;
+        let plan = repo.push_body(&local, data);
+        validate()?;
+        ok(plan)
+    }))?;
+    let some((names, body)) = plan else { return ok(false); };
+    if names.as_slice().is_empty() { return ok(true); }
+    let result = await_rust(smart_exchange(client, next, some(body), &address, &auth))?
+        .ok_or("incomplete Git backup report")?;
+    rustv::rv__push_report(result, names)?;
+    ok(true)
+}
+
 // Use the SDK's asynchronous HTTP client. File I/O and pack decoding
 // run on workers, so no network wait occupies a blocking worker slot.
 #[cfg(target_os = "linux")]
@@ -347,8 +384,7 @@ async fn smart_exchange(crate::http::Client client, rustv::rv__SmartRequest requ
     call = await_rust(http::rv_set_header(call, "accept".into(), request.p_accept.clone()))?;
     if let some(data) = body {
         call = await_rust(http::rv_bytes_body(call, data));
-        call = await_rust(http::rv_set_header(call, "content-type".into(),
-            "application/x-git-upload-pack-request".into()))?;
+        call = await_rust(http::rv_set_header(call, "content-type".into(), request.p_content.clone()))?;
     }
     // rv_open sends one request. Discard the challenge stream before
     // borrowing the client's only slot again. Never follow a redirect
@@ -653,6 +689,46 @@ impl Repository {
         some(rustv::RvList::new(self.references().ok()?.into_iter().map(|item| (item.key, item.value)).collect()))
     }
 
+    // Read a complete, ordered snapshot before contacting the target.
+    fn mirror_rows(&self) -> option<Vec<(text, Arc<[u8]>)>> {
+        let mut rows = Vec::new();
+        for reference in self.references().ok()? {
+            let name = reference.name().ok()?.to_owned();
+            let target = reference.target().or_else(|| self.resolve(&reference).ok()?.target())?;
+            push(rows, (name, Arc::from(target.as_bytes())));
+        }
+        rows.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        some(rows)
+    }
+
+    // Recheck transport policy and the local reference snapshot each
+    // time the repository mutex is reacquired.
+    fn mirror_source(&self) -> option<Vec<(text, Arc<[u8]>)>> {
+        self.original.as_ref()?;
+        if self.raw.get().is_some() || !Path::new("/proc/self/fd").is_dir() { return none(); }
+        self.check_identity().ok()?;
+        let (_, files, _, _) = config_locations(false).ok()?;
+        rustv::rv__clone_settings(files, true, config_bytes)?;
+        if !rustv::rv__mirror_settings(self.path().join("config"), false, true, config_bytes) { return none(); }
+        self.mirror_rows()
+    }
+
+    // Send complete objects reachable from the requested local tips.
+    // An advertisement alone cannot prove which children exist remotely.
+    fn push_body(&self, &[(text, Arc<[u8]>)] local, Arc<[u8]> data)
+            -> option<(rustv::RvList<text>, Arc<[u8]>)> {
+        let refs = rustv::rv__push_discovery(data)?;
+        let plan = rustv::rv__push_plan(rustv::RvList::new(local.to_vec()), refs)?;
+        let names = plan.p_names.clone();
+        let body = rustv::rv__push_body(plan, |tips| {
+            let user = repository_user().ok()?;
+            let objects = self.path().join("objects");
+            rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
+            some(transfer_pack(&self.odb(), none(), tips)?.p_pack)
+        })?;
+        some((names, body))
+    }
+
     // Resolve symbolic source aliases into direct backup targets, as
     // the ordinary push refspec does. Do not persist a backup remote.
     pub(super) fn mirror_local(&self, &str address) -> option<result<(), Error>> {
@@ -664,19 +740,14 @@ impl Repository {
         let valid = || {
             let (_, files, _, _) = config_locations(false).ok()?;
             rustv::rv__clone_defaults(files, config_bytes)?;
-            if !rustv::rv__mirror_settings(self.path().join("config"), false, config_bytes)
-                || !rustv::rv__mirror_settings(backup.path().join("config"), true, config_bytes)
+            if !rustv::rv__mirror_settings(self.path().join("config"), false, false, config_bytes)
+                || !rustv::rv__mirror_settings(backup.path().join("config"), true, false, config_bytes)
                 || !backup.path().join("logs").symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
             { return none(); }
             some(())
         };
         valid()?;
-        let mut rows = Vec::new();
-        for reference in self.references().ok()? {
-            let name = reference.name().ok()?.to_owned();
-            let target = reference.target().or_else(|| self.resolve(&reference).ok()?.target())?;
-            push(rows, (name, Arc::from(target.as_bytes())));
-        }
+        let rows = self.mirror_rows()?;
         let from = self.odb();
         let into = backup.odb();
         let (plan, tips) = rustv::rv__mirror_plan(rustv::RvList::new(rows), backup.transfer_refs()?, |id| {
