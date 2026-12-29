@@ -293,21 +293,15 @@ impl Parser {
         format!("{{ {setup}RvFunction(std::sync::Arc::new(move |{args}| -> {future} {{ {each}Box::pin(async move {body}) }})) }}")
     }
 
+    #[cfg(not(rv_scanner))]
     pub(super) fn direct_reference(&self, target: String, suffix: &str, arity: usize) -> String {
         let callbacks = self.declarations.reference_slots(&target);
-        #[cfg(rv_scanner)]
-        {
-            syntax::rv_direct_function(target + suffix, arity as u64, syntax::reference_slots(&callbacks), self.synchronous)
+        // The normal arity diagnostic owns malformed calls.
+        if callbacks.is_empty() || callbacks.iter().any(|s| s.position >= arity) {
+            return target + suffix;
         }
-        #[cfg(not(rv_scanner))]
-        {
-            // The normal arity diagnostic owns malformed calls.
-            if callbacks.is_empty() || callbacks.iter().any(|s| s.position >= arity) {
-                return target + suffix;
-            }
-            let (params, args, _) = reference_arguments(arity, &callbacks, self.synchronous, false);
-            format!("|{}| {target}{suffix}({})", params.join(","), args.join(","))
-        }
+        let (params, args, _) = reference_arguments(arity, &callbacks, self.synchronous, false);
+        format!("|{}| {target}{suffix}({})", params.join(","), args.join(","))
     }
 
     pub(super) fn stored_reference(

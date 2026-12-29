@@ -351,3 +351,38 @@ fn callback_definition(text signature, text entry, text output, text body, text 
     let code = function_definition(signature,inner,output,body,send);
     ok((some(export),text_join([outer,"\n#[doc(hidden)] ",code],"")))
 }
+
+// Only an inline slot may consume a closure here. Leave a named
+// operand untouched for the ordinary name and path readers.
+fn callback_literal(text token, bool inline) -> result<bool> {
+    if token!="|" && token!="||" { return ok(false); }
+    if !inline { return err("this call requires a named callback"); }
+    ok(true)
+}
+
+// Local parameters take precedence over declarations. Validate the
+// slot before deciding whether the receiver can reuse an existing loan.
+fn callback_binding(text name, bool frozen, option<(int,bool)> parameter,
+                    int arity, bool writable, bool synchronous, bool forward,
+                    bool action, bool references, fn() -> bool movable)
+                    -> result<option<(text,bool)>> {
+    if frozen { return err(callback_issue(CallbackInput::Frozen,arity,writable,|| name)); }
+    let some((count,stateful)) = parameter else { return ok(none()); };
+    let issue = callback_issue(CallbackInput::Parameter(count,stateful),arity,writable,|| name);
+    if issue!="" { return err(issue); }
+    let (code,share) = callback_pass(name,arity,stateful,synchronous,forward,
+                                     action || references,|| movable());
+    ok(some((code,share && !references)))
+}
+
+// A tracing helper captures its source location once. Only ordinary
+// references need the explicit type suffix and nested callback slots.
+fn callback_reference(text target, option<list<text>> types, int arity,
+                      list<(int,int,bool)> slots, bool synchronous, mut fn() -> int site) -> text {
+    if error_target(target) { return error_reference(site(),arity,synchronous); }
+    let suffix = match types {
+        some(args) { "::<"+text_join(args,",")+">" }
+        none() { "" }
+    };
+    direct_function(target+suffix,arity,slots,synchronous)
+}

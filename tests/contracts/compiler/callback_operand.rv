@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_callback_operand() -> result<unit> {
+    trials(|n| {
+        let name = "op"+int_text(n);
+        for token in ["|","||"] {
+            test.equal(callback_literal(token,true),ok(true));
+            test.equal(callback_literal(token,false),err("this call requires a named callback"));
+        }
+        test.equal(callback_literal(name,false),ok(false));
+        test.equal(callback_binding(name,false,none(),1,false,true,false,false,false,|| false),ok(none()));
+        test.equal(callback_binding(name,true,none(),1,true,false,false,false,false,|| false),
+            err("cannot use mutable callback "+name+" inside a read-only callback"));
+        test.equal(callback_binding(name,false,some((1,true)),1,false,false,false,false,false,|| false),
+            err("mutable callback "+name+" requires a mut fn parameter"));
+        let arity = n%4;
+        for synchronous in [true,false] {
+            for references in [false,true] {
+                for action in [true,false] {
+                    for stateful in [false,true] {
+                        for movable in [false,true] {
+                            let (expected,share) = callback_pass(name,arity,stateful,synchronous,true,
+                                action || references,|| movable);
+                            let value = callback_binding(name,false,some((arity,stateful)),arity,true,
+                                synchronous,true,action,references,|| movable)?;
+                            test.equal(value,some((expected,share && !references)));
+                        }
+                    }
+                }
+            }
+            let mut calls = 0;
+            let plain = callback_reference(name,none(),arity,[],synchronous,|| { calls+=1; n });
+            test.equal(plain,name);
+            let nested = callback_reference(name,some(["A","B"]),2,[(1,arity,true)],synchronous,
+                                            || { calls+=1; n });
+            test.equal(nested,direct_function(name+"::<A,B>",2,[(1,arity,true)],synchronous));
+            test.equal(calls,0);
+            let traced = callback_reference("rustv_modules::error::rv_trace",none(),1,[],synchronous,
+                                            || { calls+=1; n });
+            test.equal(traced,error_reference(n,1,synchronous));
+            test.equal(calls,1);
+        }
+        ok(())
+    })
+}

@@ -2058,6 +2058,52 @@ impl Parser {
 
     // Each slot specifies whether the callee may advance captured state.
     // Reborrow a stateful parameter for one call so the owner can reuse it.
+    #[cfg(rv_scanner)]
+    fn callback_argument(
+        &mut self, scope: &Scope, arity: usize, inline: bool, writable: bool, forward: bool,
+    ) -> Result<String> {
+        let token = self.words.as_slice().first().cloned().unwrap_or_default();
+        if syntax::rv_callback_literal(token, inline)? {
+            return self.closure(scope, ClosureMode::Borrowed { arity, writable });
+        }
+        let pos = self.words.pos;
+        let name = self.name()?;
+        let binding = scope.bindings.get(&name);
+        let parameter = match binding {
+            Some(Binding::Callback { arity, writable }) => {
+                scope.record(&name, pos);
+                Some((*arity as u64, *writable))
+            }
+            _ => None,
+        };
+        if let Some((code, share)) = syntax::rv_callback_binding(
+            name.clone(), matches!(binding, Some(Binding::FrozenCallback)), parameter,
+            arity as u64, writable, self.synchronous, forward, scope.action, scope.callback_refs,
+            || self.move_callback(scope, pos, &name),
+        )? {
+            if share { self.shared_callbacks.insert(name); }
+            return Ok(code);
+        }
+        let target = self.qualified(name)?;
+        self.runtime_use(&target)?;
+        let (types, slots) = if self.has_type_arguments() {
+            self.path_separator()?;
+            self.expect("<")?;
+            let (types, slots) = self.call_instantiation(&target)?;
+            self.check_function_types(pos, &target, types.len())?;
+            (Some(syntax::RvList::new(types)), slots)
+        } else {
+            (None, Vec::new())
+        };
+        self.declarations.typing.function_reference(&target, pos, self.words.pos, &slots);
+        self.declarations.callback(pos, &target, arity);
+        let layout = syntax::reference_slots(&self.declarations.reference_slots(&target));
+        Ok(syntax::rv_callback_reference(
+            target, types, arity as u64, layout, self.synchronous, || self.error_site(pos),
+        ))
+    }
+
+    #[cfg(not(rv_scanner))]
     fn callback_argument(
         &mut self, scope: &Scope, arity: usize, inline: bool, writable: bool, forward: bool,
     ) -> Result<String> {
@@ -2065,72 +2111,47 @@ impl Parser {
             let pos = self.words.pos;
             let name = self.name()?;
             if matches!(scope.bindings.get(&name), Some(Binding::FrozenCallback)) {
-                #[cfg(rv_scanner)]
-                return Err(syntax::rv_callback_issue(
-                    syntax::rv_CallbackInput::v_Frozen, arity as u64, writable, || name.clone(),
-                ));
-                #[cfg(not(rv_scanner))]
                 return Err(format!("cannot use mutable callback {name} inside a read-only callback"));
             }
             if let Some(Binding::Callback { arity: count, writable: stateful }) = scope.bindings.get(&name) {
                 scope.record(&name, pos);
-                #[cfg(rv_scanner)]
-                {
-                    let issue = syntax::rv_callback_issue(
-                        syntax::rv_CallbackInput::v_Parameter(*count as u64, *stateful),
-                        arity as u64, writable, || name.clone(),
-                    );
-                    if !issue.is_empty() { return Err(issue); }
+                if *count != arity {
+                    return Err(format!(
+                        "callback {name} expects {} but this operation supplies {arity}",
+                        super::declarations::arguments(*count)
+                    ));
                 }
-                #[cfg(rv_scanner)]
-                {
-                    let (code, shared) = syntax::rv_callback_pass(
-                        name.clone(), arity as u64, *stateful, self.synchronous, forward,
-                        scope.action || scope.callback_refs, || self.move_callback(scope, pos, &name),
-                    );
-                    if shared && !scope.callback_refs { self.shared_callbacks.insert(name); }
-                    return Ok(code);
+                if self.synchronous && forward && (!*stateful || writable) {
+                    let args = vec!["_"; arity].join(",");
+                    return Ok(if *stateful {
+                        format!("&mut p_{name} as &mut dyn FnMut({args}) -> _")
+                    } else {
+                        format!("&p_{name} as &dyn Fn({args}) -> _")
+                    });
                 }
-                #[cfg(not(rv_scanner))]
-                {
-                    if *count != arity {
-                        return Err(format!(
-                            "callback {name} expects {} but this operation supplies {arity}",
-                            super::declarations::arguments(*count)
-                        ));
+                if *stateful {
+                    if !writable {
+                        return Err(format!("mutable callback {name} requires a mut fn parameter"));
                     }
-                    if self.synchronous && forward && (!*stateful || writable) {
-                        let args = vec!["_"; arity].join(",");
-                        return Ok(if *stateful {
-                            format!("&mut p_{name} as &mut dyn FnMut({args}) -> _")
-                        } else {
-                            format!("&p_{name} as &dyn Fn({args}) -> _")
-                        });
-                    }
-                    if *stateful {
-                        if !writable {
-                            return Err(format!("mutable callback {name} requires a mut fn parameter"));
+                    if self.synchronous { return Ok(format!("&mut p_{name}")); }
+                    if forward { return Ok(scope.reborrow(&name)); }
+                    return Ok(function_values::native_callback(&name, arity));
+                }
+                if !self.synchronous {
+                    // Some runtime calls take Fn(...) -> Future. A borrowed AsyncFn
+                    // alone doesn't implement that trait. Return its future from a
+                    // closure so the same callback also works with those calls.
+                    let args = (0..arity).map(|i| format!("arg{i}")).collect::<Vec<_>>().join(",");
+                    if forward {
+                        if self.move_callback(scope, pos, &name) {
+                            return Ok(format!("p_{name}"));
                         }
-                        if self.synchronous { return Ok(format!("&mut p_{name}")); }
-                        if forward { return Ok(scope.reborrow(&name)); }
-                        return Ok(function_values::native_callback(&name, arity));
+                        if !scope.callback_refs { self.shared_callbacks.insert(name.clone()); }
+                        return Ok(format!("{{ let relay = std::sync::Arc::clone(&p_{name}); async move |{args}| relay({args}).await }}"));
                     }
-                    if !self.synchronous {
-                        // Some runtime calls take Fn(...) -> Future. A borrowed AsyncFn
-                        // alone doesn't implement that trait. Return its future from a
-                        // closure so the same callback also works with those calls.
-                        let args = (0..arity).map(|i| format!("arg{i}")).collect::<Vec<_>>().join(",");
-                        if forward {
-                            if self.move_callback(scope, pos, &name) {
-                                return Ok(format!("p_{name}"));
-                            }
-                            if !scope.callback_refs { self.shared_callbacks.insert(name.clone()); }
-                            return Ok(format!("{{ let relay = std::sync::Arc::clone(&p_{name}); async move |{args}| relay({args}).await }}"));
-                        }
-                        return Ok(format!("|{args}| p_{name}({args})"));
-                    }
-                    return Ok(format!("&p_{name}"));
+                    return Ok(format!("|{args}| p_{name}({args})"));
                 }
+                return Ok(format!("&p_{name}"));
             }
             let callback = self.qualified(name)?;
             self.runtime_use(&callback)?;
