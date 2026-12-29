@@ -247,7 +247,7 @@ pub(super) async fn rv_secure(
             bound.config
         } else {
             #[cfg(rustv_service_sdk)]
-            { await_rust(websocket::tls(authority))? }
+            { await_rust(crate::tls_client::Config::tcp(authority))? }
             #[cfg(not(rustv_service_sdk))]
             { websocket::tls(authority)? }
         };

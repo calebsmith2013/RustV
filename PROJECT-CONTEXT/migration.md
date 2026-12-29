@@ -114,6 +114,8 @@ native reactor, TDS framing and public RustV policies. They link system
 OpenSSL 3 directly. The full SDK still uses its bundled providers, and
 the command and Lantern builds do not link the service libraries.
 
+Service TCP and WebSocket connections share `Config::tcp` in `stdlib/modules/openssl/tls.rv`. Keep trust loading off the reactor. `tests/contracts/openssl_device.rv` runs this worker with default and explicit authorities and checks that the HTTPS cache stays separate. Run `python3 tools/contracts.py stdlib.service_providers --stage 2 --sdk-coverage --timeout 1800`.
+
 Use `make check-service-sdk` to verify exported calls, HTTPS, identity
 matching, certificate parsing and record transport with an isolated kit.
 Run the [live database checks](../tests/stages/database/README.md) with

@@ -263,12 +263,6 @@ impl WebSocket {
 
 pub type Message = protocol::rv_Decoded;
 
-// Configure the TLS provider and trust roots for secure connections.
-#[cfg(rustv_service_sdk)]
-pub(super) async fn tls(option<Arc<[u8]>> authority) -> result<Arc<crate::tls_client::Config>,text> {
-    await_rust(rustv_std::worker(move || crate::tls_client::Config::connect(authority,false)))
-}
-
 // The full SDK retains its bundled Web PKI roots for verified TCP.
 #[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
 pub(super) fn tls(option<Arc<[u8]>> authority) -> result<Arc<rustls::ClientConfig>, text> {
@@ -335,7 +329,7 @@ pub(super) async fn rv_ws_open(
     let socket: Wire = if secure {
         let name = ServerName::try_from(host.to_owned()).map_err(error)?;
         #[cfg(rustv_service_sdk)]
-        let config = await_rust(tls(none()))?;
+        let config = await_rust(crate::tls_client::Config::tcp(none()))?;
         #[cfg(not(rustv_service_sdk))]
         let config = tls(none())?;
         Box::new(await_rust(crate::tls_client::connect(config, name, tcp)).map_err(error)?)

@@ -298,6 +298,12 @@ impl Config {
         shared.get_or_init(|| Self::client(none(),http).map(Arc::new)).clone()
     }
 
+    // TCP and WebSocket clients share the non-HTTP trust store. Read
+    // system roots or parse an explicit authority away from the reactor.
+    pub(crate) async fn tcp(option<Arc<[u8]>> root) -> result<Arc<Config>,text> {
+        await_rust(rustv_std::worker(move || Self::connect(root,false)))
+    }
+
     // A client identity and its trust root live on a dedicated context.
     pub(crate) fn client_identity(option<&[u8]> root, &[Arc<[u8]>] chain, &[u8] key)
         -> result<Arc<Config>,text> {
