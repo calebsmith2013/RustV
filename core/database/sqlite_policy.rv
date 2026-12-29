@@ -388,3 +388,46 @@ fn _sql_write(int count, int budget, fn(int) -> _SqlInput describe,
     }
     ok(_SqlReceipt(counts,ids,total,remaining))
 }
+
+// The connection stays on its owning thread. Only the driver installs
+// authorizers and executes prepared statements. It reports SQLite's
+// absolute change counter so RustV can check both accounting scopes.
+eq enum _SqlWork { Schema(_SqlMode), Define(int), Rows, Execute(int,int), Clear }
+enum _SqlEffect { Ready, Start(int), Update(_SqlUpdate) }
+
+// A setup operation cannot stand in for an executed data change.
+fn _sql_ready(_SqlEffect effect) -> result<unit> {
+    if let _SqlEffect::Ready = effect { return ok(()); }
+    err("unexpected SQLite phase result")
+}
+
+// A batch may start partway through a migration. The transaction limit
+// includes earlier versions and cascades. The receipt starts at the
+// current version's first data change and omits schema operations.
+fn _sql_apply(_SqlBatch batch, int definitions, int count,
+              fn(int) -> int size, fn(int) -> _SqlInput describe,
+              mut fn(_SqlWork) -> result<_SqlEffect> run) -> result<_SqlReceipt> {
+    let mut room = batch.remaining;
+    if let some(mode) = batch.schema {
+        _sql_ready(run(_SqlWork::Schema(mode))?)?;
+        room=_sql_schema(definitions,room,size,|i| {
+            _sql_ready(run(_SqlWork::Define(i))?)
+        })?;
+    } else if definitions!=0 { return err("missing SQLite schema phase"); }
+    let _SqlEffect::Start(start) = run(_SqlWork::Rows)? else {
+        return err("missing SQLite change counter");
+    };
+    if start<batch.start { return err("invalid SQLite change counter"); }
+    let mut last = start;
+    let result = _sql_write(count,room,describe,|i,budget| {
+        let _SqlEffect::Update(change) = run(_SqlWork::Execute(i,budget))? else {
+            return err("missing SQLite change result");
+        };
+        if change.total<last { return err("invalid SQLite change counter"); }
+        if change.remaining>budget { return err("invalid SQLite byte allowance"); }
+        last=change.total;
+        ok(_SqlUpdate(change.remaining,change.affected,change.total-batch.start,change.id))
+    })?;
+    _sql_ready(run(_SqlWork::Clear)?)?;
+    ok(_SqlReceipt(result.counts,result.ids,last-start,result.remaining))
+}

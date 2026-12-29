@@ -113,3 +113,26 @@ fn test_transaction_rows() -> result<unit> {
     test.equal(why,"SQLite transaction exceeds row limit");
     verify_state(file,1,0)
 }
+
+// The per-step total includes cascaded changes, while the direct count
+// only covers the statement itself. A rejected later step rolls both back.
+fn test_cascade_receipts() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path,"cascade.db");
+    let schema = ["CREATE TABLE owners(id INTEGER PRIMARY KEY)",
+                  "CREATE TABLE tasks(owner INTEGER REFERENCES owners(id) ON DELETE CASCADE)"];
+    let seed = [sqlite_store.change("INSERT INTO owners VALUES(1),(2)",[],2),
+                sqlite_store.change("INSERT INTO tasks VALUES(1),(1),(2)",[],3)];
+    let created = await_rust(sqlite_store.create(file,94,0,schema,seed))?;
+    test.equal(created.total_changes,5);
+    let first = sqlite_store.migration(1,[],[sqlite_store.change("DELETE FROM owners WHERE id=1",[],1)]);
+    let denied = sqlite_store.migration(2,[],[sqlite_store.change("DELETE FROM owners WHERE id=2",[],2)]);
+    let result = await_rust(sqlite_store.migrate(file,94,0,[first,denied]));
+    test.expect(is_err(result),"incorrect direct count");
+    verify_state(file,0,3)?;
+    let second = sqlite_store.migration(2,[],[sqlite_store.change("DELETE FROM owners WHERE id=2",[],1)]);
+    let receipts = await_rust(sqlite_store.migrate(file,94,0,[first,second]))?;
+    test.equal([for step in receipts { step.total_changes }],[3,2]);
+    test.equal([for step in receipts { step.changes }],[[1],[1]]);
+    verify_state(file,2,0)
+}

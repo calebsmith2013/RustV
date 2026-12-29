@@ -76,50 +76,49 @@ fn commit(
 fn write(
     &mut Connection db, &[text] schema, &[Change] changes, policy::rv__SqlBatch batch,
 ) -> result<policy::rv__SqlProgress<Receipt>, text> {
-    let mut remaining = batch.p_remaining;
-    if let some(mode) = batch.p_schema {
-        let created = Arc::new(AtomicBool::new(false));
-        let check = Arc::clone(&created);
-        db.authorize(move |ctx| {
-            binding::authorize(ctx, mode, some(&check))
-        })?;
-        remaining = policy::rv__sql_schema(
-            len(schema) as int,
-            remaining,
-            |i| len(schema[i as usize]) as int,
-            |i| {
-                created.store(false, Ordering::Relaxed);
-                let ddl = binding::statement(db, &schema[i as usize], false)?;
-                if !created.load(Ordering::Relaxed) {
-                    return err("expected CREATE TABLE or CREATE INDEX".into());
-                }
-                ddl.execute(&[])?;
-                ok(())
-            },
-        )?;
-    }
-    db.authorize(|ctx| {
-        binding::authorize(ctx, Mode::v_Write, none())
-    })?;
-    let start = db.total_changes();
-    let receipt = policy::rv__sql_write(
-        len(changes) as int,
-        remaining,
+    use policy::{rv__SqlEffect as Effect, rv__SqlWork as Work};
+    let mut marker = none();
+    let receipt = policy::rv__sql_apply(
+        batch, len(schema) as int, len(changes) as int,
+        |i| len(schema[i as usize]) as int,
         |i| changes[i as usize].0.p_input.clone(),
-        |i, budget| {
-            let item = &changes[i as usize].0;
-            let (values, left) = binding::parameters(item.p_values.as_slice(), item.p_octets, some(budget))?;
-            let stmt = binding::statement(db, &item.p_sql, false)?;
-            let count = stmt.execute(&values)?;
-            ok(policy::rv__SqlUpdate {
-                p_remaining: left,
-                p_affected: count,
-                p_total: db.total_changes() - batch.p_start,
-                p_id: db.last_insert_rowid(),
-            })
+        |op| {
+            match op {
+                Work::v_Schema(mode) => {
+                    let created = Arc::new(AtomicBool::new(false));
+                    marker = some(Arc::clone(&created));
+                    db.authorize(move |ctx| binding::authorize(ctx, mode, some(&created)))?;
+                }
+                Work::v_Define(i) => {
+                    let created = ok_or(marker.as_ref(), "missing SQLite schema authorizer")?;
+                    created.store(false, Ordering::Relaxed);
+                    let ddl = binding::statement(db, &schema[i as usize], false)?;
+                    if !created.load(Ordering::Relaxed) {
+                        return err("expected CREATE TABLE or CREATE INDEX".into());
+                    }
+                    ddl.execute(&[])?;
+                }
+                Work::v_Rows => {
+                    db.authorize(|ctx| binding::authorize(ctx, Mode::v_Write, none()))?;
+                    return ok(Effect::v_Start(db.total_changes()));
+                }
+                Work::v_Execute(i, budget) => {
+                    let item = &changes[i as usize].0;
+                    let (values, left) = binding::parameters(item.p_values.as_slice(), item.p_octets, some(budget))?;
+                    let stmt = binding::statement(db, &item.p_sql, false)?;
+                    let count = stmt.execute(&values)?;
+                    return ok(Effect::v_Update(policy::rv__SqlUpdate {
+                        p_remaining: left,
+                        p_affected: count,
+                        p_total: db.total_changes(),
+                        p_id: db.last_insert_rowid(),
+                    }));
+                }
+                Work::v_Clear => db.clear()?,
+            }
+            ok(Effect::v_Ready)
         },
     )?;
-    db.clear()?;
     let result = Receipt {
         p_changes: RvList::new(receipt.p_counts.into_vec()),
         p_last_insert_ids: RvList::new(
@@ -130,7 +129,7 @@ fn write(
                 .map(Value::from)
                 .collect(),
         ),
-        p_total_changes: db.total_changes() - start,
+        p_total_changes: receipt.p_total,
     };
     ok(policy::rv__SqlProgress { p_receipt: result, p_remaining: receipt.p_remaining })
 }

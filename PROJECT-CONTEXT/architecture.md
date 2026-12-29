@@ -804,9 +804,12 @@ opening the file. `_sql_transaction` checks both header fields under
 `BEGIN IMMEDIATE` and sets the new version between the body and commit.
 `_sql_versions` passes the remaining byte allowance and the original
 SQLite change counter to each step. `_sql_batch` selects the schema phase
-only for steps with definitions. Keep the separate per-step starting counter
-in `stdlib/packages/sqlite_store/lib.rv` for receipts. Check rollback with
-`test_mixed_migration_receipts` in `tests/programs/packages/sqlite_migrations.rv`. In the upgrade schema phase, allow index
+only for steps with definitions. `_sql_apply` installs the schema policy,
+charges each definition and switches to data permissions before recording
+the per-step counter. Return the absolute SQLite counter from the driver.
+Use the difference from the transaction start for the shared limit and
+from the step start for receipts. Clear the authorizer before returning.
+Check rollback with `test_cascade_receipts` and `test_mixed_migration_receipts` in `tests/programs/packages/sqlite_migrations.rv`. In the upgrade schema phase, allow index
 column reads and reject `CREATE TABLE … AS SELECT`. Data copies belong in
 row-counted writes. Return per-step effects only after commit.
 Keep deferred constraint failures inside this boundary. Run
