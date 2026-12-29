@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Suggestions refer to a complete token in the first diagnostic line.
+// Byte slices begin and end inside ASCII words only.
+fn editor_mention(text first, text token) -> bool {
+    let mut i = 0;
+    while i<utf8.byte_len(first) {
+        if !word_byte(text_byte_at(first,i)) { i+=1; continue; }
+        let start = i;
+        while word_byte(text_byte_at(first,i)) { i+=1; }
+        if first[start..i]==token { return true; }
+    }
+    false
+}
+
+// Keep leading comments, the module declaration and the original line ending.
+fn editor_use(text name, bool available, bool imported, bool module, bool terminated,
+              text source, int first, int after) -> option<(int,text)> {
+    if !available || imported { return none(); }
+    let newline = if is_some(utf8.find(source,"\r\n")) { "\r\n" } else { "\n" };
+    let statement = "use std "+name+";";
+    if !module {
+        let line = match utf8.rfind(source[..first],"\n") {
+            some(i) { i+1 }
+            none() { 0 }
+        };
+        return some((line,statement+newline));
+    }
+    if !terminated { return none(); }
+    some((after,newline+statement))
+}
+
+// Both the editor and CLI use the compiler's exact wording. Replace only
+// the final member of a qualified suggestion, preserving the local alias.
+fn editor_suggestion(text message, text token, int start, int finish, option<(text,int)> previous,
+                     fn() -> option<(int,text)> add) -> option<(text,int,int,text)> {
+    let lines = utf8.lines(message);
+    if !editor_mention(list_first(lines)?,token) { return none(); }
+    for i in 1..list_len(lines) {
+        let line = option_unwrap_or(utf8.strip_prefix(lines[i],"  = "),lines[i]);
+        if let some((prior,at)) = previous {
+            if line=="insert `;` before `"+token+"`" && statement_start(token) && prior!=";" && prior!="{" {
+                return some(("Insert the missing semicolon",at,at,";"));
+            }
+        }
+        if let some(hint) = utf8.strip_prefix(line,"did you mean `") {
+            let some(value) = utf8.strip_suffix(hint,"`?") else { continue; };
+            let name = utf8.last_segment(value,".");
+            if name==token || name=="" { continue; }
+            let mut valid = true;
+            for j in 0..utf8.byte_len(name) {
+                if !word_byte(text_byte_at(name,j)) { valid=false; break; }
+            }
+            if !valid { continue; }
+            return some(("Replace "+token+" with "+name,start,finish,name));
+        }
+        if line=="add `use std "+token+";` at the top of this file" {
+            let (at,edit) = add()?;
+            return some(("Import std "+token,at,at,edit));
+        }
+    }
+    none()
+}
+
+// Restrict automatic fixes to diagnostics the CLI can recheck. Unknown
+// values may introduce an import but cannot replace an existing name.
+fn editor_hint(text details, int maximum) -> option<(int,int,text,bool)> {
+    let ok(row) = utf8.split_once(details,":") else { return none(); };
+    let ok(rest) = utf8.split_once(row[1],": ") else { return none(); };
+    let first = list_first(utf8.lines(rest[1]))?;
+    let insert = utf8.starts_with(first,"unknown value ");
+    if !insert && !utf8.starts_with(first,"expected ;, got ") &&
+       !utf8.starts_with(first,"unknown standard module ") &&
+       !(utf8.starts_with(first,"unknown ") && is_some(utf8.find(first," operation "))) {
+        return none();
+    }
+    let line = utf8.parse_u64(row[0])?;
+    let column = utf8.parse_u64(rest[0])?;
+    if line>maximum || column>maximum { return none(); }
+    some((line,column,rest[1],insert))
+}
+
+// A value-return fix needs exactly one related location. Require both
+// endpoints to match the discarded semicolon in this same document.
+fn editor_semicolon(DriverValue diagnostic, text label, text uri, int start, int end, int maximum,
+                    fn(int,int) -> int offset) -> result<bool> {
+    let notes = editor_array(editor_field(diagnostic,"relatedInformation")?)?;
+    if list_len(notes)!=1 { return ok(false); }
+    let note = notes[0];
+    if editor_string(editor_field(note,"message")?)? != label { return ok(false); }
+    let location = editor_field(note,"location")?;
+    if editor_string(editor_field(location,"uri")?)? != uri { return ok(false); }
+    let range = editor_field(location,"range")?;
+    let (line,column) = editor_location(editor_field(range,"start")?,maximum)?;
+    if offset(line,column)!=start { return ok(false); }
+    let (last,finish) = editor_location(editor_field(range,"end")?,maximum)?;
+    ok(offset(last,finish)==end)
+}
+
+// Valid UTF-8 has no boundary in the middle of a multibyte scalar.
+fn editor_edit_boundary(text source, int at) -> bool {
+    let c = text_byte_at(source,at);
+    c<128 || c>=192
+}
+
+// A stable sort puts equal-position insertions in request order. Build
+// the whole replacement before mutating a project or writing any file.
+fn editor_apply(text source, list<(int,int,text)> edits) -> option<text> {
+    let mut body = "";
+    let mut cursor = 0;
+    for (start,end,replacement) in edits {
+        if start<cursor || end<start || end>utf8.byte_len(source) { return none(); }
+        if !editor_edit_boundary(source,start) || !editor_edit_boundary(source,end) { return none(); }
+        text_append(body,source[cursor..start]);
+        text_append(body,replacement);
+        cursor=end;
+    }
+    text_append(body,source[cursor..]);
+    some(body)
+}
+
+// Bounds change the caller's contract. Keep those edits available
+// explicitly while marking ordinary corrections as preferred actions.
+fn editor_quick_fix(text title, bool preferred, text uri, text range, text replacement) -> text {
+    let edit = "{\"range\":"+range+",\"newText\":"+editor_quote(replacement)+"}";
+    let changes = "{"+editor_quote(uri)+":["+edit+"]}";
+    let flag = if preferred { "true" } else { "false" };
+    "{\"title\":"+editor_quote(title)+",\"kind\":\"quickfix\",\"isPreferred\":"+flag+
+        ",\"edit\":{\"changes\":"+changes+"}}"
+}

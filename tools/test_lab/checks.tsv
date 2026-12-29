@@ -2760,3 +2760,7 @@ Integrity	compiler.editor_calls	test_editor_call_angles	compiler.editor_type_ope
 Integrity	compiler.editor_calls	test_editor_call_arguments	compiler.editor_call_site	Find enclosing arguments across callbacks, nested calls and collection expressions.
 Integrity	compiler.editor_calls	test_editor_record_fields	compiler.editor_label compiler.editor_record_label	Resolve labels without mistaking paths and nested expressions for record fields.
 Integrity	compiler.editor_calls	test_editor_parameter_help	compiler.editor_signature	Render signature help using the named parameter or the nearest valid positional index.
+Integrity	compiler.editor_fixes	test_editor_suggestions	compiler.editor_mention compiler.editor_suggestion compiler.editor_use	Require exact token hints, preserve import locations and limit replacements to the suggested member.
+Integrity	compiler.editor_fixes	test_editor_hints	compiler.editor_hint compiler.editor_quick_fix	Screen diagnostics for automatic fixes and quote explicit workspace actions.
+Integrity	compiler.editor_fixes	test_editor_semicolon	compiler.editor_semicolon	Match the URI, message and exact range of a discarded final semicolon.
+Integrity	compiler.editor_fixes	test_editor_apply	compiler.editor_edit_boundary compiler.editor_apply	Apply ordered edits as a single operation and refuse overlaps and invalid byte ranges.

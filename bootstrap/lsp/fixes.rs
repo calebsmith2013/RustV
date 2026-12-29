@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Plan all edits in memory. Recheck the combined sources and verify every
 //! destination before applying any edits. Keep user code out of the driver.
+#[cfg(rv_scanner)]
+use super::super::scanner;
 use super::{
     check, index::Document, lint, project::Project, protocol::Position, Result, Value,
     STANDARD_MODULES,
@@ -25,6 +27,24 @@ impl Edit {
 
 // The primary location is the closing brace. The compiler attaches
 // a second location only for a matching, discarded final expression.
+#[cfg(rv_scanner)]
+pub(super) fn semicolon(doc: &Document, i: usize, d: &Value) -> Option<(String, Edit)> {
+    let previous = i.checked_sub(1)?;
+    if doc.word(i) != "}" || doc.word(previous) != ";" {
+        return None;
+    }
+    let span = doc.offset(previous)..doc.end(previous);
+    let matches = scanner::rv_editor_semicolon(
+        d.clone(), super::super::diagnostics::REMOVE_SEMICOLON.into(), doc.uri.clone(),
+        span.start as u64, span.end as u64, usize::MAX as u64,
+        |line, column| doc.lines.offset(&doc.text, Position {
+            line: line as usize, character: column as usize,
+        }) as u64,
+    ).ok()?;
+    matches.then(|| ("Remove the semicolon to return the value".into(), Edit::new(span, "")))
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn semicolon(doc: &Document, i: usize, d: &Value) -> Option<(String, Edit)> {
     let previous = i.checked_sub(1)?;
     if doc.word(i) != "}" || doc.word(previous) != ";" {
@@ -55,6 +75,22 @@ pub(super) fn semicolon(doc: &Document, i: usize, d: &Value) -> Option<(String, 
 
 // Only offer a compiler hint for the exact token named by the diagnostic.
 // The same code translates hints for editor quick fixes and the native CLI.
+#[cfg(rv_scanner)]
+pub(super) fn suggestion(doc: &Document, i: usize, message: &str) -> Option<(String, Edit)> {
+    let old = doc.word(i);
+    let span = doc.offset(i)..doc.end(i);
+    if doc.text.get(span.clone())? != old {
+        return None;
+    }
+    let (title, start, end, text) = scanner::rv_editor_suggestion(
+        message.to_owned(), old.to_owned(), span.start as u64, span.end as u64,
+        i.checked_sub(1).map(|j| (doc.word(j).to_owned(), doc.end(j) as u64)),
+        || import(doc, old).map(|edit| (edit.span.start as u64, edit.text)),
+    )?;
+    Some((title, Edit::new(start as usize..end as usize, text)))
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn suggestion(doc: &Document, i: usize, message: &str) -> Option<(String, Edit)> {
     let old = doc.word(i);
     let mut lines = message.lines();
@@ -220,6 +256,17 @@ pub(super) fn bound(
     Some((title, edit))
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn import(doc: &Document, name: &str) -> Option<Edit> {
+    let (at, text) = scanner::rv_editor_use(
+        name.to_owned(), STANDARD_MODULES.iter().any(|(m, _)| *m == name),
+        doc.imports.contains_key(name), !doc.namespace.is_empty(), doc.word(2) == ";",
+        doc.text.clone(), doc.offset(0) as u64, doc.end(2) as u64,
+    )?;
+    Some(Edit::new(at as usize..at as usize, text))
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn import(doc: &Document, name: &str) -> Option<Edit> {
     if !STANDARD_MODULES.iter().any(|(m, _)| *m == name) || doc.imports.contains_key(name) {
         return None;
@@ -248,29 +295,37 @@ fn compiler_hint(project: &Project, error: &str) -> Option<(PathBuf, String, Edi
         else {
             continue;
         };
-        let (line, rest) = details.split_once(':')?;
-        let (column, message) = rest.split_once(": ")?;
-        // A similarly spelled user-defined name may mean something else.
-        // Only use exact compiler suggestions about registered modules
-        // and missing statement delimiters. The combined edits are rechecked.
-        let first = message.lines().next()?;
-        if !(first.starts_with("expected ;, got ")
-            || first.starts_with("unknown standard module ")
-            || first.starts_with("unknown value ")
-            || first.starts_with("unknown ") && first.contains(" operation "))
-        {
-            return None;
-        }
+        #[cfg(rv_scanner)]
+        let (line, column, message, insert_only) = {
+            let (line, column, message, insert) =
+                scanner::rv_editor_hint(details.to_owned(), usize::MAX as u64)?;
+            (line as usize, column as usize, message, insert)
+        };
+        #[cfg(not(rv_scanner))]
+        let (line, column, message, insert_only) = {
+            let (line, rest) = details.split_once(':')?;
+            let (column, message) = rest.split_once(": ")?;
+            // A similarly spelled user-defined name may mean something else.
+            // Only use exact compiler suggestions about registered modules
+            // and missing statement delimiters. The combined edits are rechecked.
+            let first = message.lines().next()?;
+            if !(first.starts_with("expected ;, got ")
+                || first.starts_with("unknown standard module ")
+                || first.starts_with("unknown value ")
+                || first.starts_with("unknown ") && first.contains(" operation "))
+            {
+                return None;
+            }
+            (line.parse().ok()?, column.parse().ok()?, message, first.starts_with("unknown value "))
+        };
         let doc = &project.index.files[path];
-        let byte = doc
-            .lines
-            .scalar(&doc.text, line.parse().ok()?, column.parse().ok()?);
+        let byte = doc.lines.scalar(&doc.text, line, column);
         let i = doc.token(byte)?;
         if doc.offset(i) != byte {
             return None;
         }
-        let (title, edit) = suggestion(doc, i, message)?;
-        if first.starts_with("unknown value ") && !edit.span.is_empty() {
+        let (title, edit) = suggestion(doc, i, message.as_ref())?;
+        if insert_only && !edit.span.is_empty() {
             return None;
         }
         return Some((path.clone(), title, edit));
@@ -278,6 +333,20 @@ fn compiler_hint(project: &Project, error: &str) -> Option<(PathBuf, String, Edi
     None
 }
 
+#[cfg(rv_scanner)]
+fn update(project: &mut Project, path: &Path, mut edits: Vec<Edit>) -> Result<()> {
+    let doc = project.index.files.get_mut(path).unwrap();
+    edits.sort_by_key(|edit| edit.span.start);
+    let changes = scanner::RvList::new(edits.into_iter().map(|edit| {
+        (edit.span.start as u64, edit.span.end as u64, edit.text)
+    }).collect());
+    let text = scanner::rv_editor_apply(doc.text.clone(), changes)
+        .ok_or_else(|| format!("{}: overlapping or invalid edit", path.display()))?;
+    *doc = Document::new(doc.uri.clone(), text);
+    Ok(())
+}
+
+#[cfg(not(rv_scanner))]
 fn update(project: &mut Project, path: &Path, mut edits: Vec<Edit>) -> Result<()> {
     let doc = project.index.files.get_mut(path).unwrap();
     edits.sort_by_key(|edit| edit.span.start);

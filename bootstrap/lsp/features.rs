@@ -778,12 +778,19 @@ fn quick_fix(
     };
     let range = doc.lines.range(&doc.text, edit.span.start, edit.span.end);
     let text = edit.text;
-    let edit = format!(r#"{{"range":{range},"newText":{}}}"#, quote(&text));
-    let changes = format!(r#"{{{}:[{edit}]}}"#, quote(&doc.uri));
-    Some(format!(
-        r#"{{"title":{},"kind":"quickfix","isPreferred":{preferred},"edit":{{"changes":{changes}}}}}"#,
-        quote(&title)
-    ))
+    #[cfg(rv_scanner)]
+    {
+        Some(scanner::rv_editor_quick_fix(title, preferred, doc.uri.clone(), range, text))
+    }
+    #[cfg(not(rv_scanner))]
+    {
+        let edit = format!(r#"{{"range":{range},"newText":{}}}"#, quote(&text));
+        let changes = format!(r#"{{{}:[{edit}]}}"#, quote(&doc.uri));
+        Some(format!(
+            r#"{{"title":{},"kind":"quickfix","isPreferred":{preferred},"edit":{{"changes":{changes}}}}}"#,
+            quote(&title)
+        ))
+    }
 }
 
 pub(super) fn request(

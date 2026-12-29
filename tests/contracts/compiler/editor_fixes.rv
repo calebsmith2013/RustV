@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_suggestions() -> result<unit> {
+    trials(|n| {
+        let name = "file_"+int_text(n);
+        let from = 2+n%20;
+        let to = from+utf8.byte_len(name);
+        test.equal(editor_mention("snow 雪 `"+name+"`",name),true);
+        test.equal(editor_mention("prefix"+name+" "+name+"0",name),false);
+        let plain = "use std "+name+";";
+        test.equal(editor_use(name,true,false,false,false,"  foo",2,0),some((0,plain+"\n")));
+        test.equal(editor_use(name,true,false,false,false,"// 魚\r\n  foo",10,0),some((8,plain+"\r\n")));
+        test.equal(editor_use(name,true,false,true,true,"module a;",0,9),some((9,"\n"+plain)));
+        test.equal(editor_use(name,true,false,true,false,"",0,0),none::<(int,text)>());
+        test.equal(editor_use(name,true,true,false,false,"",0,0),none::<(int,text)>());
+        test.equal(editor_use(name,false,false,false,false,"",0,0),none::<(int,text)>());
+        let absent = none::<(text,int,int,text)>();
+        let change = |s| editor_suggestion(s,name,from,to,none(),|| some((0,plain)));
+        test.equal(change(""),absent);
+        test.equal(change("unknown\n  = did you mean `help`?"),absent);
+        let intro = "unknown "+name+"\r\n";
+        test.equal(change(intro+"add `use std "+name+";` at the top of this file"),
+            some(("Import std "+name,0,0,plain)));
+        test.equal(change(intro+"did you mean `x\nother\n  = did you mean `m.fetch_2`?"),
+            some(("Replace "+name+" with fetch_2",from,to,"fetch_2")));
+        for bad in [name,"!","", "x.","f雪"] {
+            test.equal(change(intro+"did you mean `"+bad+"`?"),absent);
+        }
+        let insert = |prior,token| editor_suggestion("got "+token+"\n  = insert `;` before `"+token+"`",
+            token,from,to,some((prior,from-1)),|| none::<(int,text)>());
+        test.equal(insert(name,"let"),some(("Insert the missing semicolon",from-1,from-1,";")));
+        test.equal(insert(";","let"),absent);
+        test.equal(insert("{","return"),absent);
+        test.equal(insert(name,"random"),absent);
+        test.equal(editor_suggestion("x\nadd `use std x;` at the top of this file","x",1,2,some(("(",0)),
+            || none::<(int,text)>()),absent);
+        ok(())
+    })
+}
+
+fn test_editor_hints() -> result<unit> {
+    trials(|n| {
+        let token = "item"+int_text(n);
+        let first = "unknown value "+token+"\n  = did you mean `total`?";
+        test.equal(editor_hint(int_text(n)+":5: "+first,~0),some((n,5,first,true)));
+        for message in ["unknown text operation find","expected ;, got return","unknown standard module x"] {
+            test.equal(editor_hint("2:3: "+message,3),some((2,3,message,false)));
+        }
+        for bad in ["a","2:","1:2: ","2:3: expected ;","0:0: unknown x","2:4: "+first,
+                    "5:1: "+first,"a:2: "+first,"0:?: "+first] {
+            test.equal(editor_hint(bad,3),none::<(int,int,text,bool)>());
+        }
+        for preferred in [true,false] {
+            let flag = if preferred { "true" } else { "false" };
+            test.equal(editor_quick_fix(token,preferred,"f:é","{}","a\"\n"),
+                "{\"title\":\""+token+"\",\"kind\":\"quickfix\",\"isPreferred\":"+flag+
+                ",\"edit\":{\"changes\":{\"f:é\":[{\"range\":{},\"newText\":\"a\\\"\\n\"}]}}}");
+        }
+        ok(())
+    })
+}
+
+fn test_editor_semicolon() -> result<unit> {
+    trials(|n| {
+        let uri = "file:///m"+int_text(n);
+        let info = "{\"message\":\"remove\",\"location\":{\"uri\":\""+uri+
+            "\",\"range\":{\"start\":{\"line\":2,\"character\":1},\"end\":{\"line\":2,\"character\":2}}}}";
+        let check = |data,label,path,start,end| {
+            let raw = "{\"relatedInformation\":["+data+"]}";
+            let item = driver_json(|i| text_byte_at(raw,i),|a,b| raw[a..b])?;
+            editor_semicolon(item,label,path,start,end,~0,|line,col| line*10+col)
+        };
+        test.equal(check(info,"remove",uri,21,22),ok(true));
+        test.equal(check(info,"remove",uri,21,23),ok(false));
+        test.equal(check(info,"remove",uri,20,22),ok(false));
+        test.equal(check(info,"other",uri,21,22),ok(false));
+        test.equal(check(info,"remove","elsewhere",21,22),ok(false));
+        test.equal(check("","remove",uri,21,22),ok(false));
+        test.equal(check(info+","+info,"remove",uri,21,22),ok(false));
+        test.equal(check("{}","remove",uri,21,22),err("missing message"));
+        let mut fields = map<text,DriverValue>();
+        let empty = DriverValue::Object(fields);
+        let run = |item| editor_semicolon(item,"remove",uri,21,22,~0,|a,b| a+b);
+        test.equal(run(empty),err("missing relatedInformation"));
+        put(fields,"relatedInformation",empty);
+        test.equal(run(DriverValue::Object(fields)),err("expected JSON array"));
+        let start = "{\"message\":\"remove\",\"location\":{";
+        let file = start+"\"uri\":\""+uri+"\"";
+        let region = file+",\"range\":{";
+        let point = "\"start\":{\"line\":2,\"character\":1}";
+        for (bad,reason) in [("{\"message\":0}","expected JSON string"),
+                              ("{\"message\":\"remove\"}","missing location"),
+                              (start+"}}","missing uri"),(start+"\"uri\":0}}","expected JSON string"),
+                              (file+"}}","missing range"),(region+"}}}","missing start"),
+                              (region+"\"start\":{}}}}","missing line"),(region+point+"}}}","missing end"),
+                              (region+point+",\"end\":{\"line\":2}}}}","missing character")] {
+            test.equal(check(bad,"remove",uri,21,22),err(reason));
+        }
+        ok(())
+    })
+}
+
+fn test_editor_apply() -> result<unit> {
+    trials(|n| {
+        let tag = int_text(n);
+        let src = "a𝄞z";
+        test.equal(editor_edit_boundary(src,1),true);
+        test.equal(editor_edit_boundary(src,4),false);
+        test.equal(editor_edit_boundary(src,6),true);
+        test.equal(editor_apply(src,[(1,1,tag),(1,1,"b"),(1,5,"!"),(6,6,"?")]),some("a"+tag+"b!z?"));
+        test.equal(editor_apply(src,[]),some(src));
+        test.equal(editor_apply(src,[(0,1,"")]),some("𝄞z"));
+        for bad in [[(0,3,"x")],[(2,5,tag)],[(0,5,tag),(1,6,tag)],[(5,1,tag)],[(6,7,tag)]] {
+            test.equal(editor_apply(src,bad),none::<text>());
+        }
+        ok(())
+    })
+}
