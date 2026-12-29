@@ -1062,7 +1062,10 @@ def exercise(app, work):
             assert result == b"revision must refer to a commit", (spec, result)
 
     def directory_snapshots():
-        for spec in ("^", "~2", "^{/objects}", ":plain", ":2:dir/é 7", "HEAD^{tree", "HEAD@{0"):
+        for spec in ("^", "~2", "^{/objects}", ":plain", ":2:dir/é 7", "HEAD^{tree", "HEAD@{0",
+                     "HEAD^{tree}^", "nested-release^{}^{tag}", "HEAD^{unsupported}",
+                     "release^0^{tag}", "HEAD^{commit}^{blob}", "HEAD^2147483648",
+                     "entries^{tree}^{commit}", "HEAD^1tail:dir"):
             assert read(spec, "plain") == b"-", spec
         for base in ("HEAD", "HEAD^0", "HEAD^{tree}", tree, "release", "nested-entries", tip[:11]):
             assert read(base + ":", "dir/é 7") == b"=plain"

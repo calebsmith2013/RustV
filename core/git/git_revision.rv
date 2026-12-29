@@ -5,25 +5,27 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
-struct _RevisionPlan(text name, bool tag, bool commit, bool tree, bool blob, list<(int,int)> parents);
+eq struct _RevisionPlan(text name, bool tag, bool commit, bool tree, bool blob, list<(int,int)> parents);
 
 // A caret selects one numbered parent. A tilde follows the first parent
 // repeatedly. Both zero forms peel to a commit without moving. Keep
 // (parent number, repetitions) pairs so a large depth needs one entry.
-fn _revision_plan(text expression) -> option<_RevisionPlan> {
+// Distinguish unsupported input from an impossible operator sequence.
+// Otherwise an invalid peel can reopen a repository after a known miss.
+fn _revision_plan(text expression) -> _RevisionRead<_RevisionPlan> {
     let end = utf8.byte_len(expression);
-    if end==0 || end>4096 { return none(); }
+    if end==0 || end>4096 { return _RevisionRead::Retry; }
     let data = encoding.bytes(expression);
     let mut at = 0;
     while at<end {
         let c = byte_at(data,at);
         if c==94 || c==126 { break; }
-        if c<=32 || c==58 { return none(); }
+        if c<=32 || c==58 { return _RevisionRead::Retry; }
         at+=1;
     }
-    if at==0 { return none(); }
+    if at==0 { return _RevisionRead::Retry; }
     let name = expression[..at];
-    if text_contains(name,"@{") || text_contains(name,"..") { return none(); }
+    if text_contains(name,"@{") || text_contains(name,"..") { return _RevisionRead::Retry; }
     let mut parents = list<(int,int)>();
     let mut run = 0;
     let mut tag = false;
@@ -33,30 +35,33 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
     let mut blob = false;
     while at<end {
         let op = byte_at(data,at);
-        if op!=94 && op!=126 { return none(); }
+        if op!=94 && op!=126 { return _RevisionRead::Missing; }
         if op!=126 { run=0; }
         at+=1;
         if op==94 && at<end && byte_at(data,at)==123 {
             let start = at;
             while at<end && byte_at(data,at)!=125 { at+=1; }
-            if at==end { return none(); }
+            if at==end { return _RevisionRead::Missing; }
             at+=1;
             let kind = expression[start..at];
+            // Message searches have a separate parser. Preserve its
+            // fallback if the caller still has an unprocessed search.
+            if utf8.starts_with(kind,"{/") { return _RevisionRead::Retry; }
             if kind=="{tag}" {
-                if peeled { return none(); }
+                if peeled { return _RevisionRead::Missing; }
                 tag=true;
                 continue;
             }
             peeled=true;
             if kind=="{}" { continue; }
             if kind=="{blob}" && !tree && !commit { blob=true; continue; }
-            if blob { return none(); }
+            if blob { return _RevisionRead::Missing; }
             if kind=="{tree}" { tree=true; continue; }
-            if kind!="{commit}" || tree { return none(); }
+            if kind!="{commit}" || tree { return _RevisionRead::Missing; }
             commit=true;
             continue;
         }
-        if tree || blob { return none(); }
+        if tree || blob { return _RevisionRead::Missing; }
         peeled=true;
         commit=true;
         let start = at;
@@ -65,7 +70,7 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
             let digit = byte_at(data,at);
             if digit<48 || digit>57 { break; }
             count=count*10+(digit-48);
-            if count>2147483647 { return none(); }
+            if count>2147483647 { return _RevisionRead::Missing; }
             at+=1;
         }
         if at==start { count=1; }
@@ -73,13 +78,13 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
         if op==94 {
             push(parents,(count,1));
         } else {
-            if run>2147483647-count { return none(); }
+            if run>2147483647-count { return _RevisionRead::Retry; }
             if run!=0 { list_pop(parents); }
             run+=count;
             push(parents,(1,run));
         }
     }
-    some(_RevisionPlan(name,tag,commit,tree,blob,parents))
+    _RevisionRead::Found(_RevisionPlan(name,tag,commit,tree,blob,parents))
 }
 
 // Express an odd or even number of hex digits as an inclusive byte range.
@@ -388,7 +393,11 @@ fn _revision_root(text expression, bool require_commit, bool literal, fn(bytes) 
                   fn(text,bytes,bytes) -> _RevisionRead<bytes> abbreviated,
                   fn(bytes) -> option<_RevisionValue> peel,
                   mut fn(bytes) -> option<list<bytes>> parents) -> _RevisionRead<_RevisionValue> {
-    let some(plan) = _revision_plan(expression) else { return _RevisionRead::Retry; };
+    let plan = match _revision_plan(expression) {
+        _RevisionRead::Found(value) { value }
+        _RevisionRead::Missing { return _RevisionRead::Missing; }
+        _RevisionRead::Retry { return _RevisionRead::Retry; }
+    };
     if (plan.tree || plan.blob) && require_commit { return _RevisionRead::Missing; }
     let mut origin = match _revision_base(plan.name,lookup,abbreviated) {
         _RevisionRead::Found(id) { id }
