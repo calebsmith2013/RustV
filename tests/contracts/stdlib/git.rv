@@ -5870,6 +5870,17 @@ fn test_git_log_mail_dates() -> result<unit> {
     })
 }
 
+fn test_git_status_options() -> result<unit> {
+    trials(|n| {
+        let rename = n%2==1;
+        test.equal(_status_options(_StatusScan::Report(rename)),(1,if rename { 4225 } else { 4097 }));
+        test.equal(_status_options(_StatusScan::Files),(1,25));
+        test.equal(_status_options(_StatusScan::Update),(1,17));
+        test.equal(_status_options(_StatusScan::Export),(1,19));
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

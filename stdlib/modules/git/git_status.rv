@@ -66,7 +66,7 @@ fn worktree_report(&Repository repo, int limit) -> result<StatusReport, Error> {
             });
         }
     }
-    let status = repo.statuses(Scan::Report(rename))?;
+    let status = repo.statuses(Scan::v_Report(rename))?;
     // Budget original bytes, including paths that cannot be converted to text.
     let count = status.count() as int;
     let row = |i: int| status.row(i as usize).map_err(|e| e.to_string());

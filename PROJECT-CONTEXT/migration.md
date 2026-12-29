@@ -131,6 +131,7 @@ shared ABI. Verify structure sizes and field offsets against the matching
 system headers when changing the library version. Use the driver only after
 `initialize()` checks the version and thread support. Preserve the engine's
 process-wide lifetime as workers can still hold references at shutdown.
+`core/git/git_changes.rv` selects the status version and flags for both providers. The v1 initializer in `git2/status.h` zeros every other field. Keep the version and flag offsets checked by `git_system.rv`. Run `python3 tools/contracts.py stdlib.git stdlib.git_system --stage 2`.
 Both providers read the index through `core/git/git_index.rv`. Both
 read repository settings through `core/git/git_config.rv`. RustV interprets
 `core.ignorecase`, distinguishing a bare key from an empty value and

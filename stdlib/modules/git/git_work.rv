@@ -508,17 +508,12 @@ impl Repository {
     // Fall back for unsupported filters, deep or redirected submodules or a failed filesystem read.
     pub(super) fn unchanged(&self, bool cleanup) -> result<bool, Error> {
         if let some(clean) = self.clean_files(cleanup) { return ok(clean); }
-        let scan = if cleanup { Scan::Export } else { Scan::Update };
+        let scan = if cleanup { Scan::v_Export } else { Scan::v_Update };
         ok(self.statuses(scan)?.empty())
     }
 }
 
-pub(super) enum Scan {
-    Report(bool),
-    Files,
-    Update,
-    Export,
-}
+pub(super) type Scan = rustv::rv__StatusScan;
 
 pub(super) type StatusList<'r> = Handle<'r, ffi::git_status_list>;
 
@@ -559,20 +554,12 @@ impl Repository {
     // Reports keep untracked directories grouped. Updates inspect their
     // contents, and export cleanup must additionally see ignored files.
     pub(super) fn statuses(&self, Scan scan) -> result<StatusList<'_>, Error> {
-        let mut options = unsafe { std::mem::zeroed() };
-        check(unsafe { ffi::git_status_init_options(&mut options, ffi::GIT_STATUS_OPTIONS_VERSION) })?;
-        options.flags = ffi::GIT_STATUS_OPT_INCLUDE_UNTRACKED as u32;
-        match scan {
-            Scan::Report(rename) => {
-                options.flags |= ffi::GIT_STATUS_OPT_NO_REFRESH as u32;
-                if rename { options.flags |= ffi::GIT_STATUS_OPT_RENAMES_HEAD_TO_INDEX as u32; }
-            }
-            _ => {
-                options.flags |= ffi::GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS as u32;
-                if matches!(scan, Scan::Files) { options.flags |= ffi::GIT_STATUS_OPT_EXCLUDE_SUBMODULES as u32; }
-                if matches!(scan, Scan::Export) { options.flags |= ffi::GIT_STATUS_OPT_INCLUDE_IGNORED as u32; }
-            }
-        }
+        let (version, flags) = rustv::rv__status_options(scan);
+        // GIT_STATUS_OPTIONS_INIT leaves the path list and baseline
+        // empty and all other fields zero except the version.
+        let mut options: ffi::git_status_options = unsafe { std::mem::zeroed() };
+        options.version = version as u32;
+        options.flags = flags as u32;
         unsafe { owned(ffi::git_status_list_free, |out| ffi::git_status_list_new(out, self.raw, &options)) }
     }
 }

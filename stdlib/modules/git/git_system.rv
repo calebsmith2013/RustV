@@ -39,14 +39,6 @@ pub const GIT_PROXY_OPTIONS_VERSION: c_uint = 1;
 pub const GIT_REMOTE_CALLBACKS_VERSION: c_uint = 1;
 pub const GIT_REMOTE_REDIRECT_INITIAL: c_uint = 2;
 pub const GIT_REMOTE_REDIRECT_NONE: c_uint = 1;
-pub const GIT_STATUS_OPTIONS_VERSION: c_uint = 1;
-pub const GIT_STATUS_OPT_EXCLUDE_SUBMODULES: c_uint = 8;
-pub const GIT_STATUS_OPT_INCLUDE_IGNORED: c_uint = 2;
-pub const GIT_STATUS_OPT_INCLUDE_UNTRACKED: c_uint = 1;
-pub const GIT_STATUS_OPT_NO_REFRESH: c_uint = 4096;
-pub const GIT_STATUS_OPT_RECURSE_UNTRACKED_DIRS: c_uint = 16;
-pub const GIT_STATUS_OPT_RENAMES_HEAD_TO_INDEX: c_uint = 128;
-
 // The engine creates and releases all opaque objects. RustV stores only pointers.
 #[repr(C)]
 pub struct git_cred { [u8;0] opaque }
@@ -110,7 +102,7 @@ pub struct git_status_entry {
 }
 #[repr(C)]
 pub struct git_status_options {
-    c_uint version,
+    pub c_uint version,
     c_uint show,
     pub c_uint flags,
     git_strarray pathspec,
@@ -232,6 +224,7 @@ const _: () = {
     assert!(offset_of!(git_status_entry,head_to_index)==8);
     assert!(offset_of!(git_status_entry,index_to_workdir)==16);
     assert!(size_of::<git_status_options>()==48 && align_of::<git_status_options>()==8);
+    assert!(offset_of!(git_status_options,version)==0);
     assert!(offset_of!(git_status_options,flags)==8);
     assert!(size_of::<git_checkout_options>()==144 && align_of::<git_checkout_options>()==8);
     assert!(offset_of!(git_checkout_options,checkout_strategy)==4);
@@ -331,8 +324,6 @@ unsafe extern "C" {
     pub fn git_revparse_single(*mut *mut git_object out, *mut git_repository repo, *const c_char spec) -> c_int;
     // Borrow one comparison between HEAD, index and working tree.
     pub fn git_status_byindex(*mut git_status_list statuslist, usize idx) -> *const git_status_entry;
-    // Initialize the status options for the requested version.
-    pub fn git_status_init_options(*mut git_status_options opts, c_uint version) -> c_int;
     // Count the rows in a status snapshot.
     pub fn git_status_list_entrycount(*mut git_status_list statuslist) -> usize;
     // Release the owned status list handle.

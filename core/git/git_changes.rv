@@ -4,6 +4,29 @@
 use std encoding;
 use std bytes as buf;
 
+enum _StatusScan { Report(bool), Files, Update, Export }
+
+// Version 1 scans compare the index to HEAD and the work tree. Reports
+// group new directories and leave the index untouched. Only a file list
+// skips submodules, and only export cleanup must see ignored files.
+fn _status_options(_StatusScan scan) -> (int,int) {
+    let untracked = 1;
+    let ignored = 2;
+    let skip_submodules = 8;
+    let recursive = 16;
+    let renames = 128;
+    let no_refresh = 4096;
+    let flags = match scan {
+        _StatusScan::Report(rename) {
+            if rename { no_refresh+renames } else { no_refresh }
+        }
+        _StatusScan::Files { recursive+skip_submodules }
+        _StatusScan::Update { recursive }
+        _StatusScan::Export { recursive+ignored }
+    };
+    (1,untracked+flags)
+}
+
 struct _StatusEntry(bytes path, text oid, int mode);
 struct _StatusFile(bytes path, text oid, int mode, bytes stat, int stage, bool assume, bool skip);
 struct _StageChanges(set<bytes> tracked, map<bytes,int> flags, map<bytes,bytes> previous,
