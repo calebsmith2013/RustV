@@ -1,0 +1,89 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Publishing a fetched branch affects one ref and up to two reflogs.
+// The caller holds the checkout, local branch and tracking locks.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+// A working checkout has logs by default. The branch and HEAD are both
+// covered by true and always. Reject malformed settings before checkout.
+fn _update_logging(_GitSettings settings) -> result<bool> {
+    let some(raw) = map_get(settings.entries,b"core.logallrefupdates") else { return ok(true); };
+    if let some(value) = raw {
+        if _index_match(value,b"always",true) { return ok(true); }
+    }
+    let some(enabled) = _config_boolean(raw) else { return err("invalid core.logAllRefUpdates"); };
+    ok(enabled)
+}
+
+// Strip punctuation only at identity boundaries, keeping ordinary
+// spaces, punctuation and non-UTF-8 bytes inside each component.
+fn _identity_edge(int c) -> bool {
+    c<=32 || c==34 || c==39 || c==44 || c==58 || c==59 || c==92
+}
+
+// Keep each reflog row unambiguous. Fall back as a pair if either
+// field is missing, empty or contains a signature delimiter.
+fn _identity_field(bytes value) -> option<bytes> {
+    for c in [0,10,13,60,62] {
+        if buf.contains(value,c) { return none(); }
+    }
+    let mut start = 0;
+    let mut end = buf.len(value);
+    while start<end && _identity_edge(byte_at(value,start)) { start+=1; }
+    while end>start && _identity_edge(byte_at(value,end-1)) { end-=1; }
+    if start==end { return none(); }
+    some(value[start..end])
+}
+
+// Read only the identity used by the repository for this local write.
+fn _update_ident(_GitSettings settings) -> option<bytes> {
+    let name = _identity_field(_setting_bytes(settings,"user.name")?)?;
+    let email = _identity_field(_setting_bytes(settings,"user.email")?)?;
+    some(buf.join([name,b" <",email,b">"],b""))
+}
+
+// local is the epoch value when the same UTC fields are interpreted
+// as local civil time. A positive difference means east of Greenwich.
+fn _update_stamp(int epoch, int local) -> text {
+    let sign = if epoch<local { "-" } else { "+" };
+    let seconds = if epoch<local { local-epoch } else { epoch-local };
+    let minutes = seconds/60;
+    if minutes>=24*60 { return int_text(epoch)+" +0000"; }
+    let zone = int_text(10000+(minutes/60)*100+minutes%60);
+    int_text(epoch)+" "+sign+zone[1..]
+}
+
+// Use identical IDs, author and timestamp for the branch and HEAD.
+fn _update_line(_GitSettings settings, bytes old, bytes target, int epoch, int local) -> bytes {
+    let author = option_unwrap_or(_update_ident(settings),b"unknown <unknown>");
+    let prefix = encoding.hex(old)+" "+encoding.hex(target)+" ";
+    let suffix = " "+_update_stamp(epoch,local)+"\tRustV fast-forward\n";
+    buf.join([encoding.bytes(prefix),author,encoding.bytes(suffix)],b"")
+}
+
+eq enum _PublishStep { Stage(bytes), OpenLog(text,bool), Append(bytes), Install }
+
+// Prepare paths before touching user files. Keep the new ID private
+// until checkout succeeds and both log writes have finished. Dropping
+// an incomplete transaction releases locks and backs out pending rows.
+fn _publish_update(text branch, bytes old, bytes target, _GitSettings settings,
+                   fn() -> (int,int) clock, fn() -> result<unit> checkout,
+                   mut fn(_PublishStep) -> result<unit> write) -> result<unit> {
+    if buf.len(old)!=20 || buf.len(target)!=20 || !utf8.starts_with(branch,"refs/heads/") || !_ref_name(branch) {
+        return err("invalid Git fast-forward target");
+    }
+    if old==target { return ok(()); }
+    let logging = _update_logging(settings)?;
+    write(_PublishStep::Stage(encoding.bytes(encoding.hex(target)+"\n")))?;
+    if logging {
+        write(_PublishStep::OpenLog("logs/"+branch,false))?;
+        write(_PublishStep::OpenLog("logs/HEAD",true))?;
+    }
+    checkout()?;
+    if logging {
+        let (epoch,local) = clock();
+        write(_PublishStep::Append(_update_line(settings,old,target,epoch,local)))?;
+    }
+    write(_PublishStep::Install)
+}

@@ -3469,7 +3469,7 @@ fn test_git_config_snapshot() -> result<unit> {
             if p==checkout { return ok(some(bytes.concat(section,b"remote=local\n[core]\nignoreCase=\n"))); }
             err("bad root")
         };
-        let merged = |data| _repo_settings(scope,[system,user],common,checkout,|p| reader(p,data),resolve,format);
+        let merged = |data| _repo_settings(scope,false,[system,user],common,checkout,|p| reader(p,data),resolve,format);
         let ordinary = merged(b"")?;
         test.expect(_config_ignore_case(ordinary),"lost a bare true key");
         test.equal(_setting_text(ordinary,key),ok(some("user")));
@@ -3489,7 +3489,7 @@ fn test_git_config_snapshot() -> result<unit> {
         test.expect(is_err(_setting_text(binary,key)),"accepted malformed text");
         test.equal(_setting_text(binary,"status.renames"),ok(none::<text>()));
         test.expect(_config_relevant(encoding.bytes(key)) && !_config_relevant(b"branch.main.description"),"filter");
-        let empty = _repo_settings(scope,[],common,checkout,|p| ok(none()),resolve,format)?;
+        let empty = _repo_settings(scope,false,[],common,checkout,|p| ok(none()),resolve,format)?;
         test.expect(!_config_ignore_case(empty),"missing key");
         let mut keys = list<bytes>();
         _config_each(common,|p| reader(p,include),resolve,|file,rule| rule!=b"onbranch:no",
@@ -3774,7 +3774,7 @@ fn test_git_remote_fetch() -> result<unit> {
         let base = path("user");
         let repo = path("common");
         let scope = _ConfigScope(b"repo",none(),none(),false);
-        let settings = |user,common| _repo_settings(scope,[base],repo,path("other"),|file| {
+        let settings = |user,common| _repo_settings(scope,false,[base],repo,path("other"),|file| {
             ok(some(bytes.concat(header,if file==base { user } else { common })))
         },|p,link,home| err("no includes"),|p| b"config");
         let first = bytes.concat(b"fetch=",fetch);
@@ -5487,6 +5487,99 @@ fn test_git_update_locks() -> result<unit> {
         test.expect(!_update_matches(branch,id,tracking,some(id)),"renamed");
         test.expect(!_update_matches(branch,id,branch,some(b"other")),"moved");
         test.expect(!_update_matches(branch,id,branch,none()),"unresolved");
+        ok(())
+    })
+}
+
+fn test_git_publication() -> result<unit> {
+    trials(|n| {
+        let epoch = 1000000000+n%800000000;
+        let branch = "refs/heads/nested/"+int_text(n);
+        let old = encoding.bytes(text.repeat("a",20));
+        let new_id = encoding.bytes(text.repeat("b",20));
+        let old_hex = encoding.hex(old);
+        let new_hex = encoding.hex(new_id);
+        let mut entries = map<bytes,option<bytes>>();
+        let config = |values| _GitSettings(values,set<bytes>(),list<(bytes,option<bytes>)>());
+        let settings = config(entries);
+        let checkout = || ok(());
+        let now = || (epoch,epoch);
+        let line = _update_line(settings,old,new_id,epoch,epoch);
+        test.equal(line,encoding.bytes(old_hex+" "+new_hex+" unknown <unknown> "+int_text(epoch)+" +0000\tRustV fast-forward\n"));
+        let opening = _PublishStep::Stage(encoding.bytes(new_hex+"\n"));
+        let plan = [opening,_PublishStep::OpenLog("logs/"+branch,false),_PublishStep::OpenLog("logs/HEAD",true),
+                    _PublishStep::Append(line),_PublishStep::Install];
+        for stop in 0..6 {
+            let mut seen = list<_PublishStep>();
+            let result = _publish_update(branch,old,new_id,settings,now,checkout,|step| {
+                push(seen,step);
+                if list_len(seen)==stop+1 { return err("blocked"); }
+                ok(())
+            });
+            if stop<5 {
+                test.equal(result,err("blocked"));
+                test.equal(seen,plan[..stop+1]);
+            } else {
+                test.equal(result,ok(()));
+                test.equal(seen,plan);
+            }
+        }
+        let mut before = list<_PublishStep>();
+        test.equal(_publish_update(branch,old,new_id,settings,now,|| err("dirty"),|step| {
+            push(before,step);
+            ok(())
+        }),err("dirty"));
+        test.equal(before,plan[..3]);
+        let skip = |step| err("unexpected write");
+        test.equal(_publish_update(branch,old,old,settings,now,checkout,skip),ok(()));
+        for pair in [(b"",new_id),(old,b"short")] {
+            test.equal(_publish_update(branch,pair.0,pair.1,settings,now,checkout,skip),err("invalid Git fast-forward target"));
+        }
+        for bad in ["HEAD","refs/tags/t","refs/heads/../x"] {
+            test.equal(_publish_update(bad,old,new_id,settings,now,checkout,skip),err("invalid Git fast-forward target"));
+        }
+        put(entries,b"core.logallrefupdates",some(b"off"));
+        let mut quiet = list<_PublishStep>();
+        test.equal(_publish_update(branch,old,new_id,config(entries),now,checkout,|step| {
+            push(quiet,step);
+            ok(())
+        }),ok(()));
+        test.equal(quiet,[opening,_PublishStep::Install]);
+        for setting in [none::<bytes>(),some(b"true"),some(b"AlwAYs")] {
+            put(entries,b"core.logallrefupdates",setting);
+            test.equal(_update_logging(config(entries)),ok(true));
+        }
+        put(entries,b"core.logallrefupdates",some(b"bad"));
+        test.equal(_publish_update(branch,old,new_id,config(entries),now,checkout,skip),err("invalid core.logAllRefUpdates"));
+        ok(())
+    })
+}
+
+fn test_git_reflog_author() -> result<unit> {
+    trials(|n| {
+        let epoch = 1000000000+n%800000000;
+        test.equal(_update_stamp(epoch,epoch),int_text(epoch)+" +0000");
+        test.equal(_update_stamp(epoch,epoch-20700),int_text(epoch)+" +0545");
+        test.equal(_update_stamp(epoch,epoch+12600),int_text(epoch)+" -0330");
+        test.equal(_update_stamp(epoch,epoch+86400),int_text(epoch)+" +0000");
+        for c in [0,32,34,39,44,58,59,92] { test.expect(_identity_edge(c),"edge"); }
+        test.expect(!_identity_edge(65),"normal letter");
+        for invalid in [b"",b", '",b"<a",b"b>",b"x\ny",b"x\ry",b"x\0y"] {
+            test.equal(_identity_field(invalid),none::<bytes>());
+        }
+        test.equal(_identity_field(hex"20ff20"),some(hex"ff"));
+        test.equal(_identity_field(b"   :Smith, J.; "),some(b"Smith, J."));
+        let scope = _ConfigScope(b"repo",none(),none(),false);
+        let file = path("config");
+        let data = b"[user]\n name= A. Author\n email=author@example.test\n[core]\n logAllRefUpdates=no\n";
+        let settings = |writing| _repo_settings(scope,writing,[],file,path("other"),
+            |p| ok(some(data)),|p,k,h| err("no include"),|p| b"config");
+        let saved = settings(true)?;
+        test.equal(_update_ident(saved),some(b"A. Author <author@example.test>"));
+        test.equal(_update_logging(saved),ok(false));
+        let read = settings(false)?;
+        test.equal(_update_ident(read),none::<bytes>());
+        test.equal(_setting_bytes(read,"core.logallrefupdates"),none::<bytes>());
         ok(())
     })
 }

@@ -59,11 +59,7 @@ pub struct git_remote { [u8;0] opaque }
 #[repr(C)]
 pub struct git_repository { [u8;0] opaque }
 #[repr(C)]
-pub struct git_signature { [u8;0] opaque }
-#[repr(C)]
 pub struct git_status_list { [u8;0] opaque }
-#[repr(C)]
-pub struct git_transaction { [u8;0] opaque }
 #[repr(C)]
 pub struct git_tree { [u8;0] opaque }
 
@@ -350,15 +346,4 @@ unsafe extern "C" {
     // Capture a status snapshot using the caller's flags.
     pub fn git_status_list_new(*mut *mut git_status_list out, *mut git_repository repo,
         *const git_status_options opts) -> c_int;
-    // Apply the queued updates to locked references.
-    pub fn git_transaction_commit(*mut git_transaction tx) -> c_int;
-    // Release the owned transaction handle.
-    pub fn git_transaction_free(*mut git_transaction tx);
-    // Acquire the named reference for this transaction.
-    pub fn git_transaction_lock_ref(*mut git_transaction tx, *const c_char refname) -> c_int;
-    // Allocate an empty reference transaction.
-    pub fn git_transaction_new(*mut *mut git_transaction out, *mut git_repository repo) -> c_int;
-    // Stage a target and its optional reflog metadata on a locked reference.
-    pub fn git_transaction_set_target(*mut git_transaction tx, *const c_char refname,
-        *const git_oid target, *const git_signature sig, *const c_char msg) -> c_int;
 }

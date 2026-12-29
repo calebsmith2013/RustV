@@ -284,7 +284,7 @@ fn _config_relevant(bytes key) -> bool {
 
 // Merge the default files from lowest to highest precedence, then the
 // common repository config. Only that level can enable config.worktree.
-fn _repo_settings(_ConfigScope scope, list<path> defaults, path local_file, path worktree,
+fn _repo_settings(_ConfigScope scope, bool publishing, list<path> defaults, path local_file, path worktree,
                   fn(path) -> result<option<bytes>> read, fn(path,bytes,bool) -> result<path> resolve,
                   fn(path) -> bytes native_name) -> result<_GitSettings> {
     let mut values = map<bytes,option<bytes>>();
@@ -298,7 +298,9 @@ fn _repo_settings(_ConfigScope scope, list<path> defaults, path local_file, path
         let file = if i==count { worktree } else { levels[i] };
         _config_each(file,read,resolve,|parent,rule| _config_condition(scope,native_name(parent),rule),|key,value| {
             if i+1==count && key==b"extensions.worktreeconfig" { extra=_config_enabled(value); }
-            if _config_relevant(key) { put(values,key,value); }
+            // Read a local signature only for a pending branch update.
+            let signing = publishing && (key==b"user.name" || key==b"user.email" || key==b"core.logallrefupdates");
+            if signing || _config_relevant(key) { put(values,key,value); }
             if buf.starts_with(key,b"remote.") {
                 // URL presence defines a remote. Its address belongs to
                 // the transport, not this tracking snapshot.

@@ -510,9 +510,9 @@ fn inspect_fetch(
 // Apply a pending fast-forward after rechecking the checkout.
 fn apply_fetched(&FastForward plan, &driver::Repository repo) -> result<text, text> {
     let message = |e: Error| e.to_string();
-    let mut transaction = repo.transaction().map_err(message)?;
+    let mut transaction = repo.transaction();
     rustv::rv__lock_update(plan.branch.clone(), plan.tracking.clone(),
-        |name| transaction.lock_ref(&name).map_err(message))?;
+        |name| transaction.lock_ref(&name))?;
     let current = repo.head().map_err(message)?;
     let local = rustv::rv__update_matches(plan.branch.clone(), Arc::from(plan.local.as_bytes()),
         current.name().map_err(message)?.to_owned(), current.target().map(|id| Arc::from(id.as_bytes())));
@@ -526,9 +526,8 @@ fn apply_fetched(&FastForward plan, &driver::Repository repo) -> result<text, te
         },
         || update_preflight(repo, plan.expected.as_deref()).map_err(message),
         || {
-            repo.checkout(plan.target).map_err(message)?;
             let transaction = pending.take().expect("one fast-forward");
-            transaction.publish(&plan.branch, plan.target).map_err(message)
+            transaction.publish(&plan.branch, plan.local, plan.target)
         },
     )
 }

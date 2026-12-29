@@ -48,8 +48,6 @@ fn reference_entries(PathBuf root, Arc<[u8]> key)
     ok(rustv::RvList::new(entries))
 }
 
-pub(super) type Transaction<'r> = Handle<'r, ffi::git_transaction>;
-
 impl Repository {
     // Resolve HEAD, preserving unborn-branch errors.
     pub(super) fn head(&self) -> result<Reference, Error> {
@@ -179,6 +177,11 @@ impl Repository {
 
     // Freeze the merged configuration for one inspection. Reopen it after a fetch.
     pub(super) fn config(&self) -> result<rustv::rv__GitSettings, Error> {
+        self.configuration(false)
+    }
+
+    // Keep identity data out of ordinary scans and fetches.
+    fn configuration(&self, bool publishing) -> result<rustv::rv__GitSettings, Error> {
         let (home, files, _, _) = config_locations(false)?;
         let dir = self.path();
         let scope = rustv::rv__ConfigScope {
@@ -187,13 +190,13 @@ impl Repository {
             p_home: home.map(config_name),
             p_windows: cfg!(windows),
         };
-        rustv::rv__repo_settings(scope, files, self.commondir().join("config"),
+        rustv::rv__repo_settings(scope, publishing, files, self.commondir().join("config"),
             dir.join("config.worktree"), config_bytes, config_include, config_name).map_err(Error::new)
     }
 
     // Hold locks on HEAD and both observed references until the final check.
-    pub(super) fn transaction(&self) -> result<Transaction<'_>, Error> {
-        unsafe { owned(ffi::git_transaction_free, |out| ffi::git_transaction_new(out, self.raw)) }
+    pub(super) fn transaction(&self) -> Transaction<'_> {
+        Transaction { repo: self, logs: Vec::new(), locks: Vec::new() }
     }
 
     // Apply a fast-forward without replacing local changes. The caller still
@@ -270,21 +273,207 @@ impl Reference {
     }
 }
 
+// The C time functions on the SDK's 64-bit Unix and Windows targets
+// share nine initial int fields. Reserve aligned space for the Unix
+// offset and zone pointer. Only tm_isdst is modified after conversion.
+#[cfg(any(windows, all(unix, target_pointer_width = "64")))]
+#[repr(C)]
+struct ReflogCalendar {
+    [c_int; 8] fields,
+    c_int daylight,
+    [usize; 4] extension,
+}
+
+// Ask the system for its current local offset, without formatting the
+// signature here. If the platform lacks a usable local clock, use UTC.
+fn reflog_clock() -> (u64, u64) {
+    let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default().as_secs();
+    #[cfg(any(windows, all(unix, target_pointer_width = "64")))]
+    {
+        unsafe extern "C" {
+            // Convert the epoch reading to a caller-owned UTC calendar.
+            #[cfg(unix)]
+            fn gmtime_r(*const i64 value, *mut ReflogCalendar utc) -> *mut ReflogCalendar;
+            // Fill the same calendar on Windows with a 64-bit timestamp.
+            #[cfg(windows)]
+            fn _gmtime64_s(*mut ReflogCalendar utc, *const i64 value) -> c_int;
+            // Interpret UTC fields as a local time with daylight detection.
+            #[cfg_attr(windows, link_name = "_mktime64")]
+            fn mktime(*mut ReflogCalendar local) -> i64;
+        }
+        let time = epoch as i64;
+        let mut calendar = ReflogCalendar { fields: [0; 8], daylight: 0, extension: [0; 4] };
+        #[cfg(unix)]
+        let valid = !unsafe { gmtime_r(&time, &mut calendar) }.is_null();
+        #[cfg(windows)]
+        let valid = unsafe { _gmtime64_s(&mut calendar, &time) } == 0;
+        if valid {
+            calendar.daylight = -1;
+            let local = unsafe { mktime(&mut calendar) };
+            if local >= 0 { return (epoch, local as u64); }
+        }
+    }
+    (epoch, epoch)
+}
+
+// Walk one validated Git name inside the repository. Packed branches
+// may not have a loose parent directory yet. Never follow symlink parents.
+fn writable_reference(mut PathBuf root, &str name) -> result<PathBuf, text> {
+    let mut parts = Path::new(name).components().peekable();
+    while let some(part) = parts.next() {
+        let std::path::Component::Normal(leaf) = part else { return err("invalid Git path".into()); };
+        root.push(leaf);
+        let last = parts.peek().is_none();
+        if !last {
+            match std::fs::create_dir(&root) {
+                ok(()) => (),
+                err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+                err(e) => return err(e.to_string()),
+            }
+        }
+        match root.symlink_metadata() {
+            ok(info) if if last { info.is_file() } else { info.is_dir() } => (),
+            err(e) if last && e.kind() == std::io::ErrorKind::NotFound => (),
+            err(e) => return err(e.to_string()),
+            ok(_) => return err("unsupported Git reference path".into()),
+        }
+    }
+    ok(root)
+}
+
+struct LockedReference {
+    text key,
+    PathBuf destination,
+    option<PathBuf> path,
+    option<std::fs::File> file,
+}
+
+impl Drop for LockedReference {
+    // Only a successful create_new enters this guard. Release the handle
+    // first for Windows, and never unlink a lock once it has been renamed.
+    fn drop(&mut self) {
+        self.file.take();
+        if let some(path) = self.path.take() { let _ = std::fs::remove_file(path); }
+    }
+}
+
+struct PendingLog {
+    PathBuf path,
+    option<std::fs::File> file,
+    u64 start,
+    u64 end,
+    bool created,
+    bool pending,
+}
+
+impl PendingLog {
+    // Open both logs before checkout. An existing file retains its mode
+    // and history. Only remove an empty file created by this transaction.
+    fn open(PathBuf path) -> result<Self, text> {
+        let (file, created) = match std::fs::OpenOptions::new().append(true).create_new(true).open(&path) {
+            ok(file) => (file, true),
+            err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                let file = std::fs::OpenOptions::new().append(true).write(true).open(&path)
+                    .map_err(|e| e.to_string())?;
+                (file, false)
+            }
+            err(e) => return err(e.to_string()),
+        };
+        let start = file.metadata().map_err(|e| e.to_string())?.len();
+        ok(Self { path, file: some(file), start, end: start, created, pending: true })
+    }
+
+    // Record the exact length written, including short writes.
+    fn append(&mut self, mut &[u8] row) -> result<(), text> {
+        use std::io::Write;
+        let file = self.file.as_mut().ok_or("missing Git reflog handle")?;
+        if file.metadata().map_err(|e| e.to_string())?.len() != self.start {
+            return err("reflog changed during checkout".into());
+        }
+        while !row.is_empty() {
+            match file.write(row) {
+                ok(0) => return err("incomplete Git reflog write".into()),
+                ok(n) => { self.end += n as u64; row = &row[n..]; }
+                err(e) if e.kind() == std::io::ErrorKind::Interrupted => (),
+                err(e) => return err(e.to_string()),
+            }
+        }
+        file.sync_all().map_err(|e| e.to_string())
+    }
+}
+
+impl Drop for PendingLog {
+    // Never truncate through a concurrent append. The reference locks
+    // are still held when the transaction drops these records.
+    fn drop(&mut self) {
+        if !self.pending { return; }
+        let some(file) = self.file.take() else { return; };
+        if !file.metadata().is_ok_and(|info| info.len() == self.end) { return; }
+        if self.created && self.start == 0 {
+            drop(file);
+            let _ = std::fs::remove_file(&self.path);
+        } else if self.end != self.start {
+            let _ = file.set_len(self.start);
+        }
+    }
+}
+
+// Drop fields in this order to roll back logs before releasing any lock.
+pub(super) struct Transaction<'r> {
+    &'r Repository repo,
+    Vec<PendingLog> logs,
+    Vec<LockedReference> locks,
+}
+
 impl Transaction<'_> {
-    // Release every acquired lock on error through the transaction destructor.
-    pub(super) fn lock_ref(&mut self, &str reference) -> result<(), Error> {
-        let key = string(reference)?;
-        check(unsafe { ffi::git_transaction_lock_ref(self.raw, key.as_ptr()) })?;
+    // Use the same private or common namespace as a live ref read.
+    pub(super) fn lock_ref(&mut self, &str reference) -> result<(), text> {
+        let local = rustv::rv__local_ref(Arc::from(reference.as_bytes()));
+        let root = if local { self.repo.path() } else { self.repo.commondir() };
+        let destination = writable_reference(root, reference)?;
+        let mut name = destination.as_os_str().to_owned();
+        name.push(".lock");
+        let path = PathBuf::from(name);
+        let file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)
+            .map_err(|e| e.to_string())?;
+        self.locks.push(LockedReference {
+            key: reference.into(), destination, path: some(path), file: some(file),
+        });
         ok(())
     }
 
-    // Record one checked fast-forward with the repository's default signature.
-    pub(super) fn publish(self, &str branch, Oid id) -> result<(), Error> {
-        let branch = string(branch)?;
-        let note = string("RustV fast-forward")?;
-        check(unsafe { ffi::git_transaction_set_target(self.raw, branch.as_ptr(), &id.raw(),
-            ptr::null(), note.as_ptr()) })?;
-        check(unsafe { ffi::git_transaction_commit(self.raw) })?;
-        ok(())
+    // Keep the old branch live during checkout. Commit with one rename.
+    pub(super) fn publish(mut self, &str branch, Oid old, Oid target) -> result<(), text> {
+        use rustv::rv__PublishStep as Step;
+        use std::io::Write;
+        let settings = self.repo.configuration(true).map_err(|e| e.to_string())?;
+        let repo = self.repo;
+        let lock = self.locks.iter_mut().find(|item| item.key == branch).ok_or("unlocked Git branch")?;
+        let logs = &mut self.logs;
+        rustv::rv__publish_update(branch.to_owned(), Arc::from(old.as_bytes()), Arc::from(target.as_bytes()),
+            settings, reflog_clock, || repo.checkout(target).map_err(|e| e.to_string()), |action| {
+                match action {
+                    Step::v_Stage(data) => {
+                        let file = lock.file.as_mut().ok_or("missing Git branch lock")?;
+                        file.write_all(&data).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
+                    }
+                    Step::v_OpenLog(name, local) => {
+                        let root = if local { repo.path() } else { repo.commondir() };
+                        logs.push(PendingLog::open(writable_reference(root, &name)?)?);
+                    }
+                    Step::v_Append(row) => {
+                        for log in logs.iter_mut() { log.append(&row)?; }
+                    }
+                    Step::v_Install => {
+                        lock.file.take();
+                        let path = lock.path.as_ref().ok_or("missing Git branch path")?;
+                        std::fs::rename(path, &lock.destination).map_err(|e| e.to_string())?;
+                        lock.path = none();
+                        for log in logs.iter_mut() { log.pending = false; }
+                    }
+                }
+                ok(())
+            })
     }
 }

@@ -1250,7 +1250,68 @@ def exercise(app, work):
         lock.unlink()
         assert not any(path.exists() for path in locks)
         check_unmoved()
+    # A log path that cannot be prepared must stop before checkout. The
+    # first log is already open when the second one fails.
+    logs = clone / ".git/logs"
+    head_log = logs / "HEAD"
+    main_log = logs / "refs/heads/main"
+    old_log = main_log.read_bytes()
+    saved = logs / "saved-HEAD"
+
+    def obstruct_log():
+        head_log.rename(saved)
+        head_log.mkdir()
+
+    paused(obstruct_log, lambda s: s.startswith("error "))
+    head_log.rmdir()
+    saved.rename(head_log)
+    assert old_log == main_log.read_bytes()
+    assert not any(path.exists() for path in locks)
+    check_unmoved()
+    git(clone, "config", "user.name", "A. Author")
+    git(clone, "config", "user.email", "author@example.test")
     paused(lambda: None, "pulled")
+    record = main_log.read_bytes().splitlines()[-1]
+    assert head_log.read_bytes().splitlines()[-1] == record
+    assert record.startswith(f"{base} {target} A. Author <author@example.test> ".encode()), record
+    assert record.endswith(b"\tRustV fast-forward"), record
+    assert git(clone, "rev-parse", "main@{1}") == base
+    assert not any(path.exists() for path in locks)
+
+    # A linked checkout updates its own HEAD log and the common branch
+    # log. A packed-only branch gets a loose override, even without logs.
+    for mode in ("always", "false"):
+        view = work / ("update-" + mode)
+        label = "pending/" + mode
+        git(clone, "worktree", "add", "-q", "-b", label, str(view), base)
+        git(view, "branch", "--set-upstream-to=origin/main", label)
+        git(view, "config", "core.logAllRefUpdates", mode)
+        git(view, "pack-refs", "--all", "--prune")
+        branch = clone / ".git/refs/heads" / label
+        private = Path(git(view, "rev-parse", "--absolute-git-dir"))
+        history = [private / "logs/HEAD", logs / "refs/heads" / label]
+        before = [path.read_bytes() for path in history]
+        assert not branch.exists()
+        parent = head_log.read_bytes()
+        result = subprocess.check_output([app, "apply", address], cwd=view, input="continue\n",
+                                         text=True, env=env, timeout=30)
+        assert result.splitlines() == ["behind", "pulled"], result
+        assert branch.read_text(encoding="ascii") == target + "\n"
+        assert git(view, "rev-parse", "HEAD") == target
+        assert head_log.read_bytes() == parent
+        for path, original in zip(history, before):
+            updated = path.read_bytes()
+            if mode == "false":
+                assert updated == original
+            else:
+                assert updated.startswith(original)
+                assert updated[len(original):].count(b"\n") == 1
+                assert updated.endswith(b"\tRustV fast-forward\n")
+        assert not (private / "HEAD.lock").exists()
+        git(clone, "config", "--unset", "core.logAllRefUpdates")
+        git(clone, "worktree", "remove", str(view))
+        git(clone, "branch", "-D", label)
+    git(clone, "config", "core.logAllRefUpdates", "true")
     assert git(clone, "rev-parse", "HEAD") == target
     assert (clone / "next").read_text() == "next"
     probe("update", "up_to_date")
