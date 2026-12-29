@@ -164,7 +164,11 @@ After the first send, choose **Since last send** or press **Ctrl+2** in the prev
 
 With the message field focused, **Ctrl+Enter** starts a request or opens its approval. **Chat** shows the conversation and recent public steps. **Activity** lists events with elapsed time. Click the warning indicator for details. **Changes** shows source diffs. Depending on the provider, a reply may arrive in chunks or as a completed message. The panel shows bytes received before a public update, a quiet timer after 15 seconds and usage counts when available.
 
-While a reply is coming in, type your next message and change its references. The active request stays the same. Send the draft when you are ready after the reply ends. To check what Studio sent, click **Sent request** or press **Ctrl+Alt+P**. Each chat keeps the last request text in this window. Studio checks each screenshot against its original digest before showing it again.
+While a reply is coming in, type your next message and change its references. The active request stays the same. **Ctrl+Enter** keeps a draft while the assistant is busy. To check what Studio sent, click **Sent request** or press **Ctrl+Alt+P**. Each chat keeps the last request text in this window. Studio checks each screenshot against its original digest before showing it again.
+
+In **Ask**, click **Queue…** or press **Ctrl+Alt+Enter** to review one follow-up. **Queue once** sends it after a successful reply. With **History** checked, the preview marks where the current answer will go. This follow-up includes only the current question and its completed answer, up to 32 KiB. Uncheck **History** to send the draft on its own.
+
+Click **Queued**, press **Ctrl+Alt+Enter** again or edit the message to keep it as a draft. Stopping the first request, an error, a changed attachment or another open review keeps the draft unsent. A queue confirmation always checks exact file contents and screenshots, even with automatic approval enabled. If the first request ends before you confirm, close the preview and send the draft yourself.
 
 Scroll up or select text to pause automatic scrolling. The down arrow highlights as new output arrives. Click it to resume following. Ctrl-click an underlined project reference such as `main.rv:26` to open the location. **Ctrl+Shift+L** lists referenced files. **Stop** cancels the process. The circular arrow restores the previous request for editing.
 
@@ -181,7 +185,7 @@ Studio groups notifications by tool ID. The time on the left is relative to the 
 ### Choose approvals
 
 - **Preview first** is the default. Send once or check **Remember approval in this chat** for matching requests. Use **Reset** in the panel to revoke approval.
-- **Auto send** asks once for the current context scope. Later sends still require a click or Ctrl+Enter. Reusing a file by name can send updated contents. Changing the provider, model, effort, mode, edit target, history setting or references requires fresh approval.
+- **Auto send** asks once for the current context scope. Later sends still require a click or Ctrl+Enter. A queued follow-up has its own one-time confirmation. Reusing a file by name can send updated contents. Changing the provider, model, effort, mode, edit target, history setting or references requires fresh approval.
 - **Auto apply** in Edit mode also applies a valid response without another prompt. It requires a matching original buffer. Undo with **Ctrl+Z**. It does not save the file.
 - **Auto review** in Codex Agent mode also delegates tool approval decisions to [Codex automatic review](https://developers.openai.com/codex/cli/reference/). It uses the workspace-write sandbox. Project trust and provider configuration still matter.
 
@@ -222,4 +226,5 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Inspect last sent request, toggle timeline | Ctrl+Alt+P, Ctrl+Shift+Y |
 | Review code from chat | Ctrl+Alt+C |
 | Save note or send assistant request | Ctrl+Enter |
+| Review or cancel an Ask follow-up | Ctrl+Alt+Enter |
 | Show shortcuts | F1 |

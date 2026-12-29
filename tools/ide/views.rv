@@ -403,6 +403,10 @@ fn compose_view() {
     tip("include-images","Attach the original screenshot for each included note");
     tip("include-history","Include up to three recent exchanges with this provider and model, up to 32 KiB");
     for name in ["include-notes","include-images","include-history"] { set_value(name,"1"); }
+    row("compose","draft-alert",4);
+    label("draft-alert","draft-notice","","caption",true);
+    button("draft-alert","dismiss-draft","","quiet icon small-icon","window-close","Dismiss draft status");
+    show("draft-alert",false);
     widget("compose","request","memo","Ask a question…   @ to attach","memo",false);
     size("request",-1i32,88i32);
     row("compose","agent-bar",5);
@@ -415,6 +419,10 @@ fn compose_view() {
     label("live-request#line","sent-label","Sent request","caption",true);
     label("agent-bar","next-message","Next draft","caption");
     tip("next-message","Changes here affect your next message only");
+    button("agent-bar","queue-agent","Queue…","compact outline","alarm","Review one follow-up   Ctrl+Alt+Enter");
+    button("agent-bar","unqueue-agent","Queued","compact active","window-close","Remove from queue and keep the draft   Ctrl+Alt+Enter");
+    show("queue-agent",false);
+    show("unqueue-agent",false);
     show("live-request",false);
     show("next-message",false);
     button("agent-bar","send-agent","Ask","primary compact","mail-send","Send   Ctrl+Enter");

@@ -10,30 +10,23 @@ struct ChatLayout(text setup, text context);
 struct Conversation(int job, text provider, text model, text mode, text approval, text pinned,
     list<Reference> refs, list<Exchange> history, list<text> grant, list<text> question,
     list<SharedFile> shared, list<Revision> changes, list<DiskChange> disk, Progress flow, Monitor monitor, ChatLayout layout,
-    option<box<SentRequest>> sent, bool exact);
+    option<box<SentRequest>> sent, bool exact, option<box<QueuedAsk>> queued);
 
 fn empty_chat() -> Conversation {
-    Conversation(0,"","","Ask","Preview first","",[],[],[],[],[],[],[],initial_progress(),no_monitor(),ChatLayout("",""),none(),false)
+    Conversation(0,"","","Ask","Preview first","",[],[],[],[],[],[],[],initial_progress(),no_monitor(),ChatLayout("",""),none(),false,none())
 }
 
-fn send_ready(bool running) {
-    // Never replace Stop with an active Send at the same location.
-    // A draft can be written while a previous request is still running.
-    enable("send-agent",!running && text.trim(value("request"))!="");
-}
-
-fn chat_busy(bool running) {
+fn chat_busy(bool running, bool ask_mode=false) {
     for id in ["provider-bar","agent-settings","effort","permission-bar"] {
         enable(id,!running);
     }
     show("recent-activity",false);
     if running { show("provider-warnings",false); }
-    send_ready(running);
+    next_controls(running,ask_mode,false);
     show("cancel-agent",running);
     show("preview-agent",!running);
     show("live-request",running);
     show("send-agent",!running);
-    show("next-message",running);
     class("compose","next-message",running);
     show("thinking",running);
     show("agent-status",running);
@@ -146,6 +139,7 @@ fn reset_chat(Conversation chat) -> Conversation {
     set_value("agent-elapsed","");
     class("agent-stage","error",false);
     chat_busy(false);
+    followup_notice("");
     show("retry-agent",false);
     show("copy-answer",false);
     introduce_chat();
@@ -181,8 +175,24 @@ fn scope_message(text mode, text policy) -> text {
     info
 }
 
-fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, bool protect=false) -> result<Studio> {
-    if reviewing(s) || s.chat.job!=0 { return ok(s); }
+fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, bool protect=false,
+       int parent=0) -> result<Studio> {
+    let queue=parent!=0;
+    let releasing=queue && s.chat.job==0;
+    if !queue && (reviewing(s) || s.chat.job!=0 || is_some(s.chat.queued)) { return ok(s); }
+    if queue {
+        if reviewing(s) || s.chat.mode!="Ask" || preview || remember || protect {
+            return err("Only Ask can queue a single follow-up.");
+        }
+        if releasing {
+            let queued=unbox(option_ok_or(s.chat.queued,"That reply has already finished.")?);
+            if queued.parent!=parent || queued.key!=approved || queued.draft!=draft_state(s) {
+                return err("The queued draft changed.");
+            }
+        } else if s.chat.job!=parent || is_some(s.chat.queued) {
+            return err("The running request has changed.");
+        }
+    }
     let project = s.editor.project;
     if project.target=="" { return err("Open a project first."); }
     let provider = value("provider");
@@ -208,18 +218,42 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     let question = text.trim(value("request"));
     if question=="" && !preview { return err("Type a request or choose a prompt before sending."); }
     let include_history = value("include-history")=="1";
-    let thread = if include_history { follow_up(s.chat.history,provider,model) } else { "" };
+    let mut thread=if !include_history { "" } else if queue {
+        queue_history(provider,model,s.chat.question,none())?
+    } else { follow_up(s.chat.history,provider,model) };
     let refs = resolve_references(s.editor,s.chat.refs,file)?;
     let scope = context_scope(provider,model,mode,policy,file,refs,review,images,include_history,effort);
     let version=versioned_scope(scope,file,contents,refs,s.chat.exact);
     let parts=agent_parts(if question=="" { "[Your message will appear here]" } else { question },
         review,file,contents,images,agent)?;
-    let outgoing=request_context(parts,refs,thread,if edit { proposal_request() } else { "" })?;
-    let prompt=outgoing.body;
+    let contract=if edit { proposal_request() } else { "" };
+    let mut outgoing=request_context(parts,refs,thread,contract)?;
     let covered=policy!="Preview first" && s.chat.grant==version;
-    let checking=list_len(approved)==0 && (preview || !covered);
-    let request = prepare_job(provider,model,prompt,if checking { none() } else { some(store) },
+    let checking=list_len(approved)==0 && (queue || preview || !covered);
+    let fill_reply=releasing && include_history;
+    let mut request=prepare_job(provider,model,outgoing.body,if checking || fill_reply { none() } else { some(store) },
         review,images,process.executable()?,env.path("RUSTV_IDE_AGENT"),agent,policy=="Auto review",effort)?;
+    let mut details=if provider=="Claude" { request.input } else { outgoing.body };
+    // Even when a remembered scope follows a file by name, review and
+    // one-shot queue confirmations cover only these exact versions.
+    let mut key=versioned_scope(scope,file,contents,refs,true);
+    push(key,fs.display(project.root));
+    push(key,fs.display(request.program));
+    push(key,details);
+    if queue { key=queue_key(key,draft_state(s),parent); }
+    if list_len(approved)>0 && approved!=key {
+        return err("Context changed during review. Nothing was sent. Review the request again.");
+    }
+    if queue && !releasing && !checking { return ok(stage_followup(s,parent,draft_state(s),key)); }
+    if fill_reply {
+        let n=list_len(s.chat.history);
+        if n==0 { return err("The current reply is missing."); }
+        thread=queue_history(provider,model,s.chat.question,some(s.chat.history[n-1]))?;
+        outgoing=request_context(parts,refs,thread,contract)?;
+        request=prepare_job(provider,model,outgoing.body,some(store),review,images,process.executable()?,
+            env.path("RUSTV_IDE_AGENT"),false,false,effort)?;
+        details=if provider=="Claude" { request.input } else { outgoing.body };
+    }
     let mut names = list<text>();
     for run in review {
         let count = list_len(run.notes);
@@ -232,20 +266,10 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     let mut title = provider+if model!="" { "   ·   "+model } else { "" }+"   /   "+mode;
     if effort!="" { text_append(title,"   ·   "+effort); }
     let source = text_join(names,"   ·   ");
-    let details = if provider=="Claude" { request.input } else { prompt };
-    // A single confirmation always covers the exact reviewed versions,
-    // even when later sends are allowed to follow changes by file name.
-    let mut key=versioned_scope(scope,file,contents,refs,true);
-    push(key,fs.display(project.root));
-    push(key,fs.display(request.program));
-    push(key,details);
     let captions=[for item in refs { Reference(item.kind,item.name,"") }];
     let mut packet=SentRequest(provider,title,details,mode,policy,fs.display(request.program),
         file,captions,thread!="",review,images,store,outgoing.sections,model,effort,include_history);
-    if checking { return ok(review_request(s,preview,key,packet,false,covered)); }
-    if list_len(approved)>0 && approved!=key {
-        return err("Context changed during review. Nothing was sent. Review the request again.");
-    }
+    if checking { return ok(review_request(s,preview,key,packet,false,covered,parent)); }
 
     let mut shared = list<SharedFile>();
     let mut tracker = no_monitor();
@@ -266,7 +290,8 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     let mut saved=policy;
     let mut grant=version;
     let mut exact=s.chat.exact;
-    if list_len(approved)>0 {
+    if releasing { grant=s.chat.grant; }
+    if list_len(approved)>0 && !releasing {
         exact=remember && protect && live_attachments(file,refs);
         grant=versioned_scope(scope,file,contents,refs,exact);
         if !remember { grant=[]; }
@@ -285,8 +310,9 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     }
     if list_len(s.chat.question)==0 { set_value("answer",""); }
     let mut chat = Conversation(job,provider,model,mode,saved,s.chat.pinned,s.chat.refs,s.chat.history,
-        grant,[question],shared,[],[],initial_progress(),tracker,ChatLayout(s.chat.layout.setup,""),some(box(packet)),exact);
-    chat_busy(true);
+        grant,[question],shared,[],[],initial_progress(),tracker,ChatLayout(s.chat.layout.setup,""),some(box(packet)),exact,none());
+    followup_notice("");
+    chat_busy(true,mode=="Ask");
     mode_detail(mode,list_len(chat.grant)>0);
     set_value("request#hint","Draft a follow-up…   @ to attach");
     conversation_pane("answer");
@@ -335,7 +361,7 @@ fn restore_version(mut Studio s, DiskChange change) -> result<Studio> {
 }
 
 fn chat_command(text id) -> bool {
-    list_contains(["recent-activity","provider-warnings","fold-agent","unfold-agent","unfold-refs","fold-refs","fresh-chat",
+    list_contains(["queue-agent","unqueue-agent","dismiss-draft","recent-activity","provider-warnings","fold-agent","unfold-agent","unfold-refs","fold-refs","fresh-chat",
         "sent-context","live-request","inspect-scope","send-agent","cancel-agent","filter:model","copy-answer","copy-code","submit","assistant-tab","agent-status",
         "provider","models","effort","mode-ask","mode-edit","mode-agent","approval","include-notes",
         "include-history","include-images","quick-source","add-context","edit-target","choose-target","revoke","more-references",
@@ -345,6 +371,7 @@ fn chat_command(text id) -> bool {
 }
 
 fn chat_action(mut Studio s, text action) -> result<Studio> {
+    if list_contains(["queue-agent","unqueue-agent","dismiss-draft"],action) { return ok(queue_action(s,action)); }
     if action=="sent-context" || action=="live-request" {
         if reviewing(s) { return ok(s); }
         if let some(sent)=s.chat.sent { return ok(review_request(s,true,[],unbox(sent),true)); }
@@ -403,7 +430,11 @@ fn chat_action(mut Studio s, text action) -> result<Studio> {
         "include-history","more-references","choose-target","edit-target"],action) &&
         !text.starts_with(action,"show-context:") && !text.starts_with(action,"remove-context:") &&
         !text.starts_with(action,"attach-note:") {
-        if action=="submit" || action=="send-agent" { status("Draft kept. Send after the current reply finishes."); }
+        if action=="submit" || action=="send-agent" {
+            status(if is_some(s.chat.queued) { "Already queued. Click Queued to keep this as a draft." }
+                else if s.chat.mode=="Ask" { "Draft kept. Ctrl+Alt+Enter reviews a follow-up for the queue." }
+                else { "Draft kept. Send after the current reply finishes." });
+        }
         if action=="quick-edit" || text.starts_with(action,"fix-issue:") {
             status("Finish or stop the active request before switching to Edit.");
         }

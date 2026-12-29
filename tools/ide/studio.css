@@ -392,6 +392,7 @@ button.shared-item:hover, .review-card button.note-jump:hover { border-color: #4
 .mention-head { padding: 4px 6px; }
 button.suggestion.mention { min-height: 27px; padding: 1px 7px; }
 .compose.next-message { border-top-color: #485975; }
+.compose.queued { border-top-color: @mint; }
 
 .context-preview { background: #161c26; padding: 10px; border: 1px solid @rule; border-radius: 6px; }
 button.context-row { background: transparent; padding: 5px 8px; border: 1px solid transparent; border-radius: 5px; }

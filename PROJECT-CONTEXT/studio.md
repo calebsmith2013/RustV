@@ -100,6 +100,12 @@ account or test mode in the shipped executable is required.
   after successful thumbnail verification. `threads.rv` keeps six chats
   per open project and always clears the grant on a switch. Move output
   views with their buffers so GTK selection and layout marks stay valid.
+- `outbox.rv` and `followup.rv` keep one queued Ask tied to the current
+  provider job. Always review and recheck the exact draft, live sources,
+  note metadata and image digests. Only that successful job may supply
+  the one pending exchange in History. A stale sheet becomes read-only.
+  A stop, error, open review or changed context holds the draft. Never
+  chain a queue, grant future approvals or queue Agent or Edit.
 - `request_changes.rv` compares the latest receipt and the outgoing
   packet. Strip the known quote wrapper only within the indexed passage
   so file line numbers match the editor. The optional version grant adds

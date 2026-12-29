@@ -9,7 +9,7 @@ struct VerifiedImage(Miniature tile, bytes png);
 struct Approval(list<text> key, bool preview, path store, list<ReviewNote> images,
     int shown, int total, option<task.Group<result<VerifiedImage>>> worker, bool failed,
     list<Passage> sections, list<bytes> originals, int zoom, text current, bool live,
-    list<RequestChange> changes, int selected, text format);
+    list<RequestChange> changes, int selected, text format, int parent);
 
 fn verified_image(path store, ReviewNote note) -> result<VerifiedImage> {
     let data=read_screen(store,note)?;
@@ -73,7 +73,8 @@ fn attached_card(ReviewNote note, int index, bool images) {
     tip(id,note_location(note)+"\n"+note.body);
 }
 
-fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet, bool sent=false, bool covered=false) -> Studio {
+fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet, bool sent=false, bool covered=false, int parent=0) -> Studio {
+    let queue=parent!=0;
     let provider=packet.provider;
     let title=packet.title;
     let details=packet.details;
@@ -97,7 +98,7 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
     let destination=if provider=="Ollama" {
         "Ollama   ·   127.0.0.1:11434   ·   Cloud models can forward requests to their service."
     } else { s.editor.project.title+"   ·   "+name+"   ·   "+fs.display(s.editor.project.root) };
-    let titlebar=if sent { "Sent request" } else if preview { "Outgoing context" } else { "Send to "+provider+"?" };
+    let titlebar=if queue { "Queue a follow-up for "+provider+"?" } else if sent { "Sent request" } else if preview { "Outgoing context" } else { "Send to "+provider+"?" };
     sheet("request-sheet",titlebar,if context || compare { 962 } else { 732 },if compare { 732 } else { 686 },"cancel-request");
     let compact=s.editor.layout.height>0 && s.editor.layout.height<768;
     column("request-sheet","request-panel",0,if compact { "studio compact-request" } else { "studio" });
@@ -106,12 +107,12 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
     glyph("request-byline","request-icon",if mode=="Agent" { "changes-allow" } else { "mail-send" },"accent");
     label("request-byline","request-title",title,"title",true);
     tip("request-title",title);
-    label("request-byline","request-policy",policy,if policy=="Preview first" { "kbd-hint" } else { "kbd-hint warm-text" });
+    label("request-byline","request-policy",if queue { "Once" } else { policy },if policy=="Preview first" { "kbd-hint" } else { "kbd-hint warm-text" });
     widget("request-header","request-host","label",destination,"caption",false);
     tip("request-host",if provider=="Ollama" { destination } else { program+"\n"+fs.display(s.editor.project.root) });
     widget("request-header","request-rights","paragraph",permission_summary(provider,mode,policy),
         if mode=="Agent" || policy!="Preview first" { "warm-text" } else { "muted" },false);
-    if compare { request_switcher(changes,covered,policy); }
+    if compare { request_switcher(changes,covered,policy,queue); }
     sheet_find("request-sheet","request-byline","request-panel");
     widget("request-panel","request-deck","stack","","",true);
     row("request-deck","request-content",13,"request-content",true);
@@ -133,7 +134,10 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
         attached_item("message","Message","mail-message-new","Your request");
         if file!="" { attached_item("editor","Edit   ·   "+file,"document-edit","Current buffer"); }
         for i,item in refs { attached_item("reference-"+int_text(i),item.name,"mail-attachment",item.kind); }
-        if history { attached_item("history","Recent chat","user-available","Up to three exchanges"); }
+        if history {
+            attached_item("history",if queue { "Current exchange" } else { "Recent chat" },"user-available",
+                if queue { "Question and pending answer" } else { "Up to three exchanges" });
+        }
         let mut count=0;
         for run in review {
             for note in run.notes {
@@ -157,7 +161,13 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
         widget("request-panel","request-disclosure","label",notice,"caption request-disclosure",false);
         tip("request-disclosure",notice);
     }
-    if !preview {
+    if queue {
+        column("request-panel","queue-info",5,"remember-area");
+        let info=if history { "History adds only the current question and its completed answer, up to 32 KiB." }
+            else { "History is off. This message will be sent as shown." };
+        widget("queue-info","queue-title","paragraph","Send once after a successful reply. "+info,"small accent",false);
+        widget("queue-info","queue-hint","paragraph","Editing the draft cancels the queue. If the context changes, the message stays in this chat as a draft.","small muted",false);
+    } else if !preview {
         column("request-panel","remember-area",4,"remember-area");
         row("remember-area","request-options",22);
         widget("request-options","remember-request","check","Remember approval in this chat","",false);
@@ -176,12 +186,13 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
     button("request-actions","cancel-request",if sent { "Close" } else if preview { "Close preview" } else { "Cancel" },
         "outline","",if sent { "Close   Esc" } else { "Close without sending   Esc" });
     button("request-actions","approve-request","",if mode=="Agent" { "warm" } else { "primary" },"mail-send");
-    if !preview { remember_approval(mode,live); }
+    if queue { set_value("approve-request","Queue once"); }
+    else if !preview { remember_approval(mode,live); }
     show("approve-request",!preview);
     enable("approve-request",!preview && list_len(photos)==0);
     show("request-busy",images);
     s.pending=some(box(Approval(key,preview,packet.store,photos,0,0,none(),false,packet.sections,
-        [],0,"",live,changes,0,"diff")));
+        [],0,"",live,changes,0,"diff",parent)));
     focus("cancel-request");
     present_sheet("request-sheet");
     s
@@ -225,6 +236,16 @@ fn next_attachment(mut Approval a) -> result<Approval> {
 fn approval_events(mut Studio s) -> Studio {
     let some(slot)=s.pending else { return s; };
     let mut a=unbox(slot);
+    if a.parent!=0 && a.parent!=s.chat.job && !a.preview {
+        // Leave the review readable. No click on a stale sheet can turn
+        // into a normal send or target a later request.
+        a.preview=true;
+        set_value("queue-title","The request ended. Your follow-up is still a draft.");
+        set_value("queue-hint","Close this review to send the draft yourself.");
+        set_value("cancel-request","Close");
+        show("approve-request",false);
+        s.pending=some(box(a));
+    }
     if a.failed || a.shown==list_len(a.images) { return s; }
     match next_attachment(a) {
         ok(next) { s.pending=some(box(next)); }
@@ -256,6 +277,14 @@ fn confirm_request(mut Studio s) -> Studio {
     let some(slot)=s.pending else { return s; };
     let a=unbox(slot);
     if a.preview || a.failed || a.shown!=list_len(a.images) { return s; }
+    if a.parent!=0 {
+        if s.chat.job!=a.parent { return s; }
+        s=dismiss_request(s);
+        match ask(s,false,a.key,false,false,a.parent) {
+            ok(next) { return next; }
+            err(why) { return keep_draft(s,why,true); }
+        }
+    }
     let remember=value("remember-request")=="1";
     let exact=a.live && value("exact-request")=="1";
     s=dismiss_request(s);

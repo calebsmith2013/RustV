@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_followup_history() -> result<unit> {
+    let question="Look at 🌕";
+    let draft=queue_history("Custom","slow",[question],none())?;
+    test.expect(text_contains(draft,question) && text_contains(draft,"current reply"),"pending exchange");
+    let answer=Exchange("Custom","slow",question,"Read it.");
+    let sent=queue_history("Custom","slow",[question],some(answer))?;
+    test.equal(sent,follow_up([answer],"Custom","slow"));
+    test.expect(!text_contains(sent,"current reply"),"no placeholder in delivered history");
+    test.expect(is_err(queue_history("Ollama","slow",[question],some(answer))),"provider");
+    test.expect(is_err(queue_history("Custom","quick",[question],some(answer))),"model");
+    test.expect(is_err(queue_history("Custom","slow",["new question"],some(answer))),"other turn");
+    let mut invalid=answer;
+    invalid.answer=" \n";
+    test.expect(is_err(queue_history("Custom","slow",[question],some(invalid))),"empty");
+    invalid.answer="🌕";
+    for _ in 0..13 { invalid.answer=invalid.answer+invalid.answer; }
+    test.expect(is_err(queue_history("Custom","slow",[question],some(invalid))),"never silently drop history");
+    ok(())
+}
+
+fn test_followup_key() -> result<unit> {
+    let snapshot=Reference("selection","app.rv L1","old");
+    let draft=DraftState("Ask",[snapshot],9,true,true,true);
+    let key=queue_key(["exact"],draft,1);
+    test.expect(queue_key(["exact"],draft,2)!=key,"different active job");
+    test.expect(queue_key(["modified"],draft,1)!=key,"different file");
+    for changed in [DraftState("Ask ",[snapshot],9,true,true,true),DraftState("Ask",[],9,true,true,true),
+        DraftState("Ask",[snapshot],8,true,true,true),DraftState("Ask",[snapshot],9,false,true,true),
+        DraftState("Ask",[snapshot],9,true,false,true),DraftState("Ask",[snapshot],9,true,true,false)] {
+        test.expect(queue_key(["exact"],changed,1)!=key,"changed draft");
+    }
+    ok(())
+}

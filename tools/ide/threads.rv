@@ -138,7 +138,7 @@ fn resume_chat(mut Studio s, int index) -> Studio {
     }
     s.editor=open_side(s.editor,"assistant");
     render_references(s);
-    send_ready(false);
+    next_controls(false,false,false);
     focus("request");
     status(if changed { f"Run #{saved.run} is no longer selected. Open notes are off. Review the references." }
         else { "Chat resumed   ·   Review context before sending" });

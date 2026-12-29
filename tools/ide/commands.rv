@@ -63,6 +63,10 @@ fn choose_command(Studio s) -> option<text> {
                 push(commands,("inspect-edit","Assistant   ·   Review disk changes","Inspect or restore a file"));
             }
         } else {
+            if s.chat.mode=="Ask" {
+                let label=if is_some(s.chat.queued) { "Remove follow-up from queue" } else { "Review follow-up for queue" };
+                push(commands,("queue-agent","Assistant   ·   "+label,"Ctrl+Alt+Enter"));
+            }
             push(commands,("cancel-agent","Assistant   ·   Stop request","Keep any changes on disk"));
             if list_len(s.chat.disk)>0 {
                 push(commands,("inspect-edit","Assistant   ·   Show live changes","Watch the diff in Inspector"));

@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text;
+
+fn draft_state(Studio s) -> DraftState {
+    let notes=value("include-notes")=="1";
+    DraftState(value("request"),s.chat.refs,if notes { book_id(s.book) } else { 0 },
+        notes,value("include-images")=="1",value("include-history")=="1")
+}
+
+fn next_controls(bool running, bool ask, bool queued) {
+    let ready=text.trim(value("request"))!="";
+    enable("send-agent",!running && ready);
+    show("next-message",running && (!ask || !ready));
+    show("queue-agent",running && ask && ready && !queued);
+    show("unqueue-agent",running && queued);
+    class("compose","queued",running && queued);
+}
+
+fn followup_notice(text message, bool error=false) {
+    set_value("draft-notice",message);
+    tip("draft-notice",message);
+    class("draft-notice","warm-text",error);
+    show("draft-alert",message!="");
+    if message!="" { status(message,error); }
+}
+
+fn keep_draft(mut Studio s, text why, bool error=false) -> Studio {
+    s.chat.queued=none();
+    next_controls(s.chat.job!=0,s.chat.mode=="Ask",false);
+    followup_notice(why,error);
+    s
+}
+
+// Catch changes from the editor, drag and drop, @, context picker, and
+// review panel. Before starting we also rebuild the complete request,
+// including live files and screenshots that may have changed on disk.
+fn check_draft(Studio s, text action, text data) -> Studio {
+    let some(slot)=s.chat.queued else { return s; };
+    let queued=unbox(slot);
+    if queued.draft!=draft_state(s) {
+        return keep_draft(s,"Draft changed. Queue cleared.");
+    }
+    if action=="changed" {
+        for ref in queued.draft.refs {
+            if ref.kind=="file" && data=="doc:"+ref.name {
+                return keep_draft(s,"Attached file edited. Queue cleared.");
+            }
+        }
+    }
+    s
+}
+
+fn queue_action(Studio s, text action) -> Studio {
+    if action=="dismiss-draft" { followup_notice(""); return s; }
+    if is_some(s.chat.queued) { return keep_draft(s,"Removed from queue. Draft kept."); }
+    if action=="unqueue-agent" || reviewing(s) { return s; }
+    if s.chat.job==0 || s.chat.mode!="Ask" {
+        status("Queue a follow-up while an Ask reply is running.");
+        return s;
+    }
+    if text.trim(value("request"))=="" {
+        status("Write a follow-up to review it for the queue.");
+        focus("request");
+        return s;
+    }
+    match ask(s,false,[],false,false,s.chat.job) {
+        ok(next) { next }
+        err(why) { followup_notice(why,true); s }
+    }
+}
+
+fn stage_followup(mut Studio s, int parent, DraftState draft, list<text> key) -> Studio {
+    s.chat.queued=some(box(QueuedAsk(parent,draft,key)));
+    next_controls(true,true,true);
+    followup_notice("");
+    status("Queued once after this reply   ·   Edit the draft to cancel");
+    s
+}
+
+fn release_followup(Studio s, int parent, bool success) -> Studio {
+    let some(slot)=s.chat.queued else { return s; };
+    let queued=unbox(slot);
+    if !success || queued.parent!=parent {
+        return keep_draft(s,"No completed reply. Follow-up kept as draft.");
+    }
+    if reviewing(s) || is_some(s.mention) || is_some(s.book.draft) {
+        return keep_draft(s,"Review in progress. Follow-up kept as draft.");
+    }
+    match ask(s,false,queued.key,false,false,parent) {
+        ok(next) { next }
+        err(why) { keep_draft(s,"Follow-up held. "+why,true) }
+    }
+}

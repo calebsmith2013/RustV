@@ -4,7 +4,7 @@
 IDE_SOURCES := $(sort $(wildcard tools/ide/*.rv))
 IDE_ADAPTER := $(sort $(wildcard tools/ide/linux/*.rv))
 IDE_ASSETS := tools/ide/studio.css tools/ide/studio.xml tools/ide/rustv.lang
-IDE_LOGIC := $(addprefix tools/ide/,project.rv reviews.rv assistant.rv proposals.rv protocol.rv activity.rv worklog.rv context.rv request_changes.rv replies.rv blocks.rv navigation.rv designer.rv search.rv gallery.rv preferences.rv arguments.rv reconcile.rv lines.rv workspace_edits.rv links.rv)
+IDE_LOGIC := $(addprefix tools/ide/,project.rv reviews.rv assistant.rv proposals.rv protocol.rv activity.rv worklog.rv context.rv outbox.rv request_changes.rv replies.rv blocks.rv navigation.rv designer.rv search.rv gallery.rv preferences.rv arguments.rv reconcile.rv lines.rv workspace_edits.rv links.rv)
 IDE_TESTS := $(sort $(wildcard tests/programs/ide/*.rv))
 
 .PHONY: ide stage-ide check-ide

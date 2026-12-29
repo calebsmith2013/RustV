@@ -134,6 +134,21 @@ fn edit_checks(mut Studio s) -> result<Studio> {
 // input is the synthetic project created by this test.
 fn fixture_reply() -> result<unit> {
     let input = encoding.text(io.read_all(io.stdin(),524288)?)?;
+    if text_contains(input,"\n\nQueued question") {
+        if text_contains(input,"with history") && (!text_contains(input,"Public answer.") ||
+            !text_contains(input,"First question") || text_contains(input,"current reply will appear")) {
+            return err("Wrong queued history.");
+        }
+        if text_contains(input,"without history") && text_contains(input,"Previous conversation") {
+            return err("Unexpected history.");
+        }
+        return io.write_line("Follow-up delivered.");
+    }
+    if text_contains(input,"\n\nFirst question") {
+        time.sleep(1250);
+        if text_contains(input,"trigger failure") { return err("Simulated failure."); }
+        return io.write_line("Public answer.");
+    }
     if !text_contains(input,"Console review") || !text_contains(input,"Hello, RustV!") ||
         !text_contains(input,"exact replacements") { return err("Missing context in fixture input."); }
     if text_contains(input,"delay the fixture") { time.sleep(20000); }
@@ -572,6 +587,7 @@ fn studio_main() -> result<unit> {
     print("ok  member suggestions, completion with import and selection commands");
     s = assistant_checks(s)?;
     print("ok  local assistant, review context, automation, stale edits, cancellation, live changes and restore");
+    s=queue_checks(s)?;
     s = dispatch(s,"resolve:1","")?;
     let review = load_review(store_path(console)?,1)?;
     if list_len(open_notes(review).notes)!=0 { return err("Resolution was lost."); }
@@ -1496,4 +1512,87 @@ fn block_checks(mut Studio s) -> result<Studio> {
     s.editor=open_side(s.editor,"review");
     print("ok  complete reply blocks, navigation, placement diff, stale tab guard and chat references");
     pump(s,150)
+}
+
+fn stage_question(mut Studio s, text scenario) -> result<Studio> {
+    s=clear_active_chat(s,false);
+    set_value("provider","3");
+    s=dispatch(s,"provider","")?;
+    s=dispatch(s,"focus-chat","")?;
+    s=pump(s,75)?;
+    if scenario=="versions" { s=dispatch(s,"drop-item","file:RustV.toml")?; }
+    set_value("request","First question   ·   "+scenario);
+    s=await_review(dispatch(s,"send-agent","")?)?;
+    set_value("remember-request","1");
+    s=dispatch(s,"approve-request","")?;
+    if s.chat.job==0 || list_len(s.chat.grant)==0 { return err("Could not start the first question."); }
+    let job=s.chat.job;
+    let include=scenario!="single";
+    if !include { set_value("include-history","0"); }
+    set_value("request",if include { "Queued question with history" } else { "Queued question without history" });
+    s=pump(s,50)?;
+    s=dispatch(s,"submit","")?;
+    if is_some(s.chat.queued) || is_some(s.pending) || s.chat.job!=job || !visible("queue-agent") {
+        return err("Submit while busy must keep a draft.");
+    }
+    s=await_review(dispatch(s,"queue-agent","")?)?;
+    if !text_contains(value("request-body"),"Queued question") ||
+        text_contains(value("request-body"),"current reply will appear")!=include ||
+        !visible("approve-request") || !text_contains(value("queue-title"),"Send once") || s.chat.job!=job {
+        return err("Queue preview failed to describe the next request.");
+    }
+    if scenario=="expired" { return ok(s); }
+    s=dispatch(s,"approve-request","")?;
+    if is_none(s.chat.queued) || is_some(s.pending) || !visible("unqueue-agent") || s.chat.job!=job {
+        return err("Expected one queued Ask.");
+    }
+    ok(s)
+}
+
+fn queue_checks(mut Studio s) -> result<Studio> {
+    let config=fs.join(s.editor.project.root,"RustV.toml");
+    let original=fs.read_text_bounded(config,131072)?;
+    let record=fs.checked_join(store_path(s.editor.project)?,"run-1/note-1/note.json")?;
+    let saved=fs.read_text_bounded(record,131072)?;
+    for scenario in ["history","single","expired","trigger failure","stop","edit","settings","unqueue","versions","screenshot"] {
+        s=stage_question(s,scenario)?;
+        let draft=value("request");
+        let grant=s.chat.grant;
+        if scenario=="edit" { set_value("request",draft+"!"); }
+        if scenario=="settings" { set_value("include-images","0"); }
+        if scenario=="unqueue" { s=dispatch(s,"unqueue-agent","")?; }
+        if scenario=="versions" { fs.replace_text(config,original+"\n# edited\n")?; }
+        if scenario=="screenshot" {
+            let mut note: ReviewNote=json.decode(saved)?;
+            note.sha256="changed";
+            fs.replace_text(record,json.encode_record(note)?)?;
+        }
+        if list_contains(["stop","edit","unqueue","settings"],scenario) {
+            s=pump(s,75)?;
+            if scenario!="stop" && is_some(s.chat.queued) { return err("Queue survived "+scenario); }
+            s=dispatch(s,"cancel-agent","")?;
+        }
+        s=wait_reply(s)?;
+        if scenario=="expired" {
+            s=dispatch(s,"approve-request","")?;
+            if is_none(s.pending) || visible("approve-request") { return err("Expired preview allowed a send."); }
+            s=dispatch(s,"cancel-request","")?;
+        }
+        if scenario=="versions" { fs.replace_text(config,original)?; }
+        if scenario=="screenshot" { fs.replace_text(record,saved)?; }
+        if is_some(s.chat.queued) || is_some(s.pending) || s.chat.job!=0 { return err("Follow-up left active."); }
+        if scenario=="history" || scenario=="single" {
+            let sent=unbox(option_ok_or(s.chat.sent,"No queued receipt.")?);
+            if value("request")!="" || !text_contains(value("answer"),"Follow-up delivered.") ||
+                list_len(s.chat.history)!=2 || sent.history!=(scenario=="history") ||
+                !text_contains(sent.details,"Queued question") || s.chat.grant!=grant {
+                return err("Missing delivery or changed approval, "+scenario+"\n"+value("answer"));
+            }
+        } else if !text.starts_with(value("request"),draft) || text_contains(value("answer"),"Follow-up delivered.") ||
+            !text.starts_with(s.chat.question[0],"First question") {
+            return err("Lost or sent the draft, "+scenario);
+        }
+    }
+    print("ok  single Ask follow-up, pending history, stale review, unchanged approvals and draft recovery");
+    ok(clear_active_chat(s,false))
 }

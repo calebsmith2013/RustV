@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A one-shot Ask belongs to one active process. No persistence, no chains.
+// The reviewed key includes the exact request with one known placeholder.
+// Only the public reply from that process can fill it.
+use std text;
+
+eq struct DraftState(text message, list<Reference> refs, int run, bool notes, bool images, bool history);
+struct QueuedAsk(int parent, DraftState draft, list<text> key);
+
+fn queue_history(text provider, text model, list<text> question, option<Exchange> completed) -> result<text> {
+    if list_len(question)!=1 { return err("Missing original question."); }
+    let mut pair=Exchange(provider,model,question[0],"[The current reply will appear here when it finishes.]");
+    if let some(reply)=completed {
+        if reply.provider!=provider || reply.model!=model || reply.request!=question[0] || text.trim(reply.answer)=="" {
+            return err("The reply no longer matches this follow-up.");
+        }
+        pair=reply;
+    }
+    let thread=follow_up([pair],provider,model);
+    if thread=="" { return err("The exchange exceeds 32 KiB. Review your draft and History before sending."); }
+    ok(thread)
+}
+
+fn queue_key(mut list<text> exact, DraftState draft, int parent) -> list<text> {
+    // Preserve whitespace changes and checkbox state even when the resulting
+    // prompt is identical (for example, when there are no open notes).
+    push(exact,int_text(parent));
+    push(exact,draft.message);
+    push(exact,int_text(draft.run));
+    push(exact,if draft.notes { "notes" } else { "pinned" });
+    push(exact,if draft.images { "images" } else { "text" });
+    push(exact,if draft.history { "reply" } else { "single" });
+    for ref in draft.refs {
+        push(exact,ref.kind);
+        push(exact,ref.name);
+        push(exact,ref.body);
+    }
+    exact
+}

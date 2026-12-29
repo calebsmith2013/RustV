@@ -10,7 +10,9 @@ cross-run screenshot previews and resetting attachment choices. It compares
 the outgoing prompt with the last send, checks a changed file against a
 version approval and rechecks the tab before sending. It also opens complete
 code blocks by their displayed tag, previews insertions, attaches chat text
-and rejects stale replacements. Timeline checks cover
+and rejects stale replacements. The Ask queue checks delivery with and
+without History, approval expiry, edits, cancellation, errors, file changes
+and screenshot mismatch. Timeline checks cover
 filtering, expiring rows, overlapping tools, timing, reported plans and the
 boundary between a streamed message and its final version.
 

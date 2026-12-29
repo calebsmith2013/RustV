@@ -3,7 +3,7 @@
 // outgoing text preserves every verified picture and the request key.
 use std text;
 
-fn request_switcher(list<RequestChange> changes, bool covered, text policy) {
+fn request_switcher(list<RequestChange> changes, bool covered, text policy, bool queue) {
     row("request-panel","request-switch",7,"request-switch");
     button("request-switch","compare-request:text","Request","compact section active","","Outgoing text and images   Ctrl+1");
     let count=list_len(changes)-1;
@@ -12,7 +12,7 @@ fn request_switcher(list<RequestChange> changes, bool covered, text policy) {
     action_row("request-switch","compare-request:reason","compact quiet","See what changed since the last request",true,6);
     glyph("compare-request:reason#line","reason-glyph",if covered { "emblem-ok" } else { "changes-prevent" },
         if covered { "accent" } else if policy=="Preview first" { "muted" } else { "warm-text" });
-    let why=request_reason(changes,covered,policy);
+    let why=if queue { "One follow-up   ·   Recheck all attachments" } else { request_reason(changes,covered,policy) };
     label("compare-request:reason#line","request-reason",why,if covered { "small accent" }
         else if policy=="Preview first" { "caption" } else { "small warm-text" },true);
     tip("request-reason",why);

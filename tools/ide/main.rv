@@ -96,7 +96,13 @@ fn sync_reference_target(mut Studio s, text previous, text target, bool closed=f
     s
 }
 
-fn dispatch(mut Studio s, text action, text data) -> result<Studio> {
+fn dispatch(Studio s, text action, text data) -> result<Studio> {
+    let next=route_action(s,action,data)?;
+    if is_some(next.chat.queued) { return ok(check_draft(next,action,data)); }
+    ok(next)
+}
+
+fn route_action(mut Studio s, text action, text data) -> result<Studio> {
     if text.starts_with(action,"picker-") || action=="filter:picker-search" { return ok(context_action(s,action)); }
     if text.starts_with(action,"mention-") { return ok(mention_action(s,action,data)); }
     if is_some(s.mention) { s=update_mentions(s,action,data); }
@@ -133,14 +139,17 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
     if action=="remember-request" || action=="exact-request" {
         if let some(approval)=s.pending {
             let a=unbox(approval);
-            if !a.preview { remember_approval(s.chat.mode,a.live); }
+            if !a.preview && a.parent==0 { remember_approval(s.chat.mode,a.live); }
         }
         return ok(s);
     }
     if action=="approve-request" { return ok(confirm_request(s)); }
     if log_command(s,action) { return ok(search_log(s,action)); }
     if action=="composed" {
-        if data=="request" { send_ready(s.chat.job!=0); }
+        if data=="request" {
+            next_controls(s.chat.job!=0,s.chat.mode=="Ask",is_some(s.chat.queued));
+            if visible("draft-alert") { followup_notice(""); }
+        }
         if data=="note-text" { note_ready(s.chat.job!=0); }
         return ok(s);
     }

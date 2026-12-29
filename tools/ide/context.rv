@@ -5,7 +5,7 @@ use std fs;
 use std json;
 use std text;
 
-struct Reference(text kind, text name, text body);
+eq struct Reference(text kind, text name, text body);
 struct Exchange(text provider, text model, text request, text answer);
 struct SharedFile(text name, text original);
 eq struct DiskChange(text name, text operation, text before, text after);

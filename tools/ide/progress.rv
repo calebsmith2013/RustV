@@ -189,7 +189,10 @@ fn finish_chat(Studio s, text code, int now) -> Studio {
     let next=finish_response(s,code,now);
     mark_source_links(next.editor.project,"answer");
     mark_source_links(next.editor.project,"events-log");
-    next
+    if is_none(next.chat.queued) { return next; }
+    let success=code=="0" && !next.chat.flow.failed && list_len(next.chat.history)>0 &&
+        text.trim(text_join(next.chat.flow.response,""))!="";
+    release_followup(next,s.chat.job,success)
 }
 
 fn finish_response(mut Studio s, text code, int now) -> Studio {

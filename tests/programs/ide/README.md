@@ -5,7 +5,7 @@ logic and native adapter checks. These cover navigation, search, line
 commands, merge choices, language-server coordinates, simultaneous review
 writes, older records, evidence links, attachment offsets, file version approvals,
 [request comparison](request_changes.rv), parallel provider operations,
-plan updates, code block parsing and placement. Adapter tests include picker ranking, zoom coordinates and
+plan updates, [queued Ask context](outbox.rv), code block parsing and placement. Adapter tests include picker ranking, zoom coordinates and
 pixel changes.
 The Ollama fixture binds an ephemeral loopback port.
 
