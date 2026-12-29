@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_snapshot() -> result<unit> {
+    trials(|n| {
+        let key = "pkg-"+int_text(n);
+        let route = key+".child";
+        let label = DriverValue::Text(key);
+        test.equal(list_len(editor_array(DriverValue::Array([label]))?),1);
+        test.expect(is_err(editor_array(label)),"reject a scalar in place of an array");
+        test.equal(editor_route(route),ok(route));
+        let invalid: result<text> = err("invalid editor package path");
+        test.equal(editor_route(utf8.repeat("a.",63)+"b"),ok(utf8.repeat("a.",63)+"b"));
+        for name in ["","-bad","a..b","a.","a/b",utf8.repeat("x",97),utf8.repeat("a.",64)+"b",utf8.repeat(".",6208)] {
+            test.equal(editor_route(name),invalid);
+        }
+        let decode = |s| driver_json(|i| text_byte_at(s,i),|i,j| s[i..j]);
+        let attempt = |wire| editor_snapshot(decode(wire)?,|p| p=="f",|_,k,_| k!="again",|_,s,_| s!="again");
+        let bad = "expected JSON array";
+        let wrong = "expected JSON string";
+        for wire in ["null","[3]","[[\"f\",\"\",\"\",3]]","[[\"f\",\"\",\"\",[0]]]"] {
+            test.equal(attempt(wire),err(bad));
+        }
+        for wire in ["[[2,2]]","[[\"f\",2]]","[[\"f\",\"\",null,[]]]",
+                     "[[\"f\",\"\",\"\",[[3,2]]]]","[[\"f\",\"\",\"\",[[\"x\",2]]]]"] {
+            test.equal(attempt(wire),err(wrong));
+        }
+        test.equal(attempt("[]"),err("empty editor snapshot"));
+        test.equal(attempt("[[]]"),err("expected a file and its text"));
+        test.equal(attempt("[[\"bad\",\"\"]]"),err("expected an absolute RustV filename"));
+        test.equal(attempt("[[\"f\",\"\",1]]"),err("expected an owner and dependency list"));
+        test.equal(attempt("[[\"f\",\"again\"]]"),err("duplicate editor file"));
+        test.equal(attempt("[[\"f\",\"\",\"a.\",[]]]"),err("invalid editor package path"));
+        test.equal(attempt("[[\"f\",\"\",\"\",[[]]]]"),err("invalid editor dependency"));
+        test.equal(attempt("[[\"f\",\"\",\"\",[[\"-\",null]]]]"),err("invalid or repeated editor dependency"));
+        test.equal(attempt("[[\"f\",\"\",\"\",[[\"again\",\"x\"]]]]"),err("invalid or repeated editor dependency"));
+        test.equal(attempt("[[\"f\",\"\",\"\",[[\"ok\",\"-bad\"]]]]"),err("invalid editor package path"));
+        test.equal(attempt("[[\"f\",\"test\"]]"),ok(()));
+        let document = decode("[[\"f\",\"source\","+editor_quote(key)+",[[\"child\","+editor_quote(route)+"]]]]")?;
+        let mut bindings = list<text>();
+        let mut files = list<text>();
+        editor_snapshot(document,|path| path=="f",|a,b,c| {
+            push(bindings,a+b+c);
+            true
+        },|p,s,o| {
+            push(files,p+s+o);
+            true
+        })?;
+        test.equal(bindings,[key+"child"+route]);
+        test.equal(files,["fsource"+key]);
+        ok(())
+    })
+}
+
+fn test_editor_encode() -> result<unit> {
+    trials(|n| {
+        let source = "print(\"雪\");\n"+int_text(n);
+        let file = |i| ok(("/"+int_text(i)+".rv",source,""));
+        let edges = |owner| [("key","p.pkg"),("next","p.child")];
+        test.equal(editor_encode(0,2,false,file,edges),ok("[]"));
+        let first = "[\"/0.rv\","+editor_quote(source);
+        let second = "[\"/1.rv\","+editor_quote(source);
+        let plain = "["+first+"]]";
+        let length = utf8.byte_len(plain);
+        test.equal(editor_encode(1,length,false,file,edges),ok(plain));
+        test.equal(editor_encode(1,length-1,false,file,edges),err("editor project exceeds 64 MiB"));
+        test.equal(editor_encode(1,~0,true,|_| err("missing project file"),edges),err("missing project file"));
+        let expected = "["+first+",\"\",[[\"key\",\"p.pkg\"],[\"next\",\"p.child\"]]],"+second+",\"\",[]]]";
+        test.equal(editor_encode(2,~0,true,file,edges),ok(expected));
+        let message = "{\"errors\":"+editor_quote(source)+",\"reused\":"+int_text(n)+",\"diagnostics\":[{}]}";
+        test.equal(editor_report(source,n,"{}"),message);
+        ok(())
+    })
+}

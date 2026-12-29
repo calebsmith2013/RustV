@@ -2,6 +2,8 @@
 //! Debounce diagnostics on a single worker. An isolated frontend process
 //! retains the most recent successful check. Verification of edits still
 //! uses a fresh full compiler. Neither process writes to the source tree.
+#[cfg(rv_scanner)]
+use super::super::scanner;
 use super::super::{capabilities::Target, package_scope::Packages, EditorSnapshot};
 use super::{
     driver_path,
@@ -49,6 +51,7 @@ pub(super) fn snapshot(types: bool) -> Result<()> {
     super::super::run_compiler(args, None, Some(&snapshot))
 }
 
+#[cfg(not(rv_scanner))]
 fn valid_key(key: &str) -> bool {
     (1..=96).contains(&key.len())
         && !key.starts_with('-')
@@ -57,6 +60,7 @@ fn valid_key(key: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
 }
 
+#[cfg(not(rv_scanner))]
 fn route(name: &str) -> Result<String> {
     if name.split('.').take(65).count() > 64 || !name.split('.').all(valid_key) {
         return Err("invalid editor package path".into());
@@ -64,6 +68,27 @@ fn route(name: &str) -> Result<String> {
     Ok(name.into())
 }
 
+#[cfg(rv_scanner)]
+fn decode(data: &[u8]) -> Result<EditorSnapshot> {
+    let mut ownership = Packages::default();
+    let mut files = BTreeMap::new();
+    scanner::rv_editor_snapshot(
+        json::parse(data)?,
+        |name| {
+            let path = std::path::Path::new(&name);
+            path.is_absolute() && path.extension().is_some_and(|e| e == "rv") && !path.is_dir()
+        },
+        |owner, key, target| ownership.edges.entry(owner).or_default().insert(key, target).is_none(),
+        |name, src, owner| {
+            let path = PathBuf::from(name);
+            if !owner.is_empty() { ownership.owners.insert(path.clone(), owner); }
+            files.insert(path, src).is_none()
+        },
+    )?;
+    Ok(EditorSnapshot { files, ownership })
+}
+
+#[cfg(not(rv_scanner))]
 // Standalone clients can still send plain [file, text] pairs. Projects add
 // an owner path and, once per package, its direct dependency bindings.
 fn decode(data: &[u8]) -> Result<EditorSnapshot> {
@@ -113,6 +138,26 @@ fn decode(data: &[u8]) -> Result<EditorSnapshot> {
     Ok(EditorSnapshot { files, ownership })
 }
 
+#[cfg(rv_scanner)]
+pub(super) fn encode(index: &Index) -> Result<String> {
+    let project = !index.ownership.edges.is_empty();
+    scanner::rv_editor_encode(
+        index.paths.len() as u64, LIMIT as u64, project,
+        |i| {
+            let path = &index.paths[i as usize];
+            let file = index.files.get(path).ok_or("missing project file")?;
+            let name = path.to_str().ok_or("expected UTF-8 file name")?;
+            let owner = if project { index.ownership.owner(path) } else { "" };
+            Ok((name.to_owned(), file.text.clone(), owner.to_owned()))
+        },
+        |owner| scanner::RvList::new(
+            index.ownership.edges.get(&owner).into_iter().flatten()
+                .map(|(k, v)| (k.clone(), v.clone())).collect()
+        ),
+    )
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn encode(index: &Index) -> Result<String> {
     let mut body = String::from("[");
     let mut sent = BTreeSet::new();
@@ -193,6 +238,9 @@ pub(super) fn stream(target: Option<Target>) -> Result<()> {
             .err()
             .unwrap_or_default();
         let diagnostics = report.take((!errors.is_empty()).then_some(errors.as_str()));
+        #[cfg(rv_scanner)]
+        protocol::send(&scanner::rv_editor_report(errors, session.reused as u64, diagnostics))?;
+        #[cfg(not(rv_scanner))]
         protocol::send(&format!(
             r#"{{"errors":{},"reused":{},"diagnostics":[{diagnostics}]}}"#,
             quote(&errors),

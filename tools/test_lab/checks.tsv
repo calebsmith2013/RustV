@@ -2750,3 +2750,5 @@ Integrity	compiler.editor_scope	test_editor_tokens	compiler.editor_identifier co
 Integrity	compiler.editor_scope	test_editor_captures	compiler.editor_block compiler.editor_capture_end compiler.editor_bindings	Select destructured names and distinguish statement, conditional and match scopes.
 Integrity	compiler.editor_scope	test_editor_callback_scope	compiler.editor_callback	Keep nested type arguments and result annotations inside the callback scope.
 Integrity	compiler.editor_scope	test_editor_visibility	compiler.editor_initializer compiler.editor_last compiler.editor_visible	Expose a local after its initializer while keeping its own definition selectable.
+Integrity	compiler.editor_snapshot	test_editor_snapshot	compiler.editor_array compiler.editor_route compiler.editor_snapshot	Validate editor file rows, bounded package paths and per-owner bindings before use.
+Integrity	compiler.editor_snapshot	test_editor_encode	compiler.editor_encode compiler.editor_report	Write plain and project snapshots under the editor byte limit and format typed diagnostics.
