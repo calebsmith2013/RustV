@@ -290,9 +290,9 @@ fn clone_repository(
         let mut prepared = if external.is_none() && match &auth {
             TransportAuth::Anonymous => true,
             TransportAuth::Agent => public_http(&address),
-            TransportAuth::Https(_) => false,
+            TransportAuth::Https(_) => true,
         } {
-            await_rust(driver::smart_clone(address.clone()))?
+            await_rust(driver::smart_clone(address.clone(), &auth))?
         } else { none() };
         await_rust(worker(move || {
             let parent = destination
@@ -415,7 +415,7 @@ pub fn rv_fetch_update(Repository repo) -> TaskFuture<result<FetchedUpdate, text
             DefaultFetch::Done(value) => return ok(value),
             DefaultFetch::Http(url) => url,
         };
-        if let some(value) = await_rust(driver::smart_fetch(repo.clone(), address, false))? {
+        if let some(value) = await_rust(driver::smart_fetch(repo.clone(), address, false, &TransportAuth::Agent))? {
             return ok(value);
         }
         await_rust(fetch_update(repo, none(), TransportAuth::Agent, none()))
@@ -484,9 +484,9 @@ fn fetch_update(
 ) -> TaskFuture<result<FetchedUpdate, text>> {
     Box::pin(async move {
         #[cfg(target_os = "linux")]
-        if external.is_none() && !matches!(&auth, TransportAuth::Https(_)) {
+        if external.is_none() {
             if let some(url) = expected.as_ref().filter(|url| public_http(url)) {
-                if let some(value) = await_rust(driver::smart_fetch(handle.clone(), url.clone(), true))? {
+                if let some(value) = await_rust(driver::smart_fetch(handle.clone(), url.clone(), true, &auth))? {
                     return ok(value);
                 }
             }

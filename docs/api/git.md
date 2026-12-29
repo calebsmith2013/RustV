@@ -551,6 +551,12 @@ Create an HTTPS credential pair scoped to one origin. Supply an HTTPS origin wit
 
 Clone to a new Linux destination using an authorized HTTPS pair. The SDK and transport must agree on scheme, host and port. The same check runs again when the transport asks for credentials. Keep the address free of embedded credentials.
 
+On Linux, the SDK smart HTTPS client starts each request without a login.
+It accepts one Basic challenge with a realm and an optional UTF-8 charset.
+Use a username without a colon. Discovery and pack transfer each require
+their own challenge. A rejected login or a redirect ends the request.
+These rules also apply to the two authenticated update operations.
+
 ### `git.fetch_update_https`
 
 Fetch from the expected HTTPS origin and return an update plan without advancing the checkout. An unauthorized origin returns an error. Inspect the plan’s status before applying.

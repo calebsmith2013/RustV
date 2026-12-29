@@ -8639,6 +8639,39 @@ fn test_git_http_origins() -> result<unit> {
     })
 }
 
+fn test_git_challenge() -> result<unit> {
+    trials(|n| {
+        let name = "repo"+int_text(n);
+        let realm = "Basic realm=\"Git "+name+"\"";
+        for field in [realm,"BaSiC realm = "+name,"  basic  realm=\"a,b\" , charset = \"utf-8\" ",
+                      "Basic realm=\"escaped\\\"value\", charset=UTF-8","Basic realm=\"\""] {
+            test.expect(_smart_basic(field),field);
+        }
+        for field in ["","Basic","Basic token=a","Basic realm=","Basic realm= a b",
+                       "Basic realm=\"bad\\","Basic realm=\"no","Basic realm=bad@",
+                       "Basic realm=xx, charset=unknown",realm+", Basic realm=other",
+                       realm+", nonce=other",realm+", charset",realm+"\n","Basic realm=/",
+                       "Digest realm=\"Basic realm=other\"","Bearer realm=git",realm+text.repeat("a",8193)] {
+            test.expect(!_smart_basic(field),field);
+        }
+        let base = "https://example.test:443/"+name;
+        let some((first,next)) = _smart_requests(base) else { return err("expected smart requests"); };
+        let header = some("Basic "+encoding.base64(encoding.bytes("sam:"+name+":b")));
+        for request in [first,next] {
+            let url = if request.method=="GET" { base+"/info/refs" } else { base+"/git-upload-pack" };
+            test.equal(_smart_authorize(base,request,[realm],"sam",name+":b",|key| key==url),header);
+            test.equal(_smart_authorize(base,request,[realm],"sam",name,|_| false),none());
+            test.equal(_smart_authorize(base,request,[realm],"sam:",name,|_| true),none());
+            test.equal(_smart_authorize(base,request,[realm,realm],"sam",name,|_| true),none());
+            test.equal(_smart_authorize(base,request,["Bearer realm=site"],"sam",name,|_| true),none());
+            test.equal(_smart_authorize(base+"/other",request,[realm],"sam",name,|_| true),none());
+            test.equal(_smart_authorize("http://example.test",request,[realm],"sam",name,|_| true),none());
+            test.equal(_smart_authorize(base,request,[realm],"sam","",|_| true),none());
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

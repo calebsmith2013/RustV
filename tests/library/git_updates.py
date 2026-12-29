@@ -2,6 +2,7 @@
 """Exercise fast-forward plans against local branches and changing references."""
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import base64
 import os
 from pathlib import Path
 import shutil
@@ -1913,6 +1914,69 @@ def exercise(app, work):
             thread.join()
     assert (checkout / "nested/data.bin").read_bytes() == image
     assert git(checkout, "rev-parse", "HEAD") == git(remote, "rev-parse", "HEAD")
+
+    if sys.platform.startswith("linux") and shutil.which("openssl"):
+        # Give only this process and its children the isolated test CA.
+        sys.path.insert(0, str(ROOT / "tests/sdk"))
+        from http_component import tls_peer
+        context, ca = tls_peer(work)
+        private = work / "private"
+        expected = "Basic " + base64.b64encode(b"reader:fixture").decode("ascii")
+        events = []
+
+        class ProtectedPack(UploadPack):
+            def serve_pack(self, advert):
+                auth = self.headers.get("Authorization")
+                events.append((self.command, auth is not None))
+                if self.path.startswith("/move/"):
+                    self.send_response(302)
+                    self.send_header("Location", origin + "/private/info/refs")
+                elif auth == expected and self.path.startswith("/private/"):
+                    return super().serve_pack(advert)
+                else:
+                    self.send_response(401)
+                    self.send_header("WWW-Authenticate", 'Basic realm="Git", charset="UTF-8"')
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        with ThreadingHTTPServer(("127.0.0.1", 0), ProtectedPack) as server:
+            server.socket = context.wrap_socket(server.socket, server_side=True)
+            origin = f"https://127.0.0.1:{server.server_port}"
+            protected_url = origin + "/private/repo.git"
+            thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+            thread.start()
+            try:
+                def secure(*args, cwd=work, success=True):
+                    events.clear()
+                    result = subprocess.run([app, *args], cwd=cwd, text=True, timeout=45,
+                                            env=dict(env, SSL_CERT_FILE=ca), capture_output=True)
+                    assert (result.returncode == 0) == success, result.stderr
+                    assert expected not in result.stderr and "reader:fixture" not in result.stderr
+                    return result.stdout.strip()
+
+                secure("clone-https", protected_url, private, origin)
+                discovery = [("GET", False), ("GET", True)]
+                assert events == discovery + [("POST", False), ("POST", True)], events
+                assert git(private, "remote", "get-url", "origin") == protected_url
+                assert git(private, "rev-parse", "HEAD") == final
+                latest = commit(remote, "private-tip")
+                assert secure("fetch-https", protected_url, origin, cwd=private) == "behind"
+                assert events == discovery + [("POST", False), ("POST", True)], events
+                assert git(private, "rev-parse", "HEAD") == final
+                assert secure("update-https", protected_url, origin, cwd=private) == "pulled"
+                assert events == discovery and git(private, "rev-parse", "HEAD") == latest
+                refused = work / "refused"
+                secure("clone-https", protected_url, refused, "https://example.test", success=False)
+                assert not events
+                secure("clone-public", protected_url, refused, success=False)
+                assert events == [("GET", False)]
+                secure("clone-https", origin + "/reject", refused, origin, success=False)
+                assert events == discovery
+                secure("clone-https", origin + "/move", refused, origin, success=False)
+                assert events == [("GET", False)] and not refused.exists()
+            finally:
+                server.shutdown()
+                thread.join()
     assert git(checkout, "rev-parse", "v1^{}") == old_tip
     assert git(checkout, "remote", "get-url", "origin") == url
     assert not git(checkout, "status", "--porcelain")

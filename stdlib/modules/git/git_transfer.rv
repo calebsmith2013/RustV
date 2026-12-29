@@ -339,7 +339,8 @@ fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url
 // Use the SDK's asynchronous HTTP client. File I/O and pack decoding
 // run on workers, so no network wait occupies a blocking worker slot.
 #[cfg(target_os = "linux")]
-async fn smart_exchange(crate::http::Client client, rustv::rv__SmartRequest request, option<Arc<[u8]>> body)
+async fn smart_exchange(crate::http::Client client, rustv::rv__SmartRequest request,
+                        option<Arc<[u8]>> body, &str base, &TransportAuth auth)
         -> result<option<Arc<[u8]>>, text> {
     use crate::http;
     let mut call = await_rust(http::rv_request(request.p_method.clone(), request.p_url.clone()))?;
@@ -349,11 +350,28 @@ async fn smart_exchange(crate::http::Client client, rustv::rv__SmartRequest requ
         call = await_rust(http::rv_set_header(call, "content-type".into(),
             "application/x-git-upload-pack-request".into()))?;
     }
-    let stream = match await_rust(Box::pin(http::rv_open(client, call, request.p_limit))) {
-        ok(stream) => stream,
-        err(e) if e == "response exceeds byte limit" => return ok(none()),
-        err(e) => return err(e),
+    // rv_open sends one request. Discard the challenge stream before
+    // borrowing the client's only slot again. Never follow a redirect
+    // with the authorized call or reuse its header for another target.
+    let mut tried = false;
+    let stream = loop {
+        let stream = match await_rust(Box::pin(http::rv_open(client.clone(), call.clone(), request.p_limit))) {
+            ok(stream) => stream,
+            err(e) if e == "response exceeds byte limit" && !tried => return ok(none()),
+            err(e) => return err(e),
+        };
+        if stream.p_status != 401 || tried { break stream; }
+        let TransportAuth::Https(pair) = auth else { break stream; };
+        let challenges = await_rust(http::rv_header_values(stream, "www-authenticate".into()));
+        let header = rustv::rv__smart_authorize(base.into(), request.clone(),
+            rustv::RvList::new(challenges.into_vec()), pair.username.clone(), pair.password.clone(),
+            |url| pair.permits(&url)).ok_or("remote authentication unavailable")?;
+        call = await_rust(http::rv_set_header(call, "authorization".into(), header))?;
+        tried = true;
     };
+    if matches!(auth, TransportAuth::Https(_)) && (300..400).contains(&stream.p_status) {
+        return err("unexpected Git HTTPS redirect".into());
+    }
     let media = await_rust(http::rv_header_values(stream.clone(), "content-type".into()));
     if !rustv::rv__smart_reply(request, stream.p_status, rustv::RvList::new(media.into_vec()))? { return ok(none()); }
     ok(await_rust(http::rv_read_bytes(stream)).ok())
@@ -375,10 +393,10 @@ fn received_pack(Arc<[u8]> image, rustv::RvList<Arc<[u8]>> tips,
     }, |data| deflate::rv_crc32(&data), packed_digest, existing)
 }
 
-// No credentials are accepted here. Resolve the same repository and
-// attributes policy as a local clone before making the first request.
+// Apply the same repository and attributes policy as a local clone
+// before making the first request.
 #[cfg(target_os = "linux")]
-pub(super) async fn smart_clone(text address) -> result<option<CloneTree>, text> {
+pub(super) async fn smart_clone(text address, &TransportAuth auth) -> result<option<CloneTree>, text> {
     let some((first, next)) = rustv::rv__smart_requests(address.clone()) else { return ok(none()); };
     let settings = await_rust(rustv_std::worker(|| {
         let (_, files, _, _) = config_locations(false).ok()?;
@@ -386,14 +404,14 @@ pub(super) async fn smart_clone(text address) -> result<option<CloneTree>, text>
     }));
     let some(config) = settings else { return ok(none()); };
     let client = await_rust(crate::http::rv_client(1, 30000))?;
-    let some(data) = await_rust(smart_exchange(client.clone(), first, none()))? else { return ok(none()); };
+    let some(data) = await_rust(smart_exchange(client.clone(), first, none(), &address, auth))? else { return ok(none()); };
     let listing = await_rust(rustv_std::worker(move || {
         let refs = rustv::rv__smart_discovery(data)?;
         let wants = rustv::rv__smart_wants(refs.clone())?;
         some((refs, wants))
     }));
     let some((remote, wants)) = listing else { return ok(none()); };
-    let some(reply) = await_rust(smart_exchange(client, next, some(wants)))? else { return ok(none()); };
+    let some(reply) = await_rust(smart_exchange(client, next, some(wants), &address, auth))? else { return ok(none()); };
     ok(await_rust(rustv_std::worker(move || {
         let pack = received_pack(rustv::rv__smart_response(reply)?, remote.p_wants.clone(), |_, _| false)?;
         let (epoch, local) = reflog_clock();
@@ -462,7 +480,7 @@ impl Repository {
 // state. If another operation changed that state during either network
 // wait, stop before committing a plan based on the previous checkout.
 #[cfg(target_os = "linux")]
-pub(super) async fn smart_fetch(super::Repository handle, text address, bool pinned)
+pub(super) async fn smart_fetch(super::Repository handle, text address, bool pinned, &TransportAuth auth)
         -> result<option<super::FetchedUpdate>, text> {
     use super::{repository_lock, update_preflight};
     use rustv_std::worker;
@@ -482,7 +500,7 @@ pub(super) async fn smart_fetch(super::Repository handle, text address, bool pin
     if status != "ready" { return ok(some(super::FetchedUpdate::unchanged(&status))); }
     let some(state) = start else { return ok(none()); };
     let client = await_rust(crate::http::rv_client(1, 30000))?;
-    let some(data) = await_rust(smart_exchange(client.clone(), first, none()))? else { return ok(none()); };
+    let some(data) = await_rust(smart_exchange(client.clone(), first, none(), &address, auth))? else { return ok(none()); };
     let pending = await_rust(worker({
         let repo = handle.clone();
         let url = address.clone();
@@ -498,7 +516,7 @@ pub(super) async fn smart_fetch(super::Repository handle, text address, bool pin
     }))?;
     let some((refs, fetch)) = pending else { return ok(none()); };
     let reply = if fetch.p_plan.p_download {
-        let packet = await_rust(smart_exchange(client, next, some(fetch.p_request.clone())))?;
+        let packet = await_rust(smart_exchange(client, next, some(fetch.p_request.clone()), &address, auth))?;
         let some(body) = packet else { return ok(none()); };
         some(body)
     } else { none() };

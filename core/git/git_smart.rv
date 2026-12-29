@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Anonymous smart HTTP discovery, full wants and the side-band-64k
+// Smart HTTP discovery, full wants and the side-band-64k
 // response. No shallow boundaries, thin packs or shared server state.
 use std bytes as buf;
 use std encoding;
@@ -175,7 +175,7 @@ fn _smart_ack(bytes data, set<bytes> common) -> option<bytes> {
 }
 
 // Form the only two requests needed for a stateless full clone.
-// The caller has checked the anonymous origin with both URL readers.
+// The caller has checked the origin with both URL readers.
 struct _SmartRequest(text method, text url, text accept, int limit);
 
 fn _smart_requests(text address) -> option<(_SmartRequest,_SmartRequest)> {
@@ -194,8 +194,64 @@ fn _smart_requests(text address) -> option<(_SmartRequest,_SmartRequest)> {
     some((discover,fetch))
 }
 
-// Redirects, dumb HTTP and server-specific media types retain their
-// existing transport. Never send an identity in response to a challenge.
+// Recognize one Basic realm and an optional UTF-8 charset. A quoted
+// realm can include a comma. Never match a scheme inside another realm.
+fn _smart_basic(text field) -> bool {
+    if utf8.byte_len(field)>8192 || utf8.has_control(field) { return false; }
+    let some(parameters) = utf8.strip_prefix(utf8.ascii_lower(utf8.trim(field)),"basic ") else { return false; };
+    let ok(pair) = utf8.split_once(parameters,"=") else { return false; };
+    if utf8.trim(pair[0])!="realm" { return false; }
+    let realm = utf8.trim(pair[1]);
+    let size = utf8.byte_len(realm);
+    if size==0 { return false; }
+    let mut at = 0;
+    if text_byte_at(realm,0)==34 {
+        at=1;
+        loop {
+            if at==size { return false; }
+            let c = text_byte_at(realm,at);
+            at+=1;
+            if c==34 { break; }
+            if c==92 {
+                if at==size { return false; }
+                at+=1;
+            }
+        }
+    } else {
+        while at<size {
+            let c = text_byte_at(realm,at);
+            if (c>=48 && c<=57) || (c>=97 && c<=122) || list_contains(
+                [33,35,36,37,38,39,42,43,45,46,94,95,96,124,126],c) { at+=1; }
+            else { break; }
+        }
+        if at==0 { return false; }
+    }
+    let tail = utf8.trim(realm[at..]);
+    if tail=="" { return true; }
+    let some(extra) = utf8.strip_prefix(tail,",") else { return false; };
+    let ok(parameter) = utf8.split_once(extra,"=") else { return false; };
+    utf8.trim(parameter[0])=="charset" && list_contains(["utf-8","\"utf-8\""],utf8.trim(parameter[1]))
+}
+
+// A request starts anonymously. Only a 401 on its original HTTPS URL
+// can request a retry. Verify the exact generated route as well as the
+// account's origin before constructing the sensitive header.
+fn _smart_authorize(text base, _SmartRequest request, list<text> challenges,
+                    text username, text password, fn(text) -> bool allowed) -> option<text> {
+    if !utf8.starts_with(base,"https://") || list_len(challenges)!=1 || !_smart_basic(challenges[0]) ||
+       username=="" || password=="" || text_contains(username,":") ||
+       utf8.has_control(username) || utf8.has_control(password) { return none(); }
+    let (first,next) = _smart_requests(base)?;
+    let route = if request.method=="GET" && request.url==first.url {
+        utf8.strip_suffix(first.url,"?service=git-upload-pack")?
+    } else if request.method=="POST" && request.url==next.url { next.url }
+    else { return none(); };
+    if !allowed(route) { return none(); }
+    some("Basic "+encoding.base64(encoding.bytes(username+":"+password)))
+}
+
+// Anonymous redirects, dumb HTTP and server-specific media types keep
+// the original transport. A rejected identity is never tried twice.
 fn _smart_reply(_SmartRequest request, int status, list<text> media) -> result<bool> {
     if status==401 { return err("remote authentication unavailable"); }
     if status>=300 && status<400 { return ok(false); }
