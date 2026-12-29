@@ -2321,6 +2321,7 @@ fn test_git_nested_and_filtered_status() -> result<unit> {
         test.equal((report.changes[0].code,report.changes[0].path),(" M",some("module")));
         test.equal(git.update_status(git.open(nested)?,"")?,"dirty");
         let direct = git.status_report(staged,limit)?;
+        test.equal(direct.branch,"main");
         for root in [filtered,literal] {
             let other = git.status_report(root,limit)?;
             test.equal(other.branch,direct.branch);

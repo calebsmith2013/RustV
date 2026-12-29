@@ -1193,9 +1193,8 @@ def git_fixture(root):
     (continued / ".git/info").mkdir(exist_ok=True)
     (continued / ".git/info/exclude").write_bytes(b"absent\0\n")
 
-    # A separate pair keeps the single-checkout tests independent.
-    # Borrow objects without copying them. A second packed branch with a
-    # byte name makes text-only lookups retry through the byte reader.
+    # Borrow objects without copying them. The revision cache must serve
+    # main and its reflog even next to a non-UTF-8 packed branch name.
     shared = root.parent / "shared-checkout/.git"
     for subdir in ("refs/heads", "objects/info", "logs/refs/heads"):
         (shared / subdir).mkdir(parents=True)
@@ -1249,6 +1248,9 @@ def git_fixture(root):
     literal = root.parent / "literal-checkout"
     shutil.copytree(filtered, literal)
     (literal / ".git/info/attributes").write_bytes(b"z text=+\n")
+    # The live reader accepts whitespace after a loose ID. The bounded
+    # revision reader requires an exact ID followed only by a line ending.
+    (literal / ".git/refs/heads/main").write_bytes(commit.hex().encode("ascii") + b" \t\r\n")
     (filtered / ".git/info/exclude").write_bytes(b"absent\0\n")
 
     # Keep the nested checkout on the exact gitlink commit. Its untracked

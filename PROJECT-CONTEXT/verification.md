@@ -4196,8 +4196,13 @@ Keep its primary object store empty and the second packed name byte-valued.
 branch status and the included origin without network access.
 The nested fixture keeps its gitlink at the original commit and adds an
 untracked file. The filtered checkout repeats the staged conflict with a
-named filter and no external command. Compare both reports in
-`test_git_nested_and_filtered_status` to catch adapter drift.
+named filter and no external command. In the literal checkout, padding
+after the loose branch ID sends `test_git_nested_and_filtered_status`
+through the full reference reader. Keep the reports identical to the
+unfiltered checkout. The non-UTF-8 packed name in the shared checkout
+no longer forces that path. Check `Reference.shorthand`, `status_target`
+and `Database.checked_peel` with `python3 tools/contracts.py stdlib.git
+--stage 2 --sdk-coverage`.
 
 Replay `python3 tools/contracts.py stdlib.git --stage 2 --replay 18446744073709551614`.
 This unsigned input cannot be used directly as the magnitude of a negative
