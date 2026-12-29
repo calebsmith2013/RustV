@@ -2158,37 +2158,19 @@ impl Parser {
 
     // A function reference may execute far from its original name. Keep
     // the same target checks and runtime requirements as a direct call.
-    fn runtime_use(&mut self, target: &str) -> Result<Option<(usize, usize, &'static str)>> {
-        self.game_loop |= matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
-        self.canvas |= target == "lantern::rv_frame";
-        // Lantern callbacks are always last. Keep each argument count,
-        // callback arity and missing-argument hint in the same entry.
-        let lantern = match target {
-            "lantern::rv_run" => Some((3, 3, "window settings, initial state and an update callback")),
-            "lantern::rv_sketch" => Some((4, 2, "a title, width, height and a draw callback")),
-            "lantern::rv_pattern" => Some((3, 2, "width, height and a color callback")),
-            "lantern::rv_shade" => Some((2, 3, "an image and a fragment callback")),
-            "lantern::rv_routes_for" => Some((3, 1, "a grid, goal and a callback that tests for walls")),
-            "lantern::rv_draw_grid" => Some((4, 2, "a frame, layout, grid and a drawing callback")),
-            _ => None,
-        };
-        let lantern_name = target.trim_start_matches("lantern::rv_");
+    fn runtime_use(&mut self, target: &str) -> Result<(syntax::rv_RuntimeFamily, Option<(u64, u64, String)>)> {
+        use syntax::rv_RuntimeFamily::*;
+        let (family, lantern) = syntax::rv_runtime_call(target.to_owned());
+        self.game_loop |= matches!(family, v_Game);
+        self.canvas |= matches!(family, v_Frame);
         if self.synchronous {
-            if matches!(target, "rv_sleep" | "rv_await_rust") {
-                if let Some(message) = self.target.and_then(|t| t.check("call", &target[3..])) {
-                    return Err(message);
-                }
-            }
-            match target {
-                "rv_await_rust" => return Err("await_rust needs the async runtime".into()),
-                "rv_sleep" => return Err("sleep needs the async runtime".into()),
-                _ if lantern.is_some() && target != "lantern::rv_routes_for" => {
-                    return Err(format!("lantern.{lantern_name} needs the async runtime"));
-                }
-                _ => {}
+            if let Some(message) = syntax::rv_runtime_issue(target.to_owned(), lantern.is_some(), |name| {
+                self.target.and_then(|t| t.check("call", &name))
+            }) {
+                return Err(message);
             }
         }
-        Ok(lantern)
+        Ok((family, lantern))
     }
 
     fn arguments_for(
@@ -2202,31 +2184,20 @@ impl Parser {
         context: ArgumentContext<'_>,
     ) -> Result<Arguments> {
         let pos = self.words.pos - 1;
-        let game = matches!(target, "lantern::rv_run" | "lantern::rv_sketch");
-        let lantern = self.runtime_use(target)?;
-        let lantern_name = target.trim_start_matches("lantern::rv_");
+        use syntax::rv_RuntimeFamily::*;
+        let (family, lantern) = self.runtime_use(target)?;
         let operations::Resolution { operation: standard, direct } = operations::lookup(target)?;
-        let task = target.strip_prefix("rustv_modules::task::rv_");
-        let job = matches!(task, Some("submit" | "fork" | "parallel_map" | "map_limit" | "try_map"));
+        let game = matches!(family, v_Game);
+        let task = matches!(family, v_Task | v_Retry | v_Job);
+        let job = matches!(family, v_Job);
         if job {
             self.declarations.typing.graph.bound(pos, signature.output, "send", signature.definition);
         }
         // A server owns its request callback across concurrent dispatches.
         // Reuse the task capture rules and keep the listener out of the task API.
-        let server = target == "rustv_modules::http::rv_serve";
+        let server = matches!(family, v_Server);
         let owned_callback = job || server;
-        let retry = matches!(task, Some("retry" | "retry_until"));
-        let callback_args: &[(usize, usize)] = match &standard {
-            Some(operation) => operation.callbacks,
-            None => match target {
-                // Each pair is (zero-based argument index, callback arity).
-                "rustv_modules::native::rv_map_words" => &[(5, 2)],
-                "rustv_modules::native::rv_combine_words" => &[(5, 3)],
-                "rustv_modules::http::rv_serve" => &[(2, 1)],
-                "rustv_modules::engine::rv_move" => &[(6, 2), (7, 2)],
-                _ => &[],
-            },
-        };
+        let retry = matches!(family, v_Retry);
         self.expect("(")?;
         let mut args = Vec::new();
         let mut order = Order::default();
@@ -2244,10 +2215,12 @@ impl Parser {
             // Lantern waits for one update to finish before it starts the
             // next. The draw/update callback can borrow mutable game locals.
             let writable = game || retry || declared.is_some_and(|slot| slot.writable);
-            let arity = declared.map(|slot| slot.arity)
-                .or_else(|| lantern.and_then(|(count, n, _)| (position + 1 == count).then_some(n)))
-                .or_else(|| callback_args.iter()
-                    .find_map(|&(index, arity)| (index == position).then_some(arity)));
+            let arity = syntax::rv_parameter_callback(
+                family, position as u64, declared.map(|slot| slot.arity as u64),
+                lantern.as_ref().map(|(count, n, _)| (*count, *n)), standard.is_some(),
+                || standard.as_ref()?.callbacks.iter()
+                    .find_map(|&(index, arity)| (index == position).then_some(arity as u64)),
+            ).map(|n| n as usize);
             let start = self.words.pos;
             let expected = match context {
                 ArgumentContext::Method(method) => method.input(&mut self.declarations.typing.graph, start, position),
@@ -2279,7 +2252,7 @@ impl Parser {
                 } else {
                     // User and library callbacks accept AsyncFn. A task
                     // adapter may instead need Fn returning a fixed future.
-                    let forward = declared.is_some() || (standard.is_some() && task.is_none());
+                    let forward = declared.is_some() || (standard.is_some() && !task);
                     self.callback_argument(scope, arity, inline, writable, forward)?
                 };
                 if declared.is_some() {
@@ -2319,7 +2292,8 @@ impl Parser {
         self.expect(")")?;
         self.declarations.typing.graph.remember(call.result.token, self.words.pos, call.result.ty);
         if let Some((count, _, hint)) = lantern {
-            if args.len() != count {
+            if args.len() as u64 != count {
+                let lantern_name = target.trim_start_matches("lantern::rv_");
                 return Err(format!("lantern.{lantern_name} expects {hint}"));
             }
         }
@@ -2342,7 +2316,7 @@ impl Parser {
         if let Some(op) = standard {
             let expected = op.arguments;
             if count != expected {
-                let hint = if callback_args.is_empty() {
+                let hint = if op.callbacks.is_empty() {
                     format!("{expected} argument{}", if expected == 1 { "" } else { "s" })
                 } else {
                     format!("{expected} arguments ending with a callback")

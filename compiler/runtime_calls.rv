@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+copy enum RuntimeFamily { Ordinary, Game, Frame, Task, Job, Retry, Server, MapWords, CombineWords, Move }
+
+// Keep each Lantern callback in its final slot. The arity and diagnostic
+// must come from the same entry for named references and direct calls.
+fn runtime_call(text target) -> (RuntimeFamily,option<(int,int,text)>) {
+    match target {
+        "lantern::rv_run" {
+            (RuntimeFamily::Game,some((3,3,"window settings, initial state and an update callback")))
+        }
+        "lantern::rv_sketch" {
+            (RuntimeFamily::Game,some((4,2,"a title, width, height and a draw callback")))
+        }
+        "lantern::rv_pattern" { (RuntimeFamily::Ordinary,some((3,2,"width, height and a color callback"))) }
+        "lantern::rv_shade" { (RuntimeFamily::Ordinary,some((2,3,"an image and a fragment callback"))) }
+        "lantern::rv_routes_for" {
+            (RuntimeFamily::Ordinary,some((3,1,"a grid, goal and a callback that tests for walls")))
+        }
+        "lantern::rv_draw_grid" {
+            (RuntimeFamily::Ordinary,some((4,2,"a frame, layout, grid and a drawing callback")))
+        }
+        "lantern::rv_frame" { (RuntimeFamily::Frame,none()) }
+        "rustv_modules::http::rv_serve" { (RuntimeFamily::Server,none()) }
+        "rustv_modules::native::rv_map_words" { (RuntimeFamily::MapWords,none()) }
+        "rustv_modules::native::rv_combine_words" { (RuntimeFamily::CombineWords,none()) }
+        "rustv_modules::engine::rv_move" { (RuntimeFamily::Move,none()) }
+        _ {
+            let some(task) = utf8.strip_prefix(target,"rustv_modules::task::rv_") else {
+                return (RuntimeFamily::Ordinary,none());
+            };
+            let family = match task {
+                "submit" | "fork" | "parallel_map" | "map_limit" | "try_map" { RuntimeFamily::Job }
+                "retry" | "retry_until" { RuntimeFamily::Retry }
+                _ { RuntimeFamily::Task }
+            };
+            (family,none())
+        }
+    }
+}
+
+// A target restriction explains more than the general runtime requirement.
+// Route search only inspects the grid and can also run synchronously.
+fn runtime_issue(text target, bool lantern, fn(text) -> option<text> restriction) -> option<text> {
+    if target=="rv_await_rust" || target=="rv_sleep" {
+        let name = target[3..];
+        if let some(reason) = restriction(name) { return some(reason); }
+        return some(name+" needs the async runtime");
+    }
+    if lantern && target!="lantern::rv_routes_for" {
+        if let some(name) = utf8.strip_prefix(target,"lantern::rv_") {
+            return some("lantern."+name+" needs the async runtime");
+        }
+    }
+    none()
+}
+
+// Declared slots and Lantern's last argument precede a library operation.
+// The built-in signatures apply only when no operation was selected.
+fn parameter_callback(RuntimeFamily family, int position, option<int> declared,
+                      option<(int,int)> lantern, bool standard, fn() -> option<int> library) -> option<int> {
+    if is_some(declared) { return declared; }
+    if let some((count,arity)) = lantern {
+        if count!=0 && position==count-1 { return some(arity); }
+    }
+    if standard { return library(); }
+    if family==RuntimeFamily::MapWords && position==5 { return some(2); }
+    if family==RuntimeFamily::CombineWords && position==5 { return some(3); }
+    if family==RuntimeFamily::Server && position==2 { return some(1); }
+    if family==RuntimeFamily::Move && (position==6 || position==7) { return some(2); }
+    none()
+}

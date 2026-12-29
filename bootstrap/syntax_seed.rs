@@ -54,6 +54,72 @@ pub(super) fn statement_end(
     v_Discard(explicit, last, mutation)
 }
 
+// Independent seed for compiler/runtime_calls.rv.
+#[derive(Clone, Copy)]
+pub(super) enum rv_RuntimeFamily {
+    v_Ordinary, v_Game, v_Frame, v_Task, v_Job, v_Retry, v_Server, v_MapWords, v_CombineWords, v_Move,
+}
+
+pub(super) fn rv_runtime_call(target: String) -> (rv_RuntimeFamily, Option<(u64, u64, String)>) {
+    use rv_RuntimeFamily::*;
+    let family = match target.as_str() {
+        "lantern::rv_run" | "lantern::rv_sketch" => v_Game,
+        "lantern::rv_frame" => v_Frame,
+        "rustv_modules::http::rv_serve" => v_Server,
+        "rustv_modules::native::rv_map_words" => v_MapWords,
+        "rustv_modules::native::rv_combine_words" => v_CombineWords,
+        "rustv_modules::engine::rv_move" => v_Move,
+        _ => match target.strip_prefix("rustv_modules::task::rv_") {
+            Some("submit" | "fork" | "parallel_map" | "map_limit" | "try_map") => v_Job,
+            Some("retry" | "retry_until") => v_Retry,
+            Some(_) => v_Task,
+            None => v_Ordinary,
+        },
+    };
+    let lantern = match target.as_str() {
+        "lantern::rv_run" => Some((3, 3, "window settings, initial state and an update callback")),
+        "lantern::rv_sketch" => Some((4, 2, "a title, width, height and a draw callback")),
+        "lantern::rv_pattern" => Some((3, 2, "width, height and a color callback")),
+        "lantern::rv_shade" => Some((2, 3, "an image and a fragment callback")),
+        "lantern::rv_routes_for" => Some((3, 1, "a grid, goal and a callback that tests for walls")),
+        "lantern::rv_draw_grid" => Some((4, 2, "a frame, layout, grid and a drawing callback")),
+        _ => None,
+    };
+    (family, lantern.map(|(count, arity, hint)| (count, arity, hint.to_owned())))
+}
+
+pub(super) fn rv_runtime_issue(
+    target: String, lantern: bool, restriction: impl Fn(String) -> Option<String>,
+) -> Option<String> {
+    match target.as_str() {
+        "rv_await_rust" | "rv_sleep" => {
+            let name = &target[3..];
+            restriction(name.into()).or_else(|| Some(format!("{name} needs the async runtime")))
+        }
+        _ if lantern && target != "lantern::rv_routes_for" => target.strip_prefix("lantern::rv_")
+            .map(|name| format!("lantern.{name} needs the async runtime")),
+        _ => None,
+    }
+}
+
+pub(super) fn rv_parameter_callback(
+    family: rv_RuntimeFamily, position: u64, declared: Option<u64>, lantern: Option<(u64, u64)>,
+    standard: bool, library: impl Fn() -> Option<u64>,
+) -> Option<u64> {
+    use rv_RuntimeFamily::*;
+    if declared.is_some() { return declared; }
+    if let Some((count, arity)) = lantern {
+        if count.checked_sub(1) == Some(position) { return Some(arity); }
+    }
+    if standard { return library(); }
+    match (family, position) {
+        (v_MapWords, 5) | (v_Move, 6 | 7) => Some(2),
+        (v_CombineWords, 5) => Some(3),
+        (v_Server, 2) => Some(1),
+        _ => None,
+    }
+}
+
 pub(super) enum rv_Primary {
     v_Code(String),
     v_Interpolation,
