@@ -5,7 +5,45 @@ use std text;
 
 eq struct Place(text name, int offset);
 struct FileRow(text name, text base, text folder, int depth, bool directory);
-struct Navigation(set<text> folded, list<Place> back, list<Place> forward, int limit, int tab_start);
+struct ClosedTab(Place place, int index, bool pinned);
+struct TreeLocation(text folder, text query, text anchor);
+struct FileTree(text folder, text query, list<FileRow> rows, int index, option<TreeLocation> restore);
+struct Navigation(set<text> folded, list<Place> back, list<Place> forward, FileTree tree, int tab_start,
+                  set<text> pinned, list<ClosedTab> closed);
+
+fn new_navigation() -> Navigation { Navigation(set<text>(),[],[],FileTree("","",[],0,none()),0,set<text>(),[]) }
+
+// Only keep positions. Reopening always reads the current on-disk file.
+// Bound the stack even when a project edit opened thousands of buffers.
+const CLOSED_LIMIT=24;
+fn remember_closed(mut list<ClosedTab> closed, ClosedTab item) -> list<ClosedTab> {
+    if list_len(closed)>=CLOSED_LIMIT { let _=list_remove(closed,0); }
+    push(closed,item);
+    closed
+}
+
+// A move never changes pin state. Pinned tabs form the leading group.
+// "at" is the final index after extracting the item from the old list.
+fn tab_slot(int count, int pins, bool pinned, int at) -> int {
+    if count==0 { return 0; }
+    let first=if pinned { 0 } else { pins };
+    let end=if pinned { pins } else { count };
+    if end<=first { return 0; }
+    if at<first { first } else if at>=end { end-1 } else { at }
+}
+
+fn tab_drop_index(int from, int target, bool after) -> int {
+    let before=if target>from { target-1 } else { target };
+    if from==target { from } else if after { before+1 } else { before }
+}
+
+fn move_document(mut list<Document> docs, int from, int to) -> list<Document> {
+    if from==to || from>=list_len(docs) || to>=list_len(docs) { return docs; }
+    let file=docs[from];
+    let _=list_remove(docs,from);
+    list_insert(docs,to,file);
+    docs
+}
 
 // Keep adjacent tabs stable while moving within a group. Crossing an
 // edge exposes the next group, even when the current file jumps far
@@ -46,22 +84,24 @@ fn expand_to(mut set<text> folded, text name) -> set<text> {
 
 // Prefix each segment by its kind to sort folders before files at each
 // level. A filter searches all paths, independent of expansion state.
-fn explorer_rows(list<text> files, text query, set<text> folded) -> list<FileRow> {
+fn explorer_rows(list<text> files, text query, set<text> folded, text scope="") -> list<FileRow> {
     let needle = text.ascii_lower(text.trim(query));
     let mut rows = list<FileRow>();
     let mut items = map<text,FileRow>();
     let mut keys = list<text>();
     let mut seen = set<text>();
+    let prefix=if scope=="" { "" } else { scope+"/" };
     for file in files {
+        if !text.starts_with(file,prefix) { continue; }
         if needle!="" {
             if text_contains(text.ascii_lower(file),needle) {
                 push(rows,FileRow(file,basename(file),parent_folder(file),0,false));
             }
             continue;
         }
-        let parts = text_split(file,"/");
+        let parts = text_split(file[text.byte_len(prefix)..text.byte_len(file)],"/");
         let mut key = "";
-        let mut folder = "";
+        let mut folder = scope;
         for i,part in parts {
             let name = if folder=="" { part } else { folder+"/"+part };
             let directory = i+1<list_len(parts);
@@ -79,6 +119,47 @@ fn explorer_rows(list<text> files, text query, set<text> folded) -> list<FileRow
         if let some(item) = map_get(items,key) { push(rows,item); }
     }
     rows
+}
+
+// Page the tree in both directions. Jumping to a distant match must
+// never mount every preceding row or change the filter to the path.
+const TREE_PAGE=180;
+fn tree_start(int at) -> int { at/TREE_PAGE*TREE_PAGE }
+
+fn tree_index(list<FileRow> rows, text name) -> option<int> {
+    if name!="" { for i,item in rows { if item.name==name { return some(i); } } }
+    none()
+}
+
+fn tree_step(int index, int count, text action) -> int {
+    if count==0 || action=="tree-first" { return 0; }
+    if action=="tree-last" { return count-1; }
+    let step=if action=="tree-prior" || action=="tree-next" { 8 } else { 1 };
+    if action=="tree-prior" || action=="tree-up" {
+        if index<step { return 0; }
+        return index-step;
+    }
+    if index+step>=count { count-1 } else { index+step }
+}
+
+fn tree_contains(text folder, text name) -> bool {
+    folder=="" || text.starts_with(name,folder+"/")
+}
+
+fn fold_tree(mut set<text> folded, list<text> files, text scope) -> set<text> {
+    for name in files {
+        if !tree_contains(scope,name) { continue; }
+        let mut folder=parent_folder(name);
+        while folder!="" && folder!=scope {
+            set_insert(folded,folder);
+            folder=parent_folder(folder);
+        }
+    }
+    folded
+}
+
+fn tree_selection(FileTree tree) -> text {
+    if tree.index<list_len(tree.rows) { tree.rows[tree.index].name } else { "" }
 }
 
 fn remember_place(mut list<Place> stack, Place item) -> list<Place> {
@@ -117,12 +198,152 @@ fn tab_title(list<text> names, text name) -> text {
     base+"   ·   "+part
 }
 
+// Preserve the extension and the distinguishing part of a long folder
+// when several tabs share a name. Full paths remain in the tooltip.
+fn tab_caption(text title, text base) -> text {
+    if text.char_count(title)<=28 { return title; }
+    let rest=text.drop_chars(title,text.char_count(base));
+    let width=if rest=="" { 28 } else { 16 };
+    let name=if text.char_count(base)<=width { base }
+        else { text.take_chars(base,width-7)+"…"+text.drop_chars(base,text.char_count(base)-6) };
+    if rest=="" { return name; }
+    let folder=" · "+option_unwrap_or(text.strip_prefix(rest,"   ·   "),rest);
+    if text.char_count(folder)+text.char_count(name)<=28 { return name+folder; }
+    name+text.take_chars(folder,27-text.char_count(name))+"…"
+}
+
 fn split_width(int available) -> int {
     if available<600 { return available/2; }
     available*52/100
 }
 
+// Sizes are thousandths of the available axis, independent for each
+// orientation. Never turn a clamped allocation into a preferred ratio.
+struct SplitLayout(text mode, bool stacked, int across, int down, int extent, int applied);
+
+fn new_split() -> SplitLayout { SplitLayout("auto",false,0,0,0,0) }
+
+fn stack_split(text mode, int width, int height) -> bool {
+    if mode!="auto" { return mode=="stack"; }
+    width<720 && (width<540 || height>=310)
+}
+
+fn split_position(SplitLayout layout, int size) -> int {
+    let ratio=if layout.stacked { layout.down } else { layout.across };
+    let safe=if layout.stacked { 114 } else { 212 };
+    if size<=safe*2 { return size/2; }
+    let goal=if ratio!=0 { (size*ratio+500)/1000 } else if layout.stacked { size/2 } else { split_width(size) };
+    if goal<safe { safe } else if goal>size-safe { size-safe } else { goal }
+}
+
+fn measure_split(mut SplitLayout layout, int size, int first, int second) -> SplitLayout {
+    if size<100 || layout.extent!=size || first<40 || second<40 || first+second>size || first+second+14<size {
+        return layout;
+    }
+    if first+2>=layout.applied && first<=layout.applied+2 { return layout; }
+    let ratio=(first*1000+size/2)/size;
+    if layout.stacked { layout.down=ratio; } else { layout.across=ratio; }
+    layout.applied=first;
+    layout
+}
+
 fn slot_for_dock(int available) -> int {
     let desired = available*29/100;
     if desired<318 { 318 } else if desired>440 { 440 } else { desired }
+}
+
+// The composer always owns slot zero. Moving a chat to or from a
+// background slot must not move its tab under the pointer.
+fn chat_tab_order(list<int> order, int stored, int resumed) -> list<int> {
+    if stored==0 && resumed==0 { return order; }
+    let mut tabs=list<int>();
+    for id in order {
+        if id==0 {
+            if stored!=0 { push(tabs,stored); }
+        } else if id==resumed { push(tabs,0); }
+        else { push(tabs,id); }
+    }
+    if resumed==0 { push(tabs,0); }
+    tabs
+}
+
+fn adjacent_chat(list<int> order, bool forward, bool closing=false) -> int {
+    let n=list_len(order);
+    if n<2 { return 0; }
+    for i,id in order {
+        if id!=0 { continue; }
+        if closing && i+1==n { return order[i-1]; }
+        if forward { return order[(i+1)%n]; }
+        return order[(i+n-1)%n];
+    }
+    0
+}
+
+// A hidden active result comes first. Then walk from the active
+// tab in visual order, skipping any tabs with no unseen update.
+fn unread_tab(list<int> order, list<int> unread) -> option<int> {
+    let n=list_len(order);
+    for start,id in order {
+        if id!=0 { continue; }
+        for offset in 0..n {
+            let candidate=order[(start+offset)%n];
+            if list_contains(unread,candidate) { return some(candidate); }
+        }
+        break;
+    }
+    none()
+}
+
+fn shift_chat_tab(mut list<int> order, int id, bool right) -> list<int> {
+    for i,item in order {
+        if id!=item { continue; }
+        if right && i+1==list_len(order) || !right && i==0 { break; }
+        let next=if right { i+1 } else { i-1 };
+        order[i]=order[next];
+        order[next]=item;
+        break;
+    }
+    order
+}
+
+// Measure the bottom panel including its divider. Reusing only the
+// child height would lose a few pixels every time the panel reopens.
+fn panel_extent(int available, int remembered, bool expanded) -> int {
+    if available<=150 { return available/2; }
+    let reserve=if available>=300 { 112 } else { available/3 };
+    let limit=available-reserve;
+    if expanded { return limit; }
+    let initial=if available>930 { 310 } else if available<474 { 158 } else { available/3 };
+    let requested=if remembered>=100 { remembered } else { initial };
+    if requested>limit { limit } else { requested }
+}
+
+fn measured_extent(int available, int editor, int panel, int previous) -> int {
+    if available<=150 || editor<=1 || panel<94 || editor+panel>available || editor+panel+32<available {
+        return previous;
+    }
+    available-editor
+}
+
+// The project page has room for a short working set. Keep the current
+// tab first, followed by pins and recent visits that are still open.
+fn home_order(list<text> tabs, text current, Navigation nav, int limit) -> list<text> {
+    let mut names=list<text>();
+    if limit==0 { return names; }
+    if current!="" && list_contains(tabs,current) { push(names,current); }
+    for name in tabs {
+        if list_len(names)==limit { return names; }
+        if name!=current && set_contains(nav.pinned,name) { push(names,name); }
+    }
+    let count=list_len(nav.back);
+    for i in 0..count {
+        if list_len(names)==limit { return names; }
+        let name=nav.back[count-i-1].name;
+        if !list_contains(names,name) && list_contains(tabs,name) { push(names,name); }
+    }
+    for name in tabs {
+        if list_len(names)==limit { break; }
+        if !list_contains(names,name) { push(names,name); }
+    }
+    names
 }

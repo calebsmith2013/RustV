@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Shell identities never repeat during a Studio window. Old spawn
+// notifications must not resolve a tab in another project.
+use std encoding;
+use std fs;
+use std text;
+
+const MAX_SHELLS=8;
+struct ShellTab(int id, text program, text title, text stage, text detail, text folder, int group, bool stacked, bool unread);
+struct Shells(list<ShellTab> tabs, int active, int next, text search, int solo, int paste);
+
+fn no_shells(int next=1) -> Shells { Shells([],0,next,"",0,0) }
+fn shell_group(int group) -> text { f"term-group:{group}" }
+fn shell_frame(int id) -> text { f"term-frame:{id}" }
+fn pty_id(int number) -> text { f"pty:{number}" }
+fn shell_live(ShellTab tab) -> bool { tab.stage=="starting" || tab.stage=="running" }
+fn shell_problem(ShellTab tab) -> bool { tab.stage=="failed" || (tab.stage=="done" && tab.detail!="Exit 0") }
+fn shell_count(Shells shells) -> int { list_len([for t in shells.tabs if shell_live(t) { t.id }]) }
+
+// Resolve an Explorer folder at launch. Do not interpolate paths into
+// shell input. A replaced directory must not redirect a new session.
+fn shell_directory(Project p, text folder) -> result<path> {
+    let expected=if folder=="" { p.root } else { fs.checked_join(p.root,folder)? };
+    let current=fs.canonical(expected)?;
+    if expected!=current || !fs.is_directory(current)? { return err("The selected folder changed. Refresh Explorer first."); }
+    ok(current)
+}
+
+fn shell_neighbor(Shells shells, ShellTab tab) -> option<int> {
+    for i,item in shells.tabs {
+        if item.group==tab.group && item.id!=tab.id { return some(i); }
+    }
+    none()
+}
+
+fn active_terminal(mut Shells shells, int index) -> Shells {
+    if index>=list_len(shells.tabs) { return shells; }
+    if index!=shells.active { shells.search=""; shells.solo=0; }
+    shells.active=index;
+    shells.tabs[index].unread=false;
+    shells
+}
+
+fn split_direction(mut Shells shells, int group, bool stacked) -> Shells {
+    for i,tab in shells.tabs {
+        if tab.group==group { shells.tabs[i].stacked=stacked; }
+    }
+    shells.solo=0;
+    shells
+}
+
+fn shell_title(text program, int id, text folder) -> text {
+    basename(program)+f"  {id}"+if folder=="" { "" } else { "  ·  "+basename(folder) }
+}
+
+fn insert_shell(mut Shells shells, text program, text folder="", bool split=false) -> result<Shells> {
+    if list_len(shells.tabs)>=MAX_SHELLS { return err("Close a terminal before opening another. Up to eight can stay open."); }
+    let mut tabs=shells.tabs;
+    let id=shells.next;
+    let mut group=id;
+    if split {
+        if list_len(tabs)==0 { return err("Open a terminal before splitting."); }
+        let tab=tabs[shells.active];
+        if is_some(shell_neighbor(shells,tab)) { return err("This pair is full. Open a new tab to start another split."); }
+        group=tab.group;
+    }
+    let title=shell_title(program,id,folder);
+    push(tabs,ShellTab(id,program,title,"starting","Starting…",folder,group,false,false));
+    shells.solo=0;
+    shells.active=list_len(tabs)-1;
+    shells.tabs=tabs;
+    shells.next+=1;
+    shells.search="";
+    ok(shells)
+}
+
+// Keeping the order in tabs makes keyboard traversal agree with the strip.
+// The two sides of a split keep their group even when tabs move apart.
+fn move_shell(mut Shells shells, int index, bool right) -> Shells {
+    let count=list_len(shells.tabs);
+    if index>=count || right && index+1>=count || !right && index==0 { return shells; }
+    let next=if right { index+1 } else { index-1 };
+    let tab=shells.tabs[index];
+    shells.tabs[index]=shells.tabs[next];
+    shells.tabs[next]=tab;
+    if shells.active==index { shells.active=next; }
+    else if shells.active==next { shells.active=index; }
+    shells
+}
+
+// Replace only the exited child. Preserve the slot, split, and any
+// custom name. A fresh ID rejects delayed exit and clipboard messages.
+fn restart_shell(mut Shells shells, int index, text program) -> Shells {
+    if index>=list_len(shells.tabs) { return shells; }
+    let old=shells.tabs[index];
+    if shell_live(old) { return shells; }
+    let id=shells.next;
+    let title=if old.title==shell_title(old.program,old.id,old.folder) { shell_title(program,id,old.folder) } else { old.title };
+    shells.tabs[index]=ShellTab(id,program,title,"starting","Starting…",old.folder,old.group,old.stacked,false);
+    shells.active=index;
+    shells.next+=1;
+    shells.solo=if shells.solo==old.id { id } else { 0 };
+    shells.search="";
+    shells
+}
+
+fn drop_shell(mut Shells shells, int index) -> Shells {
+    let mut tabs=shells.tabs;
+    if index>=list_len(tabs) { return shells; }
+    let retired=list_remove(tabs,index);
+    shells.tabs=tabs;
+    if index!=shells.active {
+        if index<shells.active { shells.active-=1; }
+        if tabs[shells.active].group==retired.group { shells.solo=0; }
+        return shells;
+    }
+    if shells.active!=0 && shells.active>=list_len(tabs) { shells.active-=1; }
+    for i,tab in tabs {
+        if tab.group==retired.group { shells.active=i; break; }
+    }
+    shells.solo=0;
+    shells.search="";
+    shells
+}
+
+fn update_shell(mut Shells shells, text id, text stage, text detail, bool foreground=true) -> Shells {
+    for i,tab in shells.tabs {
+        if pty_id(tab.id)!=id { continue; }
+        if stage=="title" {
+            let label=text.trim(detail);
+            if label!="" { shells.tabs[i].title=label; }
+        } else if shell_live(tab) {
+            shells.tabs[i].stage=stage;
+            shells.tabs[i].detail=detail;
+            if stage=="done" || stage=="failed" { shells.tabs[i].unread=!foreground; }
+        }
+        break;
+    }
+    shells
+}
+
+fn shell_reference(list<Reference> items, int id, text body) -> result<Reference> {
+    if text.trim(body)=="" { return err("Select terminal text to attach."); }
+    if text.byte_len(body)>131072 { return err("Select up to 128 KiB of terminal text."); }
+    let title=f"Terminal {id}";
+    let mut names=set<text>();
+    for ref in items {
+        if ref.kind=="terminal" {
+            if ref.body==body && text.starts_with(ref.name,title+"   ·   ") { return ok(ref); }
+            set_insert(names,ref.name);
+        }
+    }
+    for i in 1..(list_len(items)+2) {
+        let name=title+f"   ·   Selection {i}";
+        if !set_contains(names,name) { return ok(Reference("terminal",name,body)); }
+    }
+    err("Remove an attachment to make room.")
+}
+
+fn paste_review_needed(text value) -> bool {
+    text_contains(value,"\r") || text_contains(value,"\n")
+}
+
+fn pasted_text(text source, bool strip) -> text {
+    let body=text_replace(text_replace(source,"\r\n","\n"),"\r","\n");
+    if !strip || !text.ends_with(body,"\n") { return body; }
+    let bytes=encoding.bytes(body);
+    let mut stop=text.byte_len(body);
+    while stop>0 && byte_at(bytes,stop-1)==10 { stop-=1; }
+    body[0..stop]
+}
+
+fn can_paste(Shells shells, int id) -> bool {
+    if shells.active>=list_len(shells.tabs) { return false; }
+    let tab=shells.tabs[shells.active];
+    tab.id==id && tab.stage=="running"
+}

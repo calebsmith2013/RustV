@@ -147,6 +147,23 @@ fn start_run(path store, text name, text target, text command,
     ok(run)
 }
 
+// Auto's source scan is a hint. The program can start a server from
+// another module, or use HTTP internally and exit with console results.
+// Retain its number, source versions and any early notes.
+fn record_run_mode(path store, int id, text mode) -> result<unit> {
+    let folder=run_dir(store,id)?;
+    let guard=fs.lock_dir(folder)?;
+    let mut review=load_review(store,id)?;
+    if review.run.target==mode { return ok(()); }
+    let allowed=["Web","Console"];
+    if !list_contains(allowed,review.run.target) || !list_contains(allowed,mode) {
+        return err("This run cannot switch between Web and Console.");
+    }
+    review.run.target=mode;
+    fs.replace_text(fs.checked_join(folder,"run.json")?,json.encode_record(review.run)?)?;
+    fs.replace_text(fs.checked_join(folder,"review.md")?,review_text(review))
+}
+
 fn check_pin(option<Pin> pin, int width, int height) -> result<unit> {
     if let some(point) = pin {
         if point.x >= width || point.y >= height { return err("Pin outside the captured image."); }

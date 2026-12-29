@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep both views mounted as the divider moves. Only measure a drag
+// once the children actually belong to the new allocation.
+use std text;
+
+fn split_controls(Workspace w) {
+    let split=w.layout.split;
+    let direction=if split.stacked { "Stacked" } else { "Side by side" };
+    let how=if split.mode=="auto" { "Automatic   ·   "+direction } else { direction };
+    tip("turn-split","Rotate split   ·   "+how+"\nRight-click for sizes");
+    let items=[("split-auto","Automatic layout",""),("split-wide","Side by side",""),("split-stack","Top and bottom",""),
+        ("","",""),("split-even","Equal sizes",""),("reset-panels","Reset panel sizes","")];
+    context_menu("turn-split",items,"","");
+    context_menu("split-mode",items,"","");
+}
+
+fn arrange_split(mut Workspace w) -> Workspace {
+    let wide=width("stage-panes");
+    let tall=height("stage-panes");
+    if wide<100 || tall<80 { return w; }
+    let mut split=w.layout.split;
+    let stack=stack_split(split.mode,wide,tall);
+    if stack!=split.stacked {
+        vertical("stage-panes",stack);
+        split.stacked=stack;
+        split.extent=0;
+    }
+    let size=if stack { tall } else { wide };
+    if split.extent!=size {
+        split.applied=split_position(split,size);
+        split.extent=size;
+        set_value("stage-panes",int_text(split.applied));
+        w.layout.split=split;
+        split_controls(w);
+        return w;
+    }
+    let first=if stack { height("surface") } else { width("surface") };
+    let second=if stack { height("preview") } else { width("preview") };
+    w.layout.split=measure_split(split,size,first,second);
+    w
+}
+
+fn choose_split(mut Workspace w, text action) -> Workspace {
+    if w.file=="" { return w; }
+    let mut split=w.layout.split;
+    if action=="split-even" {
+        if w.page!="split" { split.stacked=stack_split(split.mode,width("stage-panes"),height("stage-panes")); }
+        if split.stacked { split.down=500; } else { split.across=500; }
+    } else {
+        split.mode=if action=="split-auto" { "auto" }
+            else if action=="split-stack" || action=="turn-split" && !split.stacked { "stack" } else { "wide" };
+    }
+    split.extent=0;
+    w.layout.split=split;
+    if w.page!="split" { w=set_page(w,"split"); }
+    else { w=arrange_split(w); }
+    let now=w.layout.split;
+    status(if action=="split-even" { "Code and preview   ·   Equal sizes" }
+        else if now.mode=="auto" { "Split adjusts to the available space" }
+        else if now.stacked { "Code above preview" } else { "Code beside preview" });
+    w
+}
+
+fn panel_snapshot(Workspace w) -> FocusPanels {
+    FocusPanels(w.side,w.layout.panel,w.drawer,w.layout.expanded,w.layout.parked,focused())
+}
+
+// Focus and review drafts borrow the work area. Keep the drawer identity,
+// expanded height and the temporarily displaced side panel together.
+fn restore_panels(mut Workspace w, FocusPanels panels) -> Workspace {
+    let valid=panels.drawer!="patch" || visible("patch-tab");
+    w.layout.panel=panels.panel;
+    w.layout.parked=panels.parked;
+    w=display_side(w,panels.side);
+    w.layout.expanded=panels.expanded && valid;
+    w=display_drawer(w,if valid { panels.drawer } else { "" });
+    mode_actions(w);
+    w
+}
+
+fn return_to_panels(mut Workspace w) -> Workspace {
+    let some(panels)=w.layout.focus else { return w; };
+    w.layout.focus=none();
+    restore_parked(restore_panels(w,panels))
+}
+
+fn focus_stage(mut Workspace w) -> Workspace {
+    if w.project.target=="" || w.page=="still" { return w; }
+    if let some(saved)=w.layout.focus {
+        w=return_to_panels(w);
+        let origin=saved.origin;
+        if origin=="request" && w.side=="assistant" || origin=="files-query" && show_explorer(w) ||
+            origin=="search-query" && show_explorer(w) || w.drawer=="terminal" && text.starts_with(origin,"pty:") {
+            focus(origin);
+        }
+        status("Restored workspace panels");
+        return w;
+    }
+    let plan=panel_snapshot(w);
+    w.layout.focus=some(plan);
+    w.layout.parked="";
+    w=display_side(w,"");
+    w=display_drawer(w,"");
+    mode_actions(w);
+    if shows_code(w) && w.file!="" && !focus_within("preview") && !focus_within("code") {
+        focus("doc:"+w.file);
+    }
+    status("Focus mode   ·   F11 to restore panels");
+    w
+}
+
+// A narrow window can only accommodate one sidebar. Going to Explorer
+// should not erase the choice of Review or Assistant when space returns.
+fn restore_parked(mut Workspace w) -> Workspace {
+    let saved=w.layout.parked;
+    if saved=="" || w.side!="" || is_some(w.layout.focus) || w.page=="still" { return w; }
+    let minimum=if w.page=="split" { 1340 } else { 1130 };
+    if show_explorer(w) && w.layout.span<minimum { return w; }
+    w.layout.parked="";
+    display_side(w,saved)
+}
+
+fn reset_panels(mut Workspace w) -> Workspace {
+    w=return_to_panels(w);
+    w.layout.dock_width=0;
+    w.layout.enlarged=false;
+    w.layout.bottom=0;
+    w.layout.expanded=false;
+    w.layout.split=new_split();
+    vertical("stage-panes",false);
+    set_value("body","214");
+    icon("size-dock","view-fullscreen-symbolic");
+    expansion_control(false);
+    if w.drawer!="" { fit_drawer(w.layout); }
+    if w.page=="split" { w=arrange_split(w); }
+    status("Panel sizes reset   ·   Automatic split layout");
+    w
+}
+
+// Cycle between work areas without changing the current page or
+// turning a hidden side panel back on. Components decide their own
+// useful first target. The adapter checks the actual GTK allocation.
+fn pane_targets(Studio s, text area) -> list<text> {
+    let w=s.editor;
+    if area=="top" { return ["switch-file","open"]; }
+    if area=="left" { return ["files-query","search-query"]; }
+    if area=="surface" {
+        if w.page=="welcome" { return ["home-find","home-add","welcome-folder"]; }
+        if w.page=="still" { return ["photo","back"]; }
+        if w.page=="design" {
+            if visible("canvas-index") { return ["canvas-query"]; }
+            if let some(slot)=s.canvas {
+                let c=unbox(slot);
+                return [canvas_target(c),f"canvas-row:{c.layout.field}","canvas-title"];
+            }
+            return ["canvas-title"];
+        }
+        return ["doc:"+w.file];
+    }
+    if area=="preview" {
+        if let some(slot)=s.trial {
+            let trial=unbox(slot).run;
+            return [f"trial:{trial.at}","trial-submit","trial-design"];
+        }
+        if s.runner.view=="console" { return ["stdin","console"]; }
+        if s.runner.view!="" { return [s.runner.view,"capture"]; }
+        return ["wait-target","wait-output","wait-open"];
+    }
+    if area=="dock" {
+        if w.side=="archive" { return ["archive-filter"]; }
+        if w.side=="assistant" { return ["request","answer"]; }
+        return ["note-text","run-query","note-find","runs","archive-search"];
+    }
+    if area=="drawer" {
+        if w.drawer=="terminal" && list_len(s.shells.tabs)>0 {
+            return ["term-query",pty_id(s.shells.tabs[s.shells.active].id),"term-new"];
+        }
+        if w.drawer=="timeline" { return ["timeline-search"]; }
+        if w.drawer=="issues" { return ["problem-query"]; }
+        if w.drawer=="patch" { return ["patch-body"]; }
+        return [w.drawer];
+    }
+    []
+}
+
+fn cycle_pane(Studio s, bool back) {
+    if reviewing(s) { return; }
+    let areas=if is_some(s.book.draft) { ["surface","dock"] } else { ["top","left","surface","preview","drawer","dock"] };
+    let count=list_len(areas);
+    let mut origin=if back { 0 } else { count-1 };
+    let mut found=false;
+    for i,area in areas {
+        if focus_within(area) || area=="surface" && focus_within("modes") {
+            origin=i; found=true; break;
+        }
+    }
+    for step in 1..count+1 {
+        if found && step==count { break; }
+        let i=if back { (origin+count-step)%count } else { (origin+step)%count };
+        let next=areas[i];
+        if focus_area(next,pane_targets(s,next)) { return; }
+    }
+}
+
+fn focused_panel(Studio s) {
+    let active=!reviewing(s);
+    for (area,header) in [("left","explorer-title"),("surface","modes"),("preview","preview-bar"),
+        ("drawer","drawer-title"),("dock","dockbar")] {
+        let inside=focus_within(area) || area=="surface" && focus_within("modes");
+        class(header,"pane-focus",active && inside);
+    }
+    class("compose","writing",active && s.editor.side=="assistant" && focus_within("request"));
+}

@@ -7,12 +7,17 @@ struct Binding(text group, text keys, text command, text title);
 
 fn bindings() -> list<Binding> {
     [
+        Binding("Studio","Alt+Home","home","Project home and recent projects"),
         Binding("Studio","Ctrl+Shift+P","commands","Command palette"),
         Binding("Studio","F1","help","Keyboard shortcuts"),
-        Binding("Studio","Ctrl+,","preferences","View settings"),
+        Binding("Studio","Ctrl+,","preferences","Studio settings"),
         Binding("Studio","Ctrl+\\","toggle-explorer","Toggle Explorer"),
         Binding("Studio","Ctrl+J","dock-toggle","Toggle side panel"),
-        Binding("Studio","Ctrl+grave","show-drawer","Toggle Output"),
+        Binding("Studio","Ctrl+Shift+U","show-drawer","Toggle Output"),
+        Binding("Studio","Ctrl+Shift+J","size-drawer","Expand or restore bottom panel"),
+        Binding("Studio","Ctrl+F6","pane-next","Focus the next visible pane"),
+        Binding("Studio","Ctrl+Shift+F6","pane-prev","Focus the previous visible pane"),
+        Binding("Studio","F11","focus-mode","Focus on work area or restore panels"),
         Binding("Studio","Ctrl+1","edit-mode","Show code"),
         Binding("Studio","Ctrl+2","run-mode","Show preview"),
         Binding("Studio","Ctrl+Alt+2","split-mode","Split code and preview"),
@@ -22,36 +27,65 @@ fn bindings() -> list<Binding> {
         Binding("Studio","Ctrl+0","font-default","Reset text size or fit screenshot"),
         Binding("Studio","Esc","escape","Dismiss current action"),
         Binding("Studio","Ctrl+Q","close-window","Close Studio"),
+        Binding("Settings","Ctrl+1 – 7","","Go to a settings category"),
+        Binding("Settings","Ctrl+R","","Review changes or return to a category"),
+        Binding("Settings","Ctrl+Enter","","Apply pending settings and close"),
+        Binding("Terminal","Ctrl+grave","terminal-toggle","Open or hide the terminal"),
+        Binding("Terminal","Ctrl+Shift+grave","term-new","New terminal in project folder"),
+        Binding("Terminal","Ctrl+Shift+\\","term-split","Split terminal or focus other pane"),
+        Binding("Terminal","Ctrl+Page Up","","Previous terminal"),
+        Binding("Terminal","Ctrl+Page Down","","Next terminal"),
+        Binding("Terminal","Ctrl+Shift+W","","Close this terminal"),
+        Binding("Terminal","Ctrl+Shift+C","","Copy terminal selection"),
+        Binding("Terminal","Ctrl+Shift+V","","Paste in terminal"),
+        Binding("Terminal","Ctrl+Shift+F","","Find in terminal"),
+        Binding("Terminal","Ctrl+Shift+Enter","","Open selected project location"),
+        Binding("Terminal","Ctrl+Shift+L","","Attach selected terminal text"),
+        Binding("Files","Ctrl+E","focus-files","Filter Explorer files"),
+        Binding("Files","Ctrl+Shift+E","reveal-current","Reveal current file in Explorer"),
         Binding("Files","Ctrl+P","switch-file","Go to file"),
         Binding("Files","Ctrl+O","open","Open project"),
         Binding("Files","Ctrl+Shift+N","new","New project"),
         Binding("Files","Ctrl+N","add-file","New file"),
         Binding("Files","Ctrl+S","save","Save file"),
+        Binding("Files","Ctrl+Alt+S","save-copy","Save a copy of the editor contents"),
+        Binding("Files","Ctrl+1 – 7","","Choose a starter in New file"),
+        Binding("Files","Ctrl+Enter","","Create or save a copy"),
         Binding("Files","Ctrl+Shift+S","save-all","Save all"),
         Binding("Files","Ctrl+R","reload-file","Reload from disk"),
         Binding("Files","Ctrl+Alt+O","list-tabs","Search open tabs"),
         Binding("Files","Ctrl+Tab","next-tab","Next tab"),
         Binding("Files","Ctrl+Shift+Tab","previous-tab","Previous tab"),
         Binding("Files","Ctrl+W","close-file","Close tab"),
+        Binding("Files","Ctrl+Alt+W","reopen-tab","Reopen closed tab"),
+        Binding("Files","Ctrl+Shift+Page Up","move-tab-left","Move tab left"),
+        Binding("Files","Ctrl+Shift+Page Down","move-tab-right","Move tab right"),
         Binding("Search and navigation","Ctrl+Shift+F","project-search","Search project files"),
-        Binding("Search and navigation","Ctrl+F","find-open","Find in the editor, chat or output"),
+        Binding("Search and navigation","Ctrl+F","find-open","Find in code, web preview, chat or output"),
         Binding("Search and navigation","Ctrl+H","replace-open","Find and replace in file"),
+        Binding("Search and navigation","Ctrl+Alt+F","find-scope","Find in selection or return to whole tab"),
+        Binding("Search and navigation","Up / Down","","Recall a recent search in Find"),
+        Binding("Search and navigation","Shift+Enter","","Previous match in Find"),
+        Binding("Search and navigation","Ctrl+Enter","","Review changes in Find and replace"),
         Binding("Search and navigation","Ctrl+Shift+H","project-replace","Replace in project"),
         Binding("Search and navigation","F4","project-next","Next project match"),
         Binding("Search and navigation","Shift+F4","project-previous","Previous project match"),
         Binding("Search and navigation","F3","match-next","Next match"),
         Binding("Search and navigation","Shift+F3","match-previous","Previous match"),
-        Binding("Search and navigation","Ctrl+G","line","Go to line"),
+        Binding("Search and navigation","Ctrl+G","line","Go to line, column or range"),
         Binding("Search and navigation","Ctrl+Shift+L","pick-link","Referenced files in chat, activity or output"),
         Binding("Search and navigation","Ctrl+T","project-symbol","Go to symbol in project"),
         Binding("Search and navigation","Ctrl+Shift+O","outline","Outline symbols in file"),
         Binding("Search and navigation","Alt+Left","nav-back","Go back"),
         Binding("Search and navigation","Alt+Right","nav-forward","Go forward"),
+        Binding("Editor","F7","problem-next","Go to next problem"),
+        Binding("Editor","Shift+F7","problem-previous","Go to previous problem"),
         Binding("Editor","Ctrl+Space","complete","Show completions"),
         Binding("Editor","Tab","","Accept a completion"),
         Binding("Editor","Ctrl+Shift+Space","signature","Signature help"),
         Binding("Editor","Ctrl+K","hover","Inspect symbol"),
         Binding("Editor","F12","definition","Go to definition"),
+        Binding("Editor","Alt+F12","peek","Peek definition"),
         Binding("Editor","Shift+F12","references","Find references"),
         Binding("Editor","F2","rename","Rename symbol"),
         Binding("Editor","Ctrl+.","quick-fix","Quick fix"),
@@ -77,9 +111,11 @@ fn bindings() -> list<Binding> {
         Binding("Form design","F6","try-form","Try form without calling on_submit"),
         Binding("Form design","Alt+Down","","Open the calendar in a date field"),
         Binding("Form design","Ctrl+4","design-mode","Design layout.form"),
-        Binding("Form design","Ctrl+F","","Find a field, rule or page"),
+        Binding("Form design","Ctrl+F","","Form outline by field, page or rule"),
+        Binding("Form design","↑ / ↓","","Preview an outline result"),
+        Binding("Form design","Enter / Esc","","Choose an outline result or return"),
         Binding("Form design","Ctrl+D","","Duplicate a field"),
-        Binding("Form design","Alt+Up / Down","","Move a field"),
+        Binding("Form design","Alt+Up / Down","","Move a field or the focused dropdown option"),
         Binding("Form design","F2","","Edit properties"),
         Binding("Form design","Ctrl+Enter","","Apply properties or check a local form test"),
         Binding("Form design","Ctrl+L","","Attach the selected definition"),
@@ -89,8 +125,17 @@ fn bindings() -> list<Binding> {
         Binding("Run and review","F5","run","Run project"),
         Binding("Run and review","Shift+F5","stop","Stop project"),
         Binding("Run and review","Ctrl+Alt+R","edit-args","Edit program arguments"),
-        Binding("Run and review","Ctrl+Shift+M","viewport","Set web preview width"),
+        Binding("Run and review","Ctrl+Shift+M","viewport","Set web preview size"),
+        Binding("Run and review","Ctrl+F5","web-refresh","Reload web preview without cache"),
+        Binding("Run and review","Ctrl+L","","Open a route from the web page"),
+        Binding("Run and review","Alt+Left / Right","","Back or forward in the web page"),
+        Binding("Run and review","Alt+Home","","Return to the launch URL from the web page"),
+        Binding("Run and review","Ctrl+R","","Reload the focused web page"),
+        Binding("Run and review","Ctrl+Shift+R","","Reload the focused web page without cache"),
         Binding("Run and review","F8","take-note","Capture screenshot and write a review note"),
+        Binding("Run and review","F9","photo-next","Next screenshot in this run"),
+        Binding("Run and review","Shift+F9","photo-prev","Previous screenshot in this run"),
+        Binding("Run and review","Ctrl+F","","Find in the selected run from Review"),
         Binding("Run and review","Ctrl+Shift+R","archive-search","Search notes across runs"),
         Binding("Run and review","Ctrl+Enter","submit","Save a review note"),
         Binding("Run and review","Alt+1","mark-pin","Pin a point on the screenshot"),
@@ -101,7 +146,11 @@ fn bindings() -> list<Binding> {
         Binding("Run and review","Alt+Shift+BackSpace","mark-redo","Redo a screenshot mark"),
         Binding("Assistant","Ctrl+3","focus-chat","Focus chat"),
         Binding("Assistant","Ctrl+Alt+N","new-chat","New chat"),
-        Binding("Assistant","Ctrl+Alt+H","threads-open","Switch project chats"),
+        Binding("Assistant","Ctrl+Alt+Page Up","threads-previous","Previous chat"),
+        Binding("Assistant","Ctrl+Alt+Page Down","threads-next","Next chat"),
+        Binding("Assistant","Ctrl+Alt+H","threads-open","Manage chats and agents"),
+        Binding("Assistant","Ctrl+Alt+U","threads-unread","Open next unread chat"),
+        Binding("Assistant","Ctrl+Alt+B","threads-compare","Compare two chats"),
         Binding("Assistant","Ctrl+Shift+Y","timeline-toggle","Toggle activity timeline"),
         Binding("Assistant","Ctrl+Alt+C","block-open","Review code blocks in this chat"),
         Binding("Assistant","Ctrl+Alt+P","sent-context","Inspect last sent request"),
@@ -111,7 +160,7 @@ fn bindings() -> list<Binding> {
         Binding("Assistant","/","","Insert a prompt at the start of a line"),
         Binding("Assistant","@","","Add context while writing a message"),
         Binding("Assistant","Ctrl+Space","","Select multiple references in a picker"),
-        Binding("Assistant","Ctrl+L","quick-source","Attach selection or file"),
+        Binding("Assistant","Ctrl+L","quick-source","Attach selected text, output or file"),
         Binding("Assistant","Ctrl+I","quick-edit","Edit current file with AI"),
         Binding("Assistant","Ctrl+Alt+Enter","queue-agent","Review or cancel the next Ask message"),
         Binding("Assistant","Ctrl+Enter","","Send a message")
@@ -131,6 +180,8 @@ fn accelerator(text chord) -> text {
         else if part=="Alt" || part=="Shift" { result+="<"+part+">"; }
         else if part=="Enter" { result+="Return"; }
         else if part=="Esc" { result+="Escape"; }
+        else if part=="Page Up" { result+="Page_Up"; }
+        else if part=="Page Down" { result+="Page_Down"; }
         else if part=="." { result+="period"; }
         else if part=="," { result+="comma"; }
         else if part=="\\" { result+="backslash"; }
@@ -146,6 +197,8 @@ fn shortcuts() {
     for item in bindings() {
         if item.command!="" { shortcut(accelerator(item.keys),item.command); }
     }
+    shortcut("<Control><Shift>asciitilde","term-new");
+    shortcut("<Control><Shift>bar","term-split");
     shortcut("<Control>equal","font-up");
     shortcut("<Control><Shift>plus","font-up");
 }
@@ -164,10 +217,11 @@ fn filter_keys(bool create=false) {
     let mut count=0;
     let mut group="";
     let mut first="";
+    let mut section="";
     for i,item in bindings() {
-        let section="keys-section:"+item.group;
         if group!=item.group {
             group=item.group;
+            section="keys-section:"+int_text(i);
             if create { label("keys-list",section,group,"key-section"); }
             show(section,false);
         }

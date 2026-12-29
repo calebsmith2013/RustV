@@ -19,6 +19,7 @@ pub struct Node {
 
 thread_local! {
     static NODES: RefCell<HashMap<String,Node>> = RefCell::default();
+    static SHEETS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static EVENTS: RefCell<VecDeque<(String,String)>> = RefCell::default();
     static REVEAL: RefCell<HashMap<String,String>> = RefCell::default();
     static TIMER: std::cell::Cell<(u32,u32)> = const { std::cell::Cell::new((0,0)) };
@@ -86,6 +87,39 @@ unsafe extern "C" fn action(Obj _source, Obj data) {
     send(unsafe { event_id(data) },"");
 }
 
+unsafe extern "C" fn switch_changed(Obj _switch, Obj _property, Obj data) {
+    send(unsafe { event_id(data) },"");
+}
+
+unsafe extern "C" fn switch_pressed(Obj _label, Obj data) {
+    let Some(node)=lookup(unsafe { event_id(data) }) else { return; };
+    if node.kind!="switch" { return; }
+    unsafe {
+        gtk_widget_grab_focus(node.widget);
+        gtk_switch_set_active(node.widget,(gtk_switch_get_active(node.widget)==0).into());
+    }
+}
+
+// Keep the whole label clickable, while exposing a single named control
+// in the tab order. notify::active also covers Space and pointer drags.
+unsafe fn switch_row(&str id, Obj toggle, Str title) -> Obj {
+    unsafe {
+        let row=gtk_box_new(0,10);
+        let press=gtk_button_new_with_label(title);
+        gtk_widget_set_can_focus(press,0);
+        styled(press,"switch-label",true);
+        let label=gtk_bin_get_child(press);
+        gtk_label_set_xalign(label,0.0);
+        gtk_label_set_line_wrap(label,1);
+        gtk_label_set_line_wrap_mode(label,2);
+        gtk_label_set_max_width_chars(label,45);
+        connect(press,c"clicked",switch_pressed as *const (),id);
+        gtk_box_pack_start(row,press,1,1,0);
+        gtk_box_pack_start(row,toggle,0,0,0);
+        row
+    }
+}
+
 unsafe extern "C" fn close(Obj _window, Obj _event, Obj _data) -> i32 {
     send("close-window","");
     1
@@ -106,6 +140,70 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
             unsafe { calendar_keys(focus,event,NIL) }
         } else { 0 };
     }
+    // Provide a keyboard route back out of embedded previews and PTYs.
+    // Other editing and function keys still belong to the hosted app.
+    if KEYS.with_borrow(|table| {
+        let Some(id)=table.get(&(value,state)) else { return false; };
+        if !matches!(id.as_str(),"pane-next"|"pane-prev") { return false; }
+        send(id,"");
+        true
+    }) { return 1; }
+    if !focus.is_null() && NODES.with_borrow(|nodes|nodes.values().any(|n|n.widget==focus && n.kind=="pty")) {
+        return crate::terminal::key(value,state);
+    }
+    // Up/down in a filtered tree moves the result, leaving the entry
+    // ready for another character. Preserve native input and selection
+    // bindings in entries and in the embedded app.
+    if state==0 && matches!(value,0xff50..=0xff57) && !focus.is_null()
+        && lookup("browse").is_some_and(|n|unsafe { gtk_widget_is_ancestor(focus,n.widget)!=0 }) {
+        let id=NODES.with_borrow(|nodes|nodes.iter().find(|(_,n)|n.widget==focus).map(|(id,_)|id.clone()));
+        if let Some(name)=id {
+            let row=name.starts_with("file:") || name.starts_with("folder:");
+            let action=match value {
+                0xff50 if row=>"tree-first", 0xff57 if row=>"tree-last",
+                0xff51 if row=>"tree-left", 0xff53 if row=>"tree-right",
+                0xff52=>"tree-up", 0xff54=>"tree-down",
+                0xff55=>"tree-prior", 0xff56=>"tree-next",
+                _=>"",
+            };
+            if !action.is_empty() && (row || name=="files-query") { send(action,&name); return 1; }
+        }
+    }
+    if state==0 && lookup("line-input").is_some_and(|n|n.widget==focus) {
+        let key=match value {
+            0xff52=>"line-up",0xff54=>"line-down",0xff55=>"line-prior",0xff56=>"line-next",
+            0xff1b=>"line-close",_=>"",
+        };
+        if !key.is_empty() { send(key,""); return 1; }
+    }
+    if state==0 && lookup("canvas-query").is_some_and(|n|n.widget==focus) {
+        let name=match value {
+            0xff52=>"canvas-index-up",0xff54=>"canvas-index-down",
+            0xff55=>"canvas-index-prior",0xff56=>"canvas-index-next",
+            0xff1b=>"canvas-index-close",_=>"",
+        };
+        if !name.is_empty() { send(name,""); return 1; }
+    }
+    if state==0 && matches!(value,0xff52|0xff54) && lookup("run-query").is_some_and(|n|n.widget==focus) {
+        send(if value==0xff52 { "photo-prev" } else { "photo-next" },"");
+        return 1;
+    }
+    if state==0 && matches!(value,0xff52|0xff54) && lookup("problem-query").is_some_and(|n|n.widget==focus) {
+        send(if value==0xff52 { "problem-up" } else { "problem-down" },"");
+        return 1;
+    }
+    if state==1 && matches!(value,0xff0d|0xff8d) && lookup("web-query").is_some_and(|n|n.widget==focus) {
+        send("web-find-previous","");
+        return 1;
+    }
+    if lookup("term-query").is_some_and(|n|n.widget==focus) {
+        let command=match (value,state) {
+            (0xff1b,0)=>"term-find-close", (0xffc0,0)=>"term-find-next",
+            (0xff0d|0xff8d|0xffc0,1)=>"term-find-prev",
+            _=>"",
+        };
+        if !command.is_empty() { send(command,""); return 1; }
+    }
     if value==0xff54 && state==8 {
         let date=NODES.with_borrow(|nodes|nodes.iter().find(|(_,n)|n.widget==focus && n.kind=="date")
             .map(|(key,_)|key.clone()));
@@ -116,7 +214,7 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
         send("trial-submit",""); return 1;
     }
     if lookup("mentions").is_some() {
-        let inside=lookup("request").is_some_and(|n|unsafe { gtk_window_get_focus(_window)==n.widget });
+        let inside=lookup("request").is_some_and(|n|n.widget==focus);
         if inside {
             let action=match (value,state) {
                 (0xff52,0)=>"mention-up", (0xff54,0)=>"mention-down",
@@ -132,7 +230,6 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
         }
     }
     if let Some(menu)=lookup("suggestions") {
-        let focus=unsafe { gtk_window_get_focus(_window) };
         if lookup(&menu.parent).is_some_and(|n|n.widget==focus) && state==0 {
             let action=match value {
                 0xff52 => "suggest-up", 0xff54 => "suggest-down",
@@ -152,8 +249,29 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
         }
     }
     if let Some(canvas)=lookup("design") {
-        let focus=unsafe { gtk_window_get_focus(_window) };
         if !focus.is_null() && unsafe { gtk_widget_get_mapped(canvas.slot)!=0 && gtk_widget_is_ancestor(focus,canvas.widget)!=0 } {
+            if lookup("canvas-index").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 }) {
+                // The canvas can show a temporary preview of another page.
+                // Do not let change shortcuts target the original field.
+                let action=match (value,state) {
+                    (0xff1b,0)=>"canvas-index-close", (0x66,4)=>"canvas-find",
+                    (0xff0d|0xff8d,4)=>"canvas-index-go",
+                    (0x7a,4|5)|(0x79,4)|(0x64,4|5)|(0xff52|0xff54,0|8)|(0xffff|0xffbf,0)=>return 0,
+                    _=>"",
+                };
+                if !action.is_empty() { send(action,""); return 1; }
+            }
+            if state==8 && matches!(value,0xff52|0xff54) {
+                let option=NODES.with_borrow(|nodes|nodes.iter().find_map(|(id,n)| {
+                    if focus!=n.widget { return None; }
+                    id.strip_prefix("prop:option-key:").or_else(||id.strip_prefix("prop:option-label:")).map(str::to_owned)
+                }));
+                if let Some(index)=option {
+                    let step=if value==0xff52 { "up" } else { "down" };
+                    send(&format!("canvas-option-{step}:{index}"),"");
+                    return 1;
+                }
+            }
             // Keep editing keys in the inspector and arrow keys in
             // dropdowns. Only the canvas rows accept plain navigation.
             let row=lookup("canvas-board").is_some_and(|n|unsafe { gtk_widget_is_ancestor(focus,n.widget)!=0 });
@@ -170,13 +288,25 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
             if !action.is_empty() { send(action,""); return 1; }
         }
     }
+    if matches!(value,0xff52|0xff54|0xff0d|0xff8d) {
+        let find=lookup("find").is_some_and(|n|n.widget==focus);
+        let replace=lookup("replacement").filter(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 });
+        let action=match (value,state) {
+            (0xff52,0) if find=>"find-older",
+            (0xff54,0) if find=>"find-newer",
+            (0xff0d|0xff8d,1) if find=>"match-previous",
+            (0xff0d|0xff8d,4) if replace.as_ref().is_some_and(|n|find || n.widget==focus)=>"replace-preview",
+            _=>"",
+        };
+        if !action.is_empty() { send(action,""); return 1; }
+    }
     // Keep Tab in the two search fields while Replace is expanded.
     if (value==0xff09 || value==0xfe20) && state & !1==0 {
         for (find,replace) in [("find","replacement"),("search-query","search-replacement")] {
             let (source,target)=if state==0 { (find,replace) } else { (replace,find) };
             if let (Some(first),Some(next))=(lookup(source),lookup(target)) {
                 unsafe {
-                    if first.widget==gtk_window_get_focus(_window) && gtk_widget_get_mapped(next.widget)!=0 {
+                    if first.widget==focus && gtk_widget_get_mapped(next.widget)!=0 {
                         gtk_widget_grab_focus(next.widget);
                         gtk_editable_select_region(next.widget,0,-1);
                         return 1;
@@ -190,7 +320,7 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
     // is always literal. Esc keeps a typed slash or mention.
     if matches!(value,64|47) && state & !1==0 {
         if let Some(node)=lookup("request") {
-            if unsafe { node.widget==gtk_window_get_focus(_window) } {
+            if node.widget==focus {
                 if let Some(start)=unsafe { crate::editor::mention_offset(node.widget) } {
                     send(if value==47 { "mention-prompts" } else { "mention-start" },&start.to_string());
                 }
@@ -201,7 +331,6 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
         let Some(id) = map.get(&(value,state)) else { return 0; };
         // An app owns editing shortcuts while it has focus, e.g. Ctrl+S
         // saves a layout inside Form Studio.
-        let focus = unsafe { gtk_window_get_focus(_window) };
         if matches!(id.as_str(),"comment"|"duplicate"|"move-up"|"move-down"|"complete"|"signature"|"hover"|"quick-fix"|"rename")
             && !NODES.with_borrow(|nodes|nodes.values().any(|n|n.widget==focus && n.kind=="source")) {
             return 0;
@@ -214,11 +343,29 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
             && !lookup("composer").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.slot)!=0 }) {
             return 0;
         }
-        if id=="viewport" && NODES.with_borrow(|nodes|nodes.values().any(|n|n.widget==focus && n.kind=="web")) {
-            send(id,"");
-            return 1;
+        // The route box and toolbar belong to the current page too.
+        // Keep these keys scoped to the preview in a split layout.
+        let web=!focus.is_null() && lookup("web-stage").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 })
+            && lookup("preview").is_some_and(|n|unsafe { gtk_widget_is_ancestor(focus,n.widget)!=0 });
+        if web {
+            let command=match id.as_str() {
+                "find-open" => "web-find",
+                "match-next" => "web-find-next",
+                "match-previous" => "web-find-previous",
+                "escape" if lookup("web-search").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 }) => "web-find-close",
+                "escape" if lookup("web-path").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 }) => "web-cancel",
+                "reload-file" => "reload",
+                "archive-search" | "web-refresh" => "web-refresh",
+                "nav-back" => "web-back",
+                "nav-forward" => "web-forward",
+                "quick-source" => "web-jump",
+                "home" => "web-home",
+                "viewport" => "viewport",
+                _ => "",
+            };
+            if !command.is_empty() { send(command,""); return 1; }
         }
-        if !matches!(id.as_str(),"run"|"stop"|"take-note"|"edit-mode"|"run-mode"|"dock-toggle"|"close-window"|"split-mode")
+        if !matches!(id.as_str(),"run"|"stop"|"take-note"|"edit-mode"|"run-mode"|"dock-toggle"|"close-window"|"split-mode"|"focus-mode")
             && NODES.with_borrow(|nodes|nodes.values().any(|n|n.widget==focus && matches!(n.kind.as_str(),"live"|"web"))) {
             return 0;
         }
@@ -245,6 +392,8 @@ pub async fn rv_window(text title, text css, text assets, int width, int height)
         }
         gtk_style_context_add_provider_for_screen(gdk_screen_get_default(),provider,700);
         g_object_unref(provider);
+        gtk_icon_theme_prepend_search_path(gtk_icon_theme_get_default(),c(&assets).as_ptr());
+        gtk_window_set_default_icon_name(c"rustv-studio".as_ptr());
         crate::editor::configure(&assets);
         // Keep the process and frame queues ticking on an idle desktop.
         // GTK can wake earlier for key events, redraws and WebKit replies.
@@ -308,7 +457,7 @@ unsafe extern "C" fn sheet_key(Obj w, Obj event, Obj data) -> i32 {
         }
         // A bare arrow is otherwise consumed by GTK focus traversal
         // before a sheet accelerator can move through filtered results.
-        for (entry,prefix) in [("library-find","library"),("picker-search","picker")] {
+        for (entry,prefix) in [("palette-query","palette"),("go-query","go"),("library-find","library"),("picker-search","picker")] {
             if !lookup(entry).is_some_and(|n|n.widget==gtk_window_get_focus(w)) { continue; }
             let mut state=0;
             gdk_event_get_state(event,&mut state);
@@ -363,12 +512,20 @@ pub async fn rv_sheet(text id, text title, int width, int height, text dismiss) 
 pub async fn rv_sheet_keys(text id, RvList<(text,text)> bindings) {
     unsafe {
         let group=gtk_accel_group_new();
-        gtk_window_add_accel_group(widget(&id),group);
+        let sheet=widget(&id);
+        gtk_window_add_accel_group(sheet,group);
         for (chord,target) in bindings.as_slice().iter() {
             let (mut key,mut mask)=(0,0);
             gtk_accelerator_parse(c(chord).as_ptr(),&mut key,&mut mask);
-            assert_ne!(key,0,"unknown shortcut {chord}");
-            gtk_widget_add_accelerator(widget(target),c"clicked".as_ptr(),group,key,mask,0);
+            // Treat a bad binding as one unavailable shortcut. Never
+            // abort Studio or dispatch into a different page's window.
+            let button=lookup(target).filter(|n|matches!(n.kind.as_str(),"button"|"action"|"check")
+                && gtk_widget_is_ancestor(n.widget,sheet)!=0);
+            let Some(button)=button.filter(|_|key!=0) else {
+                eprintln!("Studio ignored shortcut {chord} for {target} in {id}");
+                continue;
+            };
+            gtk_widget_add_accelerator(button.widget,c"clicked".as_ptr(),group,key,mask,0);
         }
         g_object_unref(group);
     }
@@ -376,6 +533,10 @@ pub async fn rv_sheet_keys(text id, RvList<(text,text)> bindings) {
 
 pub async fn rv_present_sheet(text id) {
     unsafe { gtk_window_present(widget(&id)); }
+    SHEETS.with_borrow_mut(|stack|{
+        stack.retain(|name|name!=&id);
+        stack.push(id);
+    });
 }
 
 unsafe extern "C" fn heartbeat(Obj _data) -> i32 { 1 }
@@ -402,7 +563,6 @@ pub async fn rv_next_event(int period) -> (text,text) {
     }
     crate::follow::sync();
     crate::editor::after_layout();
-    crate::paired::after_layout();
     // A just-added tab has no coordinates until GTK finishes its layout.
     if REVEAL.with_borrow(|all|all.contains_key("trial-scroll")) {
         // A newly visible error belongs to the row being revealed.
@@ -457,6 +617,11 @@ pub unsafe fn styled(Obj w, &str class, bool add) {
 
 unsafe extern "C" fn update_hint(Obj buffer, Obj data) {
     let Some(node)=lookup(unsafe { event_id(data) }) else { return; };
+    // A queued send can reset a hidden composer. Only the buffer in
+    // the visible slot owns the placeholder and its change notification.
+    if node.parent=="request" && !lookup("request").is_some_and(|field|unsafe {
+        gtk_text_view_get_buffer(field.widget)==buffer
+    }) { return; }
     unsafe { gtk_widget_set_visible(node.widget,(gtk_text_buffer_get_char_count(buffer)==0).into()); }
     send("composed",&node.parent);
 }
@@ -481,22 +646,22 @@ unsafe fn memo_overlay(&str id, Obj field, Obj area, Str placeholder) -> Obj {
     }
 }
 
-// Keep a transcript's text, selection, layout and any pending scrolls
-// together. Changing the buffer under a hidden text view can leave GTK
-// tracking cursor geometry from the previous transcript. Only read-only
-// outputs have no change handlers bound to a particular application ID.
-pub async fn rv_exchange_output(text first, text second) {
-    let a=lookup(&first).expect("missing output view");
-    let b=lookup(&second).expect("missing output view");
-    assert!(a.kind=="output" && b.kind=="output" && first!=second);
-    crate::follow::reset(&first);
-    crate::follow::reset(&second);
+// Move each text view with its buffer, selection and undo manager. The
+// on-screen composer has a placeholder overlay around its scroll area.
+// Hidden drafts and transcript slots have only the scroll area.
+pub async fn rv_exchange_text(text first, text second) {
+    let a=lookup(&first).expect("missing active view");
+    let b=lookup(&second).expect("missing stored view");
+    let draft=first=="request" && second.starts_with("chat-slot:") && a.kind=="memo" && b.kind=="memo";
+    assert!(draft || (a.kind=="output" && b.kind=="output" && first!=second));
+    if !draft { crate::follow::exchange(&first,&second); }
     unsafe {
+        let area=if draft { gtk_bin_get_child(a.slot) } else { a.slot };
         g_object_ref(a.widget);
         g_object_ref(b.widget);
-        gtk_container_remove(a.slot,a.widget);
+        gtk_container_remove(area,a.widget);
         gtk_container_remove(b.slot,b.widget);
-        gtk_container_add(a.slot,b.widget);
+        gtk_container_add(area,b.widget);
         gtk_container_add(b.slot,a.widget);
         g_object_unref(a.widget);
         g_object_unref(b.widget);
@@ -505,6 +670,12 @@ pub async fn rv_exchange_output(text first, text second) {
         nodes.get_mut(&first).unwrap().widget=b.widget;
         nodes.get_mut(&second).unwrap().widget=a.widget;
     });
+    if draft {
+        unsafe {
+            let empty=gtk_text_buffer_get_char_count(gtk_text_view_get_buffer(b.widget))==0;
+            gtk_widget_set_visible(widget("request#hint"),empty.into());
+        }
+    }
 }
 
 pub async fn rv_widget(text parent, text id, text kind, text caption, text style, bool expand) {
@@ -551,7 +722,7 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
                 scale
             }
             "spinner" => gtk_spinner_new(),
-            "glyph" => gtk_image_new_from_icon_name(title.as_ptr(),1),
+            "glyph" => gtk_image_new_from_icon_name(symbol(&id,&caption).as_ptr(),1),
             "action" => {
                 let button = gtk_button_new();
                 connect(button,c"clicked",action as *const (),&id);
@@ -565,8 +736,21 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
                 connect(button,c"clicked",action as *const (),&id);
                 button
             }
+            "switch" => {
+                let toggle=gtk_switch_new();
+                gtk_widget_set_valign(toggle,3);
+                name_control(toggle,&caption);
+                connect(toggle,c"notify::active",switch_changed as *const (),&id);
+                toggle
+            }
             "check" => {
                 let check = gtk_check_button_new_with_label(title.as_ptr());
+                if style.split_whitespace().any(|name|name=="settings-check") {
+                    let label=gtk_bin_get_child(check);
+                    gtk_label_set_line_wrap(label,1);
+                    gtk_label_set_line_wrap_mode(label,2);
+                    gtk_label_set_max_width_chars(label,45);
+                }
                 connect(check,c"toggled",action as *const (),&id);
                 check
             }
@@ -586,14 +770,15 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
                 grid
             }
             "entry" | "search" | "date" => {
-                let entry = if matches!(id.as_str(),"picker-search"|"timeline-search"|"library-find") { gtk_search_entry_new() } else { gtk_entry_new() };
+                let entry = if matches!(id.as_str(),"files-query"|"canvas-query"|"run-query"|"problem-query"|"picker-search"|"palette-query"|"timeline-search"|"library-find"|"go-query") { gtk_search_entry_new() } else { gtk_entry_new() };
                 let columns=if matches!(id.as_str(),"find"|"replacement"|"prop:min"|"prop:max"|"prop:step") { 3 }
-                    else if id.starts_with("prop:option-key:") { 4 } else { 9 };
+                    else if id=="model" { 5 }
+                    else if matches!(id.as_str(),"web-route"|"web-query"|"device-width"|"device-height") || id.starts_with("prop:option-key:") { 4 } else { 9 };
                 gtk_entry_set_width_chars(entry,columns);
                 gtk_entry_set_placeholder_text(entry,title.as_ptr());
                 connect(entry,c"activate",action as *const (),&id);
                 if kind=="date" {
-                    gtk_entry_set_icon_from_icon_name(entry,1,c"x-office-calendar-symbolic".as_ptr());
+                    gtk_entry_set_icon_from_icon_name(entry,1,symbol(&id,"x-office-calendar-symbolic").as_ptr());
                     gtk_entry_set_icon_tooltip_text(entry,1,c"Choose a date   Alt+Down".as_ptr());
                     connect(entry,c"icon-press",calendar_icon as *const (),&id);
                 }
@@ -605,7 +790,8 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
             }
             "label" | "paragraph" | "heading" => {
                 let label = gtk_label_new(title.as_ptr());
-                gtk_label_set_xalign(label,0.0);
+                let centered=style.split_whitespace().any(|name|name=="centered");
+                gtk_label_set_xalign(label,if centered { 0.5 } else { 0.0 });
                 if kind=="paragraph" {
                     gtk_label_set_line_wrap(label,1);
                     gtk_label_set_line_wrap_mode(label,2);
@@ -631,6 +817,7 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
                 label
             }
             "source" | "output" | "memo" => crate::editor::view(&kind,&caption,&id),
+            "pty" => crate::terminal::create(&id),
             "web" => crate::web::web_view(&id,&caption),
             "comparison" => crate::comparison::area(&id),
             "thumbnail" => crate::surface::thumbnail(&id),
@@ -638,6 +825,9 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
             _ => panic!("unknown widget type {kind}"),
         };
         styled(w,&style,true);
+        if matches!(kind.as_str(),"entry"|"search"|"date"|"memo") && !caption.is_empty() {
+            name_control(w,&caption);
+        }
         if matches!(kind.as_str(),"row"|"column") && style.split_whitespace().any(|name|name=="equal") {
             gtk_box_set_homogeneous(w,1);
         }
@@ -648,12 +838,27 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
         if matches!(kind.as_str(),"button"|"action") && style.split_whitespace().any(|name|name=="keep") {
             gtk_widget_set_focus_on_click(w,0);
         }
-        let slot = if matches!(kind.as_str(),"source" | "output" | "memo") {
+        let slot = if kind=="switch" {
+            switch_row(&id,w,title.as_ptr())
+        } else if kind=="pty" {
+            // A GtkScrolledWindow can consume keys intended for a terminal.
+            // Keep the original VTE adjustment attached to a plain scrollbar.
+            let row=gtk_box_new(0,0);
+            let bar=gtk_scrollbar_new(1,gtk_scrollable_get_vadjustment(w));
+            gtk_box_pack_start(row,w,1,1,0);
+            gtk_box_pack_start(row,bar,0,1,0);
+            row
+        } else if matches!(kind.as_str(),"source" | "output" | "memo") {
             let area = gtk_scrolled_window_new(NIL,NIL);
             gtk_scrolled_window_set_policy(area,1,1);
             gtk_container_add(area,w);
             if kind=="memo" && !caption.is_empty() { memo_overlay(&id,w,area,title.as_ptr()) }
-            else { area }
+            else {
+                if kind=="memo" && id.starts_with("chat-slot:") {
+                    connect(gtk_text_view_get_buffer(w),c"changed",update_hint as *const (),"request#hint");
+                }
+                area
+            }
         } else { w };
         if id=="trial-fields" { connect(w,c"set-focus-child",trial_child as *const (),""); }
         if kind!="popover" {
@@ -723,11 +928,13 @@ fn forget_nodes(Vec<text> names) {
             if name=="log-find:sheet" { crate::editor::forget_sheet_search(); }
             if name=="dual-panel" { crate::editor::forget_pair_search(); }
             if matches!(name.as_str(),"dual-left"|"dual-right") { crate::paired::forget(&name); }
+            crate::editor::cancel_jump(&name);
             crate::follow::reset(&name);
             crate::surface::forget(&name);
             crate::comparison::forget(&name);
             crate::menus::forget(&name);
         }
+        SHEETS.with_borrow_mut(|stack|stack.retain(|id|all.contains_key(id)));
         REVEAL.with_borrow_mut(|requests| requests.retain(|area,child|all.contains_key(area) && all.contains_key(child)));
     });
 }
@@ -817,8 +1024,17 @@ pub async fn rv_wrap_lines(text id, bool wrap) {
     unsafe { gtk_text_view_set_wrap_mode(widget(&id),if wrap { 3 } else { 0 }); }
 }
 
+// GTK remembers a focus widget in *each* window. A modal sheet can
+// cover another sheet. The main editor still has its old selection.
+fn current_focus() -> Obj {
+    let owner=SHEETS.with_borrow(|stack|stack.iter().rev().find_map(|id|
+        lookup(id).filter(|n|unsafe { gtk_widget_get_visible(n.widget)!=0 }).map(|n|n.widget)))
+        .unwrap_or_else(||widget("window"));
+    unsafe { gtk_window_get_focus(owner) }
+}
+
 pub async fn rv_focused() -> text {
-    let current = unsafe { gtk_window_get_focus(widget("window")) };
+    let current=current_focus();
     NODES.with_borrow(|all|all.iter().find(|(_,node)|node.widget==current)
         .map(|(id,_)|id.clone()).unwrap_or_default())
 }
@@ -826,7 +1042,7 @@ pub async fn rv_focused() -> text {
 pub async fn rv_focus_within(text area) -> bool {
     let target=widget(&area);
     unsafe {
-        let focus=gtk_window_get_focus(widget("window"));
+        let focus=current_focus();
         !focus.is_null() && (focus==target || gtk_widget_is_ancestor(focus,target)!=0)
     }
 }
@@ -850,7 +1066,7 @@ fn bring_into_view(&str area, &str child) -> bool {
         let (start,length) = if horizontal { (x,w) } else { (y,h) };
         // GtkViewport translates child coordinates into its visible window.
         let low = gtk_adjustment_get_value(adj)+start as f64;
-        if area=="trial-scroll" {
+        if area=="trial-scroll" || area=="problem-scroll" {
             let page=gtk_adjustment_get_page_size(adj);
             if page<2.0 { return false; }
             let before=gtk_adjustment_get_value(adj);
@@ -863,21 +1079,120 @@ fn bring_into_view(&str area, &str child) -> bool {
     true
 }
 
+// Icon-only buttons lose the label supplied by GTK. Use the action
+// line of the tooltip, leaving the accelerator and longer help in place.
+fn icon_caption(&str label) -> bool {
+    matches!(label,""|"+"|"−"|"×"|"●"|"…"|"¶"|"Aa"|"ab"|"Rv")
+}
+
+fn action_name(&str help) -> &str {
+    help.lines().next().unwrap_or("").split("   ").next().unwrap_or("").trim()
+}
+
+fn name_control(Obj control, &str value) {
+    if value.is_empty() { return; }
+    unsafe {
+        let accessible=gtk_widget_get_accessible(control);
+        if accessible.is_null() { return; }
+        let name=value.chars().take(240).collect::<String>();
+        g_object_set(accessible,c"accessible-name".as_ptr(),c(&name).as_ptr(),NIL);
+    }
+}
+
+pub async fn rv_control_name(text id, text name) {
+    if let Some(n)=lookup(&id) { name_control(n.widget,&name); }
+}
+
 pub async fn rv_tip(text id, text value) {
-    unsafe { gtk_widget_set_tooltip_text(widget(&id),c(&value).as_ptr()); }
+    let n=lookup(&id).expect("tip target");
+    unsafe {
+        gtk_widget_set_tooltip_text(n.widget,c(&value).as_ptr());
+        if n.kind=="action" ||
+            n.kind=="button" && icon_caption(&string(gtk_button_get_label(n.widget))) {
+            name_control(n.widget,action_name(&value));
+        }
+    }
+}
+
+// The normal freedesktop name is always the fallback. Only Studio asks
+// for the prefixed drawings, so file choosers and menus keep their theme.
+fn symbol(&str id, &str original) -> std::ffi::CString {
+    let Some(base)=original.strip_suffix("-symbolic") else { return c(original); };
+    let key=match (id,base) {
+        ("rail-output"|"show-drawer","view-list")=>"panel-bottom",
+        ("commands","input-keyboard")|("go-commands"|"palette-symbol"|"palette-all","system-run")=>"commands",
+        ("edit-mode"|"guide-code#icon"|"copy-code","text-x-generic")=>"code",
+        ("outline"|"canvas-find","view-list")=>"outline",
+        ("canvas-add:integer#image","list-add")=>"integer",
+        (_,"list-add") if id.ends_with("#number")=>"integer",
+        ("canvas-add:slider#image"|"canvas-inspect","preferences-system")=>"slider",
+        ("canvas-add:choice#image","pan-down")=>"choice",
+        ("canvas-add:toggle#image","object-select")=>"toggle",
+        (_,"open-menu") if id.ends_with("#grip")=>"grip",
+        ("server"|"reason-glyph"|"home-problems#image","object-select")=>"emblem-ok",
+        ("templates","view-list")=>"prompts",
+        ("timeline-open","view-list")=>"timeline",
+        (_,"text-editor")=>"code", (_,"mail-message-new")=>"chat-message-new",
+        (_,"view-grid")=>"applications-graphics",
+        (_,"edit-find")=>"system-search", (_,"media-playback-start")=>"play",
+        (_,"pan-down")=>"go-down", (_,"pan-up")=>"go-up", (_,"pan-end")=>"go-next",
+        _=>base,
+    };
+    let name=c(&format!("rustv-{key}-symbolic"));
+    unsafe {
+        let info=gtk_icon_theme_lookup_icon(gtk_icon_theme_get_default(),name.as_ptr(),16,0);
+        if info.is_null() { return c(original); }
+        g_object_unref(info);
+    }
+    name
 }
 
 pub async fn rv_icon(text id, text value) {
     let n = lookup(&id).unwrap();
-    if n.kind=="glyph" {
-        unsafe { gtk_image_set_from_icon_name(n.widget,c(&value).as_ptr(),1); }
-        return;
-    }
-    assert_eq!(n.kind,"button");
+    let button=n.kind=="button";
+    assert!(button || n.kind=="glyph");
     unsafe {
-        let image = if value.is_empty() { NIL } else { gtk_image_new_from_icon_name(c(&value).as_ptr(),1) };
-        gtk_button_set_image(n.widget,image);
-        gtk_button_set_always_show_image(n.widget,1);
+        if button && value.is_empty() {
+            gtk_button_set_image(n.widget,NIL);
+            return;
+        }
+        let face=symbol(&id,&value);
+        let image=if button { gtk_button_get_image(n.widget) } else { n.widget };
+        if image.is_null() {
+            let child=gtk_image_new_from_icon_name(face.as_ptr(),1);
+            if n.parent=="railbar" { gtk_image_set_pixel_size(child,19); }
+            gtk_button_set_image(n.widget,child);
+            gtk_button_set_always_show_image(n.widget,1);
+        } else {
+            // Elapsed time and layout refreshes can ask for the same icon.
+            // Retain the image, its CSS state and current allocation.
+            let mut prior:Str=std::ptr::null();
+            gtk_image_get_icon_name(image,&mut prior,std::ptr::null_mut());
+            if prior.is_null() || CStr::from_ptr(prior)!=face.as_c_str() {
+                gtk_image_set_from_icon_name(image,face.as_ptr(),1);
+            }
+        }
+    }
+}
+
+// Only move focus into mapped and sensitive controls. Never switch a
+// stack page or expand a hidden pane to satisfy a navigation request.
+pub async fn rv_focus_area(text area, RvList<text> targets) -> bool {
+    let Some(root)=lookup(&area) else { return false; };
+    unsafe {
+        if gtk_widget_get_mapped(root.widget)==0 || gtk_widget_is_sensitive(root.widget)==0 { return false; }
+        let window=widget("window");
+        for id in targets.as_slice() {
+            let Some(target)=lookup(id) else { continue; };
+            let w=target.widget;
+            if gtk_widget_get_mapped(w)==0 || gtk_widget_is_sensitive(w)==0 ||
+                (w!=root.widget && gtk_widget_is_ancestor(w,root.widget)==0) { continue; }
+            if gtk_widget_get_can_focus(w)!=0 { gtk_widget_grab_focus(w); }
+            else if gtk_widget_child_focus(w,0)==0 { continue; }
+            let current=gtk_window_get_focus(window);
+            if !current.is_null() && (current==w || gtk_widget_is_ancestor(current,w)!=0) { return true; }
+        }
+        gtk_widget_child_focus(root.widget,0)!=0
     }
 }
 
@@ -927,6 +1242,14 @@ pub async fn rv_choice(text id, RvList<text> values, int active) {
     }
 }
 
+// Only discard callbacks emitted synchronously while restoring a saved
+// control. Keep earlier user actions, even those for this very control.
+pub async fn rv_restore_value(text id, text value) {
+    let before=EVENTS.with_borrow(|queue|queue.len());
+    rv_set_value(id,value).await;
+    EVENTS.with_borrow_mut(|queue|queue.truncate(before));
+}
+
 pub async fn rv_set_value(text id, text value) {
     if id.starts_with("doc:") { crate::editor::reset_source(&id,&value); return; }
     let n = lookup(&id).unwrap_or_else(|| panic!("unknown ID {id}"));
@@ -940,10 +1263,16 @@ pub async fn rv_set_value(text id, text value) {
                 // GTK rebuilds the child label on every call, even if the
                 // cursor has not moved since the last status update.
                 let current=gtk_button_get_label(w);
-                if current.is_null() || CStr::from_ptr(current)!=arg.as_c_str() { gtk_button_set_label(w,p); }
+                if current.is_null() || CStr::from_ptr(current)!=arg.as_c_str() {
+                    gtk_button_set_label(w,p);
+                    if icon_caption(&value) {
+                        name_control(w,action_name(&take(gtk_widget_get_tooltip_text(w))));
+                    } else { name_control(w,&value); }
+                }
             }
             "slider" => gtk_range_set_value(w,value.parse().unwrap_or_default()),
             "combo" => gtk_combo_box_set_active(w,value.parse().unwrap_or(0)),
+            "switch" => gtk_switch_set_active(w,(value=="1").into()),
             "check" => gtk_toggle_button_set_active(w,(value=="1").into()),
             "stack" => gtk_stack_set_visible_child_name(w,p),
             "horizontal" | "vertical" => gtk_paned_set_position(w,value.parse().unwrap_or(-1)),
@@ -975,6 +1304,7 @@ pub async fn rv_value(text id) -> text {
                 format!("{year:04}-{:02}-{day:02}",month+1)
             }
             "stack" => string(gtk_stack_get_visible_child_name(n.widget)),
+            "switch" => gtk_switch_get_active(n.widget).to_string(),
             "check" => gtk_toggle_button_get_active(n.widget).to_string(),
             "slider" => (gtk_range_get_value(n.widget).round() as int).to_string(),
             "combo" => take(gtk_combo_box_text_get_active_text(n.widget)),
@@ -1072,7 +1402,8 @@ pub async fn rv_drag_item(text id) {
     unsafe {
         let source=widget(&id);
         gtk_drag_source_set(source,1<<8,&drag_type(),1,COPY);
-        let name=if id.starts_with("canvas-row:") { c"view-list-symbolic" } else { c"list-add-symbolic" };
+        let name=if id.starts_with("canvas-row:") { c"view-list-symbolic" }
+            else if id.starts_with("tab:") { c"text-x-generic-symbolic" } else { c"list-add-symbolic" };
         gtk_drag_source_set_icon_name(source,name.as_ptr());
     }
 }
@@ -1119,43 +1450,57 @@ pub async fn rv_drop_target(text id) {
         } else {
             gtk_drag_dest_set(dest,3,&drag_type(),1,COPY);
         }
-        connect(dest,c"drag-drop",dropped as *const (),"drop-item");
+        let action=id.strip_prefix("threads-switch:").map(|slot| format!("drop-chat:{slot}"));
+        connect(dest,c"drag-drop",dropped as *const (),action.as_deref().unwrap_or("drop-item"));
         styled(dest,"drop-target",true);
     }
 }
 
-// Distinguish the two halves of an insertion target. Keep this gesture
-// separate from dropping files or review cards into the assistant.
-fn slot_source(Obj context) -> Option<String> {
-    drag_origin(context).filter(|id|id.starts_with("canvas-row:") || id.starts_with("canvas-add:"))
+// The two insertion gestures share the existing internal drag target.
+// Never serialize a pair of paths into one string. A tab name (including
+// slashes and colons) travels in the action, the other travels in data.
+fn slot_source(Obj context, bool horizontal) -> Option<String> {
+    drag_origin(context).filter(|id|if horizontal { id.starts_with("tab:") }
+        else { id.starts_with("canvas-row:") || id.starts_with("canvas-add:") })
 }
 
-unsafe extern "C" fn slot_motion(Obj target, Obj context, i32 _x, i32 y, u32 time, Obj _data) -> i32 {
-    if slot_source(context).is_none() { return 0; }
+unsafe fn slot_after(Obj target, bool horizontal, i32 x, i32 y) -> bool {
+    unsafe {
+        if horizontal { x>=gtk_widget_get_allocated_width(target)/2 }
+        else { y>=gtk_widget_get_allocated_height(target)/2 }
+    }
+}
+
+unsafe extern "C" fn slot_motion(Obj target, Obj context, i32 x, i32 y, u32 time, Obj data) -> i32 {
+    let horizontal=unsafe { event_id(data) }.starts_with("tab:");
+    if slot_source(context,horizontal).is_none() { return 0; }
     unsafe {
         gdk_drag_status(context,COPY,time);
-        let after=y>=gtk_widget_get_allocated_height(target)/2;
-        styled(target,"drop-above",!after);
-        styled(target,"drop-below",after);
+        let after=slot_after(target,horizontal,x,y);
+        styled(target,if horizontal { "drop-left" } else { "drop-above" },!after);
+        styled(target,if horizontal { "drop-right" } else { "drop-below" },after);
     }
     1
 }
 
-unsafe extern "C" fn slot_leave(Obj target, Obj _context, u32 _time, Obj _data) {
+unsafe extern "C" fn slot_leave(Obj target, Obj _context, u32 _time, Obj data) {
     unsafe {
-        styled(target,"drop-above",false);
-        styled(target,"drop-below",false);
+        let horizontal=event_id(data).starts_with("tab:");
+        styled(target,if horizontal { "drop-left" } else { "drop-above" },false);
+        styled(target,if horizontal { "drop-right" } else { "drop-below" },false);
     }
 }
 
-unsafe extern "C" fn slot_drop(Obj target, Obj context, i32 _x, i32 y, u32 time, Obj data) -> i32 {
-    let Some(source)=slot_source(context) else { return 0; };
+unsafe extern "C" fn slot_drop(Obj target, Obj context, i32 x, i32 y, u32 time, Obj data) -> i32 {
+    let row=unsafe { event_id(data) }.to_owned();
+    let tab=row.strip_prefix("tab:");
+    let Some(source)=slot_source(context,tab.is_some()) else { return 0; };
     unsafe {
-        let side=if y>=gtk_widget_get_allocated_height(target)/2 { "after" } else { "before" };
-        let row=event_id(data).to_owned();
+        let side=if slot_after(target,tab.is_some(),x,y) { "after" } else { "before" };
         slot_leave(target,context,time,data);
         gtk_drag_finish(context,1,0,time);
-        send("canvas-drop",&format!("{row}/{side}/{source}"));
+        if let Some(path)=tab { send(&format!("tab-{side}:{path}"),&source); }
+        else { send("canvas-drop",&format!("{row}/{side}/{source}")); }
     }
     1
 }
@@ -1164,8 +1509,16 @@ pub async fn rv_drop_slot(text id) {
     let target=widget(&id);
     unsafe {
         gtk_drag_dest_set(target,0,&drag_type(),1,COPY);
-        connect(target,c"drag-motion",slot_motion as *const (),"");
-        connect(target,c"drag-leave",slot_leave as *const (),"");
+        connect(target,c"drag-motion",slot_motion as *const (),&id);
+        connect(target,c"drag-leave",slot_leave as *const (),&id);
         connect(target,c"drag-drop",slot_drop as *const (),&id);
     }
+}
+
+#[test]
+fn accessible_icon_captions() {
+    assert_eq!(action_name("Find in file   Ctrl+F\nReturn to step"),"Find in file");
+    assert_eq!(action_name("  Close ファイル.rv  "),"Close ファイル.rv");
+    assert_eq!(action_name(""),"");
+    assert!(icon_caption("●") && icon_caption("") && !icon_caption("New file"));
 }

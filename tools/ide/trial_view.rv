@@ -52,6 +52,7 @@ fn trial_option(text id, forms.Field item, text entered) {
     set_value(id+"#shown",title);
     class(id+"#shown","sample-empty",entered=="");
     tip(id,if entered=="" { "Search options" } else { title+"   ·   "+entered });
+    control_name(id,item.label+"   ·   "+title);
 }
 
 fn trial_control(int i, forms.Field item, text entered) {
@@ -94,7 +95,7 @@ fn trial_control(int i, forms.Field item, text entered) {
         if memo { size(id,-1i32,95i32); }
         set_value(id,entered);
     }
-    if !trial_picker(item) { tip(id,title); }
+    if !trial_picker(item) { tip(id,title); control_name(id,title); }
     if item.hint!="" { widget(holder,id+"#hint","paragraph",item.hint,"sample-hint",false); }
     widget(holder,id+"#issue","paragraph","","trial-issue",false);
     show(id+"#issue",false);

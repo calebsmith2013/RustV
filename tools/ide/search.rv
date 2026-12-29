@@ -166,3 +166,76 @@ fn search_includes(list<Mask> masks, text file) -> bool {
     }
     all || include
 }
+
+// Native editor matches use GtkSourceView's actual case and word rules.
+// Each span carries Unicode character positions and row-relative bytes.
+// Use these exact positions for both Find in selection and Replace review.
+eq struct FindSpan(int row, int column, int start, int end, int left, int right);
+
+fn find_spot(list<FindSpan> spans, int anchor, int caret) -> int {
+    let low=if anchor<caret { anchor } else { caret };
+    let high=if anchor<caret { caret } else { anchor };
+    for i,span in spans {
+        if span.start==low && span.end==high { return i+1; }
+    }
+    0
+}
+
+fn next_find_spot(list<FindSpan> spans, int anchor, int caret, bool previous, bool include) -> (int,bool) {
+    let count=list_len(spans);
+    if count==0 { return (0,false); }
+    let low=if anchor<caret { anchor } else { caret };
+    let high=if anchor<caret { caret } else { anchor };
+    let at=if previous==include { high } else { low };
+    if previous {
+        for i in 0..count {
+            if spans[count-i-1].end<=at { return (count-i,false); }
+        }
+        return (count,true);
+    }
+    for i,span in spans { if span.start>=at { return (i+1,false); } }
+    (1,true)
+}
+
+fn find_history(mut list<text> history, text query) -> list<text> {
+    if query=="" || text.byte_len(query)>1024 || text_contains(query,"\n") { return history; }
+    let mut recent=[query];
+    for item in history {
+        if item!=query { push(recent,item); }
+        if list_len(recent)==24 { break; }
+    }
+    recent
+}
+
+fn editor_hits(text file, text source, list<FindSpan> spans) -> result<SearchResult> {
+    let mut hits=list<SearchHit>();
+    let mut offset=0;
+    let mut first=0;
+    let mut index=0;
+    let count=list_len(spans);
+    let stale="The tab changed. Find again to refresh these matches.";
+    for row,line in text.iter_split(source,"\n") {
+        if index==count || index==HIT_LIMIT { break; }
+        let width=text.byte_len(line);
+        let mut prior=0;
+        let mut column=0;
+        while index<count && index<HIT_LIMIT && spans[index].row==row {
+            let span=spans[index];
+            if span.left<prior || span.right>width || span.left>=span.right { return err(stale); }
+            let view=text.view(line);
+            if is_none(text.view_scalar(view,span.left)) ||
+                span.right<width && is_none(text.view_scalar(view,span.right)) { return err(stale); }
+            column+=text.char_count(line[prior..span.left]);
+            let length=text.char_count(line[span.left..span.right]);
+            if span.column!=column || span.start!=offset+column || span.end!=span.start+length { return err(stale); }
+            push(hits,search_hit(file,line,row,column,offset+column,first,span.left,span.right-span.left,length));
+            column+=length;
+            prior=span.right;
+            index+=1;
+        }
+        first+=width+1;
+        offset+=text.char_count(line)+1;
+    }
+    if index<count && index<HIT_LIMIT { return err(stale); }
+    ok(SearchResult(hits,1,0,count>HIT_LIMIT))
+}

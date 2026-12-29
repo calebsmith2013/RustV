@@ -3,9 +3,9 @@
 // expansion, file lookup or interpretation of program-specific flags.
 use std text;
 
-struct RunOptions(bool editing, text raw, list<text> arguments);
+struct RunOptions(bool editing, text raw, list<text> arguments, option<box<LaunchReport>> last);
 
-fn default_options() -> RunOptions { RunOptions(false,"",[]) }
+fn default_options() -> RunOptions { RunOptions(false,"",[],none()) }
 
 fn program_arguments(text raw) -> result<list<text>> {
     if text.byte_len(raw)>16384 { return err("Limit arguments to 16 KiB."); }

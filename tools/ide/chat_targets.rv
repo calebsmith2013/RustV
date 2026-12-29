@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Attach to drafts, never to in-flight requests. The chooser stays open
+// while providers run. Look up the recipients again at commit time.
+use std text;
+
+struct ChatTargets(list<Reference> refs, list<int> ids, int terminal, bool archive);
+
+// Apply only attachment state. In particular the Inspector, transcript,
+// permissions on sent requests and compose selection belong to each chat.
+fn update_chat_refs(mut Studio s, int id, list<Reference> refs, bool pin, text reason, bool expand=false) -> Studio {
+    if id==0 {
+        s.chat.refs=refs;
+        if expand { s.chat.layout.context="open"; }
+        s.chat.grant=[];
+        if pin { restore_value("include-notes","0"); }
+        if is_some(s.chat.queued) { s=keep_draft(s,reason); }
+    } else {
+        for i,item in s.chats.saved {
+            if item.id!=id { continue; }
+            s.chats.saved[i].chat.refs=refs;
+            if expand { s.chats.saved[i].chat.layout.context="open"; }
+            s.chats.saved[i].chat.grant=[];
+            if pin {
+                s.chats.saved[i].run=0;
+                s.chats.saved[i].notes=false;
+            }
+            if is_some(item.chat.queued) {
+                s.chats.saved[i].chat.queued=none();
+                s.chats.saved[i].notice=reason;
+                s.chats.saved[i].unread=true;
+            }
+            break;
+        }
+    }
+    s.chats.update=0;
+    s
+}
+
+// A resolved pin leaves every draft, including a draft in a hidden
+// conversation. A new or reopened note affects only whole-run attachments.
+fn review_drafts(mut Studio s, int run, list<text> resolved, bool changed) -> Studio {
+    if list_len(resolved)>0 {
+        s.archive.selected=[for ref in s.archive.selected if !list_contains(resolved,ref.body) { ref }];
+    }
+    for item in project_threads(s) {
+        let before=item.chat.refs;
+        let refs=[for ref in before if ref.kind!="note" || !list_contains(resolved,ref.body) { ref }];
+        let removed=list_len(refs)!=list_len(before);
+        if removed || changed && item.notes && item.run==run {
+            let why=if removed { "Note resolved. Queue cleared." } else { "Review notes changed. Queue cleared." };
+            s=update_chat_refs(s,item.id,refs,false,why);
+        }
+    }
+    s
+}
+
+fn reconcile_notes(Studio s, option<Review> before) -> Studio {
+    let some(review)=s.book.selected else { return s; };
+    let changed=if let some(prior)=before {
+        prior.run.id==review.run.id && [for note in prior.notes if !note.resolved { note.id }]!=
+            [for note in review.notes if !note.resolved { note.id }]
+    } else { false };
+    let closed=[for note in review.notes if note.resolved { note_reference(note).body }];
+    if changed || list_len(closed)>0 { return review_drafts(s,review.run.id,closed,changed); }
+    s
+}
+
+fn target_message(text message, bool failed=false) {
+    set_value("target-message",message);
+    tip("target-message",message);
+    class("target-message","error",failed);
+}
+
+fn target_detail(SavedChat item, bool notes) -> text {
+    let mut parts=[item.chat.provider,item.chat.mode];
+    if notes { push(parts,if item.images=="1" { "With images" } else { "Text only" }); }
+    if item.chat.job!=0 { push(parts,"Working"); }
+    if is_some(item.chat.queued) { push(parts,"Changes will cancel queue"); }
+    if list_len(item.chat.grant)!=0 { push(parts,"Changes need approval"); }
+    push(parts,f"{list_len(item.chat.refs)}/16 attached");
+    text_join(parts,"   ·   ")
+}
+
+fn show_targets(Studio s, ChatTargets panel, bool refresh=false) {
+    let notes=has_notes(panel.refs);
+    let mut queued=0;
+    for item in project_threads(s) {
+        let id=f"target-pick:{item.id}";
+        let chosen=list_contains(panel.ids,item.id);
+        if chosen && is_some(item.chat.queued) { queued+=1; }
+        icon(id+"#icon",if chosen { "object-select-symbolic" } else { "list-add-symbolic" });
+        class(id,"active",chosen);
+        class(id+"#icon","accent",chosen);
+        let info=target_detail(item,notes);
+        let title=thread_title(item);
+        set_value(id+"#title",if item.id==0 { "Current   ·   "+title } else { title });
+        set_value(id+"#info",info);
+        class(id+"#info","warm-text",chosen && is_some(item.chat.queued));
+        tip(id,thread_title(item)+"\n"+info);
+    }
+    let n=list_len(panel.ids);
+    enable("target-apply",n>0);
+    enable("target-new",n==0 && list_len(s.chats.saved)<OTHER_CHATS);
+    set_value("target-apply",if n==0 { "Attach" } else if n==1 { "Attach to 1 chat" } else { f"Attach to {n} chats" });
+    if refresh { return; }
+    target_message(if queued>0 { "A reply that finishes while selected holds the follow-up as a draft." }
+        else if notes { "Pins replace “Open notes” in the chosen drafts. Each chat keeps its image setting." }
+        else if panel.terminal!=0 || panel.refs[0].kind=="output" { "Check the selection for private text before sending." }
+        else { "Changes clear matching approvals. Messages stay in drafts until you send them." });
+}
+
+fn choose_targets(mut Studio s, list<Reference> refs, int terminal=0, bool archive=false) -> Studio {
+    if reviewing(s) || is_some(s.book.draft) || list_len(refs)==0 { return s; }
+    s=stop_mentions(s);
+    let panel=ChatTargets(refs,[],terminal,archive);
+    let names=text_join([for ref in refs { ref.name }],"    ·    ");
+    let chats=project_threads(s);
+    let preview=list_len(refs)==1 && (terminal!=0 || list_contains(["output","diagnostic","problems"],refs[0].kind));
+    let extra=if preview { 115 } else { 0 };
+    sheet("target-sheet","Attach to chats",644,302+extra+66*list_len(chats),"target-cancel");
+    column("target-sheet","target-panel",0,"studio");
+    column("target-panel","target-head",6,"request-header");
+    label("target-head","target-title","Attach to chats","title",true);
+    label("target-head","target-summary",names,"accent",true);
+    tip("target-summary",text_join([for ref in refs { ref.name }],"\n"));
+    label("target-head","target-help","Choose one or more drafts. Running requests stay unchanged.","caption",true);
+    if preview {
+        widget("target-head","target-excerpt","output","","terminal",false);
+        size("target-excerpt",-1i32,108i32);
+        set_value("target-excerpt",refs[0].body);
+        tip("target-excerpt","Only this text will be added to the selected drafts.");
+    }
+    widget("target-panel","target-scroll","scroll","","thread-scroll",true);
+    column("target-scroll","target-list",3,"pad");
+    let mut keys=[("<Control>Return","target-apply"),("<Control><Alt>n","target-new")];
+    for i,item in chats {
+        let id=f"target-pick:{item.id}";
+        push(keys,("<Control>"+int_text(i+1),id));
+        action_row("target-list",id,"item thread","",false,10);
+        glyph(id+"#line",id+"#icon","list-add","muted");
+        column(id+"#line",id+"#text",3,"",true);
+        label(id+"#text",id+"#title","","panel-title",true);
+        label(id+"#text",id+"#info","","caption",true);
+        label(id+"#line",id+"#key",f"Ctrl+{i+1}","caption");
+    }
+    column("target-panel","target-foot",8,"request-actions");
+    widget("target-foot","target-message","paragraph","","caption",false);
+    row("target-foot","target-actions",6);
+    button("target-actions","target-new","New chat","outline","list-add","Attach to a fresh chat instead   Ctrl+Alt+N");
+    label("target-actions","target-space","","",true);
+    button("target-actions","target-cancel","Cancel","quiet","","Close without attaching   Esc");
+    button("target-actions","target-apply","Attach","primary","mail-attachment","Attach to the selected drafts   Ctrl+Enter");
+    sheet_keys("target-sheet",keys);
+    s.chats.targets=some(box(panel));
+    show_targets(s,panel);
+    focus("target-pick:0");
+    present_sheet("target-sheet");
+    s
+}
+
+fn close_targets(mut Studio s) -> Studio {
+    if is_some(s.chats.targets) {
+        remove_widget("target-sheet");
+        s.chats.targets=none();
+    }
+    s
+}
+
+// Stage changes without touching widgets. A full draft, stale pin, or
+// missing file in any destination leaves all the others alone.
+fn target_refs(Workspace w, Conversation chat, ChatTargets panel) -> result<list<Reference>> {
+    let mut next=chat;
+    let edit=if chat.mode=="Edit" { if chat.pinned!="" { chat.pinned } else { w.file } } else { "" };
+    for ref in panel.refs {
+        if ref.kind=="file" && ref.name==edit { continue; }
+        let item=if panel.terminal!=0 { shell_reference(next.refs,panel.terminal,ref.body)? }
+            else if ref.kind=="output" { named_snapshot(next.refs,ref.kind,ref.name,ref.body) } else { ref };
+        next=add_reference(next,item)?;
+    }
+    if next.refs!=chat.refs { let _=resolve_references(w,next.refs,edit)?; }
+    ok(next.refs)
+}
+
+fn deliver_targets(mut Studio s, ChatTargets panel, bool fresh) -> result<Studio> {
+    let pin=has_notes(panel.refs);
+    if pin { let _=selected_reviews(store_path(s.editor.project)?,0,panel.refs)?; }
+    if fresh {
+        if list_len(panel.ids)>0 { return err("Clear the selected chats to create a new one."); }
+        if list_len(s.chats.saved)>=OTHER_CHATS { return err("All six chat slots are in use."); }
+        let refs=target_refs(s.editor,empty_chat(),panel)?;
+        s=start_chat(close_targets(s));
+        s=update_chat_refs(s,0,refs,pin,"",true);
+        render_references(s);
+        status("Attached to a new draft   ·   Review before sending");
+        return ok(s);
+    }
+    if list_len(panel.ids)==0 { return err("Choose a chat."); }
+    let mut changes=list<(int,list<Reference>)>();
+    let mut found=0;
+    let mut queued=false;
+    for item in project_threads(s) {
+        if !list_contains(panel.ids,item.id) { continue; }
+        found+=1;
+        match target_refs(s.editor,item.chat,panel) {
+            ok(refs) {
+                if refs!=item.chat.refs || pin && item.notes {
+                    push(changes,(item.id,refs));
+                    if is_some(item.chat.queued) { queued=true; }
+                }
+            }
+            err(why) { return err(short_name(thread_title(item),32)+"   ·   "+why); }
+        }
+    }
+    if found!=list_len(panel.ids) { return err("A chat was closed. Choose the destinations again."); }
+    for (id,refs) in changes {
+        s=update_chat_refs(s,id,refs,pin,"Attachments changed. Queue cleared.",true);
+    }
+    s=close_targets(s);
+    if list_contains(panel.ids,0) {
+        s.editor=open_side(s.editor,"assistant");
+        render_references(s);
+        focus("request");
+    }
+    let count=list_len(changes);
+    let detail=if count==0 { "Already included" } else if count==1 { "Updated one draft" } else { f"Updated {count} drafts" };
+    status(detail+if queued { "   ·   Affected queues cleared. Drafts kept." } else { "   ·   Nothing sent" });
+    ok(s)
+}
+
+fn target_action(mut Studio s, text action) -> Studio {
+    let some(slot)=s.chats.targets else { return s; };
+    let mut panel=unbox(slot);
+    if action=="target-cancel" { return close_targets(s); }
+    if action=="target-apply" || action=="target-new" {
+        match deliver_targets(s,panel,action=="target-new") {
+            ok(next) {
+                s=next;
+                if panel.archive {
+                    s.archive.selected=[];
+                    archive_rows(s.archive);
+                }
+            }
+            err(why) { target_message(why,true); }
+        }
+        return s;
+    }
+    if let some(raw)=text.strip_prefix(action,"target-pick:") {
+        for item in project_threads(s) {
+            if raw!=int_text(item.id) { continue; }
+            let id=item.id;
+            if list_contains(panel.ids,id) { panel.ids=[for old in panel.ids if old!=id { old }]; }
+            else { push(panel.ids,id); }
+            break;
+        }
+        s.chats.targets=some(box(panel));
+        show_targets(s,panel);
+    }
+    s
+}
+
+fn attach_drop(Studio s, Reference item, int id) -> result<Studio> {
+    deliver_targets(s,ChatTargets([item],[id],0,false),false)
+}

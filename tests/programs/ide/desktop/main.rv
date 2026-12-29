@@ -2,6 +2,8 @@
 // Alternate entry point for check-ide-desktop. All controls, event
 // handlers, LSP, compiler, renderer and storage are the production ones.
 use std encoding;
+use std env;
+use std process;
 use std fs;
 use std forms;
 use std io;
@@ -45,6 +47,8 @@ fn wait_ready(mut Studio s, text mode) -> result<Studio> {
 
 fn record_frame(mut Studio s, text message, int id, bool stop) -> result<Studio> {
     let run = s.runner.run;
+    let prior=panel_snapshot(s.editor);
+    let was_focused=is_some(s.editor.layout.focus);
     s = dispatch(s,"take-note","")?;
     let frame = option_ok_or(s.book.draft,"Missing draft.")?;
     let image = raster.decode_as(frame.png,"png")?;
@@ -72,7 +76,17 @@ fn record_frame(mut Studio s, text message, int id, bool stop) -> result<Studio>
             s=pump(s,60)?;
             if time.monotonic_ms()>until { return err("The screenshot did not receive a display area."); }
         }
-        if visible("left") || !visible("mark-tools") { return err("The note did not get its own canvas."); }
+        if visible("left") || !visible("mark-tools") || visible("photo-review") {
+            return err("The note did not get its own canvas.");
+        }
+        let limit=text_join([for i in 0..2048 { "🦀" }],"");
+        set_value("note-text",limit+"字");
+        s=dispatch(s,"composed","note-text")?;
+        if !visible("note-budget") || value("note-budget")!="3 B over" { return err("Missing UTF-8 size warning."); }
+        set_value("note-text",limit);
+        s=dispatch(s,"composed","note-text")?;
+        if value("note-budget")!="0 B left" { return err("Exact note limit is not accepted."); }
+        set_value("note-text","");
         s=dispatch(s,"mark-box","")?;
         s=dispatch(s,"add-mark","box,53,28,7,5")?;
         s=dispatch(s,"mark-arrow","")?;
@@ -95,6 +109,12 @@ fn record_frame(mut Studio s, text message, int id, bool stop) -> result<Studio>
     if stop { s = dispatch(s,"stop","")?; }
     set_value("note-text",message);
     s = dispatch(s,"save-note","")?;
+    if s.editor.side!=prior.side || s.editor.drawer!=prior.drawer || s.editor.layout.expanded!=prior.expanded ||
+        is_some(s.editor.layout.focus)!=was_focused || is_some(s.book.previous) {
+        return err("Review did not give the work area back.");
+    }
+    if was_focused { s=dispatch(s,"focus-mode","")?; }
+    if s.editor.side!="review" { s=dispatch(s,"review-tab","")?; }
     let store = store_path(s.editor.project)?;
     let history = load_review(store,run)?;
     if list_len(history.notes)!=id { return err("Wrong number of persisted notes."); }
@@ -139,10 +159,11 @@ fn edit_checks(mut Studio s) -> result<Studio> {
         s = pump(s,40)?;
         if time.monotonic_ms()>deadline { return err("No diagnostic for the modified buffer."); }
     }
-    s = dispatch(s,"issue:0","")?;
+    let key=problem_key(s.server,0);
+    s = dispatch(s,"issue:"+key,"")?;
     let (_,_,offset) = cursor(id);
     if offset==0 { return err("The selected issue did not move the cursor."); }
-    s = dispatch(s,"fix-issue:0","")?;
+    s = dispatch(s,"fix-issue:"+key,"")?;
     if s.chat.mode!="Edit" || s.chat.refs[0].kind!="diagnostic" || s.chat.job!=0 {
         return err("Fix did not prepare the diagnostic for review.");
     }
@@ -203,6 +224,13 @@ fn fixture_reply() -> result<unit> {
     }
     if !text_contains(input,"Console review") || !text_contains(input,"Hello, RustV!") ||
         !text_contains(input,"exact replacements") { return err("Missing context in fixture input."); }
+    if text_contains(input,"Hold edit until released") {
+        let until=time.monotonic_ms()+30000;
+        while fs.read_text_bounded(path(".rustv/studio/reply-ready"),128)!=ok("release edit") {
+            if time.monotonic_ms()>until { return err("Edit fixture timed out."); }
+            time.sleep(20);
+        }
+    }
     if text_contains(input,"delay the fixture") { time.sleep(20000); }
     time.sleep(140);
     io.write_line(json.encode_record(Proposal("Change the greeting.",[Change("Hello, RustV!","Hello, Studio!")]))?)
@@ -612,10 +640,28 @@ fn output_checks(mut Studio s) -> result<Studio> {
     if selected!="First" || !unread_output("logs") {
         return err("Output must pause with the reader and preserve selected text.");
     }
+    let choices=reference_choices(s);
+    if !list_contains(choices.items,Reference("output","Output   ·   L1","First")) {
+        return err("Output selection was absent from context choices.");
+    }
+    let prior=s.chat.refs;
+    s=dispatch(s,"log-chats:logs","")?;
+    if is_none(s.chats.targets) || value("target-excerpt")!="First" || s.chat.refs!=prior {
+        return err("Sharing included other log lines or changed the draft early.");
+    }
+    append_output("logs","More text after the selection\n");
+    s=dispatch(s,"target-pick:0","")?;
+    s=dispatch(s,"target-apply","")?;
+    if list_len(s.chat.refs)!=list_len(prior)+1 || s.chat.refs[list_len(prior)].body!="First" {
+        return err("Output attachment changed with the stream.");
+    }
+    s=dispatch(s,"remove-context:"+int_text(list_len(prior)),"")?;
+    s.editor=open_side(s.editor,"review");
     follow_output("logs");
     s=pump(s,180)?;
     let (cleared,_,_)=selection("logs");
     if unread_output("logs") || cleared!="" { return err("Could not resume output."); }
+    if !is_err(dispatch(s,"log-attach:logs","")) { return err("Attached an entire log for an empty selection."); }
     focus("logs-tab");
     s=dispatch(s,"find-open","")?;
     set_value("log-query:drawer","first");
@@ -630,6 +676,18 @@ fn output_checks(mut Studio s) -> result<Studio> {
 }
 
 fn studio_main() -> result<unit> {
+    if list_len(args())==0 && option_unwrap_or(env.get("TERM_PROGRAM"),"")=="RustV Studio" &&
+        fs.entry_exists(path(".studio-terminal-fixture"))? {
+        if !io.stdout_terminal() { return err("A PTY was expected."); }
+        let name=fs.read_text_bounded(path(".studio-terminal-fixture"),1024)?;
+        if name=="read paste" {
+            let input=option_ok_or(io.read_line()?,"No paste arrived.")?;
+            print("Accepted "+text.trim(input));
+            return ok(());
+        }
+        print("🌙 "+name+"   ·   path.*[ready]");
+        return ok(());
+    }
     if list_len(args())==1 && args()[0]==path(".rustv/studio/run-1/note-1/screen.png") { return fixture_reply(); }
     let tmp = fs.temporary()?;
     let driver = compiler_path()?;
@@ -637,6 +695,9 @@ fn studio_main() -> result<unit> {
     present();
     let console = new_project(driver,"Console",fs.join(tmp.path,"Console app"))?;
     s = load_studio(s,console)?;
+    s=palette_checks(s)?;
+    s=settings_checks(s)?;
+    s=terminal_checks(s)?;
     s=console_checks(s)?;
     let source=value("doc:main.rv");
     s=assistant_checks(s)?;
@@ -645,7 +706,11 @@ fn studio_main() -> result<unit> {
     s=observed_checks(s,source)?;
     print("ok  local assistant, review context, automation, stale edits, cancellation, live changes and restore");
     s=queue_checks(s)?;
-    s = dispatch(s,"resolve:1","")?;
+    s=parallel_chat_checks(s)?;
+    s=parallel_watcher_checks(s)?;
+    s=chat_history_checks(s)?;
+    s=chat_tab_checks(s)?;
+    s=chat_target_checks(s)?;
     let review = load_review(store_path(console)?,1)?;
     if list_len(open_notes(review).notes)!=0 { return err("Resolution was lost."); }
     print("ok  console, LSP diagnostics and undoable formatting");
@@ -658,9 +723,16 @@ fn studio_main() -> result<unit> {
     print("ok  separate conflict choices, combined preview, recheck, cancel and save");
     s=refactor_checks(s,tmp.path)?;
     print("ok  project rename, concurrent edit rejection, CRLF and local quick fix");
+    s=home_checks(s,tmp.path)?;
+    s=creation_checks(s,tmp.path)?;
     s=project_replace_checks(s,tmp.path)?;
     s=large_review_checks(s,tmp.path)?;
     s=background_tab_checks(s,tmp.path)?;
+    s=explorer_checks(s,tmp.path)?;
+    s=panel_checks(s)?;
+    s=problem_panel_checks(s)?;
+    s=auto_server_checks(s,tmp.path)?;
+    s=stream_checks(s,new_project(driver,"Web app",fs.join(tmp.path,"Live dashboard"))?)?;
     let form = new_project(driver,"Web form",fs.join(tmp.path,"Web form"))?;
     s = load_studio(s,form)?;
     if s.options.raw!="" || s.chat.pinned!="" || is_some(s.last_edit) { return err("Project options leaked to another project."); }
@@ -699,10 +771,191 @@ fn console_checks(mut Studio s) -> result<Studio> {
     let (found,_,_)=selection("console");
     if s.reading.view!="console" || found!="RustV" { return err("Could not search console output."); }
     s=dispatch(s,"log-close:shell","")?;
+    let attachments=list_len(s.chat.refs);
+    focus("console");
+    select_range("console",0,5);
+    s=dispatch(s,"quick-source","")?;
+    if list_len(s.chat.refs)!=attachments+1 || s.chat.refs[attachments].body!="Hello" ||
+        !text_contains(s.chat.refs[attachments].name,"Run #1") || s.chat.job!=0 {
+        return err("Ctrl+L did not attach the exact Console selection and run.");
+    }
+    s=dispatch(s,"remove-context:"+int_text(attachments),"")?;
+    s.editor=open_side(s.editor,"review");
+    select_range("console",0,0);
     s = record_frame(s,"Console review",1,false)?;
     s = edit_checks(s)?;
     s = completion_checks(s)?;
     print("ok  member suggestions, completion with import and selection commands");
+    ok(s)
+}
+
+// A listener inside a CLI round trip is not necessarily a request
+// to serve a page. The target is sampled when starting each build.
+fn auto_server_checks(mut Studio s, path root) -> result<Studio> {
+    let dir=fs.join(root,"Local HTTP");
+    fs.create_dirs(dir)?;
+    fs.replace_text(fs.join(dir,"main.rv"),"use std http;\nfn main() -> result<unit> {\n"+
+        "    let server=http.listen(\"127.0.0.1:0\",4096)?;\n    print(\"Finished sample\");\n    ok(())\n}\n")?;
+    s=load_studio(s,project(dir)?)?;
+    for selection in ["0","2"] {
+        restore_value("target",selection);
+        s=dispatch(s,"run","")?;
+        if s.runner.mode!="Web" { return err("The auto mode test did not find the listener."); }
+        set_value("target",if selection=="0" { "2" } else { "0" });
+        let deadline=time.monotonic_ms()+120000;
+        while running(s.runner) {
+            if time.monotonic_ms()>deadline { return err("Timed out waiting for the local HTTP example."); }
+            s=pump(s,40)?;
+        }
+        let last=unbox(option_ok_or(s.options.last,"Missing HTTP launch result.")?);
+        if selection=="0" {
+            if last.failed || !s.runner.ready || s.runner.mode!="Console" || value("run-target")!="Console" ||
+                !text_contains(value("console"),"Finished sample") || load_review(store_path(s.editor.project)?,1)?.run.target!="Console" {
+                return err("The successful HTTP command did not retain its console results.");
+            }
+        } else if !last.failed || !text_contains(last.message,"without a local URL") {
+            return err("Explicit Web did not report its missing URL.");
+        }
+    }
+    print("ok  Auto retains successful HTTP command output, explicit Web requires a URL");
+    ok(s)
+}
+
+// Harbor serves the live gauge as successive chunks of one HTML
+// document. A reviewer must not have to wait for its paused footer.
+fn stream_checks(mut Studio s, Project web) -> result<Studio> {
+    s=load_studio(s,web)?;
+    s=wait_ready(dispatch(s,"run","")?,"Web")?;
+    if !text.starts_with(s.runner.view,"web:") || visible("web-busy") ||
+        !text_contains(value("live-title"),"Live") || visible("web-recovery") {
+        return err("Harbor became reviewable only after the stream ended.");
+    }
+    s=record_frame(s,"Live Harbor chart",1,false)?;
+    print("ok  live RustV web starter, capture while streaming and saved screenshot");
+    s=route_checks(s)?;
+    s=web_search_checks(s)?;
+    rebuild_checks(s)
+}
+
+fn web_search_checks(mut Studio s) -> result<Studio> {
+    let view=s.runner.view;
+    let size=(width(view),height(view));
+    let file="doc:main.rv";
+    let original=cursor(file);
+    s=pump(dispatch(s,"web-find","")?,180)?;
+    if focused()!="web-query" || !visible("web-search") || visible("browser-bar") {
+        return err("Find on page did not focus the web search.");
+    }
+    for (query,match_count) in [("Harbor","1 match"),("A missing port","No matches"),("hArBor","1 match")] {
+        set_value("web-query",query);
+        let until=time.monotonic_ms()+12000;
+        loop {
+            s=pump(s,60)?;
+            if value("web-count")==match_count { break; }
+            if time.monotonic_ms()>until { return err("Page search for "+query+" returned "+value("web-count")); }
+        }
+    }
+    s=dispatch(s,"web-find-next","")?;
+    s=dispatch(s,"web-find-previous","")?;
+    s=pump(s,120)?;
+    if cursor(file)!=original || (width(view),height(view))!=size { return err("Page search resized Preview or searched the editor."); }
+    s=dispatch(s,"web-find-close","")?;
+    if visible("web-search") || !visible("browser-bar") || value("web-query")!="" {
+        return err("Closing web search retained the page query.");
+    }
+    print("ok  web search, missing text, case folding, match navigation and editor isolation");
+    ok(s)
+}
+
+fn route_checks(mut Studio s) -> result<Studio> {
+    let view=s.runner.view;
+    let address=s.runner.address;
+    s=dispatch(s,"web-jump","")?;
+    if !visible("web-path") || visible("browser-bar") || value("web-route")!="/" {
+        return err("Go to route did not open on the current page.");
+    }
+    set_value("web-route","/missing space");
+    s=dispatch(s,"web-route","")?;
+    if !visible("web-path") || !s.runner.ready { return err("Invalid route replaced a running page."); }
+    s=dispatch(s,"escape","")?;
+    if visible("web-path") || !visible("browser-bar") { return err("Could not cancel route entry."); }
+    s=dispatch(s,"web-jump","")?;
+    let route="/?tab=latest#chart";
+    set_value("web-route",route);
+    s=pump(dispatch(s,"web-go","")?,350)?;
+    let until=time.monotonic_ms()+30000;
+    while !s.runner.ready || current_route(address,web_status(view).0)!=route {
+        if time.monotonic_ms()>until { return err("Web preview did not reach the requested route."); }
+        s=pump(s,70)?;
+    }
+    s=dispatch(s,"web-jump","")?;
+    let shot=freeze_view(s)?;
+    if value("web-route")!=route || text_contains(shot.view,"tab=") || text_contains(shot.view,"#chart") ||
+        !text_contains(shot.view,f"Viewport {width(view)} × {height(view)} CSS px") {
+        return err("Route entry lost the query, or its screenshot label included it.");
+    }
+    s=dispatch(s,"web-cancel","")?;
+    s=pump(dispatch(s,"web-refresh","")?,400)?;
+    s=wait_ready(s,"Web")?;
+    if s.runner.view!=view || current_route(address,web_status(view).0)!=route {
+        return err("Refresh changed the run or route.");
+    }
+    print("ok  path validation, route and fragment, screenshot label and reload without cache");
+    ok(s)
+}
+
+fn finish_rebuild(mut Studio s) -> result<Studio> {
+    let until=time.monotonic_ms()+120000;
+    while is_some(s.rebuilding) {
+        if time.monotonic_ms()>until { return err("Rebuild timed out."); }
+        s=pump(s,40)?;
+    }
+    ok(s)
+}
+
+fn rebuild_checks(mut Studio s) -> result<Studio> {
+    let id="doc:main.rv";
+    let source=value(id);
+    let old=s.runner;
+    let key=preview_key(s);
+    replace_range(id,0,0,"fn broken(\n");
+    s=dispatch(s,"run","")?;
+    if is_none(s.rebuilding) || !visible("web-building") || preview_key(s)==key ||
+        s.runner.run!=old.run || s.runner.view!=old.view || !s.runner.ready {
+        return err("The rebuild dropped a working server.");
+    }
+    s=finish_rebuild(dispatch(s,"stop-task:preview/"+key,"")?)?;
+    if s.runner.process_id!=old.process_id || !s.runner.ready || !visible("web-build") ||
+        visible("web-building") || !text_contains(value("web-build-title"),"failed") {
+        return err("Failed build lost its preview or error.");
+    }
+    s=dispatch(s,"web-output","")?;
+    if s.editor.drawer!="logs" || !text_contains(value("logs"),"Build failed") {
+        return err("Rebuild error did not link to Output.");
+    }
+    s=dispatch(s,"web-cancel-build","")?;
+    if visible("web-build") { return err("Could not dismiss rebuild error."); }
+    replace_range(id,0,text.char_count(value(id)),source);
+    s=dispatch(s,"run","")?;
+    s=dispatch(s,"web-cancel-build","")?;
+    if is_some(s.rebuilding) || !s.runner.ready || s.runner.view!=old.view {
+        return err("Cancel stopped the active application.");
+    }
+    s=dispatch(s,"run","")?;
+    s=dispatch(s,"take-note","")?;
+    if is_none(s.book.draft) || book_id(s.book)!=old.run { return err("The compiling run took over F8."); }
+    s=wait_ready(finish_rebuild(s)?,"Web")?;
+    if s.runner.run!=old.run+1 || s.runner.view==old.view || visible("web-build") ||
+        is_none(s.book.draft) || book_id(s.book)!=old.run {
+        return err("The new web app inherited the previous view or replaced the frozen note.");
+    }
+    s=dispatch(s,"cancel-note","")?;
+    s=dispatch(s,"run","")?;
+    s=dispatch(s,"stop","")?;
+    if is_some(s.rebuilding) || running(s.runner) || visible("web-build") {
+        return err("Stop left a rebuild running.");
+    }
+    print("ok  web rebuild failure, stale Stop, cancel, restart, run ownership during capture and cleanup");
     ok(s)
 }
 
@@ -718,14 +971,51 @@ fn web_checks(mut Studio s, Project form) -> result<Studio> {
     if !text.starts_with(s.runner.view,"web:") { return err("Missing WebKit view."); }
     s=dispatch(s,"run-mode","")?;
     s=pump(s,380)?;
-    s.browser.requested=390;
-    s=pump(s,500)?;
+    let view=s.runner.view;
+    s=dispatch(s,"web-failed","web:previous")?;
+    if !s.runner.ready { return err("A previous page affected the active run."); }
+    s=dispatch(s,"web-failed",view)?;
+    s=dispatch(s,"web-painted",view)?;
+    s=dispatch(s,"web-loaded",view)?;
+    if s.runner.ready || !visible("web-recovery") || is_ok(capture_note(s)) {
+        return err("A failed web load became available to capture.");
+    }
+    s=dispatch(s,"web-loading",view)?;
+    if s.runner.ready || visible("web-recovery") || !visible("web-busy") { return err("Web load status did not reset."); }
+    s=dispatch(s,"web-loaded",view)?;
+    if !s.runner.ready || visible("web-busy") { return err("A fresh page did not recover."); }
+    s=pump(dispatch(s,"viewport","")?,200)?;
+    if !visible("device-tools") { return err("Missing preview size controls."); }
+    set_value("device-width","320");
+    set_value("device-height","260");
+    s=pump(dispatch(s,"device-apply","")?,500)?;
+    if width(view)!=320 || height(view)!=260 { return err("Custom preview size was lost."); }
+    let custom=raster.decode_as(snapshot(view)?,"png")?;
+    if image_width(custom)!=320 || image_height(custom)!=260 { return err("Custom capture included gutters."); }
+    set_value("device-height","0");
+    s=dispatch(s,"device-height","")?;
+    if s.browser.requested_height!=260 || !visible("device-error") { return err("Invalid height changed the page."); }
+    set_value("device-height","260");
+    s=pump(dispatch(s,"device-rotate","")?,450)?;
+    if width(view)!=260 || s.browser.requested_height!=320 || visible("device-error") ||
+        height(view)!=height("screens")-device_padding(320,height("screens")) {
+        return err("Could not rotate a custom viewport.");
+    }
+    s=pump(dispatch(s,"device-fit","")?,450)?;
+    if value("device-height")!="" || value("device-width")!="" || width(view)!=width("screens") ||
+        height(view)!=height("screens") { return err("Fit did not clear the custom size."); }
+    set_value("device-width","390");
+    s=dispatch(s,"device-width","")?;
+    focus("device-width");
+    s=pump(dispatch(s,"escape","")?,500)?;
+    if visible("device-tools") { return err("Size controls remained open."); }
     if width(s.runner.view)!=390 { return err(f"Requested phone viewport, got {width(s.runner.view)} px."); }
     let picture=raster.decode_as(snapshot(s.runner.view)?,"png")?;
     if image_width(picture)!=390 { return err("Capture included the gutters around the phone viewport."); }
     s=dispatch(s,"split-mode","")?;
     s=pump(s,500)?;
     if width(s.runner.view)>390 || width(s.runner.view)>width("screens") { return err("Preview overflow in split mode."); }
+    s=pump(dispatch(s,"focus-mode","")?,450)?;
     s = record_frame(s,"Web form in WebKit",1,true)?;
     if s.editor.page!="split" { return err("Closing a snapshot lost split mode."); }
     s=dispatch(s,"note-source:1","")?;
@@ -733,7 +1023,73 @@ fn web_checks(mut Studio s, Project form) -> result<Studio> {
     s = wait_ready(dispatch(s,"form-designer","")?,"Design")?;
     if s.runner.run!=2 || s.runner.view!="live" { return err("Wrong designer session."); }
     s = record_frame(s,"The visual layout editor",1,true)?;
-    print("ok  responsive WebKit width, Form Studio, capture before stop");
+    print("ok  WebKit sizing, rotation, failure recovery, Form Studio, capture before stop");
+    ok(s)
+}
+
+fn run_gallery_checks(mut Studio s) -> result<Studio> {
+    s=dispatch(s,"review-tab","")?;
+    s=pump(dispatch(s,"note-find","")?,100)?;
+    if !visible("run-find") || focused()!="run-query" { return err("Run search did not get the keyboard."); }
+    for id in ["pick-note:1:3","pick-note:1:1"] {
+        restore_value(id,"1");
+        s=dispatch(s,id,"")?;
+    }
+    set_value("run-query","later");
+    s=pump(s,100)?;
+    if s.book.scope.picked!=[3,1] || !visible("review-picks") || value("notes-all")!="All  1" ||
+        visible("review:1") || !visible("review:3") || !visible("run-attach") {
+        return err("Changing the filter lost the hand-picked notes.");
+    }
+    s=pump(dispatch(s,"review-size","")?,95)?;
+    if !s.book.large_images || height("mini:3#slot")<152 || s.book.scope.picked!=[3,1] ||
+        value("run-query")!="later" || visible("review:1") {
+        return err("Larger screenshots disturbed the filtered review.");
+    }
+    s=dispatch(s,"run-query","")?;
+    if s.book.shown!=3 || value("photo-place")!="1 / 1" { return err("Enter opened the wrong screenshot."); }
+    s=dispatch(s,"notes-open","")?;
+    if s.book.shown!=3 || s.editor.page!="still" { return err("Open notes closed a matching screenshot."); }
+    s=dispatch(s,"notes-all","")?;
+    s=dispatch(s,"run-picked","")?;
+    if s.book.shown!=3 || value("photo-place")!="1 / 2" { return err("Show selected closed the current screenshot."); }
+    if !visible("review:1") || visible("review:2") || !visible("review:3") || visible("run-find") {
+        return err("Show selected included other notes.");
+    }
+    if !s.book.large_images { return err("Opening a screenshot lost the review layout."); }
+    s=pump(dispatch(s,"review-size","")?,95)?;
+    if s.book.large_images || s.book.shown!=3 || s.book.scope.picked!=[3,1] || s.editor.page!="still" {
+        return err("Restoring compact notes closed the current screenshot or cleared the selection.");
+    }
+    s=dispatch(s,"photo-next","")?;
+    s=dispatch(s,"photo-next","")?;
+    if s.book.shown!=1 || value("photo-place")!="2 / 2" || !text_contains(value("photo-caption"),"First frame") {
+        return err("Next screenshot lost the displayed order.");
+    }
+    s=dispatch(s,"photo-prev","")?;
+    if s.book.shown!=3 { return err("Previous screenshot did not return to note 3."); }
+    let count=list_len(s.chat.refs);
+    s=dispatch(s,"run-attach","")?;
+    let recipients=unbox(option_ok_or(s.chats.targets,"No target picker for selected notes.")?);
+    if [for ref in recipients.refs { ref.body }]!=["1/1","1/3"] || list_len(s.chat.refs)!=count || s.chat.job!=0 {
+        return err("Selected notes were attached outside the requested drafts.");
+    }
+    s=dispatch(s,"target-cancel","")?;
+    s=dispatch(s,"resolve:3","")?;
+    if s.book.shown!=1 || s.book.scope.picked!=[1] || visible("review:3") {
+        return err("Resolving a selection did not move to the remaining screenshot.");
+    }
+    s=dispatch(s,"run-unpick","")?;
+    if s.book.shown!=0 || s.editor.page=="still" { return err("Hidden screenshot remained open after filtering."); }
+    if !visible("run-find") || value("run-query")!="later" || visible("review-picks") {
+        return err("Clearing picks lost the original filter.");
+    }
+    s=dispatch(s,"resolve:3","")?;
+    s=dispatch(s,"refresh-runs","")?;
+    if value("run-query")!="later" || value("notes-open")!="Open  1" { return err("Refresh lost run search."); }
+    s=dispatch(s,"run-clear","")?;
+    if visible("run-find") || !visible("review:2") { return err("Could not clear review search."); }
+    print("ok  run search, persistent selection, screenshot order, resolution and attachment preview");
     ok(s)
 }
 
@@ -747,6 +1103,7 @@ fn history_checks(mut Studio s, Project game, Project form) -> result<Studio> {
     s = dispatch(s,"compare:1","")?;
     s = pump(s,500)?;
     s = record_frame(s,"Later frame",3,true)?;
+    s=run_gallery_checks(s)?;
     let history = load_review(store_path(game)?,1)?;
     if history.notes[0].sha256==history.notes[1].sha256 { return err("Reused an old frame of an animated game."); }
     if history.notes[0].width!=history.notes[1].width || history.notes[0].height!=history.notes[1].height {
@@ -857,6 +1214,59 @@ fn navigation_checks(mut Studio s) -> result<Studio> {
     pump(s,240)
 }
 
+fn launch_checks(mut Studio s) -> result<Studio> {
+    s=pump(dispatch(s,"run-mode","")?,180)?;
+    if !visible("wait-run") || visible("wait-form") || visible("wait-share") || visible("wait-retry") {
+        return err("Preview did not start with project-specific actions.");
+    }
+    set_value("wait-target","3");
+    s=pump(s,130)?;
+    if value("target")!="Console" { return err("Preview target did not reach the toolbar."); }
+    set_value("target","0");
+    s=pump(s,130)?;
+    if value("wait-target")!="Auto" { return err("Toolbar target did not reach Preview."); }
+    s=dispatch(s,"wait-args","")?;
+    if !s.options.editing { return err("Preview could not edit arguments."); }
+    s=dispatch(s,"close-args","")?;
+    s=dispatch(s,"focus-mode","")?;
+    let mut r=idle();
+    r.phase="building";
+    r.target=".";
+    r.mode="Console";
+    r.trace=trace_output(no_trace(),"error[E01] Test failure\n  --> main.rv:2:3\n");
+    launch_busy(s.editor.project,r);
+    launch_progress(r,12400);
+    if !visible("wait-stop") || !visible("wait-output") || !text_contains(value("wait-body"),"Output") ||
+        !text_contains(value("wait-sample"),"main.rv:2:3") { return err("Missing live launch details."); }
+    s.runner=r;
+    s=end_preview(s,"Build failed",true);
+    if !visible("wait-source") || value("wait-point")!="main.rv:2:3" || !visible("wait-retry") ||
+        !visible("wait-share") || value("wait-sample")!="error[E01] Test failure" ||
+        is_none(s.editor.layout.focus) || s.editor.drawer!="" { return err("Missing focused build failure actions."); }
+    s=dispatch(s,"wait-share","")?;
+    if is_none(s.chats.targets) || !text_contains(value("target-excerpt"),"main.rv:2:3") ||
+        s.chat.job!=0 || list_len(s.chat.refs)!=0 { return err("Failure context escaped draft review."); }
+    s=dispatch(s,"target-cancel","")?;
+    s=dispatch(s,"wait-output","")?;
+    if s.editor.drawer!="logs" || is_some(s.editor.layout.focus) { return err("Output did not restore the drawer."); }
+    s=dispatch(s,"wait-source","")?;
+    let (line,column,_)=cursor("doc:main.rv");
+    if !shows_code(s.editor) || line!=1 || column!=2 { return err("Failure source link lost its exact location."); }
+    s=dispatch(s,"run-mode","")?;
+    s=dispatch(s,"check","")?;
+    let cmd=s.command;
+    s=dispatch(s,"wait-retry","")?;
+    if cmd==0 || !running(s.runner) || is_some(s.options.last) { return err("Retry did not start independently."); }
+    s=dispatch(s,"stop-task:command/0","")?;
+    if s.command!=cmd { return err("A stale task menu stopped a new process."); }
+    s=dispatch(s,"stop-command","")?;
+    if s.command!=0 || !running(s.runner) { return err("Stopping a check also stopped Preview."); }
+    s=dispatch(s,"wait-stop","")?;
+    if running(s.runner) || !visible("wait-run") || visible("wait-share") { return err("Launch controls did not reset."); }
+    print("ok  preview targets, launch feedback, failure context and separate task controls");
+    ok(s)
+}
+
 fn workspace_checks(mut Studio s, path tmp) -> result<Studio> {
     let p=new_project(s.driver,"Console",fs.join(tmp,"Arguments"))?;
     let file=fs.join(p.root,"main.rv");
@@ -865,6 +1275,8 @@ fn workspace_checks(mut Studio s, path tmp) -> result<Studio> {
     fs.replace_text(file,source)?;
     s=load_studio(s,p)?;
     if list_len(s.chats.saved)!=0 || value("answer")!="" { return err("Chats crossed a project boundary."); }
+    s=launch_checks(s)?;
+    s=load_studio(s,p)?;
     s=mention_checks(s)?;
     s=prompt_checks(s,tmp)?;
     s=dispatch(s,"edit-args","")?;
@@ -1129,6 +1541,7 @@ fn refactor_checks(mut Studio s, path tmp) -> result<Studio> {
     let dirty="// unsaved heading\n";
     replace_range(id,0,0,dirty);
     s=pump(s,290)?;
+    s=quick_checks(s,dirty+source,day,library)?;
     s=rename_for_test(s,dirty+source)?;
     if list_len(s.refactor.tabs)!=2 || value(id)!=dirty+source || list_len(s.editor.docs)!=1 {
         return err("Rename should preview two files before opening the second tab.");
@@ -1158,7 +1571,7 @@ fn refactor_checks(mut Studio s, path tmp) -> result<Studio> {
         s=pump(s,35)?;
         if time.monotonic_ms()>limit { return err("No type diagnostic for quick fix."); }
     }
-    s=wait_patch(dispatch(s,"local-fix:0","")?)?;
+    s=wait_patch(dispatch(s,"local-fix:"+problem_key(s.server,0),"")?)?;
     if value(id)!=typo || !text_contains(value("patch-body"),"name: text") { return err("Missing compiler quick fix."); }
     s=dispatch(s,"patch-apply","")?;
     if value(id)!=text_replace(typo,"txt","text") || s.chat.job!=0 || !modified(id) { return err("Incorrect quick fix."); }
@@ -1412,6 +1825,28 @@ fn timeline_checks(mut Studio s) -> result<Studio> {
     s.chat.question=["Test operation"];
     s.chat.provider="Codex";
     s.chat.flow=start_progress(start,"Codex");
+    recent_activity(s.chat.flow,true);
+    if !visible("recent-activity") || !text_contains(value("event-line:0-what"),"Starting Codex") {
+        return err("No last status while the provider was quiet.");
+    }
+    recent_activity(s.chat.flow);
+    if visible("recent-activity") || visible("timeline-plan") { return err("Stale waiting status."); }
+    show("edits-tab",true);
+    show("provider-warnings",true);
+    chat_count("events",1234);
+    chat_count("edits",12);
+    fit_chat_sections(318);
+    if visible("edits-total") || visible("events-total") || !visible("provider-warnings") || !visible("find-chat") {
+        return err("Assistant header lost its essential actions.");
+    }
+    fit_chat_sections(452);
+    if !visible("edits-total") || value("edits-total")!="12" || !visible("events-total") || value("events-total")!="999+" {
+        return err("Assistant totals were not restored on widening.");
+    }
+    chat_count("events",1);
+    chat_count("edits",0);
+    show("edits-tab",false);
+    show("provider-warnings",false);
     let one="{\"type\":\"item.started\",\"item\":{\"type\":\"command_execution\",\"id\":\"one\",\"command\":\"rg one-private\"}}\n";
     let two=text_replace(one,"one","two");
     s.chat=receive(s.chat,one+two,start+200,false);
@@ -1428,8 +1863,15 @@ fn timeline_checks(mut Studio s) -> result<Studio> {
     if value("timeline-row:2-duration")!="2.2 s" || value("timeline-row:2-outcome")!="exit 2" ||
         value("timeline-row:3-outcome")!="Running" || text_contains(value("events-log"),"private") ||
         text_contains(value("events-log"),"secret text") { return err("Invalid duration or private output in activity."); }
-    s=dispatch(s,"timeline-group:Plan","")?;
-    if value("timeline-row:1-outcome")!="Done" || value("timeline-row:2-name")!="Verify" { return err("Missing reported plan."); }
+    recent_activity(s.chat.flow);
+    if !visible("timeline-plan") || value("plan-total")!="Plan  1/2" || value("plan-step")!="Verify" ||
+        visible("event-line:2") { return err("Plan duplicated in recent activity."); }
+    s=dispatch(s,"find-drawer","")?;
+    set_value("timeline-search","rg");
+    s=dispatch(s,"timeline-toggle","")?;
+    s=dispatch(s,"timeline-plan","")?;
+    if s.editor.drawer!="timeline" || visible("timeline-filter") || value("timeline-search")!="" ||
+        value("timeline-row:1-outcome")!="Done" || value("timeline-row:2-name")!="Verify" { return err("Missing reported plan."); }
     s=dispatch(s,"timeline-group:Issues","")?;
     s=dispatch(s,"timeline-row:2","")?;
     let (selected,_,_)=selection("events-log");
@@ -1462,7 +1904,7 @@ fn timeline_checks(mut Studio s) -> result<Studio> {
     if value("timeline-found")!="4 matches" { return err("Filtering counted expired timeline entries."); }
     s=dispatch(s,"timeline-toggle","")?;
     s=clear_active_chat(s,false);
-    if visible("timeline-row:1") || is_some(s.timeline) { return err("Timeline carried across chats."); }
+    if visible("timeline-row:1") || visible("timeline-plan") || is_some(s.timeline) { return err("Timeline carried across chats."); }
     let mut flow=initial_progress();
     flow.start=start;
     for part in [signal("delta","A first note."),signal("snapshot","A first note."),signal("tool","Read"),
@@ -1653,7 +2095,11 @@ fn stage_question(mut Studio s, text scenario) -> result<Studio> {
     }
     let include=scenario!="single";
     if !include { set_value("include-history","0"); }
-    set_value("request",if include { "Queued question with history" } else { "Queued question without history" });
+    let follow=if include { "Queued question with history" } else { "Queued question without history" };
+    if scenario=="parallel" {
+        replace_range("request",0,0,follow);
+        if !tab_history("request","").0 { return err("No undo history for the queued message."); }
+    } else { set_value("request",follow); }
     s=pump(s,50)?;
     s=dispatch(s,"submit","")?;
     if is_some(s.chat.queued) || is_some(s.pending) || s.chat.job!=job || !visible("queue-agent") {
@@ -1750,6 +2196,131 @@ fn wait_rewrites(mut Studio s) -> result<Studio> {
     }
 }
 
+fn home_checks(mut Studio s, path root) -> result<Studio> {
+    let dir=fs.join(root,"Workspace home");
+    fs.create_dirs(dir)?;
+    s=pump(load_studio(s,project(dir)?)?,120)?;
+    if !visible("resume") || !visible("resume-empty") || visible("spread") { return err("Empty folder lost its project page."); }
+    s=dispatch(s,"home-add","")?;
+    if is_none(s.creating) { return err("Could not create a file from an empty project."); }
+    s=dispatch(s,"create-close","")?;
+    fs.replace_text(fs.join(dir,"main.rv"),"fn main() {}\n")?;
+    for i in 0..8 { fs.replace_text(fs.join(dir,f"{i}.css"),"/* colors */")?; }
+    s=load_studio(s,project(dir)?)?;
+    s=dispatch(s,"file:1.css","")?;
+    s=dispatch(s,"pin-tab","")?;
+    select_range("doc:1.css",0,7);
+    s=dispatch(s,"file:main.rv","")?;
+    replace_range("doc:main.rv",0,0,"// draft\n");
+    s=pump(dispatch(s,"home","")?,190)?;
+    if !visible("resume") || visible("spread") || !visible("home-file:main.rv#dirty") ||
+        value("resume-title")!="Workspace home" || value("home-reviews#detail")=="" || visible("home-design") {
+        return err("Home did not reflect current files and activity.");
+    }
+    s=dispatch(s,"home-projects","")?;
+    if visible("resume") || !visible("spread") { return err("Lost the project starters."); }
+    s=dispatch(s,"home-project","")?;
+    s=dispatch(s,"home-preview","")?;
+    if !shows_preview(s.editor) || running(s.runner) || !modified("doc:main.rv") {
+        return err("Home started the project or discarded an unsaved buffer.");
+    }
+    s=dispatch(s,"home","")?;
+    s=dispatch(s,"home-file:main.rv","")?;
+    if !shows_code(s.editor) || s.editor.file!="main.rv" { return err("Could not resume an open tab."); }
+    s=dispatch(s,"save","")?;
+    s=dispatch(s,"dismiss:1.css","")?;
+    for i in 2..8 {
+        s=dispatch(s,f"file:{i}.css","")?;
+        s=dispatch(s,"close-file","")?;
+    }
+    s=pump(dispatch(s,"close-file","")?,170)?;
+    if s.editor.page!="welcome" || !visible("resume") || !visible("home-more") ||
+        visible("home-closed:1.css") || last_closed(s.editor)!="main.rv" {
+        return err("Closing the last tab did not show a short list of closed files.");
+    }
+    s=dispatch(s,"home-more","")?;
+    if !visible("home-closed:1.css") { return err("Could not expand closed files."); }
+    fs.replace_text(fs.join(dir,"1.css"),"/* changed */")?;
+    s=dispatch(s,"home-closed:1.css","")?;
+    if s.editor.file!="1.css" || last_closed(s.editor)!="main.rv" || !set_contains(s.editor.nav.pinned,"1.css") ||
+        cursor("doc:1.css").2!=7 || value("doc:1.css")!="/* changed */" {
+        return err("Reopening one older tab changed the others or reused old contents.");
+    }
+    s=dispatch(s,"reopen-tab","")?;
+    if s.editor.file!="main.rv" || last_closed(s.editor)!="7.css" { return err("Lost recent close order."); }
+    print("ok  project home, empty folders, activity, starters, tabs and targeted reopen");
+    ok(s)
+}
+
+fn creation_checks(mut Studio s, path root) -> result<Studio> {
+    let dir=fs.join(root,"Create sources");
+    fs.create_dirs(dir)?;
+    let main=fs.join(dir,"main.rv");
+    fs.replace_text(main,"fn main() {}\r\n")?;
+    s=pump(load_studio(s,project(dir)?)?,180)?;
+    let id="doc:main.rv";
+    replace_range(id,0,0,"// unsaved\n");
+    s=pump(dispatch(s,"add-file","")?,90)?;
+    if !reviewing(s) || focused()!="create-name" || value("create-name")!="helpers.rv" {
+        return err("New file did not focus the suggested name.");
+    }
+    set_value("create-folder","web/pages");
+    s=dispatch(s,"create-type:html","")?;
+    s=pump(s,100)?;
+    if value("create-name")!="index.html" || !text_contains(value("create-preview"),"<!doctype html>") ||
+        !text_contains(value("create-path"),"web/pages/index.html") { return err("Unexpected HTML preview."); }
+    s=dispatch(s,"create-close","")?;
+    if is_some(s.creating) || fs.entry_exists(fs.join(dir,"web"))? || s.editor.file!="main.rv" || !modified(id) {
+        return err("Cancelled new file had side effects.");
+    }
+    s=dispatch(s,"save-copy","")?;
+    set_value("create-name","main.rv");
+    s=pump(s,120)?;
+    if !visible("create-existing") { return err("A name collision did not offer Open existing."); }
+    set_value("create-name","snapshot.rv");
+    replace_range(id,0,0,"// newer\n");
+    s=dispatch(s,"create-apply","")?;
+    if is_none(s.creating) || !text_contains(value("create-help"),"changed") || fs.entry_exists(fs.join(dir,"snapshot.rv"))? {
+        return err("Stale editor copy was saved.");
+    }
+    s=dispatch(s,"create-close","")?;
+    s=dispatch(s,"save-copy","")?;
+    set_value("create-name","snapshot.rv");
+    s=pump(dispatch(s,"create-apply","")?,100)?;
+    if s.editor.file!="snapshot.rv" || !modified(id) || value("doc:snapshot.rv")!=value(id) ||
+        fs.read_text_bounded(fs.join(dir,"snapshot.rv"),1024)?!="// newer\r\n// unsaved\r\nfn main() {}\r\n" ||
+        fs.read_text_bounded(main,1024)?!="fn main() {}\r\n" { return err("Save a copy lost a draft or its line endings."); }
+    s=dispatch(s,"add-here:web","")?;
+    set_value("create-name","theme.css");
+    s=pump(dispatch(s,"create-type:css","")?,120)?;
+    if value("create-folder")!="web" || value("create-name")!="theme.css" {
+        return err("Changing the file type replaced a typed file name or lost the chosen folder.");
+    }
+    let body=value("create-preview");
+    s=pump(dispatch(s,"create-name","")?,120)?;
+    if s.editor.file!="web/theme.css" || body=="" || value("doc:web/theme.css")!=body ||
+        !list_contains(s.editor.project.files,s.editor.file) || !modified(id) { return err("Preview and created file differ."); }
+    s=dispatch(s,"add-here:web","")?;
+    set_value("create-name","another.css");
+    let other=fs.join(dir,"web/another.css");
+    fs.replace_text(other,"/* concurrent */\n")?;
+    s=dispatch(s,"create-apply","")?;
+    if is_none(s.creating) || fs.read_text_bounded(other,1024)?!="/* concurrent */\n" {
+        return err("A file created during the preview was lost.");
+    }
+    s=dispatch(s,"create-close","")?;
+    s=dispatch(s,"add-file","")?;
+    s=dispatch(s,"create-type:form","")?;
+    s=dispatch(s,"create-root","")?;
+    s=pump(dispatch(s,"create-apply","")?,120)?;
+    if s.editor.file!="layout.form" || !visible("design-mode") || s.editor.page!="design" ||
+        is_none(s.canvas) || is_err(forms.decode_design(value("doc:layout.form"))) {
+        return err("Form starter was not available to Design.");
+    }
+    print("ok  new files, cancellation, collisions, typed names and unsaved copies");
+    ok(s)
+}
+
 fn project_replace_checks(mut Studio s, path root) -> result<Studio> {
     let dir=fs.join(root,"Shared styles");
     fs.create_dirs(dir)?;
@@ -1841,6 +2412,128 @@ fn project_replace_checks(mut Studio s, path root) -> result<Studio> {
     ok(s)
 }
 
+fn line_jump_checks(mut Studio s) -> result<Studio> {
+    s=pump(dispatch(s,"file:palette.css","")?,220)?;
+    let id="doc:palette.css";
+    select_range(id,2,8);
+    let old=active_place(s.editor);
+    s=dispatch(s,"position","")?;
+    if !visible("line-bar") || focused()!="line-input" { return err("Status position did not open Go to Line."); }
+    restore_value("line-input","148:4");
+    s=pump(dispatch(s,"filter:line-input","")?,320)?;
+    if !row_visible(id,147) || selection_anchor(id)!=2 || active_place(s.editor)!=old || modified(id) {
+        return err(f"Line preview lost its destination or source state. Visible {row_visible(id,147)}, anchor {selection_anchor(id)}, caret {active_place(s.editor).offset}, modified {modified(id)}.");
+    }
+    s=pump(dispatch(s,"escape","")?,170)?;
+    if visible("line-bar") || !row_visible(id,0) || selection_anchor(id)!=2 || active_place(s.editor)!=old {
+        return err("Escape did not restore the editor.");
+    }
+    select_range(id,8,2);
+    s=dispatch(s,"line","")?;
+    restore_value("line-input","12");
+    s=pump(dispatch(s,"filter:line-input","")?,110)?;
+    s=dispatch(s,"line-close","")?;
+    if selection_anchor(id)!=8 || cursor(id).2!=2 { return err("Go to Line lost a reverse selection."); }
+    select_range(id,2,8);
+    s=dispatch(s,"line","")?;
+    restore_value("line-input","8:999");
+    s=dispatch(s,"line-input","")?;
+    if !visible("line-bar") || !text_contains(value("line-hint"),"column") || active_place(s.editor)!=old {
+        return err("Invalid jump changed the document location.");
+    }
+    restore_value("line-input","+20");
+    s=dispatch(s,"line-prior","")?;
+    if value("line-input")!="11" { return err("Relative jump did not use the original cursor."); }
+    restore_value("line-input","148:4");
+    s=dispatch(s,"line-input","")?;
+    let (line,col,_)=cursor(id);
+    if line!=147 || col!=3 || visible("line-bar") { return err("Enter missed the target column."); }
+    s=dispatch(s,"nav-back","")?;
+    if active_place(s.editor)!=old { return err("Could not travel back from Go to Line."); }
+    s=dispatch(s,"line","")?;
+    restore_value("line-input","12-14");
+    s=dispatch(s,"line-go","")?;
+    let (part,start,stop)=selection(id);
+    if start!=12 || stop!=14 || !text.starts_with(part,".row-11 ") { return err("Wrong line selection."); }
+    s=dispatch(s,"line","")?;
+    s=dispatch(s,"file:main.rv","")?;
+    if visible("line-bar") || is_some(s.editor.find.jump) { return err("Go to Line crossed tab boundaries."); }
+    print("ok  line preview, cancel, relative jumps, ranges and return history");
+    dispatch(s,"dismiss:palette.css","")
+}
+
+fn finder_checks(mut Studio s) -> result<Studio> {
+    let id="doc:main.rv";
+    let original=value(id);
+    let source="red\n雪 red\n🌙 red\nred\n";
+    set_value(id,source);
+    s=pump(s,100)?;
+    select_range(id,4,16);
+    s=dispatch(s,"replace-open","")?;
+    set_value("find","red");
+    set_value("replacement","blue");
+    s=pump(s,200)?;
+    let (spot,count,scanning,clipped)=find_count(s.editor);
+    if !visible("find-limits") || visible("replace-all") || scanning || clipped || spot!=1 || count!=2 ||
+        selection_anchor(id)!=6 || !text_contains(value("find-range"),"2") {
+        return err("Find did not preserve a multi-line selection.");
+    }
+    s=dispatch(s,"match-previous","")?;
+    if selection_anchor(id)!=12 { return err("Find crossed a selection boundary."); }
+    s=dispatch(s,"replace-all","")?;
+    if value(id)!=source { return err("Replace all escaped a restricted search."); }
+    s=wait_rewrites(dispatch(s,"replace-preview","")?)?;
+    let v=unbox(option_ok_or(s.replacing,"No selection review.")?);
+    if !v.local || v.batch.count!=2 || value("rewrite-title")!="Replace in selection" {
+        return err("Review included results outside the chosen lines.");
+    }
+    replace_range(id,0,0,"!");
+    for action in ["rewrite-attach","rewrite-apply"] {
+        s=dispatch(s,action,"")?;
+        if is_none(s.replacing) || !text_contains(value("rewrite-hint"),"new edits") ||
+            list_len(s.chat.refs)>0 || value(id)!="!"+source { return err("Stale tab review was accepted."); }
+    }
+    s=pump(dispatch(s,"rewrite-close","")?,140)?;
+    if focused()!="replacement" || find_count(s.editor).1!=2 { return err("Lost Replace on return from review."); }
+    s=wait_rewrites(dispatch(s,"replace-preview","")?)?;
+    for action in ["rewrite-toggle","rewrite-after","rewrite-apply"] { s=dispatch(s,action,"")?; }
+    if is_some(s.replacing) || visible("search-bar") || value(id)!="!red\n雪 red\n🌙 blue\nred\n" ||
+        fs.read_text_bounded(fs.join(s.editor.project.root,"main.rv"),512)?!=original {
+        return err("Reviewed replacement escaped the checked range or wrote to disk.");
+    }
+    select_range(id,0,0);
+    s=dispatch(s,"find-open","")?;
+    set_value("find","blue");
+    s=pump(s,160)?;
+    s=dispatch(s,"find-older","")?;
+    if value("find")!="red" { return err("Find history did not recall the last search."); }
+    s=dispatch(s,"find-newer","")?;
+    if value("find")!="blue" { return err("Find history lost the draft."); }
+    s=dispatch(s,"hide-find","")?;
+    set_value(id,original);
+    s=pump(dispatch(s,"file:palette.css","")?,170)?;
+    select_range("doc:palette.css",0,20);
+    s=dispatch(s,"find-scope","")?;
+    if !visible("find-limits") { return err("Single-line selection could not be scoped."); }
+    s=dispatch(s,"find-whole","")?;
+    s=dispatch(s,"replace-open","")?;
+    set_value("find","red");
+    set_value("replacement","blue");
+    s=pump(s,200)?;
+    s=wait_rewrites(dispatch(s,"replace-preview","")?)?;
+    let all=unbox(option_ok_or(s.replacing,"Lost tab preview.")?);
+    if !visible("rewrite-limit") || all.batch.count!=HIT_LIMIT || value("rewrite-title")!="Replace in tab" {
+        return err("Unlimited matches in the editor review.");
+    }
+    s=dispatch(s,"rewrite-close","")?;
+    select_range("doc:palette.css",0,20);
+    s=dispatch(s,"find-scope","")?;
+    s=dispatch(s,"file:main.rv","")?;
+    if visible("search-bar") || is_some(s.editor.find.region) { return err("Selection leaked into the next tab."); }
+    print("ok  scoped Find, search history, stale review and checked replacements");
+    ok(s)
+}
+
 fn large_review_checks(mut Studio s, path tmp) -> result<Studio> {
     let dir=fs.join(tmp,"Large review");
     fs.create_dirs(dir)?;
@@ -1849,6 +2542,17 @@ fn large_review_checks(mut Studio s, path tmp) -> result<Studio> {
     let source=text_join([for i in 0..HIT_LIMIT+1 { f".row-{i} {{ color: red; }}\n" }],"");
     fs.replace_text(name,source)?;
     s=load_studio(s,project(dir)?)?;
+    s=line_jump_checks(s)?;
+    s=finder_checks(s)?;
+    s=load_studio(s,project(dir)?)?;
+    s=dispatch(s,"switch-file","")?;
+    for pos in [148,12,198] {
+        set_value("go-query",f"palette.css:{pos}");
+        s=wait_quick(dispatch(s,"filter:go-query","")?)?;
+        s=pump(s,280)?;
+        if !row_visible("go-source",pos-1) { return err("Quick Open did not reveal a distant result."); }
+    }
+    s=dispatch(s,"go-close","")?;
     s=dispatch(s,"project-replace","")?;
     set_value("search-query","red");
     set_value("search-replacement","blue");
@@ -1891,6 +2595,9 @@ fn background_tab_checks(mut Studio s, path tmp) -> result<Studio> {
     let updated="h1 { color: tan; }\n";
     for i in 0..count { fs.replace_text(fs.join(dir,f"theme-{i}.css"),old)?; }
     s=load_studio(s,project(dir)?)?;
+    if !visible("inline-tabs") || visible("tabstrip") || !visible("dismiss:main.rv") {
+        return err("A single file should share the mode bar.");
+    }
     s=dispatch(s,"project-replace","")?;
     set_value("search-query","plum");
     set_value("search-replacement","tan");
@@ -1898,6 +2605,7 @@ fn background_tab_checks(mut Studio s, path tmp) -> result<Studio> {
     s=dispatch(s,"rewrite-apply","")?;
     let docs=s.editor.docs;
     if list_len(docs)!=count+1 { return err("Expected all edited tabs."); }
+    if visible("inline-tabs") || !visible("tabstrip") { return err("Multiple tabs need their own row."); }
     let first=docs[1].name;
     let last=docs[count].name;
     let idle=docs[2].name;
@@ -1926,18 +2634,290 @@ fn background_tab_checks(mut Studio s, path tmp) -> result<Studio> {
     if !modified(id) || visible(id) || value(id)!=old { return err("Missing background undo."); }
     s=dispatch(s,"redo-project","")?;
     s=dispatch(s,"close-saved:main.rv","")?;
+    if !visible("inline-tabs") || visible("tabstrip") { return err("Single tab did not reclaim the extra row."); }
     if list_len(s.editor.docs)!=1 || visible("later-tabs") || !visible("tab:main.rv") {
         return err("Failed to close clean background tabs.");
     }
     fs.replace_text(fs.join(dir,idle),old)?;
     s=dispatch(s,"file:"+idle,"")?;
     if value(id)!=old || modified(id) { return err("Reopened a retired buffer."); }
-    print("ok  lazy background tabs, group navigation, save, undo and reopening clean files");
+    if list_len(s.editor.nav.closed)!=CLOSED_LIMIT-1 || last_closed(s.editor)!=first {
+        return err("Reopening from Explorer left a second copy in closed tabs.");
+    }
+    s=dispatch(s,"reopen-tab","")?;
+    if s.editor.file!=first || value("doc:"+first)!=updated { return err("Bulk close was not reversible."); }
+    select_range("doc:"+first,4,9);
+    s=dispatch(s,"tab-pin:"+idle,"")?;
+    if s.editor.docs[0].name!=idle || s.editor.file!=first || cursor("doc:"+first).2!=9 || selection_anchor("doc:"+first)!=4 {
+        return err("Pinning changed the active selection.");
+    }
+    s=dispatch(s,"tab-before:main.rv","tab:"+first)?;
+    if s.editor.docs[1].name!=first || s.editor.file!=first { return err("Tab drop lost order."); }
+    s=dispatch(s,"move-tab-left","")?;
+    if s.editor.docs[1].name!=first { return err("Moved across a pinned tab."); }
+    s=dispatch(s,"move-tab-right","")?;
+    s=dispatch(s,"close-right:main.rv","")?;
+    if s.editor.file!="main.rv" || last_closed(s.editor)!=first { return err("Close tabs to the right."); }
+    fs.replace_text(fs.join(dir,first),"/*🦀*/")?;
+    s=dispatch(s,"reopen-tab","")?;
+    if s.editor.file!=first || value("doc:"+first)!="/*🦀*/" || cursor("doc:"+first).2!=5 {
+        return err("Reopened stale text or restored a position past the end.");
+    }
+    replace_range("doc:"+first,0,0,"// keep");
+    s=dispatch(s,"close-saved:main.rv","")?;
+    if s.editor.file!=first || list_len(s.editor.docs)!=3 || !modified("doc:"+first) {
+        return err("Close other saved tabs lost a pin or a dirty buffer.");
+    }
+    s=dispatch(s,"dismiss:"+idle,"")?;
+    s=dispatch(s,"reopen-tab","")?;
+    if !set_contains(s.editor.nav.pinned,idle) || s.editor.docs[0].name!=idle { return err("Reopen lost the pin."); }
+    s=dispatch(s,"pin-tab","")?;
+    s=dispatch(s,"save-all","")?;
+    if set_len(s.editor.nav.pinned)!=0 { return err("Unpin tab."); }
+    print("ok  lazy tab groups, drag and keyboard order, saving, pins and reopen from disk");
+    ok(s)
+}
+
+fn explorer_checks(mut Studio s, path tmp) -> result<Studio> {
+    let dir=fs.join(tmp,"Explorer");
+    fs.create_dirs(fs.join(dir,"外/ui"))?;
+    fs.replace_text(fs.join(dir,"main.rv"),"fn main() {}\n")?;
+    for name in ["外/ui/card.css","外/ui/card_test.css","z.css"] {
+        fs.replace_text(fs.join(dir,name),"h1 {}\n")?;
+    }
+    for i in 0..TREE_PAGE { fs.replace_text(fs.join(dir,f"c-{i}.css"),"")?; }
+    s=load_studio(s,project(dir)?)?;
+    if last_closed(s.editor)!="" || set_len(s.editor.nav.pinned)!=0 { return err("Previous project's tabs were retained."); }
+    s=dispatch(s,"focus-files","")?;
+    s=dispatch(s,"file:z.css","")?;
+    s=dispatch(s,"reveal-current","")?;
+    if !visible("file:z.css") || visible("file:c-0.css") || !visible("earlier-files") || value("files-query")!="" {
+        return err("Distant file should be visible on a bounded page without a path filter.");
+    }
+    s=dispatch(s,"tree-first","file:z.css")?;
+    if !visible("folder:外/") || visible("file:z.css") { return err("First tree page."); }
+    s=dispatch(s,"tree-right","folder:外/")?;
+    if !visible("folder:外/ui/") { return err("Expand a folder with Right."); }
+    s=dispatch(s,"tree-left","folder:外/")?;
+    if visible("folder:外/ui/") { return err("Collapse a folder with Left."); }
+    s=dispatch(s,"tree-in:外/ui","")?;
+    set_value("files-query","card");
+    s=dispatch(s,"filter:files-query","")?;
+    s=dispatch(s,"tree-down","files-query")?;
+    let second=tree_selection(s.editor.nav.tree);
+    if value("file-count")!="2 of 2" || !text.starts_with(second,"外/ui/") || visible("file:z.css") {
+        return err("Filtered file selection or folder boundary.");
+    }
+    s=dispatch(s,"files-query","")?;
+    if s.editor.file!=second || value("files-query")!="card" { return err("Enter opened the wrong match or lost the filter."); }
+    s=dispatch(s,"tab:z.css","")?;
+    s=dispatch(s,"reveal-current","")?;
+    if !visible("tree-restore") || !visible("file:z.css") { return err("No way back to the scoped filter."); }
+    s=dispatch(s,"tree-restore","")?;
+    if value("files-query")!="card" || tree_selection(s.editor.nav.tree)!=second || s.editor.nav.tree.folder!="外/ui" {
+        return err("Reveal lost the folder or highlighted result.");
+    }
+    s=dispatch(s,"tree-clear","")?;
+    s=dispatch(s,"tree-up-folder","")?;
+    if s.editor.nav.tree.folder!="外" || !visible("folder:外/ui/") { return err("Parent directory."); }
+    s=dispatch(s,"tree-root","")?;
+    if s.editor.nav.tree.folder!="" || !visible("file:z.css") { return err("Return to project."); }
+    print("ok  paged Explorer, nested folder scope, keyboard filtering and transient reveal");
+    ok(s)
+}
+
+fn panel_checks(mut Studio s) -> result<Studio> {
+    s=dispatch(s,"focus-chat","")?;
+    s=dispatch(s,"logs-tab","")?;
+    s=pump(s,360)?;
+    let id="doc:"+s.editor.file;
+    focus(id);
+    let place=active_place(s.editor);
+    s=dispatch(s,"pane-next","")?;
+    if focused()!="logs" { return err("Pane cycle did not skip the hidden preview."); }
+    s=dispatch(s,"pane-next","")?;
+    if focused()!="request" { return err("Pane cycle did not focus the composer."); }
+    s=dispatch(s,"pane-prev","")?;
+    s=dispatch(s,"pane-prev","")?;
+    if focused()!=id || active_place(s.editor)!=place { return err("Pane cycle lost editor focus or position."); }
+    s=dispatch(s,"size-drawer","")?;
+    s=pump(s,300)?;
+    s=dispatch(s,"focus-mode","")?;
+    if visible("left") || visible("dock") || visible("drawer") || is_none(s.editor.layout.focus) ||
+        !visible("focus-mode") || !visible("top") { return err("Focus mode left a panel or hid the exit."); }
+    s=dispatch(s,"focus-mode","")?;
+    if !visible("drawer") || !visible("dock") || s.editor.side!="assistant" || s.editor.drawer!="logs" ||
+        !s.editor.layout.expanded { return err("Restore panels lost an expanded panel or changed its tab."); }
+    s=dispatch(s,"focus-mode","")?;
+    s=dispatch(s,"review-tab","")?;
+    if s.editor.side!="review" || is_some(s.editor.layout.focus) { return err("Opening a panel did not leave focus mode."); }
+    s=dispatch(s,"hide-drawer","")?;
+    s=pump(dispatch(s,"split-stack","")?,300)?;
+    if s.editor.page!="split" || !s.editor.layout.split.stacked || s.editor.side!="review" {
+        return err("Stacked split discarded a side panel.");
+    }
+    focus(id);
+    s=dispatch(s,"pane-next","")?;
+    if !focus_within("preview") || running(s.runner) { return err("Pane focus did not enter the idle preview."); }
+    s=dispatch(s,"pane-prev","")?;
+    if focused()!=id { return err("Could not return to code from Preview."); }
+    s=pump(dispatch(s,"turn-split","")?,300)?;
+    if s.editor.layout.split.stacked { return err("Rotate split did not change direction."); }
+    s=dispatch(s,"split-even","")?;
+    if s.editor.layout.split.across!=500 { return err("Equal panes."); }
+    s=dispatch(s,"edit-mode","")?;
+    s=dispatch(s,"split-mode","")?;
+    if s.editor.layout.split.mode!="wide" || s.editor.layout.split.across!=500 { return err("Switching views lost a split preference."); }
+    s=dispatch(s,"reset-panels","")?;
+    if s.editor.layout.split.mode!="auto" || s.editor.layout.split.across!=0 || s.editor.layout.expanded {
+        return err("Panel reset did not restore automatic layout.");
+    }
+    let mut narrow=s.editor;
+    narrow.layout.span=900;
+    narrow=layout_action(narrow,"rail-files");
+    if narrow.layout.parked!="review" || narrow.side!="" || !show_explorer(narrow) { return err("Narrow Explorer displaced the wrong panel."); }
+    narrow.layout.span=1400;
+    s.editor=restore_parked(narrow);
+    if s.editor.side!="review" || s.editor.layout.parked!="" { return err("Growing the window lost the previous panel."); }
+    print("ok  focused workspace, temporary side panel, explicit and automatic split layout");
+    ok(s)
+}
+
+fn problem_panel_checks(mut Studio s) -> result<Studio> {
+    s=dispatch(s,"edit-mode","")?;
+    s=dispatch(s,"file:main.rv","")?;
+    let span=Span(Point(0,0),Point(0,2));
+    let link=Location("See definition","z.css",span);
+    let main=Diagnostic("Bad call\nExpected text","main.rv",span,"RV101",[link]);
+    let mut reports=[main];
+    for i in 0..PROBLEM_PAGE+1 { push(reports,Diagnostic(f"Unknown {i}","z.css",span,"RV102",[])); }
+    let prior=s.server;
+    s.server.diagnostics=reports;
+    s.server.problems.serial+=1;
+    s=sync_problems(s);
+    s=dispatch(s,"problem-filter","")?;
+    let key=problem_key(s.server,0);
+    if !visible("issue:"+key) || !visible("problem-later") || visible("issue:"+problem_key(s.server,s.server.problems.matches[PROBLEM_PAGE+1])) {
+        return err("Problems did not limit the first page.");
+    }
+    s=dispatch(s,"problem-later","")?;
+    if !visible("problem-earlier") || visible("issue:"+key) { return err("Second diagnostic page."); }
+    s=dispatch(s,"problem-current","")?;
+    if list_len(s.server.problems.matches)!=1 || !visible("issue:"+key) { return err("Current-file diagnostics."); }
+    let origin=cursor("doc:main.rv");
+    s=dispatch(s,"problem-down","")?;
+    if value("problem-message")!=main.name || cursor("doc:main.rv")!=origin || !visible("problem-link:0:"+key) {
+        return err("Inspecting a diagnostic changed the editor.");
+    }
+    let original=s.chat.refs;
+    s=dispatch(s,"problem-share","")?;
+    if !text_contains(value("target-excerpt"),"z.css:1:1") || !text_contains(value("target-excerpt"),"RV101") ||
+        text_contains(value("target-excerpt"),"RV102") || s.chat.refs!=original { return err("Problem snapshot did not honor scope."); }
+    s=dispatch(s,"target-cancel","")?;
+    s=dispatch(s,"problem-link:0:"+key,"")?;
+    if s.editor.file!="z.css" || list_len(s.server.problems.matches)!=PROBLEM_PAGE+1 || visible("issue:"+key) {
+        return err("Current-file filter did not follow a related source link.");
+    }
+    s=dispatch(s,"problem-current","")?;
+    set_value("problem-query","rv101 expected");
+    s=dispatch(s,"filter:problem-query","")?;
+    s=dispatch(s,"problem-previous","")?;
+    if s.editor.file!="main.rv" || !visible("problem-detail") || !visible("local-fix:"+key) {
+        return err("Filtered keyboard navigation did not land in the editor.");
+    }
+    let _=list_remove(reports,0);
+    s.server.diagnostics=reports;
+    s.server.problems.serial+=1;
+    s=sync_problems(s);
+    if visible("problem-detail") || !visible("problem-clear") || is_ok(dispatch(s,"issue:"+key,"")) ||
+        is_ok(dispatch(s,"drop-item","issue:"+key)) || is_ok(dispatch(s,"local-fix:"+key,"")) {
+        return err("A stale diagnostic action reached a different issue.");
+    }
+    s=dispatch(s,"problem-clear","")?;
+    s.server=prior;
+    s.server.problems.drawn=0;
+    s.server.problems.mark=true;
+    s=sync_problems(s);
+    print("ok  Problems paging, file scope, source links, keyboard navigation, preview and stale actions");
     ok(s)
 }
 
 fn canvas_state(Studio s) -> result<FormCanvas> {
     ok(unbox(option_ok_or(s.canvas,"No layout canvas.")?))
+}
+
+fn outline_checks(mut Studio s, text original) -> result<Studio> {
+    set_value("prop:label","Pending text");
+    focus("prop:label");
+    s=pump(dispatch(s,"canvas-find","")?,90)?;
+    if visible("canvas-props") || !visible("canvas-index") || focused()!="canvas-query" ||
+        visible("canvas-foot") || value(FORM_TAB)!=original {
+        return err("Opening the outline applied a draft or left old controls active.");
+    }
+    s=dispatch(s,"canvas-group:Fields","")?;
+    set_value("canvas-query","date");
+    s=pump(s,90)?;
+    if value("canvas-index-count")!="1 of 2" { return err("Could not filter the outline by type."); }
+    s=dispatch(s,"canvas-index-down","")?;
+    if value("canvas-index-count")!="2 of 2" || canvas_state(s)?.layout.field!=0 {
+        return err("Outline preview replaced the selected field.");
+    }
+    set_value("canvas-query","not-a-control");
+    s=pump(s,60)?;
+    s=dispatch(s,"canvas-query","")?;
+    if !visible("canvas-no-match") || !visible("canvas-index") { return err("Empty outline activated a row."); }
+    s=pump(dispatch(s,"escape","")?,70)?;
+    if visible("canvas-index") || !visible("canvas-foot") || value("prop:label")!="Pending text" ||
+        value(FORM_TAB)!=original || !canvas_dirty(canvas_state(s)?) { return err("Outline cancellation lost the property draft."); }
+    s=dispatch(s,"canvas-reset","")?;
+    s=dispatch(s,"canvas-find","")?;
+    s=dispatch(s,"canvas-group:Fields","")?;
+    set_value("canvas-query","Workshop");
+    s=dispatch(s,"canvas-query","")?;
+    if canvas_state(s)?.layout.field!=1 || visible("canvas-index") || value(FORM_TAB)!=original {
+        return err("The outline did not open the selected field.");
+    }
+    s=dispatch(s,"canvas-more","")?;
+    set_value("canvas-query","slider");
+    s=dispatch(s,"canvas-index-go","")?;
+    if value("prop:key")!="slider1" { return err("Small-screen toolbox missed its selected control."); }
+    s=pump(dispatch(s,"canvas-undo","")?,90)?;
+    if value(FORM_TAB)!=original { return err("Adding a control was not one undo step."); }
+    print("ok  outline filtering, preview, draft preservation, keyboard selection and compact toolbox");
+    ok(s)
+}
+
+fn choice_page_checks(mut Studio s, text original) -> result<Studio> {
+    for i in 3..7 {
+        s=dispatch(s,"canvas-option-new","")?;
+        set_value(f"prop:option-key:{i}",if i==6 { "clay" } else { f"extra{i}" });
+        set_value(f"prop:option-label:{i}",f"Extra option {i}");
+    }
+    s=dispatch(s,"canvas-option-back","")?;
+    set_value("prop:option-label:0","Custom first caption");
+    s=pump(dispatch(s,"canvas-apply","")?,85)?;
+    if focused()!="prop:option-key:6" || !visible("canvas-error") || !text_contains(value("canvas-error"),"option 2") ||
+        value(FORM_TAB)!=original { return err("Invalid option was not located on its own page."); }
+    set_value("prop:option-key:6","extra6");
+    s=pump(s,70)?;
+    if visible("canvas-error") { return err("Corrected value retained a stale message."); }
+    s=dispatch(s,"canvas-option-back","")?;
+    if value("prop:option-label:0")!="Custom first caption" { return err("Finding a bad option lost other edits."); }
+    s=dispatch(s,"canvas-option-pick:4","")?;
+    focus("prop:option-label:4");
+    s=pump(dispatch(s,"canvas-option-down:4","")?,70)?;
+    if canvas_state(s)?.choices.initial!=6 || value("prop:option-key:5")!="extra4" ||
+        focused()!="prop:option-label:5" { return err("Moving the default across pages lost its caption or focus."); }
+    s=dispatch(s,"canvas-option-back","")?;
+    if !visible("canvas-option-default") { return err("Missing jump to the off-page default."); }
+    s=dispatch(s,"canvas-option-default","")?;
+    if !visible("prop:option-key:5") { return err("Default jump did not restore the correct page."); }
+    s=pump(dispatch(s,"canvas-reset","")?,70)?;
+    if value(FORM_TAB)!=original || value("prop:option-label:0")!="Block printing" || canvas_dirty(canvas_state(s)?) {
+        return err("Reset did not restore the original choices.");
+    }
+    print("ok  locating errors, preserving page drafts and reordering an off-page default");
+    ok(s)
 }
 
 fn canvas_checks(mut Studio s) -> result<Studio> {
@@ -1949,8 +2929,10 @@ fn canvas_checks(mut Studio s) -> result<Studio> {
         return err("Design compiled or lost the layout tab.");
     }
     if value("prop:key")!="name" || value(FORM_TAB)!=original { return err("Wrong initial layout selection."); }
+    s=outline_checks(s,original)?;
     s=pump(dispatch(s,"canvas-row:1","")?,100)?;
     if value("prop:option-label:1")!="Hand building" { return err("Dropdown option editor did not load."); }
+    s=choice_page_checks(s,original)?;
     s=dispatch(s,"canvas-option-new","")?;
     set_value("prop:option-key:3","clay");
     set_value("prop:option-label:3","Glaze, 🌿");
@@ -1985,7 +2967,7 @@ fn canvas_checks(mut Studio s) -> result<Studio> {
     s=dispatch(s,"canvas-row:2","")?;
     set_value("prop:key","until");
     s=pump(dispatch(s,"save","")?,90)?;
-    if !visible("canvas-error") || value(FORM_TAB)!=draft || editor_text(read_document(root,FORM_FILE)?)!=original {
+    if !visible("canvas-error") || focused()!="prop:key" || value(FORM_TAB)!=draft || editor_text(read_document(root,FORM_FILE)?)!=original {
         return err("Save accepted invalid properties.");
     }
     set_value("prop:key","arrival");
@@ -1995,10 +2977,26 @@ fn canvas_checks(mut Studio s) -> result<Studio> {
     }
     s=dispatch(s,"canvas-sheet:rules","")?;
     if value("prop:first")!="arrival" || value("prop:op")!="Is less than" { return err("Wrong rule properties."); }
+    let with_break=value(FORM_TAB);
     set_value("prop:error","Select a later date.");
+    s=dispatch(s,"canvas-pick-second","")?;
+    set_value("canvas-query","First day");
+    s=dispatch(s,"canvas-query","")?;
+    if value("prop:second")!="arrival" || value("prop:error")!="Select a later date." || value(FORM_TAB)!=with_break {
+        return err("Choosing a rule endpoint committed or reset the draft.");
+    }
+    s=dispatch(s,"canvas-pick-second","")?;
+    set_value("canvas-query","until");
+    s=dispatch(s,"canvas-query","")?;
+    if value("prop:second")!="until" { return err("Could not restore the second endpoint."); }
     s=dispatch(s,"canvas-apply","")?;
     s=pump(dispatch(s,"canvas-drop","canvas-row:0/before/canvas-add:slider")?,100)?;
     if value("prop:key")!="slider1" || !text_contains(value(FORM_TAB),"page\t3") { return err("Wrong palette drop target."); }
+    let with_slider=value(FORM_TAB);
+    set_value("prop:max","0");
+    s=pump(dispatch(s,"canvas-apply","")?,75)?;
+    if focused()!="prop:max" || !visible("canvas-error") || value(FORM_TAB)!=with_slider { return err("Invalid slider range missed its maximum."); }
+    s=dispatch(s,"canvas-reset","")?;
     s=dispatch(s,"canvas-copy","")?;
     s=dispatch(s,"canvas-drop","canvas-row:4/after/canvas-row:1")?;
     if canvas_state(s)?.layout.field!=4 || value("prop:key")!="slider1_copy1" { return err("Row drop hit the wrong gap."); }
@@ -2008,7 +3006,10 @@ fn canvas_checks(mut Studio s) -> result<Studio> {
         editor_text(read_document(root,"events.rv")?)!=callback { return err("Save lost layout or wrote to the callback."); }
     print("ok  instant Design, dropdown defaults, source and Assistant selection, page rules, drag, undo and callback");
     set_value("prop:label","Pending caption");
+    s=dispatch(s,"canvas-find","")?;
     replace_spans(FORM_TAB,document_changes(value(FORM_TAB),original));
+    s=dispatch(s,"canvas-query","")?;
+    if visible("canvas-index") || value("prop:label")!="Pending caption" { return err("Stale outline discarded the inspector."); }
     s=pump(s,120)?;
     s=dispatch(s,"canvas-apply","")?;
     if !visible("canvas-error") || value(FORM_TAB)!=original { return err("Stale inspector overwrote the newer buffer."); }
@@ -2213,7 +3214,7 @@ fn paired_checks(mut Studio s, path tmp) -> result<Studio> {
     s=dispatch(s,"dual-hide","")?;
     s=pump(dispatch(s,"dual-fold","")?,130)?;
     s=pump(dispatch(s,"dual-fold","")?,275)?;
-    if !pair_visible("dual-left",102) || !pair_visible("dual-right",102) {
+    if !row_visible("dual-left",102) || !row_visible("dual-right",102) {
         return err("Expanded comparison lost the change at the end of the file.");
     }
     s=pump(dispatch(s,"dual-fold","")?,130)?;
@@ -2247,7 +3248,7 @@ fn paged_pair_checks(mut Studio s, path tmp) -> result<Studio> {
     s=await_pair(dispatch(s,"disk-review","")?)?;
     s=dispatch(s,"dual-next","")?;
     s=pump(dispatch(s,"dual-fold","")?,280)?;
-    if value("dual-range")!="Page 3 of 3" || !pair_visible("dual-left",32) ||
+    if value("dual-range")!="Page 3 of 3" || !row_visible("dual-left",32) ||
         !text_contains(value("dual-right"),"final comment") { return err("The last page lost the last change."); }
     s=dispatch(s,"dual-prior-page","")?;
     if value("dual-range")!="Page 2 of 3" || !text_contains(value("dual-left"),"row 766.") {
@@ -2258,14 +3259,14 @@ fn paged_pair_checks(mut Studio s, path tmp) -> result<Studio> {
     set_value("dual-query","🌑 row 765.");
     s=pump(s,385)?;
     let (first,_,_)=selection("dual-left");
-    if first!="🌑 row 765." || value("dual-range")!="Page 1 of 3" || !pair_visible("dual-right",767) {
+    if first!="🌑 row 765." || value("dual-range")!="Page 1 of 3" || !row_visible("dual-right",767) {
         return err("Full search missed the end of page one.");
     }
     s=dispatch(s,"dual-after","")?;
     set_value("dual-query","row 766.");
     s=pump(s,385)?;
     let (second,_,_)=selection("dual-right");
-    if second!="row 766." || value("dual-range")!="Page 2 of 3" || !pair_visible("dual-left",0) {
+    if second!="row 766." || value("dual-range")!="Page 2 of 3" || !row_visible("dual-left",0) {
         return err("Full search missed the beginning of page two.");
     }
     set_value("dual-query","comment");
@@ -2444,4 +3445,1002 @@ fn prompt_checks(mut Studio s, path tmp) -> result<Studio> {
     s=dispatch(s,"review-tab","")?;
     print("ok  prompt completion, literal text, local library, undo, rename and delete");
     pump(s,80)
+}
+
+fn wait_quick(mut Studio s) -> result<Studio> {
+    let deadline=time.monotonic_ms()+30000;
+    loop {
+        s=pump(s,44)?;
+        let some(slot)=s.quick else { return ok(s); };
+        let b=unbox(slot);
+        if time.monotonic_ms()>deadline { return err("Quick Open did not finish "+b.group); }
+        if b.filter!=value("go-query") || b.request!=0 || b.due!=0 || is_some(b.job) { continue; }
+        if b.problem!="" || is_none(b.preview) { return err("Quick Open "+b.group+" failed. "+b.problem); }
+        return ok(s);
+    }
+}
+
+fn quick_checks(mut Studio s, text input, path file, text library) -> result<Studio> {
+    let id="doc:main.rv";
+    let top=Destination("main.rv","main.rv","main.rv","",none());
+    let nested=Destination("main.rv","src/view/main.rv","src/view/main.rv","",none());
+    if destination_info(top,"files")!="RustV source" || destination_info(nested,"files")!="src/view" ||
+        destination_info(nested,"project-symbol")!=nested.detail {
+        return err("Quick Open lost the context of a file or symbol.");
+    }
+    let at=option_ok_or(text.find(input,"day.score"),"Missing the day module.")?;
+    let pos=text.char_count(input[0..at])+6;
+    select_range(id,pos,pos);
+    s=wait_quick(dispatch(s,"peek","")?)?;
+    if value("go-path")!="day.rv" || !text_contains(value("go-source"),"pub fn score") || list_len(s.editor.docs)!=1 {
+        return err("Peek opened a tab or missed the cross-file definition.");
+    }
+    s=wait_quick(dispatch(s,"go-group:references","")?)?;
+    let b=unbox(option_ok_or(s.quick,"Lost references.")?);
+    if list_len(b.matches)!=3 || b.word!="score" { return err("References confused same-named imports."); }
+    s=wait_quick(dispatch(s,"go-group:outline","")?)?;
+    if value("go-path")!="main.rv" || !visible("go-modified") || value("go-source")!=input {
+        return err("Outline did not use the unsaved tab.");
+    }
+    s=dispatch(s,"go-group:project-symbol","")?;
+    set_value("go-query","score day.rv");
+    s=wait_quick(s)?;
+    if value("go-path")!="day.rv" { return err("Project symbol filter missed the day module."); }
+    s=dispatch(s,"go-check","")?;
+    s=dispatch(s,"go-group:tabs","")?;
+    set_value("go-query",":1-2");
+    s=wait_quick(dispatch(s,"go-check","")?)?;
+    if !visible("go-row:0-checked") || value("go-attach")!="Attach 2" {
+        return err("Checking a range while it loaded discarded a choice.");
+    }
+    s=wait_quick(dispatch(s,"go-group:picked","")?)?;
+    s=wait_quick(dispatch(s,"go-down","")?)?;
+    let excerpt="// unsaved heading\nuse local sunrise as day;";
+    if value("go-source")!=excerpt || list_len(s.chat.refs)!=0 { return err("Incorrect preview of the second snapshot."); }
+    s=dispatch(s,"go-query","")?;
+    if is_some(s.quick) || s.chat.job!=0 || list_len(s.chat.refs)!=2 || s.chat.refs[1].body!=excerpt ||
+        s.chat.refs[0].body!="pub fn score(int n) -> int { n * 2 }" { return err("Batch attachment changed the selected lines."); }
+    s=dispatch(s,"new-chat","")?;
+    s=dispatch(s,"switch-file","")?;
+    set_value("go-query","day.rv:2");
+    s=wait_quick(s)?;
+    fs.replace_text(file,library+"// external change\r\n")?;
+    s=dispatch(s,"go-query","")?;
+    if is_none(s.quick) || !text_contains(value("go-info"),"changed") || list_len(s.editor.docs)!=1 {
+        return err("Jumped to a stale preview.");
+    }
+    fs.replace_text(file,library)?;
+    s=dispatch(s,"go-close","")?;
+    if active_place(s.editor).offset!=pos { return err("Browsing displaced the original caret."); }
+    s=dispatch(s,"switch-file","")?;
+    set_value("go-query",":2-3");
+    s=wait_quick(dispatch(s,"go-query","")?)?;
+    let (part,_,_)=selection(id);
+    if is_some(s.quick) || part!="use local sunrise as day;\nuse local sunset as night;" {
+        return err("Enter before preview did not visit the full range.");
+    }
+    s=dispatch(s,"nav-back","")?;
+    if active_place(s.editor).offset!=pos { return err("Missing same-tab visit in Back history."); }
+    s=dispatch(s,"switch-file","")?;
+    set_value("go-query","night.rv:2:8");
+    s=wait_quick(dispatch(s,"go-query","")?)?;
+    let (line,col,_)=cursor("doc:night.rv");
+    if s.editor.file!="night.rv" || line!=1 || col!=7 { return err("Incorrect quick file position."); }
+    s=dispatch(s,"nav-back","")?;
+    s=dispatch(s,"dismiss:night.rv","")?;
+    if s.editor.file!="main.rv" || active_place(s.editor).offset!=pos || list_len(s.editor.docs)!=1 {
+        return err("Quick Open lost the return position.");
+    }
+    print("ok  Quick Open, compiler previews, batch references, stale files, range jumps and Back");
+    pump(s,160)
+}
+
+fn terminal_checks(mut Studio s) -> result<Studio> {
+    if !terminal_available() {
+        s=dispatch(s,"terminal-tab","")?;
+        if value("term-pages")!="term-missing" || list_len(s.shells.tabs)!=0 {
+            return err("The optional terminal runtime should not block Studio.");
+        }
+        print("ok  optional VTE runtime absent, checked terminal installation guidance");
+        return dispatch(s,"hide-drawer","");
+    }
+    let marker=fs.join(s.editor.project.root,".studio-terminal-fixture");
+    fs.replace_text(marker,"terminal one")?;
+    let command=path_text(process.executable()?)?;
+    let start=value("logs");
+    for index in 0..2 {
+        if index==1 { fs.replace_text(marker,"terminal two")?; }
+        s=shell_created(s,command)?;
+        let deadline=time.monotonic_ms()+15000;
+        while shell_live(s.shells.tabs[index]) {
+            s=pump(s,40)?;
+            if time.monotonic_ms()>deadline { return err("No terminal child exit event."); }
+        }
+        let current=s.shells.tabs[index];
+        if current.stage!="done" || current.detail!="Exit 0" { return err("Terminal launch failed. "+current.detail); }
+        s=pump(s,160)?;
+        s=dispatch(s,"term-all","")?;
+        let content=terminal_selection(pty_id(current.id));
+        if !text_contains(content,if index==0 { "terminal one" } else { "terminal two" }) {
+            return err("Terminal selection lost its scrollback.");
+        }
+    }
+    s=pump(s,100)?;
+    let normal=height("stage");
+    s=pump(dispatch(s,"size-drawer","")?,120)?;
+    if !s.editor.layout.expanded || height("stage")>=normal || s.editor.drawer!="terminal" {
+        return err("Expanding the terminal did not give it extra room.");
+    }
+    s.editor=preview_panel(s.editor);
+    s=pump(s,120)?;
+    if s.editor.drawer!="terminal" || s.editor.layout.expanded || height("stage")+8<normal || height("stage")>normal+8 {
+        return err("Restoring the terminal lost the panel height.");
+    }
+    s.editor=preview_failure(s.editor,"Example preview could not start");
+    if s.editor.drawer!="terminal" || !text_contains(value("logs-tab"),"●") {
+        return err("Preview error displaced the terminal or failed to mark Output.");
+    }
+    s=dispatch(s,"logs-tab","")?;
+    if value("logs-tab")!="Output" || s.editor.drawer!="logs" { return err("Opening Output should clear its badge."); }
+    s=pump(dispatch(s,"terminal-tab","")?,90)?;
+    s=dispatch(s,"terminal-toggle","")?;
+    if s.editor.drawer!="" || list_len(s.shells.tabs)!=2 { return err("Hiding closed terminal sessions."); }
+    s=dispatch(s,"commands","")?;
+    let second_tab=s.shells.tabs[1];
+    set_value("palette-query",second_tab.title);
+    s=dispatch(s,"palette-page:4","")?;
+    s=dispatch(s,"palette-query","")?;
+    if s.editor.drawer!="terminal" || s.shells.active!=1 { return err("A palette terminal command created or opened the wrong session."); }
+    s=dispatch(s,"term-list","")?;
+    if visible("palette-strip") || !visible("palette-all") || value("palette-count")!="1 of 2" {
+        return err("Terminal list should only show its own sessions.");
+    }
+    s=dispatch(s,"palette-all","")?;
+    if !visible("palette-strip") || visible("palette-all") || !visible("palette-close") {
+        return err("Could not switch from the terminal list to all commands.");
+    }
+    s=dispatch(s,"palette-close","")?;
+    s=dispatch(s,"term-previous","")?;
+    s=dispatch(s,"term-actions","")?;
+    set_value("palette-query","find");
+    s=dispatch(s,"palette-query","")?;
+    if !visible("term-search") || is_some(s.launcher.panel) { return err("Terminal action did not reach the selected tab."); }
+    set_value("term-query","PATH.*[READY]");
+    s=pump(s,230)?;
+    if s.shells.active!=0 || value("term-found")!="" || terminal_selection(pty_id(s.shells.tabs[0].id))!="path.*[ready]" {
+        return err("Terminal search was not literal or lost the previous tab.");
+    }
+    if value("logs")!=start || list_len(s.chat.refs)!=0 { return err("Terminal text leaked into another view."); }
+    s=dispatch(s,"term-chats","")?;
+    let picked=unbox(option_ok_or(s.chats.targets,"Missing terminal attachment chooser.")?);
+    if picked.terminal!=s.shells.tabs[0].id || picked.refs[0].body!="path.*[ready]" ||
+        value("target-excerpt")!="path.*[ready]" || list_len(s.chat.refs)!=0 {
+        return err("Terminal draft changed before choosing recipients.");
+    }
+    s=dispatch(s,"target-cancel","")?;
+    s=dispatch(s,"term-attach","")?;
+    if list_len(s.chat.refs)!=1 || s.chat.refs[0].kind!="terminal" || s.chat.refs[0].body!="path.*[ready]" || s.chat.job!=0 {
+        return err("Terminal should attach only selected text.");
+    }
+    s=dispatch(s,"term-find-close","")?;
+    let current=pty_id(s.shells.tabs[0].id);
+    let inactive=pty_id(s.shells.tabs[1].id);
+    let nav=active_place(s.editor);
+    s=dispatch(s,"term-link:"+inactive,"main.rv:1:3")?;
+    if active_place(s.editor)!=nav { return err("A retired terminal event moved the editor."); }
+    s=dispatch(s,"term-link:"+current,"main.rv:1:3")?;
+    if active_place(s.editor).offset!=2 || s.editor.drawer!="terminal" || list_len(s.chat.refs)!=1 {
+        return err("Terminal location failed to navigate independently of chat context.");
+    }
+    if !is_err(dispatch(s,"term-link:"+current,"/other/main.rv:1:3")) { return err("Accepted a location outside Explorer."); }
+    s=dispatch(s,"nav-back","")?;
+    let folder="terminal subfolder 🌒";
+    let location=fs.join(s.editor.project.root,folder);
+    fs.create_dirs(location)?;
+    fs.replace_text(fs.join(location,".studio-terminal-fixture"),"split in subfolder")?;
+    s=shell_created(s,command,folder,true)?;
+    let split=s.shells.tabs[s.shells.active];
+    let deadline=time.monotonic_ms()+15000;
+    while shell_live(s.shells.tabs[2]) {
+        s=pump(s,40)?;
+        if time.monotonic_ms()>deadline { return err("The split terminal did not exit."); }
+    }
+    s=pump(s,120)?;
+    s=dispatch(s,"term-all","")?;
+    if !text_contains(terminal_selection(pty_id(split.id)),"split in subfolder") ||
+        value("term-pages")!=shell_group(s.shells.tabs[0].id) || !visible("term-zoom") {
+        return err("Split terminal lost its working directory or parent.");
+    }
+    s=dispatch(s,"term-flip","")?;
+    s=dispatch(s,"term-zoom","")?;
+    if !s.shells.tabs[0].stacked || visible(shell_frame(s.shells.tabs[0].id)) {
+        return err("Split did not stack or maximize the current terminal.");
+    }
+    s=dispatch(s,"term-split","")?;
+    if s.shells.active!=0 || !visible(shell_frame(split.id)) { return err("Could not restore the other side."); }
+    let first=s.shells.tabs[0].id;
+    terminal_action(pty_id(split.id),"all");
+    s=dispatch(s,f"term-manage:left:{split.id}","")?;
+    if s.shells.tabs[1].id!=split.id || s.shells.tabs[s.shells.active].id!=first ||
+        value("term-pages")!=shell_group(split.group) || !text_contains(terminal_selection(pty_id(split.id)),"split in subfolder") {
+        return err("Moving a background tab changed its contents or the active terminal.");
+    }
+    s=dispatch(s,f"term-manage:close:{second_tab.id}","")?;
+    if list_len(s.shells.tabs)!=2 || s.shells.active!=0 || !visible("term-zoom") {
+        return err("Closing a background tab disturbed the split.");
+    }
+    s=dispatch(s,"term-close","")?;
+    s=pump(s,80)?;
+    if s.shells.tabs[s.shells.active].id!=split.id || visible("term-zoom") {
+        return err("Closing one side should keep the other visible.");
+    }
+    let restart_marker=fs.join(location,".studio-terminal-fixture");
+    fs.replace_text(restart_marker,"restarted in original folder")?;
+    s=restart_terminal(s,0,command)?;
+    let again=s.shells.tabs[0];
+    let expiry=time.monotonic_ms()+15000;
+    while shell_live(s.shells.tabs[0]) {
+        s=pump(s,40)?;
+        if time.monotonic_ms()>expiry { return err("Restarted terminal did not exit."); }
+    }
+    s=pump(s,100)?;
+    s=dispatch(s,"term-all","")?;
+    s=dispatch(s,f"term-manage:close:{split.id}","")?;
+    if list_len(s.shells.tabs)!=1 || again.id==split.id || visible(pty_id(split.id)) ||
+        !text_contains(terminal_selection(pty_id(again.id)),"restarted in original folder") {
+        return err("Restart reused the old session or lost the original folder.");
+    }
+    s=dispatch(s,"term-close","")?;
+    if list_len(s.shells.tabs)!=0 || s.editor.drawer!="" { return err("Closed terminal left a session behind."); }
+    fs.replace_text(marker,"read paste")?;
+    s=shell_created(s,command)?;
+    let until=time.monotonic_ms()+18000;
+    while s.shells.tabs[0].stage=="starting" {
+        s=pump(s,25)?;
+        if time.monotonic_ms()>until { return err("Paste fixture did not start."); }
+    }
+    let id=pty_id(s.shells.tabs[0].id);
+    // This is a local input echo fixture, never an actual shell.
+    copy_text("first clipboard\n");
+    s=dispatch(s,"term-paste","")?;
+    while s.shells.paste==0 {
+        s=pump(s,25)?;
+        if time.monotonic_ms()>until { return err("Paste review did not appear."); }
+    }
+    if value("paste-strip")!="1" || !text_contains(value("paste-body"),"first clipboard") {
+        return err("Missing editable paste or trailing Enter guard.");
+    }
+    s=dispatch(s,"paste-close","")?;
+    s=pump(s,100)?;
+    if reviewing(s) || !shell_live(s.shells.tabs[0]) { return err("Cancelled paste sent input."); }
+    s=dispatch(s,"term-clip:"+id,"second clipboard\r\n")?;
+    if s.shells.paste==0 { return err("Carriage return bypassed paste review."); }
+    copy_text("third clipboard\n");
+    set_value("paste-body","edited 🌙\n");
+    set_value("paste-strip","0");
+    s=dispatch(s,"paste-accept","")?;
+    s=dispatch(s,"terminal-toggle","")?;
+    while shell_live(s.shells.tabs[0]) {
+        s=pump(s,40)?;
+        if time.monotonic_ms()>until { return err("No reviewed input reached the terminal."); }
+    }
+    if s.editor.drawer!="" || !s.shells.tabs[0].unread || !text_contains(value("terminal-tab"),"●") {
+        return err("Hidden terminal exit did not leave a notification.");
+    }
+    s=pump(dispatch(s,"terminal-tab","")?,100)?;
+    if s.shells.tabs[0].unread || text_contains(value("terminal-tab"),"●") { return err("Stale terminal badge."); }
+    s=dispatch(s,"term-all","")?;
+    let output=terminal_selection(id);
+    if !text_contains(output,"Accepted edited 🌙") || text_contains(output,"clipboard") {
+        return err("Terminal did not receive exactly the reviewed input.");
+    }
+    s=dispatch(s,"term-close","")?;
+    s=clear_active_chat(s,false);
+    render_references(s);
+    print("ok  PTY, project folder, independent terminals, literal search and opt-in attachment");
+    pump(s,160)
+}
+
+fn wait_background(mut Studio s, int foreground) -> result<Studio> {
+    let until=time.monotonic_ms()+20000;
+    while running_chats(s)>foreground {
+        s=pump(s,35)?;
+        if time.monotonic_ms()>until { return err("Background chat did not finish."); }
+    }
+    pump(s,75)
+}
+
+fn parallel_chat_checks(mut Studio s) -> result<Studio> {
+    s.chats=forget_project_chats(s.chats);
+    let ready=fs.join(store_path(s.editor.project)?,"reply-ready");
+    for (scenario,result) in [("hidden","Reply ready"),("trigger failure","Request failed")] {
+        s=clear_active_chat(s,false);
+        set_value("provider","3");
+        s=dispatch(s,"provider","")?;
+        s=dispatch(s,"focus-chat","")?;
+        set_value("request","First question   ·   "+scenario);
+        s=await_review(dispatch(s,"send-agent","")?)?;
+        s=dispatch(s,"approve-request","")?;
+        if s.chat.job==0 { return err("Hidden status fixture did not start."); }
+        s=dispatch(s,"hide-dock","")?;
+        s=dispatch(s,"preferences","")?;
+        fs.replace_text(ready,scenario)?;
+        s=wait_reply(s)?;
+        if !s.chats.unread || !visible("agent-status") || !text_contains(value("agent-status"),result) ||
+            s.editor.side!="" || is_none(s.settings) {
+            return err("Hidden reply missed its status or took over Settings.");
+        }
+        s=pump(dispatch(s,"settings-close","")?,70)?;
+        if !s.chats.unread { return err("Closing an unrelated sheet read a hidden answer."); }
+        if next_unread(s)!=some(0) { return err("Hidden result missing from unread navigation."); }
+        s=pump(dispatch(s,if scenario=="hidden" { "agent-status" } else { "threads-unread" },"")?,70)?;
+        if s.chats.unread || visible("agent-status") || s.editor.side!="assistant" {
+            return err("Returning to Assistant did not acknowledge the result.");
+        }
+    }
+    // Two independent, blocking local providers with distinct model,
+    // reference, draft and history settings. Release only the first.
+    s=stage_question(s,"parallel")?;
+    let first=s.chat.job;
+    let id=s.chats.next;
+    s=dispatch(s,"commands","")?;
+    s=pump(s,90)?;
+    if queue_blocked(s) || !text_contains(value("palette-activity"),"1 chat running") || is_none(s.chat.queued) {
+        return err("The command palette interrupted an active chat.");
+    }
+    s=dispatch(s,"palette-close","")?;
+    s=dispatch(s,"new-chat","")?;
+    s=pump(s,75)?;
+    if s.chat.job!=0 || s.chats.saved[0].chat.job!=first || is_none(s.chats.saved[0].chat.queued) ||
+        list_len(s.chats.saved[0].chat.grant)>0 || !visible("threads-strip") {
+        return err("Switching lost the first job or kept its automatic approval.");
+    }
+    s=dispatch(s,"drop-item","file:RustV.toml")?;
+    set_value("model","second-model");
+    set_value("include-history","0");
+    set_value("request","First question   ·   independent");
+    s=await_review(dispatch(s,"send-agent","")?)?;
+    s=dispatch(s,"approve-request","")?;
+    let second=s.chat.job;
+    let draft="🌒  Draft only in the second chat";
+    set_value("request",draft);
+    select_range("request",10,3);
+    s=pump(s,75)?;
+    let transcript=value("answer");
+    s=dispatch(s,"threads-open","")?;
+    s=dispatch(s,"threads-show:live","")?;
+    s=dispatch(s,"threads-name:0","")?;
+    set_value("threads-name","Second task");
+    s=dispatch(s,"threads-rename","")?;
+    if running_chats(s)!=2 || first==second || !visible("threads-stop-all") ||
+        !text_contains(value("thread-row:0-title"),"Second task") {
+        return err("Parallel requests or task management unavailable.");
+    }
+    s=pump(dispatch(s,"threads-compare","")?,80)?;
+    s=dispatch(s,"threads-page:question","")?;
+    if !text_contains(value("duo-left-body"),"independent") || !text_contains(value("duo-right-body"),"parallel") {
+        return err("Two-chat comparison lost its request identities.");
+    }
+    s=dispatch(s,"threads-pause","")?;
+    fs.replace_text(ready,"parallel")?;
+    s=wait_background(s,1)?;
+    let sent_draft=chat_slot(id)+"-draft";
+    if value(sent_draft)!="" || tab_history(sent_draft,"")!=(false,false) ||
+        visible("request#hint") || value("request")!=draft {
+        return err("Sending in the background kept a sent draft or reset the active composer.");
+    }
+    if !text_contains(value("duo-right-body"),"parallel") { return err("Frozen chat view moved with a follow-up."); }
+    s=dispatch(s,"threads-pause","")?;
+    if !text_contains(value("duo-right-body"),"Queued question") { return err("Resuming missed a completed follow-up."); }
+    set_value("threads-destination","1");
+    s=pump(s,60)?;
+    select_range("duo-left-body",0,5);
+    s=dispatch(s,"threads-attach:left","")?;
+    let quote=s.chats.saved[0].chat.refs;
+    if list_len(quote)!=1 || quote[0].body!="First" || quote[0].kind!="quote" ||
+        list_len(s.chat.refs)!=1 || value("request")!=draft || s.chat.job!=second {
+        return err("Comparison attached more than the selected passage or changed the other chat.");
+    }
+    s=dispatch(s,"threads-page:reply","")?;
+    if !text_contains(value("duo-right-body"),"Follow-up delivered.") { return err("Comparison lost public answer."); }
+    set_value("threads-pick:left","1");
+    s=pump(s,100)?;
+    if choice_index("threads-pick:right")!=0 || !text_contains(value("duo-left-body"),"Follow-up delivered.") {
+        return err("Selecting the opposite chat should swap columns.");
+    }
+    s=dispatch(s,"threads-close","")?;
+    if !s.chats.open || is_some(s.chats.comparison) { return err("Escape must return to the chat list."); }
+    let done=s.chats.saved[0];
+    if !s.chats.open || done.chat.job!=0 || !done.unread || list_len(done.chat.history)!=2 ||
+        is_some(done.chat.queued) || !text_contains(value(reply_id(id)),"Follow-up delivered.") ||
+        s.chat.job!=second || value("answer")!=transcript || value("request")!=draft ||
+        value("model")!="second-model" || value("include-history")!="0" {
+        return err("An inactive follow-up disturbed the current chat.");
+    }
+    s=dispatch(s,"threads-show:attention","")?;
+    if !visible(f"thread-row:{id}") || visible("thread-row:0") || !visible("threads-unread") ||
+        next_unread(s)!=some(id) { return err("Review filter lost an unread reply."); }
+    let mut finished=done;
+    finished.notice="";
+    if !text_contains(thread_excerpt(finished,"Complete"),"Follow-up delivered.") {
+        return err("Manager lost the most recent completed reply.");
+    }
+    finished.stage="Request failed";
+    if thread_excerpt(finished,finished.stage)!="Request failed" {
+        return err("Manager used an earlier reply for a failed request.");
+    }
+    let next=s.chats.next;
+    s=dispatch(s,"threads-unread","")?;
+    s=pump(s,80)?;
+    if s.chats.open || is_some(next_unread(s)) || value("dialogue")!="chat-page" ||
+        s.chat.job!=0 || list_len(s.chat.history)!=2 || value("include-history")!="1" ||
+        !text_contains(value("answer"),"Follow-up delivered.") || running_chats(s)!=1 {
+        return err("Restored the wrong transcript.");
+    }
+    s=dispatch(s,f"threads-switch:{next}","")?;
+    s=pump(s,70)?;
+    let (_,_,caret)=cursor("request");
+    if s.chat.job!=second || !visible("cancel-agent") { return err("The second chat lost its active request."); }
+    if value("request")!=draft || s.chats.title!="Second task" { return err("The second chat lost its draft or title."); }
+    if selection_anchor("request")!=10 || caret!=3 {
+        let anchor=selection_anchor("request");
+        return err(f"Expected the reverse selection 10 to 3, got {anchor} to {caret}.");
+    }
+    let running=s.chats.next;
+    s=dispatch(s,"threads-open","")?;
+    s=dispatch(s,"threads-copy:0","")?;
+    s=pump(s,75)?;
+    if s.chat.job!=0 || list_len(s.chat.grant)>0 || value("approval")!="Preview first" ||
+        value("model")!="second-model" || value("request")!=draft || list_len(s.chat.refs)!=1 ||
+        value("answer")!="" || is_some(s.chat.queued) || list_len(s.chat.history)!=0 {
+        return err("Copy must duplicate only the draft, setup and references.");
+    }
+    s=dispatch(s,"threads-open","")?;
+    s=dispatch(s,f"threads-stop:{second}","")?;
+    s=dispatch(s,"threads-close","")?;
+    if running_chats(s)!=0 || is_some(next_unread(s)) || value("request")!=draft || !text_contains(value(reply_id(running)),"Stopped") {
+        return err("Stop failed to target just the selected background job.");
+    }
+    s.chats=forget_project_chats(s.chats);
+    set_value("model","");
+    s=stage_question(s,"stop one")?;
+    s=dispatch(s,"new-chat","")?;
+    s=stage_question(s,"stop two")?;
+    s=dispatch(s,"threads-open","")?;
+    s=dispatch(s,"threads-stop-all","")?;
+    s=dispatch(s,"threads-cancel","")?;
+    if running_chats(s)!=2 { return err("Cancelled Stop all interrupted a job."); }
+    s=dispatch(s,"threads-stop-all","")?;
+    s=dispatch(s,"threads-clear","")?;
+    s=dispatch(s,"threads-close","")?;
+    if running_chats(s)!=0 || is_some(s.chat.queued) || is_some(s.chats.saved[0].chat.queued) ||
+        !text_contains(value("request"),"Queued question") || !text_contains(s.chats.saved[0].draft,"Queued question") {
+        return err("Stop all failed to preserve the two independent follow-up drafts.");
+    }
+    s.chats=forget_project_chats(s.chats);
+    s=clear_active_chat(s,false);
+    s=configure_fixture(s)?;
+    let before=value("doc:main.rv");
+    set_value("request","Hold edit until released");
+    s=await_review(dispatch(s,"send-agent","")?)?;
+    s=dispatch(s,"approve-request","")?;
+    s=dispatch(s,"new-chat","")?;
+    set_value("request","Do not disturb");
+    fs.replace_text(ready,"release edit")?;
+    s=wait_background(s,0)?;
+    let edit=s.chats.saved[0];
+    if !text_contains(value("doc:main.rv"),"Hello, Studio!") || value("answer")!="" ||
+        value("request")!="Do not disturb" || !text_contains(value(reply_id(edit.id)),"Applied to main.rv") ||
+        list_len(edit.chat.grant)!=0 || list_len(edit.chat.changes)>0 || !edit.unread || reply_result(edit)!="Edit applied" ||
+        comparison_content(edit,"reply")=="" || comparison_content(edit,"reply")!=edit.chat.history[list_len(edit.chat.history)-1].answer {
+        return err("Auto apply used the wrong chat or forgot the approved policy.");
+    }
+    set_value("doc:main.rv",before);
+    s.chats=forget_project_chats(s.chats);
+    s=clear_active_chat(s,false);
+    print("ok  parallel chats, background queue and edit, unread, rename, copy, selective stop and Stop all");
+    pump(s,100)
+}
+
+// The local fixture only holds two jobs open. Exercise the same two
+// watchers and final file rescans as disk agents without any account.
+fn held_watcher(mut Studio s, text name) -> result<Studio> {
+    set_value("provider","3");
+    s=dispatch(s,"provider","")?;
+    set_value("request","First question   ·   "+name);
+    s=await_review(dispatch(s,"send-agent","")?)?;
+    s=dispatch(s,"approve-request","")?;
+    if s.chat.job==0 { return err("Fixture job did not start."); }
+    s.chat.mode="Agent";
+    s.chat.shared=baseline(s.editor.project);
+    s.chat.monitor=track_sources(s.editor.project,s.chat.shared)?;
+    ok(s)
+}
+
+fn parallel_watcher_checks(mut Studio s) -> result<Studio> {
+    s=held_watcher(s,"writer A")?;
+    let first=s.chat.job;
+    s=dispatch(s,"new-chat","")?;
+    if other_agents(s.chats)!=[int_text(first)] { return err("Missing active writer."); }
+    s=held_watcher(s,"writer B")?;
+    s.chats=overlap_agents(s.chats,time.monotonic_ms());
+    s.chat.monitor.overlap=true;
+    let name="parallel-writer.rv";
+    let file=fs.join(s.editor.project.root,name);
+    fs.replace_text(file,"// observed by both jobs\n")?;
+    let deadline=time.monotonic_ms()+10000;
+    while list_len(s.chat.disk)==0 || list_len(s.chats.saved[0].chat.disk)==0 {
+        s=pump(s,60)?;
+        if time.monotonic_ms()>deadline { return err("Expected live changes from each watcher."); }
+    }
+    let recorded="// observed by both jobs\n";
+    let changed="// a new version observed during Freeze\n";
+    s=dispatch(s,"threads-compare","")?;
+    s=pump(dispatch(s,"threads-page:changes","")?,90)?;
+    if !visible("duo-shared") || !text_contains(value("duo-shared-status"),"Same result") {
+        return err("Shared observations did not surface the matching path.");
+    }
+    s=dispatch(s,"threads-pause","")?;
+    fs.replace_text(file,changed)?;
+    let wait=time.monotonic_ms()+12000;
+    while list_len(s.chat.disk)==0 || s.chat.disk[0].after!=changed ||
+        list_len(s.chats.saved[0].chat.disk)==0 || s.chats.saved[0].chat.disk[0].after!=changed {
+        s=pump(s,65)?;
+        if time.monotonic_ms()>wait { return err("Freezing a view stopped a watcher."); }
+    }
+    s=check_pair(s,recorded,recorded)?;
+    if !text_contains(value("duo-left-body"),"observed by both") { return err("Diff displaced a frozen pane."); }
+    s=dispatch(s,"threads-pause","")?;
+    s=check_pair(s,changed,changed)?;
+    s=dispatch(s,"threads-done","")?;
+    let second=s.chat.job;
+    let ready=value("answer");
+    s=stop_chat_job(s,first);
+    if other_agents(s.chats)!=[] || !list_contains(s.editor.project.files,name) ||
+        s.chat.job!=second || value("answer")!=ready || !s.chats.saved[0].chat.monitor.overlap {
+        return err("Stopping the first writer affected the second.");
+    }
+    s=stop_chat_job(s,second);
+    for chat in [s.chat,s.chats.saved[0].chat] {
+        if list_len(chat.disk)!=1 || chat.disk[0].name!=name || chat.disk[0].operation!="Added" ||
+            is_some(chat.monitor.watch) || !chat.monitor.overlap {
+            return err("An earlier project rescan obscured the other writer's changes.");
+        }
+    }
+    fs.remove_file(file)?;
+    s.editor=refresh_project(s.editor)?;
+    s.chats=forget_project_chats(s.chats);
+    s=clear_active_chat(s,false);
+    let before=value("doc:main.rv");
+    for (i,target) in [(0,"first proposal"),(1,"second proposal")] {
+        if i==1 { s=dispatch(s,"new-chat","")?; }
+        let proposal=Proposal("Try "+target,[Change("original",target)]);
+        s.chat.mode="Edit";
+        s.chat.question=["Compare "+target];
+        s.chat.shared=[SharedFile("main.rv","original")];
+        s.chat.changes=[revision("original",json.encode_record(proposal)?)?];
+    }
+    s=dispatch(s,"threads-compare","")?;
+    s=dispatch(s,"threads-page:changes","")?;
+    if !text_contains(value("duo-shared-status"),"Different results") ||
+        !text_contains(value("duo-shared-status"),"proposed") { return err("Lost proposal provenance."); }
+    s=check_pair(s,"second proposal","first proposal")?;
+    set_value("threads-version","1");
+    s=check_pair(s,"original","original")?;
+    s=dispatch(s,"threads-done","")?;
+    if value("doc:main.rv")!=before || list_len(s.chat.changes)!=1 || list_len(s.chats.saved[0].chat.changes)!=1 {
+        return err("Comparing proposals applied or discarded an edit.");
+    }
+    s.chats=forget_project_chats(s.chats);
+    s=clear_active_chat(s,false);
+    print("ok  independent watchers, frozen file snapshots and aligned edit proposals");
+    pump(s,100)
+}
+
+fn settings_checks(mut Studio s) -> result<Studio> {
+    let dir=fs.temporary()?;
+    let previous=s.view;
+    s.view.dir=some(dir.path);
+    s=preferences_action(s,"open",project_location(s.editor.project));
+    let file="doc:"+s.editor.file;
+    let before=value(file);
+    s=pump(dispatch(s,"preferences","")?,70)?;
+    if !reviewing(s) || value("settings-book")!="settings-view:workspace" ||
+        !visible("settings-recent:0") || visible("settings-review") {
+        return err("Settings did not open on the clean workspace page.");
+    }
+    s=dispatch(s,"settings-remove:0","")?;
+    if !visible("settings-recent:0#pending") || value("settings-page:workspace#count")!="1" {
+        return err("Pending path disappeared or lost its category count.");
+    }
+    s=dispatch(s,"settings-remove:0","")?;
+    if visible("settings-review") || visible("settings-recent:0#pending") || value("settings-page:workspace#count")!="" {
+        return err("Keeping one project left a pending change.");
+    }
+    s=dispatch(s,"settings-remove:0","")?;
+    s=dispatch(s,"settings-page:editor","")?;
+    s=dispatch(s,"settings-more:font","")?;
+    set_value("settings-value:wrap","1");
+    set_value("settings-value:tabs","0");
+    s=pump(s,100)?;
+    if settings_count(unbox(option_ok_or(s.settings,"Settings closed.")?))!=4 ||
+        value("settings-page:editor#count")!="3" || value("settings-page:workspace#count")!="1" ||
+        value("settings-value:font")!="15 px" || s.editor.layout.font!=14 || s.editor.layout.wrap ||
+        value(file)!=before || !text_contains(value("settings-sample"),"fn greeting") {
+        return err("Editor preview affected a real tab or lost adjacent changes.");
+    }
+    if !visible("settings-restore:tabs") || visible("settings-restore:line") { return err("Inline undo on wrong setting."); }
+    s=dispatch(s,"settings-restore:tabs","")?;
+    if visible("settings-restore:tabs") || choice_index("settings-value:tabs")!=1 ||
+        settings_count(unbox(option_ok_or(s.settings,"Inline Undo closed settings.")?))!=3 { return err("Inline Undo lost another change."); }
+    s=dispatch(s,"settings-review","")?;
+    s=dispatch(s,"settings-go:path-0","")?;
+    let located=unbox(option_ok_or(s.settings,"Missing settings after recent jump.")?);
+    if value("settings-book")!="settings-view:workspace" || setting_destination(located).1!="settings-remove:0" {
+        return err("Summary lost the recent-project destination.");
+    }
+    s=dispatch(s,"settings-review","")?;
+    s=dispatch(s,"settings-go:font","")?;
+    if value("settings-book")!="settings-view:editor" || value("settings-value:font")!="15 px" {
+        return err("Summary failed to return to the edited setting.");
+    }
+    s=dispatch(s,"settings-review","")?;
+    s=dispatch(s,"settings-undo:wrap","")?;
+    s=dispatch(s,"settings-undo:path-0","")?;
+    if !visible("settings-undo:font") || visible("settings-undo:wrap") ||
+        value("settings-value:wrap")!="0" || !visible("settings-recent:0") || visible("settings-recent:0#pending") ||
+        value("settings-page:workspace#count")!="" || value("settings-page:editor#count")!="1" {
+        return err("Undo in the cross-section summary did not restore just that field.");
+    }
+    s=dispatch(s,"settings-close","")?;
+    if !visible("settings-discard-bar") { return err("Missing unsaved settings guard."); }
+    s=dispatch(s,"settings-back","")?;
+    s=dispatch(s,"settings-close","")?;
+    s=dispatch(s,"settings-discard","")?;
+    if reviewing(s) || read_preferences(dir.path)?.font!=14 || editor_style(s.view.saved).tabs!=4 {
+        return err("Discarded settings reached Studio or disk.");
+    }
+    s=dispatch(s,"term-settings","")?;
+    if value("settings-book")!="settings-view:terminal" { return err("Terminal settings lost the requested category."); }
+    s=dispatch(s,"settings-more:shell-font","")?;
+    set_value("settings-value:follow","1");
+    s=pump(s,70)?;
+    s=dispatch(s,"settings-page:workspace","")?;
+    set_value("settings-value:compact","1");
+    s=pump(s,70)?;
+    s=dispatch(s,"settings-page:preview","")?;
+    set_value("settings-value:width","2");
+    set_value("settings-value:mark","2");
+    s=pump(s,70)?;
+    s=dispatch(s,"settings-page:editor","")?;
+    s=dispatch(s,"settings-more:font","")?;
+    set_value("settings-value:line","0");
+    set_value("settings-value:spacing","2");
+    set_value("settings-value:tabs","0");
+    set_value("settings-value:wrap","1");
+    s=pump(s,70)?;
+    s=dispatch(s,"settings-page:keys","")?;
+    set_value("keys-filter","ctrl+alt+h");
+    s=pump(s,90)?;
+    if value("keys-count")!="1 shortcut" { return err("Settings did not share the shortcut guide."); }
+    s=dispatch(s,"settings-page:assistant","")?;
+    set_value("settings-value:provider","3");
+    set_value("settings-value:images","0");
+    set_value("settings-value:history","0");
+    s=pump(s,70)?;
+    s=dispatch(s,"settings-see-approvals","")?;
+    set_value("settings-value:retain","1");
+    s=pump(s,75)?;
+    s=dispatch(s,"settings-apply","")?;
+    let saved=read_preferences(dir.path)?;
+    if reviewing(s) || s.editor.layout.font!=15 || !s.editor.layout.wrap || s.editor.layout.style.tabs!=2 ||
+        s.editor.layout.style.line || line_spacing(s.editor.layout.style)!=3 || !compact_workspace(saved) ||
+        s.browser.requested!=390 || preview_options(saved).mark!="arrow" ||
+        !retain_scope(saved) || shell_options(saved).font!=14 || !shell_options(saved).follow || value(file)!=before ||
+        value("include-history")!="1" || value("include-images")!="1" {
+        return err("Apply lost edits or changed the existing chat’s context.");
+    }
+    // A retained grant must survive programmatic checkbox changes on
+    // both switches. Revoking affects background chats too.
+    s.chat.grant=["test scope"];
+    s.chat.approval="Auto send";
+    set_value("approval","1");
+    set_value("request","One private draft");
+    let first=s.chats.next;
+    s=dispatch(s,"new-chat","")?;
+    s=pump(s,110)?;
+    if value("provider")!="Ollama" || value("include-history")!="0" || value("include-images")!="0" ||
+        list_len(s.chat.grant)>0 || value("request")!="" { return err("New chat defaults did not isolate the prior grant."); }
+    set_value("request","Second draft");
+    s=dispatch(s,f"threads-switch:{first}","")?;
+    s=pump(s,90)?;
+    if s.chat.grant!=["test scope"] || value("approval")!="Auto send" ||
+        value("include-history")!="1" || value("request")!="One private draft" {
+        return err("Restoring context toggles revoked a retained chat scope.");
+    }
+    let stored=s.chats.next;
+    s=pump(dispatch(s,"new-chat","")?,85)?;
+    if s.chats.saved[1].id!=stored { return err("Lost a chat while opening Approvals."); }
+    s.chat.grant=["active scope"];
+    s.chat.approval="Auto send";
+    set_value("approval","1");
+    let hidden=stored_draft(s.chats.saved[1]);
+    s.chats.saved[1].chat.queued=some(box(QueuedAsk(73,hidden,[],"Preview first")));
+    s=dispatch(s,"preferences","approvals")?;
+    s=dispatch(s,f"settings-reset-chat:{stored}","")?;
+    s=dispatch(s,f"settings-clear-chat:{stored}","")?;
+    s=dispatch(s,"settings-review","")?;
+    if !visible(f"settings-undo:clear-chat:{stored}") || !visible(f"settings-undo:reset-chat:{stored}") ||
+        !has_approval(s.chats.saved[1].chat) || is_none(s.chats.saved[1].chat.queued) {
+        return err("Per-chat changes applied before confirmation or were absent in the summary.");
+    }
+    s=dispatch(s,f"settings-undo:reset-chat:{stored}","")?;
+    s.chats.saved[1].chat.queued=some(box(QueuedAsk(74,hidden,[],"Preview first")));
+    s=refresh_access(s);
+    if settings_count(unbox(option_ok_or(s.settings,"Settings lost after queue change.")?))!=0 ||
+        !visible("settings-error") || queue_parent(s.chats.saved[1].chat)!=74 {
+        return err("A stale unqueue action targeted another request.");
+    }
+    s=dispatch(s,f"settings-reset-chat:{stored}","")?;
+    s=dispatch(s,f"settings-clear-chat:{stored}","")?;
+    s=dispatch(s,"settings-apply","")?;
+    if has_approval(s.chats.saved[1].chat) || is_some(s.chats.saved[1].chat.queued) ||
+        s.chats.saved[1].draft!="One private draft" || s.chat.grant!=["active scope"] || value("approval")!="Auto send" {
+        return err("Resetting a saved chat disturbed an independent approval or lost the draft.");
+    }
+    s.chats.saved[1].chat.grant=["another hidden scope"];
+    s=dispatch(s,"preferences","approvals")?;
+    set_value("settings-revoke","1");
+    s=pump(s,80)?;
+    s=dispatch(s,"settings-apply","")?;
+    if has_approval(s.chat) || value("approval")!="Preview first" { return err("An active approval survived Reset all."); }
+    for item in s.chats.saved {
+        if has_approval(item.chat) { return err("An inactive approval survived Reset all."); }
+    }
+    s=dispatch(s,"preferences","editor")?;
+    for page in ["terminal","preview","editor","assistant","approvals"] {
+        s=dispatch(s,"settings-page:"+page,"")?;
+        s=dispatch(s,"settings-defaults","")?;
+    }
+    s=dispatch(s,"settings-apply","")?;
+    if s.editor.layout.wrap || s.editor.layout.font!=14 || s.browser.requested!=0 ||
+        retain_scope(s.view.saved) || !chat_options(s.view.saved).images {
+        return err("Section defaults did not reset studio settings.");
+    }
+    s.chats=forget_project_chats(s.chats);
+    s.view=previous;
+    s.models=reset_provider(s.models,"Codex");
+    s=clear_active_chat(s,false);
+    render_references(s);
+    render_recent(s.view.saved);
+    print("ok  settings categories, draft preview, summary undo, cancel, apply, chat defaults and revoke");
+    pump(s,100)
+}
+
+fn chat_target_checks(mut Studio s) -> result<Studio> {
+    restore_value("request","First draft");
+    let id=s.chats.next;
+    s=dispatch(s,"chat-file:RustV.toml","")?;
+    s=dispatch(s,"target-new","")?;
+    if list_len(s.chats.saved)!=1 || value("request")!="" || s.chat.refs!=[Reference("file","RustV.toml","")] ||
+        s.chat.job!=0 || s.chats.saved[0].draft!="First draft" {
+        return err("New destination lost the first draft or sent its context.");
+    }
+    restore_value("request","Second draft");
+    s.chat.grant=["active"];
+    s.chats.saved[0].chat.grant=["other"];
+    s=dispatch(s,"chat-note:1","")?;
+    s=dispatch(s,f"target-pick:{id}","")?;
+    if !queue_blocked(s,id) || queue_blocked(s) { return err("The chooser blocked unrelated follow-ups."); }
+    s=dispatch(s,"target-cancel","")?;
+    if is_some(s.chats.targets) || s.chat.grant!=["active"] || s.chats.saved[0].chat.grant!=["other"] ||
+        list_len(s.chats.saved[0].chat.refs)!=0 { return err("Cancel modified a destination."); }
+    s=dispatch(s,f"drop-chat:{id}","tab:main.rv")?;
+    let file=[Reference("file","main.rv","")];
+    if s.chats.saved[0].chat.refs!=file || list_len(s.chats.saved[0].chat.grant)!=0 ||
+        s.chat.grant!=["active"] || value("request")!="Second draft" {
+        return err("A targeted drop modified the visible chat.");
+    }
+    s.chats.saved[0].chat.grant=["again"];
+    let queued=QueuedAsk(7,stored_draft(s.chats.saved[0]),[],"Preview first");
+    s.chats.saved[0].chat.queued=some(box(queued));
+    s=dispatch(s,f"drop-chat:{id}","file:main.rv")?;
+    if is_none(s.chats.saved[0].chat.queued) || s.chats.saved[0].chat.grant!=["again"] {
+        return err("Dropping an existing reference invalidated an unchanged draft.");
+    }
+    s=dispatch(s,"chat-note:1","")?;
+    s=dispatch(s,"target-pick:0","")?;
+    s=dispatch(s,f"target-pick:{id}","")?;
+    let mut full=file;
+    for i in 1..16 { push(full,Reference("selection",int_text(i),"x")); }
+    s.chats.saved[0].chat.refs=full;
+    s=dispatch(s,"target-apply","")?;
+    if is_none(s.chats.targets) || s.chat.grant!=["active"] || list_len(s.chat.refs)!=1 ||
+        !text_contains(value("target-message"),"Remove a reference") { return err("A full destination allowed a partial update."); }
+    s.chats.saved[0].chat.refs=file;
+    s=dispatch(s,"target-apply","")?;
+    let other=s.chats.saved[0];
+    if is_some(s.chats.targets) || !has_notes(s.chat.refs) || !has_notes(other.chat.refs) ||
+        list_len(s.chat.grant)!=0 || list_len(other.chat.grant)!=0 || other.notes || value("include-notes")!="0" ||
+        is_some(other.chat.queued) || other.draft!="First draft" || other.notice=="" || value("request")!="Second draft" {
+        return err("The pin or held follow-up did not stay with its recipient.");
+    }
+    s.chats.saved[0].chat.queued=some(box(QueuedAsk(8,stored_draft(other),[],"Preview first")));
+    s.chats.saved[0].chat.grant=["review"];
+    s=dispatch(s,"resolve:1","")?;
+    let done=s.chats.saved[0];
+    if has_notes(s.chat.refs) || done.chat.refs!=file || is_some(done.chat.queued) || list_len(done.chat.grant)!=0 ||
+        !text_contains(done.notice,"resolved") || done.draft!="First draft" || !done.unread {
+        return err("A resolved note remained in an inactive draft.");
+    }
+    s.chats=forget_project_chats(s.chats);
+    s=clear_active_chat(s,false);
+    render_references(s);
+    print("ok  targeted drops, atomic attachments, independent queues and cross-chat note resolution");
+    pump(s,90)
+}
+
+fn chat_history_checks(mut Studio s) -> result<Studio> {
+    s=dispatch(s,"focus-chat","")?;
+    restore_value("request","First 🌙");
+    replace_range("request",7,7," edit");
+    s=pump(s,65)?;
+    if value("request")!="First 🌙 edit" || visible("request#hint") || !tab_history("request","").0 {
+        return err("First draft missing undo.");
+    }
+    s=pump(dispatch(s,"new-chat","")?,65)?;
+    if value("request")!="" || !visible("request#hint") || tab_history("request","")!=(false,false) {
+        return err("A new chat inherited the previous draft history.");
+    }
+    restore_value("request","Second");
+    replace_range("request",0,6,"");
+    s=pump(dispatch(s,"threads-previous","")?,65)?;
+    let (_,redo)=tab_history("request","undo");
+    if value("request")!="First 🌙" || visible("request#hint") || !redo {
+        return err("Switching chats lost the first draft's undo step.");
+    }
+    s=pump(dispatch(s,"threads-next","")?,65)?;
+    if value("request")!="" || !visible("request#hint") || !tab_history("request","").0 {
+        return err("An empty draft lost the undo step that restores it.");
+    }
+    let _=tab_history("request","undo");
+    if value("request")!="Second" || visible("request#hint") { return err("Undo crossed between chats."); }
+    s=pump(dispatch(s,"threads-previous","")?,65)?;
+    let _=tab_history("request","redo");
+    if value("request")!="First 🌙 edit" || visible("request#hint") { return err("Lost redo or placeholder state."); }
+    s.chats=forget_project_chats(s.chats);
+    s=clear_active_chat(s,false);
+    if tab_history("request","")!=(false,false) { return err("Closing kept a draft history."); }
+    print("ok  independent composer undo, redo, empty drafts and placeholders across switches");
+    pump(s,80)
+}
+
+fn chat_tab_checks(mut Studio s) -> result<Studio> {
+    let a=s.chats.next;
+    restore_value("request","A");
+    s=dispatch(s,"new-chat","")?;
+    restore_value("request","B");
+    s=dispatch(s,"new-chat","")?;
+    restore_value("request","C");
+    s=pump(s,70)?;
+    if s.chats.order!=[a,a+1,0] || value("threads-switch:0#title")!="C" { return err("Missing chat tabs."); }
+    s=dispatch(s,"threads-next","")?;
+    if value("request")!="A" || s.chats.order!=[0,a+1,a+2] { return err("Next chat should wrap in tab order."); }
+    s=dispatch(s,"threads-next","")?;
+    if value("request")!="B" || s.chats.order!=[a+3,0,a+2] { return err("Chat tabs jumped during navigation."); }
+    s=dispatch(s,f"threads-tab:compare:{a+2}","")?;
+    let pair=unbox(option_ok_or(s.chats.comparison,"No comparison from a chat tab.")?);
+    let sessions=project_threads(s);
+    if pair.left!=0 || sessions[pair.right].draft!="C" { return err("Tab action compared the wrong chat."); }
+    s=dispatch(s,"threads-done","")?;
+    s=dispatch(s,"threads-tab:left:0","")?;
+    if s.chats.order!=[0,a+3,a+2] { return err("Move left lost a chat."); }
+    s=dispatch(s,"threads-previous","")?;
+    if value("request")!="C" { return err("Previous chat ignored manual tab order."); }
+    s=dispatch(s,"threads-tab:forget:0","")?;
+    if is_none(s.chats.removing) || list_len(s.chats.saved)!=2 { return err("Closing an active chat skipped confirmation."); }
+    s=dispatch(s,"threads-clear","")?;
+    if s.chats.open || value("request")!="A" || list_len(s.chats.saved)!=1 || list_len(s.chats.order)!=2 {
+        return err("Closing a chat did not free its slot or activate its neighbor.");
+    }
+    s=dispatch(s,"new-chat","")?;
+    let empty=s.chats.next;
+    s=dispatch(s,"threads-previous","")?;
+    if value("request")!="A" || !list_contains(s.chats.order,empty) { return err("A new tab disappeared on switch."); }
+    s=dispatch(s,"threads-next","")?;
+    if value("request")!="" { return err("Empty chat gained another draft."); }
+    s.chats=forget_project_chats(s.chats);
+    s=clear_active_chat(s,false);
+    let configured=s.chats.next;
+    set_value("model","review-model");
+    s=dispatch(s,"mode-edit","")?;
+    restore_value("include-images","0");
+    s=dispatch(s,"new-chat","")?;
+    if list_len(s.chats.saved)!=1 || s.chats.saved[0].id!=configured || list_len(chat_departure(project_threads(s)))!=0 {
+        return err("New chat lost configured empty tab or treated it as unsent work.");
+    }
+    let selection=Reference("terminal","Terminal 1","Selected text");
+    s.chat=add_reference(s.chat,selection)?;
+    s=dispatch(s,"threads-drafts","")?;
+    if !s.chats.open || s.chats.filter!="drafts" || value("threads-show:drafts")!="Drafts  1" ||
+        !visible("thread-row:0") || visible(f"thread-row:{configured}") || list_len(chat_departure(project_threads(s)))!=1 {
+        return err("Missed an attachment-only draft.");
+    }
+    s=dispatch(s,f"threads-resume:{configured}","")?;
+    if s.chat.mode!="Edit" || value("model")!="review-model" || value("include-images")!="0" ||
+        list_len(chat_departure(project_threads(s)))!=1 { return err("Switch lost model, context choices or draft warning."); }
+    s.chats.saved[0].chat.submitted=[selection];
+    if list_len(chat_departure(project_threads(s)))!=0 { return err("Sent attachment still counted as draft."); }
+    s.chats.saved[0].unread=true;
+    if list_len(chat_departure(project_threads(s)))!=1 { return err("Unread results missing from close warning."); }
+    set_value("model","");
+    for i in 0..4 { s=dispatch(s,"new-chat","")?; }
+    let full=s.chats.order;
+    s=dispatch(s,"new-chat","")?;
+    if !s.chats.open || list_len(full)!=6 || s.chats.order!=full { return err("New exceeded six tabs or overwrote a blank chat."); }
+    s=dispatch(s,"threads-close","")?;
+    s.chats=forget_project_chats(s.chats);
+    s=clear_active_chat(s,false);
+    render_references(s);
+    print("ok  chat tab order, keyboard cycling, direct comparison, closing and blank tabs");
+    pump(s,75)
+}
+
+fn palette_checks(mut Studio s) -> result<Studio> {
+    let file=s.editor.file;
+    let start=active_place(s.editor);
+    s=pump(dispatch(s,"commands","")?,65)?;
+    if !reviewing(s) || value("palette-count")=="" || !visible("palette-choose") ||
+        !visible("palette-close") || visible("palette-all") { return err("Missing command palette controls."); }
+    if list_len(s.launcher.recent)==0 && value("palette-row:0#title")!="Go to file" {
+        return err("The project command list should start with file navigation.");
+    }
+    s=dispatch(s,"palette-down","")?;
+    s=dispatch(s,"palette-next","")?;
+    let page=unbox(option_ok_or(s.launcher.panel,"Missing second page.")?);
+    if page.index<=page.rows { return err("Command palette could not advance."); }
+    set_value("palette-query","NoSuchOperation🌒");
+    s=dispatch(s,"palette-query","")?;
+    if !visible("palette-empty") { return err("A missing command ran a stale result."); }
+    set_value("palette-query","terminal");
+    s=dispatch(s,"palette-page:6","")?;
+    s=dispatch(s,"palette-choose","")?;
+    if is_some(s.launcher.panel) || unbox(option_ok_or(s.settings,"Settings did not open from the palette.")?).page!="terminal" {
+        return err("Ambiguous palette command ignored its category.");
+    }
+    s=dispatch(s,"settings-close","")?;
+    s=dispatch(s,"commands","")?;
+    if value("palette-row:0#title")!="Terminal" { return err("Recent action lost its display name."); }
+    s=dispatch(s,"palette-files","")?;
+    if is_none(s.quick) || is_some(s.launcher.panel) { return err("Failed to switch to Quick Open."); }
+    s=dispatch(s,"go-commands","")?;
+    if is_none(s.launcher.panel) || is_some(s.quick) { return err("Failed to switch to Commands."); }
+    s=dispatch(s,"palette-close","")?;
+    if reviewing(s) || s.editor.file!=file || active_place(s.editor)!=start { return err("Cancel moved the source caret."); }
+
+    s=dispatch(s,"commands","")?;
+    set_value("palette-query","tab width");
+    s=dispatch(s,"palette-choose","")?;
+    if is_none(s.launcher.panel) || is_some(s.settings) { return err("Choose used a result from before the query changed."); }
+    s=dispatch(s,"palette-query","")?;
+    let panel=unbox(option_ok_or(s.settings,"Missing setting from command search.")?);
+    if panel.page!="editor" || panel.spot!="tabs" || settings_count(panel)!=0 {
+        return err("Command search did not locate the tab width control.");
+    }
+    s=dispatch(s,"settings-close","")?;
+
+    // Replace only the launcher's cached guard. No process should run.
+    s=dispatch(s,"commands","")?;
+    set_value("palette-query","settings editor");
+    s=dispatch(s,"filter:palette-query","")?;
+    let mut stale=unbox(option_ok_or(s.launcher.panel,"Failed to reopen palette.")?);
+    stale.items[stale.matches[0]].guard="earlier job";
+    s.launcher.panel=some(box(stale));
+    s=dispatch(s,"palette-query","")?;
+    if is_none(s.launcher.panel) || !text_contains(value("palette-help"),"changed") || is_some(s.settings) {
+        return err("Palette ran an expired command.");
+    }
+    s=dispatch(s,"palette-close","")?;
+    print("ok  command palette, filters, recent actions, keyboard paging, stale actions and Quick Open");
+    pump(s,70)
 }

@@ -11,8 +11,10 @@ struct TimelineView(int start, int revision, text tab, text query, bool plan, li
 fn timeline_view() {
     column("drawer-pages","timeline",0,"timeline",true);
     row("timeline","timeline-head",3,"timeline-head");
+    widget("timeline-head","timeline-tabs","strip","","timeline-tabs",true);
+    row("timeline-tabs","timeline-groups",3);
     for name in ["All","Tools","Files","Issues","Plan"] {
-        button("timeline-head","timeline-group:"+name,name,"section compact");
+        button("timeline-groups","timeline-group:"+name,name,"section compact");
     }
     label("timeline-head","timeline-caption","","caption",true);
     button("timeline-head","timeline-copy","","icon small-icon quiet","edit-copy","Copy visible activity");
@@ -127,7 +129,7 @@ fn timeline_head(Worklog work, text tab, int count) {
         let mut n=0;
         if name=="Plan" {
             n=total;
-            label=f"Plan  {done}/{n} done";
+            label=if n<work.plan_size { f"Plan  {n} of {work.plan_size} shown" } else { f"Plan  {done}/{n} done" };
         } else {
             for item in work.rows { if work_filter(item,name,"") { n+=1; } }
             if n!=0 { label=f"{name}  {n}"; }
@@ -139,6 +141,7 @@ fn timeline_head(Worklog work, text tab, int count) {
     }
     let note=if work.omitted==0 { "" } else { f"{work.omitted} earlier events omitted" };
     set_value("timeline-caption",note);
+    show("timeline-caption",note!="");
     tip("timeline-caption",note);
     set_value("timeline-found",if count==1 { "1 match" } else { f"{count} matches" });
     enable("timeline-copy",count>0);
@@ -161,6 +164,7 @@ fn sync_timeline(mut Studio s, int now) -> Studio {
     let fresh=view.start!=flow.start;
     if fresh {
         view.tab="All";
+        reveal_item("timeline-tabs","timeline-group:All");
         set_value("timeline-search","");
         show("timeline-filter",false);
     }
@@ -221,6 +225,7 @@ fn timeline_group(mut Studio s, text tab) -> Studio {
     let some(slot)=s.timeline else { return s; };
     let mut view=unbox(slot);
     view.tab=tab;
+    reveal_item("timeline-tabs","timeline-group:"+tab);
     view.revision=0;
     s.timeline=some(box(view));
     sync_timeline(s,time.monotonic_ms())
@@ -257,6 +262,14 @@ fn inspect_work(mut Studio s, WorkEntry row) -> result<Studio> {
 }
 
 fn timeline_action(mut Studio s, text action) -> result<Studio> {
+    if action=="timeline-plan" {
+        if list_len(unbox(s.chat.flow.work).plan)==0 { return ok(s); }
+        s.editor=open_drawer(s.editor,"timeline");
+        set_value("timeline-search","");
+        show("timeline-filter",false);
+        s=sync_timeline(s,time.monotonic_ms());
+        return ok(timeline_group(s,"Plan"));
+    }
     if action=="timeline-tab" || action=="timeline-toggle" || action=="timeline-open" {
         let close=s.editor.drawer=="timeline" && action=="timeline-toggle";
         s.editor=open_drawer(s.editor,if close { "" } else { "timeline" });

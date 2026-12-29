@@ -7,11 +7,8 @@ use std text;
 struct Retest(ReviewNote before, int run, Capture after, option<ReviewNote> stored,
     text mode, int zoom, bool pins);
 
-fn forget_resolved(mut Studio s, ReviewNote note) -> Studio {
-    let key=note_reference(note).body;
-    s.archive.selected=[for ref in s.archive.selected if ref.body!=key { ref }];
-    s.chat.refs=[for ref in s.chat.refs if ref.kind!="note" || ref.body!=key { ref }];
-    s
+fn forget_resolved(Studio s, ReviewNote note) -> Studio {
+    review_drafts(s,note.run,[note_reference(note).body],true)
 }
 
 fn evidence_button(text parent, text id, text label_text, ReviewLink link) {

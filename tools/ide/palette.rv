@@ -1,0 +1,352 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Render a bounded page. Keep the ordered action IDs stable while a
+// developer is reading. Recheck the chosen action at activation.
+use std text;
+
+struct PaletteItem(text action, text group, text title, text hint, text guard);
+struct Palette(list<PaletteItem> items, list<int> matches, int index, int rows, text query, text group, text origin, text scope);
+struct Launcher(option<box<Palette>> panel, list<text> recent);
+
+fn palette_groups() -> list<(text,text)> {
+    [("All","view-list"),("Workspace","folder-open"),("Editor","text-editor"),
+     ("Run & review","media-playback-start"),("Terminal","utilities-terminal"),
+     ("Assistant","chat-message-new"),("Settings","preferences-system")]
+}
+
+fn palette_group(text action, text name) -> text {
+    for group in ["Settings","Assistant","Terminal"] {
+        if text.starts_with(name,group+"   ·   ") { return group; }
+    }
+    if text.starts_with(action,"split-") || action=="turn-split" || action=="focus-mode" || action=="reset-panels" {
+        return "Workspace";
+    }
+    if text.starts_with(name,"Web preview   ·   ") || text.starts_with(name,"Review   ·   ") { return "Run & review"; }
+    if action=="preferences" || action=="help" { return "Settings"; }
+    if list_contains(["run","run-mode","check","test","build","stop","stop-preview","stop-command","take-note","archive-search",
+        "edit-args","form-designer","design-mode","canvas-find","canvas-more","try-form","viewport","review-tab","issues-tab","problem-filter","problem-next","problem-previous","logs-tab","output-links"],action) {
+        return "Run & review";
+    }
+    if list_contains(["home","pane-next","pane-prev","open","open-file","new","add-file","size-drawer","toggle-explorer","dock-toggle","switch-file","list-tabs",
+        "focus-files","reveal-current","tree-root","project-search","project-replace","refresh","save-all","restart-server","undo-project","redo-project"],action) {
+        return "Workspace";
+    }
+    "Editor"
+}
+
+fn palette_guard(Studio s, text action) -> text {
+    if action=="cancel-agent" || action=="inspect-edit" || action=="queue-agent" {
+        return f"{s.chat.job}/{queue_parent(s.chat)}";
+    }
+    if action=="replace-preview" || action=="find-scope" {
+        return s.editor.file+"\n"+s.editor.find.query.term;
+    }
+    if action=="stop" { return f"{s.command}/"+preview_key(s); }
+    if action=="stop-preview" { return preview_key(s); }
+    if action=="stop-command" { return int_text(s.command); }
+    if action=="take-note" || action=="viewport" || text.starts_with(action,"device-") ||
+        text.starts_with(action,"web-") || action=="reload" { return int_text(s.runner.run); }
+    if list_contains(["ask-review","note-find","review-size","photo-next","photo-prev","run-attach"],action) {
+        return int_text(book_id(s.book));
+    }
+    ""
+}
+
+fn palette_items(Studio s, text scope) -> list<PaletteItem> {
+    let mut items=list<PaletteItem>();
+    if scope=="term-actions" {
+        if s.editor.drawer!="terminal" || list_len(s.shells.tabs)==0 { return items; }
+        let tab=s.shells.tabs[s.shells.active];
+        let paired=is_some(shell_neighbor(s.shells,tab));
+        for (action,title,hint) in shell_actions(tab,paired,s.shells.solo!=0) {
+            push(items,PaletteItem(action,"Terminal",title,hint,pty_id(tab.id)+"/"+tab.stage));
+        }
+        return items;
+    }
+    for (action,name,hint) in studio_actions(s) {
+        if scope=="term-list" && !text.starts_with(action,"term-tab:") { continue; }
+        let group=palette_group(action,name);
+        let title=option_unwrap_or(text.strip_prefix(name,group+"   ·   "),name);
+        push(items,PaletteItem(action,group,title,hint,palette_guard(s,action)));
+    }
+    items
+}
+
+fn palette_recent(list<text> recent, text command) -> list<text> {
+    // Dynamic tab IDs, operations on processes, and writes never become
+    // the default action on an empty search.
+    if !list_contains(["switch-file","list-tabs","project-search","project-symbol","peek","references","outline",
+        "preferences","help","focus-chat","threads-open","threads-compare","threads-drafts","templates","archive-search","edit-mode",
+        "review-tab","logs-tab","issues-tab","add-context","chat-source","viewport","sent-context","timeline-toggle",
+        "design-mode"],command) && !text.starts_with(command,"prefs:") { return recent; }
+    let mut next=[command];
+    for action in recent {
+        if action!=command && list_len(next)<6 { push(next,action); }
+    }
+    next
+}
+
+fn palette_filter(mut Palette p, list<text> recent) -> Palette {
+    p.query=value("palette-query");
+    p.index=0;
+    let mut order=list<int>();
+    let mut labels=list<(text,text)>();
+    for action in recent {
+        for i,item in p.items {
+            if item.action==action && (p.group=="All" || p.group==item.group) { push(order,i); }
+        }
+    }
+    // Keep the first page useful in an open project. All of these
+    // navigate to a view. They never write, launch a task or start a shell.
+    if p.group=="All" && p.scope=="" && text.trim(p.query)=="" {
+        for action in ["switch-file","project-search","list-tabs","project-symbol","outline",
+            "focus-chat","review-tab","issues-tab","logs-tab"] {
+            for i,item in p.items {
+                if item.action==action && !list_contains(order,i) { push(order,i); break; }
+            }
+        }
+    }
+    let first=order;
+    let settings=p.group=="Settings" || text.trim(p.query)!="";
+    for i,item in p.items {
+        if !settings && text.starts_with(item.action,"prefs:field:") { continue; }
+        if p.group!="All" && p.group!=item.group || list_contains(first,i) { continue; }
+        push(order,i);
+    }
+    for i in order {
+        let item=p.items[i];
+        push(labels,(item.title,item.group+" "+item.hint));
+    }
+    p.matches=[for i in rank_items(labels,p.query) { order[i] }];
+    p
+}
+
+fn palette_activity(Studio s) {
+    let agents=running_chats(s);
+    let terminals=shell_count(s.shells);
+    let mut parts=list<text>();
+    if s.command!=0 { push(parts,s.operation); }
+    if running(s.runner) { push(parts,if s.runner.phase=="building" { "Building preview" } else { s.runner.mode+" preview" }); }
+    if agents>0 { push(parts,if agents==1 { "1 chat running" } else { f"{agents} chats running" }); }
+    if terminals!=0 { push(parts,if terminals==1 { "1 shell" } else { f"{terminals} shells" }); }
+    let info=text_join(parts,"   ·   ");
+    if value("palette-activity")!=info { set_value("palette-activity",info); }
+}
+
+fn palette_face(PaletteItem item) -> text {
+    if let some(page)=text.strip_prefix(item.action,"prefs:") {
+        for (key,_,symbol) in setting_pages() { if page==key { return symbol; } }
+    }
+    match item.action {
+        "new" | "add-file" { "document-new" }
+        "open-file" { "document-open" }
+        "home" { "go-home" }
+        "help" { "input-keyboard" }
+        "switch-file" { "go-jump" }
+        "project-search" | "find-open" | "web-find" { "system-search" }
+        "list-tabs" { "folder-documents" }
+        "project-symbol" { "find-location" }
+        "outline" | "canvas-find" { "format-justify-left" }
+        "review-tab" | "archive-search" | "take-note" { "camera-photo" }
+        "review-size" | "photo-next" | "photo-prev" { "image-x-generic" }
+        "issues-tab" | "problem-filter" | "problem-next" | "problem-previous" { "dialog-warning" }
+        "logs-tab" | "size-drawer" { "view-list" }
+        "refresh" | "restart-server" | "reload" | "web-refresh" { "view-refresh" }
+        "web-jump" { "go-jump" }
+        "split-mode" | "threads-compare" { "view-dual" }
+        "run-mode" | "viewport" { "video-display" }
+        "design-mode" | "form-designer" { "applications-graphics" }
+        "save" | "save-all" { "document-save" }
+        "check" { "object-select" }
+        "test" { "applications-science" }
+        "build" { "system-run" }
+        "edit-args" { "preferences-other" }
+        "quick-edit" | "rename" { "document-edit" }
+        "add-context" | "quick-source" | "chat-source" { "mail-attachment" }
+        "templates" { "view-list" }
+        "stop" | "stop-preview" | "stop-command" | "cancel-agent" { "media-playback-stop" }
+        _ {
+            for (group,face) in palette_groups() { if group==item.group { return face; } }
+            "go-next"
+        }
+    }
+}
+
+fn palette_draw(Palette p, list<text> recent) {
+    let count=list_len(p.matches);
+    let first=p.index/p.rows*p.rows;
+    let lookup=palette_groups();
+    for i,group in lookup {
+        let key=f"palette-page:{i}";
+        class(key,"active",group.0==p.group);
+        if group.0==p.group && p.scope=="" { reveal_item("palette-strip",key); }
+    }
+    set_value("palette-count",if count==0 { "No matches" } else { f"{p.index+1} of {count}" });
+    show("palette-empty",count==0);
+    enable("palette-choose",count>0);
+    for key in ["palette-up","palette-down"] { enable(key,count>1); }
+    for key in ["palette-prior","palette-next"] { enable(key,count>p.rows); }
+    let query=text.ascii_lower(text.trim(p.query));
+    for row in 0..p.rows {
+        let at=first+row;
+        let id=f"palette-row:{row}";
+        show(id,at<count);
+        if at>=count { continue; }
+        let item=p.items[p.matches[at]];
+        class(id,"chosen",at==p.index);
+        let latest=query=="" && list_contains(recent,item.action);
+        let face=if latest { "document-open-recent" } else { palette_face(item) };
+        icon(id+"#icon",face+"-symbolic");
+        class(id+"#icon","accent",latest);
+        set_value(id+"#title",item.title);
+        set_value(id+"#group",item.group);
+        show(id+"#group",p.group=="All" && p.scope=="" && !text.starts_with(item.action,"prefs:field:"));
+        let short=text.starts_with(item.hint,"Ctrl+") || text.starts_with(item.hint,"Alt+") ||
+            text.starts_with(item.hint,"Shift+") || text.starts_with(item.hint,"F") && text.char_count(item.hint)<=3;
+        set_value(id+"#hint",brief(item.hint,36));
+        show(id+"#hint",item.hint!="");
+        class(id+"#hint","keycap",short);
+        tip(id,item.group+"   ·   "+item.title+if item.hint!="" { "\n"+item.hint } else { "" });
+        let pos=if query=="" { none::<int>() } else { text.find(text.ascii_lower(item.title),query) };
+        if let some(i)=pos { highlight_label(id+"#title",i,i+text.byte_len(query)); }
+        else { highlight_label(id+"#title",0,0); }
+    }
+    if count>0 { reveal_item("palette-scroll",f"palette-row:{p.index-first}"); }
+    set_value("palette-help","↑ ↓  Navigate       Enter  Choose       Esc  Close");
+    class("palette-help","error",false);
+}
+
+fn open_palette(mut Studio s, text scope="") -> Studio {
+    if reviewing(s) || is_some(s.book.draft) { return s; }
+    s=stop_mentions(s);
+    s.server=dismiss_suggestions(s.server);
+    let origin=focused();
+    let h=height("window");
+    let items=palette_items(s,scope);
+    let available=if h<546 { 6 } else if h<680 { 8 } else { 11 };
+    let count=list_len(items);
+    let rows=if scope!="" && count>0 && count<available { count } else { available };
+    let p=Palette(items,[],0,rows,"","All",origin,scope);
+    let caption=if scope=="term-list" { "Terminals" } else if scope=="term-actions" { "Terminal actions" } else { "Commands" };
+    sheet("palette-sheet",caption,if scope=="" { 748 } else { 628 },(if scope=="" { 205 } else { 172 })+rows*38,"palette-close");
+    column("palette-sheet","palette-panel",0,"studio");
+    column("palette-panel","palette-head",8,"request-header");
+    row("palette-head","palette-top",6);
+    glyph("palette-top","palette-symbol","system-run","accent");
+    label("palette-top","palette-title",caption,"title");
+    label("palette-top","palette-activity","","caption",true);
+    if scope!="" {
+        button("palette-top","palette-all","Commands","compact quiet","system-run","Show all commands   Ctrl+Shift+P");
+    }
+    button("palette-top","palette-files",if s.editor.project.target=="" { "Open project" } else { "Quick Open" },
+        "compact quiet","folder-open","Switch to files   Ctrl+P");
+    button("palette-top","palette-refresh","","icon quiet keep","view-refresh","Refresh available commands   Ctrl+R");
+    button("palette-top","palette-close","","icon quiet keep","window-close","Close   Esc");
+    let prompt_text=if scope=="term-list" { "Find a terminal by name, number or folder" }
+        else if scope=="term-actions" { "Actions for "+s.shells.tabs[s.shells.active].title }
+        else { "Find an action, shortcut, chat or terminal" };
+    widget("palette-head","palette-query","search",prompt_text,"finder-entry",false);
+    widget("palette-panel","palette-strip","strip","","palette-strip",false);
+    row("palette-strip","palette-groups",1);
+    let mut keys=[("<Control>r","palette-refresh"),("<Control>p","palette-files"),
+        ("<Control>Return","palette-choose"),("<Control>KP_Enter","palette-choose")];
+    for i,group in palette_groups() {
+        let id=f"palette-page:{i}";
+        button("palette-groups",id,group.0,"compact section keep","",group.0+f"   Ctrl+{i+1}");
+        if scope=="" { push(keys,("<Control>"+int_text(i+1),id)); }
+    }
+    show("palette-strip",scope=="");
+    push(keys,("<Control><Shift>p",if scope=="" { "palette-close" } else { "palette-all" }));
+    widget("palette-panel","palette-scroll","scroll","","",true);
+    column("palette-scroll","palette-list",1,"palette-list");
+    widget("palette-list","palette-empty","paragraph","Try a shorter search or choose All.","muted inset",false);
+    for i in 0..rows {
+        let key=f"palette-row:{i}";
+        action_row("palette-list",key,"keep palette-row context-row","",false,9);
+        glyph(key+"#line",key+"#icon","go-next","muted");
+        label(key+"#line",key+"#title","","file-name",true);
+        label(key+"#line",key+"#group","","caption");
+        label(key+"#line",key+"#hint","","caption centered");
+    }
+    row("palette-panel","palette-foot",5,"request-actions");
+    label("palette-foot","palette-help","","caption",true);
+    label("palette-foot","palette-count","","caption");
+    for (command,face,hint) in [("prior","go-previous","Page Up"),("up","go-up","Up"),
+        ("down","go-down","Down"),("next","go-next","Page Down")] {
+        button("palette-foot","palette-"+command,"","icon small-icon quiet keep",face,hint);
+    }
+    button("palette-foot","palette-choose","Choose","compact primary keep","","Use the selected action   Ctrl+Enter");
+    sheet_keys("palette-sheet",keys);
+    let panel=palette_filter(p,s.launcher.recent);
+    palette_draw(panel,s.launcher.recent);
+    palette_activity(s);
+    s.launcher.panel=some(box(panel));
+    focus("palette-query");
+    present_sheet("palette-sheet");
+    s
+}
+
+fn close_palette(mut Studio s) -> Studio {
+    if let some(slot)=s.launcher.panel {
+        let origin=unbox(slot).origin;
+        remove_widget("palette-sheet");
+        s.launcher.panel=none();
+        if origin!="" && visible(origin) && focused()!=origin { focus(origin); }
+    }
+    s
+}
+
+fn palette_action(mut Studio s, text action) -> (Studio,text) {
+    let some(slot)=s.launcher.panel else { return (s,""); };
+    let mut p=unbox(slot);
+    if action=="palette-close" { return (close_palette(s),""); }
+    if action=="palette-all" { return (close_palette(s),"commands"); }
+    if action=="palette-files" {
+        return (close_palette(s),if s.editor.project.target=="" { "open" } else { "switch-file" });
+    }
+    let filter=p.query!=value("palette-query");
+    if action=="palette-refresh" { p.items=palette_items(s,p.scope); }
+    if let some(raw)=text.strip_prefix(action,"palette-page:") {
+        let ok(i)=parse_int(raw) else { return (s,""); };
+        let groups=palette_groups();
+        if i>=list_len(groups) { return (s,""); }
+        p.group=groups[i].0;
+        focus("palette-query");
+    }
+    if filter || action=="palette-refresh" || text.starts_with(action,"palette-page:") {
+        p=palette_filter(p,s.launcher.recent);
+    }
+    let count=list_len(p.matches);
+    let mut choose=action=="palette-query" || action=="palette-choose" && !filter;
+    if count>0 {
+        if action=="palette-up" { p.index=(p.index+count-1)%count; }
+        if action=="palette-down" { p.index=(p.index+1)%count; }
+        if action=="palette-prior" { p.index=if p.index<p.rows { 0 } else { p.index-p.rows }; }
+        if action=="palette-next" { p.index=if p.index+p.rows<count { p.index+p.rows } else { count-1 }; }
+        if let some(raw)=text.strip_prefix(action,"palette-row:") {
+            let ok(i)=parse_int(raw) else { return (s,""); };
+            let index=p.index/p.rows*p.rows+i;
+            // Do not retarget a just-clicked row after an entry change.
+            if !filter && i<p.rows && index<count { p.index=index; choose=true; }
+        }
+        if choose {
+            let item=p.items[p.matches[p.index]];
+            let fresh=palette_items(s,p.scope);
+            for current in fresh {
+                if current.action==item.action && current.guard==item.guard && current.title==item.title {
+                    s.launcher.recent=palette_recent(s.launcher.recent,item.action);
+                    return (close_palette(s),item.action);
+                }
+            }
+            p.items=fresh;
+            p=palette_filter(p,s.launcher.recent);
+            palette_draw(p,s.launcher.recent);
+            set_value("palette-help","That action changed. Choose again.");
+            class("palette-help","error",true);
+            s.launcher.panel=some(box(p));
+            return (s,"");
+        }
+    }
+    palette_draw(p,s.launcher.recent);
+    s.launcher.panel=some(box(p));
+    (s,"")
+}

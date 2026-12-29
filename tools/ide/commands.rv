@@ -1,12 +1,27 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Every entry invokes the same handler as its toolbar or keyboard action.
 // No command interprets a search string as a shell command.
-fn choose_command(Studio s) -> option<text> {
+fn studio_actions(Studio s) -> list<(text,text,text)> {
     let w = s.editor;
     let mut commands = [("open","Open project","Ctrl+O"),("open-file","Open file","RustV or web asset"),
+        ("home","Project home and recent projects","Alt+Home"),
         ("new","New project","Ctrl+Shift+N"),("help","Keyboard shortcuts","F1"),
-        ("preferences","View settings","Ctrl+comma"),
+        ("preferences","Studio settings","Ctrl+comma"),
+        ("prefs:workspace","Settings   ·   Workspace","Spacing, panels and recent files"),
+        ("prefs:editor","Settings   ·   Editor","Text size, spacing and typing"),
+        ("prefs:preview","Settings   ·   Run & review","Preview width and screenshots"),
+        ("prefs:terminal","Settings   ·   Terminal","Shell, size and scrollback"),
+        ("prefs:assistant","Settings   ·   Assistant","Provider and default context"),
+        ("prefs:approvals","Settings   ·   Approvals","Chat permissions and queues"),
+        ("prefs:keys","Settings   ·   Shortcuts","Search bindings by command or key"),
+        ("pane-next","Focus next visible pane","Ctrl+F6"),
+        ("pane-prev","Focus previous visible pane","Ctrl+Shift+F6"),
         ("toggle-explorer","Toggle explorer","Ctrl+backslash"),("dock-toggle","Toggle side panel","Ctrl+J")];
+    for field in setting_fields(s.view.saved) {
+        let title="Settings   ·   "+field.name+"   ·   "+setting_title(field.page);
+        let hint=field.group+"   ·   "+setting_text(field);
+        push(commands,("prefs:field:"+field.key,title,hint));
+    }
     if w.project.target!="" {
         if let some(record)=s.last_edit {
             let edit=unbox(record);
@@ -20,6 +35,7 @@ fn choose_command(Studio s) -> option<text> {
             ("review-tab","Review   ·   Show run history","Review notes and screenshots"),
             ("archive-search","Review   ·   Search notes across runs","Ctrl+Shift+R"),
             ("switch-file","Go to file","Ctrl+P"),
+            ("focus-files","Explorer   ·   Filter files","Ctrl+E"),
             ("list-tabs","Search open tabs","Ctrl+Alt+O"),
             ("project-search","Search in project","Ctrl+Shift+F"),
             ("project-replace","Replace in project","Ctrl+Shift+H"),
@@ -30,40 +46,129 @@ fn choose_command(Studio s) -> option<text> {
             ("save-all","Save all","Ctrl+Shift+S"),("run","Run project","F5"),
             ("edit-args","Edit program arguments","Ctrl+Alt+R"),
             ("edit-mode","Show code","Ctrl+1"),("run-mode","Show preview","Ctrl+2"),
-            ("issues-tab","Show problems","RustV diagnostics"),("logs-tab","Show output","Build logs"),
+            ("size-drawer","Expand or restore bottom panel","Ctrl+Shift+J"),
+            ("issues-tab","Show problems","RustV diagnostics"),
+            ("problem-filter","Filter problems","Find diagnostic messages, codes and files"),("logs-tab","Show output","Build logs   Ctrl+Shift+U"),
+            ("terminal-tab","Terminal   ·   Open shell","Ctrl+grave"),("term-new","Terminal   ·   New tab","Ctrl+Shift+grave"),
             ("restart-server","Restart language server","RustV tools")] { push(commands,item); }
+        if list_len(s.server.diagnostics)>0 {
+            push(commands,("problem-next","Next problem","F7"));
+            push(commands,("problem-previous","Previous problem","Shift+F7"));
+        }
+        push(commands,("focus-mode",if is_some(w.layout.focus) { "Restore panels from focus mode" } else { "Focus on work area" },"F11"));
+        push(commands,("reset-panels","Reset panel sizes","Default widths, height and split layout"));
+        if w.file!="" {
+            push(commands,("split-auto","Split   ·   Automatic layout","Fit the available space"));
+            push(commands,("split-wide","Split   ·   Side by side","Code beside preview"));
+            push(commands,("split-stack","Split   ·   Top and bottom","Code above preview"));
+            if w.page=="split" {
+                push(commands,("turn-split","Split   ·   Rotate panes","Switch direction"));
+                push(commands,("split-even","Split   ·   Equal sizes","Balance the two panes"));
+            }
+        }
+        if w.file!="" { push(commands,("reveal-current","Explorer   ·   Reveal current file","Ctrl+Shift+E")); }
+        if w.nav.tree.folder!="" { push(commands,("tree-root","Explorer   ·   Return to project root",w.project.title)); }
+        if last_closed(w)!="" { push(commands,("reopen-tab","Reopen closed tab","Ctrl+Alt+W   ·   "+last_closed(w))); }
+        if w.file!="" && shows_code(w) {
+            let pinned=set_contains(w.nav.pinned,w.file);
+            push(commands,("pin-tab",if pinned { "Unpin tab" } else { "Pin tab" },w.file));
+            push(commands,("close-file","Close tab","Ctrl+W"));
+            if list_len(w.docs)>1 {
+                push(commands,("move-tab-left","Move tab left","Ctrl+Shift+Page Up"));
+                push(commands,("move-tab-right","Move tab right","Ctrl+Shift+Page Down"));
+                push(commands,("close-saved:"+w.file,"Close other saved tabs","Keep pinned and unsaved tabs"));
+                push(commands,("close-right:"+w.file,"Close saved tabs to the right","Keep pinned and unsaved tabs"));
+            }
+        }
+        if w.file!="" { push(commands,("term-current","Terminal   ·   Open in current file’s folder",parent_folder(w.file))); }
+        if list_len(s.shells.tabs)>0 {
+            push(commands,("term-split","Terminal   ·   Split or focus other pane","Ctrl+Shift+backslash"));
+            if w.drawer=="terminal" {
+                push(commands,("term-actions","Terminal   ·   Manage current session",s.shells.tabs[s.shells.active].title));
+            }
+            for tab in s.shells.tabs {
+                let detail=if tab.stage=="starting" { "Starting…" } else if shell_live(tab) { "Running" } else if tab.unread { "●   "+tab.detail } else { tab.detail };
+                push(commands,(f"term-tab:{tab.id}","Terminal   ·   "+tab.title,f"#{tab.id}   ·   "+detail+if tab.folder=="" { "" } else { "   ·   "+tab.folder }));
+            }
+        }
         if list_len(s.chat.question)>0 { push(commands,("chat-links","Assistant   ·   Referenced files","Ctrl+Shift+L")); }
         if value("logs")!="" { push(commands,("output-links","Output   ·   Referenced files","Ctrl+Shift+L")); }
         if s.command==0 {
             for item in [("check","Check project","Ctrl+Shift+B"),("test","Test project","Ctrl+Shift+T"),
                 ("build","Build project","Ctrl+B")] { push(commands,item); }
         }
-        if s.command!=0 || running(s.runner) {
+        if s.command!=0 && running(s.runner) {
+            push(commands,("stop-preview","Stop preview only",s.runner.mode));
+            push(commands,("stop-command","Stop rustv "+s.operation+" only","Keep Preview running"));
+            push(commands,("stop","Stop both project tasks","Shift+F5"));
+        } else if s.command!=0 || running(s.runner) {
             push(commands,("stop","Stop project","Shift+F5"));
         }
         if list_contains(w.project.files,FORM_FILE) {
             push(commands,("design-mode","Design form","Visual layout   ·   Ctrl+4"));
+            if w.page=="design" {
+                push(commands,("canvas-find","Form outline","Find fields, pages or rules   ·   Ctrl+F"));
+                push(commands,("canvas-more","Add form control","Search the toolbox"));
+            }
             push(commands,("try-form","Try form","Check the layout without submitting   ·   F6"));
             if list_contains(w.project.files,"designer/main.rv") {
                 push(commands,("form-designer","Run project designer","rustv run designer"));
             }
         }
-        if s.runner.address!="" { push(commands,("viewport","Web preview width","Ctrl+Shift+M")); }
+        if s.runner.address!="" {
+            push(commands,("viewport","Web preview   ·   Change viewport size","Ctrl+Shift+M"));
+            push(commands,("device-fit","Web preview   ·   Fit preview","Use the available width and height"));
+            push(commands,("device-rotate","Web preview   ·   Rotate viewport","Swap width and height"));
+            push(commands,("web-copy","Web preview   ·   Copy URL","Full current address"));
+            push(commands,("web-home","Web preview   ·   Return to launch page","Open the original address"));
+            push(commands,("web-find","Web preview   ·   Find on page","Ctrl+F in Preview"));
+            push(commands,("web-jump","Web preview   ·   Go to route","Ctrl+L in Preview"));
+            push(commands,("web-back","Web preview   ·   Back","Alt+Left in Preview"));
+            push(commands,("web-forward","Web preview   ·   Forward","Alt+Right in Preview"));
+            push(commands,("reload","Web preview   ·   Reload","Ctrl+R in Preview"));
+            push(commands,("web-refresh","Web preview   ·   Reload without cache","Ctrl+F5"));
+        }
         if s.runner.ready && shows_preview(w) {
             push(commands,("take-note","Review   ·   Capture a note","F8"));
         }
         if s.server.ready { push(commands,("project-symbol","Go to symbol in project","Ctrl+T")); }
         push(commands,("add-context","Assistant   ·   Add context","Ctrl+Shift+A"));
-        if w.file!="" { push(commands,("quick-source","Assistant   ·   Attach selection or file","Ctrl+L")); }
-        if is_some(s.book.selected) {
-            push(commands,("ask-review","Assistant   ·   Ask about review notes","Prepare a request"));
+        if w.file!="" {
+            push(commands,("quick-source","Assistant   ·   Attach selection or file","Ctrl+L"));
+            push(commands,("chat-source","Assistant   ·   Attach to chats…","Choose drafts for this selection or file"));
+        }
+        if let some(review)=s.book.selected {
+            if list_len(review.notes)>0 {
+                push(commands,("note-find","Review   ·   Find in this run","Search notes and screenshots"));
+                let size=if s.book.large_images { "Show compact notes" } else { "Show larger screenshots" };
+                push(commands,("review-size","Review   ·   "+size,"Change review layout"));
+                push(commands,("photo-next","Review   ·   Next screenshot","F9"));
+                push(commands,("photo-prev","Review   ·   Previous screenshot","Shift+F9"));
+                if list_len(s.book.scope.picked)>0 {
+                    push(commands,("run-attach","Review   ·   Attach selected notes to chats…","Review destinations"));
+                }
+            }
+            push(commands,("ask-review","Assistant   ·   Ask about all open notes",f"Run #{review.run.id}"));
         }
         push(commands,("timeline-toggle","Assistant   ·   Activity timeline","Ctrl+Shift+Y"));
         if is_some(s.chat.sent) { push(commands,("sent-context","Assistant   ·   Inspect last sent request","Ctrl+Alt+P")); }
         if list_len(shown_blocks(1))>0 { push(commands,("block-open","Assistant   ·   Code from chat","Ctrl+Alt+C")); }
+        if list_len(s.chats.saved)>0 {
+            push(commands,("threads-compare","Assistant   ·   Compare two chats","Ctrl+Alt+B"));
+            push(commands,("threads-previous","Assistant   ·   Previous chat","Ctrl+Alt+Page Up"));
+            push(commands,("threads-next","Assistant   ·   Next chat","Ctrl+Alt+Page Down"));
+            for other in s.chats.saved {
+                let task=if other.chat.job!=0 { "Running" } else if other.unread { "Unread" } else if unsent_chat(other) { "Draft" } else { "Chat" };
+                push(commands,(f"threads-switch:{other.id}","Assistant   ·   "+thread_title(other),other.chat.provider+"   ·   "+task));
+            }
+        }
+        if is_some(next_unread(s)) {
+            push(commands,("threads-unread","Assistant   ·   Next unread chat","Ctrl+Alt+U"));
+        }
+        push(commands,("threads-open","Assistant   ·   Manage chats and agents","Ctrl+Alt+H"));
+        push(commands,("threads-drafts","Assistant   ·   Unsent drafts","Messages and attachments"));
+        push(commands,("new-chat","Assistant   ·   New chat","Ctrl+Alt+N"));
         if s.chat.job==0 {
-            push(commands,("threads-open","Assistant   ·   Project chats","Ctrl+Alt+H"));
-            push(commands,("new-chat","Assistant   ·   New chat","Ctrl+Alt+N"));
             if value("provider")!="Custom" {
                 push(commands,("effort","Assistant   ·   Response effort",value("provider")));
             }
@@ -91,19 +196,23 @@ fn choose_command(Studio s) -> option<text> {
                 ("replace-open","Find and replace","Ctrl+H"),
                 ("duplicate","Duplicate lines","Ctrl+Shift+D"),
                 ("move-up","Move lines up","Alt+Up"),("move-down","Move lines down","Alt+Down"),
-                ("line","Go to line","Ctrl+G"),("save-copy","Save a copy","New file in this project"),("reload-file","Reload file from disk","Ctrl+R")] {
+                ("line","Go to line, column or range","Ctrl+G"),("save-copy","Save a copy","Ctrl+Alt+S"),("reload-file","Reload file from disk","Ctrl+R")] {
                 push(commands,item);
+            }
+            let scope=if is_some(w.find.region) { "Find in whole tab" } else { "Find in selection" };
+            push(commands,("find-scope",scope,"Ctrl+Alt+F"));
+            if w.find.active && w.find.replace && w.find.query.term!="" {
+                push(commands,("replace-preview","Review replacements in editor","Ctrl+Enter in Replace"));
             }
             if is_some(comment_tokens(language(w.file))) { push(commands,("comment","Toggle line comment","Ctrl+/")); }
             if language(w.file)=="rustv" && s.server.ready {
                 for item in [("rename","Rename symbol","F2"),("quick-fix","Quick fix","Ctrl+."),
                     ("outline","Outline","Ctrl+Shift+O"),("format","Format file","Ctrl+Shift+I"),
-                    ("definition","Go to definition","F12"),("references","Find references","Shift+F12"),
+                    ("definition","Go to definition","F12"),("peek","Peek definition","Alt+F12"),("references","Find references","Shift+F12"),
                     ("hover","Inspect symbol","Ctrl+K"),("complete","Complete word","Ctrl+Space"),
                     ("signature","Signature help","Ctrl+Shift+Space")] { push(commands,item); }
             }
         }
     }
-    let index = pick("Commands",[for item in commands { (item.1,item.2) }])?;
-    some(commands[index].0)
+    commands
 }

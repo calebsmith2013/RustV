@@ -1,0 +1,242 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Quick Open keeps the original tab and caret in place while the user
+// browses. File reads and address calculation run off the GTK thread.
+use std json;
+use std task;
+use std text;
+use std time;
+
+struct BrowsePick(Reference item, text file);
+struct BrowserList(text group, text origin, text word, int rows, list<Destination> items,
+    list<(text,text)> titles, text filter, BrowseQuery query, list<int> matches, int index, int request,
+    int due, option<task.Group<result<SourcePreview>>> job, option<box<SourcePreview>> preview,
+    list<BrowsePick> picks, text problem, text pending, (int,int,int) selection);
+
+fn file_group(text group) -> bool { group=="files" || group=="tabs" }
+
+fn browse_files(Workspace w, bool tabs) -> list<Destination> {
+    let mut items=list<Destination>();
+    let mut seen=set<text>();
+    for doc in w.docs {
+        let name=doc.name;
+        let here=if w.file==name { "Active" } else { "Open" };
+        let state=here+if set_contains(w.nav.pinned,name) { "   ·   Pinned" } else { "" }
+            +if modified("doc:"+name) { "   ·   ●  Unsaved" } else { "" };
+        let detail=if name==basename(name) { state } else { state+"   ·   "+name };
+        push(items,Destination(basename(name),detail,name,"",none()));
+        set_insert(seen,name);
+    }
+    if !tabs {
+        for name in w.project.files {
+            if set_contains(seen,name) { continue; }
+            push(items,Destination(basename(name),name,name,"",none()));
+        }
+    }
+    items
+}
+
+fn stop_browsing(mut BrowserList b) -> BrowserList {
+    if let some(job)=b.job { task.cancel_group(job); }
+    b.job=none();
+    b.preview=none();
+    b.due=0;
+    b.pending="";
+    b.selection=(0,0,0);
+    b
+}
+
+fn close_quick(mut Studio s) -> Studio {
+    if let some(slot)=s.quick {
+        let b=stop_browsing(unbox(slot));
+        if b.request!=0 && s.server.query.id==b.request { s.server.query=no_query(); }
+        s.quick=none();
+        remove_widget("go-sheet");
+        if shows_code(s.editor) && s.editor.file!="" { focus("doc:"+s.editor.file); }
+    }
+    s
+}
+
+fn go_select(mut BrowserList b, int index, int delay) -> BrowserList {
+    b=stop_browsing(b);
+    b.index=index;
+    if index<list_len(b.matches) { b.due=time.monotonic_ms()+delay; }
+    go_rows(b);
+    go_unavailable(b);
+    b
+}
+
+fn go_filter(mut BrowserList b) -> BrowserList {
+    b.filter=value("go-query");
+    let files=file_group(b.group);
+    if list_len(b.items)>0 { b.problem=""; }
+    match browse_query(b.filter,files) {
+        err(why) { b.problem=why; b.matches=[]; }
+        ok(query) {
+            b.query=query;
+            b.matches=rank_items(b.titles,query.term);
+            if query.line!=0 && query.term=="" {
+                b.matches=[for i in b.matches if b.items[i].file==b.origin { i }];
+                if list_len(b.matches)==0 { b.problem="Specify a file name before the line number."; }
+            }
+        }
+    }
+    go_select(b,0,62)
+}
+
+fn go_load(mut BrowserList b, list<Destination> items) -> BrowserList {
+    b.items=items;
+    b.titles=[for item in items { (item.title,item.detail) }];
+    go_filter(b)
+}
+
+fn go_choose(mut Studio s, mut BrowserList b, text group, bool refresh=false) -> Studio {
+    if b.request!=0 && s.server.query.id==b.request { s.server.query=no_query(); }
+    if !refresh && group!=b.group { set_value("go-query",""); }
+    b.request=0;
+    b.problem="";
+    b.group=group;
+    let mut items=list<Destination>();
+    if file_group(group) {
+        items=browse_files(s.editor,group=="tabs");
+    } else if group=="picked" {
+        for pick in b.picks {
+            let detail=if pick.item.kind=="file" { "Live file" } else { brief(pick.item.body) };
+            push(items,Destination(pick.item.name,detail,pick.file,"",none()));
+        }
+    } else {
+        let outcome=if group=="project-symbol" { request_symbols(s,false) } else { language_action(s,group) };
+        match outcome {
+            ok(next) {
+                s=next;
+                b.request=s.server.query.id;
+                let ask=s.server.query;
+                if b.request==0 { b.problem="No compiler request. Refresh to try again."; }
+                if (group=="peek" || group=="references") && list_len(ask.snapshot)==1 {
+                    let source=ask.snapshot[0];
+                    b.word="";
+                    if let ok(word)=current_word(source,ask.offset) {
+                        b.word=text.take_chars(text.drop_chars(source,word.start),word.end-word.start);
+                    }
+                }
+            }
+            err(why) { b.problem=why; }
+        }
+    }
+    s.quick=some(box(go_load(b,items)));
+    focus("go-query");
+    s
+}
+
+fn start_quick(Studio s, text action) -> Studio {
+    if reviewing(s) || is_some(s.book.draft) || s.editor.project.target=="" { return s; }
+    let w=s.editor;
+    let group=if action=="switch-file" || action=="focus-find" { "files" } else if action=="list-tabs" { "tabs" } else { action };
+    let h=height("window");
+    let rows=if h<580 { 4 } else if h<690 { 6 } else if h<754 { 7 } else { 9 };
+    let b=BrowserList("",w.file,"",rows,[],[],"",BrowseQuery("",0,0,0),[],0,0,0,none(),none(),[],"","",(0,0,0));
+    quick_controls(w,rows);
+    let next=go_choose(s,b,group);
+    present_sheet("go-sheet");
+    next
+}
+
+fn quick_reply(mut Studio s, Inquiry request, json.Value packet) -> Studio {
+    let some(slot)=s.quick else { return s; };
+    let mut b=unbox(slot);
+    if request.id!=b.request { return s; }
+    b.request=0;
+    let held=b.pending;
+    let mut items=list<Destination>();
+    if let some(why)=jtext(packet,"/error/message") { b.problem=why; }
+    else if let some(data)=json.get(packet,"result") {
+        let p=s.editor.project;
+        let design=s.server.design;
+        let parsed=if b.group=="project-symbol" { browse_symbols(p,design,data) }
+            else { browse_locations(p,design,b.origin,b.group,b.word,data) };
+        match parsed {
+            ok(results) { items=results; }
+            err(why) { b.problem=why; }
+        }
+    }
+    if list_len(items)==0 && b.problem=="" { b.problem="No matching symbols in this project."; }
+    let same=b.filter==value("go-query");
+    b=go_load(b,items);
+    if same && b.due!=0 { b.pending=held; }
+    s.quick=some(box(b));
+    s
+}
+
+fn load_source_spot(Workspace w, mut BrowserList b) -> BrowserList {
+    let i=b.matches[b.index];
+    let item=b.items[i];
+    let id="doc:"+item.file;
+    let mut buffer=none::<text>();
+    let mut line=0;
+    if b.group=="picked" && b.picks[i].item.kind!="file" {
+        buffer=some(b.picks[i].item.body);
+    } else if is_some(document_index(w,item.file)) {
+        buffer=some(value(id));
+        let (row,_,_)=cursor(id);
+        line=row+1;
+    }
+    let job: task.Group<result<SourcePreview>>=task.group();
+    task.submit(job,(w.project.root,item,b.query,buffer,line),|v| read_preview(v.0,v.1,v.2,v.3,v.4));
+    b.due=0;
+    b.job=some(job);
+    b
+}
+
+fn go_failed(BrowserList b, text why) {
+    show("go-busy",false);
+    set_value("go-position","Preview unavailable");
+    go_info(why,true);
+    enable("go-open",false);
+    enable("go-check",false);
+    enable("go-attach",list_len(b.picks)>0);
+}
+
+fn quick_events(mut Studio s, int now) -> Studio {
+    let some(slot)=s.quick else { return s; };
+    let mut b=unbox(slot);
+    if b.request!=0 && b.request!=s.server.query.id {
+        b.request=0;
+        b.problem="Compiler request interrupted. Refresh to try again.";
+        s.quick=some(box(go_load(b,[])));
+        return s;
+    }
+    if b.due!=0 && now>=b.due {
+        s.quick=some(box(load_source_spot(s.editor,b)));
+        return s;
+    }
+    let some(job)=b.job else { return s; };
+    let event=task.next_timeout(job,0);
+    if let ok(reply)=event { if is_none(reply) { return s; } }
+    b.job=none();
+    let held=b.pending;
+    b.pending="";
+    if b.filter!=value("go-query") { s.quick=some(box(go_filter(b))); return s; }
+    let mut problem="Preview interrupted. Try again.";
+    match event {
+        err(why) { problem=why; }
+        ok(state) {
+            if let some(done)=state {
+                if let some(outcome)=done {
+                    match outcome {
+                        ok(preview) {
+                            b.preview=some(box(preview));
+                            go_present(s.editor,b,preview);
+                            s.quick=some(box(b));
+                            if held!="" { return quick_action(s,held); }
+                            return s;
+                        }
+                        err(why) { problem=why; }
+                    }
+                }
+            }
+        }
+    }
+    b.problem=problem;
+    go_failed(b,problem);
+    s.quick=some(box(b));
+    s
+}

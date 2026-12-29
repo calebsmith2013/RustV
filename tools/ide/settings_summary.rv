@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The summary includes both preference changes and the few actions which
+// affect existing chats. Nothing happens until Apply succeeds.
+use std text;
+
+fn summary_item(text parent, text key, text title, text before, text after) {
+    let id="settings-delta:"+key;
+    row(parent,id,8,"settings-row settings-delta");
+    let link="settings-go:"+key;
+    action_row(id,link,"quiet settings-jump","Go to "+title,true,8);
+    column(link+"#line",id+"-group",4,"",true);
+    label(id+"-group",id+"-title",title,"panel-title",true);
+    tip(id+"-title",title);
+    let detail=if before=="" { after } else { before+"   →   "+after };
+    label(id+"-group",id+"-detail",detail,"caption",true);
+    tip(id+"-detail",detail);
+    glyph(link+"#line",id+"-jump","go-next","muted");
+    button(id,"settings-undo:"+key,"Undo","quiet compact","edit-undo","Revert just this change");
+}
+
+fn settings_summary(Settings panel) {
+    remove_widget("settings-deltas");
+    column("settings-summary-panel","settings-deltas",16,"settings-fields");
+    for (page,title,_) in setting_pages() {
+        if settings_count(panel,page)==0 { continue; }
+        let card="settings-deltas:"+page;
+        setting_group("settings-deltas",card,title);
+        for field in panel.fields {
+            if field.page!=page || field.current==field.initial { continue; }
+            let mut old=field;
+            old.current=field.initial;
+            let extra=if field.key=="remember" && field.current=="0" { "   ·   Clear list" } else { "" };
+            summary_item(card,field.key,field.name,setting_text(old),setting_text(field)+extra);
+        }
+        if page=="workspace" && setting_value(panel,"remember")=="1" {
+            for i,location in panel.recent {
+                if list_contains(panel.removed,location) {
+                    summary_item(card,"path-"+int_text(i),"Remove from recent projects","",start_location(location));
+                }
+            }
+        }
+        if page=="approvals" {
+            if panel.revoke { summary_item(card,"revoke","Reset all chats","Remembered approvals","Preview first"); }
+            if panel.cancel_queue { summary_item(card,"unqueue","Remove queued follow-ups","","Keep drafts in each chat"); }
+            for change in selected_access(panel) {
+                let detail=if change.parent==0 { "Reset to Preview first" } else { "Remove follow-up from queue and keep the draft" };
+                summary_item(card,access_key(change),change.title,"",detail);
+            }
+        }
+    }
+}
+
+fn undo_setting(mut Settings panel, text key) -> Settings {
+    if key=="revoke" { panel.revoke=false; }
+    else if key=="unqueue" { panel.cancel_queue=false; }
+    else if text.starts_with(key,"reset-chat:") || text.starts_with(key,"clear-chat:") {
+        panel.access=[for change in panel.access if access_key(change)!=key { change }];
+    } else if let some(raw)=text.strip_prefix(key,"path-") {
+        if let ok(i)=parse_int(raw) {
+            if i<list_len(panel.recent) { panel.removed=[for path_name in panel.removed if path_name!=panel.recent[i] { path_name }]; }
+        }
+    } else {
+        for i,field in panel.fields {
+            if field.key==key { panel.fields[i].current=field.initial; break; }
+        }
+    }
+    if settings_count(panel)==0 { panel.summary=false; }
+    if panel.spot==key { panel.spot=""; }
+    panel
+}
+
+fn has_approval(Conversation chat) -> bool {
+    list_len(chat.grant)>0 || chat.approval!="Preview first" || chat.exact
+}
+
+fn queue_parent(Conversation chat) -> int {
+    if let some(slot)=chat.queued { return unbox(slot).parent; }
+    0
+}
+
+fn clear_queued(Settings panel, int id, Conversation chat) -> bool {
+    let parent=queue_parent(chat);
+    parent>0 && access_pending(panel,id,parent)
+}
+
+fn edit_access(Studio s, Settings panel, text action) -> Settings {
+    for item in project_threads(s) {
+        let title=short_name(thread_title(item),72)+"   ·   "+item.chat.provider;
+        if action==f"settings-reset-chat:{item.id}" && has_approval(item.chat) {
+            return toggle_access(panel,AccessEdit(item.id,0,title));
+        }
+        if action==f"settings-clear-chat:{item.id}" && is_some(item.chat.queued) {
+            return toggle_access(panel,AccessEdit(item.id,queue_parent(item.chat),title));
+        }
+    }
+    panel
+}
+
+// The chat list cannot be reordered from a modal settings sheet. Leave
+// the controls mounted while jobs finish to preserve keyboard focus.
+fn permissions_row(SavedChat item, Settings panel) {
+    let key=f"settings-chat:{item.id}";
+    let revoke=f"settings-reset-chat:{item.id}";
+    let cancel=f"settings-clear-chat:{item.id}";
+    let chat=item.chat;
+    let queued=is_some(chat.queued);
+    let approval=has_approval(chat);
+    if !visible(key+"#body") {
+        column("settings-live",key,3,"settings-row ruled");
+        row(key,key+"#body",6);
+        column(key+"#body",key+"#text",4,"",true);
+        label(key+"#text",key+"#title","","settings-label",true);
+        label(key+"#text",key+"#detail","","caption",true);
+        button(key+"#body",revoke,"Reset","compact outline","","Reset this chat to Preview first on Apply");
+        button(key+"#body",cancel,"Unqueue","compact outline","","Remove this follow-up from the queue on Apply. Keep its draft.");
+    }
+    let name=if item.id==0 { "Current   ·   "+thread_title(item) } else { thread_title(item) };
+    let mut parts=[chat.provider,chat.mode,chat.approval];
+    if list_len(chat.grant)>0 { push(parts,if chat.exact { "Exact files" } else { "Matching context" }); }
+    else if chat.approval!="Preview first" { push(parts,"Needs approval"); }
+    if queued { push(parts,"Follow-up queued"); }
+    let info=text_join(parts,"   ·   ");
+    let reset=approval && access_pending(panel,item.id,0);
+    let held=clear_queued(panel,item.id,chat);
+    set_value(key+"#title",name);
+    set_value(key+"#detail",info);
+    tip(key+"#title",name+"\n"+info);
+    let scope=if chat.exact && list_len(chat.grant)>0 { "\nA changed live file requires another approval." }
+        else if list_len(chat.grant)>0 { "\nA remembered scope can include later versions of live files." } else { "" };
+    tip(key+"#detail",info+scope+"\nRequests already running keep their permissions.");
+    class(key,"changed",reset || held);
+    class(key+"#detail","warm-text",queued);
+    show(revoke,approval);
+    show(cancel,queued);
+    enable(revoke,!panel.revoke);
+    enable(cancel,!panel.cancel_queue);
+    set_value(revoke,if reset && !panel.revoke { "Undo reset" } else { "Reset" });
+    set_value(cancel,if held && !panel.cancel_queue { "Undo unqueue" } else { "Unqueue" });
+}
+
+fn settings_permissions_info(Studio s, Settings panel, bool restore=true) {
+    let mut approvals=0;
+    let mut queued=0;
+    for item in project_threads(s) {
+        if has_approval(item.chat) { approvals+=1; }
+        if is_some(item.chat.queued) { queued+=1; }
+        if s.editor.project.target!="" { permissions_row(item,panel); }
+    }
+    set_value("settings-scope-count",f"Automatic approvals   {approvals}       Queued follow-ups   {queued}");
+    if restore {
+        restore_value("settings-revoke",checked_value(panel.revoke));
+        restore_value("settings-unqueue",checked_value(panel.cancel_queue));
+    }
+    enable("settings-revoke",approvals>0 || panel.revoke);
+    enable("settings-unqueue",queued>0 || panel.cancel_queue);
+}
+
+// An approved one-shot queue can finish while the user reads Settings.
+// Remove a stale action instead of carrying it over to another request.
+fn refresh_access(mut Studio s) -> Studio {
+    let some(slot)=s.settings else { return s; };
+    let mut panel=unbox(slot);
+    let mut live=list<AccessEdit>();
+    let chats=project_threads(s);
+    let mut queued=false;
+    for item in chats {
+        if is_some(item.chat.queued) { queued=true; }
+        for edit in panel.access {
+            if edit.id!=item.id { continue; }
+            if edit.parent==0 && has_approval(item.chat) || edit.parent>0 && edit.parent==queue_parent(item.chat) {
+                push(live,edit);
+            }
+        }
+    }
+    let expired=list_len(live)!=list_len(panel.access) || panel.cancel_queue && !queued;
+    if expired {
+        panel.access=live;
+        if !queued { panel.cancel_queue=false; }
+        if settings_count(panel)==0 { panel.summary=false; panel.discard=false; }
+        s.settings=some(box(panel));
+        settings_navigation(s,panel);
+        set_value("settings-error","Chat status changed. A pending action no longer applies. Check the chat before continuing.");
+        show("settings-error",true);
+    }
+    settings_permissions_info(s,panel,expired);
+    s
+}
+
+fn reset_permission(mut Conversation chat) -> Conversation {
+    chat.grant=[];
+    chat.approval="Preview first";
+    chat.exact=false;
+    chat
+}
+
+fn apply_chat_settings(mut Studio s, Settings panel) -> Studio {
+    // Switching off retention clears any grants previously put away.
+    // An approved running packet always keeps its original policy.
+    if access_pending(panel,0,0) {
+        s.chat=reset_permission(s.chat);
+        set_approvals(s.chat.mode);
+        if s.chat.job!=0 { set_value("request#hint","Draft a follow-up…   @ to attach"); }
+    }
+    if clear_queued(panel,0,s.chat) { s=keep_draft(s,"Queue cleared. Draft kept."); }
+    for i in 0..list_len(s.chats.saved) {
+        let mut item=s.chats.saved[i];
+        if access_pending(panel,item.id,0) || !retain_scope(s.view.saved) { item.chat=reset_permission(item.chat); }
+        if clear_queued(panel,item.id,item.chat) {
+            item.chat.queued=none();
+            item.notice="Queue cleared. Draft kept.";
+            item.unread=true;
+        }
+        s.chats.saved[i]=item;
+    }
+    s.chats.update=0;
+    s
+}

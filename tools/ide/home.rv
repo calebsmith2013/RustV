@@ -1,0 +1,221 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Home is another page of the current workspace. It never unloads the
+// project, changes a run, starts a shell or switches chat by itself.
+use std fs;
+use std text;
+
+fn home_row(text id, text title, text face, text hint) {
+    action_row("resume-work",id,"resume-action "+id,hint,false,11);
+    glyph(id+"#line",id+"#image",face,"home-icon centered");
+    column(id+"#line",id+"#text",3,"",true);
+    label(id+"#text",id+"#title",title,"file-name",true);
+    label(id+"#text",id+"#detail","","caption",true);
+    glyph(id+"#line",id+"#go","go-next","muted");
+}
+
+fn project_home() {
+    row("start","start-switch",4,"start-switch");
+    button("start-switch","home-project","Project","section compact","","Return to this project");
+    button("start-switch","home-projects","New & recent","section compact","","Open a project or browse the starters");
+    label("start-switch","home-space","","",true);
+    button("start-switch","home-tools","","icon quiet","system-search","Search Studio commands   Ctrl+Shift+P");
+    button("start-switch","home-settings","","icon quiet","preferences-system","Studio settings   Ctrl+,");
+    row("start","resume",34,"resume");
+    column("resume","resume-left",10,"",true);
+    label("resume-left","resume-label","CURRENT PROJECT","eyebrow");
+    row("resume-left","resume-heading",0);
+    label("resume-heading","resume-title","","hero",true);
+    row("resume-left","resume-location",6);
+    glyph("resume-location","resume-icon","folder-open","muted");
+    label("resume-location","resume-path","","caption",true);
+    row("resume-left","resume-buttons",6,"open-bar");
+    button("resume-buttons","home-find","Quick Open","primary","document-open","Find a project file   Ctrl+P");
+    button("resume-buttons","home-add","New file","outline","document-new","Create a file   Ctrl+N");
+    column("resume-left","resume-shelf",0);
+    column("resume","resume-work",6,"resume-work",true);
+    label("resume-work","resume-right","WORKSPACE","eyebrow");
+    home_row("home-preview","Preview","media-playback-start","Open Preview without starting another run   Ctrl+2");
+    home_row("home-design","Design","applications-graphics","Open the project’s form in Design   Ctrl+4");
+    home_row("home-reviews","Review","camera-photo","Show notes and screenshots from the selected run");
+    home_row("home-chats","Chats & agents","chat-message-new","Open project chats   Ctrl+Alt+H");
+    home_row("home-shell","Terminal","utilities-terminal","Show the project terminal   Ctrl+grave");
+    home_row("home-problems","Problems","dialog-warning","Inspect compiler diagnostics");
+    row("resume-work","resume-more",4);
+    button("resume-more","home-history","All runs","quiet compact","document-open-recent","Search past reviews   Ctrl+Shift+R");
+    button("resume-more","home-unread","Next unread","quiet compact","mail-unread","Open the next unread reply   Ctrl+Alt+U");
+    show("home-unread",false);
+    show("resume",false);
+    show("start-switch",false);
+}
+
+fn home_file(text name, bool pinned, bool dirty, bool active, bool closed) {
+    let id=if closed { "home-closed:"+name } else { "home-file:"+name };
+    let verb=if closed { "Reopen " } else { "Open " };
+    action_row("resume-files",id,"resume-file",verb+name,false,7);
+    glyph(id+"#line",id+"#image",if pinned { "view-pin" } else { glyph_for(name) },if pinned { "accent" } else { language(name) });
+    let folder=parent_folder(name);
+    let title=basename(name)+if folder=="" { "" } else { "     "+folder };
+    widget(id+"#line",id+"#title","label",title,if active { "file-name" } else { "" },true);
+    if active { widget(id+"#line",id+"#here","heading","Current","accent small",false); }
+    if !closed {
+        widget(id+"#line",id+"#dirty","heading","●","warm-text",false);
+        show(id+"#dirty",dirty);
+    }
+    if closed { glyph(id+"#line",id+"#reopen","edit-undo","muted"); }
+}
+
+fn project_files(Workspace w, bool expand=false) {
+    remove_widget("resume-files");
+    if w.project.target=="" { return; }
+    column("resume-shelf","resume-files",2);
+    let count=list_len(w.docs);
+    let closed=list_len(w.nav.closed);
+    if count!=0 {
+        row("resume-files","resume-open",4,"resume-heading");
+        label("resume-open","resume-open-label","OPEN TABS","eyebrow",true);
+        if count>1 { button("resume-open","home-tabs",f"All {count}","quiet compact","","Search open tabs   Ctrl+Alt+O"); }
+        let names=[for doc in w.docs { doc.name }];
+        let limit=if closed>0 { 4 } else { 7 };
+        for name in home_order(names,w.file,w.nav,limit) {
+            home_file(name,set_contains(w.nav.pinned,name),modified("doc:"+name),name==w.file,false);
+        }
+    }
+    if closed>0 {
+        row("resume-files","resume-closed",3,"resume-heading");
+        label("resume-closed","resume-closed-label","RECENTLY CLOSED","eyebrow",true);
+        let first=if count==0 { 6 } else { 3 };
+        if closed>first {
+            let title=if expand { "Show less" } else { f"All {closed}" };
+            button("resume-closed",if expand { "home-fewer" } else { "home-more" },title,"quiet compact");
+        }
+        for i in 0..closed {
+            if !expand && i==first { break; }
+            let item=w.nav.closed[closed-i-1];
+            home_file(item.place.name,item.pinned,false,false,true);
+        }
+    }
+    if count==0 && closed==0 {
+        let total=list_len(w.project.files);
+        if total==0 {
+            widget("resume-files","resume-empty","paragraph",
+                "Start with New file. Choose Program for a main function, or Form layout to open the designer.","muted",false);
+            return;
+        }
+        label("resume-files","resume-project-files","PROJECT FILES","eyebrow");
+        for i,name in w.project.files {
+            if i==6 { break; }
+            home_file(name,false,false,false,false);
+        }
+    }
+}
+
+fn choose_home(Workspace w, bool starters=false) {
+    let active=w.project.target!="";
+    let resume=active && !starters;
+    show("start-switch",active);
+    show("resume",resume);
+    show("spread",!resume);
+    class("home-project","active",resume);
+    class("home-projects","active",!resume);
+    if resume {
+        set_value("resume-title",w.project.title);
+        tip("resume-title",w.project.title);
+        let location=start_location(fs.display(w.project.root));
+        set_value("resume-path",short_name(location,64));
+        tip("resume-path",location);
+        show("home-design",list_contains(w.project.files,FORM_FILE));
+        enable("home-find",list_len(w.project.files)>0 || list_len(w.docs)>0);
+        project_files(w);
+    } else { remove_widget("resume-files"); }
+    if w.layout.center>1 { resize_start(w.layout.center,w.layout.height); }
+    if active { reveal_item("welcome","start-switch"); }
+}
+
+fn home_detail(text id, text detail, bool highlight=false, bool error=false) {
+    let target=id+"#detail";
+    if value(target)==detail { return; }
+    set_value(target,detail);
+    tip(target,detail);
+    class(target,"accent",highlight);
+    class(target,"error",error);
+}
+
+fn home_status(Studio s) {
+    if s.editor.page!="welcome" || !visible("resume") { return; }
+    let r=s.runner;
+    let mut preview="Choose a target and run the project";
+    let mut failed=false;
+    if r.ready {
+        preview=if r.run==0 { r.mode+"   ·   Ready" } else { f"Run #{r.run}   ·   "+r.mode };
+    } else if running(r) { preview=preview_wait(r.phase,r.mode,0); }
+    else if let some(report)=s.options.last {
+        failed=unbox(report).failed;
+        preview=launch_description(unbox(report))+if failed { "   ·   Failed" } else { "" };
+    }
+    home_detail("home-preview",preview,r.ready,failed);
+    if visible("home-design") {
+        let dirty=is_some(document_index(s.editor,FORM_FILE)) && modified(FORM_TAB);
+        home_detail("home-design",if dirty { "layout.form   ·   Unsaved" } else { "Edit layout.form" },dirty);
+    }
+    if let some(review)=s.book.selected {
+        let count=list_len(review.notes);
+        let mut count_open=0;
+        for note in review.notes { if !note.resolved { count_open+=1; } }
+        let detail=if count==0 { "No notes yet" } else { f"{count_open} of {count} open" };
+        home_detail("home-reviews",f"Run #{review.run.id}   ·   "+detail,count_open!=0);
+    } else { home_detail("home-reviews","Capture a note during a run with F8"); }
+    let live=running_chats(s);
+    let mut unread=if s.chats.unread { 1 } else { 0 };
+    for saved in s.chats.saved { if saved.unread { unread+=1; } }
+    let total=list_len(s.chats.saved)+1;
+    let chats=if live>0 || unread>0 { thread_summary(live,unread) }
+        else if total>1 { f"{total} project chats" } else { "Manage chats and drafts" };
+    home_detail("home-chats",chats,unread>0 || live>0);
+    show("home-unread",unread>0);
+    let active=shell_count(s.shells);
+    let sessions=list_len(s.shells.tabs);
+    let shells=if sessions==0 { "Open a shell in the project folder" } else { f"{active} of {sessions} running" };
+    home_detail("home-shell",shells,active>0);
+    let server=value("server");
+    let clean=server=="Ready";
+    home_detail("home-problems",if clean { "No problems reported" } else { server },false,
+        list_len(s.server.diagnostics)>0 || s.server.job==0);
+    class("home-problems","clear",clean);
+    icon("home-problems#image",if clean { "object-select-symbolic" } else { "dialog-warning-symbolic" });
+}
+
+// Resolve contextual links through the same commands as the keyboard.
+// A stale file row names one specific path, never the new row at its index.
+fn home_action(Studio s, text action) -> text {
+    let w=s.editor;
+    if reviewing(s) || is_some(s.book.draft) || w.page!="welcome" || w.project.target=="" { return ""; }
+    if action=="home-project" || action=="home-projects" {
+        choose_home(w,action=="home-projects");
+        home_status(s);
+        return "";
+    }
+    if action=="home-tools" { return "commands"; }
+    if action=="home-settings" { return "preferences"; }
+    if !visible("resume") { return ""; }
+    if action=="home-more" || action=="home-fewer" {
+        project_files(w,action=="home-more");
+        focus(if action=="home-more" { "home-fewer" } else { "home-more" });
+        return "";
+    }
+    if let some(name)=text.strip_prefix(action,"home-file:") { return "file:"+name; }
+    if let some(name)=text.strip_prefix(action,"home-closed:") { return "restore-tab:"+name; }
+    match action {
+        "home-find" { "switch-file" }
+        "home-add" { "add-file" }
+        "home-tabs" { "list-tabs" }
+        "home-preview" { "run-mode" }
+        "home-design" { "design-mode" }
+        "home-reviews" { "review-tab" }
+        "home-history" { "archive-search" }
+        "home-chats" { "threads-open" }
+        "home-unread" { "threads-unread" }
+        "home-shell" { "terminal-tab" }
+        "home-problems" { "issues-tab" }
+        _ { "" }
+    }
+}

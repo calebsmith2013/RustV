@@ -31,7 +31,7 @@ fn pick_link(Project project, text id) -> option<FilePoint> {
     some(items[index])
 }
 
-fn follow_source(mut Studio s, text action, text data) -> result<Studio> {
+fn follow_source(Studio s, text action, text data) -> result<Studio> {
     let w=s.editor;
     let p=w.project;
     let mut target=none::<FilePoint>();
@@ -45,6 +45,14 @@ fn follow_source(mut Studio s, text action, text data) -> result<Studio> {
         target=pick_link(p,id);
     }
     let some(point)=target else { return ok(s); };
+    jump_to_source(s,point)
+}
+
+fn jump_to_source(Studio input, FilePoint point) -> result<Studio> {
+    let (ready,allowed)=save_inspector(input);
+    let mut s=ready;
+    if !allowed { return ok(s); }
+    let w=s.editor;
     let mut next=open_document(w,point.file)?;
     if point.line>0 && point.file==w.file {
         next.nav.back=remember_place(w.nav.back,active_place(w));

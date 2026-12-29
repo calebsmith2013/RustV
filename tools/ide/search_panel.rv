@@ -161,7 +161,7 @@ fn queue_search(mut Searches state, int delay) -> Searches {
     state
 }
 
-fn open_search_hit(mut Studio s, int index, bool cite) -> result<Studio> {
+fn open_search_hit(mut Studio s, int index, bool cite, int chat_id=0) -> result<Studio> {
     if index>=list_len(s.search.result.hits) { return ok(s); }
     let hit = s.search.result.hits[index];
     let w = s.editor;
@@ -176,7 +176,9 @@ fn open_search_hit(mut Studio s, int index, bool cite) -> result<Studio> {
         for i,line in text.iter_split(contents,"\n") {
             if i==hit.row {
                 let name = hit.file+f" L{i+1}";
-                s.chat=add_reference(s.chat,Reference("selection",name,line))?;
+                let entry=Reference("selection",name,line);
+                if chat_id!=0 { return attach_drop(s,entry,chat_id); }
+                s.chat=add_reference(s.chat,entry)?;
                 s.editor=open_side(w,"assistant");
                 render_references(s);
                 focus("request");

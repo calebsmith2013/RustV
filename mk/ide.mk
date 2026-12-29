@@ -4,7 +4,7 @@
 IDE_SOURCES := $(sort $(wildcard tools/ide/*.rv))
 IDE_ADAPTER := $(sort $(wildcard tools/ide/linux/*.rv))
 IDE_ASSETS := tools/ide/studio.css tools/ide/studio.xml tools/ide/rustv.lang tools/ide/form.lang
-IDE_LOGIC := $(addprefix tools/ide/,project.rv reviews.rv callouts.rv assistant.rv proposals.rv protocol.rv activity.rv worklog.rv context.rv alignment.rv outbox.rv request_changes.rv replies.rv blocks.rv navigation.rv designer.rv form_layout.rv form_trial.rv search.rv replacements.rv restore.rv gallery.rv preferences.rv prompts.rv arguments.rv reconcile.rv lines.rv workspace_edits.rv links.rv)
+IDE_LOGIC := $(addprefix tools/ide/,project.rv new_source.rv symbols.rv reviews.rv callouts.rv assistant.rv proposals.rv protocol.rv problems.rv locator.rv activity.rv worklog.rv context.rv alignment.rv outbox.rv request_changes.rv replies.rv blocks.rv navigation.rv designer.rv form_layout.rv form_trial.rv search.rv replacements.rv restore.rv gallery.rv preferences.rv settings_fields.rv shells.rv prompts.rv arguments.rv launch.rv reconcile.rv lines.rv workspace_edits.rv links.rv)
 IDE_TESTS := $(sort $(wildcard tests/programs/ide/*.rv))
 
 .PHONY: ide stage-ide check-ide
@@ -35,11 +35,15 @@ check-ide: ide
 
 # Exercise a private display with the production controls and event handlers.
 # Only the entry point changes. The installed binary has no test mode.
+# Unoptimized nested UI scenarios can retain several Studio values per
+# call. Allow room on the test process stack without changing the kit.
 IDE_DESKTOP := $(filter-out tools/ide/entry.rv,$(IDE_SOURCES)) tests/programs/ide/desktop/main.rv
 .PHONY: check-ide-desktop
 check-ide-desktop: check-ide
 	$(KIT_COMPILER) emit-module $(IDE_DESKTOP) -o build/studio/desktop.rs
 	RUSTV_IDE_MODULE="$(abspath build/studio/desktop.rs)" $(KIT_COMPILER) build --native-host tools/ide/linux -o build/studio/desktop-tests
+	@set -e; stack=$$(ulimit -Ss); \
+	if test "$$stack" != unlimited && test "$$stack" -lt 32768; then ulimit -Ss 32768; fi; \
 	RUSTV_IDE_COMPILER="$(abspath $(KIT_COMPILER))" RUSTV_IDE_AGENT="$(abspath build/studio/desktop-tests)" \
 	    GDK_BACKEND=x11 SDL_AUDIO_DRIVER=dummy \
 	    GIO_USE_VFS=local GSETTINGS_BACKEND=memory NO_AT_BRIDGE=1 DBUS_SESSION_BUS_ADDRESS=disabled: \

@@ -1,6 +1,6 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-//! Shared chooser for files, commands, settings and references. GTK owns
+//! Shared ranking and compact option chooser. GTK owns
 //! each rendered page. Preserve the model indices when ranking or paging.
 use crate::gtk::*;
 use crate::widgets::{accent_ranges,styled,widget};

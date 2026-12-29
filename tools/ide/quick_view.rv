@@ -1,0 +1,217 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One keyboard path for opening files, visiting a symbol and collecting
+// lines for Assistant. The preview never becomes an editable document.
+use std text;
+
+fn quick_controls(Workspace w, int rows) {
+    sheet("go-sheet","Quick Open",1036,682,"go-close");
+    column("go-sheet","go-panel",0,"studio");
+    column("go-panel","go-head",8,"request-header");
+    row("go-head","go-titlebar",7);
+    glyph("go-titlebar","go-icon","go-jump","accent");
+    label("go-titlebar","go-heading","Quick Open","title");
+    label("go-titlebar","go-hint","","caption",true);
+    widget("go-titlebar","go-busy","spinner","","accent",false);
+    button("go-titlebar","go-commands","Commands","compact quiet","system-run","Switch to Commands   Ctrl+Shift+P");
+    button("go-titlebar","go-refresh","","icon quiet","view-refresh","Refresh the list and preview   Ctrl+R");
+    widget("go-head","go-query","search","Filter results","finder-entry",false);
+    column("go-panel","go-content",8,"request-content",true);
+    row("go-content","go-tabs",3);
+    let rust=shows_code(w) && w.file!="" && language(w.file)=="rustv";
+    for (group,name,key) in [("files","Files","Ctrl+P"),("tabs","Open tabs","Ctrl+Alt+O"),
+        ("outline","Outline","Ctrl+Shift+O"),("project-symbol","Symbols","Ctrl+T"),
+        ("peek","Definition","Alt+F12"),("references","References","Shift+F12"),("picked","Selected","")] {
+        let id="go-group:"+group;
+        button("go-tabs",id,name,"compact section","",if key!="" { name+"   "+key } else { "Inspect your choices" });
+        if group=="outline" || group=="references" || group=="peek" { show(id,rust); }
+        if group=="tabs" { enable(id,list_len(w.docs)>0); }
+    }
+    row("go-content","go-columns",12,"",true);
+    column("go-columns","go-left",4);
+    size("go-left",if width("window")>=1050 { 338i32 } else if width("window")>=868 { 286i32 } else { 223i32 },-1i32);
+    row("go-left","go-nav",3);
+    label("go-nav","go-count","","caption",true);
+    for (name,face,keys) in [("prior","go-previous","Page Up"),("up","go-up","Up"),
+        ("down","go-down","Down"),("next","go-next","Page Down")] {
+        button("go-nav","go-"+name,"","icon small-icon quiet keep",face,keys);
+    }
+    widget("go-left","go-scroll","scroll","","",true);
+    column("go-scroll","go-items",2);
+    widget("go-items","go-empty","paragraph","","caption inset",false);
+    for n in 0..rows {
+        let id=f"go-row:{n}";
+        action_row("go-items",id,"keep context-row","",false,7);
+        glyph(id+"#line",id+"-icon","text-x-generic","muted file-symbol");
+        column(id+"#line",id+"-labels",3,"",true);
+        label(id+"-labels",id+"-name","","file-name",true);
+        label(id+"-labels",id+"-detail","","caption",true);
+        glyph(id+"#line",id+"-checked","object-select","accent");
+    }
+    column("go-columns","go-preview",7,"context-preview",true);
+    row("go-preview","go-file",5);
+    label("go-file","go-path","","file-name",true);
+    label("go-file","go-modified","Unsaved","warm-text small");
+    sheet_find("go-sheet","go-file","go-preview");
+    code_output("go-preview","go-source","code");
+    row("go-preview","go-location",6);
+    label("go-location","go-position","","caption",true);
+    button("go-location","go-return","Show match","compact quiet","go-jump","Return to the result   Alt+Home");
+    row("go-panel","go-footer",6,"request-actions");
+    label("go-footer","go-info","","caption",true);
+    button("go-footer","go-clear","Clear","compact quiet","","Clear all checks");
+    button("go-footer","go-check","Select","compact outline keep","list-add","Toggle this reference   Ctrl+Space");
+    button("go-footer","go-attach","Attach","compact outline","mail-attachment","Attach to your draft without sending   Ctrl+L");
+    button("go-footer","go-close","Cancel","compact quiet","","Keep the editor and draft unchanged   Esc");
+    button("go-footer","go-open","Open","compact primary","go-jump","Open the result   Enter");
+    sheet_keys("go-sheet",[("<Control><Shift>p","go-commands"),("<Control>p","go-group:files"),("<Control><Alt>o","go-group:tabs"),
+        ("<Control>t","go-group:project-symbol"),("<Control><Shift>o","go-group:outline"),
+        ("<Alt>F12","go-group:peek"),("<Shift>F12","go-group:references"),
+        ("<Control>l","go-attach"),("<Control>space","go-check"),("<Control>r","go-refresh"),
+        ("<Control>Return","go-open"),("<Alt>Home","go-return")]);
+}
+
+fn go_info(text message, bool problem=false) {
+    set_value("go-info",message);
+    tip("go-info",message);
+    class("go-info","error",problem);
+}
+
+fn go_sections(BrowserList b) {
+    let count=list_len(b.picks);
+    let selected=b.group=="picked";
+    for group in ["files","tabs","outline","project-symbol","peek","references","picked"] {
+        class("go-group:"+group,"active",b.group==group);
+    }
+    set_value("go-group:picked",f"Selected  {count}");
+    show("go-group:picked",count>0 || selected);
+    show("go-clear",count>0);
+    enable("go-commands",count==0);
+    show("go-open",count==0 && !selected);
+    class("go-attach","primary",count>0);
+    class("go-attach","outline",count==0);
+    set_value("go-attach",if count>0 { f"Attach {count}" } else { "Attach" });
+    tip("go-attach",if count>0 { "Attach only the checked references   Enter" }
+        else { "Attach the file, line or selected text   Ctrl+L" });
+    let title=if b.group=="files" || b.group=="tabs" { "File name or path   ·   :line, :line:column or :first-last" }
+        else if b.group=="project-symbol" { "Search RustV names, kinds and files" }
+        else if b.group=="outline" { "Symbols in "+b.origin }
+        else if selected { "Check your references before attaching" }
+        else if b.word!="" { b.word+"   ·   "+b.origin } else { b.origin };
+    set_value("go-hint",title);
+    tip("go-hint",title);
+}
+
+// Keep the full path for ranking. A result already names the file, so
+// spend its second line on the parent folder or the type at the root.
+fn destination_info(Destination item, text group) -> text {
+    if group!="files" || item.detail!=item.file { return item.detail; }
+    let folder=parent_folder(item.file);
+    if folder!="" { return folder; }
+    if item.file=="RustV.toml" { return "Project manifest"; }
+    if text.ends_with(item.file,"_test.rv") { return "RustV test"; }
+    match language(item.file) {
+        "rustv" { "RustV source" }
+        "form" { "Form layout" }
+        "html" { "HTML page" }
+        "css" { "CSS stylesheet" }
+        "js" { "JavaScript" }
+        "markdown" { "Markdown" }
+        "xml" { "SVG image" }
+        "toml" { "TOML" }
+        "json" { "JSON" }
+        _ { "Project file" }
+    }
+}
+
+fn go_rows(BrowserList b) {
+    let count=list_len(b.matches);
+    let page=b.index/b.rows*b.rows;
+    let selected=b.group=="picked";
+    let loading=b.request!=0;
+    let count_text=if loading { "Looking up symbols…" } else if count==0 { "No results" } else { f"{b.index+1} of {count}" };
+    set_value("go-count",if b.group=="references" && count==4096 { count_text+"+" } else { count_text });
+    show("go-busy",loading || b.due!=0 || is_some(b.job));
+    for id in ["go-up","go-down","go-prior","go-next"] {
+        enable(id,if id=="go-prior" || id=="go-next" { count>b.rows } else { count>1 });
+    }
+    show("go-empty",count==0);
+    if count==0 {
+        let why=if b.problem!="" { b.problem } else if loading { "Waiting for the RustV language server…" }
+            else if selected && list_len(b.picks)==0 { "Choose a group and press Ctrl+Space to select a reference." }
+            else { "No matches. Try a shorter query or choose a different group." };
+        set_value("go-empty",why);
+    }
+    let query=text.ascii_lower(b.query.term);
+    for i in 0..b.rows {
+        let at=page+i;
+        let id=f"go-row:{i}";
+        show(id,at<count);
+        if at>=count { continue; }
+        let item=b.items[b.matches[at]];
+        let (title,detail)=(item.title,destination_info(item,b.group));
+        let picked=selected || picked_destination(b,item);
+        class(id,"chosen",b.index==at);
+        class(id,"included",picked);
+        show(id+"-checked",picked);
+        let symbols=b.group=="outline" || b.group=="project-symbol";
+        let lang=if symbols { "" } else { language(item.file) };
+        for style in ["rustv","form","html","css","js","xml"] { class(id+"-icon",style,lang==style); }
+        icon(id+"-icon",if symbols { "view-list-symbolic" } else { glyph_for(item.file)+"-symbolic" });
+        set_value(id+"-name",title);
+        set_value(id+"-detail",detail);
+        tip(id,if file_group(b.group) && item.detail==item.file { item.file+"\n"+detail } else { title+"\n"+detail });
+        let match_at=if query=="" { none::<int>() } else { text.find(text.ascii_lower(title),query) };
+        if let some(pos)=match_at { highlight_label(id+"-name",pos,pos+text.byte_len(query)); }
+        else { highlight_label(id+"-name",0,0); }
+    }
+    if count>0 { reveal_item("go-scroll",f"go-row:{b.index-page}"); }
+    go_sections(b);
+}
+
+fn go_unavailable(BrowserList b) {
+    let active=b.index<list_len(b.matches);
+    let name=if active { b.items[b.matches[b.index]].file } else { "Preview" };
+    set_value("go-path",name);
+    tip("go-path",name);
+    show("go-modified",false);
+    show("go-return",false);
+    show("sheet-search",false);
+    enable("go-check",active || b.request!=0);
+    enable("go-attach",active || b.request!=0 || list_len(b.picks)>0);
+    enable("go-open",active || b.request!=0);
+    set_value("go-position",if active { "Loading…" } else { "" });
+    if visible("log-find:sheet") { close_sheet_find("go-source",false); }
+    show("go-source",false);
+    if b.problem!="" { go_info(b.problem,true); }
+    else if active { go_info("Enter to open   ·   Ctrl+L to attach"); }
+    else { go_info("Choose a result to preview it."); }
+}
+
+fn go_mark(SourcePreview preview) {
+    let spot=preview.spot;
+    mark_insertion("go-source",spot.mark,spot.limit);
+}
+
+fn go_present(Workspace w, BrowserList b, SourcePreview preview) {
+    let file=preview.file;
+    let spot=preview.spot;
+    let picked=b.group=="picked";
+    let unsaved=!picked && is_some(document_index(w,file)) && modified("doc:"+file);
+    show("go-modified",unsaved);
+    show("go-return",!picked && (spot.first!=0 || spot.mark!=0));
+    show("sheet-search",true);
+    show("go-source",true);
+    set_value("go-path",file);
+    tip("go-path",file);
+    set_value("go-position",if picked { b.picks[b.matches[b.index]].item.name }
+        else if spot.first!=0 { line_caption(spot.first,spot.last)+"   ·   "+language(file) }
+        else { if unsaved { "Open tab   ·   Unsaved changes" } else { "Select code to attach just that text" } });
+    tip("go-position",value("go-position"));
+    enable("go-open",!picked);
+    enable("go-check",true);
+    enable("go-attach",true);
+    show("go-busy",false);
+    code_preview("go-source",language(file),preview.contents,!picked);
+    if !picked { go_mark(preview); }
+    go_reference_status(b);
+}

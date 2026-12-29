@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std test;
+use std text;
+
+fn test_browse_addresses() -> result<unit> {
+    let target=Destination("Index","","app/index.rv","",none());
+    let source="🌌\n   sky 🦀!\nfinal line\n";
+    let range=browse_query("index.rv:2-3",true)?;
+    test.equal(range.term,"index.rv");
+    let spot=locate_in(source,target,range,0)?;
+    test.equal((spot.first,spot.last,spot.start,spot.end),(2,3,2,22));
+    test.equal(spot.lines,"   sky 🦀!\nfinal line");
+    let line=locate_in(source,target,browse_query(":2",true)?,0)?;
+    test.equal((line.start,line.end,line.mark,line.limit),(2,2,2,11));
+    let precise=locate_in(source,target,browse_query("app:2:9",true)?,0)?;
+    test.equal((precise.start,precise.end),(10,10));
+    test.equal(browse_query("app/index.rv#L2-L3",true)?.last,3);
+    test.equal(browse_query("fn:2",false)?.term,"fn:2");
+    test.equal(locate_in(source,target,browse_query(":4",true)?,0)?.lines,"");
+    test.equal(locate_in("",target,browse_query("",true)?,0)?.start,0);
+    for term in ["app:","app:0","app:1:-1","app:2-1","app:1-2:4","app:12345678910",":a",":2:0","app:2:1:3"] {
+        test.expect(is_err(browse_query(term,true)),"invalid editor location");
+    }
+    for term in [":5",":2-9",":2:11"] {
+        test.expect(is_err(locate_in(source,target,browse_query(term,true)?,0)),"address outside the file");
+    }
+    ok(())
+}
+
+fn test_browse_compiler_locations() -> result<unit> {
+    let project=Project(path("/project"),"","main.rv","main.rv",["main.rv","src/moon.rv"]);
+    let span=Span(Point(1,5),Point(1,9));
+    let range=json.encode_record(span)?;
+    let part="{\"range\":"+range+",\"uri\":";
+    let def=part+"\"file:///project/src/moon.rv\"}";
+    let data=json.parse("["+def+","+part+"\"file:///other/main.rv\"},"+part+"\"file:///project/not-shown.rv\"}]")?;
+    let items=browse_locations(project,none(),"main.rv","references","moon",data)?;
+    test.equal(list_len(items),1);
+    test.equal(items[0].file,"src/moon.rv");
+    let source="☁\n🌙   moon()\n";
+    let query=browse_query("",false)?;
+    let spot=locate_in(source,items[0],query,0)?;
+    test.equal((spot.start,spot.end,spot.lines),(6,10,"🌙   moon()"));
+    test.equal(text.take_chars(text.drop_chars(source,spot.start),spot.end-spot.start),"moon");
+    test.expect(is_err(locate_in("☁\n🌙   noon()",items[0],query,0)),"same position, changed name");
+    let peek=browse_locations(project,none(),"main.rv","peek","moon",json.parse(def)?)?;
+    test.equal(peek[0].detail,items[0].detail);
+    let outline=json.parse("[{\"range\":"+range+",\"name\":\"moon\",\"kind\":12}]")?;
+    let entries=browse_locations(project,none(),"main.rv","outline","",outline)?;
+    test.equal((entries[0].file,entries[0].symbol),("main.rv","moon"));
+    ok(())
+}
+
+fn test_inline_line_addresses() -> result<unit> {
+    let source="🌌\n   sky 🦀!\nfinal line\n";
+    let target=Destination("main.rv","","main.rv","",none());
+    for raw in ["2",":2","  2:9 ","2-3","#L2-L3","+1","-1","4:1","2:10"] {
+        let query=line_query(raw,2)?;
+        let first=row_span(source,query.line,query.line)?;
+        let last=if query.last>0 { row_span(source,query.last,query.last)?.1 } else { first.1 };
+        let dest=line_destination(query,4,first.0,first.1,last)?;
+        let spot=locate_in(source,target,query,0)?;
+        test.equal((dest.start,dest.end,dest.highlight),(spot.start,spot.end,spot.limit));
+    }
+    for invalid in ["","0","-2","+0","2:0","3-2","abc","a:1","2:1:1","999999999999999999"] {
+        test.expect(is_err(line_query(invalid,2)),invalid);
+    }
+    test.expect(is_err(line_destination(line_query("2:11",1)?,4,2,11,11)),"column too far");
+    test.expect(is_err(line_destination(line_query("2-9",1)?,4,2,11,0)),"line beyond EOF");
+    test.equal(line_step(12,20,true,10),2);
+    test.equal(line_step(1,20,true,1),1);
+    test.equal(line_step(15,20,false,10),20);
+    test.equal(line_step(19,20,false,1),20);
+    ok(())
+}

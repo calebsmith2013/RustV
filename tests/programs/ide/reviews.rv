@@ -167,3 +167,26 @@ fn test_numbered_screenshot_marks() -> result<unit> {
     test.expect(is_err(linked_note(root,key)),"reordering marks invalidates evidence");
     ok(())
 }
+
+fn test_web_target_preserves_an_early_note() -> result<unit> {
+    let temp=fs.temporary()?;
+    let root=review_root(temp.path)?;
+    let run=start_run(root,"User interface","Console","rustv run .",[SourceVersion("lib.rv","demo")])?;
+    let note=save_note(root,run.id,sample_capture(0x234523ff)?,"Before startup")?;
+    record_run_mode(root,run.id,"Web")?;
+    record_run_mode(root,run.id,"Web")?;
+    let result=load_review(root,run.id)?;
+    test.equal(result.run.target,"Web");
+    test.equal(result.run.started,run.started);
+    test.equal(json.encode_record(result.run.sources)?,json.encode_record(run.sources)?);
+    test.equal(list_len(result.notes),1);
+    test.equal(json.encode_record(result.notes[0])?,json.encode_record(note)?);
+    let markdown=fs.read_text_bounded(fs.join(run_dir(root,run.id)?,"review.md"),8192)?;
+    test.equal(markdown,review_text(result));
+    record_run_mode(root,run.id,"Console")?;
+    let done=load_review(root,run.id)?;
+    test.equal(done.run.target,"Console");
+    test.equal(done.notes[0].sha256,note.sha256);
+    test.expect(is_err(record_run_mode(root,run.id,"Desktop")),"unexpected target");
+    ok(())
+}

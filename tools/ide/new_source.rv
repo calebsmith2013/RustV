@@ -1,0 +1,80 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The preview and the final write use the same materialized text.
+// Keep the suggested name separate so a template never erases a typed one.
+use std forms;
+use std text;
+
+struct SourceKind(text key, text title, text glyph, text example, text description);
+struct SourceDraft(text name, text body, text hint);
+
+fn source_kinds() -> list<SourceKind> {
+    [
+        SourceKind("empty","Blank file","document-new","helpers.rv","Start with an empty file in any supported format."),
+        SourceKind("main","Program","media-playback-start","main.rv","A console entry point. Use one main function per app."),
+        SourceKind("module","RustV module","text-x-generic","helpers.rv","The file name supplies the module name."),
+        SourceKind("test","Unit test","emblem-system","helpers_test.rv","Run this test with the project’s Test action."),
+        SourceKind("form","Form layout","applications-graphics","layout.form","Design and Try Form use layout.form at the project root."),
+        SourceKind("html","Web page","web-browser","index.html","A standalone HTML page with a mobile viewport."),
+        SourceKind("css","Style sheet","color-select","style.css","Base styles for a responsive page.")
+    ]
+}
+
+fn source_in(text folder, text name) -> text {
+    if folder=="" { name } else if text.ends_with(folder,"/") { folder+name } else { folder+"/"+name }
+}
+
+fn new_module_name(text stem) -> bool {
+    // Match compiler/names.rv for generated module declarations.
+    rename_identifier(stem) && !list_contains(["lantern","as","use","fn","mut","let","const","struct",
+        "enum","copy","return","spawn","defer","if","else","match","for","in","while","break",
+        "continue","true","false","unit","std"],stem)
+}
+
+fn source_body(text key, text name) -> result<text> {
+    if key=="empty" { return ok(""); }
+    let file=basename(name);
+    if key=="module" || key=="test" || key=="main" {
+        if key=="test" {
+            let stem=option_ok_or(text.strip_suffix(file,"_test.rv"),"Use a test file name ending in _test.rv.")?;
+            if !rename_identifier(stem) { return err("Use a test name such as helpers_test.rv."); }
+            return ok("use std test;\n\nfn test_"+stem+"() {\n    test.equal(2 + 2, 4);\n}\n");
+        }
+        let stem=option_ok_or(text.strip_suffix(file,".rv"),"Use a RustV file name ending in .rv.")?;
+        if text.ends_with(stem,"_test") { return err("Choose Unit test for a file ending in _test.rv."); }
+        if key=="main" { return ok("fn main() {\n    print(\"Hello, RustV!\");\n}\n"); }
+        if !new_module_name(stem) { return err("Choose a RustV name such as helpers.rv or game_state.rv."); }
+        return ok("module "+stem+";\n\npub fn double(int value) -> int {\n    return value * 2;\n}\n");
+    }
+    if key=="form" {
+        if language(name)!="form" { return err("Use a file name ending in .form."); }
+        let plan=forms.design("Contact","Submit",[forms.input("name","Name","",120),
+            forms.memo("message","Message","",2048)],[])?;
+        return forms.encode_design(plan);
+    }
+    if key=="html" {
+        if language(name)!="html" { return err("Use a web page name ending in .html or .htm."); }
+        return ok("<!doctype html>\n<html lang=\"en\">\n<head>\n    <meta charset=\"utf-8\">\n"+
+            "    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n"+
+            "    <title>Home</title>\n</head>\n<body>\n    <main>\n        <h1>Hello, RustV!</h1>\n"+
+            "    </main>\n</body>\n</html>\n");
+    }
+    if key=="css" {
+        if language(name)!="css" { return err("Use a style sheet name ending in .css."); }
+        return ok("body {\n    margin: 0;\n    font: 1rem/1.5 system-ui, sans-serif;\n}\n\n"+
+            "main {\n    max-width: 68rem;\n    margin-inline: auto;\n    padding: clamp(1rem, 4vw, 3rem);\n}\n");
+    }
+    err("Choose a file type.")
+}
+
+fn source_draft(Project project, SourceKind kind, text folder, text leaf, text copy="") -> result<SourceDraft> {
+    if leaf=="" { return err("Enter a file name."); }
+    let name=source_in(folder,leaf);
+    check_new_path(name)?;
+    if list_contains(project.files,name) { return err("This file already exists. Open it or choose another name."); }
+    let body=if kind.key=="copy" { copy } else { source_body(kind.key,name)? };
+    if text.byte_len(body)>SOURCE_LIMIT { return err("File exceeds 2 MiB."); }
+    let hint=if kind.key=="form" && name!="layout.form" {
+        "This layout opens as text. Design uses layout.form at the project root."
+    } else { kind.description };
+    ok(SourceDraft(name,body,hint))
+}

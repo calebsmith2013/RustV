@@ -6,6 +6,9 @@ use std text;
 struct PairInput(text title, text syntax, text a, text b, text before, text after, int line);
 
 fn review_pair(Studio s) -> result<PairInput> {
+    if let some(slot)=s.chats.comparison {
+        return chat_file_pair(unbox(slot),project_threads(s));
+    }
     if let some(slot)=s.editing {
         let v=unbox(slot);
         if v.blocked!="" { return err(v.blocked); }

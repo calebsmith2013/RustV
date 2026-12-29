@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The live marker belongs to one open tab. Keep relative addresses
+// anchored to the same starting line as the developer edits the field.
+use std text;
+
+struct JumpBar(text id, int origin, int count);
+
+fn line_controls() {
+    column("code","line-bar",3,"findbar");
+    row("line-bar","line-controls",4);
+    glyph("line-controls","line-icon","go-jump","accent");
+    widget("line-controls","line-input","search","Line, line:column, first-last or ±lines","",true);
+    tip("line-input","Try 20, 20:5, 20-26, +3 or -5. ↑ and ↓ step by one line, Page Up and Down by ten.");
+    button("line-controls","line-go","Go","compact outline keep","","Jump to this address   Enter");
+    button("line-controls","line-close","","icon small-icon quiet keep","window-close","Return to your original view   Esc");
+    row("line-bar","line-status",3);
+    label("line-status","line-hint","","caption",true);
+    show("line-bar",false);
+}
+
+fn line_command(text action) -> bool {
+    list_contains(["line","line-input","filter:line-input","line-close","line-go","line-up","line-down","line-prior","line-next"],action)
+}
+
+fn finish_line(mut Workspace w, bool restore, bool return_focus) -> Workspace {
+    let some(bar)=w.find.jump else { return w; };
+    w.find.jump=none();
+    preview_line(bar.id,if restore { "cancel" } else { "finish" },0,0);
+    show("line-bar",false);
+    show("search-bar",w.find.active);
+    if return_focus && bar.id=="doc:"+w.file && visible(bar.id) { focus(bar.id); }
+    w
+}
+
+fn jump_address(JumpBar bar, text raw) -> result<LineDestination> {
+    let q=line_query(raw,bar.origin)?;
+    let (rows,first,end)=line_bounds(bar.id,q.line);
+    let last=if q.last>q.line { let (_,_,limit)=line_bounds(bar.id,q.last); limit } else { end };
+    line_destination(q,rows,first,end,last)
+}
+
+fn line_hint(text message, bool valid, bool empty=false) {
+    enable("line-go",valid);
+    class("line-input","invalid",!valid && !empty);
+    class("line-hint","error",!valid && !empty);
+    set_value("line-hint",message);
+    tip("line-hint",message);
+}
+
+fn jump_action(mut Workspace w, text action) -> Workspace {
+    if action=="line" {
+        if w.file=="" || !shows_code(w) { return w; }
+        if let some(active)=w.find.jump {
+            if active.id=="doc:"+w.file { focus("line-input"); return w; }
+            w=finish_line(w,true,false);
+        }
+        let id="doc:"+w.file;
+        let (row,_,_)=cursor(id);
+        let (count,_,_)=line_bounds(id,row+1);
+        w.find.jump=some(JumpBar(id,row+1,count));
+        preview_line(id,"begin",0,0);
+        restore_value("line-input",int_text(row+1));
+        show("search-bar",false);
+        show("line-bar",true);
+        line_hint(f"Line {row+1} of {count}   ·   Try 20:5, 20-26 or +3",true);
+        focus("line-input");
+        return w;
+    }
+    let some(bar)=w.find.jump else { return w; };
+    if bar.id!="doc:"+w.file || !shows_code(w) { return finish_line(w,true,false); }
+    if action=="line-close" { return finish_line(w,true,true); }
+    let mut raw=value("line-input");
+    if list_contains(["line-up","line-down","line-prior","line-next"],action) {
+        let current=if let ok(q)=line_query(raw,bar.origin) {
+            if q.line<=bar.count { q.line } else { bar.count }
+        } else { bar.origin };
+        let up=action=="line-up" || action=="line-prior";
+        let step=if action=="line-prior" || action=="line-next" { 10 } else { 1 };
+        raw=int_text(line_step(current,bar.count,up,step));
+        restore_value("line-input",raw);
+        focus("line-input");
+    }
+    match jump_address(bar,raw) {
+        err(why) {
+            preview_line(bar.id,"reset",0,0);
+            let empty=text.trim(raw)=="";
+            line_hint(if empty { f"1–{bar.count}   ·   Try 20:5, 20-26 or +3" } else { why },false,empty);
+        }
+        ok(target) {
+            if action=="line-input" || action=="line-go" {
+                let old=active_place(w);
+                w=finish_line(w,false,true);
+                if old.offset!=target.end {
+                    w.nav.back=remember_place(w.nav.back,old);
+                    w.nav.forward=[];
+                    navigation_state(w);
+                }
+                select_range(bar.id,target.start,target.end);
+                status(w.file+"   ·   "+target.title);
+            } else {
+                line_hint(target.title+"   ·   Enter to go   ·   Esc to return",true);
+                preview_line(bar.id,"mark",target.start,target.highlight);
+            }
+        }
+    }
+    w
+}

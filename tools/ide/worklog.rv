@@ -8,9 +8,9 @@ const PLAN_LIMIT=48;
 
 eq struct WorkEntry(int serial, text kind, text key, text label, text target,
     text state, text outcome, text event, int start, int end);
-struct Worklog(list<WorkEntry> rows, list<PlanStep> plan, int revision, int omitted);
+struct Worklog(list<WorkEntry> rows, list<PlanStep> plan, int plan_size, int revision, int omitted);
 
-fn empty_worklog() -> Worklog { Worklog([],[],0,0) }
+fn empty_worklog() -> Worklog { Worklog([],[],0,0,0) }
 
 fn work_time(int ms) -> text {
     if ms<1000 { return if ms==0 { "—" } else { f"{ms} ms" }; }
@@ -35,6 +35,16 @@ fn plan_progress(list<PlanStep> plan) -> (int,text) {
         else if current=="" { current=item.label; }
     }
     (count,current)
+}
+
+// A provider may publish more than the retained prefix. Never label
+// that prefix complete on behalf of steps Studio could not display.
+fn plan_caption(Worklog work) -> (text,text,bool) {
+    let total=list_len(work.plan);
+    let (done,current)=plan_progress(work.plan);
+    if total==0 { return ("","",false); }
+    if total<work.plan_size { return ("Plan",f"Showing {total} of {work.plan_size}",false); }
+    (f"Plan  {done}/{total}",if current=="" { "Checked off" } else { current },current=="")
 }
 
 fn work_description(WorkEntry entry, int elapsed) -> text {
@@ -70,7 +80,7 @@ fn record_work(mut Worklog record, Signal update, int elapsed) -> Worklog {
     let mut rows=record.rows;
     let event=brief(update.body,if kind=="warning" || kind=="failed" { 420 } else { 165 });
     if event=="" { return record; }
-    if kind=="plan" { record.plan=update.plan; }
+    if kind=="plan" { record.plan=update.plan; record.plan_size=update.plan_size; }
     record.revision+=1;
     let state=if kind=="failed" { "failed" } else if kind=="warning" { "warning" } else { "finished" };
     let mut row=WorkEntry(record.revision,kind,"",event,"",state,"",event,elapsed,elapsed);

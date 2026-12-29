@@ -45,11 +45,12 @@ fn check_layout_revision(Studio s, text name, text body) -> result<unit> {
     ok(())
 }
 
-fn insert_revision(mut Studio s, Revision chosen, bool manual) -> Studio {
+fn insert_revision(mut Studio s, Revision chosen, bool manual, int chat_id=0) -> Studio {
     let file=s.chat.shared[0].name;
     let total=list_len(s.chat.changes[0].edits);
     let id="doc:"+file;
-    s=clear_revision(s);
+    if chat_id==0 { s=clear_revision(s); }
+    else { s.chat.changes=[]; s.chat.shared=[]; }
     let design=s.editor.page=="design" && file==FORM_FILE;
     if manual && !design { s.editor=activate_file(s.editor,file); }
     replace_spans(id,chosen.replacements);
@@ -64,21 +65,31 @@ fn insert_revision(mut Studio s, Revision chosen, bool manual) -> Studio {
         select_range(id,chosen.offset,chosen.offset+text.char_count(chosen.edits[0].after));
         focus(id);
     }
-    render_references(s);
+    if chat_id==0 { render_references(s); }
     let applied=if total>1 { f"Applied {list_len(chosen.edits)} of {total}" } else { "Applied" };
-    append_styled("answer",applied+" to "+file+"   ·   Ctrl+Z to undo\n\n","change");
-    status("Applied to "+file+"   ·   Review before saving");
+    append_styled(reply_id(chat_id),applied+" to "+file+"   ·   Ctrl+Z to undo\n\n","change");
+    s.chat.flow.stage="Edit applied";
+    if chat_id==0 {
+        set_value("agent-stage","Edit applied");
+        class("agent-stage","error",false);
+        clock_help("Edit applied   ·   "+file);
+        tip("agent-stage","Applied to "+file+"   ·   Ctrl+Z to undo");
+        status("Applied to "+file+"   ·   Review before saving");
+    }
     s
 }
 
-fn automatic_edit(Studio s) -> result<Studio> {
+fn automatic_edit(Studio s, int chat_id=0) -> result<Studio> {
+    if chat_id!=0 && (is_some(s.editing) || is_some(s.replacing) || is_some(s.merge) || is_some(s.book.draft)) {
+        return err("Another review is open. Check the proposed edit before applying.");
+    }
     let source=s.chat.shared[0];
     if is_none(document_index(s.editor,source.name)) || value("doc:"+source.name)!=source.original {
         return err("The original buffer changed or closed. Review the edit to check for remaining matches.");
     }
     let _=revision_text(s.editor,source.name)?;
     check_layout_revision(s,source.name,s.chat.changes[0].updated)?;
-    ok(insert_revision(s,s.chat.changes[0],false))
+    ok(insert_revision(s,s.chat.changes[0],false,chat_id))
 }
 
 fn revision_row(Revision edit, int index, int line, bool selected, bool blocked) {

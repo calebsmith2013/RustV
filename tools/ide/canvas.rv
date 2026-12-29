@@ -11,6 +11,8 @@ fn canvas_problem(text message) {
 }
 
 fn canvas_focus(FormCanvas c) {
+    if is_some(c.outline) { focus("canvas-query"); return; }
+    if !visible("canvas-middle") { focus(canvas_target(c)); return; }
     let view=c.layout;
     if view.sheet=="field" { focus(f"canvas-row:{view.field}"); }
     else { focus("canvas-title"); }
@@ -34,7 +36,14 @@ fn rebuild_canvas(FormCanvas c, bool paper, bool reveal=true) -> FormCanvas {
     let (start,_)=canvas_range(c.layout.field,list_len(canvas_items(c.layout.plan)),c.start);
     let mut next=c;
     next.start=start;
-    if paper || start!=c.start { canvas_paper(c.layout,start); }
+    let browsing=visible("canvas-index");
+    if browsing {
+        remove_widget("canvas-index");
+        class("canvas-find","active",false);
+        next.outline=none();
+        canvas_fit(width("stage-panes"),c.inspecting);
+    }
+    if paper || browsing || start!=c.start { canvas_paper(c.layout,start); }
     next=canvas_properties(next);
     canvas_select(next,reveal);
     canvas_prop_state(next);
@@ -42,7 +51,7 @@ fn rebuild_canvas(FormCanvas c, bool paper, bool reveal=true) -> FormCanvas {
 }
 
 fn canvas_snapshot(VisualLayout view, text source) -> FormCanvas {
-    FormCanvas(view,source,0,false,[],ChoiceRows([],0,0))
+    FormCanvas(view,source,0,false,[],ChoiceRows([],0,0),none(),none())
 }
 
 fn mount_canvas(mut Studio s, forms.Design plan, text raw, bool locate) -> Studio {
@@ -59,8 +68,17 @@ fn mount_canvas(mut Studio s, forms.Design plan, text raw, bool locate) -> Studi
     s
 }
 
-fn canvas_invalid(mut Studio s, text why) -> Studio {
+fn forget_canvas(mut Studio s) -> Studio {
+    remove_widget("canvas-index");
+    remove_widget("canvas-rows");
+    remove_widget("canvas-fields");
+    class("canvas-find","active",false);
     s.canvas=none();
+    s
+}
+
+fn canvas_invalid(mut Studio s, text why) -> Studio {
+    s=forget_canvas(s);
     s.editor=set_page(s.editor,"code");
     status("Check layout.form   ·   "+why,true);
     log_line("layout.form   ·   "+why);
@@ -138,31 +156,6 @@ fn open_events(mut Studio s) -> result<Studio> {
     ok(s)
 }
 
-fn choose_canvas_field(VisualLayout layout, text title, bool include_rules) -> option<VisualLayout> {
-    let plan=layout.plan;
-    let mut choices=list<(text,text)>();
-    let fields=canvas_items(plan);
-    let starts=forms.page_breaks(plan);
-    let mut page=1;
-    for i,item in fields {
-        if list_contains(starts,i) { page+=1; }
-        let detail=canvas_type(item.kind)+f"   ·   Page {page}   ·   "+item.name;
-        push(choices,(short_name(item.label,96),detail));
-    }
-    let rules=forms.rules(plan);
-    if include_rules {
-        for i,rule in rules {
-            push(choices,(f"Rule {i+1}   ·   "+rule.first+" → "+rule.second,short_name(rule.message,80)));
-        }
-        push(choices,("Form settings","Title and submit button"));
-    }
-    let picked=pick(title,choices)?;
-    let n=list_len(fields);
-    if picked<n { return some(canvas_pick(plan,picked,layout.rule,"field")); }
-    if picked-n<list_len(rules) { return some(canvas_pick(plan,layout.field,picked-n,"rules")); }
-    some(canvas_pick(plan,layout.field,layout.rule,"form"))
-}
-
 fn canvas_command(VisualLayout view, text action, text data) -> result<VisualLayout> {
     let plan=view.plan;
     let n=list_len(canvas_items(plan));
@@ -180,13 +173,6 @@ fn canvas_command(VisualLayout view, text action, text data) -> result<VisualLay
     if action=="canvas-break" { return canvas_break(view); }
     if action=="canvas-prev" && at>0 { return ok(canvas_pick(plan,at-1,rule,"field")); }
     if action=="canvas-next" && at+1<n { return ok(canvas_pick(plan,at+1,rule,"field")); }
-    if action=="canvas-find" {
-        return ok(option_unwrap_or(choose_canvas_field(view,"Go to a field or rule",true),view));
-    }
-    if action=="canvas-pick-rule" {
-        let choices=[for i,r in forms.rules(plan) { (f"{i+1}   ·   "+r.first+" → "+r.second,short_name(r.message,90)) }];
-        if let some(i)=pick("Choose a rule",choices) { return ok(canvas_pick(plan,at,i,"rules")); }
-    }
     if let some(index)=text.strip_prefix(action,"canvas-rule:") { return ok(canvas_pick(plan,at,parse_int(index)?,"rules")); }
     if action=="canvas-new-rule" { return ok(canvas_pick(plan,at,list_len(forms.rules(plan)),"rules")); }
     if action=="canvas-drop" {
@@ -201,11 +187,6 @@ fn canvas_command(VisualLayout view, text action, text data) -> result<VisualLay
         if let some(kind)=text.strip_prefix(parts[2],"canvas-add:") {
             return canvas_insert(view,target,after,canvas_field(plan,kind)?);
         }
-    }
-    if action=="canvas-more" || action=="canvas-empty" {
-        let kinds=canvas_kinds();
-        let items=[for kind in kinds { (kind.1,"Insert control") }];
-        if let some(i)=pick("Add a control",items) { return canvas_insert(view,at,n>0,canvas_field(plan,kinds[i].0)?); }
     }
     if let some(kind)=text.strip_prefix(action,"canvas-add:") {
         return canvas_insert(view,at,n>0,canvas_field(plan,kind)?);
@@ -225,27 +206,36 @@ fn canvas_changed(mut FormCanvas c, VisualLayout layout) -> result<FormCanvas> {
     ok(rebuild_canvas(c,changed))
 }
 
-fn canvas_apply(FormCanvas c) -> result<FormCanvas> {
+fn canvas_apply(FormCanvas c) -> result<FormCanvas,PropertyIssue> {
     if !pending_canvas(c) { return ok(c); }
-    canvas_changed(c,read_properties(c)?)
+    if value(FORM_TAB)!=c.raw {
+        return err(property_issue("","The layout changed. Reset to load the current layout."));
+    }
+    match canvas_changed(c,read_properties(c)?) {
+        ok(updated) { ok(updated) }
+        err(why) { err(property_issue("",why)) }
+    }
 }
 
 fn save_inspector(mut Studio s) -> (Studio,bool) {
     let some(session)=s.canvas else { return (s,true); };
-    let c=unbox(session);
+    let mut c=unbox(session);
+    if is_none(document_index(s.editor,FORM_FILE)) { return (s,!canvas_dirty(c)); }
+    if is_some(c.outline) {
+        c=close_outline(c,false);
+        s.canvas=some(box(c));
+    }
     if !canvas_dirty(c) { return (s,true); }
-    if is_none(document_index(s.editor,FORM_FILE)) { return (s,false); }
     match canvas_apply(c) {
         ok(saved) { s.canvas=some(box(saved)); (s,true) }
         err(why) {
-            canvas_problem(why);
-            if s.editor.page=="design" { canvas_fit(width("stage-panes"),true); }
+            s.canvas=some(box(show_property_issue(c,why,s.editor.page=="design")));
             (s,false)
         }
     }
 }
 
-fn refresh_canvas(mut Studio s, FormCanvas c, text action) -> Studio {
+fn refresh_canvas(mut Studio s, mut FormCanvas c, text action) -> Studio {
     let dirty=canvas_dirty(c);
     if action=="canvas-undo" && dirty || action=="canvas-reset" {
         if value(FORM_TAB)==c.raw {
@@ -260,6 +250,9 @@ fn refresh_canvas(mut Studio s, FormCanvas c, text action) -> Studio {
         return s;
     } else if dirty {
         canvas_problem("The layout changed. Reset to load the current layout.");
+        c.inspecting=true;
+        canvas_fit(width("stage-panes"),true);
+        s.canvas=some(box(c));
         return s;
     } else if action=="canvas-undo" || action=="canvas-redo" {
         let _=tab_history(FORM_TAB,if action=="canvas-undo" { "undo" } else { "redo" });
@@ -288,12 +281,20 @@ fn canvas_action(mut Studio s, mut text action, text data) -> result<Studio> {
     if s.editor.page!="design" || s.editor.file!=FORM_FILE { return ok(s); }
     if action=="changed" || action=="modified" {
         if data==FORM_TAB {
-            if c.raw!=value(FORM_TAB) { return ok(refresh_canvas(s,c,"refresh")); }
+            if c.raw!=value(FORM_TAB) {
+                c=close_outline(c,false);
+                s.canvas=some(box(c));
+                return ok(refresh_canvas(s,c,"refresh"));
+            }
             canvas_header(c);
         }
         return ok(s);
     }
     if inspector_event(action,data) {
+        if is_some(c.feedback) {
+            c=clear_property_issue(c,true);
+            s.canvas=some(box(c));
+        }
         if text.starts_with(action,"prop:") && visible(action) &&
             !list_contains(["prop:required","prop:op"],action) &&
             !(action=="prop:initial" && c.layout.sheet=="field" && canvas_items(c.layout.plan)[c.layout.field].kind==forms.Kind::Toggle) {
@@ -303,6 +304,14 @@ fn canvas_action(mut Studio s, mut text action, text data) -> result<Studio> {
             return ok(s);
         }
     }
+    if is_some(c.outline) || outline_command(action) {
+        let (current,command)=outline_action(c,action);
+        c=current;
+        s.canvas=some(box(c));
+        if command=="" { return ok(s); }
+        if command=="canvas-refresh" { return ok(refresh_canvas(s,c,"refresh")); }
+        action=command;
+    }
     if list_contains(["canvas-reset","canvas-undo","canvas-redo"],action) {
         return ok(refresh_canvas(s,c,action));
     }
@@ -310,16 +319,8 @@ fn canvas_action(mut Studio s, mut text action, text data) -> result<Studio> {
         s.canvas=some(box(canvas_editing(c,!c.inspecting)));
         return ok(s);
     }
-    if action=="canvas-pick-first" || action=="canvas-pick-second" {
-        if let some(item)=choose_canvas_field(c.layout,"Choose a field",false) {
-            let key=if action=="canvas-pick-first" { "first" } else { "second" };
-            set_value("prop:"+key,canvas_items(item.plan)[item.field].name);
-            canvas_prop_state(c);
-        }
-        return ok(s);
-    }
     if text.starts_with(action,"canvas-option-") {
-        c=edit_choice(c,action)?;
+        c=edit_choice(clear_property_issue(c),action)?;
         canvas_prop_state(c);
         s.canvas=some(box(c));
         return ok(s);
@@ -328,10 +329,7 @@ fn canvas_action(mut Studio s, mut text action, text data) -> result<Studio> {
         match canvas_apply(c) {
             ok(next) { c=next; s.canvas=some(box(c)); }
             err(why) {
-                canvas_problem(why);
-                c.inspecting=true;
-                canvas_fit(width("stage-panes"),true);
-                s.canvas=some(box(c));
+                s.canvas=some(box(show_property_issue(c,why,true)));
                 return ok(s);
             }
         }
@@ -379,19 +377,17 @@ fn canvas_action(mut Studio s, mut text action, text data) -> result<Studio> {
         err(why) { canvas_problem(why); return ok(s); }
     }
     let adding=text.starts_with(action,"canvas-add:") || action=="canvas-copy" || action=="canvas-new-rule";
-    let inspect=edit || adding || text.starts_with(action,"canvas-sheet:") || text.starts_with(action,"canvas-rule:")
-        || action=="canvas-pick-rule" || action=="canvas-pick-first" || action=="canvas-pick-second"
-        || action=="canvas-more" || action=="canvas-empty";
+    let inspect=edit || adding || text.starts_with(action,"canvas-sheet:") || text.starts_with(action,"canvas-rule:");
     s.canvas=some(box(canvas_editing(c,inspect)));
     ok(s)
 }
 
 fn canvas_guard(text action) -> bool {
-    for prefix in ["file:","tab:","recent:","starter:","dismiss:","issue:","hit:","note-source:","pin-file:"] {
+    for prefix in ["file:","tab:","add-here:","close-saved:","close-right:","recent:","starter:","dismiss:","issue:","problem-link:","local-fix:","fix-issue:","hit:","note-source:","pin-file:"] {
         if text.starts_with(action,prefix) { return true; }
     }
-    list_contains(["try-form","trial-restart","run","review-run","check","test","build","form-designer","save","save-all","dirty-count",
-        "disk-merge","disk-review","save-copy","refresh","reload-file","close-file","next-tab","previous-tab","list-tabs","earlier-tabs","later-tabs",
-        "open","open-file","home","run-mode","split-mode","rail-preview","to-preview","add-file","switch-file",
+    list_contains(["photo-next","photo-prev","run-query","wait-open","wait-run","wait-form","wait-retry","wait-source","try-form","trial-restart","run","review-run","check","test","build","form-designer","save","save-all","dirty-count",
+        "disk-merge","disk-review","save-copy","refresh","reload-file","close-file","problem-next","problem-previous","problem-query","reopen-tab","next-tab","previous-tab","list-tabs","earlier-tabs","later-tabs",
+        "open","open-file","home","run-mode","viewport","device-rotate","device-fit","split-mode","split-auto","split-stack","split-even","split-wide","rail-preview","to-preview","add-file","files-query","switch-file",
         "guide-code","guide-test","guide-edit","nav-back","nav-forward","quick-edit","undo-project","redo-project","find-open","project-replace"],action)
 }

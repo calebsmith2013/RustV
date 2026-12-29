@@ -6,8 +6,10 @@ pub use crate::menus::rv_context_menu;
 pub use crate::editor::*;
 pub use crate::picker::*;
 pub use crate::jobs::*;
+pub use crate::terminal::{rv_terminal_available,rv_terminal_profile,rv_terminal_spawn,rv_terminal_style,
+    rv_terminal_action,rv_terminal_clipboard,rv_terminal_paste,rv_terminal_selected,rv_terminal_selection,rv_terminal_find};
 pub use crate::surface::{rv_snapshot,rv_picture,rv_photo_zoom,rv_photo_overlay,rv_photo_center};
-pub use crate::paired::{rv_pair_column,rv_pair_index,rv_pair_select,rv_pair_link,rv_pair_show,rv_pair_visible,rv_pair_spaces};
+pub use crate::paired::{rv_pair_column,rv_pair_index,rv_pair_select,rv_pair_link,rv_pair_show,rv_pair_spaces};
 pub use crate::comparison::{rv_comparison,rv_comparison_view};
-pub use crate::web::{rv_navigate_web,rv_web_status,rv_web_margins};
+pub use crate::web::{rv_navigate_web,rv_search_web,rv_web_status,rv_web_margins};
 pub use crate::display::{rv_connect_display,rv_display_frame,rv_disconnect_display};

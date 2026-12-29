@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Preserve the exact compiler message and span for codeAction. Extra
+// source links are navigable only when they belong to this project.
+use std json;
+use std text;
+
+const PROBLEM_LIMIT=200;
+const PROBLEM_PAGE=32;
+struct Diagnostic(text name, text file, Span span, text code, list<Location> links);
+eq struct DiagnosticId(text file, int row, int col, int end_row, int end_col, text code, text message);
+ord struct ProblemSort(text file, int line, int col, text message, int index);
+
+fn problem_id(Diagnostic issue) -> DiagnosticId {
+    let a=issue.span.start;
+    let b=issue.span.end;
+    DiagnosticId(issue.file,a.line,a.character,b.line,b.character,issue.code,issue.name)
+}
+
+fn problem_location(Diagnostic issue) -> Location { Location(issue.name,issue.file,issue.span) }
+
+fn problem_address(Location location) -> text {
+    let a=location.span.start;
+    location.file+f":{a.line+1}:{a.character+1}"
+}
+
+fn problem_details(Diagnostic issue) -> text {
+    let code=if issue.code!="" { " ["+issue.code+"]" } else { "" };
+    let mut body=problem_address(problem_location(issue))+code+"   "+issue.name;
+    for link in issue.links { text_append(body,"\n  "+problem_address(link)+"   "+link.name); }
+    body
+}
+
+fn issue_context(list<Diagnostic> reports) -> text {
+    let mut out="";
+    for i,report in reports {
+        let row=problem_details(report)+"\n";
+        let budget=if i+1==list_len(reports) { 32768 } else { 32704 };
+        if text.byte_len(out)+text.byte_len(row)>budget {
+            if out=="" { text_append(out,text.take_chars(row,8000)); }
+            text_append(out,"… More detail available in Studio Problems.\n");
+            break;
+        }
+        text_append(out,row);
+    }
+    out
+}
+
+fn read_problem(Project p, option<DesignSources> design, text file, json.Value item) -> option<Diagnostic> {
+    let message=jtext(item,"/message")?;
+    let raw=json.get(item,"range")?;
+    let ok(span)=json.from_value::<Span>(raw) else { return none(); };
+    let code=option_unwrap_or(jtext(item,"/code"),"");
+    let mut links=list<Location>();
+    if let some(related)=json.get(item,"relatedInformation") {
+        if let ok(rows)=json.array(related) {
+            for row in rows {
+                let some(uri)=jtext(row,"/location/uri") else { continue; };
+                let some(name)=editor_member(p,design,uri) else { continue; };
+                let some(site)=json.pointer(row,"/location/range") else { continue; };
+                let ok(target)=json.from_value::<Span>(site) else { continue; };
+                push(links,Location(option_unwrap_or(jtext(row,"/message"),"Related location"),name,target));
+                if list_len(links)==16 { break; }
+            }
+        }
+    }
+    some(Diagnostic(message,file,span,code,links))
+}
+
+fn same_problems(list<Diagnostic> old, list<Diagnostic> fresh) -> bool {
+    if list_len(old)!=list_len(fresh) { return false; }
+    for i,a in old {
+        let b=fresh[i];
+        if problem_id(a)!=problem_id(b) || list_len(a.links)!=list_len(b.links) { return false; }
+        for j,link in a.links {
+            let other=b.links[j];
+            if link.file!=other.file || link.name!=other.name || link.span.start.line!=other.span.start.line ||
+                link.span.start.character!=other.span.start.character || link.span.end.line!=other.span.end.line ||
+                link.span.end.character!=other.span.end.character { return false; }
+        }
+    }
+    true
+}
+
+// Preserve selection across unrelated document publications, which can
+// change an issue's index without changing the issue.
+fn problem_matches(list<Diagnostic> issues, text filter, text only) -> list<int> {
+    let words=[for word in text_split(text.ascii_lower(text.trim(filter))," ") if word!="" { word }];
+    let mut order=list<ProblemSort>();
+    for i,issue in issues {
+        if only!="" && issue.file!=only { continue; }
+        if list_len(words)>0 {
+            let all=text.ascii_lower(problem_details(issue));
+            let mut include=true;
+            for word in words { if !text_contains(all,word) { include=false; break; } }
+            if !include { continue; }
+        }
+        let point=issue.span.start;
+        push(order,ProblemSort(issue.file,point.line,point.character,issue.name,i));
+    }
+    list_sort(order);
+    [for entry in order { entry.index }]
+}
+
+fn selected_problem(list<Diagnostic> issues, list<int> matches, option<DiagnosticId> selected) -> option<int> {
+    let key=selected?;
+    for i,index in matches {
+        if index<list_len(issues) && problem_id(issues[index])==key { return some(i); }
+    }
+    none()
+}
+
+fn step_problem(int count, option<int> at, bool next) -> int {
+    if count==0 { return 0; }
+    if let some(i)=at {
+        if next { return (i+1)%count; }
+        if i>0 && i<count { return i-1; }
+    }
+    if next { 0 } else { count-1 }
+}
+
+fn problem_token(int job, int serial, int index) -> text { f"{job}-{serial}:{index}" }
+
+fn parse_problem_token(text raw, int job, int serial, int count) -> result<int> {
+    let stale="Problems changed. Choose a diagnostic from the updated list.";
+    let some(id)=text.strip_prefix(raw,f"{job}-{serial}:") else { return err(stale); };
+    let ok(index)=parse_int(id) else { return err(stale); };
+    if index>=count { return err(stale); }
+    ok(index)
+}

@@ -29,16 +29,12 @@ struct Column {
 }
 
 thread_local! {
-    static JUMP: RefCell<Option<(String,i32,u32)>>=const { RefCell::new(None) };
     static COLUMNS: RefCell<HashMap<String,Column>>=RefCell::default();
 }
 
 pub fn forget(&str id) {
     COLUMNS.with_borrow_mut(|data| data.remove(id));
-    cancel_jump();
 }
-
-pub fn cancel_jump() { JUMP.with_borrow_mut(|slot| *slot=None); }
 
 fn render(text source, &[(int,int,int)] rows, bool right) -> (Column,text) {
     let mut starts=vec![0];
@@ -217,7 +213,7 @@ pub async fn rv_pair_select(text id, int row, int end, int length) {
     if length>end { return; }
     let last=offset as int+end;
     crate::editor::rv_select_range(id.clone(),last-length,last).await;
-    JUMP.with_borrow_mut(|slot| *slot=Some((id,row as i32,0)));
+    crate::editor::preview_jump(id,offset);
 }
 
 pub async fn rv_pair_link(text first, text second) {
@@ -243,54 +239,9 @@ pub async fn rv_pair_show(text id, int change, int row, bool reveal) {
             let mut at=Iter::default();
             gtk_text_buffer_get_iter_at_line(buffer,&mut at,row as i32);
             gtk_text_buffer_place_cursor(buffer,&at);
-            JUMP.with_borrow_mut(|slot| *slot=Some((id,row as i32,0)));
+            crate::editor::preview_jump(id,gtk_text_iter_get_offset(&at));
         }
     }
-}
-
-unsafe fn bounds(Obj view, i32 row) -> ([i32;4],[i32;4]) {
-    unsafe {
-        let buffer=gtk_text_view_get_buffer(view);
-        let mut at=Iter::default();
-        let (mut line,mut area)=([0;4],[0;4]);
-        gtk_text_buffer_get_iter_at_line(buffer,&mut at,row);
-        gtk_text_view_get_iter_location(view,&at,&mut line);
-        gtk_text_view_get_visible_rect(view,&mut area);
-        (line,area)
-    }
-}
-
-fn in_view([i32;4] line, [i32;4] area) -> bool {
-    line[1]>=area[1] && line[1]+line[3]<=area[1]+area[3]
-}
-
-pub async fn rv_pair_visible(text id, int row) -> bool {
-    let view=widget(&id);
-    let (line,area)=unsafe { bounds(view,row as i32) };
-    in_view(line,area)
-}
-
-// Both views update the shared adjustment while they lay out new text.
-// A scroll animation started on the first view can end at the second
-// view's old limit. Position after layout, then check the real line.
-pub fn after_layout() {
-    JUMP.with_borrow_mut(|slot| unsafe {
-        let Some((id,row,tries))=slot.as_mut() else { return; };
-        let Some(node)=lookup(id) else { *slot=None; return; };
-        let view=node.widget;
-        if *tries>=24 { *slot=None; return; }
-        *tries+=1;
-        if gtk_widget_get_mapped(view)==0 { return; }
-        let (line,area)=bounds(view,*row);
-        if area[3]<=1 || line[3]<=0 { return; }
-        let adj=gtk_scrollable_get_vadjustment(view);
-        let pos=gtk_adjustment_get_value(adj)+(line[1]-area[1]) as f64;
-        let goal=(pos-(area[3]-line[3]) as f64*0.3).round().max(0.0);
-        let limit=(gtk_adjustment_get_upper(adj)-gtk_adjustment_get_page_size(adj)).max(0.0);
-        let aligned=(goal.min(limit)-gtk_adjustment_get_value(adj)).abs()<=1.0;
-        if !aligned { gtk_adjustment_set_value(adj,goal); }
-        if aligned && in_view(line,area) && *tries>=3 { *slot=None; }
-    });
 }
 
 pub async fn rv_pair_spaces(text id, bool enabled) {

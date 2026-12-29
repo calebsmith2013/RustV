@@ -19,11 +19,12 @@ fn drawing_controls() {
 }
 
 fn mark_navigation() {
-    row("photo-footer","photo-marks",4);
+    row("photo-footer","photo-annotations",4);
+    row("photo-annotations","photo-marks",4);
     for i in 1..CALLOUT_LIMIT+1 {
         button("photo-marks",f"mark-focus:{i}",int_text(i),"mark-index");
     }
-    button("photo-footer","mark-toggle","","icon quiet","view-reveal","Show or hide marks   Alt+0");
+    button("photo-annotations","mark-toggle","","icon quiet","view-reveal","Show or hide marks   Alt+0");
 }
 
 fn visible_marks(Notebook b) -> Annotations {
@@ -146,7 +147,7 @@ fn mark_action(mut Studio s, text action, text data) -> result<Studio> {
 }
 
 fn mark_links() {
-    row("composer","note-links",4);
+    row("draft-body","note-links",4);
     label("note-links","note-link-title","Describe","caption",true);
     for i in 1..CALLOUT_LIMIT+1 {
         button("note-links",f"mark-write:{i}",int_text(i),"mark-reference");

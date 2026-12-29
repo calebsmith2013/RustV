@@ -23,11 +23,16 @@ fn test_activity() {
     test.equal(list_len(broken.updates),1);
     test.equal(broken.updates[0].kind,"failed");
     test.equal(clock_face(69000),"1:09");
+    test.equal(activity_stage("Starting",1000,1015,0,0),"Starting");
     test.equal(activity_stage("Reading",16800,2000,2000,0),"Reading");
     test.equal(activity_stage("Reading",17000,2000,2000,0),"No update for 15s");
     test.equal(activity_stage("Reading",19000,2000,18600,2345),"Receiving data   ·   2 KiB");
     test.equal(activity_stage("Reading",21000,19000,18500,2345),"Reading");
     test.equal(activity_stage("Reading",41000,2000,18000,2345),"No update for 23s");
+    test.equal(activity_stage("Reading",141000,2000,18000,2345),"No update for 2m 3s");
+    test.expect(!activity_pause(1000,1015,0),"clock skew");
+    test.expect(activity_pause(17000,2000,1000),"quiet threshold");
+    test.expect(!activity_pause(17000,2000,2001),"a data packet restarts the quiet clock");
 }
 
 fn test_streaming_activity() {
@@ -59,6 +64,14 @@ fn test_public_steps() {
     test.equal(shown[1].label,"Done   ·   check   ·   exit 0");
     test.equal(shown[2].kind,"change");
     test.equal(shown[2].elapsed,2500);
+    let compact=recent_rows(shown,true);
+    test.equal(list_len(compact),2);
+    test.equal(compact[0].label,shown[1].label);
+    let plan=latest_steps(shown,signal("plan","Open the checklist"),2600);
+    test.equal(list_len(recent_rows(plan,false)),3);
+    let pinned=recent_rows(plan,true);
+    test.equal(list_len(pinned),2);
+    test.equal(pinned[1].kind,"change");
     let running=latest_steps([],signal("tool","Running   ·   rustv"),100);
     let other=latest_steps(running,signal("tool","Done   ·   rustv1"),200);
     test.equal(list_len(other),2);
@@ -127,6 +140,13 @@ fn test_public_plan_and_bounded_history() {
     let plan=provider_event("Codex",raw);
     let mut record=record_work(empty_worklog(),plan[0],50);
     test.equal(plan_progress(record.plan),(1,"Inspect"));
+    test.equal(plan_caption(record),("Plan  1/2","Inspect",false));
+    let many=text_join([for _ in 0..PLAN_LIMIT+1 { "{\"text\":\"Public step\",\"completed\":true}" }],",");
+    let large=provider_event("Codex","{\"type\":\"item.updated\",\"item\":{\"type\":\"todo_list\",\"items\":["+many+"]}}");
+    let limited=record_work(record,large[0],75);
+    test.equal(list_len(limited.plan),PLAN_LIMIT);
+    test.equal(plan_caption(limited),("Plan",f"Showing {PLAN_LIMIT} of {PLAN_LIMIT+1}",false));
+    test.equal(plan_caption(record_work(limited,signal("plan","Plan cleared"),80)),("","",false));
     record=record_work(record,tool_signal("tool-id","Running","rustv","","running",""),100);
     for i in 0..WORK_LIMIT+7 { record=record_work(record,signal("change",f"Change {i}"),200+i); }
     test.equal(active_work(record),(1,"rustv"));

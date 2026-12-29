@@ -31,8 +31,9 @@ fn comment_lines(list<text> lines, text syntax, int start, int end, mut int anch
         blank=false;
         let indent=text.char_count(line)-text.char_count(trimmed);
         if indent<shared { shared=indent; }
-        if !text.starts_with(trimmed,open) || !text.ends_with(trimmed,close) ||
-            text.byte_len(trimmed)<text.byte_len(open+close) { uncomment=false; }
+        let content=if close=="" { trimmed } else { text.trim_end(trimmed) };
+        if !text.starts_with(content,open) || !text.ends_with(content,close) ||
+            text.byte_len(content)<text.byte_len(open+close) { uncomment=false; }
     }
     if blank { uncomment=false; }
     let mut out=list<text>();
@@ -57,10 +58,14 @@ fn comment_lines(list<text> lines, text syntax, int start, int end, mut int anch
             caret=shift_point(caret,at+column,remove,0);
             updated=prefix+clean;
             if close!="" {
-                let core=option_unwrap_or(text.strip_suffix(clean,close),clean);
-                updated=prefix+option_unwrap_or(text.strip_suffix(core," "),core);
-                let cut=at+text.char_count(updated);
-                let count=text.char_count(prefix+clean)-text.char_count(updated);
+                // Preserve indentation and whitespace outside the closing
+                // delimiter. Move endpoints only across the removed token.
+                let content=text.trim_end(clean);
+                let core=option_unwrap_or(text.strip_suffix(content,close),content);
+                let inside=option_unwrap_or(text.strip_suffix(core," "),core);
+                updated=prefix+inside+clean[text.byte_len(content)..];
+                let cut=at+column+text.char_count(inside);
+                let count=text.char_count(content)-text.char_count(inside);
                 anchor=shift_point(anchor,cut,count,0);
                 caret=shift_point(caret,cut,count,0);
             }

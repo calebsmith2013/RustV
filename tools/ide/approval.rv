@@ -112,7 +112,11 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
     label("request-byline","request-policy",if queue { "Once" } else { policy },if policy=="Preview first" { "kbd-hint" } else { "kbd-hint warm-text" });
     widget("request-header","request-host","label",destination,"caption",false);
     tip("request-host",if provider=="Ollama" { destination } else { program+"\n"+fs.display(s.editor.project.root) });
-    widget("request-header","request-rights","paragraph",permission_summary(provider,mode,policy),
+    let mut rights=permission_summary(provider,mode,policy);
+    if !sent && mode=="Agent" && list_len(other_agents(s.chats))>0 {
+        text_append(rights,"\n"+shared_agent_notice());
+    }
+    widget("request-header","request-rights","paragraph",rights,
         if mode=="Agent" || policy!="Preview first" { "warm-text" } else { "muted" },false);
     if compare { request_switcher(changes,covered,policy,queue); }
     sheet_find("request-sheet","request-byline","request-panel");
@@ -176,8 +180,9 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
         widget("request-options","exact-request","check","Ask again when files change","",false);
         tip("exact-request","Check the full contents of live file references and the edit target on each send.");
         show("exact-request",live);
-        set_value("exact-request",if live && s.chat.exact { "1" } else { "0" });
-        tip("remember-request","Only for this scope. Switching chats or choosing Reset clears approval.");
+        set_value("exact-request",checked_value(live && (s.chat.exact || chat_options(s.view.saved).exact)));
+        tip("remember-request",if retain_scope(s.view.saved) { "Only in this chat. Reset clears approval." }
+            else { "Only for this scope. Switching chats or choosing Reset clears approval." });
         set_value("remember-request",if policy=="Preview first" { "0" } else { "1" });
         widget("remember-area","scope-hint","paragraph","","caption",false);
     }

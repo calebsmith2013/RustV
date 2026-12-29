@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// While compiling a replacement server keep the active WebKit view,
+// process and review ID together. Only a successful build may swap them.
+fn rebuild_controls() {
+    row("preview-bar","web-build",4,"",true);
+    widget("web-build","web-building","spinner","","accent",false);
+    label("web-build","web-build-title","","small",true);
+    button("web-build","web-output","","icon quiet","utilities-terminal","Show build output   Ctrl+Shift+U");
+    button("web-build","web-cancel-build","","icon quiet","window-close","Cancel rebuild and keep this run");
+    hide_rebuild();
+}
+
+fn hide_rebuild() {
+    show("web-building",false);
+    show("web-build",false);
+    show("live-title",true);
+}
+
+fn show_rebuild(int run, text failure="") {
+    let busy=failure=="";
+    let title=if busy { "Rebuilding…" } else { "Build failed" };
+    let message=title+f"   ·   Run #{run} still live";
+    let detail=if busy { "Cancel the build to keep this run." } else { failure+"\nFix the error and press F5 to retry." };
+    show("live-title",false);
+    show("web-build",true);
+    show("web-building",busy);
+    class("web-build-title","error",!busy);
+    set_value("web-build-title",message);
+    tip("web-build-title",message+"\n"+detail);
+    tip("web-cancel-build",if busy { "Cancel rebuild and keep this run" } else { "Dismiss build error" });
+    status(message,!busy);
+}
+
+fn preview_key(Studio s) -> text {
+    let key=launch_key(s.runner);
+    if let some(pending)=s.rebuilding { return key+"/"+int_text(unbox(pending).process_id); }
+    key
+}
+
+fn cancel_rebuild(mut Studio s) -> Studio {
+    if let some(pending)=s.rebuilding {
+        stop_job(unbox(pending).process_id);
+        s.rebuilding=none();
+        log_line("Rebuild canceled");
+        activity(s);
+    }
+    hide_rebuild();
+    s
+}
+
+// A server that quits before the compiler finishes leaves an ordinary
+// foreground build. Stop and project changes cancel the compiler first.
+fn promote_rebuild(mut Studio s) -> Studio {
+    let some(pending)=s.rebuilding else { return s; };
+    s.rebuilding=none();
+    install_build(s,unbox(pending))
+}
+
+fn rebuild_events(mut Studio s) -> Studio {
+    let some(pending)=s.rebuilding else { return s; };
+    let mut r=unbox(pending);
+    for i in 0..24 {
+        let (kind,data)=job_event(r.process_id);
+        if kind=="" {
+            if i==0 { return s; }
+            break;
+        }
+        if kind=="exit" {
+            mark_source_links(s.editor.project,"logs");
+            s.rebuilding=none();
+            if data=="0" {
+                r.process_id=0;
+                return start_built(install_build(s,r));
+            }
+            let message=f"Build failed   ·   Still serving Run #{s.runner.run}";
+            log_line(message);
+            if s.editor.drawer!="logs" { output_notice(message); }
+            activity(s);
+            let why=trace_line(r.trace,true);
+            show_rebuild(s.runner.run,if why!="" { why } else { "Check Output for details." });
+            return s;
+        }
+        append_output("logs",data);
+        r.trace=trace_output(r.trace,data);
+    }
+    s.rebuilding=some(box(r));
+    s
+}

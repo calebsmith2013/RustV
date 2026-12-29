@@ -102,7 +102,7 @@ fn block_controls(BlockPanel v, bool compact) {
     let where=v.target.description;
     widget("block-preview","block-where","label",where,"caption",false);
     tip("block-where",where);
-    widget("block-preview","block-text","output","","terminal",true);
+    code_output("block-preview","block-text","terminal");
     widget("block-panel","block-hint","label","","caption request-disclosure",false);
     row("block-panel","block-actions",7,"request-actions");
     button("block-actions","block-copy","Copy code","outline","edit-copy","Copy the original block");

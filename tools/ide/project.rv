@@ -24,7 +24,8 @@ fn compiler_path() -> result<path> {
 fn language(text name) -> text {
     let lower = text.ascii_lower(name);
     for (extension,mode) in [(".rv","rustv"),(".html","html"),(".htm","html"),
-        (".css","css"),(".js","js"),(".json","json"),(".toml","toml"),
+        (".css","css"),(".js","js"),(".mjs","js"),(".cjs","js"),
+        (".json","json"),(".webmanifest","json"),(".xml","xml"),(".toml","toml"),
         (".form","form"),(".md","markdown"),(".svg","xml"),(".txt","text"),
         (".csv","text"),(".rvp","text"),(".tsv","text"),(".lock","toml")] {
         if text.ends_with(lower,extension) { return mode; }
@@ -44,10 +45,15 @@ fn source_name(text name) -> bool {
     true
 }
 
+const SOURCE_DEPTH=10;
+
+fn skipped_folders() -> list<text> {
+    [".git",".rustv","target","build","node_modules","dist","__pycache__",".cache",".venv"]
+}
+
 fn source_files(path root) -> result<list<text>> {
-    let skipped = [".git",".rustv","target","build","node_modules","dist","__pycache__",".cache",".venv"];
     let mut files = list<text>();
-    for name in fs.walk_regular(root,skipped,10)? {
+    for name in fs.walk_regular(root,skipped_folders(),SOURCE_DEPTH)? {
         if source_name(name) { push(files,name); }
     }
     ok(files)
@@ -140,10 +146,35 @@ fn save_document(path root, Document file, text contents) -> result<Document> {
     ok(Document(file.name,value,file.newline))
 }
 
-fn add_file(path root, text name) -> result<unit> {
+// A file created here must be discoverable on the next refresh.
+fn check_new_path(text name) -> result<unit> {
+    if name=="" || text.ends_with(name,"/") { return err("Enter a file name including its extension."); }
+    let parts=text_split(name,"/");
+    if list_len(parts)>SOURCE_DEPTH+1 { return err(f"Use at most {SOURCE_DEPTH} folders below the project root."); }
+    let skipped=skipped_folders();
+    for i,part in parts {
+        if part=="" || part=="." || part==".." || text_contains(part,"\\") {
+            return err("Use a relative path with / between folders.");
+        }
+        if text.starts_with(part,".") { return err("Choose a name outside hidden files and folders."); }
+        if i+1<list_len(parts) && list_contains(skipped,part) {
+            return err("Explorer skips the "+part+" folder. Choose another folder.");
+        }
+        if text.byte_len(part)>255 { return err("Use a shorter file or folder name."); }
+    }
+    if language(name)=="" { return err("Include a supported extension such as .rv, .form, .html or .css."); }
     if !source_name(name) { return err("Choose a relative source name such as helpers.rv."); }
-    let file = fs.checked_join(root,name)?;
-    if !fs.create_text(file,"")? { return err("A file with that name already exists."); }
+    ok(())
+}
+
+fn add_file(path root, text name, text contents="") -> result<unit> {
+    check_new_path(name)?;
+    if text.byte_len(contents)>SOURCE_LIMIT || text_contains(contents,"\0") { return err("Choose a text source up to 2 MiB."); }
+    let folder=parent_folder(name);
+    let _=fs.checked_join(root,name)?;
+    if folder!="" { fs.create_dirs(fs.checked_join(root,folder)?)?; }
+    let file=fs.checked_join(root,name)?;
+    if !fs.create_text(file,contents)? { return err("That name is already in use. Choose a different name."); }
     ok(())
 }
 
@@ -177,7 +208,7 @@ fn new_project(path compiler, text template, path dest) -> result<Project> {
 fn source_versions(Project p) -> result<list<SourceVersion>> {
     let mut out = list<SourceVersion>();
     for name in p.files {
-        if !list_contains(["rustv","form","toml","css","html","js"],language(name)) { continue; }
+        if !list_contains(["rustv","form","toml","css","html","js","json","xml"],language(name)) { continue; }
         let file = fs.checked_join(p.root,name)?;
         let stamp = fs.file_stamp(file)?;
         if stamp.size > SOURCE_LIMIT { continue; }
@@ -191,26 +222,95 @@ fn source_versions(Project p) -> result<list<SourceVersion>> {
 // start its UI or listener in the entry file.
 fn detect_mode(text source) -> text {
     if text_contains(source,"use lantern") || text_contains(source,"use std sdl") { return "Desktop"; }
+    if text_contains(source,"use sdk local_http") && text_contains(source,".listen(") { return "Web"; }
     if text_contains(source,"use std http") && (text_contains(source,".serve") ||
-        text_contains(source,".tcp_listen(")) { return "Web"; }
+        text_contains(source,".tcp_listen(") || text_contains(source,".listen(")) { return "Web"; }
     "Console"
 }
 
-// Accept printed loopback origins only. Don't navigate to an arbitrary
-// URL found in compiler messages, stderr or the middle of a log line.
+// Only a complete stdout line can start Preview. WebKit inserts a slash
+// before a query or fragment on a URL with no path. Do the same here
+// so that the origin and the stored launch URL agree.
+const SERVER_LINE_LIMIT=4096;
+
 fn local_page(text raw) -> option<text> {
-    let value = text.trim(raw);
+    let value=text.trim(raw);
     for host in ["127.0.0.1","localhost","[::1]"] {
-        let prefix = "http://"+host+":";
-        let some(after) = text.strip_prefix(value,prefix) else { continue; };
-        let port = text_split(after,"/")[0];
-        if !text.ascii_digits(port) || text.byte_len(port)>5 { return none(); }
-        let ok(n) = parse_int(port) else { return none(); };
-        if n == 0 || n > 65535 || int_text(n) != port { return none(); }
-        for mark in [" ","\t","\n","\r","\\","\0"] {
-            if text_contains(value,mark) { return none(); }
+        let prefix="http://"+host+":";
+        let some(after)=text.strip_prefix(value,prefix) else { continue; };
+        let mut end=text.byte_len(after);
+        for mark in ["/","?","#"] {
+            if let some(at)=text.find(after,mark) { if at<end { end=at; } }
         }
-        return some(value);
+        if end==0 || end>5 { return none(); }
+        let port=after[0..end];
+        if !text.ascii_digits(port) { return none(); }
+        let ok(n)=parse_int(port) else { return none(); };
+        if n==0 || n>65535 || int_text(n)!=port { return none(); }
+        let suffix=after[end..];
+        for c in text.iter_codepoints(suffix) {
+            if c<=32 || c==92 || c==127 { return none(); }
+        }
+        if suffix=="" || text.starts_with(suffix,"/") { return some(value); }
+        return some(prefix+port+"/"+suffix);
     }
     none()
+}
+
+// An extra character distinguishes an overlong partial line from a
+// valid prefix. Ignore all of that line, even across several reads.
+fn server_output(text pending, text chunk) -> (text,option<text>) {
+    let lines=text_split(pending+chunk,"\n");
+    let last=list_len(lines)-1;
+    for i in 0..last {
+        let line=lines[i];
+        if text.byte_len(line)>SERVER_LINE_LIMIT { continue; }
+        if let some(url)=local_page(line) { return ("",some(url)); }
+    }
+    let tail=lines[last];
+    if text.byte_len(tail)>SERVER_LINE_LIMIT { return (text.take_chars(tail,SERVER_LINE_LIMIT+1),none()); }
+    (tail,none())
+}
+
+// A web screenshot describes the current route. Avoid including query
+// strings or fragments from forms, sign-in flows and temporary links.
+fn review_page(text start, text current) -> text {
+    let some(home)=local_page(start) else { return "Web preview"; };
+    let origin="http://"+text_split(home,"/")[2];
+    let mut live=current;
+    // Browser engines omit the default HTTP port in their current URL.
+    if let some(short)=text.strip_suffix(origin,":80") {
+        if let some(path)=text.strip_prefix(current,short+"/") { live=origin+"/"+path; }
+    }
+    let active=if (live==origin || text.starts_with(live,origin+"/")) && is_some(local_page(live)) {
+        live
+    } else { home };
+    text.take_chars(text_split(text_split(active,"?")[0],"#")[0],1024)
+}
+
+// The route box is deliberately scoped to the running app. A developer
+// can paste the URL from its logs or enter a path on the current server.
+fn web_route(text start, text input) -> result<text> {
+    let home=option_ok_or(local_page(start),"Start a web preview first.")?;
+    let origin="http://"+text_split(home,"/")[2];
+    let route=text.trim(input);
+    if route=="" || text.starts_with(route,"//") {
+        return err("Enter a path in this app, such as /orders.");
+    }
+    let mut value=route;
+    if text.starts_with(route,"/") { value=origin+route; }
+    if let some(short)=text.strip_suffix(origin,":80") {
+        if let some(path)=text.strip_prefix(value,short+"/") { value=origin+"/"+path; }
+    }
+    if text.byte_len(value)>SERVER_LINE_LIMIT { return err("Use a shorter route."); }
+    let some(url)=local_page(value) else { return err("Use a path such as /orders or a URL in this app."); };
+    if url!=origin && !text.starts_with(url,origin+"/") { return err("Stay on the server that Studio launched."); }
+    ok(url)
+}
+
+fn current_route(text start, text current) -> text {
+    let ok(url)=web_route(start,current) else { return "/"; };
+    let authority="http://"+text_split(url,"/")[2];
+    if authority==url { return "/"; }
+    url[text.byte_len(authority)..]
 }

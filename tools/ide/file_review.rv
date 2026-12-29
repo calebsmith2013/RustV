@@ -162,7 +162,7 @@ fn start_restore(mut Studio s, FileReview state, DiskChange change) -> Studio {
     task.submit(work,(s.editor.project.root,changes),|input| prepare_restore(input.0,input.1));
     s=close_file_review(s);
     replace_sheet(s,"",true);
-    s.replacing=some(box(ReplaceReview("",some(work),RewriteBatch([],0,0),[],0,0,"diff",some(box(state)))));
+    s.replacing=some(box(ReplaceReview("",some(work),RewriteBatch([],0,0),[],0,0,"diff",some(box(state)),false)));
     s
 }
 

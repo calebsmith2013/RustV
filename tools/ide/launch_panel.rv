@@ -1,0 +1,163 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Preview stays useful before the application has a frame. Keep the same
+// controls mounted while the compiler and the preview change phases.
+use std text;
+
+fn preview_badge(text tag) {
+    set_value("live-tag",tag);
+    class("live-tag","failed",tag=="ERROR");
+    class("live-tag","idle",tag=="PREVIEW");
+    class("live-tag","preparing",tag=="BUILD" || tag=="DESIGN" || tag=="DISPLAY");
+}
+
+fn launch_view() {
+    widget("screens","waiting","bounded","428","",true);
+    widget("waiting","wait-scroll","scroll","","",true);
+    column("wait-scroll","wait-center",0);
+    row("wait-center","wait-above",0,"",true);
+    column("wait-center","wait-panel",9,"waiting");
+    row("wait-panel","wait-heading",8);
+    widget("wait-heading","launching","spinner","","accent",false);
+    glyph("wait-heading","wait-idle","video-display","accent wait-badge centered");
+    glyph("wait-heading","wait-error","dialog-error","error");
+    label("wait-heading","wait-title","Run your project","title",true);
+    widget("wait-panel","wait-body","paragraph","","muted",false);
+    row("wait-panel","wait-event",5,"launch-event");
+    label("wait-event","wait-sample","","mono small",true);
+    label("wait-event","wait-size","","caption");
+    tip("wait-size","Output received in this stage");
+    action_row("wait-panel","wait-source","quiet compact","Open the first reported location in this project");
+    glyph("wait-source#line","wait-goto","go-jump","accent");
+    label("wait-source#line","wait-point","","accent",true);
+    row("wait-panel","wait-options",4);
+    widget("wait-options","wait-target","combo","","target",true);
+    control_name("wait-target","Preview target");
+    choice("wait-target",["Auto","Desktop","Web","Console"],0);
+    tip("wait-target","Target for the next run. Auto checks the project entry point.");
+    button("wait-options","wait-args","Arguments","quiet compact","preferences-other","Edit program arguments   Ctrl+Alt+R");
+    row("wait-panel","wait-buttons",6);
+    button("wait-buttons","wait-run","Run   F5","primary compact","media-playback-start","Save all and run   F5",true);
+    button("wait-buttons","wait-form","Try form","outline compact","applications-graphics","Test layout.form locally   F6",true);
+    button("wait-buttons","wait-retry","Retry","primary compact","view-refresh","Try the same action again",true);
+    button("wait-buttons","wait-open","Open project","primary compact","folder-open","Open a folder   Ctrl+O",true);
+    button("wait-buttons","wait-stop","Stop","stop compact","media-playback-stop","Stop just the preview");
+    button("wait-buttons","wait-output","Output","outline compact","utilities-terminal","Show Output   Ctrl+Shift+U",true);
+    button("wait-buttons","wait-share","","icon quiet","mail-attachment","Review this output and attach it to chats");
+    row("wait-center","wait-below",0,"",true);
+}
+
+fn launch_sample(text message, bool error, text amount="") {
+    show("wait-event",message!="");
+    set_value("wait-size",amount);
+    if value("wait-sample")!=message {
+        set_value("wait-sample",message);
+        tip("wait-sample",message);
+    }
+    class("wait-event","problem",error);
+}
+
+fn launch_options(RunOptions options) {
+    let count=list_len(options.arguments);
+    set_value("wait-args",if count==0 { "Arguments" } else { f"Args  ·  {count}" });
+    tip("wait-args",argument_count(options.arguments)+" for the next run   Ctrl+Alt+R");
+}
+
+fn launch_controls(Project p, bool busy, bool failed, bool ended) {
+    let project=p.target!="";
+    show("wait-error",failed);
+    show("wait-idle",!failed && !busy);
+    show("launching",busy);
+    class("wait-title","error",failed);
+    show("wait-options",project && !busy);
+    show("wait-open",!project && !busy);
+    show("wait-run",project && !busy && !failed);
+    show("wait-form",project && !busy && !ended && list_contains(p.files,FORM_FILE));
+    show("wait-retry",failed);
+    show("wait-stop",busy);
+    show("wait-output",busy || ended);
+    show("wait-source",false);
+    show("wait-share",false);
+    launch_sample("",false);
+}
+
+fn launch_idle(Project p) {
+    launch_controls(p,false,false,false);
+    preview_badge("PREVIEW");
+    set_value("live-title",p.title);
+    set_value("screens","waiting");
+    tip("wait-title",p.title);
+    set_value("wait-title",if p.target=="" { "Open a RustV project" } else { "Run your project" });
+    let message=if p.target=="" { "Choose a project to run and review here." }
+        else { "Run here to test your app. Press F8 to capture the screen and add a note." };
+    set_value("wait-body",message);
+}
+
+fn launch_busy(Project p, Runner r) {
+    launch_controls(p,true,false,false);
+    let title=if r.phase=="building" { "Building "+p.title }
+        else if r.phase=="display" { "Opening Preview" } else { "Waiting for the app window" };
+    set_value("wait-title",title);
+    tip("wait-title",title);
+    set_value("wait-body",preview_wait(r.phase,r.mode,0));
+    set_value("screens","waiting");
+}
+
+fn launch_progress(Runner r, int elapsed) {
+    if r.ready || r.view=="console" || text.starts_with(r.view,"web:") { return; }
+    set_value("wait-body",preview_wait(r.phase,r.mode,elapsed));
+    launch_sample(trace_line(r.trace),false,trace_size(r.trace));
+}
+
+fn launch_end(Project p, LaunchReport report) {
+    launch_controls(p,false,report.failed,true);
+    set_value("live-title",launch_description(report));
+    preview_badge(if report.failed { "ERROR" } else { "PREVIEW" });
+    set_value("wait-title",brief(report.message,100));
+    tip("wait-title",report.message);
+    set_value("wait-body",launch_hint(report));
+    set_value("screens","waiting");
+    if !report.failed { return; }
+    // A designer or local trial must not silently turn into an app run.
+    let retry=launch_retry(report);
+    show("wait-options",retry=="run");
+    show("wait-form",false);
+    set_value("wait-retry",if retry=="try-form" { "Try form" }
+        else if retry=="form-designer" { "Retry designer" } else { "Retry" });
+    let sample=trace_line(report.trace,true);
+    launch_sample(sample,true,trace_size(report.trace));
+    show("wait-share",sample!="");
+    if let some(point)=trace_location(p,report.trace) {
+        let title=point_title(point);
+        set_value("wait-point",title);
+        tip("wait-source","Open "+title);
+        show("wait-source",true);
+    }
+}
+
+fn sync_launch_target(text action) {
+    let other=if action=="target" { "wait-target" } else { "target" };
+    restore_value(other,int_text(choice_index(action)));
+}
+
+fn launch_result(Studio s, text action) -> result<Studio> {
+    if running(s.runner) || reviewing(s) || is_some(s.book.draft) { return ok(s); }
+    let some(record)=s.options.last else { return ok(s); };
+    let report=unbox(record);
+    if !report.failed { return ok(s); }
+    if action=="wait-retry" {
+        let retry=launch_retry(report);
+        if retry=="try-form" { return try_form(s); }
+        return ok(start_operation(s,retry));
+    }
+    if action=="wait-source" {
+        let point=option_ok_or(trace_location(s.editor.project,report.trace),"The reported file is no longer in the project.")?;
+        return jump_to_source(s,point);
+    }
+    if action=="wait-share" {
+        let body=trace_excerpt(report.trace);
+        if text.trim(body)=="" { return err("No output was recorded for this launch."); }
+        let title=launch_description(report)+"   ·   "+report.target;
+        return ok(choose_targets(s,[Reference("output",title,brief(report.message,128)+"\n"+body)]));
+    }
+    ok(s)
+}

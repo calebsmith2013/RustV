@@ -26,10 +26,32 @@ python3 tests/sdk/docs.py
 The [tests](../tests/programs/ide/README.md) use temporary projects,
 a loopback chat fixture and a local executable. The alternate desktop
 entry point runs production code under a private display. No cloud
-account or test mode in the shipped executable is required.
+account or test mode in the shipped executable is required. The
+unoptimized test entry point and nested scenarios can exhaust an
+8 MiB stack. The recipe raises only the test shell’s soft stack limit
+when necessary. Keep `G_DEBUG=fatal-criticals make check-ide-desktop`
+in the local verification pass to catch GTK type errors.
+
+The development build with the graphite theme opened Sky Parade with
+`rustv ide --assistant "Sky Parade"` from the directory containing the
+project. The window appeared and took focus. Startup coverage leaves
+tab transitions, the starter grid, larger review images, Settings and
+terminal interactions to the desktop tests. Run `make check-ide-desktop`
+with GTK 3 VTE installed, then check the missing-library path without it.
+Verify split focus, a background close and Ctrl+Shift+backslash from
+both the editor and terminal on a desktop keyboard.
 
 ## Contracts to preserve
 
+- `symbols.rv` writes fixed SVG paths into the private asset directory.
+  `linux/widgets.rv` asks GTK for `rustv-*-symbolic` icons with a system
+  fallback. GTK recolors fills, so the strokes form a mask. Check
+  `test_studio_symbols` and inspect both scales with `GDK_SCALE=1` and
+  `GDK_SCALE=2`. Avoid forcing a theme or writing to the user icon cache.
+- Use `code_output` for each `code_preview` target, including New file.
+  A plain output widget accepts a source buffer but cannot show source
+  line numbers. `linux/widgets.rv` tracks presented sheets in order.
+  Read focus in the top sheet since GTK retains focus per window.
 - Keep GTK calls on the main thread. Signal handlers enqueue actions.
   `linux/jobs.rv` moves subprocess pipes off the UI thread. The editor
   uses Unicode character offsets, LSP uses UTF-16, and packet length is
@@ -38,6 +60,30 @@ account or test mode in the shipped executable is required.
   spans. Recheck all affected buffers and disk versions at Apply. The
   designer uses a separate temporary package for analysis because its
   sources are compiled independently from the generated app.
+- `palette.rv` displays `commands.rv` actions and terminal choices in
+  a sheet so provider events can keep draining. Keep the displayed
+  action order stable. On an empty query, rank recent choices and safe
+  navigation actions first. `quick_view.rv` abbreviates file descriptions
+  only after ranking by the complete path. Check the session, run or job on
+  activation and dispatch through the regular action handlers.
+  `sheet_keys` adds GTK clicked accelerators. Target actual buttons
+  in that sheet and install the bindings after creating those buttons.
+  The search field handles plain Enter. Ctrl+Enter activates Choose.
+  `palette_checks` covers paging, stale choices and Quick Open.
+  `terminal_checks` covers switching from terminal lists to Commands.
+- Quick Open routes live compiler results by request ID in `server.rv`
+  and `quick_open.rv`. Validate `locator.rv` destinations against the
+  preview and reread unopened files before visiting them. Reuse editor
+  buffers, including hidden tabs. Preserve the caret until Open and add
+  references only on Attach. `quick_checks` and `large_review_checks`
+  in the desktop suite cover navigation and actual on-screen positions.
+- `problems.rv` retains the compiler message and range used for Quick
+  Fix. Resolve related locations through `editor_member`. Never forward a
+  foreign URI. `problem_panel.rv` groups by file and position, renders
+  32 rows at once and associates row actions with job, publication and
+  index. Selection follows the exact message, code and range. Let
+  `server.rv` coalesce redraws at the end of a message batch. See
+  `tests/programs/ide/problems.rv`, `problem_panel_checks` and `edit_checks`.
 - Design opens `layout.form` directly. `canvas.rv` and `form_layout.rv`
   share the source buffer and its undo history with Code. Preview property
   drafts locally. Before applying, check the original text, rebuild through
@@ -46,12 +92,41 @@ account or test mode in the shipped executable is required.
   manual or automatic application, including partial selections. The
   `form-designer` command runs the independent project-owned designer in a
   private display. Keep it available for customized projects.
+  `canvas_outline.rv` temporarily replaces Properties so jobs keep
+  running while the user browses. Keep the 24 visible results and the
+  32-field preview independent of the inspector draft. Match by original
+  index, never caption. Recheck the buffer when accepting a result.
+  In `canvas_properties.rv`, use `PropertyIssue` to route validation to
+  a control. Snapshot mounted choices before switching pages. Ignore
+  delayed input signals for the same failed draft. The starred choice
+  follows its position through moves while keys are still being edited.
+  See `test_canvas_outline`, `test_inspector_choices` and desktop
+  `outline_checks`, `choice_page_checks` and `canvas_checks`.
 - F6 uses `form_trial.rv` and `std forms` to test an immutable layout
   without saving or invoking callbacks. `trial_view.rv` renders at most
   24 fields per group. Only page transitions validate. `trial_run.rv`
   records the exact LF buffer hash as the run source. F8 draws just the
   test surface, including visible answers. Ctrl+L attaches the definition
   from that run, never the answer. See `trial_checks` in the desktop suite.
+- `home.rv` renders the active project inside the welcome page. File
+  links carry relative names. Use `reopen_tab` with a requested name to
+  retain newer entries in the stack. Home activity reads Studio state
+  in `update_layout`. Do not start a job or read a source file just to
+  render the page. See `test_home_order` and desktop `home_checks`.
+- `new_source.rv` supplies previews for `create_file.rv`. Never create
+  directories while typing. On confirmation check the folder and file
+  against Explorer’s exclusions, use `fs.checked_join` again after
+  creating directories and publish via `fs.create_text`. A copy must
+  still match the tab, including line endings. Only a generated root
+  `layout.form` enters Design. Check `test_new_project_files` and
+  desktop `creation_checks`.
+- `finder.rv` scopes a tab search with buffer marks in `linux/editor.rv`.
+  Keep those marks independent of the changing selection and clear them
+  on tab switches and reload. The editor review takes up to 200 matches
+  directly from GtkSourceView to preserve its Unicode and word rules.
+  Validate both offset units against the same snapshot in `editor_hits`.
+  Recheck the tab and disk before applying or attaching a local diff.
+  See `test_find_in_selection` and desktop `finder_checks`.
 - `search.rv` records character and byte offsets. File masks narrow
   the background search before the scan limit. `replacements.rv` validates
   just the listed hits on a worker. `replace_review.rv` freezes their order
@@ -64,18 +139,120 @@ account or test mode in the shipped executable is required.
   source buffer and undo state even before first display. Create a view only
   on activation. Grouped edits suppress redundant Studio change signals and
   explicitly sync the server, queued request, search and dirty badges.
-  Exercise the buffer lifetime with `background_tab_checks`.
+  `tabs.rv` reorders documents and recreates only the strip. `update_tabs`
+  mounts it in the mode header for one document and in a scroll area for
+  several. Only the inline title ellipsizes to fit its allocation. Pins form
+  the leading group. Store just path, Unicode caret, pin state and slot
+  for up to 24 closes per project. Always reread on reopen, even after
+  Discard. Exercise the buffer lifetime with `background_tab_checks`.
+- `explorer.rv` caches `navigation.rv` rows for the current filter and
+  folder only. Keep full relative paths in actions and use the folder
+  only to scope the tree. Render one 180-row page around the selected
+  file. An explicit reveal may temporarily leave the scoped filter.
+  Check `tests/programs/ide/navigation.rv` and `explorer_checks` in the
+  desktop suite. Also drag tabs on both sides of a pin and to Assistant.
+- `panels.rv` keeps the requested split direction separate from the
+  allocated orientation. Only record a drag when both children fit
+  the same allocation. `navigation.rv` stores each proportion separately.
+  Keep hidden terminals and chats mounted. `notebook.rv` saves panel and
+  focus state after freezing the app and restores it before an optional
+  handoff to Assistant. See `test_responsive_split_sizes`, `panel_checks`
+  and the web review in `record_frame`. Test both orientations by hand.
+  Keep Ctrl+F6 and Ctrl+Shift+F6 available inside a PTY or live preview.
+  In `linux/widgets.rv`, check the actual mapped control before moving
+  focus. Give icon buttons a short action before tooltip shortcuts and
+  use `control_name` for fields with separate instructions. Reapply
+  conversation names when `threads.rv` exchanges the text widgets.
 - `external.rv` samples the active file stamp. `reconcile.rv` and
   `merge_review.rv` work in line ranges of the last saved version. Reload
   and merge preserve undo. Save is a separate checked write. Do not
   recycle choices if the base, interval or either replacement changed.
-- `preferences.rv` stores view options and a bounded recent list outside
-  the project. Merge only the changed setting under the state lock.
-  Search workers use unsaved buffers and recheck a hit before using it.
-- `runner.rv` runs the actual compiler output. Desktop previews use
-  authenticated Xvfb and forward input to the app. Web previews load
-  an explicit loopback origin from a complete stdout line. A preview
-  is not a sandbox for application code.
+- `preferences.rv` validates optional records for older `studio.json`
+  files. Workspace density belongs to the frame. Editor spacing applies
+  equally to wrapped and physical lines in the sample and the tabs.
+  `settings_fields.rv` merges only changed fields under the state
+  directory lock. Keep the live window’s approval policy independent
+  of values another window stored. Never persist individual grants.
+  `settings.rv`, `settings_view.rv` and `settings_summary.rv` stage edits,
+  recent path removal and chat resets until Apply. Treat a draft as a
+  preview. In particular, a new chat default must never edit a running
+  request. In `settings_summary.rv`, scope pending resets by chat ID
+  and unqueue actions by both chat and parent job. Drop expired actions
+  as jobs finish. Never write these choices to the preferences file.
+  Address individual controls by the field key in Commands and the
+  pending summary. Keep recent rows mounted until Apply so a reviewer
+  can restore a single path. The rail and summary use `settings_count`.
+  Keep inline Undo in a fixed slot so changing a
+  value never moves the controls sideways. Test the catalog, links and
+  concurrent writes in
+  `tests/programs/ide/settings.rv` and the UI in `settings_checks`.
+- `terminal.rv` manages independent project shells in the bottom panel.
+  `linux/terminal.rv` loads VTE 2.91 (GTK 3, 0.70+) only on request.
+  Check dynamic function signatures against the GTK 3 VTE headers or
+  `Vte-2.91.typelib`. `terminal_patterns_use_vte` exercises both regex
+  constructors and the pointer-returning unref when VTE is installed.
+  Keep `ansi_palette` limited to the first 16 slots and match its
+  background to `.studio-pty`. Use VTE’s asynchronous child watch
+  and keep session numbers unique
+  across projects to reject late callbacks, and keep shell keys out
+  of editor dispatch. Each split uses one paned widget with a stable ID.
+  Keep a permanent child in each GTK scroll viewport. Rebuild terminal
+  and chat tab buttons inside `term-range` and `threads-range`. Moving
+  a tab leaves its session in place. Restart preserves the group and replaces
+  one child with a fresh ID. Bind tab menu actions to that child ID.
+  Never reparent a live VTE to move focus, or copy scrollback into
+  Output or chat. Pass the checked starting directory directly to VTE.
+  VTE offers a candidate token on Ctrl+click. `links.rv` checks the
+  current project list and `jumps.rv` shares the same line navigation
+  with Output and chat. Prompt when a shell’s starting folder and the
+  project root both match. See `test_project_source_links`.
+  `paste.rv` checks the target again on a clipboard callback and before
+  an edited paste. Preserve the reviewed text across clipboard changes.
+  `tests/programs/ide/shells.rv` covers session transitions and approval
+  scope. `terminal_checks` uses the desktop test binary as a PTY child.
+  Keep terminals visible during runs and restore the panel after F8.
+  `navigation.rv` measures the panel including its divider, so repeated
+  restores retain the same height. A background exit marks just that tab.
+- `line_jump.rv` shares the Quick Open address syntax in `locator.rv`.
+  Resolve locations against the current GTK line index in character
+  units. Preview with a temporary tag. Selecting the initial address
+  in GTK takes PRIMARY. `linux/editor.rv` releases ownership and keeps
+  both marks before focusing the entry. Restore both scroll axes on Esc. Only Enter or Go records a history
+  location. Keep `test_inline_line_addresses` and `line_jump_checks`
+  aligned with Quick Open. Check horizontal scrolling by hand.
+- `runner.rv` keeps the project command and app jobs separate. Build,
+  display and app phases reset the bounded trace in `launch.rv`. Keep
+  the first and most recent lines from just that phase. `launch_panel.rv`
+  offers the excerpt for manual review in the chat picker on failure.
+  Never reconstruct arguments for it. The Stop menu snapshots job and
+  phase identity. Shift+F5 still stops both. Cover the trace with
+  `tests/programs/ide/launch.rv` and the controls with `launch_checks`.
+- `rebuild.rv` owns a pending compiler while `runner.rv` retains the
+  web server, WebKit view and run ID until compilation succeeds. A
+  failed or canceled build leaves that run reviewable. If the server
+  exits first, promote the pending compiler to the foreground. Stop,
+  changing projects and trying a form must also release the compiler.
+  Test with `rebuild_checks`, including an F8 draft during handover.
+- Desktop previews use authenticated Xvfb and forward input to the app.
+  Web previews use an explicit loopback origin from a complete stdout
+  line. `project.rv` ignores an oversized line through its newline.
+  `record_run_mode` corrects the stored run when Auto discovers a URL
+  or an HTTP command exits successfully without publishing one. Keep
+  the target selection from launch. For both paths try
+  `examples/web/print_quote.rv` with and without `serve` in Arguments.
+  Top-level navigation and typed routes stay on the launched origin.
+  A preview is not a sandbox for application code.
+- `browser.rv` sizes WebKit on both axes within the pane. Keep the
+  route and page search bars the same height as the navigation bar.
+  `linux/web.rv` checks the run, document, address and allocation during
+  capture. A committed, drawn page is usable while HTML is streaming.
+  WebKit sends FINISHED even after failure, so require a new STARTED
+  after a failure. Deliver page events ahead of drafts and sheets.
+  Notes record the viewport in CSS pixels and omit query and fragment.
+  Pins use the PNG’s physical pixels. Check `stream_checks`, `route_checks`,
+  `web_search_checks` and `web_checks`. To repeat the manual checks,
+  run a local form with a redirect and a link using `target="_blank"`,
+  disconnect a route, retry it and compare F8 at both display scales.
 - `notebook.rv` freezes the current surface before opening the draft.
   `reviews.rv` publishes the note record and its PNG together. Run and
   note numbers are local to the project and run respectively. Rebuild
@@ -84,6 +261,19 @@ account or test mode in the shipped executable is required.
   `archive.rv` limit thumbnail work to the visible page and search note
   metadata without decoding every PNG. A web capture must use the web
   widget itself so a phone-width capture never includes side gutters.
+- `gallery.rv` orders IDs newest first across pages. `review_browser.rv`
+  shares that order between the card list and the saved photo controls.
+  `notebook.rv` changes the layout of mounted cards in place. Keep the
+  screenshot queue, annotations and selection when switching sizes.
+  Both layouts reuse one 2× thumbnail per visible card (at most six).
+  Keep the smaller defaults in `render_miniature` for approval sheets.
+  Preserve `large_images` when reloading history or starting an F8 draft.
+  Local `#3` identifies a note, while `archive.rv` uses it for a run.
+  Keep selections scoped to the current run. Preserve them across
+  filters and manual refresh, discard resolved notes and use exact pins
+  for the chat picker. A launch finishing behind a saved frame updates
+  the run selector without swapping that frame’s controls. Cover paging,
+  search and selection in `test_review_gallery` and `run_gallery_checks`.
 - `callouts.rv` validates the optional `marks` field. `annotations.rv`
   handles drawing tools, shot-local undo and numbered lines. Only
   `linux/marks.rv` draws the overlay. Preserve `OriginalEvidence` encoding
@@ -120,6 +310,10 @@ account or test mode in the shipped executable is required.
   arguments and tool output out of chat and timeline rows. `worklog.rv`
   pairs concurrent tools by provider ID, including Claude's separate
   start, input summary and result. Batched events have no duration.
+  `progress.rv` reserves one of three public rows for a provider checklist.
+  Preserve its original size when showing the first 48 items. Keep
+  the quiet indicator tied to timestamps for both events and received
+  bytes. See `tests/programs/ide/activity.rv` and `timeline_checks`.
   `timeline_panel.rv` reuses rows across filters. The 128-entry window
   prefers to keep active operations. `linux/follow.rv` compensates for
   removed rows above a paused reader. Exercise turnover and message
@@ -143,9 +337,58 @@ account or test mode in the shipped executable is required.
   Use the Unicode offsets recorded during construction for jumps and
   local comparisons. Never infer section boundaries
   from user text. Recheck the prompt and attachments at launch even
-  after successful thumbnail verification. `threads.rv` keeps six chats
-  per open project and always clears the grant on a switch. Move output
-  views with their buffers so GTK selection and layout marks stay valid.
+  after successful thumbnail verification.
+- `threads.rv`, `chat_manager.rv` and `background.rv` keep up to six
+  concurrent requests per project window. ID zero is the visible chat.
+  `navigation.rv` keeps a separate tab order. Replace zero with the
+  former chat’s new hidden slot on switch, and replace the resumed
+  slot with zero. The task list still puts the current chat first.
+  Selecting comparison text can take PRIMARY. Restore the original
+  draft selection only if that chat and its draft still match.
+  Keep the tab row mounted across job updates. Empty tabs can have
+  explicit configuration. Preserve them until closed. Compare explicit
+  references with `Conversation.submitted` from the last successful
+  launch for Drafts and the leave warning. Avoid comparing the resolved
+  prompt, which contains expanded file contents and implicit notes.
+  See `test_chat_tab_order`, `test_unsent_references` and `chat_tab_checks`.
+  Keep the active result unread until Assistant is visible without a
+  sheet on top. Ctrl+Alt+U uses the visual tab order. Keep task
+  excerpts in the chat list and take them only from a completed reply
+  or accepted edit summary. A stopped request alone adds no unread
+  badge. Check hidden success, failure, edit and stop paths in
+  `parallel_chat_checks`. Poll other jobs into their own hidden views.
+  `transfer_chat` moves all three views together, preserving the reader,
+  draft undo history and selection. Only the visible memo owns the
+  placeholder. A background send clears its hidden draft too. See
+  `chat_history_checks`. Restore toggles without sending synthetic edits. By default switching clears remembered scope. An
+  explicit one-time follow-up keeps its own approved key and policy.
+  Never read the active composer for a queued background request.
+  `chat_compare.rv` reads the launched request’s public answer and
+  activity. Hold each pane during selection. Attach an exact quote only
+  on an explicit action and clear the destination queue on a change.
+  `chat_files.rv` captures the displayed file versions per pane. Update
+  them with the text, including after Freeze. `Monitor.revision` tracks
+  repeated writes between provider events. Compare matching paths in
+  `dual_view.rv` from those snapshots. Never reread the live tab or
+  attribute observed disk changes to a single writer. Exercise this
+  with `test_parallel_chat_versions` and `parallel_watcher_checks`.
+  `chat_targets.rv` validates all destinations before changing any.
+  Resolve pins in saved and visible drafts, but preserve each sent
+  packet. Use the job’s chat ID to hold just the selected queues if a
+  reply finishes with the chooser open. `chat_target_checks` covers
+  full destinations, duplicate drops, cancellation and resolved pins.
+  `references.rv` handles focused log selections for Ctrl+L, the native
+  context menu and @. `named_snapshot` distinguishes different contents
+  at the same line numbers. Keep the excerpt frozen while the chooser
+  stays open, even as output arrives. See `output_checks` and `test_output_snapshot_labels`.
+  Register shortcut groups together. A unique row index in the heading
+  ID prevents duplicate widgets if a group is split.
+- Agent jobs share one project. Warn on overlap, include other writer
+  job IDs in local approval scope only and rescan against each job’s
+  initial file list. Another job may have refreshed Explorer. Use the
+  sent policy for background Auto apply and recheck both versions.
+  Exercise `parallel_chat_checks` and `parallel_watcher_checks` under
+  `make check-ide-desktop`.
 - Keep completion timing in the progress strip and Activity. A second
   footer can displace the entire answer above a long draft. The queue
   fixture releases each reply only after its preview has loaded so a

@@ -24,20 +24,34 @@ fn source_reference(Workspace w) -> result<Reference> {
     ok(Reference("selection",w.file+" "+lines,snippet))
 }
 
-fn issue_context(list<Location> reports) -> text {
-    let mut out = "";
-    for report in reports {
-        let point = report.span.start;
-        text_append(out,report.file+f":{point.line+1}:{point.character+1}   "+report.name+"\n");
-        if text.byte_len(out)>32768 { break; }
-    }
-    out
-}
-
 // Hold the displayed IDs and diffs while the active request continues.
 // A final disk rescan can reorder entries before the next click.
 struct ContextItems(list<Reference> items, list<(text,text)> rows, list<DiskChange> changes,
     list<ProjectSymbol> symbols, bool project);
+
+fn log_selection(Studio s, text id) -> result<Reference> {
+    let console=id=="console" && s.runner.view=="console" && shows_preview(s.editor);
+    if !console && !(list_contains(["logs","info"],id) && s.editor.drawer==id) {
+        return err("Select text in Output, Inspector or the app Console.");
+    }
+    let (body,first,last)=selection(id);
+    if text.trim(body)=="" { return err("Select the lines to attach first."); }
+    if text.byte_len(body)>131072 { return err("Select up to 128 KiB of output."); }
+    let area=if console { f"Run #{s.runner.run}   ·   Console" } else if id=="info" { "Inspector" } else { "Output" };
+    ok(Reference("output",area+"   ·   "+line_caption(first,last),body))
+}
+
+fn attach_log(mut Studio s, text id, bool several) -> result<Studio> {
+    if reviewing(s) || is_some(s.book.draft) || s.editor.project.target=="" { return ok(s); }
+    let ref=log_selection(s,id)?;
+    if several { return ok(choose_targets(s,[ref])); }
+    s.chat=add_reference(s.chat,named_snapshot(s.chat.refs,ref.kind,ref.name,ref.body))?;
+    s.editor=open_side(s.editor,"assistant");
+    render_references(s);
+    focus("request");
+    status("Attached "+ref.name+"   ·   Check for private text before sending");
+    ok(s)
+}
 
 fn reference_choices(Studio s) -> ContextItems {
     let w = s.editor;
@@ -70,13 +84,21 @@ fn reference_choices(Studio s) -> ContextItems {
         push(items,Reference("problems","Problems",issues));
         push(options,("Problems","Snapshot of compiler diagnostics"));
     }
+    for id in ["logs","console","info"] {
+        if let ok(ref)=log_selection(s,id) {
+            let item=named_snapshot(s.chat.refs,ref.kind,ref.name,ref.body);
+            push(items,item);
+            push(options,(item.name,"Selected text   ·   check for sensitive values"));
+        }
+    }
     for (id,label) in [("logs","Output"),("console","Console")] {
         let logs = value(id);
         if text.trim(logs)=="" { continue; }
         let length = text.char_count(logs);
         let tail = if length>6000 { text.drop_chars(logs,length-6000) } else { logs };
-        push(items,Reference("output",label,tail));
-        push(options,(label,"Last 6,000 characters   ·   check for sensitive values"));
+        let item=named_snapshot(s.chat.refs,"output",label,tail);
+        push(items,item);
+        push(options,(item.name,"Last 6,000 characters   ·   check for sensitive values"));
     }
     for i,change in s.chat.disk {
         push(items,Reference("disk",change.name,int_text(i)));
@@ -327,6 +349,7 @@ fn reference_row(text parent, Reference ref, int index) {
     let view=f"show-context:{index}";
     row(parent,id,1,"chip");
     let face = if ref.kind=="file" { glyph_for(ref.name) }
+        else if ref.kind=="terminal" || ref.kind=="output" { "utilities-terminal" }
         else if ref.kind=="note" { "camera-photo" } else if ref.kind=="code" { "text-x-generic" }
         else if ref.kind=="quote" { "chat-message-new" } else { "edit-copy" };
     action_row(id,view,"compact","Inspect "+ref.kind+"   ·   "+ref.name,true,5);
@@ -392,7 +415,9 @@ fn render_references(Studio s) {
     let design=s.editor.page=="design" || s.editor.page=="preview" && is_some(s.trial);
     set_value("guide-code#caption",if design { "Review this selection" } else { "Explain this code" });
     set_value("guide-edit#caption",if design { "Edit this form" } else { "Edit this file" });
+    for action in ["guide-code","guide-review","guide-edit"] { tip(action,value(action+"#caption")); }
     set_value("guide-test#caption",if agent { "Run tests and fix failures" } else if design { "Test form validation" } else { "Plan tests for this file" });
+    tip("guide-test",value("guide-test#caption"));
     let trusted=list_len(s.chat.grant)!=0;
     set_value("scope-note",if !trusted { "Approve the next request" }
         else if s.chat.exact { "Approved for these versions" } else { "Matching sends skip preview" });
@@ -470,8 +495,8 @@ fn chat_layout(Studio s) {
     show("assistant-head",collapse);
     show("configure-agent",!collapse);
     show("sent-context",is_some(chat.sent) && chat.job==0);
-    enable("fresh-chat",chat.job==0);
-    enable("threads-compact",chat.job==0);
+    enable("fresh-chat",s.editor.project.target!="");
+    enable("threads-compact",s.editor.project.target!="");
     let model=text.trim(value("model"));
     let mode=value("provider")+"   ·   "+chat.mode+if model!="" { "   ·   "+model } else { "" };
     set_value("provider-mode",mode);
@@ -496,6 +521,10 @@ fn chat_layout(Studio s) {
 // response, controls or attachment chips on a short screen.
 fn fit_message(Studio s) {
     if s.chat.layout.writing { return; }
+    if !visible("chat-sections") {
+        // Keep the Agent warning even on a very short display.
+        show("intro-subtitle",s.chat.mode!="Ask" || height("dialogue")>=202);
+    }
     let h=s.editor.layout.height;
     let low=if h<735 || s.chat.job!=0 { 60 } else { 88 };
     let room=height("request")+height("dialogue");
@@ -507,23 +536,38 @@ fn fit_message(Studio s) {
 
 // Only Explorer files, tabs, current results, problems and unresolved
 // screenshots opt into dragging. A drop never sends a message or runs a tool.
-fn dropped_reference(mut Studio s, text source) -> result<Studio> {
+fn dropped_reference(mut Studio s, text source, int chat_id=0) -> result<Studio> {
     for prefix in ["file:","tab:"] {
-        if let some(name)=text.strip_prefix(source,prefix) { return file_context(s,name,"file"); }
-    }
-    if let some(hit)=text.strip_prefix(source,"hit:") { return search_action(s,"cite:"+hit); }
-    if let some(id)=text.strip_prefix(source,"photo:") { return chat_action(s,"attach-note:"+id); }
-    if let some(raw)=text.strip_prefix(source,"issue:") {
-        let index=parse_int(raw)?;
-        if index<list_len(s.server.diagnostics) {
-            let issue=s.server.diagnostics[index];
-            let name=issue.file+f":{issue.span.start.line+1}";
-            s.chat=add_reference(s.chat,Reference("problem",name,issue_context([issue])))?;
-            s.editor=open_side(s.editor,"assistant");
-            render_references(s);
-            status("Added problem   ·   "+name);
-            focus("request");
+        if let some(name)=text.strip_prefix(source,prefix) {
+            if chat_id!=0 { return attach_drop(s,file_reference(s,name,false)?,chat_id); }
+            return file_context(s,name,"file");
         }
+    }
+    if let some(hit)=text.strip_prefix(source,"hit:") {
+        let parts=text_split(hit,":");
+        if list_len(parts)==2 && parts[0]==int_text(s.search.serial) {
+            return open_search_hit(s,parse_int(parts[1])?,true,chat_id);
+        }
+        return ok(s);
+    }
+    if let some(id)=text.strip_prefix(source,"photo:") {
+        if chat_id==0 { return chat_action(s,"attach-note:"+id); }
+        if let some(history)=s.book.selected {
+            for note in history.notes {
+                if int_text(note.id)==id && !note.resolved { return attach_drop(s,note_reference(note),chat_id); }
+            }
+        }
+        return err("Choose an open note from the selected run.");
+    }
+    if let some(raw)=text.strip_prefix(source,"issue:") {
+        let index=problem_index(s.server,raw)?;
+        let item=problem_reference(s.server.diagnostics[index]);
+        if chat_id!=0 { return attach_drop(s,item,chat_id); }
+        s.chat=add_reference(s.chat,item)?;
+        s.editor=open_side(s.editor,"assistant");
+        render_references(s);
+        status("Added problem   ·   "+item.name);
+        focus("request");
     }
     ok(s)
 }

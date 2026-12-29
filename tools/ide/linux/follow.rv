@@ -15,6 +15,7 @@ struct Reader {
     bool paused,
     bool appended,
     bool unread,
+    u8 restoring,
 }
 
 thread_local! {
@@ -23,6 +24,22 @@ thread_local! {
 
 pub fn reset(&str id) {
     READERS.with_borrow_mut(|readers|readers.remove(id));
+}
+
+// The adjustments belong to the scrolling containers. Move the state
+// with the text view and wait for wrapped lines to be laid out again.
+pub fn exchange(&str first, &str second) {
+    READERS.with_borrow_mut(|readers| {
+        let a=readers.remove(first);
+        let b=readers.remove(second);
+        for (id,reader) in [(first,b),(second,a)] {
+            if let Some(mut r)=reader {
+                r.restoring=if r.paused { 10 } else { 0 };
+                if !r.paused { r.position=0.0; }
+                readers.insert(id.into(),r);
+            }
+        }
+    });
 }
 
 pub fn appended(&str id) {
@@ -78,6 +95,13 @@ pub fn sync() {
                 else { gtk_scrollable_get_vadjustment(view.widget) };
             if adj.is_null() || gtk_widget_get_mapped(view.widget)==0 { return true; }
             let end=(gtk_adjustment_get_upper(adj)-gtk_adjustment_get_page_size(adj)).max(0.0);
+            if r.restoring>0 {
+                r.restoring-=1;
+                gtk_adjustment_set_value(adj,r.position.min(end));
+                if r.restoring>0 && end+1.0<r.position { return true; }
+                r.position=gtk_adjustment_get_value(adj);
+                r.restoring=0;
+            }
             let pos=gtk_adjustment_get_value(adj);
             let selected=!rows && gtk_text_buffer_get_has_selection(gtk_text_view_get_buffer(view.widget))!=0;
             // A smaller document or a taller window can move the thumb

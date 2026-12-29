@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compare the two versions represented by the Changes panes. A proposal
+// and a disk observation have different origins. Neither is a live read.
+use std text;
+
+fn chat_files_bar() {
+    column("thread-comparison","duo-shared",4,"duo-shared");
+    row("duo-shared","duo-shared-controls",6);
+    label("duo-shared-controls","duo-shared-count","In both","small");
+    widget("duo-shared-controls","threads-file","combo","","",true);
+    control_name("threads-file","Shared file");
+    widget("duo-shared-controls","threads-version","combo","","",false);
+    control_name("threads-version","Version to compare");
+    choice("threads-version",["Results","Starting files"],0);
+    button("duo-shared-controls","dual-open","Compare","compact outline","view-dual",
+        "Align both recorded versions without changing the editor or disk   Ctrl+backslash");
+    sheet_keys("threads-sheet",[("<Control>backslash","dual-open")]);
+    label("duo-shared","duo-shared-status","","caption",true);
+    show("duo-shared",false);
+    show("dual-open",false);
+}
+
+fn chat_versions(Conversation chat) -> list<DiskChange> {
+    if list_len(chat.changes)>0 && list_len(chat.shared)==1 {
+        let file=chat.shared[0];
+        return [DiskChange(file.name,"Proposed",file.original,chat.changes[0].updated)];
+    }
+    chat.disk
+}
+
+fn chat_file_selection(ChatComparison pair) -> result<(DiskChange,DiskChange)> {
+    let index=choice_index("threads-file");
+    let problem="Select a matching file from both chats.";
+    if pair.page!="changes" || index>=list_len(pair.common) { return err(problem); }
+    let name=pair.common[index];
+    let left=option_ok_or(recorded_file(pair.first,name),problem)?;
+    let right=option_ok_or(recorded_file(pair.second,name),problem)?;
+    ok((left,right))
+}
+
+fn chat_file_status(ChatComparison pair) {
+    let ok((a,b))=chat_file_selection(pair) else { return; };
+    let initial=same_version(a,b,true);
+    let results=same_version(a,b,false);
+    let first=if initial { "Same start" } else { "Different starts" };
+    let last=if results { "Same result" } else { "Different results" };
+    let observed=a.operation!="Proposed" || b.operation!="Proposed";
+    let source=if observed { "Disk changes can include other writers." } else { "Two proposed edits" };
+    let status=first+"   ·   "+last+"   ·   "+source;
+    set_value("duo-shared-status",status);
+    tip("threads-file",a.name+"\n"+status);
+    tip("duo-shared-status",status);
+    class("duo-shared-status","warm-text",!initial);
+}
+
+fn sync_comparison_files(mut ChatComparison pair, list<SavedChat> chats, list<text> previous) -> ChatComparison {
+    // A selection, Freeze or a scrolled-back view can hold each pane
+    // independently. Refresh its files only when its text also changed.
+    if pair.page!="changes" {
+        pair.first=[];
+        pair.second=[];
+        pair.common=[];
+        show("duo-shared",false);
+        show("dual-open",false);
+        return pair;
+    }
+    if previous[0]!=pair.stamps[0] { pair.first=chat_versions(chats[pair.left].chat); }
+    if previous[1]!=pair.stamps[1] { pair.second=chat_versions(chats[pair.right].chat); }
+    let names=common_files(pair.first,pair.second);
+    let count=list_len(names);
+    show("duo-shared",count>0);
+    show("dual-open",count>0);
+    if count>0 && pair.common!=names {
+        let old=choice_index("threads-file");
+        let current=if old<list_len(pair.common) { pair.common[old] } else { "" };
+        let mut index=0;
+        for i,name in names { if name==current { index=i; break; } }
+        let options=[for i,name in names { int_text(i+1)+"   ·   "+short_name(name,38) }];
+        choice("threads-file",options,index);
+        set_value("duo-shared-count",f"In both  {count}");
+    }
+    pair.common=names;
+    if count>0 { chat_file_status(pair); }
+    pair
+}
+
+fn version_caption(SavedChat item, DiskChange file, bool initial) -> text {
+    let provider=if let some(receipt)=item.chat.sent { unbox(receipt).provider } else { item.chat.provider };
+    let kind=if !version_exists(file,initial) { "Absent" } else if initial { "Start" }
+        else if file.operation=="Proposed" { "Proposal" } else { "Observed" };
+    kind+"   ·   "+provider+"   ·   "+short_name(thread_title(item),42)
+}
+
+fn chat_file_pair(ChatComparison pair, list<SavedChat> chats) -> result<PairInput> {
+    let (a,b)=chat_file_selection(pair)?;
+    let initial=choice_index("threads-version")==1;
+    if pair.left>=list_len(chats) || pair.right>=list_len(chats) { return err("Choose two open chats."); }
+    let first=version_caption(chats[pair.left],a,initial);
+    let second=version_caption(chats[pair.right],b,initial);
+    let left=if initial { a.before } else { a.after };
+    let right=if initial { b.before } else { b.after };
+    ok(PairInput(a.name,language(a.name),first,second,left,right,0))
+}

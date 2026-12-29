@@ -1,7 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std fs;
+use std raster;
 use std test;
 use std text;
+
+fn test_responsive_split_sizes() {
+    test.expect(stack_split("auto",600,620) && !stack_split("auto",800,620),"Stack when there is more height than width");
+    test.expect(!stack_split("auto",620,230) && stack_split("stack",900,230) && !stack_split("wide",510,600),"Respect the requested direction");
+    let mut split=new_split();
+    split.extent=1000;
+    split.applied=split_position(split,1000);
+    test.equal(split.applied,520);
+    split=measure_split(split,1000,620,379);
+    test.equal(split_position(split,1200),744);
+    test.equal(split_position(split,500),288);
+    split=measure_split(split,500,288,211);
+    test.equal(split.across,620);
+    split.stacked=true;
+    test.equal(split_position(split,700),350);
+    split.extent=700;
+    split.applied=350;
+    split=measure_split(split,700,280,419);
+    test.equal(split_position(split,500),200);
+    split=measure_split(split,700,400,700);
+    test.equal(split.down,400);
+    split.stacked=false;
+    test.equal(split_position(split,900),558);
+}
+
+fn test_bottom_panel_size() {
+    test.equal(panel_extent(1024,0,false),310);
+    test.equal(panel_extent(720,0,false),240);
+    test.equal(panel_extent(360,0,false),158);
+    test.equal(panel_extent(720,336,false),336);
+    test.equal(panel_extent(720,336,true),608);
+    test.equal(panel_extent(380,336,false),268);
+    test.equal(panel_extent(180,336,true),120);
+    let captured=measured_extent(654,320,329,215);
+    test.equal(captured,334);
+    test.equal(panel_extent(654,captured,false),334);
+    test.equal(measured_extent(654,654,1,captured),334);
+    test.equal(measured_extent(654,320,403,captured),334);
+    test.equal(measured_extent(1,1,1,captured),334);
+}
 
 fn test_project_tree_and_tabs() {
     let files=["main.rv","src/editor/model.rv","src/main.rv","assets/site.css","RustV.toml"];
@@ -38,6 +79,56 @@ fn test_project_tree_and_tabs() {
     test.equal(places[0],Place("x.rv",20));
     test.equal(slot_for_dock(1260),365);
     test.equal(split_width(580),290);
+}
+
+fn test_explorer_folders_and_pages() {
+    let files=["外/src/main.rv","外/src/sub/demo.rv","外/src2/main.rv","main.rv","other/one/two.rv"];
+    let folded=fold_tree(set<text>(),files,"外/src");
+    test.expect(set_contains(folded,"外/src/sub") && !set_contains(folded,"other/one"),"collapse only visible subtree");
+    let scoped=explorer_rows(files,"",folded,"外/src");
+    test.equal([for item in scoped { item.name }],["外/src/sub","外/src/main.rv"]);
+    test.equal(scoped[0].depth,0);
+    test.equal(scoped[0].folder,"外/src");
+    let matches=explorer_rows(files,"Demo",folded,"外/src");
+    test.equal(list_len(matches),1);
+    test.equal(matches[0].folder,"外/src/sub");
+    test.equal(tree_index(scoped,"外/src/main.rv"),some(1));
+    test.expect(is_none(tree_index(scoped,"main.rv")),"no match outside folder");
+    test.equal(tree_start(TREE_PAGE*5+2),TREE_PAGE*5);
+    test.equal(tree_step(0,2,"tree-up"),0);
+    test.equal(tree_step(0,2,"tree-next"),1);
+    test.equal(tree_step(2,12,"tree-prior"),0);
+    test.equal(tree_step(3,120,"tree-last"),119);
+    test.equal(tree_step(0,0,"tree-last"),0);
+}
+
+fn test_tab_order_and_history() {
+    let files=[for name in ["one.rv","ui/two.rv","三.rv","four.rv"] { Document(name,"","") }];
+    let next=move_document(files,1,tab_drop_index(1,3,true));
+    test.equal([for item in next { item.name }],["one.rv","三.rv","four.rv","ui/two.rv"]);
+    let back=move_document(next,3,tab_drop_index(3,1,false));
+    test.equal([for item in back { item.name }],[for item in files { item.name }]);
+    test.equal(tab_drop_index(0,0,true),0);
+    test.equal(tab_drop_index(1,2,false),1);
+    test.equal(tab_drop_index(3,1,true),2);
+    test.equal(tab_slot(4,2,false,0),2);
+    test.equal(tab_slot(4,2,true,3),1);
+    test.equal(tab_slot(4,4,true,3),3);
+    test.equal(tab_slot(1,0,false,240),0);
+    let mut history=list<ClosedTab>();
+    for i in 0..CLOSED_LIMIT+4 {
+        history=remember_closed(history,ClosedTab(Place(f"{i}.rv",i),i,false));
+    }
+    test.equal(list_len(history),CLOSED_LIMIT);
+    test.equal(history[0].place,Place("4.rv",4));
+    test.equal(history[CLOSED_LIMIT-1].index,CLOSED_LIMIT+3);
+    let long="über_interesting_document_name.rv";
+    test.equal(text.char_count(tab_caption(long,long)),28);
+    let a="first/component/src/"+long;
+    let b="second/component/src/"+long;
+    let first=tab_caption(tab_title([a,b],a),long);
+    test.expect(text.starts_with(first,"über") && text_contains(first,".rv") && text_contains(first,"first"),"keep the file and path visible");
+    test.expect(first!=tab_caption(tab_title([a,b],b),long),"disambiguate a long shared suffix");
 }
 
 fn test_designer_source_mapping() -> result<unit> {
@@ -124,12 +215,65 @@ fn test_review_gallery() -> result<unit> {
     let done=note_page(review,"done",0);
     test.equal(list_len(done.notes),1);
     test.equal(done.notes[0].id,3);
+    test.equal(first.ids,[7,6,5,4,3,2,1]);
+    test.equal(note_position(first.ids,1),7);
+    test.equal(next_photo(first.ids,0,false),7);
+    test.equal(next_photo(first.ids,0,true),1);
+    test.equal(next_photo(first.ids,7,true),0);
+    test.equal(next_photo(first.ids,2,false),1);
+    test.equal(next_photo(first.ids,1,false),0);
+    test.equal(next_photo([],0,true),0);
+    test.equal(note_page(review,"all",0,"#3").ids,[3]);
+    test.equal(note_page(review,"open",0,"#3").ids,list<int>());
+    test.equal(note_page(review,"all",0,"  Main.RV  note   #5 desktop").ids,[5]);
+    test.equal(note_page(review,"all",0,"#9").pages,0);
+    let mut accent=review.notes[0];
+    accent.view="http://localhost:8000/Café";
+    test.expect(matching_note(accent,note_words("CAFÉ"),true),"case-insensitive current route");
+    test.equal(note_page(review,"all",400).index,1);
+    let matching=note_page(review,"all",0,"note");
+    test.equal(list_len(review_subset(review,all_notes(),matching,false).notes),7);
+    test.equal(list_len(review_subset(review,all_notes(),matching,true).notes),6);
+    let mut scope=select_in_run(all_notes(),review.notes[6],true)?;
+    scope=select_in_run(scope,review.notes[0],true)?;
+    scope=select_in_run(scope,review.notes[2],true)?;
+    scope=select_in_run(scope,review.notes[0],true)?;
+    test.equal(scope.picked,[7,1]);
+    scope.query="#3";
+    let narrowed=scoped_notes(review,scope,"all",0);
+    test.equal(narrowed.ids,[3]);
+    test.equal([for note in review_subset(review,scope,narrowed,true).notes { note.id }],[1,7]);
+    scope.only=true;
+    test.equal(scoped_notes(review,scope,"done",0).ids,[7,1]);
+    scope=select_in_run(scope,review.notes[0],false)?;
+    test.equal(scope.picked,[7]);
+    scope.picked=[3,11];
+    scope=valid_scope(review,scope);
+    test.expect(list_len(scope.picked)==0 && !scope.only,"remove resolved and missing selections");
+    scope.picked=[for i in 8..24 { i }];
+    test.expect(is_err(select_in_run(scope,review.notes[0],true)),"limit selection to the chat reference budget");
     test.equal(note_elapsed(62004),"+1:02");
     let item=miniature(store,done.notes[0])?;
     test.equal(item.pin,some((1,0)));
     let mut changed=done.notes[0];
     changed.sha256="changed";
     test.expect(is_err(miniature(store,changed)),"a thumbnail must verify the original");
+    // Both orientations keep enough detail for the expanded card at 2×.
+    for (w,h,tw,th) in [(800,400,608,304),(400,800,192,384)] {
+        let tile=image_from_pixels(w,h,[0x429696ff; w*h])?;
+        let png=raster.encode(tile,"png")?;
+        let mut shot=capture_frame(png,"2026-01-01T00:01:00Z",921,"Desktop","main.rv",42)?;
+        shot.pin=some(Pin(w/2,h/2));
+        shot.marks=[Callout("box",w/4,h/4,w/2,h/2)];
+        let note=save_note(store,run.id,shot,"Frame detail")?;
+        let small=miniature(store,note)?;
+        let thumb=raster.decode_as(small.png,"png")?;
+        test.equal((image_width(thumb),image_height(thumb)),(tw,th));
+        test.equal(small.pin,some((tw/2,th/2)));
+        test.equal(small.marks,[("box",tw/4,th/4,tw/2,th/2)]);
+        let compact=raster.decode_as(render_miniature(png,note)?.png,"png")?;
+        test.expect(image_width(compact)<=216 && image_height(compact)<=144,"approval thumbnail budget");
+    }
     ok(())
 }
 
@@ -191,6 +335,13 @@ fn test_review_merge() {
 fn test_project_source_links() {
     let files=["main.rv","src/main.rv","café/menu.rv","ui/sign up.css","RustV.toml"];
     let p=Project(path("/work/Two words"),"Two words",".","main.rv",files);
+    let both=terminal_locations(p,"src"," ./main.rv:3:5: ");
+    test.equal([for point in both { point_title(point) }],["src/main.rv:3:5","main.rv:3:5"]);
+    test.equal(terminal_locations(p,"ui","sign up.css#L3-L4"),[FilePoint("ui/sign up.css",3,0,4)]);
+    test.equal(terminal_locations(p,"src","/work/Two words/café/menu.rv:9"),[FilePoint("café/menu.rv",9,0,0)]);
+    for other in ["main.rv:0","../main.rv","/outside/main.rv","main.rv\nRustV.toml","file:///tmp/main.rv","main.rv:2:0"] {
+        test.equal(list_len(terminal_locations(p,"src",other)),0);
+    }
     let body="🟢 Go to [the widget](src/main.rv#L4-L7), ./main.rv:2:6:\n"+
         "Read café/menu.rv:9 and ui/sign up.css:2-3. Try /work/Two words/RustV.toml.";
     let links=source_links(p,body);
@@ -254,4 +405,43 @@ fn test_reload_ranges() {
     let changes=document_changes("old\none\nalpha\nβ","雪\nold\none\nalpha\nθ🌕");
     test.equal(moved_offset(8,changes),10);
     test.equal(moved_offset(15,changes),18);
+}
+
+fn test_chat_tab_order() {
+    let one=chat_tab_order([0],1,0);
+    let two=chat_tab_order(one,2,0);
+    test.equal(two,[1,2,0]);
+    let first=chat_tab_order(two,3,1);
+    test.equal(first,[0,2,3]);
+    test.equal(adjacent_chat(first,true),2);
+    test.equal(adjacent_chat(first,false),3);
+    let second=chat_tab_order(first,4,2);
+    test.equal(second,[4,0,3]);
+    let third=chat_tab_order(second,5,3);
+    test.equal(third,[4,5,0]);
+    test.equal(adjacent_chat(third,true),4);
+    test.equal(adjacent_chat(third,true,true),5);
+    let left=shift_chat_tab(third,0,false);
+    test.equal(left,[4,0,5]);
+    test.equal(shift_chat_tab(left,4,false),left);
+    test.equal(shift_chat_tab(left,0,true),third);
+    test.equal(chat_tab_order(left,0,5),[4,0]);
+    test.equal(chat_tab_order([0,8],0,8),[0]);
+    test.equal(adjacent_chat([0],false),0);
+    test.equal(unread_tab([4,0,5,3],[4,3,5]),some(5));
+    test.equal(unread_tab([4,0,5,3],[4,0]),some(0));
+    test.equal(unread_tab([4,0,5,3],[4,7]),some(4));
+    test.equal(unread_tab([0,5,3],[4,7]),none());
+    test.equal(unread_tab([],[]),none());
+}
+
+fn test_home_order() {
+    let tabs=["helpers.rv","math.rv","main.rv","lib.rv","test.rv"];
+    let mut nav=new_navigation();
+    nav.pinned=set_from(["helpers.rv"]);
+    nav.back=[Place("test.rv",4),Place("lib.rv",0),Place("closed.rv",2),Place("lib.rv",3)];
+    test.equal(home_order(tabs,"main.rv",nav,4),["main.rv","helpers.rv","lib.rv","test.rv"]);
+    test.equal(home_order(tabs,"helpers.rv",nav,6),["helpers.rv","lib.rv","test.rv","math.rv","main.rv"]);
+    test.equal(home_order(tabs,"closed.rv",nav,1),["helpers.rv"]);
+    test.equal(home_order(tabs,"main.rv",nav,0),list<text>());
 }

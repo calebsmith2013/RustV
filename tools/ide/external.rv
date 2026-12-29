@@ -78,6 +78,9 @@ fn use_disk_version(mut Workspace w, Document disk, text chosen) -> result<Works
     let (_,_,offset)=cursor(id);
     let saved=editor_text(disk);
     let previous=value(id);
+    if name==w.file && is_some(w.find.region) && (previous!=saved || chosen!=previous) {
+        w=close_finder(w,false);
+    }
     if previous!=saved { replace_range(id,0,text.char_count(previous),saved); }
     mark_saved(id);
     w.docs[i]=disk;
@@ -93,16 +96,4 @@ fn use_disk_version(mut Workspace w, Document disk, text chosen) -> result<Works
     status(if chosen==saved { "Using the version on disk" }
         else { "Updated the editor   ·   Review and save with Ctrl+S" });
     ok(clear_notice(w))
-}
-
-fn save_copy(Workspace w) -> result<Workspace> {
-    if w.file=="" { return ok(w); }
-    let some(name)=prompt("Save a copy","New filename in this project","Save copy",some(copy_name(w.file)))
-        else { return ok(w); };
-    if !source_name(name) { return err("Choose a relative source filename."); }
-    let dest=fs.checked_join(w.project.root,name)?;
-    let body=value("doc:"+w.file);
-    if text.byte_len(body)>SOURCE_LIMIT { return err("File exceeds 2 MiB."); }
-    if !fs.create_text(dest,body)? { return err("That file already exists. Choose another name."); }
-    open_document(refresh_project(w)?,name)
 }

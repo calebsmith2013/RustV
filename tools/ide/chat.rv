@@ -10,17 +10,18 @@ struct ChatLayout(text setup, text context, bool writing);
 struct Conversation(int job, text provider, text model, text mode, text approval, text pinned,
     list<Reference> refs, list<Exchange> history, list<text> grant, list<text> question,
     list<SharedFile> shared, list<Revision> changes, list<DiskChange> disk, Progress flow, Monitor monitor, ChatLayout layout,
-    option<box<SentRequest>> sent, bool exact, option<box<QueuedAsk>> queued);
+    option<box<SentRequest>> sent, bool exact, option<box<QueuedAsk>> queued, list<Reference> submitted);
 
 fn empty_chat() -> Conversation {
-    Conversation(0,"","","Ask","Preview first","",[],[],[],[],[],[],[],initial_progress(),no_monitor(),ChatLayout("","",false),none(),false,none())
+    Conversation(0,"","","Ask","Preview first","",[],[],[],[],[],[],[],initial_progress(),no_monitor(),ChatLayout("","",false),none(),false,none(),[])
 }
 
 fn chat_busy(bool running, bool ask_mode=false) {
-    for id in ["provider-bar","agent-settings","effort","permission-bar"] {
+    for id in ["provider","model","models","agent-settings","effort","permission-bar"] {
         enable(id,!running);
     }
     show("recent-activity",false);
+    show("timeline-plan",false);
     if running { show("provider-warnings",false); }
     next_controls(running,ask_mode,false);
     show("cancel-agent",running);
@@ -39,6 +40,38 @@ fn chat_busy(bool running, bool ask_mode=false) {
     class("progress","quiet-agent",false);
 }
 
+fn chat_count(text key, int count) {
+    let id=key+"-tab";
+    let full=value(key+"-title")+if count>0 { "   ·   "+int_text(count) } else { "" };
+    let detail=if key=="events" { "Provider events, timing and tool status" }
+        else { "Inspect proposed edits or changes on disk" };
+    tip(id,full+"\n"+detail);
+    control_name(id,full);
+    set_value(key+"-total",if count>999 { "999+" } else if count>0 { int_text(count) } else { "" });
+    if count==0 { show(key+"-total",false); }
+    else { fit_chat_sections(width("dock")); }
+}
+
+// Keep warnings, Find and Follow reachable on small displays. The clock
+// also opens Timeline so the second shortcut can yield its space first.
+fn fit_chat_sections(int space) {
+    let narrow=space<390;
+    class("assistant","tight",narrow);
+    if !visible("chat-sections") {
+        // Keep the starter actions together in an expanded dock. Read
+        // the viewport, never the padded contents, to avoid resize loops.
+        let tall=height("dialogue");
+        let top=if tall>822 { 128 } else if tall>310 { (tall-310)/4 } else { 0 };
+        insets("intro-panel",if space>480 { (space-480)/2 } else { 0 },top);
+        class("assistant","short-intro",tall<226);
+        return;
+    }
+    let edits=visible("edits-tab");
+    show("events-total",value("events-total")!="" && (!narrow || !edits));
+    show("edits-total",value("edits-total")!="" && (space>=332 || !visible("provider-warnings")));
+    show("timeline-open",value("dialogue")=="events-log" && (!narrow || !edits && space>=320));
+}
+
 fn conversation_pane(text name) {
     if name!="intro" { show("dialogue",true); }
     show("chat-sections",name!="intro");
@@ -48,8 +81,8 @@ fn conversation_pane(text name) {
     }
     show("latest",name=="answer");
     show("latest-event",name=="events-log");
-    show("timeline-open",name=="events-log");
     set_value("dialogue",if name=="answer" { "chat-page" } else { name });
+    fit_chat_sections(width("dock"));
 }
 
 fn introduce_chat() {
@@ -57,7 +90,7 @@ fn introduce_chat() {
     show("edits-tab",false);
     show("provider-warnings",false);
     show("chat-links",false);
-    set_value("events-tab","Activity");
+    chat_count("events",0);
     conversation_pane("intro");
 }
 
@@ -94,13 +127,16 @@ fn mode_detail(text mode, bool grant) {
     tip("approval",if !auto { "Inspect every outgoing request" }
         else { "Approve once for the same project, provider and context. Reset to ask every time." });
     set_value("send-agent",if mode=="Agent" { "Start" } else { mode });
-    set_value("intro-title",if mode=="Agent" { "Work on the project" }
-        else if mode=="Edit" { "Change a file" } else { "Ask about your project" });
+    icon("intro-symbol",if mode=="Agent" { "utilities-terminal-symbolic" }
+        else if mode=="Edit" { "document-edit-symbolic" } else { "mail-message-new-symbolic" });
+    class("intro-symbol","writes",mode=="Agent");
+    set_value("intro-title",if mode=="Agent" { "Work with an agent" }
+        else if mode=="Edit" { "Edit a file" } else { "Ask about your project" });
     set_value("intro-subtitle",if mode=="Agent" {
-        "The agent can change files directly. Save your tabs first and watch Changes during the run."
+        "Save your tabs first. The agent can edit files on disk. Follow its work in Changes."
     } else if mode=="Edit" {
-        "Describe what should change in the target file. You can undo the result before saving."
-    } else { "Attach a selection with Ctrl+L, or start with one of these prompts." });
+        "Describe the change. You can undo edits in your tab before saving."
+    } else { "Use Ctrl+L to attach your selection." });
 }
 
 fn set_approvals(text mode) {
@@ -129,15 +165,28 @@ fn chat_mode(mut Studio s, text requested) -> Studio {
     s
 }
 
-fn reset_chat(Conversation chat) -> Conversation {
+fn reset_provider(ModelMenu models, text provider) -> ModelMenu {
+    for i,name in ["Codex","Claude","Ollama","Custom"] {
+        if provider==name {
+            restore_value("provider",int_text(i));
+            return provider_changed(models,provider);
+        }
+    }
+    models
+}
+
+fn reset_chat(Conversation chat, ChatOptions defaults) -> Conversation {
     if chat.job!=0 { stop_job(chat.job); }
     set_approvals("Ask");
-    for id in ["include-notes","include-images","include-history"] { set_value(id,"1"); }
+    restore_value("include-notes",checked_value(defaults.notes));
+    restore_value("include-images",checked_value(defaults.images));
+    restore_value("include-history",checked_value(defaults.history));
     show("inspect-edit",false);
     show("context-list",false);
-    set_value("request","");
+    restore_value("request","");
     set_value("agent-stage","Ready");
     set_value("agent-elapsed","");
+    clock_help("Ready");
     class("agent-stage","error",false);
     chat_busy(false);
     followup_notice("");
@@ -154,6 +203,7 @@ fn chat_problem(text message) {
     class("agent-stage","error",true);
     set_value("agent-stage",brief(message));
     tip("agent-stage",message);
+    clock_help(brief(message));
     append_styled("answer","\n\n"+message+"\n","problem");
     status(message,true);
 }
@@ -177,17 +227,22 @@ fn scope_message(text mode, text policy) -> text {
 }
 
 fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, bool protect=false,
-       int parent=0) -> result<Studio> {
+       int parent=0, int chat_id=0) -> result<Studio> {
     let queue=parent!=0;
     let releasing=queue && s.chat.job==0;
+    if chat_id!=0 && !releasing { return err("Only a reviewed follow-up can start in the background."); }
     if !queue && (reviewing(s) || s.chat.job!=0 || is_some(s.chat.queued)) { return ok(s); }
+    let input=request_input(s,chat_id)?;
+    let draft=input.draft;
+    let mut policy=input.policy;
     if queue {
-        if reviewing(s) || s.chat.mode!="Ask" || preview || remember || protect {
+        if queue_blocked(s,chat_id) || s.chat.mode!="Ask" || preview || remember || protect {
             return err("Only Ask can queue a single follow-up.");
         }
         if releasing {
             let queued=unbox(option_ok_or(s.chat.queued,"That reply has already finished.")?);
-            if queued.parent!=parent || queued.key!=approved || queued.draft!=draft_state(s) {
+            policy=queued.policy;
+            if queued.parent!=parent || queued.key!=approved || queued.draft!=draft {
                 return err("The queued draft changed.");
             }
         } else if s.chat.job!=parent || is_some(s.chat.queued) {
@@ -196,19 +251,18 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     }
     let project = s.editor.project;
     if project.target=="" { return err("Open a project first."); }
-    let provider = value("provider");
-    let model = text.trim(value("model"));
-    let effort = effort_level(s.models,provider);
-    let store = store_path(project)?;
-    let mode = s.chat.mode;
-    let policy = value("approval");
-    let agent = mode=="Agent";
+    let provider=input.provider;
+    let model=text.trim(input.model);
+    let effort=input.effort;
+    let store=store_path(project)?;
+    let mode=s.chat.mode;
+    let agent=mode=="Agent";
+    let writers=if agent { other_agents(s.chats) } else { list<text>() };
     if agent && any_unsaved(s.editor) && !preview {
         return err("Agent works on disk. Save your tabs first with Ctrl+Shift+S.");
     }
-    let selected = if value("include-notes")=="1" { book_id(s.book) } else { 0 };
-    let review = selected_reviews(store,selected,s.chat.refs)?;
-    let images = value("include-images")=="1" && list_len(review)>0;
+    let review=selected_reviews(store,draft.run,s.chat.refs)?;
+    let images=draft.images && list_len(review)>0;
     let edit = mode=="Edit";
     let file = if edit { edit_destination(s) } else { "" };
     if edit && file=="" { return err("Open a file to edit."); }
@@ -216,14 +270,14 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
         return err("The pinned tab is closed. Reopen it or choose a different edit target.");
     }
     let contents = if file!="" { value("doc:"+file) } else { "" };
-    let question = text.trim(value("request"));
+    let question=text.trim(draft.message);
     if question=="" && !preview { return err("Type a request or choose a prompt before sending."); }
-    let include_history = value("include-history")=="1";
+    let include_history=draft.history;
     let mut thread=if !include_history { "" } else if queue {
         queue_history(provider,model,s.chat.question,none())?
     } else { follow_up(s.chat.history,provider,model) };
     let refs = resolve_references(s.editor,s.chat.refs,file)?;
-    let scope = context_scope(provider,model,mode,policy,file,refs,review,images,include_history,effort);
+    let scope=writer_scope(context_scope(provider,model,mode,policy,file,refs,review,images,include_history,effort),writers);
     let version=versioned_scope(scope,file,contents,refs,s.chat.exact);
     let parts=agent_parts(if question=="" { "[Your message will appear here]" } else { question },
         review,file,contents,images,agent)?;
@@ -242,11 +296,11 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     push(key,fs.display(project.root));
     push(key,fs.display(request.program));
     push(key,details);
-    if queue { key=queue_key(key,draft_state(s),parent); }
+    if queue { key=queue_key(key,draft,parent); }
     if list_len(approved)>0 && approved!=key {
         return err("Context changed during review. Nothing was sent. Review the request again.");
     }
-    if queue && !releasing && !checking { return ok(stage_followup(s,parent,draft_state(s),key)); }
+    if queue && !releasing && !checking { return ok(stage_followup(s,parent,draft,key)); }
     if fill_reply {
         let n=list_len(s.chat.history);
         if n==0 { return err("The current reply is missing."); }
@@ -283,6 +337,8 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
             ok(watch) { tracker = watch; }
             err(why) { log_line("Live changes unavailable. "+why); }
         }
+        tracker.files=s.editor.project.files;
+        tracker.overlap=list_len(writers)>0;
     }
     let settings = if provider=="Custom" { [("RUSTV_IDE_MODEL",model),("RUSTV_IDE_MODE",mode)] }
         else { list<(text,text)>() };
@@ -292,14 +348,14 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     let mut saved=policy;
     let mut grant=version;
     let mut exact=s.chat.exact;
-    if releasing { grant=s.chat.grant; }
+    if releasing { grant=s.chat.grant; saved=s.chat.approval; }
     if list_len(approved)>0 && !releasing {
         exact=remember && protect && live_attachments(file,refs);
         grant=versioned_scope(scope,file,contents,refs,exact);
         if !remember { grant=[]; }
         if remember && policy=="Preview first" {
             saved="Auto send";
-            let updated=context_scope(provider,model,mode,saved,file,refs,review,images,include_history,effort);
+            let updated=writer_scope(context_scope(provider,model,mode,saved,file,refs,review,images,include_history,effort),writers);
             grant=versioned_scope(updated,file,contents,refs,exact);
             packet.policy=saved;
             set_value("approval","1");
@@ -310,41 +366,52 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
             set_value("approval","0");
         }
     }
-    if list_len(s.chat.question)==0 { set_value("answer",""); }
-    else { append_output("answer","\n"); }
+    let result_view=reply_id(chat_id);
+    let log_view=event_log_id(chat_id);
+    if list_len(s.chat.question)==0 { set_value(result_view,""); }
+    else { append_output(result_view,"\n"); }
     let mut chat = Conversation(job,provider,model,mode,saved,s.chat.pinned,s.chat.refs,s.chat.history,
-        grant,[question],shared,[],[],initial_progress(),tracker,ChatLayout(s.chat.layout.setup,"",false),some(box(packet)),exact,none());
-    followup_notice("");
-    chat_busy(true,mode=="Ask");
-    mode_detail(mode,list_len(chat.grant)>0);
-    set_value("request#hint","Draft a follow-up…   @ to attach");
-    conversation_pane("answer");
-    show("inspect-edit",false);
-    show("edits-tab",false);
-    set_value("change-body","");
-    set_value("events-log","");
-    set_value("events-tab","Activity");
-    append_styled("events-log",title+"\n\n","author");
-    set_value("request","");
-    class("agent-stage","error",false);
-    append_styled("answer","You   ·   "+mode+"\n","user");
-    append_styled("answer",question+"\n","request");
-    if source!="" { append_styled("answer",source+"\n","event"); }
-    append_styled("answer","\n"+title+"\n","author");
-    let now = time.monotonic_ms();
-    chat.flow = start_progress(now,provider);
+        grant,[question],shared,[],[],initial_progress(),tracker,ChatLayout(s.chat.layout.setup,"",false),some(box(packet)),exact,none(),s.chat.refs);
+    if chat_id==0 {
+        followup_notice("");
+        chat_busy(true,mode=="Ask");
+        mode_detail(mode,list_len(chat.grant)>0);
+        set_value("request#hint","Draft a follow-up…   @ to attach");
+        conversation_pane("answer");
+        show("inspect-edit",false);
+        show("edits-tab",false);
+        set_value("change-body","");
+        chat_count("events",0);
+        set_value("request","");
+        class("agent-stage","error",false);
+    }
+    set_value(log_view,"");
+    append_styled(log_view,title+"\n\n","author");
+    append_styled(result_view,"You   ·   "+mode+"\n","user");
+    append_styled(result_view,question+"\n","request");
+    if source!="" { append_styled(result_view,source+"\n","event"); }
+    append_styled(result_view,"\n"+title+"\n","author");
+    let now=time.monotonic_ms();
+    chat.flow=start_progress(now,provider,chat_id);
     if agent {
         show("edits-tab",true);
-        set_value("edits-tab","Changes");
-        set_value("change-summary","Watching project files");
+        chat_count("edits",0);
+        if tracker.overlap {
+            s.chats=overlap_agents(s.chats,now);
+            chat.flow=report(chat.flow,signal("step",shared_agent_notice()),now,false);
+        }
+        set_value("change-summary",if tracker.overlap { "Shared project   ·   Changes from all writers" } else { "Watching project files" });
         set_diff("change-body","Source changes will appear here as they happen.");
         let when = if is_some(tracker.watch) { "Watching" } else { "Will compare" };
         append_styled("answer",f"{when} {list_len(shared)} source files\n","event");
     }
-    status(provider+" started   ·   "+mode);
-    s.chat = chat;
-    render_references(s);
-    follow_output("answer");
+    s.chat=chat;
+    s.chats.update=0;
+    if chat_id==0 {
+        status(provider+" started   ·   "+mode);
+        render_references(s);
+        follow_output("answer");
+    }
     ok(s)
 }
 
@@ -367,7 +434,7 @@ fn chat_action(mut Studio s, text action, option<Reference> attached=none()) -> 
         return ok(s);
     }
     if action=="inspect-scope" && s.chat.job==0 { return chat_action(s,"preview-agent"); }
-    if action=="fresh-chat" { return chat_action(s,"new-chat"); }
+    if action=="fresh-chat" || action=="new-chat" { return ok(start_chat(s)); }
     if action=="fold-agent" || action=="unfold-agent" {
         s.chat.layout.setup=if action=="fold-agent" { "closed" } else { "open" };
         chat_layout(s);
@@ -438,11 +505,10 @@ fn chat_action(mut Studio s, text action, option<Reference> attached=none()) -> 
     if action=="quick-edit" || text.starts_with(action,"fix-issue:") {
         s.chat.layout.context="open";
         if let some(raw) = text.strip_prefix(action,"fix-issue:") {
-            let i = parse_int(raw)?;
-            if i>=list_len(s.server.diagnostics) { return err("That diagnostic has been resolved."); }
-            let issue = s.server.diagnostics[i];
-            s.editor = jump_to(s.editor,issue)?;
-            s.chat = add_reference(s.chat,Reference("diagnostic",issue.file+f" L{issue.span.start.line+1}",issue_context([issue])))?;
+            let i=problem_index(s.server,raw)?;
+            let issue=s.server.diagnostics[i];
+            s.chat=add_reference(s.chat,problem_reference(issue))?;
+            s.editor=jump_to(s.editor,problem_location(issue))?;
             if text.trim(value("request"))=="" { set_value("request","Fix the attached compiler diagnostic."); }
         } else {
             let item=if let some(source)=attached { source } else { assistant_source(s)? };
@@ -467,7 +533,6 @@ fn chat_action(mut Studio s, text action, option<Reference> attached=none()) -> 
             }
         }
     }
-    if action=="new-chat" { return ok(start_chat(s)); }
     if let some(raw)=text.strip_prefix(action,"show-context:") { return context_view(s,parse_int(raw)?); }
     if text.starts_with(action,"guide-") { return guided_prompt(s,action); }
     if action=="provider" { s.models = provider_changed(s.models,value("provider")); }

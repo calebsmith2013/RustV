@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text;
+
+fn test_preview_feedback() {
+    let p=Project(path("/work/project"),"Example",".","main.rv",["main.rv","src/a.rv"]);
+    let trace=trace_output(trace_output(no_trace(),"Loading\rCompiling\nerr"),"or[E01] 缺少\n  --> main.rv:2:6\n");
+    test.equal(trace_line(trace),"--> main.rv:2:6");
+    test.equal(trace_line(trace,true),"error[E01] 缺少");
+    test.equal(trace_location(p,trace),some(FilePoint("main.rv",2,6,0)));
+    test.equal(trace_excerpt(trace_output(no_trace(),"x\0y")),"x�y");
+    test.equal(trace_size(trace_output(no_trace(),"abc")),"3 B");
+    test.equal(trace_location(p,trace_output(no_trace(),"../main.rv:2\nmissing.rv:3\nsrc/a.rv")),none::<FilePoint>());
+    let long=text_join([for i in 0..4500 { "🦀" }],"");
+    let all="error missing item\nmain.rv:2\n"+long+"\nend\n";
+    let complete=trace_output(no_trace(),all);
+    let parts=trace_output(trace_output(trace_output(no_trace(),"error missing item\nmain.rv:2\n"),long),"\nend\n");
+    test.equal(trace_excerpt(complete),trace_excerpt(parts));
+    test.expect(parts.skipped && text.byte_len(trace_excerpt(parts))<=16384,"bounded Unicode excerpt");
+    test.equal(parts.received,text.byte_len(all));
+    test.equal(trace_size(parts),"17 KiB");
+    test.equal(trace_line(parts),"end");
+    test.equal(trace_line(parts,true),"error missing item");
+    test.equal(trace_location(p,parts),some(FilePoint("main.rv",2,0,0)));
+    let cut=LaunchTrace("ignored\nmain.rv:1","main.rv:2\nsrc/a.rv:3",true,21000);
+    test.equal(trace_location(p,cut),some(FilePoint("src/a.rv",3,0,0)));
+    let mut report=LaunchReport("building","Desktop",".",0,"Build failed",true,67000,trace);
+    test.equal(launch_description(report),"Build   ·   Desktop   ·   1:07");
+    test.equal(launch_retry(report),"run");
+    report.mode="Design";
+    test.equal(launch_retry(report),"form-designer");
+    report.phase="trial";
+    report.run=3;
+    report.mode="Form test";
+    test.equal(launch_retry(report),"try-form");
+    test.equal(launch_description(report),"Run #3   ·   Form test   ·   1:07");
+    test.expect(text_contains(preview_wait("building","Desktop",12000),"Output"),"long build");
+    test.expect(text_contains(preview_wait("running","Web",0),"127.0.0.1"),"web server needs a URL");
+}

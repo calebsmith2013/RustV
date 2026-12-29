@@ -1,0 +1,313 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A row belongs to the language server and publication that produced it.
+// Filtering and paging only change the visible order.
+use std text;
+
+struct ProblemView(text query, bool current, text file, list<int> matches, option<DiagnosticId> selected,
+                   int first, int serial, int drawn, bool mark);
+
+fn empty_problems() -> ProblemView { ProblemView("",false,"",[],none(),0,1,0,true) }
+
+fn problem_key(Service service, int index) -> text { problem_token(service.job,service.problems.serial,index) }
+
+fn problem_index(Service service, text token) -> result<int> {
+    parse_problem_token(token,service.job,service.problems.serial,list_len(service.diagnostics))
+}
+
+fn problem_reference(Diagnostic issue) -> Reference {
+    Reference("diagnostic",problem_address(problem_location(issue)),issue_context([issue]))
+}
+
+fn problems_view() {
+    column("drawer-pages","issues",0,"",true);
+    row("issues","problem-tools",4,"problem-tools");
+    widget("problem-tools","problem-query","search","Filter by message, code or file","",true);
+    tip("problem-query","Filter Problems   Ctrl+F\nUp and Down to inspect   ·   Enter to go to source");
+    button("problem-tools","problem-current","Current file","compact option keep","text-x-generic","Show problems in the current file");
+    label("problem-tools","problem-count","","caption");
+    button("problem-tools","problem-previous","","quiet icon small-icon keep","go-up","Previous problem   Shift+F7");
+    button("problem-tools","problem-next","","quiet icon small-icon keep","go-down","Next problem   F7");
+    button("problem-tools","problem-share","","quiet icon keep","mail-attachment","Attach matching diagnostics to chats…");
+    widget("issues","problem-scroll","scroll","","",true);
+    column("problem-scroll","issues-list",0);
+    column("issues-list","diagnostics",1,"list");
+}
+
+fn problem_size(int room) {
+    let narrow=room>0 && room<540;
+    set_value("problem-current",if narrow { "" } else { "Current file" });
+    class("problem-current","icon",narrow);
+    show("problem-share",room==0 || room>365);
+    show("problem-count",room==0 || room>344);
+}
+
+fn problem_status(Studio s) {
+    let count=list_len(s.server.diagnostics);
+    let project=s.editor.project.target!="";
+    let offline=project && s.server.job==0;
+    let title=if count==1 { "1 problem" } else { f"{count} problems" };
+    set_value("issues-tab",if count!=0 { f"Problems  {count}" } else { "Problems" });
+    class("issues-tab","error",count>0);
+    class("server","error",count>0 || offline);
+    class("server","healthy",project && !offline && s.server.ready && count==0);
+    icon("server",if !project { "" } else if offline || count>0 { "dialog-warning-symbolic" }
+        else if s.server.ready { "object-select-symbolic" } else { "view-refresh-symbolic" });
+    set_value("server",if !project { "RustV  0.1.0-dev" } else if offline { "RustV offline" }
+        else if !s.server.ready { "RustV starting…" } else if count==0 { "Ready" } else { title });
+    let hint=if offline { "Language server offline. Restart from Problems." }
+        else if !s.server.ready { "Starting the language server…" } else if count==0 { "No problems reported" }
+        else { title+"   ·   F7 next   ·   Shift+F7 previous" };
+    tip("server",if project { hint+"\nShow Problems" } else { "RustV Studio" });
+    tip("issues-tab",hint);
+}
+
+fn problem_header(text file, int total, int index) {
+    let id=f"problem-file:{index}";
+    row("diagnostics",id,6,"problem-file");
+    glyph(id,id+"#icon","text-x-generic","muted");
+    label(id,id+"#name",file,"file-name",true);
+    tip(id+"#name",file);
+    label(id,id+"#count",int_text(total),"caption");
+}
+
+fn problem_detail(Diagnostic issue, text key) {
+    column("problem-block:"+key,"problem-detail",4,"problem-detail");
+    widget("problem-detail","problem-message","paragraph",issue.name,"",false);
+    for i,link in issue.links {
+        let id=f"problem-link:{i}:"+key;
+        let address=problem_address(link);
+        action_row("problem-detail",id,"quiet item problem-link",address+"\n"+link.name,false,5);
+        glyph(id+"#line",id+"#icon","go-jump","muted");
+        label(id+"#line",id+"#text",address+"   ·   "+link.name,"small",true);
+    }
+    widget("problem-detail","problem-actions","strip","","",false);
+    row("problem-actions","problem-buttons",4);
+    button("problem-buttons","local-fix:"+key,"Quick fix","outline compact","","Review a compiler fix   Ctrl+period");
+    button("problem-buttons","fix-issue:"+key,"AI edit","compact quiet","chat-message-new","Prepare an edit with this problem");
+    button("problem-buttons","problem-chats:"+key,"Attach…","compact quiet","mail-attachment","Choose chats for this diagnostic");
+    button("problem-buttons","problem-copy:"+key,"","icon quiet","edit-copy","Copy message and source locations");
+    size("problem-actions",-1i32,32i32);
+}
+
+fn problem_row(Diagnostic issue, text key, bool selected) {
+    let id="issue:"+key;
+    let point=issue.span.start;
+    let hint=problem_details(issue)+"\nCtrl+click or drag to Assistant   ·   Right-click for actions";
+    let row_id="problem-row:"+key;
+    column("diagnostics","problem-block:"+key,1);
+    row("problem-block:"+key,row_id,2);
+    let detail="problem-detail:"+key;
+    let verb=if selected { "Hide details" } else { "Show details" };
+    button(row_id,detail,"","quiet small-icon icon keep",if selected { "pan-down" } else { "pan-end" },verb);
+    action_row(row_id,id,"item problem-item",hint,true,6);
+    let line=id+"#line";
+    context_menu(id,[(id,"Go to source",""),(detail,verb,""),("local-fix:"+key,"Quick fix","Ctrl+."),
+        ("fix-issue:"+key,"Edit with assistant",""),("","",""),("problem-add:"+key,"Add to assistant","Ctrl+click"),
+        ("problem-chats:"+key,"Attach to chats…",""),("problem-copy:"+key,"Copy diagnostic","")],"problem-add:"+key,"");
+    drag_item(id);
+    glyph(line,id+"#icon","dialog-warning","error");
+    if issue.code!="" { label(line,id+"#code",short_name(issue.code,14),"problem-code"); }
+    let first=text_split(issue.name,"\n")[0];
+    label(line,id+"#message",first,"",true);
+    label(line,id+"#position",f"{point.line+1}:{point.character+1}","caption");
+    class(id,"active",selected);
+    if selected { problem_detail(issue,key); }
+}
+
+fn draw_problems(Studio s) {
+    let view=s.server.problems;
+    let issues=s.server.diagnostics;
+    let count=list_len(view.matches);
+    let total=list_len(issues);
+    let at=selected_problem(issues,view.matches,view.selected);
+    class("problem-current","active",view.current);
+    tip("problem-current",if view.current { "Show problems in all files" } else { "Limit to the active file" });
+    for id in ["problem-previous","problem-next","problem-share"] { enable(id,count!=0); }
+    let summary=if let some(n)=at { f"{n+1} / {count}" }
+        else if count!=total { f"{count} of {total}" } else { int_text(count) };
+    set_value("problem-count",summary);
+    let cap=if total==PROBLEM_LIMIT { "   ·   Report limit reached" } else { "" };
+    tip("problem-count",f"{count} matching   ·   {total} total"+cap);
+    remove_widget("diagnostics");
+    column("issues-list","diagnostics",1,"list");
+    if count==0 {
+        let project=s.editor.project.target!="";
+        let offline=project && s.server.job==0;
+        let message=if !project { "Open a RustV project to see compiler diagnostics." }
+            else if offline { "Language server offline. See Output for details." }
+            else if !s.server.ready { "Starting the RustV language server…" }
+            else if total==0 { "No problems reported" }
+            else if view.current && view.query=="" { "No problems in the current file" }
+            else { "No problems match these filters" };
+        column("diagnostics","problem-empty",6,"problem-empty");
+        widget("problem-empty","problem-note","paragraph",message,"muted",false);
+        if offline { button("problem-empty","problem-restart","Restart language server","outline compact","view-refresh"); }
+        else if view.current || view.query!="" { button("problem-empty","problem-clear","Show all problems","quiet compact","edit-clear"); }
+        return;
+    }
+    if view.first>0 {
+        button("diagnostics","problem-earlier","Previous problems","quiet compact","go-up");
+    }
+    let mut totals=map<text,int>();
+    for index in view.matches {
+        let name=issues[index].file;
+        let n=option_unwrap_or(map_get(totals,name),0);
+        map_set(totals,name,n+1);
+    }
+    let mut file="";
+    for i in view.first..count {
+        if i>=view.first+PROBLEM_PAGE { break; }
+        let index=view.matches[i];
+        let issue=issues[index];
+        if file!=issue.file {
+            file=issue.file;
+            problem_header(file,option_unwrap_or(map_get(totals,file),1),i);
+        }
+        problem_row(issue,problem_key(s.server,index),at==some(i));
+    }
+    if count>view.first+PROBLEM_PAGE {
+        button("diagnostics","problem-later",f"{count-view.first-PROBLEM_PAGE} more","quiet compact","go-down");
+    }
+    let selected=option_unwrap_or(at,view.first);
+    if selected<count { reveal_item("problem-scroll","problem-block:"+problem_key(s.server,view.matches[selected])); }
+}
+
+// Multiple publishDiagnostics packets can arrive in one tick. Update
+// the gutter and the list once, after processing that group of messages.
+fn sync_problems(mut Studio s, bool reset=false) -> Studio {
+    let mut view=s.server.problems;
+    if view.mark {
+        underline_issues(s.editor,s.server.diagnostics);
+        s.server.problems.mark=false;
+        view.mark=false;
+    }
+    let file=if view.current { s.editor.file } else { "" };
+    if !reset && view.drawn==view.serial && view.file==file { return s; }
+    if view.drawn!=view.serial { problem_status(s); }
+    if reset || file!=view.file { view.first=0; view.selected=none(); }
+    view.file=file;
+    view.drawn=view.serial;
+    view.query=text.trim(value("problem-query"));
+    view.matches=if view.current && file=="" { [] } else { problem_matches(s.server.diagnostics,view.query,file) };
+    if let some(at)=selected_problem(s.server.diagnostics,view.matches,view.selected) {
+        view.first=at/PROBLEM_PAGE*PROBLEM_PAGE;
+    } else {
+        view.selected=none();
+        if view.first>=list_len(view.matches) { view.first=0; }
+    }
+    s.server.problems=view;
+    draw_problems(s);
+    s
+}
+
+fn choose_problem(mut Studio s, int index, bool visit) -> result<Studio> {
+    let view=s.server.problems;
+    if index>=list_len(view.matches) { return ok(s); }
+    let issue=s.server.diagnostics[view.matches[index]];
+    if visit {
+        s.editor=jump_to(s.editor,problem_location(issue))?;
+        let code=if issue.code!="" { issue.code+"   ·   " } else { "" };
+        status(f"Problem {index+1} of {list_len(view.matches)}   ·   "+code+issue.name,true);
+    }
+    s.server.problems.selected=some(problem_id(issue));
+    s.server.problems.first=index/PROBLEM_PAGE*PROBLEM_PAGE;
+    draw_problems(s);
+    ok(s)
+}
+
+fn problem_command(Workspace w, text action) -> bool {
+    if list_contains(["server","issues-tab","filter:problem-query"],action) ||
+        text.starts_with(action,"problem-") || text.starts_with(action,"issue:") { return true; }
+    w.drawer=="issues" && (action=="find-open" && focus_within("drawer") || action=="escape" && focused()=="problem-query")
+}
+
+fn problem_action(mut Studio s, text action) -> result<Studio> {
+    if action=="problem-restart" { return ok(restart_service(s)); }
+    if action=="issues-tab" || action=="server" || action=="problem-filter" || action=="find-open" {
+        s.editor=open_drawer(s.editor,"issues");
+        if action=="find-open" || action=="problem-filter" { focus("problem-query"); }
+        return ok(sync_problems(s));
+    }
+    let view=s.server.problems;
+    let issues=s.server.diagnostics;
+    let count=list_len(view.matches);
+    if action=="filter:problem-query" {
+        if text.trim(value("problem-query"))==view.query { return ok(s); }
+        return ok(sync_problems(s,true));
+    }
+    if action=="problem-clear" || action=="escape" {
+        if action=="problem-clear" { s.server.problems.current=false; }
+        if action=="escape" && value("problem-query")=="" {
+            if shows_code(s.editor) { focus("doc:"+s.editor.file); } else { s.editor=open_drawer(s.editor,""); }
+            return ok(s);
+        }
+        set_value("problem-query","");
+        return ok(sync_problems(s,true));
+    }
+    if action=="problem-current" {
+        s.server.problems.current=!view.current;
+        return ok(sync_problems(s,true));
+    }
+    if let some(raw)=text.strip_prefix(action,"problem-link:") {
+        let some(pos)=text.find(raw,":") else { return ok(s); };
+        let i=parse_int(raw[0..pos])?;
+        let index=problem_index(s.server,raw[pos+1..text.byte_len(raw)])?;
+        let issue=issues[index];
+        if i>=list_len(issue.links) { return err("Related source location has changed."); }
+        s.editor=jump_to(s.editor,issue.links[i])?;
+        return ok(s);
+    }
+    for kind in ["issue:","problem-add:","problem-detail:","problem-copy:","problem-chats:"] {
+        if let some(raw)=text.strip_prefix(action,kind) {
+            let index=problem_index(s.server,raw)?;
+            let issue=issues[index];
+            if kind=="problem-add:" { return dropped_reference(s,"issue:"+raw); }
+            if kind=="problem-chats:" { return ok(choose_targets(s,[problem_reference(issue)])); }
+            if kind=="problem-copy:" {
+                copy_text(problem_details(issue));
+                status("Copied diagnostic   ·   "+problem_address(problem_location(issue)));
+                return ok(s);
+            }
+            if kind=="problem-detail:" && view.selected==some(problem_id(issue)) {
+                s.server.problems.selected=none();
+                draw_problems(s);
+                reveal_item("problem-scroll","issue:"+raw);
+                return ok(s);
+            }
+            for i,item in view.matches {
+                if index==item { return choose_problem(s,i,kind=="issue:"); }
+            }
+            return ok(s);
+        }
+    }
+    if count==0 {
+        if action=="problem-next" || action=="problem-previous" || action=="problem-query" {
+            status(if s.server.job==0 { "Open Problems to check the language server." }
+                else if !s.server.ready { "Starting the RustV language server…" }
+                else if list_len(issues)==0 { "No problems reported" } else { "No problems match the current filters" });
+        }
+        return ok(s);
+    }
+    if action=="problem-share" {
+        let name=if view.current { "Problems   ·   "+view.file } else { "Matching problems" };
+        let body=issue_context([for i in view.matches { issues[i] }]);
+        return ok(choose_targets(s,[Reference("problems",name,body)]));
+    }
+    if action=="problem-earlier" || action=="problem-later" {
+        if action=="problem-earlier" && view.first>=PROBLEM_PAGE { s.server.problems.first-=PROBLEM_PAGE; }
+        if action=="problem-later" && view.first+PROBLEM_PAGE<count { s.server.problems.first+=PROBLEM_PAGE; }
+        s.server.problems.selected=none();
+        draw_problems(s);
+        return ok(s);
+    }
+    let selected=selected_problem(issues,view.matches,view.selected);
+    if action=="problem-query" { return choose_problem(s,option_unwrap_or(selected,view.first),true); }
+    if list_contains(["problem-next","problem-previous","problem-down","problem-up"],action) {
+        let next=action=="problem-next" || action=="problem-down";
+        let visit=action=="problem-next" || action=="problem-previous";
+        let index=if is_none(selected) && view.first>0 { if next { view.first } else { view.first-1 } }
+            else { step_problem(count,selected,next) };
+        return choose_problem(s,index,visit);
+    }
+    ok(s)
+}

@@ -3,6 +3,12 @@
 // compiler output and reviews are always plain text, never markup.
 use std fs;
 
+// Mark read-only syntax previews when creating the widget. Both line
+// numbers and code_preview require the source view, including New File.
+fn code_output(text parent, text id, text style) {
+    widget(parent,id,"output","source",style,true);
+}
+
 fn row(text parent, text id, int gap, text style="", bool fill=false) {
     widget(parent,id,"row",int_text(gap),style,fill);
 }
@@ -33,7 +39,7 @@ fn glyph(text parent, text id, text icon_name, text style="") {
 
 fn toolbar() {
     row("app","top",4,"topbar");
-    button("top","home","Rv","logo","", "Start page");
+    button("top","home","Rv","logo","", "Project home and recent projects   Alt+Home");
     label("top","brand","Studio","brand");
     button("top","open","Open","quiet top-action","folder-open","Open a project folder   Ctrl+O");
     button("top","new","New","quiet top-action","list-add","New project   Ctrl+Shift+N");
@@ -42,14 +48,16 @@ fn toolbar() {
     button("top","nav-forward","","icon quiet","go-next","Forward   Alt+Right");
     action_row("top","switch-file","finder","Open a file by name   Ctrl+P",true,8);
     glyph("switch-file#line","switch-icon","system-search","muted");
-    label("switch-file#line","project","Find a file","",true);
-    label("switch-file#line","switch-key","Ctrl P","kbd-hint");
+    label("switch-file#line","project","Find a file","finder-name",true);
+    label("switch-file#line","switch-hint","Quick Open","caption");
+    label("switch-file#line","switch-key","Ctrl P","kbd-hint centered");
     button("top","save","Save","top-action","document-save","Save current file   Ctrl+S");
     button("top","check","Check","top-action","object-select","Check project   Ctrl+Shift+B");
     button("top","test","Test","top-action","applications-science","Run project tests   Ctrl+Shift+T");
     button("top","build","Build","top-action","system-run","Build the project   Ctrl+B");
     label("top","rule","","divider");
     widget("top","target","combo","","target",false);
+    control_name("target","Run target");
     choice("target",["Auto","Desktop","Web","Console"],0);
     tip("target","Run target. Auto detects RustV web servers and Lantern windows.");
     button("top","edit-args","","icon quiet","preferences-other","Program arguments   Ctrl+Alt+R");
@@ -57,7 +65,7 @@ fn toolbar() {
     button("top","stop","","icon stop","media-playback-stop","Stop   Shift+F5");
     button("top","dock-toggle","","icon quiet","sidebar-show-right","Toggle review and assistant   Ctrl+J");
     button("top","start-keys","Shortcuts","quiet","input-keyboard","Keyboard shortcuts   F1");
-    button("top","start-settings","","icon quiet","preferences-system","View settings   Ctrl+comma");
+    button("top","start-settings","","icon quiet","preferences-system","Studio settings   Ctrl+comma");
     show("stop",false);
     row("app","arguments",7,"arguments");
     label("arguments","args-label","Arguments","panel-title");
@@ -78,9 +86,10 @@ fn rail() {
     button("railbar","rail-review","","rail-item","camera-photo","Review notes");
     button("railbar","rail-chat","","rail-item","chat-message-new","Assistant   Ctrl+3\nDrop a project reference here");
     label("railbar","rail-gap","","",true);
-    button("railbar","rail-output","","rail-item","utilities-terminal","Toggle output   Ctrl+grave");
+    button("railbar","rail-output","","rail-item","view-list","Toggle output   Ctrl+Shift+U");
+    button("railbar","terminal-toggle","","rail-item","utilities-terminal","Terminal   Ctrl+grave");
     button("railbar","commands","","rail-item","input-keyboard","Commands   Ctrl+Shift+P");
-    button("railbar","preferences","","rail-item","preferences-system","View settings");
+    button("railbar","preferences","","rail-item","preferences-system","Studio settings");
 }
 
 fn explorer() {
@@ -95,8 +104,17 @@ fn explorer() {
     column("explorer-pages","browse",0);
     row("browse","filter-bar",0,"filter-bar");
     widget("filter-bar","files-query","search","Filter files","",true);
-    row("browse","folder-bar",4,"folder-bar");
+    tip("files-query","Filter by name or path   Ctrl+E\n↑ ↓   Choose a result     Enter   Open     Esc   Clear");
+    action_row("browse","tree-restore","tree-restore quiet","Return to previous folder or filter");
+    glyph("tree-restore#line","tree-return","go-previous","accent");
+    label("tree-restore#line","tree-prior-view","","small",true);
+    show("tree-restore",false);
+    row("browse","folder-bar",2,"folder-bar");
+    button("folder-bar","tree-up-folder","","icon small-icon quiet","go-up","Parent folder");
+    action_row("folder-bar","tree-root","quiet tree-title","Project root",true);
+    label("tree-root#line","tree-folder","","eyebrow",true);
     label("folder-bar","root-title","","eyebrow",true);
+    button("folder-bar","reveal-current","","icon small-icon quiet","find-location","Reveal current file   Ctrl+Shift+E");
     button("folder-bar","fold-all","","icon small-icon quiet","view-restore","Collapse folders");
     widget("browse","tree","scroll","","",true);
     column("tree","file-list",0);
@@ -108,17 +126,17 @@ fn explorer() {
 }
 
 fn code_view() {
-    column("surface","code",0,"",true);
+    column("surface","code",0,"editor-page",true);
     row("code","tabstrip",0,"tabs");
     widget("tabstrip","tabarea","strip","","",true);
     size("tabarea",-1i32,35i32);
     row("tabarea","tab-range",0);
     button("tab-range","earlier-tabs","","quiet compact","go-previous","Previous group of tabs");
     row("tab-range","tab-here",0);
-    row("tab-here","tabs",0);
     button("tab-range","later-tabs","","quiet compact","go-next","Next group of tabs");
     button("tabstrip","list-tabs","","compact quiet","pan-down","Open tabs   Ctrl+Alt+O");
     for id in ["list-tabs","earlier-tabs","later-tabs"] { show(id,false); }
+    line_controls();
     find_controls();
     rename_bar();
     widget("code","documents","stack","","",true);
@@ -126,12 +144,13 @@ fn code_view() {
 
 fn preview_view() {
     column("stage-panes","preview",0,"",true);
-    row("preview","preview-bar",6,"inset");
-    label("preview-bar","live-tag","RUN","accent");
+    row("preview","preview-bar",6,"inset preview-head");
+    label("preview-bar","live-tag","RUN","live-tag centered");
     label("preview-bar","live-title","","muted",true);
+    rebuild_controls();
     label("preview-bar","live-time","","caption");
     show("live-time",false);
-    button("preview-bar","capture","Note","warm compact","camera-photo","Capture the visible app now   F8");
+    button("preview-bar","capture","Note","warm compact keep","camera-photo","Capture the visible app now   F8");
     button("preview-bar","expand-preview","","icon quiet","view-fullscreen","Show only Preview   Ctrl+2");
     browser_bar();
     widget("preview","preview-panes","horizontal","445","canvas",true);
@@ -140,14 +159,16 @@ fn preview_view() {
     widget("screens","live","live","","",true);
     row("screens","web-stage",0,"canvas",true);
     column("web-stage","web-frame",0,"",true);
-    column("screens","waiting",9,"waiting centered",true);
-    widget("waiting","launching","spinner","","accent",false);
-    show("launching",false);
-    label("waiting","wait-title","Run your project","title");
-    widget("waiting","wait-body","paragraph","Press F5 to build and launch the app.","muted",false);
+    launch_view();
     column("screens","shell",0,"",true);
+    row("shell","web-await",7,"web-await");
+    widget("web-await","web-waiting","spinner","","accent",false);
+    widget("web-await","web-instructions","paragraph","","caption",true);
+    show("web-await",false);
     log_bar("shell");
     widget("shell","console","output","","terminal",true);
+    control_name("console","Application console");
+    log_menu("console");
     row("shell","stdin-bar",6,"inset");
     widget("stdin-bar","stdin","entry","Send a line to the program","",true);
     button("stdin-bar","send-line","Send","outline");
@@ -165,42 +186,56 @@ fn preview_view() {
 fn still_view() {
     column("surface","still",0,"",true);
     row("still","photo-bar",6,"inset");
-    label("photo-bar","photo-number","","accent");
-    label("photo-bar","photo-title","","muted",true);
+    row("photo-bar","photo-summary",6,"",true);
+    label("photo-summary","photo-number","","accent");
+    label("photo-summary","photo-title","","muted",true);
     drawing_controls();
     button("photo-bar","back","Back","outline","go-previous");
     widget("still","photo","picture","","canvas",true);
+    saved_photo_tools();
     row("still","photo-footer",4,"photo-footer");
     label("photo-footer","photo-info","","caption",true);
     mark_navigation();
-    button("photo-footer","photo-out","","icon quiet","zoom-out","Zoom out   Ctrl+minus");
-    button("photo-footer","photo-fit","Fit","quiet compact","","Fit screenshot   Ctrl+0");
-    button("photo-footer","photo-in","","icon quiet","zoom-in","Zoom in   Ctrl++   ·   Drag to pan");
+    row("photo-footer","photo-zoom",4);
+    button("photo-zoom","photo-out","","icon quiet","zoom-out","Zoom out   Ctrl+minus");
+    button("photo-zoom","photo-fit","Fit","quiet compact","","Fit screenshot   Ctrl+0");
+    button("photo-zoom","photo-in","","icon quiet","zoom-in","Zoom in   Ctrl++   ·   Drag to pan");
+}
+
+fn log_menu(text id) {
+    context_menu(id,[("","",""),("log-attach:"+id,"Attach selection","Ctrl+L"),
+        ("log-chats:"+id,"Attach selection to chats…","")],"","");
 }
 
 fn drawer_view() {
     column("middle","drawer",0);
     size("drawer",-1i32,100i32);
     row("drawer","drawer-title",2,"drawerbar");
-    button("drawer-title","logs-tab","Output","section active");
-    button("drawer-title","issues-tab","Problems","section");
-    button("drawer-title","info-tab","Inspector","section");
-    button("drawer-title","timeline-tab","Timeline","section","","Assistant activity   Ctrl+Shift+Y");
+    widget("drawer-title","drawer-strip","strip","","",true);
+    row("drawer-strip","drawer-tabs",2);
+    button("drawer-tabs","logs-tab","Output","section active","","Build and command output   Ctrl+Shift+U");
+    button("drawer-tabs","terminal-tab","Terminal","section","","Shell in project folder   Ctrl+grave");
+    button("drawer-tabs","issues-tab","Problems","section");
+    button("drawer-tabs","info-tab","Inspector","section");
+    button("drawer-tabs","timeline-tab","Timeline","section","","Assistant activity   Ctrl+Shift+Y");
     show("timeline-tab",false);
-    button("drawer-title","patch-tab","Edits","section");
+    button("drawer-tabs","patch-tab","Edits","section");
     show("patch-tab",false);
-    label("drawer-title","activity","","caption",true);
+    label("drawer-tabs","activity","","caption",true);
     button("drawer-title","find-drawer","","icon quiet","edit-find","Find in this view   Ctrl+F");
     button("drawer-title","clear-output","","icon quiet","edit-clear-all","Clear output");
     button("drawer-title","restart-server","","icon quiet","view-refresh","Restart language server");
-    button("drawer-title","hide-drawer","","icon quiet","window-close","Hide output   Ctrl+grave");
+    button("drawer-title","size-drawer","","icon quiet keep","go-up","Expand bottom panel   Ctrl+Shift+J");
+    button("drawer-title","hide-drawer","","icon quiet","window-close","Hide panel and keep sessions open");
     log_bar("drawer");
     widget("drawer","drawer-pages","stack","","",true);
     widget("drawer-pages","logs","output","","terminal",true);
-    widget("drawer-pages","issues","scroll","","",true);
-    column("issues","issues-list",0);
-    column("issues-list","diagnostics",1,"list");
+    control_name("logs","Build and command output");
+    terminal_view();
+    problems_view();
     widget("drawer-pages","info","output","","terminal",true);
+    log_menu("logs");
+    log_menu("info");
     patch_view();
     timeline_view();
 }
@@ -213,12 +248,22 @@ fn workbench() {
     button("mode-group","edit-mode","Code","mode active","text-x-generic","Show editor   Ctrl+1");
     button("mode-group","design-mode","Design","mode","applications-graphics","Edit the layout visually   Ctrl+4");
     button("mode-group","run-mode","Preview","mode","video-display","Show app   Ctrl+2");
-    button("modes","split-mode","","icon quiet","view-dual","Code and preview side by side   Ctrl+Alt+2");
-    label("modes","position-title","","muted small",true);
+    button("modes","split-mode","","icon quiet keep","view-dual","Split code and preview   Ctrl+Alt+2\nRight-click for layout options");
+    button("modes","turn-split","","icon quiet keep","object-rotate-right","Rotate split");
+    row("modes","path-strip",1,"trail",true);
+    for (key,separator) in [("trail-parent","trail-ancestor"),("trail-folder","trail-divider"),("trail-file","")] {
+        action_row("path-strip",key,"quiet crumb","",true);
+        label(key+"#line",key+"#name","","small",true);
+        if separator!="" { glyph("path-strip",separator,"pan-end","muted"); }
+    }
+    row("modes","inline-tabs",0,"inline-tabs",true);
+    show("inline-tabs",false);
     button("modes","outline","Outline","compact quiet","view-list","File symbols   Ctrl+Shift+O");
     button("modes","format","Format","compact quiet","","Format the current file   Ctrl+Shift+I");
     button("modes","find-open","","icon quiet","edit-find","Find and replace   Ctrl+F");
-    button("modes","show-drawer","","icon quiet","utilities-terminal","Toggle output   Ctrl+grave");
+    button("modes","show-drawer","","icon quiet","view-list","Toggle output   Ctrl+Shift+U");
+    button("modes","focus-mode","","icon quiet keep","view-fullscreen","Focus on the work area   F11");
+    context_menu("focus-mode",[("focus-mode","Toggle focus mode","F11"),("reset-panels","Reset panel sizes","")],"","");
     disk_banner();
     widget("stage","stage-panes","horizontal","448","",true);
     widget("stage-panes","surface","stack","","",true);
@@ -236,7 +281,9 @@ fn review_view() {
     column("review","review-tools",7,"review-tools");
     row("review-tools","history-bar",5);
     widget("history-bar","runs","combo","","",true);
+    control_name("runs","Review run");
     tip("runs","Choose a saved run");
+    button("history-bar","review-size","","icon quiet image-mode","image-x-generic","Show larger screenshots");
     button("history-bar","refresh-runs","","icon quiet","view-refresh","Reload review history");
     button("history-bar","take-note","Note   F8","warm compact","camera-photo","Capture a screenshot and start a note   F8");
     button("history-bar","to-preview","Preview","compact outline","video-display","Show the app to capture it");
@@ -244,29 +291,42 @@ fn review_view() {
     row("review-tools","run-heading",6);
     label("run-heading","run-target","","accent small");
     label("run-heading","run-meta","","caption",true);
-    button("run-heading","archive-search","All runs","quiet compact","edit-find","Search notes across runs   Ctrl+Shift+R");
+    button("run-heading","note-find","","icon quiet","edit-find","Find notes in this run   Ctrl+F in Review");
+    button("run-heading","archive-search","All runs","quiet compact","","Search notes across runs   Ctrl+Shift+R");
+    row("review-tools","run-find",3);
+    widget("run-find","run-query","search","Find in run or #note","",true);
+    tip("run-query","Search by note text, file, page or date. Use #2 for note 2. Enter opens the first match. ↑ and ↓ step through screenshots.");
+    button("run-find","run-clear","","icon quiet","window-close","Close note search   Esc");
     row("review-tools","review-filters",1,"review-filters");
     button("review-filters","notes-all","All","compact option","","All notes",true);
     button("review-filters","notes-open","Open","compact option","","Unresolved notes",true);
     button("review-filters","notes-done","Resolved","compact option","","Resolved notes",true);
-    column("review","composer",10,"pad");
-    label("composer","draft-heading","Review note","title");
-    row("composer","draft-state",6);
+    column("review","composer",0,"",true);
+    widget("composer","draft-scroll","scroll","","",true);
+    column("draft-scroll","draft-body",10,"pad");
+    label("draft-body","draft-heading","Review note","title");
+    row("draft-body","draft-state",6);
     glyph("draft-state","shot-icon","camera-photo","accent");
     label("draft-state","shot-label","Screenshot attached","accent small",true);
-    widget("composer","pin-label","paragraph","Click the screenshot to pin a location.","caption",false);
-    row("composer","follow-controls",5);
+    widget("draft-body","pin-label","paragraph","Click the screenshot to pin a location.","caption",false);
+    row("draft-body","follow-controls",5);
     button("follow-controls","draft-retest","Compare with an earlier note…","outline compact","view-dual","Search earlier notes   Ctrl+Shift+R",true);
     button("follow-controls","unlink-note","","icon quiet","edit-clear","Remove the link and keep this draft");
-    widget("composer","verify-before","check","Resolve earlier note on save","small",false);
-    label("composer","note-label","WHAT SHOULD CHANGE?","eyebrow");
-    widget("composer","note-text","memo","Describe what you noticed…","memo",false);
+    widget("draft-body","verify-before","check","Resolve earlier note on save","small",false);
+    row("draft-body","draft-prompt",4);
+    label("draft-prompt","note-label","WHAT SHOULD CHANGE?","eyebrow",true);
+    label("draft-prompt","note-budget","","caption");
+    widget("draft-body","note-text","memo","Describe what you noticed…","memo",false);
+    control_name("note-text","Screenshot review note");
     size("note-text",-1i32,138i32);
     mark_links();
-    row("composer","note-actions",6);
+    column("composer","draft-actions",6,"review-actions border");
+    row("draft-actions","note-actions",6);
     button("note-actions","cancel-note","Cancel","quiet compact","","Discard this draft   Esc");
     button("note-actions","save-note","Save note","primary compact","","Save note and screenshot   Ctrl+Enter",true);
-    button("composer","save-attach","Save and attach to Assistant","outline","mail-forward","Prepare this note as context without sending it");
+    row("draft-actions","save-routing",3);
+    button("save-routing","save-attach","Save and attach","outline compact","mail-forward","Save and attach to the current draft without sending",true);
+    button("save-routing","save-chats","","icon outline","pan-down","Save and choose chats…");
     show("composer",false);
     widget("review","note-scroll","scroll","","",true);
     column("note-scroll","review-list",0,"note-list");
@@ -275,15 +335,25 @@ fn review_view() {
     button("note-pages","page-back","","icon quiet","go-previous","Newer notes");
     label("note-pages","page-index","","caption",true);
     button("note-pages","page-next","","icon quiet","go-next","Older notes");
+    row("review","review-picks",4,"review-picks");
+    button("review-picks","run-picked","Selected","compact option","object-select","Show only selected notes",true);
+    button("review-picks","run-unpick","Clear","quiet compact","","Clear the selection in this run");
     row("review","review-actions",5,"review-actions border");
     button("review-actions","copy-review","Copy","outline","edit-copy","Copy Markdown with screenshot links");
     button("review-actions","ask-review","Ask Assistant","primary","mail-forward","Attach all open notes from this run",true);
+    button("review-actions","run-attach","Attach…","primary compact","mail-forward","Choose chats for these open notes",true);
+    show("review-picks",false);
+    show("run-find",false);
+    show("run-attach",false);
     enable("copy-review",false);
     enable("ask-review",false);
 }
 
 fn assistant_view() {
     column("dock-pages","assistant",0,"assistant",true);
+    widget("assistant","threads-strip","strip","","thread-strip",false);
+    row("threads-strip","threads-range",0);
+    show("threads-strip",false);
     row("assistant","assistant-head",3,"assistant-head");
     action_row("assistant-head","unfold-agent","quiet compact","Show provider, mode and permissions",true,6);
     glyph("unfold-agent#line","setup-chevron","pan-end","muted");
@@ -295,6 +365,7 @@ fn assistant_view() {
     column("assistant","configure-agent",7,"configure-agent");
     row("configure-agent","provider-bar",5);
     widget("provider-bar","provider","combo","","",false);
+    control_name("provider","Assistant provider");
     choice("provider",["Codex","Claude","Ollama","Custom"],0);
     tip("provider","Choose a provider for this request");
     widget("provider-bar","model","search","Default model","",true);
@@ -310,6 +381,7 @@ fn assistant_view() {
     button("agent-modes","mode-agent","Agent","agent-mode","","Let Codex or Claude change project files on disk",true);
     widget("agent-settings","approval","combo","","permission",false);
     choice("approval",["Preview first","Auto send"],0);
+    control_name("approval","Request approval");
     row("configure-agent","mode-detail",4);
     glyph("mode-detail","mode-shield","changes-prevent","muted");
     label("mode-detail","mode-caption","Read and explain","caption",true);
@@ -324,38 +396,60 @@ fn assistant_view() {
     show("permission-bar",false);
     conversation_view();
     compose_view();
+    name_conversation();
+}
+
+// Switching chats exchanges the text widgets, including their accessibility metadata.
+fn name_conversation() {
+    control_name("answer","Assistant conversation");
+    control_name("events-log","Assistant activity");
+    control_name("request","Message to assistant");
 }
 
 fn conversation_view() {
     row("assistant","chat-sections",1,"chat-sections border");
     button("chat-sections","messages-tab","Chat","section compact","","Messages and replies");
-    button("chat-sections","events-tab","Activity","section compact","","Provider events, timing and tool status");
-    button("chat-sections","edits-tab","Changes","section compact","","Inspect proposed edits or changes on disk");
+    for (key,title) in [("events","Activity"),("edits","Changes")] {
+        let id=key+"-tab";
+        action_row("chat-sections",id,"section compact",title,false,4);
+        label(id+"#line",key+"-title",title);
+        label(id+"#line",key+"-total","","section-count centered");
+        chat_count(key,0);
+    }
     label("chat-sections","chat-gap","","",true);
     button("chat-sections","provider-warnings","","icon small-icon warning","dialog-warning","Show provider warnings in Activity");
     show("provider-warnings",false);
     button("chat-sections","timeline-open","","icon small-icon quiet","view-list","Show the activity timeline below the editor   Ctrl+Shift+Y");
     show("timeline-open",false);
     button("chat-sections","find-chat","","icon small-icon quiet","edit-find","Find in this view   Ctrl+F");
-    button("chat-sections","latest","","icon quiet","go-bottom","Jump to latest reply");
-    button("chat-sections","latest-event","","icon quiet","go-bottom","Jump to latest activity");
+    button("chat-sections","latest","","icon small-icon quiet","go-bottom","Jump to latest reply");
+    button("chat-sections","latest-event","","icon small-icon quiet","go-bottom","Jump to latest activity");
     log_bar("assistant");
     widget("assistant","dialogue","stack","","dialogue",true);
     widget("dialogue","intro","scroll","","",true);
     column("intro","intro-panel",7,"intro-panel");
-    label("intro-panel","intro-title","Where to start","title");
+    row("intro-panel","intro-heading",9);
+    glyph("intro-heading","intro-symbol","mail-message-new","intro-symbol");
+    label("intro-heading","intro-title","Where to start","title",true);
     widget("intro-panel","intro-subtitle","paragraph","","muted",false);
     for (id,face,title,key) in [("guide-code","text-x-generic","Explain this code",""),
         ("guide-edit","document-edit","Edit this file","Ctrl I"),
         ("guide-review","camera-photo","Review open notes",""),
         ("guide-test","system-run","Plan tests","")] {
-        action_row("intro-panel",id,"start-action",title,false,8);
-        glyph(id+"#line",id+"#icon",face,"muted");
+        action_row("intro-panel",id,"start-action "+id,title,false,9);
+        glyph(id+"#line",id+"#icon",face,"prompt-symbol");
         label(id+"#line",id+"#caption",title,"",true);
         if key!="" { label(id+"#line",id+"#key",key,"kbd-hint"); }
+        else { glyph(id+"#line",id+"#arrow","go-next","prompt-arrow"); }
     }
     column("dialogue","chat-page",0,"",true);
     widget("chat-page","answer","output","","response",true);
+    action_row("chat-page","timeline-plan","chat-plan","Show the provider checklist in Timeline",false,7);
+    glyph("timeline-plan#line","plan-icon","view-list","muted");
+    label("timeline-plan#line","plan-total","","caption");
+    label("timeline-plan#line","plan-step","","small",true);
+    glyph("timeline-plan#line","plan-arrow","go-next","muted");
+    show("timeline-plan",false);
     widget("chat-page","recent-activity","action","","recent-activity",false);
     column("recent-activity","recent-events",3);
     for i in 0..3 {
@@ -370,6 +464,7 @@ fn conversation_view() {
     column("dialogue","changes-page",6,"assistant-changes",true);
     label("changes-page","change-summary","","caption");
     widget("changes-page","change-body","output","","terminal",true);
+    control_name("change-body","Assistant changes");
     row("assistant","progress",5,"progress");
     widget("progress","thinking","spinner","","accent",false);
     action_row("progress","timeline-toggle","quiet compact timer","Show activity below the editor   Ctrl+Shift+Y",true,4);
@@ -390,10 +485,10 @@ fn conversation_view() {
 
 fn compose_view() {
     column("assistant","compose",5,"compose");
-    row("compose","references-bar",3);
-    button("references-bar","add-context","Context","compact outline","list-add","Add or remove references   Ctrl+Shift+A\nType @ for quick attachments");
+    row("compose","references-bar",3,"references-bar");
+    button("references-bar","add-context","Context","compact attach","mail-attachment","Add or remove references   Ctrl+Shift+A\nType @ for quick attachments");
     action_row("references-bar","quick-source","compact quiet","Attach selection or active file   Ctrl+L",true,4);
-    glyph("quick-source#line","quick-icon","text-x-generic","muted");
+    glyph("quick-source#line","quick-icon","list-add","muted");
     label("quick-source#line","quick-name","Current file","",true);
     action_row("references-bar","unfold-refs","quiet compact","Show attachments and context settings",true,4);
     glyph("unfold-refs#line","refs-arrow","pan-end","muted");
@@ -405,7 +500,7 @@ fn compose_view() {
     show("fold-refs",false);
     column("compose","context-list",2);
     column("context-list","chips",2);
-    row("compose","context-checks",8);
+    row("compose","context-checks",8,"context-checks");
     widget("context-checks","include-notes","check","Open notes","small",false);
     widget("context-checks","include-images","check","Images","small",false);
     widget("context-checks","include-history","check","History","small",false);
@@ -419,7 +514,7 @@ fn compose_view() {
     show("draft-alert",false);
     widget("compose","request","memo","Ask a question…   @ to attach","memo",false);
     size("request",-1i32,88i32);
-    row("compose","agent-bar",5);
+    row("compose","agent-bar",5,"agent-bar");
     button("agent-bar","cancel-agent","Stop","stop compact","media-playback-stop","Stop the active request");
     action_row("agent-bar","preview-agent","compact quiet","Preview outgoing context without sending",true,5);
     glyph("preview-agent#line","preview-symbol","document-print-preview","muted");
@@ -458,7 +553,7 @@ fn side_panel() {
 }
 
 fn status_bar() {
-    row("app","footer",12,"status");
+    row("app","footer",6,"status");
     label("footer","status","Ready","",true);
     button("footer","undo-project","","service accent","edit-undo");
     button("footer","redo-project","","service accent","edit-redo");
@@ -466,18 +561,23 @@ fn status_bar() {
     show("redo-project",false);
     button("footer","agent-status","","service accent","","Open Assistant");
     show("agent-status",false);
+    button("footer","threads-status","","service accent","chat-message-new","Chats and agents   Ctrl+Alt+H");
+    show("threads-status",false);
     button("footer","dirty-count","","service warm-text","","Save all changes   Ctrl+Shift+S");
     show("dirty-count",false);
     button("footer","toggle-wrap","Wrap","service quiet","","Toggle word wrap   Alt+Z");
     label("footer","language","","muted");
-    button("footer","position","","service","","Go to line   Ctrl+G");
-    button("footer","server","RustV  0.1.0-dev","accent service","","Show diagnostics");
+    button("footer","position","","service","","Go to line, column or range   Ctrl+G");
+    button("footer","server","RustV  0.1.0-dev","accent service server-state","","Show diagnostics");
 }
 
 fn setup(path assets) -> result<unit> {
     fs.replace_text(fs.join(assets,"rustv.lang"),embed_text("rustv.lang"))?;
     fs.replace_text(fs.join(assets,"form.lang"),embed_text("form.lang"))?;
     fs.replace_text(fs.join(assets,"studio.xml"),embed_text("studio.xml"))?;
+    // Symbols share the lifetime of the temporary source styles. Keep the
+    // system fallback available even if the icon directory is unavailable.
+    let _=install_symbols(assets);
     window("RustV Studio",embed_text("studio.css"),path_text(assets)?,1440,900)?;
     column("window","app",0,"studio",true);
     toolbar();

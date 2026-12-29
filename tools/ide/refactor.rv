@@ -152,7 +152,7 @@ fn issue_under_cursor(Studio s) -> option<int> {
 }
 
 fn local_fix(mut Studio s, text action) -> result<Studio> {
-    let index=if let some(raw)=text.strip_prefix(action,"local-fix:") { some(parse_int(raw)?) }
+    let index=if let some(raw)=text.strip_prefix(action,"local-fix:") { some(problem_index(s.server,raw)?) }
         else { issue_under_cursor(s) };
     let some(i)=index else {
         s.editor=open_drawer(s.editor,"issues");
@@ -160,7 +160,7 @@ fn local_fix(mut Studio s, text action) -> result<Studio> {
         return ok(s);
     };
     if i>=list_len(s.server.diagnostics) { return err("This problem has been resolved."); }
-    let issue=s.server.diagnostics[i];
+    let issue=problem_location(s.server.diagnostics[i]);
     let selector=json.encode_record(ProblemKey(issue.name,"RustV",issue.span))?;
     let options=",\"range\":"+json.encode_record(issue.span)?+
         ",\"context\":{\"only\":[\"quickfix\"],\"diagnostics\":["+selector+"]}";
@@ -337,7 +337,7 @@ fn patch_action(mut Studio s, text action) -> result<Studio> {
         if let some(old)=s.refactor.problem {
             for i,issue in s.server.diagnostics {
                 if issue.file==old.file && issue.name==old.name && json.encode_record(issue.span)?==json.encode_record(old.span)? {
-                    return chat_action(close_refactor(s),f"fix-issue:{i}");
+                    return chat_action(close_refactor(s),"fix-issue:"+problem_key(s.server,i));
                 }
             }
         }

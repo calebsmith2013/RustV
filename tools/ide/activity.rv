@@ -6,14 +6,14 @@ use std text;
 
 struct PlanStep(text label, bool done);
 struct ToolStep(text id, text label, text target, text state, text outcome);
-struct Signal(text kind, text body, option<box<ToolStep>> tool, list<PlanStep> plan);
+struct Signal(text kind, text body, option<box<ToolStep>> tool, list<PlanStep> plan, int plan_size);
 
-fn signal(text kind, text body) -> Signal { Signal(kind,body,none(),[]) }
+fn signal(text kind, text body) -> Signal { Signal(kind,body,none(),[],0) }
 
 fn tool_signal(text id, text body, text label, text target, text state, text outcome) -> Signal {
     let key=if text.byte_len(id)<=192 { id } else { "" };
     let tool=ToolStep(key,brief(label,120),brief(target,360),state,brief(outcome,100));
-    Signal("tool",brief(body,360),some(box(tool)),[])
+    Signal("tool",brief(body,360),some(box(tool)),[],0)
 }
 
 struct Events(text pending, bool skipping, list<Signal> updates);
@@ -25,12 +25,27 @@ fn clock_face(int ms) -> text {
     f"{minutes}:{pad}{seconds}"
 }
 
+// Do not infer a quiet provider from the text of a public event.
+fn quiet_seconds(int now, int last, int delivered) -> int {
+    let latest=if delivered>last { delivered } else { last };
+    if now<=latest { return 0; }
+    (now-latest)/1000
+}
+
+fn activity_pause(int now, int last, int delivered) -> bool {
+    quiet_seconds(now,last,delivered)>=15
+}
+
 // Providers may send a large packet, metadata or heartbeats long before
 // publishing a message. Show bytes received without echoing the packet.
 fn activity_stage(text stage, int now, int last, int delivered, int received) -> text {
     let latest = if delivered>last { delivered } else { last };
-    let quiet = (now-latest)/1000;
-    if quiet>=15 { return f"No update for {quiet}s"; }
+    if now<latest { return stage; }
+    if activity_pause(now,last,delivered) {
+        let quiet=quiet_seconds(now,last,delivered);
+        if quiet>=60 { return f"No update for {quiet/60}m {quiet%60}s"; }
+        return f"No update for {quiet}s";
+    }
     if delivered>last && now-last>=3000 {
         let size = if received<1024 { f"{received} B" } else { f"{received/1024} KiB" };
         return "Receiving data   ·   "+size;
@@ -94,11 +109,12 @@ fn codex_event(json.Value v) -> list<Signal> {
         }
         let (count,current)=plan_progress(plan);
         let total=list_len(plan);
+        let reported=if total==PLAN_LIMIT { list_len(items) } else { total };
         let summary=if total==0 { "Plan cleared" }
-            else if total<list_len(items) && total==PLAN_LIMIT { f"Plan   ·   showing {total} of {list_len(items)}" }
+            else if total<reported { f"Plan   ·   showing {total} of {reported}" }
             else if current=="" { f"Plan complete   ·   {count} steps" }
-            else { f"Step {count+1}/{total}   ·   "+brief(current) };
-        return [Signal("plan",summary,none(),plan)];
+            else { f"Plan   ·   {count}/{total} done   ·   "+brief(current) };
+        return [Signal("plan",summary,none(),plan,reported)];
     }
     if event!="item.started" && !done { return []; }
     let key=field(v,"/item/id");
@@ -242,6 +258,15 @@ fn decode_events(text provider, text previous, mut bool skipping, text chunk, bo
 // Keep the last few public operations visible while reading the chat.
 // Activity retains every event, including both ends of each operation.
 struct PublicStep(text kind, text label, int elapsed, text key);
+
+// The published plan has its own shortcut. Keep at most three summary
+// rows in Chat even if older plan updates remain in the activity log.
+fn recent_rows(list<PublicStep> steps, bool pinned) -> list<PublicStep> {
+    if !pinned { return steps; }
+    let mut rows=[for item in steps if item.kind!="plan" { item }];
+    if list_len(rows)>2 { let _=list_remove(rows,0); }
+    rows
+}
 
 fn latest_steps(mut list<PublicStep> steps, Signal event, int elapsed) -> list<PublicStep> {
     if !list_contains(["step","plan","tool","change"],event.kind) { return steps; }

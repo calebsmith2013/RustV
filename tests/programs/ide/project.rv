@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std fs;
 use std test;
+use std forms;
+use std text;
 
 fn test_edit_and_external_changes() -> result<unit> {
     let temp = fs.temporary()?;
@@ -29,6 +31,18 @@ fn test_edit_and_external_changes() -> result<unit> {
     }
     add_file(root,"new file.rv")?;
     test.equal(project(fs.join(root,"new file.rv"))?.target,"./new file.rv");
+    ok(())
+}
+
+fn test_web_sources() -> result<unit> {
+    let tmp=fs.temporary()?;
+    let root=tmp.path;
+    let files=["app.webmanifest","chart.SVG","config.json","index.htm","main.rv","module.mjs","page.css","site.xml","worker.cjs"];
+    for file in files { fs.replace_text(fs.join(root,file),"")?; }
+    let p=project(root)?;
+    test.equal(p.files,files);
+    test.equal([for version in source_versions(p)? { version.name }],files);
+    test.equal([for name in files { language(name) }],["json","xml","json","html","rustv","js","css","xml","js"]);
     ok(())
 }
 
@@ -63,5 +77,126 @@ fn test_file_project_entry() -> result<unit> {
     test.equal(package_entry(p.root,p.files),"src/app.rv");
     fs.create_dirs(fs.join(root,"src/.git"))?;
     test.equal(project(file)?.target,"./common.rv");
+    ok(())
+}
+
+fn test_review_page_only_shares_local_route() {
+    let start="http://localhost:4011/start?view=demo#section";
+    for route in ["http://localhost:4011/cart?name=demo#items","http://localhost:4011/cart#details",
+                  "http://localhost:4011/cart#test?foo=1","http://localhost:4011/cart"] {
+        test.equal(review_page(start,route),"http://localhost:4011/cart");
+    }
+    for other in ["http://localhost:40110/private","http://127.0.0.1:4011/list","",
+                  "http://localhost:4011/invalid page","https://example.org/"] {
+        test.equal(review_page(start,other),"http://localhost:4011/start");
+    }
+    test.equal(review_page("http://[::1]:89/","http://[::1]:89/widget#f"),"http://[::1]:89/widget");
+    test.equal(review_page("invalid","http://localhost:4011/cart"),"Web preview");
+}
+
+fn test_new_project_files() -> result<unit> {
+    let tmp=fs.temporary()?;
+    let root=tmp.path;
+    let p=project(root)?;
+    let mut names=list<text>();
+    for kind in source_kinds() {
+        let sample=source_draft(p,kind,"demo/",kind.example)?;
+        test.equal(sample.name,"demo/"+kind.example);
+        if kind.key=="form" {
+            let design=forms.decode_design(sample.body)?;
+            test.equal(list_len(canvas_items(design)),2);
+        }
+        if kind.key=="module" { test.expect(text.starts_with(sample.body,"module helpers;"),"derived module"); }
+        if kind.key=="test" { test.expect(text_contains(sample.body,"fn test_helpers()"),"derived test"); }
+        if kind.key=="empty" { test.equal(sample.body,""); }
+        if !list_contains(names,sample.name) {
+            add_file(root,sample.name,sample.body)?;
+            push(names,sample.name);
+            test.equal(read_document(root,sample.name)?.original,sample.body);
+        }
+    }
+    list_sort(names);
+    test.equal(source_files(root)?,names);
+    for (kind,name) in [("module","123.rv"),("module","fn.rv"),("module","my work.rv"),("test","demo.rv"),
+        ("module","demo_test.rv"),("test","_test.rv"),("form","main.rv"),("css","page.html"),("html","page.css")] {
+        test.expect(is_err(source_body(kind,name)),name);
+    }
+    let empty=source_kinds()[0];
+    test.expect(is_err(source_draft(project(root)?,empty,"demo","main.rv")),"existing file in Explorer");
+    let original=read_document(root,"demo/main.rv")?;
+    test.expect(is_err(add_file(root,"demo/main.rv","lost")),"no overwrites");
+    test.equal(read_document(root,"demo/main.rv")?.original,original.original);
+    for name in ["build/file.rv","outer/node_modules/app.js","dist/index.html","src/../main.rv","missing.ext",
+        "a/b/c/d/e/f/g/h/i/j/k/demo.rv","folder//file.rv","nested/.rustv/settings.json"] {
+        test.expect(is_err(add_file(root,name)),name);
+    }
+    for folder in ["build","outer","dist","src","a","folder","nested"] {
+        test.expect(!fs.entry_exists(fs.join(root,folder))?,folder);
+    }
+    add_file(root,"a/b/c/d/e/f/g/h/i/j/海.css","body {}\n")?;
+    test.expect(list_contains(source_files(root)?,"a/b/c/d/e/f/g/h/i/j/海.css"),"deepest visible path");
+    ok(())
+}
+
+fn test_studio_symbols() -> result<unit> {
+    let temp=fs.temporary()?;
+    install_symbols(temp.path)?;
+    test.equal(fs.read_text_bounded(fs.join(temp.path,"hicolor/scalable/apps/rustv-studio.svg"),4096)?,studio_mark());
+    let mut names=set<text>();
+    for (key,lines) in studio_symbols() {
+        test.expect(!set_contains(names,key),"unique icon name");
+        set_insert(names,key);
+        let file=fs.join(temp.path,"hicolor/scalable/actions/rustv-"+key+"-symbolic.svg");
+        let svg=fs.read_text_bounded(file,4096)?;
+        test.equal(svg,symbol_image(key,lines));
+        test.expect(text.starts_with(lines,"M") && text_contains(svg,"mask=\"url(#shape)\""),"symbolic silhouette");
+    }
+    for key in ["code","outline","commands","panel-bottom","chat-message-new","camera-photo","utilities-terminal"] {
+        test.expect(set_contains(names,key),"distinct workspace symbols");
+    }
+    ok(())
+}
+
+fn test_web_launch_output() {
+    test.equal(detect_mode("use sdk local_http;\nlocal_http.listen(0)"),"Web");
+    test.equal(detect_mode("use std http as service;\nservice.listen(\"127.0.0.1:0\",0)"),"Web");
+    test.equal(local_page("http://localhost:8080?x=1#nav"),some("http://localhost:8080/?x=1#nav"));
+    test.equal(local_page("http://[::1]:83#top"),some("http://[::1]:83/#top"));
+    test.equal(review_page("http://127.0.0.1:80?launch","http://127.0.0.1/post?item=7#total"),
+        "http://127.0.0.1:80/post");
+    test.equal(review_page("http://localhost:80/","http://localhost:8000/other"),"http://localhost:80/");
+    for url in ["http://localhost:001/","http://localhost:1?/bad page","http://localhost:1#\tbad",
+        "http://127.0.0.1:88\nhttp://localhost:20/","http://localhost:1/sign\\in"] {
+        test.equal(local_page(url),none());
+    }
+    let (p,partial)=server_output("noise"," here\nhttp://127.0.0.1:80");
+    test.equal(partial,none());
+    let (tail,complete)=server_output(p,"80/path?view=a\r\nignored\n");
+    test.equal(complete,some("http://127.0.0.1:8080/path?view=a"));
+    test.equal(tail,"");
+    let long="http://localhost:5000/"+text.repeat("z",SERVER_LINE_LIMIT);
+    let (line,missing)=server_output("",long+" invalid tail");
+    test.equal(missing,none());
+    let (later,other)=server_output(line,"http://localhost:9/");
+    test.equal(other,none());
+    test.equal(server_output(later,"\r\nhttp://localhost:1000/\n").1,some("http://localhost:1000/"));
+    test.equal(server_output("",long+"\n").1,none());
+}
+
+fn test_preview_routes() -> result<unit> {
+    let start="http://localhost:3030/welcome?example=true";
+    let wanted="http://localhost:3030/items?filter=all#entry";
+    let path="/items?filter=all#entry";
+    test.equal(web_route(start,path)?,wanted);
+    test.equal(web_route(start,wanted)?,wanted);
+    test.equal(web_route(start,"/")?,"http://localhost:3030/");
+    test.equal(current_route(start,wanted),path);
+    test.equal(current_route(start,"http://localhost:3030"),"/");
+    test.equal(current_route("http://localhost:80/","http://localhost/home"),"/home");
+    test.equal(web_route("http://[::1]:1001/start","/detail")?,"http://[::1]:1001/detail");
+    for raw in ["","//other/","http://localhost:30301/page","http://localhost:3030@elsewhere/",
+                "http://127.0.0.1:3030/","file:///index.html","/bad path","/first\n/second","/a\\b"] {
+        test.expect(is_err(web_route(start,raw)),"reject "+raw);
+    }
     ok(())
 }

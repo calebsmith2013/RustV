@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std test;
+use std text;
+
+fn test_problem_links_and_context() -> result<unit> {
+    let project=Project(path("/project"),"Demo",".","main.rv",["main.rv","parts/🌙.rv"]);
+    let uri=json.encode_record(file_uri(path("/project/parts/🌙.rv"))?)?;
+    let span=json.encode_record(Span(Point(3,1),Point(3,5)))?;
+    let prefix="{\"location\":{\"range\":"+span+",\"uri\":";
+    let suffix="},\"message\":\"First declared here\"}";
+    let outside=prefix+"\"file:///other/private.rv\""+suffix;
+    let hit=prefix+uri+suffix;
+    let data=json.parse("{\"range\":"+span+",\"message\":\"Unknown type\\nTry text\",\"code\":\"RV123\","+
+        "\"relatedInformation\":["+outside+","+hit+",{}]}")?;
+    let issue=option_ok_or(read_problem(project,none(),"main.rv",data),"Expected compiler message.")?;
+    test.equal(issue.name,"Unknown type\nTry text");
+    test.equal(list_len(issue.links),1);
+    test.equal(issue.links[0].file,"parts/🌙.rv");
+    let body=issue_context([issue]);
+    test.expect(text_contains(body,"main.rv:4:2 [RV123]") && text_contains(body,"parts/🌙.rv:4:2"),"both positions");
+    test.expect(!text_contains(body,"private.rv"),"skip external links");
+    test.equal(problem_matches([issue],"rv123 moon",""),list<int>());
+    test.equal(problem_matches([issue],"rv123 🌙 FIRST",""),[0]);
+    test.equal(problem_matches([issue],"","parts/🌙.rv"),list<int>());
+    test.expect(is_none(read_problem(project,none(),"main.rv",json.parse("{}")?)),"missing message and range");
+    ok(())
+}
+
+fn test_problem_order_and_identity() -> result<unit> {
+    let later=Span(Point(20,3),Point(20,7));
+    let early=Span(Point(3,1),Point(3,5));
+    let a=Diagnostic("Unknown value","ui.rv",early,"",[]);
+    let b=Diagnostic("Type mismatch","app.rv",later,"",[]);
+    let c=Diagnostic("Type mismatch","app.rv",early,"",[]);
+    let issues=[a,b,c];
+    test.equal(problem_matches(issues,"",""),[2,1,0]);
+    test.equal(problem_matches(issues,"TYPE","app.rv"),[2,1]);
+    test.equal(selected_problem(issues,[2,1,0],some(problem_id(b))),some(1));
+    test.equal(selected_problem([b,c],[1,0],some(problem_id(b))),some(1));
+    test.expect(is_none(selected_problem([b,c],[1,0],some(problem_id(a)))),"resolved selection");
+    test.expect(same_problems(issues,issues) && !same_problems([b],[c]),"location changed");
+    let detail=Diagnostic(a.name,a.file,a.span,a.code,[problem_location(c)]);
+    test.expect(!same_problems([a],[detail]),"new related location");
+    test.equal(step_problem(3,none(),false),2);
+    test.equal(step_problem(3,some(2),true),0);
+    test.equal(step_problem(3,some(0),false),2);
+    test.equal(step_problem(0,none(),true),0);
+    let mut message="";
+    for _ in 0..10000 { text_append(message,"🌙"); }
+    let body=issue_context([Diagnostic(message,"ui.rv",later,"",[])]);
+    test.expect(text.byte_len(body)<=32768 && text_contains(body,"…"),"bounded, UTF-8-safe reference");
+    let token=problem_token(3,4,2);
+    test.equal(parse_problem_token(token,3,4,3)?,2);
+    test.expect(is_err(parse_problem_token(token,3,5,3)) && is_err(parse_problem_token(token,4,4,3)),"stale action");
+    test.expect(is_err(parse_problem_token(token,3,4,2)) && is_err(parse_problem_token("2",3,4,3)),"invalid index");
+    ok(())
+}

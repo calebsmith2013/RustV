@@ -8,10 +8,10 @@ Studio is part of the **0.1.0-dev** Linux developer kit and Linux release packag
 
 ## Install the Linux desktop libraries
 
-Use a Linux desktop with GTK 3, GtkSourceView 4, WebKitGTK 4.1, Cairo and XCB. Desktop apps, games and the optional project designer also use Xvfb and the XTEST extension. On Debian systems with these packages, install the runtime libraries and desktop test tools together.
+Use a Linux desktop with GTK 3, GtkSourceView 4, WebKitGTK 4.1, Cairo and XCB. The optional built-in terminal uses [VTE 2.91 for GTK 3](https://gnome.pages.gitlab.gnome.org/vte/gtk3/) version 0.70 or later. Desktop apps, games and the optional project designer also use Xvfb and the XTEST extension. On Debian systems with these packages, install the runtime libraries and desktop test tools together.
 
 ```sh
-sudo apt-get install libgtksourceview-4-0 libwebkit2gtk-4.1-0 libxcb1 libxcb-xtest0 xvfb xauth
+sudo apt-get install libgtksourceview-4-0 libwebkit2gtk-4.1-0 libvte-2.91-0 libxcb1 libxcb-xtest0 xvfb xauth
 ```
 
 With the [Linux developer kit](toolchain.md#install-a-linux-developer-kit) on PATH, open Studio with `rustv ide`. From a checkout, follow the [combined SDK prerequisites](toolchain.md#combine-lantern-and-the-linux-developer-sdk), then build and run Studio from the repository root.
@@ -24,6 +24,8 @@ build/lantern-developer/rustv ide
 Keep `rustv-ide` next to the matching SDK. Set `RUSTV_IDE_COMPILER` to a compiler executable to test a specific build. For a portable SDK, [add Lantern](portable-sdk.md#add-lantern-to-a-release-kit) for desktop projects and games. The compiler and command-line utilities work without a graphical session.
 
 ## Try a game or form
+
+The start screen shows all nine project starters. Use **Search** or press **Ctrl+Shift+N** to find one by name. In a narrow window, the grid becomes a list.
 
 1. Choose **Game** on the start screen or press **Ctrl+Shift+N** and pick **Game**. Give the new project a folder name such as `parade`. Studio generates a Lantern game and its tests.
 2. Press **F5**. Choose **Preview** to return to the running app after editing. Click the sky to add a light. Press **F8** while the preview is visible.
@@ -40,19 +42,31 @@ rustv ide parade/main.rv
 rustv ide --assistant parade
 ```
 
+## Return to project work
+
+Click **Rv** or press **Alt+Home**. Home also appears when you close the last tab. Your running app, terminals and chats stay open. Choose **New & recent** to see project starters and recent folders, then **Project** to return.
+
+- **Open tabs** puts the current file and pins first. A dot marks unsaved work. Choose **All** to search the rest.
+- **Recently closed** reopens the file from disk with its previous cursor position and pin. Choose an older file without disturbing the order of the others. Expand the list to see up to 24 closed tabs in this project window.
+- **Workspace** shows the preview, selected run’s open note count, active chats, terminal sessions and compiler status. **Preview** returns to the app without launching it again. **Next unread** goes to a completed chat.
+
 ## Design a form
+
+To add a layout to an existing project, press **Ctrl+N**, choose **Form layout**, use **Project root** and keep `layout.form`. **Create & design** opens the new layout in Design. Use **F6** to try it. This creates the layout alone. To start with a working submit handler, use a form project starter.
 
 Choose **New → Desktop form** or **New → Web form**. Press **Ctrl+4** or click **Design** to open the project's `layout.form` tab as a visual canvas. Studio reads the current buffer, including unsaved edits, without starting the compiler. The canvas shows the form's structure and defaults. Use **F6** for local validation or **F5** to save and run the actual app with its callback.
 
 ![Editing the visible captions, stored values and default of a dropdown in Design](assets/rustv-studio-design.png)
 
 1. Drag a control onto the top or bottom half of a field to insert it before or after that field. Clicking a toolbox item inserts it after the selection. On a small screen, use **Add** and switch between **Layout** and **Properties**.
-2. Select a control. **F2** focuses its label. Watch the preview change as you type. For a dropdown, use **+** to add a stored value and caption. Click the star to set or clear the default. Repeated captions are allowed. Each stored value must be unique.
-3. **Ctrl+Enter** applies the properties as one tab edit. **Esc** discards pending properties. Selecting another field or saving also applies valid changes. If a property fails validation, fix it or choose **Reset**. **Ctrl+S** writes the tab to disk. Design and Code share **Ctrl+Z** and **Ctrl+Shift+Z**.
+2. Select a control. **F2** focuses its label. Watch the preview change as you type. For a dropdown, use **+** to add a stored value and caption. Click the star to set or clear the default. Right-click the star or use **Alt+Up** and **Alt+Down** while editing an option to move it. The default moves with its option. **Go to default** finds it on another page. Captions can repeat. Each stored value must be unique.
+3. **Ctrl+Enter** applies the properties as one tab edit. **Esc** discards pending properties. Selecting another field or saving also applies valid changes. If a property fails validation, Studio highlights the input and opens the relevant option page. Correct the value and apply again, or choose **Reset**. **Ctrl+S** writes the tab to disk. Design and Code share **Ctrl+Z** and **Ctrl+Shift+Z**.
 4. Drag a field to reorder it or use **Alt+Up** and **Alt+Down**. **Ctrl+D** duplicates the selection with a fresh key. Choose **Start page** to split before the selection or **Join pages** to remove that boundary. Reordering keeps the number of fields on each page.
 5. Select **Rules** to connect fields. A date rule can require the first day to precede the last day. The second field shows the error message. Renaming a key updates the layout's rules. **Events** opens `on_submit` in `events.rv` so you can update your application code separately.
 
-Use **Ctrl+F** on the canvas to jump to a field, page or rule. **Ctrl+1** selects the corresponding source rows. **Ctrl+4** follows the source selection back. **Ctrl+L** attaches those rows to Assistant. **Ctrl+I** targets the form tab for a proposed edit. Studio checks that selected replacements produce a readable form before applying them. If the tab changes while you're editing properties, **Reset** reloads the new layout.
+Press **Ctrl+F** or choose **Outline** to browse the form in place of Properties. Filter by **Fields**, **Pages** or **Rules**. You can combine words like `date required` or `page 2`. Use **↑** and **↓** to preview a result in blue. **Page Up** and **Page Down** move through longer lists. Press **Enter** to select a field, visit the start of a page or open a rule. **Esc** returns to your existing draft. In a rule, clicking either field name opens the same list and changes only that part of the draft.
+
+**Ctrl+1** selects the corresponding source rows. **Ctrl+4** follows the source selection back. **Ctrl+L** attaches those rows to Assistant. **Ctrl+I** targets the form tab for a proposed edit. Studio checks that selected replacements produce a readable form before applying them. If the tab changes while you're editing properties, **Reset** reloads the new layout.
 
 The [project designer](toolchain.md#build-a-form-visually) remains available through **Ctrl+Shift+P → Run project designer**. It runs your project's `designer/` program. Save any edits inside that window before stopping it. Studio reloads clean tabs when it stops.
 
@@ -69,12 +83,70 @@ Press **F6** or choose **Try form**. Studio applies valid properties to the tab 
 
 ## Find and edit code
 
-Press **Ctrl+P** to find a file by name or path. Use **Ctrl+T** for a RustV symbol across the project or **Ctrl+Shift+O** for this file’s outline. **Alt+Left** and **Alt+Right** return to places you visited. The Explorer groups files by folder. Right-click a file or tab for its actions. A dot marks an unsaved tab. **Ctrl+Alt+O** searches just your open tabs and shows which ones have unsaved work. For a large group, use the arrows at the ends of the tab strip or cycle through all tabs with **Ctrl+Tab**.
+Press **Ctrl+P** to find a file by name or path. Right-click the project name in the top bar for open tabs, commands, project search and symbols. **Ctrl+click** opens Commands directly. Use **Ctrl+T** for a RustV symbol across the project or **Ctrl+Shift+O** for this file’s outline. **Alt+Left** and **Alt+Right** return to places you visited.
 
+### Browse a project
+
+Press **Ctrl+E** to filter Explorer by file name or path. **Up**, **Down**, **Page Up** and **Page Down** move through matches while you type. **Enter** opens the highlighted file and keeps the filter. **Esc** clears it. In the tree, use **Right** to expand a folder or enter it and **Left** to collapse it or select its parent.
+
+Click a folder in the path above the editor or right-click a folder and choose **Focus on this folder**. The Explorer now starts there. The up arrow goes to its parent and the folder heading returns to the project root. **New file** suggests a path in the visible folder. Builds, project search and assistant paths still use the whole project.
+
+Press **Ctrl+Shift+E** to reveal the active tab in Explorer. When the folder path ends with a file name, you can also click that name. Click the return arrow above the tree to restore a previous filter or folder. In large projects, the tree jumps directly to the page with the selected file.
+
+### Create a file or save a copy
+
+Press **Ctrl+N** or right-click a file or folder and choose **New file here…**. Select a blank file, RustV program, module, test, form layout, HTML page or style sheet. **Ctrl+1** through **Ctrl+7** pick a type. The preview shows what will be written. For other web assets, choose **Blank file** and specify an extension such as `.mjs`, `.cjs`, `.js`, `.json`, `.webmanifest`, `.svg` or `.xml`. Changing the type keeps a custom name. Choose the suggested name above the field to use it instead.
+
+Enter a folder such as `src/pages` or choose **Project root**. Press **Enter** in File name or **Ctrl+Enter** to create the file and any missing folders. **Esc** cancels. If Explorer already knows that path, **Open existing** opens the other file. Nothing is overwritten.
+
+**Ctrl+Alt+S** saves a copy in this project. Check the preview for unsaved edits. The original stays open, and Studio preserves its line endings. If the original changes while the dialog is open, cancel and reopen it to preview the latest copy.
+
+### Organize editor tabs
+
+With one file open, its tab sits beside **Code** and **Preview**. Open another file to give the tabs their own scrolling row. Closing back to one file returns its tab to the header. Both positions support the same close button and right-click menu.
+
+Drag a tab to either side of another tab, or use **Ctrl+Shift+Page Up** and **Ctrl+Shift+Page Down**. Right-click and choose **Pin tab** to keep it in the group on the left. A dot marks unsaved work. **Close other saved tabs** and **Close saved tabs to the right** keep pinned and unsaved tabs open. Explicitly closing one tab still asks about unsaved changes.
+
+Use **Ctrl+Alt+O** to search open tabs. **Ctrl+Tab** and **Ctrl+Shift+Tab** cycle in tab order across groups. **Ctrl+Alt+W** reopens the last closed file at its previous position, including its pin. Studio remembers up to 24 closed tabs until you switch projects or exit. It reads the current file from disk, so discarded edits stay discarded.
+
+### Work through compiler problems
+
+Click the RustV status in the bottom bar or choose **Problems**. The list groups up to 200 reports by file in source order. Use **Current file** to follow the active tab. Filter by words in the message, compiler code, file path or related locations. **Esc** clears the text filter.
+
+Use **Up** and **Down** in the filter or click a disclosure arrow to inspect details without moving the editor. Click a related location to go there. **Enter** in the filter opens the selected problem. **F7** and **Shift+F7** visit the next and previous matches, wrapping at the ends. In a side-by-side text comparison those keys move between changes instead.
+
+Choose **Quick fix** to review a compiler edit. **AI edit** prepares a draft for the file. Ctrl+click a diagnostic or drag it to Assistant to attach the report. **Attach…** lets you choose chats. The attachment button beside the filter previews the matching reports across pages. Studio includes the message, code and up to 16 related project locations for each report, with a 32 KiB summary limit. Review the preview for any omitted text.
+
+### Search and edit
+
+- Press **Ctrl+G** or click the cursor position to preview a location in this tab. Use `20` for a line, `20:5` for a column, `20-26` for a range, or `+3` and `-5` for relative movement. Lines and columns start at one. **↑** and **↓** move by one line. **Page Up** and **Page Down** move by ten. **Esc** restores your view without changing the selection. **Enter** jumps, then **Alt+Left** takes you back.
 - **Ctrl+Shift+F** searches project text, including unsaved tabs. Choose a match to jump to it. **F4** visits the next result and **Shift+F4** goes back. Search stops at 200 hits or 128 MiB of input. Use a longer query or turn on case or whole-word matching to narrow the results.
-- **Ctrl+F** searches the active editor, chat, activity list, console, output or review preview. **Enter** or **F3** finds the next match, **Shift+F3** the previous one. In the editor, use **Ctrl+H** to replace one or all matches. One **Ctrl+Z** undoes a replacement across the tab.
+- **Ctrl+F** searches the active editor, chat, activity list, console, output or review preview. **Enter** or **F3** finds the next match, **Shift+F3** the previous one. In the editor’s Find field, **Shift+Enter** moves back and **↑** and **↓** recall recent searches. Studio keeps up to 24 searches until you switch projects or exit.
 - In RustV, type a dot after a module name for members or press **Ctrl+Space** to request completions. Use **Tab** to accept. An item marked **+ import** adds the import and the completion together. **Esc** closes the list.
 - Use **F2** on a RustV name to preview a rename. **Ctrl+.** requests compiler fixes for a diagnostic. Review the affected files in **Edits**, then apply the changes to tabs. A stale file or editor blocks the batch. **Ctrl+Z** undoes the edits in one tab. **Ctrl+Shift+S** saves all tabs.
+
+### Replace in this tab
+
+Select a few lines and press **Ctrl+H** to search just that block. The highlighted range follows your edits as you move between matches. For part of one line, select the text and use **Ctrl+Alt+F**. Press it again or choose **Whole tab** to remove the limit. **Ctrl+F** and **Ctrl+H** use a short single-line selection as the search term.
+
+- **Tab** moves from Find to the replacement. **Enter** in the second field replaces the selected match and advances. Leave the replacement empty to delete the match.
+- **Review…** or **Ctrl+Enter** opens a diff. Check the changes to keep. Press **Ctrl+Enter** again to apply them to the unsaved tab or choose **Attach diff** to add the proposal to a chat draft.
+- Restricted searches and replacement reviews show up to 200 matches. Narrow the query or select a smaller block to see others. **All** replaces every occurrence immediately and is available only in a whole-tab search. One **Ctrl+Z** undoes the group.
+
+### Search commands
+
+Press **Ctrl+Shift+P** to search actions, keyboard shortcuts, chats and terminals. Type `settings approval` or the name of a task. Choose **All** or a category with **Ctrl+1** through **Ctrl+7**. Move with the arrow and page keys. Click **Choose** or press **Enter** to run the selected command. Press **Esc** to return. From the terminal list or actions, **Ctrl+Shift+P** opens all commands.
+
+The list stays in place while jobs run. **Ctrl+R** refreshes it. Studio checks the selected action again before running it. With an empty query, recent navigation commands appear first. File, search, chat and review actions follow in an open project. **Ctrl+P** switches to Quick Open. In Quick Open, use **Ctrl+Shift+P** to switch back after attaching or clearing your selections.
+
+### Preview files and collect references
+
+In **Quick Open**, try `main.rv:20`, `main.rv:20:5` or `main.rv:20-26`. Use `:20` for the current file. Lines and columns start at one. **Up**, **Down**, **Page Up** and **Page Down** browse without opening tabs. **Ctrl+F** searches inside the preview and **Alt+Home** returns to the match. Press **Enter** to visit a result or **Esc** to return to your original position. **Ctrl+R** refreshes a changed file.
+
+On a RustV name, use **F12** or **Ctrl+click** to jump, **Alt+F12** or **Ctrl+Shift+click** to peek, and **Shift+F12** to inspect up to 4,096 project references.
+
+- **Ctrl+L** adds the result to the assistant draft. A whole file follows its latest contents. A symbol, a line address or text you select in the preview takes a snapshot.
+- **Ctrl+Space** checks a result. You can check several across groups. Use **Selected** to inspect them, then **Enter** to attach only the checked items. **Clear** returns to browsing. No message is sent.
 
 ### Replace across project files
 
@@ -107,28 +179,99 @@ Studio shows long comparisons in pages of 768 aligned rows. **Ctrl+Page Up** and
 
 ### Adjust your workspace
 
-Press **Ctrl+comma** for View settings. Studio keeps text size, word wrap, the member suggestion preference and up to six recent project paths in `studio.json` under `$XDG_STATE_HOME/rustv` or `~/.local/state/rustv`. Turn off **Remember recent projects** to clear the list and stop recording paths. Removing a project from Recent leaves its files in place.
+Use **Ctrl+F6** to move through the visible toolbar, Explorer or Search, editor, Preview, bottom panel and right sidebar. **Ctrl+Shift+F6** goes back. A mint stripe marks the active panel. Hidden panels stay closed. You can leave a running app, web page or terminal this way without stopping it.
+
+Open **Studio settings** with **Ctrl+comma** or the gear in the left rail. Choose a section or use **Ctrl+1** through **Ctrl+7** inside the window. To go straight to one setting, press **Ctrl+Shift+P** in Studio, type a name such as `tab width` or `terminal text size`, and press **Enter**.
+
+| Section | What you can change |
+| --- | --- |
+| Workspace | Turn on **Compact workspace** to fit more files and tools around the editor. Choose which panels open with the next project. Remove individual paths from Recent or turn off **Remember recent projects** to clear the list. Project files stay on disk. |
+| Editor | Preview text size, line spacing, line numbers, current-line highlighting, word wrap and tab width. Choose **Tight**, **Standard** or **Relaxed** independently of your workspace spacing. Adjust automatic indentation and member suggestions. |
+| Run & review | Choose Preview or split view, a starting web width and which mark tool is selected after F8. Automatic keeps an existing split. |
+| Terminal | Select the shell for new tabs. Set text size, scrollback and whether open terminals follow new output. Reducing scrollback can remove older lines. |
+| Assistant | Choose a provider and which notes, images and history new chats include by default. Existing drafts keep their own settings. |
+| Approvals | Keep a remembered approval in its own chat when switching, preselect exact file versions in approval prompts and manage permissions or queued follow-ups per chat. |
+| Shortcuts | Look up a command by name or key combination. **F1** opens the same guide from the main window. |
+
+Each category shows its pending change count. Click the count at the bottom or press **Ctrl+R** to compare old and new values across categories. Select a change to jump to its control, or use **Undo** to drop that change.
+
+- Use the undo arrow beside a control to restore its previous value. **Revert** restores the whole category as you opened it. **Reset section** chooses its defaults.
+- In **Workspace**, paths marked **Remove on Apply** stay visible. Click the undo arrow to keep one path. After **Clear list**, choose **Keep all** to restore the list without changing other settings. Removing an entry leaves the project files on disk.
+- **Apply** or **Ctrl+Enter** saves and closes. Use **Esc** to cancel. Studio asks before discarding pending changes.
+
+Studio stores these preferences and up to six recent paths in `studio.json` under `$XDG_STATE_HOME/rustv` or `~/.local/state/rustv`. Each window merges its edits with the latest saved values. This file contains no chat text, model names or approvals.
+
+## Work in Terminal
+
+Choose **Terminal** beside **Output** or press **Ctrl+grave** (the backtick key) to open a shell in the project folder. From the editor, **Ctrl+Shift+U** toggles Output. From a shell, choose the **Output** tab or use **Ctrl+Shift+P** and search for **Show output**. Right-click an Explorer folder, file, editor or tab to open a terminal in that folder. The app’s Console stays in Preview. When Studio knows the SDK’s absolute location, new shells put its directory first on `PATH`.
+
+- Click **+** or press **Ctrl+Shift+grave** for another shell. Up to eight stay open per window. Switch with **Ctrl+Page Up** or **Ctrl+Page Down** while the terminal has focus. Use the tab list to find a session by name.
+- Right-click a tab to rename it, move it left or right or open another shell in its starting folder. Middle-click to close. Studio asks first if a program is running. Restarting an exited tab keeps its custom name and split position.
+- Use **Split** or **Ctrl+Shift+backslash** for a second shell in the same starting folder. The same shortcut moves focus between the panes. Drag the divider, maximize one side or use **Terminal actions** to switch between side-by-side and stacked views. Both panes count toward the eight-session limit.
+- **Ctrl+C**, **Ctrl+R**, Tab and Escape go to the running program. Use **Ctrl+Shift+C** to copy, **Ctrl+Shift+V** to paste and **Ctrl+Shift+F** to search. Search is literal and ignores case. **Enter** and **Shift+Enter** move between matches.
+- Studio reviews a **Ctrl+Shift+V** paste containing line breaks, including a single trailing Enter. Edit the preview before choosing **Paste**. By default Studio removes final line breaks. Internal line breaks may still run commands. **Esc** cancels. Change this behavior in **Settings → Terminal**. This review also applies to Paste from the menu, Shift+Insert and middle-click.
+- **Ctrl+click** a project location such as `src/main.rv:8:3` to open it. For a filename with spaces, select the full location and press **Ctrl+Shift+Enter**. Studio checks the shell’s starting folder and the project root. If both match, choose the file. After changing directories in the shell, use a project-relative or absolute path.
+- Select output, then use the attachment button or **Ctrl+Shift+L** to add just that text to an assistant draft. Right-click the selection to choose other chats. Check for private data before sending. Other scrollback stays in the terminal.
+- Drag the top edge to resize the panel. Studio remembers that height in the project. **Ctrl+Shift+J** gives it more room or restores its size.
+- Start a run with the terminal open to keep it below the preview. F8 temporarily hides it for screenshot notes. A dot on **Output** flags errors while the terminal stays in view. Hover over **Terminal** to check which background sessions finished. Open a marked session to clear its dot.
+- **Ctrl+grave** hides the panel and leaves commands running. **Ctrl+Shift+W** closes the selected terminal. An exited tab keeps its output until you close or restart it. **Restart** starts the current default shell in the original folder. Leaving the project disconnects its terminals. Save work in interactive programs first.
 
 ## Use Preview
 
 **Run**, **Check**, **Test** and **Build** save edited tabs first. A conflicting disk change stops the save. **Check**, **Test** and **Build** show compiler output below the editor.
 
-Press **Ctrl+Alt+2** to use the editor and preview together. Drag the divider to adjust the split. Studio stacks the panes in a narrow space. **Ctrl+2** gives the preview the full center area. Use **Ctrl+Alt+R** to edit arguments for the next run. Quote a value such as `"two words"` to pass it as one argument. Studio passes the strings directly without a shell. It clears the arguments when you change projects and omits them from the run record.
+Before the first run, **Preview** lets you choose a target, edit arguments, run the app or try a form. As the compiler and app start, the pane shows the current step, elapsed time and recent output. If a launch fails, use **Retry**, open **Output** or jump to the reported source line. Focus mode and an open terminal stay in place until you choose another panel.
+
+The attachment button on a failed launch opens **Attach to chats**. Review the excerpt before choosing drafts. A long log keeps its beginning and end with an omission marker. This excerpt comes from the launch, so a simultaneous check or test won’t appear in it. App and compiler output may include private data.
+
+Right-click **Stop** or use the command palette to stop only the preview or only a concurrent compiler command. **Shift+F5** stops both. Your shells and assistant requests keep running.
+
+Press **Ctrl+Alt+2** to put Code and Preview together. Drag the divider to adjust the split. Studio remembers separate proportions for side-by-side and stacked panes while the project is open. Click the rotate button to change direction. Right-click either split control for **Automatic layout**, **Side by side**, **Top and bottom** or **Equal sizes**. **Ctrl+2** gives Preview the full center area.
+
+Press **F11** or click the focus button to hide the sidebars and bottom panel. The toolbar and rail stay available while your terminals and chats run. Press **F11** again to restore the panels. Opening a panel also leaves focus mode. If the terminal has the keyboard, use the button. Right-click the focus button for **Reset panel sizes**.
+
+Use **Ctrl+Alt+R** to edit arguments for the next run. Quote a value such as `"two words"` to pass it as one argument. Studio passes the strings directly without a shell. It clears the arguments when you change projects and omits them from the run record.
 
 | Target | What to expect |
 | --- | --- |
 | Auto | Studio looks for Lantern, SDL and HTTP server code. Override the target for wrappers or unusual entry points. |
 | Desktop | The app runs on a private X display. Studio shows the mapped window and forwards keyboard and pointer input. |
-| Web | Print the loopback URL on a line by itself, such as `http://127.0.0.1:8080/`. Studio loads it in a fresh WebKitGTK view. Use Back, Forward or Reload. **Ctrl+Shift+M** selects a phone, tablet or custom viewport width between 240 and 4096 pixels. The viewport fits the available space. |
+| Web | Print the loopback URL on a line by itself, such as `http://127.0.0.1:8080/`. Studio loads it in a fresh WebKitGTK view. Use Back, Forward, Reload or Home. Click the address to copy the full URL, including any query and fragment. |
 | Console | Read output and send input lines or EOF. You can capture the visible console after the process exits. |
+
+### Work on a web app
+
+Choose **Web app** from the starters and press **F5** to run Harbor. Its tide gauge sends readings while the page is open. You can take a note as soon as the chart appears. For your own server, print a complete line with an explicit port on `127.0.0.1`, `localhost` or `[::1]`. In **Auto**, Studio recognizes a local URL even if another module starts the server. A command that uses HTTP internally and exits successfully without printing a URL keeps its console results. Choose **Web** to flag a missing URL as a launch error.
+
+Click inside the page or use **Ctrl+2** to give Preview the keyboard.
+
+| Action | Shortcut in the page |
+| --- | --- |
+| Visit a path such as `/orders?filter=open#today` or paste a full URL from this app | Ctrl+L, then Enter |
+| Go back, forward or to the launch URL | Alt+Left, Alt+Right, Alt+Home |
+| Find text in the page and step through matches | Ctrl+F, Enter or Shift+Enter |
+| Reload the page | Ctrl+R |
+| Reload without using cached files | Ctrl+F5 or Ctrl+Shift+R |
+
+**Esc** closes the route or search field. A local link that requests a new tab opens in Preview. **Back** returns to the previous page. In split view, click the editor before using editor shortcuts.
+
+Press **Ctrl+S** in Code to save an asset that your server reads from disk. **Ctrl+F5** reloads the running page without recompiling. Use **F5** for code or embedded assets. While Studio builds a replacement web server, you can keep using the old page and taking notes for its run. If compilation fails, your form input stays in place. Open **Output**, fix the error and press **F5** again. Use the × next to the build status to cancel the rebuild or dismiss its error. **Shift+F5** stops both the server and the pending build. A successful build starts a fresh session at the new launch URL.
+
+Click the size in Preview or press **Ctrl+Shift+M** to try a phone, tablet or laptop layout. You can also enter a width and height from 240 to 4096 pixels, leave either blank to fit, then press **Enter**. **Rotate** swaps the dimensions. **Fit** clears both. Press **Esc** in a field to close the controls. These choices resize the page without reloading it or changing the starting width in Settings.
+
+The size button shows the space the page actually has. If it turns amber, enlarge Preview or press **F11** to give it more room. After a failed page load, **Retry** requests that route again. Capture stays unavailable until the next page is ready.
 
 The Web view restricts top-level navigation to the app’s origin. Web pages can still fetch external resources. Project programs run with your operating-system permissions. Use trusted projects. Studio does not provide an execution sandbox for your app.
 
 ## Review a run
 
-In **Review**, pick a run and filter by **All**, **Open** or **Resolved**. Click a thumbnail to inspect a screenshot. Scroll to zoom toward the pin, drag to pan and press **Ctrl+0** to fit. The source link on a note opens the recorded editor line. Studio warns when the source may have changed. Your app can keep running while you inspect another run.
+In **Review**, pick a run and filter by **All**, **Open** or **Resolved**. Click the magnifying glass beside the run details or press **Ctrl+F** with Review focused. Enter words from a note, filename, date or web route. In this field `#3` means note 3 of this run. Press **Enter** to open the first match, **↑** or **↓** to step through the results, and **Esc** in the field to close the search.
 
-Press **F8** in Preview to freeze the visible app before typing. For web apps the PNG contains the visible web viewport, excluding the gutters and browser controls.
+Use the picture button beside the run selector to show a larger screenshot above each note. The list button switches back to compact notes. Both views keep your search, checked notes and current screenshot. Switching to the selected notes or changing the filter keeps a matching screenshot open at the same zoom. You can also find **Show larger screenshots** or **Show compact notes** in Commands.
+
+Click a thumbnail or press **F9** to inspect a screenshot. **F9** and **Shift+F9** move forward and back in the filtered list, including across pages. Click the caption under a screenshot to reveal its card. Scroll to zoom toward the pin, drag to pan and press **Ctrl+0** to fit. The source link opens the recorded editor line. Studio warns when the source may have changed. Your app can keep running while you inspect another run.
+
+Press **F8** in Preview to freeze the visible app before typing. Saving or cancelling the draft restores your earlier panel layout, including focus mode. Choosing an assistant action can bring the chat forward. For web apps the PNG contains the visible page, excluding gutters and controls. The note records the local route without the query or fragment and the viewport size in CSS pixels. A high-density display can produce a larger PNG. Pins and marks use the PNG dimensions. Anything visible on the page can still appear in the screenshot. If the page navigates during capture, wait for it to settle and press **F8** again.
 
 ### Point out several issues on one screen
 
@@ -137,9 +280,16 @@ Press **F8** in Preview to freeze the visible app before typing. For web apps th
 1. Click once with **Pin** (**Alt+1**) to place or move a single point. For several issues, choose **Box** (**Alt+2**) and drag across an area, or **Arrow** (**Alt+3**) and drag toward a target. Each screenshot can hold up to eight numbered marks and one pin.
 2. Click a number beside **Describe** to start a line in the note or return to that line. The same number under the screenshot zooms to the mark. Scroll to zoom, use **Shift+drag** to pan while drawing and **Ctrl+0** to fit.
 3. Use **Alt+Backspace** and **Alt+Shift+Backspace** to undo and redo marks. **Ctrl+Z** and **Ctrl+Shift+Z** edit the text independently. Hiding marks with **Alt+0** keeps them in the note.
-4. **Ctrl+Enter** saves. **Save and attach to Assistant** also prepares the note for your next message. Preview the request to see each mark’s number and coordinates. These details stay in the text even with **Images** off. With **Images** on, the assistant receives the original PNG alongside the text.
+4. **Ctrl+Enter** saves. **Save and attach** also prepares the note for your next message. Use the arrow beside it to save first and choose one or more chats. Canceling that choice keeps the saved note and screenshot. Preview the request to see each mark’s number and coordinates. These details stay in the text even with **Images** off. With **Images** on, the assistant receives the original PNG alongside the text.
 
-**Copy** copies Markdown with relative screenshot links. **Ask Assistant** prepares a request for that run’s open notes. Use **+** on a card for just that note. **All runs** (**Ctrl+Shift+R**) searches earlier notes by text, file, date or run number. Try `#3` or a phrase from the note. Select open notes across runs to attach them together. You can inspect the outgoing request before sending.
+### Choose notes for a draft
+
+Check the numbers on up to 16 open notes. The selection survives paging, filtering and refreshing this run. Click the selected count to review just those screenshots, **Show list** to return to the filter or **Clear** to uncheck them. Resolving a checked note removes it from the selection. Changing runs starts a fresh selection.
+
+- **Copy** copies Markdown with relative screenshot links for the checked notes. With no selection it uses the current filter across all pages.
+- **Attach** opens the chat picker for the checked notes, or for open matches when searching. Choose one or more drafts and review the outgoing request before sending.
+- **Ask Assistant** prepares a request for the run’s open notes. Use **+** on a card for just that note, or the attachment button under a saved screenshot to choose chats.
+- **All runs** (**Ctrl+Shift+R**) has a separate search and selection across runs. In that field `#3` means Run #3.
 
 ### Compare two screenshots
 
@@ -192,7 +342,7 @@ The message field grows as you type. **Ctrl+Alt+M** expands it further. Press **
 3. Open **Prompt library** with **Ctrl+Alt+K**. Search, preview and insert at the caret. Selected message text is replaced. Use **New prompt**, **Duplicate**, or **From draft** to make a personal prompt. Select part of the draft first to save just that text.
 4. Enter a shortcut like `signup`, a title and your instructions. **Ctrl+S** saves them. Use **F2** to edit a personal prompt, or **Delete** to remove it. Reopen the library to refresh changes from another window.
 
-Studio keeps up to 64 personal prompts across your projects in `studio-prompts.json` alongside [view settings](#adjust-your-workspace). It stores the text you explicitly save, including any pasted content. Avoid saving secrets. Each prompt can contain 8 KiB of text.
+Studio keeps up to 64 personal prompts across your projects in `studio-prompts.json` alongside [Studio settings](#adjust-your-workspace). It stores the text you explicitly save, including any pasted content. Avoid saving secrets. Each prompt can contain 8 KiB of text.
 
 ### Use code from a reply
 
@@ -218,11 +368,47 @@ For three or more references, **Manage** opens the selected group. You can also 
 - **Declarations** lets you attach one or more signatures from the active RustV file’s outline. Select the source yourself to include a function body.
 - **Unsaved changes** includes the diff from the tab’s last saved version. After an Agent request, choose **Diff** to attach a file’s recorded changes.
 - **Problems** supplies compiler diagnostics. A compiler quick fix previews local edits. The assistant action on a diagnostic opens the source and prepares a request.
-- **Output** and **Console** attach up to the last 6,000 characters of compiler logs or app output. Check these for sensitive values before sending.
+- Select text in **Output**, **Inspector** or the app **Console** and press **Ctrl+L** to attach just that excerpt. Console selections include the run number. Right-click and choose **Attach selection to chats…** to preview the exact text and share it with several drafts. Later output stays out of the selection.
+- The **Output** group in **+ Context** lists selected excerpts separately from the last 6,000 characters of Output and Console. Check these for sensitive values before sending.
 
 File references use the latest open buffer, including unsaved changes. Selected lines, output and diagnostics are snapshots. Each file or selection can use up to 128 KiB. A request can use 16 references and 512 KiB of text. Turn off **Open notes** to omit the selected run’s open notes. Attaching individual notes turns it off automatically. Combine notes from several runs and leave **Images** selected to attach the matching PNGs, up to 12 images totaling 16 MiB. Resolved notes stay out of requests.
 
-**History** adds up to three recent exchanges with the same provider and model within 32 KiB. Press **Ctrl+Alt+N** for a new chat or **Ctrl+Alt+H** to switch between up to six chats in this project. Studio keeps drafts, references, pending edits and messages in the window. Switching chats resets approvals. If the selected run changed, review which notes are included. Switching projects or closing the window clears these conversations. Providers may keep their own records.
+**History** adds up to three recent exchanges from this chat with the same provider and model, within 32 KiB.
+
+### Manage chats and agents
+
+Press **Ctrl+Alt+N** for a new chat while the current request continues. You can run up to six chats at once in one project window. For example, leave a Codex task running, ask Claude to review a different file and use Ollama for a local question. Each tab keeps its own model, references, editor target, draft, queue, activity and last sent request. **Ctrl+Z** and **Ctrl+Shift+Z** in the message box follow that draft across switches. Sending clears that draft’s undo history, including when an approved follow-up sends in the background. You can configure each chat before typing a message. Opening a seventh chat brings up the list so you can choose which tab to close. A dot marks a running request and a diamond marks an unread reply.
+
+Chat tabs stay in place while jobs run. Press **Ctrl+Alt+Page Up** or **Ctrl+Alt+Page Down** to switch in tab order. Right-click a tab to move it, rename it, compare it with the current chat or copy its draft. Middle-click an idle tab to close it after confirmation. Closing the active chat selects the next tab or the previous one at the end.
+
+Hover over the Assistant icon or the task count in the status bar for the latest activity and elapsed time. A hidden reply stays marked until you open its chat. Press **Ctrl+Alt+U** or choose **Next unread** in **Chats and agents** to go directly to the latest message. Studio checks the current tab first, then wraps around in tab order.
+
+Press **Ctrl+Alt+H** or click the running count to open **Chats and agents**. Each row shows the current activity or a short excerpt from the completed reply. Applied edits show their summary. Use **All**, **Running**, **Review** or **Drafts** (Ctrl+1 through Ctrl+4). **Drafts** includes unsent messages, queued follow-ups and new attachments, even with an empty message. Find this list from Commands by typing `unsent drafts`. Rename a task, switch to a reply or stop one request. **Stop all** asks for confirmation. Stopping keeps drafts and any changes already written.
+
+To attach a file without switching chats, drag it to the destination tab. Search results and problems work too. For several drafts, right-click a file, a source selection, a note or selected output in a terminal or log and choose **Attach to chats…**. You can also use the arrow beside **Attach** when selecting notes across runs.
+
+- Click recipients or press **Ctrl+1** through **Ctrl+6**, then **Ctrl+Enter**. With no recipients selected, choose **New chat** for a fresh draft. **Esc** closes the chooser.
+- Studio checks all recipients before attaching. An updated draft needs fresh approval and loses its queued send. If a reply finishes with its chat selected in the chooser, Studio holds that follow-up as a draft. Other chats can keep working.
+- Pinning specific notes turns off **Open notes** in the chosen chats. Each keeps its **Images** setting. Resolving a note removes it from drafts in this window. Already sent requests keep their original record.
+
+To compare providers, click the copy icon beside a chat. Studio takes its draft or last question and current references. Choose a provider and review before sending. The new chat starts without history, approvals or queued actions.
+
+Click **Compare** or press **Ctrl+Alt+B** for two live views. Choose two chats and switch between **Reply**, **Question**, **Activity** and **Changes**. Selecting the other pane’s chat swaps the columns. Click **Freeze** to hold both views while jobs continue. **Resume** catches up. A selection also holds its pane so new text cannot replace what you are reading.
+
+In **Changes**, **In both** lists paths that appear in both panes. Pick a file and choose **Results** or **Starting files**, then click **Compare** or press **Ctrl+backslash**. Use F7 to step through the differences. **Esc** takes you back with the panes intact. A frozen pane keeps its recorded version until you resume it.
+
+A **Proposal** is the full result of an unapplied Edit. **Observed** is a disk snapshot and can include another writer’s changes. **Absent** means the file did not exist at that point. Comparing versions leaves both proposals, your editor tabs and disk alone.
+
+To share a passage, select it and choose a destination under **Attach to**. Click **Attach selection**, then **Open draft** to inspect the reference. With no selection, the button names the displayed text it will attach. A new attachment clears any queued send in that destination and preserves the draft. No request starts automatically.
+
+All agents in this window use **the same project folder**. Give concurrent writers different files when possible. Studio warns when a second Agent will share the folder. Each Changes view compares the project to that task’s starting files, so a change can appear in more than one chat. An approved **Auto apply** edit can finish in the background if its original tab and disk version are still current.
+
+Switching chats clears remembered approvals by default. To keep them in their own chats, open [Settings](#adjust-your-workspace) and choose **Approvals**. Under **This window**, check each chat’s provider, mode, approval policy and queue.
+
+- **Reset** returns that chat to **Preview first** for future requests. A previously approved follow-up keeps its own permission.
+- **Unqueue** keeps one follow-up as a draft. Use the checkboxes above the list for all chats. Review individual changes and choose **Apply**. A queued request can start until you apply. Requests already running keep their original permissions.
+
+If you change the selected run, check the included notes before sending. Studio warns about unsent drafts, unread updates and pending edits before clearing chats when you switch projects or close the window. Providers may keep their own records.
 
 ### Review and follow a request
 
@@ -230,7 +416,11 @@ Use the preview icon beside Send to inspect the outgoing text. Select a row unde
 
 After the first send, choose **Since last send** or press **Ctrl+2** in the preview. Select a changed file, review, setting, message or chat history. Switch between **Diff**, **Last sent** and **Current** with **Ctrl+3**, **Ctrl+4** and **Ctrl+5**. **All request text** includes the surrounding instructions. **Show in request** selects the current attachment. **Ctrl+1** returns to the outgoing request. Studio keeps the comparison local.
 
-With the message field focused, **Ctrl+Enter** starts a request or opens its approval. **Chat** shows the conversation and recent public steps. **Activity** lists events with elapsed time. Click the warning indicator for details. **Changes** shows source diffs. Depending on the provider, a reply may arrive in chunks or as a completed message. The panel shows bytes received before a public update, a quiet timer after 15 seconds and usage counts when available.
+With the message field focused, **Ctrl+Enter** starts a request or opens its approval. **Chat** shows the conversation and recent public steps. Click a published **Plan** to open the full checklist in Timeline. The fraction counts steps the provider checked off. If the list exceeds 48 steps, Studio labels the part it can show.
+
+**Activity** lists events with elapsed time. Click the warning indicator for details. **Changes** shows source diffs. In a narrow sidebar, hover over either tab for its exact count.
+
+A reply may arrive in chunks or all at once. Studio reports incoming bytes before a public update and usage counts when available. After 15 seconds without an update, the timer and the running chat’s tab turn amber. Check the last status in **Chats and agents** or hover over the timer. The request stays active until it finishes or you choose **Stop**.
 
 While a reply is coming in, type your next message and change its references. The active request stays the same. **Ctrl+Enter** keeps a draft while the assistant is busy. To check what Studio sent, click **Sent request** or press **Ctrl+Alt+P**. Each chat keeps the last request text in this window. Studio checks each screenshot against its original digest before showing it again.
 
@@ -294,29 +484,43 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Task | Shortcut |
 | --- | --- |
 | Search commands | Ctrl+Shift+P |
+| Next or previous visible pane | Ctrl+F6, Ctrl+Shift+F6 |
+| Focus the work area or restore panels | F11 |
+| Project home | Alt+Home |
 | Open project, find file, create file | Ctrl+O, Ctrl+P, Ctrl+N |
+| Save a copy | Ctrl+Alt+S |
 | Save current tab, save all, reload, close tab | Ctrl+S, Ctrl+Shift+S, Ctrl+R, Ctrl+W |
-| Find, replace, project search, go to line | Ctrl+F, Ctrl+H, Ctrl+Shift+F, Ctrl+G |
+| Find, replace, project search, go to line or range | Ctrl+F, Ctrl+H, Ctrl+Shift+F, Ctrl+G |
 | Replace in project, next and previous result | Ctrl+Shift+H, F4, Shift+F4 |
+| Next and previous compiler problem | F7, Shift+F7 |
 | Compare text in a review, next change, previous change | Ctrl+backslash, F7, Shift+F7 |
 | Complete, signature help, hover | Ctrl+Space, Ctrl+Shift+Space, Ctrl+K |
-| Definition, references, outline, format | F12, Shift+F12, Ctrl+Shift+O, Ctrl+Shift+I |
+| Definition, peek, references, outline, format | F12, Alt+F12, Shift+F12, Ctrl+Shift+O, Ctrl+Shift+I |
 | Comment, duplicate, move selected lines | Ctrl+/, Ctrl+Shift+D, Alt+Up or Alt+Down |
-| Search open tabs | Ctrl+Alt+O |
+| Filter Explorer, reveal current file | Ctrl+E, Ctrl+Shift+E |
+| Search open tabs, reopen closed tab | Ctrl+Alt+O, Ctrl+Alt+W |
+| Move a tab left or right | Ctrl+Shift+Page Up or Page Down |
 | Switch tabs, previous tab | Ctrl+Tab, Ctrl+Shift+Tab |
 | Check, test, build | Ctrl+Shift+B, Ctrl+Shift+T, Ctrl+B |
-| Run, stop app, capture visible preview | F5, Shift+F5, F8 |
+| Run, stop project tasks, capture visible preview | F5, Shift+F5, F8 |
+| Next or previous saved screenshot in this run | F9, Shift+F9 |
 | Pin, draw a box, draw an arrow | Alt+1, Alt+2, Alt+3 |
 | Hide or show marks, undo a mark | Alt+0, Alt+Backspace |
 | Code, Preview, split, Assistant, Design | Ctrl+1, Ctrl+2, Ctrl+Alt+2, Ctrl+3, Ctrl+4 |
 | In Design, edit properties, duplicate, apply | F2, Ctrl+D, Ctrl+Enter |
 | Try form, check values, open date picker | F6, Ctrl+Enter, Alt+Down |
-| Toggle review panel, explorer, output | Ctrl+J, Ctrl+backslash, Ctrl+grave |
+| Toggle review panel, explorer, output | Ctrl+J, Ctrl+backslash, Ctrl+Shift+U |
+| Toggle terminal, new terminal | Ctrl+grave, Ctrl+Shift+grave |
+| Expand or restore the bottom panel | Ctrl+Shift+J |
+| Split terminal or focus other pane | Ctrl+Shift+backslash |
 | Attach selection, add context, prepare edit | Ctrl+L, Ctrl+Shift+A, Ctrl+I |
+| New chat, manage chats and agents, compare two chats | Ctrl+Alt+N, Ctrl+Alt+H, Ctrl+Alt+B |
+| Previous or next chat in tab order | Ctrl+Alt+Page Up / Page Down |
+| Open next unread chat | Ctrl+Alt+U |
 | Prompt library, expand message, insert a prompt | Ctrl+Alt+K, Ctrl+Alt+M, / |
 | Inspect last sent request, toggle timeline | Ctrl+Alt+P, Ctrl+Shift+Y |
 | Review code from chat | Ctrl+Alt+C |
 | Restore modified files in a disk review, inspect one section | Alt+R, Ctrl+4 |
 | Save note or send assistant request | Ctrl+Enter |
 | Review or cancel an Ask follow-up | Ctrl+Alt+Enter |
-| Show shortcuts | F1 |
+| Studio settings, shortcuts | Ctrl+comma, F1 |

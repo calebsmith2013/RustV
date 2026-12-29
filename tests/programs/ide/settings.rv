@@ -1,0 +1,205 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std json;
+use std test;
+use std text;
+
+fn test_settings_catalog() -> result<unit> {
+    let saved=default_preferences();
+    let panel=settings_draft(saved,"missing");
+    test.equal(panel.page,"workspace");
+    test.equal(settings_count(panel),0);
+    let mut names=set<text>();
+    for field in panel.fields {
+        test.expect(!set_contains(names,field.key),"one control per preference");
+        set_insert(names,field.key);
+        test.expect(list_contains([for item in setting_pages() { item.0 }],field.page),"valid category");
+        test.equal(field.initial,field.current);
+        let targeted=settings_draft(saved,"field:"+field.key);
+        test.equal((targeted.page,targeted.spot),(field.page,field.key));
+        test.equal(setting_destination(targeted).0,"settings-row:"+field.key);
+        test.equal(settings_count(targeted),0);
+        let values=if field.kind=="check" { ["0","1"] }
+            else if field.kind=="size" { ["10","15","26"] }
+            else { [for item in field.items { item.0 }] };
+        for value in values {
+            let next=change_setting(panel,field.key,value);
+            test.equal(settings_count(next),if value==field.initial { 0 } else { 1 });
+            let body=json.encode_record(merge_settings(saved,next))?;
+            let stored: Preferences=json.decode(body)?;
+            let after=settings_draft(stored,field.page);
+            test.equal(setting_value(after,field.key),value);
+            for other in after.fields {
+                if other.key!=field.key { test.equal(other.current,setting_value(panel,other.key)); }
+            }
+        }
+        test.equal(settings_count(change_setting(panel,field.key,"other")),0);
+    }
+    test.equal(settings_count(change_setting(panel,"shell-font","9")),0);
+    test.equal(settings_count(change_setting(panel,"font","27")),0);
+    ok(())
+}
+
+fn test_settings_context_links() {
+    let mut p=settings_draft(default_preferences(),"field:font");
+    test.equal(setting_destination(p),("settings-row:font","settings-more:font"));
+    p=locate_setting(change_setting(p,"shell-font","26"),"shell-font");
+    test.equal(setting_destination(p),("settings-row:shell-font","settings-less:shell-font"));
+    p.summary=true;
+    p=locate_setting(p,"path-0");
+    test.equal((p.page,p.summary,setting_destination(p).0),("workspace",false,"settings-recents-header"));
+    p=toggle_access(p,AccessEdit(4,6,"Test"));
+    p=locate_setting(p,"clear-chat:4");
+    test.equal(p.page,"approvals");
+    test.equal(setting_destination(p),("settings-chat:4","settings-clear-chat:4"));
+    test.equal(settings_count(p),2);
+    test.equal(settings_draft(default_preferences(),"field:bad-name").spot,"");
+}
+
+fn test_settings_migration_and_validation() -> result<unit> {
+    let mut old: Preferences=json.decode("{\"font\":17,\"wrap\":true,\"recent\":[],\"remember\":true,\"members\":false}")?;
+    test.equal(setting_value(settings_draft(old,"editor"),"font"),"17");
+    test.expect(!automatic_members(old) && !retain_scope(old) && old.wrap,"legacy defaults");
+    test.equal(run_page(old,true,true,false),"split");
+    test.equal(run_page(old,false,true,false),"preview");
+    test.expect(!compact_workspace(old) && line_spacing(editor_style(old))==1,"original layout");
+    let previous: EditorStyle=json.decode("{\"numbers\":false,\"line\":true,\"tabs\":8,\"indent\":true}")?;
+    test.equal(line_spacing(previous),1);
+    test.equal(previous.tabs,8);
+    old.editor=some(EditorStyle(false,false,24,false,some(20)));
+    test.equal(line_spacing(editor_style(old)),1);
+    old.opening=some(OpenOptions(true,"other","terminal"));
+    old.assistant=some(ChatOptions("unknown",false,false,false,true));
+    old.preview=some(PreviewOptions("other",9,"unknown"));
+    test.equal(editor_style(old).tabs,4);
+    test.equal((open_options(old).side,open_options(old).drawer),("review",""));
+    test.equal(chat_options(old).provider,"");
+    test.equal((preview_options(old).layout,preview_options(old).width,preview_options(old).mark),("auto",0,"pin"));
+    old.preview=some(PreviewOptions("split",390,"arrow"));
+    test.equal(run_page(old,false,true,false),"split");
+    test.equal(run_page(old,false,false,false),"preview");
+    test.equal(run_page(old,true,true,true),"preview");
+    ok(())
+}
+
+fn test_settings_section_reset() {
+    let mut saved=default_preferences();
+    saved.font=19;
+    saved.recent=["/one","/two"];
+    let mut panel=settings_draft(saved,"editor");
+    panel=change_setting(change_setting(panel,"font","21"),"shell-font","16");
+    panel.removed=["/one"];
+    panel.revoke=true;
+    panel.cancel_queue=true;
+    test.equal(settings_count(panel),5);
+    let back=restore_settings(panel,false);
+    test.equal(setting_value(back,"font"),"19");
+    test.equal(settings_count(back),4);
+    let reset=restore_settings(panel,true);
+    let next=merge_settings(saved,reset);
+    test.equal(next.font,14);
+    test.equal(next.recent,["/two"]);
+    test.equal(shell_options(next).font,16);
+    test.equal(saved.font,19);
+    test.equal(saved.recent,["/one","/two"]);
+    test.equal(settings_count(reset,"approvals"),2);
+    panel.page="approvals";
+    test.equal(settings_count(restore_settings(panel,false),"approvals"),0);
+}
+
+fn test_settings_concurrent_windows() -> result<unit> {
+    let root=fs.temporary()?;
+    let state=ViewState(some(root.path),default_preferences());
+    let recent=save_preferences(state,"open","/projects/one",14,false)?;
+    let original=ViewState(state.dir,recent);
+    let mut a=settings_draft(recent,"terminal");
+    let mut b=settings_draft(recent,"approvals");
+    a=change_setting(change_setting(a,"profile","Bash"),"tabs","8");
+    a.removed=["/projects/one"];
+    b=change_setting(change_setting(b,"retain","1"),"shell-font","17");
+    let _=commit_settings(original,b)?;
+    let _=save_preferences(original,"open","/projects/two",14,false)?;
+    let mine=commit_settings(original,a)?;
+    let disk=read_preferences(root.path)?;
+    test.equal((shell_options(disk).profile,shell_options(disk).font),("Bash",17));
+    test.equal(editor_style(disk).tabs,8);
+    test.equal(mine.recent,["/projects/two"]);
+    test.equal(mine.recent,disk.recent);
+    test.expect(retain_scope(disk) && !retain_scope(mine),"other windows cannot grant permission here");
+    let private=commit_settings(ViewState(state.dir,disk),change_setting(settings_draft(disk,"workspace"),"remember","0"))?;
+    test.expect(!private.remember && list_len(private.recent)==0,"private mode removed recent paths");
+    test.expect(!text_contains(json.encode_record(private)?,"/projects/"),"no old project paths");
+    ok(())
+}
+
+fn test_settings_chat_actions() -> result<unit> {
+    let saved=default_preferences();
+    let mut panel=settings_draft(saved,"approvals");
+    panel=toggle_access(panel,AccessEdit(5,0,"First private draft"));
+    panel=toggle_access(panel,AccessEdit(5,17,"First private draft"));
+    panel=toggle_access(panel,AccessEdit(9,0,"Separate agent"));
+    test.equal(settings_count(panel),3);
+    test.expect(access_pending(panel,5,17) && access_pending(panel,9,0),"independent actions");
+    test.expect(!access_pending(panel,0,0) && !access_pending(panel,5,18),"no unrelated future actions");
+    panel.revoke=true;
+    test.equal(settings_count(panel),2);
+    test.expect(access_pending(panel,0,0) && !access_pending(panel,0,17),"reset all leaves queues alone");
+    panel.revoke=false;
+    test.equal(settings_count(panel),3);
+    panel=toggle_access(panel,AccessEdit(5,0,"First private draft"));
+    test.equal(settings_count(panel),2);
+    test.expect(!access_pending(panel,5,0) && access_pending(panel,5,17),"undo only one action");
+    test.equal(json.encode_record(merge_settings(saved,panel))?,json.encode_record(saved)?);
+    test.equal(settings_count(restore_settings(panel,false)),0);
+    ok(())
+}
+
+fn test_settings_recent_selection() {
+    let mut p=default_preferences();
+    p.recent=["/first","/second","/third"];
+    let mut panel=settings_draft(p,"field:drawer");
+    panel=change_setting(panel,"drawer","logs");
+    panel=recent_selection(panel,"1");
+    test.equal((panel.spot,panel.removed),("",["/second"]));
+    panel=locate_setting(panel,"path-1");
+    test.equal(setting_destination(panel),("settings-recent:1","settings-remove:1"));
+    test.equal(settings_count(panel,"workspace"),2);
+    test.equal(merge_settings(p,panel).recent,["/first","/third"]);
+    panel=recent_selection(panel,"1");
+    test.equal(settings_count(panel),1);
+    panel=recent_selection(panel,"all");
+    test.equal(settings_count(panel),4);
+    test.equal(recent_selection(panel,"42").removed,p.recent);
+    panel=recent_selection(panel,"0");
+    test.equal(merge_settings(p,panel).recent,["/first"]);
+    panel=change_setting(panel,"remember","0");
+    test.equal(settings_count(panel),2);
+    test.equal(recent_selection(panel,"all").removed,["/second","/third"]);
+    test.equal(merge_settings(p,panel).recent,list<text>());
+    panel=change_setting(panel,"remember","1");
+    test.equal(settings_count(panel),3);
+    panel=recent_selection(recent_selection(panel,"all"),"all");
+    test.equal((settings_count(panel),merge_settings(p,panel).recent),(1,p.recent));
+    panel=change_setting(locate_setting(panel,"tabs"),"font","19");
+    test.equal(panel.spot,"");
+}
+
+fn test_preview_dimensions() -> result<unit> {
+    test.equal(device_axis("  ")?,0);
+    test.equal(device_axis(" 240 ")?,240);
+    test.equal(device_axis("4096")?,4096);
+    for bad in ["0","239","4097","390px","-280","240.5","12000","12345678912345678912"] {
+        test.expect(is_err(device_axis(bad)),bad);
+    }
+    let choices=device_presets();
+    for i,item in choices {
+        if item.0!="Custom" { test.equal(device_choice(item.1,item.2),i); }
+    }
+    test.equal(choices[device_choice(333,0)].0,"Custom");
+    test.equal(choices[device_choice(0,831)].0,"Custom");
+    test.equal(device_padding(390,1101),711);
+    test.equal(device_padding(390,390),0);
+    test.equal(device_padding(390,270),0);
+    test.equal(device_padding(0,1101),0);
+    ok(())
+}

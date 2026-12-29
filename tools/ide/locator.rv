@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Quick Open accepts editor columns (one-based Unicode scalars) and
+// compiler positions (zero-based UTF-16). Keep them distinct until a
+// source snapshot has been read and verified.
+use std json;
+use std text;
+
+struct Destination(text title, text detail, text file, text symbol, option<Span> span);
+struct BrowseQuery(text term, int line, int column, int last);
+struct SourceSpot(int start, int end, int mark, int limit, int first, int last, text lines);
+struct SourcePreview(text file, text contents, SourceSpot spot);
+
+fn browse_query(text raw, bool files) -> result<BrowseQuery> {
+    let term=text.trim(raw);
+    if !files || !(text_contains(term,":") || text_contains(term,"#L")) { return ok(BrowseQuery(term,0,0,0)); }
+    let parts=text_split(text_replace(term,"#L",":"),":");
+    let base=text.trim(parts[0]);
+    let label="Use file:line, file:line:column or file:first-last. Start numbering at 1.";
+    if list_len(parts)>3 { return err(label); }
+    let range=text_split(parts[1],"-");
+    let first=option_ok_or(link_number(range[0]),label)?;
+    if list_len(range)==2 && list_len(parts)==2 {
+        let n=option_unwrap_or(text.strip_prefix(range[1],"L"),range[1]);
+        let last=option_ok_or(link_number(n),label)?;
+        if last<first { return err("Put the earlier line first."); }
+        return ok(BrowseQuery(base,first,0,last));
+    }
+    if list_len(range)!=1 { return err(label); }
+    let column=if list_len(parts)==3 { option_ok_or(link_number(parts[2]),label)? } else { 0 };
+    ok(BrowseQuery(base,first,column,0))
+}
+
+fn row_span(text source, int first, int last) -> result<(int,int,text)> {
+    let mut at=0;
+    let mut start=0;
+    let mut row=1;
+    for line in text.iter_split(source,"\n") {
+        if row==first { start=at; }
+        at+=text.char_count(line);
+        if row==last {
+            let snippet=if first==last { line } else { text.take_chars(text.drop_chars(source,start),at-start) };
+            return ok((start,at,snippet));
+        }
+        row+=1;
+        at+=1;
+    }
+    err(f"Line {last} is outside this file.")
+}
+
+fn locate_in(text source, Destination item, BrowseQuery q, int active_line) -> result<SourceSpot> {
+    if let some(span)=item.span {
+        let (a,b)=offsets(source,span)?;
+        let actual=text.take_chars(text.drop_chars(source,a),b-a);
+        if item.symbol!="" && item.symbol!=actual {
+            return err("The symbol moved. Refresh results to use the new position.");
+        }
+        let first=span.start.line+1;
+        let last=span.end.line+1;
+        let (_,_,lines)=row_span(source,first,last)?;
+        return ok(SourceSpot(a,b,a,b,first,last,lines));
+    }
+    if q.line==0 {
+        let line=if active_line>0 { active_line } else { 1 };
+        let (a,b,_)=row_span(source,line,line)?;
+        return ok(SourceSpot(0,0,a,b,0,0,""));
+    }
+    let last=if q.last!=0 { q.last } else { q.line };
+    let (a,b,lines)=row_span(source,q.line,last)?;
+    if q.column!=0 {
+        if q.column-1>b-a { return err(f"Line {q.line} has {b-a} characters."); }
+        let caret=a+q.column-1;
+        return ok(SourceSpot(caret,caret,caret,if caret<b { caret+1 } else { caret },q.line,q.line,lines));
+    }
+    ok(SourceSpot(a,if q.last!=0 { b } else { a },a,b,q.line,last,lines))
+}
+
+fn read_preview(path root, Destination item, BrowseQuery q, option<text> buffer, int line) -> result<SourcePreview> {
+    let source=if let some(body)=buffer { body } else { editor_text(read_document(root,item.file)?) };
+    let spot=locate_in(source,item,q,line)?;
+    ok(SourcePreview(item.file,source,spot))
+}
+
+fn browse_symbols(Project project, option<DesignSources> design, json.Value data) -> result<list<Destination>> {
+    let found=project_symbols(project,design,data)?;
+    ok([for item in found { Destination(item.title,item.detail,item.target.file,item.target.name,some(item.target.span)) }])
+}
+
+fn browse_locations(Project project, option<DesignSources> design, text file, text command,
+    text identifier, json.Value data) -> result<list<Destination>> {
+    if json.is_null(data) { return ok([]); }
+    let records=if command=="peek" { [data] } else { json.array(data)? };
+    let mut locations=list<Destination>();
+    let mut paths=map<text,text>();
+    for item in records {
+        let mut name=file;
+        if let some(uri)=jtext(item,"/uri") {
+            if is_none(map_get(paths,uri)) {
+                map_set(paths,uri,option_unwrap_or(editor_member(project,design,uri),""));
+            }
+            name=option_unwrap_or(map_get(paths,uri),"");
+            if name=="" { continue; }
+        } else if command!="outline" { continue; }
+        let some(range)=json.get(item,"range") else { continue; };
+        let span: Span=json.from_value(range)?;
+        if command=="outline" {
+            let some(label)=jtext(item,"/name") else { continue; };
+            let detail=option_unwrap_or(jtext(item,"/detail"),symbol_kind(option_unwrap_or(jint(item,"/kind"),0)));
+            push(locations,Destination(label,detail+f"   ·   L{span.start.line+1}",name,label,some(span)));
+        } else {
+            let title=basename(name)+f"   ·   {span.start.line+1}:{span.start.character+1}";
+            let detail=if parent_folder(name)=="" { if command=="peek" { "Definition" } else { "Reference" } } else { name };
+            push(locations,Destination(title,detail,name,identifier,some(span)));
+        }
+        if list_len(locations)>=4096 { break; }
+    }
+    ok(locations)
+}
+
+// Inline Go to Line reuses Quick Open's address grammar. Relative
+// movement always starts at the caret where the bar was opened.
+fn line_query(text raw, int origin) -> result<BrowseQuery> {
+    let address=text.trim(raw);
+    if address=="" { return err("Enter a line, a line and column, or a range."); }
+    for sign in ["+","-"] {
+        if let some(digits)=text.strip_prefix(address,sign) {
+            let step=option_ok_or(link_number(digits),"Use a relative line count such as +5 or -3.")?;
+            if sign=="-" && origin<=step { return err("That would go before line 1."); }
+            let row=if sign=="+" { origin+step } else { origin-step };
+            return ok(BrowseQuery("",row,0,0));
+        }
+    }
+    let bare=option_unwrap_or(text.strip_prefix(address,":"),address);
+    let line=option_unwrap_or(text.strip_prefix(bare,"#L"),bare);
+    let ok(q)=browse_query(":"+line,true) else { return err("Try 24, 24:8, 24-30 or +5. Start at 1."); };
+    ok(q)
+}
+
+struct LineDestination(int start, int end, int highlight, text title);
+
+// GTK and Quick Open use Unicode character offsets here, not bytes
+// or the UTF-16 coordinates used by the language server.
+fn line_destination(BrowseQuery q, int count, int start, int first_end, int last_end) -> result<LineDestination> {
+    let last=if q.last==0 { q.line } else { q.last };
+    if q.line==0 || last>count { return err(f"Choose a line from 1 to {count}."); }
+    if q.column>0 {
+        let length=first_end-start;
+        if q.column>length+1 { return err(f"Line {q.line} ends at column {length+1}."); }
+        let caret=start+q.column-1;
+        let limit=if caret<first_end { caret+1 } else { caret };
+        return ok(LineDestination(caret,caret,limit,f"Line {q.line}   ·   Column {q.column}"));
+    }
+    if q.last!=0 { return ok(LineDestination(start,last_end,last_end,f"Lines {q.line}–{last}")); }
+    ok(LineDestination(start,start,first_end,f"Line {q.line} of {count}"))
+}
+
+fn line_step(int current, int count, bool back, int distance) -> int {
+    if count==0 { return 1; }
+    if back { return if current<=distance { 1 } else { current-distance }; }
+    if current>=count || count-current<=distance { count } else { current+distance }
+}

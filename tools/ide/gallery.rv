@@ -8,24 +8,94 @@ use std text;
 
 const NOTE_PAGE = 6;
 struct Miniature(int note, bytes png, option<(int,int)> pin, int original_size, list<(text,int,int,int,int)> marks);
-struct GalleryPage(list<ReviewNote> notes, int index, int pages, int open, int total);
+struct GalleryPage(list<ReviewNote> notes, int index, int pages, int open, int total, list<int> ids);
+struct NoteScope(text query, bool finding, list<int> picked, bool only);
 
-fn note_page(Review review, text filter, int requested) -> GalleryPage {
-    let mut chosen = list<ReviewNote>();
-    let mut open = 0;
-    for note in review.notes {
-        if !note.resolved { open+=1; }
-        if filter=="all" || (filter=="done")==note.resolved { push(chosen,note); }
+fn all_notes() -> NoteScope { NoteScope("",false,[],false) }
+
+// Local #3 means note 3 in the selected run. Across runs it continues
+// to mean run 3. Matching never opens a PNG or reads a source file.
+fn note_words(text query) -> list<text> {
+    [for word in text_split(text.lower(text.trim(query))," ") if word!="" { word }]
+}
+
+fn valid_scope(Review review, mut NoteScope scope) -> NoteScope {
+    if list_len(scope.picked)!=0 {
+        let mut open=set<int>();
+        for note in review.notes { if !note.resolved { set_insert(open,note.id); } }
+        scope.picked=[for id in scope.picked if set_contains(open,id) { id }];
     }
-    let count=list_len(chosen);
+    if list_len(scope.picked)==0 { scope.only=false; }
+    scope
+}
+
+fn select_in_run(mut NoteScope scope, ReviewNote note, bool selected) -> result<NoteScope> {
+    if !selected || note.resolved {
+        scope.picked=[for id in scope.picked if id!=note.id { id }];
+        if list_len(scope.picked)==0 { scope.only=false; }
+    } else if !list_contains(scope.picked,note.id) {
+        if list_len(scope.picked)>=16 { return err("Choose up to 16 notes at a time."); }
+        push(scope.picked,note.id);
+    }
+    ok(scope)
+}
+
+// IDs use display order, newest first. Keep the full ordered set for
+// navigation and bulk actions while rendering only the requested page.
+fn note_page(Review review, text filter, int requested, text query="", list<int> only=[]) -> GalleryPage {
+    let mut chosen=list<int>();
+    let mut ids=list<int>();
+    let mut open=0;
+    let mut total=0;
+    let words=note_words(query);
+    let size=list_len(review.notes);
+    for i in 0..size {
+        let note=review.notes[size-i-1];
+        if list_len(only)>0 && !list_contains(only,note.id) { continue; }
+        if list_len(words)>0 && !matching_note(note,words,true) { continue; }
+        total+=1;
+        if !note.resolved { open+=1; }
+        if filter=="all" || (filter=="done")==note.resolved {
+            push(chosen,size-i-1);
+            push(ids,note.id);
+        }
+    }
+    let count=list_len(ids);
     let pages=(count+NOTE_PAGE-1)/NOTE_PAGE;
     let index=if pages==0 { 0 } else if requested>=pages { pages-1 } else { requested };
-    let mut page=list<ReviewNote>();
-    for i in index*NOTE_PAGE..count {
-        push(page,chosen[count-i-1]);
-        if list_len(page)==NOTE_PAGE { break; }
-    }
-    GalleryPage(page,index,pages,open,list_len(review.notes))
+    let first=index*NOTE_PAGE;
+    let last=if first+NOTE_PAGE<count { first+NOTE_PAGE } else { count };
+    GalleryPage([for i in first..last { review.notes[chosen[i]] }],index,pages,open,total,ids)
+}
+
+fn scoped_notes(Review review, NoteScope scope, text filter, int requested) -> GalleryPage {
+    if scope.only && list_len(scope.picked)>0 { return note_page(review,"open",requested,"",scope.picked); }
+    note_page(review,filter,requested,scope.query)
+}
+
+fn note_position(list<int> ids, int current) -> int {
+    for i,id in ids { if id==current { return i+1; } }
+    0
+}
+
+fn next_photo(list<int> ids, int current, bool previous) -> int {
+    let count=list_len(ids);
+    let position=note_position(ids,current);
+    if count==0 { return 0; }
+    if position==0 { return if previous { ids[count-1] } else { ids[0] }; }
+    if previous && position>1 { return ids[position-2]; }
+    if !previous && position<count { return ids[position]; }
+    0
+}
+
+// Copy preserves the run's chronological order. Assistant actions only
+// use open notes. Explicit picks survive paging and changes of filter.
+fn review_subset(Review review, NoteScope scope, GalleryPage page, bool unresolved) -> Review {
+    let mut keep=set<int>();
+    let ids=if list_len(scope.picked)>0 { scope.picked } else { page.ids };
+    for id in ids { set_insert(keep,id); }
+    let notes=[for note in review.notes if set_contains(keep,note.id) && (!unresolved || !note.resolved) { note }];
+    Review(review.run,notes)
 }
 
 fn note_elapsed(int elapsed) -> text {
@@ -43,16 +113,22 @@ fn run_date(text stamp) -> text {
     parts[0]+"   "+hour+zone
 }
 
-fn miniature(path store, ReviewNote note) -> result<Miniature> {
-    render_miniature(read_screen(store,note)?,note)
+fn gallery_height(ReviewNote note) -> int {
+    if note.height>note.width { 192 } else { 152 }
 }
 
-fn render_miniature(bytes data, ReviewNote note) -> result<Miniature> {
+fn miniature(path store, ReviewNote note) -> result<Miniature> {
+    // One bounded 2× image per card serves both layouts. The approval
+    // sheet only shows compact images and keeps the smaller defaults.
+    render_miniature(read_screen(store,note)?,note,608,gallery_height(note)*2)
+}
+
+fn render_miniature(bytes data, ReviewNote note, int width=216, int height=144) -> result<Miniature> {
     let image=raster.decode_as(data,"png")?;
     if image_width(image)!=note.width || image_height(image)!=note.height {
         return err("Screenshot dimensions differ from the review record.");
     }
-    let reduced=raster.thumbnail(image,216,144)?;
+    let reduced=raster.thumbnail(image,width,height)?;
     let point=if let some(pin)=note.pin {
         some((pin.x*image_width(reduced)/note.width,pin.y*image_height(reduced)/note.height))
     } else { none() };
@@ -64,13 +140,13 @@ fn render_miniature(bytes data, ReviewNote note) -> result<Miniature> {
 // The displayed subset is bounded, but a narrower search visits older runs.
 struct NoteResults(list<ReviewNote> rows, int skipped, bool more);
 
-fn matching_note(ReviewNote note, list<text> words) -> bool {
-    let key=text.ascii_lower(note.file+" "+note.body+" "+note.captured);
+fn matching_note(ReviewNote note, list<text> words, bool local=false) -> bool {
+    let key=text.lower(note.file+" "+note.body+" "+note.captured+" "+note.view);
     for word in words {
         if word=="" { continue; }
         if let some(id)=text.strip_prefix(word,"#") {
-            if text.ascii_digits(id) {
-                if int_text(note.run)!=id { return false; }
+            if id!="" && text.ascii_digits(id) {
+                if int_text(if local { note.id } else { note.run })!=id { return false; }
                 continue;
             }
         }
@@ -81,7 +157,7 @@ fn matching_note(ReviewNote note, list<text> words) -> bool {
 
 fn search_notes(path store, text query, bool unresolved) -> result<NoteResults> {
     if !fs.entry_exists(store)? { return ok(NoteResults([],0,false)); }
-    let words=text_split(text.ascii_lower(text.trim(query))," ");
+    let words=note_words(query);
     let mut ids=numbered(store,"run-")?;
     list_reverse(ids);
     let mut rows=list<ReviewNote>();

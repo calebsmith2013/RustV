@@ -24,20 +24,12 @@ fn jump_to(Workspace w, Location location) -> result<Workspace> {
 
 fn language_action(mut Studio s, text action, text extra="") -> result<Studio> {
     if action=="restart-server" { return ok(restart_service(s)); }
-    if action=="server" {
-        s.editor = open_drawer(s.editor,"issues");
-        return ok(s);
-    }
-    if let some(raw) = text.strip_prefix(action,"issue:") {
-        let i = parse_int(raw)?;
-        if i<list_len(s.server.diagnostics) { s.editor = jump_to(s.editor,s.server.diagnostics[i])?; }
-        return ok(s);
-    }
     let w = s.editor;
     if !shows_code(w) || language(w.file)!="rustv" { return err("Open a RustV source file first."); }
     if !s.server.ready { return err("The language server is not ready. Restart it in Output if needed."); }
     let lsp = sync_overlays(s.server,w,time.monotonic_ms(),true)?;
     let method = match action {
+        "peek" { "definition" }
         "format" { "formatting" }
         "complete" { "completion" }
         "members" { "completion" }
@@ -69,33 +61,6 @@ fn language_action(mut Studio s, text action, text extra="") -> result<Studio> {
     ok(s)
 }
 
-fn choose_location(Workspace w, text command, json.Value data, option<DesignSources> design) -> result<Workspace> {
-    let records = if command=="definition" { [data] } else { json.array(data)? };
-    let mut locations = list<Location>();
-    let mut rows = list<(text,text)>();
-    for item in records {
-        let mut name = w.file;
-        if let some(uri) = jtext(item,"/uri") {
-            let some(member) = editor_member(w.project,design,uri) else { continue; };
-            name=member;
-        }
-        let some(range) = json.get(item,"range") else { continue; };
-        let span: Span = json.from_value(range)?;
-        let address = name+"   ·   "+int_text(span.start.line+1)+":"+int_text(span.start.character+1);
-        let label = option_unwrap_or(jtext(item,"/name"),address);
-        let detail = option_unwrap_or(jtext(item,"/detail"),"");
-        let context = if label==address { "" } else { address+"    "+detail };
-        push(locations,Location(label,name,span));
-        push(rows,(label,context));
-        if list_len(rows)>=500 { break; }
-    }
-    if list_len(locations)==0 { status("No matching symbol in this project"); return ok(w); }
-    if list_len(locations)==1 { return jump_to(w,locations[0]); }
-    let title = if command=="outline" { "Outline   ·   "+w.file } else { "References" };
-    let some(index) = pick(title,rows) else { return ok(w); };
-    jump_to(w,locations[index])
-}
-
 fn feature_reply(Workspace w, Inquiry request, json.Value data, option<DesignSources> design) -> result<Workspace> {
     if w.file!=request.file || !shows_code(w) || list_len(request.snapshot)!=1 { return ok(w); }
     let id = "doc:"+w.file;
@@ -118,7 +83,12 @@ fn feature_reply(Workspace w, Inquiry request, json.Value data, option<DesignSou
         set_value("info",option_unwrap_or(jtext(data,field),"No symbol information."));
         return ok(open_drawer(w,"info"));
     }
-    if list_contains(["definition","outline","references"],command) { return choose_location(w,command,data,design); }
+    if command=="definition" {
+        let targets=browse_locations(w.project,design,w.file,"peek","",data)?;
+        if list_len(targets)==0 { status("No matching symbol in this project"); return ok(w); }
+        let span=option_ok_or(targets[0].span,"Missing definition range.")?;
+        return jump_to(w,Location(targets[0].title,targets[0].file,span));
+    }
     ok(w)
 }
 
@@ -145,20 +115,12 @@ fn symbol_source(Workspace w, ProjectSymbol item) -> result<text> {
 
 fn choose_symbol(mut Studio s, Inquiry request, json.Value data) -> result<Studio> {
     let w=s.editor;
-    let attach=request.command=="attach-project";
     if w.file!=request.file || w.file!="" && request.snapshot!=[value("doc:"+w.file)] ||
-        attach && w.side!="assistant" { return ok(s); }
+        w.side!="assistant" { return ok(s); }
     let items=project_symbols(w.project,s.server.design,data)?;
     if list_len(items)==0 { return err("No RustV symbols found in the project."); }
     let rows=[for item in items { (item.title,item.detail) }];
     status(w.file);
-    if !attach {
-        let some(i)=pick("Go to symbol in project",rows) else { return ok(s); };
-        let _=symbol_source(w,items[i])?;
-        s.editor=jump_to(w,items[i].target)?;
-        s.server=due_soon(s.server,time.monotonic_ms());
-        return ok(s);
-    }
     let mut references=list<Reference>();
     for i,item in items {
         let line=item.target.span.start.line+1;

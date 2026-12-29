@@ -83,3 +83,48 @@ fn test_limited_replacement() -> result<unit> {
     test.expect(is_err(rewrite_patch(prepared.files[0],long,[for i in 0..prepared.count { i }],1)),"oversized source");
     ok(())
 }
+
+fn test_find_in_selection() -> result<unit> {
+    let file=Document("style.css","","\n");
+    let source="雪 red 🌙 red\nred";
+    let first=FindSpan(0,2,2,5,4,7);
+    let second=FindSpan(0,8,8,11,13,16);
+    let last=FindSpan(1,0,12,15,0,3);
+    let hits=editor_hits(file.name,source,[first,second,last])?;
+    test.equal(hits.hits,matches_in(file.name,source,SearchQuery("red",true,false),4));
+    test.equal(hits.hits[2].byte,17);
+    for stale in [[second,first],[first,first],[FindSpan(0,2,2,5,1,7)],[FindSpan(0,2,2,5,4,9)],
+        [FindSpan(0,2,4,7,4,7)],[FindSpan(1,1,12,15,0,3)],[FindSpan(2,0,16,19,0,3)]] {
+        test.expect(is_err(editor_hits(file.name,source,stale)),"invalid editor match");
+    }
+    let batch=prepare_tab_replacements(TabRewrite(file,source,[second,last],"🍃"))?;
+    test.equal(batch.count,2);
+    let plan=replacement_plan(batch,"🍃",[0],0)?;
+    test.equal(plan[0].patch.updated,"雪 red 🌙 🍃\nred");
+    test.equal(plan[0].patch.replacements,[(8,11,"🍃")]);
+    let unchanged=prepare_tab_replacements(TabRewrite(file,source,[first],"red"))?;
+    test.equal((unchanged.count,unchanged.unchanged),(0,1));
+    test.expect(is_err(prepare_tab_replacements(TabRewrite(file,source,[last],"\n"))),"single line in tab");
+    let spans=[first,second];
+    test.equal(find_spot(spans,11,8),2);
+    test.equal(find_spot(spans,8,8),0);
+    test.equal(next_find_spot(spans,0,15,false,true),(1,false));
+    test.equal(next_find_spot(spans,5,2,false,false),(2,false));
+    test.equal(next_find_spot(spans,8,11,false,false),(1,true));
+    test.equal(next_find_spot(spans,8,11,true,false),(1,false));
+    test.equal(next_find_spot(spans,8,11,true,true),(2,false));
+    test.equal(next_find_spot(spans,5,2,true,false),(2,true));
+    test.equal(next_find_spot([],0,0,true,true),(0,false));
+    let repeated=text_join([for _ in 0..HIT_LIMIT+1 { "月" }],"");
+    let many=[for i in 0..HIT_LIMIT+1 { FindSpan(0,i,i,i+1,3*i,3*i+3) }];
+    let clipped=editor_hits(file.name,repeated,many)?;
+    test.expect(clipped.limited && list_len(clipped.hits)==HIT_LIMIT,"visible editor limit");
+    let mut queries=list<text>();
+    for i in 0..28 { queries=find_history(queries,int_text(i)); }
+    queries=find_history(queries,"12");
+    test.equal(list_len(queries),24);
+    test.equal(queries[0..2],["12","27"]);
+    test.equal(queries[23],"4");
+    test.equal(find_history(queries,""),queries);
+    ok(())
+}

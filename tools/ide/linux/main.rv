@@ -10,6 +10,7 @@ mod editor;
 mod follow;
 mod picker;
 mod jobs;
+mod terminal;
 mod surface;
 mod marks;
 mod comparison;

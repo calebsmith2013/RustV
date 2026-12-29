@@ -99,7 +99,7 @@ pub async fn rv_context_menu(text id, RvList<(text,text,text)> items, text contr
     let fresh=MENUS.with_borrow_mut(|all| all.insert(id.clone(),Menu {items,control,middle}).is_none());
     if !fresh { return; }
     unsafe {
-        if target.kind=="source" {
+        if target.kind=="source" || target.kind=="output" {
             // Preserve the toolkit's normal cut, copy, paste and undo actions.
             connect(target.widget,c"populate-popup",append_items as *const (),&id);
         } else {

@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A run has its own search and selection. The cross-run archive and
+// chat drafts keep their own pins even when this view changes.
+use std text;
+
+fn saved_photo_tools() {
+    row("still","photo-review",4,"photo-review");
+    button("photo-review","photo-prev","","icon quiet","go-previous","Previous screenshot   Shift+F9");
+    label("photo-review","photo-place","","caption");
+    button("photo-review","photo-next","","icon quiet","go-next","Next screenshot   F9");
+    action_row("photo-review","photo-locate","quiet compact","Reveal this note in Review",true);
+    label("photo-locate#line","photo-caption","","",true);
+    button("photo-review","photo-chats","","icon quiet","mail-attachment","Attach this note to chats…");
+    show("photo-review",false);
+}
+
+fn saved_photo_status(Review review, GalleryPage page, int shown) {
+    let position=note_position(page.ids,shown);
+    if position==0 { return; }
+    let count=list_len(page.ids);
+    show("photo-review",true);
+    set_value("photo-place",f"{position} / {count}");
+    enable("photo-prev",position>1);
+    enable("photo-next",position<count);
+    for note in review.notes {
+        if note.id==shown {
+            let state=if note.resolved { "Resolved" } else { "Open" };
+            set_value("photo-caption",state+"   ·   "+brief(note.body,200));
+            class("photo-caption","muted",note.resolved);
+            tip("photo-locate","Show in Review\n"+text.take_chars(note.body,1024));
+            show("photo-chats",!note.resolved);
+            break;
+        }
+    }
+}
+
+fn review_scope_controls(Notebook b, Review review, GalleryPage page) {
+    let scope=b.scope;
+    let picked=list_len(scope.picked);
+    let count=list_len(page.ids);
+    let narrowed=text.trim(scope.query)!="";
+    let active=list_len(review.notes)>0;
+    let group=picked>0 || narrowed || b.filter=="done";
+    let share=if picked>0 { picked } else if b.filter=="done" { 0 } else { page.open };
+    let copy=if picked>0 { picked } else { count };
+    show("note-find",active);
+    class("note-find","active",scope.finding && !scope.only);
+    show("run-find",active && scope.finding && !scope.only);
+    show("review-filters",active && !scope.only);
+    show("review-actions",active);
+    show("review-picks",picked>0);
+    if picked>0 {
+        let title=if scope.only { "Show list" } else { f"{picked} selected" };
+        let ids=text_join([for id in scope.picked { f"#{id}" }],", ");
+        set_value("run-picked",title);
+        class("run-picked","active",scope.only);
+        tip("run-picked",if scope.only { "Return to the previous filter\n"+ids } else { "Show selected notes\n"+ids });
+    }
+    show("ask-review",!group);
+    show("run-attach",group);
+    enable("ask-review",share>0);
+    enable("run-attach",share>0 && share<=16);
+    let label=if share==0 { "No open notes" } else if share>16 { "Narrow results" } else { f"Attach {share}…" };
+    set_value("run-attach",label);
+    tip("run-attach",if share>16 { "Select up to 16 notes or narrow the search." }
+        else if share==0 { "Only open notes can be attached." }
+        else { f"Choose chats for {share} open notes from Run #{review.run.id}" });
+    enable("copy-review",copy>0);
+    let scope_name=if picked>0 { "selected" } else if narrowed || b.filter!="all" { "matching" } else { "saved" };
+    tip("copy-review",f"Copy {copy} {scope_name} notes with relative screenshot links");
+    if b.shown!=0 { saved_photo_status(review,page,b.shown); }
+}
+
+fn run_note_command(text action) -> bool {
+    text.starts_with(action,"pick-note:") || list_contains(["note-find","filter:run-query","run-query","run-clear",
+        "run-reset","run-unpick","run-picked","run-attach","photo-prev","photo-next","photo-locate","photo-chats"],action)
+}
+
+fn review_find(Studio s) -> bool {
+    if s.editor.side=="review" && focus_within("review") { return true; }
+    s.editor.page=="still" && !focus_within("dock") && !focus_within("drawer")
+}
+
+fn leave_saved_photo(mut Studio s) -> Studio {
+    if s.editor.page=="still" { s.editor=set_page(s.editor,s.book.back); }
+    s.book.shown=0;
+    s
+}
+
+// Changing a filter or showing only the picked notes should not close
+// a screenshot that is still in the resulting list. render_book selects
+// its page without decoding the full image again or resetting zoom.
+fn filter_review(mut Studio s, Review review) -> Studio {
+    s.book.page=0;
+    if s.editor.page=="still" {
+        let ids=scoped_notes(review,s.book.scope,s.book.filter,0).ids;
+        if !list_contains(ids,s.book.shown) { s=leave_saved_photo(s); }
+    }
+    s.book=render_book(s.book);
+    reveal_item("note-scroll",if s.book.shown==0 { "notes" } else { f"review:{s.book.shown}" });
+    s
+}
+
+fn step_photo(mut Studio s, Review review, GalleryPage page, text action) -> result<Studio> {
+    let current=if s.editor.page=="still" { s.book.shown } else { 0 };
+    let id=if action=="run-query" { next_photo(page.ids,0,false) }
+        else { next_photo(page.ids,current,action=="photo-prev") };
+    if id==0 {
+        if list_len(page.ids)==0 { status("No matching screenshots in this run."); }
+        else { status(if action=="photo-prev" { "First matching screenshot" } else { "Last matching screenshot" }); }
+        return ok(s);
+    }
+    for note in review.notes {
+        if note.id==id {
+            let store=store_path(s.editor.project)?;
+            // Verify the PNG before moving the selection or changing panels.
+            let data=read_screen(store,note)?;
+            s=show_photo(s,note,data)?;
+            if s.editor.side=="review" { reveal_item("note-scroll",f"review:{id}"); }
+            return ok(s);
+        }
+    }
+    err("The selected screenshot is unavailable. Refresh this run.")
+}
+
+fn run_notes_action(mut Studio s, text action) -> result<Studio> {
+    let some(review)=s.book.selected else {
+        if action=="note-find" { s.editor=open_side(s.editor,"review"); }
+        status("No run selected. Start the project and use F8 to take a note.");
+        return ok(s);
+    };
+    let mut scope=s.book.scope;
+    let page=scoped_notes(review,scope,s.book.filter,s.book.page);
+    if action=="photo-next" || action=="photo-prev" || action=="run-query" {
+        return step_photo(s,review,page,action);
+    }
+    if action=="photo-locate" || action=="photo-chats" {
+        if s.editor.page!="still" || s.book.shown==0 { return ok(s); }
+        let id=s.book.shown;
+        if action=="photo-chats" { return history_action(s,f"chat-note:{id}"); }
+        s.editor=open_side(s.editor,"review");
+        reveal_item("note-scroll",f"review:{id}");
+        return ok(s);
+    }
+    if action=="run-attach" {
+        let notes=review_subset(review,scope,page,true).notes;
+        if list_len(notes)>16 { return err("Narrow the search or select up to 16 notes."); }
+        if list_len(notes)==0 { return err("Select one or more open notes."); }
+        return ok(choose_targets(s,[for note in notes { note_reference(note) }]));
+    }
+    if let some(key)=text.strip_prefix(action,"pick-note:") {
+        if is_some(s.book.draft) || !visible(action) { return ok(s); }
+        for note in page.notes {
+            if key!=f"{note.run}:{note.id}" || note.resolved { continue; }
+            let picked=value(action)=="1";
+            match select_in_run(scope,note,picked) {
+                ok(next) { s.book.scope=next; }
+                err(why) { restore_value(action,"0"); status(why,true); return ok(s); }
+            }
+            if scope.only && !picked {
+                s=filter_review(s,review);
+            } else {
+                class(f"review:{note.id}","picked",picked);
+                review_scope_controls(s.book,review,page);
+            }
+            break;
+        }
+        return ok(s);
+    }
+    if action=="note-find" {
+        s.editor=open_side(s.editor,"review");
+        if list_len(review.notes)==0 { status("Save a note with F8 to start searching this run."); return ok(s); }
+        scope.finding=true;
+        let reset=scope.only;
+        scope.only=false;
+        s.book.scope=scope;
+        if reset { s=filter_review(s,review); }
+        else { review_scope_controls(s.book,review,page); }
+        focus("run-query");
+        return ok(s);
+    }
+    if action=="filter:run-query" {
+        if !scope.finding || scope.only { return ok(s); }
+        let query=value("run-query");
+        if text.byte_len(query)>1024 {
+            restore_value("run-query",scope.query);
+            status("Use fewer words to search this run.",true);
+            return ok(s);
+        }
+        if query==scope.query { return ok(s); }
+        scope.query=query;
+    }
+    if action=="run-clear" && scope.query=="" {
+        s.book.scope.finding=false;
+        review_scope_controls(s.book,review,page);
+        focus("note-find");
+        return ok(s);
+    }
+    if action=="run-clear" || action=="run-reset" {
+        scope.query="";
+        scope.finding=false;
+        scope.only=false;
+        if action=="run-reset" { s.book.filter="all"; }
+    }
+    if action=="run-unpick" { scope.picked=[]; scope.only=false; }
+    if action=="run-picked" && list_len(scope.picked)>0 { scope.only=!scope.only; }
+    s.book.scope=scope;
+    s=filter_review(s,review);
+    if action=="filter:run-query" && focused()!="run-query" { focus("run-query"); }
+    if action=="run-clear" { focus("note-find"); }
+    ok(s)
+}

@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A comparison looks at two independent public outputs. It owns neither
+// process. The list order stays fixed while this sheet is open.
+use std text;
+use std time;
+
+struct ChatComparison(int left, int right, text page, bool paused, list<text> stamps, bool stacked,
+    list<DiskChange> first, list<DiskChange> second, list<text> common);
+
+fn comparison_tabs() -> list<(text,text)> {
+    [("reply","Reply"),("question","Question"),("activity","Activity"),("changes","Changes")]
+}
+
+fn chat_caption(SavedChat item, int i) -> text {
+    let caption=if i==0 { "Current" } else { int_text(i+1) };
+    caption+"   ·   "+short_name(thread_title(item),24)
+}
+
+fn chat_column(text side, list<text> labels, int initial) {
+    let key="duo-"+side;
+    column("duo-columns",key,0,"duo-column",true);
+    column(key,key+"-head",4,"duo-head");
+    row(key+"-head",key+"-select",5);
+    widget(key+"-select","threads-pick:"+side,"combo","","",true);
+    control_name("threads-pick:"+side,"Chat on the "+side);
+    choice("threads-pick:"+side,labels,initial);
+    button(key+"-select","threads-visit:"+side,"","icon quiet","go-next","Continue this chat in Assistant");
+    label(key+"-head",key+"-model","","panel-title",true);
+    row(key+"-head",key+"-status",4);
+    label(key+"-status",key+"-progress","","caption",true);
+    label(key+"-status",key+"-duration","","caption");
+    column(key,key+"-controls",2,"duo-controls");
+    label(key+"-controls",key+"-empty","","caption",true);
+    widget(key,key+"-body","output","","response duo-body",true);
+    row(key,key+"-footer",5,"duo-actions");
+    label(key+"-footer",key+"-info","","caption",true);
+    button(key+"-footer","threads-latest:"+side,"","icon quiet","go-bottom","Show the latest text in this pane");
+    button(key+"-footer","threads-copy-text:"+side,"","icon quiet keep","edit-copy","Copy the selection or displayed text");
+    button(key+"-footer","threads-attach:"+side,"Attach","compact outline keep","mail-attachment",
+        "Add the selected text or this view to the destination draft");
+}
+
+fn compare_chats(mut Studio s, int with_id=0) -> Studio {
+    if is_some(s.chats.comparison) || is_some(s.chats.removing) || is_some(s.chats.naming) ||
+        list_len(s.chats.stopping)>0 { return s; }
+    let chats=project_threads(s);
+    if list_len(chats)<2 { status("Open another chat with Ctrl+Alt+N to compare replies."); return s; }
+    let labels=[for i,item in chats { chat_caption(item,i) }];
+    let left=if with_id==0 && list_len(chats[0].chat.question)==0 && list_len(chats)>2 { 1 } else { 0 };
+    let mut right=left+1;
+    if with_id!=0 {
+        let matches=[for i,item in chats if item.id==with_id { i }];
+        if list_len(matches)!=1 { return s; }
+        right=matches[0];
+    }
+    column("threads-book","thread-comparison",0,"studio");
+    row("thread-comparison","duo-toolbar",5,"request-header");
+    button("duo-toolbar","threads-list","Chats","compact quiet","go-previous","Return to all chats   Esc");
+    for (id,title) in comparison_tabs() { button("duo-toolbar","threads-page:"+id,title,"section"); }
+    label("duo-toolbar","duo-spacer","","",true);
+    button("duo-toolbar","threads-pause","Freeze","compact outline","media-playback-pause",
+        "Freeze both views for reading. Requests continue.");
+    chat_files_bar();
+    widget("thread-comparison","duo-columns","horizontal","","duo-columns",true);
+    chat_column("left",labels,left);
+    chat_column("right",labels,right);
+    column("thread-comparison","duo-bottom",5,"request-actions");
+    row("duo-bottom","duo-routing",6);
+    label("duo-routing","duo-target","Attach to","caption");
+    widget("duo-routing","threads-destination","combo","","",true);
+    control_name("threads-destination","Destination chat");
+    choice("threads-destination",labels,0);
+    button("duo-routing","threads-visit:draft","Open draft","outline compact","go-next","Review the draft in Assistant");
+    button("duo-routing","threads-done","Close","primary");
+    label("duo-bottom","duo-message","Choose a passage or attach the displayed text. You review and send it from the draft.","caption",true);
+    set_value("threads-book","thread-comparison");
+    s.chats.comparison=some(box(ChatComparison(left,right,"reply",false,["",""],false,[],[],[])));
+    s=sync_chat_comparison(s,chats,time.monotonic_ms());
+    focus("threads-pick:left");
+    s
+}
+
+fn comparison_content(SavedChat item, text page) -> text {
+    let chat=item.chat;
+    if page=="question" {
+        if list_len(chat.question)>0 { return chat.question[0]; }
+        return "";
+    }
+    if page=="activity" { return value(event_log_id(item.id)); }
+    if page=="changes" {
+        if list_len(chat.changes)>0 { return text_join(chat.changes[0].comparisons,"\n\n"); }
+        let mut out="";
+        for file in chat.disk {
+            text_append(out,file.operation+"   ·   "+file.name+"\n"+change_preview(file)+"\n");
+            if text.byte_len(out)>262144 { break; }
+        }
+        return out;
+    }
+    // Edit responses are a machine-readable replacement contract. Show
+    // the public summary rather than streaming fragments of its JSON.
+    let mode=if let some(packet)=chat.sent { unbox(packet).mode } else { chat.mode };
+    if mode=="Edit" {
+        if list_len(chat.changes)>0 { return chat.changes[0].summary; }
+        if chat.job==0 && (chat.flow.stage=="Complete" || chat.flow.stage=="Edit applied") && list_len(chat.history)>0 {
+            return chat.history[list_len(chat.history)-1].answer;
+        }
+        return "";
+    }
+    text_join(chat.flow.response,"")
+}
+
+fn comparison_empty(SavedChat item, text page) -> text {
+    if page=="changes" { return "No pending edit or observed file changes"; }
+    if list_len(item.chat.question)==0 { return "No request sent yet"; }
+    if item.chat.job!=0 && item.chat.mode=="Edit" { return "Waiting for a complete edit"; }
+    if item.chat.job!=0 { return "Waiting for a public reply"; }
+    "No reply text   ·   Check Activity"
+}
+
+fn comparison_stamp(SavedChat item, text page) -> text {
+    let flow=item.chat.flow;
+    // A watched file can change more than once between tool events.
+    let writes=if page=="changes" { item.chat.monitor.revision } else { 0 };
+    f"{item.id}/{page}/{item.chat.job}/{flow.start}/{flow.last}/{flow.events}/{flow.bytes}/{flow.received}/{writes}"
+}
+
+fn comparison_value(text side) -> (text,bool) {
+    let id="duo-"+side+"-body";
+    let (selected,_,_)=selection(id);
+    if selected!="" { return (selected,true); }
+    (value(id),false)
+}
+
+fn draw_comparison_side(SavedChat item, text side, text page, text previous, int now, bool paused) -> text {
+    let chat=item.chat;
+    let flow=chat.flow;
+    let key="duo-"+side;
+    let id=key+"-body";
+    let (stage,elapsed)=thread_line(item,now);
+    let model=if let some(packet)=chat.sent { unbox(packet).title }
+        else { chat.provider+"   ·   "+chat.mode+if item.model!="" { "   ·   "+item.model } else { "" } };
+    set_value(key+"-model",model);
+    tip(key+"-model",model+"\n"+thread_title(item));
+    set_value(key+"-progress",stage);
+    tip(key+"-progress",stage+"\n"+flow.usage);
+    set_value(key+"-duration",elapsed);
+    class(key+"-progress","accent",chat.job!=0);
+    class(key+"-progress","error",flow.failed || item.stage=="Request failed");
+    let stamp=comparison_stamp(item,page);
+    let (_,_,selected)=selected_lines(id);
+    let held=previous!="" && (paused || selected!=0 || unread_output(id));
+    if previous!=stamp && !held {
+        let body=comparison_content(item,page);
+        let current=value(id);
+        let streaming=chat.job!=0 && (page=="reply" || page=="activity");
+        if body!=current || previous=="" {
+            if page!="changes" && previous!="" && current!="" && text.starts_with(body,current) && text.byte_len(body)<=245760 {
+                append_output(id,body[text.byte_len(current)..text.byte_len(body)]);
+            } else {
+                if page=="changes" { set_value(id,""); set_diff(id,body); }
+                else { set_value(id,body); }
+                if streaming { follow_output(id); }
+            }
+        }
+        show(key+"-controls",body=="");
+        set_value(key+"-empty",comparison_empty(item,page));
+    }
+    let (content,selection)=comparison_value(side);
+    let count=text.byte_len(content);
+    let add="threads-attach:"+side;
+    show("threads-latest:"+side,!paused && (held && previous!=stamp || unread_output(id)));
+    enable("threads-copy-text:"+side,count>0);
+    enable(add,count>0 && count<=131072);
+    set_value(add,if selection { "Attach selection" } else { "Attach "+page });
+    let label=if held && previous!=stamp { "View held" } else if count>131072 { "Select up to 128 KiB" }
+        else if count==0 { "" } else if count>1023 { f"{count/1024} KiB" } else { f"{count} B" };
+    set_value(key+"-info",label);
+    class(key+"-info","warm-text",held || count>131072);
+    if held { previous } else { stamp }
+}
+
+fn sync_chat_comparison(mut Studio s, list<SavedChat> chats, int now) -> Studio {
+    let some(slot)=s.chats.comparison else { return s; };
+    let mut pair=unbox(slot);
+    if is_some(s.pair) || pair.left>=list_len(chats) || pair.right>=list_len(chats) { return s; }
+    let room=width("threads-sheet");
+    let stacked=room>1 && room<735 && height("threads-sheet")>574;
+    if stacked!=pair.stacked {
+        vertical("duo-columns",stacked);
+        set_value("duo-columns","-1");
+        pair.stacked=stacked;
+    }
+    for (id,_) in comparison_tabs() { class("threads-page:"+id,"active",pair.page==id); }
+    set_value("threads-pause",if pair.paused { "Resume" } else { "Freeze" });
+    icon("threads-pause",if pair.paused { "media-playback-start-symbolic" } else { "media-playback-pause-symbolic" });
+    class("threads-pause","warm-text",pair.paused);
+    let previous=pair.stamps;
+    pair.stamps[0]=draw_comparison_side(chats[pair.left],"left",pair.page,pair.stamps[0],now,pair.paused);
+    pair.stamps[1]=draw_comparison_side(chats[pair.right],"right",pair.page,pair.stamps[1],now,pair.paused);
+    if previous!=pair.stamps {
+        pair=sync_comparison_files(pair,chats,previous);
+    }
+    s.chats.comparison=some(box(pair));
+    s
+}
+
+fn comparison_notice(text message, bool problem=false) {
+    set_value("duo-message",message);
+    tip("duo-message",message);
+    class("duo-message","error",problem);
+}
+
+fn compare_attach(mut Studio s, list<SavedChat> chats, int target, text provider, text page, text body) -> result<Studio> {
+    if target>=list_len(chats) { return err("Choose a destination chat."); }
+    let item=chats[target];
+    let quote=chat_quote(item.chat.refs,provider,page,body)?;
+    if list_contains(item.chat.refs,quote) {
+        comparison_notice("Already attached to "+short_name(thread_title(item),42));
+        return ok(s);
+    }
+    let changed=add_reference(item.chat,quote)?;
+    let queued=is_some(changed.queued);
+    let message="Attached "+quote.name+" to "+short_name(thread_title(item),30)+
+        if queued { "   ·   Queue cleared. Draft kept." } else { "   ·   Review before sending" };
+    s=update_chat_refs(s,item.id,changed.refs,false,"Attachment changed. Queue cleared.",true);
+    if item.id==0 { render_references(s); }
+    comparison_notice(message);
+    ok(s)
+}
+
+fn chat_comparison_action(mut Studio s, text action) -> Studio {
+    let some(slot)=s.chats.comparison else { return s; };
+    let mut pair=unbox(slot);
+    if action=="threads-done" { return close_chats(s); }
+    if action=="threads-list" || action=="threads-close" {
+        set_value("threads-book","thread-panel");
+        remove_widget("thread-comparison");
+        s.chats.comparison=none();
+        focus("threads-compare");
+        return s;
+    }
+    let chats=project_threads(s);
+    if action=="threads-file" || action=="threads-version" {
+        if pair.page=="changes" { chat_file_status(pair); }
+        return s;
+    }
+    let target=choice_index("threads-destination");
+    if let some(side)=text.strip_prefix(action,"threads-visit:") {
+        let index=if side=="draft" { target } else if side=="left" { pair.left } else { pair.right };
+        if index==0 {
+            s=close_chats(s);
+            s.editor=open_side(s.editor,"assistant");
+            focus("request");
+            return s;
+        }
+        if index<list_len(chats) { return resume_chat(s,list_len(s.chats.saved)-index); }
+        return s;
+    }
+    if let some(page)=text.strip_prefix(action,"threads-page:") {
+        if !list_contains([for item in comparison_tabs() { item.0 }],page) { return s; }
+        if page==pair.page { return s; }
+        pair.page=page;
+        pair.paused=false;
+        pair.stamps=["",""];
+    } else if action=="threads-pause" {
+        pair.paused=!pair.paused;
+        if !pair.paused { pair.stamps=["",""]; }
+    } else if let some(side)=text.strip_prefix(action,"threads-latest:") {
+        if pair.paused { return s; }
+        let index=if side=="left" { 0 } else { 1 };
+        pair.stamps[index]="";
+    } else if let some(side)=text.strip_prefix(action,"threads-pick:") {
+        let next=choice_index(action);
+        if next>=list_len(chats) { return s; }
+        let left=side=="left";
+        if next==if left { pair.left } else { pair.right } { return s; }
+        if next==pair.left || next==pair.right {
+            let old=pair.left;
+            pair.left=pair.right;
+            pair.right=old;
+            restore_value("threads-pick:left",int_text(pair.left));
+            restore_value("threads-pick:right",int_text(pair.right));
+            pair.stamps=["",""];
+        } else if left { pair.left=next; pair.stamps[0]=""; }
+        else { pair.right=next; pair.stamps[1]=""; }
+        pair.paused=false;
+    } else if text.starts_with(action,"threads-copy-text:") || text.starts_with(action,"threads-attach:") {
+        let left=text.ends_with(action,":left");
+        let (body,selected)=comparison_value(if left { "left" } else { "right" });
+        if text.starts_with(action,"threads-copy-text:") {
+            if body!="" { copy_text(body); comparison_notice(if selected { "Selection copied" } else { "Displayed text copied" }); }
+            return s;
+        }
+        // A focus change can release GTK's selection before a queued
+        // click is dispatched. Never expand that click to the full reply.
+        if !selected && value(action)=="Attach selection" {
+            comparison_notice("The selection changed. Select the passage again.",true);
+            return s;
+        }
+        let source=chats[if left { pair.left } else { pair.right }];
+        let provider=if let some(receipt)=source.chat.sent { unbox(receipt).provider } else { source.chat.provider };
+        let category=pair.page+if selected { " selection" } else { "" };
+        match compare_attach(s,chats,target,provider,category,body) {
+            ok(next) { return next; }
+            err(why) { comparison_notice(why,true); return s; }
+        }
+    } else if action=="threads-destination" {
+        if target<list_len(chats) {
+            let item=chats[target];
+            comparison_notice(if is_some(item.chat.queued) { "A new attachment will clear this chat’s queue and keep its draft." }
+                else { "Attach to "+short_name(thread_title(item),44)+"   ·   Nothing is sent automatically" });
+        }
+        return s;
+    } else { return s; }
+    s.chats.comparison=some(box(pair));
+    sync_chat_comparison(s,chats,time.monotonic_ms())
+}

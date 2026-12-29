@@ -9,10 +9,14 @@ struct Progress(int start, int last, int next, text stage, text pending, bool sk
 
 fn initial_progress() -> Progress { Progress(0,0,0,"","",false,false,"",[],0,false,0,0,0,0,[],0,"",box(empty_worklog()),false) }
 
-fn progress_line(text style, text message, int elapsed) {
-    append_styled("events-log",clock_face(elapsed)+"    ","event");
-    append_styled("events-log",message+"\n",style);
-    if style=="problem" || style=="change" { append_styled("answer",message+"\n",style); }
+fn clock_help(text detail) {
+    tip("timeline-toggle","Toggle activity timeline   Ctrl+Shift+Y\n"+detail);
+}
+
+fn progress_line(text style, text message, int elapsed, int chat_id=0) {
+    append_styled(event_log_id(chat_id),clock_face(elapsed)+"    ","event");
+    append_styled(event_log_id(chat_id),message+"\n",style);
+    if style=="problem" || style=="change" { append_styled(reply_id(chat_id),message+"\n",style); }
 }
 
 fn warning_badge(Progress flow) {
@@ -33,37 +37,41 @@ fn show_warning(Progress flow) {
     follow_output("events-log");
 }
 
-fn start_progress(int now, text provider) -> Progress {
+fn start_progress(int now, text provider, int chat_id=0) -> Progress {
     let stage = if provider=="Ollama" { "Connecting to local model" } else { "Starting "+provider };
-    set_value("agent-stage",stage);
-    tip("agent-stage",stage);
-    set_value("agent-status",provider+"   0:00");
-    set_value("agent-elapsed","0:00");
-    progress_line("event",stage,0);
-    set_value("events-tab","Activity  1");
+    if chat_id==0 {
+        set_value("agent-stage",stage);
+        tip("agent-stage",stage);
+        clock_help(stage);
+        set_value("agent-status",provider+"   0:00");
+        tip("agent-status",stage+"\nOpen Assistant   Ctrl+3");
+        set_value("agent-elapsed","0:00");
+        chat_count("events",1);
+    }
+    progress_line("event",stage,0,chat_id);
     Progress(now,now,0,stage,"",false,false,"",[],0,false,0,now,0,1,[],0,"",box(record_work(empty_worklog(),signal("step",stage),0)),false)
 }
 
-fn display_message(text body) {
+fn display_message(text body, int chat_id=0) {
     // The renderer already gives each line a terminator. A CLI may
     // add its own final line break. Keep the original text for Copy.
     let content=option_unwrap_or(text.strip_suffix(body,"\n"),body);
-    for part in reply_view(content).spans { append_styled("answer",part.body,part.kind); }
+    for part in reply_view(content).spans { append_styled(reply_id(chat_id),part.body,part.kind); }
 }
 
 // Replace just the plain trailing stream when it matches exactly. A tool
 // event or a trimmed transcript must never remove earlier messages.
-fn end_stream(text body) {
-    let current = value("answer");
-    let (_,_,selected)=selected_lines("answer");
-    if body!="" && text.ends_with(current,body) && text.byte_len(body)<=131072 && selected==0 && !unread_output("answer") {
+fn end_stream(text body, int chat_id=0) {
+    let current = value(reply_id(chat_id));
+    let (_,_,selected)=selected_lines(reply_id(chat_id));
+    if body!="" && text.ends_with(current,body) && text.byte_len(body)<=131072 && selected==0 && !unread_output(reply_id(chat_id)) {
         let last = text.char_count(current);
-        replace_range("answer",last-text.char_count(body),last,"");
-        display_message(body);
-    } else { append_output("answer","\n"); }
+        replace_range(reply_id(chat_id),last-text.char_count(body),last,"");
+        display_message(body,chat_id);
+    } else { append_output(reply_id(chat_id),"\n"); }
 }
 
-fn report(mut Progress flow, Signal update, int now, bool edit) -> Progress {
+fn report(mut Progress flow, Signal update, int now, bool edit, int chat_id=0) -> Progress {
     let kind = update.kind;
     let message = update.body;
     if message=="" { return flow; }
@@ -79,11 +87,11 @@ fn report(mut Progress flow, Signal update, int now, bool edit) -> Progress {
             flow.complete_message=false;
         }
         if !flow.writing {
-            progress_line("event",if edit { "Receiving edit" } else { "Receiving reply" },now-flow.start);
+            progress_line("event",if edit { "Receiving edit" } else { "Receiving reply" },now-flow.start,chat_id);
             flow.events+=1;
         }
         if flow.bytes+text.byte_len(message)>1048576 {
-            if !flow.failed { append_styled("answer","\nReply exceeds 1 MiB.\n","problem"); }
+            if !flow.failed { append_styled(reply_id(chat_id),"\nReply exceeds 1 MiB.\n","problem"); }
             flow.failed = true;
             return flow;
         }
@@ -91,18 +99,18 @@ fn report(mut Progress flow, Signal update, int now, bool edit) -> Progress {
         let mut parts = flow.response;
         push(parts,message);
         flow.response = parts;
-        if !flow.writing && !edit { append_output("answer","\n"); }
+        if !flow.writing && !edit { append_output(reply_id(chat_id),"\n"); }
         flow.writing = true;
-        flow.stage = if edit { f"Receiving edit   ·   {flow.bytes} bytes" } else { "Receiving reply" };
-        if !edit { append_output("answer",message); }
+        flow.stage = if edit { f"Receiving edit   ·   {flow.bytes} bytes" } else { f"Receiving reply   ·   {flow.bytes} bytes" };
+        if !edit { append_output(reply_id(chat_id),message); }
         return flow;
     }
     flow.events+=1;
     if kind=="message" || kind=="snapshot" {
-        progress_line("event",if edit { "Checking edit" } else { "Message received" },now-flow.start);
+        progress_line("event",if edit { "Checking edit" } else { "Message received" },now-flow.start,chat_id);
         let previous = text_join(flow.response,"");
         let same = text.trim(previous)==text.trim(message);
-        if flow.writing && !edit { end_stream(previous); }
+        if flow.writing && !edit { end_stream(previous,chat_id); }
         flow.response = [message];
         flow.complete_message=true;
         flow.bytes = text.byte_len(message);
@@ -110,33 +118,33 @@ fn report(mut Progress flow, Signal update, int now, bool edit) -> Progress {
         flow.stage = if edit { "Checking proposed edit" } else { "Working   ·   message received" };
         if !same && (!edit || !text.starts_with(text.trim(message),"{")
             && !text.starts_with(text.trim(message),"```")) {
-            append_output("answer","\n");
-            display_message(message);
+            append_output(reply_id(chat_id),"\n");
+            display_message(message,chat_id);
         }
         return flow;
     }
-    if flow.writing && !edit { append_output("answer","\n"); }
+    if flow.writing && !edit { append_output(reply_id(chat_id),"\n"); }
     flow.writing = false;
     let warning = kind=="warning" || kind=="failed";
     if kind=="failed" { flow.failed = true; }
     let style=if kind=="failed" { "problem" } else if warning { "notice" }
         else if kind=="tool" || kind=="change" { kind } else { "event" };
-    if warning { log_line(message); }
+    if warning { log_line(chat_diagnostic(chat_id,message)); }
     if kind=="warning" {
         flow.warnings+=1;
         flow.last_warning=brief(message,420);
-        warning_badge(flow);
+        if chat_id==0 { warning_badge(flow); }
     } else { flow.stage=brief(message); }
     let elapsed=now-flow.start;
     flow.work=box(record_work(unbox(flow.work),update,elapsed));
-    progress_line(style,brief(message,if warning { 420 } else { 165 }),elapsed);
+    progress_line(style,brief(message,if warning { 420 } else { 165 }),elapsed,chat_id);
     if !warning {
         flow.steps=latest_steps(flow.steps,update,elapsed);
     }
     flow
 }
 
-fn receive(mut Conversation chat, text data, int now, bool end) -> Conversation {
+fn receive(mut Conversation chat, text data, int now, bool end, int chat_id=0) -> Conversation {
     let mut flow = chat.flow;
     if data!="" {
         flow.delivered = now;
@@ -144,52 +152,56 @@ fn receive(mut Conversation chat, text data, int now, bool end) -> Conversation 
     }
     let edit = chat.mode=="Edit";
     if chat.provider=="Custom" {
-        if data!="" { flow = report(flow,signal("delta",data),now,edit); }
+        if data!="" { flow = report(flow,signal("delta",data),now,edit,chat_id); }
     } else {
         let events = decode_events(chat.provider,flow.pending,flow.skipping,data,end);
         flow.pending = events.pending;
         flow.skipping = events.skipping;
-        for update in events.updates { flow = report(flow,update,now,edit); }
+        for update in events.updates { flow = report(flow,update,now,edit,chat_id); }
     }
     chat.flow = flow;
     chat
 }
 
-fn refresh_changes(mut Studio s) -> Studio {
-    let old = s.editor.project;
+fn refresh_changes(mut Studio s, int chat_id=0) -> Studio {
+    let old = observed_project(s);
     let earlier=s.chat.disk;
-    show("inspect-edit",false);
+    if chat_id==0 { show("inspect-edit",false); }
     match source_files(old.root) {
         ok(current) {
             s.chat.disk = disk_changes(old,s.chat.shared,current);
             let count = list_len(s.chat.disk);
-            if count==0 { append_styled("answer","No tracked source changes found.\n","event"); }
+            if count==0 { append_styled(reply_id(chat_id),"No tracked source changes found.\n","event"); }
             for i,item in s.chat.disk {
-                if i>=12 { append_styled("answer",f"… and {count-12} more\n","change"); break; }
-                if !list_contains(earlier,item) { append_styled("answer",item.operation+"   ·   "+item.name+"\n","change"); }
+                if i>=12 { append_styled(reply_id(chat_id),f"… and {count-12} more\n","change"); break; }
+                if !list_contains(earlier,item) { append_styled(reply_id(chat_id),item.operation+"   ·   "+item.name+"\n","change"); }
             }
-            if count>0 {
+            if count>0 && chat_id==0 {
                 set_value("inspect-edit",f"Review disk changes   ·   {count}");
                 show("inspect-edit",true);
             }
             match refresh_project(s.editor) {
                 ok(editor) { s.editor = editor; }
-                err(why) { append_styled("answer",why+"\n","problem"); }
+                err(why) { append_styled(reply_id(chat_id),why+"\n","problem"); }
             }
         }
-        err(why) { append_styled("answer","Could not check disk changes. "+why+"\n","problem"); }
+        err(why) { append_styled(reply_id(chat_id),"Could not check disk changes. "+why+"\n","problem"); }
     }
-    change_panel(s);
+    if chat_id==0 { change_panel(s); }
     if s.search.query.term!="" { s.search=queue_search(s.search,10); }
     if is_some(s.server.design) { s=restart_service(s); }
-    if s.chat.monitor.visible && s.editor.drawer=="info" { s = inspect_live(s); }
+    if chat_id==0 && s.chat.monitor.visible && s.editor.drawer=="info" { s = inspect_live(s); }
+    let shared=s.chat.monitor.overlap;
     s.chat.monitor = no_monitor();
+    s.chat.monitor.overlap=shared;
     s.chat.shared = [];
     s
 }
 
-fn finish_chat(Studio s, text code, int now) -> Studio {
-    let next=finish_response(s,code,now);
+fn finish_chat(Studio s, text code, int now, int chat_id=0) -> Studio {
+    let mut next=finish_response(s,code,now,chat_id);
+    if chat_id!=0 { return finish_saved_queue(next,s.chat.job,code,chat_id); }
+    if code!="cancel" && !viewing_chat(next) { next.chats.unread=true; }
     mark_source_links(next.editor.project,"answer");
     mark_source_links(next.editor.project,"events-log");
     if is_none(next.chat.queued) { return next; }
@@ -198,14 +210,17 @@ fn finish_chat(Studio s, text code, int now) -> Studio {
     release_followup(next,s.chat.job,success)
 }
 
-fn finish_response(mut Studio s, text code, int now) -> Studio {
+fn finish_response(mut Studio s, text code, int now, int chat_id=0) -> Studio {
     let cancelled = code=="cancel";
-    if !cancelled { s.chat = receive(s.chat,"",now,true); }
+    if !cancelled { s.chat = receive(s.chat,"",now,true,chat_id); }
     s.chat.job = 0;
-    chat_busy(false);
-    mode_detail(s.chat.mode,list_len(s.chat.grant)>0);
-    if is_some(s.book.draft) { note_ready(false); }
-    render_references(s);
+    s.chats.update=0;
+    if chat_id==0 {
+        chat_busy(false);
+        mode_detail(s.chat.mode,list_len(s.chat.grant)>0);
+        if is_some(s.book.draft) { note_ready(false); }
+        render_references(s);
+    }
     let chat = s.chat;
     let flow = chat.flow;
     let raw = text_join(flow.response,"");
@@ -214,34 +229,40 @@ fn finish_response(mut Studio s, text code, int now) -> Studio {
     let elapsed = clock_face(now-flow.start);
     let stage = if cancelled { "Stopped" } else if failed { "Request failed" } else { "Complete" };
     let detail = if flow.usage!="" { stage+"   ·   "+flow.usage } else { stage };
-    progress_line("event",detail,now-flow.start);
-    set_value("events-tab",f"Activity  {flow.events+1}");
-    set_value("agent-stage",stage);
-    tip("agent-stage",detail);
-    set_value("agent-elapsed",elapsed);
-    class("agent-stage","error",failed);
-    show("copy-answer",!empty);
-    if !empty && chat.mode!="Edit" {
-        show("copy-code",list_len(reply_view(raw).snippets)>0);
+    progress_line("event",detail,now-flow.start,chat_id);
+    s.chat.flow.stage=stage;
+    s.chat.flow.next=now;
+    if chat_id==0 {
+        chat_count("events",flow.events+1);
+        show_plan(unbox(flow.work));
+        set_value("agent-stage",stage);
+        tip("agent-stage",detail);
+        clock_help(detail+"   ·   "+elapsed);
+        set_value("agent-elapsed",elapsed);
+        class("agent-stage","error",failed);
+        show("copy-answer",!empty);
+        if !empty && chat.mode!="Edit" {
+            show("copy-code",list_len(reply_view(raw).snippets)>0);
+        }
     }
-    if flow.writing && chat.mode!="Edit" { end_stream(raw); }
-    if chat.mode=="Agent" { s = refresh_changes(s); }
+    if flow.writing && chat.mode!="Edit" { end_stream(raw,chat_id); }
+    if chat.mode=="Agent" { s = refresh_changes(s,chat_id); }
     let mut record=unbox(flow.work);
     for item in s.chat.disk {
         let label=item.operation+"   ·   "+item.name;
         if !list_contains(chat.disk,item) { record=record_work(record,signal("change",label),now-flow.start); }
     }
     s.chat.flow.work=box(finish_work(record,detail,now-flow.start,cancelled,failed));
-    status(chat.provider+"   ·   "+stage+"   ·   "+elapsed,failed);
+    if chat_id==0 { status(chat.provider+"   ·   "+stage+"   ·   "+elapsed,failed); }
     if cancelled {
-        append_styled("answer","Stopped after "+elapsed+"\n","change");
+        append_styled(reply_id(chat_id),"Stopped after "+elapsed+"\n","change");
         return s;
     }
     if failed {
         let why = if code!="0" { chat.provider+" exited with "+code+". Check Output for details." }
             else if flow.failed { "Request failed. Check Activity for details." }
             else { "No answer received. Check the provider, model and sign-in." };
-        append_styled("answer",why+"\n","problem");
+        append_styled(reply_id(chat_id),why+"\n","problem");
         return s;
     }
     let mut answer = raw;
@@ -250,23 +271,34 @@ fn finish_response(mut Studio s, text code, int now) -> Studio {
             ok(change) {
                 answer = change.summary;
                 s.chat.changes = [change];
-                change_panel(s);
-                set_value("inspect-edit","Review edit   ·   "+short_name(chat.shared[0].name,20));
-                show("inspect-edit",true);
-                append_styled("answer","\n"+change.summary+"\n","change");
-                if chat.approval=="Auto apply" {
-                    match automatic_edit(s) {
+                if chat_id==0 {
+                    change_panel(s);
+                    set_value("inspect-edit","Review edit   ·   "+short_name(chat.shared[0].name,20));
+                    show("inspect-edit",true);
+                }
+                append_styled(reply_id(chat_id),"\n"+change.summary+"\n","change");
+                let policy=if let some(packet)=chat.sent { unbox(packet).policy } else { chat.approval };
+                if policy=="Auto apply" {
+                    match automatic_edit(s,chat_id) {
                         ok(updated) { s = updated; }
-                        err(why) { chat_problem(why); }
+                        err(why) {
+                            if chat_id==0 { chat_problem(why); }
+                            else { append_styled(reply_id(chat_id),why+"\n","problem"); }
+                        }
                     }
                 }
             }
             err(why) {
-                append_styled("answer","\nCould not prepare an edit. "+why+"\n","problem");
-                append_output("answer",raw+"\n");
-                status("No edit applied. "+why,true);
-                set_value("agent-stage","No edit applied");
-                class("agent-stage","error",true);
+                append_styled(reply_id(chat_id),"\nCould not prepare an edit. "+why+"\n","problem");
+                append_output(reply_id(chat_id),raw+"\n");
+                s.chat.flow.stage="No edit applied";
+                if chat_id==0 {
+                    status("No edit applied. "+why,true);
+                    set_value("agent-stage","No edit applied");
+                    tip("agent-stage",why);
+                    clock_help("No edit applied");
+                    class("agent-stage","error",true);
+                }
             }
         }
     }
@@ -274,35 +306,37 @@ fn finish_response(mut Studio s, text code, int now) -> Studio {
     if list_len(history)>=3 { let _ = list_remove(history,0); }
     push(history,Exchange(chat.provider,chat.model,chat.question[0],answer));
     s.chat.history = history;
-    render_references(s);
+    if chat_id==0 { render_references(s); }
     // Timing and usage stay in the progress strip and Activity. Extra
     // lines here can hide the entire final answer on a short screen.
     s
 }
 
-fn chat_events(mut Studio s, int now) -> Studio {
+fn chat_events(mut Studio s, int now, int chat_id=0) -> Studio {
     let previous=s.chat.flow.events;
-    if s.chat.mode=="Agent" { s = monitor_changes(s,now); }
-    for _ in 0..16 {
+    if s.chat.mode=="Agent" { s = monitor_changes(s,now,chat_id); }
+    let budget=if chat_id==0 { 16 } else { 8 };
+    for _ in 0..budget {
         let (kind,data) = job_event(s.chat.job);
         if kind=="" { break; }
-        if kind=="exit" { return finish_chat(s,data,now); }
-        if kind=="out" { s.chat = receive(s.chat,data,now,false); }
+        if kind=="exit" { return finish_chat(s,data,now,chat_id); }
+        if kind=="out" { s.chat = receive(s.chat,data,now,false,chat_id); }
         if kind=="err" {
             let count = s.chat.flow.reported;
             if count<6 {
-                s.chat.flow = report(s.chat.flow,signal("warning",text.trim(data)),now,s.chat.mode=="Edit");
+                s.chat.flow = report(s.chat.flow,signal("warning",text.trim(data)),now,s.chat.mode=="Edit",chat_id);
                 s.chat.flow.reported+=1;
-                if count==5 { append_styled("events-log","Further diagnostics appear in Output.\n","event"); }
-            } else { append_output("logs",data); }
+                if count==5 { append_styled(event_log_id(chat_id),"Further diagnostics appear in Output.\n","event"); }
+            } else { append_output("logs",chat_diagnostic(chat_id,data)); }
         }
     }
+    if chat_id!=0 { return s; }
     let flow = s.chat.flow;
     // A provider may batch many public operations in one read. The log
     // keeps each event, but the three-row summary only needs one redraw.
     if flow.events!=previous {
-        set_value("events-tab",f"Activity  {flow.events}");
-        recent_activity(flow.steps);
+        chat_count("events",flow.events);
+        recent_activity(flow);
     }
     if now>=flow.next {
         let elapsed = clock_face(now-flow.start);
@@ -311,21 +345,48 @@ fn chat_events(mut Studio s, int now) -> Studio {
         let recent=list_len(flow.steps);
         let duplicate=recent>0 && value("dialogue")=="chat-page" && stage==brief(flow.steps[recent-1].label);
         let (count,tool)=active_work(unbox(flow.work));
-        let label=if text.starts_with(stage,"No update") { stage }
+        let quiet=activity_pause(now,flow.last,flow.delivered);
+        let label=if quiet { stage }
             else if count>1 { f"{count} tools running" }
             else if count==1 { "Running   ·   "+tool }
             else if duplicate { s.chat.provider+"   ·   Active" } else { stage };
         set_value("agent-stage",label);
-        class("progress","quiet-agent",text.starts_with(stage,"No update"));
-        tip("agent-stage",flow.stage);
+        class("progress","quiet-agent",quiet);
+        if recent==0 && visible("recent-activity")!=quiet { recent_activity(flow,quiet); }
+        let detail=if quiet { label+"\nLast status   ·   "+flow.stage }
+            else if label!=flow.stage { label+"\n"+flow.stage } else { label };
+        tip("agent-stage",detail);
+        clock_help(detail);
         set_value("agent-status",s.chat.provider+"   "+elapsed);
+        tip("agent-status",s.chat.provider+"   ·   "+elapsed+"\n"+label+"\nOpen Assistant   Ctrl+3");
         set_value("agent-elapsed",elapsed);
         s.chat.flow.next = now+500;
     }
     s
 }
 
-fn recent_activity(list<PublicStep> steps) {
+fn show_plan(Worklog work) {
+    let (count,label,complete)=plan_caption(work);
+    show("timeline-plan",count!="");
+    if count=="" { return; }
+    set_value("plan-total",count);
+    set_value("plan-step",label);
+    icon("plan-icon",if complete { "object-select-symbolic" } else { "view-list-symbolic" });
+    class("plan-icon","accent",complete);
+    let status=count+"   ·   "+label;
+    tip("timeline-plan","Open plan in Timeline\n"+status);
+    control_name("timeline-plan","Show checklist   ·   "+status);
+}
+
+fn recent_activity(Progress flow, bool quiet=false) {
+    let work=unbox(flow.work);
+    show_plan(work);
+    let mut steps=recent_rows(flow.steps,list_len(work.plan)>0);
+    if quiet && list_len(flow.steps)==0 && flow.stage!="" {
+        // No public operations yet. Retain the last known stage while
+        // the elapsed and no-update clocks continue independently.
+        push(steps,PublicStep("last","Last status   ·   "+flow.stage,flow.last-flow.start,""));
+    }
     let count=list_len(steps);
     let mut lines=list<text>();
     for i in 0..3 {
@@ -351,5 +412,6 @@ fn recent_activity(list<PublicStep> steps) {
         push(lines,when+"   "+step.label);
     }
     tip("recent-activity",text_join(lines,"\n")+"\nOpen Activity for the full list");
+    if count>0 { control_name("recent-activity","Show activity   ·   "+steps[count-1].label); }
     show("recent-activity",count>0);
 }

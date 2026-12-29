@@ -110,3 +110,25 @@ fn point_offsets(text source, FilePoint point) -> result<(int,int)> {
     }
     err("The referenced line is outside the current file.")
 }
+
+// A terminal can print arbitrary text. Only a clicked token or an
+// explicit selection can name a location. If the starting folder and
+// the project root both match, let the developer choose.
+fn terminal_locations(Project p, text folder, text raw) -> list<FilePoint> {
+    if text.byte_len(raw)>8192 { return []; }
+    let trimmed=text.trim(raw);
+    if text_contains(trimmed,"\n") || text_contains(trimmed,"\r") { return []; }
+    let token=option_unwrap_or(text.strip_suffix(trimmed,":"),trimmed);
+    if token=="" { return []; }
+    let allowed=link_files(p);
+    let root=fs.display(p.root)+"/";
+    let mut matches=list<FilePoint>();
+    if folder!="" && !text.starts_with(token,"/") {
+        let local=folder+"/"+option_unwrap_or(text.strip_prefix(token,"./"),token);
+        if let some(point)=file_point(local,root,allowed) { push(matches,point); }
+    }
+    if let some(point)=file_point(token,root,allowed) {
+        if !list_contains(matches,point) { push(matches,point); }
+    }
+    matches
+}

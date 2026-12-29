@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text;
+use std time;
+
+fn picked_destination(BrowserList b, Destination item) -> bool {
+    let (line,last)=if let some(place)=item.span { (place.start.line+1,place.end.line+1) }
+        else { (b.query.line,if b.query.last==0 { b.query.line } else { b.query.last }) };
+    for choice in b.picks {
+        if choice.file!=item.file { continue; }
+        if line==0 && choice.item.kind=="file" { return true; }
+        if line!=0 && choice.item.name==item.file+" "+line_caption(line,last) { return true; }
+    }
+    false
+}
+
+fn go_choice(BrowserList b) -> result<BrowsePick> {
+    if b.group=="picked" { return ok(b.picks[b.matches[b.index]]); }
+    let source=unbox(option_ok_or(b.preview,"Wait for the file preview.")?);
+    let file=source.file;
+    let (selection,a,z)=selection("go-source");
+    let point=source.spot;
+    if selection!="" {
+        return ok(BrowsePick(Reference("selection",file+" "+line_caption(a,z),selection),file));
+    }
+    if point.first!=0 {
+        if text.trim(point.lines)=="" { return err("Select some code to attach."); }
+        return ok(BrowsePick(Reference("selection",file+" "+line_caption(point.first,point.last),point.lines),file));
+    }
+    ok(BrowsePick(Reference("file",file,""),file))
+}
+
+fn chosen_index(list<BrowsePick> picks, Reference item) -> option<int> {
+    for i,choice in picks {
+        if choice.item.name==item.name && choice.item.kind==item.kind { return some(i); }
+    }
+    none()
+}
+
+fn go_reference_status(BrowserList b) {
+    let count=list_len(b.picks);
+    let picked=b.group=="picked";
+    let (a,z,chars)=selected_lines("go-source");
+    let some(view)=b.preview else { return; };
+    let spot=unbox(view).spot;
+    let (first,last)=if chars==0 { (spot.first,spot.last) } else { (a,z) };
+    let name=b.items[b.matches[b.index]].file;
+    let caption=if first>0 { line_caption(first,last) } else { "" };
+    let item=if caption=="" { Reference("file",name,"") } else { Reference("selection",name+" "+caption,"") };
+    let remove=picked || is_some(chosen_index(b.picks,item));
+    set_value("go-check",if remove { "Deselect" } else { "Select" });
+    icon("go-check",if remove { "object-select-symbolic" } else { "list-add-symbolic" });
+    class("go-check","accent",remove);
+    if !picked { set_value("go-attach",if count>0 { f"Attach {count}" } else if first>0 { "Attach lines" } else { "Attach file" }); }
+    let subject=if caption=="" { "Live file" } else { caption+"   ·   Snapshot" };
+    go_info(if picked { "Only checked references go into the draft." }
+        else if count>0 { subject+"   ·   Enter attaches the checked items" }
+        else { subject+"   ·   Ctrl+Space to select several" });
+}
+
+fn quick_selection(mut Studio s) -> Studio {
+    let some(slot)=s.quick else { return s; };
+    let mut b=unbox(slot);
+    if is_none(b.preview) || b.group=="picked" { return s; }
+    let selection=selected_lines("go-source");
+    if selection!=b.selection {
+        b.selection=selection;
+        go_reference_status(b);
+        s.quick=some(box(b));
+    }
+    s
+}
+
+fn check_choice(mut BrowserList b) -> result<BrowserList> {
+    let pick=go_choice(b)?;
+    let mut chosen=b.picks;
+    if let some(index)=chosen_index(chosen,pick.item) {
+        let _=list_remove(chosen,index);
+    } else {
+        if list_len(chosen)>=16 { return err("Choose at most 16 references."); }
+        let source=option_ok_or(b.preview,"Wait for the file preview.")?;
+        let size=if pick.item.kind=="file" { text.byte_len(unbox(source).contents) }
+            else { text.byte_len(pick.item.body) };
+        if size>131072 { return err("This reference exceeds 128 KiB. Select a shorter passage."); }
+        push(chosen,pick);
+    }
+    b.picks=chosen;
+    ok(b)
+}
+
+fn go_attach(mut Studio s, BrowserList b) -> result<Studio> {
+    let choices=if list_len(b.picks)>0 { b.picks } else { [go_choice(b)?] };
+    let mut chat=s.chat;
+    for choice in choices {
+        if choice.item.kind=="file" && chat.mode=="Edit" && edit_destination(s)==choice.file { continue; }
+        chat=add_reference(chat,choice.item)?;
+    }
+    let _=resolve_references(s.editor,chat.refs,if chat.mode=="Edit" { edit_destination(s) } else { "" })?;
+    s.chat=chat;
+    s=close_quick(s);
+    s.editor=open_side(s.editor,"assistant");
+    render_references(s);
+    focus("request");
+    status(if s.chat.job!=0 { "Added to the next draft" } else { "References ready   ·   Review before sending" });
+    ok(s)
+}
+
+fn go_visit(mut Studio s, SourcePreview preview) -> result<Studio> {
+    let file=preview.file;
+    let previous=s.editor.file;
+    let destination=edit_destination(s);
+    let mut w=s.editor;
+    if is_none(document_index(w,file)) {
+        if !list_contains(w.project.files,file) { return err("This file is no longer in the project."); }
+        let doc=read_document(w.project.root,file)?;
+        if editor_text(doc)!=preview.contents { return err("File changed after preview. Refresh to check the new version."); }
+        w=mount_document(w,doc);
+    } else if value("doc:"+file)!=preview.contents {
+        return err("Tab changed after preview. Refresh before jumping.");
+    }
+    let spot=preview.spot;
+    s=close_quick(s);
+    if file==previous && spot.first!=0 {
+        w.nav.back=remember_place(w.nav.back,active_place(w));
+        w.nav.forward=[];
+    }
+    w=activate_file(w,file);
+    if spot.first!=0 { select_range("doc:"+file,spot.start,spot.end); }
+    status(if spot.first!=0 { file+"   ·   "+line_caption(spot.first,spot.last) } else { file });
+    s.editor=w;
+    s.server=due_soon(s.server,time.monotonic_ms());
+    ok(sync_reference_target(s,previous,destination))
+}
+
+fn quick_action(mut Studio s, text action) -> Studio {
+    let some(slot)=s.quick else { return s; };
+    let mut b=unbox(slot);
+    if action=="go-close" { return close_quick(s); }
+    if action=="go-commands" {
+        if list_len(b.picks)>0 { go_info("Attach or clear the selected references first.",true); return s; }
+        return open_palette(close_quick(s));
+    }
+    if let some(group)=text.strip_prefix(action,"go-group:") { return go_choose(s,b,group); }
+    if action=="go-refresh" { return go_choose(s,b,b.group,true); }
+    if action=="filter:go-query" {
+        if b.filter!=value("go-query") { s.quick=some(box(go_filter(b))); }
+        return s;
+    }
+    if action=="go-clear" {
+        b.picks=[];
+        if b.group=="picked" { return go_choose(s,b,"files"); }
+        go_rows(b);
+        if is_some(b.preview) { go_reference_status(b); }
+        s.quick=some(box(b));
+        return s;
+    }
+    if b.filter!=value("go-query") { b=go_filter(b); }
+    let commit=action=="go-query" || action=="go-open" || action=="go-attach";
+    if commit && list_len(b.picks)>0 {
+        match go_attach(s,b) { ok(next) { return next; } err(why) { go_info(why,true); return s; } }
+    }
+    let count=list_len(b.matches);
+    if (commit || action=="go-check") && is_none(b.preview) && (b.request!=0 || b.due!=0 || is_some(b.job)) {
+        b.pending=action;
+        go_info(if action=="go-check" { "Selecting when the preview is ready…" }
+            else if action=="go-attach" { "Attaching when the preview is ready…" }
+            else { "Opening when the preview is ready…" });
+        s.quick=some(box(b));
+        return s;
+    }
+    if count==0 { return s; }
+    if action=="go-return" {
+        if let some(preview)=b.preview { go_mark(unbox(preview)); }
+        return s;
+    }
+    if action=="go-check" && is_some(b.preview) {
+        match check_choice(b) {
+            ok(next) { b=next; }
+            err(why) { go_info(why,true); return s; }
+        }
+        if b.group=="picked" { return go_choose(s,b,if list_len(b.picks)==0 { "files" } else { "picked" }); }
+        go_rows(b);
+        go_reference_status(b);
+        s.quick=some(box(b));
+        return s;
+    }
+    if commit {
+        let some(preview)=b.preview else { return s; };
+        let outcome=if action=="go-attach" { go_attach(s,b) } else { go_visit(s,unbox(preview)) };
+        match outcome {
+            ok(next) { return next; }
+            err(why) { go_info(why,true); return s; }
+        }
+    }
+    let step=b.rows;
+    let mut at=b.index;
+    if action=="go-up" { at=(b.index+count-1)%count; }
+    if action=="go-down" { at=(b.index+1)%count; }
+    if action=="go-prior" { at=if b.index<step { 0 } else { b.index-step }; }
+    if action=="go-next" { at=if b.index+step<count { b.index+step } else { count-1 }; }
+    if let some(raw)=text.strip_prefix(action,"go-row:") {
+        let ok(row)=parse_int(raw) else { return s; };
+        if row>=step { return s; }
+        at=b.index/step*step+row;
+        if at>=count { return s; }
+        if focused()!="go-query" { focus("go-query"); }
+    }
+    if at!=b.index {
+        b.problem="";
+        s.quick=some(box(go_select(b,at,42)));
+    }
+    s
+}

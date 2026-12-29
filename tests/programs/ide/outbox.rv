@@ -2,6 +2,16 @@
 use std test;
 use std text;
 
+fn test_unsent_references() {
+    let note=Reference("note","Run #3 · Note #7","3/7");
+    let selection=Reference("terminal","Terminal 1","test output");
+    let changed=Reference(selection.kind,selection.name,"new output");
+    test.expect(!unsent_references([],[note]),"removing an attachment is not a new draft");
+    test.expect(!unsent_references([selection,note],[note,selection]),"already submitted");
+    test.expect(unsent_references([selection],[note]),"new attachment only");
+    test.expect(unsent_references([note,changed],[note,selection]),"new contents with same display name");
+}
+
 fn test_followup_history() -> result<unit> {
     let question="Look at 🌕";
     let draft=queue_history("Custom","slow",[question],none())?;

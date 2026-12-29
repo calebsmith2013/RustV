@@ -70,7 +70,7 @@ fn queue_action(Studio s, text action) -> Studio {
 }
 
 fn stage_followup(mut Studio s, int parent, DraftState draft, list<text> key) -> Studio {
-    s.chat.queued=some(box(QueuedAsk(parent,draft,key)));
+    s.chat.queued=some(box(QueuedAsk(parent,draft,key,value("approval"))));
     next_controls(true,true,true);
     followup_notice("");
     status("Queued once after this reply   ·   Edit the draft to cancel");
@@ -83,7 +83,7 @@ fn release_followup(Studio s, int parent, bool success) -> Studio {
     if !success || queued.parent!=parent {
         return keep_draft(s,"No completed reply. Follow-up kept as draft.");
     }
-    if reviewing(s) || is_some(s.mention) || is_some(s.book.draft) {
+    if queue_blocked(s) || is_some(s.mention) || is_some(s.book.draft) {
         return keep_draft(s,"Review in progress. Follow-up kept as draft.");
     }
     match ask(s,false,queued.key,false,false,parent) {

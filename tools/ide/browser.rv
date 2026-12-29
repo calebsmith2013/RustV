@@ -1,98 +1,379 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Change the actual width allocated to the running WebKit view. Nothing
-// is reloaded, scripted or scaled, and F8 reads the same viewport.
+// Size the live WebKit view without reloading or changing page zoom.
+// F8 reads the same viewport and excludes the controls and gutters.
 use std text;
 
-struct Browser(int requested, int applied, text view, text url, int pixels, int rows, int room);
+struct Browser(int requested, int requested_height, int applied, int vertical, text view, text url,
+               int pixels, int rows, int room, int space, int bar, text failure);
 
-fn empty_browser() -> Browser { Browser(0,0,"","",0,0,0) }
+fn empty_browser() -> Browser { Browser(0,0,0,0,"","",0,0,0,0,0,"") }
 
 fn browser_bar() {
     row("preview","browser-bar",2,"browser-bar");
-    button("browser-bar","web-back","","icon quiet","go-previous","Previous page in this app");
-    button("browser-bar","web-forward","","icon quiet","go-next","Next page in this app");
-    button("browser-bar","reload","","icon quiet","view-refresh","Reload the current page");
-    label("browser-bar","web-location","","caption",true);
-    button("browser-bar","viewport","Fit","outline compact","video-display","Set the web preview width   Ctrl+Shift+M");
-    show("browser-bar",false);
-}
-
-fn preview_width(int current) -> result<option<int>> {
-    let choices=[(0,"Fit","Use all available space"),(320,"320 px","Small phone"),
-        (390,"390 px","Phone"),(430,"430 px","Large phone"),
-        (768,"768 px","Tablet"),(1024,"1024 px","Wide tablet"),(1,"Custom width","Enter a width in pixels")];
-    let mut items=list<(text,text)>();
-    for (px,title,hint) in choices {
-        push(items,(title,if current==px { "Current   ·   "+hint } else { hint }));
+    button("browser-bar","web-back","","icon quiet","go-previous","Previous page   Alt+Left");
+    button("browser-bar","web-forward","","icon quiet","go-next","Next page   Alt+Right");
+    button("browser-bar","reload","","icon quiet","view-refresh","Reload   Ctrl+R\nReload without cache   Ctrl+F5");
+    context_menu("reload",[("reload","Reload","Ctrl+R"),("web-refresh","Reload without cache","Ctrl+F5")],"","");
+    button("browser-bar","web-home","","icon quiet","go-home","Return to the launch URL   Alt+Home");
+    widget("browser-bar","web-busy","spinner","","accent",false);
+    action_row("browser-bar","web-copy","web-copy quiet keep","Copy current URL",true,3);
+    label("web-copy#line","web-location","","caption",true);
+    context_menu("web-copy",[("web-copy","Copy current URL",""),("web-home","Return to launch page",""),
+        ("web-jump","Go to route","Ctrl+L"),("web-find","Find on page","Ctrl+F"),("reload","Reload page","Ctrl+R"),
+        ("web-refresh","Reload without cache","Ctrl+F5"),("viewport","Preview size","Ctrl+Shift+M")],"","");
+    button("browser-bar","web-find","","icon quiet","system-search","Find on page   Ctrl+F");
+    button("browser-bar","web-jump","","icon quiet","go-jump","Go to a path in this app   Ctrl+L");
+    button("browser-bar","viewport","Fit","outline compact keep","video-display","Change preview size   Ctrl+Shift+M");
+    context_menu("viewport",[("viewport","Preview size","Ctrl+Shift+M"),
+        ("device-rotate","Rotate viewport",""),("device-fit","Fit preview","")],"","");
+    row("preview","web-path",4,"browser-bar web-path");
+    glyph("web-path","web-path-icon","go-jump","accent");
+    widget("web-path","web-route","entry","/path","",true);
+    control_name("web-route","Path in the running web app");
+    tip("web-route","Enter a path in this app, including an optional query and fragment");
+    button("web-path","web-go","Go","primary compact","go-next","Open this path   Enter");
+    button("web-path","web-cancel","","quiet icon","window-close","Cancel   Esc");
+    row("preview","web-search",3,"browser-bar web-path");
+    glyph("web-search","web-search-icon","system-search","accent");
+    widget("web-search","web-query","search","Find on page","",true);
+    control_name("web-query","Find on page");
+    label("web-search","web-count","","caption");
+    button("web-search","web-find-previous","","icon quiet keep","go-up","Previous match   Shift+Enter");
+    button("web-search","web-find-next","","icon quiet keep","go-down","Next match   Enter");
+    button("web-search","web-find-close","","icon quiet","window-close","Close page search   Esc");
+    column("preview","device-tools",4,"device-tools");
+    row("device-tools","device-layout",4);
+    row("device-layout","device-left",3,"",true);
+    widget("device-left","device-preset","combo","","",true);
+    control_name("device-preset","Preview device");
+    choice("device-preset",[for item in device_presets() { item.0 }],0);
+    tip("device-preset","Apply a preset or enter custom dimensions");
+    button("device-left","device-rotate","","icon quiet keep","object-rotate-right","Swap width and height");
+    button("device-left","device-fit","","icon quiet keep","zoom-original","Fit both dimensions to Preview");
+    row("device-layout","device-right",4);
+    for (axis,title) in [("width","Width"),("height","Height")] {
+        if axis=="height" { label("device-right","device-times","×","muted"); }
+        let id="device-"+axis;
+        widget("device-right",id,"entry","Auto","",true);
+        control_name(id,"Preview "+axis+" in pixels");
+        tip(id,title+" in pixels   ·   Blank to fit   ·   Enter to apply");
     }
-    let some(i)=pick("Web preview width",items) else { return ok(none()); };
-    let width=choices[i].0;
-    if width!=1 { return ok(some(width)); }
-    let initial=if current==0 { "390" } else { int_text(current) };
-    let some(raw)=prompt("Custom width","Choose 240 to 4096 px. The preview fits the available space.",
-        "Resize",some(initial)) else { return ok(none()); };
-    let ok(n)=parse_int(text.trim(raw)) else { return err("Enter the width in pixels."); };
-    if n<240 || n>4096 { return err("Use a width between 240 and 4096 px."); }
-    ok(some(n))
+    button("device-right","device-apply","Apply","compact outline keep","","Apply custom dimensions   Enter");
+    button("device-right","device-close","","quiet icon","window-close","Close size controls   Esc");
+    row("device-tools","device-info",2);
+    label("device-info","device-note","","caption",true);
+    label("device-info","device-error","","error small",true);
+    show("device-error",false);
+    row("preview","web-recovery",6,"web-recovery");
+    label("web-recovery","web-message","","error small",true);
+    button("web-recovery","web-retry","Retry","compact outline","view-refresh","Try loading the page again");
+    hide_browser();
 }
 
+fn hide_browser() {
+    for id in ["browser-bar","web-path","web-search","device-tools","web-recovery","web-busy","web-await","web-waiting"] { show(id,false); }
+    set_value("web-route","");
+    restore_value("web-query","");
+    set_value("web-location","");
+    tip("web-copy","Copy current URL");
+    class("viewport","active",false);
+}
+
+fn dimension_value(int amount) -> text { if amount==0 { "" } else { int_text(amount) } }
+
+fn device_inputs(Browser b) {
+    let selected=device_choice(b.requested,b.requested_height);
+    restore_value("device-preset",int_text(selected));
+    for (id,amount) in [("device-width",b.requested),("device-height",b.requested_height)] {
+        restore_value(id,dimension_value(amount));
+        class(id,"invalid",false);
+    }
+    show("device-error",false);
+    show("device-note",true);
+}
+
+fn viewport_hint(Browser b) -> text {
+    let wide=b.requested;
+    let tall=b.requested_height;
+    if wide==0 && tall==0 { return "Fit Preview   ·   Blank dimensions use the available space"; }
+    let requested=if wide==0 { "Auto" } else { int_text(wide) };
+    let height=if tall==0 { "Auto" } else { int_text(tall) };
+    let size=requested+" × "+height;
+    if wide>b.room || tall>b.space { return size+" requested   ·   Enlarge Preview for more room"; }
+    size+"   ·   Blank dimensions use the available space"
+}
+
+fn web_size(Browser b) {
+    let hint=viewport_hint(b);
+    let limited=b.requested>b.room || b.requested_height>b.space;
+    set_value("viewport",if b.pixels>1 && b.rows>1 { f"{b.pixels} × {b.rows}" } else { "Size" });
+    tip("viewport",hint+"\nChange size   Ctrl+Shift+M");
+    class("viewport","accent",!limited && (b.requested!=0 || b.requested_height!=0));
+    class("viewport","constrained",limited);
+    class("device-note","warm-text",limited);
+    set_value("device-note",hint);
+    tip("device-note",hint);
+}
+
+// The browser bar spans the preview. In a screenshot comparison only
+// the live half is available to the actual web view.
 fn sync_browser(mut Browser b, text view) -> Browser {
     let room=width("screens");
-    if room<=1 { return b; }
-    let fit=b.requested==0 || b.requested>=room;
-    let want=if fit { 0 } else { room-b.requested };
+    let space=height("screens");
+    let bar=width("preview");
+    if room<=1 || space<=1 { return b; }
+    let x=device_padding(b.requested,room);
+    let y=device_padding(b.requested_height,space);
     let fresh=b.view!=view;
-    if fresh || b.applied!=want {
-        web_margins("web-frame",want);
+    if fresh || b.applied!=x || b.vertical!=y {
+        web_margins("web-frame",x,y);
         b.view=view;
-        b.applied=want;
+        b.applied=x;
+        b.vertical=y;
     }
     let (url,back,next)=web_status(view);
     enable("web-back",back);
     enable("web-forward",next);
-    let actual=width(view);
-    let rows=height(view);
     if url!=b.url || fresh {
         b.url=url;
         set_value("web-location",url);
-        tip("web-location",url);
+        tip("web-copy",url+"\nCopy the full URL, including query and fragment");
+        enable("web-copy",url!="");
     }
-    if b.pixels!=actual || b.rows!=rows || room!=b.room || fresh {
+    if bar!=b.bar || fresh {
+        b.bar=bar;
+        show("web-find",bar>=518);
+        show("web-count",bar>=324);
+        show("web-home",bar>=460);
+        show("web-jump",bar>=396);
+        show("web-forward",bar>=320);
+        show("live-time",bar>=400);
+        vertical("device-layout",bar<480);
+    }
+    let actual=width(view);
+    let rows=height(view);
+    if b.pixels!=actual || b.rows!=rows || room!=b.room || space!=b.space || fresh {
         b.room=room;
+        b.space=space;
         b.pixels=actual;
         b.rows=rows;
-        show("web-forward",room>=305);
-        show("live-time",room>=400);
-        set_value("viewport",f"{actual} × {rows}");
-        let hint=if b.requested==0 { "Fit preview" } else if b.requested>room {
-            f"{b.requested} px requested   ·   Widen Preview to see the full width"
-        } else { f"Width set to {b.requested} px" };
-        tip("viewport",hint+"   ·   Ctrl+Shift+M");
-        class("viewport","accent",b.requested!=0);
+        web_size(b);
     }
     b
 }
 
+fn apply_device(mut Studio s, int wide, int tall) -> Studio {
+    s.browser.requested=wide;
+    s.browser.requested_height=tall;
+    s.browser.pixels=0;
+    device_inputs(s.browser);
+    s.browser=sync_browser(s.browser,s.runner.view);
+    status(viewport_hint(s.browser));
+    s
+}
+
+fn device_action(mut Studio s, text action) -> Studio {
+    let b=s.browser;
+    let open=visible("device-tools");
+    if action=="viewport" || action=="device-close" {
+        let show_tools=action=="viewport" && !open;
+        show("device-tools",show_tools);
+        class("viewport","active",show_tools);
+        if show_tools {
+            device_inputs(b);
+            web_size(b);
+            focus("device-width");
+        } else { focus(s.runner.view); }
+        return s;
+    }
+    if action=="device-fit" { return apply_device(s,0,0); }
+    if !open && action!="device-rotate" { return s; }
+    if action=="device-preset" {
+        let presets=device_presets();
+        let index=choice_index("device-preset");
+        if index+1>=list_len(presets) { focus("device-width"); return s; }
+        let size=presets[index];
+        return apply_device(s,size.1,size.2);
+    }
+    if !list_contains(["device-width","device-height","device-apply","device-rotate"],action) { return s; }
+    let mut dimensions=list<int>();
+    if open {
+        for id in ["device-width","device-height"] {
+            class(id,"invalid",false);
+            match device_axis(value(id)) {
+                err(why) {
+                    class(id,"invalid",true);
+                    show("device-note",false);
+                    set_value("device-error",why);
+                    tip("device-error",why);
+                    show("device-error",true);
+                    focus(id);
+                    return s;
+                }
+                ok(n) { push(dimensions,n); }
+            }
+        }
+    } else { dimensions=[b.requested,b.requested_height]; }
+    if action=="device-rotate" {
+        let wide=if dimensions[0]==0 { b.pixels } else { dimensions[0] };
+        let tall=if dimensions[1]==0 { b.rows } else { dimensions[1] };
+        if wide<240 || wide>4096 || tall<240 || tall>4096 {
+            status("Choose a size between 240 and 4096 px before rotating.",true);
+            return s;
+        }
+        return apply_device(s,tall,wide);
+    }
+    apply_device(s,dimensions[0],dimensions[1])
+}
+
+fn end_page_search(text view) {
+    if !visible("web-search") { return; }
+    search_web(view,"","");
+    restore_value("web-query","");
+    show("web-search",false);
+    show("browser-bar",true);
+}
+
+fn page_matches(text message, bool available, bool missing=false) {
+    set_value("web-count",message);
+    class("web-query","invalid",missing);
+    class("web-count","error",missing);
+    for id in ["web-find-next","web-find-previous"] { enable(id,available); }
+}
+
+fn page_search(text view, text action, text data) {
+    if action=="web-find" || !visible("web-search") &&
+        (action=="web-find-next" || action=="web-find-previous") {
+        if !visible("web-search") {
+            set_value("web-route","");
+            show("web-path",false);
+            show("browser-bar",false);
+            show("web-search",true);
+            page_matches("",false);
+        }
+        focus("web-query");
+        return;
+    }
+    if !visible("web-search") { return; }
+    if action=="web-find-close" {
+        end_page_search(view);
+        focus(view);
+        return;
+    }
+    let query=value("web-query");
+    if action=="web-matches" {
+        let some(raw)=text.strip_prefix(data,view+"/") else { return; };
+        let ok(count)=parse_int(raw) else { return; };
+        if query=="" { return; }
+        let note=if count==0 { "No matches" } else if count==1 { "1 match" }
+            else if count>10000 { "10,000+" } else { f"{count} matches" };
+        page_matches(note,count!=0,count==0);
+        return;
+    }
+    if action=="filter:web-query" || query=="" {
+        page_matches(if query=="" { "" } else { "…" },false);
+        search_web(view,query,"");
+    } else {
+        search_web(view,query,if action=="web-find-previous" { "previous" } else { "next" });
+    }
+}
+
+fn web_progress(mut Studio s, bool loading, text problem="") -> Studio {
+    if loading || problem!="" { end_page_search(s.runner.view); }
+    s.browser.failure=problem;
+    s.runner.ready=!loading && problem=="";
+    show("web-busy",loading);
+    show("web-recovery",problem!="");
+    set_value("live-title",if loading { "Loading page…" } else { "Web preview" });
+    if problem!="" {
+        set_value("web-message",problem);
+        tip("web-message",problem);
+        status(problem,true);
+        log_line(problem);
+    }
+    s
+}
+
 fn browser_action(mut Studio s, text action, text data) -> result<Studio> {
     let view=s.runner.view;
-    if !text.starts_with(view,"web:") { return ok(s); }
-    if action=="viewport" {
-        if let some(size)=preview_width(s.browser.requested)? {
-            s.browser.requested=size;
-            s.browser.pixels=0;
+    if !text.starts_with(view,"web:") {
+        if action=="web-refresh" { status("Start a web preview with F5 first."); }
+        return ok(s);
+    }
+    if action=="viewport" || text.starts_with(action,"device-") {
+        if !shows_preview(s.editor) {
+            if !list_contains(["viewport","device-fit","device-rotate"],action) { return ok(s); }
+            s.editor=set_page(s.editor,"preview");
+        }
+        return ok(device_action(s,action));
+    }
+    if text.starts_with(action,"web-find") || list_contains(["filter:web-query","web-query","web-matches"],action) {
+        if action=="web-find" && !shows_preview(s.editor) { s.editor=set_page(s.editor,"preview"); }
+        page_search(view,action,data);
+        return ok(s);
+    }
+    if action=="web-copy" {
+        let (url,_,_)=web_status(view);
+        if url!="" { copy_text(url); status("Copied the current page URL"); }
+        return ok(s);
+    }
+    if view==data {
+        if action=="web-loading" { return ok(web_progress(s,true)); }
+        if action=="web-failed" { return ok(web_progress(s,false,"Page failed to load. Check Output or retry.")); }
+        if action=="web-crash" { return ok(web_progress(s,false,"Web preview process stopped. Retry to reconnect.")); }
+        // WebKit emits FINISHED even after a failed load. Wait for a new
+        // STARTED before allowing another screenshot in that case.
+        if (action=="web-loaded" || action=="web-painted") && s.browser.failure=="" {
+            let first=!s.runner.ready;
+            s=web_progress(s,false);
+            if action=="web-painted" { set_value("live-title","Web preview   ·   Live"); }
             s.browser=sync_browser(s.browser,view);
-            status(if size==0 { "Web preview fits the pane" } else { f"Web preview   ·   Up to {size} px wide" });
+            if first && shows_preview(s.editor) && is_none(s.book.draft) { status(review_page(s.runner.address,s.browser.url)); }
         }
     }
-    if action=="web-loading" && view==data { s.runner.ready=false; }
-    if action=="web-loaded" && view==data {
-        s.runner.ready=true;
-        s.browser=sync_browser(s.browser,view);
-        status(s.browser.url);
+    if action=="web-jump" {
+        end_page_search(view);
+        if !shows_preview(s.editor) { s.editor=set_page(s.editor,"preview"); }
+        let (url,_,_)=web_status(view);
+        show("browser-bar",false);
+        show("web-path",true);
+        class("web-route","invalid",false);
+        set_value("web-route",current_route(s.runner.address,url));
+        focus("web-route");
+        return ok(s);
     }
-    if list_contains(["web-back","web-forward","reload"],action) {
-        if action=="reload" { s.runner.ready=false; }
-        navigate_web(view,action);
+    let route=action=="web-route" || action=="web-go";
+    if route || action=="web-cancel" {
+        if !visible("web-path") { return ok(s); }
+        if route {
+            match web_route(s.runner.address,value("web-route")) {
+                err(why) {
+                    class("web-route","invalid",true);
+                    status(why,true);
+                    focus("web-route");
+                    return ok(s);
+                }
+                ok(url) { navigate_web(view,"web-route",url); }
+            }
+        }
+        set_value("web-route","");
+        show("web-path",false);
+        show("browser-bar",true);
+        focus(view);
+        return ok(s);
+    }
+    if list_contains(["web-back","web-forward","web-home","reload","web-retry","web-refresh"],action) {
+        if !shows_preview(s.editor) { s.editor=set_page(s.editor,"preview"); }
+        if visible("web-path") {
+            set_value("web-route","");
+            show("web-path",false);
+            show("browser-bar",true);
+        }
+        end_page_search(view);
+        let retry=s.browser.failure!="" && (action=="reload" || action=="web-refresh");
+        // The engine owns load state. A same-document history jump may
+        // update the URL without ever sending STARTED or FINISHED.
+        navigate_web(view,if retry { "web-retry" } else { action },"");
         focus(view);
     }
     ok(s)

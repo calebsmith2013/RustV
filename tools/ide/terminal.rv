@@ -1,0 +1,454 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Terminal, Output and the app's console have independent owners. Hiding
+// the drawer leaves the PTY connected. Only an explicit attachment takes
+// a copy of selected terminal text.
+use std fs;
+use std text;
+
+fn terminal_view() {
+    column("drawer-pages","terminal",0,"shell-panel");
+    row("terminal","term-bar",2,"term-bar");
+    widget("term-bar","term-strip","strip","","",true);
+    // Keep a permanent child in the scroll viewport while tabs reorder.
+    row("term-strip","term-range",0);
+    row("term-range","term-tabs",2);
+    button("term-bar","term-list","","icon small-icon quiet keep","pan-down","Choose terminal   Ctrl+Page Up / Down");
+    button("term-bar","term-new","","icon small-icon quiet keep","list-add","New terminal   Ctrl+Shift+grave");
+    button("term-bar","term-split","","icon small-icon quiet keep","view-dual","Split terminal or focus the other pane   Ctrl+Shift+backslash");
+    button("term-bar","term-zoom","","icon small-icon quiet keep","view-fullscreen","Maximize this terminal");
+    button("term-bar","term-attach","","icon small-icon quiet keep","mail-attachment","Attach only selected text to the assistant draft   Ctrl+Shift+L");
+    button("term-bar","term-find","","icon small-icon quiet keep","edit-find","Find in terminal   Ctrl+Shift+F");
+    button("term-bar","term-actions","","icon small-icon quiet keep","open-menu","Terminal actions");
+    button("term-bar","term-close","","icon small-icon quiet keep","user-trash","Close this terminal   Ctrl+Shift+W");
+    row("terminal","term-search",3,"findbar log-find");
+    widget("term-search","term-query","search","Find in this terminal","",true);
+    label("term-search","term-found","","caption");
+    button("term-search","term-find-prev","","icon small-icon quiet","go-up","Previous   Shift+F3");
+    button("term-search","term-find-next","","icon small-icon quiet","go-down","Next   F3");
+    button("term-search","term-find-close","","icon small-icon quiet","window-close","Close find   Esc");
+    show("term-search",false);
+    row("terminal","term-banner",6,"terminal-notice");
+    label("term-banner","term-message","","muted",true);
+    button("term-banner","term-restart","Restart","compact outline","view-refresh","Start again in the original folder");
+    show("term-banner",false);
+    widget("terminal","term-pages","stack","","",true);
+    column("term-pages","term-missing",6,"inset");
+    label("term-missing","term-unavailable","Terminal needs GTK 3 VTE 0.70 or later.","panel-title",true);
+    widget("term-missing","term-install","paragraph",
+        "Install libvte-2.91-0 on Debian, then restart Studio. Output and app previews are still available.","muted",false);
+}
+
+fn terminal_controls(text room, bool present) {
+    show("term-bar",present);
+    if !present { show("term-search",false); show("term-banner",false); }
+    tip("term-new","New terminal in "+room+"   ·   Ctrl+Shift+grave");
+}
+
+fn configure_terminals(Studio s, ShellOptions options) {
+    for tab in s.shells.tabs { terminal_style(pty_id(tab.id),options.font,options.lines,options.follow); }
+}
+
+fn terminal_badge(Shells shells) {
+    let count=list_len(shells.tabs);
+    let live=shell_count(shells);
+    let mut summary=if count==0 { "Shell in project folder" } else { f"{live} running   ·   "+int_text(count-live)+" finished" };
+    let mut unread=false;
+    let mut problem=false;
+    for tab in shells.tabs {
+        if !tab.unread { continue; }
+        unread=true;
+        problem=problem || shell_problem(tab);
+        summary+="\n"+tab.title+"   ·   "+tab.detail;
+    }
+    let label=if count>1 { f"Terminal  {count}" } else { "Terminal" };
+    set_value("terminal-tab",label+if unread { "  ●" } else { "" });
+    class("terminal-tab","busy",live>0);
+    for key in ["terminal-tab","terminal-toggle"] {
+        class(key,"unread",unread);
+        class(key,"panel-error",problem);
+        tip(key,"Terminal   Ctrl+grave\n"+summary);
+    }
+}
+
+fn terminal_menu(ShellTab tab, int index, int count) {
+    let suffix=":"+int_text(tab.id);
+    let mut menu=[("term-manage:rename"+suffix,"Rename terminal…","")];
+    if count<MAX_SHELLS { push(menu,("term-manage:same"+suffix,"New in same folder","")); }
+    if count>1 {
+        push(menu,("","",""));
+        if index>0 { push(menu,("term-manage:left"+suffix,"Move left","")); }
+        if index+1<count { push(menu,("term-manage:right"+suffix,"Move right","")); }
+    }
+    push(menu,("","",""));
+    if !shell_live(tab) { push(menu,("term-manage:restart"+suffix,"Restart here","")); }
+    let close="term-manage:close"+suffix;
+    push(menu,(close,if shell_live(tab) { "Close terminal…" } else { "Close terminal" },"Middle click"));
+    context_menu("term-tab"+suffix,menu,"",close);
+}
+
+// Only the buttons move. The VTEs, focus and scrollback stay in place.
+fn rebuild_terminal_tabs(Shells shells) {
+    remove_widget("term-tabs");
+    row("term-range","term-tabs",2);
+    for tab in shells.tabs {
+        button("term-tabs",f"term-tab:{tab.id}",tab.title,"term-tab compact keep");
+    }
+}
+
+fn terminal_buttons(Shells shells) {
+    let count=list_len(shells.tabs);
+    show("term-list",count>1);
+    enable("term-new",count<MAX_SHELLS);
+    terminal_badge(shells);
+    if count==0 { return; }
+    let active=shells.tabs[shells.active];
+    let paired=is_some(shell_neighbor(shells,active));
+    show("term-zoom",paired);
+    icon("term-zoom",if shells.solo!=0 { "view-restore-symbolic" } else { "view-fullscreen-symbolic" });
+    tip("term-zoom",if shells.solo!=0 { "Show both terminals" } else { "Maximize the focused terminal" });
+    enable("term-split",paired || count<MAX_SHELLS);
+    tip("term-split",if paired { "Focus the other terminal   Ctrl+Shift+backslash" }
+        else { "Split from the same starting folder   Ctrl+Shift+backslash" });
+    for i,item in shells.tabs {
+        let key=f"term-tab:{item.id}";
+        terminal_menu(item,i,count);
+        let suffix=if item.stage=="starting" { "  …" } else if shell_live(item) { "" } else if item.unread { "  ●" } else { "  ○" };
+        set_value(key,short_name(item.title,23)+suffix);
+        control_name(pty_id(item.id),"Terminal   ·   "+item.title);
+        let location=if item.folder=="" { "Project folder" } else { item.folder };
+        let pair=if let some(other)=shell_neighbor(shells,item) { "\nPaired with "+shells.tabs[other].title } else { "" };
+        tip(key,item.title+"\n"+item.program+"   ·   "+item.detail+"\nStarted in "+location+pair);
+        let frame=shell_frame(item.id);
+        let beside=i!=shells.active && active.group==item.group;
+        show(frame,!beside || shells.solo==0);
+        class(frame,"focused",paired && i==shells.active);
+        class(frame,"paired",paired && item.group==active.group);
+        class(key,"beside",beside);
+        class(key,"chosen",i==shells.active);
+        class(key,"unread",item.unread);
+        class(key,"error",shell_problem(item));
+    }
+    let tab=shells.tabs[shells.active];
+    let id=pty_id(tab.id);
+    enable("term-attach",terminal_selected(id));
+    show("term-banner",tab.stage!="running");
+    set_value("term-message",tab.detail);
+    tip("term-message",tab.detail);
+    class("term-message","error",shell_problem(tab));
+    show("term-restart",!shell_live(tab));
+}
+
+fn terminal_search(mut Studio s, text action) -> Studio {
+    let tab=s.shells.tabs[s.shells.active];
+    let id=pty_id(tab.id);
+    if action=="term-find-close" {
+        let _=terminal_find(id,"",true,false);
+        s.shells.search="";
+        show("term-search",false);
+        focus(id);
+        return s;
+    }
+    if action=="term-find" {
+        show("term-search",true);
+        focus("term-query");
+        if s.shells.search!="" { return s; }
+    }
+    if !visible("term-search") { return s; }
+    let query=value("term-query");
+    let reset=query!=s.shells.search;
+    if !reset && action=="filter:term-query" { return s; }
+    s.shells.search=query;
+    let found=terminal_find(id,query,reset,action=="term-find-prev");
+    set_value("term-found",if found || query=="" { "" } else if text.byte_len(query)>4096 { "Too long" } else { "No matches" });
+    class("term-query","error",query!="" && !found);
+    s
+}
+
+fn select_terminal(mut Studio s, int index, bool grab=true) -> Studio {
+    if index>=list_len(s.shells.tabs) { return s; }
+    s=stop_log_find(s,false);
+    s.editor=open_drawer(s.editor,"terminal");
+    s.shells=active_terminal(s.shells,index);
+    let tab=s.shells.tabs[index];
+    let id=pty_id(tab.id);
+    set_value("term-pages",shell_group(tab.group));
+    terminal_controls(start_location(fs.display(s.editor.project.root)),true);
+    terminal_buttons(s.shells);
+    reveal_item("term-strip",f"term-tab:{tab.id}");
+    if visible("term-search") { s=terminal_search(s,"filter:term-query"); }
+    if grab { focus(id); }
+    s
+}
+
+fn shell_created(mut Studio s, text program, text folder="", bool split=false) -> result<Studio> {
+    if !terminal_available() {
+        s=stop_log_find(s,false);
+        s.editor=open_drawer(s.editor,"terminal");
+        terminal_controls("",false);
+        set_value("term-pages","term-missing");
+        return ok(s);
+    }
+    let directory=shell_directory(s.editor.project,folder)?;
+    s.shells=insert_shell(s.shells,program,folder,split)?;
+    let tab=s.shells.tabs[s.shells.active];
+    button("term-tabs",f"term-tab:{tab.id}",tab.title,"term-tab compact keep");
+    if !split { widget("term-pages",shell_group(tab.group),"horizontal","","shell-split",true); }
+    ok(launch_terminal(s,directory,split))
+}
+
+fn launch_terminal(mut Studio s, path directory, bool split) -> Studio {
+    let tab=s.shells.tabs[s.shells.active];
+    let id=pty_id(tab.id);
+    let group=shell_group(tab.group);
+    column(group,shell_frame(tab.id),0,"shell-frame",true);
+    widget(shell_frame(tab.id),id,"pty","","studio-pty",true);
+    if split {
+        let stacked=width("terminal")<590 && height("terminal")>=290;
+        s.shells=split_direction(s.shells,tab.group,stacked);
+        vertical(group,stacked);
+        set_value(group,"-1");
+    }
+    context_menu(id,[("term-copy","Copy selection","Ctrl+Shift+C"),("term-paste","Paste","Ctrl+Shift+V"),
+        ("term-all","Select all",""),("term-attach","Attach selection","Ctrl+Shift+L"),
+        ("term-chats","Attach selection to chats…",""),("term-location","Open selected location","Ctrl+Shift+Enter"),
+        ("term-find","Find","Ctrl+Shift+F"),("","",""),("term-split","Split or focus other pane","Ctrl+Shift+backslash"),
+        ("term-rename","Rename terminal",""),
+        ("term-clear","Clear scrollback",""),("term-close","Close terminal","Ctrl+Shift+W")],"","");
+    let options=shell_options(s.view.saved);
+    terminal_style(id,options.font,options.lines,options.follow);
+    s=select_terminal(s,s.shells.active);
+    if let err(why)=terminal_spawn(id,tab.program,directory,s.driver,s.editor.project.root) {
+        s.shells=update_shell(s.shells,id,"failed",why);
+        terminal_buttons(s.shells);
+    }
+    s
+}
+
+fn shell_signal(mut Studio s, text action, text data) -> Studio {
+    if action=="term-focus" {
+        // A delayed focus notification for a hidden group, or a focus
+        // event generated by a tab change, must never switch it back.
+        if s.editor.drawer!="terminal" || list_len(s.shells.tabs)==0 { return s; }
+        let active=s.shells.tabs[s.shells.active];
+        if pty_id(active.id)==data && active.unread {
+            s.shells=active_terminal(s.shells,s.shells.active);
+            terminal_buttons(s.shells);
+        }
+        if let some(index)=shell_neighbor(s.shells,active) {
+            if pty_id(s.shells.tabs[index].id)==data && s.shells.solo==0 {
+                return select_terminal(s,index,false);
+            }
+        }
+        return s;
+    }
+    if action=="term-selection" {
+        if list_len(s.shells.tabs)>0 && pty_id(s.shells.tabs[s.shells.active].id)==data {
+            enable("term-attach",terminal_selected(data));
+        }
+        return s;
+    }
+    for (prefix,stage) in [("term-ready:","running"),("term-exit:","done"),("term-failed:","failed")] {
+        if let some(id)=text.strip_prefix(action,prefix) {
+            if !visible(id) { return s; }
+            let detail=if stage=="running" { "Process "+data } else { data };
+            let seen=s.editor.drawer=="terminal" && list_len(s.shells.tabs)>0 && pty_id(s.shells.tabs[s.shells.active].id)==id;
+            s.shells=update_shell(s.shells,id,stage,detail,seen);
+            terminal_buttons(s.shells);
+            if s.shells.paste!=0 { paste_state(s); }
+            break;
+        }
+    }
+    s
+}
+
+fn retire_terminal(ShellTab tab, bool last) {
+    if last { remove_widget(shell_group(tab.group)); }
+    else { remove_widget(shell_frame(tab.id)); }
+    remove_widget(f"term-tab:{tab.id}");
+}
+
+fn finish_terminals(Shells shells) -> Shells {
+    for tab in shells.tabs { retire_terminal(tab,true); }
+    show("term-search",false);
+    set_value("term-query","");
+    let cleared=no_shells(shells.next);
+    terminal_badge(cleared);
+    cleared
+}
+
+fn hide_terminal(mut Studio s) -> Studio {
+    s.editor=open_drawer(s.editor,"");
+    if shows_code(s.editor) && s.editor.file!="" { focus("doc:"+s.editor.file); }
+    s
+}
+
+fn shell_actions(ShellTab tab, bool paired, bool solo) -> list<(text,text,text)> {
+    let mut actions=[("term-rename","Rename terminal",tab.title),("term-find","Find in terminal","Ctrl+Shift+F"),
+        ("term-all","Select all","Entire scrollback"),("term-clear","Clear terminal","Reset screen and scrollback")];
+    if terminal_selected(pty_id(tab.id)) {
+        push(actions,("term-copy","Copy selection","Ctrl+Shift+C"));
+        push(actions,("term-location","Open selected location","Ctrl+Shift+Enter"));
+        push(actions,("term-chats","Attach selection to chats…","Review selected text first"));
+    }
+    if paired {
+        push(actions,("term-flip",if tab.stacked { "Place side by side" } else { "Stack vertically" },"Change split direction"));
+        push(actions,("term-zoom",if solo { "Show both terminals" } else { "Maximize this terminal" },"Keep both sessions connected"));
+    }
+    push(actions,("term-split",if paired { "Focus the other pane" } else { "Split this terminal" },"Ctrl+Shift+backslash"));
+    push(actions,("term-same","New in same folder",if tab.folder=="" { "Project folder" } else { tab.folder }));
+    if shell_live(tab) { push(actions,("term-paste","Paste clipboard","Ctrl+Shift+V")); }
+    else { push(actions,("term-restart","Restart in original folder","Replace this terminal")); }
+    push(actions,("term-settings","Terminal settings","Shell, size and scrollback"));
+    actions
+}
+
+fn terminal_jump(Studio s, text id, text token) -> result<Studio> {
+    if reviewing(s) || is_some(s.book.draft) || s.editor.drawer!="terminal" || list_len(s.shells.tabs)==0 { return ok(s); }
+    let tab=s.shells.tabs[s.shells.active];
+    if pty_id(tab.id)!=id { return ok(s); }
+    let points=terminal_locations(s.editor.project,tab.folder,token);
+    if list_len(points)==0 { return err("Select a project path such as main.rv:12:3, then press Ctrl+Shift+Enter."); }
+    if list_len(points)==1 { return jump_to_source(s,points[0]); }
+    let choices=[(point_title(points[0]),"Terminal starting folder"),(point_title(points[1]),"Project root")];
+    let some(index)=pick("Which file?",choices) else { return ok(s); };
+    jump_to_source(s,points[index])
+}
+
+fn restart_terminal(mut Studio s, int index, text program) -> result<Studio> {
+    let tab=s.shells.tabs[index];
+    if shell_live(tab) { return ok(s); }
+    let directory=shell_directory(s.editor.project,tab.folder)?;
+    if fs.entry_exists(path(program))!=ok(true) {
+        return err("Cannot find "+program+". Choose an installed shell in Settings.");
+    }
+    s.shells=restart_shell(s.shells,index,program);
+    remove_widget(shell_frame(tab.id));
+    rebuild_terminal_tabs(s.shells);
+    ok(launch_terminal(s,directory,false))
+}
+
+fn manage_terminal(mut Studio s, int index, text action) -> result<Studio> {
+    let tab=s.shells.tabs[index];
+    if action=="rename" {
+        if let some(label)=prompt("Rename terminal","Tab name","Rename",some(tab.title)) {
+            s.shells=update_shell(s.shells,pty_id(tab.id),"title",text.take_chars(text.trim(label),48));
+            terminal_buttons(s.shells);
+        }
+    } else if action=="left" || action=="right" {
+        s.shells=move_shell(s.shells,index,action=="right");
+        rebuild_terminal_tabs(s.shells);
+        terminal_buttons(s.shells);
+        reveal_item("term-strip",f"term-tab:{tab.id}");
+    } else if action=="same" {
+        return shell_created(s,terminal_profile(shell_options(s.view.saved).profile),tab.folder);
+    } else if action=="restart" {
+        return restart_terminal(s,index,terminal_profile(shell_options(s.view.saved).profile));
+    } else if action=="close" {
+        if shell_live(tab) && is_none(prompt("Close "+tab.title+"?",
+            "This disconnects the shell and may end programs in this terminal. Hide the panel to keep them running.",
+            "Close terminal",none())) { return ok(s); }
+        let selected=index==s.shells.active;
+        retire_terminal(tab,is_none(shell_neighbor(s.shells,tab)));
+        s.shells=drop_shell(s.shells,index);
+        if list_len(s.shells.tabs)==0 {
+            s.shells=finish_terminals(s.shells);
+            return ok(hide_terminal(s));
+        }
+        if selected { return ok(select_terminal(s,s.shells.active)); }
+        terminal_buttons(s.shells);
+    }
+    ok(s)
+}
+
+fn terminal_command(mut Studio s, mut text action) -> result<Studio> {
+    if s.editor.project.target=="" || reviewing(s) || is_some(s.book.draft) { return ok(s); }
+    if action=="term-settings" { return ok(open_settings(s,"terminal")); }
+    if action=="term-current" || text.starts_with(action,"term-here:") {
+        let folder=option_unwrap_or(text.strip_prefix(action,"term-here:"),parent_folder(s.editor.file));
+        return shell_created(s,terminal_profile(shell_options(s.view.saved).profile),folder);
+    }
+    let count=list_len(s.shells.tabs);
+    let drawer=s.editor.drawer=="terminal";
+    if drawer && (action=="terminal-toggle" || action=="hide-drawer") { return ok(hide_terminal(s)); }
+    if action=="terminal-tab" || action=="terminal-toggle" || action=="term-new" {
+        if count==0 || action=="term-new" {
+            return shell_created(s,terminal_profile(shell_options(s.view.saved).profile));
+        }
+        return ok(select_terminal(s,s.shells.active));
+    }
+    if action=="term-split" && !drawer {
+        if count==0 { return shell_created(s,terminal_profile(shell_options(s.view.saved).profile)); }
+        s=select_terminal(s,s.shells.active);
+    }
+    if let some(raw)=text.strip_prefix(action,"term-tab:") {
+        for i,item in s.shells.tabs {
+            if raw==int_text(item.id) { return ok(select_terminal(s,i)); }
+        }
+        return ok(s);
+    }
+    if s.editor.drawer!="terminal" || count==0 { return ok(s); }
+    let tab=s.shells.tabs[s.shells.active];
+    let id=pty_id(tab.id);
+    if let some(menu)=text.strip_prefix(action,"term-manage:") {
+        let parts=text_split(menu,":");
+        if list_len(parts)==2 {
+            for i,item in s.shells.tabs {
+                if int_text(item.id)==parts[1] { return manage_terminal(s,i,parts[0]); }
+            }
+        }
+        return ok(s);
+    }
+    if list_contains(["term-rename","term-same","term-restart","term-close"],action) {
+        return manage_terminal(s,s.shells.active,text.drop_chars(action,5));
+    }
+    if action=="term-list" || action=="term-actions" { return ok(open_palette(s,action)); }
+    if action=="term-next" || action=="term-previous" {
+        let next=if action=="term-next" { s.shells.active+1 } else { s.shells.active+count-1 };
+        return ok(select_terminal(s,next%count));
+    }
+    let neighbor=shell_neighbor(s.shells,tab);
+    if action=="term-split" {
+        if let some(index)=neighbor { return ok(select_terminal(s,index)); }
+        return shell_created(s,terminal_profile(shell_options(s.view.saved).profile),tab.folder,true);
+    }
+    if action=="term-zoom" && is_some(neighbor) {
+        s.shells.solo=if s.shells.solo==0 { tab.id } else { 0 };
+        return ok(select_terminal(s,s.shells.active));
+    }
+    if action=="term-flip" && is_some(neighbor) {
+        let group=shell_group(tab.group);
+        s.shells=split_direction(s.shells,tab.group,!tab.stacked);
+        vertical(group,!tab.stacked);
+        set_value(group,"-1");
+        return ok(select_terminal(s,s.shells.active));
+    }
+    if action=="term-location" { return terminal_jump(s,id,terminal_selection(id)); }
+    if action=="term-chats" {
+        let item=shell_reference([],tab.id,terminal_selection(id))?;
+        return ok(choose_targets(s,[item],tab.id));
+    }
+    if action=="term-attach" {
+        let reference=shell_reference(s.chat.refs,tab.id,terminal_selection(id))?;
+        s.chat=add_reference(s.chat,reference)?;
+        s.editor=open_side(s.editor,"assistant");
+        render_references(s);
+        focus("request");
+        status("Attached terminal selection   ·   Check for private text before sending");
+        return ok(s);
+    }
+    if let some(target)=text.strip_prefix(action,"term-primary:") {
+        if target!=id { return ok(s); }
+        action="term-primary";
+    }
+    if (action=="term-paste" || action=="term-primary") && tab.stage=="running" {
+        focus(id);
+        terminal_clipboard(id,action=="term-primary");
+        return ok(s);
+    }
+    if list_contains(["term-copy","term-clear","term-all"],action) { terminal_action(id,text.drop_chars(action,5)); }
+    if text.starts_with(action,"term-find") || action=="term-query" || action=="filter:term-query" {
+        return ok(terminal_search(s,action));
+    }
+    focus(id);
+    ok(s)
+}

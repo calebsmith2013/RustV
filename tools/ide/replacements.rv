@@ -18,12 +18,17 @@ fn rewrite_source(RewriteInput input, text name) -> result<(Document,text)> {
     err(name+" changed on disk. Review it in the editor first.")
 }
 
-fn prepare_replacements(RewriteInput input) -> result<RewriteBatch> {
-    let next=input.replacement;
+fn validate_replacement(text next) -> result<unit> {
     if text_contains(next,"\0") || text_contains(next,"\n") || text_contains(next,"\r") {
         return err("Enter a single line of replacement text.");
     }
     if text.byte_len(next)>SOURCE_LIMIT { return err("Replacement exceeds the source size limit."); }
+    ok(())
+}
+
+fn prepare_replacements(RewriteInput input) -> result<RewriteBatch> {
+    let next=input.replacement;
+    validate_replacement(next)?;
     let hits=input.result.hits;
     let mut files=list<RewriteFile>();
     let mut at=0;
@@ -177,4 +182,16 @@ fn replacement_diff(RewriteFile item, text replacement, list<int> picks, int ind
         position+=text.char_count(changed)+1;
     }
     ReplacementDiff(body,start,end,false)
+}
+
+struct TabRewrite(Document file, text source, list<FindSpan> spans, text replacement);
+
+fn prepare_tab_replacements(TabRewrite input) -> result<RewriteBatch> {
+    let next=input.replacement;
+    validate_replacement(next)?;
+    let found=editor_hits(input.file.name,input.source,input.spans)?;
+    let hits=[for hit in found.hits if hit.matched!=next { hit }];
+    let count=list_len(hits);
+    if count==0 { return ok(RewriteBatch([],0,list_len(found.hits))); }
+    ok(RewriteBatch([RewriteFile(input.file,input.source,hits,0,[])],count,list_len(found.hits)-count))
 }

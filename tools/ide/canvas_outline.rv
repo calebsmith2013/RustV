@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Browse in place of Properties. The inspector stays mounted and the
+// canvas selection stays authoritative until the user accepts a row.
+use std text;
+
+struct CanvasOutline(text mode, text group, text query, text origin, list<CanvasItem> rows,
+    list<int> hits, int at, int paper, int fields);
+
+fn outline_view(text mode) {
+    column("canvas-body","canvas-index",0,"canvas-properties canvas-index");
+    row("canvas-index","canvas-index-bar",6,"canvas-index-bar");
+    let title=if mode=="first" { "Choose first field" } else if mode=="second" { "Choose second field" }
+        else if mode=="add" { "Add control" } else { "Form outline" };
+    label("canvas-index-bar","canvas-index-title",title,"panel-title",true);
+    button("canvas-index-bar","canvas-index-close","","quiet icon small-icon","window-close","Return to properties   Esc");
+    row("canvas-index","canvas-index-filter",4,"canvas-index-filter");
+    let hint=if mode=="add" { "Find a control" } else if mode=="browse" { "Field, page or rule" } else { "Name, label or type" };
+    widget("canvas-index-filter","canvas-query","search",hint,"",true);
+    tip("canvas-query","Filter the form outline\n↑ and ↓ to preview   ·   Enter to choose   ·   Esc to return");
+    if mode=="browse" {
+        row("canvas-index","canvas-index-tabs",0,"canvas-index-tabs");
+        for group in ["All","Fields","Pages","Rules"] {
+            button("canvas-index-tabs","canvas-group:"+group,group,"section compact keep","","",true);
+        }
+    }
+    widget("canvas-index","canvas-index-scroll","scroll","","",true);
+    column("canvas-index-scroll","canvas-index-body",1);
+    widget("canvas-index-body","canvas-no-match","paragraph","","muted inset",false);
+    row("canvas-index","canvas-index-foot",4,"prop-footer");
+    label("canvas-index-foot","canvas-index-count","","caption",true);
+    button("canvas-index-foot","canvas-index-prior","","quiet icon small-icon keep","go-up","Previous results   Page Up");
+    button("canvas-index-foot","canvas-index-next","","quiet icon small-icon keep","go-down","Next results   Page Down");
+    button("canvas-index-foot","canvas-index-go",if mode=="add" { "Insert" } else if mode=="browse" { "Go" } else { "Select" },
+        "primary compact","","Choose selected result   Enter");
+}
+
+fn outline_rows(CanvasOutline nav, bool redraw) {
+    let n=list_len(nav.hits);
+    let start=nav.at/OUTLINE_PAGE*OUTLINE_PAGE;
+    let page=n>OUTLINE_PAGE;
+    if redraw {
+        remove_widget("canvas-index-rows");
+        column("canvas-index-body","canvas-index-rows",2,"canvas-index-rows");
+        show("canvas-no-match",n==0);
+        set_value("canvas-no-match",if nav.group=="Rules" && nav.query=="" {
+            "No rules yet. Open Rules in Properties to connect two fields."
+        } else { "No matches. Try a label, field key or control type." });
+        show("canvas-index-prior",page);
+        show("canvas-index-next",page);
+        enable("canvas-index-prior",start!=0);
+        enable("canvas-index-next",start+OUTLINE_PAGE<n);
+        enable("canvas-index-go",n>0);
+        for group in ["All","Fields","Pages","Rules"] { class("canvas-group:"+group,"active",nav.group==group); }
+    }
+    let count=if n==0 { "No results" } else { f"{nav.at+1} of {n}" };
+    set_value("canvas-index-count",count);
+    for position in start..n {
+        if position>=start+OUTLINE_PAGE { break; }
+        let index=nav.hits[position];
+        let id=f"canvas-hit:{index}";
+        if redraw {
+            let item=nav.rows[index];
+            action_row("canvas-index-rows",id,"item canvas-hit",item.title+"\n"+item.detail,false,8);
+            let parent=id+"#line";
+            glyph(parent,id+"#icon",item.icon,"muted");
+            column(parent,id+"#info",2,"",true);
+            label(id+"#info",id+"#title",item.title,"small",true);
+            label(id+"#info",id+"#detail",item.detail,"caption",true);
+            if nav.query!="" {
+                let first=text.ascii_lower(text_split(nav.query," ")[0]);
+                highlight_match(id+"#title",item.title,first);
+                highlight_match(id+"#detail",item.detail,first);
+            }
+            class(id,"page",item.group=="Pages");
+            control_name(id,item.title+"   ·   "+item.detail);
+        }
+        class(id,"chosen",position==nav.at);
+        if position==nav.at { reveal_item("canvas-index-scroll",id); }
+    }
+}
+
+// At most one page of fields is mounted, even for a form with thousands
+// of controls. Switching the visible page does not write layout.form.
+fn outline_preview(FormCanvas c, mut CanvasOutline nav) -> CanvasOutline {
+    if nav.mode=="add" { return nav; }
+    let target=if list_len(nav.hits)>0 { some(nav.rows[nav.hits[nav.at]]) } else { none() };
+    let field=if let some(item)=target { item.field } else { c.layout.field };
+    let (start,end)=canvas_range(field,nav.fields,if is_some(target) { nav.paper } else { c.start });
+    if start!=nav.paper {
+        let mut view=c.layout;
+        view.field=field;
+        canvas_paper(view,start);
+        nav.paper=start;
+        if start==c.start { canvas_select(c,false); canvas_preview(c,canvas_dirty(c)); }
+    }
+    let heading=if let some(item)=target { item.group=="Form" } else { false };
+    class("canvas-title","candidate",heading);
+    for i in start..end {
+        let active=if let some(item)=target { !heading && (i==field || i==item.peer) } else { false };
+        class(f"canvas-row:{i}","candidate",active);
+    }
+    if is_some(target) {
+        reveal_item("canvas-board",if heading { "canvas-title" } else { f"canvas-row:{field}" });
+    }
+    nav
+}
+
+fn draw_outline(mut FormCanvas c, CanvasOutline nav, bool redraw) -> FormCanvas {
+    outline_rows(nav,redraw);
+    c.outline=some(box(outline_preview(c,nav)));
+    c
+}
+
+fn close_outline(mut FormCanvas c, bool restore) -> FormCanvas {
+    let some(slot)=c.outline else { return c; };
+    let nav=unbox(slot);
+    c.outline=none();
+    remove_widget("canvas-index");
+    class("canvas-find","active",false);
+    if nav.paper!=c.start { canvas_paper(c.layout,c.start); }
+    else {
+        let (_,end)=canvas_range(c.layout.field,nav.fields,c.start);
+        for i in c.start..end { class(f"canvas-row:{i}","candidate",false); }
+        class("canvas-title","candidate",false);
+    }
+    canvas_fit(width("stage-panes"),c.inspecting);
+    canvas_select(c,restore);
+    canvas_preview(c,canvas_dirty(c));
+    if restore {
+        let fallback=if c.inspecting { canvas_target(c) } else if c.layout.sheet=="field" { f"canvas-row:{c.layout.field}" } else { "canvas-title" };
+        let _=focus_area("design",[nav.origin,fallback]);
+    }
+    c
+}
+
+fn open_outline(mut FormCanvas c, text mode, text group) -> FormCanvas {
+    if is_some(c.outline) { c=close_outline(c,false); }
+    let view=c.layout;
+    let items=canvas_items(view.plan);
+    let rows=outline_targets(view.plan,mode=="add");
+    let hits=outline_matches(rows,group,"");
+    let mut initial=if view.sheet=="rules" { f"canvas-rule:{view.rule}" }
+        else if view.sheet=="field" { f"canvas-row:{view.field}" } else { "canvas-title" };
+    if mode=="first" || mode=="second" {
+        let name=value("prop:"+mode);
+        for i,field in items { if field.name==name { initial=f"canvas-row:{i}"; break; } }
+    }
+    let mut at=0;
+    for i,index in hits {
+        if rows[index].group!="Pages" && rows[index].target==initial { at=i; break; }
+    }
+    let nav=CanvasOutline(mode,group,"",focused(),rows,hits,at,c.start,list_len(items));
+    outline_view(mode);
+    class("canvas-find","active",mode=="browse");
+    canvas_fit(width("stage-panes"),c.inspecting);
+    c=draw_outline(c,nav,true);
+    focus("canvas-query");
+    c
+}
+
+fn outline_command(text action) -> bool {
+    list_contains(["canvas-find","canvas-pick-rule","canvas-pick-first","canvas-pick-second","canvas-more","canvas-empty",
+        "canvas-query","filter:canvas-query"],action) || text.starts_with(action,"canvas-index-") ||
+        text.starts_with(action,"canvas-hit:") || text.starts_with(action,"canvas-group:")
+}
+
+// An accepted target goes through the same validation and undo path as
+// clicking the form. Choosing either side of a rule edits only its draft.
+fn outline_action(mut FormCanvas c, text action) -> (FormCanvas,text) {
+    let index=text.starts_with(action,"canvas-index-") || text.starts_with(action,"canvas-group:") ||
+        text.starts_with(action,"canvas-hit:") || action=="canvas-query" || action=="filter:canvas-query";
+    // The editor also sends a change signal. Recheck on opening and
+    // acceptance, without reading a large layout back on every key.
+    let preview=action=="filter:canvas-query" || text.starts_with(action,"canvas-group:") ||
+        text.starts_with(action,"canvas-index-") && action!="canvas-index-go";
+    if !preview && c.raw!=value(FORM_TAB) {
+        c=close_outline(c,false);
+        if outline_command(action) { return (c,"canvas-refresh"); }
+        return (c,action);
+    }
+    if action=="canvas-find" || action=="canvas-pick-rule" {
+        if let some(opened)=c.outline {
+            if action=="canvas-find" && unbox(opened).mode=="browse" {
+                focus("canvas-query");
+                return (c,"");
+            }
+        }
+        return (open_outline(c,"browse",if action=="canvas-find" { "All" } else { "Rules" }),"");
+    }
+    if action=="canvas-more" || action=="canvas-empty" { return (open_outline(c,"add","Add"),""); }
+    if action=="canvas-pick-first" || action=="canvas-pick-second" {
+        if c.layout.sheet!="rules" || !visible("prop:first") { return (c,""); }
+        return (open_outline(c,if action=="canvas-pick-first" { "first" } else { "second" },"Fields"),"");
+    }
+    let some(slot)=c.outline else { return (c,if index { "" } else { action }); };
+    let mut nav=unbox(slot);
+    if action=="canvas-index-close" { return (close_outline(c,true),""); }
+    if !index {
+        let mut command=action;
+        if action=="canvas-earlier" && nav.paper>0 { command=f"canvas-row:{nav.paper-1}"; }
+        if action=="canvas-later" { command=f"canvas-row:{nav.paper+CANVAS_FIELDS}"; }
+        return (close_outline(c,false),command);
+    }
+    let query=text.trim(value("canvas-query"));
+    let group=option_unwrap_or(text.strip_prefix(action,"canvas-group:"),nav.group);
+    if query!=nav.query || group!=nav.group {
+        nav.query=query;
+        nav.group=group;
+        nav.hits=outline_matches(nav.rows,group,query);
+        nav.at=0;
+        c=draw_outline(c,nav,true);
+        if let some(mapped)=c.outline { nav=unbox(mapped); }
+    }
+    if action=="filter:canvas-query" || text.starts_with(action,"canvas-group:") {
+        if action!="filter:canvas-query" { focus("canvas-query"); }
+        return (c,"");
+    }
+    let count=list_len(nav.hits);
+    if count==0 { return (c,""); }
+    if list_contains(["canvas-index-up","canvas-index-down","canvas-index-prior","canvas-index-next"],action) {
+        let before=nav.at;
+        nav.at=outline_cursor(before,count,action);
+        if before!=nav.at { c=draw_outline(c,nav,before/OUTLINE_PAGE!=nav.at/OUTLINE_PAGE); }
+        return (c,"");
+    }
+    let mut selected=nav.hits[nav.at];
+    if let some(key)=text.strip_prefix(action,"canvas-hit:") {
+        let ok(i)=parse_int(key) else { return (c,""); };
+        if !list_contains(nav.hits,i) { return (c,""); }
+        selected=i;
+    } else if action!="canvas-query" && action!="canvas-index-go" { return (c,""); }
+    let item=nav.rows[selected];
+    c=close_outline(c,false);
+    if nav.mode=="first" || nav.mode=="second" {
+        let name=canvas_items(c.layout.plan)[item.field].name;
+        c=clear_property_issue(c);
+        set_value("prop:"+nav.mode,name);
+        canvas_prop_state(c);
+        focus("canvas-pick-"+nav.mode);
+        return (c,"");
+    }
+    (c,item.target)
+}

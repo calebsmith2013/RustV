@@ -1,0 +1,254 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep choices in the Studio event loop. Nothing on disk changes while
+// browsing types, typing a destination or previewing an unsaved copy.
+use std text;
+
+struct Creation(SourceKind kind, text folder, text origin, text original, text snapshot, text shown, text mode);
+
+fn creation_controls(Studio s, Creation state) {
+    let duplicate=state.original!="";
+    let title=if duplicate { "Save a copy" } else { "New file" };
+    let tight=s.editor.layout.height<690;
+    sheet("create-sheet",title,816,538,"create-close");
+    column("create-sheet","create-panel",0,if tight { "studio compact-request" } else { "studio" });
+    row("create-panel","create-header",9,"request-header");
+    glyph("create-header","create-image",if duplicate { "edit-copy" } else { "document-new" },"accent");
+    label("create-header","create-title",title,"title");
+    let subtitle=if duplicate { state.original+"   ·   Current editor contents" } else { s.editor.project.title };
+    label("create-header","create-location",subtitle,"caption",true);
+    tip("create-location",subtitle);
+    row("create-panel","create-inner",16,"request-content",true);
+    if !duplicate {
+        widget("create-inner","create-scroll","scroll","","",false);
+        size("create-scroll",188i32,-1i32);
+        column("create-scroll","create-types",3,"create-types");
+        label("create-types","create-caption","START WITH","eyebrow");
+        for i,kind in source_kinds() {
+            let id="create-type:"+kind.key;
+            let help=kind.description+f"   Ctrl+{i+1}";
+            action_row("create-types",id,"create-option",help,false,6);
+            glyph(id+"#line",id+"#image",kind.glyph,"muted");
+            label(id+"#line",id+"#title",kind.title,"",true);
+            label(id+"#line",id+"#key",int_text(i+1),"caption");
+            sheet_keys("create-sheet",[("<Control>"+int_text(i+1),id)]);
+        }
+    }
+    column("create-inner","create-edit",if tight { 4 } else { 7 },"create-edit",true);
+    row("create-edit","create-line",4);
+    label("create-line","create-name-title","FILE NAME","eyebrow",true);
+    button("create-line","create-suggest","Use example","compact quiet","","Use the suggested file name");
+    widget("create-edit","create-name","search","File name with extension","path",false);
+    row("create-edit","create-folders",4);
+    label("create-folders","create-folder-title","FOLDER","eyebrow",true);
+    button("create-folders","create-root","Project root","compact quiet","","Clear the folder field");
+    button("create-folders","create-active","Current file","compact quiet","","Use the folder containing the current file");
+    button("create-folders","create-here","Explorer","compact quiet","","Use the original Explorer folder");
+    show("create-here",state.folder!="" && !duplicate);
+    let active=parent_folder(s.editor.file);
+    show("create-active",active!="" && (active!=state.folder || duplicate));
+    widget("create-edit","create-folder","search","Project root","path",false);
+    tip("create-folder","Enter a relative folder such as src/pages. Create also makes missing folders.");
+    row("create-edit","create-preview-top",4);
+    label("create-preview-top","create-preview-title","PREVIEW","eyebrow",true);
+    label("create-preview-top","create-bytes","","caption");
+    code_output("create-edit","create-preview","terminal");
+    widget("create-edit","create-note","paragraph","","small muted",false);
+    column("create-panel","create-bottom",4,"request-actions");
+    row("create-bottom","create-destination",7);
+    glyph("create-destination","create-folder-icon","folder-open","muted");
+    label("create-destination","create-path","","file-name",true);
+    row("create-bottom","create-actions",6);
+    label("create-actions","create-help","","caption",true);
+    button("create-actions","create-existing","Open existing","compact outline","","Open the existing file without changing it");
+    button("create-actions","create-close","Cancel","quiet","","Cancel   Esc");
+    button("create-actions","create-apply",if duplicate { "Save copy" } else { "Create" },"primary","","Create and open   Ctrl+Enter");
+    sheet_keys("create-sheet",[("<Control>Return","create-apply")]);
+    restore_value("create-folder",state.folder);
+    restore_value("create-name",state.kind.example);
+}
+
+fn creation_message(text message, bool problem) {
+    set_value("create-help",message);
+    tip("create-help",message);
+    class("create-help","error",problem);
+}
+
+fn creation_draft(Workspace w, Creation state) -> result<SourceDraft> {
+    let draft=source_draft(w.project,state.kind,value("create-folder"),value("create-name"),state.snapshot)?;
+    if is_some(document_index(w,draft.name)) { return err("A tab with this name is already open."); }
+    ok(draft)
+}
+
+fn show_creation(mut Studio s, mut Creation state) -> Studio {
+    let folder=value("create-folder");
+    let name=value("create-name");
+    let dest=source_in(folder,name);
+    let duplicate=state.original!="";
+    if !duplicate {
+        for kind in source_kinds() { class("create-type:"+kind.key,"active",kind.key==state.kind.key); }
+        reveal_item("create-scroll","create-type:"+state.kind.key);
+    }
+    set_value("create-path",s.editor.project.title+" / "+short_name(dest,66));
+    tip("create-path",dest);
+    show("create-suggest",state.kind.example!=name);
+    set_value("create-suggest",if duplicate { "Use copy name" } else { "Use "+state.kind.example });
+    enable("create-root",folder!="");
+    let draft=creation_draft(s.editor,state);
+    let valid=!is_err(draft);
+    let design=state.kind.key=="form" && dest==FORM_FILE;
+    set_value("create-apply",if duplicate { "Save copy" } else if design { "Create & design" } else { "Create" });
+    enable("create-apply",valid);
+    show("create-existing",!valid && (list_contains(s.editor.project.files,dest) || is_some(document_index(s.editor,dest))));
+    class("create-name","invalid",!valid);
+    let mut body="";
+    let mut hint=state.kind.description;
+    let mode=language(name);
+    match draft {
+        ok(ready) {
+            body=ready.body;
+            hint=ready.hint;
+            let message=if design { "Enter to open the form designer" } else if parent_folder(dest)!="" { "Missing folders will be created" }
+                else if duplicate { "Enter to save a copy" } else { "Enter to create and open" };
+            creation_message(message,false);
+        }
+        err(why) {
+            creation_message("Check the destination",true);
+            hint=why;
+        }
+    }
+    set_value("create-note",hint);
+    class("create-note","error",!valid);
+    let bytes=text.byte_len(body);
+    let count=if !valid { "" } else if bytes==0 { "Empty file" } else { f"{bytes} bytes" };
+    set_value("create-bytes",count);
+    if state.shown!=body || state.mode!=mode {
+        state.shown=body;
+        state.mode=mode;
+        code_preview("create-preview",mode,body,body!="");
+    }
+    s.creating=some(box(state));
+    s
+}
+
+fn open_creation(mut Studio s, text action) -> Studio {
+    let w=s.editor;
+    if reviewing(s) || w.project.target=="" || is_some(s.book.draft) { return s; }
+    let scope=if show_explorer(w) && w.layout.tool=="browse" { w.nav.tree.folder } else { "" };
+    let mut folder=option_unwrap_or(text.strip_prefix(action,"add-here:"),scope);
+    let mut kind=source_kinds()[0];
+    let mut snapshot="";
+    let mut original="";
+    if action=="save-copy" {
+        if !shows_code(w) && w.page!="design" { status("Open a file in Code to save a copy."); return s; }
+        let some(index)=document_index(w,w.file) else { return s; };
+        original=w.file;
+        folder=parent_folder(original);
+        snapshot=written_text(w.docs[index],value("doc:"+original));
+        kind=SourceKind("copy","Save a copy","edit-copy",basename(copy_name(original)),
+            "The original file and its unsaved edits stay open.");
+    }
+    let state=Creation(kind,folder,focused(),original,snapshot,"","");
+    creation_controls(s,state);
+    s=show_creation(s,state);
+    focus("create-name");
+    present_sheet("create-sheet");
+    s
+}
+
+fn close_creation(mut Studio s) -> Studio {
+    let some(panel)=s.creating else { return s; };
+    remove_widget("create-sheet");
+    s.creating=none();
+    let id=unbox(panel).origin;
+    if id!="" && visible(id) { focus(id); }
+    else if shows_code(s.editor) && s.editor.file!="" { focus("doc:"+s.editor.file); }
+    s
+}
+
+fn create_source(Workspace w, Creation state) -> result<text> {
+    let draft=creation_draft(w,state)?;
+    if state.original!="" {
+        let i=option_ok_or(document_index(w,state.original),"The original tab has closed.")?;
+        if written_text(w.docs[i],value("doc:"+state.original))!=state.snapshot {
+            return err("The original tab changed. Reopen Save a copy.");
+        }
+    }
+    add_file(w.project.root,draft.name,draft.body)?;
+    ok(draft.name)
+}
+
+fn finish_creation(mut Studio s, Creation state, bool existing) -> Studio {
+    let mut name=source_in(value("create-folder"),value("create-name"));
+    if !existing {
+        match create_source(s.editor,state) {
+            err(why) {
+                s=show_creation(s,state);
+                creation_message(why,true);
+                set_value("create-note",why);
+                class("create-note","error",true);
+                return s;
+            }
+            ok(created) { name=created; }
+        }
+        // Publish just this name. Do not reload unrelated tabs from disk
+        // or lose their independent file-change notices.
+        let mut files=s.editor.project.files;
+        push(files,name);
+        list_sort(files);
+        s.editor.project.files=files;
+        if s.editor.project.entry=="" { s.editor.project.entry=name; }
+        setup_project(s.editor);
+        s.editor=read_tree(s.editor,name);
+        if s.search.query.term!="" { s.search=queue_search(s.search,80); }
+    } else if !list_contains(s.editor.project.files,name) && is_none(document_index(s.editor,name)) {
+        return show_creation(s,state);
+    }
+    match open_document(s.editor,name) {
+        ok(w) {
+            s=close_creation(s);
+            s.editor=w;
+            focus("doc:"+name);
+            if !existing { status("Created   ·   "+name); }
+            if !existing && state.kind.key=="form" && name==FORM_FILE {
+                match open_canvas(s) {
+                    ok(design) { return design; }
+                    err(why) { status("Created "+name+"   ·   "+why,true); }
+                }
+            }
+        }
+        err(why) {
+            if existing { creation_message(why,true); }
+            else {
+                s=close_creation(s);
+                status("Created "+name+"   ·   Could not open it. "+why,true);
+            }
+        }
+    }
+    s
+}
+
+fn creation_action(mut Studio s, text action) -> Studio {
+    let some(slot)=s.creating else { return s; };
+    let mut state=unbox(slot);
+    if action=="create-close" { return close_creation(s); }
+    if action=="create-apply" || action=="create-name" || action=="create-existing" {
+        return finish_creation(s,state,action=="create-existing");
+    }
+    if action=="create-folder" { focus("create-name"); return s; }
+    if let some(key)=text.strip_prefix(action,"create-type:") {
+        if state.original!="" { return s; }
+        for kind in source_kinds() {
+            if kind.key!=key { continue; }
+            let name=value("create-name");
+            if name==state.kind.example || name=="" { restore_value("create-name",kind.example); }
+            state.kind=kind;
+            break;
+        }
+    } else if action=="create-suggest" { restore_value("create-name",state.kind.example); }
+    else if action=="create-root" { restore_value("create-folder",""); }
+    else if action=="create-here" { restore_value("create-folder",state.folder); }
+    else if action=="create-active" { restore_value("create-folder",parent_folder(s.editor.file)); }
+    s=show_creation(s,state);
+    if !text.starts_with(action,"filter:") { focus("create-name"); }
+    s
+}

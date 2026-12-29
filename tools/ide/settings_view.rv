@@ -1,0 +1,237 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the category rail and actions in place. Only the page content
+// scrolls, so each group has room for its controls and a short explanation.
+use std fs;
+use std text;
+
+fn setting_title(text page) -> text {
+    for (id,title,_) in setting_pages() { if id==page { return title; } }
+    "Pending changes"
+}
+
+fn setting_caption(text page) -> text {
+    if page=="workspace" { return "Adjust workspace spacing and choose what opens with each project."; }
+    if page=="editor" { return "Preview the changes here before applying them to all tabs."; }
+    if page=="preview" { return "Set up the app view and your F8 review tools."; }
+    if page=="terminal" { return "Choose the shell for new sessions and the display for all terminals."; }
+    if page=="assistant" { return "Choose how new chats start. Existing drafts keep their own context."; }
+    if page=="approvals" { return "New chats always start with Preview first. A project cannot grant itself permission."; }
+    if page=="keys" { return "Shortcuts depend on the focused pane. F1 opens this guide from Studio."; }
+    "Choose a change to return to its setting. Undo removes only that change."
+}
+
+fn setting_group(text parent, text id, text title) {
+    column(parent,id+"-area",7,"settings-group");
+    label(id+"-area",id+"-title",title,"settings-group-title");
+    column(id+"-area",id,0,"settings-card");
+}
+
+fn setting_note(text parent, text id, text message, text style="") {
+    widget(parent,id,"paragraph",message,"settings-note caption "+style,false);
+}
+
+fn settings_rail() {
+    column("settings-area","settings-rail",0,"settings-rail");
+    size("settings-rail",188i32,-1i32);
+    row("settings-rail","settings-brand",8,"settings-brand");
+    glyph("settings-brand","settings-brand-icon","preferences-system","accent");
+    label("settings-brand","settings-brand-name","Settings","title",true);
+    widget("settings-rail","settings-nav-scroll","scroll","","",true);
+    column("settings-nav-scroll","settings-nav",3,"settings-nav");
+    for i,item in setting_pages() {
+        let id=item.0;
+        let key="settings-page:"+id;
+        let action=key+"#line";
+        if id=="assistant" || id=="keys" { row("settings-nav",key+"#rule",0,"settings-rule"); }
+        action_row("settings-nav",key,"settings-link",item.1+f"   Ctrl+{i+1}",false,9);
+        glyph(action,key+"#icon",item.2,"muted");
+        label(action,key+"#name",item.1,"",true);
+        label(action,key+"#count","","settings-count centered");
+    }
+}
+
+fn setting_row(text parent, Setting field, bool divider) {
+    let key=field.key;
+    let id="settings-value:"+key;
+    let cell="settings-row:"+key;
+    column(parent,cell,3,"settings-row");
+    class(cell,"ruled",divider);
+    row(cell,cell+"#bar",6);
+    if field.kind=="check" {
+        widget(cell+"#bar",id,"switch",field.name,"settings-switch",true);
+        restore_value(id,field.current);
+    } else {
+        label(cell+"#bar",cell+"#title",field.name,"settings-label",true);
+        if field.kind=="menu" {
+            widget(cell+"#bar",id,"combo","","settings-choice",false);
+            choice(id,[for item in field.items { item.1 }],setting_index(field));
+            control_name(id,field.name);
+        } else {
+            row(cell+"#bar",cell+"#step",1,"settings-step");
+            button(cell+"#step","settings-less:"+key,"","quiet icon small-icon","list-remove","Decrease "+field.name);
+            label(cell+"#step",id,setting_text(field),"settings-size centered");
+            button(cell+"#step","settings-more:"+key,"","quiet icon small-icon","list-add","Increase "+field.name);
+        }
+    }
+    // Keep the + and − in the same position after the first click.
+    column(cell+"#bar",cell+"#undo",0);
+    size(cell+"#undo",28i32,-1i32);
+    button(cell+"#undo","settings-restore:"+key,"","icon small-icon quiet settings-restore","edit-undo",
+        "Undo "+field.name+"   ·   Restore "+setting_text(field));
+    show("settings-restore:"+key,false);
+    if field.hint!="" {
+        setting_note(cell,cell+"#hint",field.hint);
+    }
+    if key=="font" {
+        column(cell,"settings-sample-wrap",0,"settings-sample");
+        code_output("settings-sample-wrap","settings-sample","code");
+        size("settings-sample-wrap",-1i32,109i32);
+        code_preview("settings-sample","rustv",
+            "fn greeting(text name) -> text {\n\tlet message = \"Welcome, \"+name;\n\tmessage\n}",true);
+        select_range("settings-sample",39,39);
+    }
+    if key=="shell-font" {
+        column(cell,"settings-shell-wrap",0,"settings-sample shell-sample");
+        label("settings-shell-wrap","settings-shell-example","$ rustv check .","code",true);
+    }
+    if key=="profile" {
+        label(cell,"settings-profile-path","","mono caption",true);
+    }
+}
+
+fn settings_recent(Settings panel) {
+    row("settings-fields:workspace","settings-recents-header",6);
+    label("settings-recents-header","settings-recents-title","Recent projects","settings-group-title",true);
+    button("settings-recents-header","settings-clear","Clear list","compact quiet");
+    column("settings-fields:workspace","settings-recents",0,"settings-card");
+    for i,location in panel.recent {
+        let id=f"settings-recent:{i}";
+        row("settings-recents",id,6,"settings-row");
+        class(id,"ruled",i!=0);
+        glyph(id,id+"#icon","folder","muted");
+        label(id,id+"#name",start_location(location),"",true);
+        tip(id+"#name",location);
+        label(id,id+"#pending","Remove on Apply","settings-removal");
+        button(id,f"settings-remove:{i}","","icon quiet small-icon","window-close");
+    }
+    label("settings-recents","settings-recents-empty","","caption settings-empty",true);
+}
+
+fn draw_settings_recent(Settings panel) {
+    let on=setting_value(panel,"remember")=="1";
+    let count=list_len(panel.recent);
+    let all=on && count>0 && list_len(panel.removed)==count;
+    show("settings-clear",on && count!=0);
+    set_value("settings-clear",if all { "Keep all" } else { "Clear list" });
+    icon("settings-clear",if all { "edit-undo-symbolic" } else { "edit-clear-symbolic" });
+    tip("settings-clear",if all { "Undo all removals" } else { "Remove paths on Apply. Keep all project files." });
+    for i,location in panel.recent {
+        let id=f"settings-recent:{i}";
+        let button=f"settings-remove:{i}";
+        let pending=list_contains(panel.removed,location);
+        show(id,on);
+        class(id,"changed",pending);
+        show(id+"#pending",pending);
+        icon(button,if pending { "edit-undo-symbolic" } else { "window-close-symbolic" });
+        tip(button,if pending { "Keep this project in the list" } else { "Remove from the list on Apply" });
+    }
+    show("settings-recents-empty",!on || count==0);
+    set_value("settings-recents-empty",if !on && count>0 { "Apply to clear these paths. Project files stay on disk." }
+        else if !on { "Recent projects are off." } else { "No recent projects" });
+}
+
+fn settings_permissions() {
+    setting_group("settings-fields:approvals","settings-live","This window");
+    column("settings-live","settings-access",5,"settings-row");
+    label("settings-access","settings-scope-count","","panel-title",true);
+    widget("settings-access","settings-revoke","check","Reset all chats to Preview first","settings-check",false);
+    widget("settings-access","settings-unqueue","check","Remove queued follow-ups and keep their drafts","settings-check",false);
+    setting_note("settings-access","settings-access-hint","Reset affects future approvals. Unqueue keeps the draft. Queues can send until you apply.");
+}
+
+fn settings_run_guide() {
+    column("settings-fields:preview","settings-run-guide",6,"settings-guide");
+    row("settings-run-guide","settings-run-actions",8);
+    for (id,key,title) in [("run","F5","Run"),("capture","F8","Capture"),("save","Ctrl+Enter","Save note")] {
+        label("settings-run-actions","settings-run-key:"+id,key,"keycap");
+        label("settings-run-actions","settings-run-action:"+id,title,"small",true);
+    }
+    setting_note("settings-run-guide","settings-run-hint",
+        "Each note keeps its original screenshot. Pins and numbered marks are stored separately.");
+}
+
+fn settings_guides(Settings panel) {
+    settings_recent(panel);
+    settings_permissions();
+    settings_run_guide();
+    column("settings-fields:assistant","settings-chat-guide",5,"settings-guide");
+    label("settings-chat-guide","settings-chat-shortcuts","Ctrl+Alt+N   New chat       Ctrl+Alt+H   Chats and agents","small",true);
+    setting_note("settings-chat-guide","settings-chat-details",
+        "Six chats can run at once. Each has its own context, approvals and activity. Agents share the project folder.");
+    button("settings-chat-guide","settings-see-approvals","Review approval settings","quiet compact","changes-prevent");
+    column("settings-fields:terminal","settings-terminal-guide",5,"settings-guide");
+    label("settings-terminal-guide","settings-terminal-keys","Ctrl+grave   Terminal       Ctrl+Shift+grave   New tab","small",true);
+    setting_note("settings-terminal-guide","settings-terminal-details",
+        "New sessions start in the project folder. Hiding Terminal leaves commands running.");
+}
+
+// Build the keyboard guide on the first visit only. Reuse F1's real
+// bindings, search and group names rather than duplicating key labels.
+fn settings_keys() {
+    if visible("keys-filter") { return; }
+    row("settings-view:keys","settings-key-bar",8,"settings-key-bar");
+    widget("settings-key-bar","keys-filter","search","Find a command or shortcut","",true);
+    label("settings-key-bar","keys-count","","caption");
+    widget("settings-view:keys","keys-scroll","scroll","","",true);
+    column("keys-scroll","keys-list",0,"key-list");
+    label("keys-list","keys-empty","No matching shortcuts","muted");
+    filter_keys(true);
+}
+
+fn settings_content(Settings panel) {
+    column("settings-area","settings-detail",0,"",true);
+    column("settings-detail","settings-header",6,"settings-header");
+    row("settings-header","settings-heading",6);
+    label("settings-heading","settings-title","","settings-title",true);
+    button("settings-heading","settings-revert","Revert","quiet compact","edit-undo","Undo changes in this section");
+    button("settings-heading","settings-defaults","Reset section","outline compact","","Use the default values for this section");
+    setting_note("settings-header","settings-caption","");
+    widget("settings-detail","settings-book","stack","","",true);
+    for (page,_,_) in setting_pages() {
+        if page=="keys" { column("settings-book","settings-view:keys",0); continue; }
+        let view="settings-view:"+page;
+        let fields="settings-fields:"+page;
+        widget("settings-book",view,"scroll","","",true);
+        column(view,fields,16,"settings-fields");
+        let mut group="";
+        let mut card="";
+        for field in panel.fields {
+            if field.page!=page { continue; }
+            let divider=field.group==group;
+            if !divider {
+                group=field.group;
+                card="settings-group:"+field.key;
+                setting_group(fields,card,group);
+            }
+            setting_row(card,field,divider);
+        }
+    }
+    settings_guides(panel);
+    widget("settings-book","settings-view:summary","scroll","","",true);
+    column("settings-view:summary","settings-summary-panel",0);
+}
+
+fn settings_footer() {
+    column("settings-panel","settings-bottom",6,"settings-bottom");
+    setting_note("settings-bottom","settings-error","","error");
+    show("settings-error",false);
+    row("settings-bottom","settings-actions",7);
+    button("settings-actions","settings-review","Review changes","quiet compact","document-properties","Review pending changes or return to this section   Ctrl+R");
+    label("settings-actions","settings-info","","caption",true);
+    button("settings-actions","settings-close","Close","outline","","Close settings   Esc");
+    button("settings-actions","settings-apply","Apply","primary","object-select","Apply and close   Ctrl+Enter");
+    row("settings-bottom","settings-discard-bar",7);
+    label("settings-discard-bar","settings-confirm","Discard pending changes?","warm-text",true);
+    button("settings-discard-bar","settings-back","Keep editing","outline","","Return to editing   Esc");
+    button("settings-discard-bar","settings-discard","Discard","warm","","Discard and close");
+}

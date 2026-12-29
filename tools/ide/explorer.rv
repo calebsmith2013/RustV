@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the real project root, visible folder and file filter independent.
+// Rows and navigation always carry the project-relative path.
+use std text;
+
+fn tree_id(FileRow item) -> text {
+    if item.directory { "folder:"+item.name+"/" } else { "file:"+item.name }
+}
+
+fn folder_actions(text id, text name) {
+    let mut items=[("add-here:"+name,"New file here…",""),("term-here:"+name,"Open terminal here","")];
+    if name!="" {
+        push(items,("tree-in:"+name,"Focus on this folder",""));
+        push(items,("copy-path:"+name,"Copy relative path",""));
+    }
+    context_menu(id,items,"","");
+}
+
+fn highlight_match(text id, text caption, text query) {
+    if let some(at)=text.find(text.ascii_lower(caption),query) {
+        highlight_label(id,at,at+text.byte_len(query));
+    }
+}
+
+fn file_button(FileRow item, bool active, bool folded, text query) {
+    let directory = item.directory;
+    let id=tree_id(item);
+    let filtered=query!="";
+    let line = id+"#line";
+    let style = if directory { "folder" } else { language(item.name) };
+    action_row("files",id,"item "+style,item.name,false,6);
+    indent(id,item.depth*12);
+    if directory {
+        folder_actions(id,item.name);
+        glyph(line,id+"#arrow",if folded { "pan-end" } else { "pan-down" },"muted");
+    }
+    let face = if directory { if folded { "folder" } else { "folder-open" } } else { glyph_for(item.name) };
+    glyph(line,id+"#type",face,style);
+    if filtered && item.folder!="" {
+        column(line,id+"#path",1,"",true);
+        label(id+"#path",id+"#base",item.base,"",true);
+        label(id+"#path",id+"#dir",item.folder,"caption",true);
+    } else {
+        label(line,id+"#base",item.base,"",true);
+    }
+    if !directory {
+        if filtered {
+            highlight_match(id+"#base",item.base,query);
+            if item.folder!="" { highlight_match(id+"#dir",item.folder,query); }
+        }
+        file_actions(id,item.name,false);
+        label(line,id+"#dot","●","dirty-dot");
+        show(id+"#dot",false);
+    }
+    class(id,"active",active);
+}
+
+fn tree_counter(Workspace w) {
+    let tree=w.nav.tree;
+    let count=list_len(tree.rows);
+    let files=list_len(w.project.files);
+    let total=if files==1 { "1 file" } else { f"{files} files" };
+    let shown=if tree.query!="" {
+        if count==0 { "0 matches" } else { f"{tree.index+1} of {count}" }
+    } else if tree.folder=="" { total } else if count==1 { "1 item" } else { f"{count} items" };
+    set_value("file-count",shown);
+    tip("file-count",shown+"   ·   "+total+" in project");
+}
+
+fn render_files(Workspace w) {
+    let tree=w.nav.tree;
+    let items=tree.rows;
+    let count=list_len(items);
+    let first=tree_start(tree.index);
+    let query=text.ascii_lower(tree.query);
+    let folder=tree.folder;
+    remove_widget("files");
+    column("file-list","files",1,"list");
+    show("tree-up-folder",folder!="");
+    show("tree-root",folder!="");
+    show("root-title",folder=="");
+    set_value("root-title",w.project.title);
+    tip("root-title",w.project.title);
+    if folder!="" {
+        set_value("tree-folder",basename(folder));
+        tip("tree-root",folder+"\nReturn to project root");
+        folder_actions("tree-root",folder);
+    }
+    show("fold-all",query=="" && count>0 && items[0].directory);
+    show("tree-restore",is_some(tree.restore));
+    if let some(last)=tree.restore {
+        let previous=if last.query!="" { "Filter   ·   "+last.query } else { last.folder };
+        set_value("tree-prior-view",previous);
+        tip("tree-restore","Return to "+previous);
+    }
+    if first>0 {
+        button("files","earlier-files",f"Previous {TREE_PAGE}","quiet compact","go-up","Previous files");
+        let parent=items[first].folder;
+        if parent!="" && parent!=folder && query=="" {
+            label("files","partial-folder",short_name(parent,22),"caption");
+            tip("partial-folder",parent);
+        }
+    }
+    for i in first..count {
+        if i>=first+TREE_PAGE { break; }
+        let item=items[i];
+        file_button(item,item.name==w.file,set_contains(w.nav.folded,item.name),query);
+    }
+    if count>0 && query!="" { class(tree_id(items[tree.index]),"picked",true); }
+    for doc in w.docs { show("file:"+doc.name+"#dot",modified("doc:"+doc.name)); }
+    if count==0 {
+        let message=if w.project.target=="" { "Open a project to begin." }
+            else if query!="" { "No matching files" } else { "No source files in this folder" };
+        widget("files","no-files","paragraph",message,"caption inset",false);
+        if query!="" { button("files","tree-clear","Clear filter","compact quiet","edit-clear","Clear filter   Esc"); }
+        if folder!="" { button("files","tree-home","All project files","compact quiet","go-home"); }
+    }
+    if count>first+TREE_PAGE {
+        button("files","more-files",f"{count-first-TREE_PAGE} more","quiet compact","go-down","Next files");
+    }
+    tree_counter(w);
+}
+
+// Recompute the list only after filtering, refreshing or opening a
+// folder. Keyboard navigation reuses it, even across display pages.
+fn read_tree(mut Workspace w, text anchor="") -> Workspace {
+    let mut tree=w.nav.tree;
+    tree.query=text.trim(value("files-query"));
+    tree.rows=explorer_rows(w.project.files,tree.query,w.nav.folded,tree.folder);
+    tree.index=option_unwrap_or(tree_index(tree.rows,anchor),0);
+    w.nav.tree=tree;
+    render_files(w);
+    if list_len(tree.rows)>0 { reveal_item("tree",tree_id(tree.rows[tree.index])); }
+    w
+}
+
+fn select_file_row(mut Workspace w, int index, bool move_focus=false) -> Workspace {
+    let tree=w.nav.tree;
+    if index>=list_len(tree.rows) { return w; }
+    let id=tree_id(tree.rows[index]);
+    w.nav.tree.index=index;
+    if tree_start(index)!=tree_start(tree.index) { render_files(w); }
+    else if tree.query!="" {
+        class(tree_id(tree.rows[tree.index]),"picked",false);
+        class(id,"picked",true);
+        tree_counter(w);
+    }
+    reveal_item("tree",id);
+    if move_focus { focus(id); }
+    w
+}
+
+fn expose_document(mut Workspace w) -> Workspace {
+    let tree=w.nav.tree;
+    if w.file=="" || !tree_contains(tree.folder,w.file) { return w; }
+    if tree.query=="" {
+        let expanded=expand_to(w.nav.folded,w.file);
+        if expanded!=w.nav.folded { w.nav.folded=expanded; return read_tree(w,w.file); }
+    }
+    if let some(i)=tree_index(tree.rows,w.file) { w=select_file_row(w,i); }
+    w
+}
+
+fn show_browser(mut Workspace w) -> Workspace {
+    if w.page=="still" { w=set_page(w,"code"); }
+    if !show_explorer(w) || w.layout.tool!="browse" { w=layout_action(w,"rail-files"); }
+    w
+}
+
+fn tree_folder(mut Workspace w, text folder, text query="", text anchor="") -> Workspace {
+    w.nav.tree.folder=folder;
+    w.nav.tree.restore=none();
+    if query=="" && anchor!="" && tree_contains(folder,anchor) { w.nav.folded=expand_to(w.nav.folded,anchor); }
+    if query!=value("files-query") { set_value("files-query",query); }
+    w=read_tree(w,anchor);
+    focus("files-query");
+    w
+}
+
+fn reveal_file(mut Workspace w, text name) -> Workspace {
+    if name=="" || !list_contains(w.project.files,name) {
+        status("This file is outside the current project list. Refresh Explorer.",true);
+        return w;
+    }
+    w=show_browser(w);
+    let tree=w.nav.tree;
+    let outside=!tree_contains(tree.folder,name);
+    if outside || tree.query!="" {
+        w.nav.tree.restore=some(TreeLocation(tree.folder,tree.query,tree_selection(tree)));
+        if outside { w.nav.tree.folder=""; }
+        if tree.query!="" { set_value("files-query",""); }
+    }
+    w.nav.folded=expand_to(w.nav.folded,name);
+    w=read_tree(w,name);
+    focus("file:"+name);
+    w
+}
+
+fn toggle_folder(mut Workspace w, text name) -> Workspace {
+    let mut folded=w.nav.folded;
+    if !set_remove(folded,name) { set_insert(folded,name); }
+    w.nav.folded=folded;
+    w=read_tree(w,name);
+    focus("folder:"+name+"/");
+    w
+}
+
+fn tree_command(text action) -> bool {
+    text.starts_with(action,"tree-") || text.starts_with(action,"reveal:") || text.starts_with(action,"folder:") ||
+        list_contains(["filter:files-query","files-query","fold-all","more-files","earlier-files",
+            "trail-folder","trail-parent","trail-file","reveal-current","focus-files"],action)
+}
+
+fn tree_action(mut Workspace w, text action, text data) -> result<Workspace> {
+    if w.project.target=="" { return ok(w); }
+    if action=="focus-files" {
+        w=show_browser(w);
+        focus("files-query");
+        return ok(w);
+    }
+    if action=="reveal-current" || action=="trail-file" { return ok(reveal_file(w,w.file)); }
+    if let some(name)=text.strip_prefix(action,"reveal:") { return ok(reveal_file(w,name)); }
+    if action=="trail-parent" || action=="trail-folder" {
+        let folder=parent_folder(w.file);
+        let scope=if action=="trail-folder" { folder } else { parent_folder(folder) };
+        return ok(tree_folder(show_browser(w),scope,"",w.file));
+    }
+    if let some(folder)=text.strip_prefix(action,"tree-in:") { return ok(tree_folder(show_browser(w),folder)); }
+    if let some(key)=text.strip_prefix(action,"folder:") {
+        return ok(toggle_folder(w,option_unwrap_or(text.strip_suffix(key,"/"),key)));
+    }
+    let tree=w.nav.tree;
+    if action=="tree-restore" {
+        let some(last)=tree.restore else { return ok(w); };
+        return ok(tree_folder(w,last.folder,last.query,last.anchor));
+    }
+    if action=="tree-root" || action=="tree-home" { return ok(tree_folder(show_browser(w),"","",w.file)); }
+    if action=="tree-up-folder" {
+        let folder=parent_folder(tree.folder);
+        w.nav.folded=expand_to(w.nav.folded,tree.folder);
+        return ok(tree_folder(w,folder,"",tree.folder));
+    }
+    if action=="tree-clear" { return ok(tree_folder(w,tree.folder,"",w.file)); }
+    if action=="fold-all" {
+        w.nav.folded=fold_tree(w.nav.folded,w.project.files,tree.folder);
+        return ok(read_tree(w));
+    }
+    if action=="filter:files-query" {
+        if tree.query==text.trim(value("files-query")) { return ok(w); }
+        w.nav.tree.restore=none();
+        let anchor=if text.trim(value("files-query"))=="" { w.file } else { "" };
+        return ok(read_tree(w,anchor));
+    }
+    let count=list_len(tree.rows);
+    if count==0 { return ok(w); }
+    if action=="more-files" { return ok(select_file_row(w,tree_start(tree.index)+TREE_PAGE,true)); }
+    if action=="earlier-files" {
+        let first=tree_start(tree.index);
+        if first>0 { w=select_file_row(w,first-TREE_PAGE,true); }
+        return ok(w);
+    }
+    let mut index=tree.index;
+    let typing=data=="files-query";
+    if !typing && data!="" && tree_id(tree.rows[index])!=data {
+        let key=option_unwrap_or(text.strip_prefix(data,"file:"),option_unwrap_or(text.strip_prefix(data,"folder:"),""));
+        let some(row)=tree_index(tree.rows,option_unwrap_or(text.strip_suffix(key,"/"),key)) else { return ok(w); };
+        index=row;
+    }
+    let current=tree.rows[index];
+    if action=="files-query" {
+        if current.directory { return ok(toggle_folder(w,current.name)); }
+        return open_document(w,current.name);
+    }
+    if action=="tree-left" || action=="tree-right" {
+        let right=action=="tree-right";
+        if current.directory && right==set_contains(w.nav.folded,current.name) {
+            return ok(toggle_folder(w,current.name));
+        }
+        if !right {
+            if let some(i)=tree_index(tree.rows,current.folder) { return ok(select_file_row(w,i,true)); }
+        } else if current.directory && index+1<count { return ok(select_file_row(w,index+1,true)); }
+        return ok(w);
+    }
+    if !list_contains(["tree-up","tree-down","tree-first","tree-last","tree-next","tree-prior"],action) { return ok(w); }
+    let next=if typing && tree.query=="" && action=="tree-down" { index } else { tree_step(index,count,action) };
+    ok(select_file_row(w,next,!typing || tree.query==""))
+}
+
+fn file_trail(Workspace w) {
+    let folder=parent_folder(w.file);
+    let parent=parent_folder(folder);
+    let room=w.layout.center;
+    let code=shows_code(w) && w.file!="";
+    let single=code && list_len(w.docs)==1;
+    let nested=code && folder!="" && room>=if single { 742 } else { 680 };
+    let ancestor=nested && parent!="" && room>=if single { 924 } else { 814 };
+    show("inline-tabs",single);
+    show("path-strip",!single || nested);
+    show("trail-file",nested && !single);
+    show("trail-folder",nested);
+    show("trail-parent",ancestor);
+    show("trail-divider",nested);
+    show("trail-ancestor",ancestor);
+    show("reveal-current",w.file!="");
+    if !nested { return; }
+    for (key,path) in [("trail-folder",folder),("trail-parent",parent)] {
+        if path=="" { continue; }
+        set_value(key+"#name",basename(path));
+        tip(key,path+"\nFocus Explorer on this folder");
+        folder_actions(key,path);
+    }
+    set_value("trail-file#name",basename(w.file));
+    tip("trail-file",w.file+"\nReveal in Explorer   Ctrl+Shift+E");
+    context_menu("trail-file",[("reveal-current","Reveal in Explorer","Ctrl+Shift+E"),
+        ("copy-path:"+w.file,"Copy relative path",""),
+        ("term-here:"+folder,"Open terminal here",""),
+        ("attach-file:"+w.file,"Add to assistant","")],"attach-file:"+w.file,"");
+}

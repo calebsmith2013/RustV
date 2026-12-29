@@ -1,0 +1,406 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! GTK's VTE owns the PTY, child watch and terminal emulation. Load its
+//! runtime only when opening a shell so editing works on smaller desktops.
+//! A shell never receives a project-supplied command or assistant output.
+use crate::gtk::*;
+use crate::widgets::{connect,event_id,lookup,send};
+use std::{ffi::{CStr,CString,c_char},os::unix::{ffi::OsStrExt,process::ExitStatusExt},
+          path::{Path,PathBuf},process::ExitStatus,sync::OnceLock};
+
+type New = unsafe extern "C" fn() -> Obj;
+type Child = unsafe extern "C" fn(Obj,i32,Obj,Obj);
+type Spawn = unsafe extern "C" fn(Obj,u32,Str,*const Str,*const Str,u32,Option<Action>,Obj,Option<Action>,i32,Obj,Child,Obj);
+type OnOff = unsafe extern "C" fn(Obj,i32);
+type Lines = unsafe extern "C" fn(Obj,std::ffi::c_long);
+type Scale = unsafe extern "C" fn(Obj,f64);
+type Color = [f64;4];
+type Colors = unsafe extern "C" fn(Obj,*const Color,*const Color,*const Color,usize);
+type Reset = unsafe extern "C" fn(Obj,i32,i32);
+type Action = unsafe extern "C" fn(Obj);
+type Paste = unsafe extern "C" fn(Obj,Str);
+type Find = unsafe extern "C" fn(Obj) -> i32;
+const PLAIN_TEXT:u32=1;
+// VTE_REGEX_FLAGS_DEFAULT plus PCRE2_MULTILINE for the terminal grid.
+const MATCH_FLAGS:u32=0x40180000|0x400;
+const SEARCH_FLAGS:u32=MATCH_FLAGS|8; // PCRE2_CASELESS
+type CopyText = unsafe extern "C" fn(Obj,u32);
+type Selection = unsafe extern "C" fn(Obj,u32) -> *mut c_char;
+type Search = unsafe extern "C" fn(Obj,Obj,u32);
+type Regex = unsafe extern "C" fn(Str,isize,u32,*mut Obj) -> Obj;
+type Unref = unsafe extern "C" fn(Obj) -> Obj;
+type AddMatch = unsafe extern "C" fn(Obj,Obj,u32) -> i32;
+type Click = unsafe extern "C" fn(Obj,Obj,*mut i32) -> *mut c_char;
+
+struct Api {
+    New create, Spawn spawn, OnOff audible, OnOff keys, OnOff follow, OnOff wrap, OnOff input,
+    Lines lines, Scale scale, Colors colors, Reset reset, CopyText copy, Paste paste,
+    Action all, Find has_selection, Selection selected, Regex pattern, Unref release, Search search,
+    Find next, Find previous, Regex matcher, AddMatch links, Click clicked,
+}
+
+#[link(name="dl")]
+unsafe extern "C" {
+    fn dlopen(file: Str, mode: i32) -> Obj;
+    fn dlsym(handle: Obj, name: Str) -> Obj;
+}
+
+fn address(Obj library, &CStr symbol) -> Option<Obj> {
+    let ptr=unsafe { dlsym(library,symbol.as_ptr()) };
+    (!ptr.is_null()).then_some(ptr)
+}
+
+fn load() -> Option<Api> {
+    // VTE registers GTK types. The shared object stays loaded for the
+    // process lifetime, including after the last terminal is closed.
+    use std::mem::transmute;
+    unsafe {
+        let lib=dlopen(c"libvte-2.91.so.0".as_ptr(),2);
+        if lib.is_null() { return None; }
+        Some(Api {
+            create:transmute::<Obj,New>(address(lib,c"vte_terminal_new")?),
+            spawn:transmute::<Obj,Spawn>(address(lib,c"vte_terminal_spawn_async")?),
+            audible:transmute::<Obj,OnOff>(address(lib,c"vte_terminal_set_audible_bell")?),
+            keys:transmute::<Obj,OnOff>(address(lib,c"vte_terminal_set_scroll_on_keystroke")?),
+            follow:transmute::<Obj,OnOff>(address(lib,c"vte_terminal_set_scroll_on_output")?),
+            wrap:transmute::<Obj,OnOff>(address(lib,c"vte_terminal_search_set_wrap_around")?),
+            input:transmute::<Obj,OnOff>(address(lib,c"vte_terminal_set_input_enabled")?),
+            lines:transmute::<Obj,Lines>(address(lib,c"vte_terminal_set_scrollback_lines")?),
+            scale:transmute::<Obj,Scale>(address(lib,c"vte_terminal_set_font_scale")?),
+            colors:transmute::<Obj,Colors>(address(lib,c"vte_terminal_set_colors")?),
+            reset:transmute::<Obj,Reset>(address(lib,c"vte_terminal_reset")?),
+            copy:transmute::<Obj,CopyText>(address(lib,c"vte_terminal_copy_clipboard_format")?),
+            paste:transmute::<Obj,Paste>(address(lib,c"vte_terminal_paste_text")?),
+            all:transmute::<Obj,Action>(address(lib,c"vte_terminal_select_all")?),
+            has_selection:transmute::<Obj,Find>(address(lib,c"vte_terminal_get_has_selection")?),
+            selected:transmute::<Obj,Selection>(address(lib,c"vte_terminal_get_text_selected")?),
+            pattern:transmute::<Obj,Regex>(address(lib,c"vte_regex_new_for_search")?),
+            release:transmute::<Obj,Unref>(address(lib,c"vte_regex_unref")?),
+            search:transmute::<Obj,Search>(address(lib,c"vte_terminal_search_set_regex")?),
+            next:transmute::<Obj,Find>(address(lib,c"vte_terminal_search_find_next")?),
+            previous:transmute::<Obj,Find>(address(lib,c"vte_terminal_search_find_previous")?),
+            matcher:transmute::<Obj,Regex>(address(lib,c"vte_regex_new_for_match")?),
+            links:transmute::<Obj,AddMatch>(address(lib,c"vte_terminal_match_add_regex")?),
+            clicked:transmute::<Obj,Click>(address(lib,c"vte_terminal_match_check_event")?),
+        })
+    }
+}
+
+fn api() -> Option<&'static Api> {
+    static API: OnceLock<Option<Api>>=OnceLock::new();
+    API.get_or_init(load).as_ref()
+}
+
+pub async fn rv_terminal_available() -> bool { api().is_some() }
+
+fn view(&str id) -> Option<Obj> {
+    let node=lookup(id)?;
+    (node.kind=="pty").then_some(node.widget)
+}
+
+#[repr(C)]
+struct ErrorInfo { u32 domain, i32 code, Str message }
+
+unsafe extern "C" fn spawned(Obj terminal, i32 pid, Obj error, Obj data) {
+    let name=unsafe { Box::from_raw(data.cast::<String>()) };
+    // VTE passes NULL and aborts the spawn if the widget went away.
+    if terminal.is_null() { return; }
+    if pid<0 || !error.is_null() {
+        let message=if error.is_null() { "Could not start the shell.".to_owned() }
+            else { unsafe { string((*error.cast::<ErrorInfo>()).message) } };
+        send(&format!("term-failed:{name}"),&message);
+    } else {
+        send(&format!("term-ready:{name}"),&pid.to_string());
+    }
+}
+
+fn exit_label(i32 code) -> text {
+    let status=ExitStatus::from_raw(code);
+    if let Some(exit)=status.code() { format!("Exit {exit}") }
+    else if let Some(signal)=status.signal() { format!("Signal {signal}") }
+    else { "Exited".to_owned() }
+}
+
+unsafe extern "C" fn exited(Obj terminal, i32 code, Obj data) {
+    if let Some(api)=api() { unsafe { (api.input)(terminal,0); } }
+    let name=unsafe { event_id(data) };
+    send(&format!("term-exit:{name}"),&exit_label(code));
+}
+
+// A right click on the inactive half of a split must target that
+// terminal before its context menu can offer Copy or Close.
+unsafe extern "C" fn activated(Obj _terminal, Obj _event, Obj data) -> i32 {
+    send("term-focus",unsafe { event_id(data) });
+    0
+}
+
+// The matcher supplies a candidate only. Keep the native gesture
+// separate from resolving a file against the current project.
+unsafe extern "C" fn pressed(Obj terminal, Obj event, Obj data) -> i32 {
+    let (mut button,mut state)=(0,0);
+    unsafe {
+        let id=event_id(data);
+        send("term-focus",id);
+        gdk_event_get_button(event,&mut button);
+        gdk_event_get_state(event,&mut state);
+        // A context menu consumes the event before VTE's default handler.
+        // Keep keyboard focus and the selected tab on the same pane.
+        if button==2 || button==3 { gtk_widget_grab_focus(terminal); }
+        if button==2 {
+            send(&format!("term-primary:{id}"),"");
+            return 1;
+        }
+        if button==1 && state & gtk_accelerator_get_default_mod_mask()==4 {
+            if let Some(api)=api() {
+                let token=take((api.clicked)(terminal,event,std::ptr::null_mut()));
+                if !token.is_empty() {
+                    if token.len()<=8192 { send(&format!("term-link:{id}"),&token); }
+                    return 1;
+                }
+            }
+        }
+    }
+    0
+}
+
+unsafe extern "C" fn selection_changed(Obj _terminal, Obj data) {
+    send("term-selection",unsafe { event_id(data) });
+}
+
+fn terminal_color(u32 rgb) -> Color {
+    let channel=|shift:u32| ((rgb>>shift)&255) as f64/255.0;
+    [channel(16),channel(8),channel(0),1.0]
+}
+
+// Only replace the base ANSI colors. Programs still own indexed colors
+// above 15 and their explicit RGB values.
+fn ansi_palette() -> [Color;16] {
+    [
+        0x20232c,0xf68593,0x72d9b0,0xe6c17c,0x87b6f9,0xcba3f7,0x71d7de,0xd3d6e2,
+        0x9199ac,0xffa6b0,0x9eeacb,0xffdb93,0xadccff,0xe0bcff,0x9decf1,0xf6f7fb,
+    ].map(terminal_color)
+}
+
+pub unsafe fn create(&str id) -> Obj {
+    let api=api().expect("terminal runtime checked before creating a session");
+    unsafe {
+        let terminal=(api.create)();
+        (api.audible)(terminal,0);
+        (api.keys)(terminal,1);
+        (api.follow)(terminal,0);
+        (api.wrap)(terminal,1);
+        let fg=terminal_color(0xdcdfe8);
+        let bg=terminal_color(0x111318);
+        let palette=ansi_palette();
+        (api.colors)(terminal,&fg,&bg,palette.as_ptr(),palette.len());
+        connect(terminal,c"focus-in-event",activated as *const (),id);
+        connect(terminal,c"button-press-event",pressed as *const (),id);
+        connect(terminal,c"child-exited",exited as *const (),id);
+        connect(terminal,c"selection-changed",selection_changed as *const (),id);
+        terminal
+    }
+}
+
+pub async fn rv_terminal_profile(text profile) -> text {
+    let wanted=match profile.as_str() {
+        "Bash"=>"/bin/bash".to_owned(),
+        "Zsh"=>"/bin/zsh".to_owned(),
+        "Fish"=>"/usr/bin/fish".to_owned(),
+        "sh"=>"/bin/sh".to_owned(),
+        _=>std::env::var("SHELL").ok().filter(|path|Path::new(path).is_absolute() &&
+            Path::new(path).is_file()).unwrap_or_else(||"/bin/sh".to_owned()),
+    };
+    wanted
+}
+
+// Prepend only the directory of an absolute Studio SDK. Preserve OS
+// path bytes. A relative driver name must not promote the project folder.
+fn session_environment(&Path driver) -> Vec<CString> {
+    let mut vars=vec![c("TERM_PROGRAM=RustV Studio")];
+    if driver.is_absolute() {
+        if let Some(bin)=driver.parent() {
+            let current=std::env::var_os("PATH").unwrap_or_else(||"/usr/bin:/bin".into());
+            let paths=std::iter::once(bin.to_owned()).chain(std::env::split_paths(&current));
+            if let Ok(next)=std::env::join_paths(paths) {
+                let mut entry=b"PATH=".to_vec();
+                entry.extend_from_slice(next.as_bytes());
+                if let Ok(value)=CString::new(entry) { vars.push(value); }
+            }
+        }
+    }
+    vars
+}
+
+pub async fn rv_terminal_style(text id, int font, int lines, bool follow) {
+    let (Some(api),Some(terminal))=(api(),view(&id)) else { return; };
+    unsafe {
+        (api.scale)(terminal,font.clamp(10,26) as f64/13.0);
+        (api.lines)(terminal,lines.clamp(500,100000) as std::ffi::c_long);
+        (api.follow)(terminal,follow.into());
+    }
+}
+
+fn location_pattern(&Path root) -> text {
+    // Include the exact root even when it contains spaces. Avoid partial
+    // matches inside unsupported URIs. Selections handle other spaces.
+    let prefix=quoted(&root.to_string_lossy());
+    [
+        r"(?<![^\s(\[\x22\x27\x60<])(?:",&prefix,r"/|\./)?",
+        r"[\p{L}\p{M}\p{N}_./+@%~-]+\.(?:rv|toml|form|html?|css|js|json|md|txt|svg)",
+        r"(?:(?::[0-9]+(?::[0-9]+|-[0-9]+)?)|(?:#L[0-9]+(?:-L?[0-9]+)?))?",
+        r"(?=[:.,]?(?:$|[\s)\]\x22\x27\x60>]))",
+    ].concat()
+}
+
+pub async fn rv_terminal_spawn(text id, text program, PathBuf folder, PathBuf driver, PathBuf root) -> result<(),text> {
+    let (Some(api),Some(terminal))=(api(),view(&id)) else { return err("The terminal was closed.".into()); };
+    if !Path::new(&program).is_absolute() || !Path::new(&program).is_file() {
+        return err(format!("Shell {program} is unavailable. Choose a different shell in Settings."));
+    }
+    if !folder.is_absolute() || !folder.is_dir() { return err("The project folder is unavailable.".into()); }
+    let cwd=CString::new(folder.as_os_str().as_bytes()).map_err(|_|"Invalid terminal folder.".to_owned())?;
+    let shell=c(&program);
+    let args=[shell.as_ptr(),std::ptr::null()];
+    let env=session_environment(&driver);
+    let mut vars:Vec<_>=env.iter().map(|entry|entry.as_ptr()).collect();
+    vars.push(std::ptr::null());
+    let state=Box::into_raw(Box::new(id));
+    unsafe {
+        let matcher=(api.matcher)(c(&location_pattern(&root)).as_ptr(),-1,MATCH_FLAGS,std::ptr::null_mut());
+        if !matcher.is_null() {
+            (api.links)(terminal,matcher,0);
+            let _=(api.release)(matcher);
+        }
+        (api.spawn)(terminal,0,cwd.as_ptr(),args.as_ptr(),vars.as_ptr(),0,None,NIL,None,
+            15000,NIL,spawned,state.cast());
+    }
+    ok(())
+}
+
+pub async fn rv_terminal_action(text id, text action) {
+    let (Some(api),Some(terminal))=(api(),view(&id)) else { return; };
+    unsafe {
+        match action.as_str() {
+            "copy"=>(api.copy)(terminal,PLAIN_TEXT),
+            "all"=>(api.all)(terminal),
+            "clear"=>(api.reset)(terminal,0,1),
+            _=>(),
+        }
+    }
+}
+
+// Capture the text once. An edited preview is pasted as displayed,
+// without fetching a clipboard that may already have changed.
+unsafe extern "C" fn clipboard_text(Obj _clipboard, Str input, Obj data) {
+    let id=unsafe { Box::from_raw(data.cast::<String>()) };
+    if view(&id).is_none() { return; }
+    if !input.is_null() && unsafe { CStr::from_ptr(input) }.to_bytes().len()>524288 {
+        send(&format!("term-large:{id}"),"");
+        return;
+    }
+    send(&format!("term-clip:{id}"),&unsafe { string(input) });
+}
+
+pub async fn rv_terminal_clipboard(text id, bool primary) {
+    if view(&id).is_none() { return; }
+    let target=if primary { c"PRIMARY" } else { c"CLIPBOARD" };
+    unsafe {
+        let selection=gtk_clipboard_get(gdk_atom_intern_static_string(target.as_ptr()));
+        let state=Box::into_raw(Box::new(id));
+        gtk_clipboard_request_text(selection,clipboard_text,state.cast());
+    }
+}
+
+pub async fn rv_terminal_paste(text id, text contents) {
+    let (Some(api),Some(terminal))=(api(),view(&id)) else { return; };
+    if contents.is_empty() || contents.len()>524288 { return; }
+    unsafe { (api.paste)(terminal,c(&contents).as_ptr()); }
+}
+
+pub async fn rv_terminal_selected(text id) -> bool {
+    let (Some(api),Some(terminal))=(api(),view(&id)) else { return false; };
+    unsafe { (api.has_selection)(terminal)!=0 }
+}
+
+pub async fn rv_terminal_selection(text id) -> text {
+    let (Some(api),Some(terminal))=(api(),view(&id)) else { return String::new(); };
+    unsafe { take((api.selected)(terminal,PLAIN_TEXT)) }
+}
+
+fn quoted(&str query) -> text {
+    // PCRE2 quotes are terminated by a literal backslash E.
+    format!("\\Q{}\\E",query.replace("\\E","\\E\\\\E\\Q"))
+}
+
+pub async fn rv_terminal_find(text id, text query, bool reset, bool previous) -> bool {
+    let (Some(api),Some(terminal))=(api(),view(&id)) else { return false; };
+    unsafe {
+        if query.is_empty() { (api.search)(terminal,NIL,0); return false; }
+        if query.len()>4096 { return false; }
+        if reset {
+            let pattern=(api.pattern)(c(&quoted(&query)).as_ptr(),-1,SEARCH_FLAGS,std::ptr::null_mut());
+            if pattern.is_null() { return false; }
+            (api.search)(terminal,pattern,0);
+            let _=(api.release)(pattern);
+        }
+        if previous { (api.previous)(terminal)!=0 } else { (api.next)(terminal)!=0 }
+    }
+}
+
+// Let the PTY receive Ctrl+C, Ctrl+R, Tab, Esc and other application
+// keys. Only the terminal's own management shortcuts are reserved.
+pub fn key(u32 value, u32 state) -> i32 {
+    let action=match (value,state) {
+        (0x70,5)=>"commands", (0x6a,5)=>"size-drawer",
+        (0x60,4)=>"terminal-toggle",
+        (0x60|0x7e,5)=>"term-new",
+        (0x5c|0x7c,5)=>"term-split",
+        (0x63,5)=>"term-copy", (0x76,5)=>"term-paste", (0xff63,1)=>"term-primary",
+        (0x66,5)=>"term-find", (0x77,5)=>"term-close",
+        (0x6c,5)=>"term-attach", (0xff0d|0xff8d,5)=>"term-location",
+        (0xff55,4)=>"term-previous", (0xff56,4)=>"term-next",
+        (0xffc0,0|1) if lookup("term-search").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.slot)!=0 })=>
+            if state==1 { "term-find-prev" } else { "term-find-next" },
+        _=>"",
+    };
+    if action.is_empty() { return 0; }
+    send(action,"");
+    1
+}
+
+#[test]
+fn terminal_palette_channels() {
+    assert_eq!(terminal_color(0xff0000),[1.0,0.0,0.0,1.0]);
+    assert_eq!(terminal_color(0x00ff00),[0.0,1.0,0.0,1.0]);
+    assert_eq!(terminal_color(0x0000ff),[0.0,0.0,1.0,1.0]);
+    let palette=ansi_palette();
+    for i in 0..8 {
+        assert_ne!(palette[i],palette[i+8]);
+        assert_eq!(palette[i][3],1.0);
+    }
+}
+
+#[test]
+fn terminal_patterns_use_vte() {
+    let Some(api)=api() else { return; };
+    let file=c(&location_pattern(Path::new("/work/Two words/🌙")));
+    let literal=c(&quoted(r"letters.*\E"));
+    for (create,expression,flags) in [(api.matcher,file,MATCH_FLAGS),(api.pattern,literal,SEARCH_FLAGS)] {
+        unsafe {
+            let pattern=create(expression.as_ptr(),-1,flags,std::ptr::null_mut());
+            assert!(!pattern.is_null());
+            let _:Obj=(api.release)(pattern);
+        }
+    }
+}
+
+#[test]
+fn terminal_labels_and_literal_search() {
+    assert_eq!(exit_label(0),"Exit 0");
+    assert_eq!(exit_label(7<<8),"Exit 7");
+    assert_eq!(exit_label(15),"Signal 15");
+    assert_eq!(quoted("a.*\\E"),"\\Qa.*\\E\\\\E\\Q\\E");
+    assert!(location_pattern(Path::new("/work/Two words")).contains(r"\Q/work/Two words\E/"));
+    assert_eq!(session_environment(Path::new("rustv")).len(),1);
+    assert!(session_environment(Path::new("/opt/sdk/rustv"))[1].as_bytes().starts_with(b"PATH=/opt/sdk:"));
+}

@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std text;
+
+fn settings_font(text parent, int pixels) {
+    for size in 10..27 { class(parent,f"font-{size}",size==pixels); }
+}
+
+fn settings_preview(Settings panel, text page) {
+    if page=="editor" {
+        let n=setting_value(panel,"font");
+        let ok(font)=parse_int(n) else { return; };
+        let ok(spacing)=parse_int(setting_value(panel,"spacing")) else { return; };
+        let ok(tabs)=parse_int(setting_value(panel,"tabs")) else { return; };
+        settings_font("settings-sample-wrap",font);
+        let height=32+font*5+spacing*8;
+        size("settings-sample-wrap",-1i32,option_unwrap_or(to_i32(height),110i32));
+        source_style("settings-sample",setting_value(panel,"numbers")=="1",
+            setting_value(panel,"line")=="1",tabs,false,spacing);
+        wrap_lines("settings-sample",setting_value(panel,"wrap")=="1");
+    }
+    if page=="terminal" {
+        if let ok(font)=parse_int(setting_value(panel,"shell-font")) { settings_font("settings-shell-wrap",font); }
+        let shell=terminal_profile(setting_value(panel,"profile"));
+        let missing=fs.entry_exists(path(shell))!=ok(true);
+        let message=if missing { "Shell not found   ·   "+shell } else { shell };
+        set_value("settings-profile-path",message);
+        tip("settings-profile-path",message);
+        class("settings-profile-path","warm-text",missing);
+    }
+}
+
+fn settings_controls(Studio s, Settings panel, text page="", bool restore=true) {
+    for field in panel.fields {
+        if page!="" && field.page!=page { continue; }
+        let id="settings-value:"+field.key;
+        class("settings-row:"+field.key,"changed",field.initial!=field.current);
+        show("settings-restore:"+field.key,field.initial!=field.current);
+        if restore && field.kind=="check" { restore_value(id,field.current); }
+        if restore && field.kind=="menu" { restore_value(id,int_text(setting_index(field))); }
+        if field.kind=="size" {
+            set_value(id,setting_text(field));
+            enable("settings-less:"+field.key,field.current!="10");
+            enable("settings-more:"+field.key,field.current!="26");
+        }
+    }
+    if page=="" || page=="workspace" { draw_settings_recent(panel); }
+    for section in ["editor","terminal"] {
+        if page=="" || page==section { settings_preview(panel,section); }
+    }
+}
+
+fn settings_navigation(Studio s, Settings panel) {
+    let total=settings_count(panel);
+    let page=if panel.summary { "summary" } else { panel.page };
+    let page_count=settings_count(panel,panel.page);
+    for (id,_,_) in setting_pages() {
+        let key="settings-page:"+id;
+        class(key,"selected",page==id);
+        let pending=settings_count(panel,id);
+        set_value(key+"#count",if pending==0 { "" } else { int_text(pending) });
+        class(key+"#count","pending",pending!=0);
+    }
+    if page=="keys" { settings_keys(); }
+    if panel.summary { settings_summary(panel); }
+    set_value("settings-title",setting_title(page));
+    set_value("settings-caption",setting_caption(page));
+    set_value("settings-book","settings-view:"+page);
+    show("settings-revert",!panel.summary && page_count>0);
+    show("settings-defaults",page!="keys" && !panel.summary);
+    set_value("settings-close",if total==0 { "Close" } else { "Cancel" });
+    set_value("settings-info",if total>0 { "" } else if is_none(s.view.dir) { "This window only" }
+        else { "Saved on this computer" });
+    let changes=if total==1 { "1 pending change" } else { f"{total} pending changes" };
+    set_value("settings-review",if panel.summary { "Back to "+setting_title(panel.page) } else { changes });
+    show("settings-review",total>0);
+    enable("settings-apply",total>0);
+    enable("settings-area",!panel.discard);
+    show("settings-actions",!panel.discard);
+    show("settings-discard-bar",panel.discard);
+}
+
+fn focus_setting(Settings panel) {
+    if panel.summary { focus("settings-review"); return; }
+    if panel.page=="keys" { focus("keys-filter"); return; }
+    reveal_item("settings-nav-scroll","settings-page:"+panel.page);
+    let (row,control)=setting_destination(panel);
+    if row!="" && visible(row) {
+        class(row,"located",true);
+        reveal_item("settings-view:"+panel.page,row);
+    }
+    focus(control);
+}
+
+fn open_settings(mut Studio s, text selected) -> Studio {
+    if reviewing(s) || is_some(s.book.draft) { return s; }
+    s=stop_mentions(s);
+    s.server=dismiss_suggestions(s.server);
+    let panel=settings_draft(s.view.saved,selected);
+    sheet("settings-sheet","Studio settings",874,716,"settings-close");
+    column("settings-sheet","settings-panel",0,"studio settings");
+    row("settings-panel","settings-area",0,"",true);
+    settings_rail();
+    settings_content(panel);
+    settings_footer();
+    settings_controls(s,panel);
+    settings_permissions_info(s,panel);
+    settings_navigation(s,panel);
+    let mut keys=[("<Control>Return","settings-apply"),("<Control>KP_Enter","settings-apply"),
+        ("<Control>comma","settings-close"),("<Control>r","settings-review")];
+    for i,item in setting_pages() { push(keys,("<Control>"+int_text(i+1),"settings-page:"+item.0)); }
+    sheet_keys("settings-sheet",keys);
+    focus_setting(panel);
+    present_sheet("settings-sheet");
+    s.settings=some(box(panel));
+    s
+}
+
+fn close_settings(mut Studio s) -> Studio {
+    if is_some(s.settings) {
+        remove_widget("settings-sheet");
+        s.settings=none();
+    }
+    s
+}
+
+fn apply_settings(mut Studio s, Settings panel) -> Studio {
+    if settings_count(panel)==0 { return close_settings(s); }
+    let previous=s.view.saved;
+    let changes=merge_settings(previous,panel);
+    if shell_options(previous).profile!=shell_options(changes).profile {
+        let path_name=terminal_profile(shell_options(changes).profile);
+        if fs.entry_exists(path(path_name))!=ok(true) {
+            let (old_row,_)=setting_destination(panel);
+            if old_row!="" && visible(old_row) { class(old_row,"located",false); }
+            let located=locate_setting(panel,"profile");
+            settings_navigation(s,located);
+            focus_setting(located);
+            s.settings=some(box(located));
+            set_value("settings-error","Cannot find "+path_name+". Choose an installed shell.");
+            show("settings-error",true);
+            return s;
+        }
+    }
+    match commit_settings(s.view,panel) {
+        err(why) {
+            set_value("settings-error","Could not save settings. "+why);
+            show("settings-error",true);
+            return s;
+        }
+        ok(next) { s.view.saved=next; }
+    }
+    s=close_settings(s);
+    let saved=s.view.saved;
+    class("app","dense",compact_workspace(saved));
+    if settings_count(panel,"editor")>0 { s.editor=editor_settings(s.editor,saved); }
+    if settings_count(panel,"terminal")>0 { configure_terminals(s,shell_options(saved)); }
+    if preview_options(previous).width!=preview_options(saved).width {
+        s.browser.requested=preview_options(saved).width;
+        s.browser.requested_height=0;
+        s.browser.pixels=0;
+        if visible("device-tools") { device_inputs(s.browser); }
+    }
+    if settings_count(panel,"approvals")>0 { s=apply_chat_settings(s,panel); }
+    render_recent(saved);
+    let startup=setting_value(panel,"side")!=open_options(previous).side ||
+        setting_value(panel,"drawer")!=open_options(previous).drawer ||
+        setting_value(panel,"explorer")!=checked_value(open_options(previous).explorer);
+    status(if is_none(s.view.dir) { "Settings applied in this window" }
+        else if startup { "Settings saved   ·   Panel layout takes effect on the next project" }
+        else { "Settings saved" });
+    s
+}
+
+fn setting_event(Settings panel, text action) -> Settings {
+    for field in panel.fields {
+        let key=field.key;
+        let id="settings-value:"+key;
+        if field.kind=="size" {
+            if action!="settings-less:"+key && action!="settings-more:"+key { continue; }
+            let ok(current)=parse_int(field.current) else { return panel; };
+            let next=if action=="settings-less:"+key { current-1 } else { current+1 };
+            return change_setting(panel,key,int_text(next));
+        }
+        if action!=id { continue; }
+        if field.kind=="check" { return change_setting(panel,key,value(id)); }
+        let index=choice_index(id);
+        if index<list_len(field.items) { return change_setting(panel,key,field.items[index].0); }
+    }
+    panel
+}
+
+fn settings_action(mut Studio s, text action) -> Studio {
+    let some(slot)=s.settings else { return s; };
+    let mut panel=unbox(slot);
+    let (old_row,_)=setting_destination(panel);
+    if action=="filter:keys-filter" {
+        if visible("keys-filter") { filter_keys(); }
+        return s;
+    }
+    let mut refresh="";
+    let mut controls=false;
+    let mut navigate=false;
+    show("settings-error",false);
+    if panel.discard {
+        if action=="settings-discard" { return close_settings(s); }
+        if action!="settings-back" && action!="settings-close" { return s; }
+        panel.discard=false;
+        navigate=true;
+    } else if action=="settings-close" {
+        if settings_count(panel)==0 { return close_settings(s); }
+        panel.discard=true;
+    } else if action=="settings-apply" {
+        return apply_settings(s,panel);
+    } else if action=="settings-review" {
+        panel.summary=!panel.summary && settings_count(panel)>0;
+        navigate=true;
+    } else if let some(key)=text.strip_prefix(action,"settings-undo:") {
+        panel=undo_setting(panel,key);
+        controls=true;
+    } else if let some(key)=text.strip_prefix(action,"settings-restore:") {
+        if panel.summary || !list_contains([for f in panel.fields if f.page==panel.page { f.key }],key) { return s; }
+        panel=locate_setting(undo_setting(panel,key),key);
+        refresh=panel.page;
+        controls=true;
+        navigate=true;
+    } else if let some(key)=text.strip_prefix(action,"settings-go:") {
+        if !panel.summary { return s; }
+        panel=locate_setting(panel,key);
+        navigate=true;
+    } else if action=="settings-see-approvals" || text.starts_with(action,"settings-page:") {
+        let page=option_unwrap_or(text.strip_prefix(action,"settings-page:"),"approvals");
+        if !list_contains([for item in setting_pages() { item.0 }],page) { return s; }
+        panel.summary=false;
+        panel.page=page;
+        panel.spot="";
+        navigate=true;
+    } else if action=="settings-revert" || action=="settings-defaults" {
+        panel=restore_settings(panel,action=="settings-defaults");
+        panel.spot="";
+        refresh=panel.page;
+        controls=true;
+    } else if action=="settings-clear" {
+        panel=recent_selection(panel,"all");
+        draw_settings_recent(panel);
+    } else if let some(raw)=text.strip_prefix(action,"settings-remove:") {
+        panel=recent_selection(panel,raw);
+        draw_settings_recent(panel);
+    } else if text.starts_with(action,"settings-reset-chat:") || text.starts_with(action,"settings-clear-chat:") {
+        panel=edit_access(s,panel,action);
+        settings_permissions_info(s,panel,false);
+    } else if action=="settings-revoke" {
+        panel.revoke=value(action)=="1";
+        settings_permissions_info(s,panel,false);
+    }
+    else if action=="settings-unqueue" {
+        panel.cancel_queue=value(action)=="1";
+        settings_permissions_info(s,panel,false);
+    }
+    else {
+        let next=setting_event(panel,action);
+        // Combo creation also emits a changed signal. Ignore it and
+        // avoid rebuilding the currently focused widget.
+        let mut changed=false;
+        for i,field in next.fields {
+            if panel.fields[i].current!=field.current {
+                refresh=field.page;
+                changed=true;
+                break;
+            }
+        }
+        if !changed { return s; }
+        panel=next;
+        controls=true;
+    }
+    if controls {
+        let restore=action=="settings-revert" || action=="settings-defaults" ||
+            text.starts_with(action,"settings-undo:") || text.starts_with(action,"settings-restore:");
+        settings_controls(s,panel,refresh,restore);
+        if restore && (refresh=="" || refresh=="approvals") { settings_permissions_info(s,panel); }
+    }
+    if navigate && panel.page=="approvals" { settings_permissions_info(s,panel); }
+    if old_row!="" && visible(old_row) && setting_destination(panel).0!=old_row {
+        class(old_row,"located",false);
+    }
+    settings_navigation(s,panel);
+    if panel.discard { focus("settings-back"); }
+    else if navigate || text.starts_with(action,"settings-undo:") { focus_setting(panel); }
+    s.settings=some(box(panel));
+    s
+}

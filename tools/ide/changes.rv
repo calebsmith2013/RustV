@@ -4,9 +4,9 @@
 use std fs;
 use std text;
 
-struct Monitor(option<fs.Watcher> watch, int next, list<text> names, bool visible);
+struct Monitor(option<fs.Watcher> watch, int next, list<text> names, bool visible, list<text> files, bool overlap, int revision);
 
-fn no_monitor() -> Monitor { Monitor(none(),0,[],false) }
+fn no_monitor() -> Monitor { Monitor(none(),0,[],false,[],false,0) }
 
 fn track_sources(Project p, list<SharedFile> files) -> result<Monitor> {
     let mut folders = [p.root];
@@ -17,7 +17,7 @@ fn track_sources(Project p, list<SharedFile> files) -> result<Monitor> {
     }
     let watch = fs.watcher()?;
     if !fs.watch_paths(watch,list<path>(),folders)? { return err("No source folders to watch."); }
-    ok(Monitor(some(watch),0,[],false))
+    ok(Monitor(some(watch),0,[],false,p.files,false,0))
 }
 
 fn recent_edits(fs.Watcher watcher, Project p) -> list<text> {
@@ -57,6 +57,14 @@ fn live_diff(Project p, list<SharedFile> originals, text name) -> option<DiskCha
     none()
 }
 
+// Another agent can already have refreshed the shared Explorer. Detect
+// additions against this job's own file list, never that later list.
+fn observed_project(Studio s) -> Project {
+    let mut p=s.editor.project;
+    if list_len(s.chat.monitor.files)>0 { p.files=s.chat.monitor.files; }
+    p
+}
+
 fn changed_sources(Studio s) -> text {
     let mut out = "";
     for item in s.chat.disk {
@@ -69,13 +77,16 @@ fn changed_sources(Studio s) -> text {
 fn change_panel(Studio s) {
     if list_len(s.chat.changes)>0 && list_len(s.chat.shared)==1 {
         let edit=s.chat.changes[0];
-        set_value("edits-tab",f"Changes  {list_len(edit.edits)}");
+        chat_count("edits",list_len(edit.edits));
         set_value("change-summary","Proposed   ·   "+short_name(s.chat.shared[0].name,26));
         set_diff("change-body",text_join(edit.comparisons,"\n\n"));
     } else {
         let count=list_len(s.chat.disk);
-        set_value("edits-tab",if count==0 { "Changes" } else { f"Changes  {count}" });
-        set_value("change-summary",if s.chat.job!=0 { "Live   ·   Changes on disk" } else { "On disk during this request" });
+        chat_count("edits",count);
+        let label=if s.chat.monitor.overlap { "Shared project   ·   Changes from all writers" }
+            else if s.chat.job!=0 { "Live   ·   Changes on disk" } else { "On disk during this request" };
+        set_value("change-summary",label);
+        tip("change-summary",label);
         set_diff("change-body",if count!=0 { changed_sources(s) }
             else if s.chat.job!=0 { "Watching project files…" } else { "No tracked changes." });
     }
@@ -90,11 +101,11 @@ fn inspect_live(mut Studio s) -> Studio {
     s
 }
 
-fn monitor_changes(mut Studio s, int now) -> Studio {
+fn monitor_changes(mut Studio s, int now, int chat_id=0) -> Studio {
     let some(watcher) = s.chat.monitor.watch else { return s; };
     if now<s.chat.monitor.next { return s; }
     s.chat.monitor.next = now+350;
-    let p = s.editor.project;
+    let p = observed_project(s);
     let mut queue = s.chat.monitor.names;
     for name in recent_edits(watcher,p) {
         if list_len(queue)<256 && !list_contains(queue,name) { push(queue,name); }
@@ -118,14 +129,15 @@ fn monitor_changes(mut Studio s, int now) -> Studio {
             if list_len(edits)>=64 { continue; }
             if is_none(old) {
                 let label = diff.operation+"   ·   "+name;
-                s.chat.flow = report(s.chat.flow,signal("change",label),now,false);
+                s.chat.flow = report(s.chat.flow,signal("change",label),now,false,chat_id);
             }
             push(edits,diff);
         }
     }
     s.chat.monitor.names = queue;
     s.chat.disk = edits;
-    if changed {
+    if changed { s.chat.monitor.revision+=1; }
+    if changed && chat_id==0 {
         change_panel(s);
         let count = list_len(edits);
         set_value("inspect-edit",f"Live changes   ·   {count}");

@@ -1,0 +1,134 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Tab order is the document order used by Ctrl+Tab and Quick Open.
+// Only rebuild the bounded strip. The underlying buffers, focus and
+// native undo histories survive a move.
+use std text;
+
+fn tab_location(Workspace w, text name, int index) -> ClosedTab {
+    let (_,_,offset)=cursor("doc:"+name);
+    ClosedTab(Place(name,offset),index,set_contains(w.nav.pinned,name))
+}
+
+fn last_closed(Workspace w) -> text {
+    let n=list_len(w.nav.closed);
+    if n==0 { "" } else { w.nav.closed[n-1].place.name }
+}
+
+fn position_tab(mut Workspace w, int from, int to) -> Workspace {
+    w.docs=move_document(w.docs,from,to);
+    reset_strip();
+    update_tabs(w)
+}
+
+fn toggle_tab_pin(mut Workspace w, text name) -> Workspace {
+    let some(index)=document_index(w,name) else { return w; };
+    let mut pins=w.nav.pinned;
+    let unpin=set_remove(pins,name);
+    let to=set_len(pins);
+    if !unpin { set_insert(pins,name); }
+    w.nav.pinned=pins;
+    status(if unpin { "Unpinned   ·   "+name } else { "Pinned   ·   "+name });
+    position_tab(w,index,to)
+}
+
+fn shift_tab(Workspace w, text name, bool right) -> Workspace {
+    let some(index)=document_index(w,name) else { return w; };
+    let want=if right { index+1 } else if index==0 { 0 } else { index-1 };
+    let slot=tab_slot(list_len(w.docs),set_len(w.nav.pinned),set_contains(w.nav.pinned,name),want);
+    if index==slot {
+        status(if set_len(w.nav.pinned)>0 { "Pinned tabs stay together on the left." } else { "Reached the end of the tab strip." });
+        return w;
+    }
+    position_tab(w,index,slot)
+}
+
+fn drop_tab(Workspace w, text data, text target, bool after) -> Workspace {
+    let some(name)=text.strip_prefix(data,"tab:") else { return w; };
+    let some(from)=document_index(w,name) else { return w; };
+    let some(to)=document_index(w,target) else { return w; };
+    let want=tab_drop_index(from,to,after);
+    let slot=tab_slot(list_len(w.docs),set_len(w.nav.pinned),set_contains(w.nav.pinned,name),want);
+    if want!=slot { status("Pinned tabs stay together on the left."); }
+    if slot==from { return w; }
+    position_tab(w,from,slot)
+}
+
+// Home can restore a particular file without removing any newer entries.
+// The keyboard action still walks past files no longer on disk.
+fn reopen_tab(mut Workspace w, text requested="") -> Workspace {
+    let mut stack=w.nav.closed;
+    let mut skipped=0;
+    while let some(closed)=list_pop(stack) {
+        let name=closed.place.name;
+        if requested!="" && requested!=name { continue; }
+        if is_some(document_index(w,name)) { continue; }
+        if !list_contains(w.project.files,name) { skipped+=1; continue; }
+        match read_document(w.project.root,name) {
+            err(why) { log_line("Could not reopen "+name+"   ·   "+why); skipped+=1; }
+            ok(doc) {
+                if requested=="" { w.nav.closed=stack; }
+                let from=list_len(w.docs);
+                w=mount_document(w,doc);
+                if closed.pinned {
+                    let mut pins=w.nav.pinned;
+                    set_insert(pins,name);
+                    w.nav.pinned=pins;
+                }
+                let to=tab_slot(from+1,set_len(w.nav.pinned),closed.pinned,closed.index);
+                w.docs=move_document(w.docs,from,to);
+                reset_strip();
+                w=activate_file(w,name);
+                let total=text.char_count(editor_text(doc));
+                let at=if closed.place.offset>total { total } else { closed.place.offset };
+                select_range("doc:"+name,at,at);
+                status("Reopened   ·   "+name+if skipped>0 { f"   ·   Skipped {skipped} unavailable" } else { "" });
+                return w;
+            }
+        }
+    }
+    if requested!="" {
+        status("Could not reopen "+requested+". Refresh Explorer and try again.",true);
+        return w;
+    }
+    w.nav.closed=[];
+    if w.page=="welcome" && visible("resume") { project_files(w); }
+    mode_actions(w);
+    if skipped>0 { status("Closed files are no longer available. Refresh Explorer.",true); }
+    else { status("No closed tabs to reopen in this project."); }
+    w
+}
+
+fn close_saved_tabs(mut Workspace w, text keep, bool right=false) -> Workspace {
+    let some(at)=document_index(w,keep) else { return w; };
+    let mut remaining=list<Document>();
+    let mut removed=list<int>();
+    for i,file in w.docs {
+        let keep_open=i==at || right && i<at;
+        if keep_open || set_contains(w.nav.pinned,file.name) || modified("doc:"+file.name) {
+            push(remaining,file);
+        } else { push(removed,i); }
+    }
+    let count=list_len(removed);
+    if count==0 { status("No saved, unpinned tabs to close."); return w; }
+    // Remove right to left so successive reopens restore the old order.
+    // Avoid reading a cursor for entries outside the bounded history.
+    let mut closed=w.nav.closed;
+    while let some(index)=list_pop(removed) {
+        let name=w.docs[index].name;
+        if list_len(removed)<CLOSED_LIMIT { closed=remember_closed(closed,tab_location(w,name,index)); }
+        if name==w.file {
+            if is_some(w.find.jump) { w=finish_line(w,false,false); }
+            if is_some(w.find.region) { w=close_finder(w,false); }
+            if w.find.active { mark_matches("","",false,false); }
+            class("file:"+name,"active",false);
+        }
+        remove_widget("doc:"+name);
+    }
+    w.docs=remaining;
+    w.nav.closed=closed;
+    reset_strip();
+    if is_none(document_index(w,w.file)) { w=activate_file(w,keep); }
+    else { w=update_tabs(w); }
+    status(if count==1 { "Closed 1 saved tab" } else { f"Closed {count} saved tabs" }+"   ·   Reopen   Ctrl+Alt+W");
+    w
+}

@@ -45,6 +45,11 @@ fn test_line_comments() -> result<unit> {
         test.equal(line_result(sample,remove)?,"x");
         test.equal((remove.anchor,remove.caret),(1,1));
     }
+    for (mode,before,after) in [("css","  /* α */  \t","  α  \t"),("html","\t<!-- 🌷 --> \n\t<!-- x -->  ","\t🌷 \n\tx  ")] {
+        let changed=line_edit(before,text.char_count(before),0,mode,"comment")?;
+        test.equal(line_result(before,changed)?,after);
+        test.equal((changed.anchor,changed.caret),(text.char_count(after),0));
+    }
     test.equal(line_result("",line_edit("",0,0,"rustv","comment")?)?,"// ");
     test.expect(is_err(line_edit("x--y",0,0,"html","comment")),"refuse invalid paired comments");
     test.expect(is_err(line_edit("{}",0,0,"json","comment")),"JSON does not support comments");

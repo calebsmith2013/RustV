@@ -29,7 +29,8 @@ fn archive_view() {
     column("archive-list","archive-items",4);
     row("archive","archive-actions",5,"review-actions border");
     button("archive-actions","archive-clear","Clear","quiet compact","","Clear selected notes");
-    button("archive-actions","archive-attach","Attach to Assistant","primary","mail-forward","Prepare the selected notes without sending",true);
+    button("archive-actions","archive-attach","Attach","primary compact","mail-forward","Prepare the selected notes without sending",true);
+    button("archive-actions","archive-chats","","icon outline","pan-down","Choose chats for the selected notes…");
 }
 
 fn archive_selection(list<Reference> selected, ReviewNote note) -> bool {
@@ -48,8 +49,9 @@ fn archive_choice(Archive state, int index) {
 
 fn archive_actions(Archive state) {
     let n=list_len(state.selected);
-    set_value("archive-attach",if n==0 { "Select notes to attach" } else { f"Attach {n} to Assistant" });
+    set_value("archive-attach",if n==0 { "Select notes" } else { f"Attach {n}" });
     enable("archive-attach",n!=0);
+    enable("archive-chats",n!=0);
     enable("archive-clear",n!=0);
 }
 
@@ -175,7 +177,7 @@ fn archive_action(mut Studio s, text action) -> result<Studio> {
     if action=="filter:archive-filter" || action=="archive-open" || action=="archive-again" {
         s.archive=reload_archive(s.archive,if action=="filter:archive-filter" { 220 } else { 1 });
     }
-    if choosing && (action=="archive-clear" || action=="archive-attach" || text.starts_with(action,"archive-pick:")) { return ok(s); }
+    if choosing && (action=="archive-chats" || action=="archive-clear" || action=="archive-attach" || text.starts_with(action,"archive-pick:")) { return ok(s); }
     if action=="archive-more" || action=="archive-clear" {
         if action=="archive-more" { s.archive.limit+=24; } else { s.archive.selected=[]; }
         if s.archive.due==0 && is_none(s.archive.job) { archive_rows(s.archive,choosing); }
@@ -199,6 +201,9 @@ fn archive_action(mut Studio s, text action) -> result<Studio> {
         archive_choice(s.archive,i);
         archive_actions(s.archive);
     }
+    if action=="archive-chats" && list_len(s.archive.selected)>0 {
+        return ok(choose_targets(s,s.archive.selected,0,true));
+    }
     if action=="archive-attach" && list_len(s.archive.selected)>0 {
         let _=selected_reviews(store_path(s.editor.project)?,0,s.archive.selected)?;
         for item in s.archive.selected { s.chat=add_reference(s.chat,item)?; }
@@ -212,7 +217,9 @@ fn archive_action(mut Studio s, text action) -> result<Studio> {
 }
 
 fn archive_events(mut Studio s, int now) -> Studio {
-    if s.editor.side!="archive" { s.archive=stop_archive(s.archive); return s; }
+    let mut keep=s.editor.side=="archive" || s.editor.layout.parked=="archive";
+    if let some(plan)=s.editor.layout.focus { keep=keep || plan.side=="archive" || plan.parked=="archive"; }
+    if !keep { s.archive=stop_archive(s.archive); return s; }
     if s.archive.due!=0 && now>=s.archive.due {
         s.archive.due=0;
         let ok(store)=store_path(s.editor.project) else {
@@ -227,7 +234,7 @@ fn archive_events(mut Studio s, int now) -> Studio {
     let some(job)=s.archive.job else { return s; };
     let reply=task.next_timeout(job,0);
     if let ok(value)=reply { if is_none(value) { return s; } }
-    let jump=s.archive.jump && focused()=="archive-filter";
+    let jump=s.editor.side=="archive" && s.archive.jump && focused()=="archive-filter";
     s.archive=stop_archive(s.archive);
     if let ok(done)=reply {
         if let some(item)=done {

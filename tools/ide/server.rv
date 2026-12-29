@@ -9,42 +9,13 @@ use std time;
 struct Tracked(text name, int version, int due);
 struct Inquiry(int id, text command, text file, int offset, list<text> snapshot);
 struct Service(int job, bool ready, int version, int next_check, list<Tracked> files,
-               list<Location> diagnostics, Inquiry query, option<DesignSources> design, Suggestions help);
+               list<Diagnostic> diagnostics, ProblemView problems, Inquiry query, option<DesignSources> design, Suggestions help);
 
 fn no_query() -> Inquiry { Inquiry(0,"","",0,[]) }
 
-fn no_server() -> Service { Service(0,false,0,0,[],[],no_query(),none(),no_suggestions()) }
+fn no_server() -> Service { Service(0,false,0,0,[],[],empty_problems(),no_query(),none(),no_suggestions()) }
 
-fn render_issues(Workspace w, list<Location> issues) {
-    let count = list_len(issues);
-    set_value("issues-tab",if count!=0 { f"Problems  {count}" } else { "Problems" });
-    class("issues-tab","error",count>0);
-    if count!=0 {
-        set_value("server",if count==1 { "1 problem" } else { f"{count} problems" });
-        class("server","error",true);
-    } else {
-        set_value("server","RustV  ·  Ready");
-        class("server","error",false);
-    }
-    remove_widget("diagnostics");
-    column("issues-list","diagnostics",1,"list");
-    if count==0 { label("diagnostics","clear","No problems reported","caption"); }
-    for i,issue in issues {
-        let location = issue.file+"   "+int_text(issue.span.start.line+1)+":"+int_text(issue.span.start.character+1);
-        let message = location+"    "+text_replace(issue.name,"\n","  ");
-        let row_id = f"issue-row:{i}";
-        row("diagnostics",row_id,5);
-        let action = f"issue:{i}";
-        action_row(row_id,action,"item",message+"\nDrag to Assistant to attach",true,8);
-        drag_item(action);
-        let line = action+"#line";
-        glyph(line,action+"#severity","dialog-warning","error");
-        column(line,action+"#label",1,"",true);
-        label(action+"#label",action+"#message",text_replace(issue.name,"\n"," "),"",true);
-        label(action+"#label",action+"#location",location,"caption",true);
-        button(row_id,f"local-fix:{i}","Quick fix","outline compact","","Preview a compiler fix   Ctrl+period");
-        button(row_id,f"fix-issue:{i}","AI edit","quiet compact","","Prepare an assistant edit for this problem");
-    }
+fn underline_issues(Workspace w, list<Diagnostic> issues) {
     for file in w.docs {
         if language(file.name)!="rustv" { continue; }
         let id = "doc:"+file.name;
@@ -68,22 +39,20 @@ fn init_service(path driver, Project p) -> result<Service> {
     let uri = json.encode_record(file_uri(p.root)?)?;
     let params = "{\"capabilities\":{},\"rootUri\":"+uri+"}";
     let id = start_job(driver,["lsp","--stdio"],p.root,[],"rpc",lsp_message("initialize",params,1))?;
-    ok(Service(id,false,1,0,[],[],no_query(),none(),no_suggestions()))
+    ok(Service(id,false,1,0,[],[],empty_problems(),no_query(),none(),no_suggestions()))
 }
 
 fn restart_service(mut Studio s) -> Studio {
     stop_server(s.server);
     s.server = no_server();
-    render_issues(s.editor,[]);
-    if s.editor.project.target=="" {
-        set_value("server","RustV  0.1.0-dev");
-        return s;
+    set_value("problem-query","");
+    if s.editor.project.target!="" {
+        match init_service(s.driver,s.editor.project) {
+            ok(next) { s.server=next; }
+            err(why) { log_line(why); }
+        }
     }
-    match init_service(s.driver,s.editor.project) {
-        ok(next) { s.server = next; set_value("server","Starting language server…"); }
-        err(why) { log_line(why); set_value("server","Language server offline"); }
-    }
-    s
+    sync_problems(s)
 }
 
 fn track_index(Service lsp, text name) -> option<int> {
@@ -159,18 +128,24 @@ fn diagnostics(mut Studio s, json.Value packet) -> result<Studio> {
         let doc = s.server.files[i];
         if version!=doc.version || doc.due!=0 { return ok(s); }
     }
-    let mut issues = list<Location>();
-    for old in s.server.diagnostics { if old.file!=name { push(issues,old); } }
-    let some(items) = json.pointer(packet,"/params/diagnostics") else { return ok(s); };
+    let some(items)=json.pointer(packet,"/params/diagnostics") else { return ok(s); };
+    let previous=[for issue in s.server.diagnostics if issue.file==name { issue }];
+    let mut issues=[for issue in s.server.diagnostics if issue.file!=name { issue }];
+    let mut incoming=list<Diagnostic>();
     for item in json.array(items)? {
-        let some(description) = jtext(item,"/message") else { continue; };
-        let some(raw) = json.get(item,"range") else { continue; };
-        let span: Span = json.from_value(raw)?;
-        if list_len(issues)>=200 { break; }
-        push(issues,Location(description,name,span));
+        if list_len(issues)+list_len(incoming)>=PROBLEM_LIMIT { break; }
+        if let some(issue)=read_problem(s.editor.project,s.server.design,name,item) { push(incoming,issue); }
     }
-    s.server.diagnostics = issues;
-    render_issues(s.editor,issues);
+    if same_problems(previous,incoming) {
+        // Resetting an editor buffer can remove its underline tags even
+        // when the next publish contains the same locations.
+        if list_len(previous)>0 { s.server.problems.mark=true; }
+        return ok(s);
+    }
+    for issue in incoming { push(issues,issue); }
+    s.server.diagnostics=issues;
+    s.server.problems.serial+=1;
+    s.server.problems.mark=true;
     ok(s)
 }
 
@@ -183,12 +158,13 @@ fn server_message(mut Studio s, text raw) -> result<Studio> {
         job_write(s.server.job,lsp_message("initialized","{}"),false)?;
         s.server.ready = true;
         s.server.next_check = time.monotonic_ms();
-        set_value("server","RustV  ·  Ready");
+        s.server.problems.serial+=1;
         return ok(s);
     }
     if id!=s.server.query.id { return ok(s); }
     let request = s.server.query;
     s.server.query = no_query();
+    if is_some(s.quick) { return ok(quick_reply(s,request,packet)); }
     // Retire replies even while another workflow owns the input. Never
     // raise a picker or mutate a buffer behind a capture or review.
     if is_some(s.book.draft) || reviewing(s) { return ok(s); }
@@ -214,7 +190,7 @@ fn server_message(mut Studio s, text raw) -> result<Studio> {
                 err(why) { if request.command!="members" { status(why,true); } return ok(s); }
             }
         }
-        if request.command=="project-symbol" || request.command=="attach-project" {
+        if request.command=="attach-project" {
             match choose_symbol(s,request,data) {
                 ok(updated) { return ok(updated); }
                 err(why) { status(why,true); return ok(s); }
@@ -237,10 +213,9 @@ fn server_message(mut Studio s, text raw) -> result<Studio> {
 fn offline(mut Studio s, text why) -> Studio {
     stop_server(s.server);
     s.server = no_server();
-    render_issues(s.editor,[]);
-    set_value("server","Language server offline");
+    set_value("problem-query","");
     log_line("Language server   "+why);
-    s
+    sync_problems(s)
 }
 
 fn service_events(mut Studio s, int now) -> Studio {
@@ -264,5 +239,5 @@ fn service_events(mut Studio s, int now) -> Studio {
             }
         }
     }
-    s
+    sync_problems(s)
 }

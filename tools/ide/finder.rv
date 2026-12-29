@@ -1,98 +1,228 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text;
 
-struct Finder(bool active, bool replace, SearchQuery query);
+struct FindRegion(text id, int first, int last, list<FindSpan> spans, bool clipped);
+struct Finder(bool active, bool replace, SearchQuery query, option<JumpBar> jump,
+    option<box<FindRegion>> region, list<text> history, int prior, text draft);
 
-fn empty_finder() -> Finder { Finder(false,false,SearchQuery("",false,false)) }
+fn empty_finder() -> Finder { Finder(false,false,SearchQuery("",false,false),none(),none(),[],0,"") }
 
 fn find_controls() {
     column("code","search-bar",4,"findbar");
-    row("search-bar","find-line",2);
-    button("find-line","toggle-replace","","icon small-icon quiet","pan-end","Find and replace   Ctrl+H");
-    widget("find-line","find","search","Find","",true);
-    button("find-line","find-case","Aa","option compact","","Match case");
-    button("find-line","find-word","ab","option compact word","","Match whole words");
-    label("find-line","find-count","","caption");
-    button("find-line","match-previous","","icon small-icon quiet","go-up","Previous match   Shift+F3");
-    button("find-line","match-next","","icon small-icon quiet","go-down","Next match   F3");
-    button("find-line","hide-find","","icon small-icon quiet","window-close","Close find   Esc");
+    row("search-bar","find-line",3);
+    row("find-line","find-field",2,"",true);
+    button("find-field","toggle-replace","","icon small-icon quiet","pan-end","Find and replace   Ctrl+H");
+    widget("find-field","find","search","Find","",true);
+    tip("find","Enter for next   ·   Shift+Enter for previous   ·   ↑ and ↓ for recent searches");
+    row("find-line","find-options",2);
+    button("find-options","find-case","Aa","option compact keep","","Match case");
+    button("find-options","find-word","ab","option compact word keep","","Match whole words");
+    button("find-options","find-scope","","icon option small-icon keep","edit-select-all","Find in selection   Ctrl+Alt+F");
+    label("find-options","find-count","","caption",true);
+    button("find-options","match-previous","","icon small-icon quiet keep","go-up","Previous match   Shift+Enter or Shift+F3");
+    button("find-options","match-next","","icon small-icon quiet keep","go-down","Next match   Enter or F3");
+    button("find-options","hide-find","","icon small-icon quiet","window-close","Close find   Esc");
+    row("search-bar","find-limits",5,"find-limits");
+    label("find-limits","find-range","","accent small",true);
+    button("find-limits","find-whole","Whole tab","quiet compact keep","","Remove the selection limit");
     row("search-bar","replace-line",4);
     widget("replace-line","replacement","entry","Replace with","",true);
-    button("replace-line","replace","Replace","compact outline","","Replace selected match   Enter");
-    button("replace-line","replace-all","All","compact outline","","Replace all in this tab   ·   Undo with Ctrl+Z");
-    show("replace-line",false);
+    row("replace-line","replace-controls",3);
+    button("replace-controls","replace","Replace","compact outline keep","","Replace selected match   Enter");
+    button("replace-controls","replace-all","All","compact outline","","Replace all in this tab   ·   Undo with Ctrl+Z");
+    button("replace-controls","replace-preview","Review…","compact outline","view-dual","Choose changes and preview the diff   Ctrl+Enter");
+    for id in ["find-limits","replace-line","search-bar"] { show(id,false); }
+}
+
+fn finder_width(int room) {
+    if room<2 { return; }
+    vertical("find-line",room<442);
+    vertical("replace-line",room<376);
+}
+
+fn editor_spans(text id, bool region) -> list<FindSpan> {
+    [for p in match_spans(id,region,HIT_LIMIT+1) { FindSpan(p.0,p.1,p.2,p.3,p.4,p.5) }]
+}
+
+fn selection_limit(mut Workspace w) -> Workspace {
+    let some(slot)=w.find.region else { return w; };
+    let region=unbox(slot);
+    if region.id!="doc:"+w.file { return close_finder(w,false); }
+    let (first,last)=search_region(region.id,"read");
+    if first==0 { return close_finder(w,false); }
+    let mut hits=editor_spans(region.id,true);
+    let clipped=list_len(hits)>HIT_LIMIT;
+    if clipped { let _=list_pop(hits); }
+    w.find.region=some(box(FindRegion(region.id,first,last,hits,clipped)));
+    let scope=line_caption(first,last);
+    let title="In selection   ·   "+scope+if clipped { f"   ·   First {HIT_LIMIT} matches" } else { "" };
+    set_value("find-range",title);
+    tip("find-range",title);
+    w
+}
+
+fn drop_find_scope(mut Workspace w) -> Workspace {
+    if let some(slot)=w.find.region {
+        let _=search_region(unbox(slot).id,"clear");
+        w.find.region=none();
+    }
+    show("find-limits",false);
+    show("replace-all",true);
+    class("find-scope","active",false);
+    tip("find-scope","Find in selection   Ctrl+Alt+F");
+    w
+}
+
+// A scope belongs to one buffer. Never widen an open Replace bar
+// silently when changing or closing that tab.
+fn close_finder(mut Workspace w, bool return_focus) -> Workspace {
+    if w.find.active { w.find.history=find_history(w.find.history,w.find.query.term); }
+    w=drop_find_scope(w);
+    w.find.active=false;
+    w.find.prior=0;
     show("search-bar",false);
+    mark_matches("","",false,false);
+    if return_focus && w.file!="" { focus("doc:"+w.file); }
+    w
+}
+
+fn find_count(Workspace w) -> (int,int,bool,bool) {
+    let id="doc:"+w.file;
+    if let some(slot)=w.find.region {
+        let area=unbox(slot);
+        let (_,_,position)=cursor(id);
+        return (find_spot(area.spans,selection_anchor(id),position),list_len(area.spans),false,area.clipped);
+    }
+    let (position,count,busy)=match_counts(id);
+    (position,count,busy,false)
 }
 
 fn display_find_count(Workspace w) {
     if !w.find.active || !shows_code(w) || w.file=="" { return; }
-    let (position,count,busy) = match_counts("doc:"+w.file);
-    let empty = w.find.query.term=="";
-    let label = if empty { "" } else if busy { "…" } else if count==0 { "0" }
-        else if position==0 { int_text(count) } else { f"{position}/{count}" };
+    let (position,count,busy,limited)=find_count(w);
+    let empty=w.find.query.term=="";
+    let total=int_text(count)+if limited { "+" } else { "" };
+    let label=if empty { "" } else if busy { "…" } else if count==0 { "No matches" }
+        else if position==0 { total } else { int_text(position)+" / "+total };
     set_value("find-count",label);
     class("find-count","error",!empty && !busy && count==0);
-    for name in ["match-next","match-previous","replace","replace-all"] {
+    class("find","invalid",!empty && !busy && count==0);
+    for name in ["match-next","match-previous","replace","replace-all","replace-preview"] {
         enable(name,!empty && (busy || count!=0));
     }
 }
 
-fn sync_finder(Workspace w) {
-    if w.file=="" || !w.find.active { return; }
+fn sync_finder(mut Workspace w) -> Workspace {
+    if w.file=="" || !w.find.active { return w; }
     let query=w.find.query;
     mark_matches("doc:"+w.file,query.term,query.exact,query.word);
+    w=selection_limit(w);
+    let scoped=is_some(w.find.region);
+    show("find-limits",scoped);
+    class("find-scope","active",scoped);
+    show("replace-all",!scoped);
+    tip("find-scope",if scoped { "Search the whole tab   Ctrl+Alt+F" } else { "Find in selection   Ctrl+Alt+F" });
     display_find_count(w);
+    w
+}
+
+fn scoped_step(FindRegion region, bool previous, bool include) -> int {
+    let (_,_,position)=cursor(region.id);
+    let (index,wrapped)=next_find_spot(region.spans,selection_anchor(region.id),position,previous,include);
+    if index==0 { return 0; }
+    let at=region.spans[index-1];
+    select_range(region.id,at.start,at.end);
+    if wrapped { 2 } else { 1 }
 }
 
 fn stepping(Workspace w, bool previous, bool include) {
-    if w.find.query.term=="" { return; }
-    let step=find_step("doc:"+w.file,previous,include);
-    if step==0 { status("No matches in "+w.file); }
+    if !w.find.active || w.find.query.term=="" { return; }
+    let step=if let some(area)=w.find.region { scoped_step(unbox(area),previous,include) }
+        else { find_step("doc:"+w.file,previous,include) };
+    if step==0 { status(if is_some(w.find.region) { "No matches in selection" } else { "No matches in "+w.file }); }
     else if step==2 && !include { status(if previous { "Continued from the end" } else { "Continued from the start" }); }
     else { status(w.file); }
     display_find_count(w);
 }
 
-fn finder_action(mut Workspace w, text action) -> Workspace {
-    let id = "doc:"+w.file;
-    if action=="hide-find" {
-        w.find.active=false;
-        show("search-bar",false);
-        mark_matches("","",false,false);
-        focus(id);
-        return w;
+fn recall_find(mut Workspace w, bool earlier) -> Workspace {
+    if !w.find.active { return w; }
+    if w.find.prior==0 { w.find.draft=value("find"); }
+    let entries=[for entry in w.find.history if entry!=w.find.draft { entry }];
+    let index=w.find.prior;
+    if earlier {
+        if index>=list_len(entries) { return w; }
+        w.find.prior=index+1;
+    } else {
+        if index==0 { return w; }
+        w.find.prior=index-1;
     }
+    let term=if w.find.prior==0 { w.find.draft } else { entries[w.find.prior-1] };
+    restore_value("find",term);
+    w.find.query.term=term;
+    w=sync_finder(w);
+    stepping(w,false,true);
+    focus("find");
+    w
+}
+
+fn finder_action(mut Workspace w, text action) -> Workspace {
+    if is_some(w.find.jump) { w=finish_line(w,true,false); }
+    let id="doc:"+w.file;
+    if action=="hide-find" { return close_finder(w,true); }
+    if action=="find-older" || action=="find-newer" { return recall_find(w,action=="find-older"); }
     if action=="filter:find" && (!w.find.active || value("find")==w.find.query.term) { return w; }
-    let open = action=="find-open" || action=="replace-open";
-    let first = !w.find.active;
-    if open || first {
-        if open {
-            let (part,_,_) = selection(id);
-            if part!="" && !text_contains(part,"\n") && text.byte_len(part)<=1024 { set_value("find",part); }
+    let open=action=="find-open" || action=="replace-open";
+    if action=="find-whole" && is_none(w.find.region) { return w; }
+    let toggle=action=="find-scope" || action=="find-whole";
+    let first=!w.find.active;
+    if first && !(open || toggle || action=="match-next" || action=="match-previous") { return w; }
+    if toggle && is_some(w.find.region) {
+        w=drop_find_scope(w);
+    } else if (open || toggle) && is_none(w.find.region) {
+        let (a,b,length)=selected_lines(id);
+        if toggle || b>a {
+            let (first_line,last_line)=search_region(id,"select");
+            if first_line==0 { status("Select the text to search first."); return w; }
+            w.find.region=some(box(FindRegion(id,first_line,last_line,[],false)));
+        } else if length>0 && length<=1024 {
+            let (part,_,_)=selection(id);
+            if part!="" && !text_contains(part,"\n") && text.byte_len(part)<=1024 { restore_value("find",part); }
         }
+    }
+    if open || first {
         w.find.active=true;
         show("search-bar",true);
+        finder_width(width("code"));
     }
     if open || first || action=="toggle-replace" {
-        w.find.replace = if action=="toggle-replace" { !w.find.replace } else { action=="replace-open" };
+        w.find.replace=if action=="toggle-replace" { !w.find.replace } else { action=="replace-open" };
         show("replace-line",w.find.replace);
         icon("toggle-replace",if w.find.replace { "pan-down-symbolic" } else { "pan-end-symbolic" });
     }
-    if action=="find-case" { w.find.query.exact = !w.find.query.exact; }
-    if action=="find-word" { w.find.query.word = !w.find.query.word; }
-    if open || first || action=="filter:find" || action=="find-case" || action=="find-word" {
+    if action=="find-case" { w.find.query.exact=!w.find.query.exact; }
+    if action=="find-word" { w.find.query.word=!w.find.query.word; }
+    if open || first || toggle || action=="filter:find" || action=="find-case" || action=="find-word" {
+        w.find.prior=0;
         w.find.query.term=value("find");
         class("find-case","active",w.find.query.exact);
         class("find-word","active",w.find.query.word);
-        sync_finder(w);
-        if open || !first { stepping(w,false,true); }
-        if open || w.find.query.term=="" { focus("find"); }
+        w=sync_finder(w);
+        if !w.find.active { return w; }
+        if open || toggle || !first { stepping(w,false,true); }
+        if open || toggle || w.find.query.term=="" { focus("find"); }
     }
     if action=="toggle-replace" { focus(if w.find.replace { "replacement" } else { "find" }); }
+    if list_contains(["find","match-next","match-previous","replace","replacement","replace-all"],action) {
+        w.find.history=find_history(w.find.history,w.find.query.term);
+        w.find.prior=0;
+    }
     if list_contains(["find","match-next","match-previous"],action) { stepping(w,action=="match-previous",false); }
     if action=="replace" || action=="replacement" || action=="replace-all" {
-        let all = action=="replace-all";
+        let all=action=="replace-all";
+        if !w.find.replace || all && is_some(w.find.region) { return w; }
         let count=replace_matches(id,value("replacement"),all);
+        if is_some(w.find.region) { w=selection_limit(w); }
         if !all { stepping(w,false,false); }
         else { focus(id); }
         if count!=0 {

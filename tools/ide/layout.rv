@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Store panel choices separately from the space available to show them.
 // A temporarily hidden Explorer can return when the window grows again.
-use std text;
 
+struct FocusPanels(text side, text panel, text drawer, bool expanded, text parked, text origin);
 struct Layout(text tool, text panel, int span, int height, int center, int font, bool wrap,
-              int dock_width, bool enlarged, bool balance, bool split_tools, bool stacked);
+              int dock_width, bool enlarged, bool split_tools, SplitLayout split, EditorStyle style,
+              int bottom, bool expanded, text parked, option<FocusPanels> focus);
 
-fn initial_layout() -> Layout { Layout("browse","review",0,0,0,14,false,0,false,false,false,false) }
+fn initial_layout() -> Layout {
+    Layout("browse","review",0,0,0,14,false,0,false,false,new_split(),editor_style(default_preferences()),0,false,"",none())
+}
 
 fn shows_code(Workspace w) -> bool { w.page=="code" || w.page=="split" }
 fn shows_preview(Workspace w) -> bool { w.page=="preview" || w.page=="split" }
 
 fn show_explorer(Workspace w) -> bool {
-    if w.page=="still" || w.page=="welcome" && w.project.target=="" { return false; }
+    if is_some(w.layout.focus) || w.page=="still" || w.page=="welcome" && w.project.target=="" { return false; }
     if !w.explorer || w.page=="design" && !w.layout.split_tools { return false; }
     if w.page=="split" && w.layout.span!=0 && w.layout.span<1010 && !w.layout.split_tools { return false; }
     let minimum = if w.page=="split" { 1340 } else { 1130 };
@@ -28,11 +31,14 @@ fn panel_visibility(Workspace w) {
     show("dock",w.side!="");
     class("rail-files","current",left && tool=="browse");
     class("rail-search","current",left && tool=="search");
-    class("rail-output","current",w.drawer!="");
+    class("rail-output","current",w.drawer!="" && w.drawer!="terminal");
+    class("terminal-toggle","current",w.drawer=="terminal");
+    enable("terminal-toggle",project);
+    enable("terminal-tab",project);
     class("rail-review","current",w.side=="review" || w.side=="archive");
     class("rail-chat","current",w.side=="assistant");
     class("rail-preview","current",shows_preview(w));
-    class("show-drawer","active",w.drawer!="");
+    class("show-drawer","active",w.drawer!="" && w.drawer!="terminal");
     class("dock-toggle","active",w.side!="");
     set_value("explorer-name",if tool=="search" { "Search" } else { "Explorer" });
     show("add-file",tool=="browse");
@@ -44,6 +50,7 @@ fn panel_visibility(Workspace w) {
 }
 
 fn drawer_actions(text page, int room) {
+    if page=="issues" { problem_size(room); }
     show("clear-output",page=="logs" && (room==0 || room>478));
     show("restart-server",page=="issues" && (room==0 || room>515));
 }
@@ -52,28 +59,56 @@ fn mode_actions(Workspace w) {
     let visible = shows_code(w);
     let room = w.layout.center;
     let source = visible && language(w.file)=="rustv";
-    let wide = room==0 || room>=620;
+    // A form project has a third mode even while editing an ordinary
+    // source file. Keep room for the active tab and its close control.
+    let design=visible("design-mode");
+    let extra=(if w.page=="split" { 34 } else { 0 })+if design { 82 } else { 0 };
+    let wide=room==0 || room>=644+extra;
+    let tiny=room!=0 && room<if design { 420+extra } else { 420 };
+    for (mode,title) in [("edit-mode","Code"),("run-mode","Preview"),("design-mode","Design")] {
+        set_value(mode,if tiny { "" } else { title });
+        class(mode,"icon",tiny);
+    }
     show("modes",w.page!="still" && (w.page!="welcome" || w.project.target!=""));
     show("return-code",w.file!="");
+    let closed=last_closed(w);
+    show("reopen-tab",closed!="" && w.file=="");
+    if closed!="" && w.file=="" {
+        set_value("reopen-tab","Reopen "+short_name(closed,28));
+        tip("reopen-tab",closed+"   ·   Ctrl+Alt+W");
+    }
     if w.page=="welcome" && room>1 { resize_start(room,w.layout.height); }
     show("format",source && wide);
-    show("outline",source && (room==0 || room>438));
-    show("find-open",visible && (room==0 || room>366));
-    show("show-drawer",room==0 || room>528);
+    show("outline",source && (room==0 || room>492+extra));
+    show("find-open",visible && (room==0 || room>390+extra));
+    show("show-drawer",room==0 || room>556+extra);
     drawer_actions(w.drawer,room);
     show("activity",room==0 || room>460);
+    let focus=is_some(w.layout.focus);
     show("split-mode",w.file!="");
+    show("turn-split",w.page=="split" && (room==0 || room>360));
+    show("focus-mode",w.project.target!="");
+    class("focus-mode","active",focus);
+    set_value("focus-mode",if focus && room>=590+extra { "Restore" } else { "" });
+    icon("focus-mode",if focus { "view-restore-symbolic" } else { "view-fullscreen-symbolic" });
+    tip("focus-mode",if focus { "Restore panels   F11" } else { "Focus on the work area   F11" });
+    class("stage","tiny-stage",tiny);
     show("expand-preview",w.page=="split");
-    show("toggle-wrap",visible);
-    show("position",visible);
-    show("language",visible);
-    let folder = parent_folder(w.file);
-    set_value("position-title",if visible && wide { text_replace(folder,"/","  /  ") } else { "" });
+    footer_space(w);
+    file_trail(w);
     class("toggle-wrap","accent",w.layout.wrap);
     class("split-mode","active",w.page=="split");
     class("edit-mode","active",visible || w.page=="welcome");
     class("run-mode","active",shows_preview(w));
     class("design-mode","active",w.page=="design");
+}
+
+fn footer_space(Workspace w) {
+    let visible=shows_code(w);
+    let span=w.layout.span;
+    show("toggle-wrap",visible && (span==0 || span>=840));
+    show("position",visible);
+    show("language",visible && (span==0 || span>=960));
 }
 
 fn navigation_state(Workspace w) {
@@ -90,29 +125,30 @@ fn responsive(mut Workspace w) -> Workspace {
     let center = width("stage-panes");
     if span<=1 || center<=1 { return w; }
     if span!=w.layout.span || tall!=w.layout.height {
-        let narrow_split = span<1090 && w.layout.span>=1090 && w.page=="split";
-        if narrow_split { w = open_side(w,""); }
         let project=w.project.target!="";
         let compact = span<1240;
         let narrow = span<1090;
+        let initial=w.layout.height==0;
         w.layout.span = span;
         w.layout.height = tall;
+        footer_space(w);
         class("app","compact-window",compact);
         class("app","short-window",tall<725);
         size("note-text",-1i32,if tall<640 { 108i32 } else if tall>=820 { 190i32 } else { 138i32 });
-        if w.page=="split" { w.layout.balance = true; }
-        if w.drawer!="" && (height("drawer")<94 || height("drawer")*2>height("middle")) {
-            fit_drawer();
+        if w.drawer!="" && (initial || w.layout.expanded || height("drawer")<94 || height("stage")<96) {
+            fit_drawer(w.layout);
         }
         if w.page=="welcome" { resize_start(center,tall); }
         show("brand",!narrow || !project);
         show("switch-key",!narrow);
+        show("switch-hint",project && span>=1200);
         show("nav-back",project && !narrow);
         show("nav-forward",project && !narrow);
         show("tool-rule",!narrow);
         show("rule",project && !narrow);
         show("new",span>=780);
         show("build",project && !narrow);
+        show("test",project && span>=704);
         show("dock-toggle",project && !narrow);
         show("target",project && span>=805);
         for (id,title) in [("save","Save"),("check","Check"),("test","Test"),("open","Open"),("new","New")] {
@@ -120,28 +156,15 @@ fn responsive(mut Workspace w) -> Workspace {
             set_value(id,if small { "" } else { title });
             class(id,"icon",small);
         }
+        w=restore_parked(w);
         panel_visibility(w);
     }
     if w.layout.center!=center {
-        if w.page=="split" { w.layout.balance = true; }
         w.layout.center = center;
         mode_actions(w);
         class("stage","narrow-stage",center<532);
     }
-    // Respect manual divider drags. Correct the initial position only after
-    // GTK has allocated the window, and remember it during expand/restore.
-    if w.layout.balance && w.page=="split" && width("stage")>200 {
-        // Stack two usable panes when the assistant or Explorer is open
-        // on a narrow screen. Dragging still resizes either one.
-        let stack = center<720;
-        if stack!=w.layout.stacked {
-            vertical("stage-panes",stack);
-            w.layout.stacked=stack;
-        } else {
-            set_value("stage-panes",int_text(if stack { height("stage-panes")/2 } else { split_width(center) }));
-            w.layout.balance = false;
-        }
-    }
+    if w.page=="split" { w=arrange_split(w); }
     if w.layout.dock_width==0 && w.side!="" && space>500 {
         let want = slot_for_dock(space);
         set_value("content",int_text(space-want));
@@ -156,6 +179,24 @@ fn change_font(mut Workspace w, int size) -> Workspace {
     class("documents",f"font-{size}",true);
     w.layout.font = size;
     status(f"Editor font   ·   {size} px");
+    w
+}
+
+fn document_style(text id, Layout layout) {
+    let style=layout.style;
+    source_style(id,style.numbers,style.line,style.tabs,style.indent,line_spacing(style));
+    wrap_lines(id,layout.wrap);
+}
+
+fn editor_settings(mut Workspace w, Preferences saved) -> Workspace {
+    if saved.font!=w.layout.font { w=change_font(w,saved.font); }
+    w.layout.wrap=saved.wrap;
+    w.layout.style=editor_style(saved);
+    for doc in w.docs {
+        let id="doc:"+doc.name;
+        if visible(id) { document_style(id,w.layout); }
+    }
+    class("toggle-wrap","accent",w.layout.wrap);
     w
 }
 
@@ -183,29 +224,19 @@ fn layout_action(mut Workspace w, text action) -> Workspace {
         let tool = if action=="rail-search" || action=="project-search" { "search" }
             else if action=="rail-files" { "browse" } else { w.layout.tool };
         let show = !show_explorer(w) || w.layout.tool!=tool || action=="project-search";
+        if show { w=return_to_panels(w); }
         w.layout.tool = tool;
         w.explorer = show;
         if w.page=="split" || w.page=="design" { w.layout.split_tools=show; }
-        if show && !show_explorer(w) { w = open_side(w,""); }
+        if show && !show_explorer(w) && w.side!="" {
+            w.layout.parked=w.side;
+            w=display_side(w,"");
+        }
+        if !show { w=restore_parked(w); }
         if show && tool=="browse" { w=expose_document(w); }
         panel_visibility(w);
         if show { focus(if tool=="search" { "search-query" } else { "files-query" }); }
         else if shows_code(w) { focus("doc:"+w.file); }
     }
     w
-}
-
-fn settings_menu(Workspace w, Preferences saved) -> option<text> {
-    let items = [("toggle-wrap","Word wrap",if w.layout.wrap { "On   ·   Alt+Z" } else { "Off   ·   Alt+Z" }),
-        ("font-up","Increase editor font",f"{w.layout.font} px   ·   Ctrl++"),
-        ("font-down","Decrease editor font","Ctrl+minus"),
-        ("font-default","Reset editor font","14 px   ·   Ctrl+0"),
-        ("members","Suggest members after a dot",if automatic_members(saved) { "On" } else { "Off   ·   Ctrl+Space still works" }),
-        ("toggle-explorer","Toggle Explorer","Ctrl+backslash"),
-        ("dock-toggle","Toggle side panel","Ctrl+J"),
-        ("remember","Remember recent projects",if saved.remember { "On   ·   Turn off and clear the list" } else { "Off" }),
-        ("clear-recent","Clear recent projects","Keep all project files"),
-        ("help","Keyboard shortcuts","F1")];
-    let i = pick("View settings",[for item in items { (item.1,item.2) }])?;
-    some(items[i].0)
 }

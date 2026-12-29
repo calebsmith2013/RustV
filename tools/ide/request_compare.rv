@@ -10,7 +10,7 @@ fn request_switcher(list<RequestChange> changes, bool covered, text policy, bool
     let name=if count==0 { "Since last send" } else { f"Since last send  ({count})" };
     button("request-switch","compare-request:list",name,"compact section","","Compare with the last send in this chat   Ctrl+2");
     action_row("request-switch","compare-request:reason","compact quiet","See what changed since the last request",true,6);
-    glyph("compare-request:reason#line","reason-glyph",if covered { "emblem-ok" } else { "changes-prevent" },
+    glyph("compare-request:reason#line","reason-glyph",if covered { "object-select" } else { "changes-prevent" },
         if covered { "accent" } else if policy=="Preview first" { "muted" } else { "warm-text" });
     let why=if queue { "One follow-up   ·   Recheck all attachments" } else { request_reason(changes,covered,policy) };
     label("compare-request:reason#line","request-reason",why,if covered { "small accent" }
@@ -31,7 +31,7 @@ fn change_controls(list<RequestChange> changes) {
     button("comparison-controls","compare-request:before","Last sent","compact","","Last sent version   Ctrl+4");
     button("comparison-controls","compare-request:after","Current","compact","","Current version   Ctrl+5");
     label("comparison-controls","comparison-info","","caption",true);
-    widget("comparison-view","comparison-text","output","","terminal",true);
+    code_output("comparison-view","comparison-text","terminal");
     column("request-changes","comparison-index",8);
     label("comparison-index","comparison-label","CHANGES","eyebrow");
     widget("comparison-index","comparison-scroll","scroll","","",true);

@@ -60,7 +60,7 @@ fn context_controls(ContextPicker p, text title, bool busy) {
     widget("picker-preview","picker-name","label","","panel-title",false);
     widget("picker-preview","picker-meta","label","","caption",false);
     widget("picker-preview","picker-pages","stack","","",true);
-    widget("picker-pages","picker-body","output","","terminal",true);
+    code_output("picker-pages","picker-body","terminal");
     column("picker-pages","picker-note",6);
     widget("picker-note","picker-photo","picture","","canvas",true);
     widget("picker-note","picker-caption","paragraph","","small",false);

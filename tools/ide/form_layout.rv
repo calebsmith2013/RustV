@@ -222,3 +222,130 @@ fn layout_contract() -> text {
     "first key, second key and message. Version 2 ends in page rows listing increasing zero-based start indices after the first field. "+
     "Use version 1 without page rows or a page count for a single page. The result must pass forms.decode_design.\n"
 }
+
+// Each hit carries the original field or rule index. Labels and page
+// captions can repeat. A rule can highlight two distant controls.
+struct CanvasItem(text group, text target, int field, int peer, text title, text detail, text icon, text search);
+
+fn canvas_item(text group, text target, int field, int peer, text title, text detail, text icon) -> CanvasItem {
+    CanvasItem(group,target,field,peer,title,detail,icon,text.lower(title+"\n"+detail))
+}
+
+fn outline_targets(forms.Design plan, bool inserting) -> list<CanvasItem> {
+    let mut rows=list<CanvasItem>();
+    if inserting {
+        for (kind,name,image) in canvas_kinds() {
+            let sample=if kind=="input" { "A short, single-line answer" }
+                else if kind=="memo" { "Several lines of text" }
+                else if kind=="integer" { "An integer within a range" }
+                else if kind=="slider" { "A value on a scale" }
+                else if kind=="date" { "A date with a calendar" }
+                else if kind=="choice" { "Choose one item from a list" }
+                else { "A yes or no choice" };
+            push(rows,canvas_item("Add","canvas-add:"+kind,0,0,name,sample,image));
+        }
+        return rows;
+    }
+    let (title,submit)=forms.headings(plan);
+    push(rows,canvas_item("Form","canvas-title",0,0,title,"Form settings   ·   "+submit,"preferences-system"));
+    let fields=canvas_items(plan);
+    let breaks=forms.page_breaks(plan);
+    let mut page=0;
+    let mut next=0;
+    let mut positions=map<text,int>();
+    let icons=canvas_kinds();
+    for i,item in fields {
+        if i==next {
+            // Breaks name the first field of each subsequent page.
+            next=if page<list_len(breaks) { breaks[page] } else { list_len(fields) };
+            page+=1;
+            let length=if next==i+1 { "1 field" } else { f"{next-i} fields" };
+            push(rows,canvas_item("Pages",f"canvas-row:{i}",i,i,f"Page {page}",length+"   ·   "+item.label,"text-x-generic"));
+        }
+        map_set(positions,item.name,i);
+        let kind=canvas_type(item.kind);
+        let mut icon="insert-text";
+        for (_,name,face) in icons { if kind==name { icon=face; break; } }
+        let detail=item.name+"   ·   "+kind+f"   ·   Page {page}"+if item.required { "   ·   Required" } else { "" };
+        push(rows,canvas_item("Fields",f"canvas-row:{i}",i,i,item.label,detail,icon));
+    }
+    for i,rule in forms.rules(plan) {
+        let a=option_unwrap_or(map_get(positions,rule.first),0);
+        let b=option_unwrap_or(map_get(positions,rule.second),a);
+        let op=canvas_ops()[canvas_operator(rule.relation)];
+        let detail=f"Rule {i+1}   ·   "+op+"   ·   "+rule.message;
+        push(rows,canvas_item("Rules",f"canvas-rule:{i}",a,b,rule.first+" → "+rule.second,detail,"object-select"));
+    }
+    rows
+}
+
+fn outline_matches(list<CanvasItem> rows, text group, text query) -> list<int> {
+    let words=[for word in text_split(text.lower(text.trim(query))," ") if word!="" { word }];
+    let mut hits=list<int>();
+    for i,item in rows {
+        if group!="All" && item.group!=group { continue; }
+        let mut keep=true;
+        for word in words { if !text_contains(item.search,word) { keep=false; break; } }
+        if keep { push(hits,i); }
+    }
+    hits
+}
+
+const OUTLINE_PAGE=24;
+
+fn outline_cursor(int at, int count, text action) -> int {
+    if count==0 { return 0; }
+    let step=if action=="canvas-index-prior" || action=="canvas-index-next" { OUTLINE_PAGE } else { 1 };
+    if action=="canvas-index-up" || action=="canvas-index-prior" {
+        return if at<step { 0 } else { at-step };
+    }
+    if at+step<count { at+step } else { count-1 }
+}
+
+// The option list owns the default by position while it is being
+// edited. A blank or repeated key may be intentional between keystrokes.
+eq struct ChoiceRows(list<(text,text)> entries, int start, int initial);
+const OPTION_PAGE=5;
+
+fn move_choice(mut ChoiceRows rows, int index, bool down) -> ChoiceRows {
+    let n=list_len(rows.entries);
+    if index>=n || down && index+1>=n || !down && index==0 { return rows; }
+    let position=if down { index+1 } else { index-1 };
+    let before=rows.entries[index];
+    rows.entries[index]=rows.entries[position];
+    rows.entries[position]=before;
+    if rows.initial==index+1 { rows.initial=position+1; }
+    else if rows.initial==position+1 { rows.initial=index+1; }
+    rows.start=position/OPTION_PAGE*OPTION_PAGE;
+    rows
+}
+
+// A validation failure carries the input to revisit, independent of the
+// displayed message. Option numbers are one-based, as in the inspector.
+eq struct PropertyIssue(text key, text message, int number);
+
+fn property_issue(text key, text message, int number=0) -> PropertyIssue {
+    PropertyIssue(key,message,number)
+}
+
+fn property_line(text value) -> bool {
+    for n in text.iter_codepoints(value) { if n<32 || n==127 { return false; } }
+    true
+}
+
+fn check_choices(list<(text,text)> entries) -> result<unit,PropertyIssue> {
+    let mut seen=map<text,int>();
+    for i,(key,caption) in entries {
+        if text.trim(key)=="" || !property_line(key) {
+            return err(property_issue("option-key",f"Give option {i+1} a single-line value.",i+1));
+        }
+        if text.trim(caption)=="" || !property_line(caption) {
+            return err(property_issue("option-label",f"Give option {i+1} a single-line caption.",i+1));
+        }
+        if let some(previous)=map_get(seen,key) {
+            return err(property_issue("option-key",f"Option {i+1} uses the same value as option {previous}.",i+1));
+        }
+        map_set(seen,key,i+1);
+    }
+    ok(())
+}

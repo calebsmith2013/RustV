@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The current chat uses the visible widgets. Every other job appends
+// directly to its own off-screen transcript. There is no widget exchange
+// inside the poll loop and no GTK work on a provider thread.
+use std text;
+use std time;
+
+struct RequestInput(text provider, text model, text effort, text policy, DraftState draft);
+
+fn reply_id(int id) -> text { if id==0 { "answer" } else { chat_slot(id)+"-chat" } }
+fn event_log_id(int id) -> text { if id==0 { "events-log" } else { chat_slot(id)+"-events" } }
+
+fn chat_diagnostic(int id, text message) -> text {
+    if id==0 { message } else { f"Background chat {id}   ·   "+message }
+}
+
+fn running_chats(Studio s) -> int {
+    let mut count=if s.chat.job!=0 { 1 } else { 0 };
+    for other in s.chats.saved { if other.chat.job!=0 { count+=1; } }
+    count
+}
+
+fn other_agents(Chats chats) -> list<text> {
+    [for other in chats.saved if other.chat.mode=="Agent" && other.chat.job!=0 { int_text(other.chat.job) }]
+}
+
+fn shared_agent_notice() -> text {
+    "Another agent is working in this folder. Both can change the same files. Changes shows all writes during each task."
+}
+
+fn overlap_agents(mut Chats chats, int now) -> Chats {
+    for i in 0..list_len(chats.saved) {
+        let mut item=chats.saved[i];
+        if item.chat.job==0 || item.chat.mode!="Agent" || item.chat.monitor.overlap { continue; }
+        item.chat.monitor.overlap=true;
+        item.chat.flow=report(item.chat.flow,signal("step",shared_agent_notice()),now,false,item.id);
+        chats.saved[i]=item;
+    }
+    chats
+}
+
+fn stored_draft(SavedChat other) -> DraftState {
+    DraftState(other.draft,other.chat.refs,other.run,other.notes,other.images=="1",other.history=="1")
+}
+
+fn request_input(Studio s, int chat_id) -> result<RequestInput> {
+    if chat_id==0 {
+        let provider=value("provider");
+        return ok(RequestInput(provider,value("model"),effort_level(s.models,provider),value("approval"),draft_state(s)));
+    }
+    for other in s.chats.saved {
+        if other.id!=chat_id { continue; }
+        if other.notes && other.run!=book_id(s.book) { return err("The selected run changed."); }
+        return ok(RequestInput(other.chat.provider,other.model,other.effort,other.chat.approval,stored_draft(other)));
+    }
+    err("The chat was closed.")
+}
+
+// Project chats is a status panel. It can remain open across replies.
+// Reviews and approval sheets still suspend automatic follow-ups.
+fn queue_blocked(Studio s, int chat_id=0) -> bool {
+    if let some(targets)=s.chats.targets { return list_contains(unbox(targets).ids,chat_id); }
+    reviewing(s) && is_none(s.launcher.panel) && !s.chats.open && is_none(s.settings) && s.shells.paste==0
+}
+
+fn finish_saved_queue(mut Studio s, int parent, text code, int chat_id) -> Studio {
+    let some(slot)=s.chat.queued else { return s; };
+    let queued=unbox(slot);
+    let complete=code=="0" && !s.chat.flow.failed && list_len(s.chat.history)>0 &&
+        text.trim(text_join(s.chat.flow.response,""))!="";
+    let mut notice="No completed reply. Follow-up kept as draft.";
+    if complete && queued.parent==parent {
+        if queue_blocked(s,chat_id) || is_some(s.book.draft) {
+            notice="Review in progress. Follow-up kept as draft.";
+        } else {
+            // Ask rebuilds the request with this chat's captured provider,
+            // model and draft, then rechecks every file and image.
+            match ask(s,false,queued.key,false,false,parent,chat_id) {
+                ok(next) { return next; }
+                err(why) { notice="Follow-up held. "+why; }
+            }
+        }
+    }
+    s.chat.queued=none();
+    s.chat.flow.stage="Draft held";
+    append_styled(reply_id(chat_id),"\n"+notice+"\n","notice");
+    s
+}
+
+// Keep the same job and its saved transcript in one local Studio value.
+// Only the matching entry is written back. Shared editor state can change
+// through the ordinary disk refresh and checked Auto apply paths.
+fn service_saved_chat(mut Studio s, int index, int now, bool stop=false) -> Studio {
+    let mut item=s.chats.saved[index];
+    let job=item.chat.job;
+    if job==0 { return s; }
+    let foreground=s.chat;
+    s.chat=item.chat;
+    if stop {
+        stop_job(job);
+        s=finish_chat(s,"cancel",now,item.id);
+    } else {
+        s=chat_events(s,now,item.id);
+    }
+    if s.chat.job!=job {
+        // A manual stop acknowledges the cancellation. Preserve unread
+        // results from earlier replies and point out any files to review.
+        item.unread=item.unread || !stop || list_len(s.chat.disk)>0 || list_len(s.chat.changes)>0;
+        item.stage=s.chat.flow.stage;
+        // A queued successor can start a few milliseconds after the
+        // timestamp of the poll that finished its parent.
+        item.elapsed=clock_face(if now>=item.chat.flow.start { now-item.chat.flow.start } else { 0 });
+        if s.chat.job!=0 {
+            // The only possible successor is one approved follow-up.
+            // Sending consumes this specific draft and its undo history.
+            restore_value(chat_slot(item.id)+"-draft","");
+            item.draft="";
+            item.anchor=0;
+            item.caret=0;
+            item.notice="";
+            item.elapsed="0:00";
+        } else if item.stage=="Draft held" || is_some(item.chat.queued) {
+            item.notice="Follow-up held. Check this draft before sending.";
+        }
+        s.chats.update=0;
+    }
+    item.chat=s.chat;
+    s.chat=foreground;
+    s.chats.saved[index]=item;
+    s
+}
+
+fn saved_chat_events(mut Studio s, int now) -> Studio {
+    for i in 0..list_len(s.chats.saved) {
+        if s.chats.saved[i].chat.job!=0 { s=service_saved_chat(s,i,now); }
+    }
+    s
+}
+
+fn stop_chat_job(mut Studio s, int job) -> Studio {
+    if job==0 { return s; }
+    let now=time.monotonic_ms();
+    if s.chat.job==job {
+        stop_job(job);
+        return finish_chat(s,"cancel",now);
+    }
+    for i,item in s.chats.saved {
+        if item.chat.job==job { return service_saved_chat(s,i,now,true); }
+    }
+    s
+}
+
+// Editing a file and then undoing it should still cancel an approved
+// follow-up. A disk-only change is checked again immediately before send.
+fn check_saved_queues(mut Studio s, text action, text data) -> Studio {
+    for i in 0..list_len(s.chats.saved) {
+        let some(slot)=s.chats.saved[i].chat.queued else { continue; };
+        let draft=unbox(slot).draft;
+        let mut notice="";
+        if draft.notes && draft.run!=book_id(s.book) { notice="Run changed. Queue cleared."; }
+        if action=="changed" {
+            for item in draft.refs {
+                if item.kind=="file" && data=="doc:"+item.name { notice="Attached file edited. Queue cleared."; }
+            }
+        }
+        if notice!="" {
+            s.chats.saved[i].chat.queued=none();
+            s.chats.saved[i].notice=notice;
+            s.chats.saved[i].unread=true;
+            s.chats.update=0;
+        }
+    }
+    s
+}

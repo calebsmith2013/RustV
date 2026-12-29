@@ -7,10 +7,71 @@ use std fs;
 use std json;
 use std text;
 
-json struct Preferences(int font, bool wrap, bool remember, list<text> recent, option<bool> members);
+json struct ShellOptions(text profile, int font, int lines, bool follow);
+json struct EditorStyle(bool numbers, bool line, int tabs, bool indent, option<int> spacing);
+json struct OpenOptions(bool explorer, text side, text drawer);
+json struct PreviewOptions(text layout, int width, text mark);
+json struct ChatOptions(text provider, bool notes, bool images, bool history, bool exact);
+json struct Preferences(int font, bool wrap, bool remember, list<text> recent, option<bool> members,
+    option<ShellOptions> terminal, option<bool> keep_approval, option<EditorStyle> editor,
+    option<OpenOptions> opening, option<PreviewOptions> preview, option<ChatOptions> assistant, option<bool> review_paste,
+    option<bool> compact);
 struct ViewState(option<path> dir, Preferences saved);
 
-fn default_preferences() -> Preferences { Preferences(14,false,true,[],none()) }
+fn default_preferences() -> Preferences { Preferences(14,false,true,[],none(),none(),none(),none(),none(),none(),none(),none(),none()) }
+
+fn review_paste(Preferences saved) -> bool { option_unwrap_or(saved.review_paste,true) }
+
+fn retain_scope(Preferences saved) -> bool { option_unwrap_or(saved.keep_approval,false) }
+
+fn compact_workspace(Preferences p) -> bool { option_unwrap_or(p.compact,false) }
+
+// Each value is the padding on one side of a source line, in logical
+// pixels. The middle setting preserves the original two-pixel gap.
+fn line_spacing(EditorStyle style) -> int {
+    let spacing=option_unwrap_or(style.spacing,1);
+    if list_contains([0,1,3],spacing) { spacing } else { 1 }
+}
+
+fn editor_style(Preferences p) -> EditorStyle {
+    let mut style=option_unwrap_or(p.editor,EditorStyle(true,true,4,true,none()));
+    if !list_contains([2,4,8],style.tabs) { style.tabs=4; }
+    style
+}
+
+fn open_options(Preferences p) -> OpenOptions {
+    let mut o=option_unwrap_or(p.opening,OpenOptions(true,"review",""));
+    if !list_contains(["review","assistant",""],o.side) { o.side="review"; }
+    if !list_contains(["","logs","issues"],o.drawer) { o.drawer=""; }
+    o
+}
+
+fn preview_options(Preferences p) -> PreviewOptions {
+    let mut o=option_unwrap_or(p.preview,PreviewOptions("auto",0,"pin"));
+    if !list_contains(["auto","preview","split"],o.layout) { o.layout="auto"; }
+    if !list_contains([0,320,390,430,768,1024],o.width) { o.width=0; }
+    if !list_contains(["pin","box","arrow"],o.mark) { o.mark="pin"; }
+    o
+}
+
+fn run_page(Preferences saved, bool split, bool source, bool designer) -> text {
+    let mode=preview_options(saved).layout;
+    if !designer && source && (mode=="split" || mode=="auto" && split) { "split" } else { "preview" }
+}
+
+fn chat_options(Preferences p) -> ChatOptions {
+    let mut o=option_unwrap_or(p.assistant,ChatOptions("",true,true,true,false));
+    if !list_contains(["","Codex","Claude","Ollama","Custom"],o.provider) { o.provider=""; }
+    o
+}
+
+fn shell_options(Preferences saved) -> ShellOptions {
+    let mut options=option_unwrap_or(saved.terminal,ShellOptions("System",13,10000,false));
+    if !list_contains(["System","Bash","Zsh","Fish","sh"],options.profile) { options.profile="System"; }
+    if options.font<10 || options.font>26 { options.font=13; }
+    if !list_contains([1000,5000,10000,50000,100000],options.lines) { options.lines=10000; }
+    options
+}
 
 fn automatic_members(Preferences p) -> bool { option_unwrap_or(p.members,true) }
 
@@ -80,10 +141,42 @@ fn save_preferences(ViewState state, text action, text location, int font, bool 
     // Merge a single change with recent projects opened by other windows.
     let saved=read_preferences(dir)?;
     let next=preference_change(saved,action,location,font,wrap);
+    write_preferences(dir,saved,next)
+}
+
+// Callers hold the state directory lock through the atomic replace.
+fn write_preferences(path dir, Preferences saved, Preferences next) -> result<Preferences> {
     let body=json.encode_record(next)?;
     if text.byte_len(body)>65536 { return err("Studio preferences exceed 64 KiB."); }
     if body!=json.encode_record(saved)? {
         fs.replace_text(fs.checked_join(dir,"studio.json")?,body)?;
     }
     ok(next)
+}
+
+// Size the real WebKit view inside the available pane. A free axis
+// consumes the whole extent, including after a split or focus change.
+fn device_presets() -> list<(text,int,int)> {
+    [("Fit pane",0,0),("Small phone",320,568),("Phone",390,844),("Large phone",430,932),
+        ("Tablet",768,1024),("Wide tablet",1024,768),("Laptop",1366,768),("Custom",0,0)]
+}
+
+fn device_choice(int wide, int tall) -> int {
+    let options=device_presets();
+    for i,item in options { if item.1==wide && item.2==tall { return i; } }
+    list_len(options)-1
+}
+
+fn device_axis(text raw) -> result<int> {
+    let value=text.trim(raw);
+    if value=="" { return ok(0); }
+    if text.ascii_digits(value) && text.byte_len(value)<=4 {
+        let n=parse_int(value)?;
+        if n>=240 && n<=4096 { return ok(n); }
+    }
+    err("Use 240–4096 pixels or leave this dimension blank to fit.")
+}
+
+fn device_padding(int want, int available) -> int {
+    if want==0 || want>=available { 0 } else { available-want }
 }

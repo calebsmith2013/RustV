@@ -39,7 +39,11 @@ fn render_recent(Preferences saved) {
 fn preferences_action(mut Studio s, text action, text location="") -> Studio {
     let layout=s.editor.layout;
     match save_preferences(s.view,action,location,layout.font,layout.wrap) {
-        ok(updated) { s.view.saved=updated; }
+        ok(updated) {
+            let mut local=preference_change(s.view.saved,action,location,layout.font,layout.wrap);
+            if action=="members" { local.members=updated.members; }
+            s.view.saved=with_recent(local,updated);
+        }
         err(why) {
             s.view.saved=preference_change(s.view.saved,action,location,layout.font,layout.wrap);
             status("Using settings in this window. "+why,true);
@@ -63,40 +67,52 @@ fn startup_view(mut Studio s, option<path> root) -> Studio {
             err(why) { status("Could not load Studio settings. "+why,true); }
         }
     }
-    if s.view.saved.font!=14 { s.editor=change_font(s.editor,s.view.saved.font); }
-    s.editor.layout.wrap=s.view.saved.wrap;
+    class("app","dense",compact_workspace(s.view.saved));
+    s.editor=editor_settings(s.editor,s.view.saved);
     render_recent(s.view.saved);
     s
 }
 
 fn resize_start(int center, int height) {
-    let stacked=center<810;
-    let compact=center<544;
+    let stacked=center<902;
+    let compact=center<596;
     let margin=if center>1112 { (center-1056)/2 } else if center<932 { 16 } else { 28 };
-    let top=if height>820 && !stacked { (height-690)/3 } else if compact { 12 } else { 22 };
+    let top=if visible("start-switch") { if height>780 { 18 } else { 5 } } else if height>792 && !stacked { (height-630)/3 } else if compact { 12 } else { 22 };
     insets("start",margin,top);
     vertical("spread",stacked);
+    vertical("resume",center<674);
+    vertical("resume-buttons",center<338);
+    vertical("resume-more",center<320);
+    show("home-tools",center>=366);
+    show("home-settings",center>=306);
+    class("resume","stacked-work",center<674);
     show("tip-slot",!stacked);
     show("recent-entries",!stacked);
     show("recent-mini",stacked);
     show("welcome-lead",!stacked);
     class("start","tight",center<928 || height<720);
     vertical("open-bar",center<405);
-    for i in 0..4 { vertical(f"starter-row:{i}",compact); }
+    // Switch between the three-column grid and a single list without
+    // replacing a focused starter or disconnecting its click handler.
+    size("starters",if stacked { -1i32 } else { 564i32 },-1i32);
+    for i,item in starter_list() {
+        if i%3==0 { vertical(f"starter-row:{i/3}",compact); }
+        vertical("starter:"+item.0+"#line",!compact);
+    }
     class("start","stacked",stacked);
     class("start","one-column",compact);
 }
 
 fn starter_list() -> list<(text,text,text,text)> {
     [("Desktop form","applications-graphics","Visual form designer","form-starter"),
-     ("Web form","view-list","Form designer and HTTP","form-starter"),
+     ("Web form","view-list","Form with HTTP","form-starter"),
+     ("UI app","video-display","Interactive controls","form-starter"),
      ("Game","applications-games","Sky Parade with tests","game-starter"),
-     ("UI app","video-display","Interactive controls","game-starter"),
      ("Web app","web-browser","Local web server","web-starter"),
      ("Console","utilities-terminal","Print a greeting","web-starter"),
      ("SQLite","drive-harddisk","Inventory database","data-starter"),
      ("AI","applications-science","Train a classifier","data-starter"),
-     ("IoT","network-wired","Loopback meter and reply decoder","data-starter")]
+     ("IoT","network-wired","Loopback meter","data-starter")]
 }
 
 fn choose_starter() -> option<text> {
@@ -107,9 +123,10 @@ fn choose_starter() -> option<text> {
 
 fn tile(text group, text name, text face, text hint, text style) {
     let id="starter:"+name;
-    action_row(group,id,"starter "+style,hint,true,10);
-    glyph(id+"#line",id+"#icon",face,"tile-icon");
-    column(id+"#line",id+"#words",5,"",true);
+    action_row(group,id,"starter "+style,"New "+name+" project\n"+hint,true,11);
+    row(id+"#line",id+"#top",0);
+    glyph(id+"#top",id+"#icon",face,"tile-icon centered");
+    column(id+"#line",id+"#words",4,"",true);
     label(id+"#words",id+"#name",name,"tile-title",true);
     label(id+"#words",id+"#description",hint,"caption",true);
 }
@@ -117,11 +134,11 @@ fn tile(text group, text name, text face, text hint, text style) {
 fn welcome_view() {
     widget("surface","welcome","scroll","","",true);
     column("welcome","start",18,"start");
+    project_home();
     row("start","spread",36);
     column("spread","start-left",12,"",true);
-    label("start-left","welcome-label","RUSTV    /    0.1.0 DEV","eyebrow");
     label("start-left","welcome-title","RustV Studio","hero");
-    widget("start-left","welcome-lead","paragraph","Open a project or choose a starter.","muted",false);
+    widget("start-left","welcome-lead","paragraph","Open a folder or start with a template.","muted",false);
     row("start-left","open-bar",6,"open-bar");
     button("open-bar","welcome-folder","Open folder","primary","folder-open","Open a project   Ctrl+O");
     button("open-bar","welcome-file","Open file","outline","document-open","Open a source file");
@@ -129,28 +146,28 @@ fn welcome_view() {
     button("recent-mini","pick-recent","Recent","outline","document-open-recent","Open a recent project");
     show("recent-mini",false);
     button("start-left","return-code","Return to the editor","quiet","go-previous","Back to code   Ctrl+1");
+    button("start-left","reopen-tab","Reopen closed tab","quiet","edit-undo","Reopen closed tab   Ctrl+Alt+W");
+    show("reopen-tab",false);
     column("start-left","tip-slot",0);
     column("tip-slot","start-tips",10,"start-tips");
     label("start-tips","first-run","REVIEW YOUR FIRST RUN","eyebrow");
-    for i,(key,hint) in [("F5","Run the project in Preview"),("F8","Capture a screenshot and note"),
-        ("Ctrl 3","Review feedback with an assistant")] {
+    for i,(key,hint) in [("F5","Run the project in Preview"),("F8","Capture a screenshot note"),
+        ("Ctrl 3","Discuss notes in Assistant")] {
         let group=f"guide:{i}";
         row("start-tips",group,9);
-        label(group,group+"#key",key,"kbd-hint");
+        label(group,group+"#key",key,"kbd-hint centered");
         label(group,group+"#hint",hint,"muted small",true);
     }
     column("start-left","recent-entries",0);
     column("recent-entries","recent",0);
     column("spread","starters",12,"",true);
-    label("starters","new-label","NEW PROJECT","eyebrow");
-    row("starters","starter-head",6);
-    label("starter-head","starters-title","Choose a starter","title",true);
-    button("starter-head","browse-starters","View all","quiet compact","system-search","All project types   Ctrl+Shift+N");
-    for i in 0..4 { row("starters",f"starter-row:{i}",12,"equal"); }
-    let choices=starter_list();
-    for i in 0..8 {
-        let entry=choices[i];
-        tile(f"starter-row:{i/2}",entry.0,entry.1,entry.2,entry.3);
+    row("starters","starter-head",6,"starter-head");
+    label("starter-head","starters-title","New project","title",true);
+    button("starter-head","browse-starters","Search","quiet compact","system-search","Find a project type   Ctrl+Shift+N");
+    for i,entry in starter_list() {
+        let row_id=f"starter-row:{i/3}";
+        if i%3==0 { row("starters",row_id,12,"equal"); }
+        tile(row_id,entry.0,entry.1,entry.2,entry.3);
     }
-    widget("starters","starter-guide","paragraph","Both form starters include drag-and-drop controls and validation.","caption",false);
+    widget("starters","starter-guide","paragraph","Choose a starter, then select a folder for the new project.","caption",false);
 }

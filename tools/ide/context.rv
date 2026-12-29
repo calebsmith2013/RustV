@@ -10,6 +10,30 @@ struct Exchange(text provider, text model, text request, text answer);
 struct SharedFile(text name, text original);
 eq struct DiskChange(text name, text operation, text before, text after);
 
+// A matching path does not establish authorship. Compare exactly what
+// two chats observed, including whether the file existed at each end.
+fn common_files(list<DiskChange> first, list<DiskChange> second) -> list<text> {
+    let mut paths=set<text>();
+    for item in first { set_insert(paths,item.name); }
+    let mut out=[for item in second if set_contains(paths,item.name) { item.name }];
+    list_sort(out);
+    out
+}
+
+fn recorded_file(list<DiskChange> items, text name) -> option<DiskChange> {
+    for item in items { if item.name==name { return some(item); } }
+    none()
+}
+
+fn version_exists(DiskChange item, bool initial) -> bool {
+    if initial { item.operation!="Added" } else { item.operation!="Removed" }
+}
+
+fn same_version(DiskChange a, DiskChange b, bool initial) -> bool {
+    if a.name!=b.name || version_exists(a,initial)!=version_exists(b,initial) { return false; }
+    if initial { a.before==b.before } else { a.after==b.after }
+}
+
 // The RustV language server returns the declaration in detail. Its range
 // covers the identifier, so don't infer body boundaries from nearby lines.
 fn declaration_references(text file, json.Value data) -> result<list<Reference>> {
@@ -77,6 +101,16 @@ fn follow_up(list<Exchange> history, text provider, text model) -> text {
     let mut out = "\nPrevious conversation for context, oldest first\n";
     for i in 0..list_len(entries) { text_append(out,"\n"+entries[list_len(entries)-1-i]); }
     out
+}
+
+// Overlap is local approval context only. Never send another chat's
+// name, prompt, model or activity to the provider.
+fn writer_scope(mut list<text> key, list<text> jobs) -> list<text> {
+    if list_len(jobs)>0 {
+        push(key,"shared-project");
+        for id in jobs { push(key,id); }
+    }
+    key
 }
 
 fn context_scope(text provider, text model, text mode, text approval, text target, list<Reference> items,
@@ -225,4 +259,31 @@ fn change_preview(DiskChange change) -> text {
         if h.end<list_len(old) { text_append(out,"  "+text.take_chars(old[h.end],1024)+"\n"); }
     }
     out
+}
+
+// An explicit quote is an immutable attachment. Keep private chat names,
+// the question and any unselected transcript out of its label and body.
+fn chat_quote(list<Reference> refs, text provider, text part, text body) -> result<Reference> {
+    if text.trim(body)=="" { return err("Choose a passage to attach."); }
+    if text.byte_len(body)>131072 { return err("Select a passage up to 128 KiB."); }
+    let prefix=provider+"   ·   "+part;
+    ok(named_snapshot(refs,"quote",prefix,body))
+}
+
+// The same line numbers can refer to different program output after
+// clearing a log. Repeating a selection reuses its original chip.
+fn named_snapshot(list<Reference> refs, text kind, text prefix, text body) -> Reference {
+    let mut used=set<text>();
+    for ref in refs {
+        if ref.kind!=kind { continue; }
+        if ref.body==body && (ref.name==prefix || text.starts_with(ref.name,prefix+" (")) { return ref; }
+        set_insert(used,ref.name);
+    }
+    let mut candidate=prefix;
+    let mut n=2;
+    while set_contains(used,candidate) {
+        candidate=prefix+f" ({n})";
+        n+=1;
+    }
+    Reference(kind,candidate,body)
 }

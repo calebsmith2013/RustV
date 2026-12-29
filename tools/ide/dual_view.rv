@@ -59,7 +59,7 @@ fn dual_controls(PairInput input) {
         label(id+"#top",id+"#format",ending,"caption");
         tip(id+"#format",ending+f"   ·   {text.byte_len(body)} bytes");
         button(id+"#top","dual-copy-"+side,"","icon small-icon quiet","edit-copy","Copy entire version   ·   "+caption);
-        widget(id+"#column",id,"output","","dual-text",true);
+        code_output(id+"#column",id,"dual-text");
     }
     row("dual-panel","dual-bottom",9,"dual-footer");
     label("dual-bottom","dual-hint","Aligning both versions…","caption",true);
@@ -244,7 +244,7 @@ fn pair_events(mut Studio s) -> Studio {
             if visible("dual-search") { pair_matches(v,list_len(doc.whole)>PAIR_PAGE); }
             if v.index<list_len(doc.stops) {
                 let at=stop_row(v,doc);
-                class("dual-position","accent",at<v.start || at>=v.start+PAIR_PAGE || !pair_visible("dual-left",at-v.start));
+                class("dual-position","accent",at<v.start || at>=v.start+PAIR_PAGE || !row_visible("dual-left",at-v.start));
             }
         }
         return s;

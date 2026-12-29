@@ -5,7 +5,16 @@
 use std text;
 
 eq struct DraftState(text message, list<Reference> refs, int run, bool notes, bool images, bool history);
-struct QueuedAsk(int parent, DraftState draft, list<text> key);
+struct QueuedAsk(int parent, DraftState draft, list<text> key, text policy);
+
+// A reference can outlive the message that used it. A later snapshot
+// under the same caption is still an unsent draft, even with no prompt.
+fn unsent_references(list<Reference> refs, list<Reference> submitted) -> bool {
+    for item in refs {
+        if !list_contains(submitted,item) { return true; }
+    }
+    false
+}
 
 fn queue_history(text provider, text model, list<text> question, option<Exchange> completed) -> result<text> {
     if list_len(question)!=1 { return err("Missing original question."); }

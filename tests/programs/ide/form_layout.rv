@@ -137,3 +137,68 @@ fn test_form_trial_groups() -> result<unit> {
     test.expect(trial_amount(big,"3")=="9007199254741013" && trial_amount(big,"4")=="","slider bounds");
     ok(())
 }
+
+fn test_canvas_outline() -> result<unit> {
+    let view=sample_canvas()?;
+    let rows=outline_targets(view.plan,false);
+    test.equal(list_len(outline_matches(rows,"Fields","")),5);
+    let pages=outline_matches(rows,"Pages","");
+    test.equal([for i in pages { rows[i].field }],[0,2,3]);
+    let two=outline_targets(forms.with_page_breaks(view.plan,[1])?,false);
+    let pair=outline_matches(two,"Pages","");
+    test.equal([for i in pair { two[i].field }],[0,1]);
+    test.expect(text.starts_with(two[pair[0]].detail,"1 field ") && text.starts_with(two[pair[1]].detail,"4 fields "),"page field counts");
+    test.equal(list_len(outline_matches(two,"Fields","Page 2")),4);
+    let dates=outline_matches(rows,"Fields","DATE   page 2");
+    test.equal(list_len(dates),1);
+    test.equal(rows[dates[0]].target,"canvas-row:2");
+    let rule=outline_matches(rows,"Rules","later end");
+    test.equal(list_len(rule),1);
+    test.equal((rows[rule[0]].field,rows[rule[0]].peer),(2,3));
+    test.equal(list_len(outline_matches(rows,"Rules","dropDown")),0);
+    test.equal(list_len(outline_matches(rows,"Fields","✨")),1);
+    let controls=outline_targets(view.plan,true);
+    let tools=outline_matches(controls,"Add","scale");
+    test.equal(rows[pages[1]].target,rows[dates[0]].target);
+    test.equal(controls[tools[0]].target,"canvas-add:slider");
+    let twins=forms.design("Details","Go",[forms.input("x","City","",20),forms.input("y","City","",20)],[])?;
+    let same=outline_targets(twins,false);
+    let found=outline_matches(same,"Fields","city");
+    test.equal(list_len(found),2);
+    test.expect(same[found[0]].target!=same[found[1]].target,"repeated labels keep their field index");
+    test.equal(outline_cursor(0,0,"canvas-index-down"),0);
+    test.equal(outline_cursor(1,52,"canvas-index-prior"),0);
+    test.equal(outline_cursor(1,52,"canvas-index-next"),25);
+    test.equal(outline_cursor(40,52,"canvas-index-next"),51);
+    test.equal(outline_cursor(51,52,"canvas-index-down"),51);
+    ok(())
+}
+
+fn test_inspector_choices() -> result<unit> {
+    let pairs=[for i in 0..8 { (f"key {i}","Same label") }];
+    test.expect(is_ok(check_choices(pairs)),"option values can have spaces and captions can repeat");
+    let rows=ChoiceRows(pairs,0,OPTION_PAGE);
+    let moved=move_choice(rows,4,true);
+    test.equal(moved.start,5);
+    test.equal(moved.initial,6);
+    test.equal(moved.entries[5],pairs[4]);
+    test.equal(move_choice(moved,5,false),rows);
+    let other=move_choice(rows,5,false);
+    test.equal(other.initial,6);
+    test.equal(move_choice(rows,0,false),rows);
+    test.equal(move_choice(rows,7,true),rows);
+    test.equal(move_choice(rows,8,true),rows);
+    let mut changed=pairs;
+    changed[6]=(pairs[1].0,"Different label");
+    let err(problem)=check_choices(changed) else { return err("Duplicate option accepted."); };
+    test.equal(problem.key,"option-key");
+    test.equal(problem.number,7);
+    test.expect(text_contains(problem.message,"option 2"),"point to the earlier duplicate");
+    changed[6]=("unique","One\ntwo");
+    let err(bad)=check_choices(changed) else { return err("Multiline choice accepted."); };
+    test.equal((bad.key,bad.number),("option-label",7));
+    changed[6]=(" ","Caption");
+    let err(blank)=check_choices(changed) else { return err("Empty option key accepted."); };
+    test.equal((blank.key,blank.number),("option-key",7));
+    ok(())
+}

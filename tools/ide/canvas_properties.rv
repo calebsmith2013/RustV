@@ -4,11 +4,11 @@
 use std forms;
 use std text;
 
-eq struct ChoiceRows(list<(text,text)> entries, int start, int initial);
+struct PropertyFeedback(text id, list<(text,text)> values, ChoiceRows choices);
 struct FormCanvas(VisualLayout layout, text raw, int start, bool inspecting,
-    list<(text,text)> saved, ChoiceRows choices);
+    list<(text,text)> saved, ChoiceRows choices, option<box<CanvasOutline>> outline,
+    option<box<PropertyFeedback>> feedback);
 
-const OPTION_PAGE=5;
 const FORM_FILE="layout.form";
 const FORM_TAB="doc:layout.form";
 
@@ -55,33 +55,63 @@ fn choice_rows(ChoiceRows rows) {
         row("option-rows",line,4);
         let primary=i+1==rows.initial;
         let star=f"canvas-option-pick:{i}";
+        let title=if primary { "Clear default selection" } else { "Set as default" };
         button(line,star,"","icon small-icon",if primary { "starred" } else { "non-starred" },
-            if primary { "Clear default selection" } else { "Set as default" });
+            title+f"   ·   Option {i+1}\nRight-click to reorder");
+        control_name(star,title+f" for option {i+1}");
+        let mut menu=[(star,title,"")];
+        if i>0 { push(menu,(f"canvas-option-up:{i}","Move option up","Alt+Up")); }
+        if i+1<n { push(menu,(f"canvas-option-down:{i}","Move option down","Alt+Down")); }
+        context_menu(star,menu,"","");
         class(star,"chosen",primary);
         for (prop,hint,content) in [("key","Value",rows.entries[i].0),("label","Caption",rows.entries[i].1)] {
             let id=f"prop:option-{prop}:{i}";
             let large=text.byte_len(content)>65000;
             widget(line,id,if large { "memo" } else { "search" },hint,"option-value",true);
+            control_name(id,f"Option {i+1}   ·   {hint}");
             if large { size(id,-1i32,84i32); }
-            set_value(id,content);
-            tip(id,if prop=="key" { "Stored value" } else { "Visible caption" });
+            restore_value(id,content);
+            let help=if prop=="key" { "Stored value" } else { "Visible caption" };
+            tip(id,help+f"   ·   Option {i+1}\nMove this option   Alt+Up / Down");
         }
         let drop=f"canvas-option-remove:{i}";
-        button(line,drop,"","icon stop small-icon","window-close","Remove option");
+        button(line,drop,"","icon stop small-icon","window-close",f"Remove option {i+1}");
         enable(drop,n>1);
     }
     let caption=if rows.initial==0 { "Star a row to set the default." } else { f"Default   ·   Option {rows.initial}" };
-    label("option-rows","option-hint",caption,"caption");
+    row("option-rows","option-links",4);
+    label("option-links","option-hint",caption,"caption",true);
+    if rows.initial>0 && (rows.initial<=rows.start || rows.initial>rows.start+OPTION_PAGE) {
+        button("option-links","canvas-option-default","Go to default","compact quiet","","Show the default option");
+    }
 }
 
 fn edit_choice(mut FormCanvas c, text action) -> result<FormCanvas> {
     if !visible("canvas-options") { return ok(c); }
     let mut rows=choice_values(c.choices);
     let n=list_len(rows.entries);
-    if action=="canvas-option-new" {
+    let mut select="";
+    let mut show_row="";
+    if action=="canvas-option-default" && rows.initial>0 {
+        let index=rows.initial-1;
+        rows.start=index/OPTION_PAGE*OPTION_PAGE;
+        select=f"prop:option-key:{index}";
+        show_row=f"option-row:{index}";
+    } else if text.starts_with(action,"canvas-option-up:") || text.starts_with(action,"canvas-option-down:") {
+        let down=text.starts_with(action,"canvas-option-down:");
+        let index=parse_int(text_split(action,":")[1])?;
+        if index>=n || index<rows.start || index>=rows.start+OPTION_PAGE || down && index+1==n || !down && index==0 { return ok(c); }
+        let at=if down { index+1 } else { index-1 };
+        let part=if focused()==f"prop:option-label:{index}" { "label" } else { "key" };
+        rows=move_choice(rows,index,down);
+        select=f"prop:option-{part}:{at}";
+        show_row=f"option-row:{at}";
+    } else if action=="canvas-option-new" {
         if n>=4096 { return err("A dropdown holds up to 4,096 options."); }
         rows.start=n/OPTION_PAGE*OPTION_PAGE;
         push(rows.entries,("",""));
+        select=f"prop:option-key:{n}";
+        show_row=f"option-row:{n}";
     } else if action=="canvas-option-next" && rows.start+OPTION_PAGE<n { rows.start+=OPTION_PAGE; }
     else if action=="canvas-option-back" && rows.start>=OPTION_PAGE { rows.start-=OPTION_PAGE; }
     else if let some(key)=text.strip_prefix(action,"canvas-option-pick:") {
@@ -97,9 +127,9 @@ fn edit_choice(mut FormCanvas c, text action) -> result<FormCanvas> {
     }
     c.choices=rows;
     choice_rows(rows);
-    if action=="canvas-option-new" {
-        reveal_item("canvas-inspector",f"option-row:{n}");
-        focus(f"prop:option-key:{n}");
+    if select!="" {
+        reveal_item("canvas-inspector",show_row);
+        focus(select);
     }
     ok(c)
 }
@@ -114,13 +144,14 @@ fn property_input(text parent, text key, text title, text content, text hint="",
     let block=multi || text.byte_len(content)>65000;
     let placeholder=if block && hint=="" { title } else { hint };
     widget(row,id,if block { "memo" } else if hint=="YYYY-MM-DD" { "date" } else { "search" },placeholder,"property",false);
+    control_name(id,title);
     if block { size(id,-1i32,84i32); }
-    set_value(id,content);
+    restore_value(id,content);
 }
 
 fn property_check(text key, text title, bool checked) {
     widget("canvas-fields","prop:"+key,"check",title,"",false);
-    set_value("prop:"+key,if checked { "1" } else { "0" });
+    restore_value("prop:"+key,if checked { "1" } else { "0" });
 }
 
 fn canvas_numeric(forms.Kind kind) -> bool {
@@ -184,6 +215,7 @@ fn rule_properties(VisualLayout view) {
         glyph(id+"#line",id+"#arrow","pan-down");
         if key=="first" {
             widget("canvas-fields","prop:op","combo","","",false);
+            control_name("prop:op","Rule comparison");
             choice("prop:op",canvas_ops(),canvas_operator(rule.relation));
         }
     }
@@ -214,6 +246,7 @@ fn canvas_properties(mut FormCanvas c) -> FormCanvas {
     else { rule_properties(view); }
     reveal_item("canvas-inspector","prop-heading");
     c.saved=canvas_values();
+    c.feedback=none();
     show("canvas-error",false);
     c
 }
@@ -241,34 +274,100 @@ fn canvas_prop_state(FormCanvas c) {
     canvas_header(c);
 }
 
-fn canvas_number(text key, text label) -> result<int> {
-    let ok(n)=parse_int(value("prop:"+key)) else { return err(label+" must be a whole number of zero or more."); };
+fn clear_property_issue(mut FormCanvas c, bool changed=false) -> FormCanvas {
+    let some(last)=c.feedback else { return c; };
+    let shown=unbox(last);
+    // Apply can run before older input notifications have drained.
+    // Only dismiss a message if the user actually changed the draft.
+    if changed && canvas_values()==shown.values && choice_values(c.choices)==shown.choices { return c; }
+    class(shown.id,"invalid",false);
+    show("canvas-error",false);
+    c.feedback=none();
+    c
+}
+
+// Reveal the actual bad input, including an option on a different page.
+// Take a fresh copy of the currently mounted values before replacing rows.
+fn show_property_issue(mut FormCanvas c, PropertyIssue issue, bool present) -> FormCanvas {
+    c=clear_property_issue(c);
+    canvas_problem(issue.message);
+    if present {
+        c.inspecting=true;
+        canvas_fit(width("stage-panes"),true);
+    }
+    if issue.key=="" { return c; }
+    let mut id="prop:"+issue.key;
+    let mut row="prop-row:"+issue.key;
+    if issue.number>0 {
+        let index=issue.number-1;
+        let page=index/OPTION_PAGE*OPTION_PAGE;
+        if page!=c.choices.start {
+            let mut choices=choice_values(c.choices);
+            choices.start=page;
+            c.choices=choices;
+            choice_rows(choices);
+        }
+        id+=":"+int_text(index);
+        row=f"option-row:{index}";
+    } else if issue.key=="first" || issue.key=="second" { id="canvas-pick-"+issue.key; }
+    if !visible(id) { return c; }
+    class(id,"invalid",true);
+    c.feedback=some(box(PropertyFeedback(id,canvas_values(),choice_values(c.choices))));
+    reveal_item("canvas-inspector",if visible(row) { row } else { id });
+    if present {
+        if issue.key=="op" { let _=focus_area("canvas-props",[id]); }
+        else { focus(id); }
+    }
+    c
+}
+
+fn canvas_number(text key, text label) -> result<int,PropertyIssue> {
+    let ok(n)=parse_int(value("prop:"+key)) else {
+        return err(property_issue(key,label+" must be a whole number of zero or more."));
+    };
     ok(n)
 }
 
-fn read_properties(FormCanvas c) -> result<VisualLayout> {
+fn read_properties(FormCanvas c) -> result<VisualLayout,PropertyIssue> {
     let v=c.layout;
-    if v.sheet=="form" { return canvas_headings(v,value("prop:title"),value("prop:button")); }
+    if v.sheet=="form" {
+        let title=value("prop:title");
+        let caption=value("prop:button");
+        match canvas_headings(v,title,caption) {
+            ok(next) { return ok(next); }
+            err(why) {
+                let key=if is_err(forms.design(title,"Submit",[],[])) { "title" } else { "button" };
+                return err(property_issue(key,why));
+            }
+        }
+    }
     if v.sheet=="rules" {
         let a=value("prop:first");
         let b=value("prop:second");
-        if a==b { return err("Choose two different fields."); }
-        if text.trim(value("prop:error"))=="" { return err("Add a message to show when this rule fails."); }
-        return canvas_rules(v,some(forms.Rule(a,canvas_relation(value("prop:op")),b,value("prop:error"))));
+        if a==b { return err(property_issue("second","Choose two different fields.")); }
+        let message=value("prop:error");
+        if text.trim(message)=="" { return err(property_issue("error","Add a message to show when this rule fails.")); }
+        match canvas_rules(v,some(forms.Rule(a,canvas_relation(value("prop:op")),b,message))) {
+            ok(next) { return ok(next); }
+            err(why) {
+                if why=="invalid field rule" {
+                    return err(property_issue("error","Use a single line up to 4,096 bytes for the message."));
+                }
+                return err(property_issue("op",why));
+            }
+        }
     }
     let mut item=canvas_items(v.plan)[v.field];
     item.name=value("prop:key");
     item.label=value("prop:label");
     item.hint=value("prop:hint");
-    if text.trim(item.label)=="" { return err("Give this field a label."); }
+    if text.trim(item.label)=="" || !property_line(item.label) {
+        return err(property_issue("label","Give this field a single-line label."));
+    }
+    if !property_line(item.hint) { return err(property_issue("hint","Keep the hint on one line.")); }
     if item.kind==forms.Kind::Choice {
         let rows=choice_values(c.choices);
-        let mut seen=set<text>();
-        for i,(key,caption) in rows.entries {
-            if text.trim(key)=="" || text.trim(caption)=="" { return err(f"Option {i+1} needs a value and a caption."); }
-            if set_contains(seen,key) { return err(f"Choose a different value for option {i+1}."); }
-            set_insert(seen,key);
-        }
+        check_choices(rows.entries)?;
         item.choices=rows.entries;
         item.initial=if rows.initial==0 { "" } else { rows.entries[rows.initial-1].0 };
     } else { item.initial=value("prop:initial"); }
@@ -276,30 +375,40 @@ fn read_properties(FormCanvas c) -> result<VisualLayout> {
         item.minimum=canvas_number("min","Minimum")?;
         item.maximum=canvas_number("max","Maximum")?;
         item.step=canvas_number("step","Step")?;
-        if item.step==0 || item.maximum<item.minimum || (item.maximum-item.minimum)%item.step!=0 {
-            return err("Use a positive step that divides the range evenly.");
+        if item.maximum<item.minimum || item.kind==forms.Kind::Slider && item.maximum==item.minimum {
+            let message=if item.kind==forms.Kind::Slider { "The maximum must be greater than the minimum." }
+                else { "The maximum must be at least the minimum." };
+            return err(property_issue("max",message));
+        }
+        if item.step==0 || (item.maximum-item.minimum)%item.step!=0 {
+            return err(property_issue("step","Use a positive step that divides the range evenly."));
         }
         let n=canvas_number("initial","Default value")?;
         if n<item.minimum || n>item.maximum || (n-item.minimum)%item.step!=0 {
-            return err("Choose a default within the range that matches the step.");
+            return err(property_issue("initial","Choose a default within the range that matches the step."));
         }
     } else {
         item.required=value("prop:required")=="1";
         if item.kind==forms.Kind::Input || item.kind==forms.Kind::Memo {
             item.maximum=canvas_number("max","Character limit")?;
-            if item.maximum==0 || item.maximum>262144 { return err("Use a character limit from 1 to 262,144."); }
+            if item.maximum==0 || item.maximum>262144 {
+                return err(property_issue("max","Use a character limit from 1 to 262,144."));
+            }
         }
     }
     match canvas_replace(v,item) {
         err(why) {
             if why=="invalid form name, label or hint" {
-                return err("Start the key with a letter or _. Use letters, digits, _ or - and a single-line label and hint.");
+                return err(property_issue("key","Start the key with an ASCII letter or _. Use up to 128 letters, digits, _ or -."));
             }
-            if text.starts_with(why,"duplicate field ") { return err("That field key is already in use."); }
-            if item.kind==forms.Kind::Date && text.starts_with(why,"invalid initial value") {
-                return err("Use a date like 2032-06-21 or leave the default empty.");
+            if text.starts_with(why,"duplicate field ") { return err(property_issue("key","That field key is already in use.")); }
+            if text.starts_with(why,"invalid initial value") {
+                let message=if item.kind==forms.Kind::Date { "Use a date like 2032-06-21 or leave the default empty." }
+                    else if text.char_count(item.initial)>item.maximum { f"Use at most {item.maximum} characters for the default." }
+                    else { "Check the default value." };
+                return err(property_issue("initial",message));
             }
-            err(why)
+            err(property_issue("",why))
         }
         ok(next) { ok(next) }
     }

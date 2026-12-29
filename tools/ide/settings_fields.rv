@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The sheet works on an in-memory draft. Stable keys and values stay
+// separate from display text, menu order and widget lifetimes.
+use std fs;
+use std json;
+use std text;
+
+struct Setting(text page, text group, text key, text name, text hint, text kind,
+    list<(text,text)> items, text initial, text current);
+// Window-only actions carry a chat ID. A positive parent also binds
+// cancellation to the exact request that owns the queued message.
+struct AccessEdit(int id, int parent, text title);
+struct Settings(text page, list<Setting> fields, list<text> recent, list<text> removed,
+    bool revoke, bool cancel_queue, bool discard, bool summary, list<AccessEdit> access, text spot);
+
+fn setting_pages() -> list<(text,text,text)> {
+    [("workspace","Workspace","view-grid"),("editor","Editor","text-editor"),
+     ("preview","Run & review","media-playback-start"),("terminal","Terminal","utilities-terminal"),
+     ("assistant","Assistant","mail-message-new"),("approvals","Approvals","changes-prevent"),
+     ("keys","Shortcuts","input-keyboard")]
+}
+
+fn checked_value(bool on) -> text { if on { "1" } else { "0" } }
+
+fn setting_toggle(text page, text group, text key, text title, text hint, bool on) -> Setting {
+    let v=checked_value(on);
+    Setting(page,group,key,title,hint,"check",[],v,v)
+}
+
+fn setting_menu(text page, text group, text key, text title, text hint, list<(text,text)> choices, text active) -> Setting {
+    Setting(page,group,key,title,hint,"menu",choices,active,active)
+}
+
+fn setting_size(text page, text group, text key, int pixels) -> Setting {
+    Setting(page,group,key,"Text size","","size",[],int_text(pixels),int_text(pixels))
+}
+
+fn setting_fields(Preferences p) -> list<Setting> {
+    let open=open_options(p);
+    let style=editor_style(p);
+    let run=preview_options(p);
+    let shell=shell_options(p);
+    let chat=chat_options(p);
+    let providers=[("","Last used"),("Codex","Codex"),("Claude","Claude"),("Ollama","Ollama"),("Custom","Custom")];
+    [
+        setting_toggle("workspace","Appearance","compact","Compact workspace",
+            "Reduce the space around tools, tabs and files. Editor text keeps its size.",compact_workspace(p)),
+        setting_toggle("workspace","Opening a project","explorer","Show Explorer",
+            "Studio hides it temporarily when space is tight.",open.explorer),
+        setting_menu("workspace","Opening a project","side","Side panel","",
+            [("review","Review"),("assistant","Assistant"),("","Closed")],open.side),
+        setting_menu("workspace","Opening a project","drawer","Bottom panel","",
+            [("","Closed"),("logs","Output"),("issues","Problems")],open.drawer),
+        setting_toggle("workspace","Start screen","remember","Remember recent projects",
+            "Keep up to six paths on this computer. Turning this off clears the list on Apply.",p.remember),
+        setting_size("editor","Appearance","font",p.font),
+        setting_menu("editor","Appearance","spacing","Line spacing","",
+            [("0","Tight"),("1","Standard"),("3","Relaxed")],int_text(line_spacing(style))),
+        setting_toggle("editor","Appearance","numbers","Line numbers","",style.numbers),
+        setting_toggle("editor","Appearance","line","Highlight the current line","",style.line),
+        setting_toggle("editor","Appearance","wrap","Wrap long lines","Alt+Z toggles wrapping across open tabs.",p.wrap),
+        setting_menu("editor","Typing","tabs","Tab width","Layout files keep their tab separators.",
+            [("2","2 columns"),("4","4 columns"),("8","8 columns")],int_text(style.tabs)),
+        setting_toggle("editor","Typing","indent","Indent new lines automatically","",style.indent),
+        setting_toggle("editor","Typing","members","Suggest members after a dot",
+            "Ctrl+Space always opens completions.",automatic_members(p)),
+        setting_menu("preview","Preview","layout","On Run or Try form",
+            "Automatic keeps an existing split and otherwise opens Preview.",
+            [("auto","Automatic"),("preview","Preview only"),("split","Code + Preview")],run.layout),
+        setting_menu("preview","Preview","width","Web preview width",
+            "The page fits the space available. Ctrl+Shift+M adjusts the current project.",
+            [("0","Fit panel"),("320","320 px · Small phone"),("390","390 px · Phone"),
+             ("430","430 px · Large phone"),("768","768 px · Tablet"),("1024","1024 px · Wide tablet")],int_text(run.width)),
+        setting_menu("preview","Review notes","mark","First drawing tool",
+            "F8 captures the running app. Switch tools with Alt+1, Alt+2 or Alt+3.",
+            [("pin","Pin"),("box","Box"),("arrow","Arrow")],run.mark),
+        setting_menu("terminal","New terminals","profile","Shell","Existing sessions keep their shell.",
+            [("System","System default"),("Bash","Bash"),("Zsh","Zsh"),("Fish","Fish"),("sh","sh")],shell.profile),
+        setting_toggle("terminal","Pasting","paste","Review text with line breaks",
+            "Inspect or edit a Ctrl+Shift+V paste before any lines reach the shell.",review_paste(p)),
+        setting_size("terminal","Display","shell-font",shell.font),
+        setting_menu("terminal","Output","lines","Scrollback limit",
+            "A lower limit can drop older lines from open terminals.",
+            [("1000","1,000 lines"),("5000","5,000 lines"),("10000","10,000 lines"),("50000","50,000 lines"),
+             ("100000","100,000 lines")],int_text(shell.lines)),
+        setting_toggle("terminal","Output","follow","Follow new output",
+            "Stay at the bottom even after scrolling back.",shell.follow),
+        setting_menu("assistant","New chats","provider","Default provider",
+            "Last used follows the current window. You can change providers in each chat.",providers,chat.provider),
+        setting_toggle("assistant","Default context","notes","Open review notes",
+            "Include unresolved notes from the selected run.",chat.notes),
+        setting_toggle("assistant","Default context","images","Screenshots",
+            "Attach verified PNGs for the included notes.",chat.images),
+        setting_toggle("assistant","Default context","history","Recent conversation",
+            "Include up to three exchanges with the same provider and model.",chat.history),
+        setting_toggle("approvals","Remembered permissions","retain","Keep approvals when switching chats",
+            "Each approval stays with its original chat. Closing the project or window clears it.",retain_scope(p)),
+        setting_toggle("approvals","Remembered permissions","exact","Ask again when files change",
+            "Preselect exact file versions when remembering an approval. You can change this before sending.",chat.exact)
+    ]
+}
+
+fn settings_draft(Preferences saved, text page) -> Settings {
+    let selected=if list_contains([for item in setting_pages() { item.0 }],page) { page } else { "workspace" };
+    let panel=Settings(selected,setting_fields(saved),saved.recent,[],false,false,false,false,[],"");
+    if let some(key)=text.strip_prefix(page,"field:") { return locate_setting(panel,key); }
+    panel
+}
+
+// Address a control by its stable key even when a summary row uses a
+// shorter title, another category has the same name, or labels change.
+fn locate_setting(mut Settings panel, text key) -> Settings {
+    let mut page="";
+    for field in panel.fields {
+        if field.key==key { page=field.page; break; }
+    }
+    if text.starts_with(key,"path-") { page="workspace"; }
+    if key=="revoke" || key=="unqueue" { page="approvals"; }
+    for edit in panel.access {
+        if access_key(edit)==key { page="approvals"; break; }
+    }
+    if page!="" {
+        panel.page=page;
+        panel.spot=key;
+        panel.summary=false;
+    }
+    panel
+}
+
+fn setting_destination(Settings panel) -> (text,text) {
+    let key=panel.spot;
+    for field in panel.fields {
+        if field.key!=key { continue; }
+        let control=if field.kind!="size" { "settings-value:"+key }
+            else if field.current=="26" { "settings-less:"+key } else { "settings-more:"+key };
+        return ("settings-row:"+key,control);
+    }
+    if let some(raw)=text.strip_prefix(key,"path-") {
+        if let ok(index)=parse_int(raw) {
+            if index<list_len(panel.recent) && setting_value(panel,"remember")=="1" {
+                return (f"settings-recent:{index}",f"settings-remove:{index}");
+            }
+        }
+        return ("settings-recents-header","settings-page:workspace");
+    }
+    if key=="revoke" || key=="unqueue" { return ("settings-access","settings-"+key); }
+    for edit in panel.access {
+        if access_key(edit)==key { return (f"settings-chat:{edit.id}","settings-"+key); }
+    }
+    ("","settings-page:"+panel.page)
+}
+
+fn setting_index(Setting field) -> int {
+    for i,item in field.items { if item.0==field.current { return i; } }
+    return 0;
+}
+
+fn setting_text(Setting field) -> text {
+    if field.kind=="check" { return if field.current=="1" { "On" } else { "Off" }; }
+    if field.kind=="size" { return field.current+" px"; }
+    field.items[setting_index(field)].1
+}
+
+fn setting_value(Settings panel, text key) -> text {
+    for field in panel.fields { if field.key==key { return field.current; } }
+    ""
+}
+
+fn change_setting(mut Settings panel, text key, text selected) -> Settings {
+    for i,field in panel.fields {
+        if field.key!=key { continue; }
+        if field.kind=="check" && !list_contains(["0","1"],selected) { return panel; }
+        if field.kind=="size" {
+            let ok(size)=parse_int(selected) else { return panel; };
+            if size<10 || size>26 { return panel; }
+        }
+        if field.kind=="menu" && !list_contains([for item in field.items { item.0 }],selected) { return panel; }
+        if field.current!=selected && key!=panel.spot { panel.spot=""; }
+        panel.fields[i].current=selected;
+        break;
+    }
+    panel
+}
+
+// Removing paths is independent of opening a project. Keep the same
+// row and index available for Undo until this draft is applied.
+fn recent_selection(mut Settings panel, text target) -> Settings {
+    if setting_value(panel,"remember")!="1" { return panel; }
+    if target=="all" {
+        if list_len(panel.recent)==0 { return panel; }
+        panel.removed=if list_len(panel.removed)==list_len(panel.recent) { list<text>() } else { panel.recent };
+        panel.spot="";
+        return panel;
+    }
+    let ok(i)=parse_int(target) else { return panel; };
+    if i>=list_len(panel.recent) { return panel; }
+    let location=panel.recent[i];
+    if list_contains(panel.removed,location) {
+        panel.removed=[for item in panel.removed if item!=location { item }];
+    } else {
+        let mut removed=panel.removed;
+        push(removed,location);
+        panel.removed=removed;
+    }
+    if panel.spot!=f"path-{i}" { panel.spot=""; }
+    panel
+}
+
+fn restore_settings(mut Settings panel, bool factory) -> Settings {
+    let defaults=setting_fields(default_preferences());
+    for i,field in panel.fields {
+        if field.page==panel.page {
+            panel.fields[i].current=if factory { defaults[i].current } else { field.initial };
+        }
+    }
+    if panel.page=="workspace" { panel.removed=[]; }
+    if panel.page=="approvals" { panel.revoke=false; panel.cancel_queue=false; panel.access=[]; }
+    panel
+}
+
+fn access_key(AccessEdit edit) -> text {
+    if edit.parent==0 { f"reset-chat:{edit.id}" } else { f"clear-chat:{edit.id}" }
+}
+
+fn access_pending(Settings panel, int id, int parent) -> bool {
+    if parent==0 && panel.revoke || parent>0 && panel.cancel_queue { return true; }
+    for entry in panel.access { if entry.id==id && entry.parent==parent { return true; } }
+    false
+}
+
+fn toggle_access(mut Settings panel, AccessEdit change) -> Settings {
+    let reset=change.parent==0;
+    if reset && panel.revoke || !reset && panel.cancel_queue { return panel; }
+    let mut entries=list<AccessEdit>();
+    let mut add=true;
+    for entry in panel.access {
+        if entry.id==change.id && (entry.parent==0)==reset {
+            if change.parent==entry.parent { add=false; }
+        } else { push(entries,entry); }
+    }
+    if add { push(entries,change); }
+    panel.access=entries;
+    panel
+}
+
+fn selected_access(Settings panel) -> list<AccessEdit> {
+    [for entry in panel.access if !(entry.parent==0 && panel.revoke || entry.parent>0 && panel.cancel_queue) { entry }]
+}
+
+fn settings_count(Settings panel, text page="") -> int {
+    let mut count=0;
+    for field in panel.fields {
+        if (page=="" || page==field.page) && field.current!=field.initial { count+=1; }
+    }
+    if page=="" || page=="workspace" {
+        if setting_value(panel,"remember")=="1" { count+=list_len(panel.removed); }
+    }
+    if page=="" || page=="approvals" {
+        if panel.revoke { count+=1; }
+        if panel.cancel_queue { count+=1; }
+        count+=list_len(selected_access(panel));
+    }
+    count
+}
+
+// Merge changed fields individually. A shell size change in another
+// window survives a profile change here, even within the same group.
+fn merge_settings(mut Preferences p, Settings panel) -> Preferences {
+    let mut editor=editor_style(p);
+    let mut open=open_options(p);
+    let mut run=preview_options(p);
+    let mut shell=shell_options(p);
+    let mut chat=chat_options(p);
+    for field in panel.fields {
+        if field.current==field.initial { continue; }
+        let on=field.current=="1";
+        let number=if let ok(n)=parse_int(field.current) { n } else { 0 };
+        let key=field.key;
+        if key=="font" { p.font=number; }
+        if key=="wrap" { p.wrap=on; }
+        if key=="remember" { p.remember=on; }
+        if key=="members" { p.members=some(on); }
+        if key=="retain" { p.keep_approval=some(on); }
+        if key=="compact" { p.compact=some(on); }
+        if key=="spacing" { editor.spacing=some(number); }
+        if key=="numbers" { editor.numbers=on; }
+        if key=="line" { editor.line=on; }
+        if key=="tabs" { editor.tabs=number; }
+        if key=="indent" { editor.indent=on; }
+        if key=="explorer" { open.explorer=on; }
+        if key=="side" { open.side=field.current; }
+        if key=="drawer" { open.drawer=field.current; }
+        if key=="layout" { run.layout=field.current; }
+        if key=="mark" { run.mark=field.current; }
+        if key=="width" { run.width=number; }
+        if key=="paste" { p.review_paste=some(on); }
+        if key=="profile" { shell.profile=field.current; }
+        if key=="shell-font" { shell.font=number; }
+        if key=="lines" { shell.lines=number; }
+        if key=="follow" { shell.follow=on; }
+        if key=="provider" { chat.provider=field.current; }
+        if key=="history" { chat.history=on; }
+        if key=="images" { chat.images=on; }
+        if key=="notes" { chat.notes=on; }
+        if key=="exact" { chat.exact=on; }
+        if list_contains(["numbers","line","tabs","indent","spacing"],key) { p.editor=some(editor); }
+        if list_contains(["explorer","side","drawer"],key) { p.opening=some(open); }
+        if field.page=="preview" { p.preview=some(run); }
+        if field.page=="terminal" && key!="paste" { p.terminal=some(shell); }
+        if field.page=="assistant" || key=="exact" { p.assistant=some(chat); }
+    }
+    p.recent=[for location in p.recent if p.remember && !list_contains(panel.removed,location) { location }];
+    p
+}
+
+fn commit_settings(ViewState state, Settings panel) -> result<Preferences> {
+    let local=merge_settings(state.saved,panel);
+    let some(dir)=state.dir else { return ok(local); };
+    // An unreadable preferences file cannot prevent a developer from
+    // revoking in-memory approvals or clearing a pending queue.
+    if json.encode_record(state.saved)?==json.encode_record(local)? { return ok(local); }
+    fs.create_dirs(dir)?;
+    let guard=fs.lock_dir(dir)?;
+    let latest=read_preferences(dir)?;
+    let stored=write_preferences(dir,latest,merge_settings(latest,panel))?;
+    // A separate window changing how approvals work must never silently
+    // alter an open chat. Only project history is shared live.
+    ok(with_recent(local,stored))
+}
+
+fn with_recent(mut Preferences local, Preferences stored) -> Preferences {
+    local.remember=stored.remember;
+    local.recent=stored.recent;
+    local
+}

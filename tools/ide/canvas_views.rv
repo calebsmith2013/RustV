@@ -12,9 +12,9 @@ fn canvas_view() {
     button("canvas-top","canvas-undo","","icon quiet","edit-undo","Undo layout edit   Ctrl+Z");
     button("canvas-top","canvas-redo","","icon quiet","edit-redo","Redo layout edit   Ctrl+Shift+Z");
     label("canvas-top","canvas-count","","caption",true);
-    button("canvas-top","canvas-find","Find","compact quiet","edit-find","Jump to a field, rule or page   Ctrl+F");
+    button("canvas-top","canvas-find","Outline","compact quiet keep","view-list","Find a field, rule or page   Ctrl+F");
     button("canvas-top","canvas-more","Add","compact quiet","list-add","Insert a control");
-    button("canvas-top","canvas-events","Events","compact quiet","system-run","Open on_submit in events.rv");
+    button("canvas-top","canvas-events","Events","compact quiet","text-editor","Open on_submit in events.rv");
     button("canvas-top","canvas-attach","Attach","compact quiet","mail-attachment","Add this definition to Assistant   Ctrl+L");
     button("canvas-top","try-form","Try form","compact outline accent","media-playback-start","Test the layout without submitting   F6");
     button("canvas-top","canvas-inspect","Properties","compact outline","preferences-system","Toggle properties");
@@ -26,7 +26,7 @@ fn canvas_view() {
     for (kind,title,image) in canvas_kinds() {
         let id="canvas-add:"+kind;
         action_row("canvas-additions",id,"add-tool",title+"   ·   Click to insert after the selection or drag onto the form",false,9);
-        glyph(id+"#line",id+"#image",image);
+        glyph(id+"#line",id+"#image",image,"tool-"+kind);
         label(id+"#line",id+"#label",title);
         drag_item(id);
     }
@@ -61,9 +61,11 @@ fn canvas_fit(int room, bool inspect) {
     let large=room>=958;
     let tools=room>=750;
     let narrow=room<652;
-    let props=!narrow || inspect;
-    let middle=!narrow || !inspect;
+    let browsing=visible("canvas-index");
+    let props=!narrow || inspect || browsing;
+    let middle=!narrow || !inspect && !browsing;
     show("canvas-tools",tools);
+    class("canvas-tools","slim",!large);
     if tools {
         size("canvas-tools",if large { 158i32 } else { 56i32 },-1i32);
         show("canvas-tools-head",large);
@@ -71,18 +73,24 @@ fn canvas_fit(int room, bool inspect) {
         for (kind,_,_) in canvas_kinds() { show("canvas-add:"+kind+"#label",large); }
     }
     expand_child("canvas-props",narrow);
-    size("canvas-props",if room>=1180 { 326i32 } else if large { 304i32 } else { 282i32 },-1i32);
-    show("canvas-props",props);
+    let side=if room>=1180 { 326i32 } else if large { 304i32 } else { 282i32 };
+    size("canvas-props",side,-1i32);
+    if browsing {
+        expand_child("canvas-index",narrow);
+        size("canvas-index",side,-1i32);
+    }
+    show("canvas-props",props && !browsing);
+    show("canvas-foot",!browsing);
     show("canvas-middle",middle);
-    show("canvas-inspect",narrow);
+    show("canvas-inspect",narrow && !browsing);
     show("canvas-attach",room>=480);
-    show("canvas-find",room>=474);
+    show("canvas-find",room>=410 || browsing);
     show("canvas-more",!tools);
     set_value("canvas-inspect",if inspect { "Layout" } else { "Properties" });
-    let tiny=room<624;
+    let tiny=room<652;
     set_value("try-form",if tiny { "" } else { "Try form" });
     set_value("canvas-source",if tiny { "" } else { "layout.form" });
-    for (id,title) in [("canvas-events","Events"),("canvas-find","Find"),("canvas-attach","Attach"),("canvas-more","Add")] {
+    for (id,title) in [("canvas-events","Events"),("canvas-find","Outline"),("canvas-attach","Attach"),("canvas-more","Add")] {
         set_value(id,if tiny { "" } else { title });
     }
     let spare=if !props { room } else if room>=1180 { room-484 } else if large { room-462 } else if tools { room-338 } else { room-282 };

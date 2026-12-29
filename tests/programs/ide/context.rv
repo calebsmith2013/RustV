@@ -132,3 +132,54 @@ fn test_diff_ranges() {
     test.expect(text_contains(preview,"Line 4 → 5") && !text_contains(preview,"− same") &&
         !text_contains(preview,"+ other"),"preserve lines between independent changes");
 }
+
+fn test_output_snapshot_labels() {
+    let first=named_snapshot([],"output","Output   ·   L3","earlier");
+    let other=named_snapshot([first],first.kind,first.name,"later");
+    test.equal(other.name,"Output   ·   L3 (2)");
+    test.equal(named_snapshot([first,other],first.kind,first.name,"later"),other);
+    test.equal(named_snapshot([other],first.kind,first.name,"later"),other);
+    test.equal(named_snapshot([first],"quote",first.name,"quoted").name,first.name);
+}
+
+fn test_parallel_chat_versions() {
+    let proposal=DiskChange("main.rv","Proposed","original","answer");
+    let observed=DiskChange("main.rv","Modified","other","answer");
+    let added=DiskChange("a.rv","Added","","");
+    let removed=DiskChange("a.rv","Removed","","");
+    let only=DiskChange("other.rv","Added","","text");
+    let left=[proposal,added,only];
+    test.equal(common_files(left,[observed,removed]),["a.rv","main.rv"]);
+    test.equal(common_files([only],[observed,removed]),[]);
+    test.equal(recorded_file(left,"main.rv"),some(proposal));
+    test.equal(recorded_file(left,"absent.rv"),none());
+    test.expect(!same_version(proposal,observed,true) && same_version(proposal,observed,false),"different starts, same result");
+    test.expect(!same_version(added,removed,true) && !same_version(added,removed,false),"absent and empty differ");
+    test.expect(same_version(added,added,true) && same_version(removed,removed,false),"both absent");
+}
+
+fn test_parallel_agent_context() {
+    let key=context_scope("Codex","","Agent","Auto review","",[],[],false,true);
+    test.equal(writer_scope(key,[]),key);
+    let shared=writer_scope(key,["18"]);
+    test.expect(shared!=key,"first overlapping agent needs a fresh approval");
+    test.expect(shared!=writer_scope(key,["19"]),"the other running job changed");
+    test.expect(shared!=writer_scope(key,["18","19"]),"an extra job joined the project");
+    test.equal(shared,writer_scope(key,["18"]));
+}
+
+fn test_chat_comparison_attachments() -> result<unit> {
+    let first=chat_quote([],"Claude","reply selection","🌙  use this part")?;
+    let same=chat_quote([first],"Claude","reply selection","🌙  use this part")?;
+    test.equal(first,same);
+    let more=chat_quote([first],"Claude","reply selection","Another point")?;
+    let other=chat_quote([first,more],"Ollama","reply selection","Another point")?;
+    test.expect(more.name!=first.name && other.name!=more.name,"preserve multiple sources");
+    test.equal(first.body,"🌙  use this part");
+    test.expect(is_err(chat_quote([],"Custom","activity"," \n ")),"empty selection");
+    let before=context_scope("Codex","","Ask","Auto send","",[first],[],false,false);
+    test.expect(before!=context_scope("Codex","","Ask","Auto send","",[more],[],false,false),"new snapshot needs approval");
+    let input=context_prompt("Check",[first],"")?;
+    test.expect(text_contains(input,"🌙  use this part") && !text_contains(input,"Another point"),"use only the selected quote");
+    ok(())
+}

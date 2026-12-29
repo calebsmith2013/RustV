@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A paste belongs to a single live session. The sheet is transient and
+// the clipboard text never enters project files, Output or chat context.
+use std text;
+
+fn paste_ready(Studio s) -> bool {
+    s.shells.paste!=0 && s.editor.drawer=="terminal" && can_paste(s.shells,s.shells.paste)
+}
+
+fn paste_state(Studio s) {
+    if s.shells.paste==0 { return; }
+    let live=paste_ready(s);
+    let body=pasted_text(value("paste-body"),value("paste-strip")=="1");
+    let n=text.byte_len(body);
+    let valid=live && n!=0 && n<=524288;
+    let enters=paste_review_needed(body);
+    let message=if !live { "This terminal is no longer active." }
+        else if n>524288 { "Paste up to 512 KiB at a time." }
+        else if n==0 { "No text to paste." }
+        else if enters { "Line breaks may run commands immediately." }
+        else { "One line   ·   No final Enter" };
+    set_value("paste-info",message);
+    class("paste-info","warm-text",!valid || enters);
+    enable("paste-accept",valid);
+    class("paste-accept","primary",!enters);
+    class("paste-accept","warm",enters);
+}
+
+fn close_paste(mut Studio s) -> Studio {
+    if s.shells.paste==0 { return s; }
+    let id=pty_id(s.shells.paste);
+    remove_widget("paste-sheet");
+    s.shells.paste=0;
+    if s.editor.drawer=="terminal" { focus(id); }
+    s
+}
+
+fn paste_action(Studio s, text action) -> Studio {
+    if s.shells.paste==0 { return s; }
+    if action=="paste-close" { return close_paste(s); }
+    if action=="paste-accept" && paste_ready(s) {
+        let body=pasted_text(value("paste-body"),value("paste-strip")=="1");
+        if body!="" && text.byte_len(body)<=524288 {
+            terminal_paste(pty_id(s.shells.paste),body);
+            return close_paste(s);
+        }
+    }
+    paste_state(s);
+    s
+}
+
+fn receive_paste(mut Studio s, text action, text data) -> Studio {
+    if reviewing(s) || is_some(s.book.draft) || s.editor.drawer!="terminal" || list_len(s.shells.tabs)==0 { return s; }
+    let tab=s.shells.tabs[s.shells.active];
+    let id=pty_id(tab.id);
+    if !can_paste(s.shells,tab.id) || focused()!=id { return s; }
+    if action=="term-large:"+id { status("Paste up to 512 KiB at a time.",true); return s; }
+    if action!="term-clip:"+id { return s; }
+    if data=="" { status("The clipboard has no text."); return s; }
+    if !review_paste(s.view.saved) || !paste_review_needed(data) {
+        terminal_paste(id,data);
+        return s;
+    }
+    s.shells.paste=tab.id;
+    sheet("paste-sheet","Review terminal paste",640,420,"paste-close");
+    column("paste-sheet","paste-panel",0,"studio");
+    column("paste-panel","paste-head",5,"request-header");
+    label("paste-head","paste-title","Paste into "+tab.title+"?","title",true);
+    label("paste-head","paste-hint","Edit the text below. Only this terminal will receive it.","caption",true);
+    widget("paste-panel","paste-body","memo","Text to paste","terminal",true);
+    set_value("paste-body",pasted_text(data,false));
+    column("paste-panel","paste-foot",8,"request-actions");
+    widget("paste-foot","paste-strip","check","Remove final line breaks","",false);
+    restore_value("paste-strip","1");
+    row("paste-foot","paste-buttons",6);
+    label("paste-buttons","paste-info","","caption",true);
+    button("paste-buttons","paste-close","Cancel","outline","","Discard this paste   Esc");
+    button("paste-buttons","paste-accept","Paste","primary","edit-paste","Paste the displayed text   Ctrl+Enter");
+    sheet_keys("paste-sheet",[("<Control>Return","paste-accept")]);
+    paste_state(s);
+    focus("paste-body");
+    present_sheet("paste-sheet");
+    s
+}

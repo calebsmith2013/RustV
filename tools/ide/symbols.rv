@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Original 20-unit line drawings. GTK renders symbolic images at the
+// monitor's scale and uses the foreground of each control for the ink.
+// These paths are constants. Project and provider text never enters an SVG.
+use std fs;
+
+fn studio_symbols() -> list<(text,text)> {
+    [
+        // Navigation and work areas
+        ("folder-documents","M7 14H4Q2 14 2 12V4Q2 2 4 2H10L13 5V7 M7 9Q7 7 9 7H14L18 11V16Q18 18 16 18H9Q7 18 7 16Z M14 7V11H18"),
+        ("system-search","M14.3 8.4A5.9 5.9 0 1 1 2.5 8.4A5.9 5.9 0 1 1 14.3 8.4 M12.7 12.7L17.7 17.7"),
+        ("play","M5 3.4Q5 2.3 6.1 2.9L17 9.3Q18.2 10 17 10.7L6.1 17.1Q5 17.7 5 16.6Z"),
+        ("camera-photo","M3.4 6H6L7.5 3.5H12.5L14 6H16.6Q18.4 6 18.4 7.8V15Q18.4 17 16.4 17H3.6Q1.6 17 1.6 15V7.8Q1.6 6 3.4 6Z M13.2 11A3.2 3.2 0 1 1 6.8 11A3.2 3.2 0 1 1 13.2 11"),
+        ("chat-message-new","M13.5 1.5Q14.2 6 18.5 6.5Q14.2 7 13.5 11.5Q12.8 7 8.5 6.5Q12.8 6 13.5 1.5Z M6.5 4H5Q2 4 2 7V17.7L6.4 15H13Q16 15 16 12.8"),
+        ("panel-bottom","M4 3H16Q18 3 18 5V15Q18 17 16 17H4Q2 17 2 15V5Q2 3 4 3Z M2 11.6H18"),
+        ("utilities-terminal","M4 3H16Q18 3 18 5V15Q18 17 16 17H4Q2 17 2 15V5Q2 3 4 3Z M5.4 7.2L8 9.8L5.4 12.4 M10.7 12.6H14.5"),
+        ("commands","M7.4 7.4H4.8A2.6 2.6 0 1 1 7.4 4.8V15.2A2.6 2.6 0 1 1 4.8 12.6H15.2A2.6 2.6 0 1 1 12.6 15.2V4.8A2.6 2.6 0 1 1 15.2 7.4Z"),
+        ("preferences-system","M8.4 1.8H11.6L12.3 4.1L14 5.1L16.4 4.6L18 7.4L16.3 9.2V10.8L18 12.6L16.4 15.4L14 14.9L12.3 15.9L11.6 18.2H8.4L7.7 15.9L6 14.9L3.6 15.4L2 12.6L3.7 10.8V9.2L2 7.4L3.6 4.6L6 5.1L7.7 4.1Z M12.7 10A2.7 2.7 0 1 1 7.3 10A2.7 2.7 0 1 1 12.7 10"),
+        ("go-home","M2 9L10 2L18 9 M4 7.5V17H8V12H12V17H16V7.5"),
+        ("sidebar-show-right","M4 3H16Q18 3 18 5V15Q18 17 16 17H4Q2 17 2 15V5Q2 3 4 3Z M12 3V17"),
+        ("view-dual","M4 3H16Q18 3 18 5V15Q18 17 16 17H4Q2 17 2 15V5Q2 3 4 3Z M10 3V17"),
+        ("view-fullscreen","M3 8V3H8 M12 3H17V8 M17 12V17H12 M8 17H3V12"),
+        ("view-restore","M7.5 2.5V7.5H2.5 M12.5 2.5V7.5H17.5 M17.5 12.5H12.5V17.5 M7.5 17.5V12.5H2.5"),
+        ("video-display","M4 3H16Q18 3 18 5V12Q18 14 16 14H4Q2 14 2 12V5Q2 3 4 3Z M10 14V17 M6 17H14"),
+        ("applications-graphics","M3 3H8V8H3Z M12 3H17V8H12Z M3 12H8V17H3Z M12 12H17V17H12Z"),
+        ("view-list","M3 4H3.5 M3 10H3.5 M3 16H3.5 M7.5 4H17 M7.5 10H17 M7.5 16H17"),
+        ("outline","M2.5 3.5H6.5V7.5H2.5Z M10 5.5H17 M4.5 8V14.5H8 M8 12.5H12V16.5H8Z M15 14.5H17.5"),
+        ("open-menu","M3 5H17 M3 10H17 M3 15H17"),
+        ("view-refresh","M17.4 3.5V8H13 M2.6 16.5V12H7 M17.2 8A7.4 7.4 0 0 0 3.5 6.5 M2.8 12A7.4 7.4 0 0 0 16.5 13.5"),
+
+        // Files, editing and running
+        ("folder","M3.5 3.5H8L10 6H16.5Q18 6 18 7.5V15Q18 17 16 17H4Q2 17 2 15V5Q2 3.5 3.5 3.5Z"),
+        ("folder-open","M2 15V5Q2 3 4 3H8L10 5.5H15Q17 5.5 17 7 M4 17Q2 17 2.5 15L4.6 9H18.4L16.5 15.5Q16 17 14.5 17Z"),
+        ("text-x-generic","M5.5 2H11L16 7V16.5Q16 18 14.5 18H5.5Q4 18 4 16.5V3.5Q4 2 5.5 2Z M11 2V7H16 M7.5 10.5H12.5 M7.5 14H11"),
+        ("code","M5.5 5.5L1.5 10L5.5 14.5 M14.5 5.5L18.5 10L14.5 14.5 M11.8 3L8.2 17"),
+        ("document-new","M8 18H5.5Q4 18 4 16.5V3.5Q4 2 5.5 2H11L16 7V9 M11 2V7H16 M14.4 11V18 M10.9 14.5H17.9"),
+        ("document-open","M9 8H5Q3 8 3 10V15Q3 17 5 17H13Q15 17 15 15V13 M9 11L17 3 M11.5 3H17V8.5"),
+        ("document-open-recent","M2 4V8H6 M2.4 8A7.75 7.75 0 1 1 3.3 14 M10 5.8V10L13.2 12"),
+        ("document-save","M3 3H13.3L17 6.7V16Q17 17 16 17H4Q3 17 3 16Z M6.5 3V8H12.5V3 M6.5 17V12H13.5V17"),
+        ("document-edit","M3 13.4L13.7 2.7Q14.6 1.8 15.5 2.7L17.3 4.5Q18.2 5.4 17.3 6.3L6.6 17L2.5 17.5Z M12 4.5L15.5 8"),
+        ("document-print-preview","M15.5 6V4Q15.5 2 13.5 2H5.5Q3.5 2 3.5 4V16Q3.5 18 5.5 18H10 M7 6H11 M16.5 12A3.5 3.5 0 1 1 9.5 12A3.5 3.5 0 0 1 16.5 12 M15.3 14.6L18 17.5"),
+        ("edit-copy","M9 7H16Q18 7 18 9V16Q18 18 16 18H9Q7 18 7 16V9Q7 7 9 7Z M13 4V3.5Q13 2 11.5 2H4Q2 2 2 4V11.5Q2 13 3.5 13H4"),
+        ("edit-undo","M7 3.5L2.5 8L7 12.5 M3 8H13Q17 8 17 12Q17 16 13 16H10"),
+        ("edit-redo","M13 3.5L17.5 8L13 12.5 M17 8H7Q3 8 3 12Q3 16 7 16H10"),
+        ("edit-clear","M8.5 4H17.5V16H8.5L2 10Z M10 8L14 12 M14 8L10 12"),
+        ("find-location","M16 10A6 6 0 1 1 4 10A6 6 0 1 1 16 10 M2 10H5 M15 10H18 M10 2V5 M10 15V18 M9.5 10H10.5"),
+        ("object-select","M3 10L8 15L17 5.5"),
+        ("applications-science","M7 2H13 M8 2V8L2.9 16Q1.7 18 4 18H16Q18.3 18 17.1 16L12 8V2 M5.2 12H14.8"),
+        ("system-run","M10 1.5L17.5 5.7V14.3L10 18.5L2.5 14.3V5.7Z M2.5 5.7L10 10L17.5 5.7 M10 10V18.5 M6.3 3.6L13.7 7.8"),
+        ("preferences-other","M2.5 6H5 M10 6H17.5 M2.5 14H10 M15 14H17.5 M10 6A2.5 2.5 0 1 1 5 6A2.5 2.5 0 1 1 10 6 M15 14A2.5 2.5 0 1 1 10 14A2.5 2.5 0 1 1 15 14"),
+        ("media-playback-stop","M5.5 4H14.5Q16 4 16 5.5V14.5Q16 16 14.5 16H5.5Q4 16 4 14.5V5.5Q4 4 5.5 4Z"),
+        ("user-trash","M2.5 5H17.5 M7 5V2H13V5 M4.5 5L5.5 17Q5.5 18 7 18H13Q14.5 18 14.5 17L15.5 5 M8 9V14 M12 9V14"),
+        ("list-add","M10 3V17 M3 10H17"),
+        ("list-remove","M3 10H17"),
+        ("window-close","M5 5L15 15 M5 15L15 5"),
+        ("go-previous","M12.5 4L6.5 10L12.5 16"),
+        ("go-next","M7.5 4L13.5 10L7.5 16"),
+        ("go-up","M4 12.5L10 6.5L16 12.5"),
+        ("go-down","M4 7.5L10 13.5L16 7.5"),
+        ("go-bottom","M10 2V13 M5.5 8.5L10 13L14.5 8.5 M4 17H16"),
+        ("go-jump","M16.5 4V10.5Q16.5 13 14 13H3 M7 8.5L2.5 13L7 17.5"),
+        ("object-rotate-right","M16 8V3 M16 8H11 M16 8A6.8 6.8 0 1 0 16.5 13"),
+        ("zoom-in","M14 8.2A5.8 5.8 0 1 1 2.4 8.2A5.8 5.8 0 0 1 14 8.2 M12.5 12.5L17.5 17.5 M8.2 5.6V10.8 M5.6 8.2H10.8"),
+        ("zoom-out","M14 8.2A5.8 5.8 0 1 1 2.4 8.2A5.8 5.8 0 0 1 14 8.2 M12.5 12.5L17.5 17.5 M5.6 8.2H10.8"),
+
+        // Conversation, attachments and review
+        ("changes-prevent","M5.5 8.5H14.5Q16 8.5 16 10V16.5Q16 18 14.5 18H5.5Q4 18 4 16.5V10Q4 8.5 5.5 8.5Z M6.5 8.5V5.7A3.5 3.5 0 1 1 13.5 5.7V8.5 M10 12.4V14.2"),
+        ("changes-allow","M5.5 8.5H14.5Q16 8.5 16 10V16.5Q16 18 14.5 18H5.5Q4 18 4 16.5V10Q4 8.5 5.5 8.5Z M6.5 8.5V5.7A3.5 3.5 0 1 1 13.5 5.7 M10 12.4V14.2"),
+        ("mail-attachment","M6 9.5L12 3.5A3.6 3.6 0 0 1 17.1 8.6L9.1 16.6A4.6 4.6 0 0 1 2.6 10.1L10 2.7 M6 9.5A2 2 0 0 0 8.8 12.3L14.1 7"),
+        ("mail-send","M2.5 9L17.5 2.5L11 17.5L9 11Z M9 11L17.5 2.5"),
+        ("mail-forward","M2 16Q3 7 11.5 7V3L18 10L11.5 16.5V12.5Q6 12.5 2 16Z"),
+        ("prompts","M5 2H16V15H5Q2.5 15 2.5 12.5V5Q2.5 2 5 2Z M2.5 12.5V15.5Q2.5 18 5 18H16 M6.5 6H12.5 M6.5 9.5H10"),
+        ("timeline","M1.5 10H5.5L8 3L12 17L14.5 10H18.5"),
+        ("dialog-warning","M9 3Q10 1.5 11 3L18.3 15.7Q19 17.3 17.2 17.3H2.8Q1 17.3 1.7 15.7Z M10 7V11.5 M10 14.3V14.5"),
+        ("dialog-error","M18 10A8 8 0 1 1 2 10A8 8 0 1 1 18 10 M10 6V10.5 M10 14V14.2"),
+        ("mark-location","M16 8Q16 12 10 18Q4 12 4 8A6 6 0 1 1 16 8Z M12 8A2 2 0 1 1 8 8A2 2 0 0 1 12 8"),
+        ("view-pin","M8.5 4.5L15.5 11.5 M6.5 10C7.8 9.7 9.5 7 10.5 6.5L13.5 9.5C13 10.5 10.3 12.2 10 13.5L10.5 16.5L3.5 9.5Z M6.8 13.2L2 18"),
+        ("input-keyboard","M3.5 4H16.5Q18.5 4 18.5 6V14Q18.5 16 16.5 16H3.5Q1.5 16 1.5 14V6Q1.5 4 3.5 4Z M5 7H5.1 M8.3 7H8.4 M11.6 7H11.7 M14.9 7H15 M5 10H5.1 M8.3 10H8.4 M11.6 10H11.7 M14.9 10H15 M7 13H13"),
+        ("insert-link","M8 6L10.8 3.2A4.2 4.2 0 0 1 16.8 9.2L14 12 M12 14L9.2 16.8A4.2 4.2 0 0 1 3.2 10.8L6 8 M7.5 12.5L12.5 7.5"),
+        ("mail-unread","M10 4H4Q2 4 2 6V14Q2 16 4 16H16Q18 16 18 14V10 M2.5 6L10 11L13 9 M18 4.5A2.5 2.5 0 1 1 13 4.5A2.5 2.5 0 1 1 18 4.5"),
+        ("dialog-information","M18 10A8 8 0 1 1 2 10A8 8 0 1 1 18 10 M9 9H10V14 M8.7 14H11.5 M10 6V6.2"),
+        ("emblem-ok","M18 10A8 8 0 1 1 2 10A8 8 0 0 1 18 10 M6.5 10L9 12.5L13.5 7.5"),
+        ("view-reveal","M1.5 10Q10 -3 18.5 10Q10 23 1.5 10Z M12.6 10A2.6 2.6 0 1 1 7.4 10A2.6 2.6 0 1 1 12.6 10"),
+        ("view-conceal","M3 2.5L17 17.5 M5.4 5.8Q3 7 1.5 10Q7 18.5 14.5 14.4 M8.8 3.7Q15.5 3.4 18.5 10L16.9 12.1 M7.6 8.6A2.7 2.7 0 0 0 11.6 12.2"),
+        ("user-bookmarks","M5 2.5H15V18L10 14L5 18Z"),
+
+        // Templates and visual form tools
+        ("applications-games","M7 5H13Q16.4 5 17.3 9.5L18.6 15Q18.8 19 15.1 16L12.7 13.5H7.3L4.9 16Q1.2 19 1.4 15L2.7 9.5Q3.6 5 7 5Z M4.8 9.6H8.2 M6.5 8V11.2 M12 10.3H12.1 M14.5 8.4H14.6"),
+        ("web-browser","M18 10A8 8 0 1 1 2 10A8 8 0 1 1 18 10 M2 10H18 M10 2Q3.8 10 10 18Q16.2 10 10 2Z"),
+        ("drive-harddisk","M3 5C3 1 17 1 17 5C17 9 3 9 3 5V15C3 19 17 19 17 15V5 M3 10C3 14 17 14 17 10"),
+        ("network-wired","M7 2H13V7H7Z M10 7V10 M5 13V10H15V13 M2.5 13H7.5V18H2.5Z M12.5 13H17.5V18H12.5Z"),
+        ("x-office-calendar","M4 4H16Q18 4 18 6V16Q18 18 16 18H4Q2 18 2 16V6Q2 4 4 4Z M2 8H18 M6 2V5.5 M14 2V5.5 M6 11.5H6.2 M10 11.5H10.2 M14 11.5H14.2 M6 14.5H6.2 M10 14.5H10.2"),
+        ("insert-text","M3.5 6V3.5H16.5V6 M10 3.5V16.5 M7 16.5H13"),
+        ("format-justify-left","M3 4H17 M3 8H13 M3 12H17 M3 16H10"),
+        ("integer","M8.7 2L5.6 18 M14.4 2L11.3 18 M3 7H17.5 M2.5 13H17"),
+        ("slider","M2 10H5 M11 10H18 M11 10A3 3 0 1 1 5 10A3 3 0 1 1 11 10"),
+        ("choice","M4 4H16Q18 4 18 6V14Q18 16 16 16H4Q2 16 2 14V6Q2 4 4 4Z M5 10H8 M11 9L13 11L15 9"),
+        ("toggle","M4 3H16Q17 3 17 4V16Q17 17 16 17H4Q3 17 3 16V4Q3 3 4 3Z M6.5 10L9 12.5L14 7.5"),
+        ("insert-object","M3 8V3H17V8 M3 12V17H17V12 M1.5 10H4 M9 10H11 M16 10H18.5"),
+        ("image-x-generic","M4 3H16Q18 3 18 5V15Q18 17 16 17H4Q2 17 2 15V5Q2 3 4 3Z M2 14L7 9L11 13L14 10L18 14 M14 6.8A1 1 0 1 1 12 6.8A1 1 0 1 1 14 6.8"),
+        ("image-missing","M7 3H16Q18 3 18 5V13 M13 17H4Q2 17 2 15V7 M2.4 14.5L7.4 9.5L13 15 M2 2L18 18 M14 7H14.3"),
+        ("color-select","M10 2L4.9 8.5A6.2 6.2 0 1 0 15.1 8.5Z M7.2 12.3Q7.4 14.1 9 14.5"),
+        ("alarm","M17 11A7 7 0 1 1 3 11A7 7 0 1 1 17 11 M10 7V11L13 12.5 M2 5L5 2 M15 2L18 5"),
+        ("document-properties","M10 18H4.5V2H11L15 6V9 M11 2V6H15 M16.8 13.8A2.7 2.7 0 1 1 11.4 13.8A2.7 2.7 0 1 1 16.8 13.8 M14.1 10V11 M14.1 16.5V17.7 M10.2 13.8H11.4 M16.8 13.8H18"),
+        ("edit-clear-all","M3 5H17 M3 10H10 M3 15H8 M12 12L17 17 M17 12L12 17"),
+        ("edit-find-replace","M12.3 7.1A5.1 5.1 0 1 1 2.1 7.1A5.1 5.1 0 1 1 12.3 7.1 M11 10.8L17.6 17.4 M3 16.2H10 M7.4 13.6L10 16.2L8.3 18"),
+        ("edit-paste","M6.8 3.5H5Q3.5 3.5 3.5 5V16Q3.5 18 5.5 18H14.5Q16.5 18 16.5 16V5Q16.5 3.5 15 3.5H13.2 M7 2H13V6H7Z M7.3 10H12.7 M7.3 14H11"),
+        ("edit-select-all","M2.5 5V2.5H5 M8.5 2.5H11.5 M15 2.5H17.5V5 M17.5 8.5V11.5 M17.5 15V17.5H15 M11.5 17.5H8.5 M5 17.5H2.5V15 M2.5 11.5V8.5 M6.5 6.5H13.5V13.5H6.5Z"),
+        ("folder-saved-search","M6.5 16H4Q2 16 2 14V5Q2 3 4 3H8L10 5H16Q18 5 18 7V9 M15.9 12.6A3.7 3.7 0 1 1 8.5 12.6A3.7 3.7 0 1 1 15.9 12.6 M14.8 15.2L17.8 18.2"),
+        ("media-playback-pause","M5 3.5H7.5V16.5H5Z M12.5 3.5H15V16.5H12.5Z"),
+        ("zoom-original","M2.5 7V3H6.5 M13.5 3H17.5V7 M17.5 13V17H13.5 M6.5 17H2.5V13 M8.1 8.4L10 6.5V13.5 M8.3 13.5H11.7"),
+        ("grip","M8 5H8.25 M12 5H12.25 M8 10H8.25 M12 10H12.25 M8 15H8.25 M12 15H12.25")
+    ]
+}
+
+fn symbol_image(text name, text lines) -> text {
+    // GTK injects a fill into every path in a symbolic SVG. Mask a single
+    // filled square to keep the strokes open at every scale and color.
+    let fill=if name=="play" || name=="media-playback-stop" { "white" } else { "none" };
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 20 20\" width=\"16\" height=\"16\">"+
+        "<defs><mask id=\"shape\"><path style=\"fill:"+fill+" !important\" stroke=\"white\" stroke-width=\"1.7\" "+
+        "stroke-linecap=\"round\" stroke-linejoin=\"round\" d=\""+lines+"\"/></mask></defs>"+
+        "<rect x=\"0\" y=\"0\" width=\"20\" height=\"20\" mask=\"url(#shape)\"/></svg>"
+}
+
+// The window switcher also needs an opaque mark. Use paths for the
+// letters so the shape at small sizes is independent of installed fonts.
+fn studio_mark() -> text {
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\" width=\"128\" height=\"128\">"+
+        "<defs><linearGradient id=\"copper\" x2=\"0\" y2=\"1\"><stop stop-color=\"#ffb088\"/>"+
+        "<stop offset=\"1\" stop-color=\"#fc895f\"/></linearGradient></defs>"+
+        "<rect x=\"2\" y=\"2\" width=\"60\" height=\"60\" rx=\"15\" fill=\"url(#copper)\"/>"+
+        "<path fill=\"#311c15\" fill-rule=\"evenodd\" d=\"M10 47V17H23Q34 17 34 27Q34 33 29 35.5L35.5 47H26.5L21 37H18V47Z "+
+        "M18 23.5V30.5H22.5Q26 30.5 26 27Q26 23.5 22.5 23.5Z M35.5 26H43L46 39L49.3 26H56.5L49.6 47H42Z\"/></svg>"
+}
+
+fn install_symbols(path assets) -> result<unit> {
+    let root=fs.join(assets,"hicolor/scalable/actions");
+    fs.create_dirs(root)?;
+    for (name,lines) in studio_symbols() {
+        let _=fs.create_text(fs.join(root,"rustv-"+name+"-symbolic.svg"),symbol_image(name,lines))?;
+    }
+    let apps=fs.join(assets,"hicolor/scalable/apps");
+    fs.create_dirs(apps)?;
+    let _=fs.create_text(fs.join(apps,"rustv-studio.svg"),studio_mark())?;
+    ok(())
+}

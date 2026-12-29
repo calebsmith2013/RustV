@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep launch output separate from concurrent project commands and from
+// assistant messages. A lengthy compiler log can have the diagnostic at
+// the start and the cause near the end. Bound both at Unicode boundaries.
+use std text;
+
+struct LaunchTrace(text first, text recent, bool skipped, int received);
+struct LaunchReport(text phase, text mode, text target, int run, text message,
+                    bool failed, int elapsed, LaunchTrace trace);
+
+fn no_trace() -> LaunchTrace { LaunchTrace("","",false,0) }
+
+fn trace_output(mut LaunchTrace trace, text chunk) -> LaunchTrace {
+    trace.received+=text.byte_len(chunk);
+    let mut rest=text_replace(chunk,"\0","�");
+    let space=1000-text.char_count(trace.first);
+    if space!=0 {
+        trace.first+=text.take_chars(rest,space);
+        rest=text.drop_chars(rest,space);
+    }
+    if rest=="" { return trace; }
+    let tail=trace.recent+rest;
+    let count=text.char_count(tail);
+    if count>3000 {
+        trace.recent=text.drop_chars(tail,count-3000);
+        trace.skipped=true;
+    } else { trace.recent=tail; }
+    trace
+}
+
+fn trace_excerpt(LaunchTrace trace) -> text {
+    let omitted=if trace.skipped { "\n… output omitted …\n" } else { "" };
+    trace.first+omitted+trace.recent
+}
+
+fn trace_line(LaunchTrace trace, bool failure=false) -> text {
+    let body=text_replace(trace_excerpt(trace),"\r","\n");
+    let mut latest="";
+    for part in text.iter_split(body,"\n") {
+        let line=text.trim(part);
+        if line=="" || line=="… output omitted …" { continue; }
+        latest=line;
+        if failure && (text.starts_with(line,"error") || text.starts_with(line,"fatal") ||
+            text.starts_with(line,"panic") || text_contains(line,"panicked at")) { break; }
+    }
+    brief(latest,240)
+}
+
+fn trace_location(Project project, LaunchTrace trace) -> option<FilePoint> {
+    // A partial file name cut by a size limit must never become a link.
+    let mut body=trace.first+trace.recent;
+    if trace.skipped {
+        body="";
+        if let some(stop)=text.rfind(trace.first,"\n") { body=trace.first[0..stop]; }
+        if let some(start)=text.find(trace.recent,"\n") { text_append(body,trace.recent[start..]); }
+    }
+    for link in source_links(project,body) {
+        if link.point.line!=0 { return some(link.point); }
+    }
+    none()
+}
+
+fn trace_size(LaunchTrace trace) -> text {
+    let bytes=trace.received;
+    if bytes<1024 { return f"{bytes} B"; }
+    if bytes<1048576 { return f"{bytes/1024} KiB"; }
+    f"{bytes/1048576} MiB"
+}
+
+fn launch_description(LaunchReport report) -> text {
+    let job=if report.phase=="building" { "Build" }
+        else if report.phase=="display" { "Private display" }
+        else if report.run!=0 { f"Run #{report.run}" } else { "Launch" };
+    job+"   ·   "+report.mode+"   ·   "+clock_face(report.elapsed)
+}
+
+fn launch_retry(LaunchReport report) -> text {
+    if report.phase=="trial" { return "try-form"; }
+    if report.mode=="Design" { return "form-designer"; }
+    "run"
+}
+
+fn launch_hint(LaunchReport report) -> text {
+    if !report.failed { return "Start another run or change the arguments."; }
+    if report.phase=="prepare" { return "Check the project and compiler path in Output."; }
+    if report.phase=="building" { return "Check the compiler output, edit the source and try again."; }
+    if report.phase=="display" { return "Check that Xvfb and XTEST are available."; }
+    if report.phase=="trial" { return "Check layout.form in Design before trying again."; }
+    if report.mode=="Web" && report.message=="The app exited without a local URL" { return "Print the local URL on its own line, including the port."; }
+    if report.mode=="Desktop" || report.mode=="Design" { return "Check Output for a window or startup error."; }
+    "Review the last output before trying again."
+}
+
+fn preview_wait(text phase, text mode, int elapsed) -> text {
+    if phase=="building" {
+        if elapsed>=12000 { return "Still building. Open Output to follow the compiler."; }
+        return "Building the "+mode+" target for Preview.";
+    }
+    if phase=="display" { return "Starting a private display for this run."; }
+    if mode=="Web" { return "Print a loopback URL such as http://127.0.0.1:8080/ on its own line."; }
+    if elapsed>=12000 { return "If the app has no window, choose Console for the next run."; }
+    "The app is running. Waiting for its first window."
+}

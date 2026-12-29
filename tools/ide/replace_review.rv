@@ -8,7 +8,7 @@ use std text;
 // different file. Checks and group counts always cover the full review.
 const REWRITE_ROWS=20;
 struct ReplaceReview(text next, option<task.Group<result<RewriteBatch>>> worker,
-    RewriteBatch batch, list<int> checked, int file, int index, text page, option<box<FileReview>> origin);
+    RewriteBatch batch, list<int> checked, int file, int index, text page, option<box<FileReview>> origin, bool local);
 
 fn rewrite_hint(text line, bool problem=false) {
     set_value("rewrite-hint",line);
@@ -39,11 +39,9 @@ fn replacement_pattern(SearchQuery query, SearchResult result, text next) {
     }
 }
 
-fn replace_sheet(Studio s, text next, bool restore=false) {
-    let query=s.search.query;
-    let result=s.search.result;
+fn replace_sheet(Studio s, text next, bool restore=false, text local="", bool clipped=false) {
     let compact=s.editor.layout.height<768;
-    let title=if restore { "Restore changes" } else { "Replace in project" };
+    let title=if restore { "Restore changes" } else if local!="" { local } else { "Replace in project" };
     sheet("rewrite-sheet",title,1010,724,"rewrite-close");
     review_panel("rewrite",compact);
     column("rewrite-panel","rewrite-header",5,"request-header");
@@ -54,7 +52,13 @@ fn replace_sheet(Studio s, text next, bool restore=false) {
     widget("rewrite-bar","rewrite-busy","spinner","","",false);
     if restore {
         label("rewrite-header","rewrite-explain","Restore checked sections to their earlier text. Disk files change only when you save.","muted");
-    } else { replacement_pattern(query,result,next); }
+    } else if local!="" {
+        replacement_pattern(s.editor.find.query,SearchResult([],1,0,false),next);
+        if clipped {
+            widget("rewrite-header","rewrite-limit","paragraph",
+                f"Only the first {HIT_LIMIT} matches are included. Narrow the search to review other matches.","small warm-text",false);
+        }
+    } else { replacement_pattern(s.search.query,s.search.result,next); }
     sheet_find("rewrite-sheet","rewrite-bar","rewrite-panel");
     row("rewrite-panel","rewrite-content",14,"request-content",true);
     column("rewrite-content","rewrite-index",6);
@@ -90,7 +94,7 @@ fn replace_sheet(Studio s, text next, bool restore=false) {
     button("rewrite-tools","rewrite-prev","","quiet icon","go-up","Previous change   Alt+Up");
     button("rewrite-tools","rewrite-next","","quiet icon","go-down","Next change   Alt+Down");
     widget("rewrite-page","rewrite-source","label","","caption",false);
-    widget("rewrite-page","rewrite-body","output","","terminal",true);
+    code_output("rewrite-page","rewrite-body","terminal");
     widget("rewrite-panel","rewrite-hint","label","","caption request-disclosure",false);
     row("rewrite-panel","rewrite-actions",7,"request-actions");
     let hint=if restore { "Attach all checked restore diffs to an assistant draft" }
@@ -104,7 +108,8 @@ fn replace_sheet(Studio s, text next, bool restore=false) {
         ("<Control>1","rewrite-diff"),("<Control>2","rewrite-before"),("<Control>3","rewrite-after"),
         ("<Control>Page_Up","rewrite-prior"),("<Control>Page_Down","rewrite-more"),
         ("<Control>space","rewrite-toggle"),("<Control>Return","rewrite-apply")]);
-    rewrite_hint(if restore { "Comparing the recorded versions…" } else { "Checking matches against open tabs and project files…" });
+    rewrite_hint(if restore { "Comparing the recorded versions…" } else if local!="" { "Preparing changes in "+s.editor.file+"…" }
+        else { "Checking matches against open tabs and project files…" });
     for name in ["rewrite-content","rewrite-apply","rewrite-attach","sheet-search"] { enable(name,false); }
     show("rewrite-busy",true);
     focus("rewrite-close");
@@ -124,7 +129,38 @@ fn open_replacements(mut Studio s) -> result<Studio> {
     let work=RewriteInput(input,s.search.result,replacement,s.editor.docs);
     task.submit(group,work,|data| prepare_replacements(data));
     replace_sheet(s,replacement);
-    s.replacing=some(box(ReplaceReview(replacement,some(group),RewriteBatch([],0,0),[],0,0,"diff",none())));
+    s.replacing=some(box(ReplaceReview(replacement,some(group),RewriteBatch([],0,0),[],0,0,"diff",none(),false)));
+    ok(s)
+}
+
+// Take the GTK matches and the unsaved buffer snapshot in the same
+// turn. A separate project search can keep running behind this sheet.
+fn open_tab_replacements(mut Studio s) -> result<Studio> {
+    let w=s.editor;
+    if reviewing(s) || !w.find.active || !w.find.replace || !shows_code(w) || is_some(w.find.jump) { return ok(s); }
+    if w.find.query.term=="" { focus("find"); return ok(s); }
+    if value("find")!=w.find.query.term { return err("Finish the current search before reviewing replacements."); }
+    let some(index)=document_index(w,w.file) else { return err("Open a tab to review replacements."); };
+    let id="doc:"+w.file;
+    let limited=is_some(w.find.region);
+    if let some(slot)=w.find.region {
+        if unbox(slot).id!=id || search_region(id,"read").0==0 {
+            s.editor=close_finder(w,false);
+            status("Select the text to search again.",true);
+            return ok(s);
+        }
+    }
+    let spans=editor_spans(id,limited);
+    if list_len(spans)==0 { return err("No matches to review."); }
+    let next=value("replacement");
+    let group: task.Group<result<RewriteBatch>> = task.group();
+    let snapshot=TabRewrite(w.docs[index],value(id),spans,next);
+    task.submit(group,snapshot,|data| prepare_tab_replacements(data));
+    let title=if limited { "Replace in selection" } else { "Replace in tab" };
+    replace_sheet(s,next,false,title,list_len(spans)>HIT_LIMIT);
+    s.editor.find.history=find_history(w.find.history,w.find.query.term);
+    s.editor.find.prior=0;
+    s.replacing=some(box(ReplaceReview(next,some(group),RewriteBatch([],0,0),[],0,0,"diff",none(),true)));
     ok(s)
 }
 
@@ -134,7 +170,8 @@ fn close_replacements(mut Studio s) -> Studio {
     if let some(worker)=v.worker { task.cancel_group(worker); }
     remove_widget("rewrite-sheet");
     s.replacing=none();
-    if is_none(v.origin) { focus("search-replacement"); }
+    if v.local { focus("replacement"); }
+    else if is_none(v.origin) { focus("search-replacement"); }
     s
 }
 
@@ -337,7 +374,7 @@ fn replace_events(mut Studio s) -> Studio {
     if v.batch.count==0 {
         rewrite_hint(problem,true);
         code_preview("rewrite-body","",problem,false);
-        if is_none(v.origin) { s.search=queue_search(s.search,5); }
+        if is_none(v.origin) && !v.local { s.search=queue_search(s.search,5); }
     } else {
         if let some(slot)=v.origin {
             let origin=unbox(slot);
@@ -477,7 +514,8 @@ fn finish_replacement(mut Studio s, ReplaceReview v, bool attach) -> result<Stud
     if restore && attach { return attach_restore(s,v); }
     if attach {
         if picked_matches(active,v.checked)==0 { return err("Choose changes to attach."); }
-        let _=rewrite_patch(active,v.next,v.checked,v.index)?;
+        if v.local { unchanged_tabs(s.editor,replacement_plan(v.batch,v.next,v.checked,v.index)?)?; }
+        else { let _=rewrite_patch(active,v.next,v.checked,v.index)?; }
         let name=active.file.name;
         let diff=replacement_diff(active,v.next,v.checked,v.index);
         if diff.clipped { return err("Select fewer changes to attach the diff."); }
@@ -495,8 +533,11 @@ fn finish_replacement(mut Studio s, ReplaceReview v, bool attach) -> result<Stud
     unchanged_tabs(s.editor,tabs)?;
     let name=if picked_matches(active,v.checked)>0 { active.file.name } else { tabs[0].file.name };
     s=close_replacements(close_refactor(s));
+    if v.local && is_some(s.editor.find.region) { s.editor=close_finder(s.editor,false); }
     s=mount_patches(s,tabs,name);
-    s=remember_project_edit(s,if restore { "restore" } else { "project replacement" },tabs);
+    // This editor action has its own Ctrl+Z record. Keep any pending
+    // multi-file Undo, which rechecks the contents before applying.
+    if !v.local { s=remember_project_edit(s,if restore { "restore" } else { "project replacement" },tabs); }
     let total=list_len(v.checked);
     let count=list_len(tabs);
     let action=if restore {
