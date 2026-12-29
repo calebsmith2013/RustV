@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_typed_invocations() -> result<unit> {
+    trials(|n| {
+        let item = "T"+int_text(n);
+        let TypedInput::Cast(ty) = typed_input("rv_bit_cast",[item],true)? else { return err("cast"); };
+        test.equal(ty,item);
+        let err(cast) = typed_input("rv_bit_cast",[item,item],true) else { return err("cast arity"); };
+        test.equal(cast,"bit_cast expects 1 type argument, got 2");
+        let TypedInput::Path(suffix) = typed_input("rv_bit_cast",[item,"(u8,u8)"],false)?
+            else { return err("hidden cast"); };
+        test.equal(suffix,"::<"+item+",(u8,u8)>");
+        for name in ["some","none","ok","err"] {
+            let optional = name=="some" || name=="none";
+            let TypedInput::Value(form,code) = typed_input("rv_"+name,[item],false)?
+                else { return err("generic constructor"); };
+            test.equal(form.optional,optional);
+            test.equal(form.default_error,!optional);
+            test.equal(code,if optional { item } else { item+",String" });
+            let pair = typed_input("rv_"+name,[item,"E"],false);
+            if optional {
+                test.expect(is_err(pair),"option arity");
+            } else {
+                let TypedInput::Value(other,spelling) = pair? else { return err("typed result"); };
+                test.equal(other.default_error,false);
+                test.equal(spelling,item+",E");
+            }
+            test.expect(is_err(typed_input("rv_"+name,[],false)),"missing type");
+            test.expect(is_err(typed_input("rv_"+name,[item,item,item],false)),"excess type");
+        }
+        let local = "rv_"+item;
+        test.equal(typed_arguments(local,n,|| none())?,some(item));
+        let sdk = "module::rv_decode";
+        test.equal(typed_arguments(sdk,1,|| some(("json","decode",1)))?,none::<text>());
+        let err(arity) = typed_arguments(sdk,2,|| some(("json","decode",1))) else { return err("sdk arity"); };
+        test.equal(arity,"JSON decoding expects 1 type argument, got 2");
+        test.expect(is_err(typed_arguments(sdk,n,|| none())),"inferred type order");
+        let TypedTarget::Associated(owner) = typed_target(local,".",|name| name==item,|| false)?
+            else { return err("associated"); };
+        test.equal(owner,item);
+        let TypedTarget::Variant = typed_target(local,":",|_| false,|| false)? else { return err("variant"); };
+        let TypedTarget::Invoke = typed_target(sdk,"(",|_| true,|| false)? else { return err("call"); };
+        let TypedTarget::Stored = typed_target(local,".",|_| false,|| true)? else { return err("stored"); };
+        let TypedTarget::Stored = typed_target(sdk,".",|_| true,|| false)? else { return err("sdk"); };
+        let TypedTarget::Stored = typed_target(local,";",|_| true,|| true)? else { return err("function"); };
+        let err(issue) = typed_target(local,"",|_| true,|| false) else { return err("uncalled type"); };
+        test.equal(issue,"expected a call or constructor after type arguments");
+        ok(())
+    })
+}

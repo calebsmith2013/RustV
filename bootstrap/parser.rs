@@ -27,6 +27,7 @@ mod syntax;
 #[cfg(rv_scanner)]
 use super::scanner as syntax;
 
+#[cfg(not(rv_scanner))]
 fn check_arity(module: &str, name: &str, expected: usize, actual: usize) -> Result<()> {
     // Most explicit calls match their declarations. Only copy the names
     // when resolving an alternative arity or explaining a mismatch.
@@ -2772,6 +2773,17 @@ impl Parser {
         Ok((types, slots))
     }
 
+    #[cfg(rv_scanner)]
+    fn check_function_types(&mut self, pos: usize, target: &str, n: usize) -> Result<()> {
+        let local = syntax::rv_typed_arguments(target.to_owned(), n as u64, || {
+            let (owner, name, count) = super::semantic_types::explicit_parameters(target)?;
+            Some((owner.to_owned(), name.to_owned(), count as u64))
+        })?;
+        if let Some(name) = local { self.declarations.type_arguments(pos, &name, n); }
+        Ok(())
+    }
+
+    #[cfg(not(rv_scanner))]
     fn check_function_types(&mut self, pos: usize, target: &str, n: usize) -> Result<()> {
         match target {
             _ if target.starts_with("rv_") => self.declarations.type_arguments(pos, &target[3..], n),
@@ -2800,6 +2812,73 @@ impl Parser {
 
     // Keep the declaration key independent of the rendered path. Callback
     // slots, record fields and arity checks still use the unadorned name.
+    #[cfg(rv_scanner)]
+    fn explicit_call(&mut self, token: String, scope: &Scope) -> Result<String> {
+        use syntax::{rv_TypedInput as Input, rv_TypedTarget as Target};
+        let pos = self.words.pos - 1;
+        let target = self.qualified(token)?;
+        self.path_separator()?;
+        self.expect("<")?;
+        let (types, mut slots) = self.call_instantiation(&target)?;
+        let count = types.len();
+        let input = syntax::rv_typed_input(
+            target.clone(), syntax::RvList::new(types), self.intrinsic_cast(&target),
+        )?;
+        let suffix = match input {
+            Input::v_Cast(ty) => {
+                self.expect("(")?;
+                let start = self.words.pos;
+                let value = self.expression(scope, 0)?;
+                let source = self.expression_type(scope, start);
+                self.end_arguments()?;
+                let output = slots[0];
+                let code = super::integers::bit_cast_expression(&ty, value)?;
+                let graph = &mut self.declarations.typing.graph;
+                graph.bit_cast(start, source, output);
+                graph.remember(pos, self.words.pos, output);
+                return Ok(code);
+            }
+            Input::v_Value(form, spelling) => {
+                if form.p_default_error {
+                    slots.push(self.declarations.typing.graph.atom("text"));
+                }
+                self.expect("(")?;
+                let expected = form.p_input.map(|slot| slots.get(slot as usize).copied().unwrap_or_default());
+                let kind = if form.p_optional { "option" } else { "result" };
+                let output = self.declarations.typing.graph.term(kind, slots);
+                self.declarations.typing.graph.incomplete_value(pos, output);
+                let value = if let Some(expected) = expected {
+                    let start = self.words.pos;
+                    let value = self.expression(scope, 0)?;
+                    self.expect_expression(scope, start, expected);
+                    self.end_arguments()?;
+                    value
+                } else {
+                    self.expect(")")?;
+                    String::new()
+                };
+                self.declarations.typing.graph.remember(pos, self.words.pos, output);
+                return Ok(syntax::rv_value_expression(form, spelling, value));
+            }
+            Input::v_Path(suffix) => suffix,
+        };
+        self.check_function_types(pos, &target, count)?;
+        let next = self.words.as_slice().first().cloned().unwrap_or_default();
+        match syntax::rv_typed_target(
+            target.clone(), next, |name| self.declarations.methods.declared(&name),
+            || self.declarations.is_function(&target) || operations::prelude_value(&target),
+        )? {
+            Target::v_Associated(owner) => {
+                let ty = self.declarations.typing.graph.record(&owner, &slots);
+                self.associated_call(scope, pos, &owner, format!("{target}{suffix}"), ty)
+            }
+            Target::v_Variant => self.construct_named_type(target, scope, pos, &suffix, &slots),
+            Target::v_Stored => self.stored_reference(pos, target, &suffix, &slots),
+            Target::v_Invoke => self.resolved_call(pos, target, &suffix, &slots, scope, None),
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     fn explicit_call(&mut self, token: String, scope: &Scope) -> Result<String> {
         let pos = self.words.pos - 1;
         let target = self.qualified(token)?;

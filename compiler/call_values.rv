@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // The parser has resolved names, including local functions and records
 // that shadow built-ins, before requesting a sorting callback.
 fn sort_callback(text target) -> (int,bool) {
@@ -70,4 +72,54 @@ fn record_expression(text target, text types, list<text> fields, list<text> valu
 fn retry_expression(text routine, bool named, text arguments) -> text {
     let call = if named { routine } else { "rustv_modules::__rustv_attempts!" };
     text_join(["Box::pin(",call,"(",arguments,")).await"],"")
+}
+
+// Check intrinsic casts and constructor arity before looking at the
+// payload. Only result constructors can take a second type argument.
+enum TypedInput { Cast(text), Value(ValueConstructor,text), Path(text) }
+
+fn typed_input(text target, list<text> types, bool cast) -> result<TypedInput> {
+    let count = list_len(types);
+    if cast {
+        let issue = type_argument_issue("","bit_cast",1,count);
+        if issue!="" { return err(issue); }
+        return ok(TypedInput::Cast(types[0]));
+    }
+    let some(form) = value_constructor(target,count) else {
+        return ok(TypedInput::Path("::<"+text_join(types,",")+">"));
+    };
+    let name = option_unwrap_or(utf8.strip_prefix(target,"rv_"),target);
+    let issue = type_argument_issue("",name,1,count);
+    if issue!="" { return err(issue); }
+    let mut code = text_join(types,",");
+    if form.default_error { code+=",String"; }
+    ok(TypedInput::Value(form,code))
+}
+
+// Local declarations may appear later in this file or in another file.
+// A qualified SDK call instead needs an ordered parameter list now.
+fn typed_arguments(text target, int count, fn() -> option<(text,text,int)> parameters)
+    -> result<option<text>> {
+    if let some(name) = utf8.strip_prefix(target,"rv_") { return ok(some(name)); }
+    let some((owner,name,expected)) = parameters() else {
+        return err("explicit types require a generic declaration, an option or result constructor, or a JSON decoder");
+    };
+    let issue = type_argument_issue(owner,name,expected,count);
+    if issue!="" { return err(issue); }
+    ok(none())
+}
+
+// A dot denotes an associated call only when its local owner declares
+// methods. An uncalled generic must be usable as a function value.
+enum TypedTarget { Associated(text), Variant, Stored, Invoke }
+
+fn typed_target(text target, text next, fn(text) -> bool methods, fn() -> bool callable)
+    -> result<TypedTarget> {
+    if next==":" { return ok(TypedTarget::Variant); }
+    if next=="(" { return ok(TypedTarget::Invoke); }
+    if let some(owner) = utf8.strip_prefix(target,"rv_") {
+        if next=="." && methods(owner) { return ok(TypedTarget::Associated(owner)); }
+        if !callable() { return err("expected a call or constructor after type arguments"); }
+    }
+    ok(TypedTarget::Stored)
 }
