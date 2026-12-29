@@ -9,13 +9,43 @@ fn iteration_mode(bool range, bool pair, fn() -> bool imported, fn() -> bool ite
     ok(imported() || iterator())
 }
 
-// Collect a guarded expression inside the loop so control flow and
-// propagation reach the same destinations as an ordinary statement.
-fn iteration_block(text prefix, option<text> guard, option<LiteralFamily> sink) -> (text,text) {
+// Parse the optional filter and pair separator here. The host keeps the
+// pattern tree opaque until the source type supplies its binding types.
+fn iteration_bindings<P>(list<text> words, int at,
+                         mut fn(int,bool,bool) -> result<(int,P),(int,text)> read)
+        -> result<(P,option<P>,int),(int,text)> {
+    let size = list_len(words);
+    if at>=size { return err((size,"unexpected end of file")); }
+    if words[at]!="for" { return err((at+1,required_token(words[at],"for"))); }
+    let filter = at+1<size && words[at+1]=="let";
+    let start = if filter { at+2 } else { at+1 };
+    let (after,first) = read(start,filter,false)?;
+    if after<=start || after>size { return err((start,"invalid loop pattern boundary")); }
+    let source = |next| {
+        if next==size { return err((size,"unexpected end of file")); }
+        if words[next]!="in" { return err((next+1,required_token(words[next],"in"))); }
+        ok(next+1)
+    };
+    if after<size && words[after]=="," {
+        let (end,item) = read(after+1,filter,true)?;
+        if end<=after+1 || end>size { return err((after+1,"invalid loop pattern boundary")); }
+        let next = source(end)?;
+        return ok((first,some(item),next));
+    }
+    let next = source(after)?;
+    ok((first,none(),next))
+}
+
+// Return the outer opening, the setup inside the actual body and the
+// closing code. Bind a pattern before its guard, even when the body
+// collects an element. An ordinary loop needs no extra block.
+fn iteration_block(text prefix, option<text> guard, option<LiteralFamily> sink, text close)
+        -> (text,text,text) {
+    if is_none(guard) && is_none(sink) { return ("",prefix,close); }
     let mut start = "{\n" + prefix;
     if let some(condition) = guard { text_append(start,"if " + condition + " "); }
-    let some(kind) = sink else { return (start,"}\n"); };
-    (start + "{ let __item = ","; " + comprehension_sink(kind) + " }\n}\n")
+    let some(kind) = sink else { return (start,"","}\n"+close); };
+    (start + "{ let __item = ","","; " + comprehension_sink(kind) + " }\n}\n"+close)
 }
 
 // The ordinary sequence literal and comprehension build different

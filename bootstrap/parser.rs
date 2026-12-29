@@ -3536,22 +3536,44 @@ impl Parser {
 
     fn for_loop(&mut self, scope: &Scope, code: &mut String,
                 collect: Option<(Collection, super::inference::Id)>) -> Result<()> {
-        self.expect("for")?;
-        let filter = self.at("let");
-        if filter {
-            self.discard()?;
-        }
         let mut prefix = String::new();
         let mut inner = scope.clone();
-        self.enter_loop(&mut inner, LoopKind::Iteration);
-        let first = self.loop_pattern(&mut inner, filter, "loop_first", &mut prefix)?;
-        let second = if self.at(",") {
-            self.discard()?;
-            Some(self.loop_pattern(&mut inner, filter, "loop_second", &mut prefix)?)
-        } else {
-            None
+        #[cfg(rv_scanner)]
+        let (first, second) = {
+            let words = syntax::shared_tokens(self.words.all.clone());
+            let bindings = syntax::rv_iteration_bindings(words, self.words.pos as u64, |at, filter, second| {
+                self.words.pos = at as usize;
+                if !second { self.enter_loop(&mut inner, LoopKind::Iteration); }
+                let slot = if second { "loop_second" } else { "loop_first" };
+                self.loop_pattern(&mut inner, filter, slot, &mut prefix)
+                    .map(|item| (self.words.pos as u64, item))
+                    .map_err(|error| (self.words.pos as u64, error))
+            });
+            let (first, second, next) = bindings.map_err(|(at, error)| {
+                self.words.pos = at as usize;
+                error
+            })?;
+            self.words.pos = next as usize;
+            (first, second)
         };
-        self.expect("in")?;
+        #[cfg(not(rv_scanner))]
+        let (first, second) = {
+            self.expect("for")?;
+            let filter = self.at("let");
+            if filter {
+                self.discard()?;
+            }
+            self.enter_loop(&mut inner, LoopKind::Iteration);
+            let first = self.loop_pattern(&mut inner, filter, "loop_first", &mut prefix)?;
+            let second = if self.at(",") {
+                self.discard()?;
+                Some(self.loop_pattern(&mut inner, filter, "loop_second", &mut prefix)?)
+            } else {
+                None
+            };
+            self.expect("in")?;
+            (first, second)
+        };
         let start = self.words.pos;
         let mut direct = false;
         let mut collection = self.expression_in(scope, 0, ExpressionSite::LoopSource(&mut direct))?;
@@ -3589,16 +3611,8 @@ impl Parser {
         // Statements and comprehensions share bindings, lazy iteration and
         // guards. Use a block instead of a callback so ?, return, break and
         // continue keep their ordinary meaning inside the collected value.
-        let guarded = self.at("if");
         self.flow.push(FlowOp::v_Iterate);
-        if !guarded && collect.is_none() {
-            let unit = self.declarations.typing.graph.atom("unit");
-            self.block_with_prefix(inner, code, &prefix, unit)?;
-            self.flow.close();
-            code.push_str(&close);
-            return Ok(());
-        }
-        let guard = if guarded {
+        let guard = if self.at("if") {
             self.discard()?;
             let (guard, success) = self.condition(&inner)?;
             if let Some(scope) = success { inner = scope; }
@@ -3606,15 +3620,11 @@ impl Parser {
         } else {
             None
         };
-        let (open, end) = syntax::rv_iteration_block(prefix, guard, collect.map(|(kind, _)| kind));
+        let (open, setup, end) = syntax::rv_iteration_block(prefix, guard, collect.map(|(kind, _)| kind), close);
         code.push_str(&open);
-        if let Some((_, element)) = collect {
-            self.block_with_prefix(inner, code, "", element)?;
-        } else {
-            self.block(inner, code)?;
-        }
+        let tail = collect.map(|(_, element)| element).unwrap_or_else(|| self.declarations.typing.graph.atom("unit"));
+        self.block_with_prefix(inner, code, &setup, tail)?;
         code.push_str(&end);
-        code.push_str(&close);
         self.flow.close();
         Ok(())
     }

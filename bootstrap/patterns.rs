@@ -494,6 +494,7 @@ fn with_names(scope: &Scope, names: &BTreeSet<String>) -> Scope {
 
 // The collection is parsed after the pattern. Keep the pattern until
 // we know the element type, before checking any guard or body.
+#[cfg_attr(rv_scanner, derive(Clone))]
 pub(super) struct LoopBinding {
     position: usize,
     end: usize,

@@ -15,7 +15,9 @@ fn test_compiler_iteration_blocks() -> result<unit> {
         let prefix = "bind" + int_text(n) + ";\n";
         let head = "{\n" + prefix;
         let guarded = head + "if " + guard + " ";
-        test.equal(iteration_block(prefix,some(guard),none()),(guarded,"}\n"));
+        let close = "}\n"+int_text(n);
+        test.equal(iteration_block(prefix,none(),none(),close),("",prefix,close));
+        test.equal(iteration_block(prefix,some(guard),none(),close),(guarded,"","}\n"+close));
         for kind in [LiteralFamily::List,LiteralFamily::Set,LiteralFamily::Map] {
             let (label,init,insert) = match kind {
                 LiteralFamily::List { ("list"," = Vec::new();\n","__items.push(__item);") }
@@ -26,12 +28,68 @@ fn test_compiler_iteration_blocks() -> result<unit> {
             test.equal(collection_name(kind),label);
             test.equal(comprehension_start(kind,ty),"{ let mut __items"+init);
             let tail = "; " + insert + " }\n}\n";
-            test.equal(iteration_block(prefix,none(),some(kind)),(head+"{ let __item = ",tail));
-            test.equal(iteration_block(prefix,some(guard),some(kind)),(guarded+"{ let __item = ",tail));
+            test.equal(iteration_block(prefix,none(),some(kind),close),(head+"{ let __item = ","",tail+close));
+            test.equal(iteration_block(prefix,some(guard),some(kind),close),(guarded+"{ let __item = ","",tail+close));
             let list_kind = label=="list";
             test.equal(comprehension_end(kind,true),ok(if list_kind { "RvList::from_vec(__items) }" } else { "__items }" }));
             let hint = if list_kind { ". Use .. to combine lists" } else { "" };
             test.equal(comprehension_end(kind,false),err("expected ] after a "+label+" comprehension"+hint));
+        }
+        ok(())
+    })
+}
+
+// The pattern parser owns nested commas. Inspect only the token at its
+// returned position, and retain the failure offset of either pattern.
+fn test_compiler_iteration_bindings() -> result<unit> {
+    trials(|n| {
+        let at = n%7;
+        let before = ["x";at];
+        let limit = 18446744073709551615;
+        for filtered in [false,true] {
+            let start = at+(if filtered { 2 } else { 1 });
+            let head = if filtered { [..before,"for","let"] } else { [..before,"for"] };
+            let items = [..head,"(","a",",","b",")"];
+            for pair in [true,false] {
+                let words = if pair { [..items,",","i","in","source"] } else { [..items,"in","source"] };
+                let mut order = list<(int,bool,bool)>();
+                let bindings = iteration_bindings(words,at,|pos,filter,second| {
+                    push(order,(pos,filter,second));
+                    if second { ok((pos+1,"index")) } else { ok((pos+5,"tuple")) }
+                });
+                let first = (start,filtered,false);
+                if pair {
+                    test.equal(order,[first,(start+6,filtered,true)]);
+                    test.equal(bindings,ok(("tuple",some("index"),start+8)));
+                } else {
+                    test.equal(order,[first]);
+                    test.equal(bindings,ok(("tuple",none::<text>(),start+6)));
+                }
+            }
+        }
+        let words = [..before,"for","x",",","y","in"];
+        let read = |pos,filter,second| ok((pos+1,n));
+        test.equal(iteration_bindings(words,at,read),ok((n,some(n),at+5)));
+        test.equal(iteration_bindings(words,limit,read),err((at+5,"unexpected end of file")));
+        test.equal(iteration_bindings(words,at+1,read),err((at+2,"expected for, got x")));
+        test.equal(iteration_bindings([..before,"for","x",",","y"],at,read),
+                   err((at+4,"unexpected end of file")));
+        test.equal(iteration_bindings([..before,"for","x",",","y","if"],at,read),
+                   err((at+5,"expected in, got if")));
+        test.equal(iteration_bindings([..before,"for","v"],at,read),err((at+2,"unexpected end of file")));
+        test.equal(iteration_bindings([..before,"for","v","@}"],at,read),
+                   err((at+3,"expected in before the end of the interpolation field")));
+        for fail in [true,false] {
+            let bad = iteration_bindings(words,at,|pos,filter,second| {
+                if second==fail { err((n,"pattern")) } else { ok((pos+1,n)) }
+            });
+            test.equal(bad,err((n,"pattern")));
+            for target in [0,limit] {
+                let wrong = iteration_bindings(words,at,|pos,filter,second| {
+                    ok((if second==fail { target } else { pos+1 },n))
+                });
+                test.equal(wrong,err((at+(if fail { 3 } else { 1 }),"invalid loop pattern boundary")));
+            }
         }
         ok(())
     })

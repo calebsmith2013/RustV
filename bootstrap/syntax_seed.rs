@@ -1345,13 +1345,15 @@ pub(super) fn rv_iteration_mode(
 }
 
 pub(super) fn rv_iteration_block(
-    prefix: String, guard: Option<String>, sink: Option<rv_LiteralFamily>,
-) -> (String, String) {
+    prefix: String, guard: Option<String>, sink: Option<rv_LiteralFamily>, close: String,
+) -> (String, String, String) {
+    if guard.is_none() && sink.is_none() { return (String::new(), prefix, close); }
     let mut start = format!("{{\n{prefix}");
     if let Some(condition) = guard { start.push_str(&format!("if {condition} ")); }
     match sink {
-        None => (start, "}\n".into()),
-        Some(kind) => (start + "{ let __item = ", format!("; {} }}\n}}\n", rv_comprehension_sink(kind))),
+        None => (start, String::new(), "}\n".to_owned() + &close),
+        Some(kind) => (start + "{ let __item = ", String::new(),
+                       format!("; {} }}\n}}\n{close}", rv_comprehension_sink(kind))),
     }
 }
 
