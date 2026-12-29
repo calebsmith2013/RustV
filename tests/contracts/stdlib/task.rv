@@ -354,6 +354,19 @@ fn test_immediate_callbacks() -> result<unit> {
         let skipped = task.run_until(n, stopped, callback);
         test.equal(skipped, none());
         test.expect(!task.marked(marks, "ran"), "cancelled before starting callback");
+
+        // A ready timeout can win a tie. A stopped middle operation must
+        // still skip the inner callback, even with both timers due.
+        let token = if n%2==0 { root } else { stopped };
+        let nested = task.timeout(n, 0, |value| {
+            task.run_until(value, token, |item| task.timeout(item, 0, callback))
+        });
+        if n%2==0 {
+            test.equal(nested, some(some(some(n))));
+        } else {
+            test.equal(nested, some(none()));
+        }
+        test.equal(task.take_mark(marks, "ran"), n%2==0);
         ok(())
     })
 }

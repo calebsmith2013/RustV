@@ -299,7 +299,10 @@ pub async fn rv_timeout<T, U>(
     u64 milliseconds,
     impl AsyncFnOnce(T) -> U function,
 ) -> Option<U> {
-    await_rust(timed(milliseconds, function(value)))
+    // Own the callback state once. Nested deadline and cancellation
+    // adapters only need to poll a pinned reference to it.
+    let job = std::pin::pin!(function(value));
+    await_rust(timed(milliseconds, job))
 }
 
 // Give cancellation priority over starting the callback.
@@ -308,7 +311,9 @@ pub async fn rv_run_until<T, U>(
     Cancellation token,
     impl AsyncFnOnce(T) -> U function,
 ) -> Option<U> {
-    await_rust(until(&token, async { await_rust(function(value)) }))
+    // Keep invocation lazy so a cancelled token skips even construction.
+    let job = async { await_rust(function(value)) };
+    await_rust(until(&token, std::pin::pin!(job)))
 }
 
 // Keep mutable callbacks in the caller's future. The same RustV policy
@@ -380,6 +385,7 @@ pub async fn cancellable<T>(
     Cancellation token,
     impl Future<Output = Result<T, String>> job,
 ) -> Result<Option<T>, String> {
+    let job = std::pin::pin!(job);
     await_rust(until(&token, job)).transpose()
 }
 

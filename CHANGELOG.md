@@ -542,6 +542,7 @@
 
 ### Fixed
 
+- Fixed a worker stack overflow when a native [HTTP](docs/api/http.md) handler made an outbound request. Response reads reuse a heap buffer and nested [task](docs/api/task.md) waits borrow the pending operation.
 - Test Lab now matches all 12 optional service-client calls to their full SDK packages. Checking a portable target reports unsupported client imports before linking.
 - Git revision lookup rejects empty components such as `topic//child` even when the corrected branch exists. A malformed describe label can no longer select a valid object by suffix.
 - The embedded `rustv api diff` tool builds again in installed SDKs. API comparisons and project upgrades use the compiler’s bound rules without loading its spelling diagnostics.

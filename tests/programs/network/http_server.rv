@@ -1,6 +1,16 @@
 use std http;
 
-fn route(http.Request req) -> result<http.Reply> {
+// Exercise the entire client response path inside a server worker. Its
+// target is the same local listener, never a request-supplied address.
+fn route(http.Request req, text echo) -> result<http.Reply> {
+    if req.path == "/relay" {
+        let client = http.client(1, 5000)?;
+        let post = http.request("POST", echo)?;
+        let named = http.set_header(post, "X-Name", "relay")?;
+        let reply = http.send(client, http.form_body(named, [("n", "a b")]), 8)?;
+        if reply.status != 201 { return err("echo failed"); }
+        return http.plain(200, reply.body);
+    }
     if req.path == "/headers" {
         let item = http.with_header(http.plain(200,"ok")?,"X-Test","first")?;
         let next = http.with_header(item,"x-TEST","second")?;
@@ -29,5 +39,6 @@ fn main() -> result<unit> {
     if let ok(value) = http.with_header(response, "Example", "a\nb") { return err("header"); }
     let server = http.listen("127.0.0.1:0", 8)?;
     print(server.address);
-    return http.serve(server, 26, route);
+    let echo = "http://" + server.address + "/echo";
+    return http.serve(server, 28, |req| route(req, echo));
 }

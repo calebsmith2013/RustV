@@ -90,6 +90,7 @@ async fn deadline<T>(
     int ms,
     impl Future<Output = result<T, text>> future,
 ) -> result<T, text> {
+    let future = std::pin::pin!(future);
     timeout(Duration::from_millis(ms), future)
         .await
         .map_err(|_| "network operation timed out".to_string())?
@@ -149,6 +150,7 @@ async fn interruptible<R, E>(
     impl Future<Output = result<R, E>> operation,
     impl Fn() -> E closed,
 ) -> result<option<R>, E> {
+    let operation = std::pin::pin!(operation);
     crate::task_channels::until(stop, timeout(Duration::from_millis(ms), operation))
         .await
         .ok_or_else(closed)?

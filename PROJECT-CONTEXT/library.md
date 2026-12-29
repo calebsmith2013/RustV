@@ -1924,6 +1924,11 @@ The companion uses `unicode.normalize(value,"NFC")` for the adapter hook.
 
 Both native clients compile `core/http/http_client.rv`. Keep this source separate from the full server in `core/http/http.rv`. Send `json.encode_record` output so field order and single-precision numbers survive. `http.read_json` decodes only the unread text. Run `python3 tests/stages/http_client.py` to exercise the wire format and a partially consumed stream.
 
+In `stdlib/modules/http/http_connection.rv`, move one 16 KiB heap buffer
+from the header exchange to the body reader. Copy only the received bytes
+into the decoder checkpoint. Return only the socket to the idle pool.
+An inline buffer enlarges every future that owns the pending read.
+
 `stdlib/modules/http/http_client.rv` manages stream cursors. `core/http/http_request.rv` chooses the most recently returned matching socket after removing the 90-second expired prefix. The shared pool keeps 32 sockets. A client keeps at most the smaller of its permit limit and 256. `stdlib/modules/http/http_connection.rv` compares scheme, hostname and port under one lock, then probes the socket outside it. Only a pending read allows reuse. EOF, an error or any unread byte disqualifies that connection. If the idle peer closes during the next exchange, `core/http/http_cursor.rv` allows one new connection for a bodyless `GET` or `HEAD` only before the first response byte. The decoder owns every partial status line until the headers are complete. `_response_chunk` drains pending wire bytes before another read. The native adapter keeps each completed decoder transition with its unread suffix across cancellation, including a split chunk header. The returned byte budget is present while framing remains active. `some(0)` still permits trailers. `none()` releases the slot with the final data, even if the reader never calls again. Check with `python3 tests/stages/http_client.py`. Each response holds an active permit until the body ends, fails, closes or drops. Release the permit as soon as the RustV receiver reports a complete message. The caller’s byte limit can reach zero before an unknown-length body ends. Check HTTP/1.1 reuse by counting requests per connection at the peer because a pool can choose any idle connection. Keep bytes in the shared cursor until the read completes so a cancelled reader cannot silently consume part of a body. Wake the reader before locking the cursor in `http.close`. Run `python3 tests/stages/http_client.py` for HTTP/1.1 reuse, bounded reads, delayed bodies, JSON and the three reference examples against loopback.
 
 `python3 tests/library/net.py` checks each example in `docs/api/net.md` by heading. With OpenSSL installed, two trusted loopback clients check the TLS server on either side of its identity reload. Keep this separate from the untrusted WebSocket fixture. `check_tls_client` builds the client certificate example and checks the argument hint and three 65,536-byte file limits. With OpenSSL it also configures a one-day test identity for `sql.example.org` without connecting to the host.
@@ -2088,6 +2093,12 @@ for the shared queue, snapshot changes, BSD vnode hints and Linux moves.
 and file filters against the active backend on every host.
 
 ## Tasks
+
+Pin callback and transport futures before passing them to nested waits.
+A pinned borrow keeps one copy of the state without allocating per wait.
+In `task_jobs.rv`, cancellation must still precede callback construction.
+In `task_pool.rv`, drop the body before joining children that may need its
+resources.
 
 A stored `task.wait_cancelled_timeout` needs a sendable future even for the
 zero-time poll. The native wait owns its cancellation handle and the probe

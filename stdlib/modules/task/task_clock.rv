@@ -50,7 +50,9 @@ pub(super) async fn race<T>(
 // A request may spend part of its deadline waiting for a connection.
 // Each later read must use the same absolute clock value.
 pub async fn timeout_at<T>(Instant at, impl Future<Output = T> job) -> Result<T, ()> {
-    await_rust(race(job, sleep_until(at), false)).ok_or(())
+    let job = std::pin::pin!(job);
+    let timer = std::pin::pin!(sleep_until(at));
+    await_rust(race(job, timer, false)).ok_or(())
 }
 
 // Measure the interval from construction, including time spent waiting
@@ -59,7 +61,7 @@ pub fn timeout<T>(Duration limit, impl Future<Output = T> job) -> impl Future<Ou
     let at = now().checked_add(limit);
     async move {
         match at {
-            Some(when) => await_rust(timeout_at(when, job)),
+            Some(when) => await_rust(timeout_at(when, std::pin::pin!(job))),
             None => ok(await_rust(job)),
         }
     }

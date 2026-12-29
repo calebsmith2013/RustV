@@ -2,6 +2,7 @@
 """Serve a finite number of connections from each compiler on loopback."""
 import concurrent.futures
 import http.client
+import os
 from pathlib import Path
 import selectors
 import socket
@@ -66,7 +67,10 @@ def wire_cases(address):
 
 
 def check(binary):
-    server = subprocess.Popen([binary], stdout=subprocess.PIPE, text=True)
+    # Exercise nested client calls with a small worker stack. Keep the
+    # compiler and other test processes at their usual settings.
+    env = dict(os.environ, RUST_MIN_STACK=str(256 * 1024))
+    server = subprocess.Popen([binary], stdout=subprocess.PIPE, text=True, env=env)
     try:
         with selectors.DefaultSelector() as poll:
             poll.register(server.stdout, selectors.EVENT_READ)
@@ -83,6 +87,7 @@ def check(binary):
             finally:
                 client.close()
 
+        assert request("GET", "/relay")[::2] == (200, b"n=a+b")
         status, headers, body = request("GET", "/redirect")
         assert (status, headers.get("location"), body) == (302, "/hello", b"")
         status, headers, body = request("GET", "/hello?name=%C3%A9")
@@ -116,7 +121,7 @@ def main():
             binary = Path(directory)/"http-server"
             subprocess.run([compiler, "build", ROOT/"tests/programs/network/http_server.rv", "-o", binary], check=True)
             check(binary)
-            print(f"{compiler.name} HTTP server checked on 26 loopback connections", flush=True)
+            print(f"{compiler.name} HTTP server checked on 28 loopback connections", flush=True)
 
 
 if __name__ == "__main__":

@@ -304,7 +304,13 @@ pub async fn rv_scope<T>(
     });
     let mut owner = Owner(Some(scope.clone()));
     // A failed child can interrupt a body blocked on another child.
-    if let Some(Err(error)) = await_rust(until(&scope.stop, guarded(body(scope.clone()), false))) {
+    // Only pass a pinned borrow through the panic and cancellation guards.
+    // Drop the body before waiting for children that may need its resources.
+    let outcome = {
+        let work = std::pin::pin!(body(scope.clone()));
+        await_rust(until(&scope.stop, guarded(work, false)))
+    };
+    if let Some(Err(error)) = outcome {
         scope.fail(error);
     }
     let result = await_rust(scope.join());
@@ -330,7 +336,11 @@ impl<T> Child<T> {
     // Keep each completed payload in its original submission slot.
     async fn run(self, usize index, impl Future<Output = Result<T, String>> work) {
         let scope = &self.0;
-        if let Some(result) = await_rust(until(&scope.stop, guarded(work, true))) {
+        let outcome = {
+            let work = std::pin::pin!(work);
+            await_rust(until(&scope.stop, guarded(work, true)))
+        };
+        if let Some(result) = outcome {
             match result {
                 Ok(value) => scope.state.lock().unwrap().output[index] = Some(value),
                 Err(error) => scope.fail(error),

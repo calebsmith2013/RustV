@@ -163,7 +163,9 @@ where
                 let limit = self.listener.limit;
                 let protection = self.listener.protection.clone();
                 self.active.spawn(async move {
-                    let connection = exchange(stream, protection, limit, handler);
+                    // Keep the exchange in the worker's existing allocation.
+                    // The timer only needs a pinned borrow of its state.
+                    let connection = std::pin::pin!(exchange(stream, protection, limit, handler));
                     let _ = crate::task_clock::timeout(Duration::from_millis(ms), connection).await;
                 });
             }
