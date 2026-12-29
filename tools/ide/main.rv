@@ -3,16 +3,20 @@ use std fs;
 use std text;
 use std time;
 
+// Keep transient sheet records behind RustV shared boxes. Ordinary editor
+// actions pass Studio by value even with no sheet open.
 struct Studio(path driver, Workspace editor, Runner runner, int command, text operation, int command_at,
     RunOptions options, Browser browser, Notebook book, Archive archive, Conversation chat, Service server,
-    ModelMenu models, Searches search, ViewState view, Refactor refactor, option<Approval> pending,
-    option<EditReview> editing, option<FileReview> files, Chats chats, LogFind reading, bool keys, option<MergeReview> merge);
+    ModelMenu models, Searches search, ViewState view, Refactor refactor, option<box<Approval>> pending,
+    option<box<EditReview>> editing, option<box<FileReview>> files, Chats chats, LogFind reading, bool keys, option<box<MergeReview>> merge,
+    option<box<Retest>> retest);
 
 fn reviewing(Studio s) -> bool {
-    is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge)
+    is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge) || is_some(s.retest)
 }
 
 fn close_reviews(mut Studio s) -> Studio {
+    s=close_retest(s);
     s=close_keys(close_chats(close_merge(s)));
     close_file_review(close_revision(dismiss_request(s)))
 }
@@ -111,6 +115,7 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
         sheet_search(s,action);
         return ok(s);
     }
+    if text.starts_with(action,"retest-") { return ok(retest_action(s,action)); }
     if text.starts_with(action,"merge-") { return ok(merge_action(s,action)); }
     if text.starts_with(action,"threads-") { return ok(thread_action(s,action)); }
     if text.starts_with(action,"observed-") || action=="filter:observed-filter" { return ok(file_review_action(s,action)); }
@@ -118,7 +123,7 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
     if action=="cancel-request" { return ok(dismiss_request(s)); }
     if action=="remember-request" {
         if let some(approval)=s.pending {
-            if !approval.preview { remember_approval(s.chat.mode); }
+            if !unbox(approval).preview { remember_approval(s.chat.mode); }
         }
         return ok(s);
     }
@@ -133,7 +138,12 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
         s.book=zoom_photo(s.book,action);
         return ok(s);
     }
-    if is_some(s.book.draft) { return draft_action(s,action,data); }
+    if is_some(s.book.draft) {
+        if action=="archive-search" || s.editor.side=="archive" && (action=="escape" || archive_command(action)) {
+            return archive_action(s,action);
+        }
+        return draft_action(s,action,data);
+    }
     if action=="keys-close" { return ok(close_keys(s)); }
     if action=="filter:keys-filter" {
         if s.keys { filter_keys(); }
@@ -207,10 +217,12 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
     if let some(name)=text.strip_prefix(action,"pin-file:") { return file_context(s,name,"edit"); }
     if let some(name)=text.strip_prefix(action,"share-diff:") { return file_context(s,name,"diff"); }
     if chat_command(action) { return chat_action(s,action); }
+    if action=="earlier-notes" { return archive_action(s,"archive-search"); }
     if action=="review-run" { return ok(start_operation(s,"run")); }
     if action=="to-preview" { s.editor=set_page(s.editor,"preview"); return ok(s); }
     if list_contains(["notes-all","notes-open","notes-done","page-next","page-back"],action)
         || text.starts_with(action,"note-source:") || list_contains(["runs","refresh-runs","take-note","capture","back","copy-review","ask-review","escape"],action)
+        || text.starts_with(action,"retest:") || text.starts_with(action,"prior:") || text.starts_with(action,"proof:")
         || action=="end-compare" || text.starts_with(action,"compare:")
         || text.starts_with(action,"resolve:") || text.starts_with(action,"photo:") {
         return history_action(s,action);
@@ -259,7 +271,7 @@ fn initialize_studio(path driver, path assets) -> result<Studio> {
     shortcuts();
     ok(Studio(driver,empty_workspace(),idle(),0,"",0,default_options(),empty_browser(),empty_book(),
         empty_archive(),empty_chat(),no_server(),model_menu(),empty_search(),ViewState(none(),default_preferences()),
-        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none()))
+        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none()))
 }
 
 fn update_layout(mut Studio s) -> Studio {

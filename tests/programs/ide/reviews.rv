@@ -66,3 +66,53 @@ fn test_simultaneous_sessions() -> result<unit> {
     test.expect(is_err(next_id([~0],0)),"counter overflow");
     ok(())
 }
+
+fn test_linked_retests_and_older_records() -> result<unit> {
+    let temp=fs.temporary()?;
+    let root=review_root(temp.path)?;
+    let _=start_run(root,"Older","Desktop","rustv run .",[])?;
+    let _=start_run(root,"New","Web","rustv run .",[])?;
+    let first=sample_capture(0xff9800ff)?;
+    let second=sample_capture(0x22cc66ff)?;
+    let record=save_note(root,1,first,"First")?;
+    let file=fs.join(root,"run-1/note-1/note.json");
+    let legacy=text_replace(text_replace(json.encode_record(record)?,",\"prior\":null",""),",\"proof\":null","");
+    test.expect(!text_contains(legacy,"\"proof\"") && !text_contains(legacy,"\"prior\""),"earlier schema");
+    fs.replace_text(file,legacy)?;
+    let prior=load_review(root,1)?.notes[0];
+    let follow=record_note(root,1,second,"Still off",some(FollowUp(prior,false)))?.note;
+    test.expect(!follow.resolved && !load_review(root,1)?.notes[0].resolved,"a follow-up stays open");
+    let selected=selected_reviews(root,0,[note_reference(follow)])?;
+    test.equal(list_len(selected[0].notes),1);
+    test.equal(selected[0].notes[0].id,follow.id);
+    let previous=option_ok_or(follow.prior,"missing link")?;
+    test.equal(linked_note(root,previous)?.body,"First");
+    let check=some(FollowUp(prior,true));
+    fs.replace_text(file,text_replace(legacy,"First","Different"))?;
+    test.expect(is_err(record_note(root,2,second,"Not the same note",check)),"stale note");
+    fs.replace_text(file,legacy)?;
+    resolve_note(root,1,1,true)?;
+    test.expect(is_err(record_note(root,2,second,"Already verified",check)),"already resolved");
+    test.equal(list_len(load_review(root,2)?.notes),0);
+    resolve_note(root,1,1,false)?;
+    let saved=record_note(root,2,second,"Verified",check)?;
+    test.equal(saved.warning,"");
+    let before=refresh_context(root,1)?.notes[0];
+    let after=refresh_context(root,2)?.notes[0];
+    test.expect(before.resolved && after.resolved,"both marked resolved on explicit verification");
+    let proof=option_ok_or(before.proof,"no proof")?;
+    let origin=option_ok_or(after.prior,"missing origin")?;
+    test.expect(proof.fixed && origin.fixed,"verification");
+    test.equal(read_screen(root,linked_note(root,proof)?)?,second.png);
+    test.equal(read_screen(root,linked_note(root,origin)?)?,first.png);
+    test.expect(text_contains(note_location(before),"checked in Run #2 note 1"),"links in earlier review");
+    test.expect(text_contains(note_location(after),"verification of Run #1 note 1"),"links in later review");
+    resolve_note(root,1,1,false)?;
+    test.expect(!linked_note(root,origin)?.resolved,"evidence survives reopening");
+    fs.replace_text(fs.join(root,"run-1/note-1/screen.png"),"wrong")?;
+    test.expect(is_err(record_note(root,2,second,"Changed screenshot",some(FollowUp(prior,false)))),"stale screenshot");
+    fs.replace_text(file,text_replace(legacy,"First","Reused"))?;
+    test.expect(is_err(linked_note(root,origin)),"changed evidence");
+    test.equal(list_len(load_review(root,2)?.notes),1);
+    ok(())
+}

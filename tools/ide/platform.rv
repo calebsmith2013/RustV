@@ -71,6 +71,9 @@ host fn snapshot(text id) -> result<bytes>;
 host fn photo_pin(text id, option<(int,int)> pin);
 host fn photo_zoom(text id, int percent);
 host fn picture(text id, bytes png, option<(int,int)> pin) -> result<unit>;
+host fn comparison(text id, bytes before, bytes after, (int,int) original, (int,int) current,
+    option<(int,int)> first, option<(int,int)> second) -> result<unit>;
+host fn comparison_view(text id, text mode, int percent, bool pins, int shift) -> result<int>;
 host fn navigate_web(text id, text action);
 host fn web_status(text id) -> (text,bool,bool);
 host fn web_margins(text id, int spare);

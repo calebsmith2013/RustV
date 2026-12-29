@@ -57,6 +57,14 @@ account or test mode in the shipped executable is required.
   `archive.rv` limit thumbnail work to the visible page and search note
   metadata without decoding every PNG. A web capture must use the web
   widget itself so a phone-width capture never includes side gutters.
+- `retest.rv` takes a second frame before changing the layout or reuses
+  the exact F8 draft. `linux/comparison.rv` shares one camera and compares
+  decoded pixels for equal sizes. The optional `prior` and `proof` fields
+  in a note identify immutable evidence separately from resolution. Lock
+  runs in ID order and publish the new image before updating the prior
+  note. Report a subsequent failure as a warning to avoid duplicate saves.
+  Agent context follows explicit selections only. Keep large sheet records
+  boxed in `Studio` so unoptimized event chains fit a normal process stack.
 - `chat.rv` and `context.rv` hold approval scopes and conversation in
   memory. A project cannot grant itself permission. `models.rv` keeps
   model names and effort separate and queries Ollama's model list

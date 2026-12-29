@@ -21,6 +21,9 @@ and forwards scaled keyboard and pointer input. It loads XTEST only for
 a desktop preview. [web.rv](web.rv) handles a per-run WebKitGTK view
 and its snapshot callback. [surface.rv](surface.rv) shares Cairo drawing,
 PNG conversion and screenshot coordinates between views.
+[comparison.rv](comparison.rv) pans and zooms two captures together. Its
+divider stays inside the visible image. Pins and changed pixels are
+overlays and never enter the saved evidence.
 
 Run `make check-ide-desktop` at the repository root. This uses a temporary
 display and projects, including a second display for the game preview.

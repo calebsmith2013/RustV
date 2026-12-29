@@ -6,7 +6,7 @@ use crate::gtk::*;
 use crate::widgets::{connect,event_id,lookup,send,widget};
 use std::{cell::RefCell, collections::HashMap, sync::Arc};
 
-type Png = Arc<[u8]>;
+pub type Png = Arc<[u8]>;
 
 #[link(name="libcairo.so.2", kind="dylib", modifiers="+verbatim")]
 unsafe extern "C" {
@@ -27,6 +27,9 @@ unsafe extern "C" {
     fn cairo_surface_mark_dirty(surface: Obj);
     fn cairo_image_surface_get_width(surface: Obj) -> i32;
     fn cairo_image_surface_get_height(surface: Obj) -> i32;
+    fn cairo_rectangle(cr: Obj, x: f64, y: f64, width: f64, height: f64);
+    fn cairo_clip(cr: Obj);
+    fn cairo_image_surface_get_format(surface: Obj) -> i32;
     fn cairo_image_surface_get_stride(surface: Obj) -> i32;
     fn cairo_image_surface_get_data(surface: Obj) -> *mut u8;
     fn cairo_image_surface_create(format: i32, width: i32, height: i32) -> Obj;
@@ -88,7 +91,16 @@ impl Surface {
         ok(())
     }
 
-    fn load(mut &[u8] raw) -> result<Self,text> {
+    pub fn load(mut &[u8] raw) -> result<Self,text> {
+        // Bound memory before the PNG reader allocates a full image.
+        if raw.len()<24 || &raw[..8]!=b"\x89PNG\r\n\x1a\n" || &raw[12..16]!=b"IHDR" {
+            return err("Invalid screenshot header.".into());
+        }
+        let w=u32::from_be_bytes(raw[16..20].try_into().unwrap());
+        let h=u32::from_be_bytes(raw[20..24].try_into().unwrap());
+        if w==0 || h==0 || w>8192 || h>8192 || w*h>16777216 {
+            return err("The screenshot is empty or too large.".into());
+        }
         unsafe {
             Self::owned(cairo_image_surface_create_from_png_stream(
                 read_png,std::ptr::from_mut(&mut raw).cast()))
@@ -122,7 +134,7 @@ impl Default for Pose {
     fn default() -> Self { Self { zoom:1.0,center:none(),drag:none() } }
 }
 
-fn placement(f64 view, f64 image, f64 scale, f64 center) -> f64 {
+pub fn placement(f64 view, f64 image, f64 scale, f64 center) -> f64 {
     let spare=view-scale*image;
     if spare>=0.0 { spare/2.0 } else { (view/2.0-center*scale).clamp(spare,0.0) }
 }
@@ -334,4 +346,111 @@ fn zoom_and_pin_coordinates() {
             assert!((pixel*scale+left-140.0).abs()<0.00001);
         }
     }
+}
+
+// Compare decoded pixels, ignoring the unused high byte in RGB24.
+// PNG containers can differ even when their rendered content is identical.
+impl Surface {
+    fn pixels(&self) -> result<(&[u32],u32),text> {
+        let (w,h)=self.dimensions();
+        unsafe {
+            let mask=match cairo_image_surface_get_format(self.0) {
+                0=>0, 1=>0xff000000, _=>return err("Unsupported screenshot pixel format.".into()),
+            };
+            if cairo_image_surface_get_stride(self.0)!=4*w {
+                return err("Unexpected screenshot layout.".into());
+            }
+            cairo_surface_flush(self.0);
+            let bytes=cairo_image_surface_get_data(self.0);
+            if bytes.is_null() || !bytes.cast::<u32>().is_aligned() { return err("No image data.".into()); }
+            ok((std::slice::from_raw_parts(bytes.cast(),(w*h) as usize),mask))
+        }
+    }
+
+    pub fn differences(&self, &Self later) -> result<(Self,int),text> {
+        let (w,h)=self.dimensions();
+        if later.dimensions()!=(w,h) { return err("Comparing pixels needs two screenshots of the same size.".into()); }
+        let result=Self::blank(w,h)?;
+        let (before,mask)=self.pixels()?;
+        let (after,other)=later.pixels()?;
+        let mut changed=0;
+        // The output owns a new Cairo RGB24 image with a four-byte row unit.
+        unsafe {
+            cairo_surface_flush(result.0);
+            let dest=cairo_image_surface_get_data(result.0);
+            if dest.is_null() || !dest.cast::<u32>().is_aligned() || cairo_image_surface_get_stride(result.0)!=4*w {
+                return err("Could not create the comparison.".into());
+            }
+            let output=std::slice::from_raw_parts_mut(dest.cast::<u32>(),before.len());
+            for ((old,new),out) in before.iter().zip(after.iter()).zip(output.iter_mut()) {
+                if (*old|mask)==(*new|other) {
+                    *out=0x101925+((*new>>2)&0x3f3f3f);
+                } else {
+                    changed+=1;
+                    *out=0xff9a56;
+                }
+            }
+            cairo_surface_mark_dirty(result.0);
+        }
+        ok((result,changed))
+    }
+
+    pub unsafe fn draw_part(&self, Obj cr, (f64,f64,f64,f64) clip, (f64,f64,f64) placement,
+                           option<(f64,f64)> pin, bool later) {
+        let (left,top,width,height)=clip;
+        let (x,y,scale)=placement;
+        unsafe {
+            cairo_save(cr);
+            cairo_rectangle(cr,left,top,width,height);
+            cairo_clip(cr);
+            cairo_translate(cr,x,y);
+            cairo_scale(cr,scale,scale);
+            cairo_set_source_surface(cr,self.0,0.0,0.0);
+            cairo_paint(cr);
+            if let Some((a,b))=pin {
+                let (r,g,blue)=if later { (0.38,0.90,0.76) } else { (1.0,0.58,0.37) };
+                for (radius,red,green,ink) in [(10.0,0.06,0.08,0.11),(8.0,r,g,blue),(3.0,1.0,1.0,1.0)] {
+                    cairo_set_source_rgb(cr,red,green,ink);
+                    cairo_arc(cr,a+0.5,b+0.5,radius/scale,0.0,std::f64::consts::TAU);
+                    cairo_fill(cr);
+                }
+            }
+            cairo_restore(cr);
+        }
+    }
+}
+
+pub unsafe fn draw_handle(Obj cr, f64 x, f64 height) {
+    unsafe {
+        cairo_save(cr);
+        for (width,radius,r,g,b) in [(4.0,17.0,0.07,0.09,0.11),(2.0,15.0,0.98,0.98,1.0)] {
+            cairo_set_source_rgb(cr,r,g,b);
+            cairo_rectangle(cr,x-width/2.0,0.0,width,height);
+            cairo_fill(cr);
+            cairo_arc(cr,x,height/2.0,radius,0.0,std::f64::consts::TAU);
+            cairo_fill(cr);
+        }
+        cairo_set_source_rgb(cr,0.10,0.12,0.17);
+        for offset in [-4.0,0.0,4.0] {
+            cairo_rectangle(cr,x+offset-1.0,height/2.0-5.0,2.0,10.0);
+            cairo_fill(cr);
+        }
+        cairo_restore(cr);
+    }
+}
+
+#[test]
+fn changed_pixels_are_exact() {
+    let mut old=Surface::blank(2,1).unwrap();
+    old.frame(&[0,30,99,32,128,64,32,128]).unwrap();
+    let mut new=Surface::blank(2,1).unwrap();
+    new.frame(&[0,30,99,45,128,64,33,128]).unwrap();
+    let before=old.png().unwrap();
+    let (image,count)=old.differences(&new).unwrap();
+    assert_eq!(count,1);
+    assert_eq!(image.pixels().unwrap().0[1],0xff9a56);
+    assert_eq!(old.png().unwrap(),before);
+    assert_eq!(old.differences(&Surface::load(&before).unwrap()).unwrap().1,0);
+    assert!(old.differences(&Surface::blank(2,2).unwrap()).is_err());
+    assert!(Surface::load(&before[..23]).is_err());
 }

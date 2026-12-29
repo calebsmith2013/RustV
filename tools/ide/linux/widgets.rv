@@ -444,6 +444,7 @@ fn create_widget(text parent, text id, text kind, text caption, text style, bool
             }
             "source" | "output" | "memo" => crate::editor::view(&kind,&caption,&id,initial),
             "web" => crate::web::web_view(&id,&caption),
+            "comparison" => crate::comparison::area(&id),
             "thumbnail" => crate::surface::thumbnail(&id),
             "picture" | "live" => crate::surface::area(&id,kind=="live"),
             _ => panic!("unknown widget type {kind}"),
@@ -500,6 +501,7 @@ pub async fn rv_remove_widget(text id) {
             if name=="log-find:sheet" { crate::editor::forget_sheet_search(); }
             crate::follow::reset(&name);
             crate::surface::forget(&name);
+            crate::comparison::forget(&name);
             crate::menus::forget(&name);
         }
         REVEAL.with_borrow_mut(|requests| requests.retain(|area,child|all.contains_key(area) && all.contains_key(child)));

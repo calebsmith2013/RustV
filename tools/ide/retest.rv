@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Freeze the next frame before opening any UI which might resize the app.
+// Sharing a note never follows its links to more screenshots.
+use std json;
+use std text;
+
+struct Retest(ReviewNote before, int run, Capture after, option<ReviewNote> stored,
+    text mode, int zoom, bool pins);
+
+fn forget_resolved(mut Studio s, ReviewNote note) -> Studio {
+    let key=note_reference(note).body;
+    s.archive.selected=[for ref in s.archive.selected if ref.body!=key { ref }];
+    if s.chat.job==0 {
+        s.chat.refs=[for ref in s.chat.refs if ref.kind!="note" || ref.body!=key { ref }];
+    }
+    s
+}
+
+fn evidence_button(text parent, text id, text label_text, ReviewLink link) {
+    let message=f"{label_text} Run #{link.run} · Note {link.id}";
+    action_row(parent,id,"quiet compact note-jump",message+"\nCompare both saved screenshots",false,5);
+    glyph(id+"#line",id+"#icon","view-dual","accent");
+    label(id+"#line",id+"#link",message,"caption",true);
+    glyph(id+"#line",id+"#arrow","go-next","muted");
+}
+
+fn draft_link(Notebook b) {
+    let linked=is_some(b.follow);
+    show("unlink-note",linked);
+    let mut title="New note";
+    if let some(link)=b.follow {
+        let before=link.prior;
+        let short=f"Run #{before.run}   ·   Note {before.id}";
+        set_value("draft-retest",short);
+        tip("draft-retest","Compare again   ·   "+short+"\n"+before.body);
+        set_value("verify-before",if link.fixed { "1" } else { "0" });
+        show("verify-before",!before.resolved);
+        title=if link.fixed { "Verification" } else { "Follow-up" };
+    } else {
+        set_value("draft-retest","Compare with an earlier note…");
+        tip("draft-retest","Search earlier notes   Ctrl+Shift+R");
+        set_value("verify-before","0");
+        show("verify-before",false);
+    }
+    set_value("draft-heading",f"Run #{book_id(b)}   ·   "+title);
+}
+
+fn capture_of(path store, ReviewNote note) -> result<Capture> {
+    ok(Capture(note.captured,note.elapsed_ms,note.view,note.file,note.line,read_screen(store,note)?,
+        note.width,note.height,note.pin))
+}
+
+fn compare_saved(Studio s, ReviewNote source, bool earlier) -> result<Studio> {
+    if reviewing(s) { return ok(s); }
+    let store=store_path(s.editor.project)?;
+    let link=if earlier { source.prior } else { source.proof };
+    let other=linked_note(store,option_ok_or(link,"Refresh this note first.")?)?;
+    let self=read_note(run_dir(store,source.run)?,source.run,source.id)?;
+    if json.encode_record(self)?!=json.encode_record(source)? { return err("This note changed. Refresh the review first."); }
+    let before=if earlier { other } else { source };
+    let after=if earlier { source } else { other };
+    let stored=capture_of(store,after)?;
+    open_retest(s,Retest(before,after.run,stored,some(after),"both",0,true))
+}
+
+fn compare_now(mut Studio s, ReviewNote before) -> result<Studio> {
+    if reviewing(s) { return ok(s); }
+    if let some(shot)=s.book.draft {
+        return open_retest(s,Retest(before,book_id(s.book),shot,none(),"both",0,true));
+    }
+    if !s.runner.ready || s.runner.run==0 { return err("Run the app, then select Retest to capture it."); }
+    if !shows_preview(s.editor) {
+        s.editor=set_page(s.editor,"preview");
+        status("Show the change in the app, then select Retest to capture this view.");
+        return ok(s);
+    }
+    let shot=freeze_view(s)?;
+    open_retest(s,Retest(before,s.runner.run,shot,none(),"both",0,true))
+}
+
+fn retest_controls(Retest pair) {
+    let before=pair.before;
+    let saved=is_some(pair.stored);
+    let same=before.width==pair.after.width && before.height==pair.after.height;
+    column("retest-sheet","retest-panel",0,"studio");
+    column("retest-panel","retest-header",7,"request-header");
+    row("retest-header","retest-title-row",7);
+    glyph("retest-title-row","retest-icon","view-dual","accent");
+    let heading=if saved { "Saved comparison" } else { "Retest" };
+    label("retest-title-row","retest-title",f"{heading}   ·   Run #{before.run} / Note {before.id}","title",true);
+    button("retest-title-row","retest-details","Details","outline compact","dialog-information","Show note text and capture details");
+    label("retest-header","retest-excerpt",brief(before.body,200),"",true);
+    tip("retest-excerpt",before.body);
+    column("retest-panel","retest-main",7,"request-content",true);
+    row("retest-main","retest-tools",3);
+    for (action,name,key) in [("both","Side by side","3"),("before","Before","1"),
+        ("after","After","2"),("wipe","Wipe","4"),("changes","Changes","5")] {
+        let id="retest-view-"+action;
+        button("retest-tools",id,name,"section compact","",name+"   Ctrl+"+key);
+        if (action=="changes" || action=="wipe") && !same {
+            enable(id,false);
+            tip(id,"Use matching screenshot sizes for this view");
+        }
+    }
+    label("retest-tools","retest-space","","",true);
+    button("retest-tools","retest-pins","","icon quiet","mark-location","Show or hide pins   Ctrl+P");
+    show("retest-pins",is_some(before.pin) || is_some(pair.after.pin));
+    button("retest-tools","retest-out","","icon quiet","zoom-out","Zoom out   Ctrl+−");
+    button("retest-tools","retest-fit","Fit","compact quiet","","Reset view   Ctrl+0");
+    button("retest-tools","retest-in","","icon quiet","zoom-in","Zoom in   Ctrl++");
+    widget("retest-main","retest-content","stack","","canvas",true);
+    column("retest-content","retest-photos",6);
+    row("retest-photos","retest-labels",8,"equal");
+    let lead=f"Before   ·   #{before.run} / {before.id}   ·   {before.width} × {before.height}";
+    let which=if let some(old)=pair.stored { f"#{old.run} / {old.id}" } else { f"Run #{pair.run}" };
+    let later=f"After   ·   {which}   ·   {pair.after.width} × {pair.after.height}";
+    label("retest-labels","retest-earlier",lead,"warm-text small",true);
+    label("retest-labels","retest-later",later,"accent small",true);
+    tip("retest-earlier",before.captured+"\n"+before.view);
+    tip("retest-later",pair.after.captured+"\n"+pair.after.view);
+    widget("retest-photos","retest-frame","comparison","","canvas",true);
+    widget("retest-content","retest-notes","output","","terminal",true);
+    let second=if let some(old)=pair.stored { old.body } else { value("note-text") };
+    let details=f"{lead}\n{before.captured}   ·   {before.view}\n{note_location(before)}\n\n{before.body}\n\n";
+    set_value("retest-notes",details+f"{later}\n{pair.after.captured}   ·   {pair.after.view}\n\n{second}");
+    set_value("retest-content","retest-photos");
+    row("retest-main","retest-state",5);
+    label("retest-state","retest-info","","caption",true);
+    button("retest-state","retest-left","","quiet icon","go-previous","Move divider left   Alt+Left");
+    button("retest-state","retest-right","","quiet icon","go-next","Move divider right   Alt+Right");
+    row("retest-panel","retest-actions",8,"request-actions");
+    label("retest-actions","retest-hint",if saved { "Saved screenshots" } else { "Review the draft before saving." },"caption",true);
+    button("retest-actions","retest-close",if saved { "Close" } else { "Cancel" },"outline","","Close comparison   Esc");
+    button("retest-actions","retest-follow","Follow up","outline","list-add","Write a linked note without changing the earlier one");
+    button("retest-actions","retest-verify","Verify fix","primary","object-select","Prepare a verification note. Saving resolves both.");
+    button("retest-actions","retest-attach","Attach both","primary","mail-forward","Prepare these two notes for the Assistant without sending");
+    let open_pair=if let some(note)=pair.stored { !before.resolved && !note.resolved } else { false };
+    show("retest-attach",open_pair);
+    show("retest-follow",!saved);
+    show("retest-verify",!saved && !before.resolved);
+    class("retest-follow","primary",before.resolved);
+    sheet_keys("retest-sheet",[("<Control>1","retest-view-before"),("<Control>2","retest-view-after"),
+        ("<Control>3","retest-view-both"),("<Control>4","retest-view-wipe"),("<Control>5","retest-view-changes"),
+        ("<Control>p","retest-pins"),("<Control>plus","retest-in"),("<Control>equal","retest-in"),
+        ("<Control>minus","retest-out"),("<Control>0","retest-fit"),
+        ("<Alt>Left","retest-left"),("<Alt>Right","retest-right")]);
+}
+
+fn update_retest(Retest pair, int move=0) -> result<unit> {
+    let mode=pair.mode;
+    let levels=[(100,"Fit"),(150,"1.5×"),(200,"2×"),(300,"3×"),(400,"4×"),(600,"6×"),(800,"8×")];
+    let count=comparison_view("retest-frame",mode,levels[pair.zoom].0,pair.pins,move)?;
+    for name in ["both","before","after","wipe","changes"] { class("retest-view-"+name,"active",name==mode); }
+    class("retest-pins","active",pair.pins);
+    show("retest-earlier",mode!="after");
+    show("retest-later",mode!="before");
+    show("retest-left",mode=="wipe");
+    show("retest-right",mode=="wipe");
+    enable("retest-out",pair.zoom>0);
+    enable("retest-in",pair.zoom+1<list_len(levels));
+    set_value("retest-fit",levels[pair.zoom].1);
+    let same=pair.before.width==pair.after.width && pair.before.height==pair.after.height;
+    let total=pair.before.width*pair.before.height;
+    let percent=(count*1000)/total;
+    let amount=if percent==0 && count!=0 { "<0.1%" } else { f"{percent/10}.{percent%10}%" };
+    let state=if mode=="changes" {
+        if count==0 { "No visible pixel changes" }
+        else if count==1 { "1 pixel changed   ·   Highlighted in orange" }
+        else { f"{count} pixels changed ({amount})   ·   Highlighted in orange" }
+    } else if mode=="wipe" { "Drag the divider   ·   Alt+Left / Right" }
+    else if !same { "Different sizes   ·   Wipe and Changes need matching dimensions" }
+    else if pair.zoom>0 { "Drag to pan both frames   ·   Ctrl+0 resets the view" }
+    else { "Scroll to zoom   ·   Ctrl+1 and Ctrl+2 switch frames" };
+    set_value("retest-info",state);
+    tip("retest-info",state);
+    class("retest-info","warm-text",mode=="changes" && count>0);
+    class("retest-info","accent",mode=="changes" && count==0);
+    ok(())
+}
+
+fn marker(option<Pin> pin) -> option<(int,int)> {
+    if let some(point)=pin { return some((point.x,point.y)); }
+    none()
+}
+
+fn open_retest(mut Studio s, Retest pair) -> result<Studio> {
+    let store=store_path(s.editor.project)?;
+    let prior=pair.before;
+    let found=read_note(run_dir(store,prior.run)?,prior.run,prior.id)?;
+    if json.encode_record(found)?!=json.encode_record(prior)? { return err("The note changed. Refresh and compare again."); }
+    let original=read_screen(store,prior)?;
+    let after=pair.after;
+    sheet("retest-sheet",if is_some(pair.stored) { "Saved comparison" } else { "Retest note" },1120,775,"retest-close");
+    retest_controls(pair);
+    if let err(why)=comparison("retest-frame",original,after.png,(prior.width,prior.height),(after.width,after.height),
+        marker(prior.pin),marker(after.pin)) {
+        remove_widget("retest-sheet");
+        return err(why);
+    }
+    if let err(why)=update_retest(pair) { remove_widget("retest-sheet"); return err(why); }
+    focus("retest-frame");
+    present_sheet("retest-sheet");
+    s.retest=some(box(pair));
+    ok(s)
+}
+
+fn close_retest(mut Studio s) -> Studio {
+    if is_some(s.retest) {
+        remove_widget("retest-sheet");
+        s.retest=none();
+        if s.editor.side=="archive" { focus("archive-filter"); }
+        else if is_some(s.book.draft) { focus("note-text"); }
+    }
+    s
+}
+
+fn link_draft(mut Studio s, Retest pair, bool fixed) -> result<Studio> {
+    let link=some(FollowUp(pair.before,fixed));
+    if is_none(s.book.draft) { return begin_note(s,pair.run,pair.after,link); }
+    if book_id(s.book)!=pair.run { return err("This draft belongs to a different run."); }
+    s.archive=stop_archive(s.archive);
+    s.editor=open_side(s.editor,"review");
+    s.book.follow=link;
+    draft_link(s.book);
+    note_ready(s.chat.job!=0);
+    focus("note-text");
+    ok(s)
+}
+
+// A saved pair has its own explicit attachment action. Check both
+// records before changing the next request, and leave Images as chosen.
+fn attach_pair(mut Studio s, Retest pair) -> result<Studio> {
+    let after=option_ok_or(pair.stored,"Save the follow-up first.")?;
+    if s.chat.job!=0 { return err("Finish or stop the current request first."); }
+    let store=store_path(s.editor.project)?;
+    for note in [pair.before,after] {
+        let found=read_note(run_dir(store,note.run)?,note.run,note.id)?;
+        if note.resolved || json.encode_record(found)?!=json.encode_record(note)? {
+            return err("A note changed or was resolved. Check the comparison again.");
+        }
+        if value("include-images")=="1" { let _=read_screen(store,note)?; }
+        s.chat=add_reference(s.chat,note_reference(note))?;
+    }
+    s=close_retest(s);
+    s.chat.grant=[];
+    set_value("include-notes","0");
+    s.editor=open_side(s.editor,"assistant");
+    render_references(s);
+    focus("request");
+    status("Both notes attached. Review the context before sending.");
+    ok(s)
+}
+
+fn retest_action(mut Studio s, text action) -> Studio {
+    let some(slot)=s.retest else { return s; };
+    let review=unbox(slot);
+    if action=="retest-close" { return close_retest(s); }
+    if action=="retest-attach" {
+        match attach_pair(s,review) {
+            ok(next) { return next; }
+            err(why) { set_value("retest-hint",why); tip("retest-hint",why); class("retest-hint","error",true); return s; }
+        }
+    }
+    if action=="retest-follow" || action=="retest-verify" {
+        let fixed=action=="retest-verify";
+        if is_some(review.stored) || fixed && review.before.resolved { return s; }
+        match link_draft(s,review,fixed) {
+            ok(next) {
+                s=close_retest(next);
+                if fixed { status("Save & resolve records this screenshot and closes both notes."); }
+                else { status("Save the follow-up to link these screenshots."); }
+                return s;
+            }
+            err(why) { set_value("retest-hint",why); tip("retest-hint",why); class("retest-hint","error",true); return s; }
+        }
+    }
+    if action=="retest-details" {
+        let active=value("retest-content")=="retest-photos";
+        set_value("retest-details",if active { "Screenshots" } else { "Details" });
+        set_value("retest-content",if active { "retest-notes" } else { "retest-photos" });
+        show("retest-tools",!active);
+        show("retest-state",!active);
+        return s;
+    }
+    let mut next=review;
+    let mut shift=0;
+    if let some(mode)=text.strip_prefix(action,"retest-view-") {
+        if !list_contains(["both","before","after","wipe","changes"],mode) { return s; }
+        if (mode=="changes" || mode=="wipe") &&
+            (next.before.width!=next.after.width || next.before.height!=next.after.height) { return s; }
+        next.mode=mode;
+    }
+    if action=="retest-pins" { next.pins=!next.pins; }
+    if action=="retest-in" && next.zoom<6 { next.zoom+=1; }
+    if action=="retest-out" && next.zoom!=0 { next.zoom-=1; }
+    if action=="retest-fit" { next.zoom=0; shift=3; }
+    if action=="retest-left" { shift=1; }
+    if action=="retest-right" { shift=2; }
+    match update_retest(next,shift) {
+        ok(_) { s.retest=some(box(next)); }
+        err(why) { set_value("retest-info",why); tip("retest-info",why); }
+    }
+    s
+}

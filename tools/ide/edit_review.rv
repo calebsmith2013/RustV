@@ -180,7 +180,7 @@ fn open_revision(mut Studio s) -> Studio {
     label("revision-actions","revision-caption","","caption",true);
     button("revision-actions","revision-close","Cancel","outline","","Keep the suggestion for later   Esc");
     button("revision-actions","revision-apply","Apply selected","primary");
-    s.editing=some(review);
+    s.editing=some(box(review));
     draw_revision(review,edit);
     focus("revision-close");
     present_sheet("revision-sheet");
@@ -196,7 +196,8 @@ fn confirm_revision(Studio s, EditReview current) -> result<Studio> {
 }
 
 fn revision_action(mut Studio s, text action) -> Studio {
-    let some(pending)=s.editing else { return s; };
+    let some(slot)=s.editing else { return s; };
+    let pending=unbox(slot);
     if action=="revision-close" { return close_revision(s); }
     if action=="revision-discard" {
         append_styled("answer","Discarded the suggestion for "+pending.file+".\n\n","event");
@@ -232,7 +233,7 @@ fn revision_action(mut Studio s, text action) -> Studio {
         if review.selected==selected { return s; }
         review.selected=selected;
     }
-    s.editing=some(review);
+    s.editing=some(box(review));
     draw_revision(review,s.chat.changes[0]);
     s
 }

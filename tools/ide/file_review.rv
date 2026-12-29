@@ -141,7 +141,7 @@ fn inspect_disk(mut Studio s) -> Studio {
     observed_panel(count);
     let state=FileReview([for i in 0..count { i }],0,"diff");
     draw_observed(state,s.chat.disk,true);
-    s.files=some(state);
+    s.files=some(box(state));
     focus("observed-filter");
     present_sheet("observed-sheet");
     s
@@ -166,7 +166,8 @@ fn use_observed(mut Studio s, text action, DiskChange change) -> result<Studio> 
 }
 
 fn file_review_action(mut Studio s, text action) -> Studio {
-    let some(previous)=s.files else { return s; };
+    let some(slot)=s.files else { return s; };
+    let previous=unbox(slot);
     if action=="observed-close" { return close_file_review(s); }
     let mut review=previous;
     let count=list_len(review.matches);
@@ -201,6 +202,6 @@ fn file_review_action(mut Studio s, text action) -> Studio {
         return s;
     }
     draw_observed(review,s.chat.disk,filter || pos/REVIEW_ROWS!=review.selected/REVIEW_ROWS);
-    s.files=some(review);
+    s.files=some(box(review));
     s
 }

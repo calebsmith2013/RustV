@@ -208,7 +208,7 @@ fn compare_disk(mut Studio s, bool merge, option<MergeReview> earlier=none()) ->
     merge_tabs(state);
     focus(if state.page=="choose" { "merge-editor" } else { "merge-close" });
     present_sheet("merge-sheet");
-    s.merge=some(state);
+    s.merge=some(box(state));
     ok(s)
 }
 
@@ -236,7 +236,8 @@ fn finish_merge(Workspace w, MergeReview review, bool reload) -> result<Workspac
 }
 
 fn merge_action(mut Studio s, text action) -> Studio {
-    let some(previous)=s.merge else { return s; };
+    let some(slot)=s.merge else { return s; };
+    let previous=unbox(slot);
     if action=="merge-close" { return close_merge(s); }
     let mut review=previous;
     if action=="merge-refresh" {
@@ -293,6 +294,6 @@ fn merge_action(mut Studio s, text action) -> Studio {
         if action=="merge-disk" { review.choices[review.index]="disk"; }
     }
     merge_tabs(review,review.page!=previous.page || review.index!=previous.index);
-    s.merge=some(review);
+    s.merge=some(box(review));
     s
 }

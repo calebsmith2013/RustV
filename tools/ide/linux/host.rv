@@ -7,5 +7,6 @@ pub use crate::editor::*;
 pub use crate::picker::*;
 pub use crate::jobs::*;
 pub use crate::surface::{rv_snapshot,rv_picture,rv_photo_zoom,rv_photo_pin};
+pub use crate::comparison::{rv_comparison,rv_comparison_view};
 pub use crate::web::{rv_navigate_web,rv_web_status,rv_web_margins};
 pub use crate::display::{rv_connect_display,rv_display_frame,rv_disconnect_display};

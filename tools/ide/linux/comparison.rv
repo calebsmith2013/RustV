@@ -1,0 +1,208 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+//! A linked camera for two frozen frames. Keep the running app at its
+//! original size while the reviewer pans or drags the reveal handle.
+use crate::gtk::*;
+use crate::surface::{Png,Surface,draw_handle,placement};
+use crate::widgets::{connect,event_id,send,widget};
+use std::{cell::RefCell,collections::HashMap};
+
+type Point=(f64,f64);
+type Position=(f64,f64,f64);
+
+struct Frames {
+    Surface before,
+    Surface after,
+    option<(Surface,int)> difference,
+    option<Point> first,
+    option<Point> second,
+    bool pins,
+    text mode,
+    f64 zoom,
+    Point center,
+    f64 split,
+    bool sliding,
+    option<(Point,Point,Point)> drag,
+}
+
+thread_local! {
+    static PAIRS: RefCell<HashMap<String,Frames>> = RefCell::default();
+}
+
+pub fn forget(&str id) { PAIRS.with_borrow_mut(|map| map.remove(id)); }
+
+fn dimensions(Obj w) -> Point {
+    unsafe {
+        (gtk_widget_get_allocated_width(w).max(1) as f64,gtk_widget_get_allocated_height(w).max(1) as f64)
+    }
+}
+
+fn relative(&Surface image, Point point) -> Point {
+    let (w,h)=image.dimensions();
+    ((point.0+0.5)/w as f64,(point.1+0.5)/h as f64)
+}
+
+impl Frames {
+    fn position(&self, bool later, Point view) -> Position {
+        let image=if later { &self.after } else { &self.before };
+        let (width,height)=image.dimensions();
+        let (w,h)=(width as f64,height as f64);
+        let both=self.mode=="both";
+        let (vw,vh)=view;
+        let available=if both { (vw/2.0-4.0).max(1.0) } else { vw };
+        let offset=if later && both { vw-available } else { 0.0 };
+        let scale=(available/w).min(vh/h)*self.zoom;
+        (offset+placement(available,w,scale,self.center.0*w),placement(vh,h,scale,self.center.1*h),scale)
+    }
+
+    // Keep both keyboard and pointer travel inside the visible image,
+    // including a portrait viewport in a wide comparison window.
+    fn range(&self, Point size) -> (f64,f64) {
+        let (left,_,scale)=self.position(false,size);
+        let width=self.before.dimensions().0 as f64*scale;
+        let x=left.max(0.0);
+        (x,((left+width).min(size.0)-x).max(1.0))
+    }
+
+    fn pan_origin(&self, Point start, Point view) -> (Point,Point,Point) {
+        let later=self.mode=="after" || self.mode=="both" && start.0>=view.0/2.0;
+        let image=if later { &self.after } else { &self.before };
+        let (w,h)=image.dimensions();
+        let (x,y,scale)=self.position(later,view);
+        let (sw,sh)=(scale*w as f64,scale*h as f64);
+        let offset=if self.mode=="both" { (view.0/2.0+4.0)/2.0 } else { 0.0 };
+        let center=view.0/2.0+if later { offset } else { -offset };
+        (start,((center-x)/sw,(view.1/2.0-y)/sh),(sw,sh))
+    }
+
+    unsafe fn draw(&self, Obj cr, Point view) {
+        let (w,h)=view;
+        let (origin,span)=self.range(view);
+        let separator=(origin+span*self.split).round();
+        let first=if self.pins { self.first } else { none() };
+        let second=if self.pins { self.second } else { none() };
+        let full=(0.0,0.0,w,h);
+        let left=self.position(false,view);
+        let right=self.position(true,view);
+        unsafe {
+            match self.mode.as_str() {
+                "before"=>self.before.draw_part(cr,full,left,first,false),
+                "after"=>self.after.draw_part(cr,full,right,second,true),
+                "changes"=>{
+                    if let Some((image,_))=&self.difference {
+                        image.draw_part(cr,full,left,first.or(second),first.is_none());
+                    }
+                }
+                "wipe"=>{
+                    self.before.draw_part(cr,(0.0,0.0,separator,h),left,first,false);
+                    self.after.draw_part(cr,(separator,0.0,w-separator,h),right,second,true);
+                    draw_handle(cr,separator,h);
+                }
+                _=>{
+                    self.before.draw_part(cr,(0.0,0.0,w/2.0-4.0,h),left,first,false);
+                    self.after.draw_part(cr,(w/2.0+4.0,0.0,w/2.0-4.0,h),right,second,true);
+                }
+            }
+        }
+    }
+}
+
+unsafe extern "C" fn paint(Obj view, Obj cr, Obj data) -> i32 {
+    PAIRS.with_borrow(|map| {
+        if let Some(frames)=map.get(unsafe { event_id(data) }) {
+            unsafe { frames.draw(cr,dimensions(view)); }
+        }
+    });
+    1
+}
+
+unsafe extern "C" fn pointer(Obj view, Obj event, Obj data) -> i32 {
+    let (mut x,mut y)=(0.0,0.0);
+    let (mut button,mut direction)=(0,-1);
+    let (kind,id)=unsafe { event_id(data) }.split_once(':').unwrap_or_default();
+    let size=dimensions(view);
+    unsafe {
+        gdk_event_get_coords(event,&mut x,&mut y);
+        gdk_event_get_button(event,&mut button);
+        gdk_event_get_scroll_direction(event,&mut direction);
+        if kind=="down" { gtk_widget_grab_focus(view); }
+    }
+    PAIRS.with_borrow_mut(|map| {
+        let Some(f)=map.get_mut(id) else { return; };
+        if kind=="scroll" && (direction==0 || direction==1) {
+            send(if direction==0 { "retest-in" } else { "retest-out" },"");
+        } else if kind=="up" && button==1 {
+            f.sliding=false;
+            f.drag=none();
+        } else if kind=="down" && button==1 || kind=="move" {
+            let (start,span)=f.range(size);
+            if kind=="down" {
+                f.sliding=f.mode=="wipe" && (f.zoom==1.0 || (x-start-span*f.split).abs()<=18.0);
+                if !f.sliding && f.zoom>1.0 { f.drag=some(f.pan_origin((x,y),size)); }
+            }
+            if f.sliding {
+                f.split=((x-start)/span).clamp(0.02,0.98);
+            } else if let Some(((a,b),(cx,cy),(w,h)))=f.drag {
+                f.center=((cx+(a-x)/w).clamp(0.0,1.0),(cy+(b-y)/h).clamp(0.0,1.0));
+            } else { return; }
+            unsafe { gtk_widget_queue_draw(view); }
+        }
+    });
+    1
+}
+
+pub unsafe fn area(&str id) -> Obj {
+    unsafe {
+        let w=gtk_drawing_area_new();
+        gtk_widget_set_can_focus(w,1);
+        gtk_widget_add_events(w,(1<<2)|(1<<8)|(1<<9)|(1<<10)|(1<<11)|(1<<21));
+        connect(w,c"draw",paint as *const (),id);
+        for (event,kind) in [(c"button-press-event","down"),(c"button-release-event","up"),
+            (c"motion-notify-event","move"),(c"scroll-event","scroll")] {
+            connect(w,event,pointer as *const (),&format!("{kind}:{id}"));
+        }
+        w
+    }
+}
+
+pub async fn rv_comparison(text id, Png before, Png after, (int,int) original, (int,int) current,
+    option<(int,int)> first, option<(int,int)> second) -> result<(),text> {
+    let before=Surface::load(&before)?;
+    let after=Surface::load(&after)?;
+    for (image,expected) in [(&before,original),(&after,current)] {
+        let (w,h)=image.dimensions();
+        if (w as int,h as int)!=expected { return err("Screenshot dimensions differ from the record.".into()); }
+    }
+    let frames=Frames {
+        before,after,difference:none(),pins:true,mode:"both".into(),zoom:1.0,center:(0.5,0.5),
+        first:first.map(|(x,y)|(x as f64,y as f64)),second:second.map(|(x,y)|(x as f64,y as f64)),
+        split:0.5,sliding:false,drag:none(),
+    };
+    PAIRS.with_borrow_mut(|m| m.insert(id.clone(),frames));
+    unsafe { gtk_widget_queue_draw(widget(&id)); }
+    ok(())
+}
+
+pub async fn rv_comparison_view(text id, text mode, int percent, bool pins, int shift) -> result<int,text> {
+    let count=PAIRS.with_borrow_mut(|map| {
+        let f=map.get_mut(&id).ok_or("The comparison has closed.")?;
+        if mode=="changes" && f.difference.is_none() {
+            f.difference=some(f.before.differences(&f.after)?);
+        }
+        if f.zoom==1.0 || percent==100 {
+            f.center=f.first.map(|p|relative(&f.before,p)).or_else(||f.second.map(|p|relative(&f.after,p))).unwrap_or((0.5,0.5));
+        }
+        f.sliding=false;
+        f.drag=none();
+        f.pins=pins;
+        f.mode=mode;
+        f.zoom=(percent as f64/100.0).clamp(1.0,8.0);
+        if shift==3 { f.split=0.5; }
+        if shift==1 || shift==2 {
+            f.split=(f.split+if shift==1 { -0.05 } else { 0.05 }).clamp(0.02,0.98);
+        }
+        Ok::<int,text>(f.difference.as_ref().map(|(_,n)|*n).unwrap_or(0))
+    })?;
+    unsafe { gtk_widget_queue_draw(widget(&id)); }
+    ok(count)
+}

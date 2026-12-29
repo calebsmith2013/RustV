@@ -244,6 +244,10 @@ fn review_view() {
     glyph("draft-state","shot-icon","camera-photo","accent");
     label("draft-state","shot-label","Screenshot attached","accent small",true);
     widget("composer","pin-label","paragraph","Click the screenshot to pin a location.","caption",false);
+    row("composer","follow-controls",5);
+    button("follow-controls","draft-retest","Compare with an earlier note…","outline compact","view-dual","Search earlier notes   Ctrl+Shift+R",true);
+    button("follow-controls","unlink-note","","icon quiet","edit-clear","Remove the link and keep this draft");
+    widget("composer","verify-before","check","Resolve earlier note on save","small",false);
     label("composer","note-label","WHAT SHOULD CHANGE?","eyebrow");
     widget("composer","note-text","memo","Describe what you noticed…","memo",false);
     size("note-text",-1i32,138i32);

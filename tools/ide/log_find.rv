@@ -128,7 +128,7 @@ fn sheet_output(Studio s) -> text {
     if is_some(s.pending) { return "request-body"; }
     if is_some(s.files) { return "observed-body"; }
     if is_some(s.editing) { return "revision-body"; }
-    if let some(review)=s.merge { if review.page!="choose" { return "merge-text"; } }
+    if let some(review)=s.merge { if unbox(review).page!="choose" { return "merge-text"; } }
     ""
 }
 

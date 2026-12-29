@@ -62,8 +62,7 @@ fn attached_card(ReviewNote note, int index, bool images) {
         widget(id,photo,"action","","review-image",false);
         enable(photo,false);
         tip(photo,"Open the verified screenshot   ·   Scroll to zoom");
-        widget(photo,"attach-image:"+int_text(index),"thumbnail","","canvas",false);
-        size("attach-image:"+int_text(index),208i32,126i32);
+        image_slot(photo,"attach-image:"+int_text(index),208i32,126i32);
         let pin=if let some(point)=note.pin { f"   ·   Pin {point.x}, {point.y}" } else { "" };
         label(id,id+"-size",f"{note.width} × {note.height}"+pin,"caption",true);
     }
@@ -147,7 +146,7 @@ fn review_request(mut Studio s, bool preview, list<text> key, text provider, tex
     show("approve-request",!preview);
     enable("approve-request",!preview && list_len(photos)==0);
     show("request-busy",images);
-    s.pending=some(Approval(key,preview,store,photos,0,0,none(),false,sections,[],0,""));
+    s.pending=some(box(Approval(key,preview,store,photos,0,0,none(),false,sections,[],0,"")));
     focus("cancel-request");
     present_sheet("request-sheet");
     s
@@ -164,6 +163,7 @@ fn next_attachment(mut Approval a) -> result<Approval> {
         a.total+=small.original_size;
         if a.total>16777216 { return err(IMAGE_BUDGET); }
         picture("attach-image:"+int_text(a.shown),small.png,small.pin)?;
+        image_state("attach-image:"+int_text(a.shown));
         enable("share-image:"+int_text(a.shown),true);
         push(a.originals,checked.png);
         a.shown+=1;
@@ -178,6 +178,7 @@ fn next_attachment(mut Approval a) -> result<Approval> {
         class("request-progress","accent",true);
         enable("approve-request",!a.preview);
     } else {
+        image_state("attach-image:"+int_text(a.shown),"#loading");
         set_value("request-progress",f"Checking screenshot {a.shown+1} of {count}…");
         let job: task.Group<result<VerifiedImage>> = task.group();
         task.submit(job,(a.store,a.images[a.shown]),|work| verified_image(work.0,work.1));
@@ -187,25 +188,28 @@ fn next_attachment(mut Approval a) -> result<Approval> {
 }
 
 fn approval_events(mut Studio s) -> Studio {
-    let some(state)=s.pending else { return s; };
-    let mut a=state;
+    let some(slot)=s.pending else { return s; };
+    let mut a=unbox(slot);
     if a.failed || a.shown==list_len(a.images) { return s; }
     match next_attachment(a) {
-        ok(next) { s.pending=some(next); }
+        ok(next) { s.pending=some(box(next)); }
         err(why) {
             show("request-busy",false);
+            image_state("attach-image:"+int_text(a.shown),"#failed");
+            tip("share-image:"+int_text(a.shown),why);
             set_value("request-progress",why);
             tip("request-progress",why);
             class("request-progress","error",true);
             a.failed=true;
-            s.pending=some(a);
+            s.pending=some(box(a));
         }
     }
     s
 }
 
 fn dismiss_request(mut Studio s) -> Studio {
-    let some(a)=s.pending else { return s; };
+    let some(slot)=s.pending else { return s; };
+    let a=unbox(slot);
     if let some(worker)=a.worker { task.cancel_group(worker); }
     s.pending=none();
     remove_widget("request-sheet");
@@ -214,7 +218,8 @@ fn dismiss_request(mut Studio s) -> Studio {
 }
 
 fn confirm_request(mut Studio s) -> Studio {
-    let some(a)=s.pending else { return s; };
+    let some(slot)=s.pending else { return s; };
+    let a=unbox(slot);
     if a.preview || a.failed || a.shown!=list_len(a.images) { return s; }
     let remember=value("remember-request")=="1";
     s=dismiss_request(s);
@@ -247,7 +252,8 @@ fn request_viewer() {
 // read could silently substitute a screenshot or pin during approval.
 // Sending independently verifies the stored file and the complete request.
 fn inspect_attachment(mut Studio s, text action) -> Studio {
-    let some(state)=s.pending else { return s; };
+    let some(slot)=s.pending else { return s; };
+    let state=unbox(slot);
     let mut a=state;
     if let some(raw)=text.strip_prefix(action,"share-image:") {
         let ok(index)=parse_int(raw) else { return s; };
@@ -287,6 +293,6 @@ fn inspect_attachment(mut Studio s, text action) -> Studio {
             }
         }
     }
-    s.pending=some(a);
+    s.pending=some(box(a));
     s
 }

@@ -28,9 +28,9 @@ Keep `rustv-ide` next to the matching SDK. Set `RUSTV_IDE_COMPILER` to a compile
 1. Choose **Game** on the start screen or press **Ctrl+Shift+N** and pick **Game**. Give the new project a folder name such as `parade`. Studio generates a Lantern game and its tests.
 2. Press **F5**. Choose **Preview** to return to the running app after editing. Click the sky to add a light. Press **F8** while the preview is visible.
 3. Click the still image to mark a location. Type a specific observation such as “Make the newest light easier to spot against the clouds.” Press **Ctrl+Enter** to save the note with its screenshot.
-4. Return to **Code**, change a color and press **F5** again. In **Review**, choose the previous run and press **Compare** on the note. The earlier image and pin appear beside the new live app. Capture another note or mark the old one **Resolved**. Use **Reopen** if the issue returns.
+4. Return to **Code**, change a color and press **F5** again. In **Review**, choose the previous run. Click **Retest** on the note to freeze the new frame. Try **Wipe** to slide between the two images. Choose **Follow up** if more work is needed or **Verify fix** to prepare a verification note. Save the draft when ready.
 
-![An earlier screenshot and pin beside a later run of Sky Parade](assets/rustv-studio-compare.png)
+![Using Wipe to compare two captured Sky Parade frames](assets/rustv-studio-compare.png)
 
 For a visual layout, choose **New → Desktop form** or **New → Web form**, then **Design**. Place controls, edit properties, connect events and save inside the [form designer](toolchain.md#build-a-form-visually). Switch to **Run** to try the app. Saving the designer writes `layout.form`. Studio reloads clean tabs when the designer stops. Save any layout changes before stopping the designer, switching projects or closing Studio.
 
@@ -83,6 +83,17 @@ In **Review**, pick a run and filter by **All**, **Open** or **Resolved**. Click
 Press **F8** in Preview to freeze the visible app before typing. Click the image to place or move a pin. **Ctrl+Enter** saves. **Save and attach to Assistant** also prepares that note for your next message. For web apps the PNG contains the visible web viewport, excluding the gutters and browser controls.
 
 **Copy** copies Markdown with relative screenshot links. **Ask Assistant** prepares a request for that run’s open notes. Use **+** on a card for just that note. **All runs** (**Ctrl+Shift+R**) searches earlier notes by text, file, date or run number. Try `#3` or a phrase from the note. Select open notes across runs to attach them together. You can inspect the outgoing request before sending.
+
+### Compare two screenshots
+
+**Retest** captures the app before opening a comparison. This preserves a responsive web layout at its current width. For a fleeting moment in a game, capture with **F8** first, then choose **Compare with an earlier note** or press **Ctrl+Shift+R**. Select the earlier note. The text, pin and frame in your draft stay together, even if the app exits. For a live comparison, use the play icon beside **Retest**. Sharing space with an earlier screenshot can change the live app’s layout.
+
+- Press **Ctrl+1** or **Ctrl+2** to inspect either frame and **Ctrl+3** to see both. Scroll to zoom, drag to pan both images and press **Ctrl+P** to hide or show pins. **Ctrl+0** resets the view.
+- For matching dimensions, **Wipe** (**Ctrl+4**) lets you drag the divider or move it with **Alt+Left** and **Alt+Right**. **Changes** (**Ctrl+5**) highlights differing pixels in orange. Animation, time and input can change pixels independently of an edit.
+- **Follow up** links the new screenshot to the earlier note and leaves its status alone. **Verify fix** prepares a draft with **Resolve earlier note on save** checked. You can add details or clear the check. **Save & resolve** records the new screenshot and marks both notes resolved. Use **Reopen** if the issue returns.
+- Click a saved link to compare the original frames without running the app again. If both notes are open, **Attach both** adds them to Assistant. It keeps your **Images** choice. Attaching one note never adds the other automatically.
+
+### Keep a local record
 
 Each project has a `.rustv/studio/` directory with a local Git exclusion and a run counter. An example of the first run is shown below.
 

@@ -53,7 +53,7 @@ fn archive_actions(Archive state) {
     enable("archive-clear",n!=0);
 }
 
-fn archive_rows(Archive state) {
+fn archive_rows(Archive state, bool comparing=false) {
     remove_widget("archive-items");
     column("archive-list","archive-items",5);
     let records=state.results;
@@ -75,8 +75,15 @@ fn archive_rows(Archive state) {
         let name=if note.file!="" { basename(note.file)+f":{note.line}   ·   " } else { "" };
         let state_label=if note.resolved { "Resolved   ·   " } else { "" };
         label(id+"#body",id+"#date",state_label+name+run_date(note.captured),"caption",true);
-        if !note.resolved {
-            button(card,f"archive-pick:{state.serial}:{i}","","icon option","list-add");
+        if comparing {
+            glyph(card,id+"#compare","view-dual","muted");
+            tip(id,"Compare this screenshot with the draft\n"+note.body);
+        } else {
+            let actions=id+"#actions";
+            column(card,actions,3);
+            button(actions,f"archive-retest:{state.serial}:{i}","","icon quiet","view-dual","Freeze Preview and compare with this note");
+            if note.resolved { continue; }
+            button(actions,f"archive-pick:{state.serial}:{i}","","icon option","list-add");
             archive_choice(state,i);
         }
     }
@@ -120,6 +127,7 @@ fn reload_archive(mut Archive state, int delay) -> Archive {
 fn visit_note(mut Studio s, int index) -> result<Studio> {
     if index>=list_len(s.archive.results.rows) { return ok(s); }
     let hit=s.archive.results.rows[index];
+    if is_some(s.book.draft) { return compare_now(s,hit); }
     let store=store_path(s.editor.project)?;
     let review=load_review(store,hit.run)?;
     for note in review.notes {
@@ -141,9 +149,13 @@ fn archive_command(text action) -> bool {
 }
 
 fn archive_action(mut Studio s, text action) -> result<Studio> {
+    let choosing=is_some(s.book.draft);
     if action=="archive-search" {
         if s.editor.project.target=="" { return ok(s); }
         s.editor=open_side(s.editor,"archive");
+        set_value("archive-title",if choosing { "Compare with a note" } else { "Notes across runs" });
+        tip("archive-back",if choosing { "Return to draft   Esc" } else { "Return to the selected run   Esc" });
+        show("archive-actions",!choosing);
         s.archive=reload_archive(s.archive,1);
         focus("archive-filter");
         return ok(s);
@@ -152,6 +164,7 @@ fn archive_action(mut Studio s, text action) -> result<Studio> {
     if action=="archive-back" || action=="escape" {
         s.archive=stop_archive(s.archive);
         s.editor=open_side(s.editor,"review");
+        if choosing { focus("note-text"); }
         return ok(s);
     }
     if action=="archive-filter" {
@@ -162,17 +175,19 @@ fn archive_action(mut Studio s, text action) -> result<Studio> {
     if action=="filter:archive-filter" || action=="archive-open" || action=="archive-again" {
         s.archive=reload_archive(s.archive,if action=="filter:archive-filter" { 220 } else { 1 });
     }
+    if choosing && (action=="archive-clear" || action=="archive-attach" || text.starts_with(action,"archive-pick:")) { return ok(s); }
     if action=="archive-more" || action=="archive-clear" {
         if action=="archive-more" { s.archive.limit+=24; } else { s.archive.selected=[]; }
-        if s.archive.due==0 && is_none(s.archive.job) { archive_rows(s.archive); }
+        if s.archive.due==0 && is_none(s.archive.job) { archive_rows(s.archive,choosing); }
         else { archive_actions(s.archive); }
     }
-    if text.starts_with(action,"archive-show:") || text.starts_with(action,"archive-pick:") {
+    if text.starts_with(action,"archive-show:") || text.starts_with(action,"archive-pick:") || text.starts_with(action,"archive-retest:") {
         let parts=text_split(action,":");
         if list_len(parts)!=3 || parts[1]!=int_text(s.archive.serial) { return ok(s); }
         let i=parse_int(parts[2])?;
         if i>=list_len(s.archive.results.rows) { return ok(s); }
         if parts[0]=="archive-show" { return visit_note(s,i); }
+        if parts[0]=="archive-retest" { return compare_now(s,s.archive.results.rows[i]); }
         let note=s.archive.results.rows[i];
         let item=note_reference(note);
         if archive_selection(s.archive.selected,note) {
@@ -221,7 +236,7 @@ fn archive_events(mut Studio s, int now) -> Studio {
                 match result {
                     ok(found) {
                         s.archive.results=found;
-                        archive_rows(s.archive);
+                        archive_rows(s.archive,is_some(s.book.draft));
                         reveal_item("archive-scroll","archive-items");
                         if jump {
                             match visit_note(s,0) {
