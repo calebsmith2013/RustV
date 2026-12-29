@@ -1,0 +1,75 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_binary_terms() -> result<unit> {
+    trials(|n| {
+        let mark = n%512+1;
+        let lhs = BinaryValue(0,11,none());
+        let rhs = BinaryValue(2,12,none());
+        let plus = BinaryLink(1,Opcode::Add,1,8,false,true);
+        let times = BinaryLink(3,Opcode::Multiply,1,9,false,true);
+        let logical = BinaryLink(5,Opcode::And,1,2,true,false);
+        let choice = BinaryLink(7,Opcode::Or,1,1,true,false);
+        let shift = BinaryLink(1,Opcode::ShiftLeft,2,7,false,false);
+        test.equal(binary_link(1,Opcode::ShiftLeft,2,7),some(shift));
+        test.equal(binary_link(1,Opcode::Add,1,9),none::<BinaryLink>());
+        test.equal(binary_link(1,Opcode::Add,1,0),some(plus));
+        let mut positions = list<(int,bool)>();
+        let (optional,terms) = binary_terms("a",lhs,plus,|at,open| {
+            push(positions,(at,open));
+            let next = match at { 2 { some(times) } 4 { some(logical) } 6 { some(choice) } _ { none() } };
+            ok(("v"+int_text(at),BinaryValue(at,at+10,none()),next))
+        })?;
+        test.equal(optional,true);
+        test.equal(positions,[(2,false),(4,false),(6,true),(8,false)]);
+        let mut calls = list<(int,int,int,int,int)>();
+        let mut sites = list<int>();
+        let (code,ty,literal) = binary_finish(terms,|op,a,x,b,y| {
+            push(calls,(op.at,a,x,b,y));
+            100+op.at
+        },|at| { push(sites,at); at+mark })?;
+        test.equal(calls,[(3,2,12,4,14),(1,0,11,2,103),(5,0,101,6,16),(7,0,105,8,18)]);
+        test.equal(sites,[3,1]);
+        let product = binary_pair("v2",Opcode::Multiply,"v4",mark+3);
+        let sum = binary_pair("a",Opcode::Add,product,mark+1);
+        let conjunction = binary_pair(sum,Opcode::And,"v6",0);
+        test.equal(code,binary_pair(conjunction,Opcode::Or,"v8",0));
+        test.equal(ty,107);
+        test.equal(literal,none::<(int,int)>());
+        let check = |_,_,x,_,y| x+y;
+        let site = |_| mark;
+        for link in [plus,shift,logical] {
+            let (conditional,pair) = binary_terms("a",lhs,link,|at,open| {
+                test.equal((at,open),(link.at+link.width,link.conditional));
+                ok(("b",rhs,none()))
+            })?;
+            test.equal(conditional,link.conditional);
+            let expected = binary_pair("a",link.op,"b",if link.located { mark } else { 0 });
+            test.equal(binary_finish(pair,check,site),ok((expected,23,none::<(int,int)>())));
+        }
+        let known = BinaryValue(0,11,some((64,mark)));
+        let pair = BinaryTerms::Pair("a",known,plus,"b",known);
+        let mut hits = 0;
+        let folded = binary_finish(pair,check,|_| { hits+=1; 0 })?;
+        test.equal(folded,(literal_expression(64,mark+mark),22,some((64,mark+mark))));
+        let all = BinaryTerms::Chain(["a","a","a"],[known,known,known],[plus,times]);
+        let combined = mark+mark*mark;
+        test.equal(binary_finish(all,check,|_| { hits+=1; 0 })?,
+                   (literal_expression(64,combined),33,some((64,combined))));
+        test.equal(hits,0);
+        let bad = "invalid binary operand count";
+        for invalid in [BinaryTerms::Chain([],[],[]),
+                        BinaryTerms::Chain(["x"],[lhs,rhs,known],[plus,times]),
+                        BinaryTerms::Chain(["a","b","c"],[lhs,rhs,known],[plus])] {
+            test.expect(is_err(binary_finish(invalid,check,site)),bad);
+        }
+        for fail in [2,4] {
+            let result = binary_terms("a",lhs,plus,|at,_| {
+                if at==fail { return err("bad right operand"); }
+                ok(("b",rhs,some(times)))
+            });
+            test.expect(is_err(result),"missing right operand");
+        }
+        ok(())
+    })
+}

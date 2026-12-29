@@ -124,3 +124,84 @@ fn reduce_binary(mut list<text> values, list<int> levels,
     }
     (binary_expression(values,steps),none())
 }
+
+// Keep the operand position, inferred type and any known integer
+// together. Operator locations survive the precedence reduction.
+copy struct BinaryLink(int at, Opcode op, int width, int level, bool conditional, bool located);
+struct BinaryValue(int token, int ty, option<(int,int)> literal);
+enum BinaryTerms {
+    Pair(text,BinaryValue,BinaryLink,text,BinaryValue),
+    Chain(list<text>,list<BinaryValue>,list<BinaryLink>)
+}
+
+// Resolve the minimum precedence before advancing past a possible
+// second token in a shift or comparison.
+fn binary_link(int at, Opcode op, int width, int minimum) -> option<BinaryLink> {
+    let (level,conditional,located) = binary_binding(op,minimum)?;
+    some(BinaryLink(at,op,width,level,conditional,located))
+}
+
+// The first conditional operator opens one optional region for all
+// remaining operands. A single operation allocates no lists.
+fn binary_terms(text lhs, BinaryValue left, BinaryLink first,
+                mut fn(int,bool) -> result<(text,BinaryValue,option<BinaryLink>)> read)
+    -> result<(bool,BinaryTerms)> {
+    let mut optional = first.conditional;
+    let (rhs,right,next) = read(first.at+first.width,optional)?;
+    let some(second) = next else {
+        return ok((optional,BinaryTerms::Pair(lhs,left,first,rhs,right)));
+    };
+    let mut values = [lhs,rhs];
+    let mut inputs = [left,right];
+    let mut operators = [first];
+    let mut link = second;
+    while true {
+        let open = !optional && link.conditional;
+        if open { optional=true; }
+        let (code,item,more) = read(link.at+link.width,open)?;
+        push(operators,link);
+        push(inputs,item);
+        push(values,code);
+        let some(after) = more else { break; };
+        link=after;
+    }
+    ok((optional,BinaryTerms::Chain(values,inputs,operators)))
+}
+
+// Always type check a pair before folding its integer operands. Reuse
+// the leftmost token as the position of an intermediate result. Register
+// an arithmetic site only when the operation survives folding.
+fn binary_finish(BinaryTerms terms,
+                 mut fn(BinaryLink,int,int,int,int) -> int check, mut fn(int) -> int site)
+    -> result<(text,int,option<(int,int)>)> {
+    match terms {
+        BinaryTerms::Pair(lhs,left,link,rhs,right) {
+            let ty = check(link,left.token,left.ty,right.token,right.ty);
+            let constant = fold_operands(link.op,left.literal,right.literal);
+            if let some((width,value)) = constant {
+                return ok((literal_expression(width,value),ty,constant));
+            }
+            let mark = if link.located { site(link.at) } else { 0 };
+            ok((binary_pair(lhs,link.op,rhs,mark),ty,none()))
+        }
+        BinaryTerms::Chain(values,inputs,operators) {
+            if list_len(inputs)<3 || list_len(values)!=list_len(inputs) ||
+               list_len(operators)+1!=list_len(inputs) { return err("invalid binary operand count"); }
+            let levels = [for link in operators { link.level }];
+            let constants = [for input in inputs { input.literal }];
+            let mut slots = inputs;
+            let (text_out,literal) = reduce_binary(values,levels,constants,|left,i| {
+                let link = operators[i];
+                let a = slots[left];
+                let b = slots[i+1];
+                let ty = check(link,a.token,a.ty,b.token,b.ty);
+                slots[left].ty=ty;
+                link.op
+            },|i| {
+                let link = operators[i];
+                if link.located { site(link.at) } else { 0 }
+            });
+            ok((text_out,slots[0].ty,literal))
+        }
+    }
+}

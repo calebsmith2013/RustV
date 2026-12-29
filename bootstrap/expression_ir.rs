@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! Build a typed, postorder program before rendering an infix expression.
 //! Each leaf and each surviving operation has exactly one use.
-use super::super::{
-    inference::{Graph, Id},
-    ir::{Checked, Instruction, Op, Value},
-};
+use super::super::{inference::Id, ir::{Instruction, Value}};
+#[cfg(not(rv_scanner))]
+use super::super::{inference::Graph, ir::{Checked, Op}};
 use super::{infix_at, FlowOp, Parser, Result, Scope, PREFIX};
 
 #[cfg(rv_scanner)]
 use super::super::scanner::{
-    rv_binary_binding as binding, rv_binary_pair as pair, rv_fold_operands,
-    rv_literal_expression as literal_expression, rv_reduce_binary, RvList,
+    rv_binary_link, rv_binary_terms, rv_binary_finish, rv_BinaryLink as Infix, rv_BinaryValue,
 };
 
 #[cfg(not(rv_scanner))]
@@ -27,6 +25,7 @@ fn binding(op: Op, minimum: u64) -> Option<(u64, bool, bool)> {
     ))
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Clone, Copy)]
 pub(super) struct Infix {
     site: usize,
@@ -49,15 +48,16 @@ pub(crate) struct Constant {
     literal: Literal,
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Clone, Copy)]
 struct Slot {
     value: Value,
     constant: Option<Literal>,
     index: u64,
-    #[cfg(not(rv_scanner))]
     pending_literal: bool,
 }
 
+#[cfg(not(rv_scanner))]
 impl Slot {
     // Only surviving constants need a spelling. A chain of constant
     // reductions can use the same leaf without formatting each prefix.
@@ -140,13 +140,6 @@ impl Literal {
         }
     }
 
-    #[cfg(rv_scanner)]
-    fn evaluate(checked: &Checked, a: Option<Self>, b: Option<Self>) -> Option<Self> {
-        let parts = |v: Self| (v.width, v.value);
-        let (width, value) = rv_fold_operands(checked.instruction.op, a.map(parts), b.map(parts))?;
-        Some(Self { width, value })
-    }
-
     #[cfg(not(rv_scanner))]
     fn evaluate(checked: &Checked, a: Option<Self>, b: Option<Self>) -> Option<Self> {
         let (a, b) = (a?, b?);
@@ -155,6 +148,7 @@ impl Literal {
         Some(Self { width, value })
     }
 
+    #[cfg(not(rv_scanner))]
     fn render(self) -> String {
         literal_expression(self.width, self.value)
     }
@@ -181,10 +175,57 @@ fn literal_expression(width: u64, value: u64) -> String {
 }
 
 impl Parser {
+    #[cfg(rv_scanner)]
+    pub(super) fn infix(&self, minimum: u8) -> Option<Infix> {
+        let (op, width) = infix_at(self.words.as_slice())?;
+        rv_binary_link(self.words.pos as u64, op, width as u64, minimum.into())
+    }
+
+    #[cfg(rv_scanner)]
+    fn operand(&mut self, scope: &Scope, token: usize) -> rv_BinaryValue {
+        rv_BinaryValue {
+            p_token: token as u64,
+            p_ty: self.expression_type(scope, token),
+            p_literal: Literal::from_source(self, token, self.words.pos).map(|v| (v.width, v.value)),
+        }
+    }
+
+    #[cfg(rv_scanner)]
+    pub(super) fn binary_tail(
+        &mut self, scope: &Scope, first: usize, minimum: u8, lhs: String, op: Infix,
+    ) -> Result<String> {
+        let (optional, terms) = rv_binary_terms(lhs, self.operand(scope, first), op, |token, open| {
+            if open { self.flow.push(FlowOp::v_Optional); }
+            self.words.pos = token as usize;
+            let rhs = self.expression(scope, PREFIX)?;
+            Ok((rhs, self.operand(scope, token as usize), self.infix(minimum)))
+        })?;
+        if optional { self.flow.close(); }
+        let graph = &mut self.declarations.typing.graph;
+        let (sites, function) = (&mut self.runtime_sites, &self.runtime_function);
+        let (text, ty, result) = rv_binary_finish(
+            terms,
+            |link, a, lhs, b, rhs| {
+                graph.check_operation(Instruction {
+                    op: link.p_op,
+                    site: link.p_at as usize,
+                    left: Value { token: a as usize, ty: lhs },
+                    right: Value { token: b as usize, ty: rhs },
+                    update: false,
+                }).result
+            },
+            |at| Self::register_site(sites, function, at as usize).map_or(0, |n| n as u64 + 1),
+        )?;
+        self.save_result(first, ty, result.map(|(width, value)| Literal { width, value }));
+        Ok(text)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn arithmetic_site(&mut self, op: Infix) -> u64 {
         Self::record_arithmetic(&mut self.runtime_sites, &self.runtime_function, op)
     }
 
+    #[cfg(not(rv_scanner))]
     fn record_arithmetic(
         sites: &mut Option<Vec<(usize, String)>>,
         function: &str,
@@ -195,6 +236,7 @@ impl Parser {
         } else { 0 }
     }
 
+    #[cfg(not(rv_scanner))]
     pub(super) fn infix(&self, minimum: u8) -> Option<Infix> {
         let (op, width) = infix_at(self.words.as_slice())?;
         let (level, conditional, located) = binding(op, minimum.into())?;
@@ -208,6 +250,7 @@ impl Parser {
         })
     }
 
+    #[cfg(not(rv_scanner))]
     fn operand(&mut self, scope: &Scope, token: usize, index: u64) -> Slot {
         Slot {
             value: Value {
@@ -216,7 +259,6 @@ impl Parser {
             },
             constant: Literal::from_source(self, token, self.words.pos),
             index,
-            #[cfg(not(rv_scanner))]
             pending_literal: false,
         }
     }
@@ -233,6 +275,7 @@ impl Parser {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     pub(super) fn binary_tail(
         &mut self,
         scope: &Scope,
@@ -292,35 +335,6 @@ impl Parser {
             self.flow.close();
         }
         self.reduce_chain(first, slots, values, operators, levels)
-    }
-
-    #[cfg(rv_scanner)]
-    fn reduce_chain(
-        &mut self,
-        first: usize,
-        mut slots: Vec<Slot>,
-        values: Vec<String>,
-        operators: Vec<Infix>,
-        levels: Vec<u64>,
-    ) -> Result<String> {
-        let constants = slots.iter().map(|s| s.constant.map(|v| (v.width, v.value))).collect();
-        let graph = &mut self.declarations.typing.graph;
-        let (sites, function) = (&mut self.runtime_sites, &self.runtime_function);
-        let (text, result) = rv_reduce_binary(
-            RvList::new(values),
-            RvList::new(levels),
-            RvList::new(constants),
-            |left, i| {
-                let (left, i) = (left as usize, i as usize);
-                let checked = slots[left].checked(operators[i], slots[i + 1], graph);
-                slots[left].value.ty = checked.result;
-                checked.instruction.op
-            },
-            |i| Self::record_arithmetic(sites, function, operators[i as usize]),
-        );
-        let literal = result.map(|(width, value)| Literal { width, value });
-        self.save_result(first, slots[0].value.ty, literal);
-        Ok(text)
     }
 
     #[cfg(not(rv_scanner))]
