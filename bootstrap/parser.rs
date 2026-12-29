@@ -378,9 +378,21 @@ impl TypeParameters {
         self.names.iter().zip(&self.bounds).filter(|(_, bound)| bound.starts_with("const "))
             .map(|(name, _)| name[3..].to_owned())
     }
+    #[cfg(rv_scanner)]
+    fn declaration(&self) -> String {
+        syntax::rv_generic_clause(syntax::RvList::new(self.bounds.clone()))
+    }
+
+    #[cfg(not(rv_scanner))]
     fn declaration(&self) -> String {
         if self.bounds.is_empty() { String::new() } else { format!("<{}>", self.bounds.join(",")) }
     }
+    #[cfg(rv_scanner)]
+    fn arguments(&self) -> String {
+        syntax::rv_generic_clause(syntax::RvList::new(self.names.clone()))
+    }
+
+    #[cfg(not(rv_scanner))]
     fn arguments(&self) -> String {
         if self.names.is_empty() { String::new() } else { format!("<{}>", self.names.join(",")) }
     }
@@ -4384,6 +4396,15 @@ impl Parser {
 
     // The seed parser and trait declarations use the same import checks.
     // Keep generic parameter diagnostics aligned with compiler/types.rv.
+    #[cfg(rv_scanner)]
+    fn check_bound_imports(&self, bounds: &str) -> Result<()> {
+        let issue = syntax::rv_bound_import_issue(
+            bounds.to_owned(), self.standard.contains("json"), self.standard.contains("csv"),
+        );
+        if issue.is_empty() { Ok(()) } else { Err(issue) }
+    }
+
+    #[cfg(not(rv_scanner))]
     fn check_bound_imports(&self, bounds: &str) -> Result<()> {
         if bounds.contains("::json::Record") && !self.standard.contains("json") {
             return Err("the json bound requires use std json;".into());

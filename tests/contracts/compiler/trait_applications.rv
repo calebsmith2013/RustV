@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_trait_arguments() -> result<unit> {
+    trials(|n| {
+        let key = "Item"+int_text(n);
+        let name = "Scope"+int_text(n);
+        let ty = "rv_T"+int_text(n);
+        test.equal(generic_clause([]),"");
+        test.equal(generic_clause([key,ty]),"<"+key+","+ty+">");
+        let full = " + a::json::Record + b::csv::Record";
+        test.equal(bound_import_issue(full,false,false),"the json bound requires use std json;");
+        test.equal(bound_import_issue(full,true,false),"the csv bound requires use std csv;");
+        test.equal(bound_import_issue(full,true,true),"");
+        test.equal(bound_import_issue(name,false,false),"");
+        let raw = "rv_T: Clone + rv_"+name+" + rv_"+name+"X + rv_A<rv_"+name+">";
+        let code = "<"+ty+">";
+        let updated = "rv_T: Clone + rv_"+name+code+" + rv_"+name+"X + rv_A<rv_"+name+">";
+        test.equal(trait_bound_code(raw,name,code),updated);
+        let words = ["A",":","send","+",name,"<",ty,">"];
+        let mut order = list<text>();
+        let out = applied_trait_bounds(["Z",raw],[(1,2),(1,4)],|i| words[i],|at,label,explicit| {
+            push(order,label);
+            if !explicit { return ok(""); }
+            test.equal(at,5);
+            ok(code)
+        });
+        test.equal(out,ok(["Z",updated]));
+        test.equal(order,["send",name]);
+        test.equal(applied_trait_bounds([raw],[(1,4)],|i| words[i],|at,label,explicit| ok(code)),
+                   err("invalid trait parameter"));
+        test.equal(applied_trait_bounds([raw],[(0,4)],|i| words[i],|at,label,explicit| err(key)),err(key));
+        // Fail each read in turn, including punctuation and the member
+        // name. A rejected read must never advance to the next type.
+        let sample = ["<",ty,",",key,"=",ty,">"];
+        for fail in 0..6 {
+            let mut calls = 0;
+            let rejected = trait_arguments(name,1,true,0,|i| type_token(sample,i),|op| {
+                calls+=1;
+                if calls==fail+1 { return err(key); }
+                match op {
+                    TraitRead::Name { ok((4,key,true)) }
+                    TraitRead::Type { ok((2,ty,false)) }
+                    TraitRead::Associated(label) { ok((6,ty,false)) }
+                    TraitRead::Expect(token) { ok((calls,"",false)) }
+                }
+            });
+            test.equal(rejected,err(key));
+            test.equal(calls,fail+1);
+        }
+        for (tokens,arity,allowed,expected) in [
+            (["{"],0,true,ok(("",0))),
+            (["{"],1,true,err("trait "+name+" expects 1 type argument, got 0")),
+            (["<",">"],0,false,err("trait "+name+" takes no type arguments. Remove <>")),
+            (["<",ty,">"],1,false,ok((code,1))),
+            (["<",ty,",",ty,",",">"],2,true,ok(("<"+ty+","+ty+">",2))),
+            (["<",ty,",",key,"=",ty,">"],1,true,ok(("<"+ty+",rv_"+key+"="+ty+">",1))),
+            (["<",key,"=",ty,">"],0,true,ok(("<rv_"+key+"="+ty+">",0))),
+            (["<",key,"=",ty,">"],0,false,err("define associated types inside the implementation")),
+            (["<","Bad","=",ty,">"],0,true,err("associated type Bad is not part of trait "+name)),
+            (["<",key,"=",ty,",",key,"=",ty,">"],0,true,err("duplicate associated type "+key+" for "+name)),
+            (["<",key,"=",ty,",",ty,">"],1,true,err("put positional trait arguments before associated type bindings")),
+            (["<",ty,">"],2,true,err("trait "+name+" expects 2 type arguments, got 1")),
+            (["<",ty],1,true,err("expected >")),
+            (["<"],1,true,err("missing type")),
+            (["<",key,"="],0,true,err("missing associated type"))
+        ] {
+            let mut pos = 0;
+            let result = trait_arguments(name,arity,allowed,0,|i| type_token(tokens,i),|op| {
+                let token = type_token(tokens,pos);
+                pos+=1;
+                match op {
+                    TraitRead::Name { ok((pos,token,token==key)) }
+                    TraitRead::Expect(want) {
+                        if token!=want { return err("expected "+want); }
+                        ok((pos,"",false))
+                    }
+                    TraitRead::Type {
+                        if token=="" { return err("missing type"); }
+                        ok((pos,token,false))
+                    }
+                    TraitRead::Associated(member) {
+                        test.equal(member,key);
+                        test.equal(token,"=");
+                        if pos>=list_len(tokens) { return err("missing associated type"); }
+                        let value = tokens[pos];
+                        pos+=1;
+                        ok((pos,value,false))
+                    }
+                }
+            });
+            test.equal(result,expected);
+        }
+        ok(())
+    })
+}

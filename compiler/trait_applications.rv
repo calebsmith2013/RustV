@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Render a declaration with bounds or an application with just arguments.
+fn generic_clause(list<text> items) -> text {
+    if list_len(items)==0 { return ""; }
+    "<"+text_join(items,",")+">"
+}
+
+// Use the same import order for parameters, parent traits and members.
+fn bound_import_issue(text bounds, bool json, bool csv) -> text {
+    if !json && text_contains(bounds,"::json::Record") {
+        return "the json bound requires use std json;";
+    }
+    if !csv && text_contains(bounds,"::csv::Record") {
+        return "the csv bound requires use std csv;";
+    }
+    ""
+}
+
+enum TraitRead { Expect(text), Name, Type, Associated(text) }
+
+// Parse names before reading their values so a duplicate cannot affect
+// inference. Only positional arguments contribute to the trait's arity.
+fn trait_arguments(text name, int expected, bool bindings, mut int pos,
+                   fn(int) -> text word, mut fn(TraitRead) -> result<(int,text,bool)> read)
+                   -> result<(text,int)> {
+    let explicit = word(pos)=="<";
+    let mut args = list<text>();
+    let mut keys = set<text>();
+    let mut count = 0;
+    if explicit {
+        let (start,_,_) = read(TraitRead::Expect("<"))?;
+        pos=start;
+        while word(pos)!=">" {
+            if word(pos+1)=="=" {
+                let (_,key,member) = read(TraitRead::Name)?;
+                if !bindings { return err("define associated types inside the implementation"); }
+                if !member { return err("associated type "+key+" is not part of trait "+name); }
+                if !set_insert(keys,key) { return err("duplicate associated type "+key+" for "+name); }
+                let (next,value,_) = read(TraitRead::Associated(key))?;
+                push(args,"rv_"+key+"="+value);
+                pos=next;
+            } else {
+                if count!=list_len(args) {
+                    return err("put positional trait arguments before associated type bindings");
+                }
+                let (next,value,_) = read(TraitRead::Type)?;
+                push(args,value);
+                count+=1;
+                pos=next;
+            }
+            if word(pos)!="," { break; }
+            let (after,_,_) = read(TraitRead::Expect(","))?;
+            pos=after;
+        }
+        read(TraitRead::Expect(">"))?;
+    }
+    let issue = declaration_arity_issue(name,expected,count);
+    if issue!="" { return err("trait "+issue); }
+    if explicit && list_len(args)==0 { return err("trait "+name+" takes no type arguments. Remove <>"); }
+    ok((generic_clause(args),count))
+}
+
+// Match a complete bound so a shared prefix or a nested trait stays intact.
+fn trait_bound_code(text declaration, text name, text code) -> text {
+    let target = "rv_"+name;
+    let mut parts = list<text>();
+    for part in text_split(declaration," + ") {
+        push(parts,if part==target { target+code } else { part });
+    }
+    text_join(parts," + ")
+}
+
+// Resolve each use at its own source position. A bound without arguments
+// may still have an arity error. Stop as soon as the type reader fails.
+fn applied_trait_bounds(mut list<text> rendered, list<(int,int)> bounds,
+                        fn(int) -> text word, mut fn(int,text,bool) -> result<text> apply)
+                        -> result<list<text>> {
+    for (slot,index) in bounds {
+        let name = word(index);
+        let code = apply(index+1,name,word(index+1)=="<")?;
+        if code=="" { continue; }
+        if slot>=list_len(rendered) { return err("invalid trait parameter"); }
+        rendered[slot]=trait_bound_code(rendered[slot],name,code);
+    }
+    ok(rendered)
+}

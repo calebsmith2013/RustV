@@ -315,12 +315,8 @@ fn parse_type_parameters(list<text> tokens, int start, text owner,
             if parsed.error != "" { return ParsedParameters(names, bounds, parsed.next, parsed.error); }
             bound = parsed.code;
             pos = parsed.next;
-            if !has_json && text_contains(bound, "::json::Record") {
-                return ParsedParameters(names, bounds, pos, "the json bound requires use std json;");
-            }
-            if !has_csv && text_contains(bound, "::csv::Record") {
-                return ParsedParameters(names, bounds, pos, "the csv bound requires use std csv;");
-            }
+            let issue = bound_import_issue(bound, has_json, has_csv);
+            if issue != "" { return ParsedParameters(names, bounds, pos, issue); }
         }
         push(names, text_join(["rv_", item.code], ""));
         if length {

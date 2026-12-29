@@ -35,6 +35,44 @@ impl Parser {
 
     // Parse arguments with the normal type reader so aliases, type parameters
     // and qualified library types get the same checks as function inputs.
+    #[cfg(rv_scanner)]
+    fn trait_arguments(&mut self, name: &str, bindings: bool) -> Result<String> {
+        use super::syntax::{rv_trait_arguments, rv_TraitRead as Read};
+        let arity = self.declarations.contracts.arity.get(name).copied().unwrap_or(0);
+        let start = self.words.pos;
+        let words = self.words.all.clone();
+        let (code, count) = rv_trait_arguments(
+            name.to_owned(), arity as u64, bindings, start as u64,
+            |at| words.get(at as usize).cloned().unwrap_or_default(),
+            |step| {
+                let mut member = false;
+                let value = match step {
+                    Read::v_Expect(word) => { self.expect(&word)?; String::new() }
+                    Read::v_Type => self.ty()?,
+                    Read::v_Name => {
+                        let key = self.name()?;
+                        member = self.declarations.typing.has_member(name, &key);
+                        key
+                    }
+                    Read::v_Associated(key) => {
+                        self.expect("=")?;
+                        let first = self.words.pos;
+                        let ty = self.ty()?;
+                        let id = self.declarations.annotation(&words[first..self.words.pos]);
+                        self.declarations.typing.member_bounds(first, name, &key, id);
+                        ty
+                    }
+                };
+                Ok((self.words.pos as u64, value, member))
+            },
+        )?;
+        if count != 0 {
+            self.declarations.trait_use(name, start - 1, &words[start..self.words.pos], count as usize);
+        }
+        Ok(code)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn trait_arguments(&mut self, name: &str, bindings: bool) -> Result<String> {
         let arity = self.declarations.contracts.arity.get(name).copied().unwrap_or(0);
         let mut args = Vec::new();
@@ -85,6 +123,30 @@ impl Parser {
         Ok(format!("<{}>", args.join(",")))
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn applied_bounds(
+        &mut self, start: usize, rendered: &mut [String],
+    ) -> Result<()> {
+        let end = self.words.pos;
+        let words = self.words.all.clone();
+        let header = super::super::generics::read_header(&words[start..end]);
+        let result = super::syntax::rv_applied_trait_bounds(
+            super::syntax::RvList::new(rendered.to_vec()), header.p_bounds,
+            |i| words.get(start + i as usize).cloned().unwrap_or_default(),
+            |at, name, explicit| {
+                if !explicit && !self.declarations.contracts.arity.contains_key(&name) {
+                    return Ok(String::new());
+                }
+                self.words.pos = start + at as usize;
+                self.trait_arguments(&name, true)
+            },
+        )?;
+        rendered.clone_from_slice(result.as_slice());
+        self.words.pos = end;
+        Ok(())
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn applied_bounds(
         &mut self, start: usize, rendered: &mut [String],
     ) -> Result<()> {
