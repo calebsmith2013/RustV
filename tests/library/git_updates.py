@@ -780,6 +780,25 @@ def exercise(app, work):
     orig = objects / ".git/ORIG_HEAD"
     orig.write_bytes((seed + "\n").encode("ascii"))
     assert read("@", "dir/é 7") == b"=plain"
+    # A whole @ expands before resolving the name. With a suffix,
+    # only the first candidate is HEAD. An unborn HEAD can then select
+    # a literal @ from a branch or tag.
+    git(objects, "update-ref", "refs/heads/@", seed)
+    assert read("@:dir", "é 7") == b"=plain"
+    assert read("@~0", "dir/é 7") == b"=plain"
+    git(objects, "symbolic-ref", "HEAD", "refs/heads/unborn")
+    try:
+        assert read("@", "dir/é 7") == b"-"
+        assert read("@:dir", "é 7") == b"-"
+        git(objects, "update-ref", "refs/tags/@", tip)
+        assert read("@", "dir/é 7") == b"-"
+        for op in ("@:", "@~0", "@^0", "@@{0}", "@^{tree}"):
+            assert read(op, "dir/é 7") == b"=plain", op
+        assert read("@:dir", "é 7") == b"=plain"
+    finally:
+        git(objects, "symbolic-ref", "HEAD", "refs/heads/main")
+        for ref in ("refs/tags/@", "refs/heads/@"):
+            git(objects, "update-ref", "-d", ref)
     assert read("ORIG_HEAD", "dir/é 7") == b"-"
     assert read("refs/heads/ORIG_HEAD", "dir/é 7") == b"=plain"
     orig.unlink()

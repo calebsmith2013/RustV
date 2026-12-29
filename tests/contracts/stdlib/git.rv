@@ -2765,7 +2765,7 @@ fn test_git_revision_plan() -> result<unit> {
         test.equal(plan.parents,[(pos,1),(1,3)]);
         let some(root) = _revision_plan("HEAD^{tree}") else { return err("rejected tree"); };
         test.equal((root.commit,root.tree,root.parents),(false,true,list<(int,int)>()));
-        for invalid in ["","~","@^",":a","a:x","x y","a..b","x@{0}","x^{}x","x^{",
+        for invalid in ["","~",":a","a:x","x y","a..b","x@{0}","x^{}x","x^{",
                         "a^{}^{tag}","b^0^{tag}","b~^{tag}","a^{commit}^{tag}","b^{tree}^{tag}",
                         "a^{blob}^","a^{blob}^{tree}","a^{tree}^{blob}","a^{commit}^{blob}","b^/","c^{tree}~","a^{tree}^{commit}","a~2147483647~","x^2147483648","a~4294967296"] {
             test.expect(is_none(_revision_plan(invalid)),"unexpected direct revision "+invalid);
@@ -4218,7 +4218,7 @@ fn test_git_message_parse() -> result<unit> {
         test.equal(calls,["^first","recent: message"]);
         let miss = |start,pattern| _RevisionRead::<bytes>::Retry;
         test.equal(_message_revision(name+"~",resolve,miss),_RevisionRead::Found(name+"~"));
-        for bad in ["^{/x}","@^{/x}","HEAD^{/}","HEAD^{/x}b",":/","x^{/bad",name+"^{/absent}"] {
+        for bad in ["^{/x}","HEAD^{/}","HEAD^{/x}b",":/","x^{/bad",name+"^{/absent}"] {
             test.equal(_message_revision(bad,resolve,miss),_RevisionRead::Retry);
         }
         test.equal(_directory_split(chain+":dir:leaf"),some(text.byte_len(chain)));
@@ -6686,9 +6686,8 @@ fn test_git_unbound_revisions() -> result<unit> {
                 test.expect(!_revision_unbound(spec),spec);
                 test.equal(_revision_request(spec,commit,skip,absent,load,reject),none::<result<bytes>>());
             }
-            for spec in ["@:"+member,member+":"+text.repeat("x",4096)] {
-                test.equal(_revision_request(spec,commit,skip,absent,load,fallback),some(ok(b"other")));
-            }
+            let long = member+":"+text.repeat("x",4096);
+            test.equal(_revision_request(long,commit,skip,absent,load,fallback),some(ok(b"other")));
             let search = ":/"+member+"^{";
             test.expect(!_revision_unbound(search),"global search");
             let hit = _RevisionValue(1,b"id",b"root");
@@ -6866,6 +6865,56 @@ fn test_git_export_comparison() -> result<unit> {
             } else { none() };
             test.equal(change,expected);
         }
+        ok(())
+    })
+}
+
+fn test_git_at_lookup() -> result<unit> {
+    trials(|n| {
+        let alias = ["HEAD","refs/@","refs/tags/@","refs/heads/@","refs/remotes/@","refs/remotes/@/HEAD"];
+        test.equal(_revision_refs("@"),alias);
+        let pos = n%6;
+        let raw = encoding.bytes(text.repeat("0123456789",2));
+        let id = encoding.hex(raw);
+        let item = _RevisionValue(1,raw,b"tree");
+        let some(plan) = _revision_plan("@^") else { return err("parent step"); };
+        test.equal((plan.name,plan.parents),("@",[(1,1)]));
+        let some(step) = _revision_plan("@~0") else { return err("zero steps"); };
+        test.equal(step.name,"@");
+        let selected = _revision_base("@",|key| {
+            if key==alias[pos] { return ok(some(raw)); }
+            ok(none())
+        },|dir,lo,hi| _RevisionRead::Retry);
+        test.equal(selected,_RevisionRead::Found(raw));
+        let load = |oid| some(_RevisionValue(2,oid,oid));
+        let key = "α-"+int_text(n);
+        let spec = "@:"+key;
+        let find = |tree,i,j| {
+            test.equal((tree,spec[i..j]),(b"tree",key));
+            some((b"member",true))
+        };
+        let reject = || { test.expect(false,"unexpected revision retry"); none::<result<bytes>>() };
+        for (source,base,root) in [("@","HEAD",b"tree"),("@:","@",b"tree"),(spec,"@",b"member")] {
+            let hit = _revision_request(source,false,|name| {
+                test.equal(name,base);
+                _RevisionRead::Found(item)
+            },find,load,reject);
+            test.equal(hit,some(ok(root)));
+        }
+        let read = |name| {
+            if name==alias[pos] { return ok(some((name,_RefTarget(raw,none())))); }
+            ok(none())
+        };
+        let spec0 = _revision_selector("@@{0}",|part| some(0),read,|name| none(),|name,i,swap| none());
+        test.equal(spec0,some(id));
+        let message = _message_revision("@^{/line}",|base| {
+            test.equal(base,"@");
+            some(raw)
+        },|start,pattern| {
+            test.equal((start,pattern),(some(raw),"line"));
+            _RevisionRead::Found(raw)
+        });
+        test.equal(message,_RevisionRead::Found(id));
         ok(())
     })
 }
@@ -7067,10 +7116,11 @@ fn test_git_zlib_windows() -> result<unit> {
 fn test_git_checkout_references() -> result<unit> {
     trials(|n| {
         let label = "main-"+int_text(n);
-        let some(plan) = _revision_plan("@") else { return err("HEAD alias"); };
-        test.equal(plan.name,"HEAD");
-        test.equal(_revision_location("@:src",|name| some(_RevisionValue(1,b"head",b"root")),
-            |id,i,j| some((b"child",true)),|id| none()),none::<_RevisionValue>());
+        let tip = _RevisionValue(1,b"head",b"root");
+        test.equal(_revision_location("@",|name| {
+            test.equal(name,"HEAD");
+            some(tip)
+        },|id,i,j| none(),|id| none()),some(tip));
         for key in ["HEAD","MERGE_HEAD","CHERRY_PICK_HEAD","AUTO_MERGE","A","A__B"] {
             test.expect(_pseudo_ref(key),"checkout name "+key);
             test.equal(_revision_refs(key)[0],key);
@@ -7109,7 +7159,7 @@ fn test_git_revision_selector() -> result<unit> {
             ok(none())
         };
         let tracking = |label| if label==branch { some(encoding.bytes(remote)) } else { none() };
-        for prefix in ["","HEAD",name,branch] {
+        for prefix in ["","HEAD","@",name,branch] {
             for rest in ["","~1","^0","^{tree}"] {
                 test.equal(_revision_selector(prefix+"@{0}"+rest,|value| _log_position(value,|| none()),keys,|label| none(),|log,position,checkout| none()),
                            some(encoding.hex(current)+rest));
@@ -7122,7 +7172,7 @@ fn test_git_revision_selector() -> result<unit> {
         test.equal(_revision_selector("v1@{0}",|value| _log_position(value,|| none()),keys,tracking,|log,position,checkout| none()),some(encoding.hex(current)));
         test.equal(_revision_selector(name,|value| _log_position(value,|| none()),keys,tracking,|log,position,checkout| none()),some(name));
         for bad in ["v1@{u}","@{1}","@{-1}","HEAD@{u","@{u}not-a-step","@{0}@{u}",
-                    "missing@{0}","@@{0}","FAIL@{0}","HEAD^@{0}","HEAD~@{u}",text.repeat("a",4097)] {
+                    "missing@{0}","FAIL@{0}","HEAD^@{0}","HEAD~@{u}",text.repeat("a",4097)] {
             test.equal(_revision_selector(bad,|value| _log_position(value,|| none()),keys,tracking,|log,position,checkout| none()),none::<text>());
         }
         test.equal(_revision_selector("@{u}",|value| _log_position(value,|| none()),keys,|label| none(),|log,position,checkout| none()),none::<text>());

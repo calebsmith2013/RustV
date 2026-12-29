@@ -113,7 +113,7 @@ fn _message_revision(mut text name, fn(text) -> option<bytes> resolve,
         } else {
             let ok(parts) = utf8.split_once(name,"^{/") else { return _RevisionRead::Found(name); };
             let ok(tail) = utf8.split_once(parts[1],"}") else { return _RevisionRead::Retry; };
-            if parts[0]=="" || parts[0]=="@" || !_message_pattern(tail[0]) { return _RevisionRead::Retry; }
+            if parts[0]=="" || !_message_pattern(tail[0]) { return _RevisionRead::Retry; }
             let suffix = tail[1];
             if suffix!="" && !utf8.starts_with(suffix,"^") && !utf8.starts_with(suffix,"~") {
                 return _RevisionRead::Retry;

@@ -13,7 +13,6 @@ struct _RevisionPlan(text name, bool tag, bool commit, bool tree, bool blob, lis
 fn _revision_plan(text expression) -> option<_RevisionPlan> {
     let end = utf8.byte_len(expression);
     if end==0 || end>4096 { return none(); }
-    if expression=="@" { return some(_RevisionPlan("HEAD",false,false,false,false,[])); }
     let data = encoding.bytes(expression);
     let mut at = 0;
     while at<end {
@@ -24,7 +23,7 @@ fn _revision_plan(text expression) -> option<_RevisionPlan> {
     }
     if at==0 { return none(); }
     let name = expression[..at];
-    if name=="@" || text_contains(name,"@{") || text_contains(name,"..") { return none(); }
+    if text_contains(name,"@{") || text_contains(name,"..") { return none(); }
     let mut parents = list<(int,int)>();
     let mut run = 0;
     let mut tag = false;
@@ -131,6 +130,9 @@ fn _abbreviated_id(text dir, bytes low, bytes high, int stores,
 fn _revision_refs(text name) -> list<text> {
     let expanded = ["refs/"+name,"refs/tags/"+name,"refs/heads/"+name,
                     "refs/remotes/"+name,"refs/remotes/"+name+"/HEAD"];
+    // A leading @ segment is normalized in the first lookup only.
+    // If HEAD is unborn the remaining candidates still contain @.
+    if name=="@" { return ["HEAD",..expanded]; }
     if _pseudo_ref(name) || text_contains(name,"/") { return [name,..expanded]; }
     expanded
 }
@@ -248,7 +250,7 @@ fn _revision_selector(text expression, fn(text) -> option<int> date,
     if size>4096 { return none(); }
     let ok(pair) = utf8.split_once(expression,"@{") else { return some(expression); };
     let name = pair[0];
-    if text_contains(name,"~") || text_contains(name,"^") || name=="@" { return none(); }
+    if text_contains(name,"~") || text_contains(name,"^") { return none(); }
     let mut cursor = utf8.byte_len(name);
     let mut selected = none::<(text,_RefTarget)>();
     while cursor<size && text_byte_at(expression,cursor)==64 {
@@ -412,12 +414,14 @@ fn _revision_location(text expression, mut fn(text) -> option<_RevisionValue> re
                       fn(bytes) -> option<_RevisionValue> load) -> option<_RevisionValue> {
     let size = utf8.byte_len(expression);
     if size>4096 { return none(); }
+    // Only the entire expression is rewritten. The @ in @:path still
+    // has its own shorthand lookup order when HEAD is unborn.
+    if expression=="@" { return resolve("HEAD"); }
     if utf8.starts_with(expression,":/") { return resolve(expression); }
     let stop = _directory_split(expression)?;
     if stop==size { return resolve(expression); }
     let base = expression[..stop];
-    // The provider treats @ as HEAD only when it is the whole input.
-    if base=="" || base=="@" { return none(); }
+    if base=="" { return none(); }
     let target = resolve(base)?;
     if target.kind==3 { return none(); }
     let offset = stop+1;
@@ -453,9 +457,7 @@ fn _revision_request(text expression, bool commit, fn(text) -> _RevisionRead<_Re
                      fn(bytes) -> option<_RevisionValue> load,
                      fn() -> option<result<bytes>> fallback) -> option<result<bytes>> {
     if _revision_unbound(expression) { return none(); }
-    // A literal @ before a path may name a branch. Preserve the
-    // provider's lookup and its handling of inputs beyond our budget.
-    if utf8.byte_len(expression)>4096 || utf8.starts_with(expression,"@:") { return fallback(); }
+    if utf8.byte_len(expression)>4096 { return fallback(); }
     let mut retry = false;
     let selected = _revision_location(expression,|base| {
         match resolve(base) {
