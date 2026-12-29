@@ -33,5 +33,7 @@ Text drafts use a GtkSourceBuffer with undo history cleared on reset.
 divider stays inside the visible image. Pins and changed pixels are
 overlays and never enter the saved evidence.
 
+[widgets.rv](widgets.rv) distinguishes internal field drops above and below a row from attachment drops. [editor.rv](editor.rv) gives Design access to the existing tab's undo manager. Both Code and Design operate on the same GtkSourceBuffer.
+
 Run `make check-ide-desktop` at the repository root. This uses a temporary
 display and projects, including a second display for the game preview.

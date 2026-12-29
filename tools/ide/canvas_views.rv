@@ -1,0 +1,290 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The light sheet represents the form. All the surrounding tools belong
+// to Studio. Clicks edit the layout, without calling project code.
+use std forms;
+use std text;
+
+fn canvas_view() {
+    column("surface","design",0,"design",true);
+    row("design","canvas-top",3,"canvas-bar");
+    button("canvas-top","canvas-source","layout.form","compact quiet","text-x-generic","Go to the selected layout definition");
+    label("canvas-top","canvas-dot","●","accent");
+    button("canvas-top","canvas-undo","","icon quiet","edit-undo","Undo layout edit   Ctrl+Z");
+    button("canvas-top","canvas-redo","","icon quiet","edit-redo","Redo layout edit   Ctrl+Shift+Z");
+    label("canvas-top","canvas-count","","caption",true);
+    button("canvas-top","canvas-find","Find","compact quiet","edit-find","Jump to a field, rule or page   Ctrl+F");
+    button("canvas-top","canvas-more","Add","compact quiet","list-add","Insert a control");
+    button("canvas-top","canvas-events","Events","compact quiet","system-run","Open on_submit in events.rv");
+    button("canvas-top","canvas-attach","Attach","compact quiet","mail-attachment","Add this definition to Assistant   Ctrl+L");
+    button("canvas-top","canvas-inspect","Properties","compact outline","preferences-system","Toggle properties");
+    row("design","canvas-body",0,"",true);
+    column("canvas-body","canvas-tools",5,"canvas-tools");
+    label("canvas-tools","canvas-tools-head","TOOLBOX","eyebrow");
+    widget("canvas-tools","canvas-palette","scroll","","",true);
+    column("canvas-palette","canvas-additions",5,"canvas-palette");
+    for (kind,title,image) in canvas_kinds() {
+        let id="canvas-add:"+kind;
+        action_row("canvas-additions",id,"add-tool",title+"   ·   Click to insert after the selection or drag onto the form",false,9);
+        glyph(id+"#line",id+"#image",image);
+        label(id+"#line",id+"#label",title);
+        drag_item(id);
+    }
+    label("canvas-tools","canvas-drag-hint","Drag onto the form\nor click to insert.","caption");
+    column("canvas-body","canvas-middle",0,"",true);
+    widget("canvas-middle","canvas-board","scroll","","canvas-board",true);
+    column("canvas-board","canvas-paper",0,"canvas-paper");
+    row("canvas-middle","canvas-foot",2,"canvas-bar");
+    label("canvas-foot","canvas-key","","caption",true);
+    button("canvas-foot","canvas-up","","icon","go-up","Move field up   Alt+Up");
+    button("canvas-foot","canvas-down","","icon","go-down","Move field down   Alt+Down");
+    button("canvas-foot","canvas-copy","","icon","edit-copy","Duplicate field   Ctrl+D");
+    button("canvas-foot","canvas-break","Start page","compact quiet","insert-object","Start a page at this field or join it to the previous page");
+    button("canvas-foot","canvas-remove","","icon stop","user-trash","Remove the selected field or rule   Delete");
+    column("canvas-body","canvas-props",0,"canvas-properties");
+    size("canvas-props",282i32,-1i32);
+    row("canvas-props","canvas-tabs",0,"equal");
+    for (key,caption) in [("field","Field"),("form","Form"),("rules","Rules")] {
+        button("canvas-tabs","canvas-sheet:"+key,caption,"section","","",true);
+    }
+    widget("canvas-props","canvas-inspector","scroll","","",true);
+    column("canvas-inspector","canvas-prop-host",0);
+    column("canvas-props","canvas-save",7,"prop-footer");
+    widget("canvas-save","canvas-error","paragraph","","error",false);
+    row("canvas-save","canvas-save-row",6);
+    button("canvas-save-row","canvas-reset","Reset","compact outline","","Discard property changes   Esc");
+    button("canvas-save-row","canvas-apply","Apply","primary compact","object-select","Apply to layout.form   Ctrl+Enter",true);
+}
+
+fn canvas_fit(int room, bool inspect) {
+    if room<=1 { return; }
+    let large=room>=958;
+    let tools=room>=750;
+    let narrow=room<652;
+    let props=!narrow || inspect;
+    let middle=!narrow || !inspect;
+    show("canvas-tools",tools);
+    if tools {
+        size("canvas-tools",if large { 158i32 } else { 56i32 },-1i32);
+        show("canvas-tools-head",large);
+        show("canvas-drag-hint",large);
+        for (kind,_,_) in canvas_kinds() { show("canvas-add:"+kind+"#label",large); }
+    }
+    expand_child("canvas-props",narrow);
+    size("canvas-props",if room>=1180 { 326i32 } else if large { 304i32 } else { 282i32 },-1i32);
+    show("canvas-props",props);
+    show("canvas-middle",middle);
+    show("canvas-inspect",narrow);
+    show("canvas-more",!tools);
+    set_value("canvas-inspect",if inspect { "Layout" } else { "Properties" });
+    let tiny=room<540;
+    set_value("canvas-source",if tiny { "" } else { "layout.form" });
+    for (id,title) in [("canvas-events","Events"),("canvas-find","Find"),("canvas-attach","Attach"),("canvas-more","Add")] {
+        set_value(id,if tiny { "" } else { title });
+    }
+    let spare=if !props { room } else if room>=1180 { room-484 } else if large { room-462 } else if tools { room-338 } else { room-282 };
+    let margin=if spare>652 { (spare-610)/2 } else if spare>520 { 22 } else { 10 };
+    if middle { insets("canvas-paper",margin,if margin>22 { 22 } else { margin }); }
+    class("design","thin-form",spare<476);
+}
+
+fn canvas_value(forms.Field item) -> text {
+    if item.kind==forms.Kind::Choice {
+        for (key,name) in item.choices { if key==item.initial { return name; } }
+        return "Choose an option";
+    }
+    if item.kind==forms.Kind::Date && item.initial=="" { return "YYYY-MM-DD"; }
+    text_replace(text.take_chars(item.initial,128),"\n","   ")
+}
+
+fn canvas_control(text host, text id, forms.Field field) {
+    let check=field.kind==forms.Kind::Toggle;
+    let head=id+"#caption";
+    row(host,head,5);
+    if check {
+        let on=field.initial=="1";
+        glyph(head,id+"#check",if on { "object-select" } else { "list-remove" },
+            if on { "checked" } else { "unchecked" });
+    }
+    label(head,id+"#label",field.label+if field.required { "  *" } else { "" },"sample-label",true);
+    if !check {
+        let box=id+"#box";
+        row(host,box,7,"sample-entry");
+        let content=canvas_value(field);
+        if field.kind==forms.Kind::Slider {
+            widget(box,id+"#slider","meter","","sample-scale",true);
+            canvas_slider(id,field);
+            label(box,id+"#value",content,"sample-range",true);
+        } else {
+            label(box,id+"#value",content,if field.initial=="" { "sample-empty" } else { "sample-value" },true);
+        }
+        if field.kind==forms.Kind::Memo { size(box,-1i32,54i32); }
+        if field.kind==forms.Kind::Choice { glyph(box,id+"#choice","pan-down","sample-glyph"); }
+        if field.kind==forms.Kind::Date { glyph(box,id+"#date","x-office-calendar","sample-glyph"); }
+        if field.kind==forms.Kind::Integer { glyph(box,id+"#number","list-add","sample-glyph"); }
+    }
+    label(host,id+"#hint",field.hint,"sample-hint",true);
+    show(id+"#hint",field.hint!="");
+}
+
+fn canvas_card(int index, forms.Field item) {
+    let id=f"canvas-row:{index}";
+    action_row("canvas-rows",id,"sample",canvas_type(item.kind)+"   ·   "+item.name+"\nDrag to reorder   ·   F2 to edit the label",false,7);
+    glyph(id+"#line",id+"#grip","open-menu","sample-grip");
+    column(id+"#line",id+"#content",4,"",true);
+    canvas_control(id+"#content",id,item);
+    drag_item(id);
+    drop_slot(id);
+    context_menu(id,[("canvas-edit:"+int_text(index),"Edit properties","F2"),
+        ("canvas-duplicate:"+int_text(index),"Duplicate","Ctrl+D"),
+        ("canvas-jump:"+int_text(index),"Go to definition",""),
+        ("canvas-share:"+int_text(index),"Attach to Assistant","Ctrl+L"),
+        ("","",""),("canvas-delete:"+int_text(index),"Remove","Delete")],"","");
+}
+
+fn canvas_paper(VisualLayout view, int start) {
+    remove_widget("canvas-rows");
+    column("canvas-paper","canvas-rows",3,"canvas-rows");
+    let plan=view.plan;
+    let (title,caption)=forms.headings(plan);
+    let controls=canvas_items(plan);
+    let count=list_len(controls);
+    let (_,end)=canvas_range(view.field,count,start);
+    widget("canvas-rows","canvas-title","action","","sample-title",false);
+    label("canvas-title","canvas-form-title",title,"",true);
+    tip("canvas-title","Edit form title and submit button");
+    if start!=0 {
+        button("canvas-rows","canvas-earlier",f"Show earlier fields   ·   {start} above","paper-action","go-up");
+    }
+    if count==0 { button("canvas-rows","canvas-empty","Add your first control","paper-action","list-add"); }
+    let breaks=forms.page_breaks(plan);
+    let mut page=1;
+    for cut in breaks { if cut<start { page+=1; } }
+    for i in start..end {
+        let split=list_contains(breaks,i);
+        if split { page+=1; }
+        if list_len(breaks)>0 && (i==start || split) {
+            label("canvas-rows",f"canvas-page:{i}",f"Page {page} of {list_len(breaks)+1}","sample-page");
+        }
+        canvas_card(i,controls[i]);
+    }
+    if end<count {
+        button("canvas-rows","canvas-later",f"Show more fields   ·   {count-end} below","paper-action","go-down");
+    } else {
+        widget("canvas-rows","canvas-caption","action","","sample-submit",false);
+        label("canvas-caption","canvas-submit",caption,"",true);
+        tip("canvas-caption","Edit form title and submit button");
+    }
+}
+
+fn canvas_header(FormCanvas c) {
+    let (undo,redo)=tab_history("doc:layout.form","");
+    let pending=canvas_dirty(c);
+    enable("canvas-undo",undo || pending);
+    enable("canvas-redo",redo && !pending);
+    show("canvas-dot",modified("doc:layout.form") || pending);
+    class("canvas-dot","warm-text",pending);
+}
+
+fn canvas_select(FormCanvas c, bool reveal) {
+    let view=c.layout;
+    let plan=view.plan;
+    let items=canvas_items(plan);
+    let count=list_len(items);
+    let rules=list_len(forms.rules(plan));
+    for tab in ["field","form","rules"] { class("canvas-sheet:"+tab,"active",view.sheet==tab); }
+    enable("canvas-sheet:field",count>0);
+    enable("canvas-sheet:rules",count>1);
+    let selected=view.sheet=="field";
+    let rule=view.sheet=="rules";
+    show("canvas-remove",selected || rule && view.rule<rules);
+    for id in ["canvas-copy","canvas-up","canvas-down","canvas-break"] { show(id,selected); }
+    enable("canvas-break",view.field!=0);
+    enable("canvas-up",view.field!=0);
+    enable("canvas-down",view.field+1<count);
+    let split=list_contains(forms.page_breaks(plan),view.field);
+    set_value("canvas-break",if split { "Join pages" } else { "Start page" });
+    let pages=forms.page_count(plan);
+    let total=if count==1 { "1 field" } else { f"{count} fields" };
+    set_value("canvas-count",if pages==1 { total } else { f"{total}   ·   {pages} pages" });
+    let message=if rule { if view.rule<rules { f"Rule {view.rule+1} of {rules}" } else { "New rule" } }
+        else if selected { items[view.field].name } else { "Form settings" };
+    set_value("canvas-key",message);
+    tip("canvas-attach","Add to Assistant   ·   "+message+"   ·   Ctrl+L");
+    let (first,last)=canvas_range(view.field,count,c.start);
+    let active=if rule && view.rule<rules { some(forms.rules(plan)[view.rule]) } else { none() };
+    for i in first..last {
+        let id=f"canvas-row:{i}";
+        class(id,"selected",selected && i==view.field);
+        let linked=if let some(r)=active { items[i].name==r.first || items[i].name==r.second } else { false };
+        class(id,"related",linked);
+    }
+    class("canvas-title","selected",view.sheet=="form");
+    if reveal { reveal_item("canvas-board",if selected { f"canvas-row:{view.field}" } else { "canvas-title" }); }
+    let (a,b)=canvas_source(view);
+    set_value("quick-name",line_caption(a+1,b)+"   ·   "+message);
+    class("quick-source","accent",true);
+    canvas_header(c);
+}
+
+fn canvas_slider(text id, forms.Field field) {
+    // The static control is only a preview. The field retains the full
+    // integer value even beyond the precision of a toolkit range.
+    let ok(initial)=parse_int(field.initial) else { return; };
+    if field.minimum<field.maximum && field.step>0 {
+        slider_setup(id+"#slider",field.minimum,field.maximum,field.step,initial);
+    }
+}
+
+// Reflect what the user is typing without writing partial text or an
+// invalid default to the source buffer. Validation runs on Apply.
+fn canvas_preview(FormCanvas c, bool dirty) {
+    let v=c.layout;
+    if v.sheet=="form" {
+        set_value("canvas-form-title",value("prop:title"));
+        if visible("canvas-submit") { set_value("canvas-submit",value("prop:button")); }
+        return;
+    }
+    if v.sheet=="rules" {
+        let fields=canvas_items(v.plan);
+        let (start,end)=canvas_range(v.field,list_len(fields),c.start);
+        let first=value("prop:first");
+        let second=value("prop:second");
+        for i in start..end {
+            class(f"canvas-row:{i}","related",fields[i].name==first || fields[i].name==second);
+        }
+        return;
+    }
+    let mut field=canvas_items(v.plan)[v.field];
+    let id=f"canvas-row:{v.field}";
+    if !visible(id) { return; }
+    field.label=value("prop:label");
+    field.hint=value("prop:hint");
+    if visible("prop:required") { field.required=value("prop:required")=="1"; }
+    set_value(id+"#label",field.label+if field.required { "  *" } else { "" });
+    set_value(id+"#hint",field.hint);
+    show(id+"#hint",field.hint!="");
+    class(id,"pending",dirty);
+    if field.kind==forms.Kind::Choice {
+        let rows=choice_values(c.choices);
+        field.choices=rows.entries;
+        field.initial=if rows.initial==0 { "" } else { rows.entries[rows.initial-1].0 };
+    } else { field.initial=value("prop:initial"); }
+    if field.kind==forms.Kind::Toggle {
+        let on=field.initial=="1";
+        class(id+"#check","checked",on);
+        class(id+"#check","unchecked",!on);
+        icon(id+"#check",if on { "object-select-symbolic" } else { "list-remove-symbolic" });
+    } else {
+        set_value(id+"#value",canvas_value(field));
+        class(id+"#value","sample-empty",field.initial=="");
+        if field.kind==forms.Kind::Slider {
+            let ok(low)=parse_int(value("prop:min")) else { return; };
+            let ok(high)=parse_int(value("prop:max")) else { return; };
+            let ok(step)=parse_int(value("prop:step")) else { return; };
+            field.minimum=low;
+            field.maximum=high;
+            field.step=step;
+            canvas_slider(id,field);
+        }
+    }
+}

@@ -39,8 +39,11 @@ fn choose_command(Studio s) -> option<text> {
         if s.command!=0 || s.runner.process_id!=0 || s.runner.display!=0 {
             push(commands,("stop","Stop project","Shift+F5"));
         }
-        if list_contains(w.project.files,"layout.form") && list_contains(w.project.files,"designer/main.rv") {
-            push(commands,("design-mode","Design form","Open Form Studio"));
+        if list_contains(w.project.files,FORM_FILE) {
+            push(commands,("design-mode","Design form","Visual layout   ·   Ctrl+4"));
+            if list_contains(w.project.files,"designer/main.rv") {
+                push(commands,("form-designer","Run project designer","rustv run designer"));
+            }
         }
         if s.runner.address!="" { push(commands,("viewport","Web preview width","Ctrl+Shift+M")); }
         if s.runner.ready && shows_preview(w) {

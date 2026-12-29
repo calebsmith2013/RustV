@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // The provider may suggest text replacements in one shared document.
 // Always calculate the preview and the applied spans from the same version.
+use std forms;
 use std text;
 
 struct EditReview(text file, text version, list<int> lines, list<int> selected, text page, text blocked);
@@ -33,14 +34,33 @@ fn clear_revision(mut Studio s) -> Studio {
     s
 }
 
+// A pending inspector edit has not reached the source tab yet. Do not
+// silently layer a proposal over it, even if the original text matches.
+fn check_layout_revision(Studio s, text name, text body) -> result<unit> {
+    if name!=FORM_FILE { return ok(()); }
+    if let some(session)=s.canvas {
+        if canvas_dirty(unbox(session)) { return err("Apply or reset the properties in Design first."); }
+    }
+    if let err(why)=forms.decode_design(body) { return err("Cannot open this layout in Design   ·   "+why); }
+    ok(())
+}
+
 fn insert_revision(mut Studio s, Revision chosen, bool manual) -> Studio {
     let file=s.chat.shared[0].name;
     let total=list_len(s.chat.changes[0].edits);
     let id="doc:"+file;
     s=clear_revision(s);
-    if manual { s.editor=activate_file(s.editor,file); }
+    let design=s.editor.page=="design" && file==FORM_FILE;
+    if manual && !design { s.editor=activate_file(s.editor,file); }
     replace_spans(id,chosen.replacements);
-    if manual {
+    if design {
+        if let ok(plan)=forms.decode_design(chosen.updated) {
+            let line=list_len(text_split(text.take_chars(chosen.updated,chosen.offset),"\n"))-1;
+            let c=rebuild_canvas(canvas_snapshot(canvas_at_line(plan,line),chosen.updated),true);
+            s.canvas=some(box(c));
+            if manual { canvas_focus(c); }
+        }
+    } else if manual {
         select_range(id,chosen.offset,chosen.offset+text.char_count(chosen.edits[0].after));
         focus(id);
     }
@@ -57,6 +77,7 @@ fn automatic_edit(Studio s) -> result<Studio> {
         return err("The original buffer changed or closed. Review the edit to check for remaining matches.");
     }
     let _=revision_text(s.editor,source.name)?;
+    check_layout_revision(s,source.name,s.chat.changes[0].updated)?;
     ok(insert_revision(s,s.chat.changes[0],false))
 }
 
@@ -122,6 +143,12 @@ fn draw_revision(EditReview current, Revision edit) {
             if current.page=="result" { set_value("revision-body",prepared.updated); }
             if current.page=="changes" {
                 set_diff("revision-body",change_preview(DiskChange(current.file,"Modified",current.version,prepared.updated)));
+            }
+            if current.file==FORM_FILE {
+                if let err(why)=forms.decode_design(prepared.updated) {
+                    revision_message("Cannot open this layout in Design   ·   "+why,true);
+                    return;
+                }
             }
             revision_message("One undo   ·   Save separately with Ctrl+S",false);
             enable("revision-apply",true);
@@ -192,6 +219,7 @@ fn confirm_revision(Studio s, EditReview current) -> result<Studio> {
     let contents=revision_text(s.editor,current.file)?;
     if contents!=current.version { return err("The tab changed again. Reopen the edit to review it."); }
     let prepared=selected_edits(contents,s.chat.changes[0],current.selected)?;
+    check_layout_revision(s,current.file,prepared.updated)?;
     ok(insert_revision(s,prepared,true))
 }
 

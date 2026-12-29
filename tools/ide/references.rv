@@ -43,7 +43,7 @@ fn reference_choices(Studio s) -> ContextItems {
     let w = s.editor;
     let mut options = list<(text,text)>();
     let mut items = list<Reference>();
-    if let ok(current) = source_reference(w) {
+    if let ok(current) = assistant_source(s) {
         if current.kind=="selection" {
             push(items,current);
             push(options,("Selection   ·   "+current.name,brief(current.body)));
@@ -373,7 +373,12 @@ fn render_references(Studio s) {
     set_value("ref-count",caption);
     tip("preview-agent",caption+"   ·   Preview before sending");
     let (first,last,_)=if active { selected_lines("doc:"+s.editor.file) } else { (0,0,0) };
-    selection_caption(s.editor,first,last);
+    if s.editor.page=="design" {
+        if let some(session)=s.canvas {
+            let (a,b)=canvas_source(unbox(session).layout);
+            selection_caption(s.editor,a+1,b);
+        }
+    } else { selection_caption(s.editor,first,last); }
     enable("quick-source",active);
     enable("include-images",notes_on || pins);
     let agent=s.chat.mode=="Agent";
@@ -382,7 +387,10 @@ fn render_references(Studio s) {
     show("guide-review",note_count>0);
     show("guide-test",agent || note_count==0);
     set_value("guide-review#caption",f"Review Run #{book_id(s.book)}   ·   {note_count} open");
-    set_value("guide-test#caption",if agent { "Run tests and fix failures" } else { "Plan tests for this file" });
+    let design=s.editor.page=="design";
+    set_value("guide-code#caption",if design { "Review this selection" } else { "Explain this code" });
+    set_value("guide-edit#caption",if design { "Edit this form" } else { "Edit this file" });
+    set_value("guide-test#caption",if agent { "Run tests and fix failures" } else if design { "Test form validation" } else { "Plan tests for this file" });
     let trusted=list_len(s.chat.grant)!=0;
     set_value("scope-note",if !trusted { "Approve the next request" }
         else if s.chat.exact { "Approved for these versions" } else { "Matching sends skip preview" });
@@ -404,12 +412,18 @@ fn guided_prompt(mut Studio s, text action) -> result<Studio> {
         return history_action(s,"ask-review");
     }
     if action=="guide-code" || action=="guide-test" && !agent {
-        let item=source_reference(s.editor)?;
+        let item=assistant_source(s)?;
         s=chat_mode(s,"Ask");
         s.chat=add_to_draft(s,item)?;
         set_value("include-notes","0");
-        message=if action=="guide-code" { "Explain the attached RustV code, its inputs and how the state changes." }
-            else { "Propose focused RustV tests for the attached code, including an edge case." };
+        if s.editor.page=="design" {
+            message=if action=="guide-code" {
+                "Review the attached RustV form definition for clarity, accessibility and validation. Suggest specific improvements."
+            } else { "Propose RustV validation tests for this form selection, including invalid and boundary values." };
+        } else {
+            message=if action=="guide-code" { "Explain the attached RustV code, its inputs and how the state changes." }
+                else { "Propose focused RustV tests for the attached code, including an edge case." };
+        }
     }
     if action=="guide-test" && agent {
         message="Run the RustV tests, fix failures in this project and report what changed.";

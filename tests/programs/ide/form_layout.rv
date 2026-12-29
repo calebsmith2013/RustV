@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std forms;
+use std test;
+use std text;
+
+fn sample_canvas() -> result<VisualLayout> {
+    let fields=[forms.input("guest","Guest ✨","",60),
+        forms.choice("area","Area","a",[("a","Paris"),("b","東京")]),
+        forms.date("start","Start","2032-01-03"),forms.date("end","End",""),
+        forms.toggle("area_copy1","Agreed",false)];
+    let rule=forms.Rule("start",forms.Relation::Before,"end","Choose a later date.");
+    let plan=forms.design("Travel","Book",fields,[rule])?;
+    ok(canvas_pick(forms.with_page_breaks(plan,[2,3])?,1,0,"field"))
+}
+
+fn test_canvas_bounds() -> result<unit> {
+    let layout=sample_canvas()?;
+    test.expect(canvas_source(layout)==(2,5),"dropdown includes its choices");
+    let raw=forms.encode_design(layout.plan)?;
+    let rows=text.lines(raw);
+    for line in 0..list_len(rows) {
+        let picked=canvas_at_line(layout.plan,line);
+        let (start,end)=canvas_source(picked);
+        if line>=9 {
+            test.expect(picked.sheet=="field" && picked.field==line-7,"page break selects leading field");
+        } else {
+            test.expect(start<=line && line<end,"selection maps back to source");
+        }
+    }
+    test.expect(canvas_at_line(layout.plan,8).sheet=="rules","rule source");
+    test.expect(canvas_range(4095,4096,0)==(4064,4096),"last window");
+    test.expect(canvas_range(32,33,0)==(1,33),"no partial last window");
+    test.expect(canvas_range(31,33,1)==(1,33),"stable selection");
+    ok(())
+}
+
+fn test_canvas_drop_positions() -> result<unit> {
+    let layout=sample_canvas()?;
+    let copy=canvas_duplicate(layout)?;
+    let fields=canvas_items(copy.plan);
+    test.expect(fields[2].name=="area_copy2" && fields[2].choices==fields[1].choices,"fresh identity");
+    test.expect(forms.page_breaks(copy.plan)==[3,4],"copy on original page");
+    test.expect(forms.rules(copy.plan)==forms.rules(layout.plan),"never duplicate rules");
+    let front=canvas_insert(layout,2,false,canvas_field(layout.plan,"date")?)?;
+    test.expect(forms.page_breaks(front.plan)==[2,4],"insert before first field of page");
+    let after=canvas_drop(layout,1,3,true)?;
+    let before=canvas_drop(layout,1,3,false)?;
+    test.expect(canvas_items(after.plan)[3].name=="area" && canvas_items(before.plan)[2].name=="area","target half");
+    test.expect(canvas_drop(after,3,1,false)?.plan==layout.plan,"backwards");
+    test.expect(canvas_drop(layout,1,1,true)?.plan==layout.plan,"self drop");
+    test.expect(forms.page_breaks(after.plan)==[2,3],"reorder keeps page sizes");
+    let moved=canvas_break(after)?;
+    test.expect(forms.page_breaks(moved.plan)==[2] && canvas_break(moved)?.plan==after.plan,"join and split");
+    test.expect(is_err(canvas_drop(layout,6,0,true)),"retired row");
+    ok(())
+}
+
+fn test_canvas_validation() -> result<unit> {
+    let original=sample_canvas()?;
+    let plan=original.plan;
+    let layout=canvas_pick(plan,2,0,"field");
+    test.expect(is_err(canvas_remove(layout)),"dependent rule");
+    let mut start=canvas_items(plan)[2];
+    start.name="guest";
+    test.expect(is_err(canvas_replace(layout,start)),"duplicate names");
+    start.name="arrival";
+    let updated=canvas_replace(layout,start)?;
+    test.expect(canvas_rule(updated)?.first=="arrival","rename retargets rules");
+    let empty=canvas_rules(updated,none())?;
+    let without=canvas_remove(canvas_pick(empty.plan,2,0,"field"))?;
+    test.expect(forms.page_breaks(without.plan)==[2],"remove one-field page");
+    let heading=canvas_headings(without,"City","Send")?;
+    test.expect(forms.page_breaks(heading.plan)==[2],"keep page on title edit");
+    let later=canvas_pick(heading.plan,2,0,"rules");
+    let mut rule=canvas_rule(later)?;
+    rule.relation=forms.Relation::Before;
+    test.expect(is_err(canvas_rules(later,some(rule))),"date and choice cannot be ordered");
+    for op in canvas_ops() { test.expect(canvas_ops()[canvas_operator(canvas_relation(op))]==op,"relations"); }
+    ok(())
+}
+
+fn test_canvas_palette() -> result<unit> {
+    let blank=forms.design("Sign up","Go",[],[])?;
+    let mut layout=canvas_pick(blank,0,0,"field");
+    test.expect(layout.sheet=="form","empty layout");
+    for i,(key,label,_) in canvas_kinds() {
+        let item=canvas_field(layout.plan,key)?;
+        test.expect(canvas_type(item.kind)==label,"control caption");
+        layout=canvas_insert(layout,i,false,item)?;
+    }
+    test.expect(forms.decode_design(forms.encode_design(layout.plan)?)?==layout.plan,"save all kinds");
+    for _ in canvas_kinds() { layout=canvas_remove(layout)?; }
+    test.expect(layout.plan==blank && layout.sheet=="form","remove to empty");
+    ok(())
+}

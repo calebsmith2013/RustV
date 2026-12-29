@@ -226,7 +226,8 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     let version=versioned_scope(scope,file,contents,refs,s.chat.exact);
     let parts=agent_parts(if question=="" { "[Your message will appear here]" } else { question },
         review,file,contents,images,agent)?;
-    let contract=if edit { proposal_request() } else { "" };
+    let contract=if edit && file==FORM_FILE { layout_contract()+proposal_request() }
+        else if edit { proposal_request() } else { "" };
     let mut outgoing=request_context(parts,refs,thread,contract)?;
     let covered=policy!="Preview first" && s.chat.grant==version;
     let checking=list_len(approved)==0 && (queue || preview || !covered);
@@ -450,7 +451,7 @@ fn chat_action(mut Studio s, text action) -> result<Studio> {
             s.chat = add_reference(s.chat,Reference("diagnostic",issue.file+f" L{issue.span.start.line+1}",issue_context([issue])))?;
             if text.trim(value("request"))=="" { set_value("request","Fix the attached compiler diagnostic."); }
         } else {
-            let item = source_reference(s.editor)?;
+            let item = assistant_source(s)?;
             if item.kind=="selection" { s.chat = add_reference(s.chat,item)?; }
         }
         s=chat_mode(s,"Edit");
@@ -505,7 +506,7 @@ fn chat_action(mut Studio s, text action) -> result<Studio> {
     if action=="retry-agent" && list_len(s.chat.question)>0 {
         append_prompt(s.chat.question[0]);
     }
-    if action=="quick-source" { s.chat = add_to_draft(s,source_reference(s.editor)?)?; }
+    if action=="quick-source" { s.chat = add_to_draft(s,assistant_source(s)?)?; }
     if action=="choose-target" { s=pick_destination(s); }
     if action=="edit-target" {
         let name=edit_destination(s);

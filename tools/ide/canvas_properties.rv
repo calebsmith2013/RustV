@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Never use the captions as keys. A dropdown can have repeated captions,
+// punctuation and spaces in either column, or no initial selection.
+use std forms;
+use std text;
+
+eq struct ChoiceRows(list<(text,text)> entries, int start, int initial);
+struct FormCanvas(VisualLayout layout, text raw, int start, bool inspecting,
+    list<(text,text)> saved, ChoiceRows choices);
+
+const OPTION_PAGE=5;
+const FORM_FILE="layout.form";
+const FORM_TAB="doc:layout.form";
+
+fn canvas_options(VisualLayout layout) -> ChoiceRows {
+    if layout.sheet=="field" {
+        let item=canvas_items(layout.plan)[layout.field];
+        if item.kind==forms.Kind::Choice {
+            for i,(key,_) in item.choices {
+                if key==item.initial { return ChoiceRows(item.choices,0,i+1); }
+            }
+            return ChoiceRows(item.choices,0,0);
+        }
+    }
+    ChoiceRows([],0,0)
+}
+
+fn choice_values(mut ChoiceRows rows) -> ChoiceRows {
+    for i in rows.start..list_len(rows.entries) {
+        if i>=rows.start+OPTION_PAGE { break; }
+        rows.entries[i]=(value(f"prop:option-key:{i}"),value(f"prop:option-label:{i}"));
+    }
+    rows
+}
+
+fn choice_rows(ChoiceRows rows) {
+    remove_widget("option-rows");
+    column("canvas-options","option-rows",5);
+    row("option-rows","option-bar",2);
+    let n=list_len(rows.entries);
+    let count=if n==1 { "1 option" } else { f"{n} options" };
+    label("option-bar","option-count",count,"prop-label",true);
+    if n>OPTION_PAGE {
+        label("option-bar","option-page",f"{rows.start/OPTION_PAGE+1} / {(n+OPTION_PAGE-1)/OPTION_PAGE}","caption");
+        button("option-bar","canvas-option-back","","icon small-icon","go-previous","Previous options");
+        button("option-bar","canvas-option-next","","icon small-icon","go-next","More options");
+        enable("canvas-option-back",rows.start!=0);
+        enable("canvas-option-next",rows.start+OPTION_PAGE<n);
+    }
+    button("option-bar","canvas-option-new","","icon small-icon","list-add","Add an option");
+    enable("canvas-option-new",n<4096);
+    for i in rows.start..n {
+        if i>=rows.start+OPTION_PAGE { break; }
+        let line=f"option-row:{i}";
+        row("option-rows",line,4);
+        let primary=i+1==rows.initial;
+        let star=f"canvas-option-pick:{i}";
+        button(line,star,"","icon small-icon",if primary { "starred" } else { "non-starred" },
+            if primary { "Clear default selection" } else { "Set as default" });
+        class(star,"chosen",primary);
+        for (prop,hint,content) in [("key","Value",rows.entries[i].0),("label","Caption",rows.entries[i].1)] {
+            let id=f"prop:option-{prop}:{i}";
+            widget(line,id,"search",hint,"option-value",true);
+            set_value(id,content);
+            tip(id,if prop=="key" { "Stored value" } else { "Visible caption" });
+        }
+        let drop=f"canvas-option-remove:{i}";
+        button(line,drop,"","icon stop small-icon","window-close","Remove option");
+        enable(drop,n>1);
+    }
+    let caption=if rows.initial==0 { "Star a row to set the default." } else { f"Default   ·   Option {rows.initial}" };
+    label("option-rows","option-hint",caption,"caption");
+}
+
+fn edit_choice(mut FormCanvas c, text action) -> result<FormCanvas> {
+    if !visible("canvas-options") { return ok(c); }
+    let mut rows=choice_values(c.choices);
+    let n=list_len(rows.entries);
+    if action=="canvas-option-new" {
+        if n>=4096 { return err("A dropdown holds up to 4,096 options."); }
+        rows.start=n/OPTION_PAGE*OPTION_PAGE;
+        push(rows.entries,("",""));
+    } else if action=="canvas-option-next" && rows.start+OPTION_PAGE<n { rows.start+=OPTION_PAGE; }
+    else if action=="canvas-option-back" && rows.start>=OPTION_PAGE { rows.start-=OPTION_PAGE; }
+    else if let some(key)=text.strip_prefix(action,"canvas-option-pick:") {
+        let index=parse_int(key)?;
+        if index<n { rows.initial=if rows.initial==index+1 { 0 } else { index+1 }; }
+    } else if let some(key)=text.strip_prefix(action,"canvas-option-remove:") {
+        let index=parse_int(key)?;
+        if n>1 && index<n {
+            let _=list_remove(rows.entries,index);
+            if rows.initial==index+1 { rows.initial=0; } else if rows.initial>index+1 { rows.initial-=1; }
+            if rows.start>=n-1 { rows.start-=OPTION_PAGE; }
+        }
+    }
+    c.choices=rows;
+    choice_rows(rows);
+    if action=="canvas-option-new" {
+        reveal_item("canvas-inspector",f"option-row:{n}");
+        focus(f"prop:option-key:{n}");
+    }
+    ok(c)
+}
+
+fn property_input(text parent, text key, text title, text content, text hint="", bool multi=false) {
+    let id="prop:"+key;
+    let row="prop-row:"+key;
+    column(parent,row,4,"prop-input",parent!="canvas-fields");
+    label(row,"prop-title:"+key,title,"prop-label");
+    widget(row,id,if multi { "memo" } else { "search" },hint,"property",false);
+    if multi { size(id,-1i32,84i32); }
+    set_value(id,content);
+}
+
+fn property_check(text key, text title, bool checked) {
+    widget("canvas-fields","prop:"+key,"check",title,"",false);
+    set_value("prop:"+key,if checked { "1" } else { "0" });
+}
+
+fn canvas_numeric(forms.Kind kind) -> bool {
+    kind==forms.Kind::Integer || kind==forms.Kind::Slider
+}
+
+fn field_properties(FormCanvas c) {
+    let view=c.layout;
+    let item=canvas_items(view.plan)[view.field];
+    row("canvas-fields","prop-head",5);
+    label("prop-head","prop-heading",canvas_type(item.kind),"title",true);
+    label("prop-head","prop-position",f"{view.field+1} / {list_len(canvas_items(view.plan))}","caption");
+    property_input("canvas-fields","label","Label",item.label);
+    property_input("canvas-fields","key","Field key",item.name);
+    tip("prop:key","Renames update form rules. Check events.rv for references to the old key.");
+    if !canvas_numeric(item.kind) { property_check("required","Required",item.required); }
+    if item.kind==forms.Kind::Choice {
+        column("canvas-fields","canvas-options",3);
+        choice_rows(c.choices);
+    } else if item.kind==forms.Kind::Toggle {
+        property_check("initial","Checked by default",item.initial=="1");
+    } else {
+        let placeholder=if item.kind==forms.Kind::Date { "YYYY-MM-DD" } else { "Empty" };
+        property_input("canvas-fields","initial","Default value",item.initial,placeholder,item.kind==forms.Kind::Memo);
+    }
+    if canvas_numeric(item.kind) {
+        row("canvas-fields","number-range",7,"equal");
+        property_input("number-range","min","Minimum",int_text(item.minimum));
+        property_input("number-range","max","Maximum",int_text(item.maximum));
+        property_input("number-range","step","Step",int_text(item.step));
+    } else if item.kind==forms.Kind::Input || item.kind==forms.Kind::Memo {
+        property_input("canvas-fields","max","Character limit",int_text(item.maximum));
+    }
+    property_input("canvas-fields","hint","Hint",item.hint,"Optional help text");
+    for i,rule in forms.rules(view.plan) {
+        if item.name==rule.first || item.name==rule.second {
+            button("canvas-fields",f"canvas-rule:{i}",f"Rule {i+1}","compact item","insert-link","Show the first rule using this field");
+            break;
+        }
+    }
+}
+
+fn rule_properties(VisualLayout view) {
+    let ok(rule)=canvas_rule(view) else { return; };
+    let n=list_len(forms.rules(view.plan));
+    let label=if view.rule==n { "New rule" } else { f"Rule {view.rule+1} of {n}" };
+    row("canvas-fields","rule-index",4);
+    label("rule-index","prop-heading",label,"title",true);
+    button("rule-index","canvas-pick-rule","","icon","view-list","Choose a rule");
+    enable("canvas-pick-rule",n>0);
+    button("rule-index","canvas-new-rule","","icon","list-add","New rule");
+    enable("canvas-new-rule",view.rule<n && n<4096);
+    for (key,title,name) in [("first","First field",rule.first),("second","Second field",rule.second)] {
+        let row="prop-row:"+key;
+        column("canvas-fields",row,4);
+        label(row,"prop-title:"+key,title,"prop-label");
+        let id="canvas-pick-"+key;
+        action_row(row,id,"outline","Select "+text.lower(title));
+        label(id+"#line","prop:"+key,name,"",true);
+        glyph(id+"#line",id+"#arrow","pan-down");
+        if key=="first" {
+            widget("canvas-fields","prop:op","combo","","",false);
+            choice("prop:op",canvas_ops(),canvas_operator(rule.relation));
+        }
+    }
+    property_input("canvas-fields","error","Message on second field",rule.message);
+    widget("canvas-fields","rule-help","paragraph","Ordered comparisons work with two dates or two numbers. Rules run in order.","caption",false);
+}
+
+fn canvas_values() -> list<(text,text)> {
+    let mut fields=list<(text,text)>();
+    for id in ["label","key","required","initial","hint","min","max","step","first","op","second","error","title","button"] {
+        if visible("prop:"+id) { push(fields,(id,value("prop:"+id))); }
+    }
+    fields
+}
+
+fn canvas_properties(mut FormCanvas c) -> FormCanvas {
+    remove_widget("canvas-fields");
+    column("canvas-prop-host","canvas-fields",12,"canvas-fields");
+    let view=c.layout;
+    c.choices=canvas_options(view);
+    if view.sheet=="form" {
+        label("canvas-fields","prop-heading","Form settings","title");
+        let (title,submit)=forms.headings(view.plan);
+        property_input("canvas-fields","title","Form title",title);
+        property_input("canvas-fields","button","Submit button",submit);
+        widget("canvas-fields","prop-help","paragraph","Select a field and choose Start page to split the form before it.","caption",false);
+    } else if view.sheet=="field" { field_properties(c); }
+    else { rule_properties(view); }
+    reveal_item("canvas-inspector","prop-heading");
+    c.saved=canvas_values();
+    show("canvas-error",false);
+    c
+}
+
+fn canvas_dirty(FormCanvas c) -> bool {
+    if c.saved!=canvas_values() { return true; }
+    if list_len(c.choices.entries)==0 { return false; }
+    let chosen=choice_values(c.choices);
+    let old=canvas_options(c.layout);
+    chosen.initial!=old.initial || chosen.entries!=old.entries
+}
+
+fn pending_canvas(FormCanvas c) -> bool {
+    canvas_dirty(c) || c.layout.sheet=="rules" && c.layout.rule==list_len(forms.rules(c.layout.plan))
+}
+
+fn canvas_prop_state(FormCanvas c) {
+    let dirty=canvas_dirty(c);
+    canvas_preview(c,dirty);
+    let adding=c.layout.sheet=="rules" && c.layout.rule==list_len(forms.rules(c.layout.plan));
+    enable("canvas-reset",dirty);
+    enable("canvas-apply",dirty || adding);
+    set_value("canvas-apply",if adding { "Add rule" } else { "Apply" });
+    class("canvas-apply","edited",dirty);
+    canvas_header(c);
+}
+
+fn canvas_number(text key, text label) -> result<int> {
+    let ok(n)=parse_int(value("prop:"+key)) else { return err(label+" must be a whole number of zero or more."); };
+    ok(n)
+}
+
+fn read_properties(FormCanvas c) -> result<VisualLayout> {
+    let v=c.layout;
+    if v.sheet=="form" { return canvas_headings(v,value("prop:title"),value("prop:button")); }
+    if v.sheet=="rules" {
+        let a=value("prop:first");
+        let b=value("prop:second");
+        if a==b { return err("Choose two different fields."); }
+        if text.trim(value("prop:error"))=="" { return err("Add a message to show when this rule fails."); }
+        return canvas_rules(v,some(forms.Rule(a,canvas_relation(value("prop:op")),b,value("prop:error"))));
+    }
+    let mut item=canvas_items(v.plan)[v.field];
+    item.name=value("prop:key");
+    item.label=value("prop:label");
+    item.hint=value("prop:hint");
+    if text.trim(item.label)=="" { return err("Give this field a label."); }
+    if item.kind==forms.Kind::Choice {
+        let rows=choice_values(c.choices);
+        let mut seen=set<text>();
+        for i,(key,caption) in rows.entries {
+            if text.trim(key)=="" || text.trim(caption)=="" { return err(f"Option {i+1} needs a value and a caption."); }
+            if set_contains(seen,key) { return err(f"Choose a different value for option {i+1}."); }
+            set_insert(seen,key);
+        }
+        item.choices=rows.entries;
+        item.initial=if rows.initial==0 { "" } else { rows.entries[rows.initial-1].0 };
+    } else { item.initial=value("prop:initial"); }
+    if canvas_numeric(item.kind) {
+        item.minimum=canvas_number("min","Minimum")?;
+        item.maximum=canvas_number("max","Maximum")?;
+        item.step=canvas_number("step","Step")?;
+        if item.step==0 || item.maximum<item.minimum || (item.maximum-item.minimum)%item.step!=0 {
+            return err("Use a positive step that divides the range evenly.");
+        }
+        let n=canvas_number("initial","Default value")?;
+        if n<item.minimum || n>item.maximum || (n-item.minimum)%item.step!=0 {
+            return err("Choose a default within the range that matches the step.");
+        }
+    } else {
+        item.required=value("prop:required")=="1";
+        if item.kind==forms.Kind::Input || item.kind==forms.Kind::Memo {
+            item.maximum=canvas_number("max","Character limit")?;
+            if item.maximum==0 || item.maximum>262144 { return err("Use a character limit from 1 to 262,144."); }
+        }
+    }
+    match canvas_replace(v,item) {
+        err(why) {
+            if why=="invalid form name, label or hint" {
+                return err("Start the key with a letter or _. Use letters, digits, _ or - and a single-line label and hint.");
+            }
+            if text.starts_with(why,"duplicate field ") { return err("That field key is already in use."); }
+            if item.kind==forms.Kind::Date && text.starts_with(why,"invalid initial value") {
+                return err("Use a date like 2032-06-21 or leave the default empty.");
+            }
+            err(why)
+        }
+        ok(next) { ok(next) }
+    }
+}

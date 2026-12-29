@@ -21,7 +21,8 @@ and screenshot mismatch. Timeline checks cover
 filtering, expiring rows, overlapping tools, timing, reported plans and the
 boundary between a streamed message and its final version.
 
-It also runs the console, WebKit at a phone width, the designer
+The Design checks exercise dropdown defaults, form and rule edits, source selection, drag operations, undo, assistant proposals and an external merge.
+It also runs the console, WebKit at a phone width, the project designer
 and a Lantern game. Review checks read the original PNG and exercise
 zoom, search, linked follow-ups, pixel comparison, F8 drafts after stop,
 verification and attachments across runs.

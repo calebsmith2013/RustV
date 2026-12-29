@@ -119,7 +119,6 @@ fn code_view() {
     button("tab-range","later-tabs","","quiet compact","go-next","Next group of tabs");
     button("tabstrip","list-tabs","","compact quiet","pan-down","Open tabs   Ctrl+Alt+O");
     for id in ["list-tabs","earlier-tabs","later-tabs"] { show(id,false); }
-    disk_banner();
     find_controls();
     rename_bar();
     widget("code","documents","stack","","",true);
@@ -211,7 +210,7 @@ fn workbench() {
     row("stage","modes",2,"subbar");
     row("modes","mode-group",0,"mode-group");
     button("mode-group","edit-mode","Code","mode active","text-x-generic","Show editor   Ctrl+1");
-    button("mode-group","design-mode","Design","mode","applications-graphics","Edit the layout visually");
+    button("mode-group","design-mode","Design","mode","applications-graphics","Edit the layout visually   Ctrl+4");
     button("mode-group","run-mode","Preview","mode","video-display","Show app   Ctrl+2");
     button("modes","split-mode","","icon quiet","view-dual","Code and preview side by side   Ctrl+Alt+2");
     label("modes","position-title","","muted small",true);
@@ -219,10 +218,12 @@ fn workbench() {
     button("modes","format","Format","compact quiet","","Format the current file   Ctrl+Shift+I");
     button("modes","find-open","","icon quiet","edit-find","Find and replace   Ctrl+F");
     button("modes","show-drawer","","icon quiet","utilities-terminal","Toggle output   Ctrl+grave");
+    disk_banner();
     widget("stage","stage-panes","horizontal","448","",true);
     widget("stage-panes","surface","stack","","",true);
     welcome_view();
     code_view();
+    canvas_view();
     still_view();
     preview_view();
     drawer_view();
@@ -473,6 +474,7 @@ fn status_bar() {
 
 fn setup(path assets) -> result<unit> {
     fs.replace_text(fs.join(assets,"rustv.lang"),embed_text("rustv.lang"))?;
+    fs.replace_text(fs.join(assets,"form.lang"),embed_text("form.lang"))?;
     fs.replace_text(fs.join(assets,"studio.xml"),embed_text("studio.xml"))?;
     window("RustV Studio",embed_text("studio.css"),path_text(assets)?,1440,900)?;
     column("window","app",0,"studio",true);

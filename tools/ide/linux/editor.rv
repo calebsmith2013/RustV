@@ -302,6 +302,17 @@ pub unsafe fn highlight_diff(Obj view, &str details) {
     }
 }
 
+// A second view of a document must share the tab's save point and
+// undo manager. Leave the ordinary change notifications enabled.
+pub async fn rv_tab_history(text id, text command) -> (bool,bool) {
+    let buffer=buffer_for(&id);
+    unsafe {
+        if command=="undo" && gtk_source_buffer_can_undo(buffer)!=0 { gtk_source_buffer_undo(buffer); }
+        if command=="redo" && gtk_source_buffer_can_redo(buffer)!=0 { gtk_source_buffer_redo(buffer); }
+        (gtk_source_buffer_can_undo(buffer)!=0,gtk_source_buffer_can_redo(buffer)!=0)
+    }
+}
+
 pub async fn rv_modified(text id) -> bool {
     unsafe { gtk_text_buffer_get_modified(buffer_for(&id))!=0 }
 }

@@ -216,7 +216,9 @@ fn close_merge(mut Studio s) -> Studio {
     if is_some(s.merge) {
         remove_widget("merge-sheet");
         s.merge=none();
-        if s.editor.file!="" { focus("doc:"+s.editor.file); }
+        if s.editor.page=="design" {
+            if let some(session)=s.canvas { canvas_focus(unbox(session)); }
+        } else if s.editor.file!="" { focus("doc:"+s.editor.file); }
     }
     s
 }

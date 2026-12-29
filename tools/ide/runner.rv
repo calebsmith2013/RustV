@@ -155,7 +155,7 @@ fn prepare(Studio s, bool designer) -> result<Runner> {
 
 fn start_operation(mut Studio s, text action) -> Studio {
     if s.editor.project.target=="" { status("Open a RustV project first."); return s; }
-    let designer = action=="form-designer" || action=="design-mode";
+    let designer = action=="form-designer";
     let launch = action=="run" || designer;
     if action=="run" && s.options.editing {
         s.options=argument_action(s.options,"apply-args");

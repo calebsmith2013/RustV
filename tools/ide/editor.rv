@@ -60,12 +60,14 @@ fn set_page(mut Workspace w, text page) -> Workspace {
     if name!="preview" { set_value("surface",if name=="split" { "code" } else { name }); }
     show("surface",name!="preview");
     show("preview",shows_preview(w));
+    if name=="design" { w.layout.split_tools=false; }
     if entering {
         w.layout.split_tools=false;
         w.layout.balance = true;
         if w.layout.span!=0 && w.layout.span<1090 && w.side!="" { w = open_side(w,""); }
     }
     mode_actions(w);
+    refresh_notice(w);
     panel_visibility(w);
     if shows_code(w) && w.file!="" { focus("doc:"+w.file); }
     w
@@ -74,7 +76,7 @@ fn set_page(mut Workspace w, text page) -> Workspace {
 fn setup_project(Workspace w) {
     let p = w.project;
     let available = p.target != "";
-    let design = list_contains(p.files,"layout.form") && list_contains(p.files,"designer/main.rv");
+    let design = list_contains(p.files,FORM_FILE);
     for id in ["check","build","run","test","target","add-file","refresh","files-query"] {
         enable(id,available);
     }

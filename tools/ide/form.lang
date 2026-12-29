@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: GPL-3.0-only -->
+<language id="form" name="RustV Form" version="2.0" _section="Other">
+  <metadata>
+    <property name="globs">*.form</property>
+  </metadata>
+  <styles>
+    <style id="row" name="Record" map-to="def:keyword"/>
+    <style id="kind" name="Control" map-to="def:type"/>
+    <style id="relation" name="Relationship" map-to="def:function"/>
+    <style id="number" name="Value" map-to="def:constant"/>
+    <style id="string" name="String" map-to="def:string"/>
+  </styles>
+  <definitions>
+    <context id="form" class="no-spell-check">
+      <include>
+        <context id="row" style-ref="row"><match>^(form|field|choice|rule|page)\b</match></context>
+        <context id="kind" style-ref="kind">
+          <keyword>input</keyword><keyword>memo</keyword><keyword>choice</keyword>
+          <keyword>toggle</keyword><keyword>integer</keyword><keyword>slider</keyword><keyword>date</keyword>
+        </context>
+        <context id="relation" style-ref="relation">
+          <keyword>equal</keyword><keyword>different</keyword><keyword>before</keyword><keyword>at_most</keyword>
+        </context>
+        <context id="string" style-ref="string" class="string" end-at-line-end="true">
+          <start>"</start><end>"</end>
+          <include><context ref="def:escape"/></include>
+        </context>
+        <context id="number" style-ref="number"><match>\b[0-9]+\b</match></context>
+      </include>
+    </context>
+  </definitions>
+</language>

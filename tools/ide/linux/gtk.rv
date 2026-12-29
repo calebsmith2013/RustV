@@ -173,6 +173,7 @@ unsafe extern "C" {
     pub fn gtk_container_add(container: Obj, child: Obj);
     pub fn gtk_container_remove(container: Obj, child: Obj);
     pub fn gtk_box_new(orientation: i32, spacing: i32) -> Obj;
+    pub fn gtk_box_set_child_packing(parent: Obj, child: Obj, expand: i32, fill: i32, padding: u32, direction: i32);
     pub fn gtk_box_pack_start(parent: Obj, child: Obj, expand: i32, fill: i32, padding: u32);
     pub fn gtk_overlay_new() -> Obj;
     pub fn gtk_overlay_add_overlay(overlay: Obj, child: Obj);
@@ -218,6 +219,12 @@ unsafe extern "C" {
     pub fn gtk_combo_box_set_active(combo: Obj, which: i32);
     pub fn gtk_search_entry_new() -> Obj;
     pub fn gtk_entry_new() -> Obj;
+    pub fn gtk_scale_new_with_range(axis: i32, minimum: f64, maximum: f64, step: f64) -> Obj;
+    pub fn gtk_scale_set_draw_value(widget: Obj, draw: i32);
+    pub fn gtk_range_set_range(widget: Obj, minimum: f64, maximum: f64);
+    pub fn gtk_range_set_increments(widget: Obj, step: f64, page: f64);
+    pub fn gtk_range_set_value(widget: Obj, number: f64);
+    pub fn gtk_range_get_value(widget: Obj) -> f64;
     pub fn gtk_entry_set_text(entry: Obj, value: Str);
     pub fn gtk_entry_set_placeholder_text(entry: Obj, value: Str);
     pub fn gtk_entry_set_width_chars(entry: Obj, width: i32);
@@ -324,6 +331,10 @@ unsafe extern "C" {
     pub fn gtk_source_buffer_set_max_undo_levels(buffer: Obj, levels: i32);
     pub fn gtk_source_buffer_set_language(buffer: Obj, language: Obj);
     pub fn gtk_source_buffer_set_style_scheme(buffer: Obj, style: Obj);
+    pub fn gtk_source_buffer_can_undo(buffer: Obj) -> i32;
+    pub fn gtk_source_buffer_can_redo(buffer: Obj) -> i32;
+    pub fn gtk_source_buffer_undo(buffer: Obj);
+    pub fn gtk_source_buffer_redo(buffer: Obj);
     pub fn gtk_source_buffer_begin_not_undoable_action(buffer: Obj);
     pub fn gtk_source_buffer_end_not_undoable_action(buffer: Obj);
     pub fn gtk_source_view_new_with_buffer(buffer: Obj) -> Obj;

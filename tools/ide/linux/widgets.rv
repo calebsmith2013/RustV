@@ -105,6 +105,25 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
             send("suggest-close","");
         }
     }
+    if let Some(canvas)=lookup("design") {
+        let focus=unsafe { gtk_window_get_focus(_window) };
+        if !focus.is_null() && unsafe { gtk_widget_get_mapped(canvas.slot)!=0 && gtk_widget_is_ancestor(focus,canvas.widget)!=0 } {
+            // Keep editing keys in the inspector and arrow keys in
+            // dropdowns. Only the canvas rows accept plain navigation.
+            let row=lookup("canvas-board").is_some_and(|n|unsafe { gtk_widget_is_ancestor(focus,n.widget)!=0 });
+            let memo=NODES.with_borrow(|nodes|nodes.values().any(|n|n.widget==focus && n.kind=="memo"));
+            let action=match (value,state) {
+                (0x7a,4) if !memo=>"canvas-undo", (0x7a,5)|(0x79,4) if !memo=>"canvas-redo",
+                (0xff0d|0xff8d,4)=>"canvas-apply",
+                (0x64,4|5)=>"canvas-copy", (0xff52,8)=>"canvas-up", (0xff54,8)=>"canvas-down",
+                (0xffbf,0)=>"canvas-label", (0x66,4)=>"canvas-find",
+                (0xff52,0) if row=>"canvas-prev", (0xff54,0) if row=>"canvas-next",
+                (0xffff,0) if row=>"canvas-remove",
+                _=>"",
+            };
+            if !action.is_empty() { send(action,""); return 1; }
+        }
+    }
     // Keep Tab in the two search fields while Replace is expanded.
     if (value==0xff09 || value==0xfe20) && state & !1==0 {
         for (find,replace) in [("find","replacement"),("search-query","search-replacement")] {
@@ -425,6 +444,13 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
                 gtk_popover_set_transitions_enabled(popup,0);
                 popup
             }
+            "slider" | "meter" => {
+                let scale=gtk_scale_new_with_range(0,0.0,1.0,1.0);
+                gtk_scale_set_draw_value(scale,0);
+                if kind=="meter" { gtk_widget_set_sensitive(scale,0); }
+                else { connect(scale,c"value-changed",action as *const (),&id); }
+                scale
+            }
             "spinner" => gtk_spinner_new(),
             "glyph" => gtk_image_new_from_icon_name(title.as_ptr(),1),
             "action" => {
@@ -452,7 +478,9 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
             }
             "entry" | "search" => {
                 let entry = if matches!(id.as_str(),"picker-search"|"timeline-search") { gtk_search_entry_new() } else { gtk_entry_new() };
-                gtk_entry_set_width_chars(entry,if matches!(id.as_str(),"find"|"replacement") { 3 } else { 9 });
+                let columns=if matches!(id.as_str(),"find"|"replacement"|"prop:min"|"prop:max"|"prop:step") { 3 }
+                    else if id.starts_with("prop:option-key:") { 4 } else { 9 };
+                gtk_entry_set_width_chars(entry,columns);
                 gtk_entry_set_placeholder_text(entry,title.as_ptr());
                 connect(entry,c"activate",action as *const (),&id);
                 if kind=="search" {
@@ -629,6 +657,13 @@ pub async fn rv_highlight_label(text id, int from, int to) {
     unsafe { accent_ranges(node.widget,&[(from as usize,to as usize)]); }
 }
 
+pub async fn rv_expand_child(text id, bool grow) {
+    let child=lookup(&id).expect("missing child");
+    let parent=lookup(&child.parent).expect("missing parent");
+    assert!(matches!(parent.kind.as_str(),"row"|"column"));
+    unsafe { gtk_box_set_child_packing(parent.widget,child.slot,grow.into(),1,0,0); }
+}
+
 pub async fn rv_vertical(text id, bool stacked) {
     let node=lookup(&id).expect("missing layout");
     assert!(matches!(node.kind.as_str(),"row"|"column"|"horizontal"|"vertical"));
@@ -717,6 +752,17 @@ pub async fn rv_focus(text id) {
     }
 }
 
+pub async fn rv_slider_setup(text id, int low, int high, int step, int current) {
+    let n=lookup(&id).expect("missing slider");
+    assert!(matches!(n.kind.as_str(),"slider"|"meter"));
+    if low>=high || step==0 { return; }
+    unsafe {
+        gtk_range_set_range(n.widget,low as f64,high as f64);
+        gtk_range_set_increments(n.widget,step as f64,step as f64);
+        gtk_range_set_value(n.widget,current.clamp(low,high) as f64);
+    }
+}
+
 pub async fn rv_choice(text id, RvList<text> values, int active) {
     let n = lookup(&id).unwrap();
     assert_eq!(n.kind,"combo");
@@ -742,6 +788,7 @@ pub async fn rv_set_value(text id, text value) {
                 let current=gtk_button_get_label(w);
                 if current.is_null() || CStr::from_ptr(current)!=arg.as_c_str() { gtk_button_set_label(w,p); }
             }
+            "slider" => gtk_range_set_value(w,value.parse().unwrap_or_default()),
             "combo" => gtk_combo_box_set_active(w,value.parse().unwrap_or(0)),
             "check" => gtk_toggle_button_set_active(w,(value=="1").into()),
             "stack" => gtk_stack_set_visible_child_name(w,p),
@@ -768,6 +815,7 @@ pub async fn rv_value(text id) -> text {
             "entry" | "search" => string(gtk_entry_get_text(n.widget)),
             "stack" => string(gtk_stack_get_visible_child_name(n.widget)),
             "check" => gtk_toggle_button_get_active(n.widget).to_string(),
+            "slider" => (gtk_range_get_value(n.widget).round() as int).to_string(),
             "combo" => take(gtk_combo_box_text_get_active_text(n.widget)),
             "memo" | "output" | "source" => crate::editor::contents(n.widget),
             _ => panic!("invalid value on {id}"),
@@ -863,7 +911,8 @@ pub async fn rv_drag_item(text id) {
     unsafe {
         let source=widget(&id);
         gtk_drag_source_set(source,1<<8,&drag_type(),1,COPY);
-        gtk_drag_source_set_icon_name(source,c"list-add-symbolic".as_ptr());
+        let name=if id.starts_with("canvas-row:") { c"view-list-symbolic" } else { c"list-add-symbolic" };
+        gtk_drag_source_set_icon_name(source,name.as_ptr());
     }
 }
 
@@ -874,7 +923,7 @@ fn drag_origin(Obj context) -> Option<String> {
 }
 
 unsafe extern "C" fn text_motion(Obj view, Obj context, i32 _x, i32 _y, u32 time, Obj _data) -> i32 {
-    if drag_origin(context).is_none() { return 0; }
+    if !drag_origin(context).is_some_and(|s|!s.starts_with("canvas-")) { return 0; }
     unsafe {
         gdk_drag_status(context,COPY,time);
         styled(view,"dragging",true);
@@ -888,6 +937,7 @@ unsafe extern "C" fn text_leave(Obj view, Obj _context, u32 _time, Obj _data) {
 
 unsafe extern "C" fn dropped(Obj view, Obj context, i32 _x, i32 _y, u32 time, Obj data) -> i32 {
     let Some(id)=drag_origin(context) else { return 0; };
+    if id.starts_with("canvas-") { return 0; }
     unsafe {
         styled(view,"dragging",false);
         gtk_drag_finish(context,1,0,time);
@@ -910,5 +960,51 @@ pub async fn rv_drop_target(text id) {
         }
         connect(dest,c"drag-drop",dropped as *const (),"drop-item");
         styled(dest,"drop-target",true);
+    }
+}
+
+// Distinguish the two halves of an insertion target. Keep this gesture
+// separate from dropping files or review cards into the assistant.
+fn slot_source(Obj context) -> Option<String> {
+    drag_origin(context).filter(|id|id.starts_with("canvas-row:") || id.starts_with("canvas-add:"))
+}
+
+unsafe extern "C" fn slot_motion(Obj target, Obj context, i32 _x, i32 y, u32 time, Obj _data) -> i32 {
+    if slot_source(context).is_none() { return 0; }
+    unsafe {
+        gdk_drag_status(context,COPY,time);
+        let after=y>=gtk_widget_get_allocated_height(target)/2;
+        styled(target,"drop-above",!after);
+        styled(target,"drop-below",after);
+    }
+    1
+}
+
+unsafe extern "C" fn slot_leave(Obj target, Obj _context, u32 _time, Obj _data) {
+    unsafe {
+        styled(target,"drop-above",false);
+        styled(target,"drop-below",false);
+    }
+}
+
+unsafe extern "C" fn slot_drop(Obj target, Obj context, i32 _x, i32 y, u32 time, Obj data) -> i32 {
+    let Some(source)=slot_source(context) else { return 0; };
+    unsafe {
+        let side=if y>=gtk_widget_get_allocated_height(target)/2 { "after" } else { "before" };
+        let row=event_id(data).to_owned();
+        slot_leave(target,context,time,data);
+        gtk_drag_finish(context,1,0,time);
+        send("canvas-drop",&format!("{row}/{side}/{source}"));
+    }
+    1
+}
+
+pub async fn rv_drop_slot(text id) {
+    let target=widget(&id);
+    unsafe {
+        gtk_drag_dest_set(target,0,&drag_type(),1,COPY);
+        connect(target,c"drag-motion",slot_motion as *const (),"");
+        connect(target,c"drag-leave",slot_leave as *const (),"");
+        connect(target,c"drag-drop",slot_drop as *const (),&id);
     }
 }

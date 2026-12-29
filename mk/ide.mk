@@ -3,8 +3,8 @@
 # CLI-only builds stay independent of desktop libraries.
 IDE_SOURCES := $(sort $(wildcard tools/ide/*.rv))
 IDE_ADAPTER := $(sort $(wildcard tools/ide/linux/*.rv))
-IDE_ASSETS := tools/ide/studio.css tools/ide/studio.xml tools/ide/rustv.lang
-IDE_LOGIC := $(addprefix tools/ide/,project.rv reviews.rv callouts.rv assistant.rv proposals.rv protocol.rv activity.rv worklog.rv context.rv outbox.rv request_changes.rv replies.rv blocks.rv navigation.rv designer.rv search.rv replacements.rv gallery.rv preferences.rv arguments.rv reconcile.rv lines.rv workspace_edits.rv links.rv)
+IDE_ASSETS := tools/ide/studio.css tools/ide/studio.xml tools/ide/rustv.lang tools/ide/form.lang
+IDE_LOGIC := $(addprefix tools/ide/,project.rv reviews.rv callouts.rv assistant.rv proposals.rv protocol.rv activity.rv worklog.rv context.rv outbox.rv request_changes.rv replies.rv blocks.rv navigation.rv designer.rv form_layout.rv search.rv replacements.rv gallery.rv preferences.rv arguments.rv reconcile.rv lines.rv workspace_edits.rv links.rv)
 IDE_TESTS := $(sort $(wildcard tests/programs/ide/*.rv))
 
 .PHONY: ide stage-ide check-ide

@@ -8,7 +8,7 @@ Studio is part of the **0.1.0-dev** Linux developer kit and Linux release packag
 
 ## Install the Linux desktop libraries
 
-Use a Linux desktop with GTK 3, GtkSourceView 4, WebKitGTK 4.1, Cairo and XCB. Desktop forms, games and the visual designer also use Xvfb and the XTEST extension. On Debian systems with these packages, install the runtime libraries and desktop test tools together.
+Use a Linux desktop with GTK 3, GtkSourceView 4, WebKitGTK 4.1, Cairo and XCB. Desktop apps, games and the optional project designer also use Xvfb and the XTEST extension. On Debian systems with these packages, install the runtime libraries and desktop test tools together.
 
 ```sh
 sudo apt-get install libgtksourceview-4-0 libwebkit2gtk-4.1-0 libxcb1 libxcb-xtest0 xvfb xauth
@@ -32,8 +32,6 @@ Keep `rustv-ide` next to the matching SDK. Set `RUSTV_IDE_COMPILER` to a compile
 
 ![Using Wipe to compare two captured Sky Parade frames](assets/rustv-studio-compare.png)
 
-For a visual layout, choose **New → Desktop form** or **New → Web form**, then **Design**. Place controls, edit properties, connect events and save inside the [form designer](toolchain.md#build-a-form-visually). Switch to **Run** to try the app. Saving the designer writes `layout.form`. Studio reloads clean tabs when the designer stops. Save any layout changes before stopping the designer, switching projects or closing Studio.
-
 To reopen a folder, a single source file or a project with Assistant visible, use one of these commands.
 
 ```sh
@@ -41,6 +39,22 @@ rustv ide parade
 rustv ide parade/main.rv
 rustv ide --assistant parade
 ```
+
+## Design a form
+
+Choose **New → Desktop form** or **New → Web form**. Press **Ctrl+4** or click **Design** to open the project's `layout.form` tab as a visual canvas. Studio reads the current buffer, including unsaved edits, without starting the compiler. The canvas shows the form's structure and defaults. Press **F5** to save and try the actual app and its callback.
+
+![Editing the visible captions, stored values and default of a dropdown in Design](assets/rustv-studio-design.png)
+
+1. Drag a control onto the top or bottom half of a field to insert it before or after that field. Clicking a toolbox item inserts it after the selection. On a small screen, use **Add** and switch between **Layout** and **Properties**.
+2. Select a control. **F2** focuses its label. Watch the preview change as you type. For a dropdown, use **+** to add a stored value and caption. Click the star to set or clear the default. Repeated captions are allowed. Each stored value must be unique.
+3. **Ctrl+Enter** applies the properties as one tab edit. **Esc** discards pending properties. Selecting another field or saving also applies valid changes. If a property fails validation, fix it or choose **Reset**. **Ctrl+S** writes the tab to disk. Design and Code share **Ctrl+Z** and **Ctrl+Shift+Z**.
+4. Drag a field to reorder it or use **Alt+Up** and **Alt+Down**. **Ctrl+D** duplicates the selection with a fresh key. Choose **Start page** to split before the selection or **Join pages** to remove that boundary. Reordering keeps the number of fields on each page.
+5. Select **Rules** to connect fields. A date rule can require the first day to precede the last day. The second field shows the error message. Renaming a key updates the layout's rules. **Events** opens `on_submit` in `events.rv` so you can update your application code separately.
+
+Use **Ctrl+F** on the canvas to jump to a field, page or rule. **Ctrl+1** selects the corresponding source rows. **Ctrl+4** follows the source selection back. **Ctrl+L** attaches those rows to Assistant. **Ctrl+I** targets the form tab for a proposed edit. Studio checks that selected replacements produce a readable form before applying them. If the tab changes while you're editing properties, **Reset** reloads the new layout.
+
+The [project designer](toolchain.md#build-a-form-visually) remains available through **Ctrl+Shift+P → Run project designer**. It runs your project's `designer/` program. Save any edits inside that window before stopping it. Studio reloads clean tabs when it stops.
 
 ## Find and edit code
 
@@ -243,7 +257,8 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Run, stop app, capture visible preview | F5, Shift+F5, F8 |
 | Pin, draw a box, draw an arrow | Alt+1, Alt+2, Alt+3 |
 | Hide or show marks, undo a mark | Alt+0, Alt+Backspace |
-| Code, Preview, split, Assistant | Ctrl+1, Ctrl+2, Ctrl+Alt+2, Ctrl+3 |
+| Code, Preview, split, Assistant, Design | Ctrl+1, Ctrl+2, Ctrl+Alt+2, Ctrl+3, Ctrl+4 |
+| In Design, edit properties, duplicate, apply | F2, Ctrl+D, Ctrl+Enter |
 | Toggle review panel, explorer, output | Ctrl+J, Ctrl+backslash, Ctrl+grave |
 | Attach selection, add context, prepare edit | Ctrl+L, Ctrl+Shift+A, Ctrl+I |
 | Inspect last sent request, toggle timeline | Ctrl+Alt+P, Ctrl+Shift+Y |

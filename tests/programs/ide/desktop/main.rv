@@ -651,6 +651,8 @@ fn studio_main() -> result<unit> {
     let form = new_project(driver,"Web form",fs.join(tmp.path,"Web form"))?;
     s = load_studio(s,form)?;
     if s.options.raw!="" || s.chat.pinned!="" || is_some(s.last_edit) { return err("Project options leaked to another project."); }
+    s=canvas_checks(s)?;
+    s=load_studio(s,form)?;
     s = navigation_checks(s)?;
     print("ok  designer analysis, navigation, unsaved project search, references and find");
     s = dispatch(s,"split-mode","")?;
@@ -673,7 +675,7 @@ fn studio_main() -> result<unit> {
     if s.editor.page!="split" { return err("Closing a snapshot lost split mode."); }
     s=dispatch(s,"note-source:1","")?;
     if s.editor.file!="main.rv" { return err("Recorded source did not reopen."); }
-    s = wait_ready(dispatch(s,"design-mode","")?,"Design")?;
+    s = wait_ready(dispatch(s,"form-designer","")?,"Design")?;
     if s.runner.run!=2 || s.runner.view!="live" { return err("Wrong designer session."); }
     s = record_frame(s,"The visual layout editor",1,true)?;
     print("ok  responsive WebKit width, Form Studio, capture before stop");
@@ -1854,5 +1856,124 @@ fn background_tab_checks(mut Studio s, path tmp) -> result<Studio> {
     s=dispatch(s,"file:"+idle,"")?;
     if value(id)!=old || modified(id) { return err("Reopened a retired buffer."); }
     print("ok  lazy background tabs, group navigation, save, undo and reopening clean files");
+    ok(s)
+}
+
+fn canvas_state(Studio s) -> result<FormCanvas> {
+    ok(unbox(option_ok_or(s.canvas,"No layout canvas.")?))
+}
+
+fn canvas_checks(mut Studio s) -> result<Studio> {
+    let root=s.editor.project.root;
+    let original=editor_text(read_document(root,FORM_FILE)?);
+    let callback=editor_text(read_document(root,"events.rv")?);
+    s=pump(dispatch(s,"design-mode","")?,175)?;
+    if s.editor.page!="design" || s.runner.run!=0 || s.command!=0 || s.editor.file!=FORM_FILE {
+        return err("Design compiled or lost the layout tab.");
+    }
+    if value("prop:key")!="name" || value(FORM_TAB)!=original { return err("Wrong initial layout selection."); }
+    s=pump(dispatch(s,"canvas-row:1","")?,100)?;
+    if value("prop:option-label:1")!="Hand building" { return err("Dropdown option editor did not load."); }
+    s=dispatch(s,"canvas-option-new","")?;
+    set_value("prop:option-key:3","clay");
+    set_value("prop:option-label:3","Glaze, 🌿");
+    s=pump(dispatch(s,"canvas-apply","")?,100)?;
+    if !visible("canvas-error") || value(FORM_TAB)!=original { return err("Repeated option was accepted."); }
+    set_value("prop:option-key:3","green");
+    s=dispatch(s,"canvas-option-pick:3","")?;
+    s=pump(dispatch(s,"canvas-apply","")?,100)?;
+    let draft=value(FORM_TAB);
+    if !modified(FORM_TAB) || !text_contains(draft,"Glaze, 🌿") || !text_contains(draft,"\"Workshop\"\t\"green\"") {
+        return err("Lost dropdown options, default value or dirty state.");
+    }
+    if editor_text(read_document(root,FORM_FILE)?)!=original { return err("Design wrote through to disk."); }
+    s=pump(dispatch(s,"canvas-attach","")?,120)?;
+    if list_len(s.chat.refs)!=1 || !text.starts_with(s.chat.refs[0].body,"field\tchoice") ||
+        !text_contains(s.chat.refs[0].body,"Glaze, 🌿") || text_contains(s.chat.refs[0].body,"First day") {
+        return err("Did not attach the exact dropdown definition.");
+    }
+    s=dispatch(s,"edit-mode","")?;
+    let (body,a,b)=selection(FORM_TAB);
+    if a!=3 || b!=7 || body!=s.chat.refs[0].body { return err("Code did not select the dropdown rows."); }
+    s=pump(dispatch(s,"design-mode","")?,100)?;
+    if canvas_state(s)?.layout.field!=1 { return err("Design did not follow the source selection."); }
+    s=pump(dispatch(s,"canvas-undo","")?,90)?;
+    if value(FORM_TAB)!=original || modified(FORM_TAB) { return err("Canvas undo lost the editor save point."); }
+    s=pump(dispatch(s,"canvas-redo","")?,90)?;
+    if value(FORM_TAB)!=draft { return err("Canvas redo differs."); }
+    s=dispatch(s,"canvas-events","")?;
+    let (handler,_,_)=selection("doc:events.rv");
+    if handler!="on_submit" || value("doc:events.rv")!=callback { return err("Events changed or missed on_submit."); }
+    s=pump(dispatch(s,"design-mode","")?,70)?;
+    s=dispatch(s,"canvas-row:2","")?;
+    set_value("prop:key","until");
+    s=pump(dispatch(s,"save","")?,90)?;
+    if !visible("canvas-error") || value(FORM_TAB)!=draft || editor_text(read_document(root,FORM_FILE)?)!=original {
+        return err("Save accepted invalid properties.");
+    }
+    set_value("prop:key","arrival");
+    s=pump(dispatch(s,"canvas-break","")?,90)?;
+    if !text_contains(value(FORM_TAB),"rule\tbefore\t\"arrival\"") || !text_contains(value(FORM_TAB),"page\t2") {
+        return err("Renaming a field or creating a page lost a relationship.");
+    }
+    s=dispatch(s,"canvas-sheet:rules","")?;
+    if value("prop:first")!="arrival" || value("prop:op")!="Is less than" { return err("Wrong rule properties."); }
+    set_value("prop:error","Select a later date.");
+    s=dispatch(s,"canvas-apply","")?;
+    s=pump(dispatch(s,"canvas-drop","canvas-row:0/before/canvas-add:slider")?,100)?;
+    if value("prop:key")!="slider1" || !text_contains(value(FORM_TAB),"page\t3") { return err("Wrong palette drop target."); }
+    s=dispatch(s,"canvas-copy","")?;
+    s=dispatch(s,"canvas-drop","canvas-row:4/after/canvas-row:1")?;
+    if canvas_state(s)?.layout.field!=4 || value("prop:key")!="slider1_copy1" { return err("Row drop hit the wrong gap."); }
+    s=dispatch(s,"canvas-remove","")?;
+    s=pump(dispatch(s,"save","")?,100)?;
+    if modified(FORM_TAB) || value(FORM_TAB)!=editor_text(read_document(root,FORM_FILE)?) ||
+        editor_text(read_document(root,"events.rv")?)!=callback { return err("Save lost layout or wrote to the callback."); }
+    print("ok  instant Design, dropdown defaults, source and Assistant selection, page rules, drag, undo and callback");
+    set_value("prop:label","Pending caption");
+    replace_spans(FORM_TAB,document_changes(value(FORM_TAB),original));
+    s=pump(s,120)?;
+    s=dispatch(s,"canvas-apply","")?;
+    if !visible("canvas-error") || value(FORM_TAB)!=original { return err("Stale inspector overwrote the newer buffer."); }
+    s=pump(dispatch(s,"canvas-reset","")?,80)?;
+    if visible("canvas-error") || canvas_state(s)?.raw!=original { return err("Failed to reset stale inspector."); }
+    s=pump(dispatch(s,"save","")?,80)?;
+    if editor_text(read_document(root,FORM_FILE)?)!=original { return err("Layout was not restored."); }
+    canvas_proposal_checks(s,original)
+}
+
+fn canvas_proposal_checks(mut Studio s, text original) -> result<Studio> {
+    let path=fs.join(s.editor.project.root,FORM_FILE);
+    s=pump(dispatch(s,"canvas-row:0","")?,70)?;
+    set_value("prop:label","Test the preview");
+    s=pump(s,65)?;
+    if !text_contains(value("canvas-row:0#label"),"Test the preview") || value(FORM_TAB)!=original {
+        return err("Live properties either wrote to the tab or did not update.");
+    }
+    let valid=validate_edits(original,Proposal("Change label",[Change("Your name","Full name")]))?;
+    let invalid=validate_edits(original,Proposal("Unknown kind",[Change("field\tinput","field\tdoes_not_exist")]))?;
+    s.chat.shared=[SharedFile(FORM_FILE,original)];
+    s.chat.changes=[valid];
+    if !is_err(automatic_edit(s)) { return err("Auto apply interrupted the inspector."); }
+    s=pump(dispatch(s,"canvas-reset","")?,70)?;
+    s.chat.changes=[invalid];
+    if !is_err(automatic_edit(s)) { return err("Auto apply accepted an invalid form."); }
+    s.chat.changes=[valid];
+    s=pump(automatic_edit(s)?,95)?;
+    if value("prop:label")!="Full name" || s.editor.page!="design" { return err("The canvas did not follow the edit."); }
+    let external=text_replace(original,"Workshop signup","Plan your workshop");
+    fs.replace_text(path,external)?;
+    s.editor=check_disk(s.editor,time.monotonic_ms()+2000);
+    if !visible("file-notice") { return err("Missing disk warning in Design."); }
+    s=pump(dispatch(s,"disk-merge","")?,80)?;
+    s=pump(dispatch(s,"merge-apply","")?,180)?;
+    if !text_contains(value(FORM_TAB),"Full name") || value("canvas-form-title")!="Plan your workshop" ||
+        canvas_state(s)?.raw!=value(FORM_TAB) || visible("file-notice") || editor_text(read_document(s.editor.project.root,FORM_FILE)?)!=external {
+        return err("Merge did not preserve local and external form edits.");
+    }
+    replace_spans(FORM_TAB,document_changes(value(FORM_TAB),original));
+    s=pump(dispatch(s,"save","")?,120)?;
+    if editor_text(read_document(s.editor.project.root,FORM_FILE)?)!=original { return err("Failed to restore the form template."); }
+    print("ok  live form properties, automatic proposal preflight and merge after an external change");
     ok(s)
 }

@@ -9,7 +9,7 @@ struct DiskNotice(text name, option<fs.FileStamp> stamp, int due, bool different
 fn no_notice() -> DiskNotice { DiskNotice("",none(),0,false,false) }
 
 fn disk_banner() {
-    row("code","file-notice",5,"file-notice");
+    row("stage","file-notice",5,"file-notice");
     glyph("file-notice","disk-icon","dialog-warning","warm-text");
     label("file-notice","disk-message","","",true);
     button("file-notice","save-copy","Save copy","compact quiet","","Save this text to a new file in the project");
@@ -26,7 +26,7 @@ fn clear_notice(mut Workspace w) -> Workspace {
 
 fn refresh_notice(Workspace w) {
     let notice=w.notice;
-    show("file-notice",notice.name==w.file && notice.different);
+    show("file-notice",(shows_code(w) || w.page=="design") && notice.name==w.file && notice.different);
     if notice.name!=w.file || !notice.different { return; }
     let dirty=modified("doc:"+w.file);
     let message=if notice.missing { "File unavailable" } else if dirty { "Both versions changed" } else { "Changed on disk" };
@@ -44,7 +44,7 @@ fn disk_stamp(path root, text name) -> option<fs.FileStamp> {
 }
 
 fn check_disk(mut Workspace w, int now) -> Workspace {
-    if w.file=="" || !shows_code(w) || w.notice.name==w.file && now<w.notice.due { return w; }
+    if w.file=="" || !shows_code(w) && w.page!="design" || w.notice.name==w.file && now<w.notice.due { return w; }
     let some(i)=document_index(w,w.file) else { return w; };
     let root=w.project.root;
     let stamp=disk_stamp(root,w.file);

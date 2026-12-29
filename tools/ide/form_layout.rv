@@ -1,0 +1,224 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A selection is local to Studio. Only std forms may construct, validate
+// and encode the document. The editor buffer owns all committed changes.
+use std forms;
+use std text;
+
+struct VisualLayout(forms.Design plan, int field, int rule, text sheet);
+const CANVAS_FIELDS = 32;
+
+fn canvas_items(forms.Design plan) -> list<forms.Field> {
+    forms.fields(forms.instantiate(plan))
+}
+
+fn canvas_kinds() -> list<(text,text,text)> {
+    [("input","Text","insert-text"),("memo","Paragraph","format-justify-left"),
+     ("integer","Number","list-add"),("slider","Slider","preferences-system"),
+     ("choice","Dropdown","pan-down"),("date","Date","x-office-calendar"),
+     ("toggle","Checkbox","object-select")]
+}
+
+fn canvas_type(forms.Kind kind) -> text {
+    if kind==forms.Kind::Input { return "Text"; }
+    if kind==forms.Kind::Memo { return "Paragraph"; }
+    if kind==forms.Kind::Integer { return "Number"; }
+    if kind==forms.Kind::Slider { return "Slider"; }
+    if kind==forms.Kind::Choice { return "Dropdown"; }
+    if kind==forms.Kind::Date { return "Date"; }
+    "Checkbox"
+}
+
+fn canvas_pick(forms.Design plan, int field, int rule, text sheet) -> VisualLayout {
+    let count=list_len(canvas_items(plan));
+    let n=list_len(forms.rules(plan));
+    let row=if count==0 { 0 } else if field<count { field } else { count-1 };
+    let tab=if count==0 { "form" } else if sheet=="rules" && count<2 { "field" } else { sheet };
+    VisualLayout(plan,row,if rule>n { n } else { rule },tab)
+}
+
+fn canvas_range(int selected, int count, int first) -> (int,int) {
+    if count<=CANVAS_FIELDS { return (0,count); }
+    let mut start=first;
+    if selected<first || selected>=first+CANVAS_FIELDS { start=selected/CANVAS_FIELDS*CANVAS_FIELDS; }
+    if start+CANVAS_FIELDS>count { start=count-CANVAS_FIELDS; }
+    (start,start+CANVAS_FIELDS)
+}
+
+fn canvas_name(forms.Design plan, text stem) -> text {
+    let blank=forms.instantiate(plan);
+    let base=text.take_chars(stem,120);
+    let mut i=1;
+    while is_some(forms.field(blank,base+int_text(i))) { i+=1; }
+    base+int_text(i)
+}
+
+fn canvas_field(forms.Design plan, text kind) -> result<forms.Field> {
+    let key=canvas_name(plan,kind);
+    if kind=="input" { return ok(forms.input(key,"Short answer","",120)); }
+    if kind=="memo" { return ok(forms.memo(key,"Notes","",2048)); }
+    if kind=="integer" { return ok(forms.integer(key,"Quantity",1,0,100)); }
+    if kind=="slider" { return ok(forms.slider(key,"Rating",5,0,10,1)); }
+    if kind=="date" { return ok(forms.date(key,"Date","")); }
+    if kind=="toggle" { return ok(forms.toggle(key,"I agree",false)); }
+    if kind=="choice" {
+        return ok(forms.choice(key,"Choose one","a",[("a","First option"),("b","Second option")]));
+    }
+    err("Choose a control from the toolbox.")
+}
+
+// A gap at a page boundary has two meanings. Dropping after the last
+// control keeps a duplicate or new control on that same page. Dropping
+// before the next control places it at the beginning of the next page.
+fn canvas_insert(VisualLayout layout, int at, bool after, forms.Field item) -> result<VisualLayout> {
+    let count=list_len(canvas_items(layout.plan));
+    if at>count || after && at==count { return err("Select an insertion point."); }
+    let index=if after { at+1 } else { at };
+    let mut plan=forms.insert_field(layout.plan,index,item)?;
+    let breaks=forms.page_breaks(plan);
+    if after && list_contains(breaks,index) {
+        plan=forms.with_page_breaks(plan,[for cut in breaks { if cut==index { cut+1 } else { cut } }])?;
+    }
+    ok(canvas_pick(plan,index,layout.rule,"field"))
+}
+
+fn canvas_duplicate(VisualLayout layout) -> result<VisualLayout> {
+    let items=canvas_items(layout.plan);
+    if layout.field>=list_len(items) { return err("Select a field to duplicate."); }
+    let mut item=items[layout.field];
+    item.name=canvas_name(layout.plan,item.name+"_copy");
+    item.label+=" copy";
+    canvas_insert(layout,layout.field,true,item)
+}
+
+fn canvas_move(VisualLayout layout, int from, int to) -> result<VisualLayout> {
+    let items=canvas_items(layout.plan);
+    if from>=list_len(items) || to>=list_len(items) { return err("Select an existing field."); }
+    let plan=forms.move_field(layout.plan,items[from].name,to)?;
+    ok(canvas_pick(plan,to,layout.rule,"field"))
+}
+
+fn canvas_drop(VisualLayout layout, int from, int target, bool after) -> result<VisualLayout> {
+    let gap=if after { target+1 } else { target };
+    canvas_move(layout,from,if from<gap { gap-1 } else { gap })
+}
+
+fn canvas_break(VisualLayout layout) -> result<VisualLayout> {
+    let at=layout.field;
+    if at==0 { return err("Select a field after the first one."); }
+    let mut starts=list<int>();
+    let mut found=false;
+    for cut in forms.page_breaks(layout.plan) {
+        if !found && cut>at { push(starts,at); found=true; }
+        if cut==at { found=true; } else { push(starts,cut); }
+    }
+    if !found { push(starts,at); }
+    let plan=forms.with_page_breaks(layout.plan,starts)?;
+    ok(canvas_pick(plan,at,layout.rule,"field"))
+}
+
+fn canvas_headings(VisualLayout layout, text title, text submit) -> result<VisualLayout> {
+    let plan=forms.design(title,submit,canvas_items(layout.plan),forms.rules(layout.plan))?;
+    let paged=forms.with_page_breaks(plan,forms.page_breaks(layout.plan))?;
+    ok(canvas_pick(paged,layout.field,layout.rule,"form"))
+}
+
+fn canvas_replace(VisualLayout layout, forms.Field item) -> result<VisualLayout> {
+    let items=canvas_items(layout.plan);
+    if layout.field>=list_len(items) { return err("Select a field to edit."); }
+    let next=forms.replace_field(layout.plan,items[layout.field].name,item)?;
+    ok(canvas_pick(next,layout.field,layout.rule,"field"))
+}
+
+fn canvas_rules(VisualLayout layout, option<forms.Rule> edit) -> result<VisualLayout> {
+    let mut rules=forms.rules(layout.plan);
+    let at=layout.rule;
+    if let some(item)=edit {
+        if at==list_len(rules) { push(rules,item); } else { rules[at]=item; }
+    } else {
+        if at>=list_len(rules) { return err("Choose an existing rule to remove."); }
+        let _=list_remove(rules,at);
+    }
+    let n=list_len(rules);
+    let index=if at>=n && n>0 { n-1 } else { at };
+    ok(canvas_pick(forms.with_rules(layout.plan,rules)?,layout.field,index,"rules"))
+}
+
+fn canvas_remove(VisualLayout layout) -> result<VisualLayout> {
+    if layout.sheet=="rules" { return canvas_rules(layout,none()); }
+    let items=canvas_items(layout.plan);
+    if layout.sheet!="field" || layout.field>=list_len(items) { return err("Choose a field to remove."); }
+    let name=items[layout.field].name;
+    for i,rule in forms.rules(layout.plan) {
+        if rule.first==name || rule.second==name { return err(f"Remove rule {i+1} or choose another field for it first."); }
+    }
+    ok(canvas_pick(forms.remove_field(layout.plan,name)?,layout.field,layout.rule,"field"))
+}
+
+fn canvas_ops() -> list<text> { ["Equals","Differs from","Is less than","Is at most"] }
+
+fn canvas_operator(forms.Relation op) -> int {
+    if op==forms.Relation::Equal { return 0; }
+    if op==forms.Relation::Different { return 1; }
+    if op==forms.Relation::Before { return 2; }
+    3
+}
+
+fn canvas_relation(text label) -> forms.Relation {
+    let ops=canvas_ops();
+    if label==ops[0] { return forms.Relation::Equal; }
+    if label==ops[1] { return forms.Relation::Different; }
+    if label==ops[2] { return forms.Relation::Before; }
+    forms.Relation::AtMost
+}
+
+fn canvas_rule(VisualLayout layout) -> result<forms.Rule> {
+    let rules=forms.rules(layout.plan);
+    if layout.rule<list_len(rules) { return ok(rules[layout.rule]); }
+    let items=canvas_items(layout.plan);
+    if list_len(items)<2 { return err("Add a second field before making a rule."); }
+    let second=if layout.field==0 { 1 } else { layout.field };
+    ok(forms.Rule(items[second-1].name,forms.Relation::Different,items[second].name,"Enter a different value."))
+}
+
+// All validated layout.form rows occupy one physical line, including
+// memo values and choice captions. Select a dropdown with all its options.
+fn canvas_source(VisualLayout layout) -> (int,int) {
+    if layout.sheet=="form" { return (0,1); }
+    let mut line=1;
+    for i,item in canvas_items(layout.plan) {
+        let last=line+1+list_len(item.choices);
+        if layout.sheet=="field" && i==layout.field { return (line,last); }
+        line=last;
+    }
+    if layout.sheet=="rules" && layout.rule<list_len(forms.rules(layout.plan)) {
+        return (line+layout.rule,line+layout.rule+1);
+    }
+    (0,1)
+}
+
+fn canvas_at_line(forms.Design plan, int line) -> VisualLayout {
+    if line==0 { return canvas_pick(plan,0,0,"form"); }
+    let mut row=1;
+    for i,item in canvas_items(plan) {
+        row+=1+list_len(item.choices);
+        if line<row { return canvas_pick(plan,i,0,"field"); }
+    }
+    let rules=forms.rules(plan);
+    if line<row+list_len(rules) { return canvas_pick(plan,0,line-row,"rules"); }
+    let cut=line-row-list_len(rules);
+    let starts=forms.page_breaks(plan);
+    if cut<list_len(starts) { return canvas_pick(plan,starts[cut],0,"field"); }
+    canvas_pick(plan,0,0,"form")
+}
+
+// Use the same edit transport as any other tab. Describe the serialized
+// document in the outbound request so providers can edit an empty layout.
+fn layout_contract() -> text {
+    "\nThe target is a RustV std forms layout, stored as tab-separated lines. Preserve literal tabs and RustV quoted strings. "+
+    "The form header contains version, field count, rule count, title, submit label, then page-break count in version 2. "+
+    "Each field row contains kind, key, label, default, required bit, minimum, maximum, step, hint and choice count. "+
+    "Kinds are input, memo, integer, slider, choice, toggle and date. Each choice row (key and caption) follows its field. "+
+    "Keep keys unique, update all counts and retarget rules when renaming. Rule rows contain relation (equal, different, before or at_most), "+
+    "first key, second key and message. Version 2 ends in page rows listing increasing zero-based start indices after the first field. "+
+    "Use version 1 without page rows or a page count for a single page. The result must pass forms.decode_design.\n"
+}

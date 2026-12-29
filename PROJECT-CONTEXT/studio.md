@@ -38,6 +38,14 @@ account or test mode in the shipped executable is required.
   spans. Recheck all affected buffers and disk versions at Apply. The
   designer uses a separate temporary package for analysis because its
   sources are compiled independently from the generated app.
+- Design opens `layout.form` directly. `canvas.rv` and `form_layout.rv`
+  share the source buffer and its undo history with Code. Preview property
+  drafts locally. Before applying, check the original text, rebuild through
+  `std forms` and use `document_changes` for one undo. Keep choice rows and
+  fields bounded on screen. `edit_review.rv` checks form proposals before
+  manual or automatic application, including partial selections. The
+  `form-designer` command runs the independent project-owned designer in a
+  private display. Keep it available for customized projects.
 - `search.rv` records character and byte offsets. File masks narrow
   the background search before the scan limit. `replacements.rv` validates
   just the listed hits on a worker. `replace_review.rv` freezes their order

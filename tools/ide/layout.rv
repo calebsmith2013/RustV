@@ -13,7 +13,7 @@ fn shows_preview(Workspace w) -> bool { w.page=="preview" || w.page=="split" }
 
 fn show_explorer(Workspace w) -> bool {
     if w.page=="still" || w.page=="welcome" && w.project.target=="" { return false; }
-    if !w.explorer { return false; }
+    if !w.explorer || w.page=="design" && !w.layout.split_tools { return false; }
     if w.page=="split" && w.layout.span!=0 && w.layout.span<1010 && !w.layout.split_tools { return false; }
     let minimum = if w.page=="split" { 1340 } else { 1130 };
     w.side=="" || w.layout.span==0 || w.layout.span>=minimum
@@ -73,6 +73,7 @@ fn mode_actions(Workspace w) {
     class("split-mode","active",w.page=="split");
     class("edit-mode","active",visible || w.page=="welcome");
     class("run-mode","active",shows_preview(w));
+    class("design-mode","active",w.page=="design");
 }
 
 fn navigation_state(Workspace w) {
@@ -184,7 +185,7 @@ fn layout_action(mut Workspace w, text action) -> Workspace {
         let show = !show_explorer(w) || w.layout.tool!=tool || action=="project-search";
         w.layout.tool = tool;
         w.explorer = show;
-        if w.page=="split" { w.layout.split_tools=show; }
+        if w.page=="split" || w.page=="design" { w.layout.split_tools=show; }
         if show && !show_explorer(w) { w = open_side(w,""); }
         if show && tool=="browse" { w=expose_document(w); }
         panel_visibility(w);
