@@ -930,6 +930,16 @@ def exercise(app, work):
     git(objects, "branch", described, seed)
     assert read(described, "dir/é 7") == b"-"
     git(objects, "pack-refs", "--all")
+    # A neighboring packed name need not decode as UTF-8.
+    packed_file = objects / ".git/packed-refs"
+    prior = packed_file.read_bytes()
+    try:
+        packed_file.write_bytes(prior + tip.encode("ascii") + b" refs/tags/unused-\xff\n")
+        assert read("main@{0}", "dir/é 7") == b"=plain"
+        assert read("main@{1}", "dir/é 7") == b"-"
+        assert read("nested-release^{}", "dir/é 7") == b"=plain"
+    finally:
+        packed_file.write_bytes(prior)
     assert read(described, "dir/é 7") == b"-"
     git(objects, "branch", "-D", described)
     git(objects, "tag", "-d", "base-point")

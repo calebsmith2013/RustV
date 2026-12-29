@@ -2858,9 +2858,9 @@ fn test_git_packed_references() -> result<unit> {
         let original = encoding.unhex(first)?;
         let other = encoding.unhex(second)?;
         test.equal(_ref_oid(first),ok(original));
-        test.equal(map_get(refs,label),some(_RefTarget(original,some(other))));
-        test.equal(map_get(refs,"refs/heads/main"),some(_RefTarget(other,none())));
-        test.equal(map_get(refs,"missing"),none::<_RefTarget>());
+        test.equal(map_get(refs,encoding.bytes(label)),some(_RefTarget(original,some(other))));
+        test.equal(map_get(refs,b"refs/heads/main"),some(_RefTarget(other,none())));
+        test.equal(map_get(refs,b"missing"),none::<_RefTarget>());
         for bad in ["^"+first+"\n",row+"^"+first+"\n^"+second+"\n",row+row,row+"^1",
                     first+" HEAD\n",first+" refs/a..b\n","nonsense",first+"1 "+label] {
             if let ok(table) = _packed_refs(encoding.bytes(bad)) { return err("accepted "+bad); }
@@ -3697,7 +3697,7 @@ fn test_git_worktree_tip() -> result<unit> {
         let head = encoding.bytes("ref: "+tag_ref+"\n");
         let data = encoding.bytes(hexid+" "+tag_ref+"\n^"+encoding.hex(commit)+"\n");
         let table = _packed_refs(data)?;
-        let packed = |key| { ok(map_get(table,key)) };
+        let packed = |key| { ok(map_get(table,encoding.bytes(key))) };
         let result = _resolve_ref("HEAD",|key,local| {
             if local { return ok(some(head)); }
             ok(none())
@@ -6695,6 +6695,35 @@ fn test_git_unbound_revisions() -> result<unit> {
                 test.equal(base,search);
                 _RevisionRead::Found(hit)
             },absent,load,reject),some(ok(b"root")));
+        }
+        ok(())
+    })
+}
+
+fn test_git_packed_reference_bytes() -> result<unit> {
+    trials(|n| {
+        let first = text.repeat("af",20);
+        let second = text.repeat("1E",20);
+        let key = encoding.bytes("refs/heads/main-"+int_text(n));
+        let raw = bytes.concat(b"refs/tags/old-",hex"ff");
+        let different = bytes.concat(b"refs/tags/old-",hex"fe");
+        let left = encoding.bytes(first+" ");
+        let right = encoding.bytes(second+" ");
+        let peeled = encoding.bytes("\r\n^"+second+"\r\n");
+        let row = bytes.join([left,raw,peeled],b"");
+        let body = bytes.join([b"# pack-refs with: peeled\r\n",row,right,different,b"\n",left,key],b"");
+        let refs = _packed_refs(body)?;
+        let id = encoding.unhex(first)?;
+        let other = encoding.unhex(second)?;
+        test.equal(map_get(refs,key),some(_RefTarget(id,none())));
+        test.equal(map_get(refs,raw),some(_RefTarget(id,some(other))));
+        test.equal(map_get(refs,different),some(_RefTarget(other,none())));
+        let wrong = encoding.bytes(text.repeat("x",40));
+        for bad in [bytes.concat(row,row),bytes.join([right,raw,b"\n# comment",peeled],b""),
+                    bytes.concat(left,b"refs/heads/a\0"),bytes.concat(left,b"refs/x.lock"),
+                    bytes.join([left,raw,b"\n^",wrong],b""),bytes.join([wrong,b" ",raw],b""),
+                    bytes.join([left,raw,b"\n^",right],b""),bytes.concat(row,b"\n")] {
+            test.expect(is_err(_packed_refs(bad)),"bad packed name, object ID or peel");
         }
         ok(())
     })

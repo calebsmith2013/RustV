@@ -71,28 +71,35 @@ fn _snapshot_tip(bytes id, fn() -> option<bytes> cached,
     if next==id { return first; }
     read(next)
 }
-// Accept the ordinary packed-refs format, including the peeled tag rows.
-// Bound storage separately from file size and reject duplicate names.
-fn _packed_refs(bytes data) -> result<map<text,_RefTarget>> {
-    if buf.len(data)>2097152 { return err("large packed reference table"); }
-    let source = encoding.text(data)?;
-    let mut ids = map<text,_RefTarget>();
-    let mut previous = none::<(text,bytes)>();
+// The bounded revision cache keeps raw names and a tag's peel row.
+// An unrelated non-UTF-8 name must not disable date or branch lookups.
+fn _packed_refs(bytes data) -> result<map<bytes,_RefTarget>> {
+    let size = buf.len(data);
+    if size>2097152 { return err("large packed reference table"); }
+    let mut ids = map<bytes,_RefTarget>();
+    let mut previous = none::<(bytes,bytes)>();
     let mut count = 0;
-    for row in utf8.iter_lines(source) {
-        if utf8.starts_with(row,"#") { previous=none(); continue; }
-        if let some(extra) = utf8.strip_prefix(row,"^") {
+    let mut start = 0;
+    while start<size {
+        let newline = option_unwrap_or(buf.find_byte(data,start,10),size);
+        let end = if newline>start && byte_at(data,newline-1)==13 { newline-1 } else { newline };
+        let at = start;
+        start=newline+1;
+        let mark = byte_at(data,at);
+        if mark==35 { previous=none(); continue; }
+        if mark==94 {
             let some((name,original)) = previous else { return err("unexpected peeled ID"); };
-            put(ids,name,_RefTarget(original,some(_ref_oid(extra)?)));
+            if end-at!=41 { return err("invalid reference ID"); }
+            let some(id) = _commit_oid(at+1,end,|i| byte_at(data,i)) else { return err("invalid reference ID"); };
+            put(ids,name,_RefTarget(original,some(id)));
             previous=none();
             continue;
         }
-        let ok(pair) = utf8.split_once(row," ") else { return err("invalid packed reference"); };
-        let name = pair[1];
-        if !utf8.starts_with(name,"refs/") || !_ref_name(name) || is_some(map_get(ids,name)) || count>=32768 {
-            return err("unsupported packed reference");
-        }
-        let id = _ref_oid(pair[0])?;
+        if end-at<41 || byte_at(data,at+40)!=32 { return err("invalid packed reference"); }
+        let name = data[at+41..end];
+        if !buf.starts_with(name,b"refs/") || buf.len(name)>4096 || !_refspec_name(name,false) ||
+           is_some(map_get(ids,name)) || count>=32768 { return err("unsupported packed reference"); }
+        let some(id) = _commit_oid(at,end,|i| byte_at(data,i)) else { return err("invalid reference ID"); };
         put(ids,name,_RefTarget(id,none()));
         count+=1;
         previous=some((name,id));

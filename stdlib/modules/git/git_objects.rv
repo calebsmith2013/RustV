@@ -32,7 +32,7 @@ pub(super) struct Database<'r> {
     &'r Repository repository,
     ObjectStore primary,
     std::cell::OnceCell<option<list<ObjectStore>>> alternates,
-    std::cell::OnceCell<result<rustv::RvMap<text, rustv::rv__RefTarget>, text>> references,
+    std::cell::OnceCell<result<rustv::RvMap<Arc<[u8]>, rustv::rv__RefTarget>, text>> references,
 }
 
 #[derive(Clone)]
@@ -79,7 +79,7 @@ impl Repository {
                 rustv::rv__packed_refs(data.unwrap_or_else(|| Arc::from([])))
             });
             let table = refs.as_ref().map_err(|e| e.clone())?;
-            ok(rustv::rv_map_get(table.clone(), key))
+            ok(rustv::rv_map_get(table.clone(), Arc::from(key.as_bytes())))
         })
     }
 
