@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Prepare an additive fast-forward before creating anything. An existing
+// file, link, conflict or unsupported index must never be rewritten here.
+use std bytes as buf;
+use std encoding;
+
+struct _InstallFile(bytes name, bytes oid, int mode, bytes data);
+struct _InstallPlan(map<bytes,bytes> kept, list<_InstallFile> added);
+
+// Reuse each original stat record verbatim. Only a checked v2 index
+// with no suppression flags is eligible. A cached tree is invalidated by
+// an addition. Leave other extensions, including resolve-undo, intact.
+fn _install_rows(bytes index, list<_StatusFile> files) -> option<map<bytes,bytes>> {
+    let size = buf.len(index);
+    if size<32 || index[..8]!=hex"4449524300000002" ||
+       encoding.read_uint_be(index,8,4)!=some(list_len(files)) { return none(); }
+    let end = size-20;
+    if is_none(buf.find_not(index,end,0)) { return none(); }
+    let mut kept = map<bytes,bytes>();
+    let mut at = 12;
+    for file in files {
+        let count = buf.len(file.path);
+        if count==0 || count>=4095 || file.assume || file.skip || file.stage!=0 { return none(); }
+        let next = at+((62+count)/8+1)*8;
+        if next>end || encoding.read_uint_be(index,at+60,2)!=some(count) ||
+           index[at+62..at+62+count]!=file.path || map_contains(kept,file.path) { return none(); }
+        put(kept,file.path,index[at..next]);
+        at=next;
+    }
+    if at!=end && (end-at<8 || index[at..at+4]!=b"TREE" ||
+                   encoding.read_uint_be(index,at+4,4)!=some(end-at-8)) { return none(); }
+    some(kept)
+}
+
+// Accept only an exact superset of the checked index. A root file needs
+// no directory traversal. Keep converted files, changes of attributes
+// and case-folded names on the provider path. Bound memory and handles
+// across all new blobs, including zero-length files.
+fn _install_plan(bytes index, list<_StatusFile> files, list<_StatusEntry> entries,
+                 _Attributes attrs, bool clean, bool automatic,
+                 fn(text,int) -> option<bytes> load) -> option<_InstallPlan> {
+    if !clean || attrs.fold || automatic || list_len(entries)<=list_len(files) ||
+       list_len(entries)-list_len(files)>128 { return none(); }
+    let kept = _install_rows(index,files)?;
+    let mut original = map<bytes,(text,int)>();
+    for file in files { put(original,file.path,(file.oid,file.mode)); }
+    let mut added = list<_InstallFile>();
+    let mut names = set<bytes>();
+    let mut room = 16777216;
+    for item in entries {
+        let key = item.path;
+        if !set_insert(names,key) { return none(); }
+        if let some(pair) = map_take(original,key) {
+            if pair!=(item.oid,item.mode) { return none(); }
+            continue;
+        }
+        if (item.mode!=0o100644 && item.mode!=0o100755) || !_status_path(key) ||
+           buf.len(key)>255 || buf.contains(key,47) || _index_match(key,b".gitattributes",true) ||
+           _attribute_mode(attrs,key,false)!=(none::<bool>(),false) { return none(); }
+        let ok(oid) = _ref_oid(item.oid) else { return none(); };
+        let body = load(item.oid,room)?;
+        if buf.len(body)>room { return none(); }
+        room-=buf.len(body);
+        push(added,_InstallFile(key,oid,item.mode,body));
+    }
+    if map_len(original)!=0 { return none(); }
+    some(_InstallPlan(kept,added))
+}
+
+// On disk each stat field occupies four bytes, even on a 64-bit host.
+// Use the tree mode for the entry and the kernel's actual size. The
+// pathname has one through eight trailing NUL bytes, including its NUL.
+fn _install_entry(_InstallFile item, list<int> stat) -> result<bytes> {
+    if list_len(stat)!=9 || stat[8]!=buf.len(item.data) { return err("Git checkout size changed"); }
+    let mut parts = list<bytes>();
+    for i in 0..9 {
+        if i==6 { push(parts,encoding.uint_be(item.mode,4)?); }
+        push(parts,encoding.uint_be(stat[i]&4294967295,4)?);
+    }
+    let count = buf.len(item.name);
+    push(parts,item.oid);
+    push(parts,encoding.uint_be(count,2)?);
+    push(parts,item.name);
+    let padding = 8-(62+count)%8;
+    push(parts,hex"0000000000000000"[..padding]);
+    ok(buf.join(parts,b""))
+}
+
+// Serialize in bytewise index order regardless of tree visitation order.
+// Each file stays under its creation guard until the index is installed.
+fn _install_index(_InstallPlan plan, mut fn(bytes,int,bytes) -> result<list<int>> create,
+                  fn(bytes) -> text digest) -> result<bytes> {
+    let mut rows = plan.kept;
+    for item in plan.added {
+        let stat = create(item.name,item.mode,item.data)?;
+        put(rows,item.name,_install_entry(item,stat)?);
+    }
+    let mut parts = [hex"4449524300000002",encoding.uint_be(map_len(rows),4)?];
+    for key in map_keys(rows) {
+        let some(row) = map_get(rows,key) else { return err("missing Git checkout entry"); };
+        push(parts,row);
+    }
+    let payload = buf.join(parts,b"");
+    let checksum = _ref_oid(digest(payload))?;
+    ok(buf.concat(payload,checksum))
+}

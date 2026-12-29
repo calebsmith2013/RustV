@@ -7460,6 +7460,96 @@ fn test_git_message_anchors() -> result<unit> {
     })
 }
 
+fn test_git_install_rows() -> result<unit> {
+    trials(|n| {
+        let oid = hex"0123456789abcdef0123456789abcdef01234567";
+        let name = encoding.bytes("z"+text.repeat("x",n%19));
+        let file = _InstallFile(name,oid,0o100755,b"abc");
+        let stat = [n,2,3,4,5,6,7,8,3];
+        let row = _install_entry(file,stat)?;
+        test.equal(bytes.len(row)%8,0);
+        test.equal(encoding.read_uint_be(row,0,4),some(n&4294967295));
+        test.equal(encoding.read_uint_be(row,24,4),some(0o100755));
+        test.equal(row[40..60],oid);
+        test.equal(row[62..62+bytes.len(name)],name);
+        test.expect(is_err(_install_entry(file,[])),"short stat");
+        test.expect(is_err(_install_entry(file,[0;9])),"wrong size");
+        let header = hex"444952430000000200000001";
+        let image = bytes.join([header,row,oid],b"");
+        let some(files) = _status_index(some(image),|end| encoding.hex(oid)) else { return err("round trip"); };
+        let some(kept) = _install_rows(image,files) else { return err("missing v2 rows"); };
+        test.equal(map_get(kept,name),some(row));
+        test.equal(files[0].oid,encoding.hex(oid));
+        let cached = bytes.join([header,row,hex"5452454500000006002d3120300a",oid],b"");
+        test.expect(is_some(_install_rows(cached,files)),"invalidate tree");
+        for extra in [b"x",hex"5245554300000000",hex"5452454500000011"] {
+            test.expect(is_none(_install_rows(bytes.join([header,row,extra,oid],b""),files)),"index metadata");
+        }
+        for bad in [b"",image[..32],bytes.concat(image[..bytes.len(image)-20],hex"0000000000000000000000000000000000000000")] {
+            test.expect(is_none(_install_rows(bad,files)),"incomplete or unchecked index");
+        }
+        test.expect(is_none(_install_rows(image,[])),"incorrect count");
+        for flags in [(0,true,false),(0,false,true),(1,false,false)] {
+            let dirty = _StatusFile(name,encoding.hex(oid),file.mode,row[..40],flags.0,flags.1,flags.2);
+            test.expect(is_none(_install_rows(image,[dirty])),"index flags");
+        }
+        ok(())
+    })
+}
+
+fn test_git_install_plan() -> result<unit> {
+    trials(|n| {
+        let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let id = encoding.hex(oid);
+        let file = _InstallFile(b"z",oid,0o100644,b"");
+        let stat = [1,2,3,4,5,6,7,n,0];
+        let base = _InstallPlan(map<bytes,bytes>(),[file]);
+        let image = _install_index(base,|name,mode,body| ok(stat),|body| id)?;
+        let some(files) = _status_index(some(image),|end| id) else { return err("base"); };
+        let some(attrs) = _attribute_table([],[],[],b"",false,|key| none()) else { return err("attributes"); };
+        let current = _StatusEntry(b"z",id,0o100644);
+        let extra = _StatusEntry(hex"61ff",id,0o100755);
+        let target = [current,extra];
+        let read = |key,limit| {
+            test.equal((key,limit),(id,16777216));
+            some(b"")
+        };
+        let some(plan) = _install_plan(image,files,target,attrs,true,false,read) else { return err("addition"); };
+        let mut made = list<bytes>();
+        let result = _install_index(plan,|name,mode,body| {
+            test.equal((name,mode,body),(extra.path,extra.mode,b""));
+            push(made,name);
+            ok(stat)
+        },|body| id)?;
+        test.equal(made,[extra.path]);
+        let some(rows) = _status_index(some(result),|end| id) else { return err("updated"); };
+        test.equal([for row in rows { row.path }],[extra.path,file.name]);
+        test.equal(rows[1].stat,files[0].stat);
+        test.equal(_install_index(plan,|name,mode,body| err("occupied"),|body| id),err("occupied"));
+        test.expect(is_err(_install_index(plan,|name,mode,body| ok(stat),|body| "bad")),"invalid checksum");
+        test.expect(is_none(_install_plan(image,files,target,attrs,false,false,read)),"staged");
+        test.expect(is_none(_install_plan(image,files,target,attrs,true,true,read)),"automatic");
+        test.expect(is_none(_install_plan(image,files,target,attrs,true,false,|key,limit| none())),"missing blob");
+        for entries in [[],[current],[current,extra,extra],[current;130],[extra,extra],
+                        [_StatusEntry(b"z",id,0o100755),extra],
+                        [_StatusEntry(b"z",text.repeat("b",40),0o100644),extra]] {
+            test.expect(is_none(_install_plan(image,files,entries,attrs,true,false,|key,limit| some(b""))),"not additive");
+        }
+        for key in [b".git",b"..",b".gitattributes",b"dir/child",b"/",b"a\0b",encoding.bytes(text.repeat("y",256))] {
+            let added = _StatusEntry(key,id,0o100644);
+            test.expect(is_none(_install_plan(image,files,[current,added],attrs,true,false,read)),"special path");
+        }
+        for item in [_StatusEntry(b"a",id,0o120000),_StatusEntry(b"a",id,0o160000),_StatusEntry(b"a","aa",0o100644)] {
+            test.expect(is_none(_install_plan(image,files,[current,item],attrs,true,false,read)),"special entry");
+        }
+        for rule in [b"* ident",b"* text"] {
+            let some(filtered) = _attribute_table([],[],[],rule,false,|key| none()) else { return err("filter"); };
+            test.expect(is_none(_install_plan(image,files,target,filtered,true,false,read)),"converted path");
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

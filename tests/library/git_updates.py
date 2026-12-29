@@ -1489,6 +1489,52 @@ def exercise(app, work):
     grafts.unlink()
     compare_distance(10, 2)
 
+    # A checked v2 index can take ordinary root additions directly. An
+    # ignored destination must never be truncated, even after creating
+    # earlier paths. The writer owns neither a preexisting lock nor a
+    # colliding symlink. Exercise real SHA-1 index validation with Git.
+    if os.name == "posix":
+        src, dst = work / "add-source", work / "add-checkout"
+        git(work, "init", "-q", "-b", "main", str(src))
+        saved = commit(src, "middle")
+        git(work, "clone", "-q", str(src), str(dst))
+        git(dst, "config", "core.ignorecase", "false")
+        git(dst, "update-index", "--index-version=2")
+        remote = git(dst, "remote", "get-url", "origin")
+        def apply_files():
+            lines = subprocess.check_output([app, "apply", remote], cwd=dst, input="continue\n",
+                                            text=True, env=env, timeout=30).splitlines()
+            assert len(lines) == 2 and lines[0] == "behind", lines
+            return lines[1]
+        raw = b"\0new\r\n\xff"
+        (src / "alpha").write_bytes(raw)
+        (src / "alpha").chmod(0o755)
+        (src / "omega").write_bytes(b"")
+        git(src, "add", "alpha", "omega")
+        git(src, "commit", "-qm", "two new files")
+        index = dst / ".git/index"
+        lock = dst / ".git/index.lock"
+        before = index.read_bytes()
+        lock.write_bytes(b"someone else")
+        assert apply_files().startswith("error ")
+        assert lock.read_bytes() == b"someone else" and not (dst / "alpha").exists()
+        lock.unlink()
+        (dst / ".git/info/exclude").write_bytes(b"omega\n")
+        (dst / "omega").symlink_to("middle")
+        answer = apply_files()
+        assert answer.startswith("error cannot create Git checkout file"), answer
+        assert not lock.exists() and index.read_bytes() == before
+        assert (dst / "omega").is_symlink() and (dst / "middle").read_bytes() == b"middle"
+        assert not (dst / "alpha").exists() and git(dst, "rev-parse", "HEAD") == saved
+        (dst / "omega").unlink()
+        assert apply_files() == "pulled"
+        assert not lock.exists()
+        assert (dst / "alpha").read_bytes() == raw and (dst / "alpha").stat().st_mode & 0o100
+        assert (dst / "omega").read_bytes() == b""
+        assert git(dst, "write-tree") == git(src, "rev-parse", "HEAD^{tree}")
+        assert git(dst, "status", "--porcelain") == ""
+        git(dst, "fsck", "--no-dangling")
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))

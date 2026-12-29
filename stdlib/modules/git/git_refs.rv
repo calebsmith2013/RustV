@@ -201,6 +201,8 @@ impl Repository {
     // Apply a fast-forward without replacing local changes. The caller still
     // holds the reference locks and commits the new branch only on success.
     pub(super) fn checkout(&self, Oid target) -> result<(), Error> {
+        #[cfg(unix)]
+        if let some(outcome) = self.additive_checkout(target) { return outcome; }
         let repo = self.engine()?;
         unsafe {
             let commit = owned(ffi::git_object_free, |out| {
@@ -404,6 +406,127 @@ impl Drop for LockedReference {
     fn drop(&mut self) {
         self.file.take();
         if let some(path) = self.path.take() { let _ = std::fs::remove_file(path); }
+    }
+}
+
+// An exclusive create never truncates an existing path. If staging
+// fails, remove only an unmodified prefix still owned by this handle.
+#[cfg(unix)]
+struct CheckoutAddition {
+    PathBuf name,
+    std::fs::File file,
+    Arc<[u8]> data,
+    bool pending,
+    option<std::fs::Metadata> stamp,
+}
+
+#[cfg(unix)]
+impl CheckoutAddition {
+    // Check the open descriptor as well as the directory entry. A file
+    // replaced or edited by another writer must survive a failed update.
+    fn matches(&self, bool complete) -> bool {
+        use std::os::unix::fs::{FileExt, MetadataExt};
+        let ok(open) = self.file.metadata() else { return false; };
+        let some(stamp) = self.stamp.as_ref() else { return false; };
+        if open.ctime() != stamp.ctime() || open.ctime_nsec() != stamp.ctime_nsec()
+            || open.len() != stamp.len() || open.len() > self.data.len() as int
+            || complete && open.len() != self.data.len() as int {
+            return false;
+        }
+        let mut body = vec![0u8; open.len() as usize];
+        if self.file.read_exact_at(&mut body, 0).is_err() || !self.data.starts_with(&body) { return false; }
+        let ok(current) = self.name.symlink_metadata() else { return false; };
+        current.dev() == open.dev() && current.ino() == open.ino() && current.len() == open.len()
+            && current.ctime() == open.ctime() && current.ctime_nsec() == open.ctime_nsec()
+    }
+}
+
+#[cfg(unix)]
+impl Drop for CheckoutAddition {
+    // Roll back only paths created during this attempted fast-forward.
+    fn drop(&mut self) {
+        if self.pending && self.matches(false) { let _ = std::fs::remove_file(&self.name); }
+    }
+}
+
+// Reserve the worktree-specific index before the first exclusive create.
+// Do not retry a second checkout engine after starting the write phase.
+#[cfg(unix)]
+fn install_additions(&Path root, PathBuf destination, Arc<[u8]> original,
+                     u32 permissions, rustv::rv__InstallPlan plan) -> result<(), text> {
+    use std::io::Write;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let path = destination.with_file_name("index.lock");
+    let file = std::fs::OpenOptions::new().write(true).create_new(true).mode(permissions & 0o666)
+        .open(&path).map_err(|e| format!("cannot lock Git index: {e}"))?;
+    let mut lock = LockedReference {
+        key: "index".into(), destination, path: some(path), file: some(file),
+    };
+    let current = || {
+        std::fs::read(&lock.destination).is_ok_and(|image| image.as_slice() == original.as_ref())
+    };
+    if !current() { return err("Git index changed during checkout".into()); }
+    let mut files = Vec::new();
+    let payload = rustv::rv__install_index(plan, |key, mode, data| {
+        let name = root.join(stored_git_name(&key).ok_or("invalid Git checkout path")?);
+        let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true)
+            .mode(mode as u32 & 0o777).open(&name).map_err(|e| format!("cannot create Git checkout file: {e}"))?;
+        let mut guard = CheckoutAddition { name, file, data, pending: true, stamp: none() };
+        let write = guard.file.write_all(&guard.data);
+        guard.stamp = guard.file.metadata().ok();
+        write.and_then(|_| guard.file.sync_all()).map_err(|e| e.to_string())?;
+        let info = guard.stamp.as_ref().ok_or("missing Git checkout file metadata")?;
+        let stat = rustv::RvList::new(Vec::from([
+            info.ctime() as int, info.ctime_nsec() as int, info.mtime() as int, info.mtime_nsec() as int,
+            info.dev(), info.ino(), info.uid() as int, info.gid() as int, info.len(),
+        ]));
+        files.push(guard);
+        ok(stat)
+    }, |data| object_digest(&data, data.len() as int))?;
+    let index = lock.file.as_mut().ok_or("missing Git index lock")?;
+    index.write_all(&payload).and_then(|_| index.sync_all()).map_err(|e| e.to_string())?;
+    if !current() || !files.iter().all(|item| item.matches(true)) {
+        return err("Git checkout changed while installing new files".into());
+    }
+    lock.file.take();
+    std::fs::rename(lock.path.as_ref().ok_or("missing Git index path")?, &lock.destination)
+        .map_err(|e| e.to_string())?;
+    lock.path = none();
+    for item in &mut files { item.pending = false; }
+    ok(())
+}
+
+#[cfg(unix)]
+impl Repository {
+    // Use the verified index and attribute view for this worktree only.
+    // No mutation occurs until all proposed objects are present and valid.
+    fn additive_checkout(&self, Oid target) -> option<result<(), Error>> {
+        use std::os::unix::fs::MetadataExt;
+        let root = self.workdir()?;
+        let destination = self.path().join("index");
+        let info = destination.symlink_metadata().ok()?;
+        if !info.is_file() || info.nlink() != 1 || info.len() > 16777216 { return none(); }
+        let image = self.index_bytes().ok().flatten()?;
+        let files = rustv::rv__status_index(some(image.clone()), |end| object_digest(&image, end))?;
+        let policy = rustv::rv__status_policy(self.config().ok()?)?;
+        let odb = self.odb();
+        let (id, tree) = odb.revision(target, true).ok()?;
+        if id != target { return none(); }
+        let entries = rustv::rv__checkout_tree_entries(tree, |oid| {
+            let tree = odb.read_object(Oid::from_bytes(&oid).ok()?).ok()?;
+            if tree.kind != ffi::GIT_OBJECT_TREE { return none(); }
+            some(tree.into_data())
+        })?;
+        if entries.len() <= files.len() { return none(); }
+        let (staged, _, attributes) = self.checkout_inputs(&odb, 0, &files)?;
+        let plan = rustv::rv__install_plan(image.clone(), files, entries, attributes,
+            rustv::rv_map_len(staged.p_flags) == 0, policy.p_automatic, |oid, room| {
+                rustv::rv__checkout_blob(oid, room, |key| {
+                    let (size, kind) = odb.read_header(Oid::from_bytes(&key).ok()?).ok()?;
+                    some((size as int, kind == ffi::GIT_OBJECT_BLOB))
+                }, |key| some(odb.read_blob(Oid::from_bytes(&key).ok()?).ok()?.into_data()))
+            })?;
+        some(install_additions(&root, destination, image, info.mode(), plan).map_err(Error::new))
     }
 }
 
