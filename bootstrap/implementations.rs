@@ -183,9 +183,11 @@ impl Parser {
         let value = match step {
             Read::v_Begin => {
                 self.declarations.begin_item();
-                self.declarations.bind_parameters(None, &generics.names);
-                self.declarations.lengths.extend(generics.lengths());
-                self.declarations.bind_parameters(None, &["rv_Self".into()]);
+                let (names, lengths) = super::syntax::rv_parameter_names(
+                    RvList::new(generics.names.clone()), RvList::new(generics.bounds.clone()), true,
+                );
+                self.declarations.install_parameters(None, names.into_vec());
+                self.declarations.lengths.extend(lengths.into_vec());
                 self.declarations.contracts.bind(&generics.names, &generics.bounds);
                 String::new()
             }

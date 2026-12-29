@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_parameter_scope() -> result<unit> {
+    trials(|n| {
+        let name = "rv_T"+int_text(n);
+        let rendered = ["rv_"+name,"rv_N"];
+        let bounds = ["rv_"+name+": Clone","const rv_N: usize"];
+        let empty = list<text>();
+        test.equal(parameter_names(["Plain","rv_"+name],["Clone","Clone"],false),(["Plain",name],empty));
+        test.equal(parameter_names(rendered,bounds,true),([name,"N","Self"],["N"]));
+        test.equal(parameter_scope(rendered,bounds,9,some((1,5)),true,|key| true,|i| true),
+                   err((6,"float cannot be combined with integer, ord or hash for N")));
+        test.equal(parameter_scope(rendered,bounds,9,none(),false,|key| key==name,|i| false),
+                   err((9,"type parameter "+name+" hides an enclosing type parameter")));
+        for generic in [false,true] {
+            let expected = ParameterScope([name,"N"],["N"],generic,generic);
+            test.equal(parameter_scope(rendered,bounds,9,none(),generic,|key| false,|i| i==0),ok(expected));
+            test.equal(parameter_scope(empty,empty,0,none(),generic,|key| false,|i| true),
+                       ok(ParameterScope(empty,empty,false,generic)));
+            let open = 1+n%8;
+            test.equal(parameter_scope(rendered,bounds,9,none(),generic,|key| false,|i| i==open),
+                       ok(ParameterScope([name,"N"],["N"],generic,true)));
+        }
+        ok(())
+    })
+}

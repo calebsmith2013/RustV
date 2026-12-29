@@ -157,6 +157,15 @@ impl Declarations {
         self.parameters.contains(name)
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn install_parameters(&mut self, owner: Option<&str>, names: Vec<String>) {
+        if let Some(name) = owner {
+            if !names.is_empty() { self.type_arities.insert(name.to_owned(), names.len()); }
+        }
+        self.parameters.extend(names);
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn bind_parameters(&mut self, owner: Option<&str>, names: &[String]) {
         if let Some(name) = owner {
             if !names.is_empty() { self.type_arities.insert(name.to_owned(), names.len()); }

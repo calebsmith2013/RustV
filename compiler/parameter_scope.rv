@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Strip only the compiler's own prefix. A second prefix belongs to the
+// source, including when rebinding parameters for another trait member.
+fn parameter_names(list<text> rendered, list<text> bounds, bool member) -> (list<text>,list<text>) {
+    let mut names = list<text>();
+    let mut lengths = list<text>();
+    for i,item in rendered {
+        let name = option_unwrap_or(utf8.strip_prefix(item,"rv_"),item);
+        push(names,name);
+        if utf8.starts_with(bounds[i],"const ") { push(lengths,name); }
+    }
+    if member { push(names,"Self"); }
+    (names,lengths)
+}
+
+eq struct ParameterScope(list<text> names, list<text> lengths, bool bind_header, bool applied);
+
+// Preserve the location of the first contradictory bound even if some
+// name also shadows an outer parameter. A nested application must still
+// be checked when no generic trait declarations are visible.
+fn parameter_scope(list<text> rendered, list<text> bounds, int width,
+                   option<(int,int)> conflict, bool generic, fn(text) -> bool outer,
+                   fn(int) -> bool opening) -> result<ParameterScope,(int,text)> {
+    let (names,lengths) = parameter_names(rendered,bounds,false);
+    if let some((slot,at)) = conflict {
+        return err((at+1,"float cannot be combined with integer, ord or hash for "+names[slot]));
+    }
+    for name in names {
+        if outer(name) {
+            return err((width,"type parameter "+name+" hides an enclosing type parameter"));
+        }
+    }
+    let mut applied = generic;
+    if !generic {
+        for at in 1..width {
+            if opening(at) { applied=true; break; }
+        }
+    }
+    ok(ParameterScope(names,lengths,generic && list_len(names)!=0,applied))
+}

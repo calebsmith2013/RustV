@@ -374,6 +374,7 @@ struct TypeParameters {
 }
 
 impl TypeParameters {
+    #[cfg(not(rv_scanner))]
     fn lengths(&self) -> impl Iterator<Item = String> + '_ {
         self.names.iter().zip(&self.bounds).filter(|(_, bound)| bound.starts_with("const "))
             .map(|(name, _)| name[3..].to_owned())
@@ -4429,24 +4430,46 @@ impl Parser {
             }
             error
         })?;
-        if let Some((slot, at)) = self.declarations.contracts.parents.conflict(&self.words.all[start..self.words.pos]) {
-            let name = parameters.names[slot].strip_prefix("rv_").unwrap_or(&parameters.names[slot]);
-            self.words.pos = start + at + 1;
-            return Err(format!("float cannot be combined with integer, ord or hash for {name}"));
+        #[cfg(rv_scanner)]
+        {
+            let header = &self.words.all[start..self.words.pos];
+            let scope = syntax::rv_parameter_scope(
+                syntax::RvList::new(parameters.names.clone()),
+                syntax::RvList::new(parameters.bounds.clone()), header.len() as u64,
+                self.declarations.contracts.parents.conflict(header)
+                    .map(|(slot, at)| (slot as u64, at as u64)),
+                !self.declarations.contracts.arity.is_empty(),
+                |name| self.declarations.is_parameter(&name), |i| header[i as usize] == "<",
+            ).map_err(|(pos, error)| {
+                self.words.pos = start + pos as usize;
+                error
+            })?;
+            self.declarations.install_parameters(owner, scope.p_names.into_vec());
+            self.declarations.lengths.extend(scope.p_lengths.into_vec());
+            if scope.p_bind_header { self.declarations.typing.bind_type_header(header); }
+            if scope.p_applied { self.applied_bounds(start, &mut parameters.bounds)?; }
         }
-        for parameter in &parameters.names {
-            let name = parameter.strip_prefix("rv_").unwrap_or(parameter);
-            if self.declarations.is_parameter(name) {
-                return Err(format!("type parameter {name} hides an enclosing type parameter"));
+        #[cfg(not(rv_scanner))]
+        {
+            if let Some((slot, at)) = self.declarations.contracts.parents.conflict(&self.words.all[start..self.words.pos]) {
+                let name = parameters.names[slot].strip_prefix("rv_").unwrap_or(&parameters.names[slot]);
+                self.words.pos = start + at + 1;
+                return Err(format!("float cannot be combined with integer, ord or hash for {name}"));
             }
-        }
-        self.declarations.bind_parameters(owner, &parameters.names);
-        self.declarations.lengths.extend(parameters.lengths());
-        if !self.declarations.contracts.arity.is_empty() && !parameters.names.is_empty() {
-            self.declarations.typing.bind_type_header(&self.words.all[start..self.words.pos]);
-        }
-        if !self.declarations.contracts.arity.is_empty() || self.words.all[start..self.words.pos].iter().skip(1).any(|w| w == "<") {
-            self.applied_bounds(start, &mut parameters.bounds)?;
+            for parameter in &parameters.names {
+                let name = parameter.strip_prefix("rv_").unwrap_or(parameter);
+                if self.declarations.is_parameter(name) {
+                    return Err(format!("type parameter {name} hides an enclosing type parameter"));
+                }
+            }
+            self.declarations.bind_parameters(owner, &parameters.names);
+            self.declarations.lengths.extend(parameters.lengths());
+            if !self.declarations.contracts.arity.is_empty() && !parameters.names.is_empty() {
+                self.declarations.typing.bind_type_header(&self.words.all[start..self.words.pos]);
+            }
+            if !self.declarations.contracts.arity.is_empty() || self.words.all[start..self.words.pos].iter().skip(1).any(|w| w == "<") {
+                self.applied_bounds(start, &mut parameters.bounds)?;
+            }
         }
         self.declarations.contracts.bind(&parameters.names, &parameters.bounds);
         Ok(parameters)
@@ -4461,14 +4484,18 @@ impl Parser {
             self.words.pos += header.next - header.start;
             return Ok(header.value.clone());
         }
-        let (next, result) = super::scanner::parse_type_parameters(
-            self.words.all.clone(), self.words.pos, owner.unwrap_or_default(),
-            self.freestanding, self.standard.contains("json"), self.standard.contains("csv"),
-            self.declarations.contracts.members.keys().cloned().collect(),
+        let parsed = syntax::rv_parse_type_parameters(
+            syntax::RvList::from_shared(self.words.all.clone()), start as u64,
+            owner.unwrap_or_default().to_owned(), self.freestanding,
+            self.standard.contains("json"), self.standard.contains("csv"),
+            syntax::RvList::new(self.declarations.contracts.members.keys().cloned().collect()),
         );
+        let next = parsed.p_next as usize;
         self.words.pos = next;
-        let (names, bounds) = result?;
-        let params = TypeParameters { names, bounds };
+        if !parsed.p_error.is_empty() { return Err(parsed.p_error); }
+        let params = TypeParameters {
+            names: parsed.p_names.into_vec(), bounds: parsed.p_bounds.into_vec(),
+        };
         if owner.is_none() && self.at("(") {
             self.headers.generics = Some(ParsedHeader { start, next, value: params.clone() });
         }

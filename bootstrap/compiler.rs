@@ -2699,19 +2699,6 @@ mod scanner {
         rv_reserved_type(name.to_owned())
     }
 
-    pub fn parse_type_parameters(
-        words: Arc<Vec<String>>, start: usize, owner: &str, freestanding: bool, has_json: bool, has_csv: bool,
-        traits: Vec<String>,
-    ) -> (usize, super::Result<(Vec<String>, Vec<String>)>) {
-        let parsed = rv_parse_type_parameters(
-            RvList(words), start as u64, owner.to_owned(), freestanding, has_json, has_csv, RvList::new(traits),
-        );
-        let result = if parsed.p_error.is_empty() {
-            Ok((Arc::unwrap_or_clone(parsed.p_names.0), Arc::unwrap_or_clone(parsed.p_bounds.0)))
-        } else { Err(parsed.p_error) };
-        (parsed.p_next as usize, result)
-    }
-
     pub fn signature_layout(words: Arc<Vec<String>>, header: std::ops::Range<usize>)
         -> super::signatures::Layout
     {
