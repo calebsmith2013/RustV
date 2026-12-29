@@ -97,7 +97,7 @@ fn preview_wait(text phase, text mode, int elapsed) -> text {
         return "Building the "+mode+" target for Preview.";
     }
     if phase=="display" { return "Starting a private display for this run."; }
-    if mode=="Web" { return "Print a loopback URL such as http://127.0.0.1:8080/ on its own line."; }
+    if mode=="Web" { return "Print an HTTP or HTTPS loopback URL with a port, such as http://127.0.0.1:8080/, on its own line."; }
     if elapsed>=12000 { return "If the app has no window, choose Console for the next run."; }
     "The app is running. Waiting for its first window."
 }

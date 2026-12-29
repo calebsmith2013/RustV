@@ -17,6 +17,12 @@ unsafe extern "C" {
     fn webkit_web_view_reload(view: Obj);
     fn webkit_web_view_reload_bypass_cache(view: Obj);
     fn webkit_web_view_get_uri(view: Obj) -> Str;
+    fn webkit_web_view_get_settings(view: Obj) -> Obj;
+    fn webkit_settings_set_enable_developer_extras(settings: Obj, enabled: i32);
+    fn webkit_web_view_get_inspector(view: Obj) -> Obj;
+    fn webkit_web_inspector_get_web_view(inspector: Obj) -> Obj;
+    fn webkit_web_inspector_show(inspector: Obj);
+    fn webkit_web_inspector_close(inspector: Obj);
     fn webkit_web_view_get_find_controller(view: Obj) -> Obj;
     fn webkit_find_controller_get_web_view(controller: Obj) -> Obj;
     fn webkit_find_controller_get_search_text(controller: Obj) -> Str;
@@ -36,32 +42,83 @@ unsafe extern "C" {
     fn webkit_uri_request_get_http_method(request: Obj) -> Str;
     fn webkit_uri_request_get_uri(request: Obj) -> Str;
     fn webkit_policy_decision_ignore(decision: Obj);
+    fn webkit_policy_decision_use(decision: Obj);
+    fn webkit_response_policy_decision_is_main_frame_main_resource(decision: Obj) -> i32;
+    fn webkit_response_policy_decision_get_request(decision: Obj) -> Obj;
     fn webkit_web_view_get_snapshot(view: Obj, region: i32, flags: u32, cancel: Obj,
         callback: unsafe extern "C" fn(Obj,Obj,Obj), context: Obj);
     fn webkit_web_view_get_snapshot_finish(view: Obj, result: Obj, error: *mut Obj) -> Obj;
 }
 
-// WebKit serializes the default HTTP port without ":80". Compare the
-// authority separately from the path so both spellings stay in the app.
+// WebKit may omit the default port. Include the scheme in this
+// comparison so a protocol change always leaves the original app.
 fn origin(&str uri) -> &str {
-    let Some(http)=uri.strip_prefix("http://") else { return ""; };
-    let authority=http.split(['/','?','#']).next().unwrap_or_default();
-    authority.strip_suffix(":80").unwrap_or(authority)
+    let (prefix,default)=if uri.starts_with("https://") { ("https://",":443") }
+        else if uri.starts_with("http://") { ("http://",":80") }
+        else { return ""; };
+    let authority=uri[prefix.len()..].split(['/','?','#']).next().unwrap_or_default();
+    if authority.is_empty() { return ""; }
+    let base=&uri[..prefix.len()+authority.len()];
+    base.strip_suffix(default).unwrap_or(base)
+}
+
+// WebKit distinguishes a fresh submission from a replay. A history
+// entry can also refer to a submitted form, even on a cache hit.
+fn may_repeat(i32 navigation, &str method) -> bool {
+    matches!(navigation,2..=4) && !matches!(method,"GET"|"HEAD")
+}
+
+// Keep the original policy decision so Resend applies to this exact
+// request. Never copy form contents into Studio or reconstruct a POST.
+fn answer_form(Obj view, bool allow) {
+    let held=FRAME.with_borrow_mut(|f|if f.owner==view as usize { f.held.take() } else { None });
+    if let Some(decision)=held {
+        unsafe {
+            if allow { webkit_policy_decision_use(decision); }
+            else { webkit_policy_decision_ignore(decision); }
+            g_object_unref(decision);
+        }
+    }
+}
+
+pub fn retire(Obj view) {
+    answer_form(view,false);
+    FRAME.with_borrow_mut(|f|if f.owner==view as usize { *f=WebFrame::default(); });
 }
 
 unsafe extern "C" fn navigation(Obj view, Obj decision, i32 kind, Obj data) -> i32 {
-    if kind==2 { return 0; }
-    if matches!(kind,0|1) && FRAME.with_borrow(|f|f.owner==view as usize) {
+    let current=FRAME.with_borrow(|f|f.owner==view as usize);
+    if kind==2 {
+        // Subresources and frames cannot opt the top-level page into
+        // reload on save. Require an observed GET for this document.
+        if current && unsafe { webkit_response_policy_decision_is_main_frame_main_resource(decision)!=0 } {
+            let request=unsafe { webkit_response_policy_decision_get_request(decision) };
+            let get=unsafe { string(webkit_uri_request_get_http_method(request))=="GET" };
+            FRAME.with_borrow_mut(|f|f.main_get=get);
+        }
+        return 0;
+    }
+    if matches!(kind,0|1) && current {
         let action=unsafe { webkit_navigation_policy_decision_get_navigation_action(decision) };
         let request=unsafe { webkit_navigation_action_get_request(action) };
         let uri=unsafe { string(webkit_uri_request_get_uri(request)) };
-        if !origin(&uri).is_empty() && origin(&uri)==unsafe { event_id(data) } {
-            if kind==0 { return 0; }
+        if !origin(&uri).is_empty() && FRAME.with_borrow(|f|origin(&uri)==origin(&f.home)) {
+            let nav=unsafe { webkit_navigation_action_get_navigation_type(action) };
+            let method=unsafe { string(webkit_uri_request_get_http_method(request)) };
+            if kind==0 {
+                if !may_repeat(nav,&method) { return 0; }
+                if FRAME.with_borrow(|f|f.held.is_some()) {
+                    unsafe { webkit_policy_decision_ignore(decision); }
+                } else {
+                    let held=unsafe { g_object_ref(decision) };
+                    FRAME.with_borrow_mut(|f|f.held=Some(held));
+                    send("web-resubmit",unsafe { event_id(data) });
+                }
+                return 1;
+            }
             // Studio has one view per run. A user-clicked local GET link
             // that requests a new window can use it and its Back history.
-            if unsafe { webkit_navigation_action_get_navigation_type(action)==0 &&
-                webkit_navigation_action_is_user_gesture(action)!=0 &&
-                string(webkit_uri_request_get_http_method(request))=="GET" } {
+            if nav==0 && method=="GET" && unsafe { webkit_navigation_action_is_user_gesture(action)!=0 } {
                 unsafe {
                     webkit_policy_decision_ignore(decision);
                     webkit_web_view_load_uri(view,c(&uri).as_ptr());
@@ -71,7 +128,7 @@ unsafe extern "C" fn navigation(Obj view, Obj decision, i32 kind, Obj data) -> i
         }
     }
     unsafe { webkit_policy_decision_ignore(decision); }
-    if FRAME.with_borrow(|f|f.owner==view as usize) { send("web-blocked",""); }
+    if current { send("web-blocked",unsafe { event_id(data) }); }
     1
 }
 
@@ -86,12 +143,14 @@ enum Page {
 }
 
 unsafe extern "C" fn loaded(Obj view, i32 stage, Obj data) {
+    if stage==0 { answer_form(view,false); }
     FRAME.with_borrow_mut(|f|{
         if f.owner!=view as usize { return; }
         match stage {
             0 => {
                 f.epoch=f.epoch.wrapping_add(1);
                 f.page=Page::Waiting;
+                f.main_get=false;
                 f.retry.clear();
                 f.painted=None;
                 f.typed=None;
@@ -119,13 +178,25 @@ unsafe extern "C" fn failed(Obj view, i32 _stage, Str uri, Obj error, Obj data) 
         if reason.code==302 && reason.domain==unsafe { webkit_network_error_quark() }
             || reason.code==102 && reason.domain==unsafe { webkit_policy_error_quark() } { return 0; }
     }
+    unsafe { load_error(view,uri,data,"web-failed") }
+}
+
+unsafe extern "C" fn certificate_error(Obj view, Str uri, Obj _certificate, u32 _errors, Obj data) -> i32 {
+    // Handle the failure in the Studio recovery bar. Never grant an
+    // exception for the certificate, including on a loopback address.
+    unsafe { load_error(view,uri,data,"web-certificate") }
+}
+
+unsafe fn load_error(Obj view, Str uri, Obj data, &str event) -> i32 {
     let address=unsafe { string(uri) };
-    FRAME.with_borrow_mut(|f|{
+    let fresh=FRAME.with_borrow_mut(|f|{
+        if f.owner!=view as usize || f.page==Page::Failed { return false; }
         if origin(&address)==origin(&f.home) { f.retry=address; }
         f.page=Page::Failed;
         f.epoch=f.epoch.wrapping_add(1);
+        true
     });
-    send("web-failed",unsafe { event_id(data) });
+    if fresh { send(event,unsafe { event_id(data) }); }
     // Keep the last committed document and let Studio offer a retry.
     1
 }
@@ -133,6 +204,7 @@ unsafe extern "C" fn failed(Obj view, i32 _stage, Str uri, Obj error, Obj data) 
 unsafe extern "C" fn terminated(Obj view, i32 _reason, Obj data) {
     if !FRAME.with_borrow(|f|f.owner==view as usize) { return; }
     FRAME.with_borrow_mut(|f|{ f.epoch=f.epoch.wrapping_add(1); f.page=Page::Failed; });
+    answer_form(view,false);
     send("web-crash",unsafe { event_id(data) });
 }
 
@@ -142,7 +214,13 @@ unsafe extern "C" fn terminated(Obj view, i32 _reason, Obj data) {
 #[derive(Default)]
 struct WebFrame {
     usize owner,
+    usize inspector,
+    bool inspecting,
+    usize inspector_child,
+    u8 inspector_draws,
     u64 epoch,
+    option<Obj> held,
+    bool main_get,
     Page page,
     text home,
     text retry,
@@ -203,13 +281,92 @@ pub unsafe fn web_view(&str id, &str address) -> Obj {
         connect(view,c"button-release-event",input as *const (),id);
         connect(view,c"scroll-event",input as *const (),id);
         connect(view,c"draw",painted as *const (),id);
-        connect(view,c"decide-policy",navigation as *const (),origin(address));
+        connect(view,c"decide-policy",navigation as *const (),id);
         connect(view,c"load-changed",loaded as *const (),id);
         connect(view,c"load-failed",failed as *const (),id);
+        connect(view,c"load-failed-with-tls-errors",certificate_error as *const (),id);
         connect(view,c"web-process-terminated",terminated as *const (),id);
         webkit_web_view_load_uri(view,c(address).as_ptr());
         view
     }
+}
+
+// Studio owns the inspector's position. WebKit's default attachment
+// subtracts space inside the inspected widget, which breaks narrow
+// devices and gives F8 the wrong height. Keep the inspector alongside it.
+unsafe extern "C" fn dock(Obj inspector, Obj data) -> i32 {
+    if !FRAME.with_borrow(|f|f.inspecting && f.inspector==inspector as usize) { return 1; }
+    let Some(holder)=lookup("web-inspector") else { return 1; };
+    unsafe {
+        let child=webkit_web_inspector_get_web_view(inspector);
+        if !child.is_null() && gtk_widget_get_parent(child).is_null() {
+            FRAME.with_borrow_mut(|f| {
+                f.inspector_child=child as usize;
+                f.inspector_draws=0;
+            });
+            connect(child,c"draw",inspector_painted as *const (),event_id(data));
+            gtk_box_pack_start(holder.widget,child,1,1,0);
+            gtk_widget_show_all(child);
+        }
+    }
+    1
+}
+
+// The first draw clears the mapped backing store. The inspector
+// frontend runs in its own process and supplies its contents later.
+unsafe extern "C" fn inspector_painted(Obj child, Obj _cr, Obj data) -> i32 {
+    FRAME.with_borrow_mut(|f| {
+        if !f.inspecting || f.inspector_child!=child as usize || f.inspector_draws>=2 { return; }
+        f.inspector_draws+=1;
+        if f.inspector_draws==2 { send("web-tools-ready",unsafe { event_id(data) }); }
+    });
+    0
+}
+
+unsafe extern "C" fn keep_docked(Obj _inspector, Obj _data) -> i32 { 1 }
+
+unsafe extern "C" fn closed(Obj inspector, Obj data) {
+    let active=FRAME.with_borrow_mut(|frame|{
+        // A previous frontend can report closed a second time after
+        // show() starts a new one. The new one has no child to close yet.
+        if frame.inspector!=inspector as usize || frame.inspector_child==0 { return false; }
+        std::mem::take(&mut frame.inspecting)
+    });
+    if active { send("web-tools-closed",unsafe { event_id(data) }); }
+}
+
+pub async fn rv_inspect_web(text id, bool open) -> result<(),text> {
+    let Some(n)=lookup(&id).filter(|n|n.kind=="web" && FRAME.with_borrow(|f|f.owner==n.widget as usize))
+        else { return err("This web preview has stopped.".into()); };
+    unsafe {
+        let settings=webkit_web_view_get_settings(n.widget);
+        if !open {
+            let active=FRAME.with_borrow_mut(|f|std::mem::take(&mut f.inspecting));
+            if active { webkit_web_inspector_close(webkit_web_view_get_inspector(n.widget)); }
+            webkit_settings_set_enable_developer_extras(settings,0);
+            return ok(());
+        }
+        webkit_settings_set_enable_developer_extras(settings,1);
+        let inspector=webkit_web_view_get_inspector(n.widget);
+        if inspector.is_null() {
+            webkit_settings_set_enable_developer_extras(settings,0);
+            return err("Web Inspector is unavailable in this WebKit installation.".into());
+        }
+        let fresh=FRAME.with_borrow_mut(|f| {
+            f.inspecting=true;
+            f.inspector_child=0;
+            std::mem::replace(&mut f.inspector,inspector as usize)!=inspector as usize
+        });
+        if fresh {
+            for signal in [c"attach",c"open-window",c"bring-to-front"] {
+                connect(inspector,signal,dock as *const (),&id);
+            }
+            connect(inspector,c"detach",keep_docked as *const (),&id);
+            connect(inspector,c"closed",closed as *const (),&id);
+        }
+        webkit_web_inspector_show(inspector);
+    }
+    ok(())
 }
 
 // Search the page with its own layout and scrolling. No injected
@@ -243,10 +400,19 @@ pub async fn rv_search_web(text id, text query, text direction) {
     }
 }
 
+pub async fn rv_reload_assets(text id) -> bool {
+    let Some(n)=lookup(&id).filter(|n|n.kind=="web") else { return false; };
+    if !FRAME.with_borrow(|f|f.owner==n.widget as usize && f.main_get && f.held.is_none() &&
+        matches!(f.page,Page::Visible|Page::Finished)) { return false; }
+    unsafe { webkit_web_view_reload_bypass_cache(n.widget); }
+    true
+}
+
 pub async fn rv_navigate_web(text id, text action, text destination) {
     if let Some(n)=lookup(&id).filter(|n|n.kind=="web") {
         unsafe {
             match action.as_str() {
+                "web-resend" | "web-keep" => answer_form(n.widget,action=="web-resend"),
                 "web-back" => webkit_web_view_go_back(n.widget),
                 "web-forward" => webkit_web_view_go_forward(n.widget),
                 "reload" => webkit_web_view_reload(n.widget),
@@ -274,7 +440,10 @@ pub async fn rv_navigate_web(text id, text action, text destination) {
 pub async fn rv_web_status(text id) -> (text,bool,bool) {
     let Some(n)=lookup(&id).filter(|n|n.kind=="web") else { return (String::new(),false,false); };
     unsafe {
-        (string(webkit_web_view_get_uri(n.widget)),webkit_web_view_can_go_back(n.widget)!=0,
+        let retry=FRAME.with_borrow(|f|if f.owner==n.widget as usize && f.page==Page::Failed && !f.retry.is_empty() {
+            Some(f.retry.clone())
+        } else { None });
+        (retry.unwrap_or_else(||string(webkit_web_view_get_uri(n.widget))),webkit_web_view_can_go_back(n.widget)!=0,
             webkit_web_view_can_go_forward(n.widget)!=0)
     }
 }
@@ -339,10 +508,23 @@ pub fn snapshot(Obj view) -> result<Arc<[u8]>,text> {
 }
 
 #[test]
+fn form_replay() {
+    assert!(!may_repeat(1,"POST"));
+    for nav in 2..=4 {
+        assert!(may_repeat(nav,"POST"));
+        assert!(!may_repeat(nav,"GET"));
+    }
+    assert!(!may_repeat(0,"GET"));
+}
+
+#[test]
 fn preview_origins() {
     assert_eq!(origin("http://127.0.0.1:80/status?part=2"),origin("http://127.0.0.1/"));
-    assert_eq!(origin("http://[::1]:80#start"),"[::1]");
-    assert_eq!(origin("http://localhost:8123?open"),"localhost:8123");
+    assert_eq!(origin("http://[::1]:80#start"),"http://[::1]");
+    assert_eq!(origin("https://[::1]:443#start"),"https://[::1]");
+    assert_ne!(origin("https://localhost:443/"),origin("http://localhost:443/"));
+    assert_ne!(origin("https://localhost:80/"),origin("https://localhost/"));
+    assert_eq!(origin("http://localhost:8123?open"),"http://localhost:8123");
     assert_ne!(origin("http://localhost:8123/"),origin("http://localhost:8124/"));
     assert_ne!(origin("http://localhost:8123/"),origin("http://127.0.0.1:8123/"));
     assert!(origin("file:///index.html").is_empty());

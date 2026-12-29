@@ -135,7 +135,7 @@ fn dispatch(Studio s, text action, text data) -> result<Studio> {
         list_contains(["run-mode","expand-preview","rail-preview","to-preview","home-preview"],action) {
         if is_some(next.trial) && s.editor.page!="preview" { resume_trial(next); }
         if text.starts_with(next.runner.view,"web:") {
-            focus(if visible("web-path") { "web-route" } else if visible("web-search") { "web-query" } else { next.runner.view });
+            focus(browser_target(next.runner.view));
         }
     }
     if next.search.tabs && next.search.query.term!="" && list_len(s.editor.docs)!=list_len(next.editor.docs) {
@@ -161,7 +161,8 @@ fn route_action(mut Studio s, mut text action, mut text data) -> result<Studio> 
     }
     // Native page events can arrive during a draft or comparison. Do not
     // drop a transition while a sheet owns keyboard input.
-    if list_contains(["web-loading","web-painted","web-loaded","web-failed","web-crash","web-matches","filter:web-query"],action) { return browser_action(s,action,data); }
+    if list_contains(["web-loading","web-painted","web-loaded","web-failed","web-certificate","web-crash","web-matches",
+        "web-tools-ready","web-tools-closed","web-resubmit","filter:web-query"],action) { return browser_action(s,action,data); }
     if text.starts_with(action,"term-clip:") || text.starts_with(action,"term-large:") { return ok(receive_paste(s,action,data)); }
     if text.starts_with(action,"paste-") || action=="composed" && data=="paste-body" { return ok(paste_action(s,action)); }
     if action=="term-focus" || action=="term-selection" || text.starts_with(action,"term-ready:") ||
@@ -309,6 +310,12 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
     if action=="keys-commands" { s=close_keys(s); action="commands"; }
     if action=="commands" { return ok(open_palette(s)); }
     if let some(id)=text.strip_prefix(action,"term-link:") { return terminal_jump(s,id,data); }
+    if action=="hide-drawer" && s.editor.drawer=="web-tools" {
+        s.editor=open_drawer(s.editor,"");
+        if shows_preview(s.editor) { focus(browser_target(s.runner.view)); }
+        else if shows_code(s.editor) && s.editor.file!="" { focus("doc:"+s.editor.file); }
+        return ok(s);
+    }
     if action=="terminal-tab" || action=="terminal-toggle" || text.starts_with(action,"term-") ||
         action=="filter:term-query" || action=="hide-drawer" && s.editor.drawer=="terminal" {
         return terminal_command(s,action);
@@ -383,6 +390,9 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
         "outline","references","peek","project-symbol"],action) { return ok(start_quick(s,action)); }
     if problem_command(s.editor,action) { return problem_action(s,action); }
     if list_contains(["complete","definition","hover","format","signature","restart-server"],action) { return language_action(s,action); }
+    if action=="escape" && shows_preview(s.editor) && text.starts_with(s.runner.view,"web:") && focus_within("stdin-bar") {
+        return browser_action(s,"web-input-close","");
+    }
     if action=="escape" && shows_preview(s.editor) && visible("web-path") && focus_within("web-path") {
         return browser_action(s,"web-cancel","");
     }
@@ -468,6 +478,10 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
         }
         if let some(p)=selected { return load_studio(s,p); }
         return ok(s);
+    }
+    if s.browser.reload_on_save && text.starts_with(s.runner.view,"web:") &&
+        list_contains(["save","save-all","dirty-count"],action) {
+        return ok(save_for_preview(s,action!="save"));
     }
     let layout=s.editor.layout;
     s.editor = editor_action(s.editor,action,data)?;

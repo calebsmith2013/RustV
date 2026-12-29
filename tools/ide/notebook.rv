@@ -445,6 +445,8 @@ fn begin_note(mut Studio s, int id, Capture shot, option<FollowUp> follow) -> re
     s.book.back = s.editor.page;
     s.book.previous=some(BeforeNote(panel_snapshot(s.editor),s.editor.layout.focus));
     s.editor.layout.focus=none();
+    // Measure the bottom panel while the normal toolbar is still present.
+    s.editor=open_drawer(s.editor,"");
     for control in ["top","arguments","railbar","left","dockbar","modes","footer"] { enable(control,false); }
     for control in ["top","railbar","dockbar"] { show(control,false); }
     set_value("photo-number",f"Run #{id}");
@@ -456,7 +458,6 @@ fn begin_note(mut Studio s, int id, Capture shot, option<FollowUp> follow) -> re
     show("back",false);
     set_value("note-text","");
     s.editor = open_side(s.editor,"review");
-    s.editor = open_drawer(s.editor,"");
     s.editor = set_page(s.editor,"still");
     s.book=render_book(s.book);
     note_ready(s.chat.job!=0);
@@ -479,6 +480,9 @@ fn close_draft(mut Studio s) -> Studio {
     if let some(previous)=s.book.previous {
         s.book.previous=none();
         s.editor.layout.focus=previous.focus;
+        // The frozen workspace is taller. Allocate the toolbar first or
+        // every F8 cycle moves the divider down by the toolbar height.
+        if previous.panels.drawer!="" { settle_layout(); }
         s.editor=restore_panels(s.editor,previous.panels);
         s.editor=restore_parked(s.editor);
         if s.editor.side=="archive" || s.editor.layout.parked=="archive" {
@@ -488,6 +492,10 @@ fn close_draft(mut Studio s) -> Studio {
             s.archive=reload_archive(s.archive,1);
         }
         let origin=previous.panels.origin;
+        if origin=="web-inspector" && s.editor.drawer=="web-tools" {
+            settle_layout();
+            let _=focus_area("web-inspector",[origin]);
+        }
         if shows_preview(s.editor) && s.runner.ready && visible(origin) &&
             (origin==s.runner.view || origin=="stdin" || is_some(s.trial) && text.starts_with(origin,"trial:")) {
             focus(origin);

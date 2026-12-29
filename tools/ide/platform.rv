@@ -28,6 +28,7 @@ host fn visible(text id) -> bool;
 host fn enable(text id, bool enabled);
 host fn class(text id, text name, bool active);
 host fn size(text id, i32 width, i32 height);
+host fn settle_layout();
 host fn width(text id) -> int;
 host fn height(text id) -> int;
 host fn highlight_label(text id, int from, int to);
@@ -113,13 +114,15 @@ host fn comparison(text id, bytes before, bytes after, (int,int) original, (int,
     option<(int,int)> first, option<(int,int)> second,
     list<(text,int,int,int,int)> prior_marks, list<(text,int,int,int,int)> current_marks) -> result<unit>;
 host fn comparison_view(text id, text mode, int percent, bool pins, int shift) -> result<int>;
+host fn inspect_web(text id, bool open) -> result<unit>;
+host fn reload_assets(text id) -> bool;
 host fn navigate_web(text id, text action, text destination);
 host fn search_web(text id, text query, text direction);
 host fn web_status(text id) -> (text,bool,bool);
 host fn web_margins(text id, int spare, int vertical);
 host fn connect_display(int number, bytes secret) -> result<unit>;
 host fn disconnect_display();
-host fn display_frame(text id) -> result<bool>;
+host fn display_frame(text id, bool require_content) -> result<bool>;
 host fn underline(text id, list<(int,int)> ranges);
 host fn link_output(text id, list<(int,int)> ranges);
 host fn pick(text title, list<(text,text)> items) -> option<int>;

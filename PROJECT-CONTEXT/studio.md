@@ -152,8 +152,11 @@ both the editor and terminal on a desktop keyboard.
   Check `tests/programs/ide/navigation.rv` and `explorer_checks` in the
   desktop suite. Also drag tabs on both sides of a pin and to Assistant.
 - `panels.rv` keeps the requested split direction separate from the
-  allocated orientation. Only record a drag when both children fit
-  the same allocation. `navigation.rv` stores each proportion separately.
+  allocated orientation. Settle GTK after changing axes so the old
+  height cannot scale a new horizontal position. Then settle the new
+  position before measuring a drag. `navigation.rv` stores each
+  proportion separately. To check, resize from 1440 to 760 and back
+  with Assistant and Split open. The original divider must return.
   Keep hidden terminals and chats mounted. `notebook.rv` saves panel and
   focus state after freezing the app and restores it before an optional
   handoff to Assistant. See `test_responsive_split_sizes`, `panel_checks`
@@ -211,6 +214,10 @@ both the editor and terminal on a desktop keyboard.
   `tests/programs/ide/shells.rv` covers session transitions and approval
   scope. `terminal_checks` uses the desktop test binary as a PTY child.
   Keep terminals visible during runs and restore the panel after F8.
+  In Split, remember the opening pane, then resolve a live focus
+  target when hiding the terminal. A web server can be replaced while
+  the PTY owns the keyboard. Exercise both origins in `asset_checks`.
+  Test Ctrl+grave, Ctrl+Shift+U and Ctrl+Shift+P in the actual web view.
   `navigation.rv` measures the panel including its divider, so repeated
   restores retain the same height. A background exit marks just that tab.
 - `line_jump.rv` shares the Quick Open address syntax in `locator.rv`.
@@ -234,14 +241,35 @@ both the editor and terminal on a desktop keyboard.
   changing projects and trying a form must also release the compiler.
   Test with `rebuild_checks`, including an F8 draft during handover.
 - Desktop previews use authenticated Xvfb and forward input to the app.
+  In `linux/display.rv`, Form Studio needs a painted first frame. A
+  slow startup can exceed the three-second grace period for intentionally
+  solid-color apps. Keep the timeout for ordinary desktop runs only.
+  Check `first_paint_before_review` or delay the first designer frame
+  with `time.sleep(5300)` in a temporary web form project.
+- In Auto, scan RustV imports and calls, skipping comments and quoted
+  examples. A false desktop match can wait forever for a window even
+  after the app prints its URL. Run `test_auto_target_uses_rustv_tokens`
+  or add a comment mentioning `use lantern` to a copy of Fieldbook.
   Web previews use an explicit loopback origin from a complete stdout
   line. `project.rv` ignores an oversized line through its newline.
   `record_run_mode` corrects the stored run when Auto discovers a URL
   or an HTTP command exits successfully without publishing one. Keep
   the target selection from launch. For both paths try
   `examples/web/print_quote.rv` with and without `serve` in Arguments.
-  Top-level navigation and typed routes stay on the launched origin.
+  Top-level navigation and typed routes stay on the launched origin,
+  including scheme. Keep default ports 80 and 443 consistent with
+  WebKit. Use `examples/web/room_desk.rv` and its `serve` and `https`
+  modes to exercise both schemes. A first-load failure shows Retry
+  and Output without stale dimensions. In a short split, size the
+  recovery actions to the space in `screens` and keep the explanation
+  in the title tooltip. A broken link after a load leaves
+  the previous form in place. Block captures until a new page loads.
   A preview is not a sandbox for application code.
+- The input field belongs to Preview so the active server keeps its
+  input pipe after it prints a URL. In `runner.rv` retain an unsent line
+  when hiding the field or canceling a rebuild. Clear it on EOF or when
+  releasing the run. Check `server_input_checks` and send `reload` to
+  Room Desk in HTTPS mode through the address menu.
 - `browser.rv` sizes WebKit on both axes within the pane. Keep the
   route and page search bars the same height as the navigation bar.
   `linux/web.rv` checks the run, document, address and allocation during
@@ -253,6 +281,21 @@ both the editor and terminal on a desktop keyboard.
   `web_search_checks` and `web_checks`. To repeat the manual checks,
   run a local form with a redirect and a link using `target="_blank"`,
   disconnect a route, retry it and compare F8 at both display scales.
+- `web_reload.rv` handles opted-in asset saves. Keep this per open
+  project and separate from saves during F5. Only reload a known main
+  resource GET. In `linux/web.rv`, hold the exact WebKit decision on
+  a possible form replay. Resolve it once on approval or dismissal and
+  ignore it when the view is removed. Check `asset_checks` for CSS
+  caching and POST counts at the RustV handler. `form_replay` covers
+  the native decision. Also exercise Ctrl+F5 and Esc by hand.
+- F12 in Preview opens WebKit developer tools. `linux/widgets.rv` routes
+  inspector input separately from editor and page shortcuts. `linux/web.rv`
+  attaches the frontend to the bottom panel so a phone-size viewport can
+  use the full panel and the screenshot stays page-only. Match callbacks
+  to the live view. Close the inspector before removing that view.
+  `close_draft` must allocate the restored toolbar before positioning the
+  divider. Otherwise every F8 can shrink the panel. Exercise
+  `web_tools_checks` in `make check-ide-desktop`.
 - `notebook.rv` freezes the current surface before opening the draft.
   `reviews.rv` publishes the note record and its PNG together. Run and
   note numbers are local to the project and run respectively. Rebuild
@@ -298,8 +341,11 @@ both the editor and terminal on a desktop keyboard.
   just the name. `proposals.rv` validates ordered, unique
   matches against the exact original buffer and revalidates checked
   subsets before applying a single undoable edit. Agent mode can write to
-  disk. `changes.rv` watches the snapshot’s parent folders and refreshes
-  Inspector. Keep the line alignment and final before/after list bounded.
+  disk. When static assets could exhaust a file or byte limit, use
+  `snapshot_order` from `project.rv` to put the active file and entry
+  ahead of those assets in both the local Agent baseline and run history.
+  See `test_large_web_snapshots`. `changes.rv` watches the snapshot’s
+  parent folders and refreshes Inspector. Keep the line alignment and final before/after list bounded.
   `restore.rv` computes inverse edits on a worker using captured text
   from modified files. Keep added and removed files read-only. Reuse
   `replace_review.rv` for selection, preflight every selected disk and
@@ -422,6 +468,8 @@ both the editor and terminal on a desktop keyboard.
   full version in an unmounted buffer with the same row coordinates.
   Keep the parent mounted, its search independent and its actions inactive.
   Check `tests/programs/ide/alignment.rv` and `paired_checks` in the desktop suite.
+  A worker can finish before GTK gives the columns their first width.
+  Keep both width checks inside the deadline in `await_pair`.
 - A sheet is a transient GTK window. Keep polling jobs, frames and
   diagnostics while it is open. `shortcuts.rv` supplies the main bindings
   and searchable keyboard guide. `linux/follow.rv` follows the final GTK

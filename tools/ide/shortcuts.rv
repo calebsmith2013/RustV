@@ -127,6 +127,7 @@ fn bindings() -> list<Binding> {
         Binding("Run and review","Ctrl+Alt+R","edit-args","Edit program arguments"),
         Binding("Run and review","Ctrl+Shift+M","viewport","Set web preview size"),
         Binding("Run and review","Ctrl+F5","web-refresh","Reload web preview without cache"),
+        Binding("Run and review","F12 / Ctrl+Shift+I","","Toggle Web Inspector from the web page"),
         Binding("Run and review","Ctrl+L","","Open a route from the web page"),
         Binding("Run and review","Alt+Left / Right","","Back or forward in the web page"),
         Binding("Run and review","Alt+Home","","Return to the launch URL from the web page"),

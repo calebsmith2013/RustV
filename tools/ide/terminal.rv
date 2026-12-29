@@ -166,6 +166,7 @@ fn terminal_search(mut Studio s, text action) -> Studio {
 
 fn select_terminal(mut Studio s, int index, bool grab=true) -> Studio {
     if index>=list_len(s.shells.tabs) { return s; }
+    if s.editor.drawer!="terminal" { s.shells.from_preview=focus_within("preview"); }
     s=stop_log_find(s,false);
     s.editor=open_drawer(s.editor,"terminal");
     s.shells=active_terminal(s.shells,index);
@@ -277,7 +278,13 @@ fn finish_terminals(Shells shells) -> Shells {
 }
 
 fn hide_terminal(mut Studio s) -> Studio {
+    // Restore the pane that opened the terminal in Split. The running
+    // view may have been replaced while the shell had the keyboard.
+    let preview=shows_preview(s.editor) && (!shows_code(s.editor) || focus_within("preview") ||
+        s.shells.from_preview && !focus_within("surface"));
+    s.shells.from_preview=false;
     s.editor=open_drawer(s.editor,"");
+    if preview && focus_area("preview",pane_targets(s,"preview")) { return s; }
     if shows_code(s.editor) && s.editor.file!="" { focus("doc:"+s.editor.file); }
     s
 }
@@ -351,8 +358,9 @@ fn manage_terminal(mut Studio s, int index, text action) -> result<Studio> {
         retire_terminal(tab,is_none(shell_neighbor(s.shells,tab)));
         s.shells=drop_shell(s.shells,index);
         if list_len(s.shells.tabs)==0 {
+            s=hide_terminal(s);
             s.shells=finish_terminals(s.shells);
-            return ok(hide_terminal(s));
+            return ok(s);
         }
         if selected { return ok(select_terminal(s,s.shells.active)); }
         terminal_buttons(s.shells);

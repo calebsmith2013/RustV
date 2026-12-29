@@ -121,12 +121,18 @@ fn studio_actions(Studio s) -> list<(text,text,text)> {
             push(commands,("device-rotate","Web preview   ·   Rotate viewport","Swap width and height"));
             push(commands,("web-copy","Web preview   ·   Copy URL","Full current address"));
             push(commands,("web-home","Web preview   ·   Return to launch page","Open the original address"));
+            if s.runner.input_open {
+                push(commands,("web-input","Web preview   ·   Send input to server","One line to standard input"));
+            }
+            push(commands,("web-inspect","Web preview   ·   Toggle Web Inspector","F12 in Preview   ·   Elements, Console, Network"));
             push(commands,("web-find","Web preview   ·   Find on page","Ctrl+F in Preview"));
             push(commands,("web-jump","Web preview   ·   Go to route","Ctrl+L in Preview"));
             push(commands,("web-back","Web preview   ·   Back","Alt+Left in Preview"));
             push(commands,("web-forward","Web preview   ·   Forward","Alt+Right in Preview"));
             push(commands,("reload","Web preview   ·   Reload","Ctrl+R in Preview"));
             push(commands,("web-refresh","Web preview   ·   Reload without cache","Ctrl+F5"));
+            let reload=if s.browser.reload_on_save { "Turn off reload on save" } else { "Reload web assets on save" };
+            push(commands,("web-watch","Web preview   ·   "+reload,"This project session   ·   HTML, CSS, JavaScript, JSON and XML"));
         }
         if s.runner.ready && shows_preview(w) {
             push(commands,("take-note","Review   ·   Capture a note","F8"));

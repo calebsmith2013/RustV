@@ -27,9 +27,9 @@ fn try_form(mut Studio s) -> result<Studio> {
     let tag=f"Run #{id}";
     let split=s.editor.page=="split";
     s=cancel_rebuild(s);
-    release_runner(s.runner);
+    s.editor=release_runner(s.editor,s.runner);
     s.options.last=none();
-    s.runner=Runner("trial",mode,FORM_FILE,none(),0,0,b"","",[],id,now,0,"trial-screen","",true,[],false,now,0,no_trace());
+    s.runner=Runner("trial",mode,FORM_FILE,none(),0,0,b"","",[],id,now,0,"trial-screen","",true,false,[],false,now,0,no_trace());
     s.trial=some(box(TrialScreen(trial,0)));
     s.editor=preview_panel(s.editor);
     s.editor=set_page(s.editor,run_page(s.view.saved,split,s.editor.file!="",false));

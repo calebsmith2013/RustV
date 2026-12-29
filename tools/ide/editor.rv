@@ -88,10 +88,11 @@ fn display_drawer(mut Workspace w, text page) -> Workspace {
     if page=="logs" { output_notice(""); }
     show("drawer",page!="");
     if page!="" { set_value("drawer-pages",page); }
-    for name in ["logs","issues","info","patch","timeline","terminal"] { class(name+"-tab","active",page==name); }
+    for name in ["logs","issues","info","patch","timeline","terminal","web-tools"] { class(name+"-tab","active",page==name); }
     if page!="" { reveal_item("drawer-strip",page+"-tab"); }
     class("terminal-toggle","current",page=="terminal");
-    show("find-drawer",page!="issues" && page!="terminal");
+    show("find-drawer",page!="issues" && page!="terminal" && page!="web-tools");
+    show("web-tools-close",page=="web-tools");
     drawer_actions(page,w.layout.center);
     w.drawer = page;
     class("rail-output","current",page!="" && page!="terminal");

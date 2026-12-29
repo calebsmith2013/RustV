@@ -102,20 +102,34 @@ workflow prints a success line.
   values, focus, field definitions without answers, an unsaved source
   hash and F8 capture before stopping.
 - **Web apps.** Check Auto and Web for a successful HTTP command without a URL.
-  Run the generated Harbor starter. Take an F8 note
-  while HTML is still streaming, enter a route, reload without cache
-  and find text in the page. Check that a failed or canceled rebuild
-  keeps the current app and that a successful one never reassigns a
+  Serve a cached stylesheet from disk. Save it in Split and compare
+  the visible pixels while another tab is dirty. In `asset_checks`,
+  count POST bodies at the RustV server after a save, Cancel and Resend.
+  Test Ctrl+R, Ctrl+F5 and Esc manually on a page reached by POST.
+  Open Terminal from each side of Split and verify keyboard focus on
+  return. With the page focused also try Ctrl+Shift+U and Ctrl+Shift+P.
+  Run the generated Harbor starter. Take an F8 note while HTML is still
+  streaming, enter a route, reload without cache and find text in the
+  page. Open Web Tools at phone width, take a note, check the restored
+  page height and reopen the inspector. Check that a failed or canceled
+  rebuild keeps the current app and that a successful one never reassigns a
   frozen draft. Try a same-origin link in a new tab and a failed
-  connection followed by Retry with a local server.
+  connection followed by Retry with a local server. Shrink the stacked
+  split with Assistant open. Retry and Output should remain in view.
+  Try Room Desk with a trusted local certificate and again without
+  that trust. Only the loaded page should allow F8. Use the address
+  menu to send `reload` to the HTTPS server and check Output.
+  `server_input_checks` sends one line and EOF to a RustV handler.
 - **Preview and evidence.** Check launch feedback, bidirectional target
   selection, retry, isolated Stop actions and attachment review with
   `launch_checks`. Use `run_gallery_checks` to cover in-run filtering,
-  large and compact screenshot layouts,
-  selections, advancing on resolve and choosing recipients. Run a
-  console project, WebKit with custom and
-  rotated sizes, the project designer and a Lantern game. Check fit,
-  invalid dimensions and simulated load failures. Read original PNGs
+  large and compact screenshot layouts, selections, advancing on resolve
+  and choosing recipients. Run a console project, WebKit with custom
+  and rotated sizes, the project designer and a Lantern game. In a temporary
+  project's `designer/main.rv`, import `std time` and add `time.sleep(5300);`
+  at the start of `frame`. Check that F8 waits until the designer controls
+  appear. Check fit, invalid dimensions and simulated load failures.
+  Read original PNGs
   and check zoom, numbered marks, note lines, undo, inspection, search,
   linked follow-ups, pixel comparison, F8 drafts after stop, retests,
   verification, cross-run attachments and coordinates in outgoing text.

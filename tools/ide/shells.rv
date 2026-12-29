@@ -7,9 +7,9 @@ use std text;
 
 const MAX_SHELLS=8;
 struct ShellTab(int id, text program, text title, text stage, text detail, text folder, int group, bool stacked, bool unread);
-struct Shells(list<ShellTab> tabs, int active, int next, text search, int solo, int paste);
+struct Shells(list<ShellTab> tabs, int active, int next, text search, int solo, int paste, bool from_preview);
 
-fn no_shells(int next=1) -> Shells { Shells([],0,next,"",0,0) }
+fn no_shells(int next=1) -> Shells { Shells([],0,next,"",0,0,false) }
 fn shell_group(int group) -> text { f"term-group:{group}" }
 fn shell_frame(int id) -> text { f"term-frame:{id}" }
 fn pty_id(int number) -> text { f"pty:{number}" }

@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep reload independent of compiling or restarting the server. Only
+// the developer's explicit Save actions can trigger reload on save.
+
+fn reload_menu(bool automatic) {
+    let action=if automatic { "Turn off reload on save" } else { "Reload web assets on save" };
+    context_menu("reload",[("reload","Reload","Ctrl+R"),("web-refresh","Reload without cache","Ctrl+F5"),
+        ("","",""),("web-watch",action,"")],"","");
+    let tip_text=if automatic { "Reload on save is on" } else { "Right-click to reload assets on save" };
+    tip("reload","Reload   Ctrl+R\nReload without cache   Ctrl+F5\n"+tip_text);
+    class("reload","active",automatic);
+    class("reload","accent",automatic);
+}
+
+fn confirm_bar() {
+    row("preview","web-confirm",4,"browser-bar web-path");
+    label("web-confirm","web-question","Resend form data?","warm-text",true);
+    let warning="This page may submit the same form again and repeat the action.";
+    tip("web-question",warning);
+    button("web-confirm","web-keep","Cancel","compact outline","","Keep this page   Esc");
+    button("web-confirm","web-resend","Resend","compact warm","",warning);
+    show("web-confirm",false);
+}
+
+fn finish_resend(text view, bool accept) {
+    if !visible("web-confirm") { return; }
+    show("web-confirm",false);
+    show("browser-bar",true);
+    navigate_web(view,if accept { "web-resend" } else { "web-keep" },"");
+}
+
+fn confirm_submission(Studio s, text action, text data) {
+    let view=s.runner.view;
+    if action=="web-resubmit" {
+        if data!=view { return; }
+        let here=focus_within("preview");
+        end_page_search(view);
+        show("web-path",false);
+        set_value("web-route","");
+        show("browser-bar",false);
+        show("web-confirm",true);
+        if here && shows_preview(s.editor) && !reviewing(s) { focus("web-keep"); }
+        status("Resending may repeat the last form action. Cancel keeps this page.");
+        return;
+    }
+    if !visible("web-confirm") { return; }
+    finish_resend(view,action=="web-resend");
+    if action=="web-keep" { status("Kept the current page. No form data was resent."); }
+    if shows_preview(s.editor) { focus(view); }
+}
+
+fn save_for_preview(mut Studio s, bool all) -> Studio {
+    let mut asset=false;
+    for file in s.editor.docs {
+        if (all || file.name==s.editor.file) && web_asset(file.name) && modified("doc:"+file.name) {
+            asset=true;
+            break;
+        }
+    }
+    let (w,error)=save_tabs(s.editor,all);
+    s.editor=w;
+    if error!="" { status(error,true); return s; }
+    if !asset { return s; }
+    if is_some(s.rebuilding) {
+        status("Saved web assets. Rebuild in progress.");
+    } else if s.runner.ready && reload_assets(s.runner.view) {
+        status("Saved web assets. Reloading without cache…");
+    } else {
+        status("Saved web assets. Reload on save needs a loaded GET page.");
+    }
+    s
+}

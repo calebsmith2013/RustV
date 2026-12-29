@@ -66,6 +66,30 @@ fn input_api() -> result<Input,text> {
     }).ok_or_else(|| "Install libxcb-xtest0 for desktop preview input.".into())
 }
 
+// SDL can map its X window well before the first presentation. Form
+// Studio always paints controls. An ordinary app may intentionally
+// show a solid color, so retain the bounded wait for those applications.
+fn first_frame(&[u8] pixels, Duration elapsed, bool require_content) -> bool {
+    if !require_content && elapsed>=Duration::from_secs(3) { return true; }
+    // Fast path for a cleared drawable. The fourth byte of a 24-bit
+    // pixel is padding, so differences there alone do not count.
+    if pixels.len()<=4 || pixels[4..]==pixels[..pixels.len()-4] { return false; }
+    pixels.chunks_exact(4).any(|p|p[..3]!=pixels[..3])
+}
+
+#[test]
+fn first_paint_before_review() {
+    let solid=[9,12,15,0,9,12,15,0];
+    let padding=[9,12,15,0,9,12,15,255];
+    let painted=[9,12,15,0,9,12,16,0];
+    let late=Duration::from_secs(5);
+    assert!(!first_frame(&solid,Duration::ZERO,false));
+    assert!(first_frame(&solid,late,false));
+    assert!(!first_frame(&solid,late,true));
+    assert!(!first_frame(&padding,late,true));
+    assert!(first_frame(&painted,Duration::ZERO,true));
+}
+
 struct Display {
     Obj connection, u32 root, u32 window, Geometry bounds, Input input,
     option<Instant> warming,
@@ -97,7 +121,7 @@ impl Display {
         }
     }
 
-    fn frame(&mut self, &str id) -> result<bool,text> {
+    fn frame(&mut self, &str id, bool require_content) -> result<bool,text> {
         let server = self.connection;
         unsafe {
             if xcb_connection_has_error(server)!=0 { return err("Lost the preview display.".into()); }
@@ -135,14 +159,8 @@ impl Display {
             let length = xcb_get_image_data_length(image.0);
             if length!=4*largest as i32 { return err("Expected a 24-bit Xvfb screen.".into()); }
             let pixels = std::slice::from_raw_parts(xcb_get_image_data(image.0),length as usize);
-            // SDL may map a window before its first presentation. Avoid
-            // advertising the unpainted drawable as a reviewable frame.
-            // A deliberately solid-color application still becomes usable.
             if let Some(started) = self.warming {
-                if started.elapsed()<Duration::from_secs(3)
-                    && pixels.chunks_exact(4).all(|p| p[..3]==pixels[..3]) {
-                    return ok(false);
-                }
+                if !first_frame(pixels,started.elapsed(),require_content) { return ok(false); }
                 self.warming = None;
             }
             crate::surface::publish(id,i32::from(w),i32::from(h),pixels)?;
@@ -196,8 +214,8 @@ pub async fn rv_connect_display(int number, Arc<[u8]> secret) -> result<(),text>
     DISPLAY.with_borrow_mut(|slot| *slot = Some(display));
     ok(())
 }
-pub async fn rv_display_frame(text id) -> result<bool,text> {
-    DISPLAY.with_borrow_mut(|slot| slot.as_mut().ok_or("No running display.")?.frame(&id))
+pub async fn rv_display_frame(text id, bool require_content) -> result<bool,text> {
+    DISPLAY.with_borrow_mut(|slot| slot.as_mut().ok_or("No running display.")?.frame(&id,require_content))
 }
 pub async fn rv_disconnect_display() {
     DISPLAY.with_borrow_mut(|slot| *slot = None);

@@ -2,30 +2,34 @@
 // Size the live WebKit view without reloading or changing page zoom.
 // F8 reads the same viewport and excludes the controls and gutters.
 use std text;
+use std time;
 
 struct Browser(int requested, int requested_height, int applied, int vertical, text view, text url,
-               int pixels, int rows, int room, int space, int bar, text failure);
+               int pixels, int rows, int room, int space, int bar, text failure, int tools_at, bool reload_on_save, text document);
 
-fn empty_browser() -> Browser { Browser(0,0,0,0,"","",0,0,0,0,0,"") }
+fn empty_browser() -> Browser { Browser(0,0,0,0,"","",0,0,0,0,0,"",0,false,"") }
 
 fn browser_bar() {
     row("preview","browser-bar",2,"browser-bar");
     button("browser-bar","web-back","","icon quiet","go-previous","Previous page   Alt+Left");
     button("browser-bar","web-forward","","icon quiet","go-next","Next page   Alt+Right");
     button("browser-bar","reload","","icon quiet","view-refresh","Reload   Ctrl+R\nReload without cache   Ctrl+F5");
-    context_menu("reload",[("reload","Reload","Ctrl+R"),("web-refresh","Reload without cache","Ctrl+F5")],"","");
+    reload_menu(false);
     button("browser-bar","web-home","","icon quiet","go-home","Return to the launch URL   Alt+Home");
     widget("browser-bar","web-busy","spinner","","accent",false);
     action_row("browser-bar","web-copy","web-copy quiet keep","Copy current URL",true,3);
     label("web-copy#line","web-location","","caption",true);
     context_menu("web-copy",[("web-copy","Copy current URL",""),("web-home","Return to launch page",""),
         ("web-jump","Go to route","Ctrl+L"),("web-find","Find on page","Ctrl+F"),("reload","Reload page","Ctrl+R"),
-        ("web-refresh","Reload without cache","Ctrl+F5"),("viewport","Preview size","Ctrl+Shift+M")],"","");
+        ("web-refresh","Reload without cache","Ctrl+F5"),("viewport","Preview size","Ctrl+Shift+M"),
+        ("web-inspect","Web Inspector","F12"),("web-input","Send input to server…","")],"","");
     button("browser-bar","web-find","","icon quiet","system-search","Find on page   Ctrl+F");
     button("browser-bar","web-jump","","icon quiet","go-jump","Go to a path in this app   Ctrl+L");
+    button("browser-bar","web-inspect","","icon quiet keep","text-editor","Web Inspector   F12\nElements, Console and Network");
     button("browser-bar","viewport","Fit","outline compact keep","video-display","Change preview size   Ctrl+Shift+M");
     context_menu("viewport",[("viewport","Preview size","Ctrl+Shift+M"),
         ("device-rotate","Rotate viewport",""),("device-fit","Fit preview","")],"","");
+    confirm_bar();
     row("preview","web-path",4,"browser-bar web-path");
     glyph("web-path","web-path-icon","go-jump","accent");
     widget("web-path","web-route","entry","/path","",true);
@@ -71,7 +75,7 @@ fn browser_bar() {
 }
 
 fn hide_browser() {
-    for id in ["browser-bar","web-path","web-search","device-tools","web-recovery","web-busy","web-await","web-waiting"] { show(id,false); }
+    for id in ["browser-bar","web-confirm","web-path","web-search","device-tools","web-recovery","web-busy","web-await","web-waiting"] { show(id,false); }
     set_value("web-route","");
     restore_value("web-query","");
     set_value("web-location","");
@@ -125,6 +129,7 @@ fn sync_browser(mut Browser b, text view) -> Browser {
     let x=device_padding(b.requested,room);
     let y=device_padding(b.requested_height,space);
     let fresh=b.view!=view;
+    if fresh { reload_menu(b.reload_on_save); }
     if fresh || b.applied!=x || b.vertical!=y {
         web_margins("web-frame",x,y);
         b.view=view;
@@ -142,6 +147,7 @@ fn sync_browser(mut Browser b, text view) -> Browser {
     }
     if bar!=b.bar || fresh {
         b.bar=bar;
+        show("web-inspect",bar>=560);
         show("web-find",bar>=518);
         show("web-count",bar>=324);
         show("web-home",bar>=460);
@@ -150,8 +156,14 @@ fn sync_browser(mut Browser b, text view) -> Browser {
         show("live-time",bar>=400);
         vertical("device-layout",bar<480);
     }
-    let actual=width(view);
-    let rows=height(view);
+    if fresh || room!=b.room || space!=b.space {
+        size_web_error(room,space);
+    }
+    // A hidden WebKit widget retains its last allocation. The recovery
+    // panel is not an app viewport, even if the developer resizes it.
+    let empty=visible("web-empty");
+    let actual=if empty { 0 } else { width(view) };
+    let rows=if empty { 0 } else { height(view) };
     if b.pixels!=actual || b.rows!=rows || room!=b.room || space!=b.space || fresh {
         b.room=room;
         b.space=space;
@@ -183,7 +195,7 @@ fn device_action(mut Studio s, text action) -> Studio {
             device_inputs(b);
             web_size(b);
             focus("device-width");
-        } else { focus(s.runner.view); }
+        } else { focus(browser_target(s.runner.view)); }
         return s;
     }
     if action=="device-fit" { return apply_device(s,0,0); }
@@ -278,13 +290,85 @@ fn page_search(text view, text action, text data) {
     }
 }
 
+// A failed first request has no usable previous document. Offer
+// recovery in place of the empty renderer. A later failed request
+// keeps the actual page (including any form input) behind a small bar.
+fn web_error_view() {
+    widget("web-stage","web-empty","bounded","416","",true);
+    widget("web-empty","web-error-scroll","scroll","","",true);
+    column("web-error-scroll","web-error-wrap",0);
+    row("web-error-wrap","web-error-top",0,"",true);
+    column("web-error-wrap","web-error-body",11,"waiting");
+    row("web-error-body","web-error-title",8);
+    glyph("web-error-title","web-error-icon","web-browser","accent wait-badge centered");
+    widget("web-error-title","web-error-label","paragraph","","title",true);
+    widget("web-error-body","web-error-detail","paragraph","","muted",false);
+    label("web-error-body","web-error-location","","mono small launch-event problem",true);
+    row("web-error-body","web-error-buttons",7);
+    button("web-error-buttons","web-reconnect","Retry","primary compact","view-refresh","Retry this address   Ctrl+R",true);
+    button("web-error-buttons","web-logs","Output","outline compact","utilities-terminal","Show program output   Ctrl+Shift+U",true);
+    row("web-error-wrap","web-error-bottom",0,"",true);
+    show("web-empty",false);
+}
+
+// In a short split or above the inspector, put the recovery actions
+// within reach. The address bar and title tooltip retain the details.
+fn size_web_error(int room, int space) {
+    let stack=room<304;
+    let detail=if stack { 280 } else { 210 };
+    vertical("web-error-buttons",stack);
+    show("web-error-detail",space>=detail);
+    show("web-error-location",space>=detail+46);
+    show("web-error-icon",!stack && space>=130);
+}
+
+fn browser_target(text view) -> text {
+    if visible("web-path") { return "web-route"; }
+    if visible("web-search") { return "web-query"; }
+    if visible("web-confirm") { return "web-keep"; }
+    if visible("web-empty") { return "web-reconnect"; }
+    view
+}
+
+fn web_problem(mut Studio s, text action) -> Studio {
+    let crash=action=="web-crash";
+    let certificate=action=="web-certificate";
+    if crash { s.browser.document=""; }
+    let view=s.runner.view;
+    let page=review_page(s.runner.address,web_status(view).0);
+    let title=if crash { "Preview stopped" } else if certificate { "Certificate rejected" } else { "Page unavailable" };
+    let message=if crash { "The web preview process stopped. Retry to reconnect to the running server." }
+        else if certificate { "WebKit could not verify the certificate. Check that it is trusted and matches this address, then retry." }
+        else { "Check Output to see if the server is listening at this address. Retry when it is ready or press Ctrl+L to try another route." };
+    set_value("web-error-label",title);
+    tip("web-error-label",message);
+    set_value("web-error-detail",message);
+    set_value("web-error-location",page);
+    tip("web-error-location",page);
+    let short=if crash { "Web preview process stopped" } else if certificate { "WebKit rejected the server certificate" }
+        else { "Page failed to load" };
+    s=web_progress(s,false,short+"   ·   "+page);
+    s.browser=sync_browser(s.browser,view);
+    s
+}
+
 fn web_progress(mut Studio s, bool loading, text problem="") -> Studio {
-    if loading || problem!="" { end_page_search(s.runner.view); }
+    if loading || problem!="" {
+        finish_resend(s.runner.view,false);
+        end_page_search(s.runner.view);
+    }
     s.browser.failure=problem;
     s.runner.ready=!loading && problem=="";
+    let empty=problem!="" && s.browser.document!=s.runner.view;
+    let moving=visible("web-empty")!=empty && focus_within("web-stage");
+    show("web-frame",!empty);
+    show("web-empty",empty);
     show("web-busy",loading);
-    show("web-recovery",problem!="");
-    set_value("live-title",if loading { "Loading page…" } else { "Web preview" });
+    show("web-recovery",problem!="" && !empty);
+    enable("web-find",!empty);
+    if moving { focus(browser_target(s.runner.view)); }
+    if s.runner.ready { s.browser.document=s.runner.view; }
+    set_value("live-title",if loading { "Loading page…" } else if problem!="" { "Page unavailable" } else { "Web preview" });
     if problem!="" {
         set_value("web-message",problem);
         tip("web-message",problem);
@@ -294,12 +378,103 @@ fn web_progress(mut Studio s, bool loading, text problem="") -> Studio {
     s
 }
 
-fn browser_action(mut Studio s, text action, text data) -> result<Studio> {
+fn tools_wait(bool waiting) {
+    show("web-tools-wait",waiting);
+    show("web-tools-busy",waiting);
+}
+
+fn close_web_tools(mut Workspace w, text view) -> Workspace {
+    if !visible("web-tools-tab") { return w; }
+    if w.drawer=="web-tools" { w=display_drawer(w,""); }
+    show("web-tools-tab",false);
+    class("web-inspect","active",false);
+    tools_wait(false);
+    let _=inspect_web(view,false);
+    remove_widget("web-inspector");
+    w
+}
+
+fn web_tools(mut Studio s, text action, text data) -> Studio {
+    let view=s.runner.view;
+    let active=visible("web-tools-tab");
+    // Opening and closing are asynchronous. Ignore notifications for
+    // another run and leave any newer panel or review draft in front.
+    if action=="web-tools-ready" || action=="web-tools-closed" {
+        if !active || data!=view { return s; }
+        s.browser.tools_at=0;
+        if action=="web-tools-ready" { tools_wait(false); }
+        else { s.editor=close_web_tools(s.editor,view); }
+        return s;
+    }
+    if action=="web-tools-close" || action=="web-inspect" && s.editor.drawer=="web-tools" {
+        s.browser.tools_at=0;
+        s.editor=close_web_tools(s.editor,view);
+        if shows_preview(s.editor) { focus(browser_target(view)); }
+        return s;
+    }
+    if !active && action!="web-inspect" { return s; }
+    if action=="web-inspect" && !shows_preview(s.editor) { s.editor=set_page(s.editor,"preview"); }
+    if !active {
+        column("web-tools","web-inspector",0,"",true);
+        show("web-tools-tab",true);
+        class("web-inspect","active",true);
+        tools_wait(true);
+        s.browser.tools_at=time.monotonic_ms();
+        if let err(why)=inspect_web(view,true) {
+            s.browser.tools_at=0;
+            s.editor=close_web_tools(s.editor,view);
+            status(why,true);
+            return s;
+        }
+    }
+    s.editor=open_drawer(s.editor,"web-tools");
+    s
+}
+
+fn hide_server_input(text view) {
+    show("stdin-bar",false);
+    focus(browser_target(view));
+}
+
+fn browser_action(mut Studio s, mut text action, text data) -> result<Studio> {
     let view=s.runner.view;
     if !text.starts_with(view,"web:") {
         if action=="web-refresh" { status("Start a web preview with F5 first."); }
         return ok(s);
     }
+    if action=="web-input-close" {
+        hide_server_input(view);
+        status(if value("stdin")=="" { "Server input hidden" }
+            else { "Unsent line kept for Run #"+int_text(s.runner.run) });
+        return ok(s);
+    }
+    if action=="web-input" {
+        if !s.runner.input_open { return err("Standard input is closed. Restart to send another line."); }
+        if !shows_preview(s.editor) { s.editor=set_page(s.editor,"preview"); }
+        show("stdin-bar",true);
+        focus("stdin");
+        status("Server input   ·   Enter sends a line   ·   Esc hides the field");
+        return ok(s);
+    }
+    if action=="web-reconnect" { action="web-retry"; }
+    if action=="web-logs" {
+        s.editor=open_drawer(s.editor,"logs");
+        return ok(s);
+    }
+    if action=="web-resubmit" || action=="web-resend" || action=="web-keep" {
+        confirm_submission(s,action,data);
+        return ok(s);
+    }
+    if action=="web-watch" {
+        s.browser.reload_on_save=!s.browser.reload_on_save;
+        reload_menu(s.browser.reload_on_save);
+        status(if s.browser.reload_on_save { "Reload on save is on for web assets in this project session." }
+            else { "Reload on save is off." });
+        return ok(s);
+    }
+    if visible("web-confirm") && list_contains(["web-find","web-find-next","web-find-previous","web-jump",
+        "web-back","web-forward","web-home","reload","web-refresh"],action) { finish_resend(view,false); }
+    if action=="web-inspect" || text.starts_with(action,"web-tools-") { return ok(web_tools(s,action,data)); }
     if action=="viewport" || text.starts_with(action,"device-") {
         if !shows_preview(s.editor) {
             if !list_contains(["viewport","device-fit","device-rotate"],action) { return ok(s); }
@@ -308,6 +483,7 @@ fn browser_action(mut Studio s, text action, text data) -> result<Studio> {
         return ok(device_action(s,action));
     }
     if text.starts_with(action,"web-find") || list_contains(["filter:web-query","web-query","web-matches"],action) {
+        if visible("web-empty") { return ok(s); }
         if action=="web-find" && !shows_preview(s.editor) { s.editor=set_page(s.editor,"preview"); }
         page_search(view,action,data);
         return ok(s);
@@ -319,8 +495,9 @@ fn browser_action(mut Studio s, text action, text data) -> result<Studio> {
     }
     if view==data {
         if action=="web-loading" { return ok(web_progress(s,true)); }
-        if action=="web-failed" { return ok(web_progress(s,false,"Page failed to load. Check Output or retry.")); }
-        if action=="web-crash" { return ok(web_progress(s,false,"Web preview process stopped. Retry to reconnect.")); }
+        if action=="web-failed" || action=="web-certificate" || action=="web-crash" {
+            return ok(web_problem(s,action));
+        }
         // WebKit emits FINISHED even after a failed load. Wait for a new
         // STARTED before allowing another screenshot in that case.
         if (action=="web-loaded" || action=="web-painted") && s.browser.failure=="" {
@@ -359,10 +536,11 @@ fn browser_action(mut Studio s, text action, text data) -> result<Studio> {
         set_value("web-route","");
         show("web-path",false);
         show("browser-bar",true);
-        focus(view);
+        focus(browser_target(view));
         return ok(s);
     }
     if list_contains(["web-back","web-forward","web-home","reload","web-retry","web-refresh"],action) {
+        let typing=action=="web-refresh" && s.editor.page=="split" && focus_within("code");
         if !shows_preview(s.editor) { s.editor=set_page(s.editor,"preview"); }
         if visible("web-path") {
             set_value("web-route","");
@@ -374,7 +552,7 @@ fn browser_action(mut Studio s, text action, text data) -> result<Studio> {
         // The engine owns load state. A same-document history jump may
         // update the URL without ever sending STARTED or FINISHED.
         navigate_web(view,if retry { "web-retry" } else { action },"");
-        focus(view);
+        if !typing { focus(browser_target(view)); }
     }
     ok(s)
 }

@@ -732,6 +732,7 @@ fn studio_main() -> result<unit> {
     s=panel_checks(s)?;
     s=problem_panel_checks(s)?;
     s=auto_server_checks(s,tmp.path)?;
+    s=asset_checks(s,tmp.path)?;
     s=stream_checks(s,new_project(driver,"Web app",fs.join(tmp.path,"Live dashboard"))?)?;
     let form = new_project(driver,"Web form",fs.join(tmp.path,"Web form"))?;
     s = load_studio(s,form)?;
@@ -821,10 +822,144 @@ fn auto_server_checks(mut Studio s, path root) -> result<Studio> {
     ok(s)
 }
 
+// Verify that a save reaches a real running server even when the
+// stylesheet is fresh in WebKit's cache. Observe both the file read
+// and the pixels, so a toolbar state change alone cannot pass.
+fn asset_checks(mut Studio s, path root) -> result<Studio> {
+    let dir=fs.join(root,"Web assets");
+    fs.create_dirs(dir)?;
+    fs.replace_text(fs.join(dir,"theme.css"),"body { background: #2d3641; }\n")?;
+    fs.replace_text(fs.join(dir,"main.rv"),"use std http;\nuse std io;\nuse std fs;\nuse std encoding;\n"+
+        "fn main() -> result<unit> {\n    let server=http.listen(\"127.0.0.1:0\",4096)?;\n"+
+        "    io.write_line(\"http://\"+server.address+\"/\")?;\n    http.serve(server,0,|req| {\n"+
+        "        if req.path==\"/input\" {\n"+
+        "            let line=io.read_line()?;\n            let ending=io.read_line()?;\n"+
+        "            if line==some(\"refresh\") && is_none(ending) { io.write_line(\"Server received one line and EOF\")?; }\n        }\n"+
+        "        if req.path==\"/form\" { return http.reply(200,\"text/html\",b\"<!doctype html>"+
+        "<form method=post action='/sent'><input name=item value=blue></form><script>document.forms[0].submit()</script>\"); }\n"+
+        "        if req.path==\"/sent\" { io.write_line(\"Received \"+req.method+\" \"+encoding.text(req.body)?)?; }\n"+
+        "        if req.path==\"/theme.css\" {\n            let css=fs.read_text_bounded(path(\"theme.css\"),1024)?;\n"+
+        "            io.write_line(css)?;\n            let out=http.reply(200,\"text/css\",encoding.bytes(css))?;\n"+
+        "            return http.with_header(out,\"Cache-Control\",\"max-age=600\");\n        }\n"+
+        "        http.reply(200,\"text/html\",b\"<!doctype html><link rel='stylesheet' href='/theme.css'><body></body>\")\n    })\n}\n")?;
+    s=load_studio(s,project(dir)?)?;
+    s=wait_ready(dispatch(s,"run","")?,"Web")?;
+    let view=s.runner.view;
+    let base=image_pixel(raster.decode_as(snapshot(view)?,"png")?,5,5);
+    if s.browser.reload_on_save || !text_contains(value("logs"),"#2d3641") { return err("Missing initial stylesheet."); }
+    let rust="doc:main.rv";
+    let style="doc:theme.css";
+    replace_range(rust,0,0,"// Leave this tab unsaved.\n");
+    s=dispatch(s,"file:theme.css","")?;
+    s=pump(dispatch(s,"split-wide","")?,300)?;
+    replace_range(style,0,text.char_count(value(style)),"body { background: #477262; }\n");
+    s=pump(dispatch(s,"save","")?,300)?;
+    if text_contains(value("logs"),"#477262") { return err("Saving reloaded the page without opting in."); }
+    s=dispatch(s,"web-watch","")?;
+    replace_range(style,0,text.char_count(value(style)),"body { background: #afa530; }\n");
+    focus(style);
+    let position=cursor(style);
+    s=dispatch(s,"save","")?;
+    let deadline=time.monotonic_ms()+20000;
+    while !text_contains(value("logs"),"#afa530") || !s.runner.ready {
+        if time.monotonic_ms()>deadline { return err("Saved CSS remained cached. "+value("status")+"\n"+value("logs")); }
+        s=pump(s,60)?;
+    }
+    s=pump(s,350)?;
+    if image_pixel(raster.decode_as(snapshot(view)?,"png")?,5,5)==base || s.runner.view!=view ||
+        modified(style) || !modified(rust) || cursor(style)!=position || focused()!=style {
+        return err("Reload left old pixels, restarted the app, saved another tab or stole keyboard focus.");
+    }
+    if terminal_available() {
+        fs.replace_text(fs.join(dir,".studio-terminal-fixture"),"web session")?;
+        focus(view);
+        s=pump(shell_created(s,path_text(process.executable()?)?)?,250)?;
+        if !focus_within("terminal") { return err("The terminal did not take focus from Preview."); }
+        s=dispatch(s,"terminal-toggle","")?;
+        if focused()!=view { return err("Closing Terminal lost the split web page."); }
+        focus(style);
+        s=dispatch(s,"terminal-toggle","")?;
+        s=dispatch(s,"terminal-toggle","")?;
+        if focused()!=style { return err("Closing Terminal lost the split editor."); }
+        print("ok  terminal focus returns to either side of a running split");
+    }
+    s=dispatch(s,"web-refresh","")?;
+    if focused()!=style { return err("Ctrl+F5 moved focus out of the split editor."); }
+    print("ok  opt-in reload on save, fresh CSS pixels, split focus and unsaved tabs");
+    s=server_input_checks(s)?;
+    s=dispatch(s,"web-jump","")?;
+    set_value("web-route","/form");
+    s=wait_submission(dispatch(s,"web-go","")?,1,false)?;
+    focus(style);
+    replace_range(style,0,text.char_count(value(style)),"body { background: #4f3434; }\n");
+    s=dispatch(s,"save","")?;
+    if modified(style) || !text_contains(value("status"),"GET") {
+        return err("Saving a stylesheet attempted to repeat the submitted form.");
+    }
+    s=pump(s,300)?;
+    if visible("web-confirm") { return err("A CSS save requested a second POST."); }
+    focus(view);
+    s=wait_submission(dispatch(s,"web-refresh","")?,1,true)?;
+    if focused()!="web-keep" { return err("Resend must not be the default action."); }
+    s=wait_submission(dispatch(s,"web-keep","")?,1,false)?;
+    s=wait_submission(dispatch(s,"reload","")?,1,true)?;
+    s=wait_submission(dispatch(s,"web-resend","")?,2,false)?;
+    s=wait_submission(dispatch(s,"reload","")?,2,true)?;
+    s=dispatch(s,"stop","")?;
+    if visible("web-confirm") { return err("A stopped run retained a form confirmation."); }
+    s=dispatch(s,"save-all","")?;
+    print("ok  real POST, save without replay, cancel, resend and stop with a pending decision");
+    ok(s)
+}
+
+fn server_input_checks(mut Studio s) -> result<Studio> {
+    let view=s.runner.view;
+    if visible("stdin-bar") || !s.runner.input_open { return err("Unexpected server input state."); }
+    s=dispatch(s,"web-input","")?;
+    if focused()!="stdin" || !visible("stdin-bar") { return err("No input field for the server."); }
+    set_value("stdin","refresh");
+    s=dispatch(s,"escape","")?;
+    if visible("stdin-bar") || focused()!=view { return err("Esc did not return to the page."); }
+    s=dispatch(s,"web-input","")?;
+    if value("stdin")!="refresh" { return err("Hiding server input lost its draft."); }
+    s=dispatch(s,"stdin","")?;
+    if value("stdin")!="" || text_contains(value("logs"),"› refresh") { return err("Web input was retained or echoed."); }
+    s=dispatch(s,"eof","")?;
+    if s.runner.input_open || visible("stdin-bar") || is_ok(dispatch(s,"web-input","")) {
+        return err("Server input reopened after EOF.");
+    }
+    s=dispatch(s,"web-jump","")?;
+    set_value("web-route","/input");
+    s=dispatch(s,"web-go","")?;
+    let deadline=time.monotonic_ms()+18000;
+    while !text_contains(value("logs"),"Server received one line and EOF") || !s.runner.ready {
+        if time.monotonic_ms()>deadline { return err("Input did not reach the web process.\n"+value("logs")); }
+        s=pump(s,60)?;
+    }
+    print("ok  server input, restore a draft, return to the page and send one line and EOF");
+    ok(s)
+}
+
+// Count the requests actually received by the RustV handler. A reload
+// may be pending even while the existing page is still visible.
+fn wait_submission(mut Studio s, int expected, bool pending) -> result<Studio> {
+    let deadline=time.monotonic_ms()+18000;
+    loop {
+        s=pump(s,80)?;
+        let seen=list_len(text_split(value("logs"),"Received POST item=blue"))-1;
+        if seen>expected || time.monotonic_ms()>=deadline {
+            return err(f"Expected {expected} submissions, got {seen}. "+value("status"));
+        }
+        if seen==expected && visible("web-confirm")==pending && s.runner.ready &&
+            current_route(s.runner.address,web_status(s.runner.view).0)=="/sent" { return ok(s); }
+    }
+}
+
 // Harbor serves the live gauge as successive chunks of one HTML
 // document. A reviewer must not have to wait for its paused footer.
 fn stream_checks(mut Studio s, Project web) -> result<Studio> {
     s=load_studio(s,web)?;
+    if s.browser.reload_on_save { return err("Reload on save leaked across projects."); }
     s=wait_ready(dispatch(s,"run","")?,"Web")?;
     if !text.starts_with(s.runner.view,"web:") || visible("web-busy") ||
         !text_contains(value("live-title"),"Live") || visible("web-recovery") {
@@ -834,7 +969,67 @@ fn stream_checks(mut Studio s, Project web) -> result<Studio> {
     print("ok  live RustV web starter, capture while streaming and saved screenshot");
     s=route_checks(s)?;
     s=web_search_checks(s)?;
+    s=web_tools_checks(s)?;
     rebuild_checks(s)
+}
+
+fn wait_inspector(mut Studio s, text step) -> result<Studio> {
+    let deadline=time.monotonic_ms()+18000;
+    while visible("web-tools-wait") {
+        if time.monotonic_ms()>=deadline { return err("Web Inspector did not appear on "+step); }
+        s=pump(s,60)?;
+    }
+    s=pump(s,350)?;
+    if s.editor.drawer!="web-tools" || !visible("web-tools-tab") || visible("find-drawer") ||
+        height("web-inspector")<50 || width("web-inspector")<150 {
+        let area=if visible("web-inspector") { int_text(width("web-inspector"))+" × "+int_text(height("web-inspector")) } else { "missing" };
+        return err("Web Inspector failed on "+step+" in "+s.editor.drawer+" ("+area+"). "+value("status"));
+    }
+    ok(s)
+}
+
+fn web_tools_checks(mut Studio s) -> result<Studio> {
+    let run=s.runner.run;
+    let view=s.runner.view;
+    let route=web_status(view).0;
+    let full=height(view);
+    s=pump(apply_device(s,390,0),220)?;
+    s=wait_inspector(dispatch(s,"web-inspect","")?,"initial open")?;
+    let tall=height(view);
+    if width(view)!=390 || tall>=full || !s.runner.ready { return err("Web Tools resized the phone or dropped its page."); }
+    if !focus_area("drawer",["web-inspector"]) || !focus_within("web-inspector") {
+        return err("Pane navigation could not reach Web Inspector.");
+    }
+    s=dispatch(s,"take-note","")?;
+    let draft=option_ok_or(s.book.draft,"No web screenshot with inspector open.")?;
+    let earlier=option_ok_or(s.book.previous,"No layout saved for Inspector.")?;
+    if earlier.panels.origin!="web-inspector" { return err("Inspector origin was "+earlier.panels.origin); }
+    if draft.width!=390 || draft.height!=tall || s.editor.drawer!="" {
+        return err("F8 included Web Inspector or left the panel over the draft.");
+    }
+    s=pump(dispatch(s,"cancel-note","")?,220)?;
+    if s.editor.drawer!="web-tools" || !visible("web-tools-close") { return err("Draft lost the inspector."); }
+    if !focus_within("web-inspector") { return err("F8 lost Web Inspector keyboard focus to "+focused()); }
+    if height(view)!=tall { return err("F8 changed the previous web viewport height from "+int_text(tall)+" to "+int_text(height(view))); }
+    s=dispatch(s,"logs-tab","")?;
+    s=dispatch(s,"web-tools-tab","")?;
+    s=dispatch(s,"hide-drawer","")?;
+    if s.editor.drawer!="" || !visible("web-tools-tab") || focused()!=view {
+        return err("Hiding Web Tools stopped the inspector or lost page focus.");
+    }
+    s=wait_inspector(dispatch(s,"web-inspect","")?,"show hidden")?;
+    s=dispatch(s,"web-tools-close","")?;
+    if visible("web-tools-tab") || visible("web-inspector") || s.editor.drawer!="" {
+        return err("Inspector controls survived closing the inspector.");
+    }
+    s=wait_inspector(dispatch(s,"web-inspect","")?,"reopen")?;
+    s=pump(dispatch(s,"web-inspect","")?,250)?;
+    if s.runner.run!=run || s.runner.view!=view || web_status(view).0!=route || !s.runner.ready || visible("web-tools-tab") {
+        return err("Toggling Web Inspector replaced the running app.");
+    }
+    s=pump(apply_device(s,0,0),220)?;
+    print("ok  docked Web Inspector, phone capture, draft, hide and reopen");
+    ok(s)
 }
 
 fn web_search_checks(mut Studio s) -> result<Studio> {
@@ -918,6 +1113,9 @@ fn rebuild_checks(mut Studio s) -> result<Studio> {
     let source=value(id);
     let old=s.runner;
     let key=preview_key(s);
+    s=dispatch(s,"web-input","")?;
+    set_value("stdin","only for the old run");
+    s=dispatch(s,"web-input-close","")?;
     replace_range(id,0,0,"fn broken(\n");
     s=dispatch(s,"run","")?;
     if is_none(s.rebuilding) || !visible("web-building") || preview_key(s)==key ||
@@ -929,6 +1127,7 @@ fn rebuild_checks(mut Studio s) -> result<Studio> {
         visible("web-building") || !text_contains(value("web-build-title"),"failed") {
         return err("Failed build lost its preview or error.");
     }
+    if value("stdin")!="only for the old run" { return err("Rebuild lost the active server's input."); }
     s=dispatch(s,"web-output","")?;
     if s.editor.drawer!="logs" || !text_contains(value("logs"),"Build failed") {
         return err("Rebuild error did not link to Output.");
@@ -946,12 +1145,14 @@ fn rebuild_checks(mut Studio s) -> result<Studio> {
     if is_none(s.book.draft) || book_id(s.book)!=old.run { return err("The compiling run took over F8."); }
     s=wait_ready(finish_rebuild(s)?,"Web")?;
     if s.runner.run!=old.run+1 || s.runner.view==old.view || visible("web-build") ||
-        is_none(s.book.draft) || book_id(s.book)!=old.run {
+        visible("stdin-bar") || value("stdin")!="" || is_none(s.book.draft) || book_id(s.book)!=old.run {
         return err("The new web app inherited the previous view or replaced the frozen note.");
     }
     s=dispatch(s,"cancel-note","")?;
+    s=dispatch(s,"web-inspect","")?;
     s=dispatch(s,"run","")?;
     s=dispatch(s,"stop","")?;
+    if visible("web-tools-tab") || visible("web-inspector") { return err("Stop retained a starting inspector."); }
     if is_some(s.rebuilding) || running(s.runner) || visible("web-build") {
         return err("Stop left a rebuild running.");
     }
@@ -982,6 +1183,29 @@ fn web_checks(mut Studio s, Project form) -> result<Studio> {
     }
     s=dispatch(s,"web-loading",view)?;
     if s.runner.ready || visible("web-recovery") || !visible("web-busy") { return err("Web load status did not reset."); }
+    s=dispatch(s,"web-crash",view)?;
+    if !visible("web-empty") || visible("web-frame") || visible("web-recovery") || s.runner.ready || value("viewport")!="Size" {
+        return err("Lost process left an empty renderer in Preview.");
+    }
+    s=dispatch(s,"web-loading",view)?;
+    s=dispatch(s,"web-certificate",view)?;
+    if value("web-error-label")!="Certificate rejected" || !visible("web-empty") || is_ok(capture_note(s)) {
+        return err("Missing certificate error state.");
+    }
+    size_web_error(368,150);
+    if visible("web-error-detail") || visible("web-error-location") || !visible("web-reconnect") || !visible("web-logs") {
+        return err("A short preview hid the recovery actions behind the explanation.");
+    }
+    size_web_error(420,380);
+    if !visible("web-error-detail") || !visible("web-error-location") { return err("The recovery details did not return."); }
+    s=dispatch(s,"viewport","")?;
+    s=dispatch(s,"device-close","")?;
+    if focused()!="web-reconnect" { return err("Closing viewport controls lost the retry action."); }
+    s=dispatch(s,"web-logs","")?;
+    if s.editor.drawer!="logs" { return err("Could not open Output from the web error."); }
+    s=dispatch(s,"hide-drawer","")?;
+    s=dispatch(s,"web-loading",view)?;
+    if visible("web-empty") || !visible("web-frame") { return err("Retry did not return to the web page."); }
     s=dispatch(s,"web-loaded",view)?;
     if !s.runner.ready || visible("web-busy") { return err("A fresh page did not recover."); }
     s=pump(dispatch(s,"viewport","")?,200)?;
@@ -2763,8 +2987,29 @@ fn panel_checks(mut Studio s) -> result<Studio> {
     if focused()!=id { return err("Could not return to code from Preview."); }
     s=pump(dispatch(s,"turn-split","")?,300)?;
     if s.editor.layout.split.stacked { return err("Rotate split did not change direction."); }
+    // Commit a real divider move, then process two layout passes in
+    // the same frame. The old allocation must not undo Equal sizes.
+    let size=width("stage-panes");
+    set_value("stage-panes",int_text(size*58/100));
+    settle_layout();
+    s.editor=arrange_split(s.editor);
+    let dragged=s.editor.layout.split.across;
+    if dragged<575 || dragged>585 { return err(f"Did not measure the new divider position ({dragged})."); }
+    let stacked=s.editor.layout.split.down;
+    for _ in 0..2 {
+        s=dispatch(s,"turn-split","")?;
+        s.editor=arrange_split(s.editor);
+        let split=s.editor.layout.split;
+        if split.across!=dragged || split.down!=stacked {
+            return err(f"Rotating the split changed the drag ratios to {split.across} and {split.down}.");
+        }
+    }
     s=dispatch(s,"split-even","")?;
-    if s.editor.layout.split.across!=500 { return err("Equal panes."); }
+    s.editor=arrange_split(s.editor);
+    if s.editor.layout.split.across!=500 { return err("A pending resize undid Equal sizes."); }
+    let left=width("surface");
+    let right=width("preview");
+    if left>right+4 || right>left+4 { return err(f"Unequal panes after reset ({left}, {right})."); }
     s=dispatch(s,"edit-mode","")?;
     s=dispatch(s,"split-mode","")?;
     if s.editor.layout.split.mode!="wide" || s.editor.layout.split.across!=500 { return err("Switching views lost a split preference."); }
@@ -3156,10 +3401,14 @@ fn await_pair(mut Studio s) -> result<Studio> {
         let v=unbox(option_ok_or(s.pair,"Missing side-by-side view.")?);
         if is_none(v.job) {
             if is_none(v.document) { return err(value("dual-hint")); }
-            if value("dual-pages")!="dual-panel" || width("dual-left")<120 || width("dual-right")<120 {
-                return err("One of the aligned columns was not visible.");
-            }
-            return ok(s);
+            if value("dual-pages")!="dual-panel" { return err("The aligned columns were not active."); }
+            // A fast worker can finish before GTK allocates the sheet.
+            // Require both visible columns within the same deadline.
+            let left=width("dual-left");
+            let right=width("dual-right");
+            if left>=120 && right>=120 { return ok(s); }
+            if time.monotonic_ms()>until { return err(f"Unusable comparison widths ({left}, {right})."); }
+            continue;
         }
         if time.monotonic_ms()>until { return err("Comparison worker did not finish."); }
     }

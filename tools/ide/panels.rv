@@ -22,14 +22,20 @@ fn arrange_split(mut Workspace w) -> Workspace {
     let stack=stack_split(split.mode,wide,tall);
     if stack!=split.stacked {
         vertical("stage-panes",stack);
+        // GTK scales a pending position from the old axis to the new
+        // one. Finish the rotation before requesting a pixel position.
+        settle_layout();
         split.stacked=stack;
         split.extent=0;
     }
-    let size=if stack { tall } else { wide };
+    let size=if stack { height("stage-panes") } else { width("stage-panes") };
     if split.extent!=size {
         split.applied=split_position(split,size);
         split.extent=size;
         set_value("stage-panes",int_text(split.applied));
+        // The old pane widths can still add up after the frame resizes.
+        // Apply the requested position before treating a change as a drag.
+        settle_layout();
         w.layout.split=split;
         split_controls(w);
         return w;
@@ -62,13 +68,15 @@ fn choose_split(mut Workspace w, text action) -> Workspace {
 }
 
 fn panel_snapshot(Workspace w) -> FocusPanels {
-    FocusPanels(w.side,w.layout.panel,w.drawer,w.layout.expanded,w.layout.parked,focused())
+    let origin=if w.drawer=="web-tools" && focus_within("web-inspector") { "web-inspector" } else { focused() };
+    FocusPanels(w.side,w.layout.panel,w.drawer,w.layout.expanded,w.layout.parked,origin)
 }
 
 // Focus and review drafts borrow the work area. Keep the drawer identity,
 // expanded height and the temporarily displaced side panel together.
 fn restore_panels(mut Workspace w, FocusPanels panels) -> Workspace {
-    let valid=panels.drawer!="patch" || visible("patch-tab");
+    let valid=(panels.drawer!="patch" || visible("patch-tab")) &&
+        (panels.drawer!="web-tools" || visible("web-tools-tab"));
     w.layout.panel=panels.panel;
     w.layout.parked=panels.parked;
     w=display_side(w,panels.side);
@@ -163,6 +171,7 @@ fn pane_targets(Studio s, text area) -> list<text> {
             return [f"trial:{trial.at}","trial-submit","trial-design"];
         }
         if s.runner.view=="console" { return ["stdin","console"]; }
+        if text.starts_with(s.runner.view,"web:") { return [browser_target(s.runner.view),"capture"]; }
         if s.runner.view!="" { return [s.runner.view,"capture"]; }
         return ["wait-target","wait-output","wait-open"];
     }

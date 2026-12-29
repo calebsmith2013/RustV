@@ -159,6 +159,7 @@ fn preview_view() {
     widget("screens","live","live","","",true);
     row("screens","web-stage",0,"canvas",true);
     column("web-stage","web-frame",0,"",true);
+    web_error_view();
     launch_view();
     column("screens","shell",0,"",true);
     row("shell","web-await",7,"web-await");
@@ -169,10 +170,13 @@ fn preview_view() {
     widget("shell","console","output","","terminal",true);
     control_name("console","Application console");
     log_menu("console");
-    row("shell","stdin-bar",6,"inset");
+    row("preview","stdin-bar",6,"inset");
     widget("stdin-bar","stdin","entry","Send a line to the program","",true);
     button("stdin-bar","send-line","Send","outline");
-    button("stdin-bar","eof","EOF","quiet","","Close standard input");
+    control_name("stdin","Standard input for this run");
+    button("stdin-bar","eof","EOF","quiet","","Close standard input for this run");
+    button("stdin-bar","web-input-close","","icon quiet","window-close","Hide server input   Esc");
+    show("stdin-bar",false);
     column("preview-panes","reference",0,"canvas",true);
     row("reference","reference-bar",4,"inset");
     label("reference-bar","reference-title","","accent",true);
@@ -215,6 +219,8 @@ fn drawer_view() {
     row("drawer-strip","drawer-tabs",2);
     button("drawer-tabs","logs-tab","Output","section active","","Build and command output   Ctrl+Shift+U");
     button("drawer-tabs","terminal-tab","Terminal","section","","Shell in project folder   Ctrl+grave");
+    button("drawer-tabs","web-tools-tab","Web Tools","section","","Web Inspector for the running page   F12");
+    show("web-tools-tab",false);
     button("drawer-tabs","issues-tab","Problems","section");
     button("drawer-tabs","info-tab","Inspector","section");
     button("drawer-tabs","timeline-tab","Timeline","section","","Assistant activity   Ctrl+Shift+Y");
@@ -225,6 +231,8 @@ fn drawer_view() {
     button("drawer-title","find-drawer","","icon quiet","edit-find","Find in this view   Ctrl+F");
     button("drawer-title","clear-output","","icon quiet","edit-clear-all","Clear output");
     button("drawer-title","restart-server","","icon quiet","view-refresh","Restart language server");
+    button("drawer-title","web-tools-close","End","compact quiet keep","media-playback-stop","Close Web Inspector   F12");
+    show("web-tools-close",false);
     button("drawer-title","size-drawer","","icon quiet keep","go-up","Expand bottom panel   Ctrl+Shift+J");
     button("drawer-title","hide-drawer","","icon quiet","window-close","Hide panel and keep sessions open");
     log_bar("drawer");
@@ -232,6 +240,11 @@ fn drawer_view() {
     widget("drawer-pages","logs","output","","terminal",true);
     control_name("logs","Build and command output");
     terminal_view();
+    column("drawer-pages","web-tools",0,"",true);
+    row("web-tools","web-tools-wait",7,"web-await");
+    widget("web-tools-wait","web-tools-busy","spinner","","accent",false);
+    label("web-tools-wait","web-tools-status","Opening Web Inspector…","caption",true);
+    show("web-tools-wait",false);
     problems_view();
     widget("drawer-pages","info","output","","terminal",true);
     log_menu("logs");

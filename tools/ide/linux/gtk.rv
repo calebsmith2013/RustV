@@ -170,6 +170,7 @@ unsafe extern "C" {
     pub fn gtk_widget_get_mapped(widget: Obj) -> i32;
     pub fn gtk_widget_get_has_window(widget: Obj) -> i32;
     pub fn gtk_widget_get_window(widget: Obj) -> Obj;
+    pub fn gtk_widget_get_parent(widget: Obj) -> Obj;
     pub fn gtk_widget_is_ancestor(widget: Obj, ancestor: Obj) -> i32;
     pub fn gtk_widget_grab_focus(widget: Obj);
     pub fn gtk_widget_set_can_focus(widget: Obj, yes: i32);
@@ -245,6 +246,7 @@ unsafe extern "C" {
     pub fn gtk_combo_box_set_active(combo: Obj, which: i32);
     pub fn gtk_search_entry_new() -> Obj;
     pub fn gtk_entry_new() -> Obj;
+    pub fn gtk_entry_grab_focus_without_selecting(entry: Obj);
     pub fn gtk_scale_new_with_range(axis: i32, minimum: f64, maximum: f64, step: f64) -> Obj;
     pub fn gtk_scale_set_draw_value(widget: Obj, draw: i32);
     pub fn gtk_range_set_range(widget: Obj, minimum: f64, maximum: f64);

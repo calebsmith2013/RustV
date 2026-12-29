@@ -214,7 +214,7 @@ Choose **Terminal** beside **Output** or press **Ctrl+grave** (the backtick key)
 - Select output, then use the attachment button or **Ctrl+Shift+L** to add just that text to an assistant draft. Right-click the selection to choose other chats. Check for private data before sending. Other scrollback stays in the terminal.
 - Drag the top edge to resize the panel. Studio remembers that height in the project. **Ctrl+Shift+J** gives it more room or restores its size.
 - Start a run with the terminal open to keep it below the preview. F8 temporarily hides it for screenshot notes. A dot on **Output** flags errors while the terminal stays in view. Hover over **Terminal** to check which background sessions finished. Open a marked session to clear its dot.
-- **Ctrl+grave** hides the panel and leaves commands running. **Ctrl+Shift+W** closes the selected terminal. An exited tab keeps its output until you close or restart it. **Restart** starts the current default shell in the original folder. Leaving the project disconnects its terminals. Save work in interactive programs first.
+- **Ctrl+grave** hides the panel and leaves commands running. In Split, the keyboard returns to the pane you opened Terminal from. **Ctrl+Shift+W** closes the selected terminal. An exited tab keeps its output until you close or restart it. **Restart** starts the current default shell in the original folder. Leaving the project disconnects its terminals. Save work in interactive programs first.
 
 ## Use Preview
 
@@ -234,14 +234,18 @@ Use **Ctrl+Alt+R** to edit arguments for the next run. Quote a value such as `"t
 
 | Target | What to expect |
 | --- | --- |
-| Auto | Studio looks for Lantern, SDL and HTTP server code. Override the target for wrappers or unusual entry points. |
+| Auto | Studio looks for Lantern, SDL and HTTP server code in the entry file. It skips comments and quoted text. Override the target for wrappers or unusual entry points. |
 | Desktop | The app runs on a private X display. Studio shows the mapped window and forwards keyboard and pointer input. |
 | Web | Print the loopback URL on a line by itself, such as `http://127.0.0.1:8080/`. Studio loads it in a fresh WebKitGTK view. Use Back, Forward, Reload or Home. Click the address to copy the full URL, including any query and fragment. |
 | Console | Read output and send input lines or EOF. You can capture the visible console after the process exits. |
 
 ### Work on a web app
 
-Choose **Web app** from the starters and press **F5** to run Harbor. Its tide gauge sends readings while the page is open. You can take a note as soon as the chart appears. For your own server, print a complete line with an explicit port on `127.0.0.1`, `localhost` or `[::1]`. In **Auto**, Studio recognizes a local URL even if another module starts the server. A command that uses HTTP internally and exits successfully without printing a URL keeps its console results. Choose **Web** to flag a missing URL as a launch error.
+Choose **Web app** from the starters and press **F5** to run Harbor. Its tide gauge sends readings while the page is open. You can take a note as soon as the chart appears. For your own server, print an HTTP or HTTPS address on its own line with an explicit port on `127.0.0.1`, `localhost` or `[::1]`. In **Auto**, Studio recognizes a local URL even if another module starts the server. A command that uses HTTP internally and exits successfully without printing a URL keeps its console results. Choose **Web** to flag a missing URL as a launch error.
+
+For example, [Room Desk](../examples/web/room_desk.rv) runs a short console check by default. Use **Ctrl+Alt+R** to set its program argument to `serve` and press **F5** for the form. For `https`, [configure a local certificate](web-forms.md#run-room-desk-over-https) that WebKit accepts. If WebKit rejects it, fix the certificate and press **Retry**.
+
+When the server reads standard input, right-click the address and choose **Send input to server…**. You can also find this command with **Ctrl+Shift+P**. Press **Enter** to send one line to the running server. For example, send `reload` to Room Desk in HTTPS mode after replacing its certificate files. Check **Output** for the reply. **Esc** hides the field and keeps your unsent line for this run. **EOF** closes standard input until the next run.
 
 Click inside the page or use **Ctrl+2** to give Preview the keyboard.
 
@@ -250,16 +254,27 @@ Click inside the page or use **Ctrl+2** to give Preview the keyboard.
 | Visit a path such as `/orders?filter=open#today` or paste a full URL from this app | Ctrl+L, then Enter |
 | Go back, forward or to the launch URL | Alt+Left, Alt+Right, Alt+Home |
 | Find text in the page and step through matches | Ctrl+F, Enter or Shift+Enter |
+| Open or close Web Inspector | F12 or Ctrl+Shift+I |
+| Toggle Output or Terminal | Ctrl+Shift+U or Ctrl+grave |
+| Search Studio commands | Ctrl+Shift+P |
 | Reload the page | Ctrl+R |
 | Reload without using cached files | Ctrl+F5 or Ctrl+Shift+R |
 
-**Esc** closes the route or search field. A local link that requests a new tab opens in Preview. **Back** returns to the previous page. In split view, click the editor before using editor shortcuts.
+**Esc** closes the route or search field. A local link that requests a new tab opens in Preview. **Back** returns to the previous page. If a reload or history action could repeat a form submission, choose **Resend** to continue or **Cancel** to keep the page. **Esc** also cancels. In split view, click the editor before using editor shortcuts.
 
-Press **Ctrl+S** in Code to save an asset that your server reads from disk. **Ctrl+F5** reloads the running page without recompiling. Use **F5** for code or embedded assets. While Studio builds a replacement web server, you can keep using the old page and taking notes for its run. If compilation fails, your form input stays in place. Open **Output**, fix the error and press **F5** again. Use the × next to the build status to cancel the rebuild or dismiss its error. **Shift+F5** stops both the server and the pending build. A successful build starts a fresh session at the new launch URL.
+Press **F12** in Preview or choose **Web Inspector** from the address menu. **Web Tools** opens in the bottom panel. Use **Elements** to inspect the page and try CSS changes. Use **Console** to see messages and **Network** to check requests while you reload. Changes made in the inspector belong to the running page. Edit your source files to keep them.
+
+![Fieldbook running in Preview with Web Inspector network requests below and a saved Run 1 screenshot note on the right](assets/rustv-studio-web.png)
+
+Drag the divider for more room. The × on the bottom panel hides the tools and keeps the session open. Choose the **Web Tools** tab to return. **End** closes the inspector. Stopping or replacing the app closes its inspector too. **F8** captures the visible app at its current size, excluding the panel.
+
+For assets your server reads from disk, use **Ctrl+S** in Code and **Ctrl+F5** to reload without recompiling. In Split, the cursor stays in Code. To combine these steps, right-click **Reload** and choose **Reload web assets on save**. Saving changed HTML, CSS, JavaScript, JSON or XML files, including SVG, now reloads the page without cache. This can reset unsent form input. Studio skips automatic reload after a POST and during a build. Turn it off in the same menu. The option resets when you open another project.
+
+Use **F5** for code or embedded assets. While Studio builds a replacement web server, you can keep using the old page and taking notes for its run. If compilation fails, your form input stays in place. Open **Output**, fix the error and press **F5** again. Use the × next to the build status to cancel the rebuild or dismiss its error. **Shift+F5** stops both the server and the pending build. A successful build starts a fresh session at the new launch URL.
 
 Click the size in Preview or press **Ctrl+Shift+M** to try a phone, tablet or laptop layout. You can also enter a width and height from 240 to 4096 pixels, leave either blank to fit, then press **Enter**. **Rotate** swaps the dimensions. **Fit** clears both. Press **Esc** in a field to close the controls. These choices resize the page without reloading it or changing the starting width in Settings.
 
-The size button shows the space the page actually has. If it turns amber, enlarge Preview or press **F11** to give it more room. After a failed page load, **Retry** requests that route again. Capture stays unavailable until the next page is ready.
+The size button shows the space the page actually has. If it turns amber, enlarge Preview or press **F11** to give it more room. If the first page fails, check **Output** and choose **Retry**. If a later link fails, the last page stays visible while you check the address. **Retry** requests the failed route again. Capture stays unavailable until the next page is ready.
 
 The Web view restricts top-level navigation to the app’s origin. Web pages can still fetch external resources. Project programs run with your operating-system permissions. Use trusted projects. Studio does not provide an execution sandbox for your app.
 
@@ -313,7 +328,7 @@ run-1/
     screen.png
 ```
 
-The run records its command, target and a bounded snapshot of source hashes. The note includes the capture time, elapsed time, screenshot dimensions, editor location, resolution state and optional marks in pixels from the top left. Studio verifies the PNG digest when reopening or attaching the image. If capture fails, Studio leaves the note unsaved. Studio draws pins, boxes and arrows over the image when you view it. The saved PNG keeps its original pixels.
+The run records its command, target and hashes of up to 256 source files, each up to 2 MiB. In larger projects Studio prioritizes the active file and the program entry point. The note includes the capture time, elapsed time, screenshot dimensions, editor location, resolution state and optional marks in pixels from the top left. Studio verifies the PNG digest when reopening or attaching the image. If capture fails, Studio leaves the note unsaved. Studio draws pins, boxes and arrows over the image when you view it. The saved PNG keeps its original pixels.
 
 Keep the directory private if it contains personal data. A Git exclusion does not remove previously tracked files. Check screenshots, output and source before sharing. Studio stores reviews locally. An assistant runs only after you send a request.
 
@@ -453,7 +468,7 @@ Click the approval status beside **Reset** to inspect what the next request woul
 
 ### Review and restore Agent changes
 
-An Agent request authorizes direct changes. Stopping it leaves completed writes on disk. Studio compares up to 256 existing source files within 8 MiB and looks for new files. Other programs may have changed those files during the request. Use version control for a complete history.
+An Agent request authorizes direct changes. Stopping it leaves completed writes on disk. Studio compares up to 256 existing source files within 8 MiB and looks for new files. The active file and program entry point take priority. Other programs may have changed those files during the request. Use version control for a complete history.
 
 Choose **Review disk changes**. Filter by file or change type and choose **Diff**, **Before** or **After**. **Alt+Left** and **Alt+Right** move between files. **Attach diff** adds the recorded changes for one file to your next message.
 

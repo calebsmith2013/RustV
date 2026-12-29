@@ -332,7 +332,7 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     if edit { push(shared,SharedFile(file,contents)); }
     if agent {
         s.editor = refresh_project(s.editor)?;
-        shared = baseline(s.editor.project);
+        shared = baseline(s.editor.project,s.editor.file);
         match track_sources(s.editor.project,shared) {
             ok(watch) { tracker = watch; }
             err(why) { log_line("Live changes unavailable. "+why); }

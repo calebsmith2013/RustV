@@ -151,6 +151,18 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
     if !focus.is_null() && NODES.with_borrow(|nodes|nodes.values().any(|n|n.widget==focus && n.kind=="pty")) {
         return crate::terminal::key(value,state);
     }
+    if !focus.is_null() && lookup("web-inspector").is_some_and(|n|unsafe { gtk_widget_is_ancestor(focus,n.widget)!=0 }) {
+        // Let the inspector own text editing, find and console keys.
+        return KEYS.with_borrow(|table| {
+            let Some(id)=table.get(&(value,state)) else { return 0; };
+            match id.as_str() {
+                "definition"|"format" => send("web-inspect",""),
+                "run"|"stop"|"take-note"|"edit-mode"|"run-mode"|"split-mode"|"close-window"|"size-drawer" => send(id,""),
+                _ => return 0,
+            }
+            1
+        });
+    }
     // Up/down in a filtered tree moves the result, leaving the entry
     // ready for another character. Preserve native input and selection
     // bindings in entries and in the embedded app.
@@ -349,9 +361,11 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
             && lookup("preview").is_some_and(|n|unsafe { gtk_widget_is_ancestor(focus,n.widget)!=0 });
         if web {
             let command=match id.as_str() {
+                "definition" | "format" => "web-inspect",
                 "find-open" => "web-find",
                 "match-next" => "web-find-next",
                 "match-previous" => "web-find-previous",
+                "escape" if lookup("web-confirm").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 }) => "web-keep",
                 "escape" if lookup("web-search").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 }) => "web-find-close",
                 "escape" if lookup("web-path").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.widget)!=0 }) => "web-cancel",
                 "reload-file" => "reload",
@@ -360,7 +374,9 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
                 "nav-forward" => "web-forward",
                 "quick-source" => "web-jump",
                 "home" => "web-home",
-                "viewport" => "viewport",
+                // Global panel commands remain reachable while the
+                // page owns its text entry, selection and editing keys.
+                "viewport" | "show-drawer" | "size-drawer" | "terminal-toggle" | "commands" => id.as_str(),
                 _ => "",
             };
             if !command.is_empty() { send(command,""); return 1; }
@@ -773,7 +789,7 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
                 let entry = if matches!(id.as_str(),"files-query"|"canvas-query"|"run-query"|"problem-query"|"picker-search"|"palette-query"|"timeline-search"|"library-find"|"go-query") { gtk_search_entry_new() } else { gtk_entry_new() };
                 let columns=if matches!(id.as_str(),"find"|"replacement"|"prop:min"|"prop:max"|"prop:step") { 3 }
                     else if id=="model" { 5 }
-                    else if matches!(id.as_str(),"web-route"|"web-query"|"device-width"|"device-height") || id.starts_with("prop:option-key:") { 4 } else { 9 };
+                    else if matches!(id.as_str(),"stdin"|"web-route"|"web-query"|"device-width"|"device-height") || id.starts_with("prop:option-key:") { 4 } else { 9 };
                 gtk_entry_set_width_chars(entry,columns);
                 gtk_entry_set_placeholder_text(entry,title.as_ptr());
                 connect(entry,c"activate",action as *const (),&id);
@@ -873,6 +889,7 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
 pub async fn rv_remove_widget(text id) {
     if id.starts_with("doc:") && crate::editor::release_buffer(&id) { return; }
     let some(root)=lookup(&id) else { return; };
+    if root.kind=="web" { crate::web::retire(root.widget); }
     forget_nodes(vec![id]);
     unsafe { gtk_widget_destroy(root.slot); }
 }
@@ -962,6 +979,12 @@ pub async fn rv_class(text id, text style, bool active) {
 
 pub async fn rv_size(text id, i32 w, i32 h) {
     unsafe { gtk_widget_set_size_request(lookup(&id).unwrap().slot,w,h); }
+}
+
+pub async fn rv_settle_layout() {
+    // Finish pending allocations without dispatching another user event.
+    let window=widget("window");
+    unsafe { if gtk_widget_get_realized(window)!=0 { gtk_container_check_resize(window); } }
 }
 
 pub async fn rv_width(text id) -> int {
@@ -1208,6 +1231,12 @@ pub async fn rv_focus(text id) {
                     gtk_container_check_resize(main);
                     if gtk_widget_get_realized(node.widget)==0 { gtk_widget_realize(node.widget); }
                 }
+            }
+            // An interrupted line is a draft. Reopening it should let the
+            // developer continue typing at the same insertion point.
+            if id=="stdin" && node.kind=="entry" {
+                gtk_entry_grab_focus_without_selecting(node.widget);
+                return;
             }
             gtk_widget_grab_focus(node.widget);
             if matches!(node.kind.as_str(),"entry" | "search" | "date") { gtk_editable_select_region(node.widget,0,-1); }

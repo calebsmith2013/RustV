@@ -33,6 +33,10 @@ fn language(text name) -> text {
     ""
 }
 
+fn web_asset(text name) -> bool {
+    list_contains(["html","css","js","json","xml"],language(name))
+}
+
 // Restrict editable names to ordinary project files and web assets.
 // Never discover environment files or IDE history as source buffers.
 fn source_name(text name) -> bool {
@@ -205,27 +209,89 @@ fn new_project(path compiler, text template, path dest) -> result<Project> {
     project(dest)
 }
 
-fn source_versions(Project p) -> result<list<SourceVersion>> {
-    let mut out = list<SourceVersion>();
+const SNAPSHOT_FILES=256;
+
+fn launch_source(Project p) -> text {
+    if p.target=="." { package_entry(p.root,p.files) } else { p.entry }
+}
+
+// A folder of static assets can fill a bounded snapshot before its
+// first RustV file. Keep the current edit and the package entry in both
+// run history and Agent's local change tracker. Preserve Explorer order
+// for the remaining files and ignore an active tab removed on disk.
+fn snapshot_order(Project p, text active) -> list<text> {
+    let mut first=list<text>();
+    for name in [active,launch_source(p),"RustV.toml","layout.form",p.entry] {
+        if name!="" && !list_contains(first,name) && list_contains(p.files,name) { push(first,name); }
+    }
+    let mut names=first;
     for name in p.files {
+        if !list_contains(first,name) { push(names,name); }
+    }
+    names
+}
+
+fn source_versions(Project p, text active="") -> result<list<SourceVersion>> {
+    let mut out = list<SourceVersion>();
+    let files=if list_len(p.files)>SNAPSHOT_FILES { snapshot_order(p,active) } else { p.files };
+    for name in files {
         if !list_contains(["rustv","form","toml","css","html","js","json","xml"],language(name)) { continue; }
         let file = fs.checked_join(p.root,name)?;
         let stamp = fs.file_stamp(file)?;
         if stamp.size > SOURCE_LIMIT { continue; }
         push(out,SourceVersion(name,fs.sha256_stamped(file,stamp)?));
-        if list_len(out) >= 256 { break; }
+        if list_len(out) >= SNAPSHOT_FILES { break; }
     }
     ok(out)
 }
 
-// A project can explicitly select another target when it does not
-// start its UI or listener in the entry file.
+// Match imports and calls on RustV token boundaries. A comment or a
+// quoted code example must not send a server to the desktop display.
+// Keep only two previous tokens, even for a large embedded web page.
 fn detect_mode(text source) -> text {
-    if text_contains(source,"use lantern") || text_contains(source,"use std sdl") { return "Desktop"; }
-    if text_contains(source,"use sdk local_http") && text_contains(source,".listen(") { return "Web"; }
-    if text_contains(source,"use std http") && (text_contains(source,".serve") ||
-        text_contains(source,".tcp_listen(") || text_contains(source,".listen(")) { return "Web"; }
-    "Console"
+    let raw=encoding.bytes(source);
+    let size=text.byte_len(source);
+    let mut at=0;
+    let mut prior="";
+    let mut last="";
+    let mut http=false;
+    let mut server=false;
+    while at<size {
+        let c=byte_at(raw,at);
+        let first=at;
+        at+=1;
+        if c<=32 || c>127 { continue; }
+        if c==47 && byte_at(raw,at)==47 {
+            while at<size && byte_at(raw,at)!=10 { at+=1; }
+            continue;
+        }
+        if c==34 {
+            while at<size {
+                let next=byte_at(raw,at);
+                at+=1;
+                if next==34 || next==10 { break; }
+                if next==92 { at+=1; }
+            }
+            prior="";
+            last="";
+            continue;
+        }
+        if identifier_part(c) {
+            while identifier_part(byte_at(raw,at)) { at+=1; }
+        }
+        let token=source[first..at];
+        if last=="use" && token=="lantern" { return "Desktop"; }
+        if prior=="use" && last=="std" {
+            if token=="sdl" { return "Desktop"; }
+            if token=="http" || token=="http_stream" { http=true; }
+        }
+        if prior=="use" && last=="sdk" && token=="local_http" { http=true; }
+        if prior=="." && token=="(" && (last=="listen" || last=="listen_tls" ||
+            last=="tcp_listen" || last=="serve" || text.starts_with(last,"serve_")) { server=true; }
+        prior=last;
+        last=token;
+    }
+    if http && server { "Web" } else { "Console" }
 }
 
 // Only a complete stdout line can start Preview. WebKit inserts a slash
@@ -235,8 +301,9 @@ const SERVER_LINE_LIMIT=4096;
 
 fn local_page(text raw) -> option<text> {
     let value=text.trim(raw);
+    let scheme=if text.starts_with(value,"https://") { "https://" } else { "http://" };
     for host in ["127.0.0.1","localhost","[::1]"] {
-        let prefix="http://"+host+":";
+        let prefix=scheme+host+":";
         let some(after)=text.strip_prefix(value,prefix) else { continue; };
         let mut end=text.byte_len(after);
         for mark in ["/","?","#"] {
@@ -272,16 +339,29 @@ fn server_output(text pending, text chunk) -> (text,option<text>) {
     (tail,none())
 }
 
+// Use only with a validated local_page. WebKit drops a default port
+// from its current URL. Preserve the server's explicit spelling in notes
+// and keep the protocol, host and port together for route validation.
+fn preview_origin(text url) -> text {
+    let parts=text_split(url,"/");
+    parts[0]+"//"+parts[2]
+}
+
+fn explicit_port(text origin, text address) -> text {
+    let port=if text.starts_with(origin,"https://") { ":443" } else { ":80" };
+    if let some(short)=text.strip_suffix(origin,port) {
+        if address==short { return origin; }
+        if let some(path)=text.strip_prefix(address,short+"/") { return origin+"/"+path; }
+    }
+    address
+}
+
 // A web screenshot describes the current route. Avoid including query
 // strings or fragments from forms, sign-in flows and temporary links.
 fn review_page(text start, text current) -> text {
     let some(home)=local_page(start) else { return "Web preview"; };
-    let origin="http://"+text_split(home,"/")[2];
-    let mut live=current;
-    // Browser engines omit the default HTTP port in their current URL.
-    if let some(short)=text.strip_suffix(origin,":80") {
-        if let some(path)=text.strip_prefix(current,short+"/") { live=origin+"/"+path; }
-    }
+    let origin=preview_origin(home);
+    let live=explicit_port(origin,current);
     let active=if (live==origin || text.starts_with(live,origin+"/")) && is_some(local_page(live)) {
         live
     } else { home };
@@ -292,16 +372,12 @@ fn review_page(text start, text current) -> text {
 // can paste the URL from its logs or enter a path on the current server.
 fn web_route(text start, text input) -> result<text> {
     let home=option_ok_or(local_page(start),"Start a web preview first.")?;
-    let origin="http://"+text_split(home,"/")[2];
+    let origin=preview_origin(home);
     let route=text.trim(input);
     if route=="" || text.starts_with(route,"//") {
         return err("Enter a path in this app, such as /orders.");
     }
-    let mut value=route;
-    if text.starts_with(route,"/") { value=origin+route; }
-    if let some(short)=text.strip_suffix(origin,":80") {
-        if let some(path)=text.strip_prefix(value,short+"/") { value=origin+"/"+path; }
-    }
+    let value=if text.starts_with(route,"/") { origin+route } else { explicit_port(origin,route) };
     if text.byte_len(value)>SERVER_LINE_LIMIT { return err("Use a shorter route."); }
     let some(url)=local_page(value) else { return err("Use a path such as /orders or a URL in this app."); };
     if url!=origin && !text.starts_with(url,origin+"/") { return err("Stay on the server that Studio launched."); }
@@ -310,7 +386,7 @@ fn web_route(text start, text input) -> result<text> {
 
 fn current_route(text start, text current) -> text {
     let ok(url)=web_route(start,current) else { return "/"; };
-    let authority="http://"+text_split(url,"/")[2];
+    let authority=preview_origin(url);
     if authority==url { return "/"; }
     url[text.byte_len(authority)..]
 }

@@ -41,9 +41,50 @@ fn test_web_sources() -> result<unit> {
     for file in files { fs.replace_text(fs.join(root,file),"")?; }
     let p=project(root)?;
     test.equal(p.files,files);
+    test.equal([for name in files { web_asset(name) }],[true,true,true,true,false,true,true,true,true]);
+    for file in ["RustV.toml","layout.form","notes.md","table.csv","data.lock"] {
+        test.expect(!web_asset(file),"Unexpected reload for "+file);
+    }
     test.equal([for version in source_versions(p)? { version.name }],files);
     test.equal([for name in files { language(name) }],["json","xml","json","html","rustv","js","css","xml","js"]);
     ok(())
+}
+
+fn test_large_web_snapshots() -> result<unit> {
+    let tmp=fs.temporary()?;
+    let root=tmp.path;
+    fs.create_dirs(fs.join(root,"assets"))?;
+    for i in 0..SNAPSHOT_FILES { fs.replace_text(fs.join(root,f"assets/{i}.css"),"")?; }
+    fs.replace_text(fs.join(root,"RustV.toml"),"[package]\nentry = \"server.rv\"\n")?;
+    fs.replace_text(fs.join(root,"server.rv"),"fn main() {}")?;
+    fs.replace_text(fs.join(root,"theme.css"),"body {}")?;
+    let p=project(fs.join(root,"theme.css"))?;
+    test.equal(launch_source(p),"server.rv");
+    let files=[for item in source_versions(p,"theme.css")? { item.name }];
+    test.equal(list_len(files),SNAPSHOT_FILES);
+    test.equal(files[0..3],["theme.css","server.rv","RustV.toml"]);
+    let before=baseline(p,"theme.css");
+    test.equal([for item in before { item.name }],files);
+    fs.replace_text(fs.join(root,"theme.css"),"body { color: teal; }")?;
+    fs.replace_text(fs.join(root,"server.rv"),"fn main() { print(1); }")?;
+    let changed=disk_changes(p,before,p.files);
+    test.equal([for item in changed { item.name }],["theme.css","server.rv"]);
+    let order=snapshot_order(p,"removed.css");
+    test.equal(list_len(order),list_len(p.files));
+    test.expect(!list_contains(order,"removed.css"),"missing tab");
+    ok(())
+}
+
+fn test_auto_target_uses_rustv_tokens() {
+    let sample="// An example could use lantern as art;\nuse\tstd  http as h;\nh . listen (\"127.0.0.1:0\",0)?;";
+    test.equal(detect_mode(sample),"Web");
+    test.equal(detect_mode("use std http;\nprint(\"\\\"use std sdl;\\\" 🗺\"); http.serve_streams_tls();"),"Web");
+    test.equal(detect_mode("use std http_stream as wire;\nnet.tcp_listen(addr)?;"),"Web");
+    test.equal(detect_mode("use // graphics\n std\tsdl;"),"Desktop");
+    test.equal(detect_mode("use lantern_tools; // use std sdl"),"Console");
+    test.equal(detect_mode("use std http; // http.listen(addr)\nprint(\"http.serve()\")"),"Console");
+    test.equal(detect_mode("use std http; app.server();"),"Console");
+    test.equal(detect_mode("print(\"use lantern;\"); // 雪"),"Console");
 }
 
 fn test_runner_modes() -> result<unit> {
@@ -160,6 +201,11 @@ fn test_studio_symbols() -> result<unit> {
 fn test_web_launch_output() {
     test.equal(detect_mode("use sdk local_http;\nlocal_http.listen(0)"),"Web");
     test.equal(detect_mode("use std http as service;\nservice.listen(\"127.0.0.1:0\",0)"),"Web");
+    test.equal(detect_mode("use std http;\nhttp.listen_tls(identity)"),"Web");
+    test.equal(local_page("https://127.0.0.1:9443?tab=two"),some("https://127.0.0.1:9443/?tab=two"));
+    test.equal(review_page("https://localhost:443/","https://localhost/form?item=7#total"),
+        "https://localhost:443/form");
+    test.equal(review_page("https://localhost:443/","http://localhost:443/form"),"https://localhost:443/");
     test.equal(local_page("http://localhost:8080?x=1#nav"),some("http://localhost:8080/?x=1#nav"));
     test.equal(local_page("http://[::1]:83#top"),some("http://[::1]:83/#top"));
     test.equal(review_page("http://127.0.0.1:80?launch","http://127.0.0.1/post?item=7#total"),
@@ -194,7 +240,12 @@ fn test_preview_routes() -> result<unit> {
     test.equal(current_route(start,"http://localhost:3030"),"/");
     test.equal(current_route("http://localhost:80/","http://localhost/home"),"/home");
     test.equal(web_route("http://[::1]:1001/start","/detail")?,"http://[::1]:1001/detail");
-    for raw in ["","//other/","http://localhost:30301/page","http://localhost:3030@elsewhere/",
+    let secure="https://[::1]:443/start";
+    test.equal(web_route(secure,"/entry")?,"https://[::1]:443/entry");
+    test.equal(current_route(secure,"https://[::1]/entry?q=1"),"/entry?q=1");
+    test.equal(current_route("https://localhost:80/","https://localhost/page"),"/");
+    test.expect(is_err(web_route(secure,"http://[::1]:443/entry")),"Protocol change in HTTPS preview");
+    for raw in ["","//other/","https://localhost:3030/items","http://localhost:30301/page","http://localhost:3030@elsewhere/",
                 "http://127.0.0.1:3030/","file:///index.html","/bad path","/first\n/second","/a\\b"] {
         test.expect(is_err(web_route(start,raw)),"reject "+raw);
     }

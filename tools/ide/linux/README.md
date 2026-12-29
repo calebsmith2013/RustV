@@ -36,8 +36,13 @@ main thread and keeps each child in a separate process group.
 
 [display.rv](display.rv) gets the mapped window from a private X server
 and forwards scaled keyboard and pointer input. It loads XTEST only for
-a desktop preview. [web.rv](web.rv) handles a per-run WebKitGTK view,
+a desktop preview. Form Studio waits for visible controls before accepting
+the first frame. Other desktop apps may present a solid color. [web.rv](web.rv) handles a per-run WebKitGTK view,
 navigation and retry, page search through WebKitFindController, gutters on both axes and the snapshot callback.
+On request, attach the Web Inspector (`WebKitWebInspector`)
+frontend to a separate Studio container. A narrow page can be too small for
+WebKit's default attachment. Handle both attach and open-window. Close the
+inspector before removing its parent or the inspected view.
 Capture checks the load counter, viewport and page address on either side of the
 asynchronous operation so a new page cannot inherit the old route. [surface.rv](surface.rv) shares Cairo drawing,
 PNG conversion and screenshot coordinates between views.

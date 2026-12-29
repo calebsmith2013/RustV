@@ -157,11 +157,11 @@ fn context_prompt(text prompt, list<Reference> refs, text thread) -> result<text
 
 // These bounded snapshots power a summary of on-disk changes. They do
 // not imply that the agent was the only process working in the folder.
-fn baseline(Project p) -> list<SharedFile> {
+fn baseline(Project p, text active="") -> list<SharedFile> {
     let mut files = list<SharedFile>();
     let mut size = 0;
-    for name in p.files {
-        if list_len(files)>=256 { break; }
+    for name in snapshot_order(p,active) {
+        if list_len(files)>=SNAPSHOT_FILES { break; }
         let ok(file) = read_document(p.root,name) else { continue; };
         let body = editor_text(file);
         if size+text.byte_len(body)>8388608 { break; }

@@ -10,10 +10,10 @@ use std time;
 
 struct Runner(text phase, text mode, text target, option<fs.TempDir> staging,
     int process_id, int display, bytes secret, text pending, list<SourceVersion> versions,
-    int run, int started, int next_frame, text view, text address, bool ready,
+    int run, int started, int next_frame, text view, text address, bool ready, bool input_open,
     list<text> arguments, bool automatic, int since, int next_status, LaunchTrace trace);
 
-fn idle() -> Runner { Runner("","","",none(),0,0,b"","",[],0,0,0,"","",false,[],false,0,0,no_trace()) }
+fn idle() -> Runner { Runner("","","",none(),0,0,b"","",[],0,0,0,"","",false,false,[],false,0,0,no_trace()) }
 
 fn finish_options(mut RunOptions options) -> RunOptions {
     let count=list_len(options.arguments);
@@ -99,18 +99,23 @@ fn activity_state(Studio s) {
     show("live-time",running);
 }
 
-fn release_runner(Runner r) {
+fn release_runner(mut Workspace w, Runner r) -> Workspace {
     if r.phase=="trial" { remove_widget("trial-fields"); }
     if r.process_id!=0 { stop_job(r.process_id); }
     if r.display!=0 { disconnect_display(); stop_job(r.display); }
-    if text.starts_with(r.view,"web:") { remove_widget(r.view); }
+    if text.starts_with(r.view,"web:") {
+        w=close_web_tools(w,r.view);
+        remove_widget(r.view);
+    }
     hide_rebuild();
     hide_browser();
     show("reference",false);
     enable("stdin-bar",false);
     show("stdin-bar",false);
+    set_value("stdin","");
     enable("capture",false);
     enable("take-note",false);
+    w
 }
 
 fn end_preview(mut Studio s, text message, bool failed=false) -> Studio {
@@ -119,7 +124,7 @@ fn end_preview(mut Studio s, text message, bool failed=false) -> Studio {
         log_line(message);
         return promote_rebuild(s);
     }
-    release_runner(r);
+    s.editor=release_runner(s.editor,r);
     s.trial=none();
     s.runner = idle();
     let now=time.monotonic_ms();
@@ -133,7 +138,7 @@ fn end_preview(mut Studio s, text message, bool failed=false) -> Studio {
         // Keep the completed program available for review. The console
         // contents remain untouched until the next launch.
         s.runner = Runner("finished",r.mode,r.target,none(),0,0,b"","",[],
-            r.run,r.started,0,"console","",true,[],false,0,0,no_trace());
+            r.run,r.started,0,"console","",true,false,[],false,0,0,no_trace());
         set_value("live-title",message+"   ·   "+clock_face(elapsed));
     } else { launch_end(s.editor.project,report); }
     if failed { s.editor=preview_failure(s.editor,message); }
@@ -173,7 +178,7 @@ fn stop_selected(Studio s, text task) -> Studio {
 fn run_mode(Project p, bool designer, text selection) -> text {
     if designer { return "Design"; }
     if selection!="" && selection!="Auto" { return selection; }
-    let name = if p.target=="." { package_entry(p.root,p.files) } else { p.entry };
+    let name = launch_source(p);
     if let ok(doc) = read_document(p.root,name) { return detect_mode(doc.original); }
     "Console"
 }
@@ -186,21 +191,20 @@ fn prepare(Studio s, bool designer) -> result<Runner> {
     let target = if designer { "designer" } else { p.target };
     let tmp = fs.temporary()?;
     let exe = path_text(fs.join(tmp.path,"program"))?;
-    let versions = source_versions(p)?;
+    let versions = source_versions(p,s.editor.file)?;
     let id = start_job(s.driver,["build",target,"-o",exe],p.root,[],"none","")?;
-    ok(Runner("building",mode,target,some(tmp),id,0,b"","",versions,0,0,0,"","",false,
+    ok(Runner("building",mode,target,some(tmp),id,0,b"","",versions,0,0,0,"","",false,false,
         words,selected=="Auto" || selected=="",time.monotonic_ms(),0,no_trace()))
 }
 
 fn watch_address(Runner r) -> bool { r.mode=="Web" || r.mode=="Console" && r.automatic }
 
 fn install_build(mut Studio s, Runner r) -> Studio {
-    release_runner(s.runner);
+    s.editor=release_runner(s.editor,s.runner);
     s.trial=none();
     s.options.last=none();
     s.runner=r;
     set_value("console","");
-    set_value("stdin","");
     set_value("live-time","0:00");
     preview_badge(if r.mode=="Design" { "DESIGN" } else { "BUILD" });
     set_value("live-title",s.editor.project.title+"   /   "+r.mode);
@@ -353,6 +357,8 @@ fn launch_program(mut Runner r, Project p, list<(text,text)> settings) -> result
         r.view = "console";
         r.ready = r.mode=="Console";
         set_value("screens","shell");
+        r.input_open=true;
+        show("web-input-close",false);
         enable("stdin-bar",true);
         show("stdin-bar",true);
         if r.mode=="Web" {
@@ -433,6 +439,10 @@ fn url_output(mut Studio s, text chunk) -> Studio {
     web_margins("web-frame",0,0);
     widget("web-frame",s.runner.view,"web",address,"",true);
     set_value("screens","web-stage");
+    // The server still owns the same input pipe. Preserve a line the
+    // developer started typing while waiting for the launch address.
+    show("web-input-close",true);
+    show("stdin-bar",s.runner.input_open && value("stdin")!="");
     show("web-await",false);
     show("web-waiting",false);
     show("browser-bar",true);
@@ -496,6 +506,17 @@ fn tick_runner(mut Studio s, int now) -> Studio {
     if is_some(s.rebuilding) { s=rebuild_events(s); }
     s = display_events(s);
     s = program_events(s);
+    if s.browser.tools_at!=0 && s.editor.drawer!="web-tools" {
+        // A hidden inspector cannot paint until its tab returns.
+        s.browser.tools_at=if visible("web-tools-tab") { now } else { 0 };
+    }
+    if s.browser.tools_at!=0 && now-s.browser.tools_at>=15000 {
+        s.browser.tools_at=0;
+        if visible("web-tools-wait") {
+            s.editor=close_web_tools(s.editor,s.runner.view);
+            status("Web Inspector did not start. Press F12 in Preview to try again.",true);
+        }
+    }
     if (s.command!=0 || running(s.runner)) && now>=s.runner.next_status {
         s.runner.next_status=now+400;
         let r=s.runner;
@@ -522,7 +543,7 @@ fn tick_runner(mut Studio s, int now) -> Studio {
     if s.runner.display!=0 && s.runner.phase=="running" && now>=s.runner.next_frame
         && shows_preview(s.editor) {
         s.runner.next_frame = now+30;
-        match display_frame("live") {
+        match display_frame("live",s.runner.mode=="Design") {
             err(why) { return end_preview(s,why,true); }
             ok(visible) {
                 if visible && !s.runner.ready {
@@ -552,19 +573,31 @@ fn run_action(mut Studio s, text action, text data) -> result<Studio> {
         s.editor=open_drawer(s.editor,"logs");
         return ok(s);
     }
-    if action=="web-blocked" { status("Preview links stay within the launched app.",true); }
+    if action=="web-blocked" && data==s.runner.view { status("Preview links stay within the launched app.",true); }
     if text.starts_with(action,"web-") || text.starts_with(action,"device-") || action=="reload" || action=="viewport" {
         return browser_action(s,action,data);
     }
-    if s.runner.phase=="running" && s.runner.view=="console" {
-        if action=="stdin" || action=="send-line" {
-            let line = value("stdin")+"\n";
-            job_write(s.runner.process_id,line,false)?;
-            append_output("console","› "+line);
-            set_value("stdin","");
-            focus("stdin");
+    if s.runner.phase!="running" || !s.runner.input_open || !visible("stdin-bar") { return ok(s); }
+    let web=text.starts_with(s.runner.view,"web:");
+    if action=="stdin" || action=="send-line" {
+        let input=value("stdin");
+        if web && (text_contains(input,"\n") || text_contains(input,"\r")) {
+            return err("Send one line at a time to the web server.");
         }
-        if action=="eof" { job_write(s.runner.process_id,"",true)?; enable("stdin-bar",false); }
+        job_write(s.runner.process_id,input+"\n",false)?;
+        if web {
+            status("Sent a line to Run #"+int_text(s.runner.run)+"   ·   Ctrl+Shift+U opens Output");
+        } else { append_output("console","› "+input+"\n"); }
+        set_value("stdin","");
+        focus("stdin");
+    }
+    if action=="eof" {
+        job_write(s.runner.process_id,"",true)?;
+        s.runner.input_open=false;
+        set_value("stdin","");
+        enable("stdin-bar",false);
+        if web { hide_server_input(s.runner.view); }
+        status("Standard input closed for this run.");
     }
     ok(s)
 }
