@@ -320,9 +320,8 @@ fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url
     let groups = rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
     let odb = repo.odb();
     let rows = repo.transfer_refs()?;
-    let tips = if transfer { some(rustv::rv__pack_tips(rows.clone())?) } else { none() };
     let (epoch, local) = reflog_clock();
-    let refs = rustv::rv__clone_refs(head, rows, url, initial, settings.clone(),
+    let refs = rustv::rv__clone_refs(head, rows.clone(), url, initial, settings.clone(),
         epoch, local, |id, branch| {
             Oid::from_bytes(&id).ok().and_then(|key| odb.read_header(key).ok())
                 .is_some_and(|(_, kind)| !branch || kind == ffi::GIT_OBJECT_COMMIT)
@@ -333,7 +332,8 @@ fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url
     let entries = checkout_files(&odb, tree)?;
     let plan = rustv::rv__clone_checkout(entries, settings, clone_attributes()?,
         |oid, room| checkout_body(&odb, oid, room))?;
-    let source = if let some(ids) = tips {
+    let source = if transfer {
+        let ids = rustv::rv__clone_tips(rows, refs.clone())?;
         CloneSource::Pack(transfer_pack(&odb, none(), ids)?)
     } else {
         CloneSource::Links(objects, user, groups)

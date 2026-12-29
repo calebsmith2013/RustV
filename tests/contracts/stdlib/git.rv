@@ -8041,7 +8041,9 @@ fn test_git_clone_references() -> result<unit> {
             test.equal(map_len(refs.files),9);
         }
         test.expect(is_none(_clone_refs(head,rows,"/src",name,cfg,0,0,|_,_| false)),"unreadable id");
-        test.expect(is_none(_clone_refs(line,rows,"/src",name,cfg,0,0,|_,_| true)),"detached checkout");
+        let some(guessed) = _clone_refs(line,rows,"/src",name,cfg,0,0,|_,_| true)
+            else { return err("detached checkout"); };
+        test.equal(guessed.branch,name);
         test.expect(is_none(_clone_refs(head,rows[1..],"/src",name,cfg,0,0,|_,_| true)),"absent head");
         test.expect(_clone_hex(oid,40) && !_clone_hex("2A",2) && !_clone_hex("xx",2),"object spelling");
         let pack = "pack-"+oid+".pack";
@@ -9120,6 +9122,52 @@ fn test_git_tree_file() -> result<unit> {
         let index = _install_index(plan,|_,_,_| ok(stat),|_| id)?;
         let some(updated) = _status_index(some(index),|_| id) else { return err("result files"); };
         test.equal([for item in updated { item.path }],[folder,b"z"]);
+        ok(())
+    })
+}
+
+fn test_git_detached_clone() -> result<unit> {
+    trials(|n| {
+        let id = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let other = hex"2bbed0012345678901234567890123456789abcd";
+        let value = encoding.hex(id);
+        let head = encoding.bytes(value+"\n");
+        let sym = encoding.bytes("ref: refs/heads/z\n");
+        let name = "branch"+int_text(n);
+        let first = (b"refs/heads/alpha",_LiveRef::Direct(id));
+        let last = (b"refs/heads/z",_LiveRef::Direct(id));
+        let actual = (encoding.bytes("refs/heads/"+name),_LiveRef::Direct(other));
+        let tag = (b"refs/tags/point",_LiveRef::Direct(id));
+        let rows = [last,tag,actual,first];
+        test.equal(_clone_target(sym,rows,"alpha"),some(("z",none::<bytes>())));
+        test.equal(_clone_target(head,rows,"z"),some(("z",none::<bytes>())));
+        test.equal(_clone_target(head,rows,name),some(("alpha",none::<bytes>())));
+        test.equal(_clone_target(head,[tag,actual],name),some(("",some(id))));
+        for bad in [b"HEAD",b"ref: refs/tags/v1\n",b"ref: refs/heads/-x\n",
+                    b"0000000000000000000000000000000000000000\n",b"00\n"] {
+            test.expect(is_none(_clone_target(bad,rows,name)),"invalid HEAD");
+        }
+        let cfg = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
+        let some(refs) = _clone_refs(head,[actual],"/repo",name,cfg,123,123,|_,_| true)
+            else { return err("detached refs"); };
+        test.equal(refs.branch,"");
+        test.equal(refs.tip,id);
+        test.equal(map_get(refs.files,"HEAD"),some(head));
+        test.equal(map_get(refs.files,"refs/remotes/origin/HEAD"),none::<bytes>());
+        test.equal(map_get(refs.files,"refs/heads/"+name),none::<bytes>());
+        test.equal(map_get(refs.files,"logs/HEAD"),
+            some(_clone_log(id,b"unknown <unknown>","123 +0000","checkout: moving from "+name+" to "+value)));
+        test.equal(_clone_tips([actual],refs),some([other,id]));
+        test.equal(_clone_tips([tag],refs),some([id]));
+        test.expect(is_none(_clone_tips([],refs)),"no transport refs");
+        test.expect(is_none(_clone_refs(head,[actual],"/repo",name,cfg,0,0,|key,_| key!=id)),"missing checkout object");
+        test.equal(bytes.find(_clone_config("/repo",""),b"[branch "),none::<int>());
+        let mut names = list<text>();
+        _clone_layout("/repo","",|key,_| {
+            push(names,key);
+            ok(())
+        })?;
+        test.expect(!list_contains(names,"HEAD") && list_contains(names,"FETCH_HEAD"),"direct HEAD comes from refs");
         ok(())
     })
 }

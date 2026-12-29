@@ -123,6 +123,34 @@ def exercise(app, work):
     git(copied, "fsck", "--no-dangling")
     assert hidden not in git(copied, "cat-file", "--batch-all-objects", "--batch-check=%(objectname)").splitlines()
 
+    if sys.platform.startswith("linux"):
+        # A direct HEAD can identify a branch by tip or require an
+        # additional object outside the reach of every branch and tag.
+        detached = work / "unnamed head"
+        git(work, "init", "-q", "-b", "main", str(detached))
+        first_id = commit(detached, "first")
+        git(detached, "branch", "alternate")
+        git(detached, "checkout", "-q", "--detach")
+        defaults.write_text("[init]\n defaultBranch = main\n")
+        try:
+            same = work / "same tip"
+            subprocess.check_call([app, "clone", detached, same], cwd=work, env=env, timeout=30)
+            assert git(same, "symbolic-ref", "HEAD") == "refs/heads/main"
+            new_id = commit(detached, "unattached")
+            for i, source in enumerate((str(detached), detached.as_uri())):
+                dest = work / f"direct head {i}"
+                subprocess.check_call([app, "clone", source, dest], cwd=work, env=env, timeout=30)
+                assert (dest / ".git/HEAD").read_text() == new_id + "\n"
+                assert git(dest, "rev-parse", "origin/main") == first_id
+                assert not git(dest, "for-each-ref", "refs/heads")
+                assert not (dest / ".git/refs/remotes/origin/HEAD").exists()
+                assert "[branch " not in (dest / ".git/config").read_text()
+                assert (dest / "unattached").read_text() == "unattached"
+                assert not git(dest, "status", "--porcelain")
+                git(dest, "fsck", "--no-dangling")
+        finally:
+            defaults.unlink()
+
     # Probe config before opening the repository. The installed engine
     # may only support SHA-1. Resolve file includes without opening a repo.
     alternate = work / "repo format"

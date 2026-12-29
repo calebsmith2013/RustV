@@ -88,10 +88,12 @@ fn _clone_config(text url, text branch) -> bytes {
     let value = text_join(text_split(escaped,"\""),"\\\"");
     let quote = utf8.contains_any(url,[35,59]) || utf8.ends_with(url," ");
     let address = if quote { "\""+value+"\"" } else { value };
+    let tracking = if branch=="" { "" } else {
+        "[branch \""+branch+"\"]\n\tremote = origin\n\tmerge = refs/heads/"+branch+"\n"
+    };
     encoding.bytes(text_join(["[core]\n\tbare = false\n\trepositoryformatversion = 0\n",
         "\tfilemode = true\n\tlogallrefupdates = true\n[remote \"origin\"]\n\turl = ",address,
-        "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n[branch \"",branch,
-        "\"]\n\tremote = origin\n\tmerge = refs/heads/",branch,"\n"],""))
+        "\n\tfetch = +refs/heads/*:refs/remotes/origin/*\n",tracking],""))
 }
 
 enum _CloneEntry { Directory, File(bytes,bool) }
@@ -110,7 +112,10 @@ fn _clone_layout(text url, text branch, mut fn(text,_CloneEntry) -> result<unit>
     create("hooks/README.sample",_CloneEntry::File(encoding.bytes(hook),true))?;
     create("info/exclude",_CloneEntry::File(encoding.bytes(exclude),false))?;
     create("config",_CloneEntry::File(_clone_config(url,branch),false))?;
-    create("HEAD",_CloneEntry::File(encoding.bytes("ref: refs/heads/"+branch+"\n"),false))?;
+    // For detached clones the reference plan supplies the direct HEAD.
+    if branch!="" {
+        create("HEAD",_CloneEntry::File(encoding.bytes("ref: refs/heads/"+branch+"\n"),false))?;
+    }
     create("FETCH_HEAD",_CloneEntry::File(b"",false))
 }
 
@@ -125,13 +130,50 @@ fn _clone_log(bytes id, bytes author, text stamp, text message) -> bytes {
     buf.join([encoding.bytes(start),author,encoding.bytes(" "+stamp+"\t"+message+"\n")],b"")
 }
 
+// A symbolic HEAD wins even if several branches share a tip. For an
+// advertised direct ID, prefer the destination's initial branch among
+// matching heads, then the first matching name in byte order. An empty
+// name and a commit ID mean that the checkout must remain detached.
+fn _clone_target(bytes head, list<(bytes,_LiveRef)> refs, text initial) -> option<(text,option<bytes>)> {
+    let ok(raw) = encoding.text(head) else { return none(); };
+    let value = utf8.strip_suffix(raw,"\n")?;
+    if let some(name) = utf8.strip_prefix(value,"ref: refs/heads/") {
+        if !_clone_branch(name) { return none(); }
+        return some((name,none::<bytes>()));
+    }
+    let ok(id) = _ref_oid(value) else { return none(); };
+    if is_none(buf.find_not(id,0,0)) { return none(); }
+    let mut match_name = "";
+    for (key,live) in refs {
+        let some(part) = buf.strip_prefix(key,b"refs/heads/") else { continue; };
+        let _LiveRef::Direct(target) = live else { return none(); };
+        if target!=id { continue; }
+        let ok(name) = encoding.text(part) else { return none(); };
+        if !_clone_branch(name) { return none(); }
+        if name==initial { return some((name,none::<bytes>())); }
+        if match_name=="" || name<match_name { match_name=name; }
+    }
+    if match_name!="" { return some((match_name,none::<bytes>())); }
+    some(("",some(id)))
+}
+
+// File transports must also request the detached commit, which may be
+// unreachable from the branch and tag refs. Leave a transport with no
+// other advertised refs to its empty-remote policy.
+fn _clone_tips(list<(bytes,_LiveRef)> rows, _CloneRefs refs) -> option<list<bytes>> {
+    let mut tips = _pack_tips(rows)?;
+    if refs.branch=="" {
+        if list_len(tips)==0 { return none(); }
+        if !list_contains(tips,refs.tip) { push(tips,refs.tip); }
+    }
+    some(tips)
+}
+
 // Fetch the branch and tag namespaces only. Keep annotated tags intact,
-// set just one local branch and never copy private refs from the source.
+// set at most one local branch and never copy private refs from the source.
 fn _clone_refs(bytes head, list<(bytes,_LiveRef)> refs, text url, text initial,
                _GitSettings settings, int epoch, int local, fn(bytes,bool) -> bool present) -> option<_CloneRefs> {
-    let ok(raw) = encoding.text(head) else { return none(); };
-    let name = utf8.strip_prefix(utf8.strip_suffix(raw,"\n")?,"ref: refs/heads/")?;
-    if !_clone_branch(name) { return none(); }
+    let (name,detached) = _clone_target(head,refs,initial)?;
     let mut files = map<text,bytes>();
     let mut selected = none::<bytes>();
     let author = option_unwrap_or(_update_ident(settings),b"unknown <unknown>");
@@ -161,6 +203,14 @@ fn _clone_refs(bytes head, list<(bytes,_LiveRef)> refs, text url, text initial,
         put(files,"logs/"+full,log);
         let note = "checkout: moving from "+initial+" to "+name;
         put(files,"logs/HEAD",if initial==name { log } else { _clone_log(id,author,stamp,note) });
+    }
+    if let some(id) = detached {
+        if !present(id,true) { return none(); }
+        let target = encoding.hex(id);
+        let note = "checkout: moving from "+initial+" to "+target;
+        put(files,"HEAD",encoding.bytes(target+"\n"));
+        put(files,"logs/HEAD",_clone_log(id,author,stamp,note));
+        return some(_CloneRefs("",id,files));
     }
     put(files,tracking+"HEAD",encoding.bytes("ref: "+tracking+name+"\n"));
     some(_CloneRefs(name,selected?,files))
