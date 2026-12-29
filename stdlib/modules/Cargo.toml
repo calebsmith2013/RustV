@@ -19,7 +19,7 @@ required-features = ["host-runtime"]
 
 [lints.rust]
 # The standalone profiles set these flags directly on their rustc invocations.
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)', 'cfg(rustv_service_sdk)', 'cfg(rustv_system_git)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)', 'cfg(rustv_service_sdk)', 'cfg(rustv_system_git)', 'cfg(rustv_http_component)'] }
 
 [features]
 default = ["full", "serde-records"]
@@ -53,7 +53,8 @@ rustls = { version = "=0.23.49", default-features = false, features = ["std", "p
 serde = { version = "1", optional = true, features = ["derive"] }
 # Only native Rust hosts exchange serde_json::Value. The SDK codec is RustV.
 serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
-# Preserve native system trust for HTTP clients, including private roots.
-rustls-platform-verifier = { version = "=0.7.1", optional = true }
-
 libgit2-sys = { version = "=0.18.8", default-features = false, features = ["vendored", "https", "ssh"], optional = true }
+
+# Unix file stores use RustV path selection and Rustls verification.
+[target.'cfg(not(all(unix, not(any(target_vendor = "apple", target_os = "android", target_arch = "wasm32")))))'.dependencies]
+rustls-platform-verifier = { version = "=0.7.1", optional = true }

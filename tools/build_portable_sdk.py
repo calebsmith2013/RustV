@@ -327,7 +327,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
             "url_idna", "url_host", "url_path", "url_value", "url_transport", "url_scope")
     translate("url_scope", [core_source(name) for name in urls], "emit-sync", "--use-runtime",
               "crate::unicode::shared::rustv")
-    translate("tls_io", [core_source("tls_io"), core_source("web_roots")], "emit-sync", "--inline")
+    translate("tls_io", [core_source("tls_io"), core_source("web_roots"), core_source("trust_paths")], "emit-sync", "--inline")
     for binding in ("session", "unix", "windows"):
         translate(f"terminal_{binding}", [ROOT / f"native/terminal/{binding}.rv"], "project", "lower")
     translate("task_signal", [ROOT / "stdlib/modules/task/task_signal.rv"], "project", "lower")

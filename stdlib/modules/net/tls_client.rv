@@ -22,6 +22,7 @@ use policy::{rv__Event as Event, rv__Request as Request, rv__Step as Step};
 
 // Borrow the exact DER fields for the pinned TLS anchors. The RustV
 // loader validates the complete table before constructing a store.
+#[cfg(not(rustv_http_component))]
 pub(crate) fn web_roots() -> result<rustls::RootCertStore, text> {
     use rustls::pki_types::{Der, TrustAnchor};
     static TABLE: std::sync::OnceLock<Arc<[u8]>> = std::sync::OnceLock::new();
@@ -39,6 +40,35 @@ pub(crate) fn web_roots() -> result<rustls::RootCertStore, text> {
             name_constraints: if constraints == end { None }
                 else { Some(Der::from_slice(&table[constraints..end])) },
         });
+    }
+    ok(store)
+}
+
+// Read only the paths selected by RustV. Rustls decodes PEM and validates
+// the anchors, peer chain, server name and handshake signatures.
+#[cfg(all(unix,not(any(target_vendor = "apple",target_os = "android",target_arch = "wasm32"))))]
+#[cfg(any(feature = "full",rustv_http_component))]
+pub(crate) fn system_roots() -> result<rustls::RootCertStore, text> {
+    use rustls::pki_types::{pem::PemObject, CertificateDer};
+    use std::{env, fs, os::unix::fs::MetadataExt, path::PathBuf};
+    use policy::RvList;
+    let bundle = env::var_os("SSL_CERT_FILE").map(PathBuf::from);
+    let paths = env::var_os("SSL_CERT_DIR")
+        .map(|raw| env::split_paths(&raw).collect()).unwrap_or_default();
+    let (file, dirs) = policy::rv__trust_sources(env::consts::OS.into(),
+        bundle, RvList::new(paths), |path| path.exists());
+    let records = policy::rv__trust_records(file, dirs,
+        |dir| RvList::new(fs::read_dir(dir).into_iter().flatten()
+            .filter_map(|entry| entry.ok().map(|item| item.path())).collect()),
+        |path| fs::metadata(path).ok().filter(|meta| meta.is_file())
+            .map(|meta| (meta.dev(), meta.ino())),
+        |path| RvList::new(CertificateDer::pem_file_iter(path).into_iter().flatten()
+            .filter_map(|cert| cert.ok().map(|der| Arc::from(der.as_ref()))).collect()));
+    let mut store = rustls::RootCertStore::empty();
+    store.add_parsable_certificates(records.as_slice().iter()
+        .map(|der| CertificateDer::from(der.as_ref())));
+    if store.is_empty() {
+        return err("No CA certificates were loaded from the system".into());
     }
     ok(store)
 }
@@ -89,6 +119,7 @@ pub(crate) struct Stream<T> {
 
 // Switch a framed handshake to ordinary record I/O only after rustls
 // verifies the peer and the last handshake bytes have been sent.
+#[cfg(not(rustv_http_component))]
 pub(crate) fn authenticated<T>(ClientConnection session, T transport) -> result<Stream<T>, text> {
     if session.is_handshaking() || session.wants_write() || is_none(session.peer_certificates()) {
         return err("TLS session was not authenticated".into());
@@ -115,6 +146,7 @@ pub(crate) async fn connect<T: AsyncRead + AsyncWrite + Unpin>(
 
 // Drive a server handshake before exposing either half to a consumer.
 // New sessions and verified client connections use the same I/O policy.
+#[cfg(not(rustv_http_component))]
 pub(crate) async fn accept<T: AsyncRead + AsyncWrite + Unpin>(
     Arc<rustls::ServerConfig> config,
     T transport,

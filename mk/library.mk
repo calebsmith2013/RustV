@@ -465,7 +465,7 @@ NATIVE_ADAPTERS += build/compression_host.rs build/gzip_memory.rs
 $(NATIVE_ADAPTERS): build/rustv-native $(GENERATOR_RULES)
 	$(call emit_source,build/rustv-native $(filter %.rv,$^),,,stdout)
 
-TLS_IO_SOURCES := core/net/tls_io.rv core/net/web_roots.rv
+TLS_IO_SOURCES := core/net/tls_io.rv core/net/web_roots.rv core/net/trust_paths.rv
 build/tls_io.rs: $(TLS_IO_SOURCES) core/net/web_roots.bin build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync --inline $(TLS_IO_SOURCES))
 

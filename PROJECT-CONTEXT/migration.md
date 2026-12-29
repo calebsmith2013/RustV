@@ -379,7 +379,15 @@ When moving an exported runtime call, update the shared media inventory in
   16-bit record count. Each record has three 16-bit lengths followed by the
   subject, subject public key info and optional constraints in that order.
   The original CDLA notice ships in SDKs and application bundles. A custom
-  CA still replaces the whole table. HTTPS keeps its platform verifier.
+  CA still replaces the whole table.
+- For HTTPS on Unix file stores, `core/net/trust_paths.rv` selects the bundle
+  and directories, tracks file identities and deduplicates the DER records.
+  `stdlib/modules/net/tls_client.rv` supplies native paths and Rustls PEM
+  decoding. Never mix local overrides with default or embedded roots.
+  Apple, Windows and Android still use the platform verifier. Check
+  `python3 tools/contracts.py stdlib.tls_io --stage 2` and the installed
+  component with `tests/sdk/http_component.py`. The offline graph checks
+  in `tests/sdk/vendor_sources.py` cover Linux, BSD and the native backends.
 
 - `core/net/tls_io.rv` orders handshake traffic, reads, writes, flushes and shutdown. A reader polls writes only for a best-effort fatal alert. A reader must leave the write waker alone on a split stream. `stdlib/modules/net/tls_client.rv` connects the socket to [rustls](https://docs.rs/rustls/latest/rustls/client/struct.ClientConnection.html). It retains the platform verifier for HTTPS and the bundled roots for WSS. Flush after each complete request or frame, including on a reused connection. Run `python3 tools/contracts.py stdlib.tls_io` and `python3 tests/library/tls_client.py`.
 

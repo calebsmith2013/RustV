@@ -31,7 +31,9 @@ def libraries(kit, host, stage):
     selected = library_options(sdk_packages.RELEASE, target=host, data_libs=data, http=True)
     runtime = dependency(kit, "tokio").name if data else None
     extra = {}
-    required = {"rustls", "rustls_platform_verifier"}
+    required = {"rustls"}
+    if "-linux-" not in host:
+        required.add("rustls_platform_verifier")
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
                               *selected, "--no-default-features",
                               "--target", host):
@@ -71,6 +73,7 @@ def assemble(kit, host, stage, work):
                    rustv_modules=kit / "librustv_modules.rlib")
     args = [arg for name, library in sorted(externs.items()) for arg in ("--extern", f"{name}={library}")]
     subprocess.run(["rustc", "--edition=2021", "--crate-type=rlib", "--crate-name=rustv_http",
+                    "--cfg", "rustv_http_component",
                     "--target", host, "-Copt-level=2", "-L", kit, "-L", kit / "stdlib-deps",
                     "-L", stage / "deps", *args, BUILD / "portable-generated" / host / "http_component.rs",
                     "-o", stage / "librustv_http.rlib"], check=True, cwd=ROOT,

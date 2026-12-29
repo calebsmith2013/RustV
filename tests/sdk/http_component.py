@@ -54,6 +54,45 @@ def tls_peer(work):
     return context, str(ca)
 
 
+def check_trust(app, work, url, ca, env):
+    """Give each isolated client process its own choice of HTTPS anchors."""
+    env = env.copy()
+    env.pop("SSL_CERT_FILE", None)
+    env.pop("SSL_CERT_DIR", None)
+
+    def request(accepted, address=url, **overrides):
+        result = subprocess.run([app, address], cwd=work, timeout=30, env={**env, **overrides},
+                                capture_output=True, text=True)
+        if accepted:
+            assert result.returncode == 0 and result.stdout == "7\n", result
+        else:
+            assert result.returncode != 0 and not result.stdout, result
+
+    root = Path(ca)
+    missing = str(work / "missing")
+    folder = work / os.fsdecode(b"roots-\xff")
+    folder.mkdir()
+    (folder / "broken").symlink_to(missing)
+    (folder / "empty").touch()
+    (folder / "not a certificate").write_text("invalid")
+    nested = folder / "nested"
+    nested.mkdir()
+    (nested / "unrelated").symlink_to(root)
+    request(False)
+    request(False, SSL_CERT_FILE=missing)
+    request(False, SSL_CERT_FILE="")
+    request(False, SSL_CERT_DIR=str(folder))
+    request(True, SSL_CERT_FILE=ca)
+    request(False, url.replace("127.0.0.1", "localhost"), SSL_CERT_FILE=ca)
+    (folder / "test issuer").symlink_to(root)
+    request(True, SSL_CERT_DIR=os.pathsep.join(["", missing, str(folder), ""]))
+    (folder / "12345678.0").symlink_to(root)
+    (folder / "second copy").write_bytes(root.read_bytes() * 2)
+    request(True, SSL_CERT_DIR=str(folder), SSL_CERT_FILE=missing)
+    request(True, SSL_CERT_DIR=str(folder), SSL_CERT_FILE=ca)
+    request(True, SSL_CERT_FILE=str(folder / "second copy"))
+
+
 def fetch(primary, work):
     manual = (ROOT / "docs/portable-sdk.md").read_text(encoding="utf-8")
     section = manual.split("## Add the HTTP client\n")[1].split("\n## ")[0]
@@ -75,9 +114,8 @@ def fetch(primary, work):
             url = f"http{'s' if use_tls else ''}://127.0.0.1:{server.server_port}/download"
             try:
                 if use_tls:
-                    rejected = subprocess.run([app, url], cwd=work, timeout=30, env=env, capture_output=True)
-                    assert rejected.returncode != 0 and not rejected.stdout, rejected
-                    env["SSL_CERT_FILE"] = ca
+                    check_trust(app, work, url, ca, env)
+                    continue
                 result = subprocess.run([app, url], cwd=work, timeout=30, env=env,
                                         capture_output=True, text=True)
                 assert result.returncode == 0 and result.stdout == "7\n", result
@@ -111,7 +149,14 @@ def verify(kit, primary, dist, work):
         assert not folder.exists() and not list(components.glob(".rustv-*"))
         call("sdk", "add", "http", "--from", dist)
     assert not list((kit / "stdlib-deps").glob("librustls_platform_verifier-*.rlib"))
-    assert len(list((folder / "deps").glob("librustls_platform_verifier-*.rlib"))) == 1
+    verifier = list((folder / "deps").glob("librustls_platform_verifier-*.rlib"))
+    if sys.platform == "linux":
+        assert not verifier
+        for path in (kit / "stdlib-deps", folder / "deps"):
+            assert not list(path.glob("librustls_native_certs-*.rlib"))
+            assert not list(path.glob("libopenssl_probe-*.rlib"))
+    else:
+        assert len(verifier) == 1
     assert not list((folder / "deps").glob("libtokio-*.rlib")), "HTTP must use the kit's Tokio runtime"
     assert "http  installed" in call("sdk", "list")
     call("sdk", "add", "http", "--from", work / "does not exist")

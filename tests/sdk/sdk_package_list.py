@@ -98,7 +98,10 @@ class PackageList(unittest.TestCase):
         self.assertIn("portable-http", manifest["features"]["full"])
         features = manifest["features"]["portable-http"]
         self.assertEqual(features, ["dep:rustls-platform-verifier"])
-        transport = manifest["dependencies"]["rustls-platform-verifier"]
+        self.assertNotIn("rustls-platform-verifier", manifest["dependencies"])
+        transport, = [group["dependencies"]["rustls-platform-verifier"]
+                      for group in manifest["target"].values()
+                      if "rustls-platform-verifier" in group.get("dependencies", {})]
         self.assertTrue(transport["optional"])
         locked = tomllib.loads((ROOT / "stdlib/Cargo.lock").read_text())["package"]
         self.assertFalse({"reqwest", "hyper"} & {p["name"] for p in locked})
@@ -151,14 +154,14 @@ class PackageList(unittest.TestCase):
             artifacts = root / "portable-target" / host / "debug/deps"
             artifacts.mkdir(parents=True)
             events = []
-            for name in ("rustls", "rustls_platform_verifier", "tokio"):
+            for name in ("rustls", "tokio"):
                 file = artifacts / f"lib{name}-kit.rlib"
                 file.touch()
                 events.append(dict(reason="compiler-artifact", target=dict(name=name), filenames=[file]))
             with patch.object(build_http_component, "BUILD", root), \
                  patch.object(build_http_component, "cargo_events", return_value=events[:-1]) as build:
                 added = build_http_component.libraries(root, host, root)
-                self.assertEqual(set(added), {"rustls", "rustls_platform_verifier"})
+                self.assertEqual(set(added), {"rustls"})
                 self.assertNotIn("rustv_modules/portable-data", build.call_args.args)
                 self.assertIn("rustv_modules/portable-http", build.call_args.args)
                 self.assertFalse(list((root / "deps").glob("libtokio-*.rlib")))
@@ -166,6 +169,27 @@ class PackageList(unittest.TestCase):
                 build.return_value = events
                 with self.assertRaisesRegex(ValueError, "unexpected Tokio"):
                     build_http_component.libraries(root, host, root / "second")
+
+    def test_linux_http_uses_the_existing_rustls(self):
+        for arch in ("x86_64", "aarch64"):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
+                root = Path(directory).resolve()
+                host = arch + "-unknown-linux-gnu"
+                generated = root / "portable-generated" / host
+                generated.mkdir(parents=True)
+                (generated / "scanner.rs").touch()
+                (root / "sdk.version").write_text("portable\n", encoding="utf-8")
+                (root / "stdlib-deps").mkdir()
+                artifacts = root / "portable-target" / host / "debug/deps"
+                artifacts.mkdir(parents=True)
+                path = artifacts / "librustls-base.rlib"
+                path.touch()
+                (root / "stdlib-deps" / path.name).touch()
+                event = dict(reason="compiler-artifact", target=dict(name="rustls"), filenames=[path])
+                with patch.object(build_http_component, "BUILD", root), \
+                     patch.object(build_http_component, "cargo_events", return_value=[event]):
+                    self.assertEqual(build_http_component.libraries(root, host, root), {"rustls": path})
+                    self.assertFalse(list((root / "deps").iterdir()))
 
     def test_http_keeps_base_features_and_rejects_a_second_runtime(self):
         with tempfile.TemporaryDirectory() as directory:

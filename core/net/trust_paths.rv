@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// HTTPS uses local policy. The embedded TCP and WebSocket trust anchors
+// are a separate store and must never supplement a private CA bundle.
+
+// Look for one installed bundle and scan each distribution's CA directories.
+fn _trust_locations(text system) -> (list<text>,list<text>) {
+    let certs = "/etc/ssl/certs";
+    let bundle = "/etc/ssl/certs/ca-certificates.crt";
+    let solaris = "/etc/certs/ca-certificates.crt";
+    match system {
+        "linux" {
+            ([bundle,"/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem",
+              "/etc/pki/tls/certs/ca-bundle.crt","/etc/ssl/ca-bundle.pem",
+              "/etc/pki/tls/cacert.pem","/etc/ssl/cert.pem",
+              "/opt/etc/ssl/certs/ca-certificates.crt","/etc/ssl/certs/cacert.pem"],
+             [certs,"/etc/pki/tls/certs","/etc/security/certificates"])
+        }
+        "freebsd" { (["/usr/local/etc/ssl/cert.pem"],[certs,"/usr/local/share/certs"]) }
+        "netbsd" { (["/etc/openssl/certs/ca-certificates.crt"],["/etc/openssl/certs"]) }
+        "openbsd" { (["/etc/ssl/cert.pem"],[certs]) }
+        "dragonfly" { (["/usr/local/share/certs/ca-root-nss.crt"],[certs]) }
+        "solaris" { ([solaris],["/etc/certs/CA"]) }
+        "illumos" { (["/etc/ssl/cacert.pem",solaris,bundle],["/etc/certs/CA"]) }
+        "haiku" { (["/boot/system/data/ssl/CARootCertificates.pem"],[certs]) }
+        "aix" { ([bundle],["/var/ssl/certs"]) }
+        _ { ([bundle],[certs]) }
+    }
+}
+
+// An explicit file, even an inaccessible one, or any nonempty directory
+// replaces all defaults. Native paths stay opaque, including non-UTF8 names.
+fn _trust_sources(text system, option<path> file, list<path> dirs,
+                  fn(path) -> bool exists) -> (option<path>,list<path>) {
+    let mut folders = list<path>();
+    for dir in dirs {
+        if dir != path("") { push(folders,dir); }
+    }
+    if is_some(file) || list_len(folders) != 0 { return (file,folders); }
+    let (bundles,locations) = _trust_locations(system);
+    let mut selected: option<path> = none();
+    for name in bundles {
+        let candidate = path(name);
+        if exists(candidate) {
+            selected = some(candidate);
+            break;
+        }
+    }
+    for name in locations {
+        let dir = path(name);
+        if exists(dir) { push(folders,dir); }
+    }
+    (selected,folders)
+}
+
+// Visit regular files once per device and inode, follow links but never
+// recurse, then remove duplicate DER records across separate bundles.
+fn _trust_records(option<path> bundle, list<path> dirs, fn(path) -> list<path> entries,
+                  fn(path) -> option<(int,int)> identity, mut fn(path) -> list<bytes> read)
+                  -> list<bytes> {
+    let mut paths = list<path>();
+    if let some(file) = bundle { push(paths,file); }
+    for dir in dirs {
+        for child in entries(dir) { push(paths,child); }
+    }
+    let mut files = set<(int,int)>();
+    let mut seen = set<bytes>();
+    let mut records = list<bytes>();
+    for item in paths {
+        let some(id) = identity(item) else { continue; };
+        if set_contains(files,id) { continue; }
+        set_insert(files,id);
+        for record in read(item) {
+            if !set_contains(seen,record) {
+                set_insert(seen,record);
+                push(records,record);
+            }
+        }
+    }
+    list_sort(records);
+    records
+}

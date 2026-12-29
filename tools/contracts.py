@@ -267,7 +267,7 @@ COMPANIONS = {
                            "service_json", "vault_json", "json_pages", "json_snapshot", "json_compact",
                            "decimal_parse", "decimal_shortest", "csv_float"),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),
-    "stdlib.tls_io": ("tls_io", "web_roots"),
+    "stdlib.tls_io": ("tls_io", "web_roots", "trust_paths"),
     "stdlib.glb": ("glb_file", "glb_mesh", "glb_vertex"),
     "stdlib.ready_tasks": ("ready_tasks",),
     "stdlib.timer_queue": ("timer_queue",),

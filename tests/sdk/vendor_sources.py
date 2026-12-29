@@ -196,6 +196,10 @@ with tempfile.TemporaryDirectory() as td:
         libraries = {row.lstrip("0123456789").split(" ", 1)[0] for row in rows.splitlines()}
         assert {"rustv_sqlite", "libsqlite3-sys"} <= libraries, (target, libraries)
         assert "rusqlite" not in libraries, (target, data_libs, http, tests)
+        if "-linux-" in target:
+            assert libraries.isdisjoint({"rustls-platform-verifier", "rustls-native-certs", "openssl-probe"}), target
+        elif http:
+            assert "rustls-platform-verifier" in libraries, target
         start = None
         graph = []
         for row in rows.splitlines():
@@ -234,6 +238,11 @@ with tempfile.TemporaryDirectory() as td:
                    "aarch64-apple-darwin", "x86_64-pc-windows-msvc",
                    "x86_64-unknown-freebsd"):
         graph = metadata(ROOT / "stdlib", "--filter-platform", target)
+        packages = {p["name"] for p in graph["packages"]}
+        if target.endswith(("-linux-gnu", "-freebsd")):
+            assert packages.isdisjoint({"rustls-platform-verifier", "rustls-native-certs", "openssl-probe"}), target
+        else:
+            assert "rustls-platform-verifier" in packages, target
         sources = {Path(p["manifest_path"]).parent for p in graph["packages"] if p["source"]}
         missing = sorted(name for name, path in bindings.items() if path not in sources)
         assert not missing, (target, "missing SDK bindings", missing)

@@ -33,7 +33,7 @@ struct Peer {
     u16 port,
 }
 
-// Use the full SDK platform verifier with its own provider configuration.
+// Cache a provider and trust configuration private to this HTTP client.
 #[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
 fn connector() -> result<Arc<rustls::ClientConfig>, text> {
     static CLIENT: OnceLock<result<Arc<rustls::ClientConfig>, text>> = OnceLock::new();
@@ -41,14 +41,17 @@ fn connector() -> result<Arc<rustls::ClientConfig>, text> {
         .get_or_init(|| {
             // Select the same platform trust policy on full and portable hosts.
             let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-            let verifier = rustls_platform_verifier::Verifier::new(provider.clone())
-                .map_err(|e| e.to_string())?;
-            let mut config = rustls::ClientConfig::builder_with_provider(provider)
-                .with_safe_default_protocol_versions()
-                .map_err(|e| e.to_string())?
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(verifier))
-                .with_no_client_auth();
+            let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
+                .with_safe_default_protocol_versions().map_err(|e| e.to_string())?;
+            #[cfg(all(unix,not(any(target_vendor = "apple",target_os = "android",target_arch = "wasm32"))))]
+            let trusted = builder.with_root_certificates(crate::tls_client::system_roots()?);
+            #[cfg(not(all(unix,not(any(target_vendor = "apple",target_os = "android",target_arch = "wasm32")))))]
+            let trusted = {
+                let verifier = rustls_platform_verifier::Verifier::new(provider)
+                    .map_err(|e| e.to_string())?;
+                builder.dangerous().with_custom_certificate_verifier(Arc::new(verifier))
+            };
+            let mut config = trusted.with_no_client_auth();
             config.alpn_protocols = list![b"http/1.1".to_vec()];
             ok(Arc::new(config))
         })

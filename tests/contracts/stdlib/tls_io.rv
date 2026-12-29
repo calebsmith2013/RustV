@@ -176,3 +176,66 @@ fn test_web_root_records() -> result<unit> {
         ok(())
     })
 }
+
+fn test_https_root_search() -> result<unit> {
+    trials(|n| {
+        let (linux,locations) = _trust_locations("linux");
+        let index = draw(n,0)%list_len(linux);
+        let wanted = path(linux[index]);
+        let last = path(linux[7]);
+        let dir = path(locations[1]);
+        let empty = list<path>();
+        test.equal(_trust_sources("linux",none(),[path(""),path("")],|item| {
+            item==wanted || item==last || item==dir
+        }),(some(wanted),[dir]));
+        test.equal(_trust_sources("linux",none(),empty,|_| false),(none(),empty));
+        test.equal(_trust_sources("linux",some(path("")),empty,|_| true),(some(path("")),empty));
+        test.equal(_trust_sources("linux",some(wanted),[path(""),dir],|_| false),(some(wanted),[dir]));
+        test.equal(_trust_sources("linux",none(),[dir,path(""),last],|_| true),(none(),[dir,last]));
+        for (system,first,folder) in [
+            ("linux","/etc/ssl/certs/ca-certificates.crt","/etc/ssl/certs"),
+            ("freebsd","/usr/local/etc/ssl/cert.pem","/etc/ssl/certs"),
+            ("netbsd","/etc/openssl/certs/ca-certificates.crt","/etc/openssl/certs"),
+            ("openbsd","/etc/ssl/cert.pem","/etc/ssl/certs"),
+            ("dragonfly","/usr/local/share/certs/ca-root-nss.crt","/etc/ssl/certs"),
+            ("solaris","/etc/certs/ca-certificates.crt","/etc/certs/CA"),
+            ("illumos","/etc/ssl/cacert.pem","/etc/certs/CA"),
+            ("haiku","/boot/system/data/ssl/CARootCertificates.pem","/etc/ssl/certs"),
+            ("aix","/etc/ssl/certs/ca-certificates.crt","/var/ssl/certs"),
+            ("other","/etc/ssl/certs/ca-certificates.crt","/etc/ssl/certs")
+        ] {
+            let (file,dirs) = _trust_sources(system,none(),empty,|_| true);
+            test.equal(file,some(path(first)));
+            test.equal(dirs[0],path(folder));
+        }
+        ok(())
+    })
+}
+
+fn test_https_distinct_roots() -> result<unit> {
+    trials(|n| {
+        let first = path("bundle");
+        let alias = path("beefcafe.0");
+        let other = path("private root.pem");
+        let extra = path("additional");
+        let mut reads = list<path>();
+        let roots = _trust_records(some(first),[path("a"),path("b")],|dir| {
+            if dir==path("a") { [alias,path("dangling"),extra] } else { [other,first] }
+        },|file| {
+            if file==first || file==alias { return some((2,n)); }
+            if file==other { return some((3,n)); }
+            if file==extra { return some((2,n^1)); }
+            none()
+        },|file| {
+            push(reads,file);
+            if file==first { return [b"b",b"a",b"a"]; }
+            if file==extra { return list<bytes>(); }
+            [b"c",b"b"]
+        });
+        test.equal(reads,[first,extra,other]);
+        test.equal(roots,[b"a",b"b",b"c"]);
+        test.equal(_trust_records(none(),list<path>(),|_| list<path>(),|_| none(),|_| [b"x"]),
+                   list<bytes>());
+        ok(())
+    })
+}

@@ -14,10 +14,16 @@ requests. The portable component omits server functions such as
 local GET and HEAD requests. Check your installation with `rustv --modules`.
 
 The full SDK and optional client send HTTP/1.1 requests directly over TCP
-or Rustls. Both use the platform certificate verifier for HTTPS.
-If you depend on a local certificate authority, check a request to your service
-when upgrading from the previous full SDK. On Linux, the SDK tests use
-`SSL_CERT_FILE` to trust a test certificate for just one process.
+or Rustls. Both verify server identities against your platform's trusted
+certificates. On Linux and BSD you can set `SSL_CERT_FILE` to a PEM bundle,
+`SSL_CERT_DIR` to a colon-separated list of trusted directories, or both.
+The client reads each directory's regular files, following symlinks without
+descending into subdirectories. Only use directories you trust.
+
+Set these variables before you start the program. Supplying a file or any
+nonempty directory path replaces the system defaults. If those paths yield
+no usable certificates, the HTTPS request fails. The client keeps its trust
+store for the lifetime of the process.
 
 The client accepts HTTP/1.0 and HTTP/1.1 responses. Response lines can
 contain up to 8 KiB, with 100 fields and 32 KiB of metadata per header
