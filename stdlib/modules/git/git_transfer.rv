@@ -169,6 +169,143 @@ fn clone_filesystem(&Path destination) -> std::io::Result<bool> {
     tested
 }
 
+// Snapshot one checked object directory at a time. The pure reader
+// accepts a closed set of leaf names before any links are made.
+#[cfg(target_os = "linux")]
+fn clone_directory(&Path root, text key, u32 user) -> option<rustv::RvList<(text,bool)>> {
+    use std::os::unix::fs::MetadataExt;
+    let (held, path) = CheckoutParent::pin(root, Path::new(&key)).ok()?;
+    if held.handle.metadata().ok()?.uid() != user { return none(); }
+    let mut names = Vec::new();
+    for item in path.read_dir().ok()? {
+        let item = item.ok()?;
+        let info = item.path().symlink_metadata().ok()?;
+        if info.uid() != user || !(info.is_dir() || info.is_file()) || names.len() >= 131072 {
+            return none();
+        }
+        names.push((item.file_name().into_string().ok()?, info.is_dir()));
+    }
+    if !held.unchanged() { return none(); }
+    some(rustv::RvList::new(names))
+}
+
+// The source and stage are on the same filesystem. Pin each directory,
+// then check both identities after linking. A failed attempt is discarded
+// in its entirety, including any links created before an error.
+#[cfg(target_os = "linux")]
+fn clone_links(&Path root, &Path store, u32 user, rustv::RvList<(text,rustv::RvList<text>)> groups)
+        -> result<(), text> {
+    use std::os::unix::fs::MetadataExt;
+    for (dir, names) in groups.into_vec() {
+        let (held, source) = CheckoutParent::pin(root, Path::new(&dir))?;
+        let folder = store.join(&dir);
+        if dir != "info" && dir != "pack" {
+            std::fs::create_dir(&folder).map_err(|e| e.to_string())?;
+        }
+        for leaf in names.into_vec() {
+            let from = source.join(&leaf);
+            let to = folder.join(&leaf);
+            let prior = from.symlink_metadata().map_err(|e| e.to_string())?;
+            if !prior.is_file() || prior.uid() != user { return err("Git object changed before clone".into()); }
+            std::fs::hard_link(&from, &to).map_err(|e| e.to_string())?;
+            let linked = to.symlink_metadata().map_err(|e| e.to_string())?;
+            if !linked.is_file() || linked.uid() != user || prior.dev() != linked.dev() ||
+                prior.ino() != linked.ino() || prior.len() != linked.len() {
+                return err("Git object changed during clone".into());
+            }
+        }
+        if !held.unchanged() { return err("Git object directory changed during clone".into()); }
+    }
+    ok(())
+}
+
+// The new working tree is private and contains no symlinks. Each path
+// is validated against the committed tree before creating its parents.
+#[cfg(target_os = "linux")]
+fn clone_file(&Path root, Arc<[u8]> name, int mode, Arc<[u8]> data) -> result<rustv::RvList<int>, text> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+    let path = root.join(stored_git_name(&name).ok_or("invalid Git checkout name")?);
+    std::fs::create_dir_all(path.parent().ok_or("missing Git checkout directory")?).map_err(|e| e.to_string())?;
+    let mut file = std::fs::OpenOptions::new().create_new(true).write(true)
+        .mode(mode as u32 & 0o777).open(path).map_err(|e| e.to_string())?;
+    file.write_all(&data).map_err(|e| e.to_string())?;
+    ok(checkout_stat(&file.metadata().map_err(|e| e.to_string())?))
+}
+
+// Read the destination's default attributes. Never apply source-local
+// info/attributes or an uncommitted .gitattributes file.
+#[cfg(target_os = "linux")]
+fn clone_attributes() -> option<rustv::RvList<Arc<[u8]>>> {
+    let (_, _, dirs, system) = config_locations(true).ok()?;
+    let mut defaults = Vec::new();
+    if let some(path) = system {
+        if let some(data) = optional_file(path, "expected system Git attributes").ok()? { defaults.push(data); }
+    }
+    for base in dirs.into_vec() {
+        if let some(data) = optional_file(base.join("git/attributes"), "expected global Git attributes").ok()? {
+            defaults.push(data);
+            break;
+        }
+    }
+    some(rustv::RvList::new(defaults))
+}
+
+#[cfg(target_os = "linux")]
+struct LocalCheckout {
+    u32 user,
+    PathBuf objects,
+    rustv::RvList<(text,rustv::RvList<text>)> groups,
+    rustv::rv__CloneRefs refs,
+    rustv::rv__InstallPlan plan,
+}
+
+// Finish discovery and reads before the first write. A source using
+// other object stores, checkout modes or transfer policies still goes
+// through the provider.
+#[cfg(target_os = "linux")]
+fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url, text initial,
+                   rustv::rv__GitSettings settings) -> option<LocalCheckout> {
+    use std::os::unix::fs::MetadataExt;
+    let user = repository_user().ok()?;
+    let objects = repo.path().join("objects");
+    if destination.metadata().ok()?.dev() != objects.symlink_metadata().ok()?.dev() { return none(); }
+    let groups = rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
+    let odb = repo.odb();
+    let rows = repo.references().ok()?.into_iter().map(|item| (item.key, item.value)).collect();
+    let (epoch, local) = reflog_clock();
+    let refs = rustv::rv__clone_refs(head, rustv::RvList::new(rows), url, initial, settings.clone(),
+        epoch, local, |id, branch| {
+            Oid::from_bytes(&id).ok().and_then(|key| odb.read_header(key).ok())
+                .is_some_and(|(_, kind)| !branch || kind == ffi::GIT_OBJECT_COMMIT)
+        })?;
+    let target = Oid::from_bytes(&refs.p_tip).ok()?;
+    let (id, tree) = odb.revision(target, true).ok()?;
+    if id != target { return none(); }
+    let entries = checkout_files(&odb, tree)?;
+    let plan = rustv::rv__clone_checkout(entries, settings, clone_attributes()?,
+        |oid, room| checkout_body(&odb, oid, room))?;
+    some(LocalCheckout { user, objects, groups, refs, plan })
+}
+
+#[cfg(target_os = "linux")]
+impl LocalCheckout {
+    // A published clone has its object store, all tracking refs, logs,
+    // a complete tree and a checksummed index, or nothing is published.
+    fn install(self, &Path root, &Path dest) -> result<(), text> {
+        clone_links(&self.objects, &dest.join("objects"), self.user, self.groups)?;
+        for (key, data) in self.refs.p_files.entries() {
+            let path = dest.join(key);
+            std::fs::create_dir_all(path.parent().ok_or("missing Git reference directory")?)
+                .map_err(|e| e.to_string())?;
+            clone_entry(dest, key.clone(), rustv::rv__CloneEntry::v_File(data.clone(), false))?;
+        }
+        let index = rustv::rv__install_index(self.plan, |key, mode, data| clone_file(root, key, mode, data),
+            |data| object_digest(&data, data.len() as int))?;
+        clone_entry(dest, "index".into(), rustv::rv__CloneEntry::v_File(index, false))
+    }
+}
+
 // Only an ordinary, same-owner source and an unmodified destination
 // configuration qualify. Remove probes before any provider retry.
 #[cfg(target_os = "linux")]
@@ -178,17 +315,22 @@ fn local_clone(&str address, &Path destination) -> option<result<(), Error>> {
     if !source.symlink_metadata().ok()?.is_dir() { return none(); }
     let (_, files, _, _) = config_locations(false).ok()?;
     let defaults = rustv::rv__clone_defaults(files, config_bytes)?;
-    let initial = rustv::rv__clone_initial(defaults)?;
+    let initial = rustv::rv__clone_initial(defaults.clone())?;
     let url = if source.is_absolute() { address.to_owned() }
               else { source.canonicalize().ok()?.to_str()?.to_owned() };
     if !rustv::rv__clone_path(url.clone()) { return none(); }
-    let repo = Repository::open(source, false).ok()?;
+    // An explicit checkout/.git still belongs to the enclosing worktree.
+    // Preserve the original URL spelling in the origin and the reflog.
+    let location = if source.file_name() == some(std::ffi::OsStr::new(".git")) {
+        source.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+    } else { source };
+    let repo = Repository::open(location, false).ok()?;
     repo.original.as_ref()?;
     let dir = repo.path();
     let head = worktree_pointer(dir.clone(), "HEAD".into())?;
     let packed = !dir.join("packed-refs").symlink_metadata()
         .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
-    if !rustv::rv__clone_unborn(head, packed, |key| {
+    let populated = if rustv::rv__clone_unborn(head.clone(), packed, |key| {
         let path = dir.join(key);
         if !path.symlink_metadata().ok()?.is_dir() { return none(); }
         let mut names = Vec::new();
@@ -196,7 +338,9 @@ fn local_clone(&str address, &Path destination) -> option<result<(), Error>> {
             names.push(item.ok()?.file_name().into_string().ok()?);
         }
         some(rustv::RvList::new(names))
-    }) { return none(); }
+    }) { none() } else {
+        some(checkout_source(&repo, destination, head, url.clone(), initial.clone(), defaults)?)
+    };
     repo.check_identity().ok()?;
     match clone_filesystem(destination) {
         ok(true) => (),
@@ -204,8 +348,12 @@ fn local_clone(&str address, &Path destination) -> option<result<(), Error>> {
         err(e) => return some(err(Error::new(e.to_string()))),
     }
     let dest = destination.join(".git");
-    some(rustv::rv__clone_layout(url, initial, |key, entry| clone_entry(&dest, key, entry))
-         .map_err(Error::new))
+    let branch = populated.as_ref().map(|source| source.refs.p_branch.clone()).unwrap_or(initial);
+    let setup = rustv::rv__clone_layout(url, branch, |key, entry| clone_entry(&dest, key, entry));
+    some(setup.and_then(|_| {
+        if let some(source) = populated { source.install(destination, &dest)?; }
+        repo.check_identity()
+    }).map_err(Error::new))
 }
 
 // Populate the caller's already isolated staging directory. A clone owns

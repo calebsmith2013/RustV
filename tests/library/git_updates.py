@@ -54,6 +54,38 @@ def exercise(app, work):
     finally:
         defaults.unlink()
 
+    git(empty, "symbolic-ref", "HEAD", "refs/heads/branch/topic")
+    (empty / "nested").mkdir()
+    executable = empty / "nested" / "run"
+    executable.write_bytes(b"committed\n")
+    executable.chmod(0o755)
+    git(empty, "add", "nested/run")
+    original = commit(empty, "first")
+    git(empty, "branch", "other", original)
+    git(empty, "tag", "-a", "-m", "release", "v0", original)
+    annotated = git(empty, "rev-parse", "refs/tags/v0")
+    tip = commit(empty, "second")
+    executable.write_bytes(b"uncommitted\n")
+    for packed in (False, True):
+        if packed:
+            git(empty, "gc", "--quiet")
+        copy = work / ("packed clone" if packed else "fresh clone")
+        address = empty / ".git" if packed else empty
+        subprocess.check_call([app, "clone", address, copy], cwd=work, env=env, timeout=30)
+        assert git(copy, "rev-parse", "HEAD") == tip
+        assert git(copy, "symbolic-ref", "HEAD") == "refs/heads/branch/topic"
+        assert git(copy, "symbolic-ref", "refs/remotes/origin/HEAD") == "refs/remotes/origin/branch/topic"
+        assert git(copy, "rev-parse", "refs/remotes/origin/other") == original
+        assert git(copy, "rev-parse", "refs/tags/v0") == annotated
+        assert git(copy, "rev-parse", "@{upstream}") == tip
+        assert (copy / "nested/run").read_bytes() == b"committed\n"
+        if os.name != "nt" and git(empty, "config", "core.filemode") == "true":
+            assert (copy / "nested/run").stat().st_mode & 0o100
+        assert not git(copy, "status", "--porcelain")
+        assert git(copy, "reflog", "show", "--format=%H", "HEAD").splitlines()[-1] == tip
+        assert not (copy / ".git/hooks/privatescript").exists()
+        git(copy, "fsck", "--no-dangling")
+
     # Probe config before opening the repository. The installed engine
     # may only support SHA-1. Resolve file includes without opening a repo.
     alternate = work / "repo format"

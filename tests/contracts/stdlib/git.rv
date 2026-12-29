@@ -7838,7 +7838,7 @@ fn test_git_local_clone_setup() -> result<unit> {
         for bad in ["-option","HEAD",".git","refs/heads/head","a..b","a\"b","x/y.lock"] {
             test.expect(!_clone_branch(bad),"invalid branch");
         }
-        for data in [b"[include]\npath=p",b"[url \"x\"]\ninsteadOf=y",b"[core]\neol=crlf",b"[init]\ninvalid="] {
+        for data in [b"[include]\npath=p",b"[url \"x\"]\ninsteadOf=y",b"[core]\nworktree=/tmp",b"[init]\ninvalid="] {
             test.expect(is_none(_clone_defaults([file],|_| { ok(some(data)) })),"unhandled clone settings");
         }
         for remote in ["https://host/path","file:///x","x:y","a\nb",""] {
@@ -7878,6 +7878,71 @@ fn test_git_local_clone_setup() -> result<unit> {
         test.equal(map_get(found,encoding.bytes("branch."+name+".merge")),
             some(some(encoding.bytes("refs/heads/"+name))));
         test.equal(_clone_layout(url,name,|_,_| { err("exclusive") }),err("exclusive"));
+        ok(())
+    })
+}
+
+fn test_git_clone_references() -> result<unit> {
+    trials(|n| {
+        let name = "topic/"+int_text(n);
+        let branch = "refs/heads/"+name;
+        let tracking = "refs/remotes/origin/"+name;
+        let head = encoding.bytes("ref: "+branch+"\n");
+        let id = hex"0123456789abcdef0123456789abcdef01234567";
+        let tag = hex"abcdef0123456789abcdef0123456789abcdef01";
+        let oid = encoding.hex(id);
+        let line = encoding.bytes(oid+"\n");
+        let rows = [(encoding.bytes(branch),_LiveRef::Direct(id)),
+                    (b"refs/heads/side",_LiveRef::Direct(id)),(b"refs/tags/release",_LiveRef::Direct(tag)),
+                    (b"refs/remotes/private/path",_LiveRef::Symbolic(b"refs/heads/side"))];
+        let cfg = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
+        let created = _clone_log(id,b"unknown <unknown>","18000 +0000","clone: from /src");
+        for initial in ["main",name] {
+            let some(refs) = _clone_refs(head,rows,"/src",initial,cfg,18000,18000,
+                |target,local| if local { target==id } else { target==tag }) else { return err("missing refs"); };
+            test.equal(refs.branch,name);
+            test.equal(refs.tip,id);
+            test.equal(map_get(refs.files,branch),some(line));
+            test.equal(map_get(refs.files,tracking),some(line));
+            test.equal(map_get(refs.files,"refs/remotes/origin/HEAD"),some(encoding.bytes("ref: "+tracking+"\n")));
+            test.equal(map_get(refs.files,"refs/remotes/origin/side"),some(line));
+            test.equal(map_get(refs.files,"refs/tags/release"),some(encoding.bytes(encoding.hex(tag)+"\n")));
+            test.equal(map_get(refs.files,"logs/"+tracking),some(created));
+            test.equal(map_get(refs.files,"logs/"+branch),some(created));
+            let switching = _clone_log(id,b"unknown <unknown>","18000 +0000","checkout: moving from main to "+name);
+            test.equal(map_get(refs.files,"logs/HEAD"),some(if initial==name { created } else { switching }));
+            test.equal(map_len(refs.files),9);
+        }
+        test.expect(is_none(_clone_refs(head,rows,"/src",name,cfg,0,0,|_,_| false)),"unreadable id");
+        test.expect(is_none(_clone_refs(line,rows,"/src",name,cfg,0,0,|_,_| true)),"detached checkout");
+        test.expect(is_none(_clone_refs(head,rows[1..],"/src",name,cfg,0,0,|_,_| true)),"absent head");
+        test.expect(_clone_hex(oid,40) && !_clone_hex("2A",2) && !_clone_hex("xx",2),"object spelling");
+        let pack = "pack-"+oid+".pack";
+        let some(objects) = _clone_objects(|dir| {
+            if dir=="" { return some([("01",true),("pack",true),("info",true)]); }
+            if dir=="01" { return some([(oid[2..],false)]); }
+            if dir=="pack" { return some([(pack,false)]); }
+            some([("packs",false)])
+        }) else { return err("object list failed"); };
+        test.equal(objects,[("01",[oid[2..]]),("pack",[pack]),("info",["packs"])]);
+        for (dir,file) in [("pack","pack-../x.idx"),("pack","pack-"+oid+".other"),("01","bad"),
+                           ("info","alternates"),("..","other"),("ff",oid)] {
+            test.expect(is_none(_clone_objects(|key| {
+                if key=="" { return some([(dir,true)]); }
+                some([(file,false)])
+            })),"unexpected object path");
+        }
+        let tree = [_StatusEntry(b"sub/bin",oid,0o100755),_StatusEntry(b".gitattributes",encoding.hex(tag),0o100644)];
+        let some(plan) = _clone_checkout(tree,cfg,[],|key,room| {
+            if key==oid { some(b"raw\n") } else { some(b"sub/* text eol=crlf\n") }
+        }) else { return err("checkout failed"); };
+        test.equal(plan.version,2);
+        test.equal(plan.added[0].data,b"raw\r\n");
+        test.equal(plan.added[0].mode,0o100755);
+        for bad in [_StatusEntry(b"../x",oid,0o100644),_StatusEntry(b".GIT/config",oid,0o100644),
+                    _StatusEntry(b"link",oid,0o120000),_StatusEntry(b"sub",oid,0o160000),tree[0]] {
+            test.expect(is_none(_clone_checkout([tree[0],bad],cfg,[],|_,_| some(b"content"))),"unsafe tree");
+        }
         ok(())
     })
 }

@@ -24,7 +24,8 @@ fn _clone_defaults(list<path> files, fn(path) -> result<option<bytes>> read) -> 
                                b"protocol.",b"clone.",b"transfer.",b"fetch."] {
                     if buf.starts_with(key,prefix) { direct=false; }
                 }
-                if key==b"init.defaultbranch" || key==b"user.name" || key==b"user.email" {
+                if key==b"init.defaultbranch" || key==b"user.name" || key==b"user.email" ||
+                   key==b"core.autocrlf" || key==b"core.eol" || key==b"core.safecrlf" {
                     put(entries,key,value);
                 } else if buf.starts_with(key,b"init.") || (buf.starts_with(key,b"core.") &&
                            key!=b"core.editor" && key!=b"core.pager" && key!=b"core.excludesfile") {
@@ -103,4 +104,135 @@ fn _clone_layout(text url, text branch, mut fn(text,_CloneEntry) -> result<unit>
     create("config",_CloneEntry::File(_clone_config(url,branch),false))?;
     create("HEAD",_CloneEntry::File(encoding.bytes("ref: refs/heads/"+branch+"\n"),false))?;
     create("FETCH_HEAD",_CloneEntry::File(b"",false))
+}
+
+// Local transfer of a populated repository. Keep object directories
+// separate from metadata paths so tree entries cannot select either.
+eq struct _CloneRefs(text branch, bytes tip, map<text,bytes> files);
+
+// One creation record for the new branch and each tracking ref. If
+// checkout moved HEAD to another branch its record describes the switch.
+fn _clone_log(bytes id, bytes author, text stamp, text message) -> bytes {
+    let start = "0000000000000000000000000000000000000000 "+encoding.hex(id)+" ";
+    buf.join([encoding.bytes(start),author,encoding.bytes(" "+stamp+"\t"+message+"\n")],b"")
+}
+
+// Fetch the branch and tag namespaces only. Keep annotated tags intact,
+// set just one local branch and never copy private refs from the source.
+fn _clone_refs(bytes head, list<(bytes,_LiveRef)> refs, text url, text initial,
+               _GitSettings settings, int epoch, int local, fn(bytes,bool) -> bool present) -> option<_CloneRefs> {
+    let ok(raw) = encoding.text(head) else { return none(); };
+    let name = utf8.strip_prefix(utf8.strip_suffix(raw,"\n")?,"ref: refs/heads/")?;
+    if !_clone_branch(name) { return none(); }
+    let mut files = map<text,bytes>();
+    let mut selected = none::<bytes>();
+    let author = option_unwrap_or(_update_ident(settings),b"unknown <unknown>");
+    let stamp = _update_stamp(epoch,local);
+    let message = "clone: from "+url;
+    let tracking = "refs/remotes/origin/";
+    for (key,live) in refs {
+        let branch = buf.starts_with(key,b"refs/heads/");
+        if !branch && !buf.starts_with(key,b"refs/tags/") { continue; }
+        let ok(full) = encoding.text(key) else { return none(); };
+        if !_ref_name(full) { return none(); }
+        let id = match live { _LiveRef::Direct(target) { target } _ { return none(); } };
+        if buf.len(id)!=20 || !present(id,branch) { return none(); }
+        let data = encoding.bytes(encoding.hex(id)+"\n");
+        if !branch {
+            put(files,full,data);
+            continue;
+        }
+        let suffix = utf8.strip_prefix(full,"refs/heads/")?;
+        if !_clone_branch(suffix) || utf8.starts_with(suffix,"HEAD/") { return none(); }
+        let log = _clone_log(id,author,stamp,message);
+        put(files,tracking+suffix,data);
+        put(files,"logs/"+tracking+suffix,log);
+        if suffix!=name { continue; }
+        selected=some(id);
+        put(files,full,data);
+        put(files,"logs/"+full,log);
+        let note = "checkout: moving from "+initial+" to "+name;
+        put(files,"logs/HEAD",if initial==name { log } else { _clone_log(id,author,stamp,note) });
+    }
+    put(files,tracking+"HEAD",encoding.bytes("ref: "+tracking+name+"\n"));
+    some(_CloneRefs(name,selected?,files))
+}
+
+// Loose object components and pack IDs use canonical lowercase hex.
+fn _clone_hex(text key, int length) -> bool {
+    if utf8.byte_len(key)!=length { return false; }
+    for i in 0..length {
+        let c = text_byte_at(key,i);
+        if (c<48 || c>57) && (c<97 || c>102) { return false; }
+    }
+    true
+}
+
+// Only transfer known immutable object files or the standard pack
+// inventory. In particular, do not copy alternates, locks or temporary
+// files. Each nonempty group will be read from a pinned directory.
+fn _clone_objects(fn(text) -> option<list<(text,bool)>> entries) -> option<list<(text,list<text>)>> {
+    let mut groups = list<(text,list<text>)>();
+    let mut count = 0;
+    let roots = entries("")?;
+    if list_len(roots)>258 { return none(); }
+    for (dir,folder) in roots {
+        if !folder || (dir!="info" && dir!="pack" && !_clone_hex(dir,2)) { return none(); }
+        let mut files = list<text>();
+        for (key,child) in entries(dir)? {
+            if child || count>=131072 { return none(); }
+            if dir=="info" {
+                if key!="packs" && key!="commit-graph" { return none(); }
+            } else if dir=="pack" {
+                let rest = utf8.strip_prefix(key,"pack-")?;
+                let ok(pair) = utf8.split_once(rest,".") else { return none(); };
+                if !_clone_hex(pair[0],40) { return none(); }
+                let suffix = pair[1];
+                if suffix!="pack" && suffix!="idx" && suffix!="rev" && suffix!="bitmap" { return none(); }
+            } else if !_clone_hex(key,38) { return none(); }
+            push(files,key);
+            count+=1;
+        }
+        if list_len(files)>0 { push(groups,(dir,files)); }
+    }
+    some(groups)
+}
+
+// Collect attributes from the committed tree. Pending edits in the
+// source have no bearing on a fresh checkout. Limit aggregate content,
+// including expanded identities, before creating any files.
+fn _clone_checkout(list<_StatusEntry> entries, _GitSettings config, list<bytes> defaults,
+                   fn(text,int) -> option<bytes> load) -> option<_InstallPlan> {
+    if list_len(entries)>131072 { return none(); }
+    let policy = _install_policy(config)?;
+    let mut names = set<bytes>();
+    let mut files = list<_StatusFile>();
+    let mut raw = list<bytes>();
+    let mut attrs = map<text,bytes>();
+    let mut room = 16777216;
+    for entry in entries {
+        let key = entry.path;
+        if (entry.mode!=0o100644 && entry.mode!=0o100755) || buf.len(key)>4095 ||
+           !_status_path(key) || !set_insert(names,key) { return none(); }
+        let data = load(entry.oid,room)?;
+        if buf.len(data)>room { return none(); }
+        room-=buf.len(data);
+        if key==b".gitattributes" || buf.ends_with(key,b"/.gitattributes") {
+            if buf.len(data)>2097152 { return none(); }
+            put(attrs,entry.oid,data);
+            push(files,_StatusFile(key,entry.oid,entry.mode,b"",0,false,false));
+        }
+        push(raw,data);
+    }
+    let table = _attribute_table(files,[],defaults,b"",false,|oid| { map_get(attrs,oid) })?;
+    let mut added = list<_InstallFile>();
+    for i in 0..list_len(entries) {
+        let item = entries[i];
+        let ok(oid) = _ref_oid(item.oid) else { return none(); };
+        let limit = room+buf.len(raw[i]);
+        let body = _install_body(raw[i],item.oid,limit,_path_attributes(table,item.path),policy)?;
+        if buf.len(body)>buf.len(raw[i]) { room=limit-buf.len(body); }
+        push(added,_InstallFile(item.path,oid,item.mode,body));
+    }
+    some(_InstallPlan(2,map<bytes,bytes>(),added))
 }
