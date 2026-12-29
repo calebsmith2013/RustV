@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_flow_checks() -> result<unit> {
+    trials(|n| {
+        let output = n|1;
+        let close = 1+n%200;
+        let last = some((close-1,n));
+        let tail = FlowCheck::Tail(close,output,n);
+        let empty = some(FlowCheck::Tail(close,output,0));
+        test.equal(flow_tail(close,output,last),some(tail));
+        test.equal(flow_tail(close,output,none()),empty);
+        test.equal(flow_tail(close,output,some((close,7))),empty);
+        test.equal(flow_tail(close,0,last),none::<FlowCheck>());
+        test.equal(flow_tail(0,output,some((18446744073709551615,n))),some(FlowCheck::Tail(0,output,0)));
+        let block = FlowAction::Block;
+        let fallback = FlowAction::Fallback;
+        let stop = FlowAction::Stop;
+        let end = FlowAction::Close;
+        let report = FlowCheck::Fallback(n);
+        let note = FlowEffect::LetElse(n,
+            "the else block of a let binding must exit with return, break, continue or a diverging expression");
+        let unit = FlowEffect::Unit(close,output,n);
+        let mut events = list<FlowEffect>();
+        flow_checks([block,end],[],|e| { push(events,e); });
+        flow_checks([block,stop,end],[(2,tail)],|e| { push(events,e); });
+        flow_checks([fallback,stop,end],[(2,report)],|e| { push(events,e); });
+        test.equal(events,list<FlowEffect>());
+        // Skip two untyped inner blocks. The next fallback reaches its
+        // close but a return in the following block suppresses its tail.
+        let actions = [block,block,end,end,fallback,end,block,stop,end,block,end];
+        flow_checks(actions,[(5,report),(8,tail),(10,tail),(10,report)],|e| { push(events,e); });
+        test.equal(events,[note,unit]);
+        flow_checks([block,end,fallback,end],[(1,tail),(1,tail),(3,report)],|e| { push(events,e); });
+        test.equal(events,[note,unit,unit,note]);
+        flow_checks([block,end],[(2,report)],|e| { push(events,e); });
+        test.equal(events,[note,unit,unit,note]);
+        ok(())
+    })
+}

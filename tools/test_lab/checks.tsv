@@ -2717,3 +2717,4 @@ Integrity	compiler.function_references	test_compiler_stored_name	compiler.stored
 Integrity	compiler.statement_ends	test_compiler_statement_block	compiler.statement_block	Preserve the block boundary for moves and skip flow events on elided function bodies.
 Integrity	compiler.iteration_blocks	test_compiler_iteration_bindings	compiler.iteration_bindings	Read both loop patterns and the optional filter before locating the source expression.
 Integrity	compiler.statement_values	test_compiler_statement_exits	compiler.exit_target compiler.exit_statement	Check the flow action and type of each jump and emit cleanup before a bare transfer.
+Integrity	compiler.flow_checks	test_compiler_flow_checks	compiler.flow_tail compiler.flow_checks	Attach discarded values only to adjacent block endings and reject let fallbacks that can fall through.

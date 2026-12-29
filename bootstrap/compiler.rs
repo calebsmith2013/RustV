@@ -2455,10 +2455,6 @@ mod scanner {
         }
     }
 
-    pub(super) fn flow_fallthrough(actions: Vec<rv_FlowAction>) -> Vec<u64> {
-        Arc::unwrap_or_clone(rv_flow_fallthrough(RvList::new(actions)).0)
-    }
-
     pub(super) fn solve_layout(count: usize, slots: usize, rules: Vec<super::semantic_types::layout::Rule>)
         -> (Vec<usize>, Vec<bool>)
     {

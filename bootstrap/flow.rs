@@ -4,7 +4,7 @@
 use super::inference::{Graph, Id};
 
 #[cfg(rv_scanner)]
-use super::scanner::flow_fallthrough;
+use super::scanner::{self, rv_FlowCheck as Check, RvList};
 #[cfg(rv_scanner)]
 pub(super) use super::scanner::rv_FlowAction as Action;
 
@@ -100,6 +100,7 @@ fn flow_fallthrough(actions: Vec<Action>) -> Vec<u64> {
     checks
 }
 
+#[cfg(not(rv_scanner))]
 enum Check {
     Tail(usize, Id, Id),
     Fallback(usize),
@@ -108,7 +109,7 @@ enum Check {
 #[derive(Default)]
 pub(super) struct Flow {
     actions: Vec<Action>,
-    checks: Vec<(usize, Check)>,
+    checks: Vec<(u64, Check)>,
     discarded: Option<(usize, Id)>,
 }
 
@@ -124,30 +125,54 @@ impl Flow {
         self.discarded = Some((semicolon, value));
     }
 
+    #[cfg(rv_scanner)]
+    pub fn block(&mut self, pos: usize, output: Id) {
+        let discarded = self.discarded.take().map(|(end, value)| (end as u64, value));
+        if let Some(check) = scanner::rv_flow_tail(pos as u64, output, discarded) {
+            self.checks.push((self.actions.len() as u64, check));
+        }
+        self.close();
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn block(&mut self, pos: usize, output: Id) {
         let discarded = self.discarded.take()
             .filter(|(end, _)| end + 1 == pos)
             .map_or(0, |(_, value)| value);
         if output != 0 {
             self.checks
-                .push((self.actions.len(), Check::Tail(pos, output, discarded)));
+                .push((self.actions.len() as u64, Check::Tail(pos, output, discarded)));
         }
         self.close();
     }
 
     pub fn fallback(&mut self, pos: usize) {
-        self.checks.push((self.actions.len(), Check::Fallback(pos)));
+        #[cfg(rv_scanner)]
+        let check = Check::v_Fallback(pos as u64);
+        #[cfg(not(rv_scanner))]
+        let check = Check::Fallback(pos);
+        self.checks.push((self.actions.len() as u64, check));
         self.close();
     }
 
+    #[cfg(rv_scanner)]
+    pub fn validate(self, graph: &mut Graph) {
+        use scanner::rv_FlowEffect::*;
+        scanner::rv_flow_checks(RvList::new(self.actions), RvList::new(self.checks), |effect| match effect {
+            v_Unit(pos, output, discarded) => graph.implicit_unit(pos as usize, output, discarded),
+            v_LetElse(pos, message) => graph.note(pos as usize, "E0308", message),
+        });
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn validate(self, graph: &mut Graph) {
         if self.checks.is_empty() {
             return;
         }
         let mut implicit = flow_fallthrough(self.actions).into_iter().peekable();
         for (step, check) in self.checks {
-            while implicit.next_if(|&n| n < step as u64).is_some() {}
-            if implicit.next_if_eq(&(step as u64)).is_none() {
+            while implicit.next_if(|&n| n < step).is_some() {}
+            if implicit.next_if_eq(&step).is_none() {
                 continue;
             }
             match check {

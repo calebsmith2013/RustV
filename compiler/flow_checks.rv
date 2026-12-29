@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Deferred checks refer to a close event in the flow stream. A block
+// ending in a transfer contributes no implicit unit constraint.
+copy enum FlowCheck { Tail(int,int,int), Fallback(int) }
+eq enum FlowEffect { Unit(int,int,int), LetElse(int,text) }
+
+// Only the semicolon immediately before this closing brace can explain
+// a discarded block value. The caller consumes the candidate even when
+// this block has no expected type.
+fn flow_tail(int close, int output, option<(int,int)> discarded) -> option<FlowCheck> {
+    if output==0 { return none(); }
+    if let some((end,value)) = discarded {
+        if close>0 && end==close-1 { return some(FlowCheck::Tail(close,output,value)); }
+    }
+    some(FlowCheck::Tail(close,output,0))
+}
+
+// Both streams are in parse order. Match each check against at most
+// one reachable block end and keep diagnostics in source traversal order.
+fn flow_checks(list<FlowAction> actions, list<(int,FlowCheck)> checks,
+               mut fn(FlowEffect) -> unit emit) -> unit {
+    if list_len(checks)==0 { return; }
+    let implicit = flow_fallthrough(actions);
+    let mut at = 0;
+    for (step,check) in checks {
+        while at<list_len(implicit) && implicit[at]<step { at+=1; }
+        if at==list_len(implicit) { return; }
+        if implicit[at]!=step { continue; }
+        at+=1;
+        match check {
+            FlowCheck::Tail(pos,output,discarded) { emit(FlowEffect::Unit(pos,output,discarded)); }
+            FlowCheck::Fallback(pos) {
+                emit(FlowEffect::LetElse(pos,
+                    "the else block of a let binding must exit with return, break, continue or a diverging expression"));
+            }
+        }
+    }
+}
