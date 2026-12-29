@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_group_values() -> result<unit> {
+    trials(|n| {
+        let value = int_text(n);
+        let single = |step| match step {
+            PatternMember::Item(at) { ok((at+1,value)) }
+            _ { err((0,"list in group")) }
+        };
+        test.equal(group_value([")"],0,single),ok((1,"()",true)));
+        test.equal(group_value(["(","x",")"],1,single),ok((3,value,false)));
+        test.equal(group_value(["x",",",")"],0,single),ok((3,"("+value+",)",true)));
+        test.equal(group_value(["x",",","x",")"],0,single),ok((4,"("+value+","+value+",)",true)));
+        let mut seen = list<int>();
+        let next = group_value(["x",",","f","(","z",")",",","b",",",")",";"],0,|step| {
+            let PatternMember::Item(at) = step else { return err((1,"unexpected rest")); };
+            push(seen,at);
+            if at==2 { ok((6,"f(z)")) } else { ok((at+1,value)) }
+        });
+        test.equal(next,ok((10,"("+value+",f(z),"+value+",)",true)));
+        test.equal(seen,[0,2,7]);
+        test.equal(group_value(["x","@}"],0,single),err((2,"expected ) before the end of the interpolation field")));
+        test.equal(group_value(["x","]"],0,single),err((2,"expected ), got ]")));
+        test.equal(group_value(["x"],0,single),err((1,"unexpected end of file")));
+        test.equal(group_value(["?"],0,|_| err((1,value))),err((1,value)));
+        for bad in [0,3] {
+            test.equal(group_value(["x",")"],0,|_| ok((bad,value))),err((0,"invalid expression cursor")));
+        }
+        test.equal(fixed_argument_end(["v",")","+"],1),ok(2));
+        test.equal(fixed_argument_end(["v",",",")"],1),ok(3));
+        test.equal(fixed_argument_end(["v",",","x"],1),err((2,"expected ), got ,")));
+        test.equal(fixed_argument_end(["v",","],1),err((2,"expected ), got ,")));
+        test.equal(fixed_argument_end(["@}"],0),err((1,"expected ) before the end of the interpolation field")));
+        test.equal(fixed_argument_end([],0),err((0,"unexpected end of file")));
+        ok(())
+    })
+}

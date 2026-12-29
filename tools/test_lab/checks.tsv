@@ -2728,3 +2728,4 @@ Integrity	compiler.assignment_paths	test_compiler_assignment_paths	compiler.plac
 Integrity	stdlib.git	test_git_additive_update	git.clone git.fetch_update git.apply_update git.snapshot_text git.update_status	Advance a populated checkout and verify new root and nested files against the live index
 Integrity	compiler.argument_items	test_compiler_argument_items	compiler.argument_items	Preserve argument labels, parameter positions, qualified values and errors at malformed separators.
 Integrity	compiler.closure_headers	test_compiler_closure_headers	compiler.closure_layout compiler.closure_header compiler.closure_body	Keep nested patterns, type cursors, callback arity and ownership consistent in stored, borrowed, job and action closures.
+Integrity	compiler.group_values	test_compiler_group_values	compiler.group_value compiler.fixed_argument_end	Distinguish a grouped value from a tuple, preserving nested expressions, trailing commas and error locations.

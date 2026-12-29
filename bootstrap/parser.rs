@@ -347,6 +347,9 @@ impl Scope {
 }
 
 pub(super) fn tuple_code(items: Vec<String>) -> String {
+    #[cfg(rv_scanner)]
+    return syntax::rv_tuple_type(syntax::RvList::new(items));
+    #[cfg(not(rv_scanner))]
     if items.is_empty() { "()".into() } else { format!("({},)", items.join(",")) }
 }
 
@@ -824,12 +827,34 @@ impl Parser {
             return Ok(());
         }
         let got = self.take()?;
+        #[cfg(rv_scanner)]
+        return Err(syntax::rv_required_token(got, word.to_owned()));
+        #[cfg(not(rv_scanner))]
         if got == "@}" {
             Err(format!("expected {word} before the end of the interpolation field"))
         } else {
             Err(format!("expected {word}, got {got}"))
         }
     }
+    #[cfg(rv_scanner)]
+    pub(super) fn end_arguments(&mut self) -> Result<()> {
+        let words = syntax::shared_tokens(self.words.all.clone());
+        let end = syntax::rv_fixed_argument_end(words, self.words.pos as u64)
+            .map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
+        self.words.pos = end as usize;
+        Ok(())
+    }
+
+    #[cfg(rv_scanner)]
+    pub(super) fn name(&mut self) -> Result<String> {
+        let words = syntax::shared_tokens(self.words.all.clone());
+        let (next, name) = syntax::rv_pattern_identifier(words, self.words.pos as u64)
+            .map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
+        self.words.pos = next as usize;
+        Ok(name)
+    }
+
+    #[cfg(not(rv_scanner))]
     // Fixed-arity operations reach here after parsing a nonempty argument
     // list. Do not accept a leading comma in an empty call or grouping.
     pub(super) fn end_arguments(&mut self) -> Result<()> {
@@ -838,9 +863,11 @@ impl Parser {
         }
         self.expect(")")
     }
+    #[cfg(not(rv_scanner))]
     pub(super) fn name(&mut self) -> Result<String> {
         self.name_ref().map(str::to_owned)
     }
+    #[cfg(not(rv_scanner))]
     fn name_ref(&mut self) -> Result<&str> {
         self.discard()?;
         let name = &self.words.all[self.words.pos - 1];
@@ -852,6 +879,7 @@ impl Parser {
             Err(format!("expected identifier, got {name}"))
         }
     }
+    #[cfg(not(rv_scanner))]
     // Grouping and a one-element tuple differ by the trailing comma. The
     // opening parenthesis has already been consumed by the caller.
     pub(super) fn parenthesized<T>(
@@ -3124,13 +3152,31 @@ impl Parser {
             v_List => self.list_literal(scope)?,
             v_Group => {
                 let mut items = vec![];
-                let mut tuple = false;
-                let code = self.parenthesized(|p| {
-                    let start = p.words.pos;
-                    let value = p.expression(scope, 0)?;
-                    items.push(p.expression_type(scope, start));
-                    Ok(value)
-                }, |parts| { tuple = true; tuple_code(parts) })?;
+                #[cfg(rv_scanner)]
+                let (code, tuple) = {
+                    let words = syntax::shared_tokens(self.words.all.clone());
+                    let (end, code, tuple) = syntax::rv_group_value(words, self.words.pos as u64, |item| {
+                        // The shared reader accepts a rest only for list patterns.
+                        let syntax::rv_PatternMember::v_Item(at) = item else { unreachable!() };
+                        self.words.pos = at as usize;
+                        let value = self.expression(scope, 0).map_err(|e| (self.words.pos as u64, e))?;
+                        items.push(self.expression_type(scope, at as usize));
+                        Ok((self.words.pos as u64, value))
+                    }).map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
+                    self.words.pos = end as usize;
+                    (code, tuple)
+                };
+                #[cfg(not(rv_scanner))]
+                let (code, tuple) = {
+                    let mut tuple = false;
+                    let code = self.parenthesized(|p| {
+                        let start = p.words.pos;
+                        let value = p.expression(scope, 0)?;
+                        items.push(p.expression_type(scope, start));
+                        Ok(value)
+                    }, |parts| { tuple = true; tuple_code(parts) })?;
+                    (code, tuple)
+                };
                 let graph = &mut self.declarations.typing.graph;
                 let id = if tuple {
                     graph.term("tuple", items)

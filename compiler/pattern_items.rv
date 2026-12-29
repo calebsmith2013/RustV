@@ -214,3 +214,27 @@ fn pattern_integer(list<text> tokens, int start, fn(text) -> PatternNumber looku
     }
     ok((next,(kind,low,high-int_from_flag(op==".."))))
 }
+
+// Grouping has the same comma rules in an expression and a pattern.
+// The driver supplies the nested values and tracks their type IDs.
+fn group_value(list<text> tokens, int first, mut fn(PatternMember) -> result<(int,text),(int,text)> read)
+    -> result<(int,text,bool),(int,text)> {
+    let mut parts = list<text>();
+    let mut cursor = first;
+    let layout = pattern_items(tokens,first,PatternLayout::Group,|item| {
+        let (next,value) = read(item)?;
+        if next<=cursor || next>list_len(tokens) { return err((cursor,"invalid expression cursor")); }
+        cursor=next+1;
+        push(parts,value);
+        ok(next)
+    })?;
+    let code = if layout.grouped { parts[0] } else { tuple_type(parts) };
+    ok((layout.next,code,!layout.grouped))
+}
+
+// After a required argument, a trailing comma belongs to this call
+// only when the closing parenthesis comes immediately after it.
+fn fixed_argument_end(list<text> tokens, int at) -> result<int,(int,text)> {
+    let comma = type_token(tokens,at)=="," && type_token(tokens,at+1)==")";
+    pattern_close(tokens,if comma { at+1 } else { at },")")
+}
