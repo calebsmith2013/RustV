@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_default_relays() -> result<unit> {
+    trials(|n| {
+        let tag = int_text(n);
+        let field = "value"+tag;
+        let name = "build"+tag;
+        let helper = "__defaults_rv_"+name;
+        test.equal(relay_types([]),"");
+        test.equal(relay_types(["'rv_borrow"]),"");
+        test.equal(relay_types(["'a","K: Eq + Clone","const N: usize","T: ::core::fmt::Debug"]),"::<K,N,T>");
+        test.equal(relay_types(["X"+tag+": Clone"]),"::<X"+tag+">");
+        test.equal(relay_site(false,false),"");
+        test.equal(relay_site(true,true),"self.");
+        test.equal(relay_site(true,false),"Self::");
+        let value = "p_"+field;
+        let arg = "mut "+value+": Option<rv_Key>";
+        let init = "let "+arg+" = match __arg_1 { Some(v) => v, None => Some(p_base) };\n";
+        let slot = "__arg_1: Option<Option<rv_Key>>";
+        test.equal(relay_slot(1,arg,"Some(p_base)"),ok((slot,init)));
+        test.equal(relay_slot(n,"bad","0"),err("invalid default parameter"));
+        test.equal(default_relay(name,false,"",true,false,"","","",["bad"],[field],[(0,"0")]),
+                   err("invalid default parameter"));
+        let params = ["mut p_base: T",arg,"p_last: u64"];
+        let required = ["p_base: T",value+": Option<rv_Key>","p_last: u64"];
+        let inputs = [params[0],slot,"__arg_2: Option<u64>"];
+        let defaults = [(1,"Some(p_base)"),(2,"rv_next()")];
+        let locals = init+"let p_last: u64 = match __arg_2 { Some(v) => v, None => rv_next() };\n";
+        for (method,receiver,site,start) in [(false,"","",""),(true,"","Self::",""),(true,"self,","self.","let p_self = self;\n")] {
+            for (sync,callback,bridge,wait) in [(true,false,"",""),(true,true,"",""),(false,false,"",".await"),(false,true,"__relay_",".await")] {
+                let call = "{ "+site+bridge+helper+"::<T>(p_base,Some("+value+"),Some(p_last))"+wait+" }";
+                let entry = helper+"<T: Clone>("+receiver+text_join(inputs,",")+")";
+                let expected = DefaultRelay(helper,start+locals,required,inputs,call,entry);
+                test.equal(default_relay(name,method,receiver,sync,callback,"<T: Clone>","::<T>",start,
+                                         params,["base",field,"last"],defaults),ok(expected));
+            }
+        }
+        test.equal(params[1],arg);
+        ok(())
+    })
+}

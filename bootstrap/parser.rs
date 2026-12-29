@@ -4600,6 +4600,12 @@ impl Parser {
             Some(text) => format!("rv_{name}{generics}({receiver}{})", text.rendered),
             None => format!("rv_{name}{generics}({receiver}{})", params.join(",")),
         };
+        #[cfg(rv_scanner)]
+        let forwarding_types = || {
+            if parameters.is_empty() { String::new() }
+            else { syntax::rv_relay_types(syntax::RvList::new(parameters.clone())) }
+        };
+        #[cfg(not(rv_scanner))]
         let forwarding_types = || {
             let types = parameters.iter().filter_map(|param| param.split_once(':').map(|t| t.0.strip_prefix("const ").unwrap_or(t.0))).collect::<Vec<_>>();
             if types.is_empty() { String::new() } else { format!("::<{}>", types.join(",")) }
@@ -4666,35 +4672,51 @@ impl Parser {
         // Keep the full arity entry point for function references, callbacks
         // and synchronous hosts. Omission has its own entry point so even
         // option<T> parameters distinguish a missing value from explicit none().
-        let helper = format!("__defaults_rv_{name}");
-        let call_site = if owner.is_some() {
-            if receiver.is_empty() { "Self::" } else { "self." }
-        } else {
-            self.exports.push(helper.clone());
-            ""
+        let types = forwarding_types();
+        #[cfg(rv_scanner)]
+        let (required, params, prefix, forward, helper) = {
+            let plan = syntax::rv_default_relay(
+                name, owner.is_some(), receiver.into(), self.synchronous,
+                !self.synchronous && self.declarations.callback_body(&target),
+                generics, types.clone(), prefix, syntax::RvList::new(params),
+                syntax::RvList::new(names.to_vec()),
+                syntax::RvList::new(defaults.into_iter().map(|(i, value)| (i as u64, value)).collect()),
+            )?;
+            if owner.is_none() { self.exports.push(plan.p_helper); }
+            (plan.p_required.into_vec(), plan.p_inputs.into_vec(), plan.p_prefix, plan.p_call, plan.p_entry)
         };
-        // The full-arity relay only forwards to the helper. Keep mutable
-        // value bindings in the helper that executes the actual body.
-        let required = params.iter().map(|p| p.strip_prefix("mut ").unwrap_or(p).to_owned())
-            .collect::<Vec<_>>();
-        let mut args = names.iter().map(|n| format!("p_{n}")).collect::<Vec<_>>();
-        for (i, value) in defaults {
-            let (binding, ty) = params[i].split_once(": ").unwrap();
-            prefix.push_str(&format!(
-                "let {binding}: {ty} = match __arg_{i} {{ Some(v) => v, None => {value} }};\n"
-            ));
-            params[i] = format!("__arg_{i}: Option<{ty}>");
-            args[i] = format!("Some({})", args[i]);
-        }
+        #[cfg(not(rv_scanner))]
+        let (required, params, prefix, forward, helper) = {
+            let helper = format!("__defaults_rv_{name}");
+            let call_site = if owner.is_some() {
+                if receiver.is_empty() { "Self::" } else { "self." }
+            } else {
+                self.exports.push(helper.clone());
+                ""
+            };
+            // The full-arity relay only forwards to the helper. Keep mutable
+            // value bindings in the helper that executes the actual body.
+            let required = params.iter().map(|p| p.strip_prefix("mut ").unwrap_or(p).to_owned())
+                .collect::<Vec<_>>();
+            let mut args = names.iter().map(|n| format!("p_{n}")).collect::<Vec<_>>();
+            for (i, value) in defaults {
+                let (binding, ty) = params[i].split_once(": ").unwrap();
+                prefix.push_str(&format!(
+                    "let {binding}: {ty} = match __arg_{i} {{ Some(v) => v, None => {value} }};\n"
+                ));
+                params[i] = format!("__arg_{i}: Option<{ty}>");
+                args[i] = format!("Some({})", args[i]);
+            }
+            let wait = if self.synchronous { "" } else { ".await" };
+            let relay = if !self.synchronous && self.declarations.callback_body(&target) { "__relay_" } else { "" };
+            let forward = format!("{{ {call_site}{relay}{helper}{types}({}){wait} }}", args.join(","));
+            let helper = format!("{helper}{generics}({receiver}{})", params.join(","));
+            (required, params, prefix, forward, helper)
+        };
         // A default expression may have started a task in this scope.
         let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
         let body = self.framed(declaration, &result, body, false);
-        let types = forwarding_types();
-        let wait = if self.synchronous { "" } else { ".await" };
-        let relay = if !self.synchronous && self.declarations.callback_body(&target) { "__relay_" } else { "" };
-        let forward = format!("{{ {call_site}{relay}{helper}{types}({}){wait} }}", args.join(","));
         let full = self.callback_definition(&target, signature, &entry, &result, &forward, &types, &required);
-        let helper = format!("{helper}{generics}({receiver}{})", params.join(","));
         let omitted = self.callback_definition(&target, signature, &helper, &result, &body, &types, &params);
         Ok(format!("{full}\n{omitted}"))
     }

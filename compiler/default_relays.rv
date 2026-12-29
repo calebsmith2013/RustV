@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Forward named type and length parameters. The borrowed input lifetime
+// is inferred at each call and has no bound separator.
+fn relay_types(list<text> parameters) -> text {
+    let mut names = list<text>();
+    for parameter in parameters {
+        if let ok(parts) = utf8.split_once(parameter,":") {
+            push(names,option_unwrap_or(utf8.strip_prefix(parts[0],"const "),parts[0]));
+        }
+    }
+    if list_len(names)==0 { return ""; }
+    "::<"+text_join(names,",")+">"
+}
+
+// A receiver is forwarded by method syntax. Associated functions use
+// the enclosing type and free functions can name the helper directly.
+fn relay_site(bool method, bool receiver) -> text {
+    if !method { return ""; }
+    if receiver { return "self."; }
+    "Self::"
+}
+
+// Wrap the entire user type in Option. An explicit none() must arrive
+// as Some(None), distinct from an omitted argument.
+fn relay_slot(int index, text parameter, text value) -> result<(text,text)> {
+    let ok(parts) = utf8.split_once(parameter,": ") else { return err("invalid default parameter"); };
+    let arg = "__arg_"+int_text(index);
+    let local = text_join(["let ",parameter," = match ",arg," { Some(v) => v, None => ",value," };\n"],"");
+    ok((arg+": Option<"+parts[1]+">",local))
+}
+
+eq struct DefaultRelay(text helper, text prefix, list<text> required, list<text> inputs, text call, text entry);
+
+// The public entry always accepts the full argument list. Only the
+// helper executes defaults and needs mutable parameter bindings.
+fn default_relay(text name, bool method, text receiver, bool synchronous, bool callback,
+                 text generics, text types, mut text prefix, mut list<text> params,
+                 list<text> names, list<(int,text)> defaults) -> result<DefaultRelay> {
+    let helper = "__defaults_rv_"+name;
+    let required = [for param in params { option_unwrap_or(utf8.strip_prefix(param,"mut "),param) }];
+    let mut args = [for key in names { "p_"+key }];
+    for (slot,value) in defaults {
+        let (input,local) = relay_slot(slot,params[slot],value)?;
+        text_append(prefix,local);
+        params[slot]=input;
+        args[slot]="Some("+args[slot]+")";
+    }
+    let site = relay_site(method,receiver!="");
+    let bridge = if !synchronous && callback { "__relay_" } else { "" };
+    let wait = if synchronous { "" } else { ".await" };
+    let call = text_join(["{ ",site,bridge,helper,types,"(",text_join(args,","),")",wait," }"],"");
+    let entry = text_join([helper,generics,"(",receiver,text_join(params,","),")"],"");
+    ok(DefaultRelay(helper,prefix,required,params,call,entry))
+}
