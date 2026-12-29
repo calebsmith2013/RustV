@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Read common revision expressions over raw commits and trees. Local dates,
-// incomplete object inventories and diagnostics stay with the provider.
+// Read revision expressions over raw commits and trees. Incomplete
+// object inventories and diagnostics stay with the provider.
 use std bytes as buf;
 use std encoding;
 use std text as utf8;
@@ -239,7 +239,7 @@ fn _selector_object(text id, text rest) -> option<text> {
 // Previous checkouts and upstream selectors can return a reference.
 // Consume each selector once, without recursive expansion. A tracking
 // cycle is finite because every hop consumes another explicit marker.
-fn _revision_selector(text expression, fn() -> option<int> now,
+fn _revision_selector(text expression, fn(text) -> option<int> date,
                       fn(text) -> result<option<(text,_RefTarget)>> read,
                       fn(text) -> option<bytes> tracking,
                       fn(text,int,bool) -> option<text> history) -> option<text> {
@@ -280,7 +280,7 @@ fn _revision_selector(text expression, fn() -> option<int> now,
         }
         let (resolved,target) = selected?;
         if kind!="u" && kind!="upstream" {
-            let position = _log_position(kind,now)?;
+            let position = date(kind)?;
             // Only an explicit HEAD uses its own checkout log.
             let log = if first && name=="HEAD" { "HEAD" } else { resolved };
             let id = if position==0 { encoding.hex(target.id) } else { history(log,position,false)? };

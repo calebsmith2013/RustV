@@ -713,9 +713,15 @@ def exercise(app, work):
         assert read("timeline@{" + date + "}:dir", "é 7") == b"=plain", date
     for date in ("2017-07-14T02:39:59Z", "2023-11-14T22:13:20Z", "2147483648"):
         assert read("timeline@{" + date + "}", "dir/é 7") == b"-", date
+    # A local ISO time uses the zone in effect at that calendar instant,
+    # even if the test is running on the other side of a DST transition.
+    import time
+    for when, result in [(1499999999, b"-"), (1500000000, b"=plain"),
+                         (1699999999, b"=plain"), (1700000000, b"-")]:
+        stamp = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when))
+        assert read("timeline@{" + stamp + "}", "dir/é 7") == result, stamp
     # Two days leave enough margin to test the live clock without
     # depending on the exact second or the machine's timezone.
-    import time
     current = int(time.time())
     history.write_bytes("".join(
         f"{before} {after} Fixture <f@example.test> {when} +0130\tmove\n"

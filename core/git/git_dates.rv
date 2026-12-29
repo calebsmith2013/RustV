@@ -151,3 +151,16 @@ fn _log_position(text value, mut fn() -> option<int> now) -> option<int> {
     if elapsed>current { return none(); }
     some(current-elapsed)
 }
+
+// A zone-less ISO time uses the offset at that local calendar instant.
+// Reuse UTC validation first so the platform cannot normalize an invalid
+// date. Git truncates historic offsets towards zero in whole minutes.
+fn _selector_date(text value, fn() -> option<int> now, fn(int) -> option<int> local) -> option<int> {
+    if let some(position) = _log_position(value,|| now()) { return some(position); }
+    let size = utf8.byte_len(value);
+    if size!=16 && size!=19 { return none(); }
+    let wall = _reflog_date(value+"Z")?;
+    let epoch = local(wall)?;
+    if epoch>=wall { return some(wall+(epoch-wall)/60*60); }
+    some(wall-(wall-epoch)/60*60)
+}

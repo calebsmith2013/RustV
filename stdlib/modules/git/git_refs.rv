@@ -289,6 +289,12 @@ struct ReflogCalendar {
 fn reflog_clock() -> (u64, u64) {
     let epoch = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default().as_secs();
+    (epoch, reflog_local(epoch).unwrap_or(epoch))
+}
+
+// Convert a validated wall time through the platform timezone database.
+// Date queries must distinguish an unavailable conversion from UTC.
+fn reflog_local(u64 epoch) -> option<u64> {
     #[cfg(any(windows, all(unix, target_pointer_width = "64")))]
     {
         unsafe extern "C" {
@@ -311,10 +317,12 @@ fn reflog_clock() -> (u64, u64) {
         if valid {
             calendar.daylight = -1;
             let local = unsafe { mktime(&mut calendar) };
-            if local >= 0 { return (epoch, local as u64); }
+            if local >= 0 { return some(local as u64); }
         }
     }
-    (epoch, epoch)
+    #[cfg(not(any(windows, all(unix, target_pointer_width = "64"))))]
+    let _ = epoch;
+    none()
 }
 
 // Walk one validated Git name inside the repository. Packed branches
