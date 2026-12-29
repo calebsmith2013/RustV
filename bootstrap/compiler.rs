@@ -2584,9 +2584,14 @@ mod scanner {
         rv_read_comparison(RvList(words), start as u64, end as u64, |index| bound(index as usize))
     }
 
-    pub fn local_list(words: Arc<Vec<String>>, name: usize, first: usize) -> Option<usize> {
-        let pos = rv_local_list(RvList(words), name as u64, first as u64) as usize;
-        (pos != 0).then_some(pos)
+    pub fn collection_storage(
+        kind: rv_LiteralFamily, words: Arc<Vec<String>>, name: usize, at: usize, callback: bool,
+        external: bool, bound: impl Fn(&str) -> bool, constructor: impl Fn(&str) -> bool,
+    ) -> Option<usize> {
+        rv_collection_storage(
+            kind, RvList(words), name as u64, at as u64, callback, external,
+            |key| bound(&key), |key| constructor(&key),
+        ).map(|i| i as usize)
     }
 
     pub fn index_receiver(words: Arc<Vec<String>>, first: usize) -> bool {

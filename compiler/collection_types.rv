@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The parser has already separated fixed arrays from the three
+// variably sized collection families.
+fn collection_family(text token) -> LiteralFamily {
+    match token {
+        "map" { LiteralFamily::Map }
+        "set" { LiteralFamily::Set }
+        _ { LiteralFamily::List }
+    }
+}
+
+// A bracketed list delegates to the ordinary list reader, which owns
+// its element constraints. Other empty collections need a type hint.
+fn collection_mode(LiteralFamily kind, bool bracket, fn() -> bool closed) -> (bool,bool) {
+    if !bracket { return (false,true); }
+    if kind==LiteralFamily::List { return (true,false); }
+    (false,closed())
+}
+
+// Prefix only the outer type arguments when calling the constructor.
+// The arguments themselves can be nested generic type expressions.
+fn collection_code(LiteralFamily kind, text key, text item, bool empty) -> text {
+    let (container,args,init) = match kind {
+        LiteralFamily::List { ("RvList",key,"Vec::new()") }
+        LiteralFamily::Set { ("RvSet",key,"") }
+        LiteralFamily::Map { ("RvMap",key+","+item,"") }
+    };
+    let parameters = "<"+args+">";
+    if empty { return container+"::"+parameters+"::new("+init+")"; }
+    container+parameters
+}
+
+// Apply a concrete list element annotation without evaluating the body twice.
+fn typed_list(text element, text body) -> text {
+    let ty = collection_code(LiteralFamily::List,element,"",false);
+    "{ let __typed: "+ty+" = "+body+"; __typed }"
+}
+
+// Consider local storage only at a complete mutable initializer.
+// A shadowed list operation or an unknown import invalidates the
+// assumptions behind the bounded lookahead in local_list.
+fn collection_storage(LiteralFamily kind, list<text> tokens, int name, int at,
+                      bool callback, bool external, fn(text) -> bool bound,
+                      fn(text) -> bool constructor) -> option<int> {
+    if kind!=LiteralFamily::List || at>=list_len(tokens) || tokens[at]!=";" || callback || external {
+        return none();
+    }
+    if bound("push") || bound("list_len") || constructor("rv_list_len") || constructor("rv_push") {
+        return none();
+    }
+    let finish = local_list(tokens,name,at+1);
+    if finish==0 { return none(); }
+    some(finish)
+}

@@ -137,28 +137,24 @@ impl Parser {
             self.words.literals.push(start);
             return self.array_items(scope, start, key, arg, explicit);
         }
-        let (kind, ty, value) = match name {
-            "map" => {
-                if explicit {
-                    self.expect(",")?;
-                }
-                let (item, value) = self.collection_argument(explicit)?;
-                (Collection::v_Map, format!("RvMap<{arg},{item}>"), value)
-            }
-            "set" => (Collection::v_Set, format!("RvSet<{arg}>"), UNKNOWN),
-            _ => (Collection::v_List, format!("RvList<{arg}>"), UNKNOWN),
+        let kind = syntax::rv_collection_family(name.to_owned());
+        let (item, value) = if kind == Collection::v_Map {
+            if explicit { self.expect(",")?; }
+            self.collection_argument(explicit)?
+        } else {
+            (String::new(), UNKNOWN)
         };
-        if explicit {
-            self.expect(">")?;
-        }
-        if self.at("[") {
-            #[cfg(browser_frontend)]
-            self.words.literals.push(start);
-            if kind == Collection::v_List {
-                self.take()?;
-                let items = self.list_items(scope, start, key)?;
-                return Ok(format!("{{ let __typed: {ty} = {items}; __typed }}"));
-            }
+        if explicit { self.expect(">")?; }
+        let literal = self.at("[");
+        #[cfg(browser_frontend)]
+        if literal { self.words.literals.push(start); }
+        let (list, incomplete) = syntax::rv_collection_mode(kind, literal, || {
+            self.words.as_slice().get(1).is_some_and(|w| w == "]")
+        });
+        if list {
+            self.take()?;
+            let items = self.list_items(scope, start, key)?;
+            return Ok(syntax::rv_typed_list(arg, items));
         }
         let args = if kind == Collection::v_Map {
             vec![key, value]
@@ -171,37 +167,30 @@ impl Parser {
             Collection::v_List => "list",
         };
         let whole = self.declarations.typing.collection_type(start, container, &args);
-        if !self.at("[") || self.words.as_slice().get(1).is_some_and(|w| w == "]") {
+        if incomplete {
             self.declarations.typing.graph.incomplete_value(start, whole);
         }
-        if !self.at("[") {
+        if !literal {
             self.expect("(")?;
             self.expect(")")?;
-            let empty = if kind == Collection::v_List {
-                "Vec::new()"
-            } else {
-                ""
-            };
             self.declarations
                 .typing
                 .graph
                 .remember(start, self.words.pos, whole);
             if let ExpressionSite::MutableInitializer { name, binding } = site {
-                if kind == Collection::v_List && self.at(";") && !scope.in_callback
-                    && self.external.is_empty()
-                    && !scope.bindings.contains_key("push") && !scope.bindings.contains_key("list_len")
-                    && self.declarations.constructor_fields("rv_list_len").is_none()
-                    && self.declarations.constructor_fields("rv_push").is_none()
-                {
-                    if let Some(finish) = syntax::local_list(self.words.all.clone(), name, self.words.pos + 1) {
-                        *binding = Binding::LocalList { finish };
-                        return Ok(format!("Vec::<{arg}>::new()"));
-                    }
+                if let Some(finish) = syntax::collection_storage(
+                    kind, self.words.all.clone(), name, self.words.pos, scope.in_callback,
+                    !self.external.is_empty(), |key| scope.bindings.contains_key(key),
+                    |key| self.declarations.constructor_fields(key).is_some(),
+                ) {
+                    *binding = Binding::LocalList { finish };
+                    return Ok(format!("Vec::<{arg}>::new()"));
                 }
             }
-            return Ok(format!("{}::new({empty})", ty.replacen('<', "::<", 1)));
+            return Ok(syntax::rv_collection_code(kind, arg, item, true));
         }
         self.take()?;
+        let ty = syntax::rv_collection_code(kind, arg, item, false);
         let mut code;
         let end;
         if self.at("for") {

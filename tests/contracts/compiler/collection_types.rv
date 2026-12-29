@@ -1,0 +1,45 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_collection_types() -> result<unit> {
+    trials(|n| {
+        let suffix = int_text(n);
+        let element = "Pair<T"+suffix+",RvSet<U>>";
+        let item = "V"+suffix;
+        let skip = || { test.expect(false,"unexpected bracket lookup"); false };
+        let name = "xs"+suffix;
+        let words = [name,"=","list","(",")",";","push","(",name,",","1",")",";","}"];
+        let absent = |s| false;
+        let present = |s| true;
+        let reject = |s| { test.expect(false,"unexpected name lookup"); false };
+        for spec in [("list",LiteralFamily::List,"RvList",element,"Vec::new()"),
+                     ("set",LiteralFamily::Set,"RvSet",element,""),
+                     ("map",LiteralFamily::Map,"RvMap",element+","+item,"")] {
+            let (word,kind,ty,args,init) = spec;
+            test.expect(collection_family(word)==kind,word);
+            test.equal(collection_mode(kind,false,skip),(false,true));
+            for closed in [true,false] {
+                if word=="list" { test.equal(collection_mode(kind,true,skip),(true,false)); }
+                else { test.equal(collection_mode(kind,true,|| closed),(false,closed)); }
+            }
+            test.equal(collection_code(kind,element,item,false),ty+"<"+args+">");
+            test.equal(collection_code(kind,element,item,true),ty+"::<"+args+">::new("+init+")");
+            let expected = if word=="list" { some(13) } else { none() };
+            test.equal(collection_storage(kind,words,0,5,false,false,absent,absent),expected);
+        }
+        let make = "make"+suffix+"()";
+        test.equal(typed_list(element,make),"{ let __typed: RvList<"+element+"> = "+make+"; __typed }");
+        let family = LiteralFamily::List;
+        let missing = none::<int>();
+        test.equal(collection_storage(family,words,0,4,false,false,reject,reject),missing);
+        test.equal(collection_storage(family,words,0,list_len(words),false,true,reject,reject),missing);
+        test.equal(collection_storage(family,words,0,5,true,false,reject,reject),missing);
+        test.equal(collection_storage(family,words,0,5,false,true,reject,reject),missing);
+        test.equal(collection_storage(family,words,0,5,false,false,present,reject),missing);
+        test.equal(collection_storage(family,words,0,5,false,false,|s| s=="list_len",reject),missing);
+        test.equal(collection_storage(family,words,0,5,false,false,absent,present),missing);
+        test.equal(collection_storage(family,words,0,5,false,false,absent,|s| s=="rv_push"),missing);
+        test.equal(collection_storage(family,words,0,12,false,false,absent,absent),missing);
+        ok(())
+    })
+}

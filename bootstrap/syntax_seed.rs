@@ -1010,8 +1010,52 @@ pub(super) fn callback_once(words: Arc<Vec<String>>, body: usize, at: usize, nam
     false
 }
 
+pub(super) fn rv_collection_family(token: String) -> rv_LiteralFamily {
+    use rv_LiteralFamily::*;
+    match token.as_str() { "map" => v_Map, "set" => v_Set, _ => v_List }
+}
+
+pub(super) fn rv_collection_mode(
+    kind: rv_LiteralFamily, bracket: bool, closed: impl Fn() -> bool,
+) -> (bool, bool) {
+    let list = bracket && kind == rv_LiteralFamily::v_List;
+    (list, !list && (!bracket || closed()))
+}
+
+pub(super) fn rv_collection_code(
+    kind: rv_LiteralFamily, key: String, item: String, empty: bool,
+) -> String {
+    use rv_LiteralFamily::*;
+    let ty = match kind {
+        v_List => format!("RvList<{key}>"),
+        v_Set => format!("RvSet<{key}>"),
+        v_Map => format!("RvMap<{key},{item}>"),
+    };
+    if !empty { return ty; }
+    let init = if kind == v_List { "Vec::new()" } else { "" };
+    format!("{}::new({init})", ty.replacen('<', "::<", 1))
+}
+
+pub(super) fn rv_typed_list(element: String, body: String) -> String {
+    format!("{{ let __typed: RvList<{element}> = {body}; __typed }}")
+}
+
+pub(super) fn collection_storage(
+    kind: rv_LiteralFamily, words: Arc<Vec<String>>, name: usize, at: usize, callback: bool,
+    external: bool, bound: impl Fn(&str) -> bool, constructor: impl Fn(&str) -> bool,
+) -> Option<usize> {
+    if kind == rv_LiteralFamily::v_List && words.get(at).is_some_and(|w| w == ";")
+        && !callback && !external && !bound("push") && !bound("list_len")
+        && !constructor("rv_list_len") && !constructor("rv_push")
+    {
+        local_list(words, name, at + 1)
+    } else {
+        None
+    }
+}
+
 // Seed counterpart of local_list in compiler/transfers.rv.
-pub(super) fn local_list(words: Arc<Vec<String>>, name: usize, first: usize) -> Option<usize> {
+fn local_list(words: Arc<Vec<String>>, name: usize, first: usize) -> Option<usize> {
     if name >= first || first >= words.len() { return None; }
     let target = &words[name];
     let mut depth = 0;
