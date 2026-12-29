@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_conditional_chain() -> result<unit> {
+    trials(|n| {
+        let count = n%11+1;
+        for probes in [true,false] {
+            for required in [true,false] {
+                for complete in [true,false] {
+                    let mut expected = "";
+                    for i in 0..count {
+                        if i!=0 {
+                            expected+="else ";
+                            if probes { expected+="{ no"+int_text(i-1)+" "; }
+                        }
+                        expected+="if c"+int_text(i)+" {yes}";
+                    }
+                    let last = if probes { "no"+int_text(count-1)+" " } else { "" };
+                    if complete { expected+="else {"+last+"done}"; }
+                    else if probes { expected+="else { "+last+" }"; }
+                    if probes {
+                        for i in 1..count { expected+="}"; }
+                    }
+                    let mut num = 0;
+                    let result = conditional_chain(required,|step| {
+                        match step {
+                            ConditionalRead::Arm(allow) {
+                                test.equal(allow,!required && num==0);
+                                let guard = "c"+int_text(num);
+                                let skip = if probes { "no"+int_text(num)+" " } else { "" };
+                                num+=1;
+                                ok(ConditionalPart(some(guard),"{yes}",skip,num<count || complete))
+                            }
+                            ConditionalRead::Else(prefix) {
+                                if num==count && !complete { return err("expected else"); }
+                                ok(ConditionalPart(none(),"{"+prefix+"done}","",num<count))
+                            }
+                        }
+                    });
+                    test.equal(num,count);
+                    if required && !complete { test.equal(result,err("expected else")); }
+                    else { test.equal(result,ok((expected,complete))); }
+                }
+            }
+        }
+        let folded = conditional_chain(false,|step| {
+            ok(ConditionalPart(none(),"{counter}","",false))
+        });
+        test.equal(folded,ok(("{counter}",false)));
+        test.equal(conditional_chain(true,|step| err("guard")),err("guard"));
+        ok(())
+    })
+}

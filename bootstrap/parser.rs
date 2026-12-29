@@ -3566,6 +3566,62 @@ impl Parser {
     }
 
     // The final flag says whether an else block completed the chain.
+    #[cfg(rv_scanner)]
+    fn conditional(&mut self, scope: &Scope, require_else: bool) -> Result<(String, bool)> {
+        use syntax::{rv_ConditionalPart as Part, rv_ConditionalRead as Read};
+        let first = self.words.pos - 1;
+        let output = self.declarations.typing.graph.branch(first);
+        self.flow.push(FlowOp::v_Choice);
+        let (code, complete) = syntax::rv_conditional_chain(require_else, |step| {
+            let mut body = String::new();
+            let (guard, skipped, more) = match step {
+                Read::v_Arm(allow_counter) => {
+                    let pos = self.words.pos - 1;
+                    let yes = self.arm_probe(pos, "if", 0);
+                    let no = self.arm_probe(pos, "if", 1);
+                    self.flow.push(FlowOp::v_Guard);
+                    let (guard, success) = self.condition(scope)?;
+                    self.flow.close();
+                    let counter = allow_counter && success.is_none() && self.counter_arm(scope);
+                    let mut arm = success.unwrap_or_else(|| scope.clone());
+                    let visible = if counter {
+                        arm.counter_guard = Some(guard.into_boxed_str());
+                        None
+                    } else {
+                        Some(guard)
+                    };
+                    self.block_with_prefix(arm, &mut body, &yes, output)?;
+                    (visible, no, self.at("else"))
+                }
+                Read::v_Else(prefix) => {
+                    self.expect("else")?;
+                    let another = self.at("if");
+                    if another {
+                        self.discard()?;
+                    } else {
+                        self.block_with_prefix(scope.clone(), &mut body, &prefix, output)?;
+                    }
+                    (None, String::new(), another)
+                }
+            };
+            Ok(Part { p_guard: guard, p_body: body, p_skipped: skipped, p_more: more })
+        })?;
+        if !complete {
+            self.flow.push(FlowOp::v_Block);
+            self.flow.close();
+        }
+        self.flow.close();
+        let graph = &mut self.declarations.typing.graph;
+        let result = if complete { output } else {
+            let unit = graph.atom("unit");
+            graph.expect(first, unit, output);
+            unit
+        };
+        graph.remember(first, self.words.pos, result);
+        Ok((code, complete))
+    }
+
+    #[cfg(not(rv_scanner))]
     fn conditional(&mut self, scope: &Scope, require_else: bool) -> Result<(String, bool)> {
         let first = self.words.pos - 1;
         let output = self.declarations.typing.graph.branch(first);

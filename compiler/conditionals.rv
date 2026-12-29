@@ -1,0 +1,46 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The first standalone statement can fold its condition into a counter
+// update. Later arms and value expressions always keep the guard.
+enum ConditionalRead { Arm(bool), Else(text) }
+struct ConditionalPart(option<text> guard, text body, text skipped, bool more);
+
+// Keep the chain flat in ordinary output. With coverage, put the probe
+// for a failed test just before the next condition. The last unselected
+// path of a statement still needs a probe and has an implicit unit value.
+fn conditional_chain(bool required, mut fn(ConditionalRead) -> result<ConditionalPart> read)
+                     -> result<(text,bool)> {
+    let mut code = "";
+    let mut nested = 0;
+    let mut complete = false;
+    loop {
+        let arm = read(ConditionalRead::Arm(!required && code==""))?;
+        if let some(guard) = arm.guard {
+            text_append(code,"if ");
+            text_append(code,guard);
+            text_append(code," ");
+        }
+        text_append(code,arm.body);
+        if !required && !arm.more {
+            if arm.skipped!="" {
+                text_append(code,"else { ");
+                text_append(code,arm.skipped);
+                text_append(code," }");
+            }
+            break;
+        }
+        let other = read(ConditionalRead::Else(arm.skipped))?;
+        text_append(code,"else ");
+        if !other.more {
+            text_append(code,other.body);
+            complete=true;
+            break;
+        }
+        if arm.skipped!="" {
+            text_append(code,"{ ");
+            text_append(code,arm.skipped);
+            nested+=1;
+        }
+    }
+    for i in 0..nested { text_append(code,"}"); }
+    ok((code,complete))
+}
