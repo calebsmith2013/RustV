@@ -1,0 +1,156 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Anonymous smart HTTP discovery, full wants and the side-band-64k
+// response. No shallow boundaries, thin packs or shared server state.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+struct _SmartRefs(bytes head, list<(bytes,_LiveRef)> refs, list<bytes> wants, bool quiet);
+
+// Git's length includes all four hexadecimal digits. Reserve an empty
+// result for a flush. The messages used below never have empty payloads.
+fn _smart_packet(bytes data, int at) -> option<(int,bytes)> {
+    if at>buf.len(data) || buf.len(data)-at<4 { return none(); }
+    let mut size = 0;
+    for i in at..at+4 {
+        let c = byte_at(data,i);
+        let digit = if c>=48 && c<=57 { c-48 }
+            else if c>=97 && c<=102 { c-87 }
+            else if c>=65 && c<=70 { c-55 }
+            else { return none(); };
+        size=size*16+digit;
+    }
+    if size==0 { return some((at+4,b"")); }
+    if size<=4 || size>65520 || size>buf.len(data)-at { return none(); }
+    some((at+size,data[at+4..at+size]))
+}
+
+// The first reference carries all capabilities. A symbolic default
+// branch is required to install a matching local branch and upstream.
+fn _smart_capabilities(bytes raw) -> option<(text,bool)> {
+    let ok(caps) = encoding.text(raw) else { return none(); };
+    if utf8.has_control(caps) { return none(); }
+    let mut target = none::<text>();
+    let mut band = false;
+    let mut delta = false;
+    let mut quiet = false;
+    for value in utf8.iter_split(caps," ") {
+        if value=="side-band-64k" { band=true; }
+        if value=="ofs-delta" { delta=true; }
+        if value=="no-progress" { quiet=true; }
+        if utf8.starts_with(value,"object-format=") && value!="object-format=sha1" { return none(); }
+        if let some(key) = utf8.strip_prefix(value,"symref=HEAD:") {
+            let name = utf8.strip_prefix(key,"refs/heads/")?;
+            if is_some(target) || !_clone_branch(name) { return none(); }
+            target=some(key);
+        }
+    }
+    if !band || !delta { return none(); }
+    some((target?,quiet))
+}
+
+// Check each direct name exactly once. A peeled tag describes the
+// preceding tag and must never turn into a reference or an extra want.
+fn _smart_discovery(bytes data) -> option<_SmartRefs> {
+    if buf.len(data)>8388608 { return none(); }
+    let (start,label) = _smart_packet(data,0)?;
+    if label!=b"# service=git-upload-pack\n" && label!=b"# service=git-upload-pack" { return none(); }
+    let (next,end) = _smart_packet(data,start)?;
+    if end!=b"" { return none(); }
+    let mut at = next;
+    let mut names = set<text>();
+    let mut targets = set<bytes>();
+    let mut refs = list<(bytes,_LiveRef)>();
+    let mut wants = list<bytes>();
+    let mut previous = "";
+    let mut branch = "";
+    let mut head = b"";
+    let mut quiet = false;
+    let mut matched = false;
+    let mut first = true;
+    while true {
+        let (after,packet) = _smart_packet(data,at)?;
+        at=after;
+        if packet==b"" { break; }
+        let line = option_unwrap_or(buf.strip_suffix(packet,b"\n"),packet);
+        if buf.len(line)<42 || byte_at(line,40)!=32 { return none(); }
+        let ok(hex_id) = encoding.text(line[..40]) else { return none(); };
+        let ok(id) = _ref_oid(hex_id) else { return none(); };
+        if is_none(buf.find_not(id,0,0)) { return none(); }
+        if first {
+            let zero = buf.find_byte(line,41,0)?;
+            if line[41..zero]!=b"HEAD" { return none(); }
+            let (key,silent) = _smart_capabilities(line[zero+1..])?;
+            quiet=silent;
+            branch=key;
+            head=id;
+            first=false;
+            continue;
+        }
+        let ok(name) = encoding.text(line[41..]) else { return none(); };
+        if let some(tag) = utf8.strip_suffix(name,"^{}") {
+            if tag!=previous || !utf8.starts_with(tag,"refs/tags/") { return none(); }
+            previous="";
+            continue;
+        }
+        if !utf8.starts_with(name,"refs/") || !_ref_name(name) || !set_insert(names,name) ||
+           set_len(names)>65536 { return none(); }
+        previous=name;
+        if !utf8.starts_with(name,"refs/heads/") && !utf8.starts_with(name,"refs/tags/") { continue; }
+        if name==branch {
+            if id!=head { return none(); }
+            matched=true;
+        }
+        push(refs,(encoding.bytes(name),_LiveRef::Direct(id)));
+        if set_insert(targets,id) { push(wants,id); }
+    }
+    if !matched || at!=buf.len(data) { return none(); }
+    some(_SmartRefs(encoding.bytes("ref: "+branch+"\n"),refs,wants,quiet))
+}
+
+// Request only advertised objects. Without any haves or a thin-pack
+// capability, the result can be verified without a local object store.
+fn _smart_wants(_SmartRefs remote) -> option<bytes> {
+    if list_len(remote.wants)==0 || list_len(remote.wants)>65536 { return none(); }
+    let mut rows = list<bytes>();
+    for id in remote.wants {
+        if buf.len(id)!=20 { return none(); }
+        let mut line = "want "+encoding.hex(id);
+        if list_len(rows)==0 {
+            line+=" side-band-64k ofs-delta";
+            if remote.quiet { line+=" no-progress"; }
+        }
+        let ok(size) = encoding.uint_be(utf8.byte_len(line)+5,2) else { return none(); };
+        push(rows,encoding.bytes(encoding.hex(size)+line+"\n"));
+    }
+    push(rows,b"00000009done\n");
+    some(buf.join(rows,b""))
+}
+
+// Ignore progress, reject failure and unknown streams, and require
+// both the final flush and the end of the response before indexing.
+fn _smart_response(bytes data) -> option<bytes> {
+    if buf.len(data)>50331648 { return none(); }
+    let (start,ack) = _smart_packet(data,0)?;
+    if ack!=b"NAK\n" && ack!=b"NAK" { return none(); }
+    let mut at = start;
+    let mut total = 0;
+    let mut parts = list<bytes>();
+    for packet_index in 0..262144 {
+        let (after,packet) = _smart_packet(data,at)?;
+        at=after;
+        if packet==b"" {
+            if total<32 || at!=buf.len(data) { return none(); }
+            let pack = buf.join(parts,b"");
+            if pack[..4]!=b"PACK" { return none(); }
+            return some(pack);
+        }
+        let stream = byte_at(packet,0);
+        if stream==2 { continue; }
+        if stream!=1 { return none(); }
+        total+=buf.len(packet)-1;
+        if total>41943040 { return none(); }
+        if buf.len(packet)>1 { push(parts,packet[1..]); }
+    }
+    none()
+}

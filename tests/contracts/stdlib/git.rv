@@ -8341,6 +8341,67 @@ fn test_git_checkout_delete() -> result<unit> {
     })
 }
 
+fn test_git_smart_discovery() -> result<unit> {
+    trials(|n| {
+        let pkt = |body| {
+            let ok(size) = encoding.uint_be(bytes.len(body)+4,2) else { return b""; };
+            bytes.concat(encoding.bytes(encoding.hex(size)),body)
+        };
+        let branch = "refs/heads/feat/"+int_text(n);
+        let sha = text.repeat("ba",20);
+        let tag = text.repeat("ed",20);
+        let id = encoding.unhex(sha)?;
+        let tagged = encoding.unhex(tag)?;
+        let service = b"001e# service=git-upload-pack\n0000";
+        let caps = "side-band-64k ofs-delta no-progress object-format=sha1 symref=HEAD:"+branch;
+        let head = pkt(encoding.bytes(sha+" HEAD\0"+caps+"\n"));
+        let first = pkt(encoding.bytes(sha+" "+branch+"\n"));
+        let alt = pkt(encoding.bytes(sha+" refs/heads/more"));
+        let note = pkt(encoding.bytes(sha+" refs/notes/commits\n"));
+        let release = pkt(encoding.bytes(tag+" refs/tags/v1\n"));
+        let peel = pkt(encoding.bytes(sha+" refs/tags/v1^{}\n"));
+        let data = bytes.join([service,head,first,alt,note,release,peel,b"0000"],b"");
+        let some(remote) = _smart_discovery(data) else { return err("advertisement"); };
+        test.equal(remote.head,encoding.bytes("ref: "+branch+"\n"));
+        test.equal(remote.wants,[id,tagged]);
+        test.equal(list_len(remote.refs),3);
+        let (label,_) = remote.refs[2];
+        test.equal(label,b"refs/tags/v1");
+        let wanted = "0056want "+sha+" side-band-64k ofs-delta no-progress\n0032want "+tag+"\n00000009done\n";
+        test.equal(_smart_wants(remote),some(encoding.bytes(wanted)));
+        let some((key,quiet)) = _smart_capabilities(encoding.bytes("ofs-delta side-band-64k symref=HEAD:"+branch))
+            else { return err("capabilities"); };
+        test.equal((key,quiet),(branch,false));
+        for extra in [" object-format=sha256"," symref=HEAD:refs/heads/next","\0ignored"] {
+            test.expect(is_none(_smart_capabilities(encoding.bytes(caps+extra))),"invalid capability");
+        }
+        let wrong = pkt(encoding.bytes(tag+" "+branch));
+        let bad = pkt(encoding.bytes(sha+" refs/heads/../x"));
+        for changes in [[first,first],[alt],[wrong],[first,bad],[first,peel],[first,release,peel,peel]] {
+            let body = bytes.join([service,head,bytes.join(changes,b""),b"0000"],b"");
+            test.expect(is_none(_smart_discovery(body)),"invalid refs");
+        }
+        test.expect(is_none(_smart_discovery(data[..n%bytes.len(data)])),"truncated advertisement");
+        test.expect(is_none(_smart_discovery(bytes.concat(data,b"x"))),"extra bytes");
+        test.equal(_smart_packet(b"x000A123456",1),some((11,b"123456")));
+        test.equal(_smart_packet(b"0000",0),some((4,b"")));
+        for broken in [b"0003",b"0004",b"ffF1",b"00x5y",b"0005",b"",b"000"] {
+            test.expect(is_none(_smart_packet(broken,0)),"packet length");
+        }
+        let image = bytes.concat(b"PACK",encoding.bytes(text.repeat("p",28+n%37)));
+        let split = n%bytes.len(image);
+        let prefix = bytes.join([b"0008NAK\n",pkt(bytes.concat(hex"01",image[..split])),
+            pkt(bytes.concat(hex"02",b"counting\n")),pkt(bytes.concat(hex"01",image[split..]))],b"");
+        test.equal(_smart_response(bytes.concat(prefix,b"0000")),some(image));
+        for tail in [b"",b"0000x",b"0001",pkt(hex"03626164"),pkt(hex"04")] {
+            test.expect(is_none(_smart_response(bytes.concat(prefix,tail))),"incomplete pack");
+        }
+        test.expect(is_none(_smart_response(b"0008ACK\n0000")),"unrequested ACK");
+        test.expect(is_none(_smart_response(b"0008NAK\n0000")),"no pack");
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
