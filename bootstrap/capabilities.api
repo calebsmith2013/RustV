@@ -730,6 +730,8 @@ call	diff.split	FPSW-	-
 call	diff.three_way	FPSW-	-
 call	diff.unified	FPSW-	-
 call	diff.words	FPSW-	-
+call	directory_auth.bind	F----	package
+call	directory_auth.verify	F----	package
 call	directory_reader.next	FP---	package
 call	directory_reader.next_paths	FP---	package
 call	directory_reader.open	FP---	package
@@ -1703,6 +1705,8 @@ call	json.text	FP-WB	-
 call	json.value	FP-WB	-
 call	json.with_field	FP-WB	-
 call	json_string	FPSWB	-
+call	jwt_hs256.sign	F----	package
+call	jwt_hs256.verify	F----	package
 call	lantern.Aabb	FPSWB	graphics
 call	lantern.Animation	FPSWB	graphics
 call	lantern.Animator	FPSWB	graphics
@@ -2110,6 +2114,8 @@ call	log.debug	FP---	-
 call	log.error	FP---	-
 call	log.info	FP---	-
 call	log.warn	FP---	-
+call	mail_smtp.send	F----	package
+call	mail_smtp.verify	F----	package
 call	map	FPSWB	-
 call	map_clear	FPSWB	-
 call	map_contains	FPSWB	-
@@ -3056,6 +3062,8 @@ call	parquet.write	F----	-
 call	parquet.write_with_mode	F----	-
 call	parse_i64	FPSWB	-
 call	parse_int	FPSWB	-
+call	password_bcrypt.hash	F----	package
+call	password_bcrypt.verify	F----	package
 call	path	FPSWB	-
 call	path_text	FPSWB	-
 call	pcm.Bin	FPSWB	-
@@ -3314,6 +3322,10 @@ call	safetensors.read_slice	FPSWB	-
 call	safetensors.source	FPSWB	-
 call	safetensors.stat	FPSWB	-
 call	safetensors.tensors	FPSWB	-
+call	saml_sp.finish	F----	package
+call	saml_sp.login	F----	package
+call	saml_sp.logout	F----	package
+call	saml_sp.metadata	F----	package
 call	sdk_path	FP---	-
 call	sdl.audio_frames	FP-WB	graphics
 call	sdl.audio_spec	FP-WB	graphics
@@ -4436,13 +4448,18 @@ module	host	--S--	host
 module	lantern	FPSWB	graphics
 module	native	--S--	host
 sdk	clock_metrics	FP---	package
+sdk	directory_auth	F----	package
 sdk	directory_reader	FP---	package
 sdk	directory_tree	FP---	package
 sdk	file_metadata	FP---	package
 sdk	gzip	FP---	package
 sdk	host_metrics	FP---	package
+sdk	jwt_hs256	F----	package
 sdk	local_http	FP---	package
+sdk	mail_smtp	F----	package
+sdk	password_bcrypt	F----	package
 sdk	pressure_metrics	FP---	package
+sdk	saml_sp	F----	package
 sdk	sqlite	FP---	package
 sdk	sqlite_store	FP---	package
 sdk	temp_space	FP---	package

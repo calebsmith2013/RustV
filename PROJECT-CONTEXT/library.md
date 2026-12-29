@@ -1161,7 +1161,10 @@ The default package inventory and portable releases stay
 independent. Run `make check-service-clients` for SDK-only linking, client
 contracts and a local SAML exchange. Run `python3 tools/standard_signatures.py`
 for compiler and editor metadata. The optional exports are included by
-`collect(service_clients=True)` in the signature generator.
+`collect(service_clients=True)` in the signature and target generators.
+`python3 tools/target_matrix.py` checks the full-only package masks shared
+by the compiler and Test Lab. `check --for installed` also checks for each
+local artifact. Keep `collect()` for the default manual and playground.
 
 ### Bundled packages
 

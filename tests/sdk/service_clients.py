@@ -529,6 +529,15 @@ def directory_bind(folder):
 
 
 def check(folder):
+    # The installed developer SDK has these packages. They are not part
+    # of the portable target even when that check runs in a full SDK.
+    for target in ("full", "installed", "portable"):
+        checked = subprocess.run([SDK / "rustv1", "check", "--for", target, PROGRAMS / "clients.rv"],
+                                 capture_output=True, text=True)
+        if target == "portable":
+            assert checked.returncode and "directory_auth" in checked.stderr, checked
+        else:
+            assert not checked.returncode, checked
     signed_json(folder)
     mail_submission(folder)
     directory_bind(folder)

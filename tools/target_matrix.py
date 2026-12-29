@@ -107,8 +107,15 @@ def generate(api, worker):
         core.update(exports(source))
     native = {"sleep", "sdk_path", "await_rust", "rust_result", "borrow", "owned"}
     web_core = exports("web/runtime/lib.rv") | exports(TEXTURE_SOURCE)
+    # Optional clients build against the full host SDK. Distribution
+    # packages are listed separately and can also run on portable kits.
+    clients = {file.parent.name for file in (ROOT / "stdlib/service_clients").glob("*/lib.rv")}
+
+    def sdk_modes(module):
+        return "F----" if module in clients else "FP---"
+
     for module in sorted({i["module"] for i in api if i["platform"] == "sdk"}):
-        add("sdk", module, "FP---", "package")
+        add("sdk", module, sdk_modes(module), "package")
     for item in api:
         name, group = item["name"], item["module"]
         member = name.rsplit(".", 1)[-1]
@@ -154,7 +161,7 @@ def generate(api, worker):
                 status = status.replace("S", "-")
             needs = "lantern" if engine else "graphics"
         elif item["platform"] == "sdk":
-            status, needs = "FP---", "package"
+            status, needs = sdk_modes(group), "package"
         else:
             status, needs = "--S--", "host"
         add("call", name, status[:4] + ("B" if name in available else "-"), needs)
@@ -184,7 +191,7 @@ if __name__ == "__main__":
     parser.add_argument("--write", action="store_true")
     parser.add_argument("--playground", type=Path, help="use a built manual’s compiled/playground.json")
     args = parser.parse_args()
-    api = collect()
+    api = collect(service_clients=True)
     worker = json.loads(args.playground.read_text(encoding="utf-8")) if args.playground else worker_inventory(api)
     expected = generate(api, worker)
     if args.write:
