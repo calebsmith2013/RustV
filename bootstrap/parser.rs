@@ -4902,13 +4902,35 @@ impl Parser {
         values.scope.callback_refs = !self.synchronous && self.declarations.callback_body(&target);
         if owner.is_none() { self.declarations.type_parameters(&name, parameters.len()); }
         self.expect("(")?;
-        let mut prefix = String::new();
-        let mut receiver = "";
         if let Some(owner) = owner {
             values.scope.receivers.insert("Self".into(), owner.into());
             values.scope.bindings.infer("Self", values.interface.receiver);
         }
+        #[cfg(rv_scanner)]
+        let (prefix, receiver) = if let Some(owner) = owner {
+            let (next, permission, prefix) = syntax::rv_function_receiver(
+                syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64,
+                !matches!(kind, FunctionKind::Method(_)),
+            ).map_err(|(at, issue)| { self.words.pos = at as usize; issue })?;
+            self.words.pos = next as usize;
+            if let Some(writable) = permission {
+                let binding = if writable { Binding::v_Mutable } else { Binding::v_Immutable };
+                values.scope.bindings.define("self".into(), binding, values.interface.receiver);
+                values.scope.receivers.insert("self".into(), owner.into());
+                (prefix, "self,")
+            } else {
+                (prefix, "")
+            }
+        } else {
+            (String::new(), "")
+        };
+        #[cfg(not(rv_scanner))]
+        let mut prefix = String::new();
+        #[cfg(not(rv_scanner))]
+        let mut receiver = "";
+        #[cfg(not(rv_scanner))]
         let takes_self = super::signatures::receiver_width(self.words.as_slice()) != 0;
+        #[cfg(not(rv_scanner))]
         if let Some(owner) = owner.filter(|_| takes_self || !matches!(kind, FunctionKind::Method(_))) {
             let writable = self.at("mut");
             if writable { self.take()?; }
@@ -4940,19 +4962,23 @@ impl Parser {
                 parameters.insert(0, lifetime.into());
             }
         }
+        #[cfg(not(rv_scanner))]
         let generics = if parameters.is_empty() { String::new() } else { format!("<{}>", parameters.join(",")) };
         syntax::rv_function_main(name.clone(), owner.is_some(), names.len() as u64, result.clone())?;
         let member = matches!(kind, FunctionKind::Required(_) | FunctionKind::Implementation(_));
         let signature = syntax::rv_function_signature(host, member, self.synchronous, !defaults.is_empty())?;
         let signature = signature.as_str();
+        #[cfg(rv_scanner)]
+        let (entry, generics, types) = syntax::rv_function_entry(
+            name.clone(), syntax::RvList::new(parameters), receiver.into(),
+            shared.as_ref().map_or_else(|| params.join(","), |text| text.rendered.clone()),
+        );
+        #[cfg(rv_scanner)]
+        let forwarding_types = || types;
+        #[cfg(not(rv_scanner))]
         let entry = match &shared {
             Some(text) => format!("rv_{name}{generics}({receiver}{})", text.rendered),
             None => format!("rv_{name}{generics}({receiver}{})", params.join(",")),
-        };
-        #[cfg(rv_scanner)]
-        let forwarding_types = || {
-            if parameters.is_empty() { String::new() }
-            else { syntax::rv_relay_types(syntax::RvList::new(parameters.clone())) }
         };
         #[cfg(not(rv_scanner))]
         let forwarding_types = || {
@@ -4965,6 +4991,16 @@ impl Parser {
             // for declarations without a caller. Keep it private to the crate.
             let local = super::modules::display(name);
             let short = local.rsplit('.').next().unwrap();
+            #[cfg(rv_scanner)]
+            let args = syntax::rv_host_inputs(names.len() as u64, self.synchronous, |i| {
+                let name = &names[i as usize];
+                let action = match scope.bindings.get(name) {
+                    Some(Binding::v_Callback(arity, true)) => Some(*arity),
+                    _ => None,
+                };
+                (name.clone(), action)
+            });
+            #[cfg(not(rv_scanner))]
             let args = names.iter().map(|name| {
                 if let Some(Binding::v_Callback(arity, true)) = scope.bindings.get(name) {
                     if !self.synchronous {
@@ -4998,6 +5034,16 @@ impl Parser {
             let body = self.body_with_prefix(scope, Some(&result), &prefix)?;
             let scalar = self.declarations.scalar_call(&target);
             let body = self.framed(declaration, &result, body, scalar);
+            #[cfg(rv_scanner)]
+            if scalar {
+                let (label, code) = syntax::rv_scalar_definition(
+                    signature.into(), entry, result, target, forwarding_types(),
+                    syntax::RvList::new(names.to_vec()), body,
+                );
+                self.exports.push(label);
+                return Ok(code);
+            }
+            #[cfg(not(rv_scanner))]
             if scalar {
                 self.exports.push(format!("__scalar_{target}"));
                 let wrapper = super::calls::scalar_wrapper(

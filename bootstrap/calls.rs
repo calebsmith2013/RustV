@@ -146,22 +146,13 @@ fn call_body(
 }
 
 // The caller keeps the single copy of the instrumented function body.
+#[cfg(not(rv_scanner))]
 pub(super) fn scalar_wrapper(
     signature: &str, entry: &str, result: &str, target: &str, types: &str, names: &[String],
 ) -> String {
-    #[cfg(rv_scanner)]
-    {
-        super::scanner::rv_scalar_wrapper(
-            signature.into(), entry.into(), result.into(), target.into(), types.into(),
-            super::scanner::RvList::new(names.to_vec()),
-        )
-    }
-    #[cfg(not(rv_scanner))]
-    {
-        let args = names.iter().map(|name| format!("p_{name}")).collect::<Vec<_>>().join(",");
-        let forward = entry.replace("mut p_", "p_");
-        format!("{signature} {forward} -> {result} {{ __scalar_{target}{types}({args}) }}\n")
-    }
+    let args = names.iter().map(|name| format!("p_{name}")).collect::<Vec<_>>().join(",");
+    let forward = entry.replace("mut p_", "p_");
+    format!("{signature} {forward} -> {result} {{ __scalar_{target}{types}({args}) }}\n")
 }
 
 // The seed uses two iterative graph walks. The RustV pass finds

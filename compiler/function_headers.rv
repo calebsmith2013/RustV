@@ -58,3 +58,65 @@ fn host_declaration(text signature, text entry, text output, text name, text typ
     let wait = if synchronous { "" } else { ".await" };
     text_join([signature," ",entry," -> ",output," { host::rv_",name,types,"(",args,")",wait," }\n"],"")
 }
+
+// The prepass and declaration reader must agree on whether an
+// inherent method has a receiver. Inspect only the first two words.
+fn receiver_width(fn(int) -> text word) -> int {
+    let first = word(0);
+    if first=="self" { return 1; }
+    if first=="mut" && word(1)=="self" { return 2; }
+    0
+}
+
+// A trait method requires self. Preserve the parser position after a
+// wrong word and leave the closing parenthesis to the signature reader.
+fn function_receiver(list<text> tokens, int start, bool required)
+                     -> result<(int,option<bool>,text),(int,text)> {
+    let width = receiver_width(|i| type_token(tokens,start+i));
+    if width==0 {
+        if !required { return ok((start,none(),"")); }
+        let at = if type_token(tokens,start)=="mut" { start+1 } else { start };
+        if at>=list_len(tokens) { return err((at,"unexpected end of file")); }
+        return err((at+1,"a method needs self as its first parameter"));
+    }
+    let mut next = start+width;
+    if type_token(tokens,next)!=")" { next=pattern_close(tokens,next,",")?; }
+    let prefix = if width==2 { "let mut p_self = self;\n" } else { "let p_self = self;\n" };
+    ok((next,some(width==2),prefix))
+}
+
+// Reuse shared declaration text and derive the type applications before
+// handing parameters to the default relay. A lifetime is never forwarded.
+fn function_entry(text name, list<text> parameters, text receiver, text rendered) -> (text,text,text) {
+    let generics = generic_clause(parameters);
+    let entry = text_join(["rv_",name,generics,"(",receiver,rendered,")"],"");
+    let types = if list_len(parameters)==0 { "" } else { relay_types(parameters) };
+    (entry,generics,types)
+}
+
+// The host wrapper forwards inputs in declaration order. An asynchronous
+// writable callback must cross the boundary as a reborrowed action.
+fn host_inputs(int count, bool synchronous, fn(int) -> (text,option<int>) read) -> text {
+    let mut args = list<text>();
+    for i in 0..count {
+        let (name,writable) = read(i);
+        if !synchronous {
+            if let some(arity) = writable {
+                push(args,native_callback(name,arity));
+                continue;
+            }
+        }
+        push(args,"p_"+name);
+    }
+    text_join(args,",")
+}
+
+// The scalar body and public wrapper share one signature. Only the
+// hidden, synchronous entry owns the original body.
+fn scalar_definition(text signature, text entry, text output, text target,
+                     text types, list<text> names, text body) -> (text,text) {
+    let wrapper = scalar_wrapper(signature,entry,output,target,types,names);
+    let code = text_join(["#[inline] #[doc(hidden)] pub fn __scalar_",entry,
+                          " -> ",output," ",body,"\n",wrapper],"");
+    ("__scalar_"+target,code)
+}

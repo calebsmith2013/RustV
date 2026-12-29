@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_function_inputs() -> result<unit> {
+    trials(|n| {
+        let name = "fn"+int_text(n);
+        let before = [name;n%4];
+        let at = list_len(before);
+        let end = (at,"unexpected end of file");
+        test.equal(receiver_width(|i| if i==0 { "self" } else { "" }),1);
+        test.equal(receiver_width(|i| if i==0 { "mut" } else { "self" }),2);
+        test.equal(receiver_width(|i| if i==0 { "mut" } else { "x" }),0);
+        test.equal(receiver_width(|i| ""),0);
+        test.equal(function_receiver(before,at,false),ok((at,none(),"")));
+        test.equal(function_receiver(before,at,true),err(end));
+        test.equal(function_receiver([..before,"mut"],at,true),err((at+1,end.1)));
+        test.equal(function_receiver([..before,"mut","x"],at,true),
+                   err((at+2,"a method needs self as its first parameter")));
+        test.equal(function_receiver([..before,"self","x"],at,false),
+                   err((at+2,"expected ,, got x")));
+        test.equal(function_receiver([..before,"self",")"],at,false),
+                   ok((at+1,some(false),"let p_self = self;\n")));
+        test.equal(function_receiver([..before,"mut","self",",","x"],at,true),
+                   ok((at+3,some(true),"let mut p_self = self;\n")));
+        let body = "{ p_x }";
+        let entry = "rv_"+name+"(mut p_x: u64)";
+        test.equal(function_entry(name,[],"","mut p_x: u64"),(entry,"",""));
+        let bounds = ["'a","T: Copy","const N: usize"];
+        let clause = "<'a,T: Copy,const N: usize>";
+        test.equal(function_entry(name,bounds,"self,","p_x: T"),
+                   ("rv_"+name+clause+"(self,p_x: T)",clause,"::<T,N>"));
+        let arity = n%5;
+        let argument = |i| if i==0 { (name,none::<int>()) } else { ("act",some(arity)) };
+        test.equal(host_inputs(2,false,argument),"p_"+name+","+native_callback("act",arity));
+        test.equal(host_inputs(2,true,argument),"p_"+name+",p_act");
+        test.equal(host_inputs(0,false,argument),"");
+        let signature = "pub async fn";
+        let target = "rv_"+name;
+        let wrapper = scalar_wrapper(signature,entry,"u64",target,"",["x"]);
+        test.equal(scalar_definition(signature,entry,"u64",target,"",["x"],body),
+            ("__scalar_"+target,"#[inline] #[doc(hidden)] pub fn __scalar_"+entry+" -> u64 "+body+"\n"+wrapper));
+        ok(())
+    })
+}

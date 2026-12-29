@@ -73,11 +73,6 @@ fn reference_arguments(
 }
 
 // Native handlers and host declarations accept a normal async closure.
-#[cfg(rv_scanner)]
-pub(super) fn native_callback(name: &str, arity: usize) -> String {
-    super::syntax::rv_native_callback(name.to_owned(), arity as u64)
-}
-
 #[cfg(not(rv_scanner))]
 pub(super) fn native_callback(name: &str, arity: usize) -> String {
     let args = arguments(arity);

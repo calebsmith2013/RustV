@@ -4,6 +4,12 @@
 
 // Read from the token following the opening parenthesis. Associated
 // functions can also start with a mutable ordinary argument.
+#[cfg(rv_scanner)]
+pub(super) fn receiver_width(header: &[String]) -> usize {
+    super::scanner::rv_receiver_width(|i| header.get(i as usize).cloned().unwrap_or_default()) as usize
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn receiver_width(header: &[String]) -> usize {
     match header {
         [name, ..] if name == "self" => 1,
