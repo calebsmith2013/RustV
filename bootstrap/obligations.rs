@@ -15,14 +15,12 @@ pub(super) struct Parameter {
     pub bounds: Vec<String>,
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) enum Proof {
     Implied,
     Conflict,
     Missing,
 }
-
-#[cfg(rv_scanner)]
-use super::scanner::bound_proof;
 
 #[cfg(not(rv_scanner))]
 fn bound_proof(bound: &str, needed: &str) -> Proof {
@@ -43,10 +41,12 @@ fn bound_proof(bound: &str, needed: &str) -> Proof {
     }
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn adds_bound(bound: &str, candidate: &str) -> bool {
     matches!(bound_proof(bound, candidate), Proof::Missing)
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn conflicts_with(bound: &str, candidate: &str) -> bool {
     matches!(bound_proof(bound, candidate), Proof::Conflict)
 }

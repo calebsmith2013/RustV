@@ -108,10 +108,20 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         let parent = owner.map(|name| (doc.namespace.clone(), name.to_owned()));
         let mut excluded = index.excluded_traits(parent, &active);
         excluded.extend(known);
+        #[cfg(rv_scanner)]
+        let requirements = super::super::scanner::RvList::new(
+            active.iter().map(|word| (*word).to_owned()).collect(),
+        );
         for &(name, detail) in super::super::constraints::BOUNDS {
-            if active.iter()
-                .all(|word| super::super::obligations::adds_bound(word, name))
-            {
+            // Completion also offers traits the user can import.
+            #[cfg(rv_scanner)]
+            let available = super::super::scanner::rv_suggest_builtin(
+                name.to_owned(), false, true, true, requirements.clone(),
+            );
+            #[cfg(not(rv_scanner))]
+            let available = active.iter()
+                .all(|word| super::super::obligations::adds_bound(word, name));
+            if available {
                 completion(&mut list, name, 14, detail, "");
             }
         }

@@ -119,3 +119,76 @@ fn inherited_problem(text name, list<text> declared, text needed, bool inherited
     }
     parameter_problem(name,shorter,needed)
 }
+
+// Look to both sides of the unknown word but stay inside the current
+// parameter. A supertrait list also has an owner that cannot be a parent.
+fn bound_neighbors(int size, int at, fn(int) -> text word) -> (option<text>,list<text>) {
+    let mut start = at;
+    let mut end = at;
+    while start>=2 && word(start-1)=="+" { start-=2; }
+    while end+2<size && word(end+1)=="+" { end+=2; }
+    let mut owner = none::<text>();
+    if start>=3 && word(start-3)=="trait" && word(start-1)==":" {
+        owner=some(word(start-2));
+    }
+    let mut direct = list<text>();
+    let mut index = start;
+    while index<=end {
+        if index!=at { push(direct,word(index)); }
+        index+=2;
+    }
+    (owner,direct)
+}
+
+// An offered built-in must be available in this module and contribute a
+// new guarantee. For example, ord already provides eq and excludes float.
+fn suggest_builtin(text name, bool freestanding, bool json, bool csv, list<text> others) -> bool {
+    if (name=="show" && freestanding) || (name=="json" && !json) || (name=="csv" && !csv) {
+        return false;
+    }
+    for current in others {
+        if let BoundProof::Missing = bound_proof(current,name) { continue; }
+        return false;
+    }
+    true
+}
+
+// Exclude a declared trait whose inherited guarantees conflict with a
+// neighbor, or whose introduction as a parent would close a cycle.
+fn suggest_trait(text name, option<text> owner, set<text> others,
+                 fn(text) -> option<list<text>> parents, fn(text) -> list<text> guarantees) -> bool {
+    if set_contains(others,name) { return false; }
+    for needed in guarantees(name) {
+        for current in set_values(others) {
+            if let BoundProof::Conflict = bound_proof(current,needed) { return false; }
+        }
+    }
+    if let some(declaring) = owner {
+        if set_contains(bound_ancestors([name],declaring,parents),declaring) { return false; }
+    }
+    true
+}
+
+// Keep built-ins in catalog order, followed by declarations in name
+// order. Equal edit distances must not favor either source of names.
+fn bound_hint(int size, int at, fn(int) -> text word, bool freestanding, bool json, bool csv,
+              list<text> builtins, list<text> traits,
+              fn(text) -> option<list<text>> parents, fn(text) -> list<text> guarantees) -> text {
+    if at>=size { return ""; }
+    let (owner,direct) = bound_neighbors(size,at,word);
+    let seen = bound_ancestors(direct,"",parents);
+    let others = set_values(seen);
+    let mut choices = list<text>();
+    for name in builtins {
+        if suggest_builtin(name,freestanding,json,csv,others) { push(choices,name); }
+    }
+    let standard = choices;
+    for name in traits {
+        if suggest_trait(name,owner,seen,parents,guarantees) { push(choices,name); }
+    }
+    if let some(best) = spelling_choice(word(at),choices) {
+        return spelling_hint("",some(best));
+    }
+    if list_len(standard)==0 { return ""; }
+    ", expected "+text_join(standard,", ")+" or a declared trait"
+}

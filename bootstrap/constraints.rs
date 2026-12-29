@@ -44,6 +44,28 @@ impl Contracts {
     // The parser stopped immediately after an unrecognized bound. Retain
     // its source position, and avoid suggesting impossible or repeated
     // constraints on either side of that name in the same parameter.
+    #[cfg(rv_scanner)]
+    pub fn bound_hint(
+        &self,
+        message: &mut String,
+        words: &[String],
+        at: usize,
+        freestanding: bool,
+        has_json: bool,
+        has_csv: bool,
+    ) {
+        use super::scanner::{rv_bound_hint, RvList};
+        message.push_str(&rv_bound_hint(
+            words.len() as u64, at as u64, |i| words[i as usize].clone(),
+            freestanding, has_json, has_csv,
+            RvList::new(BOUNDS.iter().map(|&(name, _)| name.to_owned()).collect()),
+            RvList::new(self.members.keys().cloned().collect()),
+            |name| self.parents.get(&name).map(|(direct, _)| RvList::new(direct.to_vec())),
+            |name| RvList::new(self.parents.guarantees(&name).map(str::to_owned).collect()),
+        ));
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn bound_hint(
         &self,
         message: &mut String,

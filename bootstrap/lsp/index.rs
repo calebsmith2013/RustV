@@ -1079,9 +1079,16 @@ impl Index {
                 for parent in parents {
                     children.entry(parent).or_default().push(name.clone());
                 }
-                if bounds.iter().any(|bound| active.iter().any(|current|
+                if bounds.iter().any(|bound| active.iter().any(|current| {
+                    #[cfg(rv_scanner)]
+                    {
+                        use super::super::scanner::{rv_bound_proof, rv_BoundProof};
+                        matches!(rv_bound_proof((*current).to_owned(), (*bound).to_owned()),
+                            rv_BoundProof::v_Conflict)
+                    }
+                    #[cfg(not(rv_scanner))]
                     super::super::obligations::conflicts_with(current, bound)
-                )) {
+                })) {
                     pending.push(name);
                 }
             }

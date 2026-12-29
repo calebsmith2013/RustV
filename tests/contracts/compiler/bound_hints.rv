@@ -1,0 +1,60 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_bound_hints() -> result<unit> {
+    trials(|n| {
+        let base = "Root"+int_text(n);
+        let name = "Reader"+int_text(n);
+        let typo = "Reder"+int_text(n);
+        let words = ["trait",base,":","first","+",typo,"+","last","{"];
+        test.equal(bound_neighbors(9,5,|i| words[i]),(some(base),["first","last"]));
+        test.equal(bound_neighbors(9,3,|i| words[i]),(some(base),[typo,"last"]));
+        test.equal(bound_neighbors(9,7,|i| words[i]),(some(base),["first",typo]));
+        let only = ["<","T",":",typo,">"];
+        let empty = list<text>();
+        test.equal(bound_neighbors(5,3,|i| only[i]),(none(),empty));
+        test.equal(bound_neighbors(1,0,|i| typo),(none(),empty));
+        test.equal(suggest_builtin("eq",false,false,false,["ord"]),false);
+        test.equal(suggest_builtin("float",false,false,false,["hash"]),false);
+        test.equal(suggest_builtin("send",false,false,false,["eq","ord"]),true);
+        for enabled in [false,true] {
+            for key in ["show","csv","json"] {
+                test.equal(suggest_builtin(key,!enabled,enabled,enabled,empty),enabled);
+            }
+        }
+        let parents = |key| {
+            if key==name { return some(["Child"]); }
+            if key=="Child" { return some([base]); }
+            if key=="first" { return some(["ord"]); }
+            none::<list<text>>()
+        };
+        let guarantees = |key| {
+            if key==name { return ["send"]; }
+            if key=="Ratio" { return ["float"]; }
+            list<text>()
+        };
+        let mut seen = set<text>();
+        set_insert(seen,"ord");
+        test.equal(suggest_trait("ord",none(),seen,parents,guarantees),false);
+        test.equal(suggest_trait("Ratio",none(),seen,parents,guarantees),false);
+        test.equal(suggest_trait(name,some(base),seen,parents,guarantees),false);
+        test.equal(suggest_trait(name,some("Another"),seen,parents,guarantees),true);
+        test.equal(suggest_trait(name,none(),seen,parents,guarantees),true);
+        let builtins = ["eq","ord","hash","float","send","show","json","csv"];
+        let traits = [name,"Ratio","last"];
+        let hint = |tokens,at,standalone,json,csv| {
+            bound_hint(list_len(tokens),at,|i| tokens[i],standalone,json,csv,builtins,traits,parents,guarantees)
+        };
+        test.equal(hint(words,5,true,false,false),", expected hash, send or a declared trait");
+        test.equal(hint(only,3,true,false,false),"\n  = did you mean `"+name+"`?");
+        test.equal(hint(["shwo"],0,false,false,false),"\n  = did you mean `show`?");
+        test.equal(hint(["jsno"],0,false,true,false),"\n  = did you mean `json`?");
+        test.equal(hint(["cvs"],0,false,false,true),"\n  = did you mean `csv`?");
+        test.equal(hint(["unknown"],0,false,true,true),
+                   ", expected eq, ord, hash, float, send, show, json, csv or a declared trait");
+        test.equal(hint(["shwo"],0,true,false,false),", expected eq, ord, hash, float, send or a declared trait");
+        test.equal(bound_hint(1,0,|i| "Loadr",true,false,false,[],["Loader","Loadx"],parents,guarantees),"");
+        test.equal(bound_hint(0,0,|i| typo,true,false,false,builtins,traits,parents,guarantees),"");
+        ok(())
+    })
+}

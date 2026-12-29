@@ -2486,15 +2486,6 @@ mod scanner {
         Arc::unwrap_or_clone(rv_direct_calls(RvList::new(bodies)).0)
     }
 
-    pub(super) fn bound_proof(bound: &str, needed: &str) -> super::obligations::Proof {
-        use super::obligations::Proof;
-        match rv_bound_proof(bound.to_owned(), needed.to_owned()) {
-            rv_BoundProof::v_Implied => Proof::Implied,
-            rv_BoundProof::v_Conflict => Proof::Conflict,
-            rv_BoundProof::v_Missing => Proof::Missing,
-        }
-    }
-
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn flow_warnings(words: &[String]) -> Vec<(usize, u8)> {
         let warnings = rv_flow_warnings(RvList::new(words.to_vec()));
