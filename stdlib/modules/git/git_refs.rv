@@ -206,21 +206,24 @@ impl Repository {
             let commit = owned(ffi::git_object_free, |out| {
                 ffi::git_object_lookup(out, self.raw, &target.raw(), ffi::GIT_OBJECT_COMMIT)
             })?;
-            let mut opts = std::mem::zeroed();
-            check(ffi::git_checkout_init_options(&mut opts, ffi::GIT_CHECKOUT_OPTIONS_VERSION))?;
-            checkout_modes(&mut opts);
+            let opts = checkout_options(false);
             check(ffi::git_checkout_tree(self.raw, commit.raw, &opts))?;
         }
         ok(())
     }
 }
 
-// The pinned engine translates the selector to an entry-specific mode.
-// Keep safe checkout semantics and let the kernel apply the process umask.
-fn checkout_modes(&mut ffi::git_checkout_options options) {
+// Version 1 defaults to safe checkout without callbacks, paths or filters
+// overridden. Leave the kernel to apply the process umask.
+fn checkout_options(bool public_https) -> ffi::git_checkout_options {
+    let mut options: ffi::git_checkout_options = unsafe { std::mem::zeroed() };
+    options.version = ffi::GIT_CHECKOUT_OPTIONS_VERSION;
     options.checkout_strategy = ffi::GIT_CHECKOUT_SAFE as u32;
-    options.file_mode = super::WORKTREE_CREATE_MODE as u32;
-    options.dir_mode = 0o777;
+    let (directory, file) = rustv::rv__checkout_modes(public_https,
+        is_some(option_env!("RUSTV_LIBGIT2_WORKTREE_MODES")));
+    options.dir_mode = directory as u32;
+    options.file_mode = file as u32;
+    options
 }
 
 impl Reference {

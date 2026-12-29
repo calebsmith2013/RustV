@@ -10,6 +10,14 @@ fn open<T>(result<T> value, fn() -> text display) -> result<T> {
     }
 }
 
+// Public HTTPS clones leave both creation modes at the provider default.
+// For other checkouts, the SDK build understands the per-entry selector
+// outside the Unix mode bits. Stock builds must never receive that bit.
+fn _checkout_modes(bool public_https, bool per_entry) -> (int,int) {
+    if public_https { return (0,0); }
+    (0o777,if per_entry { 65536 } else { 0 })
+}
+
 // Two parsers must agree about the endpoint. Only the scheme, host,
 // port and cleanliness cross this boundary. Neither parser passes a
 // username, password, query or fragment to the other.

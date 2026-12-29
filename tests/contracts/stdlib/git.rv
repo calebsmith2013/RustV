@@ -5916,6 +5916,16 @@ fn test_git_filter_attributes() -> result<unit> {
     })
 }
 
+fn test_git_checkout_modes() -> result<unit> {
+    trials(|n| {
+        let per_entry = n%2==0;
+        test.equal(_checkout_modes(true,per_entry),(0,0));
+        test.equal(_checkout_modes(false,true),(511,65536));
+        test.equal(_checkout_modes(false,false),(511,0));
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

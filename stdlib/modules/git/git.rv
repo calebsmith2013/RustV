@@ -264,16 +264,6 @@ fn public_http(&str address) -> bool {
     rustv::rv__public_http(parsed_remote(address), || transport_remote(address))
 }
 
-// A selector outside the Unix mode bits, recognized by the SDK's libgit2 patch.
-// Git asks the kernel for 0666 or 0777 according to each blob's executable bit.
-// A standalone Cargo build of this crate can use stock libgit2. A zero
-// override selects its ordinary per-entry defaults in that configuration.
-const WORKTREE_CREATE_MODE: i32 = if is_some(option_env!("RUSTV_LIBGIT2_WORKTREE_MODES")) {
-    1 << 16
-} else {
-    0
-};
-
 // Perform the selected clone operation on a worker.
 fn clone_repository(
     text address,

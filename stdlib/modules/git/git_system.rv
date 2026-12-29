@@ -118,7 +118,7 @@ type Pushed = extern "C" fn(*const c_char, *const c_char, Slot) -> c_int;
 
 #[repr(C)]
 pub struct git_checkout_options {
-    c_uint version,
+    pub c_uint version,
     pub c_uint checkout_strategy,
     c_int disable_filters,
     pub c_uint dir_mode,
@@ -150,7 +150,7 @@ pub struct git_proxy_options {
 }
 #[repr(C)]
 pub struct git_remote_callbacks {
-    c_uint version,
+    pub c_uint version,
     Slot sideband_progress,
     Slot completion,
     pub option<Acquire> credentials,
@@ -169,12 +169,12 @@ pub struct git_remote_callbacks {
 }
 #[repr(C)]
 pub struct git_fetch_options {
-    c_int version,
+    pub c_int version,
     pub git_remote_callbacks callbacks,
     pub c_uint prune,
-    c_uint update_fetchhead,
+    pub c_uint update_fetchhead,
     c_uint download_tags,
-    git_proxy_options proxy_opts,
+    pub git_proxy_options proxy_opts,
     c_int depth,
     pub c_uint follow_redirects,
     git_strarray custom_headers,
@@ -191,7 +191,7 @@ pub struct git_push_options {
 }
 #[repr(C)]
 pub struct git_clone_options {
-    c_uint version,
+    pub c_uint version,
     pub git_checkout_options checkout_opts,
     pub git_fetch_options fetch_opts,
     c_int bare,
@@ -203,7 +203,7 @@ pub struct git_clone_options {
     Slot remote_cb_payload,
 }
 
-// The library initializers write complete option records. Fail the build
+// RustV supplies the versioned option records. Fail the build
 // if the target's pointer width or any slot moves a field the driver uses.
 const _: () = {
     use std::mem::{align_of, offset_of, size_of};
@@ -227,17 +227,22 @@ const _: () = {
     assert!(offset_of!(git_status_options,version)==0);
     assert!(offset_of!(git_status_options,flags)==8);
     assert!(size_of::<git_checkout_options>()==144 && align_of::<git_checkout_options>()==8);
+    assert!(offset_of!(git_checkout_options,version)==0);
     assert!(offset_of!(git_checkout_options,checkout_strategy)==4);
     assert!(offset_of!(git_checkout_options,dir_mode)==12);
     assert!(offset_of!(git_checkout_options,file_mode)==16);
     assert!(size_of::<git_proxy_options>()==40 && align_of::<git_proxy_options>()==8);
     assert!(size_of::<git_remote_callbacks>()==128 && align_of::<git_remote_callbacks>()==8);
+    assert!(offset_of!(git_remote_callbacks,version)==0);
     assert!(offset_of!(git_remote_callbacks,credentials)==24);
     assert!(offset_of!(git_remote_callbacks,push_update_reference)==72);
     assert!(offset_of!(git_remote_callbacks,payload)==104);
     assert!(size_of::<git_fetch_options>()==216 && align_of::<git_fetch_options>()==8);
+    assert!(offset_of!(git_fetch_options,version)==0);
     assert!(offset_of!(git_fetch_options,callbacks)==8);
     assert!(offset_of!(git_fetch_options,prune)==136);
+    assert!(offset_of!(git_fetch_options,update_fetchhead)==140);
+    assert!(offset_of!(git_fetch_options,proxy_opts)==152);
     assert!(offset_of!(git_fetch_options,follow_redirects)==196);
     assert!(size_of::<git_push_options>()==216 && align_of::<git_push_options>()==8);
     assert!(offset_of!(git_push_options,pb_parallelism)==4);
@@ -245,22 +250,19 @@ const _: () = {
     assert!(offset_of!(git_push_options,proxy_opts)==136);
     assert!(offset_of!(git_push_options,follow_redirects)==176);
     assert!(size_of::<git_clone_options>()==416 && align_of::<git_clone_options>()==8);
+    assert!(offset_of!(git_clone_options,version)==0);
     assert!(offset_of!(git_clone_options,checkout_opts)==8);
     assert!(offset_of!(git_clone_options,fetch_opts)==152);
 };
 
 #[link(name = "libgit2.so.1.9", kind = "dylib", modifiers = "+verbatim")]
 unsafe extern "C" {
-    // Initialize a complete checkout configuration for the requested version.
-    pub fn git_checkout_init_options(*mut git_checkout_options opts, c_uint version) -> c_int;
     // Apply a tree or tree-like object under the supplied checkout policy.
     pub fn git_checkout_tree(*mut git_repository repo, *const git_object treeish,
         *const git_checkout_options opts) -> c_int;
     // Create and open a checkout in the selected directory.
     pub fn git_clone(*mut *mut git_repository out, *const c_char url, *const c_char local_path,
         *const git_clone_options settings) -> c_int;
-    // Set the default checkout and fetch options for a clone.
-    pub fn git_clone_init_options(*mut git_clone_options opts, c_uint version) -> c_int;
     // Ask the engine for an SSH agent credential.
     pub fn git_cred_ssh_key_from_agent(*mut *mut git_cred out, *const c_char username) -> c_int;
     // Ask the engine for an SSH file credential.
@@ -275,8 +277,6 @@ unsafe extern "C" {
     pub fn git_error_last() -> *const git_error;
     // Set the current thread's callback diagnostic.
     pub fn git_error_set_str(c_int error_class, *const c_char description) -> c_int;
-    // Initialize the engine defaults for one fetch.
-    pub fn git_fetch_init_options(*mut git_fetch_options opts, c_uint version) -> c_int;
     // Read the capabilities of the linked library.
     pub fn git_libgit2_features() -> c_int;
     // Acquire the driver's process-wide engine reference.
@@ -304,8 +304,6 @@ unsafe extern "C" {
         *const git_fetch_options opts, *const c_char reflog_message) -> c_int;
     // Release the owned remote handle.
     pub fn git_remote_free(*mut git_remote remote);
-    // Initialize every callback slot to its protocol default.
-    pub fn git_remote_init_callbacks(*mut git_remote_callbacks opts, c_uint version) -> c_int;
     // Open a configured remote by name.
     pub fn git_remote_lookup(*mut *mut git_remote out, *mut git_repository repo, *const c_char name) -> c_int;
     // Borrow the current connection's advertised references.

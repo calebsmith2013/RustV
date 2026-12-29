@@ -1313,7 +1313,11 @@ def exercise(app, work):
     git(clone, "config", "branch.main.remote", "origin")
     git(clone, "remote", "remove", "other")
     target = commit(upstream, "next")
+    stale = "refs/remotes/origin/removed"
+    git(clone, "update-ref", stale, base)
     probe("fetch", "behind")
+    assert git(clone, "rev-parse", "FETCH_HEAD") == target
+    assert git(clone, "for-each-ref", stale) == ""
     check_unmoved()
 
     local = clone / "untracked"

@@ -47,15 +47,31 @@ impl Attempt {
         }
     }
 
-    // Explicitly disable redirect following for both kinds of HTTP grant.
-    fn configure(&self, &mut ffi::git_fetch_options options) {
-        options.callbacks.credentials = some(acquire);
-        options.callbacks.payload = ptr::from_ref(self).cast_mut().cast();
+    // Each operation borrows the attempt until the transport disconnects.
+    // Leave every unregistered callback slot empty, including certificate checks.
+    fn callbacks(&self) -> ffi::git_remote_callbacks {
+        let mut hooks: ffi::git_remote_callbacks = unsafe { std::mem::zeroed() };
+        hooks.version = ffi::GIT_REMOTE_CALLBACKS_VERSION;
+        hooks.credentials = some(acquire);
+        hooks.payload = ptr::from_ref(self).cast_mut().cast();
+        hooks
+    }
+
+    // Match the v1 fetch defaults, including the nested proxy options
+    // and FETCH_HEAD update. Only a refresh prunes tracking references.
+    fn fetch_options(&self, bool refresh) -> ffi::git_fetch_options {
+        let mut options: ffi::git_fetch_options = unsafe { std::mem::zeroed() };
+        options.version = 1;
+        options.callbacks = self.callbacks();
+        options.proxy_opts.version = ffi::GIT_PROXY_OPTIONS_VERSION;
+        options.update_fetchhead = 1;
+        if refresh { options.prune = ffi::GIT_FETCH_PRUNE; }
         options.follow_redirects = if matches!(self.auth, TransportAuth::Agent) {
             ffi::GIT_REMOTE_REDIRECT_INITIAL
         } else {
             ffi::GIT_REMOTE_REDIRECT_NONE
         };
+        options
     }
 }
 
@@ -104,10 +120,10 @@ pub(super) fn clone_into(&str address, &Path destination, TransportAuth auth, bo
     initialize()?;
     let (source, path) = (string(address)?, path_string(destination)?);
     let attempt = Attempt::new(auth);
-    let mut options = unsafe { std::mem::zeroed() };
-    check(unsafe { ffi::git_clone_init_options(&mut options, ffi::GIT_CLONE_OPTIONS_VERSION) })?;
-    attempt.configure(&mut options.fetch_opts);
-    if !public_https { checkout_modes(&mut options.checkout_opts); }
+    let mut options: ffi::git_clone_options = unsafe { std::mem::zeroed() };
+    options.version = ffi::GIT_CLONE_OPTIONS_VERSION;
+    options.checkout_opts = checkout_options(public_https);
+    options.fetch_opts = attempt.fetch_options(false);
     unsafe { owned(ffi::git_repository_free, |out| {
         ffi::git_clone(out, source.as_ptr(), path.as_ptr(), &options)
     })? };
@@ -147,11 +163,8 @@ impl Remote<'_> {
 
     // Fetch the configured refspecs and prune obsolete tracking branches.
     pub(super) fn fetch(&mut self, TransportAuth auth) -> result<(), Error> {
-        let mut options = unsafe { std::mem::zeroed() };
-        check(unsafe { ffi::git_fetch_init_options(&mut options, 1) })?;
         *self.attempt = Attempt::new(auth);
-        self.attempt.configure(&mut options);
-        options.prune = ffi::GIT_FETCH_PRUNE;
+        let options = self.attempt.fetch_options(true);
         let code = unsafe { ffi::git_remote_fetch(self.handle.raw, ptr::null(), &options, ptr::null()) };
         let fetched = check(code);
         unsafe { ffi::git_remote_disconnect(self.handle.raw); }
@@ -161,10 +174,7 @@ impl Remote<'_> {
     // Inspect the names the destination advertises to a push client.
     // Copy them while connected and release the transport on every exit.
     pub(super) fn advertised(&mut self) -> result<list<text>, Error> {
-        let mut callbacks = unsafe { std::mem::zeroed() };
-        check(unsafe { ffi::git_remote_init_callbacks(&mut callbacks, ffi::GIT_REMOTE_CALLBACKS_VERSION) })?;
-        callbacks.credentials = some(acquire);
-        callbacks.payload = ptr::from_ref(self.attempt.as_ref()).cast_mut().cast();
+        let callbacks = self.attempt.callbacks();
         let remote = self.handle.raw;
         let read = || -> result<list<text>, Error> {
             check(unsafe { ffi::git_remote_connect(remote, ffi::GIT_DIRECTION_PUSH, &callbacks,
@@ -195,10 +205,8 @@ impl Remote<'_> {
         options.pb_parallelism = 1;
         options.proxy_opts.version = ffi::GIT_PROXY_OPTIONS_VERSION;
         options.follow_redirects = ffi::GIT_REMOTE_REDIRECT_INITIAL;
-        check(unsafe { ffi::git_remote_init_callbacks(&mut options.callbacks, ffi::GIT_REMOTE_CALLBACKS_VERSION) })?;
         self.attempt.tried.store(false, Ordering::Relaxed);
-        options.callbacks.credentials = some(acquire);
-        options.callbacks.payload = ptr::from_ref(self.attempt.as_ref()).cast_mut().cast();
+        options.callbacks = self.attempt.callbacks();
         options.callbacks.push_update_reference = some(pushed);
         check(unsafe { ffi::git_remote_push(self.handle.raw, &refs, &options) })?;
         ok(())
