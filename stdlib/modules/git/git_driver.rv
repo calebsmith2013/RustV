@@ -114,6 +114,7 @@ unsafe fn path_buf(*const c_char raw) -> PathBuf {
 
 pub struct Repository {
     *mut ffi::git_repository raw,
+    PathBuf directory,
     PathBuf common,
 }
 
@@ -162,15 +163,20 @@ impl Repository {
         check(unsafe { ffi::git_repository_open(&mut raw, file.as_ptr()) })?;
         if raw.is_null() { return err(Error::new("missing Git repository".into())); }
         // Own the handle before resolving pointers so any error drops it.
-        let mut repo = Self { raw, common: PathBuf::new() };
-        repo.common = rustv::rv__common_directory(repo.path(), registration_file,
-            worktree_pointer, worktree_storage).map_err(Error::new)?;
+        let mut repo = Self { raw, directory: PathBuf::new(), common: PathBuf::new() };
+        let start = path.canonicalize().map_err(|e| Error::new(e.to_string()))?;
+        let (directory, common) = rustv::rv__metadata_paths(start, |dir, file| dir.join(file),
+            metadata_kind, metadata_pointer, worktree_storage, |dir| {
+                rustv::rv__common_directory(dir, registration_file, worktree_pointer, worktree_storage)
+            }).map_err(Error::new)?;
+        repo.directory = directory;
+        repo.common = common;
         ok(repo)
     }
 
     // Copy the metadata directory for this worktree.
     pub(super) fn path(&self) -> PathBuf {
-        unsafe { path_buf(ffi::git_repository_path(self.raw)) }
+        self.directory.clone()
     }
 
     // Return the repository-wide directory shared by related worktrees.

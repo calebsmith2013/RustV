@@ -59,3 +59,54 @@ fn _common_directory(path dir, fn(path,text) -> result<bool> present,
     let some(link) = _worktree_link(raw) else { return err("invalid Git commondir"); };
     resolve(dir,link)
 }
+
+// The gitfile prefix is case-sensitive. Skip the space after the colon
+// without changing raw bytes or spaces inside the path.
+fn _metadata_link(bytes raw) -> option<bytes> {
+    let value = buf.strip_prefix(_worktree_link(raw)?,b"gitdir:")?;
+    let mut at = 0;
+    while at<buf.len(value) {
+        let c = byte_at(value,at);
+        if c!=32 && (c<9 || c>13) { return some(value[at..]); }
+        at+=1;
+    }
+    none()
+}
+
+// An exact open tries the checkout marker first, then the supplied
+// directory itself. A gitfile names a single directory and cannot fall
+// through to another repository. Keep HEAD local to a linked checkout.
+fn _metadata_paths(path root, fn(path,text) -> path child, fn(path) -> option<bool> directory,
+                   fn(path) -> option<(path,bytes)> pointer,
+                   fn(path,bytes) -> result<path> resolve,
+                   fn(path) -> result<path> shared) -> result<(path,path)> {
+    for item in [child(root,".git"),root] {
+        let some(folder) = directory(item) else { continue; };
+        let mut local = item;
+        if !folder {
+            let some((base,raw)) = pointer(item) else { return err("cannot read Git directory pointer"); };
+            let some(link) = _metadata_link(raw) else { return err("invalid Git directory pointer"); };
+            local=resolve(base,link)?;
+        }
+        let common = shared(local)?;
+        if directory(child(local,"HEAD"))==some(false) &&
+           directory(child(common,"objects"))==some(true) &&
+           directory(child(common,"refs"))==some(true) {
+            return ok((local,common));
+        }
+        if !folder { break; }
+    }
+    err("missing Git repository directories")
+}
+
+// Windows canonical paths may use a verbatim prefix. Configuration
+// conditions compare ordinary forward-slash paths, including UNC shares.
+fn _metadata_name(bytes value, bool windows) -> bytes {
+    if windows {
+        if let some(share) = buf.strip_prefix(value,b"//?/UNC/") { return buf.concat(b"//",share); }
+        if let some(rest) = buf.strip_prefix(value,b"//?/") {
+            if byte_at(rest,1)==58 && byte_at(rest,2)==47 { return rest; }
+        }
+    }
+    value
+}

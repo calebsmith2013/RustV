@@ -5636,6 +5636,69 @@ fn test_git_common_directory() -> result<unit> {
     })
 }
 
+fn test_git_metadata_path() -> result<unit> {
+    trials(|n| {
+        test.equal(_metadata_name(b"//?/C:/tree",true),b"C:/tree");
+        test.equal(_metadata_name(b"//?/UNC/node/share",true),b"//node/share");
+        for value in [b"//?/disk",b"//?/",b"//?/C:relative",b"//node/share",b"D:/dir"] {
+            test.equal(_metadata_name(value,true),value);
+        }
+        test.equal(_metadata_name(b"//?/C:/tree",false),b"//?/C:/tree");
+        let suffix = encoding.bytes(int_text(n));
+        let target = bytes.concat(hex"ff2f7465",suffix);
+        let raw = bytes.concat(b"gitdir:\t  ",bytes.concat(target,b" \r\n"));
+        test.equal(_metadata_link(raw),some(target));
+        test.equal(_metadata_link(b"gitdir:../data"),some(b"../data"));
+        for bad in [b"",b"gitdir:",b"gitdir:\n",b"gitdir: file\0rest",b"GITDIR: a",b"other: b"] {
+            test.equal(_metadata_link(bad),none());
+        }
+        let join = |dir,key| {
+            let ok(name) = path_text(dir) else { return path("bad"); };
+            path(name+"/"+key)
+        };
+        let root = path("tree"+int_text(n));
+        let dot = join(root,".git");
+        let local = path("private");
+        let common = path("shared");
+        let exists = |entry| {
+            if entry==dot || entry==join(local,"HEAD") { return some(false); }
+            if entry==join(common,"objects") || entry==join(common,"refs") { return some(true); }
+            none::<bool>()
+        };
+        let storage = |base,link| {
+            test.equal((base,link),(root,target));
+            ok(local)
+        };
+        let pointer = |file| if file==dot { some((root,raw)) } else { none() };
+        let shared = |dir| if dir==local { ok(common) } else { ok(dir) };
+        test.equal(_metadata_paths(root,join,exists,pointer,storage,shared),ok((local,common)));
+        test.equal(_metadata_paths(dot,join,exists,pointer,storage,shared),ok((local,common)));
+        test.equal(_metadata_paths(root,join,exists,|file| none(),storage,shared),
+            err("cannot read Git directory pointer"));
+        test.equal(_metadata_paths(root,join,exists,|file| some((root,b"x")),storage,shared),
+            err("invalid Git directory pointer"));
+        test.equal(_metadata_paths(root,join,exists,pointer,|base,link| err("link"),shared),err("link"));
+        test.equal(_metadata_paths(root,join,exists,pointer,storage,|dir| err("shared")),err("shared"));
+        let failure = err::<(path,path)>("missing Git repository directories");
+        for key in ["HEAD","objects","refs"] {
+            let dir = if key=="HEAD" { local } else { common };
+            test.equal(_metadata_paths(root,join,|entry| {
+                if entry==join(dir,key) { return none(); }
+                exists(entry)
+            },pointer,storage,shared),failure);
+        }
+        test.equal(_metadata_paths(root,join,|file| none(),pointer,storage,shared),failure);
+        for main in [dot,root] {
+            let ordinary = |file| {
+                if file==join(main,"HEAD") { return some(false); }
+                some(true)
+            };
+            test.equal(_metadata_paths(root,join,ordinary,pointer,storage,shared),ok((main,main)));
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

@@ -66,6 +66,19 @@ def exercise(app, work):
     assert cycle.returncode != 0 and b"maximum config include depth" in cycle.stderr
     config.write_bytes(b"[extensions]\nobjectFormat=sha1\n")
 
+    # Keep a separate Git directory relative to the file that points
+    # to it. Ignore whitespace around the path and keep embedded spaces.
+    separate = work / "separate"
+    store = work / "metadata store"
+    git(work, "init", "-q", "-b", "main", "--separate-git-dir", str(store), str(separate))
+    commit(separate, "file")
+    pointer = separate / ".git"
+    for target in (store, os.path.relpath(store, separate)):
+        for pad in (b"", b" \t"):
+            pointer.write_bytes(b"gitdir:" + pad + os.fsencode(target) + b"\r\n")
+            report = subprocess.check_output([app, "report", "4096"], cwd=separate, env=env, timeout=30)
+            assert report == b"all\0## main\0", report
+
     # Resolve linked checkouts from both the primary and a linked root.
     # A stale sibling must never hide the remaining valid registrations.
     group = work / "checkouts"

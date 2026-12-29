@@ -64,7 +64,7 @@ fn config_name(PathBuf file) -> Arc<[u8]> {
     let raw = Arc::from(file.to_string_lossy().replace('\\', "/").as_bytes());
     #[cfg(not(windows))]
     let raw = Arc::from(file.as_os_str().as_encoded_bytes());
-    raw
+    rustv::rv__metadata_name(raw, cfg!(windows))
 }
 
 // git_repository_open does not use the OPEN_FROM_ENV configuration overrides.
@@ -134,12 +134,27 @@ fn worktree_parent(PathBuf dir, Arc<[u8]> link) -> option<PathBuf> {
     dir.join(stored_git_path(link)?).parent().map(Path::to_path_buf)
 }
 
-// Resolve the shared directory once. Absolute links replace the base,
+// The exact open distinguishes ordinary files and directories.
+// A missing path or a special file cannot supply a repository marker.
+fn metadata_kind(PathBuf path) -> option<bool> {
+    let info = path.metadata().ok()?;
+    (info.is_dir() || info.is_file()).then(|| info.is_dir())
+}
+
+// A pointer's own directory is the base for relative targets.
+fn metadata_pointer(PathBuf marker) -> option<(PathBuf, Arc<[u8]>)> {
+    if marker.file_name()? != ".git" { return none(); }
+    let dir = marker.parent()?.to_path_buf();
+    let link = worktree_pointer(dir.clone(), ".git".into())?;
+    some((dir, link))
+}
+
+// Resolve each Git directory once. Absolute links replace the base,
 // and relative links keep their owning registration as the base.
 fn worktree_storage(PathBuf dir, Arc<[u8]> link) -> result<PathBuf, text> {
-    let target = dir.join(stored_git_path(link).ok_or("invalid Git commondir path")?);
+    let target = dir.join(stored_git_path(link).ok_or("invalid Git directory path")?);
     let root = target.canonicalize().map_err(|e| e.to_string())?;
-    if !root.is_dir() { return err("expected a Git common directory".into()); }
+    if !root.is_dir() { return err("expected a Git directory".into()); }
     ok(root)
 }
 
