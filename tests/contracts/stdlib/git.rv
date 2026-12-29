@@ -4794,7 +4794,16 @@ fn test_git_clean_preflight() -> result<unit> {
         test.equal(_checkout_clean(added,files,listing,true,|file| none()),some(false));
         for flag in [true,false] {
             let masked = [_StatusFile(path,"x",0o100644,b"",0,flag,!flag)];
-            test.equal(_checkout_clean(stage,masked,listing,false,clean),none::<bool>());
+            test.equal(_checkout_clean(stage,masked,listing,false,clean),some(true));
+            let status = _checkout_clean(stage,masked,listing,false,|file| {
+                test.expect(file.skip && !file.assume,"lost skip-worktree");
+                some(512)
+            });
+            test.equal(status,some(flag));
+            test.equal(_checkout_clean(stage,masked,listing,true,|file| {
+                test.expect(!file.skip && !file.assume,"masked cleanup");
+                some(256)
+            }),some(false));
             test.equal(_checkout_clean(stage,masked,listing,true,clean),some(true));
         }
         listing.hidden=true;

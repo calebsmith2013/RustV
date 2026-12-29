@@ -573,9 +573,11 @@ fn _checkout_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames 
     if cleanup && visible.hidden { return some(false); }
     if list_len(visible.paths)!=set_len(stage.tracked) { return some(false); }
     for file in files {
+        // Assume-unchanged suppresses even a missing file. Skip-worktree
+        // still compares presence in the ordinary file and gitlink readers.
+        if !cleanup && file.assume { continue; }
         let mut actual = _checkout_file(file,visible);
-        if actual.assume || actual.skip {
-            if !cleanup { return none(); }
+        if cleanup {
             actual.assume=false;
             actual.skip=false;
         }

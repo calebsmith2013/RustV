@@ -816,6 +816,15 @@ def exercise(app, work):
         return subprocess.check_output([app, "status", "source"], cwd=status_dir, env=env, timeout=30).strip()
 
     assert preflight_status() == b"ready"
+    for flag, missing in (("assume-unchanged", b"ready"), ("skip-worktree", b"dirty")):
+        git(status_dir, "update-index", "--" + flag, "edit")
+        (status_dir / "edit").write_bytes(b"changed")
+        assert preflight_status() == b"ready"
+        (status_dir / "edit").unlink()
+        assert preflight_status() == missing
+        git(status_dir, "update-index", "--no-" + flag, "edit")
+        git(status_dir, "reset", "-q", "--hard", "HEAD")
+        assert preflight_status() == b"ready"
     (status_dir / "z").write_bytes(b"extra")
     assert preflight_status() == b"dirty"
     (status_dir / "z").unlink()
