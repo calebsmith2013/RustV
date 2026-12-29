@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CLIENT = ("lib.rv", "winhttp.rv")
 SUPPORT = ("checks.rv", "example.rv", "build.rv")
 SHARED = frozenset(("lib.rv", "build.rv", "checks.rv"))
-ANDROID_CLIENT = ("android.rv", "jni.rv")
+ANDROID_CLIENT = ("android.rv", "jni.rv", "frame.rv")
 ANDROID_SUPPORT = ("jvm_checks.rv",)
 # These fixed tests live beside private definitions to test layout and framing.
 ANDROID_TESTS = {"stdlib/android/android.rv/check_response_fields", "stdlib/android/jni.rv/abi_layout"}

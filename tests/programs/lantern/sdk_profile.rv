@@ -77,7 +77,7 @@ fn check_mobile_sources(path root) -> result<unit> {
             return err(f"empty SDL mobile source {name}");
         }
     }
-    for name in ["build.rv","lib.rv","winhttp.rv","android.rv","jni.rv","inputs.txt"] {
+    for name in ["build.rv","lib.rv","winhttp.rv","android.rv","jni.rv","frame.rv","inputs.txt"] {
         if fs.read_text_bounded(fs.join(client,name),1048576)? == "" {
             return err(f"empty HTTP source {name}");
         }

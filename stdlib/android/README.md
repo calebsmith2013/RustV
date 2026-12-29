@@ -35,7 +35,7 @@ safe to retry at the application level.
 
 - [android.rv](android.rv) sets transport policy and checks the reply's
   declared length and encoding before reading its body.
-- [jni.rv](jni.rv) owns references inside one local frame per transfer.
+- [jni.rv](jni.rv) runs each transfer inside one [local JNI frame](frame.rv).
   [SDL_GetAndroidJNIEnv](https://wiki.libsdl.org/SDL3/SDL_GetAndroidJNIEnv)
   obtains the calling worker's environment. Keep references on that thread.
   The [JNI specification](https://docs.oracle.com/en/java/javase/21/docs/specs/jni/functions.html)

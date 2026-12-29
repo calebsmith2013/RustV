@@ -13,8 +13,8 @@ PLATFORM_HTTP_INPUTS := build/platform_http/lib.rs build/unicode_text.rs build/u
 .PHONY: compiler-winhttp check-winhttp-host check-winhttp
 build/platform_http/lib.rs build/platform_http/checks.rs build/platform_http/build.rs: build/platform_http/%.rs: stdlib/platform_http/%.rv
 build/platform_http/winhttp.rs build/platform_http/example.rs: build/platform_http/%.rs: stdlib/windows/%.rv
-build/platform_http/android.rs build/platform_http/jni.rs build/platform_http/jvm_checks.rs: build/platform_http/%.rs: stdlib/android/%.rv
-PLATFORM_HTTP_SOURCES := $(addprefix build/platform_http/,lib.rs checks.rs build.rs winhttp.rs example.rs android.rs jni.rs jvm_checks.rs)
+build/platform_http/android.rs build/platform_http/jni.rs build/platform_http/frame.rs build/platform_http/jvm_checks.rs: build/platform_http/%.rs: stdlib/android/%.rv
+PLATFORM_HTTP_SOURCES := $(addprefix build/platform_http/,lib.rs checks.rs build.rs winhttp.rs example.rs android.rs jni.rs frame.rs jvm_checks.rs)
 $(PLATFORM_HTTP_SOURCES): $(PLATFORM_HTTP_IMPORT) mk/platform_http.mk $(GENERATOR_RULES)
 	@mkdir -p $(@D)
 	$(call emit_source,"$(PLATFORM_HTTP_IMPORT)" --project lower $(filter %.rv,$^),,,stdout)
@@ -47,7 +47,7 @@ ANDROID_HTTP_JAVAC = $(realpath $(shell command -v javac))
 ANDROID_HTTP_JDK = $(if $(JAVA_HOME),$(JAVA_HOME),$(patsubst %/bin/javac,%,$(ANDROID_HTTP_JAVAC)))
 ANDROID_HTTP_JVM ?= $(ANDROID_HTTP_JDK)/lib/server
 ANDROID_HTTP_FLAGS := --edition=2024 --crate-name rustv_android_http -D warnings
-ANDROID_HTTP_INPUTS := $(PLATFORM_HTTP_INPUTS) build/platform_http/android.rs build/platform_http/jni.rs
+ANDROID_HTTP_INPUTS := $(PLATFORM_HTTP_INPUTS) build/platform_http/android.rs build/platform_http/jni.rs build/platform_http/frame.rs
 
 .PHONY: check-android-http-host compiler-android-http
 check-android-http-host: $(ANDROID_HTTP_INPUTS) build/platform_http/checks.rs build/platform_http/jvm_checks.rs

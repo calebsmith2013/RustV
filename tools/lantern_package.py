@@ -16,7 +16,7 @@ def platform_http_inputs(root=None):
     names = ("build.rv", "checks.rv", "lib.rv", "inputs.txt", "README.md")
     files = {name: source / name for name in names}
     for platform, modules in (("windows", ("example.rv", "winhttp.rv")),
-                              ("android", ("android.rv", "jni.rv", "jvm_checks.rv"))):
+                              ("android", ("android.rv", "jni.rv", "frame.rv", "jvm_checks.rv"))):
         for name in modules:
             files[name] = root / "stdlib" / platform / name
     files["LICENSE"] = root / "LICENSE"

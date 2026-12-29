@@ -62,8 +62,8 @@ impl Profile {
         match self {
             Self::Windows => &["lib", "winhttp"],
             Self::WindowsTests => &["lib", "winhttp", "checks"],
-            Self::JvmTests => &["lib", "android", "jni", "checks", "jvm_checks"],
-            Self::Arm64 | Self::X86 => &["lib", "android", "jni"],
+            Self::JvmTests => &["lib", "android", "jni", "frame", "checks", "jvm_checks"],
+            Self::Arm64 | Self::X86 => &["lib", "android", "jni", "frame"],
         }
     }
 

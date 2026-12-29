@@ -559,7 +559,7 @@ Use `--test-jvm` with a Linux JDK to produce the host `jvm-tests` binary
 in a new output directory. Run this before instrumenting the same files.
 
 [Android](../stdlib/android/android.rv) uses the calling worker's SDL
-environment. [JNI](../stdlib/android/jni.rv) keeps one bounded local
+environment. [JNI](../stdlib/android/jni.rv) uses [frame.rv](../stdlib/android/frame.rv) for one bounded local
 reference frame per transfer, checks exceptions on each call, and uses
 byte arrays for bodies so UTF-8 never passes through modified UTF-8.
 Keep the platform TLS defaults and redirect policy when changing headers.

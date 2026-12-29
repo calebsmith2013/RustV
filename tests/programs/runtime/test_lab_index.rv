@@ -654,7 +654,7 @@ fn check_kit_release(Report catalog, list<path> paths, text rules,
     let helper = "stdlib/platform_http/build.rv/main";
     let mut plan = catalog;
     plan.winhttp = some(PlatformKit(id,[client],[helper],none()));
-    let bridge = "stdlib/android/jni.rv/Frame.enter";
+    let bridge = "stdlib/android/frame.rv/Frame.enter";
     let attach = "stdlib/android/jvm_checks.rv/attach";
     plan.android_http = some(PlatformKit(id,[bridge],[attach],none()));
     test.expect(is_err(verify_release(plan,paths,rules,load)),"accepted an SDK-only release");

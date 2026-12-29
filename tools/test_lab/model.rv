@@ -423,7 +423,7 @@ fn valid_platform(PlatformKit kit, int stage, list<text> edges, bool android) ->
     for client in [true,false] {
         let names = if client { kit.client } else { kit.support };
         let files = if android {
-            if client { ["android/android.rv","android/jni.rv"] }
+            if client { ["android/android.rv","android/jni.rv","android/frame.rv"] }
             else { ["android/jvm_checks.rv","android/android.rv","android/jni.rv"] }
         } else if client {
             // Saved Windows reports can predate the shared HTTP directory.

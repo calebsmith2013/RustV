@@ -1,0 +1,162 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Shared thread-local JNI frame. Client modules supply their own error
+// type and keep object references private to the declaring application.
+use std::ffi::{CStr, CString, c_char, c_void};
+use std::ptr::null_mut;
+
+type Raw = *mut c_void;
+type Env = *mut *const Functions;
+type Answer<T> = result<T, Error>;
+
+// The A forms of JNI methods take an array of jvalue unions. The long
+// member ensures the correct size and alignment even for boolean arguments.
+#[repr(C)]
+union Arg {
+    flag: u8,
+    number: i32,
+    object: Raw,
+    _wide: i64,
+}
+
+// Slot positions are part of the JNI ABI. Account explicitly for every
+// unused pointer up to ExceptionCheck. The boundary only uses functions
+// present on both Android and the host JVM. No variadic calls are needed.
+#[repr(C)]
+struct Functions {
+    [*const c_void; 6] _before_class,
+    unsafe extern "system" fn(Env, *const c_char) -> Raw find_class,
+    [*const c_void; 10] _before_clear,
+    unsafe extern "system" fn(Env) clear,
+    *const c_void _fatal,
+    unsafe extern "system" fn(Env, i32) -> i32 push,
+    unsafe extern "system" fn(Env, Raw) -> Raw pop,
+    [*const c_void; 2] _before_delete,
+    unsafe extern "system" fn(Env, Raw) delete_local,
+    [*const c_void; 6] _before_new,
+    unsafe extern "system" fn(Env, Raw, Raw, *const Arg) -> Raw construct,
+    unsafe extern "system" fn(Env, Raw) -> Raw class,
+    unsafe extern "system" fn(Env, Raw, Raw) -> u8 instance,
+    unsafe extern "system" fn(Env, Raw, *const c_char, *const c_char) -> Raw method,
+    [*const c_void; 2] _before_object,
+    unsafe extern "system" fn(Env, Raw, Raw, *const Arg) -> Raw call_object,
+    [*const c_void; 14] _before_int,
+    unsafe extern "system" fn(Env, Raw, Raw, *const Arg) -> i32 call_int,
+    [*const c_void; 11] _before_void,
+    unsafe extern "system" fn(Env, Raw, Raw, *const Arg) call_void,
+    [*const c_void; 49] _before_static_method,
+    unsafe extern "system" fn(Env, Raw, *const c_char, *const c_char) -> Raw static_method,
+    [*const c_void; 2] _before_static_object,
+    unsafe extern "system" fn(Env, Raw, Raw, *const Arg) -> Raw call_static_object,
+    [*const c_void; 27] _before_static_field,
+    unsafe extern "system" fn(Env, Raw, *const c_char, *const c_char) -> Raw static_field,
+    [*const c_void; 5] _before_static_int,
+    unsafe extern "system" fn(Env, Raw, Raw) -> i32 static_int,
+    [*const c_void; 13] _before_length,
+    unsafe extern "system" fn(Env, Raw) -> i32 length,
+    [*const c_void; 2] _before_string,
+    unsafe extern "system" fn(Env, *const c_char) -> Raw new_string,
+    [*const c_void; 3] _before_array,
+    unsafe extern "system" fn(Env, Raw) -> i32 array_length,
+    unsafe extern "system" fn(Env, i32, Raw, Raw) -> Raw new_objects,
+    unsafe extern "system" fn(Env, Raw, i32) -> Raw get_object,
+    unsafe extern "system" fn(Env, Raw, i32, Raw) set_object,
+    *const c_void _before_new_bytes,
+    unsafe extern "system" fn(Env, i32) -> Raw new_bytes,
+    [*const c_void; 23] _before_get,
+    unsafe extern "system" fn(Env, Raw, i32, i32, *mut i8) get_bytes,
+    [*const c_void; 7] _before_set,
+    unsafe extern "system" fn(Env, Raw, i32, i32, *const i8) set_bytes,
+    [*const c_void; 11] _before_region,
+    unsafe extern "system" fn(Env, Raw, i32, i32, *mut u16) region,
+    [*const c_void; 7] _before_check,
+    unsafe extern "system" fn(Env) -> u8 pending,
+}
+
+// Every method result is checked before another Java call. Do not log
+// Java exceptions, which can include request addresses or header values.
+pub(super) struct Frame {
+    Env env,
+    bool entered,
+}
+
+impl Frame {
+    /// Enter a local reference frame owned only by this thread.
+    /// Safety requires a valid JNI environment for the current thread
+    /// with the same lifetime as this frame and no pending exception.
+    pub(super) unsafe fn enter(Raw address) -> Answer<Self> {
+        let env = address.cast::<*const Functions>();
+        if env.is_null() || unsafe { (*env).is_null() } { return err(Error::Unavailable); }
+        let mut java = Frame { env, entered: false };
+        let status = unsafe { (java.api().push)(env, 96) };
+        java.entered = status == 0;
+        java.check()?;
+        if !java.entered { return err(Error::Unavailable); }
+        ok(java)
+    }
+
+    // The environment table remains valid for the current JNI thread.
+    fn api(&self) -> &Functions { unsafe { &**self.env } }
+
+    // JNI leaves exceptions pending until the current thread clears them.
+    fn check(&self) -> Answer<()> {
+        if unsafe { (self.api().pending)(self.env) } != 0 {
+            unsafe { (self.api().clear)(self.env) };
+            return err(Error::Transport);
+        }
+        ok(())
+    }
+
+    // Require a non-null class, method identifier or local object.
+    fn required(&self, Raw item) -> Answer<Raw> {
+        self.check()?;
+        if item.is_null() { return err(Error::Transport); }
+        ok(item)
+    }
+
+    // Only platform classes are resolved on the attached worker thread.
+    fn find(&self, &CStr name) -> Answer<Raw> {
+        self.required(unsafe { (self.api().find_class)(self.env, name.as_ptr()) })
+    }
+
+    // Use a static descriptor for the expected return kind and arguments.
+    fn method(&self, Raw class, &CStr name, &CStr signature) -> Answer<Raw> {
+        self.required(unsafe { (self.api().method)(self.env, class, name.as_ptr(), signature.as_ptr()) })
+    }
+
+    // Raw objects stay in this frame, including the class returned here.
+    fn lookup(&self, Raw object, &CStr name, &CStr signature) -> Answer<Raw> {
+        let class = self.required(unsafe { (self.api().class)(self.env, object) })?;
+        self.method(class, name, signature)
+    }
+
+    // Only validated ASCII is sent through NewStringUTF. Send JSON as
+    // bytes to preserve every UTF-8 character, including supplementary ones.
+    fn string(&self, &str value) -> Answer<Raw> {
+        if !value.is_ascii() { return err(Error::Invalid); }
+        let bytes = CString::new(value).map_err(|_| Error::Invalid)?;
+        self.required(unsafe { (self.api().new_string)(self.env, bytes.as_ptr()) })
+    }
+
+    // The caller uses the same descriptor for the method and argument array.
+    fn void(&self, Raw object, &CStr name, &CStr signature, &[Arg] args) -> Answer<()> {
+        let id = self.lookup(object,name,signature)?;
+        unsafe { (self.api().call_void)(self.env, object, id, args.as_ptr()) };
+        self.check()
+    }
+
+    // Null is meaningful for an absent header or an empty error stream.
+    fn object(&self, Raw object, &CStr name, &CStr signature, &[Arg] args) -> Answer<Raw> {
+        let id = self.lookup(object,name,signature)?;
+        let value = unsafe { (self.api().call_object)(self.env, object, id, args.as_ptr()) };
+        self.check()?;
+        ok(value)
+    }
+}
+
+impl Drop for Frame {
+    // Pop every local reference, even on an exception or an early timeout.
+    fn drop(&mut self) {
+        if self.entered { unsafe { (self.api().pop)(self.env, null_mut()) }; }
+    }
+}
