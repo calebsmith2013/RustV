@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_callable_slots() -> result<unit> {
+    trials(|n| {
+        let source = 1+n%193;
+        let args = [n,0,source];
+        let parts = [n,0,source,83];
+        let mut seen = list<int>();
+        let split = callable_slots(TypeKind::Function,source,parts,|id| { push(seen,id); 31 });
+        test.equal(split,(args,83,0));
+        test.equal(callable_slots(TypeKind::Function,source,[n],|id| 31),([],n,0));
+        test.equal(callable_slots(TypeKind::Function,source,[],|id| 31),([],0,0));
+        test.equal(callable_slots(TypeKind::Named(n),source,parts,|id| 31),([],0,0));
+        test.equal(callable_slots(TypeKind::Variable,source,[],|id| { push(seen,id); 31 }),([],31,source));
+        test.equal(seen,[source]);
+        test.equal(callable_parameter(source,n,3,|i| 44,|id,i| { push(seen,i); id }),source);
+        test.equal(seen,[source,n]);
+        test.equal(callable_parameter(0,n%3,3,|i| args[i],|id,i| 44),args[n%3]);
+        test.equal(callable_parameter(0,n,0,|i| 55,|id,i| 44),0);
+        test.equal(callable_parameter(0,3,3,|i| 55,|id,i| 44),0);
+        let local = reference_parts(true,|| false,|| { push(seen,0); (args,83) });
+        test.equal(local,some(parts));
+        test.equal(reference_parts(false,|| true,|| ([],n)),some([n]));
+        test.equal(reference_parts(false,|| false,|| { push(seen,1); (args,n) }),none());
+        test.equal(seen,[source,n,0]);
+        test.equal(stored_requirements(true,|| (TypeKind::Function,parts)),[]);
+        test.equal(stored_requirements(false,|| (TypeKind::Function,parts)),args);
+        test.equal(stored_requirements(false,|| (TypeKind::Function,[source])),[]);
+        test.equal(stored_requirements(false,|| (TypeKind::Function,[])),[]);
+        test.equal(stored_requirements(false,|| (TypeKind::Tuple,parts)),[]);
+        test.equal(stored_requirements(false,|| (TypeKind::Variable,parts)),[]);
+        ok(())
+    })
+}

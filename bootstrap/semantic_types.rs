@@ -1409,6 +1409,23 @@ impl Types {
 
     // The final argument of a function term is its result, even when
     // the parameter list is empty. Each reference gets fresh generics.
+    #[cfg(rv_scanner)]
+    pub fn function_reference(&mut self, target: &str, first: usize, end: usize, slots: &[Id]) -> Id {
+        let parts = super::scanner::rv_reference_parts(
+            self.model.functions.contains_key(target), || standard::header(target).is_some(),
+            || {
+                self.construction(first, target);
+                let signature = self.bind_signature(target, Some(first), slots, UNKNOWN, true);
+                (super::scanner::RvList::new(signature.inputs), signature.output)
+            },
+        );
+        let Some(parts) = parts else { return UNKNOWN };
+        let id = self.graph.term("fn", parts.as_slice());
+        self.graph.remember(first, end, id);
+        id
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn function_reference(&mut self, target: &str, first: usize, end: usize, slots: &[Id]) -> Id {
         if !self.model.functions.contains_key(target) && standard::header(target).is_none() {
             return UNKNOWN;
@@ -1422,6 +1439,16 @@ impl Types {
         id
     }
 
+    #[cfg(rv_scanner)]
+    pub fn callable(&mut self, pos: usize, id: Id) -> Interface {
+        let (kind, parts) = self.graph.callable_parts(id);
+        let (inputs, output, pending) = super::scanner::rv_callable_slots(
+            kind, id, parts, |source| self.graph.project(pos, source, Projection::Output),
+        );
+        Interface { inputs: inputs.into_vec(), output, pending, ..Interface::default() }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn callable(&mut self, pos: usize, id: Id) -> Interface {
         match self.graph.parts(id) {
             Some(("fn", [inputs @ .., output])) => Interface {
@@ -1438,6 +1465,16 @@ impl Types {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn input(&mut self, signature: &Interface, pos: usize, index: usize) -> Id {
+        super::scanner::rv_callable_parameter(
+            signature.pending, index as u64, signature.inputs.len() as u64,
+            |i| signature.inputs[i as usize],
+            |source, i| self.graph.project(pos, source, Projection::Input(i as usize)),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn input(&mut self, signature: &Interface, pos: usize, index: usize) -> Id {
         if signature.pending != UNKNOWN {
             return self

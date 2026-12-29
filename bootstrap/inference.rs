@@ -775,6 +775,13 @@ impl Graph {
         self.term("?", [])
     }
 
+    #[cfg(rv_scanner)]
+    pub fn callable_parts(&self, id: Id) -> (super::scanner::rv_TypeKind, super::scanner::RvList<Id>) {
+        use super::scanner::{known_kind, rv_TypeKind, RvList};
+        let (name, parts) = self.parts(id).unwrap_or_default();
+        (known_kind(name).unwrap_or(rv_TypeKind::v_Named(0)), RvList::new(parts.to_vec()))
+    }
+
     pub fn parts(&self, id: Id) -> Option<(&str, &[Id])> {
         if id == UNKNOWN {
             return None;

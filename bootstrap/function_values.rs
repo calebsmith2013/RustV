@@ -322,6 +322,13 @@ impl Parser {
             semantic_types::reference_layout(&target)?.0
         };
         let ty = self.declarations.typing.function_reference(&target, first, self.words.pos, slots);
+        #[cfg(rv_scanner)]
+        for input in syntax::rv_stored_requirements(self.synchronous, || {
+            self.declarations.typing.graph.callable_parts(ty)
+        }).into_vec() {
+            self.declarations.typing.graph.bound(first, input, "send", None);
+        }
+        #[cfg(not(rv_scanner))]
         if !self.synchronous {
             let graph = &mut self.declarations.typing.graph;
             if let Some(("fn", [args @ .., _])) = graph.parts(ty) {

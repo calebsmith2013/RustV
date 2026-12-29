@@ -2380,7 +2380,7 @@ mod scanner {
         Ok((end as usize, types.into_vec()))
     }
 
-    fn known_kind(name: &str) -> Option<rv_TypeKind> {
+    pub(super) fn known_kind(name: &str) -> Option<rv_TypeKind> {
         use rv_TypeKind as Kind;
         Some(match name {
             "?" => Kind::v_Variable,

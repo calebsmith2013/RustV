@@ -314,3 +314,49 @@ fn inference_holes(int count, int limit, fn(int) -> TypeRequest request,
     }
     notes
 }
+
+// A function term ends with its output, even for a zero-argument call.
+// A deferred method or an inferred closure needs a projected output and
+// retains its source ID until the caller supplies the argument positions.
+fn callable_slots(TypeKind kind, int source, list<int> parts, mut fn(int) -> int project)
+        -> (list<int>,int,int) {
+    match kind {
+        TypeKind::Variable { ([],project(source),source) }
+        TypeKind::Function {
+            let mut inputs = parts;
+            let output = option_unwrap_or(list_pop(inputs),0);
+            (inputs,output,0)
+        }
+        _ { ([],0,0) }
+    }
+}
+
+// Never project an input on an opaque receiver. A concrete signature
+// already has the slots and takes precedence over fresh graph variables.
+fn callable_parameter(int pending, int index, int count, fn(int) -> int input,
+                      mut fn(int,int) -> int project) -> int {
+    if pending!=0 { return project(pending,index); }
+    if index<count { return input(index); }
+    0
+}
+
+// Local declarations shadow the standard catalog. Bind fresh generic
+// parameters at each reference and keep the result in the last slot.
+fn reference_parts(bool declared, fn() -> bool available, mut fn() -> (list<int>,int) bind)
+        -> option<list<int>> {
+    if !declared && !available() { return none(); }
+    let (inputs,output) = bind();
+    let mut parts = inputs;
+    push(parts,output);
+    some(parts)
+}
+
+// A stored async function receives all inputs by value in its future.
+// Its output is independent of that requirement. Synchronous callbacks
+// never need a lookup in the inference graph here.
+fn stored_requirements(bool synchronous, fn() -> (TypeKind,list<int>) inspect) -> list<int> {
+    if synchronous { return []; }
+    let (kind,parts) = inspect();
+    let (inputs,_,_) = callable_slots(kind,0,parts,|id| 0);
+    inputs
+}
