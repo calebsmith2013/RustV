@@ -85,10 +85,12 @@ impl Cancellation {
 
     // Race the earliest inherited deadline against direct signal registrations.
     pub(crate) async fn wait(&self) {
+        let signal = std::pin::pin!(self.signalled());
         if let Some(at) = self.0.deadline {
-            let _ = await_rust(race(self.signalled(), expires(at), true));
+            let deadline = std::pin::pin!(expires(at));
+            let _ = await_rust(race(signal, deadline, true));
         } else {
-            await_rust(self.signalled());
+            await_rust(signal);
         }
     }
 
@@ -277,7 +279,10 @@ pub async fn rv_send_timeout<T>(
 #[doc(hidden)]
 // Poll cancellation first and drop the losing future in the caller.
 pub async fn until<T>(&Cancellation token, impl Future<Output = T> job) -> Option<T> {
-    await_rust(race(job, token.wait(), true))
+    // The signal can itself race a deadline. Borrow both sides here.
+    let job = std::pin::pin!(job);
+    let stopped = std::pin::pin!(token.wait());
+    await_rust(race(job, stopped, true))
 }
 
 use policy::rv__Timer as Timer;

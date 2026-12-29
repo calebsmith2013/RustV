@@ -195,12 +195,13 @@ pub(super) struct Incoming {
     option<Connection> socket,
     codec::Receiver parser,
     Arc<[u8]> pending,
+    list<u8> block,
 }
 
-// Read a block of response bytes from the socket.
-async fn read(&mut Connection socket) -> result<Arc<[u8]>, text> {
-    let mut block = [0; 16384];
-    let n = await_rust(crate::http_listener::read_block(socket, &mut block)).map_err(|e| e.to_string())?;
+// Keep the read buffer out of the future. Its size propagates through
+// the decoder, deadline, cancellation and caller while the read is pending.
+async fn read(&mut Connection socket, &mut [u8] block) -> result<Arc<[u8]>, text> {
+    let n = await_rust(crate::http_listener::read_block(socket, block)).map_err(|e| e.to_string())?;
     ok(Arc::from(&block[..n]))
 }
 
@@ -215,6 +216,7 @@ struct Transport<'a> {
     &'a Peer peer,
     &'a Wire wire,
     option<Connection> socket,
+    list<u8> block,
 }
 
 impl RvAction<(Exchange,), result<Arc<[u8]>, (text, bool)>> for Transport<'_> {
@@ -222,8 +224,9 @@ impl RvAction<(Exchange,), result<Arc<[u8]>, (text, bool)>> for Transport<'_> {
     async fn rv_invoke(&mut self, (step,): (Exchange,)) -> result<Arc<[u8]>, (text, bool)> {
         if step == Exchange::v_Connect {
             self.socket = none();
+            let connect = std::pin::pin!(self.peer.connect());
             self.socket = some(
-                timeout(Duration::from_secs(15), self.peer.connect())
+                timeout(Duration::from_secs(15), connect)
                     .await
                     .map_err(|_| (TIMEOUT.to_owned(), true))?
                     .map_err(|e| (e, true))?,
@@ -233,7 +236,7 @@ impl RvAction<(Exchange,), result<Arc<[u8]>, (text, bool)>> for Transport<'_> {
         if step != Exchange::v_Read {
             await_rust(send(socket, self.wire)).map_err(|e| (e.to_string(), false))?;
         }
-        await_rust(read(socket)).map_err(|e| (e, false))
+        await_rust(read(socket, &mut self.block)).map_err(|e| (e, false))
     }
 }
 
@@ -279,13 +282,17 @@ impl Incoming {
         };
         let socket = await_rust(pool.reuse(&peer));
         let pooled = is_some(socket);
-        let mut transport = Transport { peer: &peer, wire: &wire, socket };
+        // Reuse one heap block for the headers and body. An idle socket
+        // returns to the pool without retaining the allocation.
+        let mut transport = Transport {
+            peer: &peer, wire: &wire, socket, block: list![0; 16 * 1024],
+        };
         let headers = Headers { method: wire.p_method.clone(), partial: none() };
         let (parser, head, pending, length) = await_rust(rv__initial_response(
             wire.p_method.clone(), is_empty(wire.p_body), pooled, &mut transport, headers,
         ))?;
-        let socket = transport.socket;
-        let mut response = Self { head, length, pool, peer, socket, parser, pending };
+        let Transport { socket, block, .. } = transport;
+        let mut response = Self { head, length, pool, peer, socket, parser, pending, block };
         response.finish();
         ok(response)
     }
@@ -323,7 +330,8 @@ impl RvAction<(BodyStep,), result<BodyState, text>> for Incoming {
     async fn rv_invoke(&mut self, (step,): (BodyStep,)) -> result<BodyState, text> {
         let data = match step {
             BodyStep::v_Read => {
-                self.pending = await_rust(read(ok_or(self.socket.as_mut(), CLOSED)?))?;
+                let socket = ok_or(self.socket.as_mut(), CLOSED)?;
+                self.pending = await_rust(read(socket, &mut self.block))?;
                 none()
             }
             BodyStep::v_Decode => {

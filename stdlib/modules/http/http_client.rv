@@ -225,7 +225,8 @@ async fn open(
     if now() >= deadline {
         return err((TIMEOUT.to_owned(), true));
     }
-    let response = timeout_at(deadline, Incoming::start(pool, wire))
+    let exchange = std::pin::pin!(Incoming::start(pool, wire));
+    let response = timeout_at(deadline, exchange)
         .await
         .map_err(|_| (TIMEOUT.to_owned(), true))??;
     // A retryable status can take precedence over a large declared body.
@@ -276,7 +277,12 @@ impl Cursor {
         if now() >= job.deadline {
             return err(self.fail(TIMEOUT.into()));
         }
-        let frame = await_rust(until(stop, timeout_at(job.deadline, job.response.chunk(job.remaining))));
+        // The timer and cancellation race must not each carry a full copy
+        // of the decoder future. End the borrow before changing the cursor.
+        let frame = {
+            let chunk = std::pin::pin!(job.response.chunk(job.remaining));
+            await_rust(until(stop, timeout_at(job.deadline, chunk)))
+        };
         let (bytes, remaining) = match frame {
             none() => return err(self.fail(CLOSED.into())),
             some(err(_)) => return err(self.fail(TIMEOUT.into())),
@@ -411,6 +417,20 @@ pub fn rv_close(Stream stream) -> TaskFuture<()> {
 #[cfg(test)]
 mod tests {
     use rustv_std::{block_on, RvList};
+
+    // The reader, decoder and both wait adapters should fit in less
+    // space than a single wire block, even before the first socket read.
+    #[test]
+    fn pending_body_read_does_not_embed_a_wire_block() {
+        let mut cursor = super::Cursor {
+            live: None, buffered: Vec::new(), start: 0, failure: None,
+        };
+        let stop = block_on(super::rv_cancellation());
+        let read = cursor.pull(&stop);
+        let size = std::mem::size_of_val(&read);
+        assert!(size < 16 * 1024, "pending HTTP read occupies {size} bytes");
+    }
+
     // Evaluate a retry response against the fixed test clock.
     fn retry(int status, &[(&str, &str)] headers, bool all) -> option<int> {
         let fields = RvList::new(

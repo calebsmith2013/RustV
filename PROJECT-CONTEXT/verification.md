@@ -5097,6 +5097,13 @@ decoder still has pending bytes. One extra byte discards them, and the
 next delimiter counts the oversized packet. Keep the original decoder
 to check that a later read leaves this checkpoint unchanged.
 
+Run `python3 tests/library/http_server.py build/rustv0 build/rustv1 build/rustv2`
+after `make compiler build/rustv2`. The fixture limits server workers to
+256 KiB and posts a form back to its own listener. The `stdlib.task` and
+`stdlib.http_fetch` contracts cover nested waits and pooled reads across
+16 KiB boundaries. Native tests in `tests/programs/runtime/tasks/task_jobs.rv`
+and `stdlib/modules/http/http_client.rv` bound pending future sizes.
+
 Run `python3 tools/contracts.py stdlib.http_listener stdlib.http --stage 2 --cases 256 --seed 834150`.
 Use `tests/contracts/stdlib/http_listener.rv` to drive the buffered decoder
 with split headers, loopback names and wrong ports. Check the exact page
@@ -5144,7 +5151,7 @@ state. Replay `0` at both hop limits and one hop beyond each. Keep
 `http.query` and `http.header_values` inside the generated round trip.
 A fixed example of both calls left two entries without trial hits.
 `test_fetch_connection_reuse` accepts one connection for two replies.
-Use an empty first body and a multibyte one. In `fetch_head`, bound each
+Use empty, multibyte and multiple-block first bodies. In `fetch_head`, bound each
 read by the remaining space and handle `some(b"")` as EOF. An incomplete
 header otherwise leaves the test peer reading forever. Replay 0, 1 and 2
 in `test_fetch_header_budget` for early EOF, 8,192 bytes and the first

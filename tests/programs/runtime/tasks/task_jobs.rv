@@ -6,6 +6,29 @@ use std::{
     sync::{mpsc, Weak},
 };
 
+// Measure the future before polling. A callback that owns a large
+// suspension state must not grow once per nested timer or signal.
+fn nested_wait_size<const N: usize>() -> usize {
+    let token = Cancellation::new();
+    let job = rv_timeout((), 10, |()| rv_run_until((), token, |()| {
+        rv_timeout((), 10, |()| async {
+            let bytes = [0u8; N];
+            let index = await_rust(std::future::pending::<usize>());
+            bytes[index]
+        })
+    }));
+    std::mem::size_of_val(&job)
+}
+
+#[test]
+fn nested_waits_keep_one_callback_state() {
+    // Compare sizes instead of assuming a platform-specific timer layout.
+    let empty = nested_wait_size::<0>();
+    let large = nested_wait_size::<1024>();
+    let growth = large.abs_diff(empty);
+    assert!(growth.abs_diff(1024) <= 64, "nested job grew from {empty} to {large}");
+}
+
 struct Probe(Weak<TaskSet<int>>, mpsc::Sender<bool>);
 
 impl Drop for Probe {
