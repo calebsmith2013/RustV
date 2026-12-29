@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Read at most the last two words of a declaration header. This accepts
+// whitespace on either side of a line break in an incomplete declaration.
+fn editor_bound_words(text header) -> (text,text) {
+    let mut words = utf8.split_delimiters(utf8.trim_end(header),"");
+    let last = option_unwrap_or(list_pop(words),"");
+    while let some(word) = list_pop(words) {
+        if utf8.trim(word)!="" { return (word,last); }
+    }
+    ("",last)
+}
+
+// A comma introduces a new predicate and a plus introduces a new bound.
+fn editor_bound_list(text predicates) -> option<(option<text>,text)> {
+    let ok(pair) = utf8.split_once(utf8.last_segment(predicates,","),":") else { return none(); };
+    let bounds = pair[1];
+    if utf8.trim(bounds)!="" && !utf8.ends_with(utf8.trim_end(bounds),"+") { return none(); }
+    some((none::<text>(),bounds))
+}
+
+// Locate completion slots in where clauses, supertrait lists and generic
+// parameters. Retain the owner so it cannot be offered as its own parent.
+fn editor_bound_slot(text before) -> option<(option<text>,text)> {
+    let mut start = utf8.byte_len(before);
+    while start>0 {
+        let c = text_byte_at(before,start-1);
+        if c==123 || c==125 || c==59 { break; }
+        start-=1;
+    }
+    let tail = before[start..];
+    if let some(pair) = utf8.rsplit_once(tail,"where") {
+        if utf8.trim_end(pair.first)!=pair.first && utf8.trim_start(pair.second)!=pair.second &&
+           is_some(utf8.find(pair.first,"<")) { return editor_bound_list(pair.second); }
+    }
+    if let ok(parts) = utf8.split_once(tail,":") {
+        let (kind,name) = editor_bound_words(parts[0]);
+        let bounds = parts[1];
+        if kind=="trait" && !utf8.contains_any(bounds,[60,62,40,41,61]) {
+            if utf8.trim(bounds)=="" || utf8.ends_with(utf8.trim_end(bounds),"+") {
+                return some((some(name),bounds));
+            }
+            return none();
+        }
+    }
+    let pair = utf8.rsplit_once(tail,"<")?;
+    if utf8.contains_any(pair.second,[62,40,41,61]) { return none(); }
+    let (kind,name) = editor_bound_words(pair.first);
+    if name!="impl" && kind!="fn" && kind!="struct" && kind!="enum" { return none(); }
+    editor_bound_list(pair.second)
+}
+
+// Use an existing local alias. Never expose an internal module name or
+// invent an import as part of changing a caller's bounds.
+fn editor_bound_name(text needed, text namespace, fn(text) -> option<text> alias) -> option<text> {
+    let ok(pair) = utf8.split_once(needed,".") else {
+        if identifier_spelling(needed) { return some(needed); }
+        return none();
+    };
+    if !identifier_spelling(pair[0]) || !identifier_spelling(pair[1]) { return none(); }
+    if namespace==pair[0] { return some(pair[1]); }
+    some(alias(pair[0])?+"."+pair[1])
+}
+
+// Return the first and last token of one type parameter, including its
+// bounds. A missing comma or closing bracket makes the edit ambiguous.
+fn editor_parameter(int size, int open, text name, fn(int) -> text word) -> option<(int,int)> {
+    if word(open)!="<" { return none(); }
+    let mut at = open+1;
+    while at<size && word(at)!=">" {
+        let mut end = at+1;
+        while end<size && word(end)!=">" && word(end)!="," { end+=1; }
+        if end==size { return none(); }
+        if word(at)==name { return some((at,end-1)); }
+        at=end+1;
+    }
+    none()
+}
+
+// A method may refer to a parameter from its surrounding implementation.
+// Search the method's own parameters before consulting the owner.
+fn editor_bound_owner(text name, int site, int size, fn(int) -> text word,
+                      int count, fn(int) -> (int,int) symbol) -> option<(int,int)> {
+    let mut i = count;
+    while i>0 {
+        i-=1;
+        let (first,owner) = symbol(i);
+        if first>site { continue; }
+        let open = match word(first) {
+            "fn" | "type" | "enum" | "struct" { first+2 }
+            "impl" { first+1 }
+            _ { return none(); }
+        };
+        if let some(pair) = editor_parameter(size,open,name,word) { return some(pair); }
+        for j in 0..count {
+            let (start,group) = symbol(j);
+            if owner==group && word(start)=="impl" { return editor_parameter(size,start+1,name,word); }
+        }
+        return none();
+    }
+    none()
+}
+
+// Compare the compiler's canonical names with the source spelling.
+fn editor_keep_bound(list<text> proposed, text name, text qualifier, bool local) -> bool {
+    for value in proposed {
+        let (ns,part) = match utf8.split_once(value,".") {
+            ok(pair) { (pair[0],pair[1]) }
+            err(_) { ("",value) }
+        };
+        if part==name && (ns==qualifier || (ns=="" && local)) { return true; }
+    }
+    false
+}
+
+// Return an insertion after the last token or the inclusive token span
+// to replace. Preserve comments and all bounds the compiler still needs.
+fn editor_bound_change(int start, int end, text needed, list<text> proposed, text namespace,
+                       fn(int) -> text word, fn(text) -> option<text> original,
+                       fn(int,int) -> option<text> span) -> option<(bool,int,int,text)> {
+    if start==end { return some((true,end,end,": "+needed)); }
+    if word(start+1)!=":" { return none(); }
+    let mut weaker = list<(int,int)>();
+    let mut kept = list<text>();
+    let mut at = start+2;
+    while at<=end {
+        let last = if word(at+1)=="." { at+2 } else { at };
+        if last>end || (last<end && word(last+1)!="+") { return none(); }
+        let qualifier = if last==at { namespace } else { original(word(at))? };
+        if editor_keep_bound(proposed,word(last),qualifier,last==at) {
+            push(kept,span(at,last)?);
+        } else { push(weaker,(at,last)); }
+        at=last+2;
+    }
+    if list_len(weaker)==0 { return some((true,end,end," + "+needed)); }
+    let (first,last) = if list_len(weaker)==1 { weaker[0] } else { (start+2,end) };
+    if is_some(utf8.find(span(first,last)?,"/")) { return none(); }
+    if list_len(weaker)==1 { return some((false,first,last,needed)); }
+    push(kept,needed);
+    some((false,first,last,text_join(kept," + ")))
+}
+
+// Only an exact declaration diagnostic can change a generic signature.
+fn editor_bound(text message, text namespace, bool json_visible, int site, int size,
+                fn(int) -> text word, int count, fn(int) -> (int,int) symbol,
+                fn(text) -> option<text> alias, fn(text) -> option<text> original,
+                fn(int,int) -> option<text> span) -> option<(text,bool,int,int,text)> {
+    let raw = utf8.strip_prefix(message,"declare `")?;
+    let inside = utf8.strip_suffix(raw,"` in the type parameters")?;
+    let ok(parts) = utf8.split_once(inside,": ") else { return none(); };
+    let name = parts[0];
+    let mut proposed = text_split(parts[1]," + ");
+    // Splitting retains a final empty segment. The name check rejects it.
+    let last_name = option_unwrap_or(list_pop(proposed),"");
+    let needed = editor_bound_name(last_name,namespace,alias)?;
+    if needed=="json" && !json_visible { return none(); }
+    let (first,last) = editor_bound_owner(name,site,size,word,count,symbol)?;
+    let (add,start,end,edit) = editor_bound_change(first,last,needed,proposed,namespace,word,original,span)?;
+    some(("Require "+needed+" for "+name,add,start,end,edit))
+}

@@ -137,6 +137,7 @@ pub(super) fn suggestion(doc: &Document, i: usize, message: &str) -> Option<(Str
 
 // Return the name and last token of one declared type parameter. Bounds
 // can be local traits, including a module-qualified name such as tags.Rank.
+#[cfg(not(rv_scanner))]
 fn parameter(doc: &Document, open: usize, name: &str) -> Option<(usize, usize)> {
     if doc.word(open) != "<" {
         return None;
@@ -154,6 +155,7 @@ fn parameter(doc: &Document, open: usize, name: &str) -> Option<(usize, usize)> 
 
 // Only suggest source spellings that are already in scope. Do not add
 // an import or expose the compiler's internal name for a local trait.
+#[cfg(not(rv_scanner))]
 fn trait_name(doc: &Document, needed: &str) -> Option<String> {
     use super::super::modules::ident;
     let Some((module, name)) = needed.split_once('.') else {
@@ -172,6 +174,32 @@ fn trait_name(doc: &Document, needed: &str) -> Option<String> {
 
 // Tightening a declaration changes what callers may pass. Offer it as
 // an explicit editor action only. Never apply it through the CLI fixer.
+#[cfg(rv_scanner)]
+pub(super) fn bound(
+    doc: &Document,
+    symbols: &[super::super::symbols::Symbol],
+    site: usize,
+    message: &str,
+) -> Option<(String, Edit)> {
+    let (title, append, first, last, replacement) = scanner::rv_editor_bound(
+        message.to_owned(), doc.namespace.clone(), doc.imports.contains_key("json"),
+        site as u64, doc.names.len() as u64, |i| doc.word(i as usize).to_owned(),
+        symbols.len() as u64, |i| {
+            let symbol = &symbols[i as usize];
+            (symbol.first as u64, symbol.owner as u64)
+        },
+        |name| doc.imports.iter().find_map(|(alias, (local, original))| {
+            (*local && original == &name).then(|| alias.clone())
+        }),
+        |alias| doc.imports.get(&alias).and_then(|(local, original)| local.then(|| original.clone())),
+        |a, b| doc.text.get(doc.offset(a as usize)..doc.end(b as usize)).map(str::to_owned),
+    )?;
+    let end = doc.end(last as usize);
+    let start = if append { end } else { doc.offset(first as usize) };
+    Some((title, Edit::new(start..end, replacement)))
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn bound(
     doc: &Document,
     symbols: &[super::super::symbols::Symbol],

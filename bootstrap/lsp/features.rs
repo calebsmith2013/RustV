@@ -71,6 +71,12 @@ fn library_members(api: &Catalog, module: &str, types: bool, mut add: impl FnMut
     }
 }
 
+#[cfg(rv_scanner)]
+fn bound_slot(before: &str) -> Option<(Option<String>, String)> {
+    scanner::rv_editor_bound_slot(before.to_owned())
+}
+
+#[cfg(not(rv_scanner))]
 fn bound_slot(before: &str) -> Option<(Option<&str>, &str)> {
     let tail = before.rsplit(['{', '}', ';']).next()?;
     if let Some((declaration, predicates)) = tail.rsplit_once("where") {

@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_bound_slots() -> result<unit> {
+    trials(|n| {
+        let tag = "P"+int_text(n);
+        let no = none::<(option<text>,text)>();
+        let plain = none::<text>();
+        test.equal(editor_bound_words("fn\t  "+tag+"\n"),("fn",tag));
+        test.equal(editor_bound_words("impl"),("","impl"));
+        test.equal(editor_bound_words(""),("",""));
+        test.equal(editor_bound_list("X: Ord, Y: Equal + "),some((plain," Equal + ")));
+        test.equal(editor_bound_list("T"),no);
+        test.equal(editor_bound_list("T: Ord"),no);
+        let header_trait = "trait "+tag+":";
+        test.equal(editor_bound_slot(header_trait),some((some(tag),"")));
+        test.equal(editor_bound_slot(header_trait+" A +\t"),some((some(tag)," A +\t")));
+        test.equal(editor_bound_slot(header_trait+" A"),no);
+        for header in ["fn name","enum Value","struct Pair","impl"] {
+            test.equal(editor_bound_slot(header+"<T: "),some((plain," ")));
+            test.equal(editor_bound_slot(header+"<T: A +"),some((plain," A +")));
+        }
+        let dec = "fn demo<T>() where ";
+        test.equal(editor_bound_slot(dec+"T: "),some((plain," ")));
+        test.equal(editor_bound_slot(dec+"T: A, V: ns.B +"),some((plain," ns.B +")));
+        test.equal(editor_bound_slot(dec+"T: A"),no);
+        for value in ["fn f<T>()where T:","fn f<T>() whereT:","fn f() where T:","trait A: X=",
+                      "else<T:","fn f<T","fn f<T: a>","x","trait T: f(","fn f<T: A;","fn f<T: A{","fn f<T: A}"] {
+            test.equal(editor_bound_slot(value),no);
+        }
+        ok(())
+    })
+}
+
+fn test_editor_bound_members() -> result<unit> {
+    trials(|n| {
+        let tag = "P"+int_text(n);
+        let local = |name| editor_bound_name(name,"types",|ns| if ns=="traits" { some("tr") } else { none() });
+        test.equal(local(tag),some(tag));
+        test.equal(local("types."+tag),some(tag));
+        test.equal(local("traits."+tag),some("tr."+tag));
+        for bad in ["0x","?.A","a.b.c","foreign.Name"] { test.equal(local(bad),none::<text>()); }
+        let no = none::<(int,int)>();
+        let find = |words| editor_parameter(list_len(words),0,tag,|i| words[i]);
+        test.equal(find(["(",tag,")"]),no);
+        test.equal(find(["<",">"]),no);
+        test.equal(find(["<",tag]),no);
+        test.equal(find(["<","T",">"]),no);
+        test.equal(find(["<","T",",",tag,":","alias",".","Rank",">"]),some((3,7)));
+        let words = ["impl","<",tag,">","Thing","{","fn","use_it","(","x",")","}","const","x"];
+        let symbols = [(0,0),(6,0),(12,1)];
+        let owner = |at,name| editor_bound_owner(name,at,list_len(words),|i| words[i],3,|i| symbols[i]);
+        test.equal(owner(1,tag),some((2,2)));
+        test.equal(owner(10,tag),some((2,2)));
+        test.equal(owner(12,tag),no);
+        test.equal(owner(10,"Unknown"),no);
+        test.equal(editor_bound_owner(tag,0,0,|i| "",0,|i| (0,0)),no);
+        for kind in ["struct","type","enum","fn"] {
+            let decl = [kind,"Item","<",tag,">"];
+            test.equal(editor_bound_owner(tag,4,5,|i| decl[i],1,|i| (0,2)),some((3,3)));
+            test.equal(editor_bound_owner("T",4,5,|i| decl[i],1,|i| (0,2)),no);
+        }
+        let other = [(0,0),(6,1)];
+        test.equal(editor_bound_owner(tag,11,14,|i| words[i],2,|i| other[i]),no);
+        ok(())
+    })
+}
+
+fn test_editor_bound_changes() -> result<unit> {
+    trials(|n| {
+        let tag = "P"+int_text(n);
+        test.equal(editor_keep_bound([tag],tag,"host",true),true);
+        test.equal(editor_keep_bound([tag],tag,"host",false),false);
+        test.equal(editor_keep_bound(["host."+tag],tag,"host",false),true);
+        test.equal(editor_keep_bound(["local."+tag],tag,"host",true),false);
+        let no = none::<(bool,int,int,text)>();
+        let plan = |words,comments| editor_bound_change(0,list_len(words)-1,tag,["Keep","traits.Read"],"host",
+            |i| if i<list_len(words) { words[i] } else { "" },
+            |name| if name=="tr" { some("traits") } else { none() },
+            |a,b| some(if comments { "/* note */" } else if a==b { words[a] } else { "tr . Read" }));
+        for key in ["Keep","Old"] {
+            let tokens = ["T",":",key];
+            test.equal(editor_bound_change(0,2,tag,["Keep"],"a",
+                |i| if i<3 { tokens[i] } else { "" },|alias| none::<text>(),|a,b| none::<text>()),no);
+        }
+        test.equal(plan(["T"],false),some((true,0,0,": "+tag)));
+        test.equal(plan(["T",":","Keep"],false),some((true,2,2," + "+tag)));
+        test.equal(plan(["T",":","Old","+", "Keep"],false),some((false,2,2,tag)));
+        test.equal(plan(["T",":","Old","+","tr",".","Read","+","Other"],false),
+                   some((false,2,8,"tr . Read + "+tag)));
+        test.equal(plan(["T",":","Old","+","Other"],true),no);
+        test.equal(plan(["T",":","Old"],true),no);
+        for bad in [["T","!"],["T",":","tr","."],["T",":","A",",","B"],["T",":","absent",".","T"]] {
+            test.equal(plan(bad,false),no);
+        }
+        ok(())
+    })
+}
+
+fn test_editor_bound_fixes() -> result<unit> {
+    trials(|n| {
+        let tag = "P"+int_text(n);
+        let words = ["fn","name","<",tag,">"];
+        let request = |message,visible| editor_bound(message,"app",visible,4,5,|i| words[i],1,|i| (0,0),
+            |name| if name=="lib" { some("l") } else { none() },|name| none::<text>(),|a,b| none::<text>());
+        let no = none::<(text,bool,int,int,text)>();
+        let ask = |name| "declare `"+tag+": "+name+"` in the type parameters";
+        for bad in ["unknown", "declare `x`", "declare `bad` in the type parameters",ask("json"),ask("wrong.Name")] {
+            test.equal(request(bad,false),no);
+        }
+        test.equal(request("declare `Other: eq` in the type parameters",false),no);
+        test.equal(request(ask(""),true),no);
+        let malformed = ["fn","f","<",tag,"!","Eq",">"];
+        test.equal(editor_bound(ask("Ord"),"app",true,5,7,|i| malformed[i],1,|i| (0,0),
+            |name| none::<text>(),|name| none::<text>(),|a,b| none::<text>()),no);
+        test.equal(request(ask("json"),true),some(("Require json for "+tag,true,3,3,": json")));
+        test.equal(request(ask("Ord + lib.Rank"),false),
+            some(("Require l.Rank for "+tag,true,3,3,": l.Rank")));
+        test.equal(request(ask("Clone"),false),some(("Require Clone for "+tag,true,3,3,": Clone")));
+        ok(())
+    })
+}
