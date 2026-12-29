@@ -3891,6 +3891,99 @@ impl Parser {
         true
     }
 
+    #[cfg(rv_scanner)]
+    fn local_binding(&mut self, scope: &mut Scope, code: &mut String, local: String, writable: bool) -> Result<()> {
+        use syntax::rv_BindingStep::*;
+        let token = self.words.pos - 1;
+        let mut binding = if writable { Binding::Mutable } else { Binding::Immutable };
+        let words = syntax::shared_tokens(self.words.all.clone());
+        let output = syntax::rv_local_binding(words, self.words.pos as u64, local.clone(), writable, |step, at| {
+            self.words.pos = at as usize;
+            let (value, ty) = match step {
+                v_Annotation => {
+                    let ty = self.read_type(true).map_err(|e| (self.words.pos as u64, e))?;
+                    (ty, self.declarations.annotation(&self.words.all[at as usize..self.words.pos]))
+                }
+                v_Initializer(infer) => {
+                    let site = if infer {
+                        ExpressionSite::MutableInitializer { name: token, binding: &mut binding }
+                    } else {
+                        ExpressionSite::Value
+                    };
+                    let value = self.expression_in(scope, 0, site).map_err(|e| (self.words.pos as u64, e))?;
+                    let found = self.expression_type(scope, at as usize);
+                    (value, found)
+                }
+            };
+            Ok(syntax::rv_LocalRead { p_end: self.words.pos as u64, p_code: value, p_ty: ty })
+        }).map_err(|(at, error)| {
+            self.words.pos = at as usize;
+            error
+        })?;
+        self.words.pos = output.p_end as usize;
+        let start = output.p_first as usize;
+        self.declarations.typing.graph.expect(start, output.p_expected, output.p_found);
+        if output.p_track {
+            self.declarations.typing.graph.binding(token, self.words.pos, output.p_ty);
+        }
+        if self.declarations.methods.enabled() {
+            let owner = syntax::rv_binding_owner(output.p_annotation, || {
+                self.declarations.methods.receiver(&self.words.all[start..self.words.pos], &scope.receivers)
+            });
+            if let Some(owner) = owner { scope.receivers.insert(local.clone(), owner); }
+        }
+        code.push_str(&output.p_code);
+        if scope.bindings.define_at(local, binding, output.p_ty, token).is_some() {
+            return Err(format!("duplicate binding {}", self.words.all[token]));
+        }
+        Ok(())
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn local_binding(&mut self, scope: &mut Scope, code: &mut String, local: String, writable: bool) -> Result<()> {
+        let mut binding = if writable { Binding::Mutable } else { Binding::Immutable };
+        let token = self.words.pos - 1;
+        let mut expected = 0;
+        let annotation = if self.at(":") {
+            self.discard()?;
+            let start = self.words.pos;
+            let ty = self.read_type(true)?;
+            expected = self.declarations.annotation(&self.words.all[start..self.words.pos]);
+            format!(": {ty}")
+        } else {
+            String::new()
+        };
+        self.expect("=")?;
+        let start = self.words.pos;
+        let site = if writable && annotation.is_empty() {
+            ExpressionSite::MutableInitializer { name: token, binding: &mut binding }
+        } else {
+            ExpressionSite::Value
+        };
+        let value = self.expression_in(scope, 0, site)?;
+        let found = self.expression_type(scope, start);
+        self.declarations.typing.graph.expect(start, expected, found);
+        let ty = if expected == 0 { found } else { expected };
+        if annotation.is_empty() && local != "_" {
+            self.declarations.typing.graph.binding(token, self.words.pos, ty);
+        }
+        if self.declarations.methods.enabled() {
+            let owner = annotation.strip_prefix(": ").filter(|ty| *ty != "_")
+                .map(|ty| super::methods::receiver_name(ty).to_owned())
+                .or_else(|| self.declarations.methods.receiver(&self.words.all[start..self.words.pos], &scope.receivers));
+            if let Some(owner) = owner { scope.receivers.insert(local.clone(), owner); }
+        }
+        {
+            use std::fmt::Write;
+            let mutable = if writable { "mut " } else { "" };
+            writeln!(code, "let {mutable}p_{local}{annotation} = {value};").unwrap();
+        }
+        if scope.bindings.define_at(local, binding, ty, token).is_some() {
+            return Err(format!("duplicate binding {}", self.words.all[token]));
+        }
+        Ok(())
+    }
+
     fn statement_inner(&mut self, scope: &mut Scope, code: &mut String) -> Result<()> {
         use syntax::rv_Statement::*;
         if self.local_store(scope, code) { return Ok(()); }
@@ -3961,49 +4054,7 @@ impl Parser {
                         return self.let_pattern(local, writable, scope, code);
                     }
                 }
-                let mut binding = if writable { Binding::Mutable } else { Binding::Immutable };
-                let token = self.words.pos - 1;
-                let mut expected = 0;
-                let annotation = if self.at(":") {
-                    self.discard()?;
-                    let start = self.words.pos;
-                    let ty = self.read_type(true)?;
-                    expected = self.declarations.annotation(&self.words.all[start..self.words.pos]);
-                    format!(": {ty}")
-                } else {
-                    String::new()
-                };
-                self.expect("=")?;
-                let start = self.words.pos;
-                let site = if writable && annotation.is_empty() {
-                    ExpressionSite::MutableInitializer { name: token, binding: &mut binding }
-                } else {
-                    ExpressionSite::Value
-                };
-                let value = self.expression_in(scope, 0, site)?;
-                let found = self.expression_type(scope, start);
-                self.declarations.typing.graph.expect(start, expected, found);
-                let ty = if expected == 0 { found } else { expected };
-                if annotation.is_empty() && local != "_" {
-                    self.declarations.typing.graph.binding(token, self.words.pos, ty);
-                }
-                if self.declarations.methods.enabled() {
-                    let owner = annotation.strip_prefix(": ").filter(|ty| *ty != "_")
-                        .map(|ty| super::methods::receiver_name(ty).to_owned())
-                        .or_else(|| self.declarations.methods.receiver(&self.words.all[start..self.words.pos], &scope.receivers));
-                    if let Some(owner) = owner { scope.receivers.insert(local.clone(), owner); }
-                }
-                #[cfg(rv_scanner)]
-                code.push_str(&syntax::rv_binding_code(local.clone(), writable, annotation, value));
-                #[cfg(not(rv_scanner))]
-                {
-                    use std::fmt::Write;
-                    let mutable = if writable { "mut " } else { "" };
-                    writeln!(code, "let {mutable}p_{local}{annotation} = {value};").unwrap();
-                }
-                if scope.bindings.define_at(local, binding, ty, token).is_some() {
-                    return Err(format!("duplicate binding {}", self.words.all[token]));
-                }
+                self.local_binding(scope, code, local, writable)?;
             }
             v_Assignment => {
                 let first = self.words.pos;
@@ -4201,7 +4252,7 @@ impl Parser {
         }
         let duplicate = values.scope.bindings.define(param.clone(), binding, expected).is_some();
         let writable = matches!(binding, Binding::Mutable | Binding::Callback { writable: true, .. });
-        let receiver = self.declarations.methods.enabled().then(|| super::methods::receiver_name(&ty).to_owned());
+        let receiver = self.declarations.methods.enabled().then(|| syntax::rv_receiver_name(ty.clone()));
         let output = syntax::rv_parameter_output(param, ty, writable, values.exported, duplicate)?;
         if let Some(external) = output.p_external {
             values.external.push(external);

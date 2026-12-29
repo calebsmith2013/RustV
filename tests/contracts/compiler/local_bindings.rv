@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_local_bindings() -> result<unit> {
+    trials(|n| {
+        let name = "Item"+int_text(n);
+        let annotation = "rv_rv_"+name+"<list<rv_Inner>>";
+        test.equal(receiver_name(annotation),name);
+        test.equal(receiver_name("rv_λ"),"λ");
+        test.equal(receiver_name("unit"),"unit");
+        test.equal(binding_owner(some(annotation),|| some("other")),some(name));
+        test.equal(binding_owner(some("_"),|| some(name)),some(name));
+        test.equal(binding_owner(none(),|| none::<text>()),none::<text>());
+        let x = "x"+int_text(n);
+        let found = n%211;
+        for writable in [false,true] {
+            let prefix = if writable { "let mut p_" } else { "let p_" };
+            for key in [x,"_"] {
+                let mut calls = list<(BindingStep,int)>();
+                let plain = local_binding(["let",key,"=","3",";"],2,key,writable,|step,at| {
+                    push(calls,(step,at));
+                    ok(LocalRead(4,"3",found))
+                });
+                test.equal(calls,[(BindingStep::Initializer(writable),3)]);
+                test.equal(plain,ok(LocalBinding(3,4,0,found,found,key!="_",none(),prefix+key+" = 3;\n")));
+            }
+            for ty in [0,99] {
+                let selected = if ty==0 { found } else { ty };
+                let mut steps = list<(BindingStep,int)>();
+                let typed = local_binding([":",name,"=","3"],0,x,writable,|step,at| {
+                    push(steps,(step,at));
+                    if at==1 { return ok(LocalRead(2,annotation,ty)); }
+                    ok(LocalRead(4,"3",found))
+                });
+                test.equal(steps,[(BindingStep::Annotation,1),(BindingStep::Initializer(false),3)]);
+                test.equal(typed,ok(LocalBinding(3,4,ty,found,selected,false,some(annotation),
+                                                prefix+x+": "+annotation+" = 3;\n")));
+            }
+        }
+        let reject = |step,at| err::<LocalRead,(int,text)>((at,"read failed"));
+        test.equal(local_binding([":"],0,x,false,reject),err((1,"read failed")));
+        test.equal(local_binding(["="],0,x,false,reject),err((1,"read failed")));
+        test.equal(local_binding(["@}"],0,x,false,reject),
+                   err((1,"expected = before the end of the interpolation field")));
+        test.equal(local_binding(["extra"],0,x,true,reject),err((1,"expected =, got extra")));
+        test.equal(local_binding([],n,x,false,reject),err((0,"unexpected end of file")));
+        ok(())
+    })
+}

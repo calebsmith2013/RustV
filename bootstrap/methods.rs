@@ -101,6 +101,7 @@ pub(super) fn key(owner: &str, name: &str) -> String {
     format!("@{owner}.{name}")
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn receiver_name(ty: &str) -> &str {
     ty.trim_start_matches("rv_").split('<').next().unwrap_or("")
 }

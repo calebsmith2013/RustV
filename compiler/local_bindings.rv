@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// A declared receiver uses the outer type, without backend name prefixes.
+// Parameters and annotated locals share this spelling.
+fn receiver_name(mut text ty) -> text {
+    while let some(rest) = utf8.strip_prefix(ty,"rv_") { ty=rest; }
+    if let ok(parts) = utf8.split_once(ty,"<") { return parts[0]; }
+    ty
+}
+
+// An inferred placeholder still needs the initializer's receiver path.
+fn binding_owner(option<text> annotation, fn() -> option<text> derive) -> option<text> {
+    if let some(name) = annotation {
+        if name!="_" { return some(receiver_name(name)); }
+    }
+    derive()
+}
+
+eq enum BindingStep { Annotation, Initializer(bool) }
+struct LocalRead(int end, text code, int ty);
+eq struct LocalBinding(int first, int end, int expected, int found, int ty, bool track,
+                       option<text> annotation, text code);
+
+// Type the annotation before parsing the initializer. Only an unannotated
+// mutable local can borrow its binding slot during the initializer. Keep
+// the diagnostic position from the recursive reader on either failure.
+fn local_binding(list<text> words, mut int at, text name, bool writable,
+                 mut fn(BindingStep,int) -> result<LocalRead,(int,text)> read)
+        -> result<LocalBinding,(int,text)> {
+    let mut annotation = none::<text>();
+    let mut prefix = "";
+    let mut expected = 0;
+    if type_token(words,at)==":" {
+        let parsed = read(BindingStep::Annotation,at+1)?;
+        at=parsed.end;
+        annotation=some(parsed.code);
+        prefix=": "+parsed.code;
+        expected=parsed.ty;
+    }
+    if at>=list_len(words) { return err((list_len(words),"unexpected end of file")); }
+    if words[at]!="=" { return err((at+1,required_token(words[at],"="))); }
+    let first = at+1;
+    let inferred = is_none(annotation);
+    let value = read(BindingStep::Initializer(writable && inferred),first)?;
+    let ty = if expected==0 { value.ty } else { expected };
+    let code = binding_code(name,writable,prefix,value.code);
+    ok(LocalBinding(first,value.end,expected,value.ty,ty,inferred && name!="_",annotation,code))
+}
