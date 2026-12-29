@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_source_discovery() -> result<unit> {
+    trials(|n| {
+        let name = "Root"+int_text(n);
+        let empty = list<text>();
+        test.equal(discovery_modifiers(empty,0),[""]);
+        test.equal(discovery_modifiers(["json","sparse"],2),["json"]);
+        test.equal(discovery_modifiers(["sparse"],1),["sparse"]);
+        test.equal(discovery_modifiers(["pub","sparse"],2),["sparse"]);
+        test.equal(discovery_modifiers(["pub","hash","ord"],3),["ord","hash"]);
+        test.equal(discovery_modifiers(["ord","copy","hash","ord"],4),["ord","hash","copy"]);
+        test.equal(discovery_modifiers(["copy","ord","hash"],3),["hash","ord","copy"]);
+        test.equal(discovery_modifiers(["ord","copy"],2),["copy","ord"]);
+        test.equal(discovery_modifiers(["json"],1),["json"]);
+        let contract = ["impl","<","T",">",name,"<","T",">","for","Boxed","<","T",">"];
+        test.equal(discovery_scope(contract,0,9,13,[name]),DiscoveryScope(1,4,9,13,true,true));
+        test.equal(discovery_scope(["impl","<","T",">","Boxed"],0,4,5,[name]),DiscoveryScope(1,4,4,5,false,false));
+        test.equal(discovery_scope(["impl","Boxed"],0,1,2,empty),DiscoveryScope(1,1,1,2,false,false));
+        let spans = list<VariantSpan>();
+        let same = |a,b,len| true;
+        let head = ["pub","fn","f","(","mut","self",",","int","n",")","{"];
+        let member = SourceSymbol(1,1,10,spans);
+        test.equal(discovery_call(head,member,true,false,false,none(),same),
+            some(DiscoveredCall(3,7,false,true,false,true,false,false)));
+        test.equal(discovery_call(head,member,false,false,false,none(),same),
+            some(DiscoveredCall(3,4,true,true,false,true,false,false)));
+        let short = ["fn","f","(","mut"];
+        test.equal(discovery_call(short,SourceSymbol(0,1,4,spans),true,false,true,none(),same),
+            some(DiscoveredCall(2,3,true,true,false,false,false,false)));
+        test.equal(discovery_call(["fn","f","(","self"],SourceSymbol(0,1,4,spans),true,false,true,none(),same),
+            some(DiscoveredCall(2,4,false,true,false,false,false,false)));
+        test.equal(discovery_call(["fn","f","("],SourceSymbol(0,0,3,spans),true,true,false,some((0,1)),same),
+            some(DiscoveredCall(2,3,true,false,false,false,true,true)));
+        test.equal(discovery_call(["fn","f"],SourceSymbol(0,0,2,spans),true,false,false,none(),same),none());
+        test.equal(discovery_call(["fn","f",";"],SourceSymbol(0,0,3,spans),true,false,false,none(),same),none());
+        for local in [true,false] {
+            for block in [true,false] {
+                for defaults in [true,false] {
+                    for callbacks in [true,false] {
+                        test.equal(discovery_body(local,block,defaults,callbacks),
+                                   (local && !defaults && !callbacks,local && callbacks && block));
+                    }
+                }
+            }
+        }
+        let source = ["struct","One",";","enum","E","{","V","}","type","Alias","=","E",";",
+            "trait",name,"{","type","X",";","fn","m","(","self",")",";","}",
+            "impl",name,"for","One","{","type","X","=","int",";","fn","m","(","self",")","{","}","}",
+            "impl","One","{","type","Y",";","fn","g","(","mut","x",")",";","}",
+            "fn","first","(",")",";","fn","second","(",")",";","fn","other","(","int","x",")",";",
+            "fn","wrong",";","fn","after","(",")",";","struct","Unfinished"];
+        let mut events = list<text>();
+        discover_source(source,true,false,[name],same,|item,step| {
+            let key = source[item.first+1];
+            let tag = match step {
+                Discovery::Associated { "associated" }
+                Discovery::Definition(start,limit) { test.equal(start,limit); "definition" }
+                Discovery::Layout { "layout" }
+                Discovery::Data(values) { "data" }
+                Discovery::Implementation(scope) { if scope.exported { "implements" } else { "inherent" } }
+                Discovery::Function(call) {
+                    if call.requirement { "required" }
+                    else if call.exposed { "public" }
+                    else if call.shared { "shared" }
+                    else { "function" }
+                }
+                Discovery::Trait(stop) { test.equal(stop,item.first+2); "trait" }
+                Discovery::Alias { "alias" }
+                Discovery::Enumeration { "enum" }
+                Discovery::Record(precompiled) { test.equal(precompiled,false); "record" }
+            };
+            push(events,tag+" "+key);
+        });
+        test.equal(events,["layout One","data One","record One","layout E","data E","enum E",
+            "layout Alias","alias Alias","trait "+name,"associated X","required m",
+            "implements "+name,"definition X","public m","inherent One","function g",
+            "function first","shared second","function other","function after","layout Unfinished","data Unfinished"]);
+        ok(())
+    })
+}

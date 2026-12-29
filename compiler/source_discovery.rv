@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Use absolute token positions for discovery. The parser borrows names
+// and header spans from the same source file when installing the index.
+
+eq struct DiscoveryScope(int start, int limit, int owner, int end, bool implemented, bool exported);
+eq struct DiscoveredCall(int open, int parameters, bool associated, bool exposed,
+                         bool requirement, bool block, bool imported, bool shared);
+
+enum Discovery {
+    Associated, Definition(int,int), Layout, Data(list<text>), Implementation(DiscoveryScope),
+    Function(DiscoveredCall), Trait(int), Alias, Enumeration, Record(bool)
+}
+
+// A sparse JSON declaration has the same bounds as an ordinary JSON
+// declaration. Only copy, ord and hash may appear together before a type.
+fn discovery_modifiers(list<text> words, int first) -> list<text> {
+    if first==0 { return [""]; }
+    let last = words[first-1];
+    if last=="sparse" && first>=2 && words[first-2]=="json" { return ["json"]; }
+    let mut result = [last];
+    let mut at = first-1;
+    if last=="copy" || last=="ord" || last=="hash" {
+        while at>0 && list_len(result)<3 {
+            at-=1;
+            let next = words[at];
+            if next!="copy" && next!="ord" && next!="hash" { break; }
+            push(result,next);
+        }
+    }
+    result
+}
+
+// Separate the implementation's own parameters from its applied trait
+// and target. An inherent implementation has no contract between them.
+fn discovery_scope(list<text> words, int first, int owner, int end,
+                   list<text> exported) -> DiscoveryScope {
+    let implemented = owner>=first+3 && words[owner-1]=="for";
+    let limit = if implemented { after_arguments(words,first+1,owner) } else { owner };
+    let public = implemented && list_contains(exported,words[limit]);
+    DiscoveryScope(first+1,limit,owner,end,implemented,public)
+}
+
+// A method omits self and its comma from callback and arity analysis.
+// Only adjacent, identical free signatures may share a layout.
+fn discovery_call(list<text> words, SourceSymbol item, bool methods, bool imported,
+                  bool public, option<(int,int)> previous,
+                  fn(int,int,int) -> bool same) -> option<DiscoveredCall> {
+    let start = item.first+2;
+    let end = item.end;
+    let open = after_arguments(words,start,end);
+    if open>=end || words[open]!="(" { return none(); }
+    let mut pos = open+1;
+    let member = item.owner!=0;
+    let mut width = 0;
+    if methods && pos<end {
+        if words[pos]=="self" { width=1; }
+        else if words[pos]=="mut" && pos+1<end && words[pos+1]=="self" { width=2; }
+        if member && width!=0 {
+            pos+=width;
+            if pos<end && words[pos]=="," { pos+=1; }
+        }
+    }
+    let exposed = (item.first>0 && words[item.first-1]=="pub") || (member && public);
+    let requirement = member && words[item.owner-1]=="trait";
+    let block = end<list_len(words) && words[end]=="{";
+    let mut shared = false;
+    if !member {
+        if let some((prior,length)) = previous {
+            shared=length==end-start && same(prior,start,length);
+        }
+    }
+    some(DiscoveredCall(open,pos,width==0,exposed,requirement,block,imported && !member,shared))
+}
+
+// Only local free functions own reusable bodies. A callback needs a
+// concrete block. Default arguments prevent ordinary inlining.
+fn discovery_body(bool local, bool block, bool defaults, bool callbacks) -> (bool,bool) {
+    (local && !defaults && !callbacks,local && callbacks && block)
+}
+
+// Follow declaration order, including the most recent enclosing
+// implementation. Break signature reuse on every intervening symbol,
+// even if the parser will later reject its header.
+fn discover_source(list<text> words, bool methods, bool imported, list<text> exported,
+                   fn(int,int,int) -> bool same, mut fn(SourceSymbol,Discovery) -> unit visit) {
+    let mut previous = none::<(int,int)>();
+    let mut scope = DiscoveryScope(0,0,0,0,false,false);
+    for item in source_symbols(words) {
+        let kind = words[item.first];
+        let prior = previous;
+        previous=none();
+        if item.owner!=0 && kind=="type" {
+            if words[item.owner-1]=="trait" { visit(item,Discovery::Associated); }
+            else if scope.implemented { visit(item,Discovery::Definition(scope.start,scope.limit)); }
+            continue;
+        }
+        if kind=="struct" || kind=="enum" || kind=="type" { visit(item,Discovery::Layout); }
+        if kind=="struct" || kind=="enum" {
+            visit(item,Discovery::Data(discovery_modifiers(words,item.first)));
+        }
+        if kind=="impl" {
+            scope=discovery_scope(words,item.first,item.owner,item.end,exported);
+            visit(item,Discovery::Implementation(scope));
+        } else if kind=="fn" {
+            let some(call) = discovery_call(words,item,methods,imported,scope.exported,prior,same) else { continue; };
+            if item.owner==0 { previous=some((item.first+2,item.end-item.first-2)); }
+            visit(item,Discovery::Function(call));
+        } else if kind=="trait" {
+            scope=DiscoveryScope(0,0,0,0,false,false);
+            visit(item,Discovery::Trait(after_arguments(words,item.first+2,item.end)));
+        } else if kind=="type" { visit(item,Discovery::Alias); }
+        else if kind=="enum" { visit(item,Discovery::Enumeration); }
+        else if item.end<list_len(words) { visit(item,Discovery::Record(imported)); }
+    }
+}

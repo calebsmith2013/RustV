@@ -265,6 +265,125 @@ impl Declarations {
     // A caller may precede the function or live in another source file. Scan
     // for the position, arity and capture permissions of each callback.
     // The regular parser checks types and reports malformed signatures.
+    #[cfg(rv_scanner)]
+    pub(super) fn discover_calls(
+        &mut self, storage: &mut Vec<String>, namespace: &str, methods: bool, file: usize, starts: &[usize], imported: bool,
+    ) {
+        use super::scanner::{rv_discover_source, rv_discovery_body, rv_Discovery as Step, RvList};
+        let words = std::sync::Arc::new(std::mem::take(storage));
+        let mut enclosing: (&[String], &[String]) = (&[], &[]);
+        let mut previous = String::new();
+        let exported = RvList::new(self.contracts.exported.iter().cloned().collect());
+        rv_discover_source(RvList::from_shared(words.clone()), methods, imported, exported,
+            |a, b, n| {
+                let (a, b, n) = (a as usize, b as usize, n as usize);
+                words[a..a + n] == words[b..b + n]
+            },
+            |symbol, step| {
+                let first = symbol.p_first as usize;
+                let owner = symbol.p_owner as usize;
+                let end = symbol.p_end as usize;
+                let item = &words[first..end];
+                let name = &item[1];
+                match step {
+                    Step::v_Associated => self.typing.associated_declaration(&words[owner], item),
+                    Step::v_Definition(start, limit) => {
+                        let limit = limit as usize;
+                        self.typing.associated_definition(&words[owner], &words[limit], &words[start as usize..limit], item);
+                    }
+                    Step::v_Layout => self.typing.layout_site(item, file, starts[first + 1],
+                        symbol.p_variants.as_slice().iter().map(|span| words[span.p_name as usize].clone())),
+                    Step::v_Data(modifiers) => {
+                        for modifier in modifiers.as_slice() { self.typing.rules.declare(name, modifier); }
+                        self.typing.type_requirements(item, file, starts[first + 1]);
+                    }
+                    Step::v_Implementation(scope) => {
+                        let limit = scope.p_limit as usize;
+                        enclosing = (&words[scope.p_start as usize..limit], &words[owner..end]);
+                        if scope.p_implemented {
+                            self.typing.rules.implement(enclosing.0, enclosing.1, &words[limit]);
+                            self.methods.implements(&words[owner], &words[limit]);
+                            self.typing.implementation(enclosing.0, enclosing.1, &words[limit..owner - 1]);
+                        }
+                    }
+                    Step::v_Function(call) => {
+                        let target = if methods {
+                            let receiver = (owner != 0).then(|| words[owner].as_str());
+                            self.methods.function(item, receiver, call.p_exposed, call.p_associated)
+                        } else {
+                            format!("rv_{name}")
+                        };
+                        let shared = call.p_shared.then(|| {
+                            let layout = self.signatures.get(&previous)?.layout.clone();
+                            self.typing.repeat(&previous, &target, file, starts[first]).then_some(layout)
+                        }).flatten();
+                        if owner == 0 { previous = target.clone(); }
+                        let shape = shared.unwrap_or_else(|| {
+                            self.typing.declare(&target, item, call.p_open as usize - first,
+                                (owner != 0).then_some(enclosing), (file, starts[first]));
+                            std::rc::Rc::new(super::signatures::signature(&words, call.p_parameters as usize..end))
+                        });
+                        if call.p_requirement {
+                            self.contracts.members.entry(words[owner].clone()).or_default().push(
+                                super::constraints::Requirement {
+                                    name: name.clone(), labels: shape.names.clone(), defaulted: call.p_block,
+                                }
+                            );
+                        }
+                        if call.p_imported {
+                            self.functions.insert(name.clone(), shape.names.len());
+                            self.type_parameters(name, arity(&item[2..]));
+                        }
+                        let (body, callback) = rv_discovery_body(
+                            !imported && owner == 0, call.p_block, !shape.defaults.is_empty(), !shape.slots.is_empty(),
+                        );
+                        self.signatures.insert(target, Signature {
+                            callback_start: callback.then_some((file, end)), callback_body: false,
+                            layout: shape, body: body.then_some((file, end)), direct: false, scalar: false,
+                        });
+                    }
+                    Step::v_Trait(stop) => {
+                        let params = &words[first + 2..stop as usize];
+                        enclosing = (params, &[]);
+                        if !params.is_empty() {
+                            self.contracts.arity.insert(name.clone(), super::generics::names(params).len());
+                            self.typing.type_requirements(&words[first..stop as usize], file, starts[first + 1]);
+                        }
+                        self.contracts.members.entry(name.clone()).or_default();
+                        self.contracts.parents.discover(item, file, starts[first + 1]);
+                        self.methods.trait_name(name);
+                    }
+                    Step::v_Alias => {
+                        if methods { self.methods.alias(item); }
+                        self.aliases.discover(item, &mut self.typing);
+                    }
+                    Step::v_Enumeration => {
+                        if methods { self.methods.record(item, namespace); }
+                        let variants: Vec<_> = symbol.p_variants.as_slice().iter().map(|span| super::symbols::Variant {
+                            name: span.p_name as usize, close: span.p_close as usize,
+                        }).collect();
+                        self.typing.enumeration(item, &variants, &words, file, starts);
+                    }
+                    Step::v_Record(precompiled) => {
+                        if methods { self.methods.record(item, namespace); }
+                        let fields = super::signatures::record_names(&words[first..=end]);
+                        if precompiled {
+                            let count = arity(&item[2..]);
+                            self.type_parameters(name, count);
+                            self.type_arities.insert(name.clone(), count);
+                            let names = fields.iter().map(|field| field.strip_prefix("p_").unwrap_or(field).to_owned()).collect();
+                            self.types.insert(name.clone(), Declaration::Record(names));
+                            self.functions.insert(name.clone(), fields.len());
+                        }
+                        self.typing.record(item, fields, (file, starts[first]));
+                    }
+                }
+            },
+        );
+        *storage = std::sync::Arc::unwrap_or_clone(words);
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn discover_calls(
         &mut self, storage: &mut Vec<String>, namespace: &str, methods: bool, file: usize, starts: &[usize], imported: bool,
     ) {

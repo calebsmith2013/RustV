@@ -14,7 +14,7 @@ pub(super) struct Symbol {
     pub(super) variants: Vec<Variant>,
 }
 
-#[cfg(rv_scanner)]
+#[cfg(all(rv_scanner, not(target_arch = "wasm32")))]
 pub(super) use super::scanner::source_symbols;
 
 #[cfg(not(rv_scanner))]
