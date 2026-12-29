@@ -1818,6 +1818,42 @@ impl Parser {
         module == "lantern" || self.standard.contains(module)
     }
 
+    #[cfg(rv_scanner)]
+    fn construct_named_type(&mut self, target: String, scope: &Scope, pos: usize,
+                            types: &str, slots: &[super::inference::Id]) -> Result<String> {
+        use syntax::rv_ConstructorAction as Action;
+        self.path_separator()?;
+        let variant = !self.at("{");
+        if self.declarations.complete_types {
+            self.declarations.typing.constructor_owner(pos, &target, variant);
+        }
+        let member = if variant { Some(self.name()?) } else { None };
+        syntax::rv_construct_value(target, types.into(), member, self.at("("), self.at(":"), |action| {
+            let (target, variant, unit) = match action {
+                Action::v_Arguments(target, path) => {
+                    return Ok(self.call_arguments(&target, scope, pos, slots)?.render(&path));
+                }
+                Action::v_Finish(target, variant, unit) => (target, variant, unit),
+            };
+            let signature = if self.declarations.constructor_fields(&target).is_some() {
+                self.declarations.typing.instantiate(&target, Some(pos), slots)
+            } else {
+                super::semantic_types::Interface::default()
+            };
+            let fields = if unit {
+                self.declarations.value(pos, &target, Fields::Unit, false);
+                String::new()
+            } else {
+                if variant { self.path_separator()?; }
+                self.declarations.typing.graph.constructor(pos, signature.output);
+                self.named_entries(scope, &target, pos, variant, &signature)?
+            };
+            self.declarations.typing.graph.remember(pos, self.words.pos, signature.output);
+            Ok(fields)
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     fn construct_named_type(&mut self, mut target: String, scope: &Scope, pos: usize,
                             types: &str, slots: &[super::inference::Id]) -> Result<String> {
         self.path_separator()?;
@@ -1861,13 +1897,28 @@ impl Parser {
         let ty = self.name()?;
         self.path_separator()?;
         let variant = self.name()?;
-        if self.at("(") {
-            return Err("imported variants cannot take arguments".into());
-        }
         let module = self.aliases.get(module).map_or(module, String::as_str);
-        Ok(format!("rustv_modules::{module}::{ty}::{variant}"))
+        #[cfg(rv_scanner)]
+        { syntax::rv_imported_variant(module.to_owned(), ty, variant, self.at("(")) }
+        #[cfg(not(rv_scanner))]
+        {
+            if self.at("(") {
+                return Err("imported variants cannot take arguments".into());
+            }
+            Ok(format!("rustv_modules::{module}::{ty}::{variant}"))
+        }
     }
 
+    #[cfg(rv_scanner)]
+    fn starts_imported_variant(&self, module: &str) -> bool {
+        syntax::rv_native_variant(
+            self.synchronous, self.at("."), self.words.as_slice().get(2).is_some_and(|t| t == ":"),
+            || self.aliases.get(module).cloned().unwrap_or_else(|| module.to_owned()),
+            |name| self.standard.contains(&name),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     fn starts_imported_variant(&self, module: &str) -> bool {
         if !self.synchronous || !self.at(".") || self.words.as_slice().get(2).is_none_or(|t| t != ":") {
             return false;

@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A qualified record can already contain module separators. A variant
+// contributes one more component after the owner's type arguments.
+enum ConstructorAction { Arguments(text,text), Finish(text,bool,bool) }
+
+fn construct_value(mut text target, text types, option<text> member, bool call, bool colon,
+                   mut fn(ConstructorAction) -> result<text> read) -> result<text> {
+    let mut path = target+types;
+    let variant = is_some(member);
+    if let some(name) = member {
+        let suffix = "::v_"+name;
+        target+=suffix;
+        path+=suffix;
+        if call { return read(ConstructorAction::Arguments(target,path)); }
+        if !colon {
+            read(ConstructorAction::Finish(target,true,true))?;
+            return ok(path);
+        }
+    }
+    let fields = read(ConstructorAction::Finish(target,variant,false))?;
+    ok("("+path+" "+fields+")")
+}
+
+// Only synchronous host modules expose native enum variants. Avoid
+// resolving aliases or touching the import table for unrelated tokens.
+fn native_variant(bool synchronous, bool dotted, bool separator,
+                  fn() -> text resolve, fn(text) -> bool imported) -> bool {
+    if !synchronous || !dotted || !separator { return false; }
+    let module = resolve();
+    (module=="host" || module=="engine") && imported(module)
+}
+
+// Keep host spelling in both value expressions and match arms.
+fn imported_variant(text module, text ty, text name, bool call) -> result<text> {
+    if call { return err("imported variants cannot take arguments"); }
+    ok(text_join(["rustv_modules",module,ty,name],"::"))
+}

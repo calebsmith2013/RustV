@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_constructor_paths() -> result<unit> {
+    trials(|n| {
+        let owner = "pkg::rv_Row"+int_text(n);
+        let ty = if n%2==0 { "" } else { "::<String,u64>" };
+        let label = "Item"+int_text(n);
+        let path = owner+ty+"::v_"+label;
+        let target = owner+"::v_"+label;
+        for mode in 0..4 {
+            let mut reads = 0;
+            let member = if mode==0 { none() } else { some(label) };
+            let built = construct_value(owner,ty,member,mode==1,mode==3,|action| {
+                reads+=1;
+                match action {
+                    ConstructorAction::Arguments(key,code) {
+                        test.equal(mode,1);
+                        test.equal(key,target);
+                        test.equal(code,path);
+                        ok(code+"(value)")
+                    }
+                    ConstructorAction::Finish(key,variant,unit) {
+                        test.equal(key,if mode==0 { owner } else { target });
+                        test.equal(variant,mode!=0);
+                        test.equal(unit,mode==2);
+                        ok("{ p_id: value }")
+                    }
+                }
+            })?;
+            test.equal(reads,1);
+            let expected = match mode {
+                0 { "("+owner+ty+" { p_id: value })" }
+                1 { path+"(value)" }
+                2 { path }
+                _ { "("+path+" { p_id: value })" }
+            };
+            test.equal(built,expected);
+            test.equal(construct_value(owner,ty,member,mode==1,mode==3,|step| err("missing")),
+                       err::<text>("missing"));
+        }
+        let skip = || { test.expect(false,"unexpected alias resolution"); "" };
+        let ignore = |item| { test.expect(false,"unexpected import"); false };
+        test.equal(native_variant(false,true,true,skip,ignore),false);
+        test.equal(native_variant(true,false,true,skip,ignore),false);
+        test.equal(native_variant(true,true,false,skip,ignore),false);
+        test.equal(native_variant(true,true,true,|| "json",ignore),false);
+        for module in ["host","engine"] {
+            for enabled in [true,false] {
+                test.equal(native_variant(true,true,true,|| module,|item| enabled && item==module),enabled);
+            }
+            test.equal(imported_variant(module,"State",label,false),ok("rustv_modules::"+module+"::State::"+label));
+            test.equal(imported_variant(module,"State",label,true),err::<text>("imported variants cannot take arguments"));
+        }
+        ok(())
+    })
+}
