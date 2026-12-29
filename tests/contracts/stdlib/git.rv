@@ -8395,7 +8395,7 @@ fn test_git_checkout_delete() -> result<unit> {
         let clear = _install_index(empty,|_,_,_| err("unexpected create"),|_| id)?;
         let some(cleared) = _status_index(some(clear),|_| id) else { return err("empty index"); };
         test.equal(list_len(cleared),0);
-        for path in [b"a",b"a/b",b"keep/child",b"a/d/old/child"] {
+        for path in [b"a",b"a/b"] {
             test.expect(is_none(_install_plan(some(index),files,[entry(path)],attrs,true,policy,read)),"file or directory collision");
         }
         test.expect(is_none(_install_plan(some(index),files,[],attrs,true,policy,|_,_| none())),"absent old image");
@@ -9043,6 +9043,41 @@ fn test_git_rewritten_fetch() -> result<unit> {
             let image = bytes.concat(local,extra);
             test.equal(_origin_config(branch,"origin",false,file,|_| ok(some(image))),none::<(text,text)>());
         }
+        ok(())
+    })
+}
+
+fn test_git_file_tree() -> result<unit> {
+    trials(|n| {
+        let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let id = encoding.hex(oid);
+        let leaf = encoding.bytes("a/"+int_text(n));
+        let sub = bytes.concat(leaf,b"/d");
+        let deepest = bytes.concat(sub,b"/child");
+        let old = [b"0",leaf,b"b",b"y"];
+        let file = |key| _InstallFile(key,oid,0o100644,b"old");
+        let base = _InstallPlan(2+n%3,map<bytes,bytes>(),[for key in old { file(key) }]);
+        let image = _install_index(base,|_,_,_| ok([1,2,3,4,5,6,7,n,3]),|_| id)?;
+        let some(files) = _status_index(some(image),|_| id) else { return err("base files"); };
+        let some(attrs) = _attribute_table([],[],[],b"",false,|_| none()) else { return err("attributes"); };
+        let incoming = [deepest,b"b/d",b"c/d/e",b"a/sibling/f",b"y"];
+        let entries = [for key in incoming { _StatusEntry(key,id,0o100644) }];
+        let policy = _InstallPolicy(false,false,true);
+        let some((plan,prior,moves)) = _install_plan(some(image),files,entries,attrs,true,policy,|_,_| some(b"old"))
+            else { return err("expanded leaf"); };
+        test.equal(moves.replacements,2);
+        test.equal([for item in prior { item.name }],[leaf,b"b",b"0"]);
+        test.equal(moves.create,[leaf,sub,b"a/sibling",b"b",b"c",b"c/d"]);
+        test.equal(moves.missing,[b"a/sibling",b"c"]);
+        test.equal(moves.backup,[b"a"]);
+        test.equal(moves.prune,list<bytes>());
+        let mut expanded = set<bytes>();
+        set_insert(expanded,b"b");
+        test.equal(_install_missing([b"b",b"b/c",b"d",b"d/e"],expanded),[b"d"]);
+        test.equal(_install_directories(_InstallPlan(2,plan.kept,[file(b"y/child")]),expanded),none::<list<bytes>>());
+        let index = _install_index(plan,|_,_,_| ok([1,2,3,4,5,6,7,n,3]),|_| id)?;
+        let some(updated) = _status_index(some(index),|_| id) else { return err("result files"); };
+        test.equal([for item in updated { item.path }],[deepest,b"a/sibling/f",b"b/d",b"c/d/e",b"y"]);
         ok(())
     })
 }

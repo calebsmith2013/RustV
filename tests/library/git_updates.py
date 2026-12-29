@@ -1873,6 +1873,26 @@ def exercise(app, work):
     assert git(target_dir, "write-tree") == git(first, "rev-parse", "HEAD^{tree}")
     assert not list((target_dir / ".git").glob(".checkout-*"))
 
+    if sys.platform.startswith("linux"):
+        # Replace a tracked file with a subtree. Check a
+        # conflicting worktree edit before exercising the fast-forward.
+        leaf = first / "one/b"
+        leaf.unlink()
+        (leaf / "more").mkdir(parents=True)
+        (leaf / "more/end").write_bytes(b"new child\n")
+        git(first, "add", "one")
+        git(first, "commit", "-qm", "replace file with directory")
+        dest = target_dir / "one/b"
+        previous = dest.read_bytes()
+        dest.write_bytes(b"changed locally")
+        assert first_update() == "dirty" and dest.read_bytes() == b"changed locally"
+        dest.write_bytes(previous)
+        assert first_update() == "pulled"
+        assert (dest / "more/end").read_bytes() == b"new child\n"
+        assert git(target_dir, "write-tree") == git(first, "rev-parse", "HEAD^{tree}")
+        assert not list((target_dir / ".git").glob(".checkout-*"))
+        assert not git(target_dir, "status", "--porcelain")
+
     # A removed tracked subtree can contain ignored data. Never clean
     # recursively, including after the last tracked file is gone.
     ignored = target_dir / "one/new/sub/kept"

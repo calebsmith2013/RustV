@@ -851,8 +851,6 @@ fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original,
         }
     };
     if !current() { return err("Git index changed during checkout".into()); }
-    #[cfg(target_os = "linux")]
-    let mut dirs = CheckoutFolders::prepare(root, folders)?;
     #[cfg(not(target_os = "linux"))]
     if !folders.as_slice().is_empty() { return err("unsupported new Git directories".into()); }
     #[cfg(target_os = "linux")]
@@ -861,6 +859,10 @@ fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original,
     let _ = originals;
     #[cfg(target_os = "linux")]
     edits.save(lock.destination.parent().ok_or("missing Git directory")?)?;
+    // Move originals before creating directories at the same paths.
+    // Drop files first on error, then new directories, then restore edits.
+    #[cfg(target_os = "linux")]
+    let mut dirs = CheckoutFolders::prepare(root, folders)?;
     let mut files = Vec::new();
     let payload = rustv::rv__install_index(plan, |key, mode, data| {
         let relative = Path::new(stored_git_name(&key).ok_or("invalid Git checkout path")?);
@@ -971,7 +973,7 @@ impl Repository {
             return none();
         }
         let folders = moves.p_create.clone();
-        for key in folders.as_slice() {
+        for key in moves.p_missing.as_slice() {
             let path = root.join(stored_git_name(key)?);
             if !path.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
                 return none();

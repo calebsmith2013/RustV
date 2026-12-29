@@ -5,7 +5,8 @@ use std bytes as buf;
 use std encoding;
 
 struct _InstallFile(bytes name, bytes oid, int mode, bytes data);
-struct _InstallMoves(int replacements, list<bytes> create, list<bytes> backup, list<bytes> prune);
+struct _InstallMoves(int replacements, list<bytes> create, list<bytes> missing,
+                     list<bytes> backup, list<bytes> prune);
 struct _InstallPlan(int version, map<bytes,bytes> kept, list<_InstallFile> added);
 
 // Keep the fixed portion of each checked entry. The previous name can
@@ -218,7 +219,7 @@ fn _install_path(bytes key) -> bool {
 // Only missing subtrees need creation. Stop as soon as a parent
 // contains a tracked path or was included by an earlier sibling.
 // Byte order puts each directory before any of its descendants.
-fn _install_folders(_InstallPlan plan) -> option<list<bytes>> {
+fn _install_directories(_InstallPlan plan, set<bytes> expanded) -> option<list<bytes>> {
     let tracked = map_keys(plan.kept);
     let mut directories = set<bytes>();
     for item in plan.added {
@@ -227,12 +228,34 @@ fn _install_folders(_InstallPlan plan) -> option<list<bytes>> {
         while !_install_parent(key,tracked) {
             let slash = buf.rfind(key,b"/")?;
             key=key[..slash];
-            if map_contains(plan.kept,key) { return none(); }
+            if map_contains(plan.kept,key) && !set_contains(expanded,key) { return none(); }
             if !set_insert(directories,key) { break; }
             if set_len(directories)>128 { return none(); }
         }
     }
     some(set_values(directories))
+}
+
+// Rollback directories and the inverse removal plan never replace files.
+fn _install_folders(_InstallPlan plan) -> option<list<bytes>> {
+    _install_directories(plan,set<bytes>())
+}
+
+// Check only the top of each new subtree before moving any originals.
+// Never look through a leaf being replaced, even when it is a symlink.
+// Each child will be created exclusively under a pinned new directory.
+fn _install_missing(list<bytes> create, set<bytes> expanded) -> list<bytes> {
+    let mut parents = set<bytes>();
+    let mut absent = list<bytes>();
+    for key in create {
+        set_insert(parents,key);
+        if set_contains(expanded,key) { continue; }
+        if let some(slash) = buf.rfind(key,b"/") {
+            if set_contains(parents,key[..slash]) { continue; }
+        }
+        push(absent,key);
+    }
+    absent
 }
 
 // Both the old and the incoming link must be leaf entries. No checkout
@@ -319,10 +342,10 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         room=remaining;
         push(added,file);
     }
-    // Check for missing parents against the complete old index first.
-    // A different file in a directory can replace its last tracked child.
-    let create = _install_folders(_InstallPlan(version,kept,added))?;
-    let replacements = list_len(prior);
+    // A tracked leaf that becomes a parent is replaced, not deleted.
+    // Keep replacements before deletions for the final absence check.
+    let mut expanded = set<bytes>();
+    let mut deleted = list<_InstallFile>();
     let mut retained = kept;
     for key in map_keys(original) {
         if !_install_path(key) { return none(); }
@@ -330,17 +353,26 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         let (old,left) = _install_image(key,id,mode,room,attrs,policy,load)?;
         let _ = map_take(retained,key)?;
         room=left;
-        push(prior,old);
+        if _install_prefix(buf.concat(key,b"/"),paths) {
+            set_insert(expanded,key);
+            push(prior,old);
+        } else { push(deleted,old); }
     }
+    let replacements = list_len(prior);
+    for item in deleted { push(prior,item); }
+    // Use the complete old index to recognize existing ancestors, even
+    // when the last tracked file in one of them is being replaced.
+    let create = _install_directories(_InstallPlan(version,kept,added),expanded)?;
+    let missing = _install_missing(create,expanded);
     if rules_changed { retained=_install_refresh(attrs,active,policy.automatic,files,retained)?; }
     // The inverse comparison identifies directories that lose their
-    // last tracked file. A file/directory conflict in either direction
-    // must leave the entire plan to the full checkout.
+    // last tracked file. Replacing an existing directory with a file
+    // still requires the full checkout.
     let mut final_names = retained;
     for item in added { put(final_names,item.name,b""); }
     let prune = _install_folders(_InstallPlan(version,final_names,prior))?;
     let backup = _install_folders(_InstallPlan(2,map<bytes,bytes>(),prior))?;
-    let moves = _InstallMoves(replacements,create,backup,prune);
+    let moves = _InstallMoves(replacements,create,missing,backup,prune);
     some((_InstallPlan(version,retained,added),prior,moves))
 }
 
