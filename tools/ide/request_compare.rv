@@ -78,7 +78,8 @@ fn change_body(Approval a) {
     let body=if diff { request_diff(item) } else if format=="before" { item.before } else { item.after };
     let file=kind=="file" || kind=="target";
     let syntax=if diff || kind=="diff" { "diff" } else if file { language(item.name) }
-        else if kind=="symbol" || kind=="declaration" { "rustv" } else { "" };
+        else if kind=="symbol" || kind=="declaration" { "rustv" }
+        else if kind=="code" { snippet_language(item.name) } else { "" };
     code_preview("comparison-text",syntax,body,!diff && file);
 }
 

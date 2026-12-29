@@ -46,6 +46,7 @@ fn choose_command(Studio s) -> option<text> {
         }
         push(commands,("timeline-toggle","Assistant   ·   Activity timeline","Ctrl+Shift+Y"));
         if is_some(s.chat.sent) { push(commands,("sent-context","Assistant   ·   Inspect last sent request","Ctrl+Alt+P")); }
+        if list_len(shown_blocks(1))>0 { push(commands,("block-open","Assistant   ·   Code from chat","Ctrl+Alt+C")); }
         if s.chat.job==0 {
             push(commands,("threads-open","Assistant   ·   Project chats","Ctrl+Alt+H"));
             push(commands,("new-chat","Assistant   ·   New chat","Ctrl+Alt+N"));

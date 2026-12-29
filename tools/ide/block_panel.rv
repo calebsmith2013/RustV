@@ -1,0 +1,259 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Only styled, complete fences in the currently displayed conversation
+// can offer an insertion. The destination always comes from the editor.
+use std text;
+
+struct BlockPanel(list<ReplyBlock> blocks, int selected, Placement target, text page);
+
+fn shown_blocks(int limit) -> list<ReplyBlock> {
+    let mut blocks=list<ReplyBlock>();
+    for (point,heading,body) in reply_blocks("answer",limit) {
+        let name=text_split(heading," ")[0];
+        if block_heading(name)!=heading || text.trim(body)=="" { continue; }
+        let syntax=snippet_language(name);
+        push(blocks,ReplyBlock(point,if syntax=="" { "code" } else { syntax },body));
+    }
+    blocks
+}
+
+fn current_placement(Workspace w) -> Placement {
+    let name=w.file;
+    if name=="" || !shows_code(w) {
+        return Placement("","",0,0,0,"No editor in view","Open a file and choose where to insert the code.");
+    }
+    let id="doc:"+name;
+    let (line,column,caret)=cursor(id);
+    let anchor=selection_anchor(id);
+    let first=if anchor<caret { anchor } else { caret };
+    let end=if anchor>caret { anchor } else { caret };
+    let (a,b,_)=selected_lines(id);
+    let position=if first==end { f"Insert at {name}:{line+1}:{column+1}" } else { "Replace "+name+"   ·   "+line_caption(a,b) };
+    match revision_text(w,name) {
+        ok(source) { Placement(name,source,first,end,caret,position,"") }
+        err(why) { Placement(name,"",first,end,caret,position,why) }
+    }
+}
+
+fn close_block(mut Studio s) -> Studio {
+    if let some(slot)=s.block {
+        let p=unbox(slot).target;
+        s.block=none();
+        remove_widget("block-sheet");
+        // Selecting text in the preview can move the X primary selection
+        // away from the editor. Restore its original direction on cancel.
+        if p.blocked=="" && p.end>p.start && s.editor.file==p.file && value("doc:"+p.file)==p.source {
+            let anchor=if p.caret==p.start { p.end } else { p.start };
+            select_range("doc:"+p.file,anchor,p.caret);
+        }
+    }
+    s
+}
+
+fn block_status(text message, bool problem=false) {
+    set_value("block-hint",message);
+    tip("block-hint",message);
+    class("block-hint","error",problem);
+}
+
+fn block_controls(BlockPanel v, bool compact) {
+    let all=list_len(v.blocks);
+    let mut lines=0;
+    for block in v.blocks {
+        let count=list_len(text_split(block.body,"\n"));
+        if count>lines { lines=count; }
+        if lines>18 { break; }
+    }
+    let height=if lines>18 || all>7 { 670 } else if lines>7 || all>4 { 568 } else { 464 };
+    sheet("block-sheet","Code from chat",if all>1 { 948 } else { 785 },height,"block-close");
+    column("block-sheet","block-panel",0,if compact { "studio compact-request" } else { "studio" });
+    column("block-panel","block-header",6,"request-header");
+    row("block-header","block-bar",7);
+    glyph("block-bar","block-symbol","text-x-generic","accent");
+    label("block-bar","block-title","Code from chat","title");
+    label("block-bar","block-meta","","caption",true);
+    button("block-bar","block-older","","icon quiet","go-previous","Older code block   Alt+Left");
+    button("block-bar","block-newer","","icon quiet","go-next","Newer code block   Alt+Right");
+    show("block-older",all>1);
+    show("block-newer",all>1);
+    sheet_find("block-sheet","block-bar","block-panel");
+    row("block-panel","block-content",12,"request-content",true);
+    if all>1 {
+        column("block-content","block-index",8);
+        label("block-index","block-list-title","RECENT BLOCKS","eyebrow");
+        widget("block-index","block-scroll","scroll","","",true);
+        size("block-scroll",223i32,-1i32);
+        column("block-scroll","block-list",5);
+        for i,block in v.blocks {
+            let id=f"block-choose:{i}";
+            action_row("block-list",id,"item shared-item request-change",brief(block.body,180));
+            glyph(id+"#line",id+"-kind","text-x-generic",block.mode);
+            label(id+"#line",id+"-name",block_label(block),"small",true);
+        }
+    }
+    column("block-content","block-preview",6,"",true);
+    row("block-preview","block-pages",4);
+    for (key,tab) in [("code","Code"),("diff","Diff"),("result","Result")] {
+        button("block-pages","block-"+key,tab,"section compact");
+    }
+    label("block-pages","block-space","","",true);
+    widget("block-pages","block-adapt","check","Match spacing","small",false);
+    tip("block-adapt","Use the destination indentation and avoid repeating its final line break.");
+    set_value("block-adapt","1");
+    let where=v.target.description;
+    widget("block-preview","block-where","label",where,"caption",false);
+    tip("block-where",where);
+    widget("block-preview","block-text","output","","terminal",true);
+    widget("block-panel","block-hint","label","","caption request-disclosure",false);
+    row("block-panel","block-actions",7,"request-actions");
+    button("block-actions","block-copy","Copy code","outline","edit-copy","Copy the original block");
+    button("block-actions","block-attach","Attach","outline","mail-attachment","Attach to the message without sending");
+    label("block-actions","block-padding","","",true);
+    button("block-actions","block-close","Close","quiet","","Close without editing   Esc");
+    button("block-actions","block-review","Review","outline","document-edit","Preview the proposed change   Ctrl+2");
+    button("block-actions","block-apply",if v.target.start<v.target.end { "Replace selection" } else { "Insert into tab" },
+        "primary","","Review Diff or Result before changing this editor tab");
+    sheet_keys("block-sheet",[("<Alt>Left","block-older"),("<Alt>Right","block-newer"),
+        ("<Control>1","block-code"),("<Control>2","block-diff"),("<Control>3","block-result")]);
+}
+
+fn draw_block(BlockPanel v) {
+    let block=v.blocks[v.selected];
+    let p=v.target;
+    let all=list_len(v.blocks);
+    for i,_ in v.blocks {
+        if all>1 { class(f"block-choose:{i}","active",i==v.selected); }
+    }
+    let position=if all>1 { f"   ·   {v.selected+1} of {all}" } else { "" };
+    set_value("block-meta","  ·   "+block_language(block.mode)+"   ·   "+block_size(block)+position);
+    enable("block-older",v.selected+1<all);
+    enable("block-newer",v.selected>0);
+    let adapt=value("block-adapt")=="1";
+    let formatted=placed_text(p,block.body,adapt);
+    let effect=block_result(p,block.body,adapt);
+    let available=is_ok(effect);
+    show("block-adapt",p.blocked=="" && placed_text(p,block.body,true)!=block.body);
+    let show_code=v.page=="code" || !available;
+    let mode=if show_code { "code" } else { v.page };
+    for key in ["code","diff","result"] { class("block-"+key,"active",mode==key); }
+    for target in ["block-review","block-diff","block-result"] { enable(target,available); }
+    enable("block-apply",!show_code);
+    set_value("block-review",if show_code { "Review" } else { "Code" });
+    tip("block-review",if show_code { "Preview the proposed change   Ctrl+2" } else { "Back to the original code   Ctrl+1" });
+    if show_code { code_preview("block-text",snippet_language(block.mode),block.body,true); }
+    match effect {
+        err(why) { block_status(why,true); }
+        ok(next) {
+            if mode=="result" {
+                code_preview("block-text",language(p.file),next,true);
+                mark_insertion("block-text",p.start,p.start+text.char_count(formatted));
+            } else if mode=="diff" {
+                let patch=change_preview(DiskChange(p.file,"Modified",p.source,next));
+                code_preview("block-text","diff",patch,false);
+            }
+            block_status(if show_code { "Copy and Attach use the original code. Review its placement before inserting." }
+                else { "Updates the tab only. Ctrl+Z undoes the change. Save separately with Ctrl+S." });
+        }
+    }
+}
+
+fn open_block(mut Studio s, text point) -> result<Studio> {
+    if reviewing(s) { return ok(s); }
+    let mut blocks=shown_blocks(if point=="" { 32 } else { 2048 });
+    let mut index=0;
+    if point!="" {
+        let wanted=parse_int(point)?;
+        while index<list_len(blocks) && blocks[index].point!=wanted { index+=1; }
+        if index==list_len(blocks) { return err("That code block is no longer in this chat."); }
+    }
+    if list_len(blocks)==0 { return err("This chat has no complete code blocks yet."); }
+    if list_len(blocks)>32 {
+        let chosen=blocks[index];
+        let mut recent=list<ReplyBlock>();
+        for i in 0..32 { push(recent,blocks[i]); }
+        if index>=32 { index=32; push(recent,chosen); }
+        blocks=recent;
+    }
+    let view=BlockPanel(blocks,index,current_placement(s.editor),"code");
+    block_controls(view,s.editor.layout.height<768);
+    draw_block(view);
+    s.block=some(box(view));
+    focus("block-code");
+    present_sheet("block-sheet");
+    ok(s)
+}
+
+fn insert_block(mut Studio s, BlockPanel v) -> result<Studio> {
+    let p=v.target;
+    let block=v.blocks[v.selected];
+    let adapt=value("block-adapt")=="1";
+    let _=block_result(p,block.body,adapt)?;
+    let current=current_placement(s.editor);
+    if current.blocked!="" { return err(current.blocked); }
+    // Apply to the range shown in the diff. A text selection or search
+    // inside this modal can clear the original GTK selection.
+    if current.file!=p.file || current.source!=p.source {
+        return err("The tab changed. Open the code block again.");
+    }
+    let insert=placed_text(p,block.body,adapt);
+    let id="doc:"+p.file;
+    s=close_block(s);
+    replace_range(id,p.start,p.end,insert);
+    select_range(id,p.start,p.start+text.char_count(insert));
+    focus(id);
+    status("Inserted code in "+p.file+"   ·   Ctrl+Z to undo");
+    ok(s)
+}
+
+fn block_action(mut Studio s, text action, text data) -> result<Studio> {
+    if action=="block-open" { return open_block(s,data); }
+    let some(slot)=s.block else { return ok(s); };
+    let mut v=unbox(slot);
+    if action=="block-close" { return ok(close_block(s)); }
+    let block=v.blocks[v.selected];
+    if action=="block-copy" {
+        copy_text(block.body);
+        block_status("Original code copied.");
+        return ok(s);
+    }
+    if action=="block-attach" {
+        match add_reference(s.chat,block_reference(block,s.chat.refs)) {
+            ok(chat) {
+                s=close_block(s);
+                s.chat=chat;
+                s.editor=open_side(s.editor,"assistant");
+                render_references(s);
+                focus("request");
+                status("Code attached to the draft");
+            }
+            err(why) { block_status(why,true); }
+        }
+        return ok(s);
+    }
+    if action=="block-apply" {
+        if v.page=="code" { return ok(s); }
+        match insert_block(s,v) {
+            ok(done) { return ok(done); }
+            err(why) {
+                block_status(why,true);
+                enable("block-apply",false);
+                return ok(s);
+            }
+        }
+    }
+    if visible("log-find:sheet") { close_sheet_find("block-text",false); }
+    if action=="block-older" && v.selected+1<list_len(v.blocks) { v.selected+=1; v.page="code"; }
+    if action=="block-newer" && v.selected>0 { v.selected-=1; v.page="code"; }
+    if let some(raw)=text.strip_prefix(action,"block-choose:") {
+        let i=parse_int(raw)?;
+        if i>=list_len(v.blocks) { return ok(s); }
+        v.selected=i;
+        v.page="code";
+    }
+    if action=="block-review" { v.page=if v.page=="code" { "diff" } else { "code" }; }
+    if action=="block-diff" { v.page="diff"; }
+    if action=="block-code" { v.page="code"; }
+    if action=="block-result" { v.page="result"; }
+    draw_block(v);
+    s.block=some(box(v));
+    ok(s)
+}

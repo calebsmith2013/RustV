@@ -57,6 +57,8 @@ host fn unread_output(text id) -> bool;
 host fn exchange_output(text first, text second);
 host fn append_output(text id, text value);
 host fn append_styled(text id, text value, text style);
+host fn mark_insertion(text id, int start, int end);
+host fn reply_blocks(text id, int limit) -> list<(int,text,text)>;
 host fn set_diff(text id, text details);
 host fn mark_matches(text id, text term, bool exact, bool word);
 host fn match_counts(text id) -> (int,int,bool);

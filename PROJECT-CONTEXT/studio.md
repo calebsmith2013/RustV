@@ -107,6 +107,13 @@ account or test mode in the shipped executable is required.
   one-time confirmation checks those versions regardless of the grant.
   Test with `tests/programs/ide/request_changes.rv` and `version_checks`
   in the desktop suite.
+- `replies.rv` marks only complete code fences as blocks. The adapter
+  reads the current text tags so closing or switching chats drops their
+  actions too. `block_panel.rv` holds the target range during a modal
+  review. Recheck the tab and file contents. Selecting text in a preview
+  can clear the editor’s primary selection on X11. Keep the reviewed
+  range and highlight the result with a separate tag. Exercise this in
+  `block_checks` and `tests/programs/ide/replies.rv`.
 - A sheet is a transient GTK window. Keep polling jobs, frames and
   diagnostics while it is open. `shortcuts.rv` supplies the main bindings
   and searchable keyboard guide. `linux/follow.rv` follows the final GTK

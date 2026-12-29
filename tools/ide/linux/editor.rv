@@ -95,7 +95,7 @@ pub unsafe fn view(&str kind, &str language, &str id, &str initial) -> Obj {
                 let theme=gtk_source_style_scheme_manager_get_scheme(
                     gtk_source_style_scheme_manager_get_default(),c"studio".as_ptr());
                 if !theme.is_null() { gtk_source_buffer_set_style_scheme(buffer,theme); }
-                let output=if matches!(id,"picker-body"|"comparison-text") {
+                let output=if matches!(id,"picker-body"|"comparison-text"|"block-text") {
                     let preview=gtk_source_view_new_with_buffer(buffer);
                     gtk_source_view_set_tab_width(preview,4);
                     preview
@@ -124,6 +124,17 @@ pub unsafe fn view(&str kind, &str language, &str id, &str initial) -> Obj {
                     gtk_text_buffer_create_tag(buffer,c(style).as_ptr(),c"foreground".as_ptr(),c(ink).as_ptr(),
                         c"paragraph-background".as_ptr(),c(paper).as_ptr(),NIL);
                 }
+                gtk_text_buffer_create_tag(buffer,c"inserted".as_ptr(),
+                    c"background".as_ptr(),c"#235442".as_ptr(),NIL);
+                let open=gtk_text_buffer_create_tag(buffer,c"block-heading".as_ptr(),
+                    c"foreground".as_ptr(),c"#9be2d6".as_ptr(),c"weight".as_ptr(),600i32,
+                    c"paragraph-background".as_ptr(),c"#233946".as_ptr(),
+                    c"left-margin".as_ptr(),18i32,
+                    c"pixels-above-lines".as_ptr(),5i32,c"pixels-below-lines".as_ptr(),5i32,NIL);
+                connect(open,c"event",block_event as *const (),"block-open");
+                gtk_text_buffer_create_tag(buffer,c"block-source".as_ptr(),
+                    c"family".as_ptr(),c"monospace".as_ptr(),c"foreground".as_ptr(),c"#daebff".as_ptr(),
+                    c"paragraph-background".as_ptr(),c"#1a2433".as_ptr(),c"left-margin".as_ptr(),18i32,NIL);
                 let tag=gtk_text_buffer_create_tag(buffer,c"source-link".as_ptr(),
                     c"foreground".as_ptr(),c"#99caff".as_ptr(),c"underline".as_ptr(),1i32,NIL);
                 connect(tag,c"event",link_event as *const (),"open-link");
@@ -187,6 +198,21 @@ pub async fn rv_code_preview(text id, text syntax, text source, bool numbered) {
         // Page changes and closing the picker may unmap this view
         // immediately. Reset position without starting a scroll animation.
         gtk_adjustment_set_value(gtk_scrollable_get_vadjustment(view),0.0);
+    }
+}
+
+// A preview highlight is a tag, separate from the clipboard selection.
+// Ctrl+F can start a fresh query without prefilling the inserted code.
+pub async fn rv_mark_insertion(text id, int start, int end) {
+    let view=view_for(&id);
+    unsafe {
+        let buffer=gtk_text_view_get_buffer(view);
+        let (mut a,mut b)=(Iter::default(),Iter::default());
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut a,start as i32);
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut b,end as i32);
+        gtk_text_buffer_apply_tag_by_name(buffer,c"inserted".as_ptr(),&a,&b);
+        gtk_text_buffer_place_cursor(buffer,&a);
+        gtk_text_view_scroll_to_mark(view,gtk_text_buffer_get_insert(buffer),0.0,1,0.0,0.2);
     }
 }
 
@@ -469,7 +495,7 @@ pub fn forget_sheet_search() {
 
 fn search_for(&str id) -> &'static std::thread::LocalKey<std::cell::RefCell<Option<Search>>> {
     if id.is_empty() || id.starts_with("doc:") { &SEARCH }
-    else if matches!(id,"request-body"|"comparison-text"|"observed-body"|"revision-body"|"merge-text") { &SHEET_SEARCH }
+    else if matches!(id,"block-text"|"request-body"|"comparison-text"|"observed-body"|"revision-body"|"merge-text") { &SHEET_SEARCH }
     else { &LOG_SEARCH }
 }
 
@@ -569,7 +595,14 @@ unsafe extern "C" fn link_hint(Obj view, i32 x, i32 y, i32 keyboard, Obj tooltip
     let (mut bx,mut by,mut iter)=(0,0,Iter::default());
     unsafe {
         gtk_text_view_window_to_buffer_coords(view,1,x,y,&mut bx,&mut by);
-        if gtk_text_view_get_iter_at_location(view,&mut iter,bx,by)==0 || gtk_text_iter_has_tag(&iter,tag)==0 { return 0; }
+        if gtk_text_view_get_iter_at_location(view,&mut iter,bx,by)==0 { return 0; }
+        let table=gtk_text_buffer_get_tag_table(gtk_text_iter_get_buffer(&iter));
+        let heading=gtk_text_tag_table_lookup(table,c"block-heading".as_ptr());
+        if !heading.is_null() && gtk_text_iter_has_tag(&iter,heading)!=0 {
+            gtk_tooltip_set_text(tooltip,c"Open this code block to copy, attach or preview it in a tab".as_ptr());
+            return 1;
+        }
+        if gtk_text_iter_has_tag(&iter,tag)==0 { return 0; }
         gtk_tooltip_set_text(tooltip,c"Ctrl+click to open in the editor".as_ptr());
     }
     1
@@ -607,4 +640,48 @@ pub async fn rv_link_output(text id, RvList<(int,int)> ranges) {
             gtk_text_buffer_apply_tag_by_name(buffer,c"source-link".as_ptr(),&a,&b);
         }
     }
+}
+
+// Button presses pass only the start of a tagged heading. The handler
+// reads the displayed block from this chat again before opening it.
+unsafe extern "C" fn block_event(Obj tag, Obj _view, Obj event, *const Iter at, Obj data) -> i32 {
+    unsafe {
+        if gdk_event_get_event_type(event)!=4 { return 0; }
+        let mut button=0;
+        gdk_event_get_button(event,&mut button);
+        if button!=1 { return 0; }
+        let mut start=*at;
+        if gtk_text_iter_starts_tag(at,tag)==0 { gtk_text_iter_backward_to_tag_toggle(&mut start,tag); }
+        send(event_id(data),&gtk_text_iter_get_offset(&start).to_string());
+        1
+    }
+}
+
+// Walk backwards through the original tags, never recognize actions by
+// parsing user text. Chat changes swap the entire text view and tag table.
+pub async fn rv_reply_blocks(text id, int limit) -> RvList<(int,text,text)> {
+    let view=view_for(&id);
+    let mut blocks=Vec::new();
+    unsafe {
+        let buffer=gtk_text_view_get_buffer(view);
+        let table=gtk_text_buffer_get_tag_table(buffer);
+        let head=gtk_text_tag_table_lookup(table,c"block-heading".as_ptr());
+        let body=gtk_text_tag_table_lookup(table,c"block-source".as_ptr());
+        if head.is_null() || body.is_null() { return RvList::from_vec(blocks); }
+        let mut iter=Iter::default();
+        gtk_text_buffer_get_iter_at_offset(buffer,&mut iter,-1);
+        while blocks.len()<limit as usize {
+            if gtk_text_iter_backward_to_tag_toggle(&mut iter,head)==0 { break; }
+            if gtk_text_iter_starts_tag(&iter,head)==0 { continue; }
+            let mut code=iter;
+            gtk_text_iter_forward_to_tag_toggle(&mut code,head);
+            if gtk_text_iter_starts_tag(&code,body)==0 { continue; }
+            let mut end=code;
+            gtk_text_iter_forward_to_tag_toggle(&mut end,body);
+            let label=take(gtk_text_buffer_get_text(buffer,&iter,&code,1));
+            let contents=take(gtk_text_buffer_get_text(buffer,&code,&end,1));
+            blocks.push((gtk_text_iter_get_offset(&iter) as int,label,contents));
+        }
+    }
+    RvList::from_vec(blocks)
 }

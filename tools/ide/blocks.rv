@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A code fence is plain text. Build one proposed edit against the editor
+// snapshot and always show its effect before changing an unsaved tab.
+use std text;
+
+struct ReplyBlock(int point, text mode, text body);
+struct Placement(text file, text source, int start, int end, int caret, text description, text blocked);
+
+fn block_label(ReplyBlock block) -> text {
+    let name=block_language(block.mode);
+    let line=text_split(text.trim(block.body),"\n")[0];
+    name+"   ·   "+brief(line,56)
+}
+
+// Use a short human label in the request. Preserve both alternatives
+// when two code blocks start with the same declaration.
+fn block_reference(ReplyBlock block, list<Reference> reserved) -> Reference {
+    let label=block_label(block);
+    let mut taken=list<text>();
+    for item in reserved {
+        if item.kind!="code" { continue; }
+        if item.body==block.body && snippet_language(item.name)==snippet_language(block.mode) { return item; }
+        push(taken,item.name);
+    }
+    let mut candidate=label;
+    let mut number=2;
+    while list_contains(taken,candidate) {
+        candidate=label+f" ({number})";
+        number+=1;
+    }
+    Reference("code",candidate,block.body)
+}
+
+fn block_size(ReplyBlock block) -> text {
+    let count=list_len(text_split(option_unwrap_or(text.strip_suffix(block.body,"\n"),block.body),"\n"));
+    let lines=if count==1 { "1 line" } else { f"{count} lines" };
+    lines+"   ·   "+int_text(text.byte_len(block.body))+" bytes"
+}
+
+fn placed_text(Placement p, text block, bool adapt) -> text {
+    if !adapt || block=="" { return block; }
+    let prefix=text.take_chars(p.source,p.start);
+    let at=if let some(found)=text.rfind(prefix,"\n") { prefix[found+1..text.byte_len(prefix)] } else { prefix };
+    let selection=option_unwrap_or(text.slice_chars(p.source,p.start,p.end),"");
+    let suffix=text.drop_chars(p.source,p.end);
+    let mut body=block;
+    let finish=text.ends_with(selection,"\n");
+    // A block copied from a fence includes its final line break. Avoid
+    // doubling the line ending or splitting an inline replacement.
+    if !finish && (suffix!="" || selection!="" || text.trim(at)!="") {
+        body=option_unwrap_or(text.strip_suffix(body,"\n"),body);
+    }
+    if text.trim(at)!="" { return body; }
+    let head=text_split(selection,"\n")[0];
+    let selected_indent=if at=="" { text.take_chars(head,text.char_count(head)-text.char_count(text.trim_start(head))) }
+        else { "" };
+    let indent=at+selected_indent;
+    if indent=="" { return body; }
+    let mut out="";
+    for i,line in text.iter_split(body,"\n") {
+        if i!=0 { text_append(out,"\n"); }
+        if line!="" {
+            text_append(out,if i==0 { selected_indent } else { indent });
+            text_append(out,line);
+        }
+    }
+    out
+}
+
+fn block_result(Placement p, text block, bool adapt) -> result<text> {
+    if p.blocked!="" { return err(p.blocked); }
+    let next=placed_text(p,block,adapt);
+    let updated=option_ok_or(text.replace_chars(p.source,p.start,p.end,next),"Choose the insertion point again.")?;
+    if text.byte_len(updated)>SOURCE_LIMIT { return err("This change would exceed the 2 MiB source limit."); }
+    if updated==p.source { return err("This would leave the file unchanged."); }
+    ok(updated)
+}

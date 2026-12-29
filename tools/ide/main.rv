@@ -9,14 +9,16 @@ struct Studio(path driver, Workspace editor, Runner runner, int command, text op
     RunOptions options, Browser browser, Notebook book, Archive archive, Conversation chat, Service server,
     ModelMenu models, Searches search, ViewState view, Refactor refactor, option<box<Approval>> pending,
     option<box<EditReview>> editing, option<box<FileReview>> files, Chats chats, LogFind reading, bool keys, option<box<MergeReview>> merge,
-    option<box<Retest>> retest, option<box<Mention>> mention, option<box<ContextPicker>> picker, option<box<TimelineView>> timeline);
+    option<box<Retest>> retest, option<box<Mention>> mention, option<box<ContextPicker>> picker, option<box<TimelineView>> timeline,
+    option<box<BlockPanel>> block);
 
 fn reviewing(Studio s) -> bool {
-    is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge) || is_some(s.retest) || is_some(s.picker)
+    is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge) || is_some(s.retest) || is_some(s.picker) || is_some(s.block)
 }
 
 fn close_reviews(mut Studio s) -> Studio {
     s=stop_mentions(close_context(close_retest(s)));
+    s=close_block(s);
     s=close_keys(close_chats(close_merge(s)));
     close_file_review(close_revision(dismiss_request(s)))
 }
@@ -111,6 +113,7 @@ fn dispatch(mut Studio s, text action, text data) -> result<Studio> {
 }
 
 fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
+    if text.starts_with(action,"block-") { return block_action(s,action,data); }
     if text.starts_with(action,"compare-request:") { return ok(compare_request(s,action)); }
     if text.starts_with(action,"share-jump:") || text.starts_with(action,"share-image:")
         || text.starts_with(action,"request-photo-") || action=="request-back" {
@@ -278,7 +281,7 @@ fn initialize_studio(path driver, path assets) -> result<Studio> {
     shortcuts();
     ok(Studio(driver,empty_workspace(),idle(),0,"",0,default_options(),empty_browser(),empty_book(),
         empty_archive(),empty_chat(),no_server(),model_menu(),empty_search(),ViewState(none(),default_preferences()),
-        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none()))
+        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none(),none()))
 }
 
 fn update_layout(mut Studio s) -> Studio {

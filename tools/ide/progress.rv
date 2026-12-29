@@ -40,7 +40,6 @@ fn start_progress(int now, text provider) -> Progress {
     set_value("agent-status",provider+"   0:00");
     set_value("agent-elapsed","0:00");
     progress_line("event",stage,0);
-    append_styled("answer",stage+"…\n","event");
     set_value("events-tab","Activity  1");
     Progress(now,now,0,stage,"",false,false,"",[],0,false,0,now,0,1,[],0,"",box(record_work(empty_worklog(),signal("step",stage),0)),false)
 }
@@ -270,7 +269,8 @@ fn finish_response(mut Studio s, text code, int now) -> Studio {
     push(history,Exchange(chat.provider,chat.model,chat.question[0],answer));
     s.chat.history = history;
     render_references(s);
-    append_styled("answer",elapsed+"    "+detail+"\n\n","event");
+    let summary=if flow.usage=="" { elapsed } else { elapsed+"   ·   "+flow.usage };
+    append_styled("answer",summary+"\n\n","event");
     s
 }
 

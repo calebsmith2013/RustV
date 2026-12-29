@@ -8,7 +8,9 @@ rename. It checks inline attachments, changing the next draft during a
 reply, the last sent request, filtering across groups, oversized sources,
 cross-run screenshot previews and resetting attachment choices. It compares
 the outgoing prompt with the last send, checks a changed file against a
-version approval and rechecks the tab before sending. Timeline checks cover
+version approval and rechecks the tab before sending. It also opens complete
+code blocks by their displayed tag, previews insertions, attaches chat text
+and rejects stale replacements. Timeline checks cover
 filtering, expiring rows, overlapping tools, timing, reported plans and the
 boundary between a streamed message and its final version.
 

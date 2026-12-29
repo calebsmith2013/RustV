@@ -15,3 +15,49 @@ fn test_reply_markup() {
     test.equal(list_len(reply_view("```rustv\nunfinished").snippets),0);
     test.equal(reply_view("**unmatched").spans[0].body,"**unmatched\n");
 }
+
+// An opening marker within a larger fence is literal text. Incomplete
+// or mismatched fences can't supply an editor action.
+fn test_reply_fences() {
+    let raw="````rustv\r\n    ```js\r\nlet a = 1;\r\n```\r\n````\r\n~~~HTML\n<p>Hi</p>\n~~~\n```\nunfinished";
+    let reply=reply_view(raw);
+    test.equal(list_len(reply.snippets),2);
+    test.equal(reply.snippets[0].code,"    ```js\nlet a = 1;\n```\n");
+    test.equal(reply.snippets[1].code,"<p>Hi</p>\n");
+    test.equal(reply.spans[0].kind,"block-heading");
+    test.equal(reply.spans[1].kind,"block-source");
+    test.equal(reply.spans[2].body,block_heading("html"));
+    test.equal(reply.spans[4].kind,"snippet");
+    test.equal(list_len(reply_view("```rustv\nfn main() {}\n~~~").snippets),0);
+    test.equal(list_len(reply_view("```\n\n```").snippets),0);
+    test.equal(snippet_language("rv example"),"rustv");
+    test.equal(snippet_language("css"),"css");
+    test.equal(snippet_language("unknown"),"");
+    test.equal(snippet_language("javascript"),"js");
+    test.equal(block_heading("unknown"),block_heading(""));
+    let a=ReplyBlock(10,"rustv","fn main() {\n    a();\n}\n");
+    let b=ReplyBlock(35,"rustv","fn main() {\n    b();\n}\n");
+    let first=block_reference(a,[]);
+    let second=block_reference(b,[first]);
+    test.expect(first.name!=second.name,"same first line, distinct snippets");
+    test.equal(block_reference(b,[first,second]).name,second.name);
+}
+
+fn test_block_placement() -> result<unit> {
+    let first="🌙\n    ";
+    let start=text.char_count(first);
+    let source=first+"previous\nnext";
+    let target=Placement("main.rv",source,start,start+8,start,"","");
+    let code="if ready {\n    play();\n}\n";
+    let inserted=block_result(target,code,true)?;
+    test.equal(inserted,"🌙\n    if ready {\n        play();\n    }\nnext");
+    test.equal(block_result(target,code,false)?,first+code+"\nnext");
+    let full=Placement("main.rv",source,start-4,start+9,start-4,"","");
+    test.equal(block_result(full,code,true)?,inserted);
+    let inline=Placement("main.rv","text 🌙!",5,6,6,"","");
+    test.equal(block_result(inline,"🎮\n",true)?,"text 🎮!");
+    test.equal(block_result(Placement("a.rv","",0,0,0,"",""),code,true)?,code);
+    test.expect(is_err(block_result(inline,"🌙\n",true)),"no change");
+    test.expect(is_err(block_result(Placement("","",0,0,0,"","Unavailable"),code,true)),"no target");
+    ok(())
+}

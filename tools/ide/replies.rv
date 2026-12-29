@@ -22,27 +22,69 @@ fn inline_spans(text line, text base) -> list<ReplySpan> {
     spans
 }
 
+fn fence_parts(text line) -> (text,text) {
+    let value=text.trim(line);
+    let symbol=text.take_chars(value,1);
+    if symbol!="`" && symbol!="~" { return ("",""); }
+    let mut count=0;
+    for c in text.iter_codepoints(value) {
+        if symbol=="`" && c!=96 || symbol=="~" && c!=126 { break; }
+        count+=1;
+    }
+    if count<3 { return ("",""); }
+    (text.take_chars(value,count),text.trim(text.drop_chars(value,count)))
+}
+
+fn snippet_language(text raw) -> text {
+    let name=text.ascii_lower(text_split(text.trim(raw)," ")[0]);
+    if name=="rv" || name=="rustv" { return "rustv"; }
+    if name=="javascript" { return "js"; }
+    if name=="md" { return "markdown"; }
+    if list_contains(["html","js","css","toml","json","markdown","xml","form","diff","rust","bash","sh","text"],name) {
+        return name;
+    }
+    ""
+}
+
+fn block_language(text mode) -> text {
+    let syntax=snippet_language(mode);
+    let mut name=if syntax=="" { "Code" } else { syntax };
+    for (kind,label) in [("rustv","RustV"),("html","HTML"),("js","JS"),("css","CSS"),("toml","TOML"),
+        ("json","JSON"),("xml","XML"),("markdown","Markdown"),("rust","Rust"),("form","Form")] {
+        if syntax==kind { name=label; break; }
+    }
+    name
+}
+
+fn block_heading(text mode) -> text {
+    block_language(mode)+"    ·    Open code  ↗\n"
+}
+
 fn reply_view(text body) -> Rendered {
     if text.byte_len(body)>131072 { return Rendered([ReplySpan("",body+"\n")],[]); }
     let mut snippets = list<Snippet>();
     let mut parts = list<ReplySpan>();
     let mut code = "";
-    let mut source = false;
+    let mut fence = "";
     let mut mode = "";
-    for line in text_split(body,"\n") {
-        if let some(lang) = text.strip_prefix(text.trim(line),"```") {
-            if source {
-                push(parts,ReplySpan("snippet",code));
-                if text.trim(code)!="" { push(snippets,Snippet(mode,code)); }
-                code = "";
-            } else {
-                mode = brief(lang,28);
-                if mode=="" { mode = "code"; }
-                push(parts,ReplySpan("event",mode+"\n"));
+    for raw in text.iter_split(body,"\n") {
+        let line=option_unwrap_or(text.strip_suffix(raw,"\r"),raw);
+        let (marker,info)=fence_parts(line);
+        if fence!="" {
+            if !text.starts_with(marker,fence) || info!="" {
+                text_append(code,line+"\n");
+                continue;
             }
-            source = !source;
-        } else if source {
-            text_append(code,line+"\n");
+            if text.trim(code)!="" {
+                push(parts,ReplySpan("block-heading",block_heading(mode)));
+                push(parts,ReplySpan("block-source",code));
+                push(snippets,Snippet(mode,code));
+            }
+            code="";
+            fence="";
+        } else if marker!="" && !(text.starts_with(marker,"`") && text_contains(info,"`")) {
+            mode=if info=="" { "code" } else { brief(info,28) };
+            fence=marker;
         } else {
             let mut style = "";
             let mut content = line;
@@ -54,7 +96,7 @@ fn reply_view(text body) -> Rendered {
         }
         if list_len(parts)>2048 { return Rendered([ReplySpan("",body+"\n")],[]); }
     }
-    if source { push(parts,ReplySpan("snippet",code)); }
+    if fence!="" { push(parts,ReplySpan("snippet",code)); }
     let mut merged = list<ReplySpan>();
     let mut previous = "";
     let mut batch = "";

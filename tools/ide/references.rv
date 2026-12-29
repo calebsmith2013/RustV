@@ -90,6 +90,24 @@ fn reference_choices(Studio s) -> ContextItems {
             push(options,(item.name+"   ·   review",brief(note.body)));
         }
     }
+    // Keep a snapshot of complete blocks and selected chat text. Later
+    // replies and transcript trimming must not change a checked item.
+    let (quote,a,b)=selection("answer");
+    if text.trim(quote)!="" && text.byte_len(quote)<=131072 {
+        let title="Chat selection   ·   "+line_caption(a,b);
+        push(items,Reference("quote",title,quote));
+        push(options,(title,brief(quote)));
+    }
+    let mut reserved=s.chat.refs;
+    let mut recent=list<text>();
+    for block in shown_blocks(6) {
+        let ref=block_reference(block,reserved);
+        if list_contains(recent,ref.name) { continue; }
+        push(reserved,ref);
+        push(recent,ref.name);
+        push(items,ref);
+        push(options,(ref.name,"Code from chat   ·   "+block_size(block)));
+    }
     for file in w.project.files {
         if file==w.file { continue; }
         push(items,Reference("file",file,""));
@@ -309,7 +327,8 @@ fn reference_row(text parent, Reference ref, int index) {
     let view=f"show-context:{index}";
     row(parent,id,1,"chip");
     let face = if ref.kind=="file" { glyph_for(ref.name) }
-        else if ref.kind=="note" { "camera-photo" } else { "edit-copy" };
+        else if ref.kind=="note" { "camera-photo" } else if ref.kind=="code" { "text-x-generic" }
+        else if ref.kind=="quote" { "chat-message-new" } else { "edit-copy" };
     action_row(id,view,"compact","Inspect "+ref.kind+"   ·   "+ref.name,true,5);
     glyph(view+"#line",id+"#icon",face);
     label(view+"#line",id+"#name",ref.name,"",true);

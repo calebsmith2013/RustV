@@ -126,6 +126,14 @@ The example shows the Codex CLI with local test responses. **Live changes** open
 | Edit | Share one editor buffer. Check the target above the message, review **Diff**, **Current** or **Result**, and uncheck any changes you want to skip. Apply selected changes together. Undo them with Ctrl+Z or save with Ctrl+S. |
 | Agent | Let Codex or Claude edit files on disk. Save open tabs first. Codex can also run commands. Review the changed files after completion, cancellation or failure. |
 
+### Use code from a reply
+
+Click **Open code** above a fenced code block or press **Ctrl+Alt+C** to browse recent blocks in this chat. **Copy code** copies the original. **Attach** adds it to the draft. You can also select part of a reply, then open **Context → Chat** to attach that selection or choose from the last six blocks.
+
+To try code, place the caret in a visible editor or select the text to replace. Open the block and choose **Review**. Check the destination line and **Diff** or **Result**. **Match spacing** can carry over indentation and prevent a duplicate line break. Turn it off to insert the original block.
+
+Use **Insert into tab** or **Replace selection** to make one undoable edit. A change to the target file or its buffer invalidates the preview. You can still copy or attach the code. Inserting a reply never saves or executes the file.
+
 ### Attach references
 
 Type `@` at the start of a word in the message. Keep typing to narrow the list, then use the arrow keys and **Enter** to attach a result. **Esc** keeps the literal text. Use **Ctrl+Space** to check several results before pressing Enter.
@@ -212,5 +220,6 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Toggle review panel, explorer, output | Ctrl+J, Ctrl+backslash, Ctrl+grave |
 | Attach selection, add context, prepare edit | Ctrl+L, Ctrl+Shift+A, Ctrl+I |
 | Inspect last sent request, toggle timeline | Ctrl+Alt+P, Ctrl+Shift+Y |
+| Review code from chat | Ctrl+Alt+C |
 | Save note or send assistant request | Ctrl+Enter |
 | Show shortcuts | F1 |

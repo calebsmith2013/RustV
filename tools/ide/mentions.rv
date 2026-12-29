@@ -45,6 +45,8 @@ fn mention_kind(text kind, text name) -> (text,text) {
     if kind=="problems" { return ("dialog-warning","Problems"); }
     if kind=="unsaved" || kind=="disk" || kind=="diff" { return ("document-edit","Diff"); }
     if kind=="output" { return ("utilities-terminal","Output"); }
+    if kind=="quote" { return ("chat-message-new","Chat"); }
+    if kind=="code" { return ("text-x-generic","Code"); }
     (glyph_for(name),"File")
 }
 

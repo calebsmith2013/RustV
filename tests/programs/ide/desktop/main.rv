@@ -363,7 +363,8 @@ fn assistant_checks(mut Studio s) -> result<Studio> {
         return err("An approved request did not grant exactly the reviewed scope.");
     }
     print("ok  image approval, cancellation, failed verification and context recheck");
-    if s.chat.job==0 || !text_contains(value("answer"),"Starting Custom") { return err("Missing live activity."); }
+    if s.chat.job==0 || value("agent-stage")!="Starting Custom" || !text_contains(value("events-log"),"Starting Custom")
+        || text_contains(value("answer"),"Starting Custom") { return err("Missing or duplicated live activity."); }
     s = wait_reply(s)?;
     if !text_contains(value("events-log"),"Complete") || !text_contains(value("answer"),"Applied") {
         return err("The last activity or edit status is missing.");
@@ -555,6 +556,7 @@ fn studio_main() -> result<unit> {
     print("ok  keyboard guide with scoped command and shortcut search");
     s=output_checks(s)?;
     s=timeline_checks(s)?;
+    s=block_checks(s)?;
     s = wait_ready(dispatch(s,"run","")?,"Console")?;
     if !text_contains(value("console"),"Hello, RustV!") { return err("Missing console output."); }
     focus("console");
@@ -1410,4 +1412,88 @@ fn version_checks(mut Studio s, text source) -> result<Studio> {
     set_value("request","");
     print("ok  version approvals, local request comparison, changed text search, screenshot and recheck");
     ok(s)
+}
+
+// Use the retained GTK text tags so user-authored lookalikes and broken
+// fences cannot become actionable code. The target is an unsaved buffer.
+fn block_checks(mut Studio s) -> result<Studio> {
+    s.editor=open_side(s.editor,"assistant");
+    let id="doc:main.rv";
+    let original=value(id);
+    let before="// 🧭\n    old\n";
+    let after="// 🧭\n    ready();\n";
+    set_value(id,before);
+    select_range(id,12,9);
+    append_styled("answer",block_heading("rustv")+"fake();\n","request");
+    display_message("Hello 🌙\n```css\nbody { color: blue; }\n```\n\n~~~rustv\nready();\n~~~\n\n```rustv\nunfinished");
+    s=pump(s,120)?;
+    let blocks=shown_blocks(6);
+    if list_len(blocks)!=2 || blocks[0].mode!="rustv" || blocks[0].body!="ready();\n" || blocks[1].mode!="css" {
+        return err("Only complete, styled code blocks belong in this list.");
+    }
+    s=dispatch(s,"block-open",int_text(blocks[1].point))?;
+    if value("block-text")!=blocks[1].body { return err("The link did not open its original code block."); }
+    s=dispatch(s,"block-newer","")?;
+    s=dispatch(s,"block-apply","")?;
+    if value(id)!=before || value("block-text")!=blocks[0].body { return err("A code block bypassed review."); }
+    s=dispatch(s,"block-review","")?;
+    if !text_contains(value("block-text"),"+     ready();") || value(id)!=before || is_none(s.block) {
+        return err("Using code should show a placement diff before touching the tab.");
+    }
+    s=dispatch(s,"block-result","")?;
+    if value("block-text")!=after || selected_lines("block-text").2!=0 {
+        return err("Preview should highlight the placement without stealing a text selection.");
+    }
+    set_value("block-adapt","0");
+    s=dispatch(s,"block-adapt","")?;
+    if value("block-text")!=after+"\n" { return err("Could not preview the original spacing."); }
+    set_value("block-adapt","1");
+    s=dispatch(s,"block-adapt","")?;
+    s=dispatch(s,"sheet-search","")?;
+    set_value("log-query:sheet","ready");
+    s=dispatch(s,"filter:log-query:sheet","")?;
+    let (found,_,_)=selection("block-text");
+    if found!="ready" { return err("The block preview could not be searched."); }
+    s=dispatch(s,"log-close:sheet","")?;
+    replace_range(id,0,0,"// newer\n");
+    s=dispatch(s,"block-apply","")?;
+    if is_none(s.block) || value(id)!="// newer\n"+before { return err("A stale block changed the tab."); }
+    s=dispatch(s,"block-close","")?;
+    set_value(id,before);
+    select_range(id,9,12);
+    s=dispatch(s,"block-open","")?;
+    s=dispatch(s,"block-diff","")?;
+    s=dispatch(s,"block-result","")?;
+    s=pump(s,200)?;
+    // Mimic handing off the primary selection to the preview on X11.
+    select_range(id,12,12);
+    s=dispatch(s,"block-apply","")?;
+    if is_some(s.block) || value(id)!=after || !modified(id) { return err("The reviewed code was not inserted."); }
+    s=dispatch(s,"block-open","")?;
+    s=dispatch(s,"block-older","")?;
+    set_value("request","Keep this question.");
+    s=dispatch(s,"block-attach","")?;
+    if is_some(s.block) || s.chat.job!=0 || list_len(s.chat.refs)!=1 || s.chat.refs[0].body!=blocks[1].body ||
+        value("request")!="Keep this question." { return err("Attaching code should leave the draft intact."); }
+    select_range("answer",0,5);
+    let items=reference_choices(s);
+    let mut snippets=0;
+    let mut quotes=0;
+    for part in items.items {
+        if part.kind=="code" { snippets+=1; }
+        if part.kind=="quote" { quotes+=1; }
+    }
+    if snippets!=2 || quotes!=1 { return err("Missing code or chat selection in context picker."); }
+    s=dispatch(s,"add-context","")?;
+    s=dispatch(s,"picker-group:Chat","")?;
+    let picker=unbox(option_ok_or(s.picker,"Chat picker did not open.")?);
+    if list_len(picker.matches)!=3 || list_len(picker.picks)!=1 { return err("Missing chat context group or checked code."); }
+    s=dispatch(s,"picker-close","")?;
+    s=clear_active_chat(s,false);
+    if list_len(shown_blocks(6))!=0 { return err("A new chat picked up old code blocks."); }
+    set_value(id,original);
+    select_range(id,0,0);
+    s.editor=open_side(s.editor,"review");
+    print("ok  complete reply blocks, navigation, placement diff, stale tab guard and chat references");
+    pump(s,150)
 }

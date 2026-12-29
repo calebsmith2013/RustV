@@ -12,6 +12,7 @@ fn context_category(Reference item) -> text {
     if item.kind=="file" || item.kind=="selection" { return "Files"; }
     if item.kind=="symbols" || item.kind=="project-symbols" || item.kind=="line" || item.kind=="symbol" || item.kind=="declaration" { return "Symbols"; }
     if item.kind=="note" { return "Notes"; }
+    if item.kind=="code" || item.kind=="quote" { return "Chat"; }
     if item.kind=="disk" || item.kind=="unsaved" || item.kind=="diff" { return "Changes"; }
     "Output"
 }
@@ -32,7 +33,7 @@ fn context_controls(ContextPicker p, text title, bool busy) {
     tip("picker-search","Search names, paths or descriptions   ·   Up / Down to preview");
     column("picker-panel","picker-content",6,"request-content",true);
     row("picker-content","picker-tabs",3);
-    for name in ["All","Files","Symbols","Changes","Notes","Output","Selected"] {
+    for name in ["All","Files","Symbols","Changes","Notes","Output","Chat","Selected"] {
         if name=="All" || name=="Selected" || list_contains(p.groups,name) {
             button("picker-tabs","picker-group:"+name,name,"section compact");
         }
@@ -148,7 +149,7 @@ fn context_rows(mut ContextPicker p, option<int> previous=none()) -> ContextPick
     let n=list_len(p.picks);
     if p.index>=count { p.index=if count==0 { 0 } else { count-1 }; }
     let page=p.index/p.rows*p.rows;
-    for name in ["All","Files","Symbols","Changes","Notes","Output","Selected"] {
+    for name in ["All","Files","Symbols","Changes","Notes","Output","Chat","Selected"] {
         if name=="All" || name=="Selected" || list_contains(p.groups,name) {
             class("picker-group:"+name,"active",p.category==name);
         }
@@ -300,7 +301,8 @@ fn preview_reference(Studio s, mut ContextPicker p) -> result<ContextPicker> {
         else { editor_text(read_document(s.editor.project.root,item.name)?) }
     } else { item.body };
     let syntax=if kind=="file" { language(item.name) } else if kind=="diff" { "diff" }
-        else if kind=="declaration" || kind=="symbol" { "rustv" } else { "" };
+        else if kind=="declaration" || kind=="symbol" { "rustv" }
+        else if kind=="code" { snippet_language(item.name) } else { "" };
     let size=text.byte_len(source);
     let too_large=size>131072;
     let current=kind=="file";
