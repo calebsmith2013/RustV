@@ -1233,12 +1233,16 @@ def git_fixture(root):
     image += stat + merged + b"\0\x01\x03z\0"
     (staged / ".git/index").write_bytes(image + hashlib.sha1(image, usedforsecurity=False).digest())
 
-    # The same conflict is rendered by both the direct reader and the
-    # provider when a named (unconfigured) clean filter is present.
+    # An unregistered filter leaves the direct scan intact. A literal "+"
+    # could be confused with the set bit by the RustV attribute map and
+    # forces the same conflict through the provider instead.
     filtered = root.parent / "filtered-checkout"
     shutil.copytree(staged, filtered)
     (filtered / ".git/info").mkdir(exist_ok=True)
     (filtered / ".git/info/attributes").write_bytes(b"z filter=fixture\n")
+    literal = root.parent / "literal-checkout"
+    shutil.copytree(filtered, literal)
+    (literal / ".git/info/attributes").write_bytes(b"z text=+\n")
 
     # Keep the nested checkout on the exact gitlink commit. Its untracked
     # file is the only change visible to the outer repository.
@@ -1472,6 +1476,7 @@ def run_batch(suites, args, measurement=None, root=ROOT):
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
             env["RUSTV_CONTRACT_STAGED"] = str(work / "staged-checkout")
             env["RUSTV_CONTRACT_FILTERED"] = str(work / "filtered-checkout")
+            env["RUSTV_CONTRACT_LITERAL"] = str(work / "literal-checkout")
             env["RUSTV_CONTRACT_MODULE"] = str(work / "module-checkout")
             env["RUSTV_CONTRACT_CHECKOUT"] = str(work / "dirty-checkout")
             env["RUSTV_CONTRACT_SHARED"] = str(work / "shared-checkout")

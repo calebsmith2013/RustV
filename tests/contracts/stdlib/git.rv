@@ -1348,6 +1348,7 @@ fn test_read_object_ids_and_bounds() -> result<unit> {
         test.expect(!git.sha256_checkout(root)?,"unexpected format");
         let expected = if limit >= 6 { some("hello\n") } else { none() };
         test.equal(git.snapshot_text(root,some("HEAD"),name,limit),expected);
+        test.equal(git.snapshot_text(root,some("absent"),name,limit),none());
         ok(())
     })?;
     let repo = git.open(root)?;
@@ -1358,7 +1359,6 @@ fn test_read_object_ids_and_bounds() -> result<unit> {
     test.expect(!git.sha256_checkout(bad)?,"missing config");
     test.equal(git.snapshot_text(root,some("HEAD"),"d",MAX_INT),none());
     test.equal(git.snapshot_text(root,some("HEAD"),"../z",MAX_INT),none());
-    test.equal(git.snapshot_text(root,some("absent"),"z",MAX_INT),none());
     test.equal(git.snapshot_text(root,none(),"z",MAX_INT),none());
     test.expect(is_err(git.blob(repo,view.commit)),"read a commit as a blob");
     for invalid in ["","xyz",oid+"0","é"] {
@@ -2300,6 +2300,7 @@ fn test_git_index_extensions() -> result<unit> {
 fn test_git_nested_and_filtered_status() -> result<unit> {
     let some(nested) = env.path("RUSTV_CONTRACT_MODULE") else { return err("missing nested checkout"); };
     let some(filtered) = env.path("RUSTV_CONTRACT_FILTERED") else { return err("missing filtered checkout"); };
+    let some(literal) = env.path("RUSTV_CONTRACT_LITERAL") else { return err("missing literal attribute"); };
     let some(staged) = env.path("RUSTV_CONTRACT_STAGED") else { return err("missing staging area"); };
     trials(|n| {
         let limit = 128+n%128;
@@ -2308,15 +2309,17 @@ fn test_git_nested_and_filtered_status() -> result<unit> {
         test.equal((report.changes[0].code,report.changes[0].path),(" M",some("module")));
         test.equal(git.update_status(git.open(nested)?,"")?,"dirty");
         let direct = git.status_report(staged,limit)?;
-        let other = git.status_report(filtered,limit)?;
-        test.equal(other.branch,direct.branch);
-        test.equal(list_len(other.changes),2);
-        for i in 0..2 {
-            let a = direct.changes[i];
-            let b = other.changes[i];
-            test.equal((a.code,a.path),(b.code,b.path));
+        for root in [filtered,literal] {
+            let other = git.status_report(root,limit)?;
+            test.equal(other.branch,direct.branch);
+            test.equal(list_len(other.changes),2);
+            for i in 0..2 {
+                let a = direct.changes[i];
+                let b = other.changes[i];
+                test.equal((a.code,a.path),(b.code,b.path));
+            }
+            test.equal(git.update_status(git.open(root)?,"")?,"dirty");
         }
-        test.equal(git.update_status(git.open(filtered)?,"")?,"dirty");
         ok(())
     })
 }
