@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_argument_labels() -> result<unit> {
+    trials(|n| {
+        let skip = || { test.expect(false,"looked up an unused label"); "" };
+        let unused = || { test.expect(false,"unnecessary label check"); false };
+        for named in [false,true] {
+            test.equal(argument_form(named,true,false,|| true),ok(true));
+            let value = if named { err("positional arguments must come before named arguments") } else { ok(false) };
+            test.equal(argument_form(named,false,false,unused),value);
+            test.equal(argument_form(named,true,true,unused),value);
+            test.equal(argument_form(named,true,false,|| false),value);
+        }
+        let index = n%9;
+        let label = "item" + int_text(n);
+        let choose = |i| i==index;
+        test.equal(argument_position(some(9),unused,choose,|i| false,skip,skip),ok(index));
+        test.equal(argument_position(some(9),unused,choose,choose,|| label,skip),
+            err("argument " + label + " was supplied more than once"));
+        test.equal(argument_position(some(index),unused,choose,choose,skip,|| "unknown " + label),err("unknown " + label));
+        test.equal(argument_position(none(),|| true,choose,choose,skip,skip),
+            err("use Record::{ field: value } for named record fields"));
+        test.equal(argument_position(none(),|| false,choose,choose,skip,skip),
+            err("named arguments need a function declared in RustV source or a standard module operation"));
+        argument_value(false,false,skip)?;
+        for close in [true,false] {
+            test.equal(argument_value(close,!close,|| label),err("expected a value for argument " + label));
+        }
+        let parameter = |i| if i==index { some(label) } else { none() };
+        test.equal(argument_omission(index,parameter),"missing argument " + label);
+        test.equal(argument_omission(9,parameter),"invalid argument position");
+        ok(())
+    })
+}

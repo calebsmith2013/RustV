@@ -1,0 +1,36 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A qualified path starts a value. Only a single colon after an
+// identifier starts a label. Avoid copying ordinary positional values.
+fn argument_form(bool named, bool colon, bool qualified, fn() -> bool identifier) -> result<bool> {
+    if colon && !qualified && identifier() { return ok(true); }
+    if named { return err("positional arguments must come before named arguments"); }
+    ok(false)
+}
+
+// Match the declaration in place. The caller retains the name table and
+// the list of previously bound slots, including the positional prefix.
+fn argument_position(option<int> count, fn() -> bool constructor, fn(int) -> bool matches,
+                     fn(int) -> bool used, fn() -> text name, fn() -> text unknown) -> result<int> {
+    let some(width) = count else {
+        if constructor() { return err("use Record::{ field: value } for named record fields"); }
+        return err("named arguments need a function declared in RustV source or a standard module operation");
+    };
+    for slot in 0..width {
+        if !matches(slot) { continue; }
+        if used(slot) { return err("argument " + name() + " was supplied more than once"); }
+        return ok(slot);
+    }
+    err(unknown())
+}
+
+// Consume the unexpected delimiter before reporting an empty value.
+fn argument_value(bool end, bool comma, fn() -> text name) -> result<unit> {
+    if end || comma { return err("expected a value for argument " + name()); }
+    ok(())
+}
+
+// The argument plan returns the formal count for a stale slot.
+fn argument_omission(int position, fn(int) -> option<text> parameter) -> text {
+    let some(name) = parameter(position) else { return "invalid argument position"; };
+    "missing argument " + name
+}

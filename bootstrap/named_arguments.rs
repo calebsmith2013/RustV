@@ -3,7 +3,6 @@
 //! argument order is resolved before parsing each value, including callbacks.
 use super::super::{ir::Call, modules, spelling};
 use super::{Parser, Result};
-#[cfg(rv_scanner)]
 use super::syntax;
 #[cfg(not(rv_scanner))]
 use std::fmt::Write;
@@ -97,42 +96,36 @@ impl Order {
         target: &str,
         index: usize,
     ) -> Result<usize> {
-        let label = matches!(parser.words.as_slice(), [name, mark, next, ..]
-            if modules::ident(name) && mark == ":" && next != ":");
-        if !label {
-            if self.0.is_some() {
-                parser.take()?;
-                return Err("positional arguments must come before named arguments".into());
-            }
-            return Ok(index);
+        let words = parser.words.as_slice();
+        let (colon, qualified) = match words {
+            [_, mark, next, ..] => (mark == ":", next == ":"),
+            _ => (false, false),
+        };
+        match syntax::rv_argument_form(self.0.is_some(), colon, qualified, || modules::ident(&words[0])) {
+            Ok(false) => return Ok(index),
+            Ok(true) => {}
+            Err(issue) => { parser.take()?; return Err(issue); }
         }
         let name = parser.name()?;
-        let Some(names) = parser.declarations.parameter_names(target) else {
-            if parser.declarations.constructor_fields(target).is_some() {
-                return Err("use Record::{ field: value } for named record fields".into());
-            }
-            return Err("named arguments need a function declared in RustV source or a standard module operation".into());
-        };
-        let Some(position) = names.iter().position(|item| item == &name) else {
-            return Err(spelling::unknown(
-                "parameter",
-                &name,
-                names.iter().map(String::as_str),
-            ));
-        };
-        let order = self.0.get_or_insert_with(|| (0..index).collect());
-        if order.contains(&position) {
-            return Err(format!("argument {name} was supplied more than once"));
-        }
-        order.push(position);
+        let signature = parser.declarations.parameter_names(target);
+        let names = signature.unwrap_or_default();
+        let position = syntax::rv_argument_position(
+            signature.map(|items| items.len() as u64),
+            || parser.declarations.constructor_fields(target).is_some(),
+            |slot| names[slot as usize] == name,
+            |slot| self.0.as_ref().map_or((slot as usize) < index, |order| order.contains(&(slot as usize))),
+            || name.clone(),
+            || spelling::unknown("parameter", &name, names.iter().map(String::as_str)),
+        )? as usize;
+        self.0.get_or_insert_with(|| (0..index).collect()).push(position);
         // Keep the source locations and let the browser use the very same
         // parameter mapping, including across local-module boundaries.
         #[cfg(browser_frontend)]
         parser.words.labels.push((parser.words.pos - 1, position));
         parser.expect(":")?;
-        if parser.at(")") || parser.at(",") {
+        if let Err(issue) = syntax::rv_argument_value(parser.at(")"), parser.at(","), || name.clone()) {
             parser.take()?;
-            return Err(format!("expected a value for argument {name}"));
+            return Err(issue);
         }
         Ok(position)
     }
@@ -157,9 +150,8 @@ impl Order {
         }
         let omitted = values.len() < names.len();
         let order = self.0.unwrap_or_else(|| (0..values.len()).collect());
-        let missing = |index: usize| match names.get(index) {
-            Some(name) => format!("missing argument {name}"),
-            None => String::from("invalid argument position"),
+        let missing = |index: usize| {
+            syntax::rv_argument_omission(index as u64, |i| names.get(i as usize).cloned())
         };
         #[cfg(rv_scanner)]
         let (setup, sorted) = {

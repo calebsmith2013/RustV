@@ -219,6 +219,40 @@ pub(super) fn rv_library_count(
     Err(format!("{} expects {hint}, got {actual}", operation()))
 }
 
+// Seed checks for compiler/argument_labels.rv.
+pub(super) fn rv_argument_form(
+    named: bool, colon: bool, qualified: bool, identifier: impl Fn() -> bool,
+) -> Result<bool, String> {
+    if colon && !qualified && identifier() { return Ok(true); }
+    if named { return Err("positional arguments must come before named arguments".into()); }
+    Ok(false)
+}
+
+pub(super) fn rv_argument_position(
+    count: Option<u64>, constructor: impl Fn() -> bool, matches: impl Fn(u64) -> bool,
+    used: impl Fn(u64) -> bool, name: impl Fn() -> String, unknown: impl Fn() -> String,
+) -> Result<u64, String> {
+    let Some(width) = count else {
+        if constructor() { return Err("use Record::{ field: value } for named record fields".into()); }
+        return Err("named arguments need a function declared in RustV source or a standard module operation".into());
+    };
+    let slot = (0..width).find(|&index| matches(index)).ok_or_else(unknown)?;
+    if used(slot) { return Err(format!("argument {} was supplied more than once", name())); }
+    Ok(slot)
+}
+
+pub(super) fn rv_argument_value(end: bool, comma: bool, name: impl Fn() -> String) -> Result<(), String> {
+    if end || comma { return Err(format!("expected a value for argument {}", name())); }
+    Ok(())
+}
+
+pub(super) fn rv_argument_omission(position: u64, parameter: impl Fn(u64) -> Option<String>) -> String {
+    match parameter(position) {
+        Some(name) => format!("missing argument {name}"),
+        None => String::from("invalid argument position"),
+    }
+}
+
 pub(super) enum rv_Primary {
     v_Code(String),
     v_Interpolation,
