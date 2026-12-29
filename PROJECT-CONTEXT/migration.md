@@ -267,6 +267,9 @@ authorization. Keep `tests/programs/packages/sqlite_store_tests.rv`'s
 authorizer count and `test_sqlite_prepared_slots` in sync.
 `sqlite_store.backup` runs `_sql_backup` from `core/database/sqlite_policy.rv`.
 Hold one source transaction from the page count through the final step.
+Keep the runnable backup and read-back example in its own section of
+`docs/api/sqlite_store.md`. Each section must call its listed APIs.
+Check with `python3 tests/sdk/docs_api.py --from-source --stages`.
 `stdlib/sqlite_driver/lib.rv` owns the handle. Finish before checking
 the destination or publishing its private file. Run `python3
 tests/library/sqlite_store.py build/rustv2` to exercise WAL snapshots,

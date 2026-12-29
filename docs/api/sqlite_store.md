@@ -45,6 +45,37 @@ parameters. The byte limit counts each change, including repeated SQL.
 A failed execution rolls back the batch. Migration steps have separate
 caches.
 
+## Back up a live database
+
+The example saves a snapshot in a temporary directory, deletes the original
+row and reads it back from the copy. It prints `snapshot verified` on success.
+
+```rustv
+use sdk sqlite;
+use sdk sqlite_store;
+use std fs;
+use std json;
+
+fn main() -> result<unit> {
+    let work = fs.temporary()?;
+    let file = fs.join(work.path, "source.db");
+    let target = fs.join(work.path, "copy.db");
+    let schema = ["CREATE TABLE notes(name TEXT NOT NULL)"];
+    let name = json.value("original")?;
+    let seed = sqlite_store.change("INSERT INTO notes VALUES(?1)", [name], 1);
+    await_rust(sqlite_store.create(file, 42, 1, schema, [seed]))?;
+    let size = await_rust(sqlite_store.backup(file, target, 1048576))?;
+    let edit = sqlite_store.change("DELETE FROM notes", [], 1);
+    await_rust(sqlite_store.apply(file, 42, 1, [edit]))?;
+    let saved = await_rust(sqlite.read_snapshot(target, "SELECT name FROM notes", [], 1, 256))?;
+    if size == 0 || list_len(saved.rows) != 1 || json.get(saved.rows[0], "name") != some(name) {
+        return err("unexpected snapshot");
+    }
+    print("snapshot verified");
+    return ok(());
+}
+```
+
 ### `sqlite_store.backup`
 
 Call `let size = await_rust(sqlite_store.backup(source,target,67108864))?;`
