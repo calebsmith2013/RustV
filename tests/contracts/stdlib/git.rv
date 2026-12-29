@@ -7466,7 +7466,9 @@ fn test_git_install_rows() -> result<unit> {
         let name = encoding.bytes("z"+text.repeat("x",n%19));
         let file = _InstallFile(name,oid,0o100755,b"abc");
         let stat = [n,2,3,4,5,6,7,8,3];
-        let row = _install_entry(file,stat)?;
+        let fixed = _install_entry(file,stat)?;
+        test.equal(bytes.len(fixed),62);
+        let row = bytes.concat(fixed,_install_name(2,b"",name)?);
         test.equal(bytes.len(row)%8,0);
         test.equal(encoding.read_uint_be(row,0,4),some(n&4294967295));
         test.equal(encoding.read_uint_be(row,24,4),some(0o100755));
@@ -7478,7 +7480,7 @@ fn test_git_install_rows() -> result<unit> {
         let image = bytes.join([header,row,oid],b"");
         let some(files) = _status_index(some(image),|end| encoding.hex(oid)) else { return err("round trip"); };
         let some(kept) = _install_rows(image,files) else { return err("missing v2 rows"); };
-        test.equal(map_get(kept,name),some(row));
+        test.equal(map_get(kept,name),some(fixed));
         test.equal(files[0].oid,encoding.hex(oid));
         let cached = bytes.join([header,row,hex"5452454500000006002d3120300a",oid],b"");
         test.expect(is_some(_install_rows(cached,files)),"invalidate tree");
@@ -7503,7 +7505,7 @@ fn test_git_install_plan() -> result<unit> {
         let id = encoding.hex(oid);
         let file = _InstallFile(b"z",oid,0o100644,b"");
         let stat = [1,2,3,4,5,6,7,n,0];
-        let base = _InstallPlan(map<bytes,bytes>(),[file]);
+        let base = _InstallPlan(2,map<bytes,bytes>(),[file]);
         let image = _install_index(base,|name,mode,body| ok(stat),|body| id)?;
         let some(files) = _status_index(some(image),|end| id) else { return err("base"); };
         let some(attrs) = _attribute_table([],[],[],b"",false,|key| none()) else { return err("attributes"); };
@@ -7545,6 +7547,58 @@ fn test_git_install_plan() -> result<unit> {
         for rule in [b"* ident",b"* text"] {
             let some(filtered) = _attribute_table([],[],[],rule,false,|key| none()) else { return err("filter"); };
             test.expect(is_none(_install_plan(image,files,target,filtered,true,false,read)),"converted path");
+        }
+        ok(())
+    })
+}
+
+fn test_git_install_compressed() -> result<unit> {
+    trials(|n| {
+        let id = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let tag = encoding.hex(id);
+        let stat = [1,2,3,4,5,6,7,n,0];
+        let length = 1+n%254;
+        let start = encoding.bytes(text.repeat("b",length));
+        let prev = bytes.concat(start,b"x");
+        let added = bytes.concat(start,hex"80");
+        let last = bytes.concat(start,hex"ff");
+        for width in [1,127,128,129,255,256,4095] {
+            let old = encoding.bytes(text.repeat("x",width));
+            let tail = _install_name(4,old,added)?;
+            let some((keep,from)) = _index_strip(tail,0,bytes.len(tail),width) else { return err("strip"); };
+            test.equal(keep,0);
+            test.equal(from,if width<128 { 1 } else { 2 });
+            test.equal(tail[from..],bytes.concat(added,hex"00"));
+        }
+        let huge = encoding.bytes(text.repeat("x",4096));
+        for pair in [(b"x",b""),(huge,b"y"),(b"z",huge)] {
+            test.expect(is_err(_install_name(4,pair.0,pair.1)),"path limit");
+        }
+        let file = |path| _InstallFile(path,id,0o100644,b"");
+        let save = |plan| _install_index(plan,|path,mode,body| ok(stat),|body| tag);
+        let some(attrs) = _attribute_table([],[],[],b"",false,|key| none()) else { return err("attributes"); };
+        for version in [2,3,4] {
+            let base = _InstallPlan(version,map<bytes,bytes>(),[file(last),file(prev),file(b"z")]);
+            let image = save(base)?;
+            let some(files) = _status_index(some(image),|end| tag) else { return err("compressed index"); };
+            let mut entries = [for row in files { _StatusEntry(row.path,row.oid,row.mode) }];
+            push(entries,_StatusEntry(added,tag,0o100644));
+            push(entries,_StatusEntry(start,tag,0o100644));
+            let some(plan) = _install_plan(image,files,entries,attrs,true,false,
+                                           |key,size| some(b"")) else { return err("insertion "+int_text(version)+" at "+int_text(length)); };
+            let updated = save(plan)?;
+            test.equal(encoding.read_uint_be(updated,4,4),some(version));
+            let some(after) = _status_index(some(updated),|end| tag) else { return err("changed prefix"); };
+            test.equal([for row in after { row.path }],[start,prev,added,last,b"z"]);
+            let some(kept) = _install_rows(updated,after) else { return err("reopen"); };
+            test.equal(save(_InstallPlan(version,kept,[]))?,updated);
+            for old in files { test.equal(map_get(plan.kept,old.path),map_get(kept,old.path)); }
+        }
+        for version in [1,5] {
+            let plan = _InstallPlan(version,map<bytes,bytes>(),[file(b"z")]);
+            let mut wrote = false;
+            let bad = _install_index(plan,|name,mode,data| { wrote=true; ok(stat) },|body| tag);
+            test.expect(is_err(bad) && !wrote,"version checked before creation");
         }
         ok(())
     })

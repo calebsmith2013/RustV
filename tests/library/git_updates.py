@@ -1535,6 +1535,22 @@ def exercise(app, work):
         assert git(dst, "status", "--porcelain") == ""
         git(dst, "fsck", "--no-dangling")
 
+        # When an insertion changes the preceding name, recompute the
+        # strip count. Dropping 128 bytes crosses a varint boundary.
+        long = "s" * 128
+        for names in [(long + "1", long + "3", "u"), (long, long + "2", "t")]:
+            git(dst, "update-index", "--index-version=4")
+            for name in names:
+                (src / name).write_bytes(name.encode())
+            git(src, "add", "--", *names)
+            git(src, "commit", "-qm", "insert compressed names")
+            assert apply_files() == "pulled"
+            assert index.read_bytes()[:8] == b"DIRC\0\0\0\4"
+            assert git(dst, "ls-files", "--stage") == git(src, "ls-files", "--stage")
+            assert git(dst, "write-tree") == git(src, "rev-parse", "HEAD^{tree}")
+            assert git(dst, "status", "--porcelain") == ""
+            git(dst, "fsck", "--no-dangling")
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))
