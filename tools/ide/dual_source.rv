@@ -29,10 +29,15 @@ fn review_pair(Studio s) -> result<PairInput> {
         let v=unbox(slot);
         if v.file>=list_len(v.batch.files) { return err("Choose a replacement first."); }
         let item=v.batch.files[v.file];
-        if picked_matches(item,v.checked)==0 { return err("Choose a match in this file first."); }
-        let result=rewrite_patch(item,v.next,v.checked,v.index)?;
+        let picks=if v.page=="part" { [v.index] } else { v.checked };
+        if picked_matches(item,picks)==0 { return err("Choose a change in this file first."); }
+        let result=rewrite_patch(item,v.next,picks,v.index)?;
         let name=item.file.name;
         let line=item.hits[v.index-item.first].row+1;
+        if is_some(v.origin) {
+            let title=if v.page=="part" { "This change only" } else { "Restored tab" };
+            return ok(PairInput(name,language(name),"Recorded version",title,item.before,result.updated,line));
+        }
         return ok(PairInput(name,language(name),"Original","Selected replacements",item.before,result.updated,line));
     }
     if let some(slot)=s.merge {

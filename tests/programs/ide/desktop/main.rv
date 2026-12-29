@@ -188,7 +188,16 @@ fn fixture_reply() -> result<unit> {
         return io.write_line("Follow-up delivered.");
     }
     if text_contains(input,"\n\nFirst question") {
-        time.sleep(1250);
+        // The review needs to finish checking its screenshot before the
+        // reply arrives. Release this exact scenario from the test driver.
+        let until=time.monotonic_ms()+30000;
+        loop {
+            if let ok(name)=fs.read_text_bounded(path(".rustv/studio/reply-ready"),128) {
+                if name!="" && text_contains(input,"\n\nFirst question   ·   "+name) { break; }
+            }
+            if time.monotonic_ms()>until { return err("Queue fixture did not receive its release."); }
+            time.sleep(20);
+        }
         if text_contains(input,"trigger failure") { return err("Simulated failure."); }
         return io.write_line("Public answer.");
     }
@@ -516,8 +525,17 @@ fn observed_checks(mut Studio s, text source) -> result<Studio> {
     let id="doc:main.rv";
     let root=s.editor.project.root;
     let change = DiskChange("main.rv","Modified","// earlier\n"+source,source);
-    s = restore_version(s,change)?;
-    if value(id)!=change.before || is_ok(restore_version(s,change)) { return err("Unsafe restore."); }
+    s.chat.disk=[change];
+    s=dispatch(s,"inspect-edit","")?;
+    s=wait_rewrites(dispatch(s,"observed-restore","")?)?;
+    s=dispatch(s,"rewrite-apply","")?;
+    if value(id)!=change.before || is_some(s.replacing) { return err("Restore did not prepare the earlier version."); }
+    s=dispatch(s,"inspect-edit","")?;
+    s=wait_rewrites(dispatch(s,"observed-restore","")?)?;
+    s=dispatch(s,"rewrite-apply","")?;
+    if is_none(s.replacing) || value(id)!=change.before { return err("Repeated restore ignored unsaved changes."); }
+    s=dispatch(s,"rewrite-close","")?;
+    s=dispatch(s,"observed-close","")?;
     set_value(id,source);
     s = dispatch(s,"new-chat","")?;
     set_value("provider","0");
@@ -554,16 +572,22 @@ fn observed_checks(mut Studio s, text source) -> result<Studio> {
     s=pump(s,200)?;
     if value("observed-body")!=updated { return err("Filter did not select the modified file."); }
     replace_range(id,0,0,"// more\n");
-    s=dispatch(s,"observed-restore","")?;
-    if is_none(s.files) || value(id)!="// more\n"+updated { return err("Restore overwrote later work."); }
+    s=wait_rewrites(dispatch(s,"observed-restore","")?)?;
+    s=dispatch(s,"rewrite-apply","")?;
+    if is_none(s.replacing) || value(id)!="// more\n"+updated { return err("Restore overwrote later work."); }
+    s=pump(dispatch(s,"rewrite-close","")?,175)?;
+    if is_none(s.files) || value("observed-filter")!="modified" || value("observed-body")!=updated {
+        return err("Back from restore lost the disk review.");
+    }
     s=dispatch(s,"observed-attach","")?;
     if is_some(s.files) || list_len(s.chat.refs)!=1 || !text_contains(s.chat.refs[0].body,"+ // update") {
         return err("Missing observed change in assistant context.");
     }
     set_value(id,updated);
     s=dispatch(s,"inspect-edit","")?;
-    s=dispatch(s,"observed-restore","")?;
-    if is_some(s.files) || value(id)!=source || !modified(id) || editor_text(read_document(root,"main.rv")?)!=updated {
+    s=wait_rewrites(dispatch(s,"observed-restore","")?)?;
+    s=dispatch(s,"rewrite-apply","")?;
+    if is_some(s.replacing) || is_some(s.files) || value(id)!=source || !modified(id) || editor_text(read_document(root,"main.rv")?)!=updated {
         return err("Restore did not prepare an unsaved edit.");
     }
     set_value(id,updated);
@@ -627,6 +651,7 @@ fn studio_main() -> result<unit> {
     print("ok  console, LSP diagnostics and undoable formatting");
     s=workspace_checks(s,tmp.path)?;
     print("ok  argument snapshots, pinned edit targets, external updates, stale comparison and merge");
+    s=restore_checks(s,tmp.path)?;
     s=paired_checks(s,tmp.path)?;
     s=paged_pair_checks(s,tmp.path)?;
     s=merge_checks(s,tmp.path)?;
@@ -1630,7 +1655,7 @@ fn stage_question(mut Studio s, text scenario) -> result<Studio> {
     if !text_contains(value("request-body"),"Queued question") ||
         text_contains(value("request-body"),"current reply will appear")!=include ||
         !visible("approve-request") || !text_contains(value("queue-title"),"Send once") || s.chat.job!=job {
-        return err("Queue preview failed to describe the next request.");
+        return err("Queue preview failed for "+scenario+". "+value("queue-title"));
     }
     if scenario=="expired" { return ok(s); }
     s=dispatch(s,"approve-request","")?;
@@ -1662,6 +1687,9 @@ fn queue_checks(mut Studio s) -> result<Studio> {
             s=pump(s,75)?;
             if scenario!="stop" && is_some(s.chat.queued) { return err("Queue survived "+scenario); }
             s=dispatch(s,"cancel-agent","")?;
+        }
+        if s.chat.job!=0 {
+            fs.replace_text(fs.join(store_path(s.editor.project)?,"reply-ready"),scenario)?;
         }
         s=wait_reply(s)?;
         if scenario=="expired" {
@@ -1697,8 +1725,11 @@ fn wait_matches(mut Studio s, int count) -> result<Studio> {
     }
 }
 
-fn preview_project_edits(mut Studio s) -> result<Studio> {
-    s=dispatch(s,"review-replace","")?;
+fn preview_project_edits(Studio s) -> result<Studio> {
+    wait_rewrites(dispatch(s,"review-replace","")?)
+}
+
+fn wait_rewrites(mut Studio s) -> result<Studio> {
     let deadline=time.monotonic_ms()+12000;
     loop {
         s=pump(s,40)?;
@@ -2240,5 +2271,73 @@ fn paged_pair_checks(mut Studio s, path tmp) -> result<Studio> {
     s=pump(dispatch(s,"merge-close","")?,100)?;
     if reviewing(s) || value("doc:main.rv")!=left { return err("Leaving a page changed the tab."); }
     print("ok  page boundaries, return to change and Unicode search beyond the visible comparison");
+    ok(s)
+}
+
+fn restore_checks(mut Studio s, path tmp) -> result<Studio> {
+    let demo=new_project(s.driver,"Console",fs.join(tmp,"Recorded changes"))?;
+    let file=fs.join(demo.root,"main.rv");
+    let style=fs.join(demo.root,"theme.css");
+    let before="// previous\nfn main() {\n    print(\"hello 🌕\");\n}\n";
+    let after="// new\nfn main() {\n    print(\"new 🌒\");\n}\n";
+    let expected="// new\nfn main() {\n    print(\"hello 🌕\");\n}\n";
+    let css=".sky { color: blue; }\n";
+    let old=".sky { color: navy; }\n";
+    let disk=text_replace(css,"\n","\r\n");
+    fs.replace_text(file,after)?;
+    fs.replace_text(style,disk)?;
+    s=load_studio(s,project(file)?)?;
+    s.chat.disk=[DiskChange("main.rv","Modified",before,after),DiskChange("added.rv","Added","","// added"),
+        DiskChange("theme.css","Modified",old,css),DiskChange("old.rv","Removed","// removed","")];
+    s=dispatch(s,"inspect-edit","")?;
+    s=wait_rewrites(dispatch(s,"observed-restore","")?)?;
+    let v=unbox(option_ok_or(s.replacing,"Restore sheet missing.")?);
+    if v.checked!=[0,1] || v.batch.count!=3 || list_len(v.batch.files)!=2 ||
+        !text_contains(value("rewrite-body"),"+ // previous") { return err("Wrong initial restore selection."); }
+    s=dispatch(s,"rewrite-toggle","")?;
+    s=dispatch(s,"rewrite-part","")?;
+    if !text_contains(value("rewrite-body"),"+ // previous") || !text_contains(value("rewrite-hint"),"excluded") {
+        return err("Cannot preview a single excluded change.");
+    }
+    s=check_pair(s,after,text_replace(after,"// new","// previous"))?;
+    s=dispatch(s,"rewrite-next","")?;
+    s=dispatch(s,"rewrite-after","")?;
+    if value("rewrite-body")!=expected { return err("Restore did not keep unselected text."); }
+    s=check_pair(s,after,expected)?;
+    s=dispatch(s,"rewrite-group:1","")?;
+    s=dispatch(s,"rewrite-attach","")?;
+    if s.chat.job!=0 || list_len(s.chat.refs)!=2 || value("doc:main.rv")!=after ||
+        text_contains(s.chat.refs[0].body,"previous") || !text_contains(s.chat.refs[1].body,"navy") {
+        return err("Attach restore diffs edited a file or included unchecked text.");
+    }
+    s=dispatch(s,"inspect-edit","")?;
+    s=dispatch(s,"observed-next","")?;
+    s=dispatch(s,"observed-next","")?;
+    s=wait_rewrites(dispatch(s,"observed-restore","")?)?;
+    let selected=unbox(option_ok_or(s.replacing,"Second restore preview missing.")?);
+    if selected.file!=1 || selected.checked!=[2] || selected.index!=2 {
+        return err("Restore did not start at the reviewed file.");
+    }
+    s=dispatch(s,"rewrite-next-file","")?;
+    if value("rewrite-file-position")!="File 1 of 2" { return err("Restore file navigation did not wrap."); }
+    s=dispatch(s,"rewrite-prev-file","")?;
+    s=dispatch(s,"rewrite-check:1","")?;
+    fs.replace_text(style,"/* later */\r\n")?;
+    s=dispatch(s,"rewrite-apply","")?;
+    if is_none(s.replacing) || value("doc:main.rv")!=after || is_some(document_index(s.editor,"theme.css")) {
+        return err("Stale multi-file restore made a partial change.");
+    }
+    fs.replace_text(style,disk)?;
+    s=dispatch(s,"rewrite-apply","")?;
+    if is_some(s.replacing) || value("doc:main.rv")!=expected || value("doc:theme.css")!=old ||
+        read_document(demo.root,"theme.css")?.original!=disk || read_document(demo.root,"main.rv")?.original!=after || !visible("undo-project") {
+        return err("Restoring affected the wrong files.");
+    }
+    s=dispatch(s,"undo-project","")?;
+    if value("doc:main.rv")!=after || value("doc:theme.css")!=css { return err("Group undo lost a recorded version."); }
+    s=dispatch(s,"redo-project","")?;
+    if value("doc:main.rv")!=expected || value("doc:theme.css")!=old { return err("Group redo lost the restore selection."); }
+    s=dispatch(s,"undo-project","")?;
+    print("ok  selected restores, diff attachments, file preflight, recorded CRLF and group undo");
     ok(s)
 }

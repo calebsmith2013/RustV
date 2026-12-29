@@ -275,7 +275,7 @@ fn unchanged_tabs(Workspace w, list<PlannedTab> tabs) -> result<unit> {
     ok(())
 }
 
-// Both compiler edits and literal replacements preflight the entire
+// Compiler edits, literal replacements and restores preflight the entire
 // batch with unchanged_tabs before the first mutation. No I/O or
 // dialogs here. Each tab gets a single undo record.
 fn mount_patches(mut Studio s, list<PlannedTab> tabs, text selected) -> Studio {

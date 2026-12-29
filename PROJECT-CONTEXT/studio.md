@@ -110,7 +110,12 @@ account or test mode in the shipped executable is required.
   subsets before applying a single undoable edit. Agent mode can write to
   disk. `changes.rv` watches the snapshot’s parent folders and refreshes
   Inspector. Keep the line alignment and final before/after list bounded.
-  Recheck the current file before restoring it into an unsaved buffer.
+  `restore.rv` computes inverse edits on a worker using captured text
+  from modified files. Keep added and removed files read-only. Reuse
+  `replace_review.rv` for selection, preflight every selected disk and
+  buffer version and apply only to tabs. A stale unchecked file must
+  not block its siblings. See `tests/programs/ide/restore.rv` and
+  `restore_checks` in the desktop suite.
 - `activity.rv` decodes public updates. Keep reasoning blocks, raw shell
   arguments and tool output out of chat and timeline rows. `worklog.rv`
   pairs concurrent tools by provider ID, including Claude's separate

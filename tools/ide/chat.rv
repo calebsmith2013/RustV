@@ -346,21 +346,6 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     ok(s)
 }
 
-fn restore_version(mut Studio s, DiskChange change) -> result<Studio> {
-    let w = s.editor;
-    let id = "doc:"+change.name;
-    if change.operation!="Modified" ||
-        editor_text(read_document(w.project.root,change.name)?)!=change.after ||
-        is_some(document_index(w,change.name)) && (modified(id) || value(id)!=change.after) {
-        return err("This file has changed again. Kept the newer version.");
-    }
-    s.editor = open_document(w,change.name)?;
-    replace_range(id,0,text.char_count(change.after),change.before);
-    select_range(id,0,0);
-    status("Earlier version in "+change.name+"   ·   Ctrl+Z undoes   ·   Ctrl+S saves");
-    ok(s)
-}
-
 fn chat_command(text id) -> bool {
     list_contains(["queue-agent","unqueue-agent","dismiss-draft","recent-activity","provider-warnings","fold-agent","unfold-agent","unfold-refs","fold-refs","fresh-chat",
         "sent-context","live-request","inspect-scope","send-agent","cancel-agent","filter:model","copy-answer","copy-code","submit","assistant-tab","agent-status",

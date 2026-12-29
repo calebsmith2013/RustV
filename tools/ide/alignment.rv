@@ -14,21 +14,7 @@ const PAIR_CONTEXT=3;
 const PAIR_LIMIT=65536;
 
 fn pair_lines(text source) -> list<text> {
-    // Stop at the first excess row before allocating a second copy of
-    // every line in an input made almost entirely of line breaks.
-    let size=text.byte_len(source);
-    let mut offset=0;
-    let mut rows=list<text>();
-    for line in text.iter_split(source,"\n") {
-        if offset==size { break; }
-        offset+=text.byte_len(line);
-        if offset<size {
-            push(rows,line+"\n");
-            offset+=1;
-        } else { push(rows,line); }
-        if list_len(rows)>PAIR_LIMIT { break; }
-    }
-    rows
+    source_rows(source,PAIR_LIMIT)
 }
 
 // Unique lines in order provide anchors across large insertions. Work

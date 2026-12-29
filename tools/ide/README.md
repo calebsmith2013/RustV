@@ -16,7 +16,7 @@ covers desktop libraries, review storage, assistant permissions and controls.
 - [followup.rv](followup.rv) handles the one-shot Ask queue. [outbox.rv](outbox.rv) binds its exact draft and optional answer to the active job.
 - [mentions.rv](mentions.rv) and [context_picker.rv](context_picker.rv) share suggestions from [references.rv](references.rv). [context.rv](context.rv) resolves notes, approval scope and chat history.
 - [models.rv](models.rv) keeps provider settings and queries Ollama on request. [activity.rv](activity.rv) and [progress.rv](progress.rv) handle public events. [worklog.rv](worklog.rv) pairs concurrent tools for [timeline_panel.rv](timeline_panel.rv). [replies.rv](replies.rv) formats answers. [block_panel.rv](block_panel.rv) previews placement of complete reply blocks with [blocks.rv](blocks.rv). [links.rv](links.rv) resolves only paths in the project.
-- [proposals.rv](proposals.rv) and [edit_review.rv](edit_review.rv) validate and preview proposed edits. [changes.rv](changes.rv) and [file_review.rv](file_review.rv) monitor, compare and restore disk changes.
+- [proposals.rv](proposals.rv) and [edit_review.rv](edit_review.rv) validate and preview proposed edits. [changes.rv](changes.rv) and [file_review.rv](file_review.rv) track and display disk changes. [restore.rv](restore.rv) prepares the selected sections for the same preview and undo path as project replacements.
 - [platform.rv](platform.rv) declares the adapter interface. The [Linux implementation](linux/README.md) is written in native RustV.
 
 Run [the Studio tests](../../tests/programs/ide/README.md) before changing the kit. [The build rules](../../mk/ide.mk) embed source assets and link against the same SDK as the compiler beside Studio.

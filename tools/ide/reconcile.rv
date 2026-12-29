@@ -117,6 +117,27 @@ fn copy_name(text name) -> text {
 // Preserve undo history when refreshing a clean editor after a designer
 // or agent writes the file. Include the terminators in the ranges so a
 // trailing newline and a final empty line are distinct changes.
+// Keep each terminator as part of its source row. An input ending in a
+// newline contributes no synthetic final row. Return one excess row if
+// the caller should fall back to a whole-file operation.
+fn source_rows(text source, int limit) -> list<text> {
+    // Stop at the first excess row before allocating a second copy of
+    // every line in an input made almost entirely of line breaks.
+    let size=text.byte_len(source);
+    let mut offset=0;
+    let mut rows=list<text>();
+    for line in text.iter_split(source,"\n") {
+        if offset==size { break; }
+        offset+=text.byte_len(line);
+        if offset<size {
+            push(rows,line+"\n");
+            offset+=1;
+        } else { push(rows,line); }
+        if list_len(rows)>limit { break; }
+    }
+    rows
+}
+
 fn document_rows(text body) -> list<text> {
     let rows=text_split(body,"\n");
     [for i,row in rows { if i+1<list_len(rows) { row+"\n" } else { row } }]

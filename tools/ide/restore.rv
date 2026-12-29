@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Invert only the selected sections of a recorded disk change. The
+// captured version is always the input. No write or merge happens here.
+use std text;
+
+const RESTORE_LINES=65536;
+
+fn restore_file(Document file, DiskChange change, int first) -> RewriteFile {
+    let name=change.name;
+    let current=source_rows(change.after,RESTORE_LINES);
+    let previous=source_rows(change.before,RESTORE_LINES);
+    if list_len(current)>RESTORE_LINES || list_len(previous)>RESTORE_LINES {
+        let hit=SearchHit(name,0,0,0,text.char_count(change.after),0,"",change.after,"");
+        return RewriteFile(file,change.after,[hit],first,[change.before]);
+    }
+    let mut hits=list<SearchHit>();
+    let mut prior=list<text>();
+    let mut offset=0;
+    let mut byte=0;
+    let mut line=0;
+    for range in diff_ranges(current,previous) {
+        while line<range.start {
+            offset+=text.char_count(current[line]);
+            byte+=text.byte_len(current[line]);
+            line+=1;
+        }
+        let removed=text_join(current[range.start..range.end],"");
+        let added=text_join(previous[range.first..range.last],"");
+        let before=if line>0 { text.take_chars(current[line-1],1024) } else { "" };
+        let after=if range.end<list_len(current) { text.take_chars(current[range.end],1024) } else { "" };
+        push(hits,SearchHit(name,line,0,offset,text.char_count(removed),byte,before,removed,after));
+        push(prior,added);
+    }
+    RewriteFile(file,change.after,hits,first,prior)
+}
+
+// A stale file must not block inspection or an unrelated checked file.
+// Keep the recorded text in the preview. A later preflight checks the
+// captured version, the file as read here and every selected editor.
+fn prepare_restore(path root, list<DiskChange> changes) -> result<RewriteBatch> {
+    let mut files=list<RewriteFile>();
+    let mut count=0;
+    for change in changes {
+        if change.operation!="Modified" || change.before==change.after { continue; }
+        let disk=match read_document(root,change.name) {
+            ok(file) { file }
+            err(_) { Document(change.name,change.after,"\n") }
+        };
+        let item=restore_file(disk,change,count);
+        count+=list_len(item.hits);
+        push(files,item);
+    }
+    if count==0 { return err("No modified files to restore."); }
+    ok(RewriteBatch(files,count,0))
+}
+
+fn restore_excerpt(text source) -> text {
+    if source=="" { return ""; }
+    let start=text.take_chars(source,128);
+    let line=text.trim(text_split(start,"\n")[0]);
+    if line!="" { line } else if text.starts_with(source,"\n") { "Blank line" } else { "Whitespace" }
+}
+
+fn restore_title(SearchHit hit, text prior) -> text {
+    if hit.matched=="" { return restore_excerpt(prior); }
+    if prior=="" { return restore_excerpt(hit.matched); }
+    if hit.matched==prior+"\n" { return "Remove final newline"; }
+    if prior==hit.matched+"\n" { return "Add final newline"; }
+    restore_excerpt(prior)
+}
+
+fn diff_section(text body, text prefix) -> (text,int) {
+    if body=="" { return ("",0); }
+    let mut out="";
+    let mut count=0;
+    let mut consumed=0;
+    let size=text.byte_len(body);
+    for line in text.iter_split(body,"\n") {
+        if consumed>=size { break; }
+        text_append(out,prefix+line+"\n");
+        count+=1;
+        consumed+=text.byte_len(line)+1;
+        if text.byte_len(out)>262144 { break; }
+    }
+    if !text.ends_with(body,"\n") { text_append(out,"  \\ No final newline\n"); }
+    (out,count)
+}
+
+fn restore_diff(RewriteFile item, list<int> picks, int index) -> ReplacementDiff {
+    let mut body="";
+    let mut start=0;
+    let mut end=0;
+    let mut at=0;
+    let mut removed=0;
+    let mut added=0;
+    let selected=set_from(picks);
+    let truncated="… Diff truncated. Open Result to inspect the full file.\n";
+    for i,hit in item.hits {
+        let number=item.first+i;
+        if !set_contains(selected,number) { continue; }
+        let prior=item.prior[i];
+        if text.byte_len(body)+text.byte_len(hit.matched)+text.byte_len(prior)>262144 {
+            return ReplacementDiff(body+truncated,start,end,true);
+        }
+        let (minus,a)=diff_section(hit.matched,"− ");
+        let (plus,b)=diff_section(prior,"+ ");
+        let from=hit.row+1;
+        let to=from-removed+added;
+        let location=if from==to { int_text(from) } else { f"{from} → {to}" };
+        let preceding=if hit.before!="" { "  "+text.trim_end(hit.before)+"\n" } else { "" };
+        let following=if hit.after!="" { "  "+text.trim_end(hit.after)+"\n" } else { "" };
+        let header=f"@@  Line {location}    −{a}  +{b}\n"+preceding;
+        let content=header+minus+plus+following;
+        if text.byte_len(body)+text.byte_len(content)>262144 {
+            return ReplacementDiff(body+truncated,start,end,true);
+        }
+        if index==number {
+            start=at+text.char_count(header);
+            end=start+text.char_count(minus)+text.char_count(plus);
+        }
+        text_append(body,content);
+        at+=text.char_count(content);
+        removed+=a;
+        added+=b;
+    }
+    ReplacementDiff(body,start,end,false)
+}

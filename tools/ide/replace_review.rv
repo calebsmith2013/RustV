@@ -8,7 +8,7 @@ use std text;
 // different file. Checks and group counts always cover the full review.
 const REWRITE_ROWS=20;
 struct ReplaceReview(text next, option<task.Group<result<RewriteBatch>>> worker,
-    RewriteBatch batch, list<int> checked, int file, int index, text page);
+    RewriteBatch batch, list<int> checked, int file, int index, text page, option<box<FileReview>> origin);
 
 fn rewrite_hint(text line, bool problem=false) {
     set_value("rewrite-hint",line);
@@ -23,18 +23,7 @@ fn rewrite_term(text term) -> text {
     visible
 }
 
-fn replace_sheet(Studio s, text next) {
-    let query=s.search.query;
-    let result=s.search.result;
-    let compact=s.editor.layout.height<768;
-    sheet("rewrite-sheet","Replace in project",1010,724,"rewrite-close");
-    review_panel("rewrite",compact);
-    column("rewrite-panel","rewrite-header",5,"request-header");
-    row("rewrite-header","rewrite-bar",9);
-    glyph("rewrite-bar","rewrite-icon","edit-find-replace","accent");
-    label("rewrite-bar","rewrite-title","Replace in project","title");
-    label("rewrite-bar","rewrite-summary","","caption",true);
-    widget("rewrite-bar","rewrite-busy","spinner","","",false);
+fn replacement_pattern(SearchQuery query, SearchResult result, text next) {
     row("rewrite-header","rewrite-pattern",8);
     label("rewrite-pattern","rewrite-from",rewrite_term(query.term),"pattern warm-text");
     tip("rewrite-from",query.term);
@@ -48,6 +37,24 @@ fn replace_sheet(Studio s, text next) {
         let warning="Only listed matches are included. "+search_summary(result)+".";
         widget("rewrite-header","rewrite-limit","paragraph",warning,"small warm-text",false);
     }
+}
+
+fn replace_sheet(Studio s, text next, bool restore=false) {
+    let query=s.search.query;
+    let result=s.search.result;
+    let compact=s.editor.layout.height<768;
+    let title=if restore { "Restore changes" } else { "Replace in project" };
+    sheet("rewrite-sheet",title,1010,724,"rewrite-close");
+    review_panel("rewrite",compact);
+    column("rewrite-panel","rewrite-header",5,"request-header");
+    row("rewrite-header","rewrite-bar",9);
+    glyph("rewrite-bar","rewrite-icon",if restore { "edit-undo" } else { "edit-find-replace" },"accent");
+    label("rewrite-bar","rewrite-title",title,"title");
+    label("rewrite-bar","rewrite-summary","","caption",true);
+    widget("rewrite-bar","rewrite-busy","spinner","","",false);
+    if restore {
+        label("rewrite-header","rewrite-explain","Restore checked sections to their earlier text. Disk files change only when you save.","muted");
+    } else { replacement_pattern(query,result,next); }
     sheet_find("rewrite-sheet","rewrite-bar","rewrite-panel");
     row("rewrite-panel","rewrite-content",14,"request-content",true);
     column("rewrite-content","rewrite-index",6);
@@ -63,28 +70,41 @@ fn replace_sheet(Studio s, text next) {
     label("rewrite-pager","rewrite-range","","caption",true);
     button("rewrite-pager","rewrite-more","","quiet icon","go-next","Next group   Ctrl+Page Down");
     show("rewrite-pager",false);
+    row("rewrite-index","rewrite-file-nav",3);
+    button("rewrite-file-nav","rewrite-prev-file","","quiet icon","go-previous","Previous file   Alt+Left");
+    label("rewrite-file-nav","rewrite-file-position","","caption",true);
+    button("rewrite-file-nav","rewrite-next-file","","quiet icon","go-next","Next file   Alt+Right");
+    show("rewrite-file-nav",false);
     column("rewrite-content","rewrite-page",7,"",true);
     row("rewrite-page","rewrite-tools",4);
     for (id,caption,key) in [("diff","Diff","1"),("before","Original","2"),("after","Result","3")] {
-        button("rewrite-tools","rewrite-"+id,caption,"compact section","","Preview "+caption+"   Ctrl+"+key);
+        let name=if restore && id=="before" { "Recorded" } else { caption };
+        button("rewrite-tools","rewrite-"+id,name,"compact section","","Preview "+name+"   Ctrl+"+key);
+    }
+    if restore {
+        button("rewrite-tools","rewrite-part","This change","compact section","","Preview just this change, even if excluded   Ctrl+4");
+        sheet_keys("rewrite-sheet",[("<Control>4","rewrite-part")]);
     }
     label("rewrite-tools","rewrite-number","","caption",true);
-    button("rewrite-tools","rewrite-toggle","Exclude","compact outline","","Include or exclude the current match   Ctrl+Space");
-    button("rewrite-tools","rewrite-prev","","quiet icon","go-up","Previous match   Alt+Up");
-    button("rewrite-tools","rewrite-next","","quiet icon","go-down","Next match   Alt+Down");
+    button("rewrite-tools","rewrite-toggle","Exclude","compact outline","","Include or exclude this change   Ctrl+Space");
+    button("rewrite-tools","rewrite-prev","","quiet icon","go-up","Previous change   Alt+Up");
+    button("rewrite-tools","rewrite-next","","quiet icon","go-down","Next change   Alt+Down");
     widget("rewrite-page","rewrite-source","label","","caption",false);
     widget("rewrite-page","rewrite-body","output","","terminal",true);
     widget("rewrite-panel","rewrite-hint","label","","caption request-disclosure",false);
     row("rewrite-panel","rewrite-actions",7,"request-actions");
-    button("rewrite-actions","rewrite-attach","Attach diff","outline","mail-attachment","Attach the proposed changes for this file to an assistant draft");
+    let hint=if restore { "Attach all checked restore diffs to an assistant draft" }
+        else { "Attach the proposed changes for this file to an assistant draft" };
+    button("rewrite-actions","rewrite-attach",if restore { "Attach selected" } else { "Attach diff" },"outline","mail-attachment",hint);
     label("rewrite-actions","rewrite-gap","","",true);
-    button("rewrite-actions","rewrite-close","Back","quiet","","Return to search without editing   Esc");
+    button("rewrite-actions","rewrite-close","Back","quiet","","Go back without editing   Esc");
     button("rewrite-actions","rewrite-apply","Apply to tabs","primary","","Apply only checked changes   Ctrl+Enter");
     sheet_keys("rewrite-sheet",[("<Alt>Up","rewrite-prev"),("<Alt>Down","rewrite-next"),
+        ("<Alt>Left","rewrite-prev-file"),("<Alt>Right","rewrite-next-file"),
         ("<Control>1","rewrite-diff"),("<Control>2","rewrite-before"),("<Control>3","rewrite-after"),
         ("<Control>Page_Up","rewrite-prior"),("<Control>Page_Down","rewrite-more"),
         ("<Control>space","rewrite-toggle"),("<Control>Return","rewrite-apply")]);
-    rewrite_hint("Checking matches against open tabs and project files…");
+    rewrite_hint(if restore { "Comparing the recorded versions…" } else { "Checking matches against open tabs and project files…" });
     for name in ["rewrite-content","rewrite-apply","rewrite-attach","sheet-search"] { enable(name,false); }
     show("rewrite-busy",true);
     focus("rewrite-close");
@@ -104,7 +124,7 @@ fn open_replacements(mut Studio s) -> result<Studio> {
     let work=RewriteInput(input,s.search.result,replacement,s.editor.docs);
     task.submit(group,work,|data| prepare_replacements(data));
     replace_sheet(s,replacement);
-    s.replacing=some(box(ReplaceReview(replacement,some(group),RewriteBatch([],0,0),[],0,0,"diff")));
+    s.replacing=some(box(ReplaceReview(replacement,some(group),RewriteBatch([],0,0),[],0,0,"diff",none())));
     ok(s)
 }
 
@@ -114,15 +134,23 @@ fn close_replacements(mut Studio s) -> Studio {
     if let some(worker)=v.worker { task.cancel_group(worker); }
     remove_widget("rewrite-sheet");
     s.replacing=none();
-    focus("search-replacement");
+    if is_none(v.origin) { focus("search-replacement"); }
     s
+}
+
+fn go_back_from_edits(Studio s) -> Studio {
+    let some(state)=s.replacing else { return s; };
+    let next=close_replacements(s);
+    if let some(origin)=unbox(state).origin { return resume_file_review(next,unbox(origin)); }
+    next
 }
 
 fn rewrite_list(ReplaceReview v) {
     let from=(v.index/REWRITE_ROWS)*REWRITE_ROWS;
     let stop=if from+REWRITE_ROWS<v.batch.count { from+REWRITE_ROWS } else { v.batch.count };
     show("rewrite-pager",v.batch.count>REWRITE_ROWS);
-    set_value("rewrite-range",f"Matches {from+1}–{stop} of {v.batch.count}");
+    let group_name=if is_some(v.origin) { "Changes" } else { "Matches" };
+    set_value("rewrite-range",group_name+f" {from+1}–{stop} of {v.batch.count}");
     enable("rewrite-prior",from>0);
     enable("rewrite-more",stop<v.batch.count);
     remove_widget("rewrite-list");
@@ -146,7 +174,21 @@ fn rewrite_list(ReplaceReview v) {
             let row_name=f"rewrite-row:{number}";
             let id=f"rewrite-match:{number}";
             row("rewrite-list",row_name,6,"rewrite-row");
-            button(row_name,f"rewrite-check:{number}","","centered box-check","object-select","Toggle match   Ctrl+Space");
+            button(row_name,f"rewrite-check:{number}","","centered box-check","object-select","Toggle change   Ctrl+Space");
+            if is_some(v.origin) {
+                let prior=item.prior[i];
+                let caption=restore_title(hit,prior);
+                let hint=name+f"   ·   Line {hit.row+1}"+
+                    (if hit.matched=="" { "" } else { "\nRecorded   "+restore_excerpt(hit.matched) })+
+                    (if prior=="" { "" } else { "\nEarlier      "+restore_excerpt(prior) });
+                let (symbol,color)=if hit.matched=="" { ("+","accent") }
+                    else if prior=="" { ("−","error") } else { ("↶","warm-text") };
+                action_row(row_name,id,"item match restore-part",hint,true,0);
+                label(id+"#line",id+"-line",int_text(hit.row+1),"row-index");
+                label(id+"#line",id+"-sign",symbol,"restore-sign "+color);
+                label(id+"#line",id+"-text",caption,"",true);
+                continue;
+            }
             let position=f"{hit.row+1}:{hit.column+1}";
             action_row(row_name,id,"item match",name+"   ·   "+position+"\n"+hit_line(hit),true,0);
             label(id+"#line",id+"-line",int_text(hit.row+1),"row-index");
@@ -172,8 +214,8 @@ fn rewrite_checks(ReplaceReview v, int file) {
     set_value(f"rewrite-open:{file}-count",f"{picked}/{total}");
     for i,_ in item.hits {
         let number=item.first+i;
-        let on=list_contains(v.checked,number);
         if number<from || number>=from+REWRITE_ROWS { continue; }
+        let on=list_contains(v.checked,number);
         let id=f"rewrite-check:{number}";
         class(id,"included",on);
         icon(id,if on { "object-select-symbolic" } else { "" });
@@ -184,7 +226,12 @@ fn rewrite_checks(ReplaceReview v, int file) {
 fn rewrite_count(ReplaceReview v) {
     let count=list_len(v.checked);
     let mut files=0;
-    for file in v.batch.files { if picked_matches(file,v.checked)>0 { files+=1; } }
+    let selected=set_from(v.checked);
+    for file in v.batch.files {
+        for i in file.first..file.first+list_len(file.hits) {
+            if set_contains(selected,i) { files+=1; break; }
+        }
+    }
     let unit=if files==1 { "tab" } else { "tabs" };
     let summary=f"{count} of {v.batch.count} selected   ·   {files} "+unit;
     let unchanged=if v.batch.unchanged>0 { f"   ·   {v.batch.unchanged} unchanged" } else { "" };
@@ -192,7 +239,8 @@ fn rewrite_count(ReplaceReview v) {
     enable("rewrite-all",count!=v.batch.count);
     enable("rewrite-none",count>0);
     enable("rewrite-apply",count>0);
-    let apply=if count==0 { "Apply to tabs" } else { f"Apply to {files} "+unit };
+    let verb=if is_some(v.origin) { "Restore" } else { "Apply" };
+    let apply=if count==0 { verb+" to tabs" } else { verb+f" to {files} "+unit };
     set_value("rewrite-apply",apply);
 }
 
@@ -202,8 +250,13 @@ fn show_replacement(ReplaceReview v) {
     let hit=item.hits[focus-item.first];
     let checked=list_contains(v.checked,focus);
     let name=item.file.name;
+    let files=list_len(v.batch.files);
+    show("rewrite-file-nav",files>1);
+    set_value("rewrite-file-position",f"File {v.file+1} of {files}");
     class(f"rewrite-match:{focus}","active",true);
-    let where=name+f"   ·   Line {hit.row+1}, column {hit.column+1}"+if checked { "" } else { "   ·   Excluded" };
+    let restore=is_some(v.origin);
+    let column=if restore { "" } else { f", column {hit.column+1}" };
+    let where=name+f"   ·   Line {hit.row+1}"+column+if checked { "" } else { "   ·   Excluded" };
     set_value("rewrite-source",where);
     tip("rewrite-source",where);
     set_value("rewrite-number",f"{focus+1} of {v.batch.count}");
@@ -211,15 +264,28 @@ fn show_replacement(ReplaceReview v) {
     for tab in ["diff","before","after"] { class("rewrite-"+tab,"active",tab==v.page); }
     if visible("log-find:sheet") { close_sheet_find("rewrite-body",false); }
     let count=picked_matches(item,v.checked);
-    enable("rewrite-attach",count>0);
-    enable("dual-open",count>0);
-    let hint="Ctrl+Space toggles a match. Apply updates unsaved tabs. Use Ctrl+Shift+S to save all.";
+    enable("rewrite-attach",if restore { list_len(v.checked)>0 } else { count>0 });
+    enable("dual-open",count>0 || v.page=="part");
+    if restore { class("rewrite-part","active",v.page=="part"); }
+    if restore && v.page=="part" {
+        let diff=restore_diff(item,[focus],focus);
+        code_preview("rewrite-body","diff",diff.body,false);
+        if diff.end>diff.start { mark_insertion("rewrite-body",diff.start,diff.end); }
+        rewrite_hint(if checked { "This change is included. Result previews all checked changes in this file." }
+            else { "This change is excluded. Press Ctrl+Space to include it." });
+        return;
+    }
+    let hint=if restore { "Only listed modified files are included. Ctrl+Space toggles one change. Ctrl+Enter restores checked changes." }
+        else { "Ctrl+Space toggles a match. Apply updates unsaved tabs. Use Ctrl+Shift+S to save all." };
     rewrite_hint(hint);
     let syntax=language(name);
     if v.page=="before" || count==0 {
         code_preview("rewrite-body",syntax,item.before,true);
         mark_insertion("rewrite-body",hit.offset,hit.offset+hit.length);
-        if count==0 { rewrite_hint("Original shown. Select a match to see its replacement."); }
+        if count==0 {
+            rewrite_hint(if restore { "Recorded version shown. Choose This change to preview an excluded section." }
+                else { "Original shown. Select a match to see its replacement." });
+        }
         return;
     }
     match rewrite_patch(item,v.next,v.checked,focus) {
@@ -231,7 +297,10 @@ fn show_replacement(ReplaceReview v) {
                 let diff=replacement_diff(item,v.next,v.checked,focus);
                 code_preview("rewrite-body","diff",diff.body,false);
                 if diff.end>diff.start { mark_insertion("rewrite-body",diff.start,diff.end); }
-                enable("rewrite-attach",!diff.clipped);
+                if !restore { enable("rewrite-attach",!diff.clipped); }
+            }
+            if restore && editor_text(item.file)!=item.before {
+                rewrite_hint(name+" changed again on disk. Exclude it to restore other files.",true);
             }
         }
         err(why) {
@@ -268,10 +337,22 @@ fn replace_events(mut Studio s) -> Studio {
     if v.batch.count==0 {
         rewrite_hint(problem,true);
         code_preview("rewrite-body","",problem,false);
-        s.search=queue_search(s.search,5);
+        if is_none(v.origin) { s.search=queue_search(s.search,5); }
     } else {
-        v.checked=[for i in 0..v.batch.count { i }];
+        if let some(slot)=v.origin {
+            let origin=unbox(slot);
+            let initial=s.chat.disk[origin.matches[origin.selected]].name;
+            for file,item in v.batch.files {
+                if item.file.name==initial {
+                    v.file=file;
+                    v.index=item.first;
+                    v.checked=[for n in 0..list_len(item.hits) { n+item.first }];
+                    break;
+                }
+            }
+        } else { v.checked=[for i in 0..v.batch.count { i }]; }
         rewrite_list(v);
+        reveal_item("rewrite-scroll",f"rewrite-row:{v.index}");
         for id in ["rewrite-content","sheet-search"] { enable(id,true); }
         rewrite_count(v);
         show_replacement(v);
@@ -282,7 +363,7 @@ fn replace_events(mut Studio s) -> Studio {
 }
 
 fn review_replacement_action(mut Studio s, text action) -> result<Studio> {
-    if action=="rewrite-close" { return ok(close_replacements(s)); }
+    if action=="rewrite-close" { return ok(go_back_from_edits(s)); }
     let some(state)=s.replacing else { return ok(s); };
     let mut v=unbox(state);
     let batch=v.batch;
@@ -302,13 +383,17 @@ fn review_replacement_action(mut Studio s, text action) -> result<Studio> {
         for i,_ in batch.files { rewrite_checks(v,i); }
     } else if action=="rewrite-prev" { target=(old+batch.count-1)%batch.count; }
     else if action=="rewrite-next" { target=(old+1)%batch.count; }
-    else if action=="rewrite-more" {
+    else if action=="rewrite-next-file" || action=="rewrite-prev-file" {
+        let files=list_len(batch.files);
+        let move=if action=="rewrite-next-file" { 1 } else { files-1 };
+        target=batch.files[(v.file+move)%files].first;
+    } else if action=="rewrite-more" {
         target=(v.index/REWRITE_ROWS+1)*REWRITE_ROWS;
     } else if action=="rewrite-prior" {
         let from=(v.index/REWRITE_ROWS)*REWRITE_ROWS;
         if from>0 { target=from-REWRITE_ROWS; }
     } else if let some(tab)=text.strip_prefix(action,"rewrite-") {
-        if list_contains(["diff","before","after"],tab) { v.page=tab; }
+        if list_contains(["diff","before","after"],tab) || tab=="part" && is_some(v.origin) { v.page=tab; }
         else if let some(key)=text.strip_prefix(tab,"match:") { target=parse_int(key)?; }
         else if let some(key)=text.strip_prefix(tab,"check:") { target=parse_int(key)?; toggle=true; }
         else if text.starts_with(tab,"open:") || text.starts_with(tab,"group:") {
@@ -346,8 +431,50 @@ fn review_replacement_action(mut Studio s, text action) -> result<Studio> {
     ok(s)
 }
 
+// Build the full set in a local conversation first. A clipped diff or a
+// reference limit must leave the original draft and approval untouched.
+fn attach_restore(mut Studio s, ReplaceReview v) -> result<Studio> {
+    let mut chat=s.chat;
+    let mut count=0;
+    let selected=set_from(v.checked);
+    for file in v.batch.files {
+        let choices=rewrite_selection(file,selected);
+        if list_len(choices)==0 { continue; }
+        let _=rewrite_patch(file,"",choices,v.index)?;
+        let diff=restore_diff(file,choices,v.index);
+        if diff.clipped { return err("Select fewer changes. The diff for "+file.file.name+" is too large."); }
+        let name="Proposed restore   ·   "+file.file.name;
+        chat=add_reference(chat,Reference("diff",name,diff.body))?;
+        count+=1;
+    }
+    if count==0 { return err("Choose at least one change."); }
+    s=close_replacements(s);
+    s.chat=chat;
+    s.editor=open_side(s.editor,"assistant");
+    render_references(s);
+    focus("request");
+    status(if count==1 { "Attached one restore diff" } else { f"Attached {count} restore diffs" });
+    ok(s)
+}
+
+fn ready_to_restore(Studio s, list<PlannedTab> tabs) -> result<unit> {
+    for tab in tabs {
+        let name=tab.file.name;
+        if editor_text(tab.file)!=tab.before {
+            return err(name+" changed again on disk. Exclude it to restore other files.");
+        }
+        if is_some(document_index(s.editor,name)) && modified("doc:"+name) {
+            return err(name+" has unsaved edits. Kept every tab. Exclude this file or review your edits.");
+        }
+        check_layout_revision(s,name,tab.patch.updated)?;
+    }
+    ok(())
+}
+
 fn finish_replacement(mut Studio s, ReplaceReview v, bool attach) -> result<Studio> {
     let active=v.batch.files[v.file];
+    let restore=is_some(v.origin);
+    if restore && attach { return attach_restore(s,v); }
     if attach {
         if picked_matches(active,v.checked)==0 { return err("Choose changes to attach."); }
         let _=rewrite_patch(active,v.next,v.checked,v.index)?;
@@ -364,14 +491,17 @@ fn finish_replacement(mut Studio s, ReplaceReview v, bool attach) -> result<Stud
         return ok(s);
     }
     let tabs=replacement_plan(v.batch,v.next,v.checked,v.index)?;
+    if restore { ready_to_restore(s,tabs)?; }
     unchanged_tabs(s.editor,tabs)?;
     let name=if picked_matches(active,v.checked)>0 { active.file.name } else { tabs[0].file.name };
     s=close_replacements(close_refactor(s));
     s=mount_patches(s,tabs,name);
-    s=remember_project_edit(s,"project replacement",tabs);
+    s=remember_project_edit(s,if restore { "restore" } else { "project replacement" },tabs);
     let total=list_len(v.checked);
     let count=list_len(tabs);
-    let action=if total==1 { "1 replacement" } else { f"{total} replacements" };
+    let action=if restore {
+        if total==1 { "Restored 1 change" } else { f"Restored {total} changes" }
+    } else if total==1 { "1 replacement" } else { f"{total} replacements" };
     let where=if count==1 { "1 tab" } else { f"{count} tabs" };
     status(action+" in "+where+"   ·   Ctrl+Z in each tab to undo   ·   Ctrl+Shift+S to save all");
     ok(s)

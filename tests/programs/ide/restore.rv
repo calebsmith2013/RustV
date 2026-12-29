@@ -1,0 +1,55 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+use std text;
+
+fn test_restore_ranges() -> result<unit> {
+    let candidates=["","a","a\n","\n","a\nb","\na\n","one\r\ntwo\n","\n\n","🌕\n\n🌑","🌗"];
+    for before in candidates {
+        for after in candidates {
+            if before==after { continue; }
+            let change=DiskChange("text.rv","Modified",before,after);
+            let item=restore_file(Document(change.name,after,"\n"),change,3);
+            let all=[for i in 0..list_len(item.hits) { i+3 }];
+            let patch=rewrite_patch(item,"",all,3)?;
+            test.expect(patch.updated==before,"a full restore reproduces the earlier version");
+            test.expect(rewrite_patch(item,"",[],3)?.updated==after,"no selection preserves the recorded file");
+            test.expect(list_len(all)>0 && list_len(all)==list_len(patch.replacements),"all selected ranges");
+            let preview=restore_diff(item,all,3);
+            test.expect(preview.start<preview.end && !preview.clipped && preview.end<=text.char_count(preview.body),"visible first range");
+        }
+    }
+    let line=DiskChange("tiny.rv","Modified","🌒","🌒\n");
+    let item=restore_file(Document(line.name,line.after,"\n"),line,0);
+    test.expect(text_contains(restore_diff(item,[0],0).body,"No final newline"),"last newline visible");
+    ok(())
+}
+
+fn test_restore_choices() -> result<unit> {
+    let tmp=fs.temporary()?;
+    let before="old 🌑\n// stable\nrestored\n// anchor\n// last\n";
+    let after="new 🌕\n// stable\n// anchor\nextra\nextra 2\n// last\n";
+    let a=DiskChange("main.rv","Modified",before,after);
+    let b=DiskChange("theme.css","Modified","x","y");
+    fs.replace_text(fs.join(tmp.path,a.name),text_replace(after,"\n","\r\n"))?;
+    fs.replace_text(fs.join(tmp.path,b.name),"y")?;
+    let batch=prepare_restore(tmp.path,[a,DiskChange("removed.rv","Removed","x",""),b,DiskChange("added.rv","Added","","y")])?;
+    test.expect(list_len(batch.files)==2 && batch.count==4 && batch.files[1].first==3,"only modified sources");
+    let item=batch.files[0];
+    test.expect(item.file.newline=="\r\n" && item.hits[1].byte>item.hits[1].offset,"disk endings and Unicode coordinates");
+    let patch=rewrite_patch(item,"",[1,2],1)?;
+    test.expect(patch.updated=="new 🌕\n// stable\nrestored\n// anchor\n// last\n","keep first, undo insertion and removal");
+    test.expect(text.slice_chars(patch.updated,patch.start,patch.end)==some("restored\n"),"restored selection");
+    let choice=restore_diff(item,[1,2],1);
+    test.expect(text_contains(choice.body,"+ restored") && !text_contains(choice.body,"old 🌑"),"preview only selected changes");
+    let tabs=replacement_plan(batch,"",[2,3],0)?;
+    test.expect(list_len(tabs)==2 && tabs[1].patch.updated=="x","second file");
+    test.expect(tabs[0].patch.updated=="new 🌕\n// stable\n// anchor\n// last\n","preserve an unchecked deletion");
+    test.expect(tabs[0].patch.start==text.char_count("new 🌕\n// stable\n// anchor\n"),"focus first included change");
+    let many=text_join([for n in 0..200 { f"// {n}\nold\n" }],"");
+    let replaced=text_replace(many,"\nold\n","\nnew\n");
+    let large=restore_file(Document("large.rv",replaced,"\n"),DiskChange("large.rv","Modified",many,replaced),0);
+    let seen=list_len(large.hits);
+    test.expect(seen==128 && rewrite_patch(large,"",[for i in 0..seen { i }],0)?.updated==many,"combined last range remains complete");
+    ok(())
+}

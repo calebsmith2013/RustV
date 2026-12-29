@@ -4,7 +4,9 @@
 event loop against temporary projects and uses its own executable as the
 local assistant. It exercises streaming, chat switching, approval
 verification, guarded edits, restoration, stale merge choices and project
-rename. Project replacement covers filtered search, keyboard navigation,
+rename. Restore checks exercise individual changes, grouped attachment,
+disk conflicts, hidden tabs, CRLF, a filtered return and undo across files.
+Project replacement covers filtered search, keyboard navigation,
 literal edits, attaching a diff, concurrent updates, grouped undo and
 redo on both sides of a save. Large edits exercise early Enter, paging,
 the match limit, tab groups and background buffer lifetimes. The review
@@ -17,7 +19,9 @@ version approval and rechecks the tab before sending. It also opens complete
 code blocks by their displayed tag, previews insertions, attaches chat text
 and rejects stale replacements. The Ask queue checks delivery with and
 without History, approval expiry, edits, cancellation, errors, file changes
-and screenshot mismatch. Timeline checks cover
+and screenshot mismatch. The fixture waits for the driver to release each
+reply after preview verification so that CPU load cannot decide whether
+approval expires. Timeline checks cover
 filtering, expiring rows, overlapping tools, timing, reported plans and the
 boundary between a streamed message and its final version.
 

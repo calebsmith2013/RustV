@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // A run observes project files. It cannot attribute a write to one
 // process, and its snapshots must never be treated as the latest disk state.
+use std task;
 use std text;
 
-struct FileReview(list<int> matches, int selected, text page);
+struct FileReview(list<int> matches, int selected, text page, text filter);
 
 const REVIEW_ROWS=40;
 
@@ -55,8 +56,10 @@ fn observed_panel(int count) {
     button("observed-actions","observed-attach","Attach diff","outline","mail-attachment","Add this diff to the next message");
     label("observed-actions","observed-gap","","",true);
     button("observed-actions","observed-close","Close","quiet","","Close the review   Esc");
-    button("observed-actions","observed-restore","Restore to editor","outline","","Load the earlier contents into an unsaved tab");
+    button("observed-actions","observed-restore","Restore…","outline","edit-undo","Choose changes to restore to unsaved tabs   Alt+R");
     button("observed-actions","observed-open","Open file","primary");
+    sheet_keys("observed-sheet",[("<Alt>r","observed-restore"),("<Control>1","observed-diff"),
+        ("<Control>2","observed-before"),("<Control>3","observed-after")]);
 }
 
 fn observed_rows(FileReview review, list<DiskChange> changes) {
@@ -132,19 +135,34 @@ fn draw_observed(FileReview review, list<DiskChange> changes, bool reload) {
     enable("observed-attach",diff!="");
     enable("observed-copy",diff!="");
     observed_hint(if file.operation=="Modified" {
-        "Restore loads the earlier version into the editor. Review it before saving."
+        "Restore lets you choose changes across the listed modified files. It edits tabs only."
     } else { "Only modified files can be restored to a tab." });
 }
 
-fn inspect_disk(mut Studio s) -> Studio {
+fn inspect_disk(Studio s) -> Studio {
     let count=list_len(s.chat.disk);
     if count==0 || reviewing(s) { return s; }
-    observed_panel(count);
-    let state=FileReview([for i in 0..count { i }],0,"diff");
+    resume_file_review(s,FileReview([for i in 0..count { i }],0,"diff",""))
+}
+
+fn resume_file_review(mut Studio s, FileReview state) -> Studio {
+    observed_panel(list_len(s.chat.disk));
+    if state.filter!="" { set_value("observed-filter",state.filter); }
     draw_observed(state,s.chat.disk,true);
     s.files=some(box(state));
-    focus("observed-filter");
+    focus(if state.filter=="" { "observed-filter" } else { "observed-restore" });
     present_sheet("observed-sheet");
+    s
+}
+
+fn start_restore(mut Studio s, FileReview state, DiskChange change) -> Studio {
+    if change.operation!="Modified" || s.chat.job!=0 { return s; }
+    let changes=[for index in state.matches if s.chat.disk[index].operation=="Modified" { s.chat.disk[index] }];
+    let work: task.Group<result<RewriteBatch>>=task.group();
+    task.submit(work,(s.editor.project.root,changes),|input| prepare_restore(input.0,input.1));
+    s=close_file_review(s);
+    replace_sheet(s,"",true);
+    s.replacing=some(box(ReplaceReview("",some(work),RewriteBatch([],0,0),[],0,0,"diff",some(box(state)))));
     s
 }
 
@@ -152,8 +170,7 @@ fn use_observed(mut Studio s, text action, DiskChange change) -> result<Studio> 
     if action=="observed-open" {
         if change.operation=="Removed" { return err("The file was removed."); }
         s.editor=open_document(s.editor,change.name)?;
-    } else if action=="observed-restore" { s=restore_version(s,change)?; }
-    else if action=="observed-attach" {
+    } else if action=="observed-attach" {
         let body=change_preview(change);
         if body=="" { return err("This file is empty."); }
         s.chat=add_reference(s.chat,Reference("diff",change.operation+"   ·   "+change.name,body))?;
@@ -175,7 +192,10 @@ fn file_review_action(mut Studio s, text action) -> Studio {
     let pos=review.selected;
     let filter=action=="filter:observed-filter";
     if filter {
-        let query=text.ascii_lower(text.trim(value("observed-filter")));
+        let term=value("observed-filter");
+        if term==previous.filter { return s; }
+        review.filter=term;
+        let query=text.ascii_lower(text.trim(term));
         let mut found=list<int>();
         for i,file in s.chat.disk {
             if text_contains(text.ascii_lower(file.name+" "+file.operation),query) { push(found,i); }
@@ -194,7 +214,9 @@ fn file_review_action(mut Studio s, text action) -> Studio {
         if action=="observed-copy" {
             copy_text(change.name+"\n"+change_preview(change));
             observed_hint("Diff copied");
-        } else if list_contains(["observed-attach","observed-restore","observed-open"],action) {
+        } else if action=="observed-restore" {
+            return start_restore(s,review,change);
+        } else if list_contains(["observed-attach","observed-open"],action) {
             match use_observed(s,action,change) {
                 ok(updated) { return updated; }
                 err(why) { observed_hint(why,true); }

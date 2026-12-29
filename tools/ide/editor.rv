@@ -132,7 +132,10 @@ fn glyph_for(text name) -> text {
     match language(name) {
         "rustv" { "text-x-generic" }
         "form" { "applications-graphics" }
-        "html" | "css" | "js" { "web-browser" }
+        "html" { "web-browser" }
+        "css" { "color-select" }
+        "js" { "utilities-terminal" }
+        "xml" { "image-x-generic" }
         "toml" | "json" { "preferences-system" }
         _ { "text-x-generic" }
     }

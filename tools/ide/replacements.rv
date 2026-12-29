@@ -4,7 +4,9 @@
 use std text;
 
 struct RewriteInput(SearchInput search, SearchResult result, text replacement, list<Document> tabs);
-struct RewriteFile(Document file, text before, list<SearchHit> hits, int first);
+// A literal search has one shared replacement. A restore has one
+// earlier text for each range, in the same order as its hits.
+struct RewriteFile(Document file, text before, list<SearchHit> hits, int first, list<text> prior);
 struct RewriteBatch(list<RewriteFile> files, int count, int unchanged);
 
 fn rewrite_source(RewriteInput input, text name) -> result<(Document,text)> {
@@ -38,7 +40,7 @@ fn prepare_replacements(RewriteInput input) -> result<RewriteBatch> {
         if found!=hits[first..at] { return err(name+" changed. Search again before replacing."); }
         let active=[for hit in found if hit.matched!=next { hit }];
         if list_len(active)>0 {
-            push(files,RewriteFile(file,source,active,count));
+            push(files,RewriteFile(file,source,active,count,[]));
             count+=list_len(active);
         }
     }
@@ -66,12 +68,17 @@ fn rewrite_patch(RewriteFile record, text replacement, list<int> picks, int focu
     let mut removed=0;
     let mut added=0;
     let length=text.char_count(replacement);
+    let selected=set_from(picks);
+    let restore=list_len(record.prior)>0;
+    if restore && list_len(record.prior)!=list_len(record.hits) { return err("Incomplete restore preview."); }
     for n,hit in record.hits {
         let index=record.first+n;
-        let chosen=list_contains(picks,index);
+        let chosen=set_contains(selected,index);
+        let next=if restore { record.prior[n] } else { replacement };
+        let width=if restore { text.char_count(next) } else { length };
         if index==focus {
             start=hit.offset-removed+added;
-            end=start+if chosen { length } else { hit.length };
+            end=start+if chosen { width } else { hit.length };
         }
         if !chosen { continue; }
         let right=hit.byte+text.byte_len(hit.matched);
@@ -79,25 +86,33 @@ fn rewrite_patch(RewriteFile record, text replacement, list<int> picks, int focu
             return err("Search results changed. Request a fresh preview.");
         }
         text_append(updated,source[previous..hit.byte]);
-        text_append(updated,replacement);
+        text_append(updated,next);
         previous=right;
-        push(spans,(hit.offset,hit.offset+hit.length,replacement));
+        push(spans,(hit.offset,hit.offset+hit.length,next));
         removed+=hit.length;
-        added+=length;
+        added+=width;
         if text.byte_len(updated)>SOURCE_LIMIT { return err(record.file.name+" would exceed 2 MiB."); }
     }
     text_append(updated,source[previous..text.byte_len(source)]);
-    let saved=if record.file.newline=="\r\n" { text_replace(updated,"\n","\r\n") } else { updated };
+    let saved=written_text(record.file,updated);
     if text.byte_len(saved)>SOURCE_LIMIT { return err(record.file.name+" would exceed 2 MiB."); }
     ok(SourcePatch(updated,spans,start,end))
 }
 
+// Restrict the lookup passed to each file. The restore picker can cover
+// 256 files with many separate changes in each.
+fn rewrite_selection(RewriteFile file, set<int> choices) -> list<int> {
+    [for i in file.first..file.first+list_len(file.hits) if set_contains(choices,i) { i }]
+}
+
 fn replacement_plan(RewriteBatch batch, text next, list<int> picks, int focus) -> result<list<PlannedTab>> {
     let mut tabs=list<PlannedTab>();
+    let selected=set_from(picks);
     for item in batch.files {
-        if picked_matches(item,picks)==0 { continue; }
-        let active=if focus>=item.first && focus<item.first+list_len(item.hits) { focus } else { item.first };
-        let patch=rewrite_patch(item,next,picks,active)?;
+        let choices=rewrite_selection(item,selected);
+        if list_len(choices)==0 { continue; }
+        let active=if list_contains(choices,focus) { focus } else { choices[0] };
+        let patch=rewrite_patch(item,next,choices,active)?;
         push(tabs,PlannedTab(item.file,item.before,patch));
     }
     if list_len(tabs)==0 { return err("Choose at least one change."); }
@@ -110,6 +125,7 @@ fn replacement_plan(RewriteBatch batch, text next, list<int> picks, int focus) -
 struct ReplacementDiff(text body, int start, int end, bool clipped);
 
 fn replacement_diff(RewriteFile item, text replacement, list<int> picks, int index) -> ReplacementDiff {
+    if list_len(item.prior)>0 { return restore_diff(item,picks,index); }
     let mut body="";
     let mut start=0;
     let mut end=0;

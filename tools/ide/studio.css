@@ -58,7 +58,10 @@ button.item image { color: #95adcf; }
 button.item image.folder { color: #a4bde1; }
 button.item image.rustv, button.tab image.rustv { color: @orange; }
 button.item image.form, button.tab image.form { color: @mint; }
-button.item image.css, button.item image.html, button.item image.js { color: #bdabf8; }
+button.item image.css, button.tab image.css { color: #94c8ff; }
+button.item image.html, button.tab image.html { color: #cfb2ff; }
+button.item image.js, button.tab image.js { color: #f1d184; }
+button.item image.xml, button.tab image.xml { color: #90dfce; }
 button.folder { font-weight: 600; }
 button.card { background: @raised; border: 1px solid @rule; padding: 10px 16px; }
 button.card:hover { background: #30394a; border-color: #495572; }
@@ -245,6 +248,9 @@ button.agent-mode.writes { color: #ffceae; background: #533827; }
 .pattern { background: @field; font: 13px monospace; padding: 3px 7px; border-radius: 4px; }
 .rewrite-file { padding: 7px 4px 2px 4px; }
 .rewrite-row { padding: 0 4px 0 17px; }
+button.restore-part .row-index { min-width: 21px; }
+button.restore-part .restore-sign { font-weight: 600; min-width: 19px; font-size: 15px; }
+button.match.ignored .restore-sign { color: @dim; }
 button.box-check { padding: 0; min-width: 16px; min-height: 16px; border: 1px solid #4b596f; background: @field; border-radius: 4px; }
 button.box-check:hover, button.box-check:focus { border-color: @bright; }
 button.box-check.included { color: #092820; background: @mint; border-color: transparent; }

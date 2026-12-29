@@ -84,7 +84,7 @@ Click the file filter beside **Word** to narrow the list. For example, `*.rv, we
 
 Press **Enter** in the replacement field or click **Review changes**. Only the listed matches can change. Toggle a file or a single match. **Alt+Up** and **Alt+Down** move between matches and **Ctrl+Space** includes or excludes one. **Ctrl+Page Up** and **Ctrl+Page Down** move in groups of 20. Selecting a file includes all its listed matches across pages. **Ctrl+1**, **Ctrl+2** and **Ctrl+3** show the diff, original and result. **Attach diff** puts that file’s proposed changes in your assistant draft without editing anything.
 
-**Ctrl+Enter** applies the checked changes to tabs. Newer edits in any selected file block the whole batch. Undo per tab with **Ctrl+Z**. For the latest multi-file replacement or rename, use **Undo** and **Redo** in the status bar or command palette. Studio skips tabs you already restored and stops if it encounters newer work. Even after a save, undo only changes editor buffers. Switching projects clears the group.
+**Ctrl+Enter** applies the checked changes to tabs. Newer edits in any selected file block the whole batch. Undo per tab with **Ctrl+Z**. For the latest multi-file replacement, rename or restore, use **Undo** and **Redo** in the status bar or command palette. Studio skips tabs you already restored and stops if it encounters newer work. Even after a save, undo only changes editor buffers. Switching projects clears the group.
 
 ### Work alongside other editors and agents
 
@@ -94,7 +94,7 @@ Open **Diff** or **Result** before applying a merge. If another save arrives, **
 
 ### Compare text side by side
 
-Choose **Side by side** or press **Ctrl+backslash** while reviewing a file change, a merge, project replacements, an assistant edit, a code block ready to insert or a change under **Since last send**. Check the headings to see which two versions you’re comparing. For a proposed edit, the result includes only checked changes. The review stays open behind the comparison.
+Choose **Side by side** or press **Ctrl+backslash** while reviewing a file change, a merge, project replacements, a restore, an assistant edit, a code block ready to insert or a change under **Since last send**. Check the headings to see which two versions you’re comparing. For a proposed edit, the result includes only checked changes. **This change** isolates one section, even if you excluded it. The review stays open behind the comparison.
 
 ![Two versions of a RustV file with aligned lines and highlighted changes within each line](assets/rustv-studio-diff.png)
 
@@ -250,7 +250,22 @@ To limit approval to the reviewed versions, select **Ask again when files change
 
 Click the approval status beside **Reset** to inspect what the next request would include. You can check the scope even before typing a new message. A placeholder marks the empty draft. Close the preview to keep writing.
 
-An Agent request authorizes direct changes. Stopping it does not reverse completed writes. Studio compares up to 256 existing source files within 8 MiB and looks for new files. Other processes can also change those files. **Review disk changes** filters by file or change type and offers **Diff**, **Before** and **After**. Press **Alt+Left** or **Alt+Right** to move between files. **Attach diff** adds the changes to your next message. **Restore to editor** brings a modified file’s earlier contents into a clean tab if the disk and editor still match the observed result. Review and save separately. Use version control for the complete project history.
+### Review and restore Agent changes
+
+An Agent request authorizes direct changes. Stopping it leaves completed writes on disk. Studio compares up to 256 existing source files within 8 MiB and looks for new files. Other programs may have changed those files during the request. Use version control for a complete history.
+
+Choose **Review disk changes**. Filter by file or change type and choose **Diff**, **Before** or **After**. **Alt+Left** and **Alt+Right** move between files. **Attach diff** adds the recorded changes for one file to your next message.
+
+To keep part of a change and undo the rest, select a modified file and click **Restore…** or press **Alt+R**.
+
+![A partial restore with selected changes in RustV and CSS](assets/rustv-studio-restore.png)
+
+1. Studio checks the current file’s changes. Other modified files matching your filter start unchecked. Check a file or one section. Use **Alt+Up** and **Alt+Down** to move between sections, **Ctrl+Space** to toggle one and **Ctrl+Page Up** or **Ctrl+Page Down** to change pages.
+2. **Diff** shows how the checked sections will change the file. **Recorded** shows the file at the end of the request. **Result** shows the proposed tab. **This change** previews one section, including an excluded one. Use **Ctrl+1** through **Ctrl+4** or open **Side by side** to compare.
+3. Choose **Attach selected** to add the proposed restore diffs to your draft without editing anything. To restore instead, press **Ctrl+Enter**. Studio checks all selected files and refuses the batch if any file changed again or has unsaved edits.
+4. Inspect the unsaved tabs. Use **Ctrl+Z** in one tab or the group **Undo** button for several files. Save with **Ctrl+S** or **Ctrl+Shift+S**.
+
+Added and removed files remain available for inspection. Restore only edits existing files. A modified file has up to 128 sections. Very long files can appear as one section.
 
 ### Set up providers
 
@@ -289,6 +304,7 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Attach selection, add context, prepare edit | Ctrl+L, Ctrl+Shift+A, Ctrl+I |
 | Inspect last sent request, toggle timeline | Ctrl+Alt+P, Ctrl+Shift+Y |
 | Review code from chat | Ctrl+Alt+C |
+| Restore modified files in a disk review, inspect one section | Alt+R, Ctrl+4 |
 | Save note or send assistant request | Ctrl+Enter |
 | Review or cancel an Ask follow-up | Ctrl+Alt+Enter |
 | Show shortcuts | F1 |
