@@ -359,6 +359,8 @@ fn conversation_view() {
     label("progress","agent-elapsed","","caption");
     button("progress","chat-links","","icon quiet","go-jump","Referenced files   Ctrl+Shift+L\nCtrl+click an underlined path to open it");
     show("chat-links",false);
+    button("progress","sent-context","","icon quiet","mail-send","Inspect the last sent request   Ctrl+Alt+P");
+    show("sent-context",false);
     button("progress","copy-code","","icon quiet","text-x-generic","Copy a code block from the last reply");
     button("progress","copy-answer","","icon quiet","edit-copy","Copy the last response");
     button("progress","retry-agent","","icon quiet","view-refresh","Restore the last request for editing");
@@ -370,7 +372,7 @@ fn conversation_view() {
 fn compose_view() {
     column("assistant","compose",5,"compose");
     row("compose","references-bar",3);
-    button("references-bar","add-context","Context","compact outline","list-add","Attach files, notes, symbols and problems   @");
+    button("references-bar","add-context","Context","compact outline","list-add","Add or remove references   Ctrl+Shift+A\nType @ for quick attachments");
     action_row("references-bar","quick-source","compact quiet","Attach selection or active file   Ctrl+L",true,4);
     glyph("quick-source#line","quick-icon","text-x-generic","muted");
     label("quick-source#line","quick-name","Current file","",true);
@@ -398,6 +400,13 @@ fn compose_view() {
     action_row("agent-bar","preview-agent","compact quiet","Preview outgoing context without sending",true,5);
     glyph("preview-agent#line","preview-symbol","document-print-preview","muted");
     label("preview-agent#line","ref-count","Preview context","caption",true);
+    action_row("agent-bar","live-request","compact quiet","Inspect the running request   Ctrl+Alt+P",true,4);
+    glyph("live-request#line","sent-symbol","mail-send","accent");
+    label("live-request#line","sent-label","Sent request","caption",true);
+    label("agent-bar","next-message","Next draft","caption");
+    tip("next-message","Changes here affect your next message only");
+    show("live-request",false);
+    show("next-message",false);
     button("agent-bar","send-agent","Ask","primary compact","mail-send","Send   Ctrl+Enter");
     enable("send-agent",false);
     show("cancel-agent",false);

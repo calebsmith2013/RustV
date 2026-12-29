@@ -113,7 +113,6 @@ fn queue_search(mut Searches state, int delay) -> Searches {
 fn open_search_hit(mut Studio s, int index, bool cite) -> result<Studio> {
     if index>=list_len(s.search.result.hits) { return ok(s); }
     let hit = s.search.result.hits[index];
-    if cite && s.chat.job!=0 { return err("Finish or stop the active request before attaching a line."); }
     let w = s.editor;
     let contents = if is_some(document_index(w,hit.file)) { value("doc:"+hit.file) }
         else { editor_text(read_document(w.project.root,hit.file)?) };

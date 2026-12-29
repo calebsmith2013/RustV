@@ -388,3 +388,14 @@ button.quiet.new-output { color: @mint; background: #224239; }
 button.shared-item { padding: 5px 7px; border: 1px solid transparent; }
 button.shared-item:hover, .review-card button.note-jump:hover { border-color: #425978; background: #26384f; }
 .review-card button.note-jump { padding: 1px 2px; min-height: 21px; border: 1px solid transparent; }
+
+.mention-head { padding: 4px 6px; }
+button.suggestion.mention { min-height: 27px; padding: 1px 7px; }
+.compose.next-message { border-top-color: #485975; }
+
+.context-preview { background: #161c26; padding: 10px; border: 1px solid @rule; border-radius: 6px; }
+button.context-row { background: transparent; padding: 5px 8px; border: 1px solid transparent; border-radius: 5px; }
+button.context-row:hover { background: #252f40; }
+button.context-row.chosen { background: #2a3b56; border-color: #486384; }
+button.context-row.included { border-left: 2px solid @mint; }
+button.context-row.chosen .caption { color: #b8c9e0; }

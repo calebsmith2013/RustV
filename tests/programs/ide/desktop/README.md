@@ -4,7 +4,9 @@
 event loop against temporary projects and uses its own executable as the
 local assistant. It exercises streaming, chat switching, approval
 verification, guarded edits, restoration, stale merge choices and project
-rename. It also runs the console, WebKit at a phone width, the designer
+rename. It checks inline attachments, changing the next draft during a
+reply, the last sent request, filtering across groups, oversized sources,
+cross-run screenshot previews and resetting attachment choices. It also runs the console, WebKit at a phone width, the designer
 and a Lantern game. Review checks read the original PNG and exercise
 zoom, search, linked follow-ups, pixel comparison, F8 drafts after stop,
 verification and attachments across runs.

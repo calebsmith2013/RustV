@@ -243,6 +243,8 @@ fn approval_checks(mut Studio s, text source) -> result<Studio> {
 }
 
 fn thread_checks(mut Studio s) -> result<Studio> {
+    if !visible("sent-context") || visible("live-request") { return err("Missing receipt control after the reply."); }
+    let sent=unbox(option_ok_or(s.chat.sent,"No receipt to resume.")?).details;
     let warning="Retrying after a short delay";
     s.chat.flow=report(s.chat.flow,Signal("warning",warning),time.monotonic_ms(),true);
     s=dispatch(s,"provider-warnings","")?;
@@ -261,7 +263,7 @@ fn thread_checks(mut Studio s) -> result<Studio> {
     let draft="Keep this request here";
     set_value("request",draft);
     s=dispatch(s,"new-chat","")?;
-    if s.reading.area!="" || value("log-query:assistant")!="" || text.trim(value("answer"))!="" ||
+    if visible("sent-context") || is_some(s.chat.sent) || s.reading.area!="" || value("log-query:assistant")!="" || text.trim(value("answer"))!="" ||
         value("request")!="" || list_len(s.chats.saved)!=stored+1 ||
         list_len(s.chats.saved[stored].chat.grant)!=0 || list_len(s.chat.grant)!=0 {
         return err("New chat retained messages or saved an approval.");
@@ -279,6 +281,11 @@ fn thread_checks(mut Studio s) -> result<Studio> {
         value("approval")!="Preview first" || list_len(s.chat.grant)!=0 || list_len(s.chat.history)!=turns || turns==0 {
         return err("A resumed chat lost its state or reused an approval.");
     }
+    s=await_review(dispatch(s,"sent-context","")?)?;
+    if value("request-body")!=sent || visible("approve-request") || value("request")!=draft {
+        return err("Inspecting a receipt after resuming lost the original request or changed the draft.");
+    }
+    s=dispatch(s,"cancel-request","")?;
     s=dispatch(s,"threads-open","")?;
     s=dispatch(s,f"threads-forget:{key+1}","")?;
     s=dispatch(s,"threads-cancel","")?;
@@ -427,7 +434,13 @@ fn assistant_checks(mut Studio s) -> result<Studio> {
     set_value("request","delay the fixture");
     s = dispatch(s,"send-agent","")?;
     s = pump(s,80)?;
+    s=next_message_checks(s,source)?;
     s = dispatch(s,"cancel-agent","")?;
+    if value("request")!="Next question" || list_len(s.chat.refs)!=1 || !visible("sent-context") {
+        return err("Stop discarded the next draft or hid the receipt.");
+    }
+    s=dispatch(s,"remove-context:0","")?;
+    set_value("request","");
     s = dispatch(s,"revoke","")?;
     if list_len(s.chat.grant)!=0 || value("approval")!="Preview first" { return err("Could not revoke approval."); }
     if s.chat.job!=0 || !text_contains(value("answer"),"Stopped after") { return err("Failed to stop agent."); }
@@ -629,6 +642,20 @@ fn studio_main() -> result<unit> {
     if list_len(selected)!=2 || value("include-notes")=="1" || s.chat.job!=0 {
         return err("Incorrect cross-run selection.");
     }
+    s=dispatch(s,"add-context","")?;
+    s=dispatch(s,"picker-group:Selected","")?;
+    set_value("picker-search","Run #1");
+    s=dispatch(s,"filter:picker-search","")?;
+    let deadline=time.monotonic_ms()+15000;
+    while value("picker-pages")!="picker-note" {
+        s=pump(s,50)?;
+        if time.monotonic_ms()>deadline { return err("Could not preview a pinned note across runs."); }
+    }
+    let original=load_review(store_path(s.editor.project)?,1)?.notes[0];
+    if book_id(s.book)!=2 || value("picker-caption")!=original.body || !text_contains(value("picker-meta"),"Verified") {
+        return err("The reference preview silently switched runs.");
+    }
+    s=dispatch(s,"picker-close","")?;
     s=dispatch(s,"archive-search","")?;
     s=wait_archive(s)?;
     s=dispatch(s,"archive-filter","")?;
@@ -712,6 +739,7 @@ fn workspace_checks(mut Studio s, path tmp) -> result<Studio> {
     fs.replace_text(file,source)?;
     s=load_studio(s,p)?;
     if list_len(s.chats.saved)!=0 || value("answer")!="" { return err("Chats crossed a project boundary."); }
+    s=mention_checks(s)?;
     s=dispatch(s,"edit-args","")?;
     set_value("args-input","\"no end");
     s=dispatch(s,"run","")?;
@@ -1097,4 +1125,146 @@ fn retest_web(mut Studio s) -> result<Studio> {
     s=dispatch(s,"proof:1","")?;
     if unbox(option_ok_or(s.retest,"Missing reverse link.")?).after.png!=frame.png { return err("Incorrect verification image."); }
     dispatch(s,"retest-close","")
+}
+
+fn next_message_checks(mut Studio s, text source) -> result<Studio> {
+    let job=s.chat.job;
+    if job==0 || !visible("live-request") { return err("No running request to inspect."); }
+    set_value("request","Next question");
+    let id="doc:main.rv";
+    replace_range(id,0,0,"// newer buffer\n");
+    select_range(id,0,15);
+    s=dispatch(s,"quick-source","")?;
+    if list_len(s.chat.refs)!=1 || s.chat.refs[0].kind!="selection" || list_len(s.chat.grant)!=0 {
+        return err("A new reference did not revoke the earlier approval.");
+    }
+    s=dispatch(s,"submit","")?;
+    s=await_review(dispatch(s,"live-request","")?)?;
+    let received=value("request-body");
+    if !text_contains(received,"delay the fixture") || !text_contains(received,quoted_block("main.rv\n"+source))
+        || text_contains(received,"Next question") || text_contains(received,"newer buffer")
+        || visible("approve-request") || s.chat.job!=job {
+        return err("The sent context reflected the next draft or the newer source.");
+    }
+    s=dispatch(s,"approve-request","")?;
+    if is_none(s.pending) || s.chat.job!=job { return err("A read-only receipt resent the message."); }
+    s=dispatch(s,"cancel-request","")?;
+    s=picker_checks(s)?;
+    s=dispatch(s,"drop-item","photo:1")?;
+    if list_len(s.chat.refs)!=2 || s.chat.job!=job { return err("Could not stage another screenshot."); }
+    s=dispatch(s,"remove-context:1","")?;
+    set_value("include-notes","1");
+    set_value(id,source);
+    print("ok  next-message references and exact read-only sent context during a request");
+    ok(s)
+}
+
+fn mention_checks(mut Studio s) -> result<Studio> {
+    s=dispatch(s,"focus-chat","")?;
+    s=pump(s,120)?;
+    let intro="Read 🌻 ";
+    let start=text.char_count(intro);
+    set_value("request",intro+"@main.rv and explain.");
+    select_range("request",start+8,start+8);
+    s=dispatch(s,"mention-start",int_text(start))?;
+    let menu=unbox(option_ok_or(s.mention,"Missing inline reference list.")?);
+    if menu.query!="main.rv" || menu.choices.items[menu.matches[0]].name!="main.rv" { return err("Wrong top match."); }
+    s=dispatch(s,"mention-mark","")?;
+    replace_range("request",start+1,start+8,"toml");
+    s=pump(s,150)?;
+    let marked=unbox(option_ok_or(s.mention,"Filtering dismissed the menu.")?);
+    if list_len(marked.checked)!=1 || marked.choices.items[marked.matches[0]].name!="RustV.toml" {
+        return err("Filtering lost the selected reference.");
+    }
+    s=dispatch(s,"mention-mark","")?;
+    s=dispatch(s,"mention-apply","")?;
+    if list_len(s.chat.refs)!=2 || s.chat.refs[0].name!="main.rv" || s.chat.refs[1].name!="RustV.toml" ||
+        value("request")!=intro+" and explain." || is_some(s.mention) || s.chat.job!=0 {
+        return err("An inline selection overwrote the surrounding text, lost a file or sent the message.");
+    }
+    s=dispatch(s,"remove-context:1","")?;
+    s=dispatch(s,"remove-context:0","")?;
+    let large=text_join([for _ in 0..4096 { "A paragraph that exceeds the reference limit.\n" }],"");
+    fs.replace_text(fs.join(s.editor.project.root,"large.md"),large)?;
+    s.editor=refresh_project(s.editor)?;
+    s=dispatch(s,"add-context","")?;
+    s=dispatch(s,"picker-toggle","")?;
+    set_value("picker-search","large.md");
+    s=pump(s,280)?;
+    s=dispatch(s,"picker-toggle","")?;
+    s=dispatch(s,"picker-apply","")?;
+    if is_none(s.picker) || !text_contains(value("picker-hint"),"128 KiB") || list_len(s.chat.refs)!=0 {
+        return err("An oversized live file was attached or part of a failed selection leaked.");
+    }
+    s=dispatch(s,"picker-close","")?;
+    set_value("request","@literal");
+    select_range("request",8,8);
+    s=dispatch(s,"mention-start","0")?;
+    s=dispatch(s,"mention-close","")?;
+    if value("request")!="@literal" || is_some(s.mention) { return err("Esc lost a literal @."); }
+    set_value("request","");
+    s=dispatch(s,"review-tab","")?;
+    print("ok  inline reference search, multi-selection, Unicode offsets and surrounding text");
+    pump(s,80)
+}
+
+fn picker_checks(mut Studio s) -> result<Studio> {
+    let job=s.chat.job;
+    s=dispatch(s,"add-context","")?;
+    s=pump(s,200)?;
+    s=dispatch(s,"picker-group:Notes","")?;
+    let until=time.monotonic_ms()+15000;
+    while value("picker-pages")!="picker-note" {
+        s=pump(s,40)?;
+        if time.monotonic_ms()>until { return err("No verified context preview. "+value("picker-meta")); }
+    }
+    if value("picker-caption")!="Console review" { return err("Wrong previewed note."); }
+    s=dispatch(s,"picker-toggle","")?;
+    if value("picker-pages")!="picker-note" || unbox(option_ok_or(s.picker,"Missing picker.")?).due!=0 {
+        return err("Checking a note removed or restarted its verified preview.");
+    }
+    s=dispatch(s,"picker-group:Files","")?;
+    set_value("picker-search","main.rv");
+    s=pump(s,230)?;
+    if !text_contains(value("picker-body"),"newer buffer") || !text_contains(value("picker-meta"),"Live file") {
+        return err("The picker lost the unsaved version.");
+    }
+    s=dispatch(s,"picker-group:Selected","")?;
+    let state=unbox(option_ok_or(s.picker,"The picker closed.")?);
+    if list_len(state.matches)!=2 || list_len(state.original)!=1 || state.choices.items[state.picks[1]].kind!="note" ||
+        value("request")!="Next question" || s.chat.job!=job { return err("The selected reference changed while filtering."); }
+    s=dispatch(s,"picker-close","")?;
+    if list_len(s.chat.refs)!=1 { return err("Cancelled picks leaked into the draft."); }
+    s.chat.disk=[DiskChange("main.rv","Modified","a\n","first\n")];
+    s=dispatch(s,"add-context","")?;
+    s.chat.disk=[DiskChange("main.rv","Modified","a\n","later\n")];
+    set_value("picker-search","Diff");
+    s=pump(s,300)?;
+    if !text_contains(value("picker-body"),"+ first") || text_contains(value("picker-body"),"+ later") {
+        return err("Picker silently replaced a captured diff.");
+    }
+    s=dispatch(s,"picker-apply","")?;
+    if list_len(s.chat.refs)!=2 || !text_contains(s.chat.refs[1].body,"+ first") || s.chat.job!=job {
+        return err("Picker submitted a stale or unrelated change.");
+    }
+    s.chat.disk=[];
+    s.chat.grant=["existing approval"];
+    s=dispatch(s,"add-context","")?;
+    s=dispatch(s,"picker-clear","")?;
+    s=dispatch(s,"picker-reset","")?;
+    s=dispatch(s,"picker-apply","")?;
+    if list_len(s.chat.refs)!=2 || s.chat.grant!=["existing approval"] || s.chat.job!=job {
+        return err("Reset changed the draft or revoked an unchanged approval.");
+    }
+    s=dispatch(s,"add-context","")?;
+    s=dispatch(s,"picker-group:Changes","")?;
+    set_value("picker-search","Modified");
+    s=dispatch(s,"filter:picker-search","")?;
+    s=dispatch(s,"picker-toggle","")?;
+    s=dispatch(s,"picker-apply","")?;
+    if list_len(s.chat.refs)!=1 || s.chat.refs[0].kind!="selection" || list_len(s.chat.grant)>0 {
+        return err("Unchecking a snapshot failed to remove it or kept an obsolete approval.");
+    }
+    print("ok  context chooser, verified screenshot, live file, checked groups and frozen diff");
+    ok(s)
 }

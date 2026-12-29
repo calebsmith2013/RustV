@@ -124,7 +124,6 @@ fn feature_reply(Workspace w, Inquiry request, json.Value data, option<DesignSou
 
 fn request_symbols(mut Studio s, bool attach) -> result<Studio> {
     if !s.server.ready { return err("The language server is not ready."); }
-    if attach && s.chat.job!=0 { return err("Finish the current request first."); }
     let w=s.editor;
     let mut server=sync_overlays(s.server,w,time.monotonic_ms(),true)?;
     server.version+=1;
@@ -148,7 +147,7 @@ fn choose_symbol(mut Studio s, Inquiry request, json.Value data) -> result<Studi
     let w=s.editor;
     let attach=request.command=="attach-project";
     if w.file!=request.file || w.file!="" && request.snapshot!=[value("doc:"+w.file)] ||
-        attach && (s.chat.job!=0 || w.side!="assistant") { return ok(s); }
+        attach && w.side!="assistant" { return ok(s); }
     let items=project_symbols(w.project,s.server.design,data)?;
     if list_len(items)==0 { return err("No RustV symbols found in the project."); }
     let rows=[for item in items { (item.title,item.detail) }];
@@ -160,13 +159,11 @@ fn choose_symbol(mut Studio s, Inquiry request, json.Value data) -> result<Studi
         s.server=due_soon(s.server,time.monotonic_ms());
         return ok(s);
     }
-    for i in pick_many("Attach symbol lines",rows) {
-        let item=items[i];
+    let mut references=list<Reference>();
+    for i,item in items {
         let line=item.target.span.start.line+1;
         let label=item.target.file+f" L{line}   "+item.title;
-        s.chat=add_reference(s.chat,Reference("symbol",label,symbol_source(w,item)?))?;
+        push(references,Reference("line",label,int_text(i)));
     }
-    render_references(s);
-    focus("request");
-    ok(s)
+    open_context(s,ContextItems(references,rows,[],items,false),"Attach symbol lines")
 }

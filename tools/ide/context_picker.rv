@@ -1,0 +1,424 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Reference selection is a transient view in the Studio event loop.
+// Keep draining the current response, diagnostics and preview behind it.
+use std task;
+use std text;
+use std time;
+
+struct ContextPicker(ContextItems choices, list<text> groups, list<int> matches, list<int> original, list<int> picks,
+    text category, text query, int index, int rows, int due, option<(task.Group<result<VerifiedImage>>,ReviewNote)> image);
+
+fn context_category(Reference item) -> text {
+    if item.kind=="file" || item.kind=="selection" { return "Files"; }
+    if item.kind=="symbols" || item.kind=="project-symbols" || item.kind=="line" || item.kind=="symbol" || item.kind=="declaration" { return "Symbols"; }
+    if item.kind=="note" { return "Notes"; }
+    if item.kind=="disk" || item.kind=="unsaved" || item.kind=="diff" { return "Changes"; }
+    "Output"
+}
+
+fn context_controls(ContextPicker p, text title, bool busy) {
+    sheet("picker-sheet",title,970,690,"picker-close");
+    column("picker-sheet","picker-panel",0,"studio");
+    column("picker-panel","picker-top",9,"request-header");
+    row("picker-top","picker-head",6);
+    glyph("picker-head","picker-icon","mail-attachment","accent");
+    label("picker-head","picker-heading",title,"title",true);
+    label("picker-head","picker-where",if busy { "For your next message" } else { "Attach without sending" },"caption",true);
+    button("picker-head","picker-reset","Reset","quiet compact","","Restore the original selection");
+    button("picker-head","picker-clear","Clear","quiet compact","","Clear all checks");
+    row("picker-top","picker-input",8);
+    label("picker-input","picker-search-prompt","Find","caption");
+    widget("picker-input","picker-search","search","Search names, paths or descriptions","",true);
+    tip("picker-search","Search names, paths or descriptions   ·   Up / Down to preview");
+    column("picker-panel","picker-content",6,"request-content",true);
+    row("picker-content","picker-tabs",3);
+    for name in ["All","Files","Symbols","Changes","Notes","Output","Selected"] {
+        if name=="All" || name=="Selected" || list_contains(p.groups,name) {
+            button("picker-tabs","picker-group:"+name,name,"section compact");
+        }
+    }
+    row("picker-content","picker-columns",12,"equal",true);
+    column("picker-columns","picker-list",3,"",true);
+    row("picker-list","picker-nav",3);
+    label("picker-nav","picker-count","","caption",true);
+    for (action,face,key) in [("prior","go-previous","Page Up"),("up","go-up","Up"),
+        ("down","go-down","Down"),("next","go-next","Page Down")] {
+        button("picker-nav","picker-"+action,"","icon small-icon quiet keep",face,key);
+    }
+    for i in 0..p.rows {
+        let id=f"picker-row:{i}";
+        action_row("picker-list",id,"keep context-row","",false,8);
+        glyph(id+"#line",id+"-icon","text-x-generic","muted");
+        column(id+"#line",id+"-text",2,"",true);
+        label(id+"-text",id+"-title","","",true);
+        label(id+"-text",id+"-detail","","caption",true);
+        glyph(id+"#line",id+"-check","list-add","muted");
+    }
+    widget("picker-list","picker-empty","paragraph","","muted inset",false);
+    column("picker-columns","picker-preview",6,"context-preview",true);
+    widget("picker-preview","picker-name","label","","panel-title",false);
+    widget("picker-preview","picker-meta","label","","caption",false);
+    widget("picker-preview","picker-pages","stack","","",true);
+    widget("picker-pages","picker-body","output","","terminal",true);
+    column("picker-pages","picker-note",6);
+    widget("picker-note","picker-photo","picture","","canvas",true);
+    widget("picker-note","picker-caption","paragraph","","small",false);
+    widget("picker-preview","picker-kind","label","","caption",false);
+    row("picker-panel","picker-actions",7,"request-actions");
+    label("picker-actions","picker-hint","Up / Down to preview","caption",true);
+    button("picker-actions","picker-toggle","Select","quiet compact keep","","Toggle the current result   Ctrl+Space");
+    button("picker-actions","picker-close","Cancel","outline","","Keep existing references   Esc");
+    button("picker-actions","picker-apply","Attach","primary","mail-attachment","Attach selected references   Enter");
+    sheet_keys("picker-sheet",[("<Control>space","picker-toggle"),("<Control>Return","picker-apply")]);
+}
+
+fn stop_context_image(mut ContextPicker p) -> ContextPicker {
+    if let some(task_info)=p.image { task.cancel_group(task_info.0); }
+    p.image=none();
+    p.due=0;
+    p
+}
+
+fn close_context(mut Studio s) -> Studio {
+    if let some(active)=s.picker {
+        let _=stop_context_image(unbox(active));
+        remove_widget("picker-sheet");
+        s.picker=none();
+        focus("request");
+    }
+    s
+}
+
+fn context_hint(text hint, bool error=false) {
+    set_value("picker-hint",hint);
+    class("picker-hint","error",error);
+    tip("picker-hint",hint);
+}
+
+// The same snapshot slot may have a newer candidate (for example, a
+// selection with the same line range or a fresh diff). Show one check
+// for the value that will actually be kept by add_reference.
+fn context_slot(ContextItems choices, int index) -> (text,text) {
+    let item=choices.items[index];
+    if item.kind=="unsaved" { return ("diff","Unsaved   ·   "+item.name); }
+    if item.kind=="disk" {
+        if let ok(n)=parse_int(item.body) {
+            if n<list_len(choices.changes) { return ("diff",choices.changes[n].operation+"   ·   "+item.name); }
+        }
+    }
+    if item.kind=="line" { return ("symbol",item.name); }
+    (item.kind,item.name)
+}
+
+fn check_candidate(ContextPicker p, int pos) -> list<int> {
+    let slot=context_slot(p.choices,pos);
+    let mut picks=[for i in p.picks if context_slot(p.choices,i)!=slot { i }];
+    push(picks,pos);
+    picks
+}
+
+fn context_submission(ContextPicker p) -> list<int> {
+    if p.original!=p.picks || list_len(p.matches)==0 { return p.picks; }
+    let pos=p.matches[p.index];
+    if list_contains(p.picks,pos) { return p.picks; }
+    check_candidate(p,pos)
+}
+
+fn apply_context(mut Studio s, ContextPicker p, list<int> picks) -> result<Studio> {
+    if list_len(p.original)>0 {
+        if list_len(p.original)!=list_len(s.chat.refs) { return err("This draft changed. Reopen the picker."); }
+        let mut retain=list<Reference>();
+        for i,pos in p.original {
+            let item=p.choices.items[pos];
+            let ref=s.chat.refs[i];
+            if item.name!=ref.name || item.kind!=ref.kind || item.body!=ref.body {
+                return err("This draft changed. Reopen the picker.");
+            }
+            if list_contains(picks,pos) { push(retain,ref); }
+        }
+        if list_len(retain)!=list_len(s.chat.refs) { s.chat.grant=[]; }
+        s.chat.refs=retain;
+    }
+    let additions=[for pos in picks if !list_contains(p.original,pos) { pos }];
+    attach_items(s,p.choices,additions)
+}
+
+fn context_rows(mut ContextPicker p, option<int> previous=none()) -> ContextPicker {
+    let count=list_len(p.matches);
+    let n=list_len(p.picks);
+    if p.index>=count { p.index=if count==0 { 0 } else { count-1 }; }
+    let page=p.index/p.rows*p.rows;
+    for name in ["All","Files","Symbols","Changes","Notes","Output","Selected"] {
+        if name=="All" || name=="Selected" || list_contains(p.groups,name) {
+            class("picker-group:"+name,"active",p.category==name);
+        }
+    }
+    enable("picker-clear",n>0);
+    show("picker-reset",list_len(p.original)>0);
+    enable("picker-reset",p.picks!=p.original);
+    set_value("picker-group:Selected",f"Selected  {n}");
+    set_value("picker-count",if count==0 { "No matches" } else { f"{p.index+1} of {count}" });
+    enable("picker-up",count>1);
+    enable("picker-down",count>1);
+    show("picker-prior",count>p.rows);
+    show("picker-next",count>p.rows);
+    enable("picker-toggle",count>0);
+    let keep=context_submission(p);
+    let total=list_len(keep);
+    let changing=list_len(p.original)>0;
+    enable("picker-apply",total>0 || changing);
+    set_value("picker-apply",if changing {
+        if keep==p.original { "Done" }
+        else if keep!=p.picks { if total==n { "Replace snapshot" } else { "Add highlighted" } }
+        else if total==0 { "Remove all" } else { "Apply changes" }
+    } else if n==0 { "Attach" } else { f"Attach {n}" });
+    tip("picker-apply",if changing { "Update your draft   ·   Enter" } else { "Attach selected references   ·   Enter" });
+    let mut checking=false;
+    let term=text.ascii_lower(text.trim(p.query));
+    for i in 0..p.rows {
+        let at=page+i;
+        let id=f"picker-row:{i}";
+        show(id,at<count);
+        if at>=count { continue; }
+        let pos=p.matches[at];
+        let item=p.choices.items[pos];
+        let (title,detail)=p.choices.rows[pos];
+        let (face,_)=mention_kind(item.kind,item.name);
+        let marked=list_contains(p.picks,pos);
+        icon(id+"-icon",face+"-symbolic");
+        icon(id+"-check",if marked { "object-select-symbolic" } else { "list-add-symbolic" });
+        class(id+"-check","accent",marked);
+        class(id+"-check","muted",!marked);
+        set_value(id+"-title",title);
+        set_value(id+"-detail",detail);
+        class(id,"chosen",at==p.index);
+        class(id,"included",marked);
+        tip(id,title+"\n"+detail);
+        let mark=if term=="" { none::<int>() } else { text.find(text.ascii_lower(title),term) };
+        if let some(offset)=mark { highlight_label(id+"-title",offset,offset+text.byte_len(term)); }
+        else { highlight_label(id+"-title",0,0); }
+        if at==p.index { checking=marked; }
+    }
+    set_value("picker-toggle",if checking { "Unselect" } else { "Select" });
+    context_hint(if changing && total==0 { "Remove all explicit references from this draft" }
+        else if changing && keep!=p.picks && total==n { "Enter replaces the attached snapshot" }
+        else if changing && keep!=p.picks { "Enter adds this item   ·   Ctrl+Space to select" }
+        else if n==0 { "Ctrl+Space selects multiple items" }
+        else { "Checks stay selected across searches" });
+    show("picker-empty",count==0);
+    // Keep the scroll position and the verified image when checking the
+    // current row. Restart work only when the displayed reference changes.
+    if count>0 && previous==some(p.matches[p.index]) { return p; }
+
+    p=stop_context_image(p);
+    set_value("picker-pages","picker-body");
+    class("picker-meta","error",false);
+    class("picker-meta","accent",false);
+    set_value("picker-kind","");
+    code_preview("picker-body","","",false);
+    if count==0 {
+        let hint=if p.category=="Selected" && n==0 { "Choose items to see them together here." }
+            else { "Try a different name or switch to All." };
+        set_value("picker-empty",hint);
+        set_value("picker-name",if n>0 { "Selected" } else if changing { "Pending removal" } else { "Quick reference" });
+        tip("picker-name","");
+        tip("picker-meta","");
+        let mut summary="Choose Files for live contents or attach a snapshot of a selection.\n\nCtrl+Space checks an item. Use the arrow keys to preview another.\n\nSelect a group to narrow the results.";
+        if n>0 || changing {
+            let items=if n>0 { p.picks } else { p.original };
+            summary=text_join([for pos in items { p.choices.rows[pos].0 }],"\n\n");
+        }
+        code_preview("picker-body","",summary,false);
+        set_value("picker-meta",if n>0 { f"{n} selected outside this filter" }
+            else if changing { "Use Reset to restore the original selection." } else { "Add context without sending a message" });
+        return p;
+    }
+    let pos=p.matches[p.index];
+    let title=p.choices.rows[pos].0;
+    set_value("picker-name",title);
+    tip("picker-name",title);
+    set_value("picker-meta","Loading preview…");
+    tip("picker-meta","");
+    p.due=time.monotonic_ms()+90;
+    p
+}
+
+fn filter_context(mut ContextPicker p) -> ContextPicker {
+    p.query=value("picker-search");
+    let term=if p.category=="All" { p.query } else { text.trim(p.query) };
+    let ranked=rank_items(p.choices.rows,term);
+    p.matches=if p.category=="All" { ranked }
+        else if p.category=="Selected" { [for i in ranked if list_contains(p.picks,i) { i }] }
+        else { [for i in ranked if p.groups[i]==p.category { i }] };
+    p.index=0;
+    context_rows(p)
+}
+
+fn open_context(mut Studio s, ContextItems choices, text title, list<int> original=[], bool selected=false) -> result<Studio> {
+    if reviewing(s) { return ok(s); }
+    if list_len(choices.items)==0 { return err("No context available for this project."); }
+    let groups=[for item in choices.items { context_category(item) }];
+    let h=height("window");
+    let rows=if h<535 { 2 } else if h<610 { 3 } else if h<678 { 5 } else if h<740 { 6 } else { 7 };
+    let group=if selected { "Selected" } else { "All" };
+    let state=ContextPicker(choices,groups,[],original,original,group,"",0,rows,0,none());
+    context_controls(state,title,s.chat.job!=0);
+    s.picker=some(box(filter_context(state)));
+    focus("picker-search");
+    present_sheet("picker-sheet");
+    ok(s)
+}
+
+fn preview_reference(Studio s, mut ContextPicker p) -> result<ContextPicker> {
+    let index=p.matches[p.index];
+    let candidate=p.choices.items[index];
+    let item=resolve_candidate(s,p.choices,candidate)?;
+    let kind=item.kind;
+    if kind=="symbols" || kind=="project-symbols" {
+        set_value("picker-meta",if kind=="symbols" { "Choose declarations" } else { "Choose project symbol lines" });
+        code_preview("picker-body","","Select Attach to search RustV symbols. You can check several results before adding them to your message.",false);
+        set_value("picker-kind","No source is added until you choose a result.");
+        return ok(p);
+    }
+    if kind=="note" {
+        let store=store_path(s.editor.project)?;
+        let note=referenced_note(store,item)?;
+        if note.resolved { return err("This note was resolved. Uncheck it or reopen it in Review."); }
+        let job: task.Group<result<VerifiedImage>>=task.group();
+        task.submit(job,(store,note),|work|verified_image(work.0,work.1));
+        p.image=some((job,note));
+        set_value("picker-caption",brief(note.body,220));
+        tip("picker-caption",note.body);
+        code_preview("picker-body","",note.body,false);
+        set_value("picker-meta","Checking screenshot…");
+        set_value("picker-kind",if value("include-images")=="1" { "Text and original screenshot" } else { "Text only   ·   Images off" });
+        return ok(p);
+    }
+
+    let source=if kind=="file" {
+        if is_some(document_index(s.editor,item.name)) { value("doc:"+item.name) }
+        else { editor_text(read_document(s.editor.project.root,item.name)?) }
+    } else { item.body };
+    let syntax=if kind=="file" { language(item.name) } else if kind=="diff" { "diff" }
+        else if kind=="declaration" || kind=="symbol" { "rustv" } else { "" };
+    let size=text.byte_len(source);
+    let too_large=size>131072;
+    let current=kind=="file";
+    let state=if current { "Live file" } else { "Snapshot" };
+    let size_text=if size<1024 { f"{size} bytes" } else { f"{(size+1023)/1024} KiB" };
+    set_value("picker-meta",state+"   ·   "+size_text);
+    class("picker-meta","accent",current && !too_large);
+    class("picker-meta","error",too_large);
+    set_value("picker-kind",if too_large { "Over 128 KiB. Attach a selection instead." }
+        else if current { "Uses the latest text at send time" } else { "Keeps this text in your message" });
+    code_preview("picker-body",syntax,if too_large { text.take_chars(source,12000)+"\n…" } else { source },current);
+    ok(p)
+}
+
+fn context_events(mut Studio s, int now) -> Studio {
+    let some(slot)=s.picker else { return s; };
+    let mut p=unbox(slot);
+    if p.due!=0 && now>=p.due {
+        p.due=0;
+        match preview_reference(s,p) {
+            ok(next) { p=next; }
+            err(why) {
+                set_value("picker-meta","Preview unavailable");
+                class("picker-meta","error",true);
+                code_preview("picker-body","",why,false);
+            }
+        }
+        s.picker=some(box(p));
+        return s;
+    }
+    let some(check)=p.image else { return s; };
+    let reply=task.next_timeout(check.0,0);
+    if let ok(item)=reply { if is_none(item) { return s; } }
+    p.image=none();
+    let mut warning="Screenshot unavailable";
+    if let ok(item)=reply {
+        if let some(done)=item {
+            if let some(result)=done {
+                match result {
+                    ok(checked) {
+                        let note=check.1;
+                        match picture("picker-photo",checked.png,marker(note.pin)) {
+                            ok(_) {
+                                set_value("picker-pages","picker-note");
+                                set_value("picker-meta",f"Verified   ·   {note.width} × {note.height}");
+                                class("picker-meta","accent",true);
+                                s.picker=some(box(p));
+                                return s;
+                            }
+                            err(why) { warning=why; }
+                        }
+                    }
+
+                    err(why) { warning=why; }
+                }
+            }
+        }
+    }
+    set_value("picker-meta","Screenshot unavailable");
+    tip("picker-meta",warning);
+    class("picker-meta","error",true);
+    s.picker=some(box(p));
+    s
+}
+
+fn context_action(mut Studio s, text action) -> Studio {
+    let some(slot)=s.picker else { return s; };
+    if action=="picker-close" { return close_context(s); }
+    let mut p=unbox(slot);
+    let count=list_len(p.matches);
+    if action=="picker-search" || action=="picker-apply" {
+        let picks=context_submission(p);
+        if list_len(picks)==0 && list_len(p.original)==0 { return s; }
+        match apply_context(s,p,picks) {
+            ok(next) {
+                s=close_context(next);
+                render_references(s);
+                if s.chat.job!=0 { status("Next draft updated   ·   Running request unchanged"); }
+                return s;
+            }
+            err(why) { context_hint(why,true); return s; }
+        }
+    }
+    if let some(name)=text.strip_prefix(action,"picker-group:") {
+        p.category=name;
+        if name=="Selected" { set_value("picker-search",""); }
+        focus("picker-search");
+        p=filter_context(p);
+    } else if action=="filter:picker-search" || action=="picker-clear" || action=="picker-reset" {
+        if action=="picker-clear" { p.picks=[]; focus("picker-search"); }
+        if action=="picker-reset" {
+            p.picks=p.original;
+            p.category="Selected";
+            set_value("picker-search","");
+            focus("picker-search");
+        }
+        p=filter_context(p);
+    } else if count>0 {
+        let previous=p.matches[p.index];
+        if action=="picker-up" { p.index=(p.index+count-1)%count; }
+        if action=="picker-down" { p.index=(p.index+1)%count; }
+        if action=="picker-prior" { p.index=if p.index<p.rows { 0 } else { p.index-p.rows }; }
+        if action=="picker-next" { p.index=if p.index+p.rows<count { p.index+p.rows } else { count-1 }; }
+        if action=="picker-toggle" || text.starts_with(action,"picker-row:") {
+            if let some(raw)=text.strip_prefix(action,"picker-row:") {
+                let ok(i)=parse_int(raw) else { return s; };
+                let at=p.index/p.rows*p.rows+i;
+                if at>=count { return s; }
+                p.index=at;
+            }
+            let pos=p.matches[p.index];
+            if list_contains(p.picks,pos) {
+                p.picks=[for item in p.picks if item!=pos { item }];
+                if p.category=="Selected" { p.matches=[for i in p.matches if i!=pos { i }]; }
+            } else { p.picks=check_candidate(p,pos); }
+        }
+        p=context_rows(p,some(previous));
+    }
+    s.picker=some(box(p));
+    s
+}

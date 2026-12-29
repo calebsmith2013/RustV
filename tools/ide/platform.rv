@@ -83,4 +83,5 @@ host fn display_frame(text id) -> result<bool>;
 host fn underline(text id, list<(int,int)> ranges);
 host fn link_output(text id, list<(int,int)> ranges);
 host fn pick(text title, list<(text,text)> items) -> option<int>;
-host fn pick_many(text title, list<(text,text)> items) -> list<int>;
+host fn rank_items(list<(text,text)> items, text query) -> list<int>;
+host fn code_preview(text id, text syntax, text source, bool numbered);

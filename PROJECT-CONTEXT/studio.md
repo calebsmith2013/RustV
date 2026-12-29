@@ -78,7 +78,16 @@ account or test mode in the shipped executable is required.
   disk. `changes.rv` watches the snapshot’s parent folders and refreshes
   Inspector. Keep the line alignment and final before/after list bounded.
   Recheck the current file before restoring it into an unsaved buffer.
-- `approval.rv` reviews an immutable request. Use the Unicode offsets
+- `mentions.rv` matches an inline @ query at the caret. Only an explicit
+  choice removes the query. `context_picker.rv` uses the same ranked
+  rows. Keep checked IDs, selection text and diff snapshots stable across
+  filtering and the agent’s final disk scan. Preview images by run and
+  note number, including pins from a different run. Reset and Cancel
+  preserve approval. Apply changes as a group and revoke on scope changes.
+- `approval.rv` reviews an immutable request. Keep the last launched
+  text and note digests in memory per chat. The live draft may change
+  during a reply. Never enable approval or sending in the receipt.
+  Use the Unicode offsets
   recorded during construction for jumps. Never infer section boundaries
   from user text. Recheck the prompt and attachments at launch even
   after successful thumbnail verification. `threads.rv` keeps six chats
@@ -89,6 +98,9 @@ account or test mode in the shipped executable is required.
   and searchable keyboard guide. `linux/follow.rv` follows the final GTK
   scroll range until manual scroll or selection. Avoid setting unchanged
   button labels on every tick because GTK recreates the child widget.
+  Reset the context preview adjustment directly. An animated scroll can
+  still be pending when the user switches pages and closes the picker.
+  Reproduce this path with `G_DEBUG=fatal-criticals make check-ide-desktop`.
 
 Live account compatibility depends on provider versions. Verify new
 flags against the provider CLI and add synthetic responses to

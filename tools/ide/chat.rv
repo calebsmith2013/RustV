@@ -9,10 +9,11 @@ struct ChatLayout(text setup, text context);
 
 struct Conversation(int job, text provider, text model, text mode, text approval, text pinned,
     list<Reference> refs, list<Exchange> history, list<text> grant, list<text> question,
-    list<SharedFile> shared, list<Revision> changes, list<DiskChange> disk, Progress flow, Monitor monitor, bool expanded, ChatLayout layout);
+    list<SharedFile> shared, list<Revision> changes, list<DiskChange> disk, Progress flow, Monitor monitor, ChatLayout layout,
+    option<box<SentRequest>> sent);
 
 fn empty_chat() -> Conversation {
-    Conversation(0,"","","Ask","Preview first","",[],[],[],[],[],[],[],initial_progress(),no_monitor(),false,ChatLayout("",""))
+    Conversation(0,"","","Ask","Preview first","",[],[],[],[],[],[],[],initial_progress(),no_monitor(),ChatLayout("",""),none())
 }
 
 fn send_ready(bool running) {
@@ -22,14 +23,18 @@ fn send_ready(bool running) {
 }
 
 fn chat_busy(bool running) {
-    for id in ["preview-agent","provider-bar","agent-settings","effort","permission-bar",
-        "add-context","quick-source","context-list","context-checks"] {
+    for id in ["provider-bar","agent-settings","effort","permission-bar"] {
         enable(id,!running);
     }
     show("recent-activity",false);
     if running { show("provider-warnings",false); }
     send_ready(running);
     show("cancel-agent",running);
+    show("preview-agent",!running);
+    show("live-request",running);
+    show("send-agent",!running);
+    show("next-message",running);
+    class("compose","next-message",running);
     show("thinking",running);
     show("agent-status",running);
     show("retry-agent",!running);
@@ -227,10 +232,10 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false) 
     push(key,fs.display(project.root));
     push(key,fs.display(request.program));
     push(key,details);
-    if checking {
-        return ok(review_request(s,preview,key,provider,title,details,mode,policy,fs.display(request.program),
-            file,refs,thread!="",review,images,store,outgoing.sections));
-    }
+    let captions=[for item in refs { Reference(item.kind,item.name,"") }];
+    let packet=SentRequest(provider,title,details,mode,policy,fs.display(request.program),
+        file,captions,thread!="",review,images,store,outgoing.sections);
+    if checking { return ok(review_request(s,preview,key,packet)); }
     if list_len(approved)>0 && approved!=key {
         return err("Context changed during review. Nothing was sent. Review the request again.");
     }
@@ -267,9 +272,10 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false) 
     }
     if list_len(s.chat.question)==0 { set_value("answer",""); }
     let mut chat = Conversation(job,provider,model,mode,saved,s.chat.pinned,s.chat.refs,s.chat.history,
-        grant,[question],shared,[],[],initial_progress(),tracker,false,ChatLayout(s.chat.layout.setup,""));
+        grant,[question],shared,[],[],initial_progress(),tracker,ChatLayout(s.chat.layout.setup,""),some(box(packet)));
     chat_busy(true);
     mode_detail(mode,list_len(chat.grant)>0);
+    set_value("request#hint","Draft a follow-up…   @ to attach");
     conversation_pane("answer");
     show("inspect-edit",false);
     show("edits-tab",false);
@@ -317,7 +323,7 @@ fn restore_version(mut Studio s, DiskChange change) -> result<Studio> {
 
 fn chat_command(text id) -> bool {
     list_contains(["recent-activity","provider-warnings","fold-agent","unfold-agent","unfold-refs","fold-refs","fresh-chat",
-        "send-agent","cancel-agent","filter:model","copy-answer","copy-code","submit","assistant-tab","agent-status",
+        "sent-context","live-request","send-agent","cancel-agent","filter:model","copy-answer","copy-code","submit","assistant-tab","agent-status",
         "provider","models","effort","mode-ask","mode-edit","mode-agent","approval","include-notes",
         "include-history","include-images","quick-source","add-context","edit-target","choose-target","revoke","more-references",
         "guide-code","guide-edit","guide-review","guide-test","messages-tab","events-tab","edits-tab","latest","latest-event",
@@ -326,6 +332,12 @@ fn chat_command(text id) -> bool {
 }
 
 fn chat_action(mut Studio s, text action) -> result<Studio> {
+    if action=="sent-context" || action=="live-request" {
+        if reviewing(s) { return ok(s); }
+        if let some(sent)=s.chat.sent { return ok(review_request(s,true,[],unbox(sent),true)); }
+        status("Send a message to inspect its final context.");
+        return ok(s);
+    }
     if action=="fresh-chat" { return chat_action(s,"new-chat"); }
     if action=="fold-agent" || action=="unfold-agent" {
         s.chat.layout.setup=if action=="fold-agent" { "closed" } else { "open" };
@@ -371,10 +383,15 @@ fn chat_action(mut Studio s, text action) -> result<Studio> {
         if let some(template) = prompt_library() { append_prompt(template); }
     }
     if action=="inspect-edit" && s.chat.job!=0 { return ok(inspect_live(s)); }
-    if s.chat.job!=0 {
-        if list_contains(["quick-edit","quick-source","submit","add-context","send-agent"],action)
-            || text.starts_with(action,"fix-issue:") || text.starts_with(action,"attach-note:") {
-            status("Finish or stop the active request before sending or changing its context.");
+    // The running provider has its own serialized input, mode and edit
+    // snapshot. These controls only affect the next explicit request.
+    if s.chat.job!=0 && !list_contains(["quick-source","add-context","include-notes","include-images",
+        "include-history","more-references","choose-target","edit-target"],action) &&
+        !text.starts_with(action,"show-context:") && !text.starts_with(action,"remove-context:") &&
+        !text.starts_with(action,"attach-note:") {
+        if action=="submit" || action=="send-agent" { status("Draft kept. Send after the current reply finishes."); }
+        if action=="quick-edit" || text.starts_with(action,"fix-issue:") {
+            status("Finish or stop the active request before switching to Edit.");
         }
         return ok(s);
     }
@@ -411,7 +428,6 @@ fn chat_action(mut Studio s, text action) -> result<Studio> {
         }
     }
     if action=="new-chat" { return ok(start_chat(s)); }
-    if action=="more-references" { s.chat.expanded = !s.chat.expanded; }
     if let some(raw)=text.strip_prefix(action,"show-context:") { return context_view(s,parse_int(raw)?); }
     if text.starts_with(action,"guide-") { return guided_prompt(s,action); }
     if action=="provider" { s.models = provider_changed(s.models,value("provider")); }
@@ -442,16 +458,15 @@ fn chat_action(mut Studio s, text action) -> result<Studio> {
     if action=="retry-agent" && list_len(s.chat.question)>0 {
         append_prompt(s.chat.question[0]);
     }
-    if action=="quick-source" { s.chat = add_reference(s.chat,source_reference(s.editor)?)?; }
+    if action=="quick-source" { s.chat = add_to_draft(s,source_reference(s.editor)?)?; }
     if action=="choose-target" { s=pick_destination(s); }
     if action=="edit-target" {
         let name=edit_destination(s);
         if name!="" { s.editor=open_document(s.editor,name)?; }
         else { s=pick_destination(s); }
     }
-    if action=="add-context" {
-        s = attach_references(s)?;
-        focus("request");
+    if action=="add-context" || action=="more-references" {
+        return attach_references(s,action=="more-references");
     }
     if let some(raw) = text.strip_prefix(action,"remove-context:") {
         let mut refs = s.chat.refs;
@@ -490,5 +505,6 @@ fn chat_action(mut Studio s, text action) -> result<Studio> {
         return ask(s,action=="preview-agent");
     }
     render_references(s);
+    if s.chat.job!=0 { status("Editing the next message   ·   Current request unchanged"); }
     ok(s)
 }

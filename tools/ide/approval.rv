@@ -1,9 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// The reviewed request lives only until this sheet closes. The grant in
-// Conversation has a separate lifetime and intentionally tracks file names.
+// Approval keys expire when the sheet closes. A sent receipt and the
+// optional grant live separately in Conversation, only for this window.
 use std fs;
 use std task;
 use std text;
+
+// One in-memory receipt per chat. Keep the sent text and note identities
+// independent from the live buffers and the next message's references.
+struct SentRequest(text provider, text title, text details, text mode, text policy,
+    text program, text file, list<Reference> refs, bool history, list<Review> review,
+    bool images, path store, list<Passage> sections);
 
 struct VerifiedImage(Miniature tile, bytes png);
 struct Approval(list<text> key, bool preview, path store, list<ReviewNote> images,
@@ -70,16 +76,25 @@ fn attached_card(ReviewNote note, int index, bool images) {
     tip(id,note_location(note)+"\n"+note.body);
 }
 
-fn review_request(mut Studio s, bool preview, list<text> key, text provider, text title, text details,
-                  text mode, text policy, text program, text file, list<Reference> refs, bool history,
-                  list<Review> review, bool images, path store, list<Passage> sections) -> Studio {
+fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet, bool sent=false) -> Studio {
+    let provider=packet.provider;
+    let title=packet.title;
+    let details=packet.details;
+    let mode=packet.mode;
+    let policy=packet.policy;
+    let program=packet.program;
+    let file=packet.file;
+    let refs=packet.refs;
+    let history=packet.history;
+    let review=packet.review;
+    let images=packet.images;
     let mut photos=list<ReviewNote>();
     let context=file!="" || list_len(refs)>0 || history || list_len(review)>0;
     let name=if let some(file_name)=fs.file_name(path(program)) { fs.display(file_name) } else { program };
     let destination=if provider=="Ollama" {
         "Ollama   ·   127.0.0.1:11434   ·   Cloud models can forward requests to their service."
     } else { s.editor.project.title+"   ·   "+name+"   ·   "+fs.display(s.editor.project.root) };
-    let titlebar=if preview { "Outgoing context" } else { "Send to "+provider+"?" };
+    let titlebar=if sent { "Sent request" } else if preview { "Outgoing context" } else { "Send to "+provider+"?" };
     sheet("request-sheet",titlebar,if context { 942 } else { 710 },686,"cancel-request");
     column("request-sheet","request-panel",0,"studio");
     column("request-panel","request-header",7,"request-header");
@@ -96,7 +111,7 @@ fn review_request(mut Studio s, bool preview, list<text> key, text provider, tex
     widget("request-content","request-pages","stack","","",true);
     column("request-pages","request-left",8,"",true);
     row("request-left","request-text-title",8);
-    label("request-text-title","request-caption","REQUEST TEXT","eyebrow",true);
+    label("request-text-title","request-caption",if sent { "SENT TEXT" } else { "REQUEST TEXT" },"eyebrow",true);
     label("request-text-title","request-size",int_text(text.byte_len(details))+" bytes","caption");
     sheet_find("request-sheet","request-byline","request-left");
     widget("request-left","request-body","output","","terminal",true);
@@ -123,7 +138,12 @@ fn review_request(mut Studio s, bool preview, list<text> key, text provider, tex
         }
         if count>24 { label("shared-items","extra-notes",f"{count-24} more in request text","caption",true); }
     }
-    if provider!="Ollama" {
+    if sent {
+        let notice=if images { "The text is frozen. Each screenshot is verified against the original digest before display." }
+            else { "This copy preserves the text from the last request in this chat." };
+        widget("request-panel","sent-note","label",notice,"caption request-disclosure",false);
+        tip("sent-note",notice);
+    } else if provider!="Ollama" {
         let notice=if provider=="Custom" { "The custom program runs with your permissions and can access files and services." }
             else { "The installed tool can access project files and may send data to its service." };
         widget("request-panel","request-disclosure","label",notice,"caption request-disclosure",false);
@@ -140,13 +160,14 @@ fn review_request(mut Studio s, bool preview, list<text> key, text provider, tex
     widget("request-actions","request-busy","spinner","","",false);
     let summary=if list_len(review)>0 { attachment_summary(review,images) } else { "No screenshots attached" };
     label("request-actions","request-progress",summary,"caption",true);
-    button("request-actions","cancel-request",if preview { "Close preview" } else { "Cancel" },"outline","","Close without sending   Esc");
+    button("request-actions","cancel-request",if sent { "Close" } else if preview { "Close preview" } else { "Cancel" },
+        "outline","",if sent { "Close   Esc" } else { "Close without sending   Esc" });
     button("request-actions","approve-request","",if mode=="Agent" { "warm" } else { "primary" },"mail-send");
     if !preview { remember_approval(mode); }
     show("approve-request",!preview);
     enable("approve-request",!preview && list_len(photos)==0);
     show("request-busy",images);
-    s.pending=some(box(Approval(key,preview,store,photos,0,0,none(),false,sections,[],0,"")));
+    s.pending=some(box(Approval(key,preview,packet.store,photos,0,0,none(),false,packet.sections,[],0,"")));
     focus("cancel-request");
     present_sheet("request-sheet");
     s

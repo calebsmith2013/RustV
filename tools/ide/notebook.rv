@@ -31,7 +31,8 @@ fn note_ready(bool busy) {
     set_value("save-note",if fixed { "Save & resolve" } else { "Save note" });
     tip("save-note",if fixed { "Save a verification screenshot and resolve both notes   Ctrl+Enter" }
         else { "Save note and screenshot   Ctrl+Enter" });
-    enable("save-attach",valid && !busy);
+    enable("save-attach",valid);
+    set_value("save-attach",if busy { "Save and add to next message" } else { "Save and attach to Assistant" });
     enable("save-note",valid);
     set_value("note-label",if text.byte_len(body)>NOTE_LIMIT { "SHORTEN NOTE   ·   8 KiB LIMIT" } else if fixed { "VERIFICATION NOTE   ·   OPTIONAL" } else { "WHAT SHOULD CHANGE?" });
     class("note-label","error",text.byte_len(body)>NOTE_LIMIT);
@@ -440,14 +441,11 @@ fn draft_action(mut Studio s, text action, text data) -> result<Studio> {
         s=refresh_notes(s,store,id);
         if warning!="" { log_line(warning); status(warning,true); }
         if action=="save-attach" && !note.resolved {
-            if s.chat.job!=0 { status("Note saved. Finish or stop the current request before attaching it."); }
-            else {
-                // The note and PNG have already been published. An attachment
-                // failure must not put the saved draft back into the composer.
-                match chat_action(s,f"attach-note:{note.id}") {
-                    ok(next) { s=next; }
-                    err(why) { status("Note saved. "+why,true); }
-                }
+            // The note and PNG have already been published. An attachment
+            // failure must not put the saved draft back into the composer.
+            match chat_action(s,f"attach-note:{note.id}") {
+                ok(next) { s=next; }
+                err(why) { status("Note saved. "+why,true); }
             }
         }
         return ok(s);
@@ -519,10 +517,6 @@ fn history_action(mut Studio s, text action) -> result<Studio> {
         status("Copied review with relative screenshot links");
     }
     if action=="ask-review" {
-        if s.chat.job!=0 {
-            status("Finish or stop the active request before changing its context.");
-            return ok(s);
-        }
         set_value("include-notes","1");
         if text.trim(value("request"))=="" {
             set_value("request","Address the open review notes. Use the screenshot pins and include verification steps.");

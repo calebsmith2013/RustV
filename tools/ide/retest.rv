@@ -10,9 +10,7 @@ struct Retest(ReviewNote before, int run, Capture after, option<ReviewNote> stor
 fn forget_resolved(mut Studio s, ReviewNote note) -> Studio {
     let key=note_reference(note).body;
     s.archive.selected=[for ref in s.archive.selected if ref.body!=key { ref }];
-    if s.chat.job==0 {
-        s.chat.refs=[for ref in s.chat.refs if ref.kind!="note" || ref.body!=key { ref }];
-    }
+    s.chat.refs=[for ref in s.chat.refs if ref.kind!="note" || ref.body!=key { ref }];
     s
 }
 
@@ -231,7 +229,6 @@ fn link_draft(mut Studio s, Retest pair, bool fixed) -> result<Studio> {
 // records before changing the next request, and leave Images as chosen.
 fn attach_pair(mut Studio s, Retest pair) -> result<Studio> {
     let after=option_ok_or(pair.stored,"Save the follow-up first.")?;
-    if s.chat.job!=0 { return err("Finish or stop the current request first."); }
     let store=store_path(s.editor.project)?;
     for note in [pair.before,after] {
         let found=read_note(run_dir(store,note.run)?,note.run,note.id)?;

@@ -39,19 +39,20 @@ fn choose_command(Studio s) -> option<text> {
             push(commands,("take-note","Review   ·   Capture a note","F8"));
         }
         if s.server.ready { push(commands,("project-symbol","Go to symbol in project","Ctrl+T")); }
+        push(commands,("add-context","Assistant   ·   Add context","Ctrl+Shift+A"));
+        if w.file!="" { push(commands,("quick-source","Assistant   ·   Attach selection or file","Ctrl+L")); }
+        if is_some(s.book.selected) {
+            push(commands,("ask-review","Assistant   ·   Ask about review notes","Prepare a request"));
+        }
+        if is_some(s.chat.sent) { push(commands,("sent-context","Assistant   ·   Inspect last sent request","Ctrl+Alt+P")); }
         if s.chat.job==0 {
             push(commands,("threads-open","Assistant   ·   Project chats","Ctrl+Alt+H"));
             push(commands,("new-chat","Assistant   ·   New chat","Ctrl+Alt+N"));
-            push(commands,("add-context","Assistant   ·   Add context","Ctrl+Shift+A"));
             if value("provider")!="Custom" {
                 push(commands,("effort","Assistant   ·   Response effort",value("provider")));
             }
             if w.file!="" {
-                push(commands,("quick-source","Assistant   ·   Attach selection or file","Ctrl+L"));
                 push(commands,("quick-edit","Assistant   ·   Edit current file","Ctrl+I"));
-            }
-            if is_some(s.book.selected) {
-                push(commands,("ask-review","Assistant   ·   Ask about review notes","Prepare a request"));
             }
             if list_len(s.chat.changes)>0 {
                 push(commands,("inspect-edit","Assistant   ·   Review suggested edit","Choose changes to apply"));

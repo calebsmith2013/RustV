@@ -43,7 +43,7 @@ fn file_reference(Studio s, text name, bool changes) -> result<Reference> {
 }
 
 fn file_context(mut Studio s, text name, text kind) -> result<Studio> {
-    if s.chat.job!=0 { return err("Finish or stop the active request before changing its context."); }
+    if s.chat.job!=0 && kind=="edit" { return err("Finish or stop the active request before switching to Edit."); }
     if kind=="edit" {
         s.editor=open_document(s.editor,name)?;
         s=chat_mode(s,"Edit");
@@ -55,8 +55,8 @@ fn file_context(mut Studio s, text name, text kind) -> result<Studio> {
         status("Already included as the edit target   ·   "+name);
     } else {
         let item=file_reference(s,name,kind=="diff")?;
-        s.chat=add_reference(s.chat,item)?;
-        status("Added to assistant   ·   "+item.name);
+        s.chat=add_to_draft(s,item)?;
+        status(if s.chat.job==0 { "Added to Assistant   ·   "+item.name } else { "Added to next message   ·   "+item.name });
     }
     s.editor=open_side(s.editor,"assistant");
     render_references(s);

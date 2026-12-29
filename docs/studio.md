@@ -128,7 +128,13 @@ The example shows the Codex CLI with local test responses. **Live changes** open
 
 ### Attach references
 
-Choose **+ Context** or type `@` at the start of a word. Filter by file name, select a result with the arrow keys and press Enter. For several references, check the items you want with **Ctrl+Space** or the mouse. The checks persist across searches in the picker. Press Enter to attach the checked items. Remove a reference with its **×**.
+Type `@` at the start of a word in the message. Keep typing to narrow the list, then use the arrow keys and **Enter** to attach a result. **Esc** keeps the literal text. Use **Ctrl+Space** to check several results before pressing Enter.
+
+Choose **+ Context** or press **Ctrl+Shift+A** to see a preview as you browse. Search names, paths or descriptions and use **Up** and **Down** to preview a file, diff, symbol or screenshot. Click a row or press **Ctrl+Space** to check it. The checks survive switching groups and searching again. **Selected** shows all explicit references, including those already in your draft. Uncheck one to remove it. **Reset** restores the original checks. **Cancel** leaves the draft as it was.
+
+![Choosing a RustV file and a verified screenshot in the context picker](assets/rustv-studio-context.png)
+
+For three or more references, **Manage** opens the selected group. You can also remove an attachment with its **×**. The edit target, **Open notes** and **History** have separate controls.
 
 - **Ctrl+L** attaches the selection or current file. **Ctrl+I** pins the current file as an edit target and includes your selection. You can now browse other files without changing the destination.
 - Drag a file, tab, search result, diagnostic or open note thumbnail to Assistant. Ctrl-click a file or tab to attach it without switching files. Click an attached name to inspect the contents or screenshot.
@@ -147,6 +153,8 @@ File references use the latest open buffer, including unsaved changes. Selected 
 Use the preview icon beside Send to inspect the outgoing text. Select a row under **Included** to jump to that exact section, even if names or note numbers repeat. Click a verified thumbnail to inspect the original with its pin. **Esc** returns to the text. **Ctrl+F** searches it. The request is checked again before sending.
 
 With the message field focused, **Ctrl+Enter** starts a request or opens its approval. **Chat** shows the conversation and recent public steps. **Activity** lists events with elapsed time. Click the warning indicator for details. **Changes** shows source diffs. Depending on the provider, a reply may arrive in chunks or as a completed message. The panel shows bytes received before a public update, a quiet timer after 15 seconds and usage counts when available.
+
+While a reply is coming in, type your next message and change its references. The active request stays the same. Send the draft when you are ready after the reply ends. To check what Studio sent, click **Sent request** or press **Ctrl+Alt+P**. Each chat keeps the last request text in this window. Studio checks each screenshot against its original digest before showing it again.
 
 Scroll up or select text to pause automatic scrolling. The down arrow highlights as new output arrives. Click it to resume following. Ctrl-click an underlined project reference such as `main.rv:26` to open the location. **Ctrl+Shift+L** lists referenced files. **Stop** cancels the process. The circular arrow restores the previous request for editing.
 
@@ -187,5 +195,6 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Code, Preview, split, Assistant | Ctrl+1, Ctrl+2, Ctrl+Alt+2, Ctrl+3 |
 | Toggle review panel, explorer, output | Ctrl+J, Ctrl+backslash, Ctrl+grave |
 | Attach selection, add context, prepare edit | Ctrl+L, Ctrl+Shift+A, Ctrl+I |
+| Inspect last sent request | Ctrl+Alt+P |
 | Save note or send assistant request | Ctrl+Enter |
 | Show shortcuts | F1 |

@@ -34,7 +34,12 @@ fn issue_context(list<Location> reports) -> text {
     out
 }
 
-fn choose_references(Studio s) -> list<Reference> {
+// Hold the displayed IDs and diffs while the active request continues.
+// A final disk rescan can reorder entries before the next click.
+struct ContextItems(list<Reference> items, list<(text,text)> rows, list<DiskChange> changes,
+    list<ProjectSymbol> symbols, bool project);
+
+fn reference_choices(Studio s) -> ContextItems {
     let w = s.editor;
     let mut options = list<(text,text)>();
     let mut items = list<Reference>();
@@ -91,26 +96,68 @@ fn choose_references(Studio s) -> list<Reference> {
         push(options,(file,if is_some(document_index(w,file)) { "Open tab   ·   includes unsaved edits" }
             else { "Project file   ·   "+language(file) }));
     }
-    [for i in pick_many("Add context",options) { items[i] }]
+    ContextItems(items,options,s.chat.disk,[],false)
 }
 
-fn attach_references(mut Studio s) -> result<Studio> {
+// Map each existing chip to its row. A frozen selection, diff or review
+// from another run can outlive the original list of suggestions.
+fn draft_choices(Studio s) -> (ContextItems,list<int>) {
+    let mut choices=reference_choices(s);
+    let mut indices=list<int>();
+    for ref in s.chat.refs {
+        let mut index=list_len(choices.items);
+        for i,candidate in choices.items {
+            if candidate.kind==ref.kind && candidate.name==ref.name && candidate.body==ref.body {
+                index=i;
+                break;
+            }
+        }
+        if index==list_len(choices.items) {
+            let detail=if ref.kind=="note" { "Pinned review   ·   preview the original screenshot" }
+                else if ref.kind=="file" { "Attached file   ·   check availability" }
+                else { "Attached snapshot   ·   "+brief(ref.body) };
+            let mut items=choices.items;
+            let mut rows=choices.rows;
+            push(items,ref);
+            push(rows,(ref.name,detail));
+            choices.items=items;
+            choices.rows=rows;
+        }
+        push(indices,index);
+    }
+    (choices,indices)
+}
+
+fn attach_references(Studio s, bool selected=false) -> result<Studio> {
+    let (choices,original)=draft_choices(s);
+    let title=if list_len(original)==0 { "Add context" } else { "Edit context" };
+    open_context(s,choices,title,original,selected)
+}
+
+fn resolve_candidate(Studio s, ContextItems choices, Reference item) -> result<Reference> {
+    if item.kind=="unsaved" { return file_reference(s,item.name,true); }
+    if item.kind=="disk" {
+        let change=choices.changes[parse_int(item.body)?];
+        return ok(Reference("diff",change.operation+"   ·   "+change.name,change_preview(change)));
+    }
+    if item.kind=="line" {
+        let symbol=choices.symbols[parse_int(item.body)?];
+        return ok(Reference("symbol",item.name,symbol_source(s.editor,symbol)?));
+    }
+    ok(item)
+}
+
+fn attach_items(mut Studio s, ContextItems choices, list<int> picks) -> result<Studio> {
     let mut outline = false;
-    let mut project = false;
+    let mut project = choices.project;
     let mut pin = false;
-    for item in choose_references(s) {
+    for index in picks {
+        let item=choices.items[index];
         if item.kind=="symbols" { outline=true; continue; }
         if item.kind=="project-symbols" { project=true; continue; }
         if item.kind=="note" { pin=true; }
-        let mut reference = item;
-        if item.kind=="unsaved" {
-            reference=file_reference(s,item.name,true)?;
-        }
-        if item.kind=="disk" {
-            let change = s.chat.disk[parse_int(item.body)?];
-            reference = Reference("diff",change.operation+"   ·   "+change.name,change_preview(change));
-        }
-        s.chat = add_reference(s.chat,reference)?;
+        let reference=resolve_candidate(s,choices,item)?;
+        s.chat = add_to_draft(s,reference)?;
     }
     if outline {
         s=language_action(s,"attach-symbol")?;
@@ -122,7 +169,7 @@ fn attach_references(mut Studio s) -> result<Studio> {
 
 fn attach_declarations(mut Studio s, Inquiry request, json.Value data) -> result<Studio> {
     let file = request.file;
-    if s.chat.job!=0 || s.editor.side!="assistant" || file!=s.editor.file ||
+    if s.editor.side!="assistant" || file!=s.editor.file ||
         list_len(request.snapshot)!=1 || request.snapshot[0]!=value("doc:"+file) {
         status("The active file or conversation changed. Request declarations again.");
         return ok(s);
@@ -130,11 +177,7 @@ fn attach_declarations(mut Studio s, Inquiry request, json.Value data) -> result
     let items = declaration_references(file,data)?;
     if list_len(items)==0 { return err("No declarations in "+file+"."); }
     let rows = [for item in items { (item.name,brief(item.body,130)) }];
-    for i in pick_many("Attach declarations",rows) { s.chat = add_reference(s.chat,items[i])?; }
-    render_references(s);
-    focus("request");
-    if request.command=="attach-both" { return request_symbols(s,true); }
-    ok(s)
+    open_context(s,ContextItems(items,rows,[],[],request.command=="attach-both"),"Attach declarations")
 }
 
 fn resolve_references(Workspace w, list<Reference> items, text target) -> result<list<Reference>> {
@@ -159,6 +202,13 @@ fn resolve_references(Workspace w, list<Reference> items, text target) -> result
         push(refs,reference);
     }
     ok(refs)
+}
+
+// Validate a live file when attaching as well as at send time. Its
+// contents stay out of the chip and do not turn into a stale snapshot.
+fn add_to_draft(Studio s, Reference item) -> result<Conversation> {
+    if item.kind=="file" { let _=resolve_references(s.editor,[item],"")?; }
+    add_reference(s.chat,item)
 }
 
 fn add_reference(mut Conversation chat, Reference item) -> result<Conversation> {
@@ -224,19 +274,24 @@ fn ref_caption(Studio s) -> text {
     text_join(parts,"  ·  ")
 }
 
+fn referenced_note(path store, Reference item) -> result<ReviewNote> {
+    let parts=text_split(item.body,"/");
+    if list_len(parts)!=2 { return err("Invalid review reference."); }
+    let review=load_review(store,parse_int(parts[0])?)?;
+    for note in review.notes {
+        if int_text(note.id)==parts[1] { return ok(note); }
+    }
+    err("This note is no longer available.")
+}
+
 fn context_view(mut Studio s, int index) -> result<Studio> {
     if index>=list_len(s.chat.refs) { return ok(s); }
     let item=s.chat.refs[index];
     if item.kind=="note" {
-        let parts=text_split(item.body,"/");
-        if list_len(parts)!=2 { return err("Invalid review reference."); }
         let store=store_path(s.editor.project)?;
-        let review=load_review(store,parse_int(parts[0])?)?;
-        for note in review.notes {
-            if int_text(note.id)==parts[1] { return show_note(s,note,store); }
-        }
-        return err("This note is no longer available.");
+        return show_note(s,referenced_note(store,item)?,store);
     }
+
     let ready=resolve_references(s.editor,[item],"")?;
     let kind=if item.kind=="file" { "Current contents" } else { "Attached snapshot" };
     let size=text.byte_len(ready[0].body);
@@ -267,7 +322,6 @@ fn render_references(Studio s) {
     let edit = s.chat.mode=="Edit";
     let active = s.editor.file!="";
     let count=list_len(s.chat.refs);
-    let expanded=s.chat.expanded && count>2;
     if edit {
         let target=edit_destination(s);
         let name=if target!="" { target } else { "Open a file" };
@@ -279,25 +333,19 @@ fn render_references(Studio s) {
         label("edit-target#line","target-name",state+"   ·   "+name,"",true);
         button("target-bar","choose-target","","icon small-icon","pan-down","Pin an edit target or follow the active tab");
     }
-    let mut parent="chips";
-    if expanded {
-        widget("chips","refs-scroll","scroll","","",false);
-        size("refs-scroll",-1i32,114i32);
-        column("refs-scroll","all-refs",2);
-        parent="all-refs";
-    }
     for i,reference in s.chat.refs {
-        if !expanded && count>2 && i+1<count { continue; }
-        reference_row(parent,reference,i);
+        if count>2 && i+1<count { continue; }
+        reference_row("chips",reference,i);
     }
     if count>2 {
-        button("chips","more-references",if expanded { "Show less" } else { f"Show all {count} references" },
-            "compact quiet",if expanded { "pan-up" } else { "pan-down" });
+        button("chips","more-references",f"Manage {count} references","compact quiet","view-list",
+            "Review all attachments and remove several at once");
     }
+
     let note_count=open_note_count(s);
     let notes_on=note_count>0 && value("include-notes")=="1";
     let pins=has_notes(s.chat.refs);
-    let history=list_len(s.chat.history)>0;
+    let history=list_len(s.chat.history)>0 || s.chat.job!=0;
     show("include-notes",note_count>0);
     tip("include-notes",f"Run #{book_id(s.book)}   ·   Include all {note_count} open notes");
     show("include-images",notes_on || pins);
@@ -307,8 +355,8 @@ fn render_references(Studio s) {
     tip("preview-agent",caption+"   ·   Preview before sending");
     let (first,last,_)=if active { selected_lines("doc:"+s.editor.file) } else { (0,0,0) };
     selection_caption(s.editor,first,last);
-    enable("quick-source",active && s.chat.job==0);
-    enable("include-images",s.chat.job==0 && (notes_on || pins));
+    enable("quick-source",active);
+    enable("include-images",notes_on || pins);
     let agent=s.chat.mode=="Agent";
     show("guide-code",active && !agent);
     show("guide-edit",active && !agent);
@@ -334,7 +382,7 @@ fn guided_prompt(mut Studio s, text action) -> result<Studio> {
     if action=="guide-code" || action=="guide-test" && !agent {
         let item=source_reference(s.editor)?;
         s=chat_mode(s,"Ask");
-        s.chat=add_reference(s.chat,item)?;
+        s.chat=add_to_draft(s,item)?;
         set_value("include-notes","0");
         message=if action=="guide-code" { "Explain the attached RustV code, its inputs and how the state changes." }
             else { "Propose focused RustV tests for the attached code, including an edge case." };
@@ -379,13 +427,14 @@ fn chat_layout(Studio s) {
     let chat=s.chat;
     let edit=chat.mode=="Edit";
     let names=list_len(chat.refs)>0 || edit;
-    let toggles=open_note_count(s)>0 || has_notes(chat.refs) || list_len(chat.history)>0;
+    let toggles=open_note_count(s)>0 || has_notes(chat.refs) || list_len(chat.history)>0 || chat.job!=0;
     let any=names || toggles;
     let reading=active && (compact || chat.job!=0);
     let collapse=chat.layout.setup=="closed" || chat.layout.setup=="" && reading;
     let fold=any && (chat.layout.context=="closed" || chat.layout.context=="" && reading);
     show("assistant-head",collapse);
     show("configure-agent",!collapse);
+    show("sent-context",is_some(chat.sent) && chat.job==0);
     enable("fresh-chat",chat.job==0);
     enable("threads-compact",chat.job==0);
     let model=text.trim(value("model"));
@@ -411,7 +460,6 @@ fn chat_layout(Studio s) {
 // Only Explorer files, tabs, current results, problems and unresolved
 // screenshots opt into dragging. A drop never sends a message or runs a tool.
 fn dropped_reference(mut Studio s, text source) -> result<Studio> {
-    if s.chat.job!=0 { return err("Finish or stop the active request before changing its context."); }
     for prefix in ["file:","tab:"] {
         if let some(name)=text.strip_prefix(source,prefix) { return file_context(s,name,"file"); }
     }

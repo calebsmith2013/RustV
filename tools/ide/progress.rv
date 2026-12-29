@@ -192,6 +192,7 @@ fn finish_response(mut Studio s, text code, int now) -> Studio {
     if !cancelled { s.chat = receive(s.chat,"",now,true); }
     s.chat.job = 0;
     chat_busy(false);
+    mode_detail(s.chat.mode,list_len(s.chat.grant)>0);
     if is_some(s.book.draft) { note_ready(false); }
     render_references(s);
     let chat = s.chat;

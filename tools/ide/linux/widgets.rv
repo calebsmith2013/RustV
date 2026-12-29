@@ -69,6 +69,22 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
         state &= gtk_accelerator_get_default_mod_mask();
         value = gdk_keyval_to_lower(value);
     }
+    if lookup("mentions").is_some() {
+        let inside=lookup("request").is_some_and(|n|unsafe { gtk_window_get_focus(_window)==n.widget });
+        if inside {
+            let action=match (value,state) {
+                (0xff52,0)=>"mention-up", (0xff54,0)=>"mention-down",
+                (0xff55,0)=>"mention-prior", (0xff56,0)=>"mention-next",
+                (0xff1b,0)=>"mention-close", (0x20,4)=>"mention-mark",
+                (0xff09,0)|(0xff0d|0xff8d,0|4)=>"mention-apply",
+                _=>"",
+            };
+            if !action.is_empty() { send(action,""); return 1; }
+        }
+        if !inside || matches!(value,0xff50..=0xff57|0xfe20|0xff0d|0xff8d) {
+            send("mention-close","");
+        }
+    }
     if let Some(menu)=lookup("suggestions") {
         let focus=unsafe { gtk_window_get_focus(_window) };
         if lookup(&menu.parent).is_some_and(|n|n.widget==focus) && state==0 {
@@ -103,13 +119,16 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
         }
     }
     if value==0xfe20 { value=0xff09; }
-    // A leading @ in the composer opens the same picker as Add context.
-    // Preserve email addresses, literal pasted text and code in the editor.
-    if value==64 && state & !1==0 && lookup("request").is_some_and(|n|unsafe {
-        n.widget==gtk_window_get_focus(_window) && crate::editor::word_boundary(n.widget)
-    }) {
-        send("add-context","");
-        return 1;
+    // Let the memo insert @ normally. Esc can keep a literal mention.
+    // Pasting source and typing an e-mail address never open this menu.
+    if value==64 && state & !1==0 {
+        if let Some(node)=lookup("request") {
+            if unsafe { node.widget==gtk_window_get_focus(_window) } {
+                if let Some(start)=unsafe { crate::editor::mention_offset(node.widget) } {
+                    send("mention-start",&start.to_string());
+                }
+            }
+        }
     }
     KEYS.with_borrow(|map| {
         let Some(id) = map.get(&(value,state)) else { return 0; };
@@ -189,6 +208,21 @@ unsafe extern "C" fn sheet_key(Obj w, Obj event, Obj data) -> i32 {
     let mut value=0;
     unsafe {
         gdk_event_get_keyval(event,&mut value);
+        // A bare arrow is otherwise consumed by GTK focus traversal
+        // before a sheet accelerator can move through filtered results.
+        if lookup("picker-search").is_some_and(|n|n.widget==gtk_window_get_focus(w)) {
+            let mut state=0;
+            gdk_event_get_state(event,&mut state);
+            let action=match value {
+                0xff52=>"picker-up", 0xff54=>"picker-down",
+                0xff55=>"picker-prior", 0xff56=>"picker-next",
+                _=>"",
+            };
+            if state & gtk_accelerator_get_default_mod_mask()==0 && !action.is_empty() {
+                send(action,"");
+                return 1;
+            }
+        }
         if value==0xff1b {
             if lookup("log-find:sheet").is_some_and(|n|gtk_widget_get_visible(n.slot)!=0) {
                 send("log-close:sheet","");
@@ -388,7 +422,7 @@ fn create_widget(text parent, text id, text kind, text caption, text style, bool
             "popover" => {
                 let popup=gtk_popover_new(container.widget);
                 gtk_popover_set_modal(popup,0);
-                gtk_popover_set_position(popup,3);
+                gtk_popover_set_position(popup,if id=="mentions" { 2 } else { 3 });
                 gtk_popover_set_transitions_enabled(popup,0);
                 popup
             }
@@ -418,7 +452,7 @@ fn create_widget(text parent, text id, text kind, text caption, text style, bool
                 select
             }
             "entry" | "search" => {
-                let entry = gtk_entry_new();
+                let entry = if id=="picker-search" { gtk_search_entry_new() } else { gtk_entry_new() };
                 gtk_entry_set_width_chars(entry,if matches!(id.as_str(),"find"|"replacement") { 3 } else { 9 });
                 gtk_entry_set_placeholder_text(entry,title.as_ptr());
                 connect(entry,c"activate",action as *const (),&id);

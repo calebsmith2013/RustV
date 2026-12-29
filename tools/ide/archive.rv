@@ -200,7 +200,6 @@ fn archive_action(mut Studio s, text action) -> result<Studio> {
         archive_actions(s.archive);
     }
     if action=="archive-attach" && list_len(s.archive.selected)>0 {
-        if s.chat.job!=0 { return err("Finish or stop the request before adding notes."); }
         let _=selected_reviews(store_path(s.editor.project)?,0,s.archive.selected)?;
         for item in s.archive.selected { s.chat=add_reference(s.chat,item)?; }
         s.archive.selected=[];

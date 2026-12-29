@@ -5,7 +5,6 @@ use rust native;
 use crate::gtk::*;
 use crate::widgets::{accent_ranges,styled,widget};
 use rustv_std::RvList;
-use std::cell::Cell;
 
 const PAGE: usize=80;
 
@@ -48,30 +47,6 @@ fn ranked(&[(text,text)] items, &[&str] words) -> Vec<usize> {
     candidates.into_iter().map(|(_,index)|index).collect()
 }
 
-struct Counter {
-    Obj label,
-    Obj action,
-    Cell<usize> checked,
-    Cell<usize> count,
-    Cell<usize> start,
-}
-
-impl Counter {
-    unsafe fn update(&self) {
-        let count=self.count.get();
-        let selected=self.checked.get();
-        let start=self.start.get();
-        let summary=if count==0 { "No matches  ·  Try a shorter search".to_owned() }
-            else if count>PAGE { format!("{}–{} of {count}",start+1,(start+PAGE).min(count)) }
-            else if count==1 { "1 result".to_owned() } else { format!("{count} results") };
-        let caption=if selected==0 { summary } else { format!("{summary}    ·    {selected} selected") };
-        unsafe {
-            gtk_label_set_text(self.label,c(&caption).as_ptr());
-            gtk_widget_set_sensitive(self.action,(selected>0 || count>0).into());
-        }
-    }
-}
-
 struct Picker {
     Obj list,
     Obj scroll,
@@ -80,41 +55,17 @@ struct Picker {
     Vec<(text,text)> keys,
     Vec<usize> matches,
     Vec<usize> visible,
-    Vec<Obj> boxes,
-    Vec<bool> marked,
     text query,
-    Box<Counter> counter,
-}
-
-unsafe extern "C" fn changed(Obj toggle, Obj state) {
-    let counter=unsafe { &*state.cast::<Counter>() };
-    let old=counter.checked.get();
-    let active=unsafe { gtk_toggle_button_get_active(toggle)!=0 };
-    counter.checked.set(if active { old+1 } else { old.saturating_sub(1) });
-    unsafe { counter.update(); }
-}
-
-unsafe fn save_marks(&mut Picker picker) {
-    for (box_id,index) in picker.boxes.iter().zip(picker.visible.iter()) {
-        picker.marked[*index] = unsafe { gtk_toggle_button_get_active(*box_id)!=0 };
-    }
-}
-
-unsafe fn toggle_at(&Picker picker, Obj row) {
-    unsafe {
-        let index=gtk_list_box_row_get_index(row);
-        if let Some(check)=picker.boxes.get(index as usize) {
-            gtk_toggle_button_set_active(*check,(gtk_toggle_button_get_active(*check)==0).into());
-        }
-    }
+    Obj label,
+    Obj action,
+    usize start,
 }
 
 unsafe extern "C" fn picked(Obj list, Obj row, Obj state) {
     let picker=unsafe { &*state.cast::<Picker>() };
     unsafe {
         gtk_list_box_select_row(list,row);
-        if picker.marked.is_empty() { gtk_dialog_response(picker.dialog,-3); }
-        else { toggle_at(picker,row); }
+        gtk_dialog_response(picker.dialog,-3);
     }
 }
 
@@ -138,8 +89,6 @@ unsafe fn picker_label(&str source, &str style, &[&str] words) -> Obj {
 unsafe fn render_page(&mut Picker picker, usize start, usize index) {
     let list=picker.list;
     unsafe {
-        save_marks(picker);
-        picker.boxes.clear();
         for _ in 0..picker.visible.len() {
             gtk_widget_destroy(gtk_list_box_get_row_at_index(list,0));
         }
@@ -153,23 +102,15 @@ unsafe fn render_page(&mut Picker picker, usize start, usize index) {
                 if line.is_empty() { continue; }
                 gtk_box_pack_start(item,picker_label(line,style,&words),0,1,0);
             }
-            if picker.marked.is_empty() {
-                gtk_container_add(list,item);
-            } else {
-                let row=gtk_box_new(0,6);
-                let toggle=gtk_check_button_new_with_label(c"".as_ptr());
-                gtk_toggle_button_set_active(toggle,picker.marked[key].into());
-                let count=std::ptr::from_ref(&*picker.counter).cast_mut().cast();
-                g_signal_connect_data(toggle,c"toggled".as_ptr(),changed as *const (),count,None,0);
-                gtk_box_pack_start(row,toggle,0,0,3);
-                gtk_box_pack_start(row,item,1,1,0);
-                gtk_container_add(list,row);
-                picker.boxes.push(toggle);
-            }
+            gtk_container_add(list,item);
         }
-        picker.counter.start.set(start);
-        picker.counter.count.set(picker.matches.len());
-        picker.counter.update();
+        picker.start=start;
+        let count=picker.matches.len();
+        let caption=if count==0 { "No matches  ·  Try a shorter search".to_owned() }
+            else if count>PAGE { format!("{}–{} of {count}",start+1,(start+PAGE).min(count)) }
+            else if count==1 { "1 result".to_owned() } else { format!("{count} results") };
+        gtk_label_set_text(picker.label,c(&caption).as_ptr());
+        gtk_widget_set_sensitive(picker.action,(count>0).into());
         gtk_widget_show_all(list);
         let row=gtk_list_box_get_row_at_index(list,index.saturating_sub(start) as i32);
         gtk_list_box_select_row(list,row);
@@ -190,18 +131,15 @@ unsafe extern "C" fn filter_picker(Obj field, Obj state) {
 unsafe extern "C" fn navigate_picker(Obj _field, Obj event, Obj state) -> i32 {
     let picker=unsafe { &mut *state.cast::<Picker>() };
     let mut key=0;
-    let mut modifiers=0;
     unsafe {
         gdk_event_get_keyval(event,&mut key);
-        gdk_event_get_state(event,&mut modifiers);
         let row=gtk_list_box_get_selected_row(picker.list);
         if row.is_null() { return 0; }
         let step=match key {
-            32 if modifiers&4!=0 && !picker.marked.is_empty() => { toggle_at(picker,row); return 1; }
             0xff54 => 1, 0xff52 => -1, 0xff55 => -7, 0xff56 => 7,
             _ => return 0,
         };
-        let start=picker.counter.start.get();
+        let start=picker.start;
         let index=start+gtk_list_box_row_get_index(row) as usize;
         let next=index.saturating_add_signed(step).min(picker.matches.len().saturating_sub(1));
         if next<start || next>=start+PAGE {
@@ -222,22 +160,25 @@ unsafe extern "C" fn navigate_picker(Obj _field, Obj event, Obj state) -> i32 {
     }
 }
 
+// Inline context completion uses the same ranking as the large picker.
+// Returned positions refer to the caller's immutable snapshot.
+pub async fn rv_rank_items(RvList<(text,text)> items, text query) -> RvList<int> {
+    let lower=query.to_lowercase();
+    let words:Vec<_>=lower.split_whitespace().collect();
+    if words.is_empty() {
+        return RvList::from_vec((0..items.as_slice().len() as int).collect());
+    }
+    let keys:Vec<_>=items.as_slice().iter().map(|(a,b)|(a.to_lowercase(),b.to_lowercase())).collect();
+    RvList::from_vec(ranked(&keys,&words).into_iter().map(|i|i as int).collect())
+}
+
 pub async fn rv_pick(text title, RvList<(text,text)> items) -> option<int> {
-    selection_dialog(title,items,false).first().copied()
-}
-
-pub async fn rv_pick_many(text title, RvList<(text,text)> items) -> RvList<int> {
-    RvList::from_vec(selection_dialog(title,items,true))
-}
-
-fn selection_dialog(text title, RvList<(text,text)> items, bool multiple) -> Vec<int> {
     let count=items.as_slice().len();
-    if count==0 { return Vec::new(); }
+    if count==0 { return none(); }
     unsafe {
         let owner=widget("window");
         let dialog=gtk_dialog_new_with_buttons(c(&title).as_ptr(),owner,3,c"Cancel".as_ptr(),-6i32,NIL);
-        let accept=if multiple { c"Attach" } else { c"Select" };
-        let action=gtk_dialog_add_button(dialog,accept.as_ptr(),-3);
+        let action=gtk_dialog_add_button(dialog,c"Select".as_ptr(),-3);
         styled(action,"primary",true);
         let width=(gtk_widget_get_allocated_width(owner)-56).clamp(380,662);
         let height=(185+52*count.min(9) as i32).min((gtk_widget_get_allocated_height(owner)-66).max(310));
@@ -246,7 +187,7 @@ fn selection_dialog(text title, RvList<(text,text)> items, bool multiple) -> Vec
         let body=gtk_dialog_get_content_area(dialog);
         styled(body,"question",true);
         let filter=gtk_entry_new();
-        let hint=if multiple { c"Search by name or path" } else { c"Type to filter" };
+        let hint=c"Type to filter";
         gtk_entry_set_placeholder_text(filter,hint.as_ptr());
         gtk_entry_set_activates_default(filter,1);
         gtk_box_pack_start(body,filter,0,1,4);
@@ -255,7 +196,7 @@ fn selection_dialog(text title, RvList<(text,text)> items, bool multiple) -> Vec
         gtk_label_set_xalign(label,0.0);
         styled(label,"caption",true);
         gtk_box_pack_start(summary,label,1,1,0);
-        let hint=if multiple { c"Ctrl+Space  Choose    Enter  Attach" } else { c"↑ ↓  Navigate    Enter  Select" };
+        let hint=c"↑ ↓  Navigate    Enter  Select";
         let help=gtk_label_new(hint.as_ptr());
         styled(help,"caption",true);
         gtk_box_pack_start(summary,help,0,1,0);
@@ -267,10 +208,8 @@ fn selection_dialog(text title, RvList<(text,text)> items, bool multiple) -> Vec
         gtk_container_add(scroll,list);
         gtk_box_pack_start(body,scroll,1,1,2);
         let keys=items.as_slice().iter().map(|(a,b)|(a.to_lowercase(),b.to_lowercase())).collect();
-        let marked=if multiple { vec![false;count] } else { Vec::new() };
-        let counter=Box::new(Counter { label,action,checked:Cell::new(0),count:Cell::new(count),start:Cell::new(0) });
         let mut picker=Picker { list,scroll,dialog,items,keys,matches:Vec::new(),visible:Vec::new(),
-            boxes:Vec::new(),marked,query:String::new(),counter };
+            query:String::new(),label,action,start:0 };
         // The dialog and all callbacks are destroyed before the state drops.
         let state=std::ptr::from_mut(&mut picker).cast();
         filter_picker(filter,state);
@@ -281,18 +220,9 @@ fn selection_dialog(text title, RvList<(text,text)> items, bool multiple) -> Vec
         gtk_widget_grab_focus(filter);
         let accepted=gtk_dialog_run(dialog)==-3;
         let row=gtk_list_box_get_selected_row(list);
-        let mut answer=Vec::new();
-        if accepted {
-            save_marks(&mut picker);
-            for (index,flag) in picker.marked.iter().enumerate() {
-                if *flag { answer.push(index as int); }
-            }
-            if answer.is_empty() && !row.is_null() {
-                if let Some(index)=picker.visible.get(gtk_list_box_row_get_index(row) as usize) {
-                    answer.push(*index as int);
-                }
-            }
-        }
+        let answer=if accepted && !row.is_null() {
+            picker.visible.get(gtk_list_box_row_get_index(row) as usize).map(|i|*i as int)
+        } else { none() };
         gtk_widget_destroy(dialog);
         answer
     }

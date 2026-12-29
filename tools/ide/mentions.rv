@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep the caret in the message while matching a typed @query. A leading
+// @ is ordinary text until an explicit selection replaces it with a chip.
+use std text;
+
+struct Mention(int start, text query, ContextItems choices, list<int> matches,
+    list<int> checked, int index, int rows);
+
+fn mention_query(int start) -> option<text> {
+    if focused()!="request" { return none(); }
+    let (_,_,at)=cursor("request");
+    if at<=start || at-start>257 || selection_anchor("request")!=at { return none(); }
+    let source=value("request");
+    let word=text.take_chars(text.drop_chars(source,start),at-start);
+    let some(query)=text.strip_prefix(word,"@") else { return none(); };
+    for ch in ["@","\n","\r","\t"," "] { if text_contains(query,ch) { return none(); } }
+    some(query)
+}
+
+fn new_mentions(int rows) {
+    widget("request","mentions","popover","","completion",false);
+    column("mentions","mention-box",2,"suggest-box");
+    size("mention-box",if width("window")<900 { 334i32 } else { 402i32 },-1i32);
+    row("mention-box","mention-head",4,"mention-head");
+    label("mention-head","mention-title","Add context","panel-title",true);
+    label("mention-head","mention-count","","caption");
+    for i in 0..rows {
+        let id=f"mention-pick:{i}";
+        action_row("mention-box",id,"keep suggestion mention","",false,6);
+        glyph(id+"#line",id+"-icon","text-x-generic","muted");
+        label(id+"#line",id+"-name","","",true);
+        label(id+"#line",id+"-type","","type-badge");
+    }
+    label("mention-box","mention-detail","","caption description",true);
+    row("mention-box","mention-keys",5,"suggest-footer");
+    label("mention-keys","mention-multi","Ctrl+Space   Select","caption",true);
+    button("mention-keys","mention-close","Esc","keep quiet compact","","Keep the typed text");
+    button("mention-keys","mention-apply","Attach","keep compact primary","","Attach to message   Enter");
+}
+
+fn mention_kind(text kind, text name) -> (text,text) {
+    if kind=="note" { return ("camera-photo","Review"); }
+    if kind=="selection" { return ("edit-select-all","Selection"); }
+    if kind=="line" || kind=="symbol" || kind=="declaration" || kind=="symbols" || kind=="project-symbols" { return ("view-list","Symbols"); }
+    if kind=="problems" { return ("dialog-warning","Problems"); }
+    if kind=="unsaved" || kind=="disk" || kind=="diff" { return ("document-edit","Diff"); }
+    if kind=="output" { return ("utilities-terminal","Output"); }
+    (glyph_for(name),"File")
+}
+
+fn paint_mentions(Mention m) {
+    let count=list_len(m.matches);
+    let n=list_len(m.checked);
+    let page=m.index/m.rows*m.rows;
+    let lower=text.ascii_lower(m.query);
+    set_value("mention-count",if count==0 { "No matches" } else { f"{m.index+1} of {count}" });
+    set_value("mention-apply",if n==0 { "Attach" } else { f"Attach {n}" });
+    enable("mention-apply",n>0 || count>0);
+    for i in 0..m.rows {
+        let at=page+i;
+        let id=f"mention-pick:{i}";
+        show(id,at<count);
+        if at>=count { continue; }
+        let pos=m.matches[at];
+        let item=m.choices.items[pos];
+        let (title,hint)=m.choices.rows[pos];
+        let (face,kind)=mention_kind(item.kind,item.name);
+        let marked=list_contains(m.checked,pos);
+        icon(id+"-icon",if marked { "object-select-symbolic" } else { face+"-symbolic" });
+        class(id+"-icon","accent",marked);
+        set_value(id+"-name",title);
+        set_value(id+"-type",kind);
+        class(id,"chosen",at==m.index);
+        tip(id,title+"\n"+hint);
+        let offset=if lower=="" { none::<int>() } else { text.find(text.ascii_lower(title),lower) };
+        if let some(found)=offset { highlight_label(id+"-name",found,found+text.byte_len(lower)); }
+        else { highlight_label(id+"-name",0,0); }
+    }
+    let detail=if count==0 { if n>0 { "Enter attaches the checked items. Esc keeps your text." }
+        else { "Try a shorter name or press Esc to keep the text." } }
+        else { m.choices.rows[m.matches[m.index]].1 };
+    set_value("mention-detail",brief(detail,140));
+    tip("mention-detail",detail);
+    anchor_menu("mentions");
+}
+
+fn stop_mentions(mut Studio s) -> Studio {
+    if is_some(s.mention) {
+        remove_widget("mentions");
+        s.mention=none();
+    }
+    s
+}
+
+fn start_mentions(mut Studio s, int start) -> Studio {
+    s=stop_mentions(s);
+    if reviewing(s) || s.editor.side!="assistant" || is_some(s.book.draft) { return s; }
+    let some(query)=mention_query(start) else { return s; };
+    let choices=reference_choices(s);
+    if list_len(choices.items)==0 { return s; }
+    let rows=if height("window")<650 { 4 } else { 6 };
+    let m=Mention(start,query,choices,rank_items(choices.rows,query),[],0,rows);
+    new_mentions(rows);
+    paint_mentions(m);
+    s.mention=some(box(m));
+    s
+}
+
+fn update_mentions(mut Studio s, text action, text data) -> Studio {
+    let some(previous)=s.mention else { return s; };
+    let mut m=unbox(previous);
+    if action!="composed" || data!="request" { return stop_mentions(s); }
+    let some(query)=mention_query(m.start) else { return stop_mentions(s); };
+    if query!=m.query {
+        m.query=query;
+        m.matches=rank_items(m.choices.rows,query);
+        m.index=0;
+        paint_mentions(m);
+        s.mention=some(box(m));
+    }
+    s
+}
+
+fn mention_action(mut Studio s, text action, text data) -> Studio {
+    if action=="mention-start" {
+        if let ok(first)=parse_int(data) { return start_mentions(s,first); }
+    }
+    let some(previous)=s.mention else { return s; };
+    let mut m=unbox(previous);
+    if action=="mention-close" || mention_query(m.start)!=some(m.query) { return stop_mentions(s); }
+    let count=list_len(m.matches);
+    if action=="mention-apply" || text.starts_with(action,"mention-pick:") {
+        let mut picks=m.checked;
+        if let some(raw)=text.strip_prefix(action,"mention-pick:") {
+            let ok(row)=parse_int(raw) else { return s; };
+            let at=m.index/m.rows*m.rows+row;
+            if at>=count { return s; }
+            let item=m.matches[at];
+            if !list_contains(picks,item) { push(picks,item); }
+        } else if count>0 && list_len(picks)==0 { push(picks,m.matches[m.index]); }
+        if list_len(picks)==0 { return stop_mentions(s); }
+        s=stop_mentions(s);
+        match attach_items(s,m.choices,picks) {
+            ok(next) {
+                s=next;
+                replace_range("request",m.start,m.start+1+text.char_count(m.query),"");
+                render_references(s);
+                focus("request");
+                if s.chat.job!=0 { status("Attached to the next message."); }
+            }
+            err(why) { status(why,true); }
+        }
+        return s;
+    }
+    if count==0 { return s; }
+    if action=="mention-mark" {
+        let pos=m.matches[m.index];
+        if list_contains(m.checked,pos) { m.checked=[for n in m.checked if n!=pos { n }]; }
+        else { push(m.checked,pos); }
+    }
+    if action=="mention-up" { m.index=(m.index+count-1)%count; }
+    if action=="mention-down" { m.index=(m.index+1)%count; }
+    if action=="mention-prior" { m.index=if m.index<m.rows { 0 } else { m.index-m.rows }; }
+    if action=="mention-next" { m.index=if m.index+m.rows<count { m.index+m.rows } else { count-1 }; }
+    paint_mentions(m);
+    s.mention=some(box(m));
+    s
+}

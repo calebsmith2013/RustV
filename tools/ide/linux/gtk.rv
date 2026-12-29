@@ -211,6 +211,7 @@ unsafe extern "C" {
     pub fn gtk_combo_box_text_remove_all(combo: Obj);
     pub fn gtk_combo_box_text_get_active_text(combo: Obj) -> *mut c_char;
     pub fn gtk_combo_box_set_active(combo: Obj, which: i32);
+    pub fn gtk_search_entry_new() -> Obj;
     pub fn gtk_entry_new() -> Obj;
     pub fn gtk_entry_set_text(entry: Obj, value: Str);
     pub fn gtk_entry_set_placeholder_text(entry: Obj, value: Str);

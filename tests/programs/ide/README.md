@@ -7,7 +7,7 @@ writes, older records, evidence links, attachment offsets, approval scope and pr
 events. Adapter tests include picker ranking, zoom coordinates and pixel changes.
 The Ollama fixture binds an ephemeral loopback port.
 
-Run `make check-ide-desktop` for the [desktop workflow](desktop/README.md).
+Run `G_DEBUG=fatal-criticals make check-ide-desktop` for the [desktop workflow](desktop/README.md), including the live reference picker.
 It requires the [desktop libraries](../../../docs/studio.md#install-the-linux-desktop-libraries),
 Xvfb, xauth and the combined developer kit. No provider account or downloaded
 model is needed. The production executable never runs the fixture.
