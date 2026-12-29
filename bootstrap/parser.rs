@@ -2840,6 +2840,26 @@ impl Parser {
         self.expression_in(scope, minimum, ExpressionSite::Value)
     }
 
+    #[cfg(rv_scanner)]
+    fn interpolated_text(&mut self, scope: &Scope) -> Result<String> {
+        use syntax::rv_TextRead as Read;
+        syntax::rv_interpolated_text(|step| {
+            match step {
+                Read::v_Word => Ok((0, 0, self.take()?)),
+                Read::v_Expression => {
+                    let start = self.words.pos;
+                    let value = self.expression(scope, 0)?;
+                    Ok((start as u64, self.expression_type(scope, start), value))
+                }
+                Read::v_Require(start, id, style) => {
+                    self.declarations.typing.graph.field(start as usize, id, style.into());
+                    Ok((0, 0, String::new()))
+                }
+            }
+        }, |literal| format!("{literal:?}"))
+    }
+
+    #[cfg(not(rv_scanner))]
     fn interpolated_text(&mut self, scope: &Scope) -> Result<String> {
         let mut code = String::from("{ let mut output = String::new();");
         while !self.at("@end") {

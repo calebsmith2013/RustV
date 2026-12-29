@@ -231,3 +231,55 @@ fn test_compiler_rendered_fields() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_interpolated_text() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let field = "read"+id+"()";
+        let literal = "\"line "+id+"\"";
+        let fill = if n%2==0 { "☕" } else { "\u{200d}" };
+        test.equal(format_parts(""),("",""));
+        test.equal(format_parts("04"),("","04"));
+        test.equal(format_parts(">9"),(">","9"));
+        test.equal(format_parts(fill+"^8.1%"),(fill+"^","8.1%"));
+        let parse = |words,fail| {
+            let mut index = 0;
+            let mut reads = 0;
+            let mut uses = list<(int,int,bool)>();
+            let output = interpolated_text(|step| {
+                reads+=1;
+                if reads==fail { return err("interrupted"); }
+                match step {
+                    TextRead::Word | TextRead::Expression {
+                        let word = words[index];
+                        index+=1;
+                        ok((index,n,word))
+                    }
+                    TextRead::Require(start,ty,kind) {
+                        push(uses,(start,ty,kind==FieldStyle::Integer));
+                        ok((0,0,""))
+                    }
+                }
+            },|value| "\""+value+"\"");
+            (output,uses,reads)
+        };
+        let sample = [literal,"@{",field,"@}","@{","number","@:"+fill+"^8X","@}","@end"];
+        let (output,uses,total) = parse(sample,0);
+        let setup = "{ let mut output = String::new();output.push_str("+literal+");";
+        let plain = "RvTextPart::append_to("+field+", &mut output);";
+        let part = "{ use ::std::fmt::Write as _; let part = RvIntegerPart::integer(number); ";
+        let quoted = "write!(output, \"{:"+fill+"^8X}\", part).unwrap(); }";
+        test.equal(output,ok(setup+plain+part+quoted+"output }"));
+        test.equal(uses,[(3,n,false),(6,n,true)]);
+        test.equal(total,11);
+        for i in 1..12 {
+            let stopped = parse(sample,i);
+            test.equal(stopped.0,err("interrupted"));
+            test.equal(stopped.2,i);
+        }
+        test.equal(parse(["@end"],0).0,ok("{ let mut output = String::new();output }"));
+        test.equal(parse(["?"],0).0,err("expected text or an interpolation field"));
+        test.equal(parse(["@{",field,","],0).0,err("expected one expression per interpolation field"));
+        ok(())
+    })
+}

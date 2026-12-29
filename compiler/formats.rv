@@ -179,3 +179,52 @@ fn interpolation_field(mut text out, text field, text align, text tail) -> (Fiel
     text_append(literal, "}");
     (style, out, literal)
 }
+
+// Only the first two Unicode scalars can form an alignment prefix.
+// Use the same split when checking a suffix and when emitting it.
+fn format_parts(text spec) -> (text,text) {
+    let chars = utf8.codepoints(utf8.take_chars(spec,2));
+    let count = format_alignment(option_unwrap_or(list_get(chars,0),0),
+                                 option_unwrap_or(list_get(chars,1),0));
+    (utf8.take_chars(spec,count),utf8.drop_chars(spec,count))
+}
+
+enum TextRead { Word, Expression, Require(int,int,FieldStyle) }
+
+// The parser supplies translated expressions and their type IDs. Keep
+// the original expression position for diagnostics. Each field is read
+// once, and its checked format is quoted using the target's own rules.
+fn interpolated_text(mut fn(TextRead) -> result<(int,int,text)> read,
+                     fn(text) -> text quote) -> result<text> {
+    let mut code = "{ let mut output = String::new();";
+    loop {
+        let word = read(TextRead::Word)?;
+        if word.2=="@end" { break; }
+        if word.2!="@{" {
+            if text_byte_at(word.2,0)!=34 { return err("expected text or an interpolation field"); }
+            text_append(code,interpolation_piece("",word.2,true));
+            continue;
+        }
+        let (start,id,field) = read(TextRead::Expression)?;
+        let token = read(TextRead::Word)?;
+        let mut end = token.2;
+        let mut style = FieldStyle::Display;
+        if let some(spec) = utf8.strip_prefix(end,"@:") {
+            let (align,tail) = format_parts(spec);
+            let (kind,part,literal) = interpolation_field("",field,align,tail);
+            style=kind;
+            text_append(code,part);
+            text_append(code,"; write!(output, ");
+            text_append(code,quote(literal));
+            text_append(code,", part).unwrap(); }");
+            let close = read(TextRead::Word)?;
+            end=close.2;
+        } else {
+            text_append(code,interpolation_piece("",field,false));
+        }
+        read(TextRead::Require(start,id,style))?;
+        if end!="@}" { return err("expected one expression per interpolation field"); }
+    }
+    text_append(code,"output }");
+    ok(code)
+}

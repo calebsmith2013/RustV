@@ -4,6 +4,7 @@
 //! seed and self-hosted components share escaping and source locations.
 use super::{lex, literals, Result};
 use std::borrow::Cow;
+#[cfg(not(rv_scanner))]
 use std::fmt::Write as _;
 
 const MAX_DEPTH: usize = 24;
@@ -297,15 +298,6 @@ fn field_end(bytes: &[u8], mut i: usize) -> Option<(usize, Option<usize>)> {
     None
 }
 
-#[cfg(rv_scanner)]
-fn alignment(spec: &str) -> (&str, &str) {
-    let mut chars = spec.chars();
-    let Some(first) = chars.next() else { return ("", spec); };
-    let second = chars.next().map_or(0, |c| c as u64);
-    let count = super::scanner::rv_format_alignment(first as u64, second);
-    spec.split_at(if count == 2 { first.len_utf8() + 1 } else { count as usize })
-}
-
 // A single fill character can precede alignment. Exclude the field and
 // literal delimiters. The surrounding string scanner owns those bytes.
 #[cfg(not(rv_scanner))]
@@ -327,6 +319,9 @@ fn alignment(spec: &str) -> (&str, &str) {
 // Only canonical static widths, precisions and numeric styles may reach
 // a Rust format literal. No argument numbers, dynamic widths or nested fields.
 fn format_spec(spec: &str) -> Result<String> {
+    #[cfg(rv_scanner)]
+    let (align, tail) = super::scanner::rv_format_parts(spec.to_owned());
+    #[cfg(not(rv_scanner))]
     let (align, tail) = alignment(spec);
     #[cfg(rv_scanner)]
     let body = super::scanner::rv_format_tail(std::sync::Arc::from(tail.as_bytes()), !align.is_empty())?;
@@ -412,12 +407,8 @@ impl Field {
     }
 }
 
+#[cfg(not(rv_scanner))]
 pub(super) fn append_piece(out: &mut String, value: String, literal: bool) {
-    #[cfg(rv_scanner)]
-    {
-        *out = super::scanner::rv_interpolation_piece(std::mem::take(out), value, literal);
-    }
-    #[cfg(not(rv_scanner))]
     if literal {
         write!(out, "output.push_str({value});").unwrap();
     } else {
@@ -425,25 +416,21 @@ pub(super) fn append_piece(out: &mut String, value: String, literal: bool) {
     }
 }
 
-// Field expressions may suspend, return or have side effects. Bind the
-// converted value once before passing formatting arguments to write!.
 #[cfg(rv_scanner)]
-pub(super) fn formatted(out: &mut String, field: String, spec: &str) -> Field {
-    use super::scanner::rv_FieldStyle::*;
-    let (align, tail) = alignment(spec);
-    let (style, code, literal) = super::scanner::rv_interpolation_field(
-        std::mem::take(out), field, align.to_owned(), tail.to_owned(),
-    );
-    *out = code;
-    write!(out, "; write!(output, {literal:?}, part).unwrap(); }}").unwrap();
-    match style {
-        v_Display => Field::Display,
-        v_Signed => Field::Signed,
-        v_Integer => Field::Integer,
-        v_Float => Field::Float,
+impl From<super::scanner::rv_FieldStyle> for Field {
+    fn from(style: super::scanner::rv_FieldStyle) -> Self {
+        use super::scanner::rv_FieldStyle::*;
+        match style {
+            v_Display => Self::Display,
+            v_Signed => Self::Signed,
+            v_Integer => Self::Integer,
+            v_Float => Self::Float,
+        }
     }
 }
 
+// Field expressions may suspend, return or have side effects. Bind the
+// converted value once before passing formatting arguments to write!.
 #[cfg(not(rv_scanner))]
 pub(super) fn formatted(out: &mut String, field: String, spec: &str) -> Field {
     let (align, tail) = alignment(spec);
