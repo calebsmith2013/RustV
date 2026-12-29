@@ -70,6 +70,12 @@ def check_trust(app, work, url, ca, env):
 
     root = Path(ca)
     missing = str(work / "missing")
+    request(False)
+    if sys.platform == "darwin":
+        # The Apple client requires system trust. A PEM variable cannot
+        # override it. Never import a fixture into the user's keychain.
+        request(False, SSL_CERT_FILE=ca)
+        return
     folder = work / os.fsdecode(b"roots-\xff")
     folder.mkdir()
     (folder / "broken").symlink_to(missing)
@@ -78,7 +84,6 @@ def check_trust(app, work, url, ca, env):
     nested = folder / "nested"
     nested.mkdir()
     (nested / "unrelated").symlink_to(root)
-    request(False)
     request(False, SSL_CERT_FILE=missing)
     request(False, SSL_CERT_FILE="")
     request(False, SSL_CERT_DIR=str(folder))
@@ -102,7 +107,7 @@ def fetch(primary, work):
     app = work / ("fetch" + primary.suffix)
     subprocess.run([primary, "build", source, "-o", app], cwd=work, timeout=180, check=True)
     for use_tls in (False, True):
-        if use_tls and (sys.platform != "linux" or not shutil.which("openssl")):
+        if use_tls and (sys.platform not in ("linux", "darwin") or not shutil.which("openssl")):
             continue
         env = dict(os.environ, NO_PROXY="*", no_proxy="*")
         with ThreadingHTTPServer(("127.0.0.1", 0), Download) as server:
@@ -150,7 +155,7 @@ def verify(kit, primary, dist, work):
         call("sdk", "add", "http", "--from", dist)
     assert not list((kit / "stdlib-deps").glob("librustls_platform_verifier-*.rlib"))
     verifier = list((folder / "deps").glob("librustls_platform_verifier-*.rlib"))
-    if sys.platform == "linux":
+    if sys.platform in ("linux", "darwin"):
         assert not verifier
         for path in (kit / "stdlib-deps", folder / "deps"):
             assert not list(path.glob("librustls_native_certs-*.rlib"))

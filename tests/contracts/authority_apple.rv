@@ -1,0 +1,134 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Replace only the framework imports. Track owned references, copy the
+// array contents at append time, and check the exact evidence at release.
+use std::{cell::RefCell, collections::BTreeMap};
+static kCFTypeArrayCallBacks: u8 = 0;
+
+#[derive(Default)]
+struct Trace {
+    u8 fail,
+    usize next,
+    BTreeMap<usize,list<u8>> owned,
+    list<list<u8>> certificates,
+    list<u8> host,
+    list<u8> status,
+    option<f64> date,
+    bool evaluated,
+}
+
+thread_local! {
+    static TRACE: RefCell<Trace> = RefCell::new(Trace::default());
+}
+
+pub(super) fn start(u8 fail) {
+    TRACE.with_borrow_mut(|state| {
+        assert!(state.owned.is_empty());
+        *state = Trace { fail, ..Trace::default() };
+    });
+}
+
+pub(super) fn finish(&[&[u8]] chain, &str host, &[u8] status, option<int> time) {
+    TRACE.with_borrow(|state| {
+        assert!(state.owned.is_empty(), "framework reference leak");
+        if state.fail == 0 || state.fail == 12 {
+            assert!(state.evaluated);
+            assert_eq!(state.certificates, chain);
+            assert_eq!(state.host, host.as_bytes());
+            assert_eq!(state.status, status);
+            let date = state.date.unwrap();
+            if let some(stamp) = time { assert_eq!(date, stamp as f64 - 978307200.0); }
+        } else {
+            assert!(!state.evaluated);
+        }
+    });
+}
+
+fn fail(u8 step) -> bool { TRACE.with_borrow(|state| state.fail == step) }
+
+fn create(u8 step, &[u8] data) -> Ref {
+    if fail(step) { return null(); }
+    TRACE.with_borrow_mut(|state| {
+        state.next += 1;
+        state.owned.insert(state.next, data.to_vec());
+        std::ptr::without_provenance(state.next)
+    })
+}
+
+fn value(Ref handle) -> list<u8> {
+    TRACE.with_borrow(|state| state.owned[&handle.addr()].clone())
+}
+
+unsafe fn CFRelease(Ref handle) {
+    TRACE.with_borrow_mut(|state| assert!(state.owned.remove(&handle.addr()).is_some()));
+}
+
+unsafe fn CFArrayCreateMutable(Ref allocator, isize capacity, *const u8 callbacks) -> Handle {
+    assert!(allocator.is_null() && capacity == 0);
+    assert_eq!(callbacks, std::ptr::addr_of!(kCFTypeArrayCallBacks));
+    create(1, b"chain").cast_mut()
+}
+
+unsafe fn CFArrayAppendValue(Handle array, Ref cert) {
+    assert_eq!(value(array), b"chain");
+    let data = value(cert);
+    TRACE.with_borrow_mut(|state| state.certificates.push(data));
+}
+
+unsafe fn CFDataCreate(Ref allocator, *const u8 bytes, isize size) -> Ref {
+    assert!(allocator.is_null() && size > 0);
+    let step = if TRACE.with_borrow(|state| state.date.is_some()) { 10 } else { 2 };
+    create(step, unsafe { std::slice::from_raw_parts(bytes, size as usize) })
+}
+
+unsafe fn SecCertificateCreateWithData(Ref allocator, Ref data) -> Ref {
+    assert!(allocator.is_null());
+    create(3, &value(data))
+}
+
+unsafe fn CFStringCreateWithBytes(Ref allocator, *const u8 bytes, isize size,
+                                  u32 encoding, u8 external) -> Ref {
+    assert!(allocator.is_null() && size > 0 && encoding == 0x08000100 && external == 0);
+    create(4, unsafe { std::slice::from_raw_parts(bytes, size as usize) })
+}
+
+unsafe fn SecPolicyCreateSSL(u8 server, Ref name) -> Ref {
+    assert_eq!(server, 1);
+    let host = value(name);
+    TRACE.with_borrow_mut(|state| state.host = host);
+    create(5, b"ssl")
+}
+
+unsafe fn SecTrustCreateWithCertificates(Ref array, Ref policy, *mut Handle output) -> i32 {
+    assert_eq!(value(array), b"chain");
+    assert_eq!(value(policy), b"ssl");
+    if fail(6) { return -1; }
+    unsafe { *output = create(7, b"trust").cast_mut(); }
+    0
+}
+
+unsafe fn CFDateCreate(Ref allocator, f64 date) -> Ref {
+    assert!(allocator.is_null());
+    TRACE.with_borrow_mut(|state| state.date = some(date));
+    create(8, b"date")
+}
+
+unsafe fn SecTrustSetVerifyDate(Handle trust, Ref date) -> i32 {
+    assert_eq!(value(trust), b"trust");
+    assert_eq!(value(date), b"date");
+    if fail(9) { -1 } else { 0 }
+}
+
+unsafe fn SecTrustSetOCSPResponse(Handle trust, Ref data) -> i32 {
+    assert_eq!(value(trust), b"trust");
+    let status = value(data);
+    TRACE.with_borrow_mut(|state| state.status = status);
+    if fail(11) { -1 } else { 0 }
+}
+
+unsafe fn SecTrustEvaluateWithError(Handle trust, *mut Ref error) -> bool {
+    assert_eq!(value(trust), b"trust");
+    assert!(error.is_null());
+    TRACE.with_borrow_mut(|state| state.evaluated = true);
+    !fail(12)
+}

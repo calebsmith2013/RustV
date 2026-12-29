@@ -51,6 +51,8 @@ hash/hash_files.rv
 http/http.rv
 http/http_client.rv
 http/http_connection.rv
+http/http_apple.rv
+http/http_verifier.rv
 identifiers/ids.rv
 identifiers/uuid.rv
 io/io_adapter.rv

@@ -419,7 +419,7 @@ def generate_library(generated, translate, *, prepare_importer, headless=False):
     digests = ("digest_blocks", "sha1", "sha1_api", "uuid_digest", "sha256", "sha256_api", "auth")
     translate("digests", [core_source(name) for name in digests], "emit-sync")
     translate("http_policy", [core_source(name) for name in
-                              ("civil_calendar", "http_link", "http_request", "http_date", "http_retry")], "emit-sync")
+                              ("civil_calendar", "http_link", "http_request", "http_date", "http_retry", "trust_peer")], "emit-sync")
     colors = ("color", "color_spaces", "color_gradient", "color_distance", "color_names", "color_terminal", "color_parse", "color_format", "random_draw", "color_palette")
     translate("color", [core_source(name) for name in colors], "emit-sync")
     translate("color_host", [ROOT / "stdlib/modules/color/adapter.rv"], "project", "lower")

@@ -1,0 +1,47 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Trust decisions belong to the operating system. Rustls verifies each
+// TLS handshake signature with the client's own provider.
+use super::policy::{rv__trust_peer, RvList};
+use std::sync::Arc;
+use rustls::{
+    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    crypto::{self, CryptoProvider},
+    pki_types::{CertificateDer, ServerName, UnixTime},
+    DigitallySignedStruct, Error, SignatureScheme,
+};
+
+#[derive(Debug)]
+pub(super) struct Verifier(pub(super) Arc<CryptoProvider>);
+
+impl ServerCertVerifier for Verifier {
+    // The platform checks the whole chain with the same hostname and time.
+    fn verify_server_cert(&self, &CertificateDer<'_> end, &[CertificateDer<'_>] chain,
+                          &ServerName<'_> name, &[u8] status, UnixTime now)
+            -> result<ServerCertVerified, Error> {
+        let evidence = rv__trust_peer(name.to_str().into_owned(), Arc::from(end.as_ref()),
+            RvList::new(chain.iter().map(|cert| Arc::from(cert.as_ref())).collect()),
+            Arc::from(status), now.as_secs()).map_err(Error::General)?;
+        super::authority::evaluate(&evidence).map_err(Error::General)?;
+        ok(ServerCertVerified::assertion())
+    }
+
+    // Use the provider's TLS 1.2 signature rules.
+    fn verify_tls12_signature(&self, &[u8] message, &CertificateDer<'_> certificate,
+                              &DigitallySignedStruct signature) -> result<HandshakeSignatureValid, Error> {
+        crypto::verify_tls12_signature(message, certificate, signature,
+                                       &self.0.signature_verification_algorithms)
+    }
+
+    // TLS 1.3 has its own signature scheme constraints.
+    fn verify_tls13_signature(&self, &[u8] message, &CertificateDer<'_> certificate,
+                              &DigitallySignedStruct signature) -> result<HandshakeSignatureValid, Error> {
+        crypto::verify_tls13_signature(message, certificate, signature,
+                                       &self.0.signature_verification_algorithms)
+    }
+
+    // Advertise exactly the schemes the signature checks can handle.
+    fn supported_verify_schemes(&self) -> list<SignatureScheme> {
+        self.0.signature_verification_algorithms.supported_schemes()
+    }
+}

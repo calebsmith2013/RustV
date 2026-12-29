@@ -275,7 +275,7 @@
 ### Changed
 
 - Run `python3 tools/stdlib_progress.py --service-clients` to see RustV entry points, native adapters and the combined dependency totals for the SDK and optional clients. Add `--json` for exact versions.
-- On Linux and BSD, the full and portable [HTTPS clients](docs/api/http.md) now use RustV to select system or private CA files and directories. They keep Rustls server verification and no longer load three certificate discovery crates on those targets.
+- On Linux and BSD, the full and portable [HTTPS clients](docs/api/http.md) now use RustV to select system or private CA files and directories. They keep Rustls server verification and no longer load three certificate discovery crates on those targets. macOS clients now ask Security.framework directly to verify the server name, certificate chain and stapled status.
 - [Portable Rust hosts](docs/portable-sdk.md) using `--data-libs` now share the SQLite driver with RustV packages. Replace `--sdk-crate rusqlite` and the import with `rustv_sqlite`. The [updated host example](tests/programs/runtime/portable_consumer.rv) shows statement reuse, checked unsigned inputs, progress callbacks and backups. For other `rusqlite` APIs, declare it in Cargo. The offline mirror drops seven crates.
 - `sqlite_store` reuses prepared statements for repeated SQL in a batch. Each schema version gets a fresh cache and each execution binds its own values.
 - The RustV compiler now decides when local variables and their fields can be read directly, moved or copied. Read short array and list indices such as `table[18+(x>>24)]` without copying the collection. An index that calls a function still takes a snapshot before the call.

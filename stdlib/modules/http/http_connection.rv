@@ -33,6 +33,16 @@ struct Peer {
     u16 port,
 }
 
+#[cfg(all(target_vendor = "apple",not(any(rustv_command_sdk,rustv_service_sdk))))]
+mod authority {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_http_apple.rs"));
+}
+
+#[cfg(all(target_vendor = "apple",not(any(rustv_command_sdk,rustv_service_sdk))))]
+mod platform {
+    include!(concat!(env!("RUSTV_CORE_DIR"), "/host_http_verifier.rs"));
+}
+
 // Cache a provider and trust configuration private to this HTTP client.
 #[cfg(not(any(rustv_command_sdk,rustv_service_sdk)))]
 fn connector() -> result<Arc<rustls::ClientConfig>, text> {
@@ -45,7 +55,10 @@ fn connector() -> result<Arc<rustls::ClientConfig>, text> {
                 .with_safe_default_protocol_versions().map_err(|e| e.to_string())?;
             #[cfg(all(unix,not(any(target_vendor = "apple",target_os = "android",target_arch = "wasm32"))))]
             let trusted = builder.with_root_certificates(crate::tls_client::system_roots()?);
-            #[cfg(not(all(unix,not(any(target_vendor = "apple",target_os = "android",target_arch = "wasm32")))))]
+            #[cfg(target_vendor = "apple")]
+            let trusted = builder.dangerous()
+                .with_custom_certificate_verifier(Arc::new(platform::Verifier(provider)));
+            #[cfg(not(any(target_vendor = "apple",all(unix,not(any(target_os = "android",target_arch = "wasm32"))))))]
             let trusted = {
                 let verifier = rustls_platform_verifier::Verifier::new(provider)
                     .map_err(|e| e.to_string())?;

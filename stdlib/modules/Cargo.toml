@@ -56,5 +56,5 @@ serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
 libgit2-sys = { version = "=0.18.8", default-features = false, features = ["vendored", "https", "ssh"], optional = true }
 
 # Unix file stores use RustV path selection and Rustls verification.
-[target.'cfg(not(all(unix, not(any(target_vendor = "apple", target_os = "android", target_arch = "wasm32")))))'.dependencies]
+[target.'cfg(not(any(target_vendor = "apple", all(unix, not(any(target_os = "android", target_arch = "wasm32"))))))'.dependencies]
 rustls-platform-verifier = { version = "=0.7.1", optional = true }

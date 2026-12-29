@@ -170,11 +170,11 @@ class PackageList(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "unexpected Tokio"):
                     build_http_component.libraries(root, host, root / "second")
 
-    def test_linux_http_uses_the_existing_rustls(self):
-        for arch in ("x86_64", "aarch64"):
-            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
+    def test_unix_http_uses_the_existing_rustls(self):
+        for host in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
+                     "x86_64-apple-darwin", "aarch64-apple-darwin"):
+            with self.subTest(host=host), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
-                host = arch + "-unknown-linux-gnu"
                 generated = root / "portable-generated" / host
                 generated.mkdir(parents=True)
                 (generated / "scanner.rs").touch()

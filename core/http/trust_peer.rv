@@ -1,0 +1,27 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A platform trust evaluation receives the peer and all the evidence
+// from a single handshake. The verifier owns no mutable trust state.
+use std text as utf8;
+
+struct _TrustPeer(text host, list<bytes> chain, option<bytes> staple, int seconds);
+
+// Keep the end entity first. The TLS engine has already parsed the server
+// name as a DNS name or an IP address. Remove one absolute DNS terminator.
+fn _trust_peer(text hostname, bytes leaf, list<bytes> intermediates, bytes ocsp,
+               int seconds) -> result<_TrustPeer> {
+    let name = option_unwrap_or(utf8.strip_suffix(hostname,"."),hostname);
+    if name=="" || text_contains(name,"\0") || utf8.ends_with(name,".") {
+        return err("invalid HTTPS server name");
+    }
+    // Do not wrap a platform clock conversion at either end of the range.
+    // TLS validation dates can extend through the last second of year 9999.
+    if seconds > 253402300799 { return err("unsupported HTTPS verification time"); }
+    if leaf==b"" { return err("missing HTTPS peer certificate"); }
+    let mut chain = [leaf];
+    for certificate in intermediates {
+        if certificate==b"" { return err("empty HTTPS intermediate certificate"); }
+        push(chain,certificate);
+    }
+    let staple = if ocsp==b"" { none() } else { some(ocsp) };
+    ok(_TrustPeer(name,chain,staple,seconds))
+}

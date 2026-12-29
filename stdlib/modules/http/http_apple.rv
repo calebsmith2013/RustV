@@ -1,0 +1,104 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep every Core Foundation reference local to one synchronous evaluation.
+use super::policy::rv__TrustPeer as Peer;
+use std::{ffi::c_void, ptr::{null, null_mut}};
+
+type Ref = *const c_void;
+type Handle = *mut c_void;
+const UTF8: u32 = 0x08000100;
+
+#[link(name = "CoreFoundation", kind = "framework")]
+extern "C" {
+    static kCFTypeArrayCallBacks: c_void;
+    // Create an array retaining the certificates added to it.
+    fn CFArrayCreateMutable(Ref allocator, isize capacity, Ref callbacks) -> Handle;
+    // Append a certificate in wire order.
+    fn CFArrayAppendValue(Handle list, Ref certificate);
+    // Copy an arbitrary DER object.
+    fn CFDataCreate(Ref allocator, *const u8 bytes, isize length) -> Ref;
+    // Create an absolute verification date relative to 2001-01-01 UTC.
+    fn CFDateCreate(Ref allocator, f64 time) -> Ref;
+    // Preserve the complete checked server name.
+    fn CFStringCreateWithBytes(Ref allocator, *const u8 bytes, isize length,
+                               u32 encoding, u8 external) -> Ref;
+    // Balance one create-rule reference.
+    fn CFRelease(Ref value);
+}
+
+#[link(name = "Security", kind = "framework")]
+extern "C" {
+    // Decode one DER certificate.
+    fn SecCertificateCreateWithData(Ref allocator, Ref data) -> Ref;
+    // Require server authentication and name matching.
+    fn SecPolicyCreateSSL(u8 server, Ref name) -> Ref;
+    // Build a new evaluation against the caller's system trust settings.
+    fn SecTrustCreateWithCertificates(Ref chain, Ref policy, *mut Handle trust) -> i32;
+    // Evaluate at the verification time supplied by Rustls.
+    fn SecTrustSetVerifyDate(Handle trust, Ref date) -> i32;
+    // Supply the status response delivered by the peer.
+    fn SecTrustSetOCSPResponse(Handle trust, Ref data) -> i32;
+    // Ask Security.framework for the final trust decision.
+    fn SecTrustEvaluateWithError(Handle trust, *mut Ref error) -> bool;
+}
+
+struct Owned(Ref);
+
+impl Owned {
+    // Accept only non-null objects returned under the CF create rule.
+    unsafe fn take(Ref value) -> result<Self, text> {
+        if value.is_null() { return err("could not create HTTPS trust object".into()); }
+        ok(Self(value))
+    }
+
+    // CFDataCreate copies the slice before its borrow ends.
+    fn data(&[u8] bytes) -> result<Self, text> {
+        unsafe { Self::take(CFDataCreate(null(), bytes.as_ptr(), bytes.len() as isize)) }
+    }
+}
+
+impl Drop for Owned {
+    // Each guard owns exactly one reference, including on early returns.
+    fn drop(&mut self) {
+        unsafe { CFRelease(self.0); }
+    }
+}
+
+// Keep the platform's server policy, local roots and revocation settings.
+pub(super) fn evaluate(&Peer peer) -> result<(), text> {
+    // SAFETY: all inputs are borrowed from this handshake. The retaining
+    // array outlives trust creation and the guards keep every CF argument
+    // live through its last call. Neither a policy nor a date can be null.
+    unsafe {
+        let chain = Owned::take(CFArrayCreateMutable(null(), 0,
+            std::ptr::addr_of!(kCFTypeArrayCallBacks)))?;
+        for bytes in peer.p_chain.as_slice() {
+            let raw = Owned::data(bytes)?;
+            let cert = Owned::take(SecCertificateCreateWithData(null(), raw.0))?;
+            CFArrayAppendValue(chain.0.cast_mut(), cert.0);
+        }
+        let host = peer.p_host.as_bytes();
+        let name = Owned::take(CFStringCreateWithBytes(null(), host.as_ptr(),
+            host.len() as isize, UTF8, 0))?;
+        let policy = Owned::take(SecPolicyCreateSSL(1, name.0))?;
+        let mut handle = null_mut();
+        if SecTrustCreateWithCertificates(chain.0, policy.0, &mut handle) != 0 {
+            return err("could not create HTTPS trust evaluation".into());
+        }
+        let _trust = Owned::take(handle)?;
+        let date = Owned::take(CFDateCreate(null(), peer.p_seconds as f64 - 978307200.0))?;
+        if SecTrustSetVerifyDate(handle, date.0) != 0 {
+            return err("could not set HTTPS verification time".into());
+        }
+        if let some(bytes) = &peer.p_staple {
+            let response = Owned::data(bytes)?;
+            if SecTrustSetOCSPResponse(handle, response.0) != 0 {
+                return err("could not set HTTPS certificate status".into());
+            }
+        }
+        if !SecTrustEvaluateWithError(handle, null_mut()) {
+            return err("system rejected the HTTPS server certificate".into());
+        }
+    }
+    ok(())
+}

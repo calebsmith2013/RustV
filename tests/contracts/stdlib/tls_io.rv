@@ -239,3 +239,34 @@ fn test_https_distinct_roots() -> result<unit> {
         ok(())
     })
 }
+
+fn test_https_peer_evidence() -> result<unit> {
+    trials(|n| {
+        let seconds = draw(n,0)%253402300800;
+        let mut intermediates = list<bytes>();
+        let mut expected = [b"site"];
+        for i in 0..draw(n,1)%8 {
+            let entry = if i%2==0 { b"first" } else { b"second" };
+            push(intermediates,entry);
+            push(expected,entry);
+        }
+        let remote = _trust_peer("example.org.",b"site",intermediates,b"response",seconds)?;
+        test.equal(remote.host,"example.org");
+        test.equal(remote.chain,expected);
+        test.equal(remote.seconds,seconds);
+        test.equal(remote.staple,some(b"response"));
+        for host in ["::1","127.0.0.1","host"] {
+            let local = _trust_peer(host,b"local",[],b"",253402300799)?;
+            test.equal(local.host,host);
+            test.equal(local.staple,none());
+            test.equal(local.chain,[b"local"]);
+        }
+        for bad in ["",".","host..","n\0ame"] {
+            test.equal(is_err(_trust_peer(bad,b"site",[],b"",0)),true);
+        }
+        test.equal(is_err(_trust_peer("test",b"",[],b"",0)),true);
+        test.equal(is_err(_trust_peer("test",b"site",[b""],b"",0)),true);
+        test.equal(is_err(_trust_peer("test",b"site",[],b"",253402300800)),true);
+        ok(())
+    })
+}

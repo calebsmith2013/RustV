@@ -267,7 +267,7 @@ COMPANIONS = {
                            "service_json", "vault_json", "json_pages", "json_snapshot", "json_compact",
                            "decimal_parse", "decimal_shortest", "csv_float"),
     "stdlib.system": ("desktop_messages", "json_string", "json_path"),
-    "stdlib.tls_io": ("tls_io", "web_roots", "trust_paths"),
+    "stdlib.tls_io": ("tls_io", "web_roots", "trust_paths", "trust_peer"),
     "stdlib.glb": ("glb_file", "glb_mesh", "glb_vertex"),
     "stdlib.ready_tasks": ("ready_tasks",),
     "stdlib.timer_queue": ("timer_queue",),
@@ -1303,14 +1303,14 @@ def eeprom_directory(suites, fallback):
 def local_tls(suites, parent, root, env):
     """Give only the selected test batch fresh, disposable loopback identities."""
     selected = {suite["name"] for suite in suites}
-    if not selected.intersection({"stdlib.net_tls", "stdlib.https", contract_adapters.PROVIDERS}):
+    if not selected.intersection({"stdlib.net_tls", "stdlib.https", contract_adapters.PLATFORM, contract_adapters.PROVIDERS}):
         yield
         return
     import runpy
     import ssl
 
     create_identity = runpy.run_path(str(ROOT / "tests/sdk/http_component.py"))["tls_peer"]
-    if "stdlib.https" in selected or contract_adapters.PROVIDERS in selected:
+    if selected.intersection({"stdlib.https", contract_adapters.PLATFORM, contract_adapters.PROVIDERS}):
         server = parent / "https"
         server.mkdir(mode=0o700)
         for label in (("a", "b") if "stdlib.https" in selected else ("a",)):
@@ -1639,6 +1639,7 @@ def source_coverage(root, suites, measurement):
     web = {source for suite in contract_adapters.BROWSER for source in contract_adapters.SOURCES[suite].values()}
     pcm = set(contract_adapters.SOURCES[contract_adapters.PCM].values())
     direct_native = {*pcm, *contract_adapters.SOURCES[contract_adapters.HOST_URL].values(),
+                     *contract_adapters.SOURCES[contract_adapters.PLATFORM].values(),
                      *contract_adapters.SOURCES[contract_adapters.PROVIDERS].values(),
                      *contract_adapters.SOURCES[contract_adapters.SYSTEM_GIT].values(),
                      *contract_adapters.SOURCES[contract_adapters.SYSTEM_SQLITE].values(),

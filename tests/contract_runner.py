@@ -251,6 +251,9 @@ for suite_name, required in {
                              "stdlib/sqlite_driver/lib.rv", "stdlib/sqlite_driver/system.rv"},
     "stdlib.git_system": {"tests/contracts/git_system_fixture.rv", "tests/contracts/git_system_device.rv",
                           "stdlib/modules/git/git_system.rv"},
+    "stdlib.platform_verifier": {"tests/contracts/platform_fixture.rv", "tests/contracts/platform_device.rv",
+                                 "tests/contracts/authority_apple.rv", "core/http/trust_peer.rv",
+                                 "stdlib/modules/http/http_verifier.rv", "stdlib/modules/http/http_apple.rv"},
     "stdlib.service_providers": {"tests/contracts/openssl_fixture.rv", "tests/contracts/openssl_device.rv",
                                  "stdlib/modules/net/socket_io.rv", "stdlib/modules/openssl/crypto.rv",
                                  "stdlib/modules/openssl/identity.rv", "stdlib/modules/openssl/stream.rv",
@@ -2307,7 +2310,7 @@ impl<T: Writer> Writer for Buffer<T> {
     assert sources["executed"] == 2 and note in sources["shared"]
     # Standalone provider files have their own probes. Registering a
     # probe must never count as executing the provider.
-    for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.service_providers"):
+    for suite in ("stdlib.git_system", "stdlib.sqlite_system", "stdlib.platform_verifier", "stdlib.service_providers"):
         for provider in contracts.contract_adapters.SOURCES[suite].values():
             bodies = {f"{provider}/{name}" for name in contract_coverage.definitions(extra_copy / provider)}
             assert bodies and bodies <= set(sources["missing"])
@@ -2362,7 +2365,7 @@ impl<T: Writer> Writer for Buffer<T> {
         "stdlib.unix_host", "stdlib.private_files", "stdlib.bsd_watch", "stdlib.service_host",
         "stdlib.host_url", "stdlib.watch_host", "stdlib.file_workers", "stdlib.connect_host", "stdlib.windows_poll", "stdlib.windows_files",
         "stdlib.windows_host", "stdlib.command_host", "stdlib.git_history_host", "stdlib.git_transport_host",
-        "stdlib.git_system", "stdlib.sqlite_system", "stdlib.service_providers",
+        "stdlib.git_system", "stdlib.sqlite_system", "stdlib.platform_verifier", "stdlib.service_providers",
         "stdlib.temporary_handles", "stdlib.web_adapters", "stdlib.web_auth", "stdlib.bytes"])
     batches = list(contracts.batches(chosen, "stdlib"))
     assert all(len(group) == 1 for group in batches) and len(batches) == len(chosen)

@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std env;
+use std fs;
+use std test;
+
+host fn platform_probe(bytes issuer, bytes certificate, bytes key, int seconds, int failure) -> bool;
+
+fn test_platform_verifier() -> result<unit> {
+    let dir = option_ok_or(env.path("RUSTV_CONTRACT_HTTPS"),"missing platform test identity")?;
+    let issuer = fs.read_regular_bounded(fs.join(dir,"a/authority.der"),8192)?;
+    let certificate = fs.read_regular_bounded(fs.join(dir,"a/server.der"),8192)?;
+    let key = fs.read_regular_bounded(fs.join(dir,"a/key.der"),8192)?;
+    trials(|n| {
+        let seconds = draw(n,0)%253402300800;
+        for failure in 0..13 {
+            test.equal(platform_probe(issuer,certificate,key,seconds,failure),failure==0);
+        }
+        test.equal(platform_probe(issuer,certificate,key,seconds^1,0),true);
+        ok(())
+    })
+}

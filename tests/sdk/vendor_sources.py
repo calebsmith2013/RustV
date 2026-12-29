@@ -196,7 +196,7 @@ with tempfile.TemporaryDirectory() as td:
         libraries = {row.lstrip("0123456789").split(" ", 1)[0] for row in rows.splitlines()}
         assert {"rustv_sqlite", "libsqlite3-sys"} <= libraries, (target, libraries)
         assert "rusqlite" not in libraries, (target, data_libs, http, tests)
-        if "-linux-" in target:
+        if "-linux-" in target or "-apple-" in target:
             assert libraries.isdisjoint({"rustls-platform-verifier", "rustls-native-certs", "openssl-probe"}), target
         elif http:
             assert "rustls-platform-verifier" in libraries, target
@@ -239,7 +239,7 @@ with tempfile.TemporaryDirectory() as td:
                    "x86_64-unknown-freebsd"):
         graph = metadata(ROOT / "stdlib", "--filter-platform", target)
         packages = {p["name"] for p in graph["packages"]}
-        if target.endswith(("-linux-gnu", "-freebsd")):
+        if target.endswith(("-linux-gnu", "-freebsd", "-apple-darwin")):
             assert packages.isdisjoint({"rustls-platform-verifier", "rustls-native-certs", "openssl-probe"}), target
         else:
             assert "rustls-platform-verifier" in packages, target

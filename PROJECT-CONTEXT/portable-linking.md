@@ -250,8 +250,9 @@ for [request checks, encoding, Link parsing and retry policy](migration.md#reque
 in `http_policy.rs` and the request and response operations in `http_client.rs`.
 These use the kit's public URL, JSON and HTTP stream modules. The full
 and optional clients share Rustls. Linux reuses the kit's Rustls library
-with the file store selected by `core/net/trust_paths.rv`. Windows and
-Apple components still add the native platform verifier. Use
+with the file store selected by `core/net/trust_paths.rv`. Apple builds
+link Security.framework directly. Only Windows components still add the
+platform verifier crate. Use
 `data-libs` in `sdk.version` to select the host integration. A base client
 must reject any additional Tokio artifact.
 On Windows, resolving the verifier enables `Win32_Security_Cryptography`

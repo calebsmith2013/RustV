@@ -130,7 +130,7 @@ build/digests.rs: $(DIGEST_SOURCES) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(DIGEST_SOURCES))
 
 HTTP_POLICY := core/time/civil_calendar.rv core/http/http_link.rv core/http/http_request.rv core/http/http_date.rv \
-    core/http/http_retry.rv
+    core/http/http_retry.rv core/http/trust_peer.rv
 build/http_policy.rs: $(HTTP_POLICY) build/rustv0 $(GENERATOR_RULES)
 	$(call emit_source,build/rustv0 emit-sync $(HTTP_POLICY))
 

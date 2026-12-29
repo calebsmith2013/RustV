@@ -25,6 +25,9 @@ COMMAND_PIPE = "tests/contracts/command_pipe.rv"
 COMMAND_CORE = ("core/desktop/desktop_messages.rv", "core/json/json_string.rv", "core/json/json_path.rv")
 RUNTIME = "stdlib.runtime_dispatch"
 TEXTURE = "stdlib.texture_planes"
+PLATFORM = "stdlib.platform_verifier"
+APPLE_AUTHORITY = "tests/contracts/authority_apple.rv"
+TRUST_PEER = "core/http/trust_peer.rv"
 PROVIDERS = "stdlib.service_providers"
 PROVIDER_IO = "stdlib/modules/net/socket_io.rv"
 CHANNEL = "stdlib.channel_errors"
@@ -85,6 +88,7 @@ DEVICES = {
     PIPE_QUEUE: "pipe_device", UNIX_HOST: "unix_device", PRIVATE: "private_device", BSD: "bsd_device",
     WINDOWS_POLL: "windows_poll_device", WINDOWS_FILES: "windows_files_device",
     SYSTEM: "system_devices", WATCH: "watch_device", SERVICE: "service_windows",
+    PLATFORM: "platform_device",
     PROVIDERS: "openssl_device", SYSTEM_GIT: "git_system_device", SYSTEM_SQLITE: "sqlite_system_device",
     WIN_HOST: "windows_host_device", CONNECT: "connect_device",
 }
@@ -113,6 +117,7 @@ HOST = {
     SYSTEM: "tests/contracts/system_fixture.rv",
     RUNTIME: "tests/contracts/runtime_fixture.rv",
     TEXTURE: "tests/contracts/texture_fixture.rv",
+    PLATFORM: "tests/contracts/platform_fixture.rv",
     PROVIDERS: "tests/contracts/openssl_fixture.rv",
     CHANNEL: "tests/contracts/channel_fixture.rv",
     VALUES: "tests/contracts/values_fixture.rv",
@@ -195,6 +200,8 @@ SOURCES = {
     SYSTEM: contract_coverage.SYSTEM_ADAPTERS,
     RUNTIME: {},
     TEXTURE: {},
+    PLATFORM: {f"host_http_{stem}.rs": f"stdlib/modules/http/http_{stem}.rv"
+               for stem in ("verifier", "apple")},
     PROVIDERS: {f"openssl_{stem}.rs": f"stdlib/modules/openssl/{stem}.rv"
                 for stem in ("crypto", "identity", "stream", "tls")},
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
@@ -294,6 +301,8 @@ def files(name):
                 WINDOWS_TIMER, SHELL_CALLS}
     if name in DEVICES:
         paths = {HOST[name], *SOURCES[name].values(), f"tests/contracts/{DEVICES[name]}.rv"}
+        if name == PLATFORM:
+            paths.update((APPLE_AUTHORITY, TRUST_PEER))
         if name == PROVIDERS:
             paths.add(PROVIDER_IO)
         if name == SYSTEM_SQLITE:
@@ -477,6 +486,8 @@ def build(work, root, driver, suite, timeout, env, measured):
     (work / "main.rs").write_text(lower(HOST[name]), encoding="utf-8")
     output = work
     flags = []
+    if name == PLATFORM:
+        run(driver, "emit-sync", root / TRUST_PEER, "-o", "plan.rs")
     if name == PROVIDERS:
         # Only the Linux service SDK normally links this provider.
         # Reuse its real asynchronous I/O traits without double-counting them.
@@ -687,6 +698,8 @@ def build(work, root, driver, suite, timeout, env, measured):
             code = code[code.index("#[derive(Clone)]"):code.index("pub(crate) struct Events")]
         if name == WATCH and file == "host_watch_windows.rs":
             code = disable_bindings(code, source) + "\n" + lower(WINDOWS_WATCH_CALLS)
+        if name == PLATFORM and file == "host_http_apple.rs":
+            code = disable_bindings(code, source, expected=2) + "\n" + lower(APPLE_AUTHORITY)
         if name == WATCH and file == "watch_apple.rs":
             code = disable_bindings(code, source, expected=3) + "\n" + lower(APPLE_CALLS)
         if name == WATCH and file == "host_inotify.rs":
@@ -825,6 +838,8 @@ def build(work, root, driver, suite, timeout, env, measured):
         crate = "rustv_" + stem
         device = work / f"lib{crate}.rlib"
         features = ["--cfg", 'feature="full"'] if name == WINDOWS_FILES else []
+        if name == PLATFORM:
+            features.extend(("--extern", f"rustls={dependency(sdk, 'rustls')}"))
         if name == SYSTEM_SQLITE:
             from ctypes.util import find_library
             import sys
