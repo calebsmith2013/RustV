@@ -53,6 +53,18 @@ fn _link_rules(_GitSettings config, option<bytes> modules) -> option<_LinkRules>
     some(_LinkRules(override_mode,by_name,redirected))
 }
 
+// Compare an initialized submodule's HEAD before reading its contents.
+// A known unborn branch differs from the recorded commit. An unreadable
+// target leaves the comparison undecided.
+fn _link_matches(text oid, bool content, fn() -> option<option<bytes>> head,
+                 fn() -> option<bool> scan) -> option<bool> {
+    let ok(expected) = _ref_oid(oid) else { return none(); };
+    let some(current) = head()? else { return some(false); };
+    if expected!=current { return some(false); }
+    if !content { return some(true); }
+    scan()
+}
+
 // A type change and a missing checkout are visible even when all
 // submodule content is ignored. Dirty suppresses content only. A
 // changed commit still belongs in the worktree column.

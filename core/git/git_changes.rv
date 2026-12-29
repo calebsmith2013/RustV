@@ -347,6 +347,25 @@ fn _work_flags(_StatusFile file, _WorkPolicy policy, int mode, int size, list<in
     some(256)
 }
 
+// Defer attribute lookup until a content comparison is unavoidable.
+// A stored symlink always compares literal target bytes, even when
+// the platform represents it with a plain file.
+fn _work_change(_StatusFile file, _WorkPolicy policy, int mode, int size, list<int> fields,
+                option<(int,int)> stamp, option<_LinkRules> links,
+                fn() -> option<bool> present, fn(text,bool,bool) -> option<bool> nested,
+                fn(bytes,bool) -> (option<bool>,bool) attributes,
+                fn(bytes,option<(text,bool)>,bool) -> option<text> digest) -> option<int> {
+    if file.mode==0o160000 {
+        return _link_change(file,mode,links?,present,|content,untracked| nested(file.oid,content,untracked));
+    }
+    _work_flags(file,policy,mode,size,fields,stamp,|header| {
+        if file.mode==0o120000 { return digest(header,none(),false); }
+        let (lines,ident) = attributes(file.path,policy.automatic);
+        let normalize = if let some(detect) = lines { some((file.oid,detect)) } else { none() };
+        digest(header,normalize,ident)
+    })
+}
+
 // Porcelain groups an untracked folder at its first component with no
 // indexed descendants. A staged deletion at the same path takes priority.
 fn _untracked_paths(set<bytes> tracked, _CheckoutNames visible, map<bytes,int> flags) -> list<bytes> {

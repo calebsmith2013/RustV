@@ -390,6 +390,11 @@ def exercise(app, work):
     module_status(b" M module\0")
     git(modules, "config", "diff.ignoreSubmodules", "dirty")
     module_status(b"")
+    # Dirty content may be ignored, but the recorded commit still matters.
+    git(child, "symbolic-ref", "HEAD", "refs/heads/unborn")
+    module_status(b" M module\0")
+    git(child, "symbolic-ref", "HEAD", "refs/heads/inner")
+    module_status(b"")
     git(child, "commit", "-qam", "new child")
     module_status(b" M module\0")
     git(modules, "config", "diff.ignoreSubmodules", "all")

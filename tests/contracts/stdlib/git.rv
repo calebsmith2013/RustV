@@ -6729,6 +6729,63 @@ fn test_git_packed_reference_bytes() -> result<unit> {
     })
 }
 
+fn test_git_work_content() -> result<unit> {
+    trials(|n| {
+        let oid = text.repeat("aB",20);
+        let id = encoding.unhex(oid)?;
+        let skip = || { test.expect(false,"unexpected submodule scan"); none::<bool>() };
+        let known = || some(some(id));
+        test.equal(_link_matches("bad",true,known,skip),none::<bool>());
+        test.equal(_link_matches(oid,true,|| none(),skip),none::<bool>());
+        test.equal(_link_matches(oid,true,|| some(none()),skip),some(false));
+        test.equal(_link_matches(oid,false,|| some(some(b"other")),skip),some(false));
+        test.equal(_link_matches(oid,false,known,skip),some(true));
+        for outcome in [some(true),some(false),none::<bool>()] {
+            test.equal(_link_matches(oid,true,known,|| outcome),outcome);
+        }
+        let policy = _WorkPolicy(true,false,true,true);
+        let key = encoding.bytes("sub-"+int_text(n));
+        let stat = encoding.bytes(text.repeat("\0",40));
+        let child = _StatusFile(key,oid,0o160000,stat,0,false,false);
+        let link = _StatusFile(key,oid,0o120000,stat,0,false,false);
+        let file = _StatusFile(key,oid,0o100644,stat,0,false,false);
+        let reject = |path,auto| { test.expect(false,"unexpected attributes"); (none::<bool>(),false) };
+        let digest = |header,normalize,ident| { test.expect(false,"unexpected read"); none::<text>() };
+        let nested = |target,content,untracked| {
+            test.equal(target,oid);
+            test.expect(content && !untracked,"submodule policy");
+            some(false)
+        };
+        let rules = _LinkRules(some(_LinkIgnore::Untracked),map<bytes,_LinkIgnore>(),set<bytes>());
+        test.equal(_work_change(child,policy,0o040000,5,[],none(),none(),skip,nested,reject,digest),none::<int>());
+        test.equal(_work_change(child,policy,0o040000,5,[],none(),some(rules),|| some(true),nested,reject,digest),some(256));
+        test.equal(_work_change(file,policy,0,0,[],none(),none(),skip,nested,reject,digest),some(512));
+        test.equal(_work_change(file,policy,0o100755,5,[],none(),none(),skip,nested,reject,digest),some(256));
+        for mode in [0o120000,0o100644] {
+            let flags = _work_change(link,policy,mode,5,[],none(),none(),skip,nested,reject,|header,normalize,ident| {
+                test.equal(header,b"blob 5\0");
+                test.expect(is_none(normalize) && !ident,"literal link bytes");
+                some(oid)
+            });
+            test.equal(flags,some(0));
+        }
+        for conversion in [none::<bool>(),some(false),some(true)] {
+            let flags = _work_change(file,policy,0o100644,5,[],none(),none(),skip,nested,|path,auto| {
+                test.equal(path,key);
+                test.expect(auto,"automatic line mode");
+                (conversion,true)
+            },|header,normalize,ident| {
+                test.expect(ident,"ident mode");
+                if let some(detect) = conversion { test.equal(normalize,some((oid,detect))); }
+                else { test.expect(is_none(normalize),"raw bytes"); }
+                some("different")
+            });
+            test.equal(flags,some(256));
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
