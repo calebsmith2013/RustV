@@ -251,14 +251,11 @@ in `http_policy.rs` and the request and response operations in `http_client.rs`.
 These use the kit's public URL, JSON and HTTP stream modules. The full
 and optional clients share Rustls. Linux reuses the kit's Rustls library
 with the file store selected by `core/net/trust_paths.rv`. Apple builds
-link Security.framework directly. Only Windows components still add the
-platform verifier crate. Use
-`data-libs` in `sdk.version` to select the host integration. A base client
-must reject any additional Tokio artifact.
-On Windows, resolving the verifier enables `Win32_Security_Cryptography`
-on the same `windows-sys` used by Tokio. Resolve `portable-http` when
-building the non-headless Windows kit too, but install the verifier only
-with the client. Reject a different Tokio artifact in data kits. Run
+link Security.framework and Windows builds link Crypt32. No native
+component uses a separate Rust certificate verifier. Select `portable-http`
+only when building the component. Use `data-libs` in `sdk.version` to
+select the host integration. A base client must reject any additional
+Tokio artifact. Reject a different Tokio artifact in data kits. Run
 `python3 tests/sdk/vendor_sources.py` to compare the runtime graphs
 on all six hosts and `python3 tests/sdk/sdk_package_list.py` to check
 the base and component archives.

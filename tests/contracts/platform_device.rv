@@ -10,6 +10,7 @@ use std::{sync::{Arc, OnceLock}, time::Duration};
 include!("plan.rs");
 use rustv as policy;
 mod authority { include!("host_http_apple.rs"); }
+mod windows { include!("host_http_windows.rs"); }
 mod platform { include!("host_http_verifier.rs"); }
 
 fn exchange(&[u8] issuer, &[u8] cert, &[u8] key, &'static rustls::SupportedProtocolVersion version) {
@@ -66,5 +67,11 @@ pub async fn rv_platform_probe(Arc<[u8]> issuer, Arc<[u8]> cert, Arc<[u8]> key,
         &[CertificateDer::from(issuer.as_ref())], &name, status,
         UnixTime::since_unix_epoch(Duration::from_secs(seconds))).is_ok();
     authority::finish(&[&cert, &issuer], "server.test", status, some(seconds));
+    let peer = policy::rv__trust_peer(name.to_str().into_owned(), cert.clone(),
+        policy::RvList::new(list![issuer.clone()]), Arc::from(status), seconds).unwrap();
+    windows::start(failure as u8);
+    let result = windows::evaluate(&peer);
+    windows::finish(&[&cert, &issuer], "server.test", status, seconds);
+    assert_eq!(verified,result.is_ok());
     verified
 }

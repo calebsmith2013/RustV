@@ -252,6 +252,7 @@ for suite_name, required in {
     "stdlib.git_system": {"tests/contracts/git_system_fixture.rv", "tests/contracts/git_system_device.rv",
                           "stdlib/modules/git/git_system.rv"},
     "stdlib.platform_verifier": {"tests/contracts/platform_fixture.rv", "tests/contracts/platform_device.rv",
+                                 "tests/contracts/authority_windows.rv", "stdlib/modules/http/http_windows.rv",
                                  "tests/contracts/authority_apple.rv", "core/http/trust_peer.rv",
                                  "stdlib/modules/http/http_verifier.rv", "stdlib/modules/http/http_apple.rv"},
     "stdlib.service_providers": {"tests/contracts/openssl_fixture.rv", "tests/contracts/openssl_device.rv",

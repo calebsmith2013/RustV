@@ -15,9 +15,9 @@ local GET and HEAD requests. Check your installation with `rustv --modules`.
 
 The full SDK and optional client send HTTP/1.1 requests directly over TCP
 or Rustls. Both verify server identities against your platform's trusted
-certificates. On macOS, Security.framework checks server names and chains
-using the system's trust settings. A PEM environment variable cannot override
-those settings.
+certificates. The client asks Security.framework on macOS and Crypt32 on
+Windows to check server names and chains using system trust settings.
+A PEM environment variable cannot override those settings.
 
 On Linux and BSD you can set `SSL_CERT_FILE` to a PEM bundle,
 `SSL_CERT_DIR` to a colon-separated list of trusted directories, or both.

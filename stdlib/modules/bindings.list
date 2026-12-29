@@ -53,6 +53,7 @@ http/http_client.rv
 http/http_connection.rv
 http/http_apple.rv
 http/http_verifier.rv
+http/http_windows.rv
 identifiers/ids.rv
 identifiers/uuid.rv
 io/io_adapter.rv

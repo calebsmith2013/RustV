@@ -1,0 +1,149 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Record the parameters and ownership passed to Crypt32. The tests
+// replace the import declarations only, never the chain decision.
+use std::{cell::RefCell, collections::BTreeSet};
+
+#[derive(Default)]
+struct Trace {
+    u8 fail,
+    BTreeSet<usize> live,
+    list<list<u8>> chain,
+    list<u8> staple,
+    option<int> ticks,
+    text host,
+    bool checked,
+}
+
+thread_local! {
+    static TRACE: RefCell<Trace> = RefCell::new(Trace::default());
+}
+
+pub(super) fn start(u8 fail) {
+    TRACE.with_borrow_mut(|s| {
+        assert!(s.live.is_empty());
+        *s = Trace { fail, ..Trace::default() };
+    });
+}
+
+pub(super) fn finish(&[&[u8]] chain, &str host, &[u8] status, int seconds) {
+    TRACE.with_borrow(|s| {
+        assert!(s.live.is_empty(), "Windows certificate handle leak");
+        if s.fail == 0 || s.fail >= 8 {
+            assert!(s.checked);
+            assert_eq!(s.chain, chain);
+            assert_eq!(s.host, host);
+            assert_eq!(s.staple, status);
+            assert_eq!(s.ticks.unwrap(), 116444736000000000 + seconds * 10000000);
+        } else {
+            assert!(!s.checked);
+        }
+    });
+}
+
+unsafe fn CertOpenStore(*const u8 provider, u32 encoding, usize crypt, u32 flags, Ref options) -> Handle {
+    assert_eq!((provider.addr(),encoding,crypt,flags),(2,0,0,4));
+    assert!(options.is_null());
+    TRACE.with_borrow_mut(|s| {
+        if s.fail == 1 { return null_mut(); }
+        assert!(s.live.insert(1));
+        std::ptr::without_provenance_mut(1)
+    })
+}
+
+unsafe fn CertCloseStore(Handle store, u32 flags) -> i32 {
+    assert_eq!((store.addr(),flags),(1,0));
+    TRACE.with_borrow_mut(|s| {
+        assert!(s.live.remove(&1));
+        assert!(s.live.is_empty());
+    });
+    1
+}
+
+unsafe fn CertAddEncodedCertificateToStore(Handle store, u32 encoding, *const u8 data,
+                                           u32 length, u32 action, *mut Ref output) -> i32 {
+    assert_eq!((store.addr(),encoding,action),(1,1,4));
+    let bytes = unsafe { std::slice::from_raw_parts(data,length as usize) };
+    TRACE.with_borrow_mut(|s| {
+        assert!(s.live.contains(&1));
+        if s.fail == 2 || (s.fail == 4 && !s.chain.is_empty()) { return 0; }
+        if s.fail == 3 { return 1; }
+        let id = s.chain.len() + 10;
+        s.chain.push(bytes.to_vec());
+        assert!(s.live.insert(id));
+        unsafe { *output = std::ptr::without_provenance(id); }
+        1
+    })
+}
+
+unsafe fn CertFreeCertificateContext(Ref handle) -> i32 {
+    TRACE.with_borrow_mut(|s| {
+        assert!(s.live.remove(&handle.addr()));
+        if handle.addr() == 10 { assert!(!s.live.contains(&2)); }
+    });
+    1
+}
+
+unsafe fn CertSetCertificateContextProperty(Ref leaf, u32 property, u32 flags, *const Blob data) -> i32 {
+    assert_eq!((leaf.addr(),property,flags),(10,70,0));
+    let blob = unsafe { &*data };
+    let bytes = unsafe { std::slice::from_raw_parts(blob.bytes,blob.length as usize) };
+    TRACE.with_borrow_mut(|s| {
+        assert!(s.live.contains(&10));
+        s.staple = bytes.to_vec();
+        i32::from(s.fail != 5)
+    })
+}
+
+unsafe fn CertGetCertificateChain(Handle engine, Ref leaf, *mut FileTime time, Handle store,
+                                  *mut Parameters params, u32 flags, Handle reserved, *mut Ref output) -> i32 {
+    assert!(engine.is_null() && reserved.is_null());
+    assert_eq!((leaf.addr(),store.addr(),flags),(10,1,0x18000001));
+    let options = unsafe { &*params };
+    let date = unsafe { &*time };
+    assert_eq!(options.size as usize, size_of::<Parameters>());
+    assert_eq!(options.timeout,10000);
+    assert_eq!((options.requested.mode,options.requested.purposes.count),(0,1));
+    let oid = unsafe { std::ffi::CStr::from_ptr((*options.requested.purposes.identifiers).cast()) };
+    assert_eq!(oid,c"1.3.6.1.5.5.7.3.1");
+    TRACE.with_borrow_mut(|s| {
+        assert!(s.live.contains(&10) && s.live.contains(&1));
+        if s.fail == 6 { return 0; }
+        if s.fail == 7 { return 1; }
+        s.ticks = some((u64::from(date.high) << 32) | u64::from(date.low));
+        assert!(s.live.insert(2));
+        unsafe { *output = std::ptr::without_provenance(2); }
+        1
+    })
+}
+
+unsafe fn CertFreeCertificateChain(Ref chain) {
+    assert_eq!(chain.addr(),2);
+    TRACE.with_borrow_mut(|s| assert!(s.live.remove(&2)));
+}
+
+unsafe fn CertVerifyCertificateChainPolicy(*const u8 kind, Ref chain, *mut Policy policy, *mut Status status) -> i32 {
+    assert_eq!((kind.addr(),chain.addr()),(4,2));
+    let (params,output) = unsafe { (&*policy,&mut *status) };
+    assert_eq!((params.size as usize, params.flags),(size_of::<Policy>(),0x0f00));
+    assert_eq!(output.size as usize,size_of::<Status>());
+    let ssl = unsafe { &*params.settings };
+    assert_eq!((ssl.size as usize,ssl.authentication,ssl.checks),(size_of::<Ssl>(),2,0));
+    let mut word = Vec::new();
+    while unsafe { *ssl.server.add(word.len()) } != 0 {
+        word.push(unsafe { *ssl.server.add(word.len()) });
+    }
+    TRACE.with_borrow_mut(|s| {
+        assert!(s.live.contains(&2));
+        s.checked = true;
+        s.host = String::from_utf16(&word).unwrap();
+        if s.fail == 9 { return 1; }
+        output.error = match s.fail {
+            10 => 0x800b010f,
+            11 => 0x800b0109,
+            12 => 0x80092010,
+            _ => 0,
+        };
+        i32::from(s.fail != 8)
+    })
+}

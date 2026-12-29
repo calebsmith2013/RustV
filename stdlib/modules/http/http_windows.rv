@@ -1,0 +1,162 @@
+use rust native;
+// SPDX-License-Identifier: GPL-3.0-only
+// Give CryptoAPI an ephemeral store for peer certificates. Only the
+// system chain engine determines which issuers are trusted.
+use super::policy::{rv__TrustPeer as Peer, rv__trust_filetime, rv__trust_status};
+use std::{ffi::c_void, ptr::{null, null_mut}, mem::size_of};
+
+type Ref = *const c_void;
+type Handle = *mut c_void;
+const X509: u32 = 1;
+const ADD_ALWAYS: u32 = 4;
+const DEFER_CLOSE: u32 = 4;
+const OCSP_RESPONSE: u32 = 70;
+const CHECK_LEAF_REVOCATION: u32 = 0x10000000;
+const ACCUMULATE_TIMEOUT: u32 = 0x08000000;
+const CACHE_END_CERT: u32 = 1;
+const SERVER: u32 = 2;
+// Preserve Windows' existing soft failure for unavailable revocation
+// information. A known revoked certificate still fails the SSL policy.
+const IGNORE_REVOCATION_UNKNOWN: u32 = 0x0f00;
+
+#[repr(C)]
+struct FileTime { u32 low, u32 high }
+#[repr(C)]
+struct Blob { u32 length, *const u8 bytes }
+#[repr(C)]
+struct Purposes { u32 count, *const *const u8 identifiers }
+#[repr(C)]
+struct Usage { u32 mode, Purposes purposes }
+#[repr(C)]
+struct Parameters {
+    u32 size, Usage requested, Usage issuance, u32 timeout, i32 check_freshness,
+    u32 freshness, *const FileTime resync, Ref strong_sign, u32 strong_flags,
+}
+#[repr(C)]
+struct Ssl { u32 size, u32 authentication, u32 checks, *mut u16 server }
+#[repr(C)]
+struct Policy { u32 size, u32 flags, *mut Ssl settings }
+#[repr(C)]
+struct Status { u32 size, u32 error, i32 chain, i32 element, Handle extra }
+
+#[link(name = "crypt32")]
+extern "system" {
+    // Open a per-evaluation memory store without touching the user store.
+    fn CertOpenStore(*const u8 provider, u32 encoding, usize crypt, u32 flags, Ref options) -> Handle;
+    // Close a store once all local references have been released.
+    fn CertCloseStore(Handle store, u32 flags) -> i32;
+    // Parse and retain a certificate with its attributes in this store.
+    fn CertAddEncodedCertificateToStore(Handle store, u32 encoding, *const u8 data,
+                                        u32 length, u32 action, *mut Ref output) -> i32;
+    // Balance the caller's reference to a certificate.
+    fn CertFreeCertificateContext(Ref cert) -> i32;
+    // Attach the stapled status response to the leaf only.
+    fn CertSetCertificateContextProperty(Ref cert, u32 property, u32 flags, *const Blob data) -> i32;
+    // Build a server chain at the time Rustls supplied.
+    fn CertGetCertificateChain(Handle engine, Ref cert, *mut FileTime time, Handle store,
+                               *mut Parameters params, u32 flags, Handle reserved, *mut Ref output) -> i32;
+    // Release the chain and any retained certificate references.
+    fn CertFreeCertificateChain(Ref chain);
+    // Verify the server name and report the chain policy status.
+    fn CertVerifyCertificateChainPolicy(*const u8 kind, Ref chain, *mut Policy policy, *mut Status status) -> i32;
+}
+
+struct Store(Handle);
+struct Certificate(Ref);
+struct Chain(Ref);
+
+impl Drop for Store {
+    // The store was opened locally and is never shared with another evaluation.
+    fn drop(&mut self) { unsafe { CertCloseStore(self.0, 0); } }
+}
+
+impl Drop for Certificate {
+    // The store maintains its own reference to the certificate.
+    fn drop(&mut self) { unsafe { CertFreeCertificateContext(self.0); } }
+}
+
+impl Drop for Chain {
+    // This guard owns the result of one successful chain construction.
+    fn drop(&mut self) { unsafe { CertFreeCertificateChain(self.0); } }
+}
+
+impl Store {
+    // CERT_STORE_PROV_MEMORY is the integer resource 2.
+    fn memory() -> result<Self, text> {
+        let handle = unsafe { CertOpenStore(std::ptr::without_provenance(2), 0, 0, DEFER_CLOSE, null()) };
+        if handle.is_null() { return err("could not open HTTPS certificate store".into()); }
+        ok(Self(handle))
+    }
+
+    // The store copies the encoded bytes. The returned context is owned.
+    fn add(&self, &[u8] encoded) -> result<Certificate, text> {
+        let length = u32::try_from(encoded.len()).map_err(|_| "HTTPS certificate too large")?;
+        let mut output = null();
+        let added = unsafe {
+            CertAddEncodedCertificateToStore(self.0, X509, encoded.as_ptr(), length, ADD_ALWAYS, &mut output)
+        };
+        if added == 0 || output.is_null() { return err("invalid HTTPS certificate".into()); }
+        ok(Certificate(output))
+    }
+
+    // Request the PKIX server authentication purpose. The timeout covers
+    // the whole revocation lookup, including all of its URL retrievals.
+    fn chain(&self, &Certificate leaf, &Peer peer) -> result<Chain, text> {
+        let (low, high) = rv__trust_filetime(peer.clone());
+        let mut date = FileTime { low: low as u32, high: high as u32 };
+        let server = c"1.3.6.1.5.5.7.3.1".as_ptr().cast::<u8>();
+        let mut options = Parameters {
+            size: size_of::<Parameters>() as u32,
+            requested: Usage { mode: 0, purposes: Purposes { count: 1, identifiers: &server } },
+            issuance: Usage { mode: 0, purposes: Purposes { count: 0, identifiers: null() } },
+            timeout: 10000, check_freshness: 0, freshness: 0, resync: null(),
+            strong_sign: null(), strong_flags: 0,
+        };
+        let mut output = null();
+        let flags = CHECK_LEAF_REVOCATION | ACCUMULATE_TIMEOUT | CACHE_END_CERT;
+        // SAFETY: all inputs, including the requested OID, live throughout
+        // the call. The null engine selects the default system trust policy.
+        let built = unsafe { CertGetCertificateChain(null_mut(), leaf.0, &mut date, self.0,
+            &mut options, flags, null_mut(), &mut output) };
+        if built == 0 || output.is_null() { return err("could not build HTTPS certificate chain".into()); }
+        ok(Chain(output))
+    }
+}
+
+impl Chain {
+    // CERT_CHAIN_POLICY_SSL is resource 4. A successful API call can still
+    // return a failed chain decision. Never accept an untouched status.
+    fn verify(&self, &str name) -> result<(), text> {
+        let mut host: Vec<u16> = name.encode_utf16().chain([0]).collect();
+        let mut ssl = Ssl { size: size_of::<Ssl>() as u32, authentication: SERVER,
+                            checks: 0, server: host.as_mut_ptr() };
+        let mut policy = Policy { size: size_of::<Policy>() as u32,
+                                  flags: IGNORE_REVOCATION_UNKNOWN, settings: &mut ssl };
+        let mut status = Status { size: size_of::<Status>() as u32,
+                                  error: u32::MAX, chain: 0, element: 0, extra: null_mut() };
+        // SAFETY: the terminated name, SSL options and output are all
+        // live for this synchronous check. The chain remains owned.
+        let checked = unsafe { CertVerifyCertificateChainPolicy(std::ptr::without_provenance(4),
+            self.0, &mut policy, &mut status) };
+        rv__trust_status(checked != 0, u64::from(status.error))
+    }
+}
+
+// The local store keeps each intermediate available to the chain engine.
+pub(super) fn evaluate(&Peer peer) -> result<(), text> {
+    let store = Store::memory()?;
+    let (leaf, rest) = peer.p_chain.as_slice().split_first().ok_or("missing HTTPS certificate")?;
+    let leaf = store.add(leaf)?;
+    for encoded in rest { store.add(encoded)?; }
+    if let some(bytes) = &peer.p_staple {
+        let length = u32::try_from(bytes.len()).map_err(|_| "HTTPS certificate status too large")?;
+        let response = Blob { length, bytes: bytes.as_ptr() };
+        // SAFETY: Crypt32 copies the blob while the leaf and bytes are live.
+        if unsafe { CertSetCertificateContextProperty(leaf.0, OCSP_RESPONSE, 0, &response) } == 0 {
+            return err("could not set HTTPS certificate status".into());
+        }
+    }
+    // A named guard drops before the leaf and the temporary store.
+    let chain = store.chain(&leaf, peer)?;
+    chain.verify(&peer.p_host)
+}

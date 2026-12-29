@@ -27,6 +27,7 @@ RUNTIME = "stdlib.runtime_dispatch"
 TEXTURE = "stdlib.texture_planes"
 PLATFORM = "stdlib.platform_verifier"
 APPLE_AUTHORITY = "tests/contracts/authority_apple.rv"
+WINDOWS_AUTHORITY = "tests/contracts/authority_windows.rv"
 TRUST_PEER = "core/http/trust_peer.rv"
 PROVIDERS = "stdlib.service_providers"
 PROVIDER_IO = "stdlib/modules/net/socket_io.rv"
@@ -201,7 +202,7 @@ SOURCES = {
     RUNTIME: {},
     TEXTURE: {},
     PLATFORM: {f"host_http_{stem}.rs": f"stdlib/modules/http/http_{stem}.rv"
-               for stem in ("verifier", "apple")},
+               for stem in ("verifier", "apple", "windows")},
     PROVIDERS: {f"openssl_{stem}.rs": f"stdlib/modules/openssl/{stem}.rv"
                 for stem in ("crypto", "identity", "stream", "tls")},
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
@@ -302,7 +303,7 @@ def files(name):
     if name in DEVICES:
         paths = {HOST[name], *SOURCES[name].values(), f"tests/contracts/{DEVICES[name]}.rv"}
         if name == PLATFORM:
-            paths.update((APPLE_AUTHORITY, TRUST_PEER))
+            paths.update((APPLE_AUTHORITY, WINDOWS_AUTHORITY, TRUST_PEER))
         if name == PROVIDERS:
             paths.add(PROVIDER_IO)
         if name == SYSTEM_SQLITE:
@@ -698,6 +699,8 @@ def build(work, root, driver, suite, timeout, env, measured):
             code = code[code.index("#[derive(Clone)]"):code.index("pub(crate) struct Events")]
         if name == WATCH and file == "host_watch_windows.rs":
             code = disable_bindings(code, source) + "\n" + lower(WINDOWS_WATCH_CALLS)
+        if name == PLATFORM and file == "host_http_windows.rs":
+            code = disable_bindings(code, source) + "\n" + lower(WINDOWS_AUTHORITY)
         if name == PLATFORM and file == "host_http_apple.rs":
             code = disable_bindings(code, source, expected=2) + "\n" + lower(APPLE_AUTHORITY)
         if name == WATCH and file == "watch_apple.rs":

@@ -32,8 +32,6 @@ def libraries(kit, host, stage):
     runtime = dependency(kit, "tokio").name if data else None
     extra = {}
     required = {"rustls"}
-    if "-windows-" in host:
-        required.add("rustls_platform_verifier")
     for event in cargo_events("stdlib/Cargo.toml", directory, env, "-p", "rustv_modules",
                               *selected, "--no-default-features",
                               "--target", host):

@@ -25,3 +25,25 @@ fn _trust_peer(text hostname, bytes leaf, list<bytes> intermediates, bytes ocsp,
     let staple = if ocsp==b"" { none() } else { some(ocsp) };
     ok(_TrustPeer(name,chain,staple,seconds))
 }
+
+// Convert a checked UTC second to the two words of a Windows FILETIME.
+// Epoch offset is measured in seconds and each tick is 100 nanoseconds.
+fn _trust_filetime(_TrustPeer peer) -> (int,int) {
+    let ticks = (peer.seconds+11644473600)*10000000;
+    (ticks & 0xffffffff,ticks >> 32)
+}
+
+// Windows reports call success separately from the certificate decision.
+// Only a completed SSL policy check with an explicit zero status may pass.
+fn _trust_status(bool completed, int status) -> result<unit> {
+    if !completed { return err("HTTPS certificate policy check failed"); }
+    match status {
+        0 { ok(()) }
+        0x800b0101 { err("HTTPS server certificate expired or not yet valid") }
+        0x800b0109 | 0x800b010a { err("untrusted HTTPS server certificate chain") }
+        0x800b010c | 0x80092010 { err("revoked HTTPS server certificate") }
+        0x800b010f | 0x800b0114 { err("HTTPS server certificate name mismatch") }
+        0x800b0110 { err("certificate does not allow HTTPS server authentication") }
+        _ { err("system rejected the HTTPS server certificate") }
+    }
+}

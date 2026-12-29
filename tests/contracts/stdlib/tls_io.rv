@@ -270,3 +270,20 @@ fn test_https_peer_evidence() -> result<unit> {
         ok(())
     })
 }
+
+fn test_https_windows_chain_status() -> result<unit> {
+    trials(|n| {
+        let seconds = draw(n,0)%253402300800;
+        let peer = _trust_peer("test",b"certificate",[],b"",seconds)?;
+        let (low,high) = _trust_filetime(peer);
+        test.equal((high << 32) | low,116444736000000000+10000000*seconds);
+        test.equal(_trust_filetime(_trust_peer("test",b"x",[],b"",0)?),(0xd53e8000,0x019db1de));
+        test.equal(_trust_status(true,0),ok(()));
+        test.equal(is_err(_trust_status(false,0)),true);
+        for status in [0x800b0101,0x800b0109,0x800b010a,0x800b010c,0x80092010,
+                       0x800b010f,0x800b0114,0x800b0110,0xffffffff,draw(n,1)|1] {
+            test.equal(is_err(_trust_status(true,status)),true);
+        }
+        ok(())
+    })
+}

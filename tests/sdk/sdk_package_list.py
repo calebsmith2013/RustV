@@ -108,7 +108,7 @@ class PackageList(unittest.TestCase):
         self.assertEqual([p["version"] for p in locked if p["name"] == "rustls-platform-verifier"],
                          [transport["version"].removeprefix("=")])
 
-    def test_windows_http_shares_runtime_but_installs_verifier_separately(self):
+    def test_windows_http_reuses_the_kit_runtime_and_rustls(self):
         for arch in ("x86_64", "aarch64"):
             with self.subTest(arch=arch), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory).resolve()
@@ -123,7 +123,7 @@ class PackageList(unittest.TestCase):
                 artifacts = root / "portable-target" / host / "debug/deps"
                 artifacts.mkdir(parents=True)
                 events = []
-                for name in ("rustv_std", "rustv_modules", "tokio", "rustls", "rustls_platform_verifier"):
+                for name in ("rustv_std", "rustv_modules", "tokio", "rustls"):
                     file = artifacts / f"lib{name}-one.rlib"
                     file.touch()
                     events.append(dict(reason="compiler-artifact", target=dict(name=name),
@@ -132,15 +132,15 @@ class PackageList(unittest.TestCase):
                      patch.object(build_portable_sdk, "cargo_events", return_value=events) as build:
                     build_portable_sdk.install_libraries(kit, host, {}, (), data_libs=True)
                 base = kit / "stdlib-deps"
-                self.assertIn("rustv_modules/portable-http", build.call_args.args)
+                self.assertNotIn("rustv_modules/portable-http", build.call_args.args)
                 self.assertTrue((base / "libtokio-one.rlib").is_file())
+                self.assertTrue((base / "librustls-one.rlib").is_file())
                 self.assertFalse((base / "librustls_platform_verifier-one.rlib").exists())
                 (kit / "sdk.version").write_text("data-libs\n", encoding="utf-8")
                 with patch.object(build_http_component, "BUILD", root), \
                      patch.object(build_http_component, "cargo_events", return_value=events):
                     build_http_component.libraries(kit, host, stage)
-                self.assertEqual([file.name for file in (stage / "deps").iterdir()],
-                                 ["librustls_platform_verifier-one.rlib"])
+                self.assertFalse(list((stage / "deps").iterdir()))
 
     def test_http_client_for_a_native_kit_does_not_add_a_runtime(self):
         with tempfile.TemporaryDirectory() as directory:

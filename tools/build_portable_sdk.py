@@ -546,10 +546,7 @@ def library_options(packages, *, target, data_libs=False, headless=False, http=F
         selected.extend(["--features", "rustv_modules/graphics"])
     if data_libs:
         selected.extend(["--features", "rustv_modules/portable-data"])
-    # Windows certificate verification enables a windows-sys feature
-    # shared with Tokio. Resolve it with the kit or Cargo gives the
-    # optional client a different runtime and thread-local scheduler.
-    if http or ("-windows-" in target and not headless):
+    if http:
         selected.extend(["--features", "rustv_modules/portable-http"])
     return selected
 
@@ -583,9 +580,6 @@ def install_libraries(sdk, target, env, packages, *, data_libs=False, headless=F
         if event["reason"] != "compiler-artifact":
             continue
         name = event["target"]["name"]
-        if name == "rustls_platform_verifier":
-            # Only the HTTP archive supplies the native verifier itself.
-            continue
         for file in map(Path, event["filenames"]):
             if file.suffix == ".rlib" and any(file.is_relative_to(root) for root in roots):
                 if name in LIBRARIES:
