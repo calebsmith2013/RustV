@@ -758,7 +758,7 @@ def main():
     parser.add_argument("--package", action="append", metavar="NAME", default=[],
                         help="include a portable workspace SDK package")
     parser.add_argument("--data-libs", action="store_true",
-                        help="precompile serialization, date, database and logging support for Rust hosts")
+                        help="precompile Serde, JSON, Tokio and the RustV SQLite driver for Rust hosts")
     parser.add_argument("--headless", action="store_true",
                         help="omit QR, raster, SDL and Lantern libraries from every target")
     zig = parser.add_mutually_exclusive_group()

@@ -10,7 +10,7 @@ import tempfile
 
 from portable_sdk import SUFFIX, check_target
 
-LIBRARIES = ("rusqlite", "serde", "serde_json", "tokio")
+LIBRARIES = ("rustv_sqlite", "serde", "serde_json", "tokio")
 PROGRAMS = Path(__file__).resolve().parents[1] / "programs/runtime"
 
 

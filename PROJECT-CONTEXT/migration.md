@@ -260,8 +260,12 @@ Hold one source transaction from the page count through the final step.
 `stdlib/sqlite_driver/lib.rv` owns the handle. Finish before checking
 the destination or publishing its private file. Run `python3
 tests/library/sqlite_store.py build/rustv2` to exercise WAL snapshots,
-multiple page sizes and failed publication. Only `--data-libs` selects
-`rusqlite` and its two iterator libraries for Rust hosts.
+multiple page sizes and failed publication. The optional `portable-data` feature selects the same `rustv_sqlite`
+driver for native Rust callers without requiring a SQLite package. This
+replaces `rusqlite` and its iterator and cache crates. `libsqlite3-sys`
+still supplies the engine. Validate a kit built with `--data-libs` using
+`python3 tests/sdk/portable_data.py SDK` and `python3 tests/sdk/vendor_sources.py`.
+Do not unwind a host progress callback through SQLite.
 Include the prefix reader for pressure metrics even
 when building without directory support. For the clock and host readers
 the optional `rustv_std` dependency is enabled only for SDK probes. Shared

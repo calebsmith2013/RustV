@@ -31,7 +31,7 @@ serde-records = ["dep:serde", "dep:serde_json", "rustv_std/serde-records"]
 host-runtime = ["dep:tokio", "tokio/sync", "rustv_std/shared-runtime"]
 portable-data = [
     "serde-records",
-    "host-runtime", "tokio/fs", "tokio/macros", "tokio/io-util", "dep:rusqlite",
+    "host-runtime", "tokio/fs", "tokio/macros", "tokio/io-util", "dep:rustv_sqlite",
 ]
 full = [
     # Expose RawValue to existing native Rust hosts. Storage no longer uses it.
@@ -43,8 +43,9 @@ full = [
 [dependencies]
 rustv_zstd = { package = "zstd", path = "../zstd", optional = true }
 aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
-# Compatibility libraries for Rust hosts requesting --data-libs.
-rusqlite = { version = "0.41.1", default-features = false, features = ["backup", "bundled", "cache", "fallible_uint", "hooks"], optional = true }
+# Make the shared SQLite driver available to Rust hosts even in a kit
+# without the sqlite and sqlite_store packages.
+rustv_sqlite = { path = "../sqlite_driver", optional = true }
 rustv_std = { path = ".." }
 rustv_temp = { path = "../temporary" }
 tokio = { version = "1", features = ["time"], optional = true }

@@ -129,6 +129,8 @@ with tempfile.TemporaryDirectory() as td:
     assert {"toml", "toml_edit", "toml_parser", "toml_writer"}.isdisjoint(
         p["name"] for p in vendor_sdk.packages(ROOT / "playground"))
     archives = set(vendor_sdk.registry())
+    assert {"rusqlite", "fallible-iterator", "fallible-streaming-iterator", "hashlink"}.isdisjoint(
+        item["name"] for item in vendor_sdk.packages(ROOT / "stdlib"))
     assert not any(p.name.startswith(tuple(name + "-" for name in toml)) for p in archives)
     # Desktop imports and the compiled browser engine share the RustV
     # decoders. A transitive dependency in either lock would undo that.
@@ -193,7 +195,7 @@ with tempfile.TemporaryDirectory() as td:
         ], env={**os.environ, "CARGO_HOME": str(build / "empty-home")}, text=True)
         libraries = {row.lstrip("0123456789").split(" ", 1)[0] for row in rows.splitlines()}
         assert {"rustv_sqlite", "libsqlite3-sys"} <= libraries, (target, libraries)
-        assert ("rusqlite" in libraries) == data_libs, (target, data_libs, http, tests)
+        assert "rusqlite" not in libraries, (target, data_libs, http, tests)
         start = None
         graph = []
         for row in rows.splitlines():

@@ -275,6 +275,7 @@
 ### Changed
 
 - Run `python3 tools/stdlib_progress.py --service-clients` to see RustV entry points, native adapters and the combined dependency totals for the SDK and optional clients. Add `--json` for exact versions.
+- [Portable Rust hosts](docs/portable-sdk.md) using `--data-libs` now share the SQLite driver with RustV packages. Replace `--sdk-crate rusqlite` and the import with `rustv_sqlite`. The [updated host example](tests/programs/runtime/portable_consumer.rv) shows statement reuse, checked unsigned inputs, progress callbacks and backups. For other `rusqlite` APIs, declare it in Cargo. The offline mirror drops seven crates.
 - `sqlite_store` reuses prepared statements for repeated SQL in a batch. Each schema version gets a fresh cache and each execution binds its own values.
 - The RustV compiler now decides when local variables and their fields can be read directly, moved or copied. Read short array and list indices such as `table[18+(x>>24)]` without copying the collection. An index that calls a function still takes a snapshot before the call.
 - [Native Lantern editors](docs/lantern.md#preview-an-input-method-conversion) can show text while a player chooses a conversion and position the candidate list at the caret. The updated RustV sprite filter also reuses repeated rows and skips unnecessary scaling along an unchanged axis.

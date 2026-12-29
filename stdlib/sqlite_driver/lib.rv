@@ -38,8 +38,7 @@ struct Filter {
 }
 
 struct Limit {
-    Instant start,
-    Duration span,
+    Box<dyn Fn() -> bool> cancel,
 }
 
 pub struct Connection {
@@ -142,11 +141,11 @@ unsafe extern "C" fn authorize(
     if matches!(permission, Ok(Ok(true))) { ffi::SQLITE_OK } else { ffi::SQLITE_DENY }
 }
 
-// Return nonzero to interrupt the statement after the transaction budget.
+// Never unwind through SQLite. A failed callback interrupts the statement.
 unsafe extern "C" fn expired(*mut c_void data) -> c_int {
     // SAFETY: The connection retains this allocation across all steps.
     let limit = unsafe { &*data.cast::<Limit>() };
-    (limit.start.elapsed() >= limit.span) as c_int
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (limit.cancel)())).unwrap_or(true) as c_int
 }
 
 impl Connection {
@@ -229,13 +228,27 @@ impl Connection {
         ok(())
     }
 
+    // Register a single-threaded interruption callback. Retain its
+    // allocation until replacement. A nonpositive interval disables it.
+    pub fn progress(&mut self, c_int interval, impl Fn() -> bool + 'static cancel) {
+        let limit = Rc::new(Limit { cancel: Box::new(cancel) });
+        // SAFETY: This connection and the registration live on one thread.
+        // The old registration remains valid until SQLite replaces it.
+        if interval>0 {
+            let data = Rc::as_ptr(&limit) as *mut c_void;
+            unsafe { ffi::sqlite3_progress_handler(self.handle, interval, some(expired), data) };
+            self.limit = some(limit);
+        } else {
+            unsafe { ffi::sqlite3_progress_handler(self.handle, 0, none(), ptr::null_mut()) };
+            self.limit = none();
+        }
+    }
+
     // Keep the same deadline across multiple statements on this connection.
     pub fn limit(&mut self, c_int interval, u64 millis) {
-        let limit = Rc::new(Limit { start: Instant::now(), span: Duration::from_millis(millis) });
-        let data = Rc::as_ptr(&limit) as *mut c_void;
-        // SAFETY: The previous callback remains valid until it is replaced.
-        unsafe { ffi::sqlite3_progress_handler(self.handle, interval, some(expired), data) };
-        self.limit = some(limit);
+        let start = Instant::now();
+        let span = Duration::from_millis(millis);
+        self.progress(interval, move || start.elapsed() >= span);
     }
 
     // Skip empty statements and comments, returning the unprepared suffix.
@@ -267,8 +280,8 @@ impl Connection {
         ok((none(), sql))
     }
 
-    // Prepare a single internal command with no parameters or trailing SQL.
-    fn command(&self, &str sql) -> result<Statement<'_>, text> {
+    // Prepare exactly one statement, rejecting any unconsumed suffix.
+    pub fn statement(&self, &str sql) -> result<Statement<'_>, text> {
         let (stmt, rest) = self.prepare(sql)?;
         if !rest.is_empty() { return err("unexpected trailing SQL".into()); }
         ok_or(stmt, "missing SQLite statement".to_owned())
@@ -276,13 +289,13 @@ impl Connection {
 
     // Run one setup pragma or transaction control statement.
     pub fn execute(&self, &str sql) -> result<(), text> {
-        self.command(sql)?.execute(&[])?;
+        self.statement(sql)?.execute(&[])?;
         ok(())
     }
 
     // Read one integer header field.
     pub fn integer(&self, &str sql) -> result<i64, text> {
-        let mut cursor = self.command(sql)?.query(&[])?;
+        let mut cursor = self.statement(sql)?.query(&[])?;
         let row = ok_or(cursor.next()?, "missing SQLite file header")?;
         match row.get_ref(0)? {
             Cell::Integer(n) => ok(n),

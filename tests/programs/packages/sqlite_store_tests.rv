@@ -114,3 +114,32 @@ fn repeated_statements_clear_their_bindings() {
     assert_eq!(stmt.repeat(&fresh).unwrap(),1);
     assert_eq!(db.integer("SELECT count(*) FROM numbers WHERE b IS NULL").unwrap(),1);
 }
+
+// Caller cancellation, a replaced callback and a panicking callback
+// must all leave this same connection usable.
+#[test]
+fn host_progress_is_scoped_to_the_connection() {
+    let mut db = binding::open(std::path::Path::new(":memory:"), true).unwrap();
+    let calls = Rc::new(Cell::new(0));
+    let observed = Rc::clone(&calls);
+    db.progress(1,move || {
+        observed.set(observed.get()+1);
+        true
+    });
+    let cancelled = db.integer("SELECT 17");
+    assert!(cancelled.is_err());
+    assert!(calls.get()>0);
+    db.progress(1,|| false);
+    assert_eq!(Rc::strong_count(&calls),1);
+    assert_eq!(db.integer("SELECT 18").unwrap(),18);
+    #[cfg(panic = "unwind")]
+    {
+        db.progress(1,|| panic!("interrupted"));
+        let interrupted = db.integer("SELECT 19");
+        assert!(interrupted.is_err());
+    }
+    db.progress(0,|| true);
+    assert_eq!(db.integer("SELECT 20").unwrap(),20);
+    let trailing = db.statement("SELECT 1; SELECT 2");
+    assert!(trailing.is_err());
+}

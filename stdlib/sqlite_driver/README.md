@@ -23,6 +23,15 @@ Release the handle before using the destination again. The copy policy
 checks the size before the first step and uses the same read transaction
 to measure and copy pages.
 
+Rust hosts in the [portable data profile](../../docs/portable-sdk.md)
+use `--sdk-crate rustv_sqlite`. Prepare one statement with `statement`,
+pass a fresh parameter slice to `repeat` for every write, and use
+`query` to borrow a row at a time. A `progress` callback runs on the
+owning thread. Return true to interrupt the operation. A nonpositive
+interval removes it. Never call the same connection from the callback.
+The [example](../../tests/programs/runtime/portable_consumer.rv)
+round-trips a typed record through an in-memory backup.
+
 After building the compiler, run the package checks from the repository root.
 
 ```sh

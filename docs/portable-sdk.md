@@ -563,7 +563,7 @@ with `--sdk-crate`. The profile can be combined with `--prebuilt-runtime`.
 | Library | Available in this profile |
 | --- | --- |
 | serde_json | JSON values for native Rust host compatibility |
-| rusqlite | Bundled SQLite, statement caching, progress hooks, backup and checked unsigned parameters |
+| rustv_sqlite | Bundled SQLite driver, reusable statements, progress hooks and online backup |
 | tokio | Async file operations and Rust macros |
 
 RustV schedules tasks, socket waits and HTTP requests in the base kit.
@@ -591,7 +591,15 @@ Use [`std uuid`](api/uuid.md) for identifiers. A Rust host can exchange
 Use `--package sqlite` for RustV's [SQLite reader](sqlite.md) and
 `--package sqlite_store` for [transactions](api/sqlite_store.md).
 Both packages use the bundled SQLite engine directly through a shared
-RustV adapter. Add `--data-libs` if a Rust host also needs `rusqlite`.
+RustV adapter. A Rust host can select `--sdk-crate rustv_sqlite` with
+`--data-libs`, even when the kit has no SQLite packages. See the
+[host example](../tests/programs/runtime/portable_consumer.rv).
+For older Rust hosts using `rusqlite`, change the import and flag together.
+Use `Connection::statement` and `Statement::repeat` for parameterized writes,
+`i64::try_from` for unsigned inputs, `Connection::progress` for cancellation
+and `Connection::backup` to copy pages. The row borrows the cursor, so
+decode or copy it before advancing. Hosts that need additional
+`rusqlite` APIs should declare that crate in Cargo.
 Keep the libraries together as
 a unit. Swapping one rlib between kits can break type identity or cause
 the linker to select different features. The test round-trips a typed

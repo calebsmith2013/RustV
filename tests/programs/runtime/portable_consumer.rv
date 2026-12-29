@@ -1,9 +1,9 @@
 use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
 //! Exercise the portable data profile with a temporary in-memory database.
-use rusqlite::{Connection, backup::Backup};
+use rustv_sqlite::{Cell, Connection, Parameter};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{path::Path, rc::Rc};
 
 #[cfg(all(rustv_host, not(rustv_data)))]
 compile_error!("the installed host compiler did not expose the data library profile");
@@ -27,21 +27,30 @@ async fn main() -> result<(), Box<dyn std::error::Error>> {
     assert_eq!(sample.zone, "Europe/Paris");
     assert_eq!(sample.network, "192.0.2.0/24");
     let record = serde_json::to_string(&sample)?;
-    let mut db = Connection::open_in_memory()?;
-    db.progress_handler(100, some(|| false))?;
-    db.execute(
-        "CREATE TABLE records (id INTEGER PRIMARY KEY, sample TEXT)",
-        [],
-    )?;
-    for index in 1..=2_u64 {
-        db.prepare_cached("INSERT INTO records VALUES (?1, ?2)")?
-            .execute(rusqlite::params![index, record])?;
+    let mut db = Connection::open(Path::new(":memory:"),true,1000)?;
+    let calls = Rc::new(std::cell::Cell::new(0));
+    let seen = Rc::clone(&calls);
+    db.progress(1,move || {
+        seen.set(seen.get()+1);
+        false
+    });
+    db.execute("CREATE TABLE records (id INTEGER PRIMARY KEY, sample TEXT)")?;
+    {
+        let mut insert = db.statement("INSERT INTO records VALUES (?1, ?2)")?;
+        for index in 1..=2_u64 {
+            let values = [Parameter::Integer(i64::try_from(index)?),Parameter::Text(record.clone())];
+            assert_eq!(insert.repeat(&values)?,1);
+        }
     }
-    let mut copy = Connection::open_in_memory()?;
-    Backup::new(&db, &mut copy)?.run_to_completion(8, Duration::from_millis(1), none())?;
-    let row: text =
-        copy.query_row("SELECT sample FROM records WHERE id = 2", [], |r| r.get(0))?;
-    let actual: Observation = serde_json::from_str(&row)?;
+    assert!(calls.get()>0);
+    let mut copy = Connection::open(Path::new(":memory:"),true,1000)?;
+    let mut backup = db.backup(&mut copy)?;
+    while !backup.step(8)? {}
+    backup.finish()?;
+    let mut cursor = copy.statement("SELECT sample FROM records WHERE id = 2")?.query(&[])?;
+    let row = ok_or(cursor.next()?, "missing sample")?;
+    let Cell::Text(encoded) = row.get_ref(0)? else { return err("expected JSON text".into()); };
+    let actual: Observation = serde_json::from_slice(encoded)?;
     assert_eq!(actual, sample);
     println!("{}", actual.id);
     ok(())
