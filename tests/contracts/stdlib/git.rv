@@ -9013,6 +9013,40 @@ fn test_git_install_rules() -> result<unit> {
     })
 }
 
+fn test_git_rewritten_fetch() -> result<unit> {
+    trials(|n| {
+        let name = "proj"+int_text(n);
+        let alias = "work:team/"+name;
+        let file = path("config");
+        let branch = "refs/heads/main";
+        let raw = some(encoding.bytes(alias));
+        let shorter = (b"url.file:///unused/.insteadof",some(b"work:"));
+        let longer = (b"url.file:///src%20dir/.insteadof",some(b"work:team/"));
+        let url = "file:///src%20dir/"+name;
+        test.equal(_rewritten_origin(raw,[shorter,longer]),some(url));
+        let rules = |base| encoding.bytes("[remote \"origin\"]\nurl="+alias+"\n"+
+            "fetch=+refs/heads/*:refs/remotes/origin/*\n[branch \"main\"]\nremote=origin\nmerge="+branch+"\n"+
+            "[url \"file:///unused/\"]\ninsteadOf=work:\n[url \""+base+"\"]\ninsteadOf=work:team/\n"+
+            "[url \"file:///also-unused/\"]\ninsteadOf=work:team/\n");
+        let local = rules("file:///src%20dir/");
+        let origin = _LocalOrigin("origin",url,encoding.bytes("/src dir/"+name),"main");
+        test.equal(_local_origin(branch,"origin",some(url),file,|_| ok(some(local))),some(origin));
+        test.equal(_local_origin(branch,"origin",some(alias),file,|_| ok(some(local))),none::<_LocalOrigin>());
+        let host = "https://example.test/src/";
+        let remote = rules(host);
+        let read = |_| ok(some(remote));
+        test.equal(_default_http(branch,"origin",file,read,|s| s==host+name),some(host+name));
+        test.equal(_network_origin(branch,none(),host+name,file,read),some(_LocalOrigin("origin",host+name,b"","main")));
+        test.equal(_network_origin(branch,none(),url,file,read),none::<_LocalOrigin>());
+        for extra in [b"[url \"raw:\"]\ninsteadOf",b"[url \"push:\"]\npushInsteadOf=work:",
+                      b"[xurl \"raw:\"]\ninsteadOf=work:",b"[url \"x\"]\ninsteadOfSuffix=work:"] {
+            let image = bytes.concat(local,extra);
+            test.equal(_origin_config(branch,"origin",false,file,|_| ok(some(image))),none::<(text,text)>());
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

@@ -1987,6 +1987,16 @@ def exercise(app, work):
                            check=True, timeout=45)
             assert git(extra, "rev-parse", "HEAD") == final
             assert (extra / "default").read_bytes() == b"default"
+            git(checkout, "config", "remote.origin.url", "team:source")
+            git(checkout, "config", f"url.{url}.insteadOf", "team:source")
+            calls.clear()
+            public("fetch", "origin_mismatch", url + "-other")
+            assert not calls
+            public("fetch-public", "up_to_date")
+            assert [call[0] for call in calls] == ["GET"], calls
+            assert (" of " + url + "\n").encode() in (checkout / ".git/FETCH_HEAD").read_bytes()
+            git(checkout, "config", "remote.origin.url", url)
+            git(checkout, "config", "--remove-section", f"url.{url}")
             git(checkout, "remote", "add", "upstream", url)
             git(checkout, "config", "branch.main.remote", "upstream")
             calls.clear()
@@ -2331,6 +2341,14 @@ def exercise(app, work):
         assert (clone / ".git/logs/refs/remotes/other/main").read_bytes().endswith(b"\tfetch other\n")
         probe("fetch", "origin_mismatch")
         git(clone, "update-ref", "-d", "refs/remotes/origin/keep")
+        git(clone, "config", "remote.other.url", "work:checkout")
+        git(clone, "config", "url./unused/.insteadOf", "work:")
+        git(clone, "config", f"url.{address}.insteadOf", "work:checkout")
+        probe("fetch-default", "up_to_date")
+        assert (" of " + address + "\n").encode() in (clone / ".git/FETCH_HEAD").read_bytes()
+        git(clone, "config", "remote.other.url", address)
+        git(clone, "config", "--remove-section", f"url.{address}")
+        git(clone, "config", "--remove-section", "url./unused/")
     git(clone, "config", "branch.main.remote", "")
     probe("fetch", "no_upstream main")
     git(clone, "config", "branch.main.remote", "origin")

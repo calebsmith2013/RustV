@@ -285,12 +285,10 @@ fn _config_relevant(bytes key) -> bool {
     buf.starts_with(key,b"branch.") && (buf.ends_with(key,b".remote") || buf.ends_with(key,b".merge"))
 }
 
-// Only a read-only status probe asks for an address comparison. A fetch
-// still validates the live transport URL. Apply the longest fetch prefix
-// once and keep the first occurrence on a tie. Return no answer for
-// unusable addresses or unusual provider glob matches.
-fn _origin_matches(option<bytes> address, list<(bytes,option<bytes>)> rewrites,
-                   text expected) -> option<bool> {
+// Apply the longest fetch prefix once and keep the first entry on a
+// tie. Both read-only comparisons and direct fetches need this spelling.
+// Decline nonstandard matches from the provider's unanchored key filter.
+fn _rewritten_origin(option<bytes> address, list<(bytes,option<bytes>)> rewrites) -> option<text> {
     let raw = address?;
     if raw==b"" || buf.contains(raw,0) { return none(); }
     let mut count = 0;
@@ -306,7 +304,14 @@ fn _origin_matches(option<bytes> address, list<(bytes,option<bytes>)> rewrites,
     }
     let data = if count==0 { raw } else { buf.concat(base,raw[count..]) };
     let ok(url) = encoding.text(data) else { return none(); };
-    some(url==expected)
+    some(url)
+}
+
+// A status probe exposes only the match. Do not copy the resolved
+// address into the settings snapshot.
+fn _origin_matches(option<bytes> address, list<(bytes,option<bytes>)> rewrites,
+                   text expected) -> option<bool> {
+    some(_rewritten_origin(address,rewrites)?==expected)
 }
 
 // Merge the default files from lowest to highest precedence, then the

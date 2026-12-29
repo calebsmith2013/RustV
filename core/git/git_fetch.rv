@@ -14,8 +14,8 @@ fn _tracking_prefix(text remote) -> option<text> {
 }
 
 // Require the ordinary fetch mapping and one unambiguous remote.
-// Reject config stacks that can rewrite URLs or change the transport.
-// Keep file URLs in their original spelling in FETCH_HEAD.
+// Resolve local fetch aliases before validating either transport.
+// Keep the resulting URL in FETCH_HEAD, including file URL escapes.
 fn _local_origin(text branch, text remote, option<text> expected, path file,
                  fn(path) -> result<option<bytes>> read) -> option<_LocalOrigin> {
     _fetch_origin(branch,remote,expected,false,file,read)
@@ -57,10 +57,16 @@ fn _origin_config(text branch, text selected, bool network, path file, fn(path) 
     let fetch = encoding.bytes(section_name+".fetch");
     let address = encoding.bytes(section_name+".url");
     let mut direct = true;
+    let mut rewrites = list<(bytes,option<bytes>)>();
     let mut entries = map<bytes,bytes>();
     let parsed = _config_each(file,read,|_,_,_| err("fetch include"),|_,_| false,|key,value| {
         if network && (buf.starts_with(key,b"http.") || buf.starts_with(key,b"https.") ||
                        buf.starts_with(key,b"credential.")) { direct=false; }
+        if is_some(buf.find(key,b"url.")) && is_some(buf.find(key,b".insteadof")) {
+            // The shared resolver declines unusual provider glob matches.
+            push(rewrites,(key,value));
+            return ();
+        }
         if key==encoding.bytes(remote) || key==encoding.bytes(merge) ||
            key==fetch || key==address {
             if is_none(value) || map_contains(entries,key) { direct=false; }
@@ -79,7 +85,7 @@ fn _origin_config(text branch, text selected, bool network, path file, fn(path) 
     let ok(full) = encoding.text(map_get(entries,encoding.bytes(merge))?) else { return none(); };
     let short = utf8.strip_prefix(full,"refs/heads/")?;
     if !_clone_branch(short) { return none(); }
-    let ok(url) = encoding.text(map_get(entries,address)?) else { return none(); };
+    let url = _rewritten_origin(map_get(entries,address),rewrites)?;
     if utf8.byte_len(url)>12288 { return none(); }
     some((url,short))
 }
