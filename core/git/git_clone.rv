@@ -121,7 +121,9 @@ fn _clone_layout(text url, text branch, mut fn(text,_CloneEntry) -> result<unit>
 
 // Local transfer of a populated repository. Keep object directories
 // separate from metadata paths so tree entries cannot select either.
-eq struct _CloneRefs(text branch, bytes tip, map<text,bytes> files);
+// A missing tip leaves the destination on its own unborn branch.
+// An empty branch with a tip is a detached checkout.
+eq struct _CloneRefs(text branch, option<bytes> tip, map<text,bytes> files);
 
 // One creation record for the new branch and each tracking ref. If
 // checkout moved HEAD to another branch its record describes the switch.
@@ -157,14 +159,15 @@ fn _clone_target(bytes head, list<(bytes,_LiveRef)> refs, text initial) -> optio
     some(("",some(id)))
 }
 
-// File transports must also request the detached commit, which may be
-// unreachable from the branch and tag refs. Leave a transport with no
-// other advertised refs to its empty-remote policy.
+// A file transport has no objects to request for an unborn repository
+// without branches or tags. A direct HEAD, by contrast, may be the only
+// advertised name for a commit and must be included even on its own.
 fn _clone_tips(list<(bytes,_LiveRef)> rows, _CloneRefs refs) -> option<list<bytes>> {
+    if is_none(refs.tip) && map_len(refs.files)==0 { return some(list<bytes>()); }
     let mut tips = _pack_tips(rows)?;
     if refs.branch=="" {
-        if list_len(tips)==0 { return none(); }
-        if !list_contains(tips,refs.tip) { push(tips,refs.tip); }
+        let id = refs.tip?;
+        if !list_contains(tips,id) { push(tips,id); }
     }
     some(tips)
 }
@@ -210,10 +213,13 @@ fn _clone_refs(bytes head, list<(bytes,_LiveRef)> refs, text url, text initial,
         let note = "checkout: moving from "+initial+" to "+target;
         put(files,"HEAD",encoding.bytes(target+"\n"));
         put(files,"logs/HEAD",_clone_log(id,author,stamp,note));
-        return some(_CloneRefs("",id,files));
+        return some(_CloneRefs("",some(id),files));
     }
+    // A source can advertise branches without a default tip. Keep their
+    // tracking names but do not manufacture a remote or local HEAD log.
+    if is_none(selected) { return some(_CloneRefs(initial,none(),files)); }
     put(files,tracking+"HEAD",encoding.bytes("ref: "+tracking+name+"\n"));
-    some(_CloneRefs(name,selected?,files))
+    some(_CloneRefs(name,selected,files))
 }
 
 // Loose object components and pack IDs use canonical lowercase hex.

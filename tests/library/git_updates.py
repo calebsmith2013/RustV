@@ -148,6 +148,32 @@ def exercise(app, work):
                 assert (dest / "unattached").read_text() == "unattached"
                 assert not git(dest, "status", "--porcelain")
                 git(dest, "fsck", "--no-dangling")
+            git(detached, "symbolic-ref", "HEAD", "refs/heads/not-created")
+            git(detached, "tag", "released", first_id)
+            git(detached, "pack-refs", "--all")
+            for i, source in enumerate((str(detached), detached.as_uri())):
+                dest = work / f"no default tip {i}"
+                subprocess.check_call([app, "clone", source, dest], cwd=work, env=env, timeout=30)
+                assert git(dest, "symbolic-ref", "HEAD") == "refs/heads/main"
+                assert git(dest, "rev-parse", "origin/main") == first_id
+                assert git(dest, "rev-parse", "released") == first_id
+                assert not git(dest, "for-each-ref", "refs/heads")
+                assert not (dest / ".git/refs/remotes/origin/HEAD").exists()
+                assert not (dest / ".git/logs/HEAD").exists()
+                assert not (dest / ".git/index").exists()
+                assert not (dest / "first").exists()
+                assert not git(dest, "status", "--porcelain")
+                git(dest, "fsck", "--no-dangling")
+            git(detached, "checkout", "-q", "--detach", new_id)
+            git(detached, "branch", "-D", "main", "alternate")
+            git(detached, "tag", "-d", "released")
+            only = work / "commit without branches"
+            subprocess.check_call([app, "clone", detached.as_uri(), only], cwd=work, env=env, timeout=30)
+            assert (only / ".git/HEAD").read_text() == new_id + "\n"
+            assert (only / "unattached").read_text() == "unattached"
+            assert not git(only, "for-each-ref")
+            assert not git(only, "status", "--porcelain")
+            git(only, "fsck", "--no-dangling")
         finally:
             defaults.unlink()
 

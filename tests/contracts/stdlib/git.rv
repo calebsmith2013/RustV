@@ -8028,7 +8028,7 @@ fn test_git_clone_references() -> result<unit> {
             let some(refs) = _clone_refs(head,rows,"/src",initial,cfg,18000,18000,
                 |target,local| if local { target==id } else { target==tag }) else { return err("missing refs"); };
             test.equal(refs.branch,name);
-            test.equal(refs.tip,id);
+            test.equal(refs.tip,some(id));
             test.equal(map_get(refs.files,branch),some(line));
             test.equal(map_get(refs.files,tracking),some(line));
             test.equal(map_get(refs.files,"refs/remotes/origin/HEAD"),some(encoding.bytes("ref: "+tracking+"\n")));
@@ -8044,7 +8044,9 @@ fn test_git_clone_references() -> result<unit> {
         let some(guessed) = _clone_refs(line,rows,"/src",name,cfg,0,0,|_,_| true)
             else { return err("detached checkout"); };
         test.equal(guessed.branch,name);
-        test.expect(is_none(_clone_refs(head,rows[1..],"/src",name,cfg,0,0,|_,_| true)),"absent head");
+        let some(unborn) = _clone_refs(head,rows[1..],"/src",name,cfg,0,0,|_,_| true)
+            else { return err("absent head"); };
+        test.equal(unborn.tip,none::<bytes>());
         test.expect(_clone_hex(oid,40) && !_clone_hex("2A",2) && !_clone_hex("xx",2),"object spelling");
         let pack = "pack-"+oid+".pack";
         let some(objects) = _clone_objects(|dir| {
@@ -8590,7 +8592,7 @@ fn test_git_http_clone_plan() -> result<unit> {
         }
         let some((refs,plan)) = _smart_checkout(remote,objects,base,settings,[],1,0)
             else { return err("checkout plan"); };
-        test.equal((refs.branch,refs.tip),("main",tip));
+        test.equal((refs.branch,refs.tip),("main",some(tip)));
         test.equal(list_len(plan.added),1);
         test.equal((plan.added[0].name,plan.added[0].data),(b"f",body));
         put(objects,tip,(3,history));
@@ -9151,7 +9153,7 @@ fn test_git_detached_clone() -> result<unit> {
         let some(refs) = _clone_refs(head,[actual],"/repo",name,cfg,123,123,|_,_| true)
             else { return err("detached refs"); };
         test.equal(refs.branch,"");
-        test.equal(refs.tip,id);
+        test.equal(refs.tip,some(id));
         test.equal(map_get(refs.files,"HEAD"),some(head));
         test.equal(map_get(refs.files,"refs/remotes/origin/HEAD"),none::<bytes>());
         test.equal(map_get(refs.files,"refs/heads/"+name),none::<bytes>());
@@ -9159,7 +9161,7 @@ fn test_git_detached_clone() -> result<unit> {
             some(_clone_log(id,b"unknown <unknown>","123 +0000","checkout: moving from "+name+" to "+value)));
         test.equal(_clone_tips([actual],refs),some([other,id]));
         test.equal(_clone_tips([tag],refs),some([id]));
-        test.expect(is_none(_clone_tips([],refs)),"no transport refs");
+        test.equal(_clone_tips([],refs),some([id]));
         test.expect(is_none(_clone_refs(head,[actual],"/repo",name,cfg,0,0,|key,_| key!=id)),"missing checkout object");
         test.equal(bytes.find(_clone_config("/repo",""),b"[branch "),none::<int>());
         let mut names = list<text>();
@@ -9204,6 +9206,36 @@ fn test_git_detached_http() -> result<unit> {
             test.expect(is_none(_smart_capabilities(encoding.bytes(caps+" symref="+bad))),"invalid symbolic HEAD");
         }
         test.expect(is_none(_smart_discovery(bytes.concat(service,b"0000"))),"empty advertisement");
+        ok(())
+    })
+}
+
+fn test_git_unborn_clone() -> result<unit> {
+    trials(|n| {
+        let cfg = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
+        let id = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let name = "other"+int_text(n);
+        let head = encoding.bytes("ref: refs/heads/"+name+"\n");
+        let first = (b"refs/heads/main",_LiveRef::Direct(id));
+        let private = (b"refs/notes/x",_LiveRef::Direct(id));
+        let tag = (b"refs/tags/point",_LiveRef::Direct(id));
+        let plan = |rows| _clone_refs(head,rows,"/repo","main",cfg,0,0,|key,_| key==id);
+        let some(unborn) = plan([first,tag]) else { return err("unborn branch"); };
+        let line = encoding.bytes(encoding.hex(id)+"\n");
+        test.equal(unborn.branch,"main");
+        test.equal(unborn.tip,none::<bytes>());
+        test.equal(map_len(unborn.files),3);
+        test.equal(map_get(unborn.files,"refs/remotes/origin/main"),some(line));
+        test.equal(map_get(unborn.files,"refs/tags/point"),some(line));
+        test.expect(is_some(map_get(unborn.files,"logs/refs/remotes/origin/main")),"no tracking log");
+        test.equal(_clone_tips([first],unborn),some([id]));
+        let some(blank) = plan([private]) else { return err("private refs"); };
+        test.equal(map_len(blank.files),0);
+        test.equal(_clone_tips([private],blank),some(list<bytes>()));
+        let some(only) = _clone_refs(line,[],"/repo","main",cfg,0,0,|key,is_commit| key==id && is_commit)
+            else { return err("sole commit"); };
+        test.equal(only.tip,some(id));
+        test.equal(_clone_tips([],only),some([id]));
         ok(())
     })
 }

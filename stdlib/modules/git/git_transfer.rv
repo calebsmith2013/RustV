@@ -294,6 +294,7 @@ fn write_clone_pack(&Path root, rustv::rv__PackOutput output) -> result<(), text
 
 #[cfg(target_os = "linux")]
 enum CloneSource {
+    Empty,
     Pack(rustv::rv__PackOutput),
     Links(PathBuf, u32, rustv::RvList<(text,rustv::RvList<text>)>),
 }
@@ -302,7 +303,7 @@ enum CloneSource {
 pub(super) struct CloneTree {
     CloneSource source,
     rustv::rv__CloneRefs refs,
-    rustv::rv__InstallPlan plan,
+    option<rustv::rv__InstallPlan> plan,
 }
 
 // Finish discovery and reads before the first write. A source using
@@ -326,15 +327,18 @@ fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url
             Oid::from_bytes(&id).ok().and_then(|key| odb.read_header(key).ok())
                 .is_some_and(|(_, kind)| !branch || kind == ffi::GIT_OBJECT_COMMIT)
         })?;
-    let target = Oid::from_bytes(&refs.p_tip).ok()?;
-    let (id, tree) = odb.revision(target, true).ok()?;
-    if id != target { return none(); }
-    let entries = checkout_files(&odb, tree)?;
-    let plan = rustv::rv__clone_checkout(entries, settings, clone_attributes()?,
-        |oid, room| checkout_body(&odb, oid, room))?;
+    let plan = if let some(tip) = &refs.p_tip {
+        let target = Oid::from_bytes(tip).ok()?;
+        let (id, tree) = odb.revision(target, true).ok()?;
+        if id != target { return none(); }
+        let entries = checkout_files(&odb, tree)?;
+        some(rustv::rv__clone_checkout(entries, settings, clone_attributes()?,
+            |oid, room| checkout_body(&odb, oid, room))?)
+    } else { none() };
     let source = if transfer {
         let ids = rustv::rv__clone_tips(rows, refs.clone())?;
-        CloneSource::Pack(transfer_pack(&odb, none(), ids)?)
+        if ids.as_slice().is_empty() { CloneSource::Empty }
+        else { CloneSource::Pack(transfer_pack(&odb, none(), ids)?) }
     } else {
         CloneSource::Links(objects, user, groups)
     };
@@ -458,7 +462,7 @@ pub(super) async fn smart_clone(text address, &TransportAuth auth) -> result<opt
         let (epoch, local) = reflog_clock();
         let (refs, plan) = rustv::rv__smart_checkout(remote, pack.p_objects, address, config,
             clone_attributes()?, epoch, local)?;
-        some(CloneTree { source: CloneSource::Pack(pack.p_files), refs, plan })
+        some(CloneTree { source: CloneSource::Pack(pack.p_files), refs, plan: some(plan) })
     })))
 }
 
@@ -623,9 +627,10 @@ impl CloneTree {
     }
 
     // A published clone has its object store, all tracking refs, logs,
-    // a complete tree and a checksummed index, or nothing is published.
+    // and, when a tip exists, a complete tree and checksummed index.
     fn install(self, &Path root, &Path dest) -> result<(), text> {
         match self.source {
+            CloneSource::Empty => (),
             CloneSource::Pack(pack) => write_clone_pack(&dest.join("objects/pack"), pack)?,
             CloneSource::Links(objects, user, groups) => clone_links(&objects, &dest.join("objects"), user, groups)?,
         }
@@ -635,7 +640,8 @@ impl CloneTree {
                 .map_err(|e| e.to_string())?;
             clone_entry(dest, key.clone(), rustv::rv__CloneEntry::v_File(data.clone(), false))?;
         }
-        let index = rustv::rv__install_index(self.plan, |key, mode, data| clone_file(root, key, mode, data),
+        let some(plan) = self.plan else { return ok(()); };
+        let index = rustv::rv__install_index(plan, |key, mode, data| clone_file(root, key, mode, data),
             |data| object_digest(&data, data.len() as int))?;
         clone_entry(dest, "index".into(), rustv::rv__CloneEntry::v_File(index, false))
     }

@@ -286,7 +286,7 @@ fn _smart_checkout(_SmartRefs remote, map<bytes,(int,bytes)> objects, text addre
         let some((kind,_)) = map_get(objects,id) else { return false; };
         !branch || kind==1
     })?;
-    let (kind,commit) = map_get(objects,refs.tip)?;
+    let (kind,commit) = map_get(objects,refs.tip?)?;
     if kind!=1 { return none(); }
     let ok((tree,_)) = _commit_headers(true,buf.len(commit),|i| byte_at(commit,i),none()) else { return none(); };
     let entries = _checkout_entries(tree,true,|id| {
