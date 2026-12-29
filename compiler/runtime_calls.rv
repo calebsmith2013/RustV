@@ -118,3 +118,33 @@ fn callback_boundary(RuntimeFamily family, bool declared, fn() -> option<text> o
 fn thread_argument(RuntimeFamily family, bool spawned, bool callback) -> bool {
     spawned || (family==RuntimeFamily::Job && !callback)
 }
+
+// Check the written arguments before label reordering. Resolve a name
+// only on a mismatch. A correct call does not need to copy its target.
+fn runtime_count(RuntimeFamily family, int actual, option<(int,int,text)> lantern,
+                 option<int> callback, fn() -> text target) -> result<unit> {
+    if let some((count,_,hint)) = lantern {
+        if actual!=count {
+            let name = option_unwrap_or(utf8.strip_prefix(target(),"lantern::rv_"),"");
+            return err(f"lantern.{name} expects {hint}");
+        }
+    }
+    if let some(expected) = callback {
+        if actual!=expected {
+            let name = option_unwrap_or(utf8.strip_prefix(target(),"p_"),"");
+            return err("callback " + name + " expects " + argument_label(expected) + ", got " + int_text(actual));
+        }
+    }
+    if family==RuntimeFamily::Server && actual!=3 {
+        return err("http.serve expects a listener, a connection limit and a request handler");
+    }
+    ok(())
+}
+
+// Check the final count after resolving labels and any method receiver.
+fn library_count(int expected, int actual, bool callback, fn() -> text operation) -> result<unit> {
+    if expected==actual { return ok(()); }
+    let hint = if callback { int_text(expected) + " arguments ending with a callback" }
+        else { argument_label(expected) };
+    err(operation() + " expects " + hint + ", got " + int_text(actual))
+}

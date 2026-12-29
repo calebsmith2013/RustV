@@ -2190,7 +2190,6 @@ impl Parser {
         if matches!(family, v_Job) {
             self.declarations.typing.graph.bound(pos, signature.output, "send", signature.definition);
         }
-        let server = matches!(family, v_Server);
         self.expect("(")?;
         let mut args = Vec::new();
         let mut order = Order::default();
@@ -2270,38 +2269,17 @@ impl Parser {
         }
         self.expect(")")?;
         self.declarations.typing.graph.remember(call.result.token, self.words.pos, call.result.ty);
-        if let Some((count, _, hint)) = lantern {
-            if args.len() as u64 != count {
-                let lantern_name = target.trim_start_matches("lantern::rv_");
-                return Err(format!("lantern.{lantern_name} expects {hint}"));
-            }
-        }
-        if let Some(name) = target.strip_prefix("p_") {
-            if let Some(Binding::Callback { arity: expected, .. }) = scope.bindings.get(name) {
-                if args.len() != *expected {
-                    return Err(format!(
-                        "callback {name} expects {}, got {}",
-                        super::declarations::arguments(*expected),
-                        args.len()
-                    ));
-                }
-            }
-        }
-        if server && args.len() != 3 {
-            return Err("http.serve expects a listener, a connection limit and a request handler".into());
-        }
+        let callback = target.strip_prefix("p_").and_then(|name| match scope.bindings.get(name) {
+            Some(Binding::Callback { arity, .. }) => Some(*arity as u64),
+            _ => None,
+        });
+        syntax::rv_runtime_count(family, args.len() as u64, lantern, callback, || target.to_owned())?;
         let count = call.count;
         let arguments = order.finish(self, pos + 2, target, args, call)?;
         if let Some(op) = standard {
-            let expected = op.arguments;
-            if count != expected {
-                let hint = if op.callbacks.is_empty() {
-                    format!("{expected} argument{}", if expected == 1 { "" } else { "s" })
-                } else {
-                    format!("{expected} arguments ending with a callback")
-                };
-                return Err(format!("{}.{} expects {hint}, got {count}", op.module, op.name));
-            }
+            syntax::rv_library_count(op.arguments as u64, count as u64, !op.callbacks.is_empty(), || {
+                format!("{}.{}", op.module, op.name)
+            })?;
         }
         if let Err(error) = self.declarations.typing.check_call(target, arguments.values.len()) {
             self.words.pos = pos + 1;

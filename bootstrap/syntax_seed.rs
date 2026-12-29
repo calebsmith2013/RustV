@@ -182,6 +182,43 @@ pub(super) fn rv_thread_argument(family: rv_RuntimeFamily, spawned: bool, callba
     spawned || matches!(family, rv_RuntimeFamily::v_Job) && !callback
 }
 
+pub(super) fn rv_runtime_count(
+    family: rv_RuntimeFamily, actual: u64, lantern: Option<(u64, u64, String)>,
+    callback: Option<u64>, target: impl Fn() -> String,
+) -> Result<(), String> {
+    if let Some((count, _, hint)) = lantern {
+        if actual != count {
+            let target = target();
+            let name = target.strip_prefix("lantern::rv_").unwrap_or_default();
+            return Err(format!("lantern.{name} expects {hint}"));
+        }
+    }
+    if let Some(expected) = callback {
+        if actual != expected {
+            let target = target();
+            let name = target.strip_prefix("p_").unwrap_or_default();
+            let need = super::super::declarations::arguments(expected as usize);
+            return Err(format!("callback {name} expects {need}, got {actual}"));
+        }
+    }
+    if matches!(family, rv_RuntimeFamily::v_Server) && actual != 3 {
+        return Err("http.serve expects a listener, a connection limit and a request handler".into());
+    }
+    Ok(())
+}
+
+pub(super) fn rv_library_count(
+    expected: u64, actual: u64, callback: bool, operation: impl Fn() -> String,
+) -> Result<(), String> {
+    if expected == actual { return Ok(()); }
+    let hint = if callback {
+        format!("{expected} arguments ending with a callback")
+    } else {
+        super::super::declarations::arguments(expected as usize)
+    };
+    Err(format!("{} expects {hint}, got {actual}", operation()))
+}
+
 pub(super) enum rv_Primary {
     v_Code(String),
     v_Interpolation,

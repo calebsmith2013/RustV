@@ -115,3 +115,37 @@ fn test_compiler_callback_plans() -> result<unit> {
         callback_boundary(ordinary,false,|| none())
     })
 }
+
+fn test_compiler_call_counts() -> result<unit> {
+    trials(|n| {
+        let skip = || { test.expect(false,"requested name for a matching call"); "" };
+        let ordinary = RuntimeFamily::Ordinary;
+        let server = RuntimeFamily::Server;
+        let game = RuntimeFamily::Game;
+        let hint = "settings and a callback";
+        let spec = some((2,1,hint));
+        let label = "request_" + int_text(n);
+        runtime_count(game,2,spec,none(),skip)?;
+        runtime_count(server,3,none(),none(),skip)?;
+        runtime_count(ordinary,n,none(),some(n),skip)?;
+        runtime_count(ordinary,n,none(),none(),skip)?;
+        test.equal(runtime_count(game,1,spec,none(),|| "lantern::rv_demo"),
+            err("lantern.demo expects " + hint));
+        test.equal(runtime_count(server,2,none(),none(),skip),
+            err("http.serve expects a listener, a connection limit and a request handler"));
+        test.equal(runtime_count(ordinary,0,none(),some(1),|| "p_" + label),
+            err("callback " + label + " expects 1 argument, got 0"));
+        test.equal(runtime_count(ordinary,1,none(),some(2),|| "p_" + label),
+            err("callback " + label + " expects 2 arguments, got 1"));
+        for callback in [true,false] {
+            library_count(n,n,callback,skip)?;
+            let suffix = if callback { " arguments ending with a callback" } else { " arguments" };
+            test.equal(library_count(2,n%2,callback,|| label),
+                err(label + " expects 2" + suffix + ", got " + int_text(n%2)));
+        }
+        test.equal(library_count(1,0,false,|| label),err(label + " expects 1 argument, got 0"));
+        test.equal(library_count(1,0,true,|| label),
+            err(label + " expects 1 arguments ending with a callback, got 0"));
+        ok(())
+    })
+}
