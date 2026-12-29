@@ -67,6 +67,7 @@ fn clear_active_chat(mut Studio s, bool keep) -> Studio {
     }
     if text.starts_with(s.server.query.command,"attach-") { s.server.query=no_query(); }
     s.models=stop_discovery(s.models);
+    s=forget_timeline(s);
     s.chat=reset_chat(s.chat);
     thread_count(list_len(s.chats.saved));
     s
@@ -114,6 +115,7 @@ fn resume_chat(mut Studio s, int index) -> Studio {
     if list_len(chat.question)>0 {
         conversation_pane("answer");
         set_value("agent-stage",saved.stage);
+        tip("agent-stage",saved.stage+if chat.flow.usage!="" { "   ·   "+chat.flow.usage } else { "" });
         set_value("agent-elapsed",saved.elapsed);
         class("agent-stage","error",chat.flow.failed || saved.stage=="Request failed");
         set_value("events-tab",f"Activity  {chat.flow.events+1}");

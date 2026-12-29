@@ -158,6 +158,16 @@ While a reply is coming in, type your next message and change its references. Th
 
 Scroll up or select text to pause automatic scrolling. The down arrow highlights as new output arrives. Click it to resume following. Ctrl-click an underlined project reference such as `main.rv:26` to open the location. **Ctrl+Shift+L** lists referenced files. **Stop** cancels the process. The circular arrow restores the previous request for editing.
 
+### Follow tools below the editor
+
+Click the elapsed time or press **Ctrl+Shift+Y** for **Timeline**. Keep editing while a request runs. Filter by **Tools**, **Files** or **Issues**. **Files** shows changes Studio observed on disk. Other processes can also make changes. Select **Plan** if the provider published a checklist.
+
+![Studio showing a sample provider plan while the editor stays open](assets/rustv-studio-timeline.png)
+
+Choose a file row to open a file that is still in the project. Select an operation or warning to locate its entry in **Activity**. Use the magnifier to filter rows and the copy button to copy the visible list. Scroll up to pause following. The down arrow returns to the newest event.
+
+Studio groups notifications by tool ID. The time on the left is relative to the start of the request. Durations on the right measure the interval between notifications in Studio. A dash means there was no separate timing. The timeline keeps the most recent 128 entries and up to 48 published plan steps for the last request in each chat. It shows public status and tool names. Raw shell commands, tool output and private reasoning are excluded.
+
 ### Choose approvals
 
 - **Preview first** is the default. Send once or check **Remember approval in this chat** for matching requests. Use **Reset** in the panel to revoke approval.
@@ -195,6 +205,6 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Code, Preview, split, Assistant | Ctrl+1, Ctrl+2, Ctrl+Alt+2, Ctrl+3 |
 | Toggle review panel, explorer, output | Ctrl+J, Ctrl+backslash, Ctrl+grave |
 | Attach selection, add context, prepare edit | Ctrl+L, Ctrl+Shift+A, Ctrl+I |
-| Inspect last sent request | Ctrl+Alt+P |
+| Inspect last sent request, toggle timeline | Ctrl+Alt+P, Ctrl+Shift+Y |
 | Save note or send assistant request | Ctrl+Enter |
 | Show shortcuts | F1 |

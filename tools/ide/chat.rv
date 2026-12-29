@@ -54,6 +54,7 @@ fn conversation_pane(text name) {
     }
     show("latest",name=="answer");
     show("latest-event",name=="events-log");
+    show("timeline-open",name=="events-log");
     set_value("dialogue",if name=="answer" { "chat-page" } else { name });
 }
 

@@ -33,8 +33,9 @@ fn open_drawer(mut Workspace w, text page) -> Workspace {
     }
     show("drawer",page!="");
     if page!="" { set_value("drawer-pages",page); }
-    for name in ["logs","issues","info","patch"] { class(name+"-tab","active",page==name); }
+    for name in ["logs","issues","info","patch","timeline"] { class(name+"-tab","active",page==name); }
     show("find-drawer",page!="issues");
+    drawer_actions(page,w.layout.center);
     w.drawer = page;
     class("rail-output","current",page!="");
     class("show-drawer","active",page!="");

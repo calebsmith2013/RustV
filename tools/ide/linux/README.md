@@ -10,8 +10,7 @@ and queue application events. [picker.rv](picker.rv) ranks commands,
 paths and inline matches. [Context selection](../context_picker.rv) keeps
 checked rows and previews in the Studio event loop. [menus.rv](menus.rv) handles context
 menus. Widget drag and drop accepts only sources within this window.
-[follow.rv](follow.rv) handles
-scrolling while GTK lays out streaming text. Editor, log and review
+[follow.rv](follow.rv) handles scrolling while GTK lays out streaming text and keeps the reader in place when older timeline rows expire. Editor, log and review
 search contexts have independent lifetimes.
 
 [jobs.rv](jobs.rv) moves pipe I/O off the

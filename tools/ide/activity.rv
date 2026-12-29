@@ -4,7 +4,18 @@
 use std json;
 use std text;
 
-struct Signal(text kind, text body);
+struct PlanStep(text label, bool done);
+struct ToolStep(text id, text label, text target, text state, text outcome);
+struct Signal(text kind, text body, option<box<ToolStep>> tool, list<PlanStep> plan);
+
+fn signal(text kind, text body) -> Signal { Signal(kind,body,none(),[]) }
+
+fn tool_signal(text id, text body, text label, text target, text state, text outcome) -> Signal {
+    let key=if text.byte_len(id)<=192 { id } else { "" };
+    let tool=ToolStep(key,brief(label,120),brief(target,360),state,brief(outcome,100));
+    Signal("tool",brief(body,360),some(box(tool)),[])
+}
+
 struct Events(text pending, bool skipping, list<Signal> updates);
 
 fn clock_face(int ms) -> text {
@@ -49,86 +60,103 @@ fn command_label(text command) -> text {
 }
 
 fn token_total(json.Value v) -> text {
-    let input = option_unwrap_or(jint(v,"/usage/input_tokens"),0);
-    let answer = option_unwrap_or(jint(v,"/usage/output_tokens"),0);
-    if input+answer==0 { return "Response complete"; }
-    f"{input} in   ·   {answer} out"
+    let mut counts=list<text>();
+    if let some(n)=jint(v,"/usage/input_tokens") { push(counts,f"{n} in"); }
+    if let some(n)=jint(v,"/usage/output_tokens") { push(counts,f"{n} out"); }
+    text_join(counts,"   ·   ")
 }
 
 fn codex_event(json.Value v) -> list<Signal> {
     let event = field(v,"/type");
-    if event=="thread.started" { return [Signal("step","Connected to Codex")]; }
-    if event=="turn.started" { return [Signal("step","Working on your request")]; }
-    if event=="turn.completed" { return [Signal("usage",token_total(v))]; }
-    if event=="turn.failed" { return [Signal("failed",field(v,"/error/message","Codex could not finish the request."))]; }
-    if event=="error" { return [Signal("warning",field(v,"/message","Connection interrupted"))]; }
+    if event=="thread.started" { return [signal("step","Connected to Codex")]; }
+    if event=="turn.started" { return [signal("step","Working on your request")]; }
+    if event=="turn.completed" { return [signal("usage",token_total(v))]; }
+    if event=="turn.failed" { return [signal("failed",field(v,"/error/message","Codex could not finish the request."))]; }
+    if event=="error" { return [signal("warning",field(v,"/message","Connection interrupted"))]; }
     if !text.starts_with(event,"item.") { return []; }
     let done = event=="item.completed";
     let failed = field(v,"/item/status")=="failed";
     let kind = field(v,"/item/type");
     if kind=="agent_message" && done {
-        return [Signal("message",field(v,"/item/text"))];
+        return [signal("message",field(v,"/item/text"))];
     }
-    if kind=="error" { return [Signal("warning",field(v,"/item/message"))]; }
+    if kind=="error" { return [signal("warning",field(v,"/item/message"))]; }
     if kind=="todo_list" {
         let some(data) = json.pointer(v,"/item/items") else { return []; };
         let ok(items) = json.array(data) else { return []; };
-        let mut pending = list<text>();
+        let mut plan=list<PlanStep>();
         for item in items {
-            if let some(flag) = json.get(item,"completed") {
-                if json.bool(flag)==some(true) { continue; }
-            }
-            push(pending,brief(field(item,"/text")));
+            let label=brief(field(item,"/text"),320);
+            if label=="" { continue; }
+            let complete=if let some(flag)=json.get(item,"completed") { json.bool(flag)==some(true) } else { false };
+            push(plan,PlanStep(label,complete));
+            if list_len(plan)>=PLAN_LIMIT { break; }
         }
-        let count = list_len(items)-list_len(pending);
-        if list_len(pending)==0 { return [Signal("step",f"Plan complete   ·   {count} steps")]; }
-        return [Signal("step",f"Plan {count+1}/{list_len(items)}   ·   "+pending[0])];
+        let (count,current)=plan_progress(plan);
+        let total=list_len(plan);
+        let summary=if total==0 { "Plan cleared" }
+            else if total<list_len(items) && total==PLAN_LIMIT { f"Plan   ·   showing {total} of {list_len(items)}" }
+            else if current=="" { f"Plan complete   ·   {count} steps" }
+            else { f"Step {count+1}/{total}   ·   "+brief(current) };
+        return [Signal("plan",summary,none(),plan)];
     }
-    if event=="item.updated" { return []; }
-    let prefix = if failed { "Failed" } else if done { "Done" } else { "Running" };
+    if event!="item.started" && !done { return []; }
+    let key=field(v,"/item/id");
+    let state=if failed { "failed" } else if done { "finished" } else { "running" };
+    let prefix=if failed { "Failed" } else if done { "Done" } else { "Running" };
     if kind=="command_execution" {
-        let tool = command_label(field(v,"/item/command"));
-        let suffix = if let some(n) = jint(v,"/item/exit_code") { f"   ·   exit {n}" } else { "" };
-        return [Signal("tool",prefix+"   ·   "+tool+suffix)];
+        let tool=command_label(field(v,"/item/command"));
+        let code=jint(v,"/item/exit_code");
+        let exit=if let some(n)=code { f"exit {n}" } else { "" };
+        let error=failed || done && option_unwrap_or(code,0)!=0;
+        let label=if error { "Failed" } else { prefix };
+        let body=label+"   ·   "+tool+if exit=="" { "" } else { "   ·   "+exit };
+        return [tool_signal(key,body,tool,"",if error { "failed" } else { state },exit)];
     }
     if kind=="file_change" {
         let mut out = list<Signal>();
         if let some(data) = json.pointer(v,"/item/changes") {
             if let ok(items) = json.array(data) {
-                for part in items {
-                    push(out,Signal("tool",prefix+"   ·   "+brief(field(part,"/kind","Edit")+" "+field(part,"/path"))));
+                for i,part in items {
+                    let label=brief(field(part,"/kind","Edit"));
+                    let path=brief(field(part,"/path"),360);
+                    let id=if key=="" || i==0 { key } else { f"{key}/file/{i}" };
+                    push(out,tool_signal(id,prefix+"   ·   "+brief(label+" "+path),label,path,state,""));
+                    if list_len(out)>=64 { break; }
                 }
             }
         }
-        if list_len(out)==0 { push(out,Signal("tool",prefix+"   ·   file edit")); }
+        if list_len(out)==0 { push(out,tool_signal(key,prefix+"   ·   file edit","File edit","",state,"")); }
         return out;
     }
-    if kind=="mcp_tool_call" || kind=="dynamic_tool_call" {
-        return [Signal("tool",prefix+"   ·   "+brief(field(v,"/item/tool","Tool")))];
+    if kind=="mcp_tool_call" || kind=="dynamic_tool_call" || kind=="web_search" {
+        let label=if kind=="web_search" { "web search" } else { brief(field(v,"/item/tool","Tool")) };
+        return [tool_signal(key,prefix+"   ·   "+label,label,"",state,"")];
     }
-    if kind=="web_search" { return [Signal("tool",prefix+"   ·   web search")]; }
     []
 }
 
 fn claude_event(json.Value v) -> list<Signal> {
     let event = field(v,"/type");
     if event=="system" && field(v,"/subtype")=="init" {
-        return [Signal("step","Connected to "+brief(field(v,"/model","Claude")))];
+        return [signal("step","Connected to "+brief(field(v,"/model","Claude")))];
     }
     if event=="stream_event" {
         if field(v,"/event/delta/type")=="text_delta" {
-            return [Signal("delta",field(v,"/event/delta/text"))];
+            return [signal("delta",field(v,"/event/delta/text"))];
         }
         if field(v,"/event/content_block/type")=="tool_use" {
-            return [Signal("tool","Running   ·   "+brief(field(v,"/event/content_block/name","tool")))];
+            let tool=brief(field(v,"/event/content_block/name","tool"));
+            let id=field(v,"/event/content_block/id");
+            return [tool_signal(id,"Running   ·   "+tool,tool,"","running","")];
         }
         return [];
     }
     if event=="result" {
         let mut failed = field(v,"/subtype","success")!="success";
         if let some(flag) = json.get(v,"is_error") { failed = failed || json.bool(flag)==some(true); }
-        if failed { return [Signal("failed",field(v,"/result","Claude could not finish the request."))]; }
-        return [Signal("message",field(v,"/result")),Signal("usage",token_total(v))];
+        if failed { return [signal("failed",field(v,"/result","Claude could not finish the request."))]; }
+        return [signal("message",field(v,"/result")),signal("usage",token_total(v))];
     }
     if event!="assistant" && event!="user" { return []; }
     let some(data) = json.pointer(v,"/message/content") else { return []; };
@@ -140,16 +168,17 @@ fn claude_event(json.Value v) -> list<Signal> {
             let name = field(part,"/name","Tool");
             let detail = field(part,"/input/file_path");
             let path = if detail=="" { "" } else { "   ·   "+brief(detail) };
-            push(updates,Signal("tool",brief(name)+path));
+            push(updates,tool_signal(field(part,"/id"),brief(name)+path,name,detail,"running",""));
         }
         if kind=="tool_result" && event=="user" {
             let mut state = "Tool finished";
             if let some(flag) = json.get(part,"is_error") {
                 if json.bool(flag)==some(true) { state = "Tool failed"; }
             }
-            push(updates,Signal("tool",state));
+            let result=if state=="Tool failed" { "failed" } else { "finished" };
+            push(updates,tool_signal(field(part,"/tool_use_id"),state,"","",result,""));
         }
-        if kind=="text" && event=="assistant" { push(updates,Signal("snapshot",field(part,"/text"))); }
+        if kind=="text" && event=="assistant" { push(updates,signal("snapshot",field(part,"/text"))); }
     }
     updates
 }
@@ -157,15 +186,27 @@ fn claude_event(json.Value v) -> list<Signal> {
 fn provider_event(text provider, text raw) -> list<Signal> {
     if text.trim(raw)=="" { return []; }
     let ok(packet) = json.parse(raw) else {
-        return [Signal("warning","Unexpected provider event. Check your CLI version.")];
+        return [signal("warning","Unexpected provider event. Check your CLI version.")];
     };
     if provider=="Codex" { return codex_event(packet); }
     if provider=="Claude" { return claude_event(packet); }
     if provider=="Ollama" {
-        if let some(why) = jtext(packet,"/error") { return [Signal("failed",why)]; }
+        if let some(why) = jtext(packet,"/error") { return [signal("failed",why)]; }
+        let mut updates=list<Signal>();
         if let some(content) = jtext(packet,"/message/content") {
-            if content!="" { return [Signal("delta",content)]; }
+            if content!="" { push(updates,signal("delta",content)); }
         }
+        if let some(done)=json.get(packet,"done") {
+            if json.bool(done)==some(true) {
+                let input=jint(packet,"/prompt_eval_count");
+                let output=jint(packet,"/eval_count");
+                if let some(answer)=output {
+                    let total=if let some(sent)=input { f"{sent} in   ·   {answer} out" } else { f"{answer} out" };
+                    push(updates,signal("usage",total));
+                }
+            }
+        }
+        return updates;
     }
     []
 }
@@ -180,7 +221,7 @@ fn decode_events(text provider, text previous, mut bool skipping, text chunk, bo
         if !skipping {
             text_append(pending,line);
             if text.byte_len(pending)>1048576 {
-                push(updates,Signal("warning","Skipped an event larger than 1 MiB."));
+                push(updates,signal("warning","Skipped an event larger than 1 MiB."));
                 pending = "";
                 skipping = true;
             }
@@ -200,22 +241,44 @@ fn decode_events(text provider, text previous, mut bool skipping, text chunk, bo
 
 // Keep the last few public operations visible while reading the chat.
 // Activity retains every event, including both ends of each operation.
-struct PublicStep(text kind, text label, int elapsed);
+struct PublicStep(text kind, text label, int elapsed, text key);
 
 fn latest_steps(mut list<PublicStep> steps, Signal event, int elapsed) -> list<PublicStep> {
-    if !list_contains(["step","tool","change"],event.kind) { return steps; }
-    let label=brief(event.body,168);
+    if !list_contains(["step","plan","tool","change"],event.kind) { return steps; }
+    let mut label=brief(event.body,168);
     if label=="" { return steps; }
-    let count=list_len(steps);
-    if count>0 {
-        let previous=steps[count-1];
-        let tool=option_unwrap_or(text.strip_prefix(previous.label,"Running   ·   "),"");
-        let finished=option_unwrap_or(text.strip_prefix(label,"Done   ·   "),
-            option_unwrap_or(text.strip_prefix(label,"Failed   ·   "),""));
-        let complete=tool!="" && (finished==tool || text.starts_with(finished,tool+"   ·   "));
-        if label==previous.label || complete { let _=list_remove(steps,count-1); }
+    let mut key="";
+    if let some(info)=event.tool {
+        let tool=unbox(info);
+        key=tool.id;
+        if tool.state=="running" && !text.starts_with(label,"Running   ·   ") { label="Running   ·   "+label; }
+    }
+    if key!="" {
+        for i,previous in steps {
+            if key!=previous.key { continue; }
+            // Some providers publish the name at start and only the
+            // outcome with the matching id at the end.
+            if label=="Tool finished" || label=="Tool failed" {
+                let name=option_unwrap_or(text.strip_prefix(previous.label,"Running   ·   "),previous.label);
+                label=if label=="Tool failed" { "Failed   ·   "+name } else { "Done   ·   "+name };
+            }
+            let _=list_remove(steps,i);
+            break;
+        }
+    } else {
+        let count=list_len(steps);
+        if count>0 {
+            let previous=steps[count-1];
+            let tool=option_unwrap_or(text.strip_prefix(previous.label,"Running   ·   "),"");
+            let finished=option_unwrap_or(text.strip_prefix(label,"Done   ·   "),
+                option_unwrap_or(text.strip_prefix(label,"Failed   ·   "),""));
+            let complete=tool!="" && (finished==tool || text.starts_with(finished,tool+"   ·   "));
+            if previous.key=="" && (label==previous.label || complete || event.kind=="plan" && previous.kind=="plan") {
+                let _=list_remove(steps,count-1);
+            }
+        }
     }
     if list_len(steps)>=3 { let _=list_remove(steps,0); }
-    push(steps,PublicStep(event.kind,label,elapsed));
+    push(steps,PublicStep(event.kind,label,elapsed,key));
     steps
 }

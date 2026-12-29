@@ -51,6 +51,8 @@ host fn select_range(text id, int start, int end);
 host fn replace_range(text id, int start, int end, text value);
 host fn replace_spans(text id, list<(int,int,text)> edits);
 host fn follow_output(text id);
+host fn follow_rows(text id, bool resume);
+host fn retire_rows(text area, text group, list<text> ids);
 host fn unread_output(text id) -> bool;
 host fn exchange_output(text first, text second);
 host fn append_output(text id, text value);

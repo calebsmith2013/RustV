@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// This is a bounded view of public steps. The opaque provider id only
+// correlates tool notifications. It never appears in a row or on copy.
+use std text;
+
+const WORK_LIMIT=128;
+const PLAN_LIMIT=48;
+
+eq struct WorkEntry(int serial, text kind, text key, text label, text target,
+    text state, text outcome, text event, int start, int end);
+struct Worklog(list<WorkEntry> rows, list<PlanStep> plan, int revision, int omitted);
+
+fn empty_worklog() -> Worklog { Worklog([],[],0,0) }
+
+fn work_time(int ms) -> text {
+    if ms<1000 { return if ms==0 { "—" } else { f"{ms} ms" }; }
+    if ms<60000 { return f"{ms/1000}.{ms/100%10} s"; }
+    clock_face(ms)
+}
+
+fn work_filter(WorkEntry row, text group, text query) -> bool {
+    if group=="Tools" && row.kind!="tool" { return false; }
+    if group=="Files" && row.kind!="change" { return false; }
+    if group=="Issues" && row.state!="failed" && row.kind!="warning" { return false; }
+    if query=="" { return true; }
+    let all=row.label+"\n"+row.target+"\n"+row.state+"\n"+row.outcome;
+    text_contains(text.ascii_lower(all),text.ascii_lower(query))
+}
+
+fn plan_progress(list<PlanStep> plan) -> (int,text) {
+    let mut count=0;
+    let mut current="";
+    for item in plan {
+        if item.done { count+=1; }
+        else if current=="" { current=item.label; }
+    }
+    (count,current)
+}
+
+fn work_description(WorkEntry entry, int elapsed) -> text {
+    let start=clock_face(entry.start);
+    let mut label=entry.label;
+    if entry.target!="" { text_append(label,"   ·   "+entry.target); }
+    if entry.outcome!="" { text_append(label,"   ·   "+entry.outcome); }
+    if entry.kind=="tool" {
+        let end=if entry.state=="running" { elapsed } else { entry.end };
+        // A pair of events in the same read has no measurable interval.
+        // The time on screen is observed in Studio, not provider CPU time.
+        let duration=if end>entry.start { work_time(end-entry.start) } else { "No separate timing" };
+        text_append(label,"   ·   "+entry.state+"   ·   "+duration);
+    }
+    start+"   "+label
+}
+
+fn work_match(list<WorkEntry> rows, ToolStep tool) -> option<int> {
+    // Providers may publish several tools concurrently, even several
+    // instances of the same command. Never merge them just by name.
+    if tool.id=="" { return none(); }
+    for k in 0..list_len(rows) {
+        let i=list_len(rows)-1-k;
+        let row=rows[i];
+        if row.kind=="tool" && row.key==tool.id { return some(i); }
+    }
+    none()
+}
+
+fn record_work(mut Worklog record, Signal update, int elapsed) -> Worklog {
+    let kind=update.kind;
+    if !list_contains(["step","plan","tool","change","warning","failed","result"],kind) { return record; }
+    let mut rows=record.rows;
+    let event=brief(update.body,if kind=="warning" || kind=="failed" { 420 } else { 165 });
+    if event=="" { return record; }
+    if kind=="plan" { record.plan=update.plan; }
+    record.revision+=1;
+    let state=if kind=="failed" { "failed" } else if kind=="warning" { "warning" } else { "finished" };
+    let mut row=WorkEntry(record.revision,kind,"",event,"",state,"",event,elapsed,elapsed);
+    if let some(details)=update.tool {
+        let tool=unbox(details);
+        if let some(index)=work_match(rows,tool) {
+            let prior=rows[index];
+            if prior.state!="running" { return record; }
+            row.serial=prior.serial;
+            row.start=prior.start;
+            row.label=if tool.label=="" { prior.label } else { tool.label };
+            row.target=if tool.target=="" { prior.target } else { tool.target };
+            row.state=tool.state;
+            row.key=tool.id;
+            row.outcome=tool.outcome;
+            rows[index]=row;
+            record.rows=rows;
+            return record;
+        }
+        row.key=tool.id;
+        row.label=if tool.label=="" { "Tool" } else { tool.label };
+        row.target=tool.target;
+        row.state=tool.state;
+        row.outcome=tool.outcome;
+    }
+    if list_len(rows)>=WORK_LIMIT {
+        // Protect the start time of an active tool while it runs.
+        let mut discard=0;
+        for i,item in rows {
+            if item.state!="running" { discard=i; break; }
+        }
+        let _=list_remove(rows,discard);
+        record.omitted+=1;
+    }
+    push(rows,row);
+    record.rows=rows;
+    record
+}
+
+fn finish_work(mut Worklog record, text result, int elapsed, bool stopped, bool failed) -> Worklog {
+    let mut rows=record.rows;
+    for i,item in rows {
+        if item.state=="running" {
+            let mut ended=item;
+            ended.state=if stopped { "stopped" } else { "unknown" };
+            ended.outcome=if stopped { "Stopped" } else { "No result reported" };
+            ended.end=elapsed;
+            rows[i]=ended;
+        }
+    }
+    record.rows=rows;
+    record_work(record,signal(if failed { "failed" } else { "result" },result),elapsed)
+}
+
+fn active_work(Worklog record) -> (int,text) {
+    let mut count=0;
+    let mut label="";
+    for row in record.rows {
+        if row.state!="running" { continue; }
+        count+=1;
+        label=row.label;
+    }
+    (count,label)
+}

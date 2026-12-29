@@ -118,7 +118,7 @@ fn monitor_changes(mut Studio s, int now) -> Studio {
             if list_len(edits)>=64 { continue; }
             if is_none(old) {
                 let label = diff.operation+"   ·   "+name;
-                s.chat.flow = report(s.chat.flow,Signal("change",label),now,false);
+                s.chat.flow = report(s.chat.flow,signal("change",label),now,false);
             }
             push(edits,diff);
         }

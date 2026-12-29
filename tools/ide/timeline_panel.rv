@@ -1,0 +1,299 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Wide, nonmodal view of public provider activity. Keep the editor,
+// conversation and application usable while watching long operations.
+use std fs;
+use std text;
+use std time;
+
+struct TimelineView(int start, int revision, text tab, text query, bool plan, list<WorkEntry> rendered,
+    list<WorkEntry> shown, int next);
+
+fn timeline_view() {
+    column("drawer-pages","timeline",0,"timeline",true);
+    row("timeline","timeline-head",3,"timeline-head");
+    for name in ["All","Tools","Files","Issues","Plan"] {
+        button("timeline-head","timeline-group:"+name,name,"section compact");
+    }
+    label("timeline-head","timeline-caption","","caption",true);
+    button("timeline-head","timeline-copy","","icon small-icon quiet","edit-copy","Copy visible activity");
+    button("timeline-head","timeline-follow","","icon small-icon quiet","go-bottom","Follow latest events");
+    row("timeline","timeline-filter",4,"findbar");
+    widget("timeline-filter","timeline-search","search","Filter activity","",true);
+    label("timeline-filter","timeline-found","","caption");
+    button("timeline-filter","timeline-close-search","","icon small-icon quiet","window-close","Clear filter   Esc");
+    show("timeline-filter",false);
+    widget("timeline","timeline-scroll","scroll","","",true);
+    column("timeline-scroll","timeline-body",1,"timeline-body");
+    column("timeline-body","timeline-rows",1);
+    widget("timeline-body","timeline-empty","paragraph","","muted inset",false);
+}
+
+fn forget_timeline(mut Studio s) -> Studio {
+    if is_some(s.timeline) {
+        remove_widget("timeline-rows");
+        column("timeline-body","timeline-rows",1);
+        set_value("timeline-search","");
+        show("timeline-filter",false);
+        s.timeline=none();
+    }
+    s
+}
+
+fn timeline_command(Studio s, text action) -> bool {
+    if text.starts_with(action,"timeline-") || action=="filter:timeline-search" { return true; }
+    if s.editor.drawer!="timeline" { return false; }
+    if action=="find-drawer" { return true; }
+    (action=="find-open" || action=="escape" && visible("timeline-filter")) && focus_within("drawer")
+}
+
+fn timeline_rows(Worklog work, bool plan) -> list<WorkEntry> {
+    if !plan { return work.rows; }
+    let mut rows=list<WorkEntry>();
+    let mut active=true;
+    for i,step in work.plan {
+        let state=if step.done { "finished" } else if active { "current" } else { "pending" };
+        if !step.done { active=false; }
+        let detail=if step.done { "Done" } else if state=="current" { "Next" } else { "" };
+        let row=WorkEntry(i+1,"task","",step.label,"",state,detail,"",0,0);
+        push(rows,row);
+    }
+    rows
+}
+
+fn work_tone(WorkEntry row) -> (text,text) {
+    if row.state=="failed" { return ("dialog-error","error"); }
+    if row.state=="warning" { return ("dialog-warning","warm-text"); }
+    if row.state=="running" || row.state=="current" { return ("media-playback-start","accent"); }
+    if row.state=="unknown" || row.state=="stopped" { return ("media-playback-stop","muted"); }
+    if row.state=="pending" { return ("pan-end","muted"); }
+    if row.kind=="change" { return ("document-edit","warm-text"); }
+    if row.kind=="tool" || row.kind=="result" || row.kind=="task" { return ("object-select","accent"); }
+    if row.kind=="plan" { return ("view-list","muted"); }
+    ("pan-end","muted")
+}
+
+fn work_duration(WorkEntry item, int elapsed) -> text {
+    if item.kind!="tool" { return ""; }
+    let stop=if item.state=="running" { elapsed } else { item.end };
+    if stop<item.start { return ""; }
+    work_time(stop-item.start)
+}
+
+fn create_work_row(text id) {
+    action_row("timeline-rows",id,"timeline-entry item","",false,9);
+    let parent=id+"#line";
+    widget(parent,id+"-start","label","","clock caption",false);
+    size(id+"-start",44i32,-1i32);
+    glyph(parent,id+"-icon","pan-end");
+    label(parent,id+"-name","","small",true);
+    label(parent,id+"-outcome","","small");
+    widget(parent,id+"-duration","label","","clock caption",false);
+    size(id+"-duration",64i32,-1i32);
+}
+
+fn draw_work_row(WorkEntry item, int elapsed, bool create) {
+    let id=f"timeline-row:{item.serial}";
+    if create { create_work_row(id); }
+    let (face,tone)=work_tone(item);
+    icon(id+"-icon",face+"-symbolic");
+    for style in ["error","warm-text","accent","muted"] {
+        class(id+"-icon",style,tone==style);
+        class(id+"-outcome",style,tone==style);
+    }
+    let plan=item.kind=="task";
+    let label=item.label+if item.target=="" { "" } else { "   ·   "+item.target };
+    set_value(id+"-name",label);
+    let outcome=if item.outcome!="" { item.outcome }
+        else if item.state=="running" { "Running" }
+        else if item.state=="failed" { "Failed" }
+        else if item.kind=="tool" { "Done" } else { "" };
+    set_value(id+"-outcome",outcome);
+    set_value(id+"-start",if plan { int_text(item.serial) } else { clock_face(item.start) });
+    set_value(id+"-duration",work_duration(item,elapsed));
+    show(id+"-duration",!plan);
+    class(id,"in-flight",item.state=="running" || item.state=="current");
+    class(id+"-name","muted",plan && item.state=="finished");
+    class(id+"-name","error",item.state=="failed");
+    let detail=if plan { label } else { work_description(item,elapsed) };
+    tip(id,detail);
+}
+
+fn timeline_head(Worklog work, text tab, int count) {
+    let (done,_)=plan_progress(work.plan);
+    let total=list_len(work.plan);
+    for name in ["All","Tools","Files","Issues","Plan"] {
+        let id="timeline-group:"+name;
+        let mut label=name;
+        let mut n=0;
+        if name=="Plan" {
+            n=total;
+            label=f"Plan  {done}/{n} done";
+        } else {
+            for item in work.rows { if work_filter(item,name,"") { n+=1; } }
+            if n!=0 { label=f"{name}  {n}"; }
+        }
+        set_value(id,label);
+        show(id,n>0 || name=="All" || name==tab);
+        class(id,"active",name==tab);
+        class(id,"warm-text",name=="Issues" && n>0);
+    }
+    let note=if work.omitted==0 { "" } else { f"{work.omitted} earlier events omitted" };
+    set_value("timeline-caption",note);
+    tip("timeline-caption",note);
+    set_value("timeline-found",if count==1 { "1 match" } else { f"{count} matches" });
+    enable("timeline-copy",count>0);
+    show("timeline-empty",count==0);
+    set_value("timeline-empty",if work.revision==0 { "Send a request from Assistant to follow its activity here." }
+        else { "No matches. Try a shorter search or select All." });
+}
+
+// Reuse existing controls for a running tool and update only its clock
+// between events. Filtering hides rows without destroying their GTK
+// controls or losing their association with the reported operation.
+fn sync_timeline(mut Studio s, int now) -> Studio {
+    let open=s.editor.drawer=="timeline";
+    let flow=s.chat.flow;
+    show("timeline-tab",open || flow.start!=0);
+    if !open { return s; }
+    let work=unbox(flow.work);
+    let mut view=if let some(current)=s.timeline { unbox(current) }
+        else { TimelineView(flow.start,0,"All","",false,[],[],0) };
+    let fresh=view.start!=flow.start;
+    if fresh {
+        view.tab="All";
+        set_value("timeline-search","");
+        show("timeline-filter",false);
+    }
+    let query=text.trim(value("timeline-search"));
+    let reset=fresh || view.query!=query || view.revision==0;
+    let elapsed=if now>flow.start { now-flow.start } else { 0 };
+    class("timeline-follow","new-output",unread_output("timeline-scroll"));
+    if !reset && view.revision==work.revision+1 {
+        if now>=view.next && s.chat.job!=0 {
+            for row in view.shown {
+                if row.state=="running" { set_value(f"timeline-row:{row.serial}-duration",work_duration(row,elapsed)); }
+            }
+            view.next=now+300;
+            s.timeline=some(box(view));
+        }
+        return s;
+    }
+    let plan=view.tab=="Plan";
+    let switching=fresh || plan!=view.plan;
+    let mut old=view.rendered;
+    if switching {
+        old=[];
+        remove_widget("timeline-rows");
+        column("timeline-body","timeline-rows",1);
+    }
+    let rendered=timeline_rows(work,plan);
+    let mut shown=list<WorkEntry>();
+    // Both lists are in ascending first-seen order. A long request can
+    // retire an older row while preserving the timer of an active one.
+    let mut at=0;
+    let mut retired=list<text>();
+    let mut added=false;
+    for row in rendered {
+        while at<list_len(old) && old[at].serial<row.serial {
+            push(retired,f"timeline-row:{old[at].serial}");
+            at+=1;
+        }
+        let create=at>=list_len(old) || old[at].serial!=row.serial;
+        let changed=create || old[at]!=row;
+        if changed { draw_work_row(row,elapsed,create); }
+        let include=work_filter(row,view.tab,query);
+        if include { push(shown,row); added=added || changed; }
+        if changed || reset { show(f"timeline-row:{row.serial}",include); }
+        if !create { at+=1; }
+    }
+    while at<list_len(old) {
+        push(retired,f"timeline-row:{old[at].serial}");
+        at+=1;
+    }
+    if list_len(retired)>0 { retire_rows("timeline-scroll","timeline-rows",retired); }
+    timeline_head(work,view.tab,list_len(shown));
+    if reset || added { follow_rows("timeline-scroll",reset); }
+    s.timeline=some(box(TimelineView(flow.start,work.revision+1,view.tab,query,plan,rendered,shown,now+300)));
+    s
+}
+
+fn timeline_group(mut Studio s, text tab) -> Studio {
+    let some(slot)=s.timeline else { return s; };
+    let mut view=unbox(slot);
+    view.tab=tab;
+    view.revision=0;
+    s.timeline=some(box(view));
+    sync_timeline(s,time.monotonic_ms())
+}
+
+fn inspect_work(mut Studio s, WorkEntry row) -> result<Studio> {
+    if row.kind=="plan" { return ok(timeline_group(s,"Plan")); }
+    if row.kind=="task" {
+        status(row.label);
+        return ok(s);
+    }
+    let project=s.editor.project;
+    let mut target=row.target;
+    if row.kind=="change" {
+        if let some(pos)=text.find(row.label,"   ·   ") {
+            target=row.label[pos+text.byte_len("   ·   ")..];
+        }
+    }
+    if target!="" && is_some(file_point(target,fs.display(project.root)+"/",link_files(project))) {
+        return follow_source(s,"open-link",target);
+    }
+    let id="events-log";
+    let log=value(id);
+    let prefix=clock_face(row.end)+"    ";
+    if let some(offset)=text.rfind(log,prefix+row.event+"\n") {
+        if s.reading.area=="assistant" { s=stop_log_find(s,false); }
+        let start=text.char_count(log[0..offset])+text.char_count(prefix);
+        s.editor=open_side(s.editor,"assistant");
+        conversation_pane(id);
+        select_range(id,start,start+text.char_count(row.event));
+        focus(id);
+    } else { status(row.event); }
+    ok(s)
+}
+
+fn timeline_action(mut Studio s, text action) -> result<Studio> {
+    if action=="timeline-tab" || action=="timeline-toggle" || action=="timeline-open" {
+        let close=s.editor.drawer=="timeline" && action=="timeline-toggle";
+        s.editor=open_drawer(s.editor,if close { "" } else { "timeline" });
+        return ok(sync_timeline(s,time.monotonic_ms()));
+    }
+    if s.editor.drawer!="timeline" { return ok(s); }
+    if action=="find-drawer" || action=="find-open" {
+        show("timeline-filter",true);
+        focus("timeline-search");
+    }
+    if action=="escape" || action=="timeline-close-search" {
+        set_value("timeline-search","");
+        show("timeline-filter",false);
+        focus("timeline-tab");
+    }
+    if action=="timeline-follow" { follow_rows("timeline-scroll",true); }
+    if let some(name)=text.strip_prefix(action,"timeline-group:") { return ok(timeline_group(s,name)); }
+    let now=time.monotonic_ms();
+    s=sync_timeline(s,now);
+    let some(slot)=s.timeline else { return ok(s); };
+    let view=unbox(slot);
+    if action=="timeline-copy" {
+        let elapsed=if now>view.start { now-view.start } else { 0 };
+        let mut lines=list<text>();
+        for row in view.shown {
+            let line=if row.kind=="task" { (if row.state=="finished" { "[x] " } else { "[ ] " })+row.label }
+                else { work_description(row,elapsed) };
+            push(lines,line);
+        }
+        if list_len(lines)>0 {
+            copy_text(text_join(lines,"\n"));
+            status("Copied visible activity");
+        }
+    }
+    if let some(raw)=text.strip_prefix(action,"timeline-row:") {
+        let serial=parse_int(raw)?;
+        for row in view.shown { if row.serial==serial { return inspect_work(s,row); } }
+    }
+    ok(s)
+}

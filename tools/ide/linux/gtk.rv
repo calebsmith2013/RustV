@@ -120,6 +120,7 @@ unsafe extern "C" {
     pub fn gtk_scrolled_window_get_vadjustment(area: Obj) -> Obj;
     pub fn gtk_widget_translate_coordinates(source: Obj, dest: Obj, x: i32, y: i32, dx: *mut i32, dy: *mut i32) -> i32;
     pub fn gtk_orientable_set_orientation(widget: Obj, orientation: i32);
+    pub fn gtk_box_get_spacing(widget: Obj) -> i32;
     pub fn gtk_box_set_homogeneous(widget: Obj, yes: i32);
     pub fn gtk_widget_set_margin_end(widget: Obj, margin: i32);
     pub fn gtk_widget_set_margin_top(widget: Obj, margin: i32);

@@ -452,7 +452,7 @@ fn create_widget(text parent, text id, text kind, text caption, text style, bool
                 select
             }
             "entry" | "search" => {
-                let entry = if id=="picker-search" { gtk_search_entry_new() } else { gtk_entry_new() };
+                let entry = if matches!(id.as_str(),"picker-search"|"timeline-search") { gtk_search_entry_new() } else { gtk_entry_new() };
                 gtk_entry_set_width_chars(entry,if matches!(id.as_str(),"find"|"replacement") { 3 } else { 9 });
                 gtk_entry_set_placeholder_text(entry,title.as_ptr());
                 connect(entry,c"activate",action as *const (),&id);
@@ -511,9 +511,41 @@ fn create_widget(text parent, text id, text kind, text caption, text style, bool
 
 // Remove handles and queued signals before GTK destroys the subtree.
 pub async fn rv_remove_widget(text id) {
-    let some(root) = lookup(&id) else { return; };
+    let some(root)=lookup(&id) else { return; };
+    forget_nodes(vec![id]);
+    unsafe { gtk_widget_destroy(root.slot); }
+}
+
+// Retire disjoint sibling rows in one pass. Ignore duplicates and stale
+// ids so no GTK object can be destroyed twice by a single update.
+pub async fn rv_retire_rows(text area, text group, RvList<text> ids) {
+    let Some(parent)=lookup(&group) else { return; };
+    if parent.kind!="column" { return; }
+    let mut seen=std::collections::HashSet::new();
+    let mut names=Vec::new();
+    let mut rows=Vec::new();
+    for id in ids.as_slice() {
+        if !seen.insert(id) { continue; }
+        if let Some(node)=lookup(id) {
+            if node.parent==group {
+                names.push(id.clone());
+                rows.push(node.slot);
+            }
+        }
+    }
+    if rows.is_empty() { return; }
+    if let Some(scroll)=lookup(&area) {
+        if scroll.kind=="scroll" {
+            unsafe { crate::follow::before_removal(&area,scroll.widget,parent.widget,&rows); }
+        }
+    }
+    forget_nodes(names);
+    for slot in rows { unsafe { gtk_widget_destroy(slot); } }
+}
+
+fn forget_nodes(Vec<text> names) {
     NODES.with_borrow_mut(|all| {
-        let mut queue=vec![id.clone()];
+        let mut queue=names;
         if !all.is_empty() {
             // Index the subtree once. Repeated scans per child make
             // filtering a long project tree visibly stall on each key.
@@ -540,7 +572,6 @@ pub async fn rv_remove_widget(text id) {
         }
         REVEAL.with_borrow_mut(|requests| requests.retain(|area,child|all.contains_key(area) && all.contains_key(child)));
     });
-    unsafe { gtk_widget_destroy(root.slot); }
 }
 
 pub async fn rv_visible(text id) -> bool {

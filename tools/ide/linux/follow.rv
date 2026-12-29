@@ -33,16 +33,53 @@ pub async fn rv_unread_output(text id) -> bool {
     READERS.with_borrow(|readers|readers.get(&id).is_some_and(|r|r.unread))
 }
 
+// The activity timeline also follows the newest rows, using the
+// scroll container's adjustment instead of a text view's selection.
+pub async fn rv_follow_rows(text id, bool resume) {
+    if resume { reset(&id); }
+    appended(&id);
+}
+
+// A paused reader is following a row, not an absolute offset. A row
+// leaving the bounded history above it would move all survivors up.
+// Account only for the portion before the viewport, including spacing.
+pub unsafe fn before_removal(&str id, Obj scroll, Obj parent, &[Obj] rows) {
+    READERS.with_borrow_mut(|readers| {
+        let Some(r)=readers.get_mut(id) else { return; };
+        if !r.paused { return; }
+        unsafe {
+            let view=gtk_bin_get_child(scroll);
+            let adj=gtk_scrolled_window_get_vadjustment(scroll);
+            if view.is_null() || adj.is_null() { return; }
+            let gap=gtk_box_get_spacing(parent);
+            let mut removed=0.0;
+            for &slot in rows {
+                if gtk_widget_get_mapped(slot)==0 { continue; }
+                let (mut x,mut y)=(0,0);
+                if gtk_widget_translate_coordinates(slot,view,0,0,&mut x,&mut y)!=0 && y<0 {
+                    let height=gtk_widget_get_allocated_height(slot)+gap;
+                    removed+=height.min(y.saturating_neg()) as f64;
+                }
+            }
+            if removed>0.0 {
+                gtk_adjustment_set_value(adj,(gtk_adjustment_get_value(adj)-removed).max(0.0));
+                r.position=gtk_adjustment_get_value(adj);
+            }
+        }
+    });
+}
+
 pub fn sync() {
     READERS.with_borrow_mut(|readers|readers.retain(|id,r| {
         let Some(view)=lookup(id) else { return false; };
         unsafe {
-            let adj=gtk_scrollable_get_vadjustment(view.widget);
+            let rows=view.kind=="scroll";
+            let adj=if rows { gtk_scrolled_window_get_vadjustment(view.widget) }
+                else { gtk_scrollable_get_vadjustment(view.widget) };
             if adj.is_null() || gtk_widget_get_mapped(view.widget)==0 { return true; }
-            let buffer=gtk_text_view_get_buffer(view.widget);
             let end=(gtk_adjustment_get_upper(adj)-gtk_adjustment_get_page_size(adj)).max(0.0);
             let pos=gtk_adjustment_get_value(adj);
-            let selected=gtk_text_buffer_get_has_selection(buffer)!=0;
+            let selected=!rows && gtk_text_buffer_get_has_selection(gtk_text_view_get_buffer(view.widget))!=0;
             // A smaller document or a taller window can move the thumb
             // upward without any input from the reader.
             if selected || pos+1.0<r.position && end+1.0>=r.end { r.paused=true; }

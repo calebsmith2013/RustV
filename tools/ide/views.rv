@@ -179,6 +179,8 @@ fn drawer_view() {
     button("drawer-title","logs-tab","Output","section active");
     button("drawer-title","issues-tab","Problems","section");
     button("drawer-title","info-tab","Inspector","section");
+    button("drawer-title","timeline-tab","Timeline","section","","Assistant activity   Ctrl+Shift+Y");
+    show("timeline-tab",false);
     button("drawer-title","patch-tab","Edits","section");
     show("patch-tab",false);
     label("drawer-title","activity","","caption",true);
@@ -194,6 +196,7 @@ fn drawer_view() {
     column("issues-list","diagnostics",1,"list");
     widget("drawer-pages","info","output","","terminal",true);
     patch_view();
+    timeline_view();
 }
 
 fn workbench() {
@@ -319,6 +322,8 @@ fn conversation_view() {
     label("chat-sections","chat-gap","","",true);
     button("chat-sections","provider-warnings","","icon small-icon warning","dialog-warning","Show provider warnings in Activity");
     show("provider-warnings",false);
+    button("chat-sections","timeline-open","","icon small-icon quiet","view-list","Show the activity timeline below the editor   Ctrl+Shift+Y");
+    show("timeline-open",false);
     button("chat-sections","find-chat","","icon small-icon quiet","edit-find","Find in this view   Ctrl+F");
     button("chat-sections","latest","","icon quiet","go-bottom","Jump to latest reply");
     button("chat-sections","latest-event","","icon quiet","go-bottom","Jump to latest activity");
@@ -355,8 +360,10 @@ fn conversation_view() {
     widget("changes-page","change-body","output","","terminal",true);
     row("assistant","progress",5,"progress");
     widget("progress","thinking","spinner","","accent",false);
-    label("progress","agent-stage","Ready","accent small",true);
-    label("progress","agent-elapsed","","caption");
+    action_row("progress","timeline-toggle","quiet compact timer","Show activity below the editor   Ctrl+Shift+Y",true,4);
+    label("timeline-toggle#line","agent-stage","Ready","accent small",true);
+    label("timeline-toggle#line","agent-elapsed","","caption");
+    glyph("timeline-toggle#line","time-icon","pan-down","muted");
     button("progress","chat-links","","icon quiet","go-jump","Referenced files   Ctrl+Shift+L\nCtrl+click an underlined path to open it");
     show("chat-links",false);
     button("progress","sent-context","","icon quiet","mail-send","Inspect the last sent request   Ctrl+Alt+P");

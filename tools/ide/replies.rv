@@ -3,41 +3,42 @@
 // commands from the provider are evaluated by the toolkit.
 use std text;
 
+struct ReplySpan(text kind, text body);
 struct Snippet(text language, text code);
-struct Rendered(list<Signal> spans, list<Snippet> snippets);
+struct Rendered(list<ReplySpan> spans, list<Snippet> snippets);
 
-fn inline_spans(text line, text base) -> list<Signal> {
-    let mut spans = list<Signal>();
+fn inline_spans(text line, text base) -> list<ReplySpan> {
+    let mut spans = list<ReplySpan>();
     let words = text_split(line,"`");
-    if list_len(words)%2==0 || list_len(words)>81 { return [Signal(base,line)]; }
+    if list_len(words)%2==0 || list_len(words)>81 { return [ReplySpan(base,line)]; }
     for i,part in words {
-        if i%2!=0 { push(spans,Signal("snippet",part)); continue; }
+        if i%2!=0 { push(spans,ReplySpan("snippet",part)); continue; }
         let bold = text_split(part,"**");
-        if list_len(bold)%2==0 || list_len(bold)>81 { push(spans,Signal(base,part)); continue; }
+        if list_len(bold)%2==0 || list_len(bold)>81 { push(spans,ReplySpan(base,part)); continue; }
         for j,item in bold {
-            if item!="" { push(spans,Signal(if j%2==0 { base } else { "title" },item)); }
+            if item!="" { push(spans,ReplySpan(if j%2==0 { base } else { "title" },item)); }
         }
     }
     spans
 }
 
 fn reply_view(text body) -> Rendered {
-    if text.byte_len(body)>131072 { return Rendered([Signal("",body+"\n")],[]); }
+    if text.byte_len(body)>131072 { return Rendered([ReplySpan("",body+"\n")],[]); }
     let mut snippets = list<Snippet>();
-    let mut parts = list<Signal>();
+    let mut parts = list<ReplySpan>();
     let mut code = "";
     let mut source = false;
     let mut mode = "";
     for line in text_split(body,"\n") {
         if let some(lang) = text.strip_prefix(text.trim(line),"```") {
             if source {
-                push(parts,Signal("snippet",code));
+                push(parts,ReplySpan("snippet",code));
                 if text.trim(code)!="" { push(snippets,Snippet(mode,code)); }
                 code = "";
             } else {
                 mode = brief(lang,28);
                 if mode=="" { mode = "code"; }
-                push(parts,Signal("event",mode+"\n"));
+                push(parts,ReplySpan("event",mode+"\n"));
             }
             source = !source;
         } else if source {
@@ -51,17 +52,17 @@ fn reply_view(text body) -> Rendered {
             if let some(bullet) = text.strip_prefix(content,"- ") { content = "•  "+bullet; }
             for span in inline_spans(content+"\n",style) { push(parts,span); }
         }
-        if list_len(parts)>2048 { return Rendered([Signal("",body+"\n")],[]); }
+        if list_len(parts)>2048 { return Rendered([ReplySpan("",body+"\n")],[]); }
     }
-    if source { push(parts,Signal("snippet",code)); }
-    let mut merged = list<Signal>();
+    if source { push(parts,ReplySpan("snippet",code)); }
+    let mut merged = list<ReplySpan>();
     let mut previous = "";
     let mut batch = "";
     for part in parts {
-        if previous!=part.kind && batch!="" { push(merged,Signal(previous,batch)); batch = ""; }
+        if previous!=part.kind && batch!="" { push(merged,ReplySpan(previous,batch)); batch = ""; }
         text_append(batch,part.body);
         previous = part.kind;
     }
-    if batch!="" { push(merged,Signal(previous,batch)); }
+    if batch!="" { push(merged,ReplySpan(previous,batch)); }
     Rendered(merged,snippets)
 }

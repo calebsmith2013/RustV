@@ -5,9 +5,9 @@ use std text;
 
 struct Progress(int start, int last, int next, text stage, text pending, bool skipping,
     bool failed, text usage, list<text> response, int bytes, bool writing, int reported, int delivered, int received, int events,
-    list<PublicStep> steps, int warnings, text last_warning);
+    list<PublicStep> steps, int warnings, text last_warning, box<Worklog> work, bool complete_message);
 
-fn initial_progress() -> Progress { Progress(0,0,0,"","",false,false,"",[],0,false,0,0,0,0,[],0,"") }
+fn initial_progress() -> Progress { Progress(0,0,0,"","",false,false,"",[],0,false,0,0,0,0,[],0,"",box(empty_worklog()),false) }
 
 fn progress_line(text style, text message, int elapsed) {
     append_styled("events-log",clock_face(elapsed)+"    ","event");
@@ -42,7 +42,7 @@ fn start_progress(int now, text provider) -> Progress {
     progress_line("event",stage,0);
     append_styled("answer",stage+"…\n","event");
     set_value("events-tab","Activity  1");
-    Progress(now,now,0,stage,"",false,false,"",[],0,false,0,now,0,1,[],0,"")
+    Progress(now,now,0,stage,"",false,false,"",[],0,false,0,now,0,1,[],0,"",box(record_work(empty_worklog(),signal("step",stage),0)),false)
 }
 
 fn display_message(text body) {
@@ -69,10 +69,16 @@ fn report(mut Progress flow, Signal update, int now, bool edit) -> Progress {
     if kind!="delta" || !flow.writing { flow.next = 0; }
     if kind=="usage" { flow.usage = message; return flow; }
     if kind=="delta" {
+        // After an assistant snapshot the next streamed block is a new
+        // message. A warning or a file watcher event is only a pause.
+        if flow.complete_message {
+            flow.response=[];
+            flow.bytes=0;
+            flow.complete_message=false;
+        }
         if !flow.writing {
             progress_line("event",if edit { "Receiving edit" } else { "Receiving reply" },now-flow.start);
             flow.events+=1;
-            set_value("events-tab",f"Activity  {flow.events}");
         }
         if flow.bytes+text.byte_len(message)>1048576 {
             if !flow.failed { append_styled("answer","\nReply exceeds 1 MiB.\n","problem"); }
@@ -90,13 +96,13 @@ fn report(mut Progress flow, Signal update, int now, bool edit) -> Progress {
         return flow;
     }
     flow.events+=1;
-    set_value("events-tab",f"Activity  {flow.events}");
     if kind=="message" || kind=="snapshot" {
         progress_line("event",if edit { "Checking edit" } else { "Message received" },now-flow.start);
         let previous = text_join(flow.response,"");
         let same = text.trim(previous)==text.trim(message);
         if flow.writing && !edit { end_stream(previous); }
         flow.response = [message];
+        flow.complete_message=true;
         flow.bytes = text.byte_len(message);
         flow.writing = false;
         flow.stage = if edit { "Checking proposed edit" } else { "Working   ·   message received" };
@@ -120,10 +126,10 @@ fn report(mut Progress flow, Signal update, int now, bool edit) -> Progress {
         warning_badge(flow);
     } else { flow.stage=brief(message); }
     let elapsed=now-flow.start;
+    flow.work=box(record_work(unbox(flow.work),update,elapsed));
     progress_line(style,brief(message,if warning { 420 } else { 165 }),elapsed);
     if !warning {
         flow.steps=latest_steps(flow.steps,update,elapsed);
-        recent_activity(flow.steps);
     }
     flow
 }
@@ -136,7 +142,7 @@ fn receive(mut Conversation chat, text data, int now, bool end) -> Conversation 
     }
     let edit = chat.mode=="Edit";
     if chat.provider=="Custom" {
-        if data!="" { flow = report(flow,Signal("delta",data),now,edit); }
+        if data!="" { flow = report(flow,signal("delta",data),now,edit); }
     } else {
         let events = decode_events(chat.provider,flow.pending,flow.skipping,data,end);
         flow.pending = events.pending;
@@ -205,7 +211,7 @@ fn finish_response(mut Studio s, text code, int now) -> Studio {
     let detail = if flow.usage!="" { stage+"   ·   "+flow.usage } else { stage };
     progress_line("event",detail,now-flow.start);
     set_value("events-tab",f"Activity  {flow.events+1}");
-    set_value("agent-stage",detail);
+    set_value("agent-stage",stage);
     tip("agent-stage",detail);
     set_value("agent-elapsed",elapsed);
     class("agent-stage","error",failed);
@@ -215,6 +221,12 @@ fn finish_response(mut Studio s, text code, int now) -> Studio {
     }
     if flow.writing && chat.mode!="Edit" { end_stream(raw); }
     if chat.mode=="Agent" { s = refresh_changes(s); }
+    let mut record=unbox(flow.work);
+    for item in s.chat.disk {
+        let label=item.operation+"   ·   "+item.name;
+        if !list_contains(chat.disk,item) { record=record_work(record,signal("change",label),now-flow.start); }
+    }
+    s.chat.flow.work=box(finish_work(record,detail,now-flow.start,cancelled,failed));
     status(chat.provider+"   ·   "+stage+"   ·   "+elapsed,failed);
     if cancelled {
         append_styled("answer","Stopped after "+elapsed+"\n\n","change");
@@ -263,6 +275,7 @@ fn finish_response(mut Studio s, text code, int now) -> Studio {
 }
 
 fn chat_events(mut Studio s, int now) -> Studio {
+    let previous=s.chat.flow.events;
     if s.chat.mode=="Agent" { s = monitor_changes(s,now); }
     for _ in 0..16 {
         let (kind,data) = job_event(s.chat.job);
@@ -272,20 +285,30 @@ fn chat_events(mut Studio s, int now) -> Studio {
         if kind=="err" {
             let count = s.chat.flow.reported;
             if count<6 {
-                s.chat.flow = report(s.chat.flow,Signal("warning",text.trim(data)),now,s.chat.mode=="Edit");
+                s.chat.flow = report(s.chat.flow,signal("warning",text.trim(data)),now,s.chat.mode=="Edit");
                 s.chat.flow.reported+=1;
                 if count==5 { append_styled("events-log","Further diagnostics appear in Output.\n","event"); }
             } else { append_output("logs",data); }
         }
     }
     let flow = s.chat.flow;
+    // A provider may batch many public operations in one read. The log
+    // keeps each event, but the three-row summary only needs one redraw.
+    if flow.events!=previous {
+        set_value("events-tab",f"Activity  {flow.events}");
+        recent_activity(flow.steps);
+    }
     if now>=flow.next {
         let elapsed = clock_face(now-flow.start);
         let stage = activity_stage(flow.stage,now,flow.last,flow.delivered,flow.received);
         // Chat already shows the full operation in its recent activity list.
         let recent=list_len(flow.steps);
         let duplicate=recent>0 && value("dialogue")=="chat-page" && stage==brief(flow.steps[recent-1].label);
-        let label=if duplicate { s.chat.provider+"   ·   Active" } else { stage };
+        let (count,tool)=active_work(unbox(flow.work));
+        let label=if text.starts_with(stage,"No update") { stage }
+            else if count>1 { f"{count} tools running" }
+            else if count==1 { "Running   ·   "+tool }
+            else if duplicate { s.chat.provider+"   ·   Active" } else { stage };
         set_value("agent-stage",label);
         class("progress","quiet-agent",text.starts_with(stage,"No update"));
         tip("agent-stage",flow.stage);

@@ -69,6 +69,7 @@ fn bindings() -> list<Binding> {
         Binding("Assistant","Ctrl+3","focus-chat","Focus chat"),
         Binding("Assistant","Ctrl+Alt+N","new-chat","New chat"),
         Binding("Assistant","Ctrl+Alt+H","threads-open","Switch project chats"),
+        Binding("Assistant","Ctrl+Shift+Y","timeline-toggle","Toggle activity timeline"),
         Binding("Assistant","Ctrl+Alt+P","sent-context","Inspect last sent request"),
         Binding("Assistant","Ctrl+Shift+A","add-context","Add context and references"),
         Binding("Assistant","@","","Add context while writing a message"),

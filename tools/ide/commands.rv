@@ -44,6 +44,7 @@ fn choose_command(Studio s) -> option<text> {
         if is_some(s.book.selected) {
             push(commands,("ask-review","Assistant   ·   Ask about review notes","Prepare a request"));
         }
+        push(commands,("timeline-toggle","Assistant   ·   Activity timeline","Ctrl+Shift+Y"));
         if is_some(s.chat.sent) { push(commands,("sent-context","Assistant   ·   Inspect last sent request","Ctrl+Alt+P")); }
         if s.chat.job==0 {
             push(commands,("threads-open","Assistant   ·   Project chats","Ctrl+Alt+H"));

@@ -71,13 +71,20 @@ account or test mode in the shipped executable is required.
   only on a picker request. Use net and http_stream so the portable
   IDE works without the optional HTTP component.
   LSP declarations attach the returned signature. The range covers
-  just the name. `activity.rv` accepts
-  public progress events only. `proposals.rv` validates ordered, unique
+  just the name. `proposals.rv` validates ordered, unique
   matches against the exact original buffer and revalidates checked
   subsets before applying a single undoable edit. Agent mode can write to
   disk. `changes.rv` watches the snapshot’s parent folders and refreshes
   Inspector. Keep the line alignment and final before/after list bounded.
   Recheck the current file before restoring it into an unsaved buffer.
+- `activity.rv` decodes public updates. Keep reasoning blocks, raw shell
+  arguments and tool output out of chat and timeline rows. `worklog.rv`
+  pairs concurrent tools by provider ID, including Claude's separate
+  start, input summary and result. Batched events have no duration.
+  `timeline_panel.rv` reuses rows across filters. The 128-entry window
+  prefers to keep active operations. `linux/follow.rv` compensates for
+  removed rows above a paused reader. Exercise turnover and message
+  boundaries in `tests/programs/ide/desktop/main.rv`.
 - `mentions.rv` matches an inline @ query at the caret. Only an explicit
   choice removes the query. `context_picker.rv` uses the same ranked
   rows. Keep checked IDs, selection text and diff snapshots stable across

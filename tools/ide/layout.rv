@@ -43,6 +43,11 @@ fn panel_visibility(Workspace w) {
     enable("rail-chat",project);
 }
 
+fn drawer_actions(text page, int room) {
+    show("clear-output",page=="logs" && (room==0 || room>478));
+    show("restart-server",page=="issues" && (room==0 || room>515));
+}
+
 fn mode_actions(Workspace w) {
     let visible = shows_code(w);
     let room = w.layout.center;
@@ -55,8 +60,7 @@ fn mode_actions(Workspace w) {
     show("outline",source && (room==0 || room>438));
     show("find-open",visible && (room==0 || room>366));
     show("show-drawer",room==0 || room>528);
-    show("clear-output",room==0 || room>478);
-    show("restart-server",room==0 || room>515);
+    drawer_actions(w.drawer,room);
     show("activity",room==0 || room>460);
     show("split-mode",w.file!="");
     show("expand-preview",w.page=="split");

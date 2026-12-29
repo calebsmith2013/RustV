@@ -17,6 +17,8 @@ fn test_activity() {
     for item in rest.updates { test.expect(!text_contains(item.body,"private"),"omit reasoning and arguments"); }
     test.equal(rest.updates[2].body,"Hi 🌗");
     test.equal(rest.updates[3].kind,"usage");
+    let usage=provider_event("Codex","{\"type\":\"turn.completed\",\"usage\":{\"output_tokens\":22}}");
+    test.equal(usage[0].body,"22 out");
     let broken = decode_events("Codex","",true,"do not parse\n{\"type\":\"turn.failed\"}\n",false);
     test.equal(list_len(broken.updates),1);
     test.equal(broken.updates[0].kind,"failed");
@@ -34,7 +36,7 @@ fn test_streaming_activity() {
         "{\"type\":\"assistant\",\"message\":{\"content\":[{\"type\":\"tool_use\",\"name\":\"Read\"}]}}\n"+
         "{\"type\":\"result\",\"result\":\"hello\"}\n";
     let replies = decode_events("Claude","",false,events,false);
-    test.equal(list_len(replies.updates),4);
+    test.equal(list_len(replies.updates),3);
     test.equal(replies.updates[0].body,"hello");
     test.equal(replies.updates[1].body,"Read");
     test.equal(replies.updates[2].kind,"message");
@@ -47,9 +49,9 @@ fn test_streaming_activity() {
 
 fn test_public_steps() {
     let mut shown=list<PublicStep>();
-    for item in [Signal("step","Connected"),Signal("step","Working"),Signal("tool","Running   ·   check"),
-        Signal("tool","Done   ·   check   ·   exit 0"),Signal("change","Modified   ·   main.rv"),
-        Signal("warning","A long diagnostic"),Signal("delta","A reply")] {
+    for item in [signal("step","Connected"),signal("step","Working"),signal("tool","Running   ·   check"),
+        signal("tool","Done   ·   check   ·   exit 0"),signal("change","Modified   ·   main.rv"),
+        signal("warning","A long diagnostic"),signal("delta","A reply")] {
         shown=latest_steps(shown,item,2500);
     }
     test.equal(list_len(shown),3);
@@ -57,8 +59,84 @@ fn test_public_steps() {
     test.equal(shown[1].label,"Done   ·   check   ·   exit 0");
     test.equal(shown[2].kind,"change");
     test.equal(shown[2].elapsed,2500);
-    let running=latest_steps([],Signal("tool","Running   ·   rustv"),100);
-    let other=latest_steps(running,Signal("tool","Done   ·   rustv1"),200);
+    let running=latest_steps([],signal("tool","Running   ·   rustv"),100);
+    let other=latest_steps(running,signal("tool","Done   ·   rustv1"),200);
     test.equal(list_len(other),2);
-    test.equal(list_len(latest_steps(running,Signal("tool","Failed   ·   rustv"),210)),1);
+    test.equal(list_len(latest_steps(running,signal("tool","Failed   ·   rustv"),210)),1);
+}
+
+fn test_parallel_tool_updates() {
+    let events="{\"type\":\"item.started\",\"item\":{\"id\":\"a\",\"type\":\"command_execution\",\"command\":\"rg first-private\"}}\n"+
+        "{\"type\":\"item.started\",\"item\":{\"id\":\"b\",\"type\":\"command_execution\",\"command\":\"rg also-private\"}}\n"+
+        "{\"type\":\"item.completed\",\"item\":{\"id\":\"b\",\"type\":\"command_execution\",\"command\":\"rg second-private\",\"exit_code\":2,\"aggregated_output\":\"private\"}}\n"+
+        "{\"type\":\"item.completed\",\"item\":{\"id\":\"a\",\"type\":\"command_execution\",\"command\":\"rg last-private\",\"exit_code\":0}}\n";
+    let parts=decode_events("Codex","",false,events,true);
+    let mut trace=empty_worklog();
+    let mut steps=list<PublicStep>();
+    for i,part in parts.updates {
+        trace=record_work(trace,part,i*700);
+        steps=latest_steps(steps,part,i*700);
+    }
+    test.equal(list_len(steps),2);
+    test.equal(steps[0].key,"b");
+    test.equal(steps[1].key,"a");
+    test.equal(list_len(trace.rows),2);
+    test.equal(trace.rows[0].state,"finished");
+    test.equal(trace.rows[1].state,"failed");
+    test.equal(trace.rows[1].outcome,"exit 2");
+    test.equal(trace.rows[0].end,2100);
+    test.equal(trace.rows[1].end-trace.rows[1].start,700);
+    test.equal(work_time(2100),"2.1 s");
+    test.equal(work_time(0),"—");
+    test.expect(work_filter(trace.rows[1],"Issues","EXIT") && !work_filter(trace.rows[0],"Issues",""),"filter failures");
+    for row in trace.rows { test.expect(!text_contains(work_description(row,2500),"private"),"keep arguments and command output private"); }
+    test.equal(active_work(trace).0,0);
+    trace=record_work(trace,parts.updates[0],3300);
+    test.equal(active_work(trace).0,0);
+}
+
+fn test_claude_tools_and_local_usage() {
+    let raw="{\"type\":\"stream_event\",\"event\":{\"content_block\":{\"id\":\"probe-a\",\"type\":\"tool_use\",\"name\":\"Read\"}}}\n"+
+        "{\"type\":\"assistant\",\"message\":{\"content\":[{\"id\":\"probe-a\",\"type\":\"tool_use\",\"name\":\"Read\",\"input\":{\"file_path\":\"main.rv\",\"value\":\"private\"}}]}}\n"+
+        "{\"type\":\"user\",\"message\":{\"content\":[{\"tool_use_id\":\"probe-a\",\"type\":\"tool_result\",\"content\":\"private\"}]}}\n";
+    let mut history=empty_worklog();
+    let mut steps=list<PublicStep>();
+    for i,item in decode_events("Claude","",false,raw,true).updates {
+        steps=latest_steps(steps,item,i*600);
+        history=record_work(history,item,i*600);
+    }
+    test.equal(list_len(steps),1);
+    test.equal(steps[0].label,"Done   ·   Read   ·   main.rv");
+    test.equal(list_len(history.rows),1);
+    let row=history.rows[0];
+    test.equal(row.state,"finished");
+    test.equal(row.label,"Read");
+    test.equal(row.target,"main.rv");
+    test.equal(row.start,0);
+    test.equal(row.end,1200);
+    test.expect(!text_contains(work_description(row,3333),"probe-a") && !text_contains(work_description(row,3333),"private"),"public metadata only");
+    let local=provider_event("Ollama","{\"message\":{\"content\":\"star\",\"thinking\":\"private\"},\"done\":true,\"prompt_eval_count\":52,\"eval_count\":7}");
+    test.equal(list_len(local),2);
+    test.equal(local[1].kind,"usage");
+    test.equal(local[1].body,"52 in   ·   7 out");
+    test.equal(list_len(provider_event("Ollama","{\"done\":true}")),0);
+}
+
+fn test_public_plan_and_bounded_history() {
+    let raw="{\"type\":\"item.updated\",\"item\":{\"type\":\"todo_list\",\"items\":[{\"text\":\"Open\",\"completed\":true},{\"text\":\"Inspect\",\"completed\":false}]}}";
+    let plan=provider_event("Codex",raw);
+    let mut record=record_work(empty_worklog(),plan[0],50);
+    test.equal(plan_progress(record.plan),(1,"Inspect"));
+    record=record_work(record,tool_signal("tool-id","Running","rustv","","running",""),100);
+    for i in 0..WORK_LIMIT+7 { record=record_work(record,signal("change",f"Change {i}"),200+i); }
+    test.equal(active_work(record),(1,"rustv"));
+    test.equal(list_len(record.rows),WORK_LIMIT);
+    test.equal(record.omitted,9);
+    record=finish_work(record,"Stopped",901,true,false);
+    test.equal(list_len(record.rows),WORK_LIMIT);
+    test.equal(active_work(record).0,0);
+    test.equal(plan_progress(record.plan).0,1);
+    let early=record_work(empty_worklog(),tool_signal("2","Running","rustv","","running",""),100);
+    test.equal(finish_work(early,"Stopped",102,true,false).rows[0].state,"stopped");
+    test.equal(finish_work(early,"Complete",109,false,false).rows[0].state,"unknown");
 }

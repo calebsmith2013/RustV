@@ -399,3 +399,17 @@ button.context-row:hover { background: #252f40; }
 button.context-row.chosen { background: #2a3b56; border-color: #486384; }
 button.context-row.included { border-left: 2px solid @mint; }
 button.context-row.chosen .caption { color: #b8c9e0; }
+
+/* Public assistant activity below the editor. */
+.timeline { background: #121720; }
+.timeline-head { background: #171d28; padding: 2px 9px; border-bottom: 1px solid #293243; }
+.timeline-body { padding: 4px 7px; }
+button.timeline-entry { min-height: 20px; padding: 3px 7px; border-radius: 4px; }
+button.timeline-entry:hover { background: #243249; }
+button.timeline-entry.in-flight { background: #183138; }
+.timeline .clock { font-family: monospace; }
+.progress button.timer { min-height: 17px; padding: 2px 3px; }
+.progress button.timer:hover { background: #27394a; }
+.timeline button.timeline-entry image.accent { color: @mint; }
+.timeline button.timeline-entry image.warm-text { color: #ffb58b; }
+.timeline button.timeline-entry image.error { color: @danger; }

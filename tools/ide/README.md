@@ -10,7 +10,7 @@ covers desktop libraries, review storage, assistant permissions and controls.
 - [runner.rv](runner.rv) builds and runs programs. [browser.rv](browser.rv) sizes a WebKit viewport. [notebook.rv](notebook.rv) freezes frames. [retest.rv](retest.rv) compares them. [reviews.rv](reviews.rv) stores linked notes. [gallery.rv](gallery.rv) and [archive.rv](archive.rv) load thumbnails and search past runs.
 - [chat.rv](chat.rv) and [threads.rv](threads.rv) control conversations. [approval.rv](approval.rv) handles the preview and the last sent request. [assistant.rv](assistant.rv) passes the approved input to the provider.
 - [mentions.rv](mentions.rv) and [context_picker.rv](context_picker.rv) share suggestions from [references.rv](references.rv). [context.rv](context.rv) resolves notes, approval scope and chat history.
-- [models.rv](models.rv) keeps provider settings and queries Ollama on request. [activity.rv](activity.rv) and [progress.rv](progress.rv) handle public events. [replies.rv](replies.rv) formats answers. [links.rv](links.rv) resolves only paths in the project.
+- [models.rv](models.rv) keeps provider settings and queries Ollama on request. [activity.rv](activity.rv) and [progress.rv](progress.rv) handle public events. [worklog.rv](worklog.rv) pairs concurrent tools for [timeline_panel.rv](timeline_panel.rv). [replies.rv](replies.rv) formats answers. [links.rv](links.rv) resolves only paths in the project.
 - [proposals.rv](proposals.rv) and [edit_review.rv](edit_review.rv) validate and preview proposed edits. [changes.rv](changes.rv) and [file_review.rv](file_review.rv) monitor, compare and restore disk changes.
 - [platform.rv](platform.rv) declares the adapter interface. The [Linux implementation](linux/README.md) is written in native RustV.
 

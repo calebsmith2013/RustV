@@ -9,7 +9,7 @@ struct Studio(path driver, Workspace editor, Runner runner, int command, text op
     RunOptions options, Browser browser, Notebook book, Archive archive, Conversation chat, Service server,
     ModelMenu models, Searches search, ViewState view, Refactor refactor, option<box<Approval>> pending,
     option<box<EditReview>> editing, option<box<FileReview>> files, Chats chats, LogFind reading, bool keys, option<box<MergeReview>> merge,
-    option<box<Retest>> retest, option<box<Mention>> mention, option<box<ContextPicker>> picker);
+    option<box<Retest>> retest, option<box<Mention>> mention, option<box<ContextPicker>> picker, option<box<TimelineView>> timeline);
 
 fn reviewing(Studio s) -> bool {
     is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge) || is_some(s.retest) || is_some(s.picker)
@@ -65,6 +65,7 @@ fn load_studio(mut Studio s, Project p) -> result<Studio> {
     s = close_reviews(s);
     s=stop_log_find(s,false);
     for area in ["assistant","drawer","shell"] { set_value("log-query:"+area,""); }
+    s=forget_timeline(s);
     s.chats=forget_project_chats(s.chats);
     s = close_refactor(s);
     s = stop_all(s);
@@ -118,6 +119,7 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
         sheet_search(s,action);
         return ok(s);
     }
+    if timeline_command(s,action) { return timeline_action(s,action); }
     if text.starts_with(action,"retest-") { return ok(retest_action(s,action)); }
     if text.starts_with(action,"merge-") { return ok(merge_action(s,action)); }
     if text.starts_with(action,"threads-") { return ok(thread_action(s,action)); }
@@ -274,7 +276,7 @@ fn initialize_studio(path driver, path assets) -> result<Studio> {
     shortcuts();
     ok(Studio(driver,empty_workspace(),idle(),0,"",0,default_options(),empty_browser(),empty_book(),
         empty_archive(),empty_chat(),no_server(),model_menu(),empty_search(),ViewState(none(),default_preferences()),
-        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none()))
+        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none()))
 }
 
 fn update_layout(mut Studio s) -> Studio {
@@ -303,6 +305,7 @@ fn update_studio(mut Studio s, int now) -> Studio {
     let old=s.editor.file;
     if s.runner.process_id!=0 || s.runner.display!=0 || s.command!=0 { s = tick_runner(s,now); }
     if s.chat.job!=0 { s = chat_events(s,now); }
+    s=sync_timeline(s,now);
     if is_some(s.pending) { s = approval_events(s); }
     if is_some(s.picker) { s=context_events(s,now); }
     if is_some(s.models.loading) { s = model_events(s); }
