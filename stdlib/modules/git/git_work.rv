@@ -404,34 +404,26 @@ impl Repository {
     // Share the checked index between reporting and cleanup.
     fn checkout_inputs(&self, &Database<'_> odb, int rename_limit, &rustv::RvList<rustv::rv__StatusFile> files)
             -> option<(rustv::rv__StageChanges, rustv::rv__CheckoutNames, rustv::rv__Attributes)> {
-        let head = match self.head_snapshot(odb) {
-            ok((_, root)) => rustv::rv__checkout_tree_entries(root, |oid| {
+        rustv::rv__checkout_inputs(
+            self.head_snapshot(odb).ok().map(|(_, root)| root),
+            || self.head().err().is_some_and(|e| e.unborn()), files.clone(), rename_limit,
+            |oid| {
                 let tree = odb.read_object(Oid::from_bytes(&oid).ok()?).ok()?;
                 if tree.kind != ffi::GIT_OBJECT_TREE { return none(); }
                 some(tree.into_data())
-            })?,
-            err(_) if self.head().err()?.unborn() => rustv::RvList::new(Vec::new()),
-            err(_) => return none(),
-        };
-        let staged = rustv::rv__staged_changes(head, files.clone(), rename_limit, |oid| {
-            let key = rustv::rv__object_id(oid, super::invalid_oid).ok()?;
-            let id = Oid::from_bytes(&key).ok()?;
-            let (size, kind) = odb.read_header(id).ok()?;
-            if size > 8388608 || kind != ffi::GIT_OBJECT_BLOB { return none(); }
-            some(odb.read_blob(id).ok()?.into_data())
-        })?;
-        let mut sources = CheckoutAttributes::default();
-        let visible = self.visible_files(staged.p_tracked.clone(), staged.p_links.clone(), true, &mut sources)?;
-        let info = ref_file(self.commondir(), "info/attributes", 2097152).ok()?.unwrap_or_else(|| Arc::from([]));
-        let attributes = rustv::rv__attribute_table(files.clone(), rustv::RvList::new(sources.directories),
-            rustv::RvList::new(sources.defaults), info, visible.p_fold, |oid| {
-                let key = rustv::rv__object_id(oid, super::invalid_oid).ok()?;
-                let id = Oid::from_bytes(&key).ok()?;
-                let (size, kind) = odb.read_header(id).ok()?;
-                if size > 2097152 || kind != ffi::GIT_OBJECT_BLOB { return none(); }
-                some(odb.read_blob(id).ok()?.into_data())
-            })?;
-        some((staged, visible, attributes))
+            },
+            |oid| {
+                let (size, kind) = odb.read_header(Oid::from_bytes(&oid).ok()?).ok()?;
+                some((size as int, kind == ffi::GIT_OBJECT_BLOB))
+            },
+            |oid| some(odb.read_blob(Oid::from_bytes(&oid).ok()?).ok()?.into_data()),
+            |tracked, links| {
+                let mut sources = CheckoutAttributes::default();
+                let visible = self.visible_files(tracked, links, true, &mut sources)?;
+                some((visible, rustv::RvList::new(sources.directories), rustv::RvList::new(sources.defaults)))
+            },
+            || some(ref_file(self.commondir(), "info/attributes", 2097152).ok()?.unwrap_or_else(|| Arc::from([]))),
+        )
     }
 
     // Load each repository's own module settings only when the index

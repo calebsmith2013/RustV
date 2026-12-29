@@ -402,6 +402,40 @@ fn _staged_changes(list<_StatusEntry> head, list<_StatusFile> files, int rename_
     some(_StageChanges(tracked,flags,previous,stages,links))
 }
 
+// Check kind and declared size before loading an attribute or rename
+// candidate. A changed payload must still match the inspected header.
+fn _checkout_blob(text oid, int limit, fn(bytes) -> option<(int,bool)> header,
+                  fn(bytes) -> option<bytes> read) -> option<bytes> {
+    let ok(id) = _object_id(oid,|why| why) else { return none(); };
+    let (size,blob) = header(id)?;
+    if !blob || size>limit { return none(); }
+    let data = read(id)?;
+    if buf.len(data)!=size { return none(); }
+    some(data)
+}
+
+// A missing HEAD snapshot can mean an unborn branch or a failed read.
+// Preserve that distinction before interpreting the entire index as new.
+// A failed listing or attribute lookup must also stop cleanup.
+fn _checkout_inputs(option<bytes> root, fn() -> bool unborn, list<_StatusFile> files, int rename_limit,
+                    fn(bytes) -> option<bytes> tree, fn(bytes) -> option<(int,bool)> header,
+                    fn(bytes) -> option<bytes> read,
+                    fn(set<bytes>,set<bytes>) -> option<(_CheckoutNames,list<(bytes,bytes)>,list<bytes>)> scan,
+                    fn() -> option<bytes> info) -> option<(_StageChanges,_CheckoutNames,_Attributes)> {
+    let head = match root {
+        some(id) { _checkout_tree_entries(id,tree)? }
+        none() {
+            if !unborn() { return none(); }
+            list<_StatusEntry>()
+        }
+    };
+    let staged = _staged_changes(head,files,rename_limit,|oid| _checkout_blob(oid,8388608,header,read))?;
+    let (visible,sources,defaults) = scan(staged.tracked,staged.links)?;
+    let attributes = _attribute_table(files,sources,defaults,info()?,visible.fold,
+        |oid| _checkout_blob(oid,2097152,header,read))?;
+    some((staged,visible,attributes))
+}
+
 // A file at least as new as its index may have changed inside one
 // timestamp tick. Request its blob ID even if the cached fields match.
 // Compare ctime, mtime, inode, uid and gid as unsigned 32-bit values.

@@ -657,6 +657,16 @@ def exercise(app, work):
     info.unlink()
     attrs.unlink()
     flagged_status(b" D .gitattributes\0")
+
+    # Read the missing attributes from the index, even when HEAD has
+    # different rules. A repository override still has priority.
+    attrs.write_bytes(b"edit -text\n")
+    git(status_dir, "add", ".gitattributes")
+    attrs.unlink()
+    flagged_status(b"MD .gitattributes\0 M edit\0")
+    info.write_bytes(b"edit text\n")
+    flagged_status(b"MD .gitattributes\0")
+    info.unlink()
     git(status_dir, "reset", "-q", "--hard", "HEAD")
 
     # A configured file overrides the XDG default, even when missing.

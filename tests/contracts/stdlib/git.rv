@@ -7286,6 +7286,52 @@ fn test_git_invalid_peels() -> result<unit> {
     })
 }
 
+fn test_git_checkout_inputs() -> result<unit> {
+    trials(|n| {
+        let oid = hex"ffeeddccbbaa99887766554433221100aabbccdd";
+        let id = encoding.hex(oid);
+        let rules = b"*.txt text\n";
+        let size = bytes.len(rules);
+        let header = |key| if key==oid { some((size,true)) } else { none() };
+        let read = |key| if key==oid { some(rules) } else { none() };
+        test.equal(_checkout_blob(id,size,header,read),some(rules));
+        test.equal(_checkout_blob(id,size-1,header,read),none());
+        test.equal(_checkout_blob("z",size,header,read),none());
+        test.equal(_checkout_blob("1",size,header,read),none());
+        test.equal(_checkout_blob(id,size,|key| some((size,false)),read),none());
+        test.equal(_checkout_blob(id,size,header,|key| some(b"")),none());
+        test.equal(_checkout_blob(id,size,header,|key| none()),none());
+        let path = b"src/.gitattributes";
+        let file = _StatusFile(path,id,0o100644,b"",0,false,false);
+        let gitlink = _StatusFile(b"sub",id,0o160000,b"",0,false,false);
+        let files = [file,gitlink];
+        let visible = _CheckoutNames([path],map<bytes,bytes>(),n%2==0,false);
+        let scan = |tracked,links| {
+            if !set_contains(tracked,path) || !set_contains(links,b"sub") { return none(); }
+            some((visible,list<(bytes,bytes)>(),[b"*.txt -text\n"]))
+        };
+        let empty = |key| some(b"");
+        let some((stage,names,attrs)) = _checkout_inputs(none(),|| true,files,0,empty,header,read,scan,|| some(b""))
+            else { return err("unborn branch with staged attributes"); };
+        test.equal(map_get(stage.flags,path),some(1));
+        test.equal(names.paths,[path]);
+        test.equal(_attribute_mode(attrs,b"src/a.txt",false).0,some(false));
+        test.equal(_attribute_mode(attrs,b"a.txt",false).0,none::<bool>());
+        let root = some(oid);
+        let some((_,_,overrides)) = _checkout_inputs(root,|| false,files,0,empty,header,read,scan,
+            || some(b"*.txt -text\n")) else { return err("repository override"); };
+        test.equal(_attribute_mode(overrides,b"src/a.txt",false).0,none::<bool>());
+        test.expect(is_none(_checkout_inputs(none(),|| false,files,0,empty,header,read,scan,|| some(b""))),"unknown head");
+        test.expect(is_none(_checkout_inputs(root,|| true,files,0,|key| none(),header,read,scan,|| some(b""))),"unreadable tree");
+        test.expect(is_none(_checkout_inputs(root,|| true,[file,file],0,empty,header,read,scan,|| some(b""))),"duplicate file");
+        test.expect(is_none(_checkout_inputs(root,|| true,[file],0,empty,header,read,scan,|| some(b""))),"failed listing");
+        test.expect(is_none(_checkout_inputs(root,|| true,files,0,empty,header,read,scan,|| none())),"missing information");
+        test.expect(is_none(_checkout_inputs(root,|| true,files,0,empty,|key| some((2097153,true)),read,scan,
+            || some(b""))),"oversized attributes");
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
