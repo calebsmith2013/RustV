@@ -8649,14 +8649,14 @@ fn test_git_http_origins() -> result<unit> {
         let data = encoding.bytes(prefix+url+"\n");
         let read = |key| if key==file { ok(some(data)) } else { err("unexpected read") };
         test.equal(_origin_config(branch,"origin",true,file,read),some((url,"ready")));
-        test.equal(_default_http(branch,file,read,|value| value==url),some(url));
-        test.equal(_default_http(branch,file,read,|_| false),none::<text>());
-        test.equal(_default_http("refs/heads/other",file,read,|_| true),none::<text>());
+        test.equal(_default_http(branch,"origin",file,read,|value| value==url),some(url));
+        test.equal(_default_http(branch,"origin",file,read,|_| false),none::<text>());
+        test.equal(_default_http("refs/heads/other","origin",file,read,|_| true),none::<text>());
         for remote in ["/repo","file:///repo.git","http://user@example.test/repo",
                        "ssh://example.test/repo",url+"?query","\""+url+"#fragment\"",
                        url+"\nurl = "+url,url+"\n[http]\nproxy = configured"] {
             let config = encoding.bytes(prefix+remote+"\n");
-            test.expect(is_none(_default_http(branch,file,|_| ok(some(config)),|_| true)),remote);
+            test.expect(is_none(_default_http(branch,"origin",file,|_| ok(some(config)),|_| true)),remote);
         }
         ok(())
     })
@@ -8898,6 +8898,36 @@ fn test_git_named_fetch() -> result<unit> {
         })?;
         test.equal(list_len(logs),1);
         test.expect(bytes.ends_with(logs[0],encoding.bytes("\tfetch "+remote+"\n")),"named reflog");
+        ok(())
+    })
+}
+
+fn test_git_named_http() -> result<unit> {
+    trials(|n| {
+        let name = "source-"+int_text(n);
+        let url = "https://example.test/"+name;
+        let branch = "refs/heads/topic";
+        let file = path("config");
+        let data = encoding.bytes("[branch \"topic\"]\nremote="+name+"\nmerge=refs/heads/ready\n"+
+            "[remote \"origin\"]\nurl="+url+"\nfetch=+refs/heads/*:refs/remotes/origin/*\n"+
+            "[remote \""+name+"\"]\nurl="+url+"\nfetch=+refs/heads/*:refs/remotes/"+name+"/*\n");
+        let read = |p| if p==file { ok(some(data)) } else { err("unexpected path") };
+        test.equal(_default_http(branch,name,file,read,|candidate| candidate==url),some(url));
+        test.equal(_default_http(branch,"origin",file,read,|_| true),none::<text>());
+        let origin = _LocalOrigin(name,url,b"","ready");
+        test.equal(_network_origin(branch,some(name),url,file,read),some(origin));
+        test.equal(_network_origin(branch,none(),url,file,read),none::<_LocalOrigin>());
+        test.equal(_network_origin(branch,some(name),url+"/other",file,read),none::<_LocalOrigin>());
+        test.equal(_network_origin(branch,some("new"),url,file,read),none::<_LocalOrigin>());
+        let old = hex"0102030405060708090a0b0c0d0e0f1011121314";
+        let tip = hex"90000000112233445566778899aabbccddeeff00";
+        let dest = "refs/remotes/"+name+"/ready";
+        let tracked = [(encoding.bytes(dest),_LiveRef::Direct(old)),(b"refs/remotes/origin/ready",_LiveRef::Direct(tip))];
+        let refs = _SmartRefs(b"refs/heads/ready",[(b"refs/heads/ready",_LiveRef::Direct(tip))],[tip],false);
+        let some(fetch) = _smart_fetch(origin,tracked,refs,|id,_| some(id==old)) else { return err("named negotiation"); };
+        test.equal(fetch.plan.changes,[_FetchChange(dest,some(old),tip,true)]);
+        test.equal(fetch.tips,[tip]);
+        test.expect(set_contains(fetch.common,old),"wrong remote base");
         ok(())
     })
 }

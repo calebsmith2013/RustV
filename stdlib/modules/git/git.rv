@@ -397,7 +397,7 @@ impl FetchedUpdate {
 #[cfg(target_os = "linux")]
 enum DefaultFetch {
     Done(FetchedUpdate),
-    Http(text),
+    Http(text, text),
 }
 
 // Fetch the configured remote and prepare an update for later application.
@@ -407,15 +407,17 @@ pub fn rv_fetch_update(Repository repo) -> TaskFuture<result<FetchedUpdate, text
         let handle = repo.clone();
         let start = await_rust(worker(move || -> result<DefaultFetch, text> {
             let current = repository_lock(&handle)?;
-            if let some(url) = current.default_http() { return ok(DefaultFetch::Http(url)); }
+            if let some((remote, url)) = current.default_http() {
+                return ok(DefaultFetch::Http(remote, url));
+            }
             inspect_fetch(handle.clone(), &current, none(), TransportAuth::Agent, none())
                 .map(DefaultFetch::Done).map_err(|e| e.to_string())
         }))?;
-        let address = match start {
+        let (remote, address) = match start {
             DefaultFetch::Done(value) => return ok(value),
-            DefaultFetch::Http(url) => url,
+            DefaultFetch::Http(remote, url) => (remote, url),
         };
-        if let some(value) = await_rust(driver::smart_fetch(repo.clone(), address, false, &TransportAuth::Agent))? {
+        if let some(value) = await_rust(driver::smart_fetch(repo.clone(), address, some(remote), &TransportAuth::Agent))? {
             return ok(value);
         }
         await_rust(fetch_update(repo, none(), TransportAuth::Agent, none()))
@@ -486,7 +488,7 @@ fn fetch_update(
         #[cfg(target_os = "linux")]
         if external.is_none() {
             if let some(url) = expected.as_ref().filter(|url| public_http(url)) {
-                if let some(value) = await_rust(driver::smart_fetch(handle.clone(), url.clone(), true, &auth))? {
+                if let some(value) = await_rust(driver::smart_fetch(handle.clone(), url.clone(), none(), &auth))? {
                     return ok(value);
                 }
             }

@@ -1964,6 +1964,22 @@ def exercise(app, work):
                            check=True, timeout=45)
             assert git(extra, "rev-parse", "HEAD") == final
             assert (extra / "default").read_bytes() == b"default"
+            git(checkout, "remote", "add", "upstream", url)
+            git(checkout, "config", "branch.main.remote", "upstream")
+            calls.clear()
+            public("fetch-public", "origin_mismatch")
+            assert not calls
+            git(checkout, "update-ref", "refs/remotes/upstream/stale", original)
+            git(checkout, "pack-refs", "--all")
+            public("fetch-default", "up_to_date")
+            assert git(checkout, "rev-parse", "upstream/main") == final
+            assert not git(checkout, "branch", "-r", "--list", "upstream/stale")
+            staged = commit(remote, "named")
+            public("update", "pulled")
+            assert git(checkout, "rev-parse", "HEAD") == staged
+            assert git(checkout, "rev-parse", "upstream/main") == staged
+            assert git(checkout, "rev-parse", "origin/main") == final
+            assert (checkout / ".git/logs/refs/remotes/upstream/main").read_bytes().endswith(b"\tfetch upstream\n")
             assert not any(auth for _, _, auth in calls)
         finally:
             server.shutdown()
@@ -2014,11 +2030,11 @@ def exercise(app, work):
                 discovery = [("GET", False), ("GET", True)]
                 assert events == discovery + [("POST", False), ("POST", True)], events
                 assert git(private, "remote", "get-url", "origin") == protected_url
-                assert git(private, "rev-parse", "HEAD") == final
+                assert git(private, "rev-parse", "HEAD") == staged
                 latest = commit(remote, "private-tip")
                 assert secure("fetch-https", protected_url, origin, cwd=private) == "behind"
                 assert events == discovery + [("POST", False), ("POST", True)], events
-                assert git(private, "rev-parse", "HEAD") == final
+                assert git(private, "rev-parse", "HEAD") == staged
                 assert secure("update-https", protected_url, origin, cwd=private) == "pulled"
                 assert events == discovery and git(private, "rev-parse", "HEAD") == latest
                 refused = work / "refused"

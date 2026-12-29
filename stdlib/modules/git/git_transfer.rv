@@ -469,16 +469,20 @@ pub(super) async fn smart_clone(text address, &TransportAuth auth) -> result<opt
 impl Repository {
     // A default fetch may finish entirely on this worker for a local
     // repository. Only a checked HTTP origin needs a network future.
-    pub(super) fn default_http(&self) -> option<text> {
+    pub(super) fn default_http(&self) -> option<(text, text)> {
         self.original.as_ref()?;
         if self.raw.get().is_some() { return none(); }
         let head = self.head().ok()?;
         if !head.is_branch() { return none(); }
-        rustv::rv__default_http(head.name().ok()?.into(), self.path().join("config"),
-            config_bytes, |url| super::public_http(&url))
+        let branch = head.name().ok()?;
+        let remote = self.upstream_remote(branch).ok()?;
+        let address = rustv::rv__default_http(branch.into(), remote.clone(), self.path().join("config"),
+            config_bytes, |url| super::public_http(&url))?;
+        some((remote, address))
     }
 
-    fn public_checkout(&self, &str address) -> option<(text, Oid, rustv::rv__LocalOrigin)> {
+    fn public_checkout(&self, &str address, option<&str> selected)
+            -> option<(text, Oid, rustv::rv__LocalOrigin)> {
         self.original.as_ref()?;
         if self.raw.get().is_some() { return none(); }
         let (_, files, _, _) = config_locations(false).ok()?;
@@ -486,7 +490,7 @@ impl Repository {
         let head = self.head().ok()?;
         if !head.is_branch() { return none(); }
         let branch = head.name().ok()?.to_owned();
-        let origin = rustv::rv__fetch_origin(branch.clone(), "origin".into(), some(address.into()), true,
+        let origin = rustv::rv__network_origin(branch.clone(), selected.map(str::to_owned), address.into(),
             self.path().join("config"), config_bytes)?;
         let local = head.peel_to_commit(&self.odb()).ok()?;
         some((branch, local, origin))
@@ -521,19 +525,24 @@ impl Repository {
 // state. If another operation changed that state during either network
 // wait, stop before committing a plan based on the previous checkout.
 #[cfg(target_os = "linux")]
-pub(super) async fn smart_fetch(super::Repository handle, text address, bool pinned, &TransportAuth auth)
+pub(super) async fn smart_fetch(super::Repository handle, text address, option<text> selected, &TransportAuth auth)
         -> result<option<super::FetchedUpdate>, text> {
     use super::{repository_lock, update_preflight};
     use rustv_std::worker;
     let some((first, next)) = rustv::rv__smart_requests(address.clone()) else { return ok(none()); };
+    // Pinned and authenticated requests always require origin. A
+    // default request revalidates its own mapping on every observation.
+    let pinned = selected.is_none();
+    let origin = selected.as_deref().unwrap_or("origin") == "origin";
     let (status, start) = await_rust(worker({
+        let selected = selected.clone();
         let repo = handle.clone();
         let url = address.clone();
         move || -> result<_, text> {
             let repo = repository_lock(&repo)?;
-            let status = update_preflight(&repo, some(&url), true).map_err(|e| e.to_string())?;
+            let status = update_preflight(&repo, origin.then_some(url.as_str()), true).map_err(|e| e.to_string())?;
             let state = if status == "ready" && Path::new("/proc/self/fd").is_dir() {
-                repo.public_checkout(&url)
+                repo.public_checkout(&url, selected.as_deref())
             } else { none() };
             ok((status, state))
         }
@@ -546,10 +555,11 @@ pub(super) async fn smart_fetch(super::Repository handle, text address, bool pin
         let repo = handle.clone();
         let url = address.clone();
         let prior = state.clone();
+        let selected = selected.clone();
         move || -> result<_, text> {
             let some(refs) = rustv::rv__smart_discovery(data) else { return ok(none()); };
             let repo = repository_lock(&repo)?;
-            if repo.public_checkout(&url).as_ref() != some(&prior) {
+            if repo.public_checkout(&url, selected.as_deref()).as_ref() != some(&prior) {
                 return err("Git checkout changed during fetch".into());
             }
             ok(repo.public_plan(prior.2, refs.clone()).map(|plan| (refs, plan)))
@@ -565,13 +575,13 @@ pub(super) async fn smart_fetch(super::Repository handle, text address, bool pin
         let repo = repository_lock(&handle)?;
         let validate = || -> result<(), text> {
             repo.check_identity()?;
-            if repo.public_checkout(&address).as_ref() != some(&state) {
+            if repo.public_checkout(&address, selected.as_deref()).as_ref() != some(&state) {
                 return err("Git checkout changed during fetch".into());
             }
             ok(())
         };
         validate()?;
-        let status = update_preflight(&repo, some(&address), true).map_err(|e| e.to_string())?;
+        let status = update_preflight(&repo, origin.then_some(address.as_str()), true).map_err(|e| e.to_string())?;
         if status != "ready" { return ok(some(super::FetchedUpdate::unchanged(&status))); }
         let current = repo.public_plan(state.2.clone(), refs);
         if current.as_ref().map(|value| &value.p_plan) != some(&fetch.p_plan) {

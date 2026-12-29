@@ -25,7 +25,7 @@ fn _local_origin(text branch, text remote, option<text> expected, path file,
 // from it is ever interpreted as a local object directory.
 fn _fetch_origin(text branch, text remote, option<text> expected, bool network, path file,
                  fn(path) -> result<option<bytes>> read) -> option<_LocalOrigin> {
-    if (network || is_some(expected)) && remote!="origin" { return none(); }
+    if !network && is_some(expected) && remote!="origin" { return none(); }
     let (url,short) = _origin_config(branch,remote,network,file,read)?;
     if let some(wanted) = expected { if wanted!=url { return none(); } }
     if network {
@@ -35,6 +35,14 @@ fn _fetch_origin(text branch, text remote, option<text> expected, bool network, 
     let directory = if utf8.starts_with(url,"/") && _clone_path(url) { encoding.bytes(url) }
                     else { _clone_file_url(url)? };
     some(_LocalOrigin(remote,url,directory,short))
+}
+
+// A caller-pinned request has no configurable remote. A default
+// request must still match its selected name and exact discovery URL.
+fn _network_origin(text branch, option<text> selected, text address, path file,
+                   fn(path) -> result<option<bytes>> read) -> option<_LocalOrigin> {
+    let remote = option_unwrap_or(selected,"origin");
+    _fetch_origin(branch,remote,some(address),true,file,read)
 }
 
 // Parse local and HTTP origin candidates with the same exclusions.
@@ -77,11 +85,11 @@ fn _origin_config(text branch, text selected, bool network, path file, fn(path) 
 }
 
 // Default fetches have no user pin. Limit discovery to an ordinary
-// branch with one origin and the conventional fetch mapping. Both URL
+// branch with one named remote and the conventional fetch mapping. Both URL
 // readers must agree before the network client can use this candidate.
-fn _default_http(text branch, path file, fn(path) -> result<option<bytes>> read,
+fn _default_http(text branch, text remote, path file, fn(path) -> result<option<bytes>> read,
                  fn(text) -> bool validate) -> option<text> {
-    let (url,_) = _origin_config(branch,"origin",true,file,read)?;
+    let (url,_) = _origin_config(branch,remote,true,file,read)?;
     if is_none(_smart_requests(url)) || !validate(url) { return none(); }
     some(url)
 }
