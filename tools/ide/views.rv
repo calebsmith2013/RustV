@@ -307,7 +307,10 @@ fn assistant_view() {
     button("mode-detail","effort","Effort","quiet effort","","Choose response effort for this provider");
     button("mode-detail","fold-agent","","icon small-icon quiet","pan-up","Collapse assistant settings");
     row("configure-agent","permission-bar",3,"permission-bar");
-    label("permission-bar","scope-note","Approve the first request","caption",true);
+    action_row("permission-bar","inspect-scope","quiet compact","Check the next request against your approval",true,5);
+    glyph("inspect-scope#line","scope-icon","changes-prevent","muted");
+    label("inspect-scope#line","scope-note","Approve the first request","caption",true);
+    glyph("inspect-scope#line","scope-arrow","go-next","muted");
     button("permission-bar","revoke","Reset","compact quiet","","Clear approval and return to Preview first");
     show("permission-bar",false);
     conversation_view();

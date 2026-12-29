@@ -95,7 +95,7 @@ pub unsafe fn view(&str kind, &str language, &str id, &str initial) -> Obj {
                 let theme=gtk_source_style_scheme_manager_get_scheme(
                     gtk_source_style_scheme_manager_get_default(),c"studio".as_ptr());
                 if !theme.is_null() { gtk_source_buffer_set_style_scheme(buffer,theme); }
-                let output=if id=="picker-body" {
+                let output=if matches!(id,"picker-body"|"comparison-text") {
                     let preview=gtk_source_view_new_with_buffer(buffer);
                     gtk_source_view_set_tab_width(preview,4);
                     preview
@@ -469,7 +469,7 @@ pub fn forget_sheet_search() {
 
 fn search_for(&str id) -> &'static std::thread::LocalKey<std::cell::RefCell<Option<Search>>> {
     if id.is_empty() || id.starts_with("doc:") { &SEARCH }
-    else if matches!(id,"request-body"|"observed-body"|"revision-body"|"merge-text") { &SHEET_SEARCH }
+    else if matches!(id,"request-body"|"comparison-text"|"observed-body"|"revision-body"|"merge-text") { &SHEET_SEARCH }
     else { &LOG_SEARCH }
 }
 

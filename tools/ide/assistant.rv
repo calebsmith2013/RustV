@@ -79,6 +79,11 @@ fn index_request(list<Fragment> parts) -> result<RequestText> {
     ok(RequestText(body,sections))
 }
 
+fn request_note(ReviewNote note, bool images) -> text {
+    if images { return review_entry(note); }
+    f"\nNote {note.id}\n"+quoted_block(note_location(note)+"\n"+note.body)
+}
+
 fn agent_parts(text instruction, list<Review> context, text name, text source, bool images,
                bool agent=false) -> result<list<Fragment>> {
     let mut body = text.trim(instruction);
@@ -105,9 +110,7 @@ fn agent_parts(text instruction, list<Review> context, text name, text source, b
             push(parts,Fragment("","\n"+run_title(run.id)+" · text only. Do not read screenshot files.\n"));
         }
         for note in open.notes {
-            let entry=if images { review_entry(note) }
-                else { f"\nNote {note.id}\n"+quoted_block(note_location(note)+"\n"+note.body) };
-            push(parts,Fragment(f"note-{index}",entry));
+            push(parts,Fragment(f"note-{index}",request_note(note,images)));
             index+=1;
         }
         if images { push(parts,Fragment("",review_sources(run))); }

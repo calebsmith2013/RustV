@@ -111,6 +111,7 @@ fn dispatch(mut Studio s, text action, text data) -> result<Studio> {
 }
 
 fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
+    if text.starts_with(action,"compare-request:") { return ok(compare_request(s,action)); }
     if text.starts_with(action,"share-jump:") || text.starts_with(action,"share-image:")
         || text.starts_with(action,"request-photo-") || action=="request-back" {
         return ok(inspect_attachment(s,action));
@@ -126,9 +127,10 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
     if text.starts_with(action,"observed-") || action=="filter:observed-filter" { return ok(file_review_action(s,action)); }
     if text.starts_with(action,"revision-") { return ok(revision_action(s,action)); }
     if action=="cancel-request" { return ok(dismiss_request(s)); }
-    if action=="remember-request" {
+    if action=="remember-request" || action=="exact-request" {
         if let some(approval)=s.pending {
-            if !unbox(approval).preview { remember_approval(s.chat.mode); }
+            let a=unbox(approval);
+            if !a.preview { remember_approval(s.chat.mode,a.live); }
         }
         return ok(s);
     }

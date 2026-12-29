@@ -5,16 +5,11 @@ use std fs;
 use std task;
 use std text;
 
-// One in-memory receipt per chat. Keep the sent text and note identities
-// independent from the live buffers and the next message's references.
-struct SentRequest(text provider, text title, text details, text mode, text policy,
-    text program, text file, list<Reference> refs, bool history, list<Review> review,
-    bool images, path store, list<Passage> sections);
-
 struct VerifiedImage(Miniature tile, bytes png);
 struct Approval(list<text> key, bool preview, path store, list<ReviewNote> images,
     int shown, int total, option<task.Group<result<VerifiedImage>>> worker, bool failed,
-    list<Passage> sections, list<bytes> originals, int zoom, text current);
+    list<Passage> sections, list<bytes> originals, int zoom, text current, bool live,
+    list<RequestChange> changes, int selected, text format);
 
 fn verified_image(path store, ReviewNote note) -> result<VerifiedImage> {
     let data=read_screen(store,note)?;
@@ -28,22 +23,24 @@ fn permission_summary(text provider, text mode, text policy) -> text {
     } else if mode=="Edit" {
         if policy=="Auto apply" { "Matching changes go into the tab automatically. Save separately." }
         else { "Review suggested changes before applying them to the tab." }
-    } else if provider=="Custom" { "Requests a read-only answer. The custom program runs with your permissions." }
-    else { "Requests an answer without edits." };
+    } else { "Requests an answer without edits." };
     if mode=="Agent" { text_append(line," Stop leaves completed changes in place."); }
     if policy=="Auto review" { text_append(line," Codex reviews tool approvals."); }
     line
 }
 
-fn remember_approval(text mode) {
+fn remember_approval(text mode, bool live) {
+    let exact=live && value("exact-request")=="1";
     let remember=value("remember-request")=="1";
     let action=if mode=="Agent" { if remember { "Approve & run" } else { "Run once" } }
         else if remember { "Approve & send" } else { "Send once" };
     set_value("approve-request",action);
     class("remember-request","accent",remember);
-    let line=if remember {
-        "Matching requests skip preview, including updated file contents. New references, notes or models need approval."
-    } else { "Ask again next time. Remembering only skips the preview for matching requests." };
+    enable("exact-request",remember);
+    let line=if !remember { "Review the next request before sending. This choice only affects the preview." }
+        else if exact { "Skip preview for these versions only. Updated files, references or settings need approval." }
+        else if live { "Matching requests skip preview, including updated file contents. New references or settings need approval." }
+        else { "Matching requests skip preview. New references, notes or settings need approval." };
     set_value("scope-hint",line);
     class("scope-hint","warm-text",remember);
 }
@@ -76,7 +73,7 @@ fn attached_card(ReviewNote note, int index, bool images) {
     tip(id,note_location(note)+"\n"+note.body);
 }
 
-fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet, bool sent=false) -> Studio {
+fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet, bool sent=false, bool covered=false) -> Studio {
     let provider=packet.provider;
     let title=packet.title;
     let details=packet.details;
@@ -89,15 +86,22 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
     let review=packet.review;
     let images=packet.images;
     let mut photos=list<ReviewNote>();
+    let live=live_attachments(file,refs);
+    let mut changes=list<RequestChange>();
+    if !sent {
+        if let some(previous)=s.chat.sent { changes=request_changes(unbox(previous),packet,s.chat.exact); }
+    }
+    let compare=list_len(changes)>0;
     let context=file!="" || list_len(refs)>0 || history || list_len(review)>0;
     let name=if let some(file_name)=fs.file_name(path(program)) { fs.display(file_name) } else { program };
     let destination=if provider=="Ollama" {
         "Ollama   ·   127.0.0.1:11434   ·   Cloud models can forward requests to their service."
     } else { s.editor.project.title+"   ·   "+name+"   ·   "+fs.display(s.editor.project.root) };
     let titlebar=if sent { "Sent request" } else if preview { "Outgoing context" } else { "Send to "+provider+"?" };
-    sheet("request-sheet",titlebar,if context { 942 } else { 710 },686,"cancel-request");
-    column("request-sheet","request-panel",0,"studio");
-    column("request-panel","request-header",7,"request-header");
+    sheet("request-sheet",titlebar,if context || compare { 962 } else { 732 },if compare { 732 } else { 686 },"cancel-request");
+    let compact=s.editor.layout.height>0 && s.editor.layout.height<768;
+    column("request-sheet","request-panel",0,if compact { "studio compact-request" } else { "studio" });
+    column("request-panel","request-header",if compact { 3 } else { 7 },"request-header");
     row("request-header","request-byline",9);
     glyph("request-byline","request-icon",if mode=="Agent" { "changes-allow" } else { "mail-send" },"accent");
     label("request-byline","request-title",title,"title",true);
@@ -107,13 +111,15 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
     tip("request-host",if provider=="Ollama" { destination } else { program+"\n"+fs.display(s.editor.project.root) });
     widget("request-header","request-rights","paragraph",permission_summary(provider,mode,policy),
         if mode=="Agent" || policy!="Preview first" { "warm-text" } else { "muted" },false);
-    row("request-panel","request-content",13,"request-content",true);
+    if compare { request_switcher(changes,covered,policy); }
+    sheet_find("request-sheet","request-byline","request-panel");
+    widget("request-panel","request-deck","stack","","",true);
+    row("request-deck","request-content",13,"request-content",true);
     widget("request-content","request-pages","stack","","",true);
     column("request-pages","request-left",8,"",true);
     row("request-left","request-text-title",8);
     label("request-text-title","request-caption",if sent { "SENT TEXT" } else { "REQUEST TEXT" },"eyebrow",true);
     label("request-text-title","request-size",int_text(text.byte_len(details))+" bytes","caption");
-    sheet_find("request-sheet","request-byline","request-left");
     widget("request-left","request-body","output","","terminal",true);
     set_value("request-body",details);
     if images { request_viewer(); }
@@ -138,6 +144,8 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
         }
         if count>24 { label("shared-items","extra-notes",f"{count-24} more in request text","caption",true); }
     }
+    if compare { change_controls(changes); }
+    set_value("request-deck","request-content");
     if sent {
         let notice=if images { "The text is frozen. Each screenshot is verified against the original digest before display." }
             else { "This copy preserves the text from the last request in this chat." };
@@ -151,7 +159,12 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
     }
     if !preview {
         column("request-panel","remember-area",4,"remember-area");
-        widget("remember-area","remember-request","check","Remember approval in this chat","",false);
+        row("remember-area","request-options",22);
+        widget("request-options","remember-request","check","Remember approval in this chat","",false);
+        widget("request-options","exact-request","check","Ask again when files change","",false);
+        tip("exact-request","Check the full contents of live file references and the edit target on each send.");
+        show("exact-request",live);
+        set_value("exact-request",if live && s.chat.exact { "1" } else { "0" });
         tip("remember-request","Only for this scope. Switching chats or choosing Reset clears approval.");
         set_value("remember-request",if policy=="Preview first" { "0" } else { "1" });
         widget("remember-area","scope-hint","paragraph","","caption",false);
@@ -163,11 +176,12 @@ fn review_request(mut Studio s, bool preview, list<text> key, SentRequest packet
     button("request-actions","cancel-request",if sent { "Close" } else if preview { "Close preview" } else { "Cancel" },
         "outline","",if sent { "Close   Esc" } else { "Close without sending   Esc" });
     button("request-actions","approve-request","",if mode=="Agent" { "warm" } else { "primary" },"mail-send");
-    if !preview { remember_approval(mode); }
+    if !preview { remember_approval(mode,live); }
     show("approve-request",!preview);
     enable("approve-request",!preview && list_len(photos)==0);
     show("request-busy",images);
-    s.pending=some(box(Approval(key,preview,packet.store,photos,0,0,none(),false,packet.sections,[],0,"")));
+    s.pending=some(box(Approval(key,preview,packet.store,photos,0,0,none(),false,packet.sections,
+        [],0,"",live,changes,0,"diff")));
     focus("cancel-request");
     present_sheet("request-sheet");
     s
@@ -243,8 +257,9 @@ fn confirm_request(mut Studio s) -> Studio {
     let a=unbox(slot);
     if a.preview || a.failed || a.shown!=list_len(a.images) { return s; }
     let remember=value("remember-request")=="1";
+    let exact=a.live && value("exact-request")=="1";
     s=dismiss_request(s);
-    match ask(s,false,a.key,remember) {
+    match ask(s,false,a.key,remember,exact) {
         ok(next) { next }
         err(why) {
             chat_problem(why);

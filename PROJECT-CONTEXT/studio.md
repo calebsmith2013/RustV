@@ -94,12 +94,19 @@ account or test mode in the shipped executable is required.
 - `approval.rv` reviews an immutable request. Keep the last launched
   text and note digests in memory per chat. The live draft may change
   during a reply. Never enable approval or sending in the receipt.
-  Use the Unicode offsets
-  recorded during construction for jumps. Never infer section boundaries
+  Use the Unicode offsets recorded during construction for jumps and
+  local comparisons. Never infer section boundaries
   from user text. Recheck the prompt and attachments at launch even
   after successful thumbnail verification. `threads.rv` keeps six chats
   per open project and always clears the grant on a switch. Move output
   views with their buffers so GTK selection and layout marks stay valid.
+- `request_changes.rv` compares the latest receipt and the outgoing
+  packet. Strip the known quote wrapper only within the indexed passage
+  so file line numbers match the editor. The optional version grant adds
+  exact live attachment and edit target contents to the scope. Each
+  one-time confirmation checks those versions regardless of the grant.
+  Test with `tests/programs/ide/request_changes.rv` and `version_checks`
+  in the desktop suite.
 - A sheet is a transient GTK window. Keep polling jobs, frames and
   diagnostics while it is open. `shortcuts.rv` supplies the main bindings
   and searchable keyboard guide. `linux/follow.rv` follows the final GTK

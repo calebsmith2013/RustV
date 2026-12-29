@@ -3,8 +3,10 @@
 Run `make check-ide` on Linux for the RustV [Studio](../../../tools/ide/README.md)
 logic and native adapter checks. These cover navigation, search, line
 commands, merge choices, language-server coordinates, simultaneous review
-writes, older records, evidence links, attachment offsets, approval scope,
-parallel provider operations and plan updates. Adapter tests include picker ranking, zoom coordinates and pixel changes.
+writes, older records, evidence links, attachment offsets, file version approvals,
+[request comparison](request_changes.rv), parallel provider operations and
+plan updates. Adapter tests include picker ranking, zoom coordinates and
+pixel changes.
 The Ollama fixture binds an ephemeral loopback port.
 
 Run `G_DEBUG=fatal-criticals make check-ide-desktop` for the [desktop workflow](desktop/README.md), including the live reference picker.

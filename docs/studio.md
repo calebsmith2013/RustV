@@ -152,6 +152,8 @@ File references use the latest open buffer, including unsaved changes. Selected 
 
 Use the preview icon beside Send to inspect the outgoing text. Select a row under **Included** to jump to that exact section, even if names or note numbers repeat. Click a verified thumbnail to inspect the original with its pin. **Esc** returns to the text. **Ctrl+F** searches it. The request is checked again before sending.
 
+After the first send, choose **Since last send** or press **Ctrl+2** in the preview. Select a changed file, review, setting, message or chat history. Switch between **Diff**, **Last sent** and **Current** with **Ctrl+3**, **Ctrl+4** and **Ctrl+5**. **All request text** includes the surrounding instructions. **Show in request** selects the current attachment. **Ctrl+1** returns to the outgoing request. Studio keeps the comparison local.
+
 With the message field focused, **Ctrl+Enter** starts a request or opens its approval. **Chat** shows the conversation and recent public steps. **Activity** lists events with elapsed time. Click the warning indicator for details. **Changes** shows source diffs. Depending on the provider, a reply may arrive in chunks or as a completed message. The panel shows bytes received before a public update, a quiet timer after 15 seconds and usage counts when available.
 
 While a reply is coming in, type your next message and change its references. The active request stays the same. Send the draft when you are ready after the reply ends. To check what Studio sent, click **Sent request** or press **Ctrl+Alt+P**. Each chat keeps the last request text in this window. Studio checks each screenshot against its original digest before showing it again.
@@ -174,6 +176,10 @@ Studio groups notifications by tool ID. The time on the left is relative to the 
 - **Auto send** asks once for the current context scope. Later sends still require a click or Ctrl+Enter. Reusing a file by name can send updated contents. Changing the provider, model, effort, mode, edit target, history setting or references requires fresh approval.
 - **Auto apply** in Edit mode also applies a valid response without another prompt. It requires a matching original buffer. Undo with **Ctrl+Z**. It does not save the file.
 - **Auto review** in Codex Agent mode also delegates tool approval decisions to [Codex automatic review](https://developers.openai.com/codex/cli/reference/). It uses the workspace-write sandbox. Project trust and provider configuration still matter.
+
+To limit approval to the reviewed versions, select **Ask again when files change** beside **Remember approval in this chat**. Studio compares the contents of the edit target and each attached live file, including unsaved changes. A different version brings back the preview and names the change. This check covers files you attach or target for editing. Agent mode can access other files in the workspace.
+
+Click the approval status beside **Reset** to inspect what the next request would include. You can check the scope even before typing a new message. A placeholder marks the empty draft. Close the preview to keep writing.
 
 An Agent request authorizes direct changes. Stopping it does not reverse completed writes. Studio compares up to 256 existing source files within 8 MiB and looks for new files. Other processes can also change those files. **Review disk changes** filters by file or change type and offers **Diff**, **Before** and **After**. Press **Alt+Left** or **Alt+Right** to move between files. **Attach diff** adds the changes to your next message. **Restore to editor** brings a modified file’s earlier contents into a clean tab if the disk and editor still match the observed result. Review and save separately. Use version control for the complete project history.
 

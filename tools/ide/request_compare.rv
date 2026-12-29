@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Reuse the approval sheet and its independent search. Going back to the
+// outgoing text preserves every verified picture and the request key.
+use std text;
+
+fn request_switcher(list<RequestChange> changes, bool covered, text policy) {
+    row("request-panel","request-switch",7,"request-switch");
+    button("request-switch","compare-request:text","Request","compact section active","","Outgoing text and images   Ctrl+1");
+    let count=list_len(changes)-1;
+    let name=if count==0 { "Since last send" } else { f"Since last send  ({count})" };
+    button("request-switch","compare-request:list",name,"compact section","","Compare with the last send in this chat   Ctrl+2");
+    action_row("request-switch","compare-request:reason","compact quiet","See what changed since the last request",true,6);
+    glyph("compare-request:reason#line","reason-glyph",if covered { "emblem-ok" } else { "changes-prevent" },
+        if covered { "accent" } else if policy=="Preview first" { "muted" } else { "warm-text" });
+    let why=request_reason(changes,covered,policy);
+    label("compare-request:reason#line","request-reason",why,if covered { "small accent" }
+        else if policy=="Preview first" { "caption" } else { "small warm-text" },true);
+    tip("request-reason",why);
+    sheet_keys("request-sheet",[("<Control>1","compare-request:text"),("<Control>2","compare-request:list")]);
+}
+
+fn change_controls(list<RequestChange> changes) {
+    row("request-deck","request-changes",13,"request-content",true);
+    column("request-changes","comparison-view",7,"",true);
+    row("comparison-view","comparison-bar",5);
+    label("comparison-bar","comparison-name","","panel-title",true);
+    button("comparison-bar","compare-request:jump","Show in request","quiet compact","go-jump",
+        "Select the included text in the new request");
+    row("comparison-view","comparison-controls",2);
+    button("comparison-controls","compare-request:diff","Diff","compact","", "Compare the two versions   Ctrl+3");
+    button("comparison-controls","compare-request:before","Last sent","compact","","Last sent version   Ctrl+4");
+    button("comparison-controls","compare-request:after","Current","compact","","Current version   Ctrl+5");
+    label("comparison-controls","comparison-info","","caption",true);
+    widget("comparison-view","comparison-text","output","","terminal",true);
+    column("request-changes","comparison-index",8);
+    label("comparison-index","comparison-label","CHANGES","eyebrow");
+    widget("comparison-index","comparison-scroll","scroll","","",true);
+    size("comparison-scroll",246i32,-1i32);
+    column("comparison-scroll","comparison-list",4);
+    for i,item in changes {
+        let id=f"compare-request:choose-{i}";
+        let op=item.operation;
+        let action=if op=="Removed" { "list-remove" } else if op=="Added" { "list-add" }
+            else if op=="Moved" { "view-sort-ascending" } else if item.kind=="full" { "text-x-generic" }
+            else { "document-edit" };
+        let detail=if item.kind=="full" { "All text, including provider instructions" }
+            else { op+"   ·   "+item.kind };
+        action_row("comparison-list",id,"item shared-item request-change",item.name+"\n"+detail);
+        glyph(id+"#line",id+"-symbol",action,if op=="Removed" { "error" } else if op=="Added" { "accent" } else { "muted" });
+        label(id+"#line",id+"-caption",item.name,"small",true);
+        if op!="" { label(id+"#line",id+"-op",if op=="Moved & changed" { "Moved" } else { op },"caption"); }
+    }
+    sheet_keys("request-sheet",[("<Control>3","compare-request:diff"),("<Control>4","compare-request:before"),
+        ("<Control>5","compare-request:after")]);
+}
+
+fn change_body(Approval a) {
+    let item=a.changes[a.selected];
+    let format=a.format;
+    for i,_ in a.changes { class(f"compare-request:choose-{i}","active",i==a.selected); }
+    for mode in ["diff","before","after"] { class("compare-request:"+mode,"active",mode==format); }
+    enable("compare-request:before",item.operation!="Added");
+    enable("compare-request:after",item.operation!="Removed");
+    show("compare-request:jump",item.jump!="");
+    let kind=item.kind;
+    let section=if kind=="target" { "Edit target" } else if kind=="file" { "Live file" }
+        else if kind=="review" { "Review and evidence" } else if list_contains(["history","settings","message","full"],kind) { "" }
+        else { "Snapshot" };
+    let heading=if section=="" { item.name } else { item.name+"   ·   "+section };
+    set_value("comparison-name",heading);
+    tip("comparison-name",heading);
+    let before=text.byte_len(item.before);
+    let after=text.byte_len(item.after);
+    let amount=f"   {before} → {after} bytes";
+    set_value("comparison-info",amount);
+    tip("comparison-info",amount);
+    let diff=format=="diff";
+    let body=if diff { request_diff(item) } else if format=="before" { item.before } else { item.after };
+    let file=kind=="file" || kind=="target";
+    let syntax=if diff || kind=="diff" { "diff" } else if file { language(item.name) }
+        else if kind=="symbol" || kind=="declaration" { "rustv" } else { "" };
+    code_preview("comparison-text",syntax,body,!diff && file);
+}
+
+fn compare_request(mut Studio s, text action) -> Studio {
+    let some(slot)=s.pending else { return s; };
+    let mut a=unbox(slot);
+    let length=list_len(a.changes);
+    if length==0 { return s; }
+    let some(what)=text.strip_prefix(action,"compare-request:") else { return s; };
+    let index=value("request-deck")=="request-changes";
+    if visible("log-find:sheet") { close_sheet_find(sheet_output(s),false); }
+    if what=="text" || what=="jump" {
+        set_value("request-deck","request-content");
+        class("compare-request:text","active",true);
+        class("compare-request:list","active",false);
+        if what=="jump" && a.changes[a.selected].jump!="" {
+            return inspect_attachment(s,"share-jump:"+a.changes[a.selected].jump);
+        }
+        focus("compare-request:text");
+    } else {
+        if what=="list" || what=="reason" {
+            if what=="reason" { a.selected=0; a.format="diff"; }
+            else if index { return s; }
+            set_value("request-pages","request-left");
+            set_value("request-deck","request-changes");
+            class("compare-request:text","active",false);
+            class("compare-request:list","active",true);
+            focus(f"compare-request:choose-{a.selected}");
+        } else if !index { return s; }
+        else if let some(raw)=text.strip_prefix(what,"choose-") {
+            let ok(pos)=parse_int(raw) else { return s; };
+            if pos>=length { return s; }
+            a.selected=pos;
+            a.format="diff";
+        } else if list_contains(["diff","before","after"],what) {
+            a.format=what;
+        } else { return s; }
+        change_body(a);
+    }
+    s.pending=some(box(a));
+    s
+}

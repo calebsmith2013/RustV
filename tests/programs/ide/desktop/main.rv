@@ -445,6 +445,7 @@ fn assistant_checks(mut Studio s) -> result<Studio> {
     if list_len(s.chat.grant)!=0 || value("approval")!="Preview first" { return err("Could not revoke approval."); }
     if s.chat.job!=0 || !text_contains(value("answer"),"Stopped after") { return err("Failed to stop agent."); }
     s=remembered_approval_checks(s)?;
+    s=version_checks(s,source)?;
     let change = DiskChange("main.rv","Modified","// earlier\n"+source,source);
     s = restore_version(s,change)?;
     if value(id)!=change.before || is_ok(restore_version(s,change)) { return err("Unsafe restore."); }
@@ -1343,4 +1344,70 @@ fn timeline_checks(mut Studio s) -> result<Studio> {
     s.editor=open_side(s.editor,"review");
     print("ok  timeline tool identity, elapsed time, filtering, plan, navigation and streamed message boundaries");
     pump(s,160)
+}
+
+fn version_checks(mut Studio s, text source) -> result<Studio> {
+    let id="doc:main.rv";
+    set_value("request","delay the fixture with exact contents");
+    s=await_review(dispatch(s,"send-agent","")?)?;
+    if !visible("exact-request") || value("exact-request")!="0" { return err("Unexpected initial file approval."); }
+    for field in ["remember-request","exact-request"] {
+        set_value(field,"1");
+        s=dispatch(s,field,"")?;
+    }
+    s=dispatch(s,"approve-request","")?;
+    if !s.chat.exact || s.chat.job==0 || list_len(s.chat.grant)==0 { return err("Could not approve this file version."); }
+    s=dispatch(s,"cancel-agent","")?;
+    set_value("request","delay the fixture with no change");
+    s=await_review(dispatch(s,"inspect-scope","")?)?;
+    if !text_contains(value("request-reason"),"matches") || visible("approve-request") {
+        return err("Inspecting a matching scope is read-only.");
+    }
+    s=dispatch(s,"cancel-request","")?;
+    s=dispatch(s,"send-agent","")?;
+    if s.chat.job==0 || is_some(s.pending) { return err("The matching version was not remembered."); }
+    s=dispatch(s,"cancel-agent","")?;
+
+    let changed="// version 🌙\n"+source;
+    set_value(id,changed);
+    let message="Review the new comment 🌒";
+    set_value("request",message);
+    s=await_review(dispatch(s,"send-agent","")?)?;
+    if s.chat.job!=0 || value("exact-request")!="1" || !text_contains(value("request-reason"),"main.rv") {
+        return err("An updated buffer should need approval and explain why.");
+    }
+    let input=value("request-body");
+    s=dispatch(s,"compare-request:list","")?;
+    if value("request-deck")!="request-changes" || !text_contains(value("comparison-text"),"+ // version 🌙") {
+        return err("The outgoing diff missed a change.");
+    }
+    s=dispatch(s,"compare-request:before","")?;
+    if value("comparison-text")!=source ||
+        text_contains(value("comparison-text"),"version 🌙") { return err("Missing last sent file."); }
+    s=dispatch(s,"compare-request:after","")?;
+    s=dispatch(s,"sheet-search","")?;
+    set_value("log-query:sheet","version 🌙");
+    s=dispatch(s,"filter:log-query:sheet","")?;
+    let (match_text,_,_)=selection("comparison-text");
+    if match_text!="version 🌙" { return err("Search did not follow the comparison."); }
+    s=dispatch(s,"compare-request:jump","")?;
+    let (included,_,_)=selection("request-body");
+    if value("request-deck")!="request-content" || !text_contains(included,"version 🌙") ||
+        visible("log-find:sheet") || value("request-body")!=input { return err("Could not jump back to the included file."); }
+    s=dispatch(s,"compare-request:list","")?;
+    s=dispatch(s,"compare-request:choose-1","")?;
+    if !text_contains(value("comparison-text"),message) { return err("Message comparison has the wrong text."); }
+    s=dispatch(s,"compare-request:text","")?;
+    s=dispatch(s,"share-image:0","")?;
+    if value("request-pages")!="request-viewer" { return err("Verified attachment lost during comparison."); }
+    s=dispatch(s,"compare-request:list","")?;
+    replace_range(id,0,0,"// later\n");
+    s=dispatch(s,"approve-request","")?;
+    if is_some(s.pending) || s.chat.job!=0 || value("request")!=message { return err("A later edit escaped recheck."); }
+    set_value(id,source);
+    s=dispatch(s,"revoke","")?;
+    if list_len(s.chat.grant)!=0 || s.chat.exact { return err("Reset should remove version approval."); }
+    set_value("request","");
+    print("ok  version approvals, local request comparison, changed text search, screenshot and recheck");
+    ok(s)
 }

@@ -365,7 +365,12 @@ fn render_references(Studio s) {
     set_value("guide-review#caption",f"Review Run #{book_id(s.book)}   ·   {note_count} open");
     set_value("guide-test#caption",if agent { "Run tests and fix failures" } else { "Plan tests for this file" });
     let trusted=list_len(s.chat.grant)!=0;
-    set_value("scope-note",if trusted { "Matching sends skip preview" } else { "Approve the next request" });
+    set_value("scope-note",if !trusted { "Approve the next request" }
+        else if s.chat.exact { "Approved for these versions" } else { "Matching sends skip preview" });
+    icon("scope-icon",if trusted { "changes-allow-symbolic" } else { "changes-prevent-symbolic" });
+    tip("inspect-scope",if trusted && s.chat.exact {
+        "Check the next request. Changes to attached files or the edit target require approval."
+    } else { "Check which files and settings the next request will use." });
     tip("send-agent",if trusted { "Send directly if the approved scope still matches   Ctrl+Enter" }
         else { "Review before sending   Ctrl+Enter" });
     chat_layout(s);

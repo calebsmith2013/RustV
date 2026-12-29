@@ -413,3 +413,15 @@ button.timeline-entry.in-flight { background: #183138; }
 .timeline button.timeline-entry image.accent { color: @mint; }
 .timeline button.timeline-entry image.warm-text { color: #ffb58b; }
 .timeline button.timeline-entry image.error { color: @danger; }
+
+.request-switch { padding: 1px 17px 0; border-bottom: 1px solid @rule; }
+.request-switch button.section { padding: 2px 9px; }
+button.request-change { padding: 6px 7px; }
+button.request-change.active { background: #24384a; border-color: #427787; }
+.permission-bar button.quiet image { color: #91cabe; }
+
+.compact-request .request-header { padding: 7px 14px; }
+.compact-request .request-content { padding: 6px 14px; }
+.compact-request .request-disclosure { margin: 0 14px 5px; }
+.compact-request .remember-area { padding: 4px 14px; }
+.compact-request .request-actions { padding: 5px 14px; }

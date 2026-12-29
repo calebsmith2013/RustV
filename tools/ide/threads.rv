@@ -34,6 +34,7 @@ fn has_chat(Studio s) -> bool {
 fn thread_snapshot(Studio s, int id) -> SavedChat {
     let mut chat=s.chat;
     chat.grant=[];
+    chat.exact=false;
     chat.approval="Preview first";
     chat.monitor=no_monitor();
     let run=if value("include-notes")=="1" { book_id(s.book) } else { 0 };

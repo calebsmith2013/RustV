@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One in-memory receipt per chat. The comparison is local and read-only.
+// Neither the previous text nor the approval settings enter the new prompt.
+use std text;
+
+struct SentRequest(text provider, text title, text details, text mode, text policy,
+    text program, text file, list<Reference> refs, bool history, list<Review> review,
+    bool images, path store, list<Passage> sections, text model, text effort, bool allow_history);
+struct SharedPart(text kind, text name, text body, text jump);
+struct RequestChange(text kind, text name, text operation, text before, text after, text jump, bool permission);
+
+fn live_attachments(text file, list<Reference> refs) -> bool {
+    if file!="" { return true; }
+    for item in refs { if item.kind=="file" { return true; } }
+    false
+}
+
+// Keep the version check separate from the scope that follows file names.
+// Store exact text in this window only. No reload on restore or chat switch.
+fn versioned_scope(mut list<text> scope, text file, text contents, list<Reference> refs, bool exact) -> list<text> {
+    if !exact || !live_attachments(file,refs) { return scope; }
+    push(scope,"file contents");
+    if file!="" { push(scope,contents); }
+    for item in refs { if item.kind=="file" { push(scope,item.body); } }
+    scope
+}
+
+fn part_text(SentRequest sent, text key) -> text {
+    for section in sent.sections {
+        if section.key==key {
+            if let some(body)=text.slice_chars(sent.details,section.start,section.end) { return body; }
+        }
+    }
+    ""
+}
+
+// Remove just the known wrapper of this structurally indexed passage.
+// A source line beginning with another prompt label or four spaces must
+// survive unchanged. The whole-request view retains all formatting.
+fn shared_text(SentRequest sent, text key, text kind, text name) -> text {
+    let quoted=part_text(sent,key);
+    let intro=if key=="editor" { "\nCurrent editor buffer\n\n" } else { "\nReference   ·   "+kind+"\n" };
+    let prefix=intro+quoted_block(name)+"    ";
+    let some(rest)=text.strip_prefix(quoted,prefix) else { return quoted; };
+    let some(body)=text.strip_suffix(rest,"\n") else { return quoted; };
+    text_replace(body,"\n    ","\n")
+}
+
+fn delivery_details(SentRequest sent) -> text {
+    let model=if sent.model=="" { "Default" } else { sent.model };
+    let effort=if sent.effort=="" { "Default" } else { sent.effort };
+    let history=if sent.allow_history { "On" } else { "Off" };
+    let target=if sent.file=="" { "" } else { "\nEdit target     "+sent.file };
+    f"Provider        {sent.provider}\nProgram         {sent.program}\nModel           {model}\nEffort          {effort}"+
+        f"\nMode            {sent.mode}\nApproval        {sent.policy}\nRecent chat     {history}"+target
+}
+
+fn request_parts(SentRequest sent) -> list<SharedPart> {
+    let mut out=[SharedPart("settings","Access & settings",delivery_details(sent),"")];
+    if sent.file!="" {
+        push(out,SharedPart("target",sent.file,shared_text(sent,"editor","target",sent.file),"editor"));
+    }
+    for i,item in sent.refs {
+        let key=f"reference-{i}";
+        push(out,SharedPart(item.kind,item.name,shared_text(sent,key,item.kind,item.name),key));
+    }
+    // Group by stable run ID. Looking up every note in a potentially
+    // long prompt by offset would make text-only reviews quadratic.
+    let mut index=0;
+    for run in sent.review {
+        let mut body=if sent.images { review_heading(run.run) } else { run_title(run.run.id)+" · text only\n" };
+        let jump=f"note-{index}";
+        for note in run.notes {
+            text_append(body,request_note(note,sent.images));
+            if sent.images { text_append(body,"PNG   ·   SHA-256   "+note.sha256+"\n"); }
+            index+=1;
+        }
+        if sent.images { text_append(body,review_sources(run.run)); }
+        push(out,SharedPart("review",f"Run #{run.run.id} notes",body,jump));
+    }
+    push(out,SharedPart("message","Message",part_text(sent,"message"),"message"));
+    if sent.history { push(out,SharedPart("history","Recent chat",part_text(sent,"history"),"history")); }
+    out
+}
+
+fn same_part(SharedPart a, SharedPart b) -> bool {
+    a.kind==b.kind && a.name==b.name
+}
+
+fn find_part(list<SharedPart> parts, SharedPart needle) -> option<int> {
+    for i,item in parts { if same_part(item,needle) { return some(i); } }
+    none()
+}
+
+fn request_changes(SentRequest previous, SentRequest current, bool exact) -> list<RequestChange> {
+    let old=request_parts(previous);
+    let new=request_parts(current);
+    let mut changes=list<RequestChange>();
+    let mut last=0;
+    for item in new {
+        let sensitive=item.kind!="message" && item.kind!="history";
+        let some(i)=find_part(old,item) else {
+            push(changes,RequestChange(item.kind,item.name,"Added","",item.body,item.jump,sensitive));
+            continue;
+        };
+        let changed=old[i].body!=item.body;
+        let moved=i<last;
+        if i>last { last=i; }
+        if changed || moved {
+            let live=item.kind=="file" || item.kind=="target";
+            let operation=if !changed { "Moved" } else if moved { "Moved & changed" } else { "Changed" };
+            push(changes,RequestChange(item.kind,item.name,operation,old[i].body,item.body,item.jump,
+                sensitive && (moved || !live || exact)));
+        }
+    }
+    for item in old {
+        if is_none(find_part(new,item)) {
+            push(changes,RequestChange(item.kind,item.name,"Removed",item.body,"","",item.kind!="history"));
+        }
+    }
+    let mut ordered=list<RequestChange>();
+    for important in [true,false] {
+        for item in changes { if item.permission==important { push(ordered,item); } }
+    }
+    // Include the actual wire text independently, also covering provider
+    // instructions, edit contracts, attachment paths and order changes.
+    push(ordered,RequestChange("full","All request text","",previous.details,current.details,"",false));
+    ordered
+}
+
+fn request_reason(list<RequestChange> changes, bool covered, text policy) -> text {
+    if covered { return "This request matches your approval"; }
+    if policy=="Preview first" { return "Review every request"; }
+    for item in changes {
+        if item.permission { return item.operation+"   ·   "+item.name; }
+    }
+    if list_len(changes)==0 { return "Approve the first request in this chat"; }
+    "Approval has been reset for this chat"
+}
+
+fn request_diff(RequestChange item) -> text {
+    if item.operation=="Moved" { return "Same contents in a different order. See All request text."; }
+    if item.before==item.after {
+        if item.operation=="Added" || item.operation=="Removed" { return item.operation+" an empty attachment."; }
+        return "Request text is unchanged.";
+    }
+    change_preview(DiskChange(item.name,item.operation,item.before,item.after))
+}

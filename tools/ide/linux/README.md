@@ -11,7 +11,9 @@ paths and inline matches. [Context selection](../context_picker.rv) keeps
 checked rows and previews in the Studio event loop. [menus.rv](menus.rv) handles context
 menus. Widget drag and drop accepts only sources within this window.
 [follow.rv](follow.rv) handles scrolling while GTK lays out streaming text and keeps the reader in place when older timeline rows expire. Editor, log and review
-search contexts have independent lifetimes.
+search contexts have independent lifetimes. File previews in the picker and
+[request comparison](../request_compare.rv) use a read-only GtkSourceView to
+number the actual file lines.
 
 [jobs.rv](jobs.rv) moves pipe I/O off the
 main thread and keeps each child in a separate process group.

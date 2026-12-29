@@ -1,0 +1,103 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std fs;
+use std test;
+use std text;
+
+fn receipt_fixture(text message, list<Reference> refs, list<Review> reviews=[], bool images=false,
+                   text thread="", text file="", text contents="") -> result<SentRequest> {
+    let prompt=request_context(agent_parts(message,reviews,file,contents,images)?,refs,thread)?;
+    let tags=[for item in refs { Reference(item.kind,item.name,"") }];
+    ok(SentRequest("Codex","Codex",prompt.body,if file=="" { "Ask" } else { "Edit" },
+        "Auto send","codex",file,tags,thread!="",reviews,images,path("."),prompt.sections,"","",true))
+}
+
+fn test_request_versions() -> result<unit> {
+    let file=Reference("file","src/main.rv","let x=12;");
+    let selected=Reference("selection","src/main.rv L1","the selection");
+    let scope=["scope"];
+    let strict=versioned_scope(scope,"app.rv","...",[file,selected],true);
+    let mut newer=file;
+    newer.body="let x=13;";
+    test.equal(versioned_scope(scope,"app.rv","...",[newer,selected],false),scope);
+    test.equal(versioned_scope(scope,"","",[selected],true),scope);
+    test.expect(strict!=versioned_scope(scope,"app.rv","…",[file,selected],true),"edit target changed");
+    test.expect(strict!=versioned_scope(scope,"app.rv","...",[newer,selected],true),"file changed");
+    let lines="\n    Reference   ·   file\n    main.rv\n🌕🌕\n \n    ";
+    let wrapper=receipt_fixture("Source",[Reference("file","🌹.rv",lines)],[],false,"","app.rv",lines)?;
+    test.equal(shared_text(wrapper,"editor","target","app.rv"),lines);
+    test.equal(shared_text(wrapper,"reference-0","file","🌹.rv"),lines);
+    let before=receipt_fixture("Á🌒\nReference   ·   file",[file,selected],[],false,"","app.rv","α")?;
+    let after=receipt_fixture("next",[newer,selected],[],false,"History\n","app.rv","β")?;
+    for locked in [false,true] {
+        let changed=request_changes(before,after,locked);
+        test.equal(list_len(changed),5);
+        test.equal(changed[0].name,"app.rv");
+        test.equal(changed[0].before,"α");
+        test.equal(changed[0].after,"β");
+        test.expect(text_contains(request_diff(changed[0]),"Line 1 "),"diff uses actual file line numbers");
+        test.equal(changed[0].permission,locked);
+        test.equal(changed[1].permission,locked);
+        test.equal(changed[1].jump,"reference-0");
+        let diff=request_diff(changed[1]);
+        test.expect(text_contains(diff,"let x=12;") && text_contains(diff,"let x=13;"),"old and new lines");
+        test.equal(changed[2].before,"Á🌒\nReference   ·   file\n");
+        test.equal(changed[3].operation,"Added");
+        test.equal(changed[3].kind,"history");
+        test.expect(!changed[2].permission && !changed[3].permission,"new messages remain in scope");
+        test.equal(changed[4].before,before.details);
+        test.equal(changed[4].after,after.details);
+    }
+    ok(())
+}
+
+fn test_request_comparison() -> result<unit> {
+    let a=Reference("file","main.rv","a");
+    let b=Reference("declaration","main.rv L2","fn main()");
+    let before=receipt_fixture("here",[a,b])?;
+    let moved=request_changes(before,receipt_fixture("here",[b,a])?,false);
+    test.equal(list_len(moved),2);
+    test.equal(moved[0].operation,"Moved");
+    test.equal(moved[0].name,a.name);
+    test.expect(moved[0].permission,"a reordering needs review");
+    let mut other=receipt_fixture("here",[b,Reference("file","utils.rv","a")])?;
+    let swapped=request_changes(before,other,false);
+    test.equal(swapped[0].jump,"reference-1");
+    test.equal(swapped[0].operation,"Added");
+    test.equal(swapped[1].operation,"Removed");
+    test.equal(swapped[1].jump,"");
+    other.effort="high";
+    other.model="alternate";
+    other.allow_history=false;
+    let access=request_changes(before,other,false);
+    test.equal(access[0].kind,"settings");
+    let diff=request_diff(access[0]);
+    test.expect(text_contains(diff,"high") && text_contains(diff,"alternate") && text_contains(diff,"Off"),"settings comparison");
+    test.expect(!text_contains(other.details,"Access & settings"),"local comparison stays out of the prompt");
+    ok(())
+}
+
+fn test_review_comparison() -> result<unit> {
+    let tmp=fs.temporary()?;
+    let store=review_root(tmp.path)?;
+    let run=start_run(store,"Spiral","Desktop","rustv run",[])?;
+    let a=save_note(store,run.id,sample_capture(0xf3bd5bff)?,"Earlier background.")?;
+    let mut moved=a;
+    moved.pin=some(Pin(0,1));
+    let first=receipt_fixture("Question",[],[Review(run,[a])],true)?;
+    for images in [false,true] {
+        let next=receipt_fixture("Question",[],[Review(run,[moved])],images)?;
+        let change=request_changes(first,next,false)[0];
+        test.equal(change.name,"Run #1 notes");
+        test.equal(change.jump,"note-0");
+        test.expect(change.permission && text_contains(change.after,"pin (0, 1)"),"updated pin");
+        test.equal(text_contains(change.after,a.sha256),images);
+    }
+    let mut other=a;
+    other.sha256="different";
+    let same_text=receipt_fixture("Question",[],[Review(run,[other])],true)?;
+    test.equal(same_text.details,first.details);
+    let change=request_changes(first,same_text,false);
+    test.equal(change[0].kind,"review");
+    test.expect(change[0].permission && text_contains(request_diff(change[0]),"different"),"changed attachment");
+    ok(())
+}
