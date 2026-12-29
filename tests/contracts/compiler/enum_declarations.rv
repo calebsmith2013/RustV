@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_enum_declarations() -> result<unit> {
+    trials(|n| {
+        let name = "Event"+int_text(n);
+        let key = "item"+int_text(n);
+        let tag = "Payload";
+        let label = name+"::"+tag;
+        let empty = list<(text,text)>();
+        let args = [(key,"T"),("index","u64")];
+        test.equal(variant_layout(none(),empty),VariantLayout::Unit);
+        test.equal(variant_layout(some(false),empty),VariantLayout::Positional(0));
+        test.equal(variant_layout(some(true),empty),VariantLayout::Named([]));
+        test.equal(variant_layout(some(false),args),VariantLayout::Positional(2));
+        test.equal(variant_layout(some(true),args),VariantLayout::Named([key,"index"]));
+        let named = ["T",key,",","u64","index",",","}"];
+        let mut index = 0;
+        let mut reads = list<VariantRead>();
+        let body = variant_fields(name,tag,true,0,|i| named[i],|step| {
+            push(reads,step);
+            let token = named[index];
+            index+=1;
+            ok((index,token))
+        });
+        test.equal(body,ok((7,args)));
+        test.equal(reads,[VariantRead::Field,VariantRead::Name,VariantRead::Expect(","),
+                          VariantRead::Field,VariantRead::Name,VariantRead::Expect(","),VariantRead::Expect("}")]);
+        let parse = |tokens,stop| {
+            let mut pos = 0;
+            let value = enum_declaration(name,"<T>","Clone",0,
+                |i| if i<list_len(tokens) { tokens[i] } else { "" },|event| {
+                    if pos==stop { return err("stopped"); }
+                    if pos>=list_len(tokens) { return err("end"); }
+                    let token = tokens[pos];
+                    pos+=1;
+                    if let VariantRead::Expect(want) = event {
+                        if want!=token { return err("expected "+want); }
+                    }
+                    if event==VariantRead::Field && token=="list" {
+                        pos+=3;
+                        return ok((pos,"RvList<T>"));
+                    }
+                    ok((pos,token))
+                });
+            (value,pos)
+        };
+        let header = "#[derive(Clone)] pub enum rv_"+name+"<T> { ";
+        let (zero,end) = parse(["}","after"],~0);
+        test.equal(zero,ok((header+" }\n",list<(text,VariantLayout)>())));
+        test.equal(end,1);
+        let sample = ["A",",","B","(",")",",","C","{","}",",","D","(","T",",","u64",")",",",
+                      tag,"{","list","<","T",">",key,",","}",",","}"];
+        let rendered = "v_A, v_B(), v_C {  }, v_D(T, u64), v_"+tag+" { p_"+key+": RvList<T> }";
+        let layouts = [("A",VariantLayout::Unit),("B",VariantLayout::Positional(0)),
+                       ("C",VariantLayout::Named([])),("D",VariantLayout::Positional(2)),
+                       (tag,VariantLayout::Named([key]))];
+        test.equal(parse(sample,~0),(ok((header+rendered+" }\n",layouts)),list_len(sample)));
+        // Each failure must stop at its input token. A field callback
+        // consumes all four tokens of the nested list type.
+        for stop in 0..list_len(sample) {
+            if stop>=20 && stop<=22 { continue; }
+            test.equal(parse(sample,stop),(err("stopped"),stop));
+        }
+        test.equal(parse([tag,",",tag,"("],~0),(err("duplicate variant "+label),3));
+        test.equal(parse([tag,"{","T",key,",","u64",key],~0),(err("duplicate field "+key+" in "+label),7));
+        test.equal(parse([tag,"(","T","}"],~0),(err("expected )"),4));
+        test.equal(parse([tag,"x"],~0),(err("expected }"),2));
+        test.equal(parse([tag],~0),(err("end"),1));
+        test.equal(parse([tag,"{","T",key,"}","}"],~0).0,
+                   ok((header+"v_"+tag+" { p_"+key+": T } }\n",[(tag,VariantLayout::Named([key]))])));
+        ok(())
+    })
+}

@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep type parsing on the shared cursor. The declaration reader needs
+// its updated position after a nested type and its original diagnostics.
+eq enum VariantRead { Name, Field, Expect(text) }
+eq enum VariantLayout { Unit, Positional(int), Named(list<text>) }
+
+// Named and positional payloads can both be empty. Only named fields
+// have a source identifier and participate in duplicate checks.
+fn variant_fields(text owner, text label, bool named, mut int pos,
+                  fn(int) -> text word, mut fn(VariantRead) -> result<(int,text)> read)
+                  -> result<(int,list<(text,text)>)> {
+    let close = if named { "}" } else { ")" };
+    let mut seen = set<text>();
+    let mut fields = list<(text,text)>();
+    while word(pos)!=close {
+        let (next,ty) = read(VariantRead::Field)?;
+        pos=next;
+        let mut key = "";
+        if named {
+            let (end,name) = read(VariantRead::Name)?;
+            if !set_insert(seen,name) {
+                return err("duplicate field "+name+" in "+owner+"::"+label);
+            }
+            pos=end;
+            key=name;
+        }
+        push(fields,(key,ty));
+        if word(pos)!="," { break; }
+        let comma = read(VariantRead::Expect(","))?;
+        pos=comma.0;
+    }
+    let end = read(VariantRead::Expect(close))?;
+    ok((end.0,fields))
+}
+
+// Save each variant's constructor shape alongside the emitted declaration.
+// The declaration table checks its uses after all modules have been read.
+fn variant_layout(option<bool> shape, list<(text,text)> fields) -> VariantLayout {
+    let some(named) = shape else { return VariantLayout::Unit; };
+    if !named { return VariantLayout::Positional(list_len(fields)); }
+    let mut names = list<text>();
+    for field in fields { push(names,field.0); }
+    VariantLayout::Named(names)
+}
+
+// Consume the body after the opening brace. A repeated label fails
+// before any of its field types can affect inference.
+fn enum_declaration(text name, text declaration, text traits, mut int pos,
+                    fn(int) -> text word, mut fn(VariantRead) -> result<(int,text)> read)
+                    -> result<(text,list<(text,VariantLayout)>)> {
+    let mut variants = list<text>();
+    let mut layouts = list<(text,VariantLayout)>();
+    let mut seen = set<text>();
+    while word(pos)!="}" {
+        let (next,label) = read(VariantRead::Name)?;
+        if !set_insert(seen,label) { return err("duplicate variant "+name+"::"+label); }
+        pos=next;
+        let mut shape = none::<bool>();
+        let mut fields = list<(text,text)>();
+        let open = word(pos);
+        if open=="(" || open=="{" {
+            let start = read(VariantRead::Expect(open))?;
+            let named = open=="{";
+            shape=some(named);
+            let (end,items) = variant_fields(name,label,named,start.0,word,|step| read(step))?;
+            pos=end;
+            fields=items;
+        }
+        push(layouts,(label,variant_layout(shape,fields)));
+        push(variants,render_variant(label,shape,fields));
+        if word(pos)!="," { break; }
+        let comma = read(VariantRead::Expect(","))?;
+        pos=comma.0;
+    }
+    read(VariantRead::Expect("}"))?;
+    ok((render_enum(name,declaration,traits,variants),layouts))
+}

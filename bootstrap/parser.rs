@@ -1640,6 +1640,39 @@ impl Parser {
         self.declarations.type_parameters(&name, parameters.names.len());
         let declaration = parameters.declaration();
         self.expect("{")?;
+        self.enum_body(name, declaration, data)
+    }
+
+    #[cfg(rv_scanner)]
+    fn enum_body(&mut self, name: String, declaration: String, data: DataProperties) -> Result<String> {
+        use syntax::{rv_VariantLayout as Layout, rv_VariantRead as Read};
+        let words = self.words.all.clone();
+        let (body, shapes) = syntax::rv_enum_declaration(
+            name.clone(), declaration, data.traits(), self.words.pos as u64,
+            |i| words.get(i as usize).cloned().unwrap_or_default(),
+            |step| {
+                let value = match step {
+                    Read::v_Name => self.name()?,
+                    Read::v_Field => self.data_field(&data)?,
+                    Read::v_Expect(word) => { self.expect(&word)?; String::new() }
+                };
+                Ok((self.words.pos as u64, value))
+            },
+        )?;
+        let layouts = shapes.into_vec().into_iter().map(|(label, shape)| {
+            let fields = match shape {
+                Layout::v_Unit => Fields::Unit,
+                Layout::v_Positional(n) => Fields::Positional(n as usize),
+                Layout::v_Named(names) => Fields::Named(names.into_vec().into_iter().collect()),
+            };
+            (label, fields)
+        }).collect();
+        self.declarations.enumeration(&name, layouts)?;
+        Ok(body)
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn enum_body(&mut self, name: String, declaration: String, data: DataProperties) -> Result<String> {
         let mut variants = Vec::new();
         let mut layouts = BTreeMap::new();
         while !self.at("}") {
@@ -1676,11 +1709,6 @@ impl Parser {
                 self.expect(close)?;
                 layout = if named { Fields::Named(names) } else { Fields::Positional(fields.len()) };
             }
-            #[cfg(rv_scanner)]
-            let variant = super::scanner::rv_render_variant(
-                label.clone(), shape, super::scanner::RvList::new(fields),
-            );
-            #[cfg(not(rv_scanner))]
             let variant = {
                 let mut variant = format!("v_{label}");
                 if let Some(named) = shape {
@@ -1704,11 +1732,6 @@ impl Parser {
         }
         self.expect("}")?;
         self.declarations.enumeration(&name, layouts)?;
-        #[cfg(rv_scanner)]
-        return Ok(super::scanner::rv_render_enum(
-            name, declaration, data.traits(), super::scanner::RvList::new(variants),
-        ));
-        #[cfg(not(rv_scanner))]
         Ok(format!(
             "#[derive({})] pub enum rv_{name}{declaration} {{ {} }}\n",
             data.traits(), variants.join(", ")
