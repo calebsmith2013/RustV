@@ -492,6 +492,29 @@ def exercise(app, work):
         (status_dir / "destination").write_bytes(b"new content")
         flagged_status(b"DM destination\0R  destination\0source\0")
         git(status_dir, "reset", "-q", "--hard", "HEAD")
+        # The final order for equal report paths comes from the index.
+        # The pair sorts differently when the index folds ASCII case.
+        folded = work / "folded-exchange"
+        git(work, "init", "-q", "-b", "main", str(folded))
+        git(folded, "config", "core.ignorecase", "true")
+        git(folded, "config", "core.symlinks", "true")
+        (folded / "a").write_bytes(b"moved")
+        (folded / "Z").symlink_to("target")
+        git(folded, "add", ".")
+        git(folded, "commit", "-qm", "regular file and link")
+        (folded / "Z").unlink()
+        (folded / "a").rename(folded / "Z")
+        (folded / "a").symlink_to("target")
+        git(folded, "add", "-A")
+        for tail in (b"", b"?? new\0"):
+            if tail:
+                (folded / "new").write_bytes(b"new")
+            view = subprocess.check_output([app, "report", "4096"], cwd=folded, env=env, timeout=30)
+            assert view == b"all\0## main\0T  Z\0R  Z\0a\0" + tail, view
+        (folded / "a").unlink()
+        (folded / "Z").write_bytes(b"edited")
+        view = subprocess.check_output([app, "report", "4096"], cwd=folded, env=env, timeout=30)
+        assert view == b"all\0## main\0T  Z\0RM Z\0a\0 D a\0?? new\0", view
         # Exchange the two entries. The rename and the type change
         # display the same path, but attach to different working files.
         (status_dir / "destination").unlink()

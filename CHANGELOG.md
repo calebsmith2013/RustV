@@ -524,6 +524,7 @@
 
 ### Fixed
 
+- Git status honors the index case setting when a staged rename and a file type change have the same display path. Untracked paths can now be included directly in these RustV reports.
 - Gitbox export cleanup checks local edits even when Git marks a file `assume-unchanged` or `skip-worktree`. It refuses cleanup if it cannot verify those files. Ordinary status output still follows the index flags.
 - The [standalone SDK](docs/toolchain.md) now checks RustV libraries without a `main` function. This also lets the language server verify project-wide renames using the installed SDK. Test Lab checks standalone source eligibility both with and without an entry point.
 - Synchronous type errors now highlight the qualified member, including through an alias. `encoding.Sha1` and `encoding.Sha256` report the synchronous restriction even without an unrelated import.

@@ -5253,7 +5253,7 @@ fn test_git_split_rename() -> result<unit> {
         test.equal(map_get(source.previous,b"b"),some(b"aa"));
         let some(target) = _staged_changes([file,link],[moved],1000,|oid| none())
             else { return err("target replaced"); };
-        let some(full) = _replacement_report("main",21,target,target.flags,[])
+        let some(full) = _replacement_report("main",21,target,target.flags,[],false)
             else { return err("split report"); };
         test.equal(full.truncated,false);
         test.equal(list_len(full.changes),2);
@@ -5268,7 +5268,7 @@ fn test_git_split_rename() -> result<unit> {
         test.equal(short.truncated,budget<21);
         test.equal(list_len(short.changes),if budget<13 { 0 } else if budget<21 { 1 } else { 2 });
         if budget>=13 { test.equal(short.changes[0].code,"DM"); }
-        let some(unsorted) = _replacement_report("main",100,target,target.flags,[b"0",b"x"])
+        let some(unsorted) = _replacement_report("main",100,target,target.flags,[b"0",b"x"],false)
             else { return err("untracked report"); };
         test.equal(unsorted.changes[2].code,"??");
         test.equal(unsorted.changes[3].path,some("x"));
@@ -5950,7 +5950,7 @@ fn test_git_type_exchange() -> result<unit> {
             let some(stage) = _staged_changes([file,link],[replacement,moved],1000,|oid| none())
                 else { return err("missing exchange"); };
             let names = _CheckoutNames([b"a",b"z"],map<bytes,bytes>(),false,false);
-            let rows = _paired_changes(stage.flags,stage.previous);
+            let rows = _paired_changes(stage.flags,stage.previous,false);
             test.equal(list_len(rows),2);
             let r = if forward { 1 } else { 0 };
             test.equal(rows[r].previous,some(source));
@@ -6470,6 +6470,51 @@ fn test_git_masked_cleanup() -> result<unit> {
                 test.equal(result,some(status==0));
             }
             test.expect(files[1].assume==assume && files[1].skip==skip,"preserve index flags");
+        }
+        ok(())
+    })
+}
+
+fn test_git_folded_exchange() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        for forward in [true,false] {
+            let source = if forward { b"a" } else { b"Z" };
+            let target = if forward { b"Z" } else { b"a" };
+            let file = _StatusEntry(source,id,0o100644);
+            let link = _StatusEntry(target,"link",0o120000);
+            let moved = _StatusFile(target,id,0o100644,b"",0,false,false);
+            let replacement = _StatusFile(source,"link",0o120000,b"",0,false,false);
+            let some(stage) = _staged_changes([file,link],[replacement,moved],1000,|oid| none())
+                else { return err("missing case-folded exchange"); };
+            for fold in [true,false] {
+                let first = fold==forward;
+                let rows = _paired_changes(stage.flags,stage.previous,fold);
+                test.equal(rows[0].flags,if first { 16 } else { 8 });
+                test.equal(rows[1].flags,if first { 8 } else { 16 });
+                let names = _CheckoutNames([b"Z",b"a",b"new",b"0"],map<bytes,bytes>(),fold,false);
+                let scan = |limit| _checkout_status("main",limit,stage,[replacement,moved],names,|item| some(0));
+                let some(full) = scan(100) else { return err("folded status"); };
+                test.equal(full.changes[0].code,if first { "T " } else { "R " });
+                test.equal(full.changes[1].code,if first { "R " } else { "T " });
+                test.equal(full.changes[2].path,some("0"));
+                test.equal(full.changes[3].path,some("new"));
+                let mut dirty = stage.flags;
+                put(dirty,source,512);
+                put(dirty,target,16 | 256);
+                let changed = _paired_changes(dirty,stage.previous,fold);
+                test.equal(list_len(changed),if first { 3 } else { 2 });
+                test.equal(changed[0].flags,if first { 512 } else { 8 | 256 });
+                test.equal(changed[1].flags,if first { 16 } else { 16 | 512 });
+                if first { test.equal(changed[2].flags,8 | 256); }
+                let budget = 8+n%26;
+                let some(short) = scan(budget) else { return err("limited status"); };
+                let one = if first { 13 } else { 15 };
+                let count = if budget<one { 0 } else if budget<20 { 1 } else if budget<25 { 2 }
+                    else if budget<32 { 3 } else { 4 };
+                test.equal(list_len(short.changes),count);
+                test.equal(short.truncated,budget<32);
+            }
         }
         ok(())
     })
