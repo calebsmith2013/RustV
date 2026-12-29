@@ -10,7 +10,6 @@ mod binding {
     include!(concat!(env!("RUSTV_CORE_DIR"), "/sqlite_binding.rs"));
 }
 use binding::{rustv as policy, Mode};
-use std::collections::BTreeMap;
 use std::{error::Error, fs, path::PathBuf};
 
 type ReadResult<T> = result<T, Box<dyn Error>>;
@@ -72,7 +71,10 @@ fn query(
 ) -> ReadResult<RvList<Value>> {
     let statement = binding::statement(db, &sql, true)?;
     let names = statement.column_names()?;
-    let names = policy::rv__sql_columns(policy::RvList::new(names))?.into_vec();
+    let names = policy::rv__sql_columns(policy::RvList::new(names))?;
+    let overhead = policy::rv__sql_layout(names.clone(), max_bytes, |key, room| {
+        Value::from(key).compact_len(room)
+    });
     let bindings = parameters
         .elements()
         .map(|v| binding::parameter(v, none()))
@@ -87,18 +89,17 @@ fn query(
         if !room {
             return ok(Step::v_Row(none()));
         }
-        let mut object = BTreeMap::new();
-        for (index, key) in names.iter().enumerate() {
-            let raw = row.get_ref(index)?;
+        let (fields, size) = policy::rv__sql_record(names.clone(), remaining, overhead, |index, room| {
+            let raw = row.get_ref(index as usize)?;
             if let ValueRef::Text(bytes) = raw {
-                policy::rv__sql_bytes(remaining, some(len(bytes) as int))?;
+                policy::rv__sql_bytes(room, some(len(bytes) as int))?;
             }
-            object.insert(key.clone(), cell(raw).map_err(|e| e.to_string())?);
-        }
-        let value = Value::from(object);
-        let size = value.compact_len(remaining);
-        push(rows, value);
-        ok(Step::v_Row(size))
+            let value = cell(raw).map_err(|e| e.to_string())?;
+            let width = value.compact_len(room);
+            ok((value, width))
+        })?;
+        push(rows, Value::from(fields.into_map()));
+        ok(Step::v_Row(some(size)))
     })?;
     ok(RvList::new(rows))
 }

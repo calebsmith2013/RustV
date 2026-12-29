@@ -66,6 +66,16 @@ def exercise(driver, directory):
     total = len(json.dumps(escaped_rows, ensure_ascii=False, separators=(",", ":")).encode())
     assert query(query_rows, params, size=total) == escaped_rows
     query(query_rows, params, size=total - 1, reject=True)
+    # Reuse quoted keys across rows. Empty results pay only for brackets,
+    # even when a single key would be longer than the entire allowance.
+    assert query(query_rows.split(" UNION")[0] + " WHERE 0", params, size=2) == []
+    text_row = {"z": "雪" * 17, "a": "\t" * 31, "🍵": 'a"b' * 23}
+    fields = [f'?{i+1} AS "{key}"' for i, key in enumerate(text_row)]
+    multiple = "SELECT " + ",".join(fields)
+    limit = len(json.dumps([text_row], ensure_ascii=False, separators=(",", ":")).encode())
+    values = list(text_row.values())
+    assert query(multiple, values, size=limit) == [text_row]
+    query(multiple, values, size=limit-1, reject=True)
     values = [-(2**63), 2**63-1, "é🌲", False, True, None, 0.125]
     columns = [f"?{i+1} AS x{i}" for i in range(len(values))]
     row = {f"x{i}": int(v) if isinstance(v, bool) else v for i, v in enumerate(values)}

@@ -231,6 +231,36 @@ fn _sql_columns(list<text> names) -> result<list<text>> {
     ok(names)
 }
 
+// Compute the UTF-8 cost of braces, commas, colons and quoted keys
+// once per statement. An empty result set never pays for a record.
+fn _sql_layout(list<text> names, int limit, fn(text,int) -> option<int> quote) -> option<int> {
+    if limit<2 { return none(); }
+    let mut room = limit-2;
+    for i,name in names {
+        let punctuation = if i==0 { 1 } else { 2 };
+        if room<punctuation { return none(); }
+        room-=punctuation;
+        let width = quote(name,room)?;
+        if width>room { return none(); }
+        room-=width;
+    }
+    some(limit-room)
+}
+
+// Read in column order, debiting each compact JSON scalar before the
+// next cell is borrowed. Do not retain partial records after an error.
+fn _sql_record<T>(list<text> names, int budget, option<int> overhead,
+                  mut fn(int,int) -> result<(T,option<int>)> read) -> result<(map<text,T>,int)> {
+    let mut room = _sql_bytes(budget,overhead)?;
+    let mut fields = map<text,T>();
+    for i,key in names {
+        let (value,width) = read(i,room)?;
+        room=_sql_bytes(room,width)?;
+        put(fields,key,value);
+    }
+    ok((fields,budget-room))
+}
+
 enum _SqlStep { End, Row(option<int>) }
 
 // Probe once beyond a full page to distinguish an exact fit from overflow.
@@ -242,7 +272,8 @@ fn _sql_scan(int max_rows, int max_bytes, mut fn(bool,int) -> result<_SqlStep> f
     let mut more = true;
     while more {
         let room = _sql_row(count,max_rows);
-        let step = fetch(is_ok(room),remaining)?;
+        let available = if count>0 && remaining>0 { remaining-1 } else { remaining };
+        let step = fetch(is_ok(room),available)?;
         match step {
             _SqlStep::End { more = false; }
             _SqlStep::Row(size) {

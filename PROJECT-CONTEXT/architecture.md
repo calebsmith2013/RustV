@@ -846,8 +846,13 @@ transaction phase, the two header fields and byte and row budgets.
 It checks the first statement before requesting a second, rejects duplicate
 column names and drives the snapshot cursor. At the row limit, the host
 reports only whether the cursor reached EOF. It must not decode more cells.
-The first two bytes pay for both brackets. Charge a comma only after
-finding the next row, so an exact fit succeeds.
+The first two bytes pay for both brackets. Reserve a comma when reading
+a later row and charge it only if the cursor returns one. `_sql_layout`
+counts object delimiters and escaped keys once per query. An empty result
+pays no object cost. `_sql_record` assembles each row in column order and
+subtracts each scalar's compact JSON size before the next read. Check
+borrowed text lengths before copying. Exercise `test_sqlite_record_budget`
+and `python3 tests/library/sqlite_snapshot.py build/rustv2`.
 For creation RustV checks the three recovery suffixes, charges the schema
 and passes the balance into the write loop. `_sql_command` records the
 statement's UTF-8 length and retains the original package parameter list.

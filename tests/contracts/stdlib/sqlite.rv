@@ -162,6 +162,59 @@ fn test_sqlite_statements() -> result<unit> {
     })
 }
 
+fn test_sqlite_record_budget() -> result<unit> {
+    trials(|n| {
+        let keys = ["z","a"];
+        let overhead = _sql_layout(keys,MAX_INT,|name,room| some(3));
+        test.equal(overhead,some(11));
+        test.equal(_sql_layout([],2,|name,room| none()),some(2));
+        test.equal(_sql_layout([],1,|name,room| none()),none::<int>());
+        test.equal(_sql_layout(keys,2,|name,room| some(3)),none::<int>());
+        test.equal(_sql_layout(keys,11,|name,room| none()),none::<int>());
+        test.equal(_sql_layout(keys,10,|name,room| some(3)),none::<int>());
+        test.equal(_sql_layout(keys,11,|name,room| {
+            test.equal(room,if name=="z" { 8 } else { 3 });
+            some(3)
+        }),overhead);
+        let width = 1+n%67;
+        let budget = 11+2*width;
+        let mut seen = 0;
+        let (row,size) = _sql_record(keys,budget,overhead,|index,room| {
+            test.equal(index,seen);
+            test.equal(room,(2-seen)*width);
+            seen+=1;
+            ok((index,some(width)))
+        })?;
+        test.equal(size,budget);
+        test.equal(seen,2);
+        test.equal(map_get(row,"z"),some(0));
+        test.equal(map_get(row,"a"),some(1));
+        let mut calls = 0;
+        let short = "SQLite result exceeds byte limit";
+        for cost in [none::<int>(),some(budget+1)] {
+            let missing = _sql_record(keys,budget,cost,|i,room| {
+                calls+=1;
+                ok((i,none::<int>()))
+            });
+            test.equal(missing,err(short));
+        }
+        test.equal(calls,0);
+        for cost in [none::<int>(),some(MAX_INT)] {
+            let too_big = _sql_record(keys,budget,overhead,|i,room| {
+                test.equal(i,0);
+                ok((n,cost))
+            });
+            test.equal(too_big,err(short));
+        }
+        let bad = _sql_record(keys,budget,overhead,|i,room| {
+            if i==1 { return err("column"); }
+            ok((n,some(1)))
+        });
+        test.equal(bad,err("column"));
+        ok(())
+    })
+}
+
 fn test_sqlite_page() -> result<unit> {
     trials(|n| {
         let rows = n%6;
