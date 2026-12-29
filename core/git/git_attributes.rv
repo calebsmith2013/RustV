@@ -3,12 +3,13 @@
 // its own precedence. A reset masks the parent without assigning a value.
 use std bytes as buf;
 
-struct _AttributeRule(bytes pattern, bool relative, map<bytes,bytes> values);
+struct _AttributeRule(bytes pattern, bool relative, bool negative, map<bytes,bytes> values);
 struct _Attributes(map<bytes,list<_AttributeRule>> directories, list<_AttributeRule> defaults,
                    list<_AttributeRule> info, bool fold);
 
-// Keep path patterns as bytes. Quoted or escaped fields and
-// negative patterns need the full attribute reader.
+// Attribute patterns end at unescaped whitespace. Preserve the escape
+// for the byte matcher, including escaped spaces, tabs and leading # or !.
+// An unescaped ! negates a pattern only in the first field.
 fn _attribute_words(bytes line) -> option<list<bytes>> {
     let mut words = list<bytes>();
     let mut at = 0;
@@ -21,12 +22,14 @@ fn _attribute_words(bytes line) -> option<list<bytes>> {
         while at<end {
             let ch = byte_at(line,at);
             if ch==32 || ch==9 { break; }
-            if ch<32 || ch==34 || ch==92 { return none(); }
+            if ch<32 { return none(); }
+            if ch==92 && list_len(words)==0 {
+                at+=1;
+                if at==end || byte_at(line,at)==0 { return none(); }
+            }
             at+=1;
         }
-        let word = line[start..at];
-        if list_len(words)==0 && c==33 { return none(); }
-        push(words,word);
+        push(words,line[start..at]);
     }
     some(words)
 }
@@ -67,7 +70,8 @@ fn _attribute_values(list<bytes> words, map<bytes,map<bytes,bytes>> macros) -> o
                 }
             }
         }
-        if name==b"filter" || name==b"working-tree-encoding" { return none(); }
+        // The SDK registers no external conversion drivers. Ignore
+        // their labels without hiding the built-in rules on the line.
         if name==b"ident" || name==b"text" || name==b"crlf" || name==b"eol" { put(values,name,value); }
     }
     some(values)
@@ -97,11 +101,13 @@ fn _attribute_file(bytes data, mut map<bytes,map<bytes,bytes>> macros, bool defi
             put(macros,name,values);
             continue;
         }
-        if buf.ends_with(pattern,b"/") { continue; }
+        let negative = buf.starts_with(pattern,b"!");
+        if negative { pattern=pattern[1..]; }
+        if pattern==b"" || (!negative && buf.ends_with(pattern,b"/")) { continue; }
         let relative = buf.contains(pattern,47);
         if buf.starts_with(pattern,b"/") { pattern=pattern[1..]; }
         let values = _attribute_values(words,macros)?;
-        if map_len(values)!=0 { push(rules,_AttributeRule(pattern,relative,values)); }
+        if map_len(values)!=0 { push(rules,_AttributeRule(pattern,relative,negative,values)); }
     }
     some((macros,rules))
 }
@@ -164,7 +170,7 @@ fn _attribute_scope(mut map<bytes,bytes> values, list<_AttributeRule> rules, byt
                     bytes name, bool fold) -> map<bytes,bytes> {
     for rule in rules {
         let key = if rule.relative { path } else { name };
-        if !_wildmatch(rule.pattern,key,fold) { continue; }
+        if _wildmatch(rule.pattern,key,fold)==rule.negative { continue; }
         for attr in map_keys(rule.values) {
             put(values,attr,option_unwrap_or(map_get(rule.values,attr),b""));
         }

@@ -536,6 +536,13 @@ def exercise(app, work):
     attrs.write_bytes(b"[attr]base text\n[attr]clean base\n[attr]base binary\nedit base\n")
     flagged_status(b" M .gitattributes\0 M edit\0")
 
+    # An unregistered external driver cannot hide the built-in rules.
+    # Test the same stat-free file before and after a negative pattern.
+    attrs.write_bytes(b"* -text\n!other text filter=lfs working-tree-encoding=UTF-16\n")
+    flagged_status(b" M .gitattributes\0")
+    attrs.write_bytes(b"* -text\n!edit text filter=lfs working-tree-encoding=UTF-16\n")
+    flagged_status(b" M .gitattributes\0 M edit\0")
+
     # Collapse the first expanded ID before line cleaning. Split the
     # marker at the read boundary and override the attribute in info.
     attrs.write_bytes(b"edit ident text\n")

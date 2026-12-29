@@ -4863,7 +4863,9 @@ fn test_git_attribute_words() -> result<unit> {
         let line = bytes.concat(pattern,b"\t-text  eol=lf ");
         test.equal(_attribute_words(line),some([pattern,b"-text",b"eol=lf"]));
         test.equal(_attribute_words(b" # skipped"),some(list<bytes>()));
-        for bad in [b"\"a\" -text",b"escaped\\ name text",b"!name text",b"p \0"] {
+        test.equal(_attribute_words(b"escaped\\ name text"),some([b"escaped\\ name",b"text"]));
+        test.equal(_attribute_words(b"!name text"),some([b"!name",b"text"]));
+        for bad in [b"p \0",b"p \r"] {
             test.equal(_attribute_words(bad),none::<list<bytes>>());
         }
         let some(values) = _attribute_values([pattern,b"binary",b"!crlf",b"eol=lf",b"diff"],_attribute_macros()) else {
@@ -4873,9 +4875,14 @@ fn test_git_attribute_words() -> result<unit> {
         test.equal(map_get(values,b"text"),some(b"-"));
         test.equal(map_get(values,b"eol"),some(b"lf"));
         test.equal(map_get(values,b"crlf"),some(b""));
-        for attr in [b"filter=lfs",b"working-tree-encoding=UTF-16",b"text=+"] {
-            test.expect(is_none(_attribute_values([pattern,attr],_attribute_macros())),"unsupported conversion");
+        for attr in [b"filter=lfs",b"working-tree-encoding=UTF-16"] {
+            let some(selected) = _attribute_values([pattern,attr,b"ident"],_attribute_macros()) else {
+                return err("unregistered filter");
+            };
+            test.equal(map_len(selected),1);
+            test.equal(map_get(selected,b"ident"),some(b"+"));
         }
+        test.expect(is_none(_attribute_values([pattern,b"text=+"],_attribute_macros())),"reserved value");
         ok(())
     })
 }
@@ -4901,7 +4908,7 @@ fn test_git_attribute_scope() -> result<unit> {
         test.equal(_attribute_mode(table,b"data/child/x.bin",true).0,none::<bool>());
         test.equal(_attribute_mode(table,b"data/child/x.txt",true).0,some(false));
         test.expect(is_none(_attribute_table([],[(b"A/",b""),(b"a/",b"")],[],b"",true,|k| none())),"alias");
-        for invalid in [b"* binary\0",b"* filter=other\n",b"[attr] text\n"] {
+        for invalid in [b"* binary\0",b"* text=-\n",b"[attr] text\n"] {
             test.expect(is_none(_attribute_file(invalid,_attribute_macros(),true)),"attribute fallback");
         }
         ok(())
@@ -4979,7 +4986,7 @@ fn test_git_global_attributes() -> result<unit> {
         };
         test.equal(_attribute_mode(local,path,true).0,none::<bool>());
         test.equal(_attribute_mode(local,b"src/info",false).0,some(false));
-        test.expect(is_none(_attribute_table([],[],[b"* filter=convert"],b"",false,|o| none())),"filter");
+        test.expect(!is_none(_attribute_table([],[],[b"* filter=convert"],b"",false,|o| none())),"filter");
         ok(())
     })
 }
@@ -5877,6 +5884,34 @@ fn test_git_status_options() -> result<unit> {
         test.equal(_status_options(_StatusScan::Files),(1,25));
         test.equal(_status_options(_StatusScan::Update),(1,17));
         test.equal(_status_options(_StatusScan::Export),(1,19));
+        ok(())
+    })
+}
+
+fn test_git_filter_attributes() -> result<unit> {
+    trials(|n| {
+        let prefix = encoding.bytes(int_text(n));
+        let rules = b"* -text filter=lfs working-tree-encoding=UTF-16\n!raw text\nraw filter=lfs\nkeep\\ space -text\n\\!literal ident\n\\#tag -text\n!logs/*.txt ident\n";
+        let some(attrs) = _attribute_table([],[],[rules],b"",false,|id| none()) else {
+            return err("attribute selection");
+        };
+        test.equal(_attribute_mode(attrs,b"raw",false),(none::<bool>(),true));
+        test.equal(_attribute_mode(attrs,prefix,false),(some(false),true));
+        test.equal(_attribute_mode(attrs,b"dir/keep space",false),(none::<bool>(),true));
+        test.equal(_attribute_mode(attrs,b"logs/raw.txt",false),(some(false),false));
+        test.equal(_attribute_mode(attrs,b"!literal",false),(some(false),true));
+        test.equal(_attribute_mode(attrs,b"#tag",false),(none::<bool>(),true));
+        let some(scoped) = _attribute_table([],[(b"dir/",b"!here text\n")],[],b"",false,|id| none()) else {
+            return err("attribute directory");
+        };
+        test.equal(_attribute_mode(scoped,b"dir/here",false).0,none::<bool>());
+        test.equal(_attribute_mode(scoped,b"dir/not-here",false).0,some(false));
+        test.equal(_attribute_mode(scoped,b"outside",false).0,none::<bool>());
+        let escaped = b"sub/a\\ b\\\tc";
+        test.equal(_attribute_words(bytes.concat(escaped,b" text")),some([escaped,b"text"]));
+        test.equal(_attribute_words(b"a\\\\ b"),some([b"a\\\\",b"b"]));
+        test.equal(_attribute_words(b"trailing\\"),none::<list<bytes>>());
+        test.equal(_attribute_words(b"bad\\\0"),none::<list<bytes>>());
         ok(())
     })
 }
