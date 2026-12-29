@@ -22,7 +22,7 @@ use policy::{rv__Event as Event, rv__Request as Request, rv__Step as Step};
 
 // Borrow the exact DER fields for the pinned TLS anchors. The RustV
 // loader validates the complete table before constructing a store.
-#[cfg(not(rustv_http_component))]
+#[cfg(any(not(rustv_http_component),target_arch = "wasm32"))]
 pub(crate) fn web_roots() -> result<rustls::RootCertStore, text> {
     use rustls::pki_types::{Der, TrustAnchor};
     static TABLE: std::sync::OnceLock<Arc<[u8]>> = std::sync::OnceLock::new();

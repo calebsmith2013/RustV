@@ -24,8 +24,9 @@ unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rustv_command_sdk)', 'cfg(
 [features]
 default = ["full", "serde-records"]
 graphics = []
-# Build the transport graph for the separately distributed HTTP client.
-portable-http = ["dep:rustls-platform-verifier"]
+# Kept for hosts using the previous Cargo feature. Both HTTP builds
+# now use the same Rustls provider and platform adapters.
+portable-http = []
 # Only Rust hosts need a Serde implementation of each generated record.
 serde-records = ["dep:serde", "dep:serde_json", "rustv_std/serde-records"]
 host-runtime = ["dep:tokio", "tokio/sync", "rustv_std/shared-runtime"]
@@ -36,7 +37,7 @@ portable-data = [
 full = [
     # Expose RawValue to existing native Rust hosts. Storage no longer uses it.
     "serde_json?/raw_value",
-    "graphics", "portable-http",
+    "graphics",
     "dep:libgit2-sys", "dep:rustv_zstd",
 ]
 
@@ -54,7 +55,3 @@ serde = { version = "1", optional = true, features = ["derive"] }
 # Only native Rust hosts exchange serde_json::Value. The SDK codec is RustV.
 serde_json = { version = "1", features = ["float_roundtrip"], optional = true }
 libgit2-sys = { version = "=0.18.8", default-features = false, features = ["vendored", "https", "ssh"], optional = true }
-
-# Unix file stores use RustV path selection and Rustls verification.
-[target.'cfg(not(any(windows, target_vendor = "apple", all(unix, not(any(target_os = "android", target_arch = "wasm32"))))))'.dependencies]
-rustls-platform-verifier = { version = "=0.7.1", optional = true }

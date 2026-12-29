@@ -70,11 +70,13 @@ fn connector() -> result<Arc<rustls::ClientConfig>, text> {
             #[cfg(any(windows,target_vendor = "apple",target_os = "android"))]
             let trusted = builder.dangerous()
                 .with_custom_certificate_verifier(Arc::new(platform::Verifier(provider)));
-            #[cfg(not(any(windows,target_vendor = "apple",target_os = "android",all(unix,not(any(target_os = "android",target_arch = "wasm32"))))))]
+            #[cfg(all(target_arch = "wasm32",not(any(windows,target_vendor = "apple",target_os = "android"))))]
+            let trusted = builder.with_root_certificates(crate::tls_client::web_roots()?);
+            #[cfg(not(any(unix,windows,target_vendor = "apple",target_os = "android",target_arch = "wasm32")))]
             let trusted = {
-                let verifier = rustls_platform_verifier::Verifier::new(provider)
-                    .map_err(|e| e.to_string())?;
-                builder.dangerous().with_custom_certificate_verifier(Arc::new(verifier))
+                let roots: result<rustls::RootCertStore, text> =
+                    err("HTTPS system trust is unavailable on this platform".into());
+                builder.with_root_certificates(roots?)
             };
             let mut config = trusted.with_no_client_auth();
             config.alpn_protocols = list![b"http/1.1".to_vec()];

@@ -154,7 +154,8 @@ def verify(kit, primary, dist, work):
         assert not folder.exists() and not list(components.glob(".rustv-*"))
         call("sdk", "add", "http", "--from", dist)
     for path in (kit / "stdlib-deps", folder / "deps"):
-        for crate in ("rustls_platform_verifier", "rustls_native_certs", "openssl_probe"):
+        for crate in ("rustls_platform_verifier", "rustls_platform_verifier_android", "rustls_native_certs",
+                      "openssl_probe", "security_framework", "schannel", "webpki_root_certs"):
             assert not list(path.glob(f"lib{crate}-*.rlib")), (path, crate)
     assert not list((folder / "deps").glob("libtokio-*.rlib")), "HTTP must use the kit's Tokio runtime"
     assert "http  installed" in call("sdk", "list")

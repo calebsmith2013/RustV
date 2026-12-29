@@ -541,15 +541,13 @@ def portable_packages():
     yield from sorted(sdk_packages.PORTABLE)
 
 
-def library_options(packages, *, target, data_libs=False, headless=False, http=False):
+def library_options(packages, *, target, data_libs=False, headless=False):
     """Select the same base Cargo features for the kit and any runtime extensions."""
     selected = [arg for name in sorted(packages) for arg in ("-p", name)]
     if not headless:
         selected.extend(["--features", "rustv_modules/graphics"])
     if data_libs:
         selected.extend(["--features", "rustv_modules/portable-data"])
-    if http:
-        selected.extend(["--features", "rustv_modules/portable-http"])
     return selected
 
 

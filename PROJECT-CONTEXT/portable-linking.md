@@ -252,8 +252,9 @@ These use the kit's public URL, JSON and HTTP stream modules. The full
 and optional clients share Rustls. Linux reuses the kit's Rustls library
 with the file store selected by `core/net/trust_paths.rv`. Apple builds
 link Security.framework and Windows builds link Crypt32. No native
-component uses a separate Rust certificate verifier. Select `portable-http`
-only when building the component. Use `data-libs` in `sdk.version` to
+component uses a separate Rust certificate verifier. The legacy Cargo
+feature `portable-http` remains empty so older component builders work.
+Use `data-libs` in `sdk.version` to
 select the host integration. A base client must reject any additional
 Tokio artifact. Reject a different Tokio artifact in data kits. Run
 `python3 tests/sdk/vendor_sources.py` to compare the runtime graphs

@@ -95,18 +95,13 @@ class PackageList(unittest.TestCase):
 
     def test_full_and_optional_clients_share_the_host_transport(self):
         manifest = tomllib.loads((ROOT / "stdlib/modules/Cargo.toml").read_text())
-        self.assertIn("portable-http", manifest["features"]["full"])
-        features = manifest["features"]["portable-http"]
-        self.assertEqual(features, ["dep:rustls-platform-verifier"])
-        self.assertNotIn("rustls-platform-verifier", manifest["dependencies"])
-        transport, = [group["dependencies"]["rustls-platform-verifier"]
-                      for group in manifest["target"].values()
-                      if "rustls-platform-verifier" in group.get("dependencies", {})]
-        self.assertTrue(transport["optional"])
+        self.assertEqual(manifest["features"]["portable-http"], [])
+        self.assertNotIn("portable-http", manifest["features"]["full"])
         locked = tomllib.loads((ROOT / "stdlib/Cargo.lock").read_text())["package"]
-        self.assertFalse({"reqwest", "hyper"} & {p["name"] for p in locked})
-        self.assertEqual([p["version"] for p in locked if p["name"] == "rustls-platform-verifier"],
-                         [transport["version"].removeprefix("=")])
+        self.assertFalse({"reqwest", "hyper", "rustls-platform-verifier", "rustls-platform-verifier-android"}
+                         & {p["name"] for p in locked})
+        self.assertEqual([p["version"] for p in locked if p["name"] == "rustls"],
+                         [manifest["dependencies"]["rustls"]["version"].removeprefix("=")])
 
     def test_windows_http_reuses_the_kit_runtime_and_rustls(self):
         for arch in ("x86_64", "aarch64"):
@@ -163,7 +158,7 @@ class PackageList(unittest.TestCase):
                 added = build_http_component.libraries(root, host, root)
                 self.assertEqual(set(added), {"rustls"})
                 self.assertNotIn("rustv_modules/portable-data", build.call_args.args)
-                self.assertIn("rustv_modules/portable-http", build.call_args.args)
+                self.assertNotIn("rustv_modules/portable-http", build.call_args.args)
                 self.assertFalse(list((root / "deps").glob("libtokio-*.rlib")))
                 (root / "second").mkdir()
                 build.return_value = events
@@ -208,7 +203,8 @@ class PackageList(unittest.TestCase):
                  patch.object(build_http_component, "cargo_events", return_value=[event]) as build:
                 with self.assertRaisesRegex(ValueError, "libtokio-other.*libtokio-base"):
                     build_http_component.libraries(root, host, root)
-            for feature in ("graphics", "portable-data", "portable-http"):
+            self.assertNotIn("rustv_modules/portable-http", build.call_args.args)
+            for feature in ("graphics", "portable-data"):
                 self.assertIn(f"rustv_modules/{feature}", build.call_args.args)
             self.assertNotIn("rustv_modules/portable-zip", build.call_args.args)
 

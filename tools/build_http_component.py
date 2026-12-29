@@ -28,7 +28,7 @@ def libraries(kit, host, stage):
     # An ordinary kit must not acquire an executor through the optional
     # client. Data kits must reuse their exact thread-local host runtime.
     data = "data-libs" in (kit / "sdk.version").read_text(encoding="utf-8").splitlines()
-    selected = library_options(sdk_packages.RELEASE, target=host, data_libs=data, http=True)
+    selected = library_options(sdk_packages.RELEASE, target=host, data_libs=data)
     runtime = dependency(kit, "tokio").name if data else None
     extra = {}
     required = {"rustls"}

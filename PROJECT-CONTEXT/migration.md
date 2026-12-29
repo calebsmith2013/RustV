@@ -380,6 +380,13 @@ When moving an exported runtime call, update the shared media inventory in
   subject, subject public key info and optional constraints in that order.
   The original CDLA notice ships in SDKs and application bundles. A custom
   CA still replaces the whole table.
+- The SDK no longer resolves `rustls-platform-verifier`. Full and portable
+  HTTP builds request the same libraries. For wasm32, the connector
+  selects the same Mozilla anchors as `tls_client.web_roots`. This is a
+  trust selection only and adds no browser HTTP capability. Other unknown
+  platforms fail closed. Check all workspace pins with
+  `python3 tests/sdk/vendor_sources.py` before removing archives. Some JNI
+  and Windows dependencies remain in independent workspace locks.
 - For HTTPS on Unix file stores, `core/net/trust_paths.rv` selects the bundle
   and directories, tracks file identities and deduplicates the DER records.
   `stdlib/modules/net/tls_client.rv` supplies native paths and Rustls PEM

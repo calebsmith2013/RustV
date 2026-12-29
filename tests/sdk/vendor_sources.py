@@ -100,11 +100,12 @@ with tempfile.TemporaryDirectory() as td:
     assert resolved.isdisjoint({"tokio-tungstenite", "tungstenite", "data-encoding", "rand_chacha", "ppv-lite86"})
     assert "tokio-rustls" not in resolved
     assert resolved.isdisjoint({"mio", "socket2", "git2", "url", "idna", "icu_normalizer"}), resolved
-    assert {"rustls", "rustls-platform-verifier"} <= resolved
-    assert "webpki-roots" not in resolved
+    verifier = {"rustls-platform-verifier", "rustls-platform-verifier-android",
+                "rustls-native-certs", "openssl-probe", "security-framework", "schannel",
+                "webpki-root-certs", "webpki-roots"}
+    assert "rustls" in resolved and resolved.isdisjoint(verifier)
     assert resolved.isdisjoint({"rustix", "errno", "linux-raw-sys"})
-    # webpki-root-certs remains a transitive input to the platform verifier.
-    # Check the exact separate data used for the bundled TCP and WSS roots.
+    # Check the exact root data shared by the bundled TLS clients.
     assert hashlib.sha256((ROOT / "core/net/web_roots.bin").read_bytes()).hexdigest() == (
         "ed59e79290114e040b74a29fa92a1888405739f26ec57ee6a3d701f75e8ddf1a")
     assert hashlib.sha256((ROOT / "core/net/LICENSE.roots.txt").read_bytes()).hexdigest() == (
@@ -185,7 +186,10 @@ with tempfile.TemporaryDirectory() as td:
     # Compare the host macros as well as target dependencies. Different
     # feature flags on syn can produce two incompatible Tokio runtimes.
     def runtime_graph(target, data_libs, *, http=False, tests=False):
-        base = build_portable_sdk.library_options(sdk_packages.RELEASE, target=target, data_libs=data_libs, http=http)
+        base = build_portable_sdk.library_options(sdk_packages.RELEASE, target=target, data_libs=data_libs)
+        if http:
+            # Older HTTP component builders select this compatibility feature.
+            base.extend(["--features", "rustv_modules/portable-http"])
         rows = subprocess.check_output([
             "cargo", "tree", "--locked", "--offline", "--config", build / "vendor.toml",
             "--manifest-path", ROOT / "stdlib/Cargo.toml", "--target", target,
@@ -196,7 +200,7 @@ with tempfile.TemporaryDirectory() as td:
         libraries = {row.lstrip("0123456789").split(" ", 1)[0] for row in rows.splitlines()}
         assert {"rustv_sqlite", "libsqlite3-sys"} <= libraries, (target, libraries)
         assert "rusqlite" not in libraries, (target, data_libs, http, tests)
-        assert libraries.isdisjoint({"rustls-platform-verifier", "rustls-native-certs", "openssl-probe"}), target
+        assert libraries.isdisjoint(verifier), target
         start = None
         graph = []
         for row in rows.splitlines():
@@ -236,10 +240,7 @@ with tempfile.TemporaryDirectory() as td:
                    "x86_64-unknown-freebsd"):
         graph = metadata(ROOT / "stdlib", "--filter-platform", target)
         packages = {p["name"] for p in graph["packages"]}
-        if not target.endswith("-android"):
-            assert packages.isdisjoint({"rustls-platform-verifier", "rustls-native-certs", "openssl-probe"}), target
-        else:
-            assert "rustls-platform-verifier" in packages, target
+        assert packages.isdisjoint(verifier), target
         sources = {Path(p["manifest_path"]).parent for p in graph["packages"] if p["source"]}
         missing = sorted(name for name, path in bindings.items() if path not in sources)
         assert not missing, (target, "missing SDK bindings", missing)
