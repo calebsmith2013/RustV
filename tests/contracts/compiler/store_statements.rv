@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_store_statements() -> result<unit> {
+    trials(|n| {
+        let name = "value"+int_text(n);
+        let words = [";",name,"=","tools",".","put","(",name,")",";"];
+        let prior = some(n);
+        test.equal(store_head(words,1,2,false,false,|| false,prior),ok(StoreHead("=",3,some(7))));
+        test.equal(store_head(words,1,2,false,false,|| true,prior),ok(StoreHead("=",3,prior)));
+        test.equal(store_head(words,1,2,true,false,|| false,prior),ok(StoreHead("=",3,prior)));
+        test.equal(store_head(words,1,2,false,true,|| false,prior),ok(StoreHead("=",3,prior)));
+        for site in [list_len(words),18446744073709551615] {
+            test.equal(store_head(words,1,site,false,false,|| true,prior),err("unexpected end of file"));
+        }
+        for (parts,spelling) in [(["<","<="],"<<="),(["<","<","="],"<<="),([">",">","="],">>="),
+                                 (["&","="],"&="),(["|","="],"|="),(["^","="],"^="),(["+="],"+=")] {
+            let tokens = [name,".","field",..parts,"0"];
+            let head = store_head(tokens,0,3,false,false,|| false,prior)?;
+            test.equal(head,StoreHead(spelling,3+list_len(parts),prior));
+        }
+        let mut seen = list<OperandAction>();
+        for scalar in [false,true] {
+            let (op,snapshot) = store_check("=",2,(1,5),(3,n),scalar,|action| {
+                push(seen,action);
+                0
+            })?;
+            test.equal(op,Opcode::Store);
+            test.equal(snapshot,!scalar);
+        }
+        test.equal(seen,[OperandAction::Expect(3,5,n),OperandAction::Expect(3,5,n)]);
+        let mut actions = list<OperandAction>();
+        let (op,_) = store_check(">>=",3,(0,9),(6,n),false,|step| { push(actions,step); 10 })?;
+        test.equal(op,Opcode::ShiftRight);
+        test.equal(actions,[OperandAction::Count,OperandAction::Expect(6,10,n),
+                            OperandAction::Require(3,9,OperandBound::Integer)]);
+        let rejected = store_check("??",2,(1,n),(3,4),true,|_| { 0 });
+        test.equal(rejected,err("unsupported operator `??`"));
+        ok(())
+    })
+}

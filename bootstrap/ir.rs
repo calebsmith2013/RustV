@@ -65,6 +65,7 @@ pub(super) struct Instruction {
 pub(super) struct Checked {
     pub instruction: Instruction,
     pub result: Id,
+    #[cfg(not(rv_scanner))]
     pub snapshot: bool,
 }
 
@@ -80,6 +81,7 @@ pub(super) fn operator_chars(word: &str) -> (u64, u64, u64) {
     }
 }
 
+#[cfg(not(rv_scanner))]
 impl Instruction {
     pub fn binary(
         left: (usize, Id),
@@ -104,12 +106,6 @@ impl Instruction {
         })
     }
 
-    #[cfg(rv_scanner)]
-    pub fn decode(token: &str) -> Option<(Op, bool)> {
-        super::scanner::rv_decode_operator(operator_chars(token))
-    }
-
-    #[cfg(not(rv_scanner))]
     pub fn decode(token: &str) -> Option<(Op, bool)> {
         use Op::*;
         let (op, update) = match token {
@@ -143,7 +139,6 @@ impl Instruction {
         Some((op, update))
     }
 
-    #[cfg(not(rv_scanner))]
     pub fn plan(self, tag: bool, scalar: bool) -> (Rule, bool) {
         use Op::*;
         use Rule::*;

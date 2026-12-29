@@ -1133,7 +1133,7 @@ impl Graph {
     }
 
     #[cfg(rv_scanner)]
-    fn operand_action(&mut self, action: super::scanner::rv_OperandAction) -> Id {
+    pub(super) fn operand_action(&mut self, action: super::scanner::rv_OperandAction) -> Id {
         use super::scanner::{rv_OperandAction::*, rv_OperandBound as Bound};
         match action {
             v_Fresh => self.fresh(),
@@ -1263,12 +1263,12 @@ impl Graph {
         let left = instruction.left;
         let right = instruction.right;
         let scalar = instruction.update && self.is_copy_scalar(right.ty);
-        let (result, snapshot) = super::scanner::rv_constrain_operation(
+        let (result, _) = super::scanner::rv_constrain_operation(
             instruction.op, instruction.update, scalar, instruction.site as u64,
             (left.token as u64, left.ty), (right.token as u64, right.ty),
             |action| self.operand_action(action),
         );
-        Checked { instruction, result, snapshot }
+        Checked { instruction, result }
     }
 
     #[cfg(not(rv_scanner))]

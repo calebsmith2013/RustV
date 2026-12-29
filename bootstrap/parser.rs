@@ -1,10 +1,12 @@
 use super::{
     abi::Interface,
     flow::Action as FlowOp,
-    ir::{Argument, Call, ExitKind, Instruction, Invocation, Op, Value},
+    ir::{Argument, Call, ExitKind, Invocation, Op, Value},
     declarations::{Declarations, Fields},
     Result,
 };
+#[cfg(not(rv_scanner))]
+use super::ir::Instruction;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 #[path = "cleanup.rs"]
@@ -3852,10 +3854,15 @@ impl Parser {
                 Some((writable, slot.ty.unwrap_or(0)))
             },
             |to, from| {
-                let instruction = Instruction::binary((first, to), "=", first + 1, (first + 2, from)).ok()?;
                 scope.access(&words[first], first, true);
                 scope.record(&words[first + 2], first + 2);
-                Some(self.declarations.typing.graph.check_operation(instruction).snapshot)
+                let graph = &mut self.declarations.typing.graph;
+                let pos = first as u64;
+                let (_, snapshot) = syntax::rv_store_check(
+                    "=".into(), pos + 1, (pos, to), (pos + 2, from),
+                    graph.is_copy_scalar(from), |action| graph.operand_action(action),
+                ).ok()?;
+                Some(snapshot)
             },
         );
         let Some(store) = store else { return false };
@@ -4060,21 +4067,24 @@ impl Parser {
                 let first = self.words.pos;
                 let Place { indices, place, element, ty } = self.place_path(scope, true)?;
                 let position = self.words.pos;
-                let op = if let Some((op, width)) = bit_assignment(self.words.as_slice()) {
-                    self.words.pos += width;
-                    op.to_owned()
-                } else { self.take()? };
-                let start = self.words.pos;
                 #[cfg(rv_scanner)]
-                {
-                    scope.transfer = syntax::rv_assignment_transfer(
+                let (op, start) = {
+                    let header = syntax::rv_store_head(
                         syntax::shared_tokens(self.words.all.clone()), first as u64, position as u64,
-                        op.clone(), scope.in_callback, scope.try_target.is_some(),
+                        scope.in_callback, scope.try_target.is_some(),
                         || self.declarations.typing.graph.is_copy_scalar(ty), scope.transfer.map(|i| i as u64),
-                    ).map(|i| i as usize);
-                }
+                    )?;
+                    scope.transfer = header.p_transfer.map(|i| i as usize);
+                    self.words.pos = header.p_value as usize;
+                    (header.p_spelling, self.words.pos)
+                };
                 #[cfg(not(rv_scanner))]
-                {
+                let (op, start) = {
+                    let op = if let Some((op, width)) = bit_assignment(self.words.as_slice()) {
+                        self.words.pos += width;
+                        op.to_owned()
+                    } else { self.take()? };
+                    let start = self.words.pos;
                     // A local try block can observe the old binding after a
                     // failed call. A callback can borrow it across invocations.
                     if op == "=" && position == first + 1 && !scope.in_callback && scope.try_target.is_none()
@@ -4082,13 +4092,23 @@ impl Parser {
                     {
                         scope.transfer = syntax::rebind_argument(self.words.all.clone(), first);
                     }
-                }
+                    (op, start)
+                };
                 let value = self.expression(scope, 0)?;
                 let right = self.expression_type(scope, start);
-                let instruction = Instruction::binary((first, ty), &op, position, (start, right))?;
-                let checked = self.declarations.typing.graph.check_operation(instruction);
+                let graph = &mut self.declarations.typing.graph;
+                #[cfg(rv_scanner)]
+                let (opcode, _) = syntax::rv_store_check(
+                    op.clone(), position as u64, (first as u64, ty), (start as u64, right),
+                    graph.is_copy_scalar(right), |action| graph.operand_action(action),
+                )?;
+                #[cfg(not(rv_scanner))]
+                let opcode = {
+                    let instruction = Instruction::binary((first, ty), &op, position, (start, right))?;
+                    graph.check_operation(instruction).instruction.op
+                };
                 code.push_str(&syntax::rv_assignment_code(
-                    checked.instruction.op, op, indices, place, element, value,
+                    opcode, op, indices, place, element, value,
                     scope.counter_guard.take().map(String::from), |rhs| self.located(position, rhs),
                 )?);
             }

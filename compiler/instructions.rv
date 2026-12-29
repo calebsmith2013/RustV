@@ -250,3 +250,14 @@ fn constrain_argument(int supplied, int parameter, int pos,
     if declared { return (count,unary,edge); }
     (count,unary,none())
 }
+
+// Keep the operation diagnostic after expression parsing. The short local
+// store needs the same snapshot decision as a fully parsed assignment.
+fn store_check(text spelling, int site, (int,int) left, (int,int) right, bool scalar,
+               mut fn(OperandAction) -> int apply) -> result<(Opcode,bool)> {
+    let some((op,update)) = decode_operator(operator_chars(spelling)) else {
+        return err("unsupported operator `"+spelling+"`");
+    };
+    let (_,snapshot) = constrain_operation(op,update,scalar,site,left,right,|action| { apply(action) });
+    ok((op,snapshot))
+}

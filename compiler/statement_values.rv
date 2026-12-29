@@ -77,3 +77,21 @@ fn exit_statement(ExitKind kind, bool value, list<text> words, int first, int en
     let keyword = if kind==ExitKind::Break { "break" } else { "continue" };
     code+loop_jump(label,keyword,none())
 }
+
+eq struct StoreHead(text spelling, int value, option<int> transfer);
+
+// A shift update can span two or three tokens. Join only the tokens
+// accepted by the scanner after a writable place. Derive transfer before
+// reading the right side so a rebind can consume its previous value.
+fn store_head(list<text> words, int first, int site, bool callback, bool attempt,
+              fn() -> bool scalar, option<int> previous) -> result<StoreHead> {
+    if site>=list_len(words) { return err("unexpected end of file"); }
+    let token = words[site];
+    let split = bit_update(operator_chars(token),operator_chars(type_token(words,site+1)),
+                           operator_chars(type_token(words,site+2)));
+    let (op,start) = if let some((_,width)) = split {
+        (text_join(words[site..site+width],""),site+width)
+    } else { (token,site+1) };
+    let transfer = assignment_transfer(words,first,site,op,callback,attempt,|| scalar(),previous);
+    ok(StoreHead(op,start,transfer))
+}
