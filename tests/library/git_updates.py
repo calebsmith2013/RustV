@@ -702,6 +702,18 @@ def exercise(app, work):
         flagged_status(b" M edit\0")
     info.unlink()
 
+    # Verify full and short pages on both passes. A final bare CR
+    # survives the newline conversion after the expanded identity.
+    body = b"a" * 65535 + b"\r\n" + b"b" * 65534 + b"$Id: abc $\r\nlast\r"
+    (status_dir / "edit").write_bytes(body)
+    git(status_dir, "add", "edit")
+    git(status_dir, "commit", "-qm", "streamed filters")
+    (status_dir / "edit").unlink()
+    (status_dir / "edit").write_bytes(body.replace(b"abc", b"def"))
+    flagged_status(b"")
+    (status_dir / "edit").write_bytes(body[:-1] + b"!")
+    flagged_status(b" M edit\0")
+
     # Use checkout spelling for reads but the staged spelling in output.
     git(status_dir, "reset", "-q", "--hard", "HEAD")
     git(status_dir, "config", "core.ignorecase", "true")

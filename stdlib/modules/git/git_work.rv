@@ -253,27 +253,6 @@ impl Repository {
     }
 }
 
-// Read a contiguous portion of the filtered source. Only the transition
-// over an expanded identity needs a seek.
-fn checkout_read(&mut std::fs::File file, &mut int pos, (int,int,int) edit, &mut [u8] buffer) -> option<usize> {
-    use std::io::{Read, Seek, SeekFrom};
-    use rustv::rv__CheckoutRead as Span;
-    match rustv::rv__checkout_span(*pos, len(buffer) as int, edit) {
-        Span::v_Read(count) => {
-            let got = file.read(&mut buffer[..count as usize]).ok()?;
-            *pos += got as int;
-            some(got)
-        }
-        Span::v_Insert(next, bytes) => {
-            file.seek(SeekFrom::Start(next)).ok()?;
-            *pos = next;
-            let count = bytes.len();
-            buffer.get_mut(..count)?.copy_from_slice(&bytes);
-            some(count)
-        }
-    }
-}
-
 // Hash a link's spelling or stream the raw file under the size recorded
 // by the reader. A concurrent size change invalidates this observation.
 fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header,
@@ -289,56 +268,30 @@ fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header,
     let mut file = std::fs::File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() != size { return none(); }
-    let skip = if ident {
-        let span = rustv::rv__ident_span(size, |want| {
-            let mut data = vec![0u8; want as usize];
-            file.read_exact(&mut data).ok()?;
-            some(Arc::from(data))
-        })?;
-        file.rewind().ok()?;
-        span
-    } else { (0, 0, size) };
-    let body = skip.2;
-    let clean = if let some((oid, automatic)) = normalize {
-        let mut pos = 0;
-        let length = rustv::rv__clean_size(body, automatic, |want| {
-            let mut data = vec![0u8; want as usize];
-            let got = checkout_read(&mut file, &mut pos, skip, &mut data)?;
-            data.truncate(got);
-            some(Arc::from(data))
-        }, || {
-            let key = rustv::rv__object_id(oid.clone(), super::invalid_oid).ok()?;
+    use rustv::rv__CheckoutIo as Request;
+    let mut page: Arc<[u8]> = vec![0u8; size.clamp(1, 65536) as usize].into();
+    let state = rustv::rv__checkout_stream(size, header, ident, normalize,
+        |op| match op {
+            Request::v_Seek(next) => {
+                file.seek(std::io::SeekFrom::Start(next)).ok()?;
+                some(Arc::from([]))
+            }
+            Request::v_Read(want) => {
+                // Reuse the same page for complete blocks. Never expose
+                // the unread tail of a short read to the filters.
+                let buffer = Arc::make_mut(&mut page).get_mut(..want as usize)?;
+                let count = file.read(buffer).ok()?;
+                some(if count == len(page) { page.clone() } else { Arc::from(&page[..count]) })
+            }
+        },
+        |oid| {
+            let key = rustv::rv__object_id(oid, super::invalid_oid).ok()?;
             let staged = odb.read_blob(Oid::from_bytes(&key).ok()?).ok()?;
             some(staged.data().contains(&13))
-        })?;
-        file.rewind().ok()?;
-        length
-    } else { body };
-    let header = if clean == size { header } else { rustv::rv__blob_header(clean) };
-    let mut remaining = clean;
-    let mut carry = false;
-    let mut state = digest::rv__sha1_feed(digest::rv__sha1_start(), len(header) as int,
-        |i| header[i as usize] as int);
-    let mut buffer = vec![0u8; 65536];
-    let mut left = body;
-    let mut pos = 0;
-    while left > 0 {
-        let count = checkout_read(&mut file, &mut pos, skip, &mut buffer)?;
-        if count == 0 || count as int > left { return none(); }
-        let filtered;
-        let block = if clean == body { &buffer[..count] } else {
-            let (bytes, next) = rustv::rv__clean_lines(Arc::from(&buffer[..count]), carry, left == count as int);
-            carry = next;
-            filtered = bytes;
-            filtered.as_ref()
-        };
-        let used = len(block) as int;
-        if used > remaining { return none(); }
-        remaining -= used;
-        state = digest::rv__sha1_feed(state, used, |i| block[i as usize] as int);
-        left -= count as int;
-    }
-    if carry || remaining != 0 || file.read(&mut buffer[..1]).ok()? != 0 { return none(); }
+        },
+        digest::rv__sha1_start(),
+        |state, block| digest::rv__sha1_feed(state, len(block) as int, |i| block[i as usize] as int),
+    )?;
     some(digest::rv__sha1_hex(state))
 }
 

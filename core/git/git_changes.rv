@@ -173,6 +173,75 @@ fn _blob_header(int size) -> bytes {
     encoding.bytes("blob "+int_text(size)+"\0")
 }
 
+// The host owns one file cursor. A seek must succeed before any bytes
+// from the new position can enter the length or content pass.
+eq enum _CheckoutIo { Read(int), Seek(int) }
+
+// Supply a nonempty piece of the source after identity substitution.
+// The returned offset is in the original file, even for an inserted Id.
+fn _checkout_chunk(int pos, int want, (int,int,int) edit,
+                   mut fn(_CheckoutIo) -> option<bytes> io) -> option<(int,bytes)> {
+    if want==0 { return none(); }
+    match _checkout_span(pos,want,edit) {
+        _CheckoutRead::Read(limit) {
+            let data = io(_CheckoutIo::Read(limit))?;
+            let count = buf.len(data);
+            if count==0 || count>limit || count>~0-pos { return none(); }
+            some((pos+count,data))
+        }
+        _CheckoutRead::Insert(next,data) {
+            io(_CheckoutIo::Seek(next))?;
+            some((next,data))
+        }
+    }
+}
+
+// Work from the original byte length. A short input, a changed number
+// of line endings or extra bytes after the final block invalidate the
+// observation. The caller never receives a partially updated state.
+fn _checkout_stream<T>(int size, bytes header, bool ident, option<(text,bool)> normalize,
+                       mut fn(_CheckoutIo) -> option<bytes> io, fn(text) -> option<bool> staged,
+                       mut T state, fn(T,bytes) -> T feed) -> option<T> {
+    let edit = if ident {
+        let found = _ident_span(size,|want| io(_CheckoutIo::Read(want)))?;
+        io(_CheckoutIo::Seek(0))?;
+        found
+    } else { (0,0,size) };
+    let body = edit.2;
+    let clean = if let some((id,automatic)) = normalize {
+        let mut offset = 0;
+        let length = _clean_size(body,automatic,|want| {
+            let (next,data) = _checkout_chunk(offset,want,edit,|op| io(op))?;
+            offset=next;
+            some(data)
+        },|| staged(id))?;
+        io(_CheckoutIo::Seek(0))?;
+        length
+    } else { body };
+    state=feed(state,if clean==size { header } else { _blob_header(clean) });
+    let mut left = body;
+    let mut room = clean;
+    let mut pos = 0;
+    let mut carry = false;
+    while left>0 {
+        let want = if left>65536 { 65536 } else { left };
+        let (next,data) = _checkout_chunk(pos,want,edit,|op| io(op))?;
+        pos=next;
+        left-=buf.len(data);
+        let block = if clean==body { data } else {
+            let (converted,pending) = _clean_lines(data,carry,left==0);
+            carry=pending;
+            converted
+        };
+        let count = buf.len(block);
+        if count>room { return none(); }
+        room-=count;
+        state=feed(state,block);
+    }
+    if carry || room!=0 || buf.len(io(_CheckoutIo::Read(1))?)!=0 { return none(); }
+    some(state)
+}
+
 // Reject traversal components and ambiguous attribute names before the host
 // reads the checkout. Names do not need to round-trip through Unicode.
 fn _status_path(bytes key) -> bool {

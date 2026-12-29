@@ -7077,6 +7077,77 @@ fn test_git_exact_names() -> result<unit> {
     })
 }
 
+fn test_git_checkout_stream() -> result<unit> {
+    trials(|n| {
+        let width = n%11+1;
+        let raw = b"A$Id: key $\r\nB\r\nlast\r";
+        let want = b"A$Id$\nB\nlast\r";
+        let join = |state,data| bytes.concat(state,data);
+        let stream = |source,size,ident,normalize,indexed,stop| {
+            let mut pos = 0;
+            let mut calls = 0;
+            let value = _checkout_stream(size,_blob_header(size),ident,normalize,|op| {
+                calls+=1;
+                if calls==stop { return none(); }
+                match op {
+                    _CheckoutIo::Seek(offset) {
+                        pos=offset;
+                        some(b"")
+                    }
+                    _CheckoutIo::Read(count) {
+                        let start = pos;
+                        let window = if count<width { count } else { width };
+                        pos+=window;
+                        if pos>bytes.len(source) { pos=bytes.len(source); }
+                        some(source[start..pos])
+                    }
+                }
+            },|id| if id=="index" { indexed } else { none() },b"",join);
+            (value,calls)
+        };
+        let forced = some(("index",false));
+        let auto = some(("index",true));
+        let size = bytes.len(raw);
+        let (value,count) = stream(raw,size,true,forced,none(),0);
+        test.equal(value,some(bytes.concat(_blob_header(bytes.len(want)),want)));
+        // Inject failures at the cursor transitions and the last EOF probe.
+        for stop in 1..count+1 {
+            test.equal(stream(raw,size,true,forced,none(),stop),(none::<bytes>(),stop));
+        }
+        let full = some(bytes.concat(_blob_header(size),raw));
+        test.equal(stream(raw,size,false,none(),none(),0).0,full);
+        test.equal(stream(raw,size,false,auto,some(false),0).0,full);
+        test.equal(stream(b"",0,true,forced,none(),0).0,some(_blob_header(0)));
+        test.equal(stream(b"a\r\n",3,false,auto,some(true),0).0,some(bytes.concat(_blob_header(3),b"a\r\n")));
+        test.equal(stream(b"a\r\n",3,false,auto,some(false),0).0,some(bytes.concat(_blob_header(2),b"a\n")));
+        test.equal(stream(b"a\r\n",3,false,auto,none(),0).0,none::<bytes>());
+        test.equal(stream(raw,size-1,false,none(),none(),0).0,none::<bytes>());
+        test.equal(stream(raw,size+1,false,none(),none(),0).0,none::<bytes>());
+        test.equal(stream(b"x",0,false,none(),none(),0).0,none::<bytes>());
+        // The second pass can have the same raw length but a different
+        // number of CRLF pairs. Reject both underflow and overflow.
+        for second in [b"abcd",b"\r\n\r\n"] {
+            let mut data = b"ab\r\n";
+            let changed = _checkout_stream(4,_blob_header(4),false,forced,|op| {
+                if op==_CheckoutIo::Seek(0) { data=second; return some(b""); }
+                some(data)
+            },|id| none(),b"",join);
+            test.equal(changed,none::<bytes>());
+        }
+        let plain = (0,0,1);
+        let refuse = |op| some(b"xx");
+        test.equal(_checkout_chunk(0,1,plain,refuse),none::<(int,bytes)>());
+        test.equal(_checkout_chunk(0,0,plain,refuse),none::<(int,bytes)>());
+        test.equal(_checkout_chunk(~0,2,plain,refuse),none::<(int,bytes)>());
+        let edit = (0,9,2);
+        test.equal(_checkout_chunk(0,1,edit,refuse),some((1,b"I")));
+        test.equal(_checkout_chunk(1,1,edit,refuse),some((9,b"d")));
+        test.equal(_checkout_chunk(0,9,edit,refuse),some((9,b"Id")));
+        test.equal(_checkout_chunk(0,1,edit,|op| none()),none::<(int,bytes)>());
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
