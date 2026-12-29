@@ -247,18 +247,21 @@ fn _sql_layout(list<text> names, int limit, fn(text,int) -> option<int> quote) -
     some(limit-room)
 }
 
+struct _SqlCell<T>(T value, option<int> width);
+struct _SqlRecord<T>(map<text,T> fields, int size);
+
 // Read in column order, debiting each compact JSON scalar before the
 // next cell is borrowed. Do not retain partial records after an error.
 fn _sql_record<T>(list<text> names, int budget, option<int> overhead,
-                  mut fn(int,int) -> result<(T,option<int>)> read) -> result<(map<text,T>,int)> {
+                  mut fn(int,int) -> result<_SqlCell<T>> read) -> result<_SqlRecord<T>> {
     let mut room = _sql_bytes(budget,overhead)?;
     let mut fields = map<text,T>();
     for i,key in names {
-        let (value,width) = read(i,room)?;
-        room=_sql_bytes(room,width)?;
-        put(fields,key,value);
+        let cell = read(i,room)?;
+        room=_sql_bytes(room,cell.width)?;
+        put(fields,key,cell.value);
     }
-    ok((fields,budget-room))
+    ok(_SqlRecord(fields,budget-room))
 }
 
 enum _SqlStep { End, Row(option<int>) }

@@ -89,17 +89,17 @@ fn query(
         if !room {
             return ok(Step::v_Row(none()));
         }
-        let (fields, size) = policy::rv__sql_record(names.clone(), remaining, overhead, |index, room| {
+        let record = policy::rv__sql_record(names.clone(), remaining, overhead, |index, room| {
             let raw = row.get_ref(index as usize)?;
             if let ValueRef::Text(bytes) = raw {
                 policy::rv__sql_bytes(room, some(len(bytes) as int))?;
             }
             let value = cell(raw).map_err(|e| e.to_string())?;
             let width = value.compact_len(room);
-            ok((value, width))
+            ok(policy::rv__SqlCell { p_value: value, p_width: width })
         })?;
-        push(rows, Value::from(fields.into_map()));
-        ok(Step::v_Row(some(size)))
+        push(rows, Value::from(record.p_fields.into_map()));
+        ok(Step::v_Row(some(record.p_size)))
     })?;
     ok(RvList::new(rows))
 }
