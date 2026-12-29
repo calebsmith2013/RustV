@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_statement_ends() -> result<unit> {
+    trials(|n| {
+        let maximum = 18446744073709551615;
+        let prefix = ["x";n%5];
+        let at = list_len(prefix);
+        for complete in [true,false] {
+            for (word,tail,boundary) in [("(","x",true),("[","for",true),("[","0",!complete),
+                                        ("|","x",!complete),("||","{",!complete),("+","1",false)] {
+                test.equal(branch_boundary([..prefix,word,tail],at,complete),boundary);
+            }
+            test.equal(branch_boundary([..prefix,"["],at,complete),!complete);
+            test.equal(branch_boundary(prefix,maximum,complete),false);
+            test.equal(branch_boundary(prefix,at,complete),false);
+        }
+        for evaluated in [true,false] {
+            for (name,open,mutates) in [("push","(",true),("push","[",false),("read","(",false)] {
+                let span = [..prefix,name,open,"x",")"];
+                let end = list_len(span);
+                let mutation = evaluated && mutates;
+                for branch in [true,false] {
+                    test.equal(statement_end([..span,"}"],at,end,branch,evaluated),StatementEnd::Tail(!branch));
+                    test.equal(statement_end([..span,";","}"],at,end,branch,evaluated),
+                               StatementEnd::Discard(true,true,mutation));
+                    test.equal(statement_end([..span,";","next"],at,end,branch,evaluated),
+                               StatementEnd::Discard(true,false,mutation));
+                    test.equal(statement_end([..span,";"],at,end,branch,evaluated),
+                               StatementEnd::Discard(true,false,mutation));
+                }
+                test.equal(statement_end([..span,"next"],at,end,true,evaluated),StatementEnd::Standalone);
+                test.equal(statement_end(span,at,end,false,evaluated),StatementEnd::Discard(false,false,mutation));
+            }
+        }
+        test.equal(statement_end(prefix,maximum,maximum,false,true),StatementEnd::Discard(false,false,false));
+        ok(())
+    })
+}

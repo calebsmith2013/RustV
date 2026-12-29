@@ -4125,25 +4125,15 @@ impl Parser {
                 code.push_str(&statement);
             }
             v_Branch(_) | v_Loop | v_Evaluate => {
-                let mutation = matches!(form, v_Evaluate) && matches!(self.words.as_slice(),
-                    [name, open, ..] if open == "(" && Mutation::named(name).is_some());
-                let value = if !matches!(form, v_Evaluate) {
+                let evaluated = matches!(form, v_Evaluate);
+                let (value, standalone) = if !evaluated {
                     let (branch, can_index) = match form {
                         v_Branch(true) => self.conditional(scope, false)?,
                         v_Branch(false) => (self.match_body(scope)?, true),
                         v_Loop => (self.loop_expression(scope)?, true),
                         _ => unreachable!(),
                     };
-                    // A tuple or parenthesized expression can immediately
-                    // follow a standalone block. Group a function-valued
-                    // branch to call it in this position.
-                    // Keep indexing a complete conditional, e.g. if a { x }
-                    // else { y }[0], working as before.
-                    // Without an else there is no left-hand value for |
-                    // or ||. A following closure starts a new expression.
-                    if self.at("(") || !can_index && (self.at("|") || self.at("||"))
-                        || self.at("[") && (!can_index || self.words.as_slice().get(1).is_some_and(|w| w == "for"))
-                    {
+                    if syntax::branch_boundary(self.words.all.clone(), self.words.pos, can_index) {
                         let unit = self.declarations.typing.graph.atom("unit");
                         self.expect_expression(scope, first, unit);
                         code.push_str(&branch);
@@ -4151,49 +4141,43 @@ impl Parser {
                     }
                     let end = self.words.pos;
                     let value = self.finish_expression(scope, first, 0, branch)?;
-                    // A standalone branch needs no semicolon between statements.
-                    if self.words.pos == end && !self.at(";") {
-                        if self.at("}") {
-                            self.flow.push(FlowOp::v_Tail);
-                            self.expect_expression(scope, first, scope.tail_type);
-                        } else {
-                            let unit = self.declarations.typing.graph.atom("unit");
-                            self.expect_expression(scope, first, unit);
-                        }
+                    (value, self.words.pos == end)
+                } else {
+                    (self.expression(scope, 0)?, false)
+                };
+                use syntax::rv_StatementEnd::*;
+                match syntax::statement_end(self.words.all.clone(), first, self.words.pos, standalone, evaluated) {
+                    v_Standalone => {
+                        let unit = self.declarations.typing.graph.atom("unit");
+                        self.expect_expression(scope, first, unit);
                         code.push_str(&value);
                         return Ok(());
                     }
-                    value
-                } else {
-                    self.expression(scope, 0)?
-                };
-                // The final expression supplies the value of this block. An
-                // explicit semicolon discards it, including a mutation's result.
-                if self.at("}") {
-                    self.flow.push(FlowOp::v_Tail);
-                    self.expect_expression(scope, first, scope.tail_type);
-                    code.push_str(&value);
-                    code.push('\n');
-                    return Ok(());
+                    v_Tail(newline) => {
+                        self.flow.push(FlowOp::v_Tail);
+                        self.expect_expression(scope, first, scope.tail_type);
+                        code.push_str(&value);
+                        if newline { code.push('\n'); }
+                        return Ok(());
+                    }
+                    v_Discard(explicit, last, mutation) => {
+                        // Type a discarded expression once. This type informs
+                        // diagnostics without constraining the enclosing block.
+                        let warn = explicit && self.declarations.typing.graph.discarded.is_some();
+                        let tail = last && scope.tail_type != 0
+                            && scope.tail_type != self.declarations.typing.graph.atom("unit");
+                        if warn || tail {
+                            let ty = self.expression_type(scope, first);
+                            if warn {
+                                self.declarations.typing.graph.discarded.as_mut().unwrap().push((first, ty));
+                            }
+                            if tail { self.flow.discard(self.words.pos, ty); }
+                        }
+                        if mutation { code.push_str("let _ = "); }
+                        code.push_str(&value);
+                        code.push_str(";\n");
+                    }
                 }
-                // Ask the solver about whole discarded expressions only. A
-                // fallible argument, explicit wildcard binding or propagated
-                // result has already been handled by its surrounding syntax.
-                if self.at(";") && self.declarations.typing.graph.discarded.is_some() {
-                    let ty = self.expression_type(scope, first);
-                    self.declarations.typing.graph.discarded.as_mut().unwrap().push((first, ty));
-                }
-                // Save the discarded type separately. It must never constrain
-                // a call or turn this statement into a value during inference.
-                if self.at(";") && self.words.as_slice().get(1).is_some_and(|s| s == "}")
-                    && scope.tail_type != 0 && scope.tail_type != self.declarations.typing.graph.atom("unit")
-                {
-                    let ty = self.expression_type(scope, first);
-                    self.flow.discard(self.words.pos, ty);
-                }
-                if mutation { code.push_str("let _ = "); }
-                code.push_str(&value);
-                code.push_str(";\n");
             }
         }
         self.expect(";")?;

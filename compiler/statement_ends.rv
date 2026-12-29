@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A standalone branch can precede a tuple or comprehension. A complete
+// conditional may instead be indexed. Without an else, a following bar
+// starts a new closure and cannot be a binary operator.
+fn branch_boundary(list<text> words, int at, bool complete) -> bool {
+    if at>=list_len(words) { return false; }
+    let next = words[at];
+    if next=="(" { return true; }
+    if next=="[" { return !complete || type_token(words,at+1)=="for"; }
+    !complete && (next=="|" || next=="||")
+}
+
+// A block expression can stand alone without a semicolon. A tail
+// supplies its enclosing block's type. Track an explicit discard and a
+// possible final semicolon separately for the two diagnostic passes.
+eq enum StatementEnd {
+    Standalone,
+    Tail(bool),
+    Discard(bool,bool,bool)
+}
+
+fn statement_end(list<text> words, int first, int end, bool branch, bool evaluated) -> StatementEnd {
+    let next = type_token(words,end);
+    if next=="}" { return StatementEnd::Tail(!branch); }
+    let explicit = next==";";
+    if branch && !explicit { return StatementEnd::Standalone; }
+    let last = explicit && type_token(words,end+1)=="}";
+    let mutation = evaluated && first<list_len(words) && type_token(words,first+1)=="(" &&
+                   is_some(mutation_call(words[first]));
+    StatementEnd::Discard(explicit,last,mutation)
+}

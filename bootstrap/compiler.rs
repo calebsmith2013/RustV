@@ -2625,6 +2625,16 @@ mod scanner {
         rv_final_read(RvList(words), first as u64, end as u64, block as u64, declared as u64)
     }
 
+    pub fn branch_boundary(words: Arc<Vec<String>>, at: usize, complete: bool) -> bool {
+        rv_branch_boundary(RvList(words), at as u64, complete)
+    }
+
+    pub fn statement_end(
+        words: Arc<Vec<String>>, first: usize, end: usize, branch: bool, evaluated: bool,
+    ) -> rv_StatementEnd {
+        rv_statement_end(RvList(words), first as u64, end as u64, branch, evaluated)
+    }
+
     pub fn statement(words: Arc<Vec<String>>, pos: usize, in_loop: bool) -> (rv_Statement, usize) {
         let parsed = rv_parse_statement(RvList(words), pos as u64, in_loop);
         (parsed.p_form, parsed.p_next as usize)

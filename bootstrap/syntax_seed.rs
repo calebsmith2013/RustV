@@ -24,6 +24,36 @@ pub(super) enum rv_Statement {
     v_Failure(String),
 }
 
+// Independent seed for compiler/statement_ends.rv.
+pub(super) enum rv_StatementEnd {
+    v_Standalone,
+    v_Tail(bool),
+    v_Discard(bool, bool, bool),
+}
+
+pub(super) fn branch_boundary(words: Arc<Vec<String>>, at: usize, complete: bool) -> bool {
+    match words.get(at).map(String::as_str) {
+        Some("(") => true,
+        Some("|" | "||") => !complete,
+        Some("[") => !complete || words.get(at + 1).is_some_and(|word| word == "for"),
+        _ => false,
+    }
+}
+
+pub(super) fn statement_end(
+    words: Arc<Vec<String>>, first: usize, end: usize, branch: bool, evaluated: bool,
+) -> rv_StatementEnd {
+    use rv_StatementEnd::*;
+    let next = words.get(end).map(String::as_str);
+    if next == Some("}") { return v_Tail(!branch); }
+    let explicit = next == Some(";");
+    if branch && !explicit { return v_Standalone; }
+    let last = explicit && words.get(end + 1).is_some_and(|word| word == "}");
+    let mutation = evaluated && matches!(words.get(first..),
+        Some([name, open, ..]) if open == "(" && rv_mutation_call(name.clone()).is_some());
+    v_Discard(explicit, last, mutation)
+}
+
 pub(super) enum rv_Primary {
     v_Code(String),
     v_Interpolation,
