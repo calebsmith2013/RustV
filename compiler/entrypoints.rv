@@ -11,9 +11,14 @@ struct ProgramMode(bool complete, bool has_main, bool children, bool tests, bool
 // SDK packages and Lantern can run under RustV even when they need the full SDK.
 fn native_program(ProgramMode program) -> bool {
     // The test runner supplies its own entry point, even for a library.
-    program.complete && (program.has_main || program.tests) &&
-        !program.module_only && !program.cargo && !program.external &&
-        !program.imports &&
+    !program.module_only && (program.has_main || program.tests) && native_source(program)
+}
+
+// A library check, including the editor's rename verification, uses an
+// empty entry point. Apply the same source and module restrictions as for
+// an application without requiring an executable main.
+fn native_source(ProgramMode program) -> bool {
+    program.complete && !program.cargo && !program.external && !program.imports &&
         !program.synchronous && !program.web && !program.playground &&
         !program.abi && !program.host_declarations && !program.host_functions
 }
@@ -42,7 +47,8 @@ fn native_headers(ProgramMode program, list<(text,bool)> modules, bool shared, b
     let owns_main = eligible && !program.tests;
     // The installed target has already checked the requested package
     // files. A local listener or file operation may schedule workers.
-    let mut standalone = eligible && (!program.lantern || visual);
+    let library = program.module_only && native_source(program);
+    let mut standalone = (eligible || library) && (!program.lantern || visual);
     let mut parallel = program.children || program.lantern || program.packages;
     let mut location = false;
     for (name,embedded) in modules {

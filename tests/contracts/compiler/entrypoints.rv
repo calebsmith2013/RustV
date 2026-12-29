@@ -22,6 +22,11 @@ fn test_compiler_program_mode() -> result<unit> {
             test.expect(!hosted,"Git test requires hosted SDK");
             library.module_only = true;
             test.expect(!native_program(library),"no standalone entry for module checks");
+            library.tests = false;
+            let (header,_,local) = native_headers(library,[("math",true),("task",false)],false,false);
+            test.expect(local && text_contains(header,"use rustv_std::prelude::*"),"library check uses the kit without an entry");
+            let (_,_,missing) = native_headers(library,[("math",true),("git",false)],false,false);
+            test.expect(!missing,"a library check still needs all requested modules");
         }
     }
     // An installed package needs workers. It cannot substitute for a
@@ -33,7 +38,12 @@ fn test_compiler_program_mode() -> result<unit> {
         let (code,_,small) = native_headers(combination,[],false,false);
         test.expect(!small,"missing Lantern binding");
         let (_,_,visual) = native_headers(combination,[],false,true);
-        test.equal(visual,native_program(combination));
+        test.equal(visual,native_program(combination) || option==5);
+        combination.module_only = true;
+        let (_,_,library) = native_headers(combination,[],false,true);
+        let supported=list_contains([0,2,3,4,5,8,10],option);
+        test.equal(native_source(combination),supported);
+        test.equal(library,supported);
         test.equal(text_contains(code,"parallel::"),option==0 || option==3 || option==8 || option==10);
     }
     trials(|n| {
@@ -53,7 +63,7 @@ fn test_compiler_program_mode() -> result<unit> {
         if visual { text_append(expected,"use rustv_visual as lantern;\n"); }
         else if choice==10 { text_append(expected,"use rustv_lantern as lantern;\n"); }
         test.equal(header,expected);
-        test.equal(standalone,choice==0 || choice==3 || choice==4 || choice==8 || visual);
+        test.equal(standalone,choice==0 || choice==3 || choice==4 || choice==5 || choice==8 || visual);
         test.equal(helper,"");
         ok(())
     })
@@ -247,13 +257,13 @@ fn test_compiler_import_order() -> result<unit> {
                 first = some(helper);
             }
         }
-        // A test runner and an installed package can both use command
+        // Tests, library checks and installed packages can use command
         // imports. Always scan for the path helper.
         let mode = program_options(4+n%6);
         let imports = [partial,adapter,parallel,("process",false)];
         let (code,helper,selected) = native_headers(mode,imports,false,false);
         let expected = if mode.packages { child } else { shared };
-        test.equal((code,selected),(expected,mode.tests || mode.packages));
+        test.equal((code,selected),(expected,mode.tests || mode.module_only || mode.packages));
         test.expect(text_contains(helper,"RUSTV_SDK") && text_contains(helper,"RUSTV_BUILD_SDK"),
                     "stopped scanning imports early");
         ok(())

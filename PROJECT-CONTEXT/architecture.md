@@ -496,8 +496,14 @@ and executable wrapper. `Libraries::native_headers` in `bootstrap/compiler.rs`
 supplies the complete import set and the whole-program `has_spawn` flag.
 Keep this flag separate from the per-function join list, which resets after
 each body. Include unused functions, nested callbacks and every source file.
-Stage zero has independent header and entry emitters. Keep scanning
-imports for `rv_sdk_path` even when the scheduler choice is known. Run
+Stage zero has independent header and entry emitters. The installed
+stage-one and stage-two drivers use `native_source` for `check --lib`
+even when there is no main. A library check still emits an empty entry
+and requires every selected module. The language server verifies a rename
+by running this check against edited buffers in `bootstrap/lsp/check.rs`.
+Run `python3 tests/compiler/lsp.py build/standalone-sdk/rustv` after
+`make standalone-sdk`. The seed compiler uses the source SDK.
+Keep scanning imports for `rv_sdk_path` even when the scheduler choice is known. Run
 `python3 tools/contracts.py compiler.entrypoints` and
 `python3 tests/stages/runtime_selection.py` on all three stages.
 `visual_link` selects Lantern core, the installed engine, check metadata,
