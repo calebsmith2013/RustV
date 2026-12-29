@@ -181,6 +181,19 @@ impl Repository {
 
     // Keep identity data out of ordinary scans and fetches.
     fn configuration(&self, bool publishing) -> result<rustv::rv__GitSettings, Error> {
+        self.checked_configuration(publishing, none()).map(|pair| pair.0)
+    }
+
+    // Once opened, the transport owns its configuration snapshot. Preserve
+    // its diagnostics for unsupported configurations and missing remotes.
+    pub(super) fn inspect_origin(&self, &str expected) -> option<bool> {
+        if self.raw.get().is_some() { return none(); }
+        self.checked_configuration(false, some(expected.to_owned())).ok()?.1
+    }
+
+    // Collect the URL only while comparing an explicitly requested origin.
+    fn checked_configuration(&self, bool publishing, option<text> expected)
+            -> result<(rustv::rv__GitSettings,option<bool>), Error> {
         let (home, files, _, _) = config_locations(false)?;
         let dir = self.path();
         let scope = rustv::rv__ConfigScope {
@@ -189,7 +202,7 @@ impl Repository {
             p_home: home.map(config_name),
             p_windows: cfg!(windows),
         };
-        rustv::rv__repo_settings(scope, publishing, files, self.commondir().join("config"),
+        rustv::rv__repo_settings(scope, publishing, expected, files, self.commondir().join("config"),
             dir.join("config.worktree"), config_bytes, config_include, config_name).map_err(Error::new)
     }
 

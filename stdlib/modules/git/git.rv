@@ -322,11 +322,17 @@ fn clone_repository(
 fn update_preflight(
     &driver::Repository repo,
     option<&str> expected,
+    bool read_only,
 ) -> result<text, Error> {
     use rustv::rv__Inspect as Inspect;
     let check = |step| -> result<bool, Error> {
         match step {
-            Inspect::v_Origin => ok(some(repo.find_remote("origin")?.url()?) == expected),
+            Inspect::v_Origin => {
+                if read_only {
+                    if let some(answer) = expected.and_then(|url| repo.inspect_origin(url)) { return ok(answer); }
+                }
+                ok(some(repo.find_remote("origin")?.url()?) == expected)
+            }
             Inspect::v_Idle => repo.idle(),
             Inspect::v_Unchanged => repo.unchanged(false),
             Inspect::v_Detached => repo.head_detached(),
@@ -340,7 +346,7 @@ fn update_preflight(
 pub fn rv_update_status(Repository repo, text expected) -> TaskFuture<result<text, text>> {
     Box::pin(worker(move || {
         let repo = repository_lock(&repo)?;
-        update_preflight(&repo, (!is_empty(expected)).then_some(expected.as_str()))
+        update_preflight(&repo, (!is_empty(expected)).then_some(expected.as_str()), true)
             .map_err(|e| e.to_string())
     }))
 }
@@ -449,7 +455,7 @@ fn inspect_fetch(
     TransportAuth auth,
     option<ExternalTransport> external,
 ) -> result<FetchedUpdate, Error> {
-    let status = update_preflight(repo, expected.as_deref())?;
+    let status = update_preflight(repo, expected.as_deref(), false)?;
     if status != "ready" {
         return ok(FetchedUpdate::unchanged(&status));
     }
@@ -523,7 +529,7 @@ fn apply_fetched(&FastForward plan, &driver::Repository repo) -> result<text, te
             ok(rustv::rv__update_matches(plan.tracking.clone(), Arc::from(plan.target.as_bytes()),
                 upstream.name().map_err(message)?.to_owned(), upstream.target().map(|id| Arc::from(id.as_bytes()))))
         },
-        || update_preflight(repo, plan.expected.as_deref()).map_err(message),
+        || update_preflight(repo, plan.expected.as_deref(), false).map_err(message),
         || {
             let transaction = pending.take().expect("one fast-forward");
             transaction.publish(&plan.branch, plan.local, plan.target)

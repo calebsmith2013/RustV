@@ -285,11 +285,39 @@ fn _config_relevant(bytes key) -> bool {
     buf.starts_with(key,b"branch.") && (buf.ends_with(key,b".remote") || buf.ends_with(key,b".merge"))
 }
 
+// Only a read-only status probe asks for an address comparison. A fetch
+// still validates the live transport URL. Apply the longest fetch prefix
+// once and keep the first occurrence on a tie. Return no answer for
+// unusable addresses or unusual provider glob matches.
+fn _origin_matches(option<bytes> address, list<(bytes,option<bytes>)> rewrites,
+                   text expected) -> option<bool> {
+    let raw = address?;
+    if raw==b"" || buf.contains(raw,0) { return none(); }
+    let mut count = 0;
+    let mut base = b"";
+    for (key,value) in rewrites {
+        let suffix = buf.strip_prefix(key,b"url.")?;
+        let prefix = buf.strip_suffix(suffix,b".insteadof")?;
+        let pattern = value?;
+        if buf.len(pattern)>count && buf.starts_with(raw,pattern) {
+            count=buf.len(pattern);
+            base=prefix;
+        }
+    }
+    let data = if count==0 { raw } else { buf.concat(base,raw[count..]) };
+    let ok(url) = encoding.text(data) else { return none(); };
+    some(url==expected)
+}
+
 // Merge the default files from lowest to highest precedence, then the
 // common repository config. Only that level can enable config.worktree.
-fn _repo_settings(_ConfigScope scope, bool publishing, list<path> defaults, path local_file, path worktree,
+// An origin probe returns just the comparison alongside the safe snapshot.
+fn _repo_settings(_ConfigScope scope, bool publishing, option<text> expected,
+                  list<path> defaults, path local_file, path worktree,
                   fn(path) -> result<option<bytes>> read, fn(path,bytes,bool) -> result<path> resolve,
-                  fn(path) -> bytes native_name) -> result<_GitSettings> {
+                  fn(path) -> bytes native_name) -> result<(_GitSettings,option<bool>)> {
+    let mut url = none::<bytes>();
+    let mut rewrites = list<(bytes,option<bytes>)>();
     let mut values = map<bytes,option<bytes>>();
     let mut remotes = set<bytes>();
     let mut rules = list<(bytes,option<bytes>)>();
@@ -304,6 +332,12 @@ fn _repo_settings(_ConfigScope scope, bool publishing, list<path> defaults, path
             // Read a local signature only for a pending branch update.
             let signing = publishing && (key==b"user.name" || key==b"user.email" || key==b"core.logallrefupdates");
             if signing || _config_relevant(key) { put(values,key,value); }
+            if is_some(expected) {
+                if key==b"remote.origin.url" { url=value; }
+                if is_some(buf.find(key,b"url.")) && is_some(buf.find(key,b".insteadof")) {
+                    push(rewrites,(key,value));
+                }
+            }
             if buf.starts_with(key,b"remote.") {
                 // URL presence defines a remote. Its address belongs to
                 // the transport, not this tracking snapshot.
@@ -313,7 +347,12 @@ fn _repo_settings(_ConfigScope scope, bool publishing, list<path> defaults, path
             }
         })?;
     }
-    ok(_GitSettings(values,remotes,rules))
+    let snapshot = _GitSettings(values,remotes,rules);
+    let decision = if let some(wanted) = expected {
+        if is_ok(_remote_fetch(snapshot,b"origin")) { _origin_matches(url,rewrites,wanted) }
+        else { none() }
+    } else { none() };
+    ok((snapshot,decision))
 }
 
 // String settings, including raw branch names, treat bare keys as empty.

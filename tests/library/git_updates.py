@@ -1779,6 +1779,22 @@ def exercise(app, work):
 
     probe("status", "ready")
     probe("status", "origin_mismatch", address + "/different")
+    # Read-only status compares the fetch URL, including the longest
+    # replacement from an include. The push destination is independent.
+    original_config = (clone / ".git/config").read_bytes()
+    overrides = work / "origin-settings"
+    overrides.write_text('[url "short:"]\n insteadOf = local:\n'
+                         '[url "chosen:"]\n insteadOf = local:group/\n'
+                         '[url "push:"]\n pushInsteadOf = local:group/\n')
+    try:
+        git(clone, "config", "include.path", str(overrides))
+        git(clone, "config", "remote.origin.url", "local:group/entry")
+        git(clone, "config", "remote.origin.pushurl", "separate")
+        probe("status", "ready", "chosen:entry")
+        for other in ("local:group/entry", "short:group/entry", "separate", "push:entry"):
+            probe("status", "origin_mismatch", other)
+    finally:
+        (clone / ".git/config").write_bytes(original_config)
     probe("fetch", "up_to_date")
     # Even an identical address cannot substitute for a pinned remote.
     git(clone, "remote", "add", "other", address)

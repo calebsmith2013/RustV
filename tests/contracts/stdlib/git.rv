@@ -3488,7 +3488,10 @@ fn test_git_config_snapshot() -> result<unit> {
             if p==checkout { return ok(some(bytes.concat(section,b"remote=local\n[core]\nignoreCase=\n"))); }
             err("bad root")
         };
-        let merged = |data| _repo_settings(scope,false,[system,user],common,checkout,|p| reader(p,data),resolve,format);
+        let merged = |data| {
+            let pair = _repo_settings(scope,false,none(),[system,user],common,checkout,|p| reader(p,data),resolve,format)?;
+            ok(pair.0)
+        };
         let ordinary = merged(b"")?;
         test.expect(_config_ignore_case(ordinary),"lost a bare true key");
         test.equal(_setting_text(ordinary,key),ok(some("user")));
@@ -3508,7 +3511,7 @@ fn test_git_config_snapshot() -> result<unit> {
         test.expect(is_err(_setting_text(binary,key)),"accepted malformed text");
         test.equal(_setting_text(binary,"status.renames"),ok(none::<text>()));
         test.expect(_config_relevant(encoding.bytes(key)) && !_config_relevant(b"branch.main.description"),"filter");
-        let empty = _repo_settings(scope,false,[],common,checkout,|p| ok(none()),resolve,format)?;
+        let (empty,_) = _repo_settings(scope,false,none(),[],common,checkout,|p| ok(none()),resolve,format)?;
         test.expect(!_config_ignore_case(empty),"missing key");
         let mut keys = list<bytes>();
         _config_each(common,|p| reader(p,include),resolve,|file,rule| rule!=b"onbranch:no",
@@ -3793,9 +3796,12 @@ fn test_git_remote_fetch() -> result<unit> {
         let base = path("user");
         let repo = path("common");
         let scope = _ConfigScope(b"repo",none(),none(),false);
-        let settings = |user,common| _repo_settings(scope,false,[base],repo,path("other"),|file| {
-            ok(some(bytes.concat(header,if file==base { user } else { common })))
-        },|p,link,home| err("no includes"),|p| b"config");
+        let settings = |user,common| {
+            let pair = _repo_settings(scope,false,none(),[base],repo,path("other"),|file| {
+                ok(some(bytes.concat(header,if file==base { user } else { common })))
+            },|p,link,home| err("no includes"),|p| b"config")?;
+            ok(pair.0)
+        };
         let first = bytes.concat(b"fetch=",fetch);
         let child = b"pushurl=next\nfetch=^refs/heads/m*\npush=HEAD~1:branch\n";
         let config = settings(first,child)?;
@@ -5613,8 +5619,11 @@ fn test_git_reflog_author() -> result<unit> {
         let scope = _ConfigScope(b"repo",none(),none(),false);
         let file = path("config");
         let data = b"[user]\n name= A. Author\n email=author@example.test\n[core]\n logAllRefUpdates=no\n";
-        let settings = |writing| _repo_settings(scope,writing,[],file,path("other"),
-            |p| ok(some(data)),|p,k,h| err("no include"),|p| b"config");
+        let settings = |writing| {
+            let pair = _repo_settings(scope,writing,none(),[],file,path("other"),
+                |p| ok(some(data)),|p,k,h| err("no include"),|p| b"config")?;
+            ok(pair.0)
+        };
         let saved = settings(true)?;
         test.equal(_update_ident(saved),some(b"A. Author <author@example.test>"));
         test.equal(_update_logging(saved),ok(false));
@@ -7755,6 +7764,53 @@ fn test_git_install_parent() -> result<unit> {
         for count in [255,256,4096] {
             let key = bytes.concat(prefix,encoding.bytes(text.repeat("a",count)));
             test.equal(_install_parent(key,tracked),count==255);
+        }
+        ok(())
+    })
+}
+
+fn test_git_origin_status() -> result<unit> {
+    trials(|n| {
+        let tail = "repo"+int_text(n);
+        let url = "host:tools/"+tail;
+        let rule = b"url.https://example.test/.insteadof";
+        let long = (b"url.group:.insteadof",some(b"host:tools/"));
+        let short = (rule,some(b"host:"));
+        let duplicate = (b"url.other:.insteadof",some(b"host:tools/"));
+        let raw = some(encoding.bytes(url));
+        test.equal(_origin_matches(raw,[],url),some(true));
+        test.equal(_origin_matches(raw,[short],"https://example.test/tools/"+tail),some(true));
+        test.equal(_origin_matches(raw,[short,long,duplicate],"group:"+tail),some(true));
+        test.equal(_origin_matches(raw,[long,short,duplicate],url),some(false));
+        test.equal(_origin_matches(raw,[(rule,some(b"missing:"))],url),some(true));
+        test.equal(_origin_matches(raw,[(rule,some(b""))],url),some(true));
+        test.equal(_origin_matches(some(hex"ff"),[],url),none::<bool>());
+        test.equal(_origin_matches(some(b"a\0b"),[],url),none::<bool>());
+        test.equal(_origin_matches(some(b""),[],url),none::<bool>());
+        test.equal(_origin_matches(none(),[],url),none::<bool>());
+        test.equal(_origin_matches(raw,[(rule,none())],url),none::<bool>());
+        test.equal(_origin_matches(raw,[(b"xurl.a.insteadof",some(b"host:"))],url),none::<bool>());
+        test.equal(_origin_matches(raw,[(b"url.x.invalid",some(b"host:"))],url),none::<bool>());
+        let scope = _ConfigScope(b"/repo/.git",some(b"main"),none(),false);
+        let base = path("user");
+        let local = path("config");
+        let root = b"[remote \"origin\"]\nurl=old\n[url \"group:\"]\ninsteadOf=host:tools/\n";
+        let section = encoding.bytes("[remote \"origin\"]\nurl="+url+"\npushurl=publish\n");
+        let scan = |extra,expected| _repo_settings(scope,false,expected,[base],local,path("other"),|file| {
+            ok(some(if file==base { root } else { bytes.concat(section,extra) }))
+        },|file,key,home| err("unexpected include"),|file| b"/repo/config");
+        let (snapshot,answer) = scan(b"fetch=+refs/heads/*:refs/remotes/origin/*\n",some("group:"+tail))?;
+        test.equal(answer,some(true));
+        test.equal(_setting_bytes(snapshot,"remote.origin.url"),none::<bytes>());
+        test.equal(_setting_bytes(snapshot,"remote.origin.pushurl"),none::<bytes>());
+        test.equal(_setting_bytes(snapshot,"url.group:.insteadof"),none::<bytes>());
+        let (_,mismatch) = scan(b"",some(url))?;
+        test.equal(mismatch,some(false));
+        let (_,skipped) = scan(b"",none::<text>())?;
+        test.equal(skipped,none::<bool>());
+        for extra in [b"prune=maybe\n",b"fetch=bad ref\n",b"push=:::\n",b"url=\n"] {
+            let (_,fallback) = scan(extra,some(url))?;
+            test.equal(fallback,none::<bool>());
         }
         ok(())
     })
