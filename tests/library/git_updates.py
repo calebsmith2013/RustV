@@ -1791,6 +1791,23 @@ def exercise(app, work):
     assert git(target_dir, "write-tree") == git(first, "rev-parse", "HEAD^{tree}")
     assert not list((target_dir / ".git").glob(".checkout-*"))
 
+    # A removed tracked subtree can contain ignored data. Never clean
+    # recursively, including after the last tracked file is gone.
+    ignored = target_dir / "one/new/sub/kept"
+    (target_dir / ".git/info/exclude").write_text("kept\n")
+    ignored.write_bytes(b"untracked")
+    git(first, "rm", "-qr", "one")
+    git(first, "commit", "-qm", "remove tracked files")
+    tracked.write_bytes(b"local")
+    assert first_update() == "dirty" and tracked.read_bytes() == b"local"
+    tracked.write_bytes(b"changed\n")
+    assert first_update() == "pulled"
+    assert not tracked.exists() and not (target_dir / "one/b").exists()
+    assert not (target_dir / "one/new/sub/b").exists() and ignored.read_bytes() == b"untracked"
+    assert git(target_dir, "write-tree") == git(first, "rev-parse", "HEAD^{tree}")
+    assert not list((target_dir / ".git").glob(".checkout-*"))
+    assert not git(target_dir, "status", "--porcelain")
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))

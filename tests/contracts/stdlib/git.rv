@@ -1131,6 +1131,14 @@ fn test_git_additive_update() -> result<unit> {
         test.equal(fs.read_text_bounded(fs.join(dest,"z"),8)?,"revised\n");
         test.equal(git.head(repo)?.commit+"\n",revised);
         test.equal(git.update_status(repo,"")?,"ready");
+        let reduced = fs.read_text_bounded(fs.join(parent,"growing-delete"),41)?;
+        fs.replace_text(fs.join(source,"refs/heads/main"),reduced)?;
+        test.equal(git.update(repo)?,"pulled");
+        test.equal(git.head(repo)?.commit+"\n",reduced);
+        test.equal(list_len(git.head(repo)?.entries),1);
+        test.expect(!fs.exists(fs.join(dest,"d/a"))?,"retained deleted file");
+        test.expect(!fs.exists(fs.join(dest,leaf))?,"retained added file");
+        test.equal(git.update_status(repo,"")?,"ready");
         ok(())
     })
 }
@@ -7637,10 +7645,10 @@ fn test_git_install_plan() -> result<unit> {
         test.expect(is_none(_install_plan(some(image),files,target,attrs,false,plain,read)),"staged");
         test.expect(is_some(_install_plan(some(image),files,target,attrs,true,_InstallPolicy(true,true),read)),"automatic");
         test.expect(is_none(_install_plan(some(image),files,target,attrs,true,plain,|key,limit| none())),"missing blob");
-        for entries in [[],[current],[current,extra,extra],[current;130],[extra,extra],
+        for entries in [[current],[current,extra,extra],[current;130],[extra,extra],
                         [_StatusEntry(b"z",id,0o120000),extra],
                         [_StatusEntry(b"z",text.repeat("b",39),0o100644),extra]] {
-            test.expect(is_none(_install_plan(some(image),files,entries,attrs,true,plain,|key,limit| some(b""))),"not additive");
+            test.expect(is_none(_install_plan(some(image),files,entries,attrs,true,plain,|key,limit| some(b""))),"no usable change");
         }
         for key in [b".git",b"..",b".gitattributes",b"dir/.gitattributes",b"/",b"a\0b",encoding.bytes(text.repeat("y",256))] {
             let added = _StatusEntry(key,id,0o100644);
@@ -8273,10 +8281,10 @@ fn test_git_checkout_edits() -> result<unit> {
             test.equal(limit,16777211);
             some(b"new\n")
         };
-        let some((plan,originals,backup)) = _install_plan(some(index),files,target,attrs,true,policy,read)
+        let some((plan,originals,moves)) = _install_plan(some(index),files,target,attrs,true,policy,read)
             else { return err("edit"); };
         test.equal(list_len(originals),1);
-        test.equal(backup,[b"tracked"]);
+        test.equal(moves.backup,[b"tracked"]);
         test.equal((originals[0].name,originals[0].mode,originals[0].data),(path,0o100644,b"old\r\n"));
         test.equal(_install_folders(plan),some(list<bytes>()));
         test.equal((plan.added[0].oid,plan.added[0].mode,plan.added[0].data),(fresh,0o100755,b"new\r\n"));
@@ -8286,6 +8294,49 @@ fn test_git_checkout_edits() -> result<unit> {
         test.expect(is_none(_install_plan(some(index),files,target,attrs,true,policy,|_,_| none())),"missing original");
         test.expect(is_none(_install_image(path,id,0o100644,4,attrs,policy,|_,_| some(b"old\n"))),"expanded size");
         test.expect(is_none(_install_image(path,id,0o120000,128,attrs,policy,read)),"symlink");
+        ok(())
+    })
+}
+
+fn test_git_checkout_delete() -> result<unit> {
+    trials(|n| {
+        let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let id = encoding.hex(oid);
+        let stat = [1,2,3,4,5,6,7,n,3];
+        let old = |key| _InstallFile(key,oid,0o100644,b"old");
+        let version = 2+n%3;
+        let paths = [b"a/b/c",b"a/b/last",b"a/d/old",b"keep",b"z"];
+        let base = _InstallPlan(version,map<bytes,bytes>(),[for key in paths { old(key) }]);
+        let index = _install_index(base,|_,_,_| ok(stat),|_| id)?;
+        let some(files) = _status_index(some(index),|_| id) else { return err("base"); };
+        let policy = _InstallPolicy(false,false);
+        let some(attrs) = _attribute_table([],[],[],b"",false,|_| none()) else { return err("attributes"); };
+        let entry = |key| _StatusEntry(key,id,0o100644);
+        let read = |_,_| some(b"old");
+        let target = [entry(b"keep"),entry(b"a/d/new"),entry(b"other/path"),_StatusEntry(b"z",id,0o100755)];
+        let some((plan,prior,moves)) = _install_plan(some(index),files,target,attrs,true,policy,read)
+            else { return err("remove"); };
+        test.equal(moves.replacements,1);
+        test.equal(moves.backup,[b"a",b"a/b",b"a/d"]);
+        test.equal(moves.create,[b"other"]);
+        test.equal(moves.prune,[b"a/b"]);
+        test.equal([for item in prior { item.name }],[b"z",b"a/b/c",b"a/b/last",b"a/d/old"]);
+        test.equal(map_keys(plan.kept),[b"keep",b"z"]);
+        let next = _install_index(plan,|_,_,_| ok(stat),|_| id)?;
+        let some(updated) = _status_index(some(next),|_| id) else { return err("new index"); };
+        test.equal([for item in updated { item.path }],[b"a/d/new",b"keep",b"other/path",b"z"]);
+        let some((empty,all_files,all_moves)) = _install_plan(some(index),files,[],attrs,true,policy,read)
+            else { return err("empty target"); };
+        test.equal(all_moves.replacements,0);
+        test.equal(all_moves.prune,all_moves.backup);
+        test.equal(list_len(all_files),5);
+        let clear = _install_index(empty,|_,_,_| err("unexpected create"),|_| id)?;
+        let some(cleared) = _status_index(some(clear),|_| id) else { return err("empty index"); };
+        test.equal(list_len(cleared),0);
+        for path in [b"a",b"a/b",b"keep/child",b"a/d/old/child"] {
+            test.expect(is_none(_install_plan(some(index),files,[entry(path)],attrs,true,policy,read)),"file or directory collision");
+        }
+        test.expect(is_none(_install_plan(some(index),files,[],attrs,true,policy,|_,_| none())),"absent old image");
         ok(())
     })
 }

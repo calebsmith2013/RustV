@@ -215,7 +215,7 @@ impl Repository {
     // holds the reference locks and commits the new branch only on success.
     pub(super) fn checkout(&self, Oid target) -> result<(), Error> {
         #[cfg(unix)]
-        if let some(outcome) = self.additive_checkout(target) { return outcome; }
+        if let some(outcome) = self.tracked_checkout(target) { return outcome; }
         let repo = self.engine()?;
         unsafe {
             let commit = owned(ffi::git_object_free, |out| {
@@ -494,6 +494,20 @@ struct CheckoutFolders {
 
 #[cfg(target_os = "linux")]
 impl CheckoutFolders {
+    // Pin only old parents that the new index no longer needs. Enable
+    // removal only after index publication, never during rollback.
+    fn retire(&Path root, &rustv::RvList<Arc<[u8]>> names) -> option<Self> {
+        let mut guard = Self { created: Vec::new(), pending: false };
+        for key in names.as_slice() {
+            let relative = Path::new(stored_git_name(key)?);
+            let (parent, dir) = CheckoutParent::pin(root, relative.parent()?).ok()?;
+            let name = dir.join(relative.file_name()?);
+            let (child, _) = CheckoutParent::pin(root, relative).ok()?;
+            guard.created.push((parent, name, child));
+        }
+        some(guard)
+    }
+
     // Use paths relative to the pinned parent at each level.
     fn prepare(&Path root, rustv::RvList<Arc<[u8]>> names) -> result<Self, text> {
         let mut guard = Self { created: Vec::new(), pending: true };
@@ -668,6 +682,8 @@ impl CheckoutOriginal {
 #[cfg(target_os = "linux")]
 struct CheckoutEdits {
     Vec<CheckoutOriginal> entries,
+    usize replacements,
+    CheckoutFolders retired,
     option<rustv_temp::Entry> stage,
     rustv::RvList<Arc<[u8]>> folders,
     option<CheckoutFolders> created,
@@ -678,7 +694,7 @@ struct CheckoutEdits {
 impl CheckoutEdits {
     // All reads finish before acquiring index.lock. Recheck under it.
     fn capture(&Path root, &Path gitdir, &rustv::RvList<rustv::rv__InstallFile> prior,
-               rustv::RvList<Arc<[u8]>> folders) -> option<Self> {
+               rustv::rv__InstallMoves moves) -> option<Self> {
         use std::os::unix::fs::MetadataExt;
         let mut entries = Vec::new();
         if !prior.as_slice().is_empty() {
@@ -688,7 +704,9 @@ impl CheckoutEdits {
                 entries.push(CheckoutOriginal::capture(root, old, owner, device)?);
             }
         }
-        some(Self { entries, stage: none(), folders, created: none(), pending: true })
+        let retired = CheckoutFolders::retire(root, &moves.p_prune)?;
+        some(Self { entries, replacements: moves.p_replacements as usize, retired,
+            stage: none(), folders: moves.p_backup, created: none(), pending: true })
     }
 
     // Use a private directory on this volume, with an exclusive rename
@@ -713,6 +731,11 @@ impl CheckoutEdits {
     // Do not install the new index while an original is being edited.
     fn verify(&self) -> result<(), text> {
         if let some(stage) = self.stage.as_ref() { stage.verify().map_err(|e| e.to_string())?; }
+        for item in self.entries.iter().skip(self.replacements) {
+            if !item.name.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+                return err("removed Git checkout path reappeared".into());
+            }
+        }
         for item in &self.entries {
             if !item.saved.as_ref().is_some_and(|(parent, path)| parent.unchanged() && item.matches(path)) {
                 return err("Git checkout original changed".into());
@@ -749,7 +772,7 @@ struct CheckoutEdits;
 
 // Do not retry a second checkout engine after starting the write phase.
 #[cfg(unix)]
-fn install_additions(&Path root, PathBuf destination, option<Arc<[u8]>> original, u32 permissions,
+fn install_checkout(&Path root, PathBuf destination, option<Arc<[u8]>> original, u32 permissions,
                      rustv::rv__InstallPlan plan, rustv::RvList<Arc<[u8]>> folders,
                      CheckoutEdits originals) -> result<(), text> {
     use std::io::Write;
@@ -844,7 +867,7 @@ fn install_additions(&Path root, PathBuf destination, option<Arc<[u8]>> original
     lock.path = none();
     for item in &mut files { item.pending = false; }
     #[cfg(target_os = "linux")]
-    { dirs.pending = false; edits.pending = false; }
+    { dirs.pending = false; edits.pending = false; edits.retired.pending = true; }
     ok(())
 }
 
@@ -852,7 +875,7 @@ fn install_additions(&Path root, PathBuf destination, option<Arc<[u8]>> original
 impl Repository {
     // Use the verified index and attribute view for this worktree only.
     // No mutation occurs until all proposed objects are present and valid.
-    fn additive_checkout(&self, Oid target) -> option<result<(), Error>> {
+    fn tracked_checkout(&self, Oid target) -> option<result<(), Error>> {
         use std::os::unix::fs::MetadataExt;
         let root = self.workdir()?;
         let destination = self.path().join("index");
@@ -869,15 +892,14 @@ impl Repository {
         let (id, tree) = odb.revision(target, true).ok()?;
         if id != target { return none(); }
         let entries = checkout_files(&odb, tree)?;
-        if entries.len() < files.len() { return none(); }
         let (staged, _, attributes) = self.checkout_inputs(&odb, 0, &files)?;
-        let (plan, prior, backup) = rustv::rv__install_plan(image.clone(), files, entries, attributes,
+        let (plan, prior, moves) = rustv::rv__install_plan(image.clone(), files, entries, attributes,
             rustv::rv_map_len(staged.p_flags) == 0, policy, |oid, room| checkout_body(&odb, oid, room))?;
         if plan.p_added.as_slice().iter().any(|item| item.p_name.contains(&b'/')) &&
             !(cfg!(target_os = "linux") && Path::new("/proc/self/fd").is_dir()) {
             return none();
         }
-        let folders = rustv::rv__install_folders(plan.clone())?;
+        let folders = moves.p_create.clone();
         for key in folders.as_slice() {
             let path = root.join(stored_git_name(key)?);
             if !path.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
@@ -885,10 +907,10 @@ impl Repository {
             }
         }
         #[cfg(target_os = "linux")]
-        let originals = CheckoutEdits::capture(&root, destination.parent()?, &prior, backup)?;
+        let originals = CheckoutEdits::capture(&root, destination.parent()?, &prior, moves)?;
         #[cfg(not(target_os = "linux"))]
-        let originals = if prior.as_slice().is_empty() && backup.as_slice().is_empty() { CheckoutEdits } else { return none(); };
-        some(install_additions(&root, destination, image, permissions, plan, folders, originals).map_err(Error::new))
+        let originals = if prior.as_slice().is_empty() { CheckoutEdits } else { return none(); };
+        some(install_checkout(&root, destination, image, permissions, plan, folders, originals).map_err(Error::new))
     }
 }
 

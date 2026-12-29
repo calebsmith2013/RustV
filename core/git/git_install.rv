@@ -5,6 +5,7 @@ use std bytes as buf;
 use std encoding;
 
 struct _InstallFile(bytes name, bytes oid, int mode, bytes data);
+struct _InstallMoves(int replacements, list<bytes> create, list<bytes> backup, list<bytes> prune);
 struct _InstallPlan(int version, map<bytes,bytes> kept, list<_InstallFile> added);
 
 // Keep the fixed portion of each checked entry. The previous name can
@@ -192,14 +193,14 @@ fn _install_image(bytes key, text id, int mode, int room, _Attributes attrs, _In
 }
 
 // Prepare new files and the exact worktree images to check before
-// replacing regular files. Leave removals, attribute file changes and
+// replacing or deleting regular files. Leave attribute file changes and
 // case-folded names to the full checkout. Bound memory and handles even
 // when all blobs are empty.
 fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry> entries,
                  _Attributes attrs, bool clean, _InstallPolicy policy,
-                 fn(text,int) -> option<bytes> load) -> option<(_InstallPlan,list<_InstallFile>,list<bytes>)> {
-    if !clean || attrs.fold || list_len(entries)<list_len(files) ||
-       list_len(entries)-list_len(files)>128 { return none(); }
+                 fn(text,int) -> option<bytes> load) -> option<(_InstallPlan,list<_InstallFile>,_InstallMoves)> {
+    if !clean || attrs.fold || list_len(entries)>list_len(files)+128 ||
+       list_len(files)>list_len(entries)+128 { return none(); }
     let (version,kept) = if let some(image) = index {
         let rows = _install_rows(image,files)?;
         (byte_at(image,7),rows)
@@ -228,11 +229,30 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         room=remaining;
         push(added,file);
     }
-    if map_len(original)!=0 || list_len(added)==0 { return none(); }
-    // Keep each saved original at its own relative path so a caller
-    // can recover it if rollback hits a concurrent replacement.
+let changes = list_len(added)+map_len(original);
+    if changes==0 || changes>128 { return none(); }
+    // Check for missing parents against the complete old index first.
+    // A different file in a directory can replace its last tracked child.
+    let create = _install_folders(_InstallPlan(version,kept,added))?;
+    let replacements = list_len(prior);
+    let mut retained = kept;
+    for key in map_keys(original) {
+        if !_install_path(key) { return none(); }
+        let (id,mode) = map_get(original,key)?;
+        let (old,left) = _install_image(key,id,mode,room,attrs,policy,load)?;
+        let _ = map_take(retained,key)?;
+        room=left;
+        push(prior,old);
+    }
+    // The inverse comparison identifies directories that lose their
+    // last tracked file. A file/directory conflict in either direction
+    // must leave the entire plan to the full checkout.
+    let mut final_names = retained;
+    for item in added { put(final_names,item.name,b""); }
+    let prune = _install_folders(_InstallPlan(version,final_names,prior))?;
     let backup = _install_folders(_InstallPlan(2,map<bytes,bytes>(),prior))?;
-    some((_InstallPlan(version,kept,added),prior,backup))
+    let moves = _InstallMoves(replacements,create,backup,prune);
+    some((_InstallPlan(version,retained,added),prior,moves))
 }
 
 // On disk each stat field occupies four bytes, even on a 64-bit host.
