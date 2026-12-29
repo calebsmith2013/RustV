@@ -230,3 +230,33 @@ fn _inspection_format(map<bytes,option<bytes>> entries) -> bool {
     }
     true
 }
+
+// A retained handle can later be used by the transport. Keep the
+// direct opener to format zero with no extensions. A transient reader
+// can also recognize the supported version-one inspection layouts.
+fn _handle_settings(bool inspection, _GitSettings config) -> option<_GitSettings> {
+    if inspection { return some(config); }
+    let version = option_unwrap_or(map_get(config.entries,b"core.repositoryformatversion"),some(b"0"));
+    if version!=some(b"0") { return none(); }
+    for key in map_keys(config.entries) {
+        if buf.starts_with(key,b"extensions.") { return none(); }
+    }
+    some(config)
+}
+
+eq struct _HandleIdentity(int owner, int root_device, int root_inode,
+                          int git_device, int git_inode);
+
+// Pin the identity of both directories, including for a bare repository.
+// A new .git directory inside a bare root would redirect a later open.
+// A new commondir or gitdir can change storage without moving the root.
+fn _handle_identity(int owner, path root, path directory, fn(path) -> option<(int,int,int)> stamp,
+                    fn(path,text) -> bool absent) -> option<_HandleIdentity> {
+    let (user,device,inode) = stamp(root)?;
+    if user!=owner { return none(); }
+    let bare = root==directory;
+    if bare && !absent(root,".git") { return none(); }
+    let (uid,dev,ino) = if bare { (user,device,inode) } else { stamp(directory)? };
+    if uid!=owner || !absent(directory,"commondir") || !absent(directory,"gitdir") { return none(); }
+    some(_HandleIdentity(owner,device,inode,dev,ino))
+}

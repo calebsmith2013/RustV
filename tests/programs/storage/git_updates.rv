@@ -48,6 +48,14 @@ fn main() -> result<unit> {
         return ok(());
     }
     let repo = git.open(path("."))?;
+    if mode == "held" {
+        io.write_line(git.commit(repo)?)?;
+        if io.read_line()?!=some("continue") { return err("cancelled"); }
+        match git.commit(repo) {
+            ok(id) { return io.write_line(id); }
+            err(why) { return io.write_line("error "+why); }
+        }
+    }
     if mode == "mirror" { return git.mirror(repo,address); }
     if mode == "tree" {
         match git.head(repo) {

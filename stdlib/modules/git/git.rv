@@ -24,6 +24,15 @@ use std::{
 
 pub type Repository = Arc<Mutex<driver::Repository>>;
 
+// Check the observed directories once per operation while holding the
+// same mutex used for transport and reference updates.
+fn repository_lock(&Repository handle) -> result<std::sync::MutexGuard<'_, driver::Repository>, text> {
+    let repo = handle.lock().map_err(|_| "repository unavailable")?;
+    #[cfg(unix)]
+    repo.check_identity()?;
+    ok(repo)
+}
+
 // Open an inspection scoped to the current operation.
 fn open_repository(&std::path::Path path) -> result<driver::Repository, Error> {
     driver::Repository::open(path, true)
@@ -73,7 +82,7 @@ pub fn rv_bounded_head(
 // Resolve the current commit and collect its tree entries under one repository lock.
 fn snapshot(Repository repo, option<TreeLimits> limits) -> TaskFuture<result<Snapshot, text>> {
     Box::pin(worker(move || {
-        let repo = repo.lock().map_err(|_| "repository unavailable")?;
+        let repo = repository_lock(&repo)?;
         let value = repository_snapshot(&repo, limits)?;
         ok(Snapshot {
             p_commit: value.p_commit,
@@ -126,7 +135,7 @@ fn invalid_oid(text issue) -> text {
 // Read an object by its identifier and return the blob bytes.
 pub fn rv_blob(Repository repo, text oid) -> TaskFuture<result<Arc<[u8]>, text>> {
     Box::pin(worker(move || {
-        let repo = repo.lock().map_err(|_| "repository unavailable")?;
+        let repo = repository_lock(&repo)?;
         rustv::rv_blob(
             oid,
             |key| {
@@ -143,7 +152,7 @@ pub fn rv_blob(Repository repo, text oid) -> TaskFuture<result<Arc<[u8]>, text>>
 // Look up the byte length of a blob by its object identifier.
 pub fn rv_blob_size(Repository repo, text oid) -> TaskFuture<result<int, text>> {
     Box::pin(worker(move || {
-        let repo = repo.lock().map_err(|_| "repository unavailable")?;
+        let repo = repository_lock(&repo)?;
         rustv::rv_blob_size(oid, |key| {
             let id = Oid::from_bytes(&key).map_err(|e| e.to_string())?;
             let odb = repo.odb();
@@ -330,7 +339,7 @@ fn update_preflight(
 // Report whether the checkout is ready to update from a particular remote.
 pub fn rv_update_status(Repository repo, text expected) -> TaskFuture<result<text, text>> {
     Box::pin(worker(move || {
-        let repo = repo.lock().map_err(|_| "repository unavailable")?;
+        let repo = repository_lock(&repo)?;
         update_preflight(&repo, (!is_empty(expected)).then_some(expected.as_str()))
             .map_err(|e| e.to_string())
     }))
@@ -427,7 +436,7 @@ fn fetch_update(
     option<ExternalTransport> external,
 ) -> TaskFuture<result<FetchedUpdate, text>> {
     Box::pin(worker(move || {
-        let repo = handle.lock().map_err(|_| "repository unavailable")?;
+        let repo = repository_lock(&handle)?;
         inspect_fetch(handle.clone(), &repo, expected, auth, external).map_err(|e| e.to_string())
     }))
 }
@@ -528,7 +537,7 @@ pub fn rv_apply_update(FetchedUpdate update) -> TaskFuture<result<text, text>> {
         let some(plan) = update.plan else {
             return ok(update.p_status);
         };
-        let repo = plan.repo.lock().map_err(|_| "repository unavailable")?;
+        let repo = repository_lock(&plan.repo)?;
         apply_fetched(&plan, &repo)
     }))
 }
@@ -578,7 +587,7 @@ pub fn rv_update_https(
 // Return the object identifier of the commit at HEAD.
 pub fn rv_commit(Repository repo) -> TaskFuture<result<text, text>> {
     Box::pin(worker(move || {
-        let repo = repo.lock().map_err(|_| "repository unavailable")?;
+        let repo = repository_lock(&repo)?;
         let odb = repo.odb();
         let (commit, _) = repo.head_snapshot(&odb)?;
         ok(rustv::rv_commit(Arc::from(commit.as_bytes())))
@@ -588,7 +597,7 @@ pub fn rv_commit(Repository repo) -> TaskFuture<result<text, text>> {
 /// Mirror all refs, including removals, to an explicitly selected backup.
 pub fn rv_mirror(Repository repo, text destination) -> TaskFuture<result<(), text>> {
     Box::pin(worker(move || {
-        let repo = repo.lock().map_err(|_| "repository unavailable")?;
+        let repo = repository_lock(&repo)?;
         mirror_refs(&repo, &destination).map_err(|e| e.to_string())
     }))
 }

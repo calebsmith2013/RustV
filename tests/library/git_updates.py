@@ -96,8 +96,6 @@ def exercise(app, work):
     assert inspect_bare() == b"=tracked"
     git(bare, "gc", "--quiet")
     assert inspect_bare() == b"=tracked"
-    git(bare, "config", "core.repositoryformatversion", "99")
-    assert inspect_bare() == b"-"
     original = (classic / ".git/config").read_bytes()
     versioned = original + b"[core]\n\trepositoryformatversion = 1\n[extensions]\n"
     for flag in (b"objectFormat = sha1", b"noop = true", b"worktreeConfig = true",
@@ -114,6 +112,43 @@ def exercise(app, work):
     assert inspect_checkout() == b"-"
     (classic / ".git/config").write_bytes(b"[core]\n\tbare = false\n")
     assert inspect_checkout() == b"=tracked"
+
+    # A shared handle reads new commits in the same repository. Refuse
+    # a replacement at the same path even if its copied HEAD is valid.
+    if os.name == "posix":
+        import shutil
+        (classic / ".git/config").write_bytes(original)
+        def held(root, change):
+            before = git(root, "rev-parse", "HEAD")
+            with ThreadPoolExecutor(max_workers=1) as pool, subprocess.Popen(
+                    [app, "held", "-"], cwd=root, stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, text=True, env=env) as process:
+                try:
+                    assert pool.submit(process.stdout.readline).result(timeout=30) == before + "\n"
+                    changed = change()
+                    result, _ = process.communicate("continue\n", timeout=30)
+                    assert process.returncode == 0 and result == changed + "\n", (root, result)
+                finally:
+                    if process.poll() is None:
+                        process.kill()
+        held(classic, lambda: commit(classic, "another"))
+        for root, target in [(classic, classic / ".git"), (classic, classic), (bare, bare)]:
+            def replace():
+                moved = work / "original-repository"
+                target.rename(moved)
+                shutil.copytree(moved, target)
+                return "error Git repository changed since open"
+            held(root, replace)
+            shutil.rmtree(target)
+            (work / "original-repository").rename(target)
+        for version in ["1", "99"]:
+            git(classic, "config", "core.repositoryformatversion", version)
+            result = subprocess.run([app, "tree", "-"], cwd=classic, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, env=env, timeout=30)
+            assert (result.returncode == 0) == (version == "1"), (version, result)
+        (classic / ".git/config").write_bytes(original)
+    git(bare, "config", "core.repositoryformatversion", "99")
+    assert inspect_bare() == b"-"
 
     # A global message search pushes loose names before unshadowed
     # packed ones. Equal commit times expose the order of those pushes.

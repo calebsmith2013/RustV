@@ -6120,6 +6120,46 @@ fn test_git_status_rows() -> result<unit> {
     })
 }
 
+fn test_git_shared_handle() -> result<unit> {
+    trials(|n| {
+        let root = path("here");
+        let dir = path("here/.git");
+        let other = n^1;
+        let absent = |base,name| true;
+        let user = n&65535;
+        let info = |base| if base==root { some((user,2,n)) } else { some((user,3,other)) };
+        let expected = _HandleIdentity(user,2,n,3,other);
+        test.equal(_handle_identity(user,root,dir,info,absent),some(expected));
+        test.equal(_handle_identity(user,root,root,info,absent),some(_HandleIdentity(user,2,n,2,n)));
+        test.equal(_handle_identity(user,root,root,info,|base,name| name!=".git"),none::<_HandleIdentity>());
+        for missing in [root,dir] {
+            let lost = |base| if base==missing { none::<(int,int,int)>() } else { info(base) };
+            test.equal(_handle_identity(user,root,dir,lost,absent),none::<_HandleIdentity>());
+            let moved = |base| if base==missing { some((user,9,n)) } else { info(base) };
+            test.expect(_handle_identity(user,root,dir,moved,absent)!=some(expected),"replacement");
+            let foreign = |base| if base==missing { some((user+1,3,n)) } else { info(base) };
+            test.equal(_handle_identity(user,root,dir,foreign,absent),none::<_HandleIdentity>());
+        }
+        for key in ["commondir","gitdir"] {
+            test.equal(_handle_identity(user,root,dir,info,|base,name| base!=dir || name!=key),
+                       none::<_HandleIdentity>());
+        }
+        let config = |values| _GitSettings(values,set<bytes>(),[]);
+        let mut entries = map<bytes,option<bytes>>();
+        test.expect(is_some(_handle_settings(false,config(entries))),"default format");
+        put(entries,b"core.bare",some(b"false"));
+        for version in [none::<bytes>(),some(b"0"),some(b"1"),some(b"new")] {
+            put(entries,b"core.repositoryformatversion",version);
+            test.equal(is_some(_handle_settings(false,config(entries))),version==some(b"0"));
+            test.expect(is_some(_handle_settings(true,config(entries))),"inspect separately");
+        }
+        put(entries,b"core.repositoryformatversion",some(b"0"));
+        put(entries,b"extensions.objectformat",some(b"sha1"));
+        test.expect(is_none(_handle_settings(false,config(entries))),"extended repository needs full open");
+        ok(())
+    })
+}
+
 fn test_git_inspection_layout() -> result<unit> {
     trials(|n| {
         let user = n%65536;

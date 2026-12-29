@@ -106,6 +106,8 @@ pub struct Repository {
     PathBuf directory,
     PathBuf common,
     option<PathBuf> checkout,
+    #[cfg(unix)]
+    option<rustv::rv__HandleIdentity> original,
 }
 
 // A repository can move between workers. The SDK holds its mutex across
@@ -147,9 +149,35 @@ unsafe fn owned<'r,T>(
 }
 
 impl Repository {
-    // A transient reader may need the provider for an unsupported
-    // expression or status scan. Keep its handle until all borrows end.
+    // Compare native device and inode numbers without following a new
+    // symlink at either directory. Only conventional Unix layouts qualify.
+    #[cfg(unix)]
+    fn identity(&self, &Path root, u32 user) -> option<rustv::rv__HandleIdentity> {
+        use std::os::unix::fs::MetadataExt;
+        rustv::rv__handle_identity(user as int, root.to_path_buf(), self.path(), |dir| {
+            let metadata = dir.symlink_metadata().ok()?;
+            metadata.is_dir().then(|| (metadata.uid() as int, metadata.dev(), metadata.ino()))
+        }, |dir, name| dir.join(name).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound))
+    }
+
+    // Replacing a checkout must not redirect a retained handle. Bind a
+    // deferred provider open to the same canonical root as direct reads.
+    #[cfg(unix)]
+    pub(super) fn check_identity(&self) -> result<(), text> {
+        if let some(expected) = &self.original {
+            let root = self.checkout.as_ref().unwrap_or(&self.directory);
+            let user = repository_user().map_err(|e| e.to_string())?;
+            if self.identity(root, user).as_ref() != some(expected) {
+                return err("Git repository changed since open".into());
+            }
+        }
+        ok(())
+    }
+
+    // Transports and unsupported reads share one owned provider handle.
     fn engine(&self) -> result<*mut ffi::git_repository, Error> {
+        #[cfg(unix)]
+        self.check_identity().map_err(Error::new)?;
         if let some(raw) = self.raw.get() { return ok(*raw); }
         initialize()?;
         let mut raw = ptr::null_mut();
@@ -159,14 +187,16 @@ impl Repository {
     }
 
     // Open an exact location without searching parent directories.
-    // Long-lived handles and writes always bind to the engine up front.
+    // Extended and linked layouts still open the provider for retained handles.
     pub(super) fn open(&Path path, bool inspection) -> result<Self, Error> {
         let mut repo = Self {
             raw: std::cell::OnceCell::new(), location: path_string(path)?,
             directory: PathBuf::new(), common: PathBuf::new(), checkout: none(),
+            #[cfg(unix)]
+            original: none(),
         };
         #[cfg(unix)]
-        if inspection {
+        {
             use std::os::unix::fs::MetadataExt;
             if let (ok(root), ok(user)) = (path.canonicalize(), repository_user()) {
                 let metadata = |dir: PathBuf, name: text| {
@@ -181,17 +211,26 @@ impl Repository {
                 repo.directory = if bare { root.clone() } else { marker };
                 repo.common = repo.directory.clone();
                 if rustv::rv__inspection_layout(user as int, bare, |name| metadata(root.clone(), name),
-                    |name| absent(repo.directory.clone(), name), || repo.config().ok()) {
-                    if !bare { repo.checkout = some(root); }
-                    return ok(repo);
-                }
-                if let some((local, common)) = rustv::rv__inspection_pointer(user as int, root.clone(),
-                    metadata, absent, worktree_pointer, worktree_storage, config_name) {
-                    repo.directory = local;
-                    repo.common = common;
-                    if rustv::rv__inspection_settings(false, repo.config().ok()) {
-                        repo.checkout = some(root);
+                    |name| absent(repo.directory.clone(), name), || {
+                        rustv::rv__handle_settings(inspection, repo.config().ok()?)
+                    }) {
+                    if !inspection { repo.original = repo.identity(&root, user); }
+                    if inspection || is_some(repo.original.as_ref()) {
+                        repo.location = path_string(&root)?;
+                        if !bare { repo.checkout = some(root); }
                         return ok(repo);
+                    }
+                }
+                if inspection {
+                    if let some((local, common)) = rustv::rv__inspection_pointer(user as int, root.clone(),
+                        metadata, absent, worktree_pointer, worktree_storage, config_name) {
+                        repo.directory = local;
+                        repo.common = common;
+                        if rustv::rv__inspection_settings(false, repo.config().ok()) {
+                            repo.location = path_string(&root)?;
+                            repo.checkout = some(root);
+                            return ok(repo);
+                        }
                     }
                 }
             }
