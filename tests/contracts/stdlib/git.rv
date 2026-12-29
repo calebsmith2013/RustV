@@ -6520,6 +6520,20 @@ fn test_git_folded_exchange() -> result<unit> {
     })
 }
 
+fn test_git_callback_diagnostic() -> result<unit> {
+    trials(|n| {
+        let name = "refs/heads/update-" + int_text(n);
+        let reason = "branch rule " + int_text(n);
+        test.equal(_backup_rejection(name,reason),"backup rejected " + name + ": " + reason);
+        test.equal(_use_refusal(none()),true);
+        test.equal(_use_refusal(some((-1i64,"operation cancelled"))),true);
+        test.equal(_use_refusal(some((-17i64,"transfer failed"))),false);
+        test.equal(_use_refusal(some((-1i64,"TLS: Peer Verification Failed"))),false);
+        test.equal(_use_refusal(some((-1i64,"Unknown CA"))),false);
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

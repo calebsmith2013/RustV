@@ -13,12 +13,26 @@ use std::{
 struct Attempt {
     TransportAuth auth,
     AtomicBool tried,
+    std::sync::OnceLock<Error> refusal,
 }
 
 impl Attempt {
     // Every operation starts with one unused authorization.
     fn new(TransportAuth auth) -> Self {
-        Self { auth, tried: AtomicBool::new(false) }
+        Self { auth, tried: AtomicBool::new(false), refusal: std::sync::OnceLock::new() }
+    }
+
+    // A callback may run on a worker thread. Keep its first refusal
+    // with this operation until the calling thread has the final result.
+    fn finish<T>(&self, result<T,Error> outcome) -> result<T,Error> {
+        if let some(problem) = self.refusal.get() {
+            let diagnostic = match &outcome {
+                err(e) => some((e.code as i64,e.detail.clone())),
+                ok(_) => none(),
+            };
+            if rustv::rv__use_refusal(diagnostic) { return err(problem.clone()); }
+        }
+        outcome
     }
 
     // Recheck the actual callback address against both origin parsers.
@@ -75,16 +89,17 @@ impl Attempt {
     }
 }
 
-// Translate a callback refusal into the calling thread's Git diagnostic.
+// Only the operation's live Attempt may be passed as a non-null payload.
 // Never allow a panic to unwind across the C boundary.
-fn callback(impl FnOnce() -> result<c_int, Error> operation) -> c_int {
-    let result = catch_unwind(AssertUnwindSafe(|| match operation() {
+unsafe fn callback(*mut c_void data, impl FnOnce(&Attempt) -> result<c_int, Error> operation) -> c_int {
+    if data.is_null() { return -1; }
+    let attempt = unsafe { &*data.cast::<Attempt>() };
+    let result = catch_unwind(AssertUnwindSafe(|| match operation(attempt) {
         ok(code) => code,
         err(problem) => {
-            if let ok(message) = string(&problem.detail) {
-                unsafe { ffi::git_error_set_str(problem.domain, message.as_ptr()); }
-            }
-            problem.code
+            let code = problem.code;
+            let _ = attempt.refusal.set(problem);
+            code
         }
     }));
     unwrap_or(result, -1)
@@ -94,24 +109,23 @@ fn callback(impl FnOnce() -> result<c_int, Error> operation) -> c_int {
 // The only installed payload is the operation's live Attempt.
 extern "C" fn acquire(*mut *mut ffi::git_cred out, *const c_char address, *const c_char login,
                       u32 allowed, *mut c_void data) -> c_int {
-    callback(|| unsafe {
-        if out.is_null() || data.is_null() || address.is_null() {
+    unsafe { callback(data, |attempt| {
+        if out.is_null() || address.is_null() {
             return err(Error::new("remote authentication unavailable".into()));
         }
-        let attempt = &*data.cast::<Attempt>();
         let user = (!login.is_null()).then(|| name(login)).transpose()?;
         attempt.offer(out, name(address)?, user, allowed)
-    })
+    }) }
 }
 
 // A non-null server status rejects that specific backup reference.
-extern "C" fn pushed(*const c_char reference, *const c_char status, *mut c_void _data) -> c_int {
-    callback(|| {
+extern "C" fn pushed(*const c_char reference, *const c_char status, *mut c_void data) -> c_int {
+    unsafe { callback(data, |_| {
         if status.is_null() { return ok(0); }
-        let key = unsafe { name(reference)? };
-        let reason = unsafe { name(status)? };
-        err(Error::new(format!("backup rejected {key}: {reason}")))
-    })
+        let key = name(reference)?;
+        let reason = name(status)?;
+        err(Error::new(rustv::rv__backup_rejection(key.to_owned(), reason.to_owned())))
+    }) }
 }
 
 // Populate the caller's already isolated staging directory. A clone owns
@@ -124,9 +138,9 @@ pub(super) fn clone_into(&str address, &Path destination, TransportAuth auth, bo
     options.version = ffi::GIT_CLONE_OPTIONS_VERSION;
     options.checkout_opts = checkout_options(public_https);
     options.fetch_opts = attempt.fetch_options(false);
-    unsafe { owned(ffi::git_repository_free, |out| {
+    attempt.finish(unsafe { owned(ffi::git_repository_free, |out| {
         ffi::git_clone(out, source.as_ptr(), path.as_ptr(), &options)
-    })? };
+    }) })?;
     ok(())
 }
 
@@ -170,7 +184,7 @@ impl Remote<'_> {
         let code = unsafe { ffi::git_remote_fetch(self.handle.raw, ptr::null(), &options, ptr::null()) };
         let fetched = check(code);
         unsafe { ffi::git_remote_disconnect(self.handle.raw); }
-        fetched.map(|_| ())
+        self.attempt.finish(fetched).map(|_| ())
     }
 
     // Inspect the names the destination advertises to a push client.
@@ -194,7 +208,7 @@ impl Remote<'_> {
         };
         let names = read();
         unsafe { ffi::git_remote_disconnect(remote); }
-        names
+        self.attempt.finish(names)
     }
 
     // Keep both the strings and the pointer array alive for this one push.
@@ -207,10 +221,12 @@ impl Remote<'_> {
         options.pb_parallelism = 1;
         options.proxy_opts.version = ffi::GIT_PROXY_OPTIONS_VERSION;
         options.follow_redirects = ffi::GIT_REMOTE_REDIRECT_INITIAL;
+        let _ = self.attempt.refusal.take();
         self.attempt.tried.store(false, Ordering::Relaxed);
         options.callbacks = self.attempt.callbacks();
         options.callbacks.push_update_reference = some(pushed);
-        check(unsafe { ffi::git_remote_push(self.handle.raw, &refs, &options) })?;
+        let code = unsafe { ffi::git_remote_push(self.handle.raw, &refs, &options) };
+        self.attempt.finish(check(code))?;
         ok(())
     }
 }

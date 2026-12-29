@@ -257,6 +257,18 @@ fn _certificate(_Transport kind, text reason) -> bool {
     false
 }
 
+// Keep the local callback explanation when the transport reports a
+// generic failure. A certificate failure must still stop retries.
+fn _use_refusal(option<(i64,text)> engine) -> bool {
+    let some((code,detail)) = engine else { return true; };
+    code != -17i64 && !_certificate(_Transport::Other,utf8.ascii_lower(detail))
+}
+
+// A server may accept the connection but reject a single backup ref.
+fn _backup_rejection(text reference, text reason) -> text {
+    f"backup rejected {reference}: {reason}"
+}
+
 // Recognize transient transfer failures by transport category and diagnostic.
 fn _retryable(_Transport kind, text reason) -> bool {
     if kind == _Transport::Network { return true; }

@@ -275,8 +275,6 @@ unsafe extern "C" {
     pub fn git_error_clear();
     // Borrow the current thread's latest engine diagnostic.
     pub fn git_error_last() -> *const git_error;
-    // Set the current thread's callback diagnostic.
-    pub fn git_error_set_str(c_int error_class, *const c_char description) -> c_int;
     // Read the capabilities of the linked library.
     pub fn git_libgit2_features() -> c_int;
     // Acquire the driver's process-wide engine reference.
