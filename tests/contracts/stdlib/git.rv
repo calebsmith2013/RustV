@@ -7734,6 +7734,32 @@ fn test_git_install_identity() -> result<unit> {
     })
 }
 
+fn test_git_install_parent() -> result<unit> {
+    trials(|n| {
+        let tag = encoding.bytes("dir"+int_text(n));
+        let prefix = bytes.concat(tag,b"/");
+        let tracked = [b"a",bytes.concat(tag,b"-suffix"),bytes.concat(prefix,b"nested/current"),b"z"];
+        test.equal(_install_parent(b"plain",[]),true);
+        test.equal(_install_parent(bytes.concat(prefix,hex"ff"),tracked),true);
+        test.equal(_install_parent(bytes.concat(prefix,b"nested/extra"),tracked),true);
+        test.equal(_install_parent(bytes.concat(prefix,b"absent/new"),tracked),false);
+        test.equal(_install_parent(bytes.concat(prefix,b"nested/.gitattributes"),tracked),false);
+        test.equal(_install_parent(bytes.concat(prefix,b".git/config"),tracked),false);
+        test.equal(_install_parent(bytes.concat(prefix,b"../escape"),tracked),false);
+        test.equal(_install_parent(bytes.concat(prefix,b".GitAttributes"),tracked),false);
+        test.equal(_install_parent(b"a/new",tracked),false);
+        test.equal(_install_parent(b"z/new",tracked),false);
+        test.equal(_install_parent(b"x/new",[]),false);
+        test.equal(_install_parent(b"x/new",[b"x2/current"]),false);
+        test.equal(_install_parent(b"x/new",[b"x/sub/current"]),true);
+        for count in [255,256,4096] {
+            let key = bytes.concat(prefix,encoding.bytes(text.repeat("a",count)));
+            test.equal(_install_parent(key,tracked),count==255);
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

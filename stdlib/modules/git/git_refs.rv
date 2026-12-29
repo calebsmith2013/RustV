@@ -409,10 +409,56 @@ impl Drop for LockedReference {
     }
 }
 
+// A held directory descriptor keeps creation and rollback in the same
+// directory even if another process renames an ancestor. Reopen the
+// visible name without following links before publishing the new index.
+#[cfg(target_os = "linux")]
+struct CheckoutParent {
+    PathBuf root,
+    PathBuf relative,
+    std::fs::File handle,
+}
+
+#[cfg(target_os = "linux")]
+impl CheckoutParent {
+    // Traverse Git path components through checked directory descriptors.
+    fn open(&Path root, &Path relative) -> std::io::Result<std::fs::File> {
+        let mut parent = rustv_std::unix::open_folder(root)?;
+        for part in relative.iter() {
+            parent = rustv_std::unix::open_child_folder(&parent, part)?;
+        }
+        ok(parent)
+    }
+
+    // Retain the handle until the matching file guard is dropped.
+    fn pin(&Path root, &Path relative) -> result<(Self, PathBuf), text> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::fs::MetadataExt;
+        let handle = Self::open(root, relative).map_err(|e| e.to_string())?;
+        let path = PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()));
+        let held = handle.metadata().map_err(|e| e.to_string())?;
+        let via = path.metadata().map_err(|e| e.to_string())?;
+        if via.dev() != held.dev() || via.ino() != held.ino() {
+            return err("cannot resolve Git checkout directory".into());
+        }
+        ok((Self { root: root.into(), relative: relative.into(), handle }, path))
+    }
+
+    // Compare the current visible parent to the directory used for creation.
+    fn unchanged(&self) -> bool {
+        use std::os::unix::fs::MetadataExt;
+        let ok(held) = self.handle.metadata() else { return false; };
+        let ok(now) = Self::open(&self.root, &self.relative).and_then(|d| d.metadata()) else { return false; };
+        held.dev() == now.dev() && held.ino() == now.ino()
+    }
+}
+
 // An exclusive create never truncates an existing path. If staging
 // fails, remove only an unmodified prefix still owned by this handle.
 #[cfg(unix)]
 struct CheckoutAddition {
+    #[cfg(target_os = "linux")]
+    option<CheckoutParent> parent,
     PathBuf name,
     std::fs::File file,
     Arc<[u8]> data,
@@ -426,6 +472,8 @@ impl CheckoutAddition {
     // replaced or edited by another writer must survive a failed update.
     fn matches(&self, bool complete) -> bool {
         use std::os::unix::fs::{FileExt, MetadataExt};
+        #[cfg(target_os = "linux")]
+        if complete && self.parent.as_ref().is_some_and(|p| !p.unchanged()) { return false; }
         let ok(open) = self.file.metadata() else { return false; };
         let some(stamp) = self.stamp.as_ref() else { return false; };
         if open.ctime() != stamp.ctime() || open.ctime_nsec() != stamp.ctime_nsec()
@@ -468,10 +516,26 @@ fn install_additions(&Path root, PathBuf destination, Arc<[u8]> original,
     if !current() { return err("Git index changed during checkout".into()); }
     let mut files = Vec::new();
     let payload = rustv::rv__install_index(plan, |key, mode, data| {
-        let name = root.join(stored_git_name(&key).ok_or("invalid Git checkout path")?);
+        let relative = Path::new(stored_git_name(&key).ok_or("invalid Git checkout path")?);
+        let leaf = relative.file_name().ok_or("missing Git checkout name")?;
+        let folder = relative.parent().ok_or("missing Git checkout directory")?;
+        #[cfg(target_os = "linux")]
+        let (parent, name) = if folder.as_os_str().is_empty() {
+            (none(), root.join(leaf))
+        } else {
+            let (parent, path) = CheckoutParent::pin(root, folder)?;
+            (some(parent), path.join(leaf))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let name = if folder.as_os_str().is_empty() { root.join(leaf) }
+            else { return err("unsupported nested Git checkout".into()); };
         let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true)
             .mode(mode as u32 & 0o777).open(&name).map_err(|e| format!("cannot create Git checkout file: {e}"))?;
-        let mut guard = CheckoutAddition { name, file, data, pending: true, stamp: none() };
+        let mut guard = CheckoutAddition {
+            #[cfg(target_os = "linux")]
+            parent,
+            name, file, data, pending: true, stamp: none(),
+        };
         let write = guard.file.write_all(&guard.data);
         guard.stamp = guard.file.metadata().ok();
         write.and_then(|_| guard.file.sync_all()).map_err(|e| e.to_string())?;
@@ -526,6 +590,10 @@ impl Repository {
                     some((size as int, kind == ffi::GIT_OBJECT_BLOB))
                 }, |key| some(odb.read_blob(Oid::from_bytes(&key).ok()?).ok()?.into_data()))
             })?;
+        if plan.p_added.as_slice().iter().any(|item| item.p_name.contains(&b'/')) &&
+            !(cfg!(target_os = "linux") && Path::new("/proc/self/fd").is_dir()) {
+            return none();
+        }
         some(install_additions(&root, destination, image, info.mode(), plan).map_err(Error::new))
     }
 }

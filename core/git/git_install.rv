@@ -129,9 +129,25 @@ fn _install_body(bytes raw, text oid, int limit, map<bytes,_AttributeValue> valu
     some(buf.join([data[..start],name,data[end..]],b""))
 }
 
-// Accept only an exact superset of the checked index. A root file needs
-// no directory traversal. Keep changes of attribute files
-// and case-folded names on the provider path. Bound memory and handles
+// The parent must already contain a tracked path. A sorted lookup avoids
+// building another directory tree or scanning the index for each addition.
+fn _install_parent(bytes key, list<bytes> tracked) -> bool {
+    if buf.len(key)>4095 || !_status_path(key) { return false; }
+    let start = if let some(slash) = buf.rfind(key,b"/") { slash+1 } else { 0 };
+    if buf.len(key)-start>255 || _index_match(key[start..],b".gitattributes",true) { return false; }
+    if start==0 { return true; }
+    let prefix = key[..start];
+    let mut low = 0;
+    let mut high = list_len(tracked);
+    while low<high {
+        let mid = low+(high-low)/2;
+        if tracked[mid]<prefix { low=mid+1; } else { high=mid; }
+    }
+    low<list_len(tracked) && buf.starts_with(tracked[low],prefix)
+}
+
+// Accept only an exact superset of the checked index. Keep changes of
+// attribute files and case-folded names on the provider path. Bound memory and handles
 // across all new blobs, including zero-length files.
 fn _install_plan(bytes index, list<_StatusFile> files, list<_StatusEntry> entries,
                  _Attributes attrs, bool clean, _InstallPolicy policy,
@@ -139,6 +155,7 @@ fn _install_plan(bytes index, list<_StatusFile> files, list<_StatusEntry> entrie
     if !clean || attrs.fold || list_len(entries)<=list_len(files) ||
        list_len(entries)-list_len(files)>128 { return none(); }
     let kept = _install_rows(index,files)?;
+    let tracked = map_keys(kept);
     let mut original = map<bytes,(text,int)>();
     for file in files { put(original,file.path,(file.oid,file.mode)); }
     let mut added = list<_InstallFile>();
@@ -151,8 +168,7 @@ fn _install_plan(bytes index, list<_StatusFile> files, list<_StatusEntry> entrie
             if pair!=(item.oid,item.mode) { return none(); }
             continue;
         }
-        if (item.mode!=0o100644 && item.mode!=0o100755) || !_status_path(key) ||
-           buf.len(key)>255 || buf.contains(key,47) || _index_match(key,b".gitattributes",true) { return none(); }
+        if (item.mode!=0o100644 && item.mode!=0o100755) || !_install_parent(key,tracked) { return none(); }
         let ok(oid) = _ref_oid(item.oid) else { return none(); };
         let raw = load(item.oid,room)?;
         let body = _install_body(raw,item.oid,room,_path_attributes(attrs,key),policy)?;

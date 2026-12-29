@@ -1611,6 +1611,45 @@ def exercise(app, work):
         assert git(dst, "status", "--porcelain") == ""
         git(dst, "fsck", "--no-dangling")
 
+        # Only additions under existing tracked directories are eligible.
+        # If the last one collides, rollback removes only our earlier files.
+        if sys.platform.startswith("linux") and Path("/proc/self/fd").is_dir():
+            folder = Path("nested/deeper")
+            (src / folder).mkdir(parents=True)
+            (src / folder / "tracked").write_bytes(b"\0")
+            (src / folder / ".gitattributes").write_bytes(b"*.c -text -ident\n")
+            git(src, "add", "nested")
+            git(src, "commit", "-qm", "track nested folder")
+            assert apply_files() == "pulled"
+            before_head = git(dst, "rev-parse", "HEAD")
+            git(dst, "update-index", "--index-version=4")
+            (dst / ".git/info/exclude").write_text("/nested/deeper/z.bin\n")
+            first = folder / "a.c"
+            last = folder / "z.bin"
+            (src / first).write_bytes(b"$Id$\nend\n")
+            (src / first).chmod(0o755)
+            (src / last).write_bytes(b"\0nested")
+            git(src, "add", "nested")
+            git(src, "commit", "-qm", "add nested files")
+            victim = work / "local-copy"
+            victim.write_bytes(b"saved")
+            (dst / last).symlink_to(victim)
+            before = index.read_bytes()
+            assert apply_files().startswith("error ")
+            assert not (dst / first).exists() and not lock.exists()
+            assert (dst / last).is_symlink() and victim.read_bytes() == b"saved"
+            assert git(dst, "rev-parse", "HEAD") == before_head and index.read_bytes() == before
+            (dst / last).unlink()
+            assert apply_files() == "pulled"
+            assert (dst / first).read_bytes() == b"$Id$\nend\n"
+            assert (dst / first).stat().st_mode & 0o100
+            assert (dst / last).read_bytes() == b"\0nested"
+            assert index.read_bytes()[:8] == b"DIRC\0\0\0\4"
+            assert git(dst, "ls-files", "--stage") == git(src, "ls-files", "--stage")
+            assert git(dst, "write-tree") == git(src, "rev-parse", "HEAD^{tree}")
+            assert not git(dst, "status", "--porcelain")
+            git(dst, "fsck", "--no-dangling")
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))
