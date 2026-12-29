@@ -826,7 +826,8 @@ def exercise(app, work):
             for path in ("dir", "dir/"):
                 assert read(base + ":" + path, "é 7") == b"=plain"
                 assert read(base + ":" + path, "é 7", 4) == b"-"
-        for path in ("/dir", "./dir", "dir//", "dir/.", "dir/é 7", "dir/../dir", "absent"):
+        for path in ("/dir", "./dir", "dir//", "dir/.", "dir/é 7", "dir/../dir", "absent",
+                     "dir/absent^", "dir/nonexistent@{1}", "plain/inside", "plain/", "dir/absent:child"):
             assert read("HEAD:" + path, "é 7") == b"-"
 
     directory_snapshots()

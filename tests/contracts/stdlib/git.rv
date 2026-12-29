@@ -5975,6 +5975,42 @@ fn test_git_type_exchange() -> result<unit> {
     })
 }
 
+fn test_git_revision_request() -> result<unit> {
+    trials(|n| {
+        let name = "tag-"+int_text(n);
+        let load = |key| {
+            if key==b"tree" { return some(_RevisionValue(2,key,key)); }
+            if key==b"file" { return some(_RevisionValue(3,key,key)); }
+            none()
+        };
+        let resolve = |key| {
+            if key==name { return some(_RevisionValue(1,b"commit",b"tree")); }
+            if key=="blob" { return load(b"file"); }
+            none()
+        };
+        let reject = || { test.expect(false,"unexpected revision retry"); none::<result<bytes>>() };
+        let absent = |id,i,j| none::<(bytes,bool)>();
+        let file = |id,i,j| some((b"file",false));
+        for commit in [true,false] {
+            test.equal(_revision_request(name,commit,resolve,absent,load,reject),some(ok(b"tree")));
+            for suffix in [":missing",":entry^",":/absent",":a//b",":x:y",":name@{1}"] {
+                test.equal(_revision_request(name+suffix,commit,resolve,absent,load,reject),
+                           none::<result<bytes>>());
+            }
+            test.equal(_revision_request(name+":file/",commit,resolve,file,load,reject),none::<result<bytes>>());
+            test.equal(_revision_request("blob:path",commit,resolve,file,load,reject),none::<result<bytes>>());
+            test.equal(_revision_request("other:child",commit,resolve,absent,load,|| some(ok(b"other"))),
+                       some(ok(b"other")));
+        }
+        let invalid = some(err::<bytes>("revision must refer to a commit"));
+        test.equal(_revision_request(name+":",true,resolve,absent,load,reject),invalid);
+        test.equal(_revision_request(name+":",false,resolve,absent,load,reject),some(ok(b"tree")));
+        test.equal(_revision_request(name+":file",true,resolve,file,load,reject),invalid);
+        test.equal(_revision_request(name+":file",false,resolve,file,load,reject),none::<result<bytes>>());
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

@@ -23,11 +23,7 @@ pub fn rv_snapshot_text(
             revision,
             limit,
             |name| {
-                let id = match repo.revision_value(&odb, &name) {
-                    some(object) if object.p_kind == 3 => return none(),
-                    some(object) => object.p_root,
-                    none() => repo.parsed_root(&odb, &name, false)?.ok()?,
-                };
+                let id = repo.revision_root(&odb, &name, false)?.ok()?;
                 let key = super::driver::tree_path(path).ok()?;
                 let normalized = key.to_str().ok()?.to_owned();
                 rustv::rv__tree_path(id, normalized, |tree, i, j| {

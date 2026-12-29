@@ -390,7 +390,7 @@ fn _revision_root(text expression, bool require_commit, fn(text) -> result<optio
 // Snapshots and history share the first colon outside a search or a
 // date. Any later operators are path bytes. Keep ranges in the original
 // expression so non-ASCII references and path components remain intact.
-fn _revision_location(text expression, fn(text) -> option<_RevisionValue> resolve,
+fn _revision_location(text expression, mut fn(text) -> option<_RevisionValue> resolve,
                       fn(bytes,int,int) -> option<(bytes,bool)> find,
                       fn(bytes) -> option<_RevisionValue> load) -> option<_RevisionValue> {
     let size = utf8.byte_len(expression);
@@ -415,4 +415,25 @@ fn _revision_location(text expression, fn(text) -> option<_RevisionValue> resolv
     // A gitlink can refer to a locally available commit. Never descend
     // into the working directory or assume every leaf is a blob.
     load(selected)
+}
+
+
+// Once a base object has been selected the remaining suffix is a literal
+// tree path. A missing member is conclusive, even when its name looks
+// like a selector. Consult the provider only for an unresolved expression.
+fn _revision_request(text expression, bool commit, fn(text) -> option<_RevisionValue> resolve,
+                     fn(bytes,int,int) -> option<(bytes,bool)> find,
+                     fn(bytes) -> option<_RevisionValue> load,
+                     fn() -> option<result<bytes>> fallback) -> option<result<bytes>> {
+    let mut resolved = false;
+    let selected = _revision_location(expression,|base| {
+        let object = resolve(base);
+        resolved=is_some(object);
+        object
+    },find,load);
+    if !resolved { return fallback(); }
+    let object = selected?;
+    if commit && object.kind!=1 { return some(err("revision must refer to a commit")); }
+    if object.kind==3 { return none(); }
+    some(ok(object.root))
 }

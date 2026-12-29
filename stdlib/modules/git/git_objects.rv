@@ -114,12 +114,13 @@ impl Repository {
 
     // Borrow path components from the original revision. The final entry
     // may be a blob, a directory or an object already in this database.
-    pub(super) fn revision_value(&self, &Database<'_> odb, &str name) -> option<rustv::rv__RevisionValue> {
-        rustv::rv__revision_location(name.to_owned(), |base| self.revision_base(odb, base),
+    pub(super) fn revision_root(&self, &Database<'_> odb, &str name, bool commit)
+            -> option<result<Arc<[u8]>, text>> {
+        rustv::rv__revision_request(name.to_owned(), commit, |base| self.revision_base(odb, base),
             |tree, i, j| {
                 let object = odb.read_object(Oid::from_bytes(&tree).ok()?).ok()?;
                 object.member(&name.as_bytes()[i as usize..j as usize])
-            }, |id| odb.selected_object(id))
+            }, |id| odb.selected_object(id), || self.parsed_root(odb, name, commit))
     }
 
     // Resolve message groups before applying any trailing parent or tree steps.
@@ -192,7 +193,7 @@ impl Repository {
     // its object before checking the ID with the usual RustV readers.
     // An unknown name and a resolved non-commit have different behavior
     // for history queries. Only the latter is an error here.
-    pub(super) fn parsed_root(&self, &Database<'_> odb, &str revision, bool commit)
+    fn parsed_root(&self, &Database<'_> odb, &str revision, bool commit)
             -> option<result<Arc<[u8]>, text>> {
         let spec = string(revision).ok()?;
         let id = unsafe {
