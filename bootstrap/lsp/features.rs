@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+#[cfg(rv_scanner)]
+use super::super::scanner;
 use super::{
     catalog::Catalog,
     index::{Document, Index, Key},
@@ -11,6 +13,15 @@ fn array(rows: impl Iterator<Item = String>) -> String {
     format!("[{}]", rows.collect::<Vec<_>>().join(","))
 }
 
+#[cfg(rv_scanner)]
+fn completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail: &str, docs: &str) {
+    let item = scanner::rv_editor_completion(
+        name.to_owned(), kind as u64, detail.to_owned(), docs.to_owned(),
+    );
+    list.insert(name.to_owned(), item);
+}
+
+#[cfg(not(rv_scanner))]
 fn completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail: &str, docs: &str) {
     list.insert(
         name.to_owned(),
@@ -25,6 +36,12 @@ fn completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail:
 
 // In a type position a qualified name denotes a type, even when the
 // library exports a constructor with exactly the same name.
+#[cfg(rv_scanner)]
+fn library_type_slot(doc: &Document, module: usize) -> bool {
+    scanner::rv_editor_library_type(module as u64, |i| doc.word(i as usize).to_owned())
+}
+
+#[cfg(not(rv_scanner))]
 fn library_type_slot(doc: &Document, module: usize) -> bool {
     let words = &doc.names[..module];
     if let [.., prev, last] = words {
@@ -464,6 +481,12 @@ fn standard_fields<'a>(
     api.fields.get(ty.split('<').next()?)
 }
 
+#[cfg(rv_scanner)]
+fn completion_kind(symbol: u8) -> u8 {
+    scanner::rv_editor_kind(symbol as u64) as u8
+}
+
+#[cfg(not(rv_scanner))]
 fn completion_kind(symbol: u8) -> u8 {
     match symbol {
         12 => 3,
@@ -479,6 +502,13 @@ fn completion_kind(symbol: u8) -> u8 {
 
 // Skip type arguments on calls and collection literals. A comparison or right
 // shift in a neighboring expression must not hide the enclosing call.
+#[cfg(rv_scanner)]
+pub(super) fn type_arguments_start(doc: &Document, close: usize) -> Option<usize> {
+    scanner::rv_editor_arguments(close as u64, |i| doc.word(i as usize).to_owned())
+        .map(|i| i as usize)
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn type_arguments_start(doc: &Document, close: usize) -> Option<usize> {
     let i = type_open(doc, close)?;
     if i > 0 && matches!(doc.word(i - 1), "map" | "list" | "set" | "array") {
@@ -488,6 +518,13 @@ pub(super) fn type_arguments_start(doc: &Document, close: usize) -> Option<usize
 }
 
 // Also used in type positions, where generic records take plain brackets.
+#[cfg(rv_scanner)]
+fn type_open(doc: &Document, close: usize) -> Option<usize> {
+    scanner::rv_editor_type_open(close as u64, |i| doc.word(i as usize).to_owned())
+        .map(|i| i as usize)
+}
+
+#[cfg(not(rv_scanner))]
 fn type_open(doc: &Document, close: usize) -> Option<usize> {
     if doc.word(close) != ">" {
         return None;
@@ -512,6 +549,17 @@ fn type_open(doc: &Document, close: usize) -> Option<usize> {
 
 // Locate the callee, positional index and first token of the current
 // argument. Signature help and parameter navigation share the same walk.
+#[cfg(rv_scanner)]
+fn call_site(doc: &Document, end: usize) -> Option<(usize, usize, usize)> {
+    let (callee, arg, first) = scanner::rv_editor_call_site(
+        end as u64,
+        |i| doc.word(i as usize).to_owned(),
+        |i| doc.callback_headers.get(&(i as usize)).map(|&open| open as u64),
+    )?;
+    Some((callee as usize, arg as usize, first as usize))
+}
+
+#[cfg(not(rv_scanner))]
 fn call_site(doc: &Document, end: usize) -> Option<(usize, usize, usize)> {
     let mut depth = 0usize;
     let mut arg = 0;
@@ -544,6 +592,12 @@ fn call_site(doc: &Document, end: usize) -> Option<(usize, usize, usize)> {
     None
 }
 
+#[cfg(rv_scanner)]
+fn label_at(doc: &Document, i: usize) -> bool {
+    scanner::rv_editor_label(i as u64, false, |i| doc.word(i as usize).to_owned())
+}
+
+#[cfg(not(rv_scanner))]
 fn label_at(doc: &Document, i: usize) -> bool {
     i > 0 && matches!(doc.word(i - 1), "(" | ",")
         && doc.word(i + 1) == ":" && doc.word(i + 2) != ":"
@@ -578,16 +632,26 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
     } else {
         return "null".into();
     };
-    let arg = if label_at(doc, first) {
-        params.iter().position(|p| {
-            p.split('=').next().and_then(|p| p.split_whitespace().last()) == Some(doc.word(first))
-        }).unwrap_or(arg)
-    } else {
-        arg
-    };
-    let items = array(params.iter().map(|p| format!("{{\"label\":{}}}", quote(p))));
-    let active = arg.min(params.len().saturating_sub(1));
-    format!("{{\"activeSignature\":0,\"activeParameter\":{active},\"signatures\":[{{\"label\":{},\"documentation\":{},\"parameters\":{items}}}]}}",quote(label),quote(docs))
+    #[cfg(rv_scanner)]
+    {
+        scanner::rv_editor_signature(
+            label.clone(), scanner::RvList::new(params.clone()), docs.clone(), arg as u64,
+            label_at(doc, first).then(|| doc.word(first).to_owned()),
+        )
+    }
+    #[cfg(not(rv_scanner))]
+    {
+        let arg = if label_at(doc, first) {
+            params.iter().position(|p| {
+                p.split('=').next().and_then(|p| p.split_whitespace().last()) == Some(doc.word(first))
+            }).unwrap_or(arg)
+        } else {
+            arg
+        };
+        let items = array(params.iter().map(|p| format!("{{\"label\":{}}}", quote(p))));
+        let active = arg.min(params.len().saturating_sub(1));
+        format!("{{\"activeSignature\":0,\"activeParameter\":{active},\"signatures\":[{{\"label\":{},\"documentation\":{},\"parameters\":{items}}}]}}",quote(label),quote(docs))
+    }
 }
 
 pub(super) fn references(index: &Index, doc: &Document, key: &Key, declare: bool) -> Vec<usize> {

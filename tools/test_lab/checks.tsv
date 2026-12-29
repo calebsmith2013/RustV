@@ -2755,3 +2755,8 @@ Integrity	compiler.editor_snapshot	test_editor_encode	compiler.editor_encode com
 Integrity	compiler.editor_diagnostics	test_editor_source_reports	compiler.editor_site compiler.editor_source_reports	Format errors and related locations while ignoring files outside the current editor snapshot.
 Integrity	compiler.editor_diagnostics	test_editor_cli_reports	compiler.editor_row compiler.editor_output compiler.editor_message_range compiler.editor_publish	Recover file paths, coordinates and hints from compiler output and publish versioned diagnostics.
 Integrity	compiler.editor_diagnostics	test_editor_separate	compiler.editor_separate	Select the SDK-only subprocess for custom package imports without running Cargo.
+Integrity	compiler.editor_calls	test_editor_completion	compiler.editor_completion compiler.editor_library_type compiler.editor_kind	Distinguish type and value positions, map completion kinds and quote item text.
+Integrity	compiler.editor_calls	test_editor_call_angles	compiler.editor_type_open compiler.editor_arguments	Separate type brackets and callback arrows from incomplete comparisons.
+Integrity	compiler.editor_calls	test_editor_call_arguments	compiler.editor_call_site	Find enclosing arguments across callbacks, nested calls and collection expressions.
+Integrity	compiler.editor_calls	test_editor_record_fields	compiler.editor_label compiler.editor_record_label	Resolve labels without mistaking paths and nested expressions for record fields.
+Integrity	compiler.editor_calls	test_editor_parameter_help	compiler.editor_signature	Render signature help using the named parameter or the nearest valid positional index.

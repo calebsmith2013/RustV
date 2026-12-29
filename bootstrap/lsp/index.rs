@@ -1064,6 +1064,13 @@ impl Index {
 
 // Find the type in Record::{ field: value } even when a value earlier
 // in the record contains nested calls or another record expression.
+#[cfg(rv_scanner)]
+fn record_label(doc: &Document, i: usize) -> Option<usize> {
+    scanner::rv_editor_record_label(i as u64, |i| doc.word(i as usize).to_owned())
+        .map(|i| i as usize)
+}
+
+#[cfg(not(rv_scanner))]
 fn record_label(doc: &Document, i: usize) -> Option<usize> {
     if i == 0
         || !matches!(doc.word(i - 1), "{" | ",")

@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_completion() -> result<unit> {
+    trials(|n| {
+        let name = "Do"+int_text(n);
+        test.equal(editor_completion(name,3,"a\"b","z\n"),
+            "{\"label\":\""+name+"\",\"kind\":3,\"detail\":\"a\\\"b\",\"documentation\":\"z\\n\"}");
+        let kinds = [12,23,10,11,14,26,2,0];
+        let expected = [3,22,13,8,21,25,9,6];
+        for i in 0..list_len(kinds) { test.equal(editor_kind(kinds[i]),expected[i]); }
+        let typed = |tokens| editor_library_type(list_len(tokens),|i| tokens[i]);
+        test.equal(typed([name]),false);
+        test.equal(typed(["+",">"]),false);
+        test.equal(typed(["=", "-",">"]),true);
+        for prefix in [name,":","option","result","array","list","map","set","box"] {
+            test.equal(typed(["=",prefix,"<"]),true);
+        }
+        test.equal(typed(["x","<"]),false);
+        test.equal(typed(["1","<"]),false);
+        test.equal(typed(["type",name,"="]),true);
+        for kind in ["fn","enum","struct"] {
+            test.equal(typed([kind,name,"("]),true);
+            test.equal(typed([kind,name,"="]),false);
+        }
+        test.equal(typed(["let",name,":"]),true);
+        test.equal(typed(["let",name]),false);
+        test.equal(typed([":","let",name,"="]),false);
+        for end in ["{","}",";"] { test.equal(typed(["type",name,end,"let"]),false); }
+        ok(())
+    })
+}
+
+fn test_editor_call_angles() -> result<unit> {
+    trials(|n| {
+        let name = "T"+int_text(n);
+        let angle = |tokens| editor_type_open(list_len(tokens)-1,|i| tokens[i]);
+        let args = |tokens| editor_arguments(list_len(tokens)-1,|i| tokens[i]);
+        test.equal(angle(["<","fn","(",")","-",">",name,">"]),some(0));
+        test.equal(angle(["<","<",name,">",">"]),some(0));
+        test.equal(angle([">",">"]),none::<int>());
+        test.equal(angle([name]),none::<int>());
+        for end in [";","{","}","="] { test.equal(angle(["<",end,">"]),none::<int>()); }
+        for tag in ["map","list","set","array"] {
+            test.equal(args([tag,"<",name,">"]),some(1));
+        }
+        test.equal(args([name,":",":","<",name,">"]),some(1));
+        test.equal(args([name,".",":","<",name,">"]),none::<int>());
+        test.equal(args([name,".",name,"<",name,">"]),none::<int>());
+        test.equal(args([name,"<",name,">"]),none::<int>());
+        test.equal(args(["<",name,">"]),none::<int>());
+        test.equal(args([">"]),none::<int>());
+        ok(())
+    })
+}
+
+fn test_editor_call_arguments() -> result<unit> {
+    trials(|n| {
+        let name = "f"+int_text(n);
+        let call = |tokens| editor_call_site(list_len(tokens),
+            |i| if i<list_len(tokens) { tokens[i] } else { "" },|i| none::<int>());
+        test.equal(call([name,"("]),some((0,0,2)));
+        test.equal(call([name,":",":","<","T",",","U",">","(","x",","]),some((0,1,11)));
+        test.equal(call([name,"(","(","x",",","y",")",",","[","a","]",",","{",";","}"]),some((0,2,12)));
+        test.equal(call([name,"(","g",":",":","<","T",",","U",">","(","x",")",","]),some((0,1,14)));
+        test.equal(call([name,"(","map","<","T",",","U",">","[","x","]"]),some((0,0,2)));
+        test.equal(call([name,"(","a",">","(","x",")"]),some((0,0,2)));
+        test.equal(call([name,"(","x",">",name]),some((0,0,2)));
+        test.equal(call([name,"(","(","x",">",name,")"]),some((0,0,2)));
+        let callback = [name,"(","|","x",",","y","|","x"];
+        test.equal(editor_call_site(8,|i| callback[i],|i| if i==6 { some(2) } else { none() }),some((0,0,2)));
+        for stop in [";","{","["] { test.equal(call([name,"(",stop]),none::<(int,int,int)>()); }
+        test.equal(call(["("]),none::<(int,int,int)>());
+        ok(())
+    })
+}
+
+fn test_editor_record_fields() -> result<unit> {
+    trials(|n| {
+        let name = "R"+int_text(n);
+        let label = |tokens| editor_label(1,false,|i| tokens[i]);
+        test.equal(label(["(",name,":","v"]),true);
+        test.equal(label([",",name,":","v"]),true);
+        test.equal(label(["{",name,":","v"]),false);
+        test.equal(label(["(",name,":",":"]),false);
+        test.equal(label(["(",name,".","v"]),false);
+        test.equal(editor_label(0,true,|i| name),false);
+        let record = |tokens| editor_record_label(list_len(tokens)-3,|i| tokens[i]);
+        test.equal(record([name,":",":","{","x",":","v"]),some(0));
+        test.equal(record([name,":",":","<","T",">",":",":","{","x",":","v"]),some(0));
+        test.equal(record([name,">",":",":","{","x",":","v"]),none::<int>());
+        test.equal(record([name,":",":","{","x",":","(","[","{",";","}","]",")",",","y",":","v"]),some(0));
+        test.equal(record(["{","x",":","v"]),none::<int>());
+        test.equal(record([name,".",":","{","x",":","v"]),none::<int>());
+        test.equal(record([name,":",".","{","x",":","v"]),none::<int>());
+        test.equal(record([name,"x",":","v"]),none::<int>());
+        test.equal(record([",","x",":","v"]),none::<int>());
+        for stop in [";","(","["] {
+            test.equal(record([name,":",":","{",stop,",","x",":","v"]),none::<int>());
+        }
+        ok(())
+    })
+}
+
+fn test_editor_parameter_help() -> result<unit> {
+    trials(|n| {
+        let name = "a"+int_text(n);
+        let params = ["text x","int\t"+name+"  = 1","int "+name];
+        let shown = |index| "{\"activeSignature\":0,\"activeParameter\":"+int_text(index)+
+            ",\"signatures\":[{\"label\":\"f\",\"documentation\":\"a\\nb\",\"parameters\":["+
+            "{\"label\":\"text x\"},{\"label\":\"int\\t"+name+"  = 1\"},{\"label\":\"int "+name+"\"}]}]}";
+        test.equal(editor_signature("f",params,"a\nb",2,some(name)),shown(1));
+        test.equal(editor_signature("f",params,"a\nb",1,some("x")),shown(0));
+        test.equal(editor_signature("f",params,"a\nb",4,some("y")),shown(2));
+        test.equal(editor_signature("f",params,"a\nb",0,none()),shown(0));
+        test.equal(editor_signature("f",list<text>(),"",n,none()),
+            "{\"activeSignature\":0,\"activeParameter\":0,\"signatures\":[{\"label\":\"f\",\"documentation\":\"\",\"parameters\":[]}]}");
+        ok(())
+    })
+}

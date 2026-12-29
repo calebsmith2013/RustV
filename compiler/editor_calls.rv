@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Completion items share the JSON writer used for all editor replies.
+fn editor_completion(text name, int kind, text detail, text docs) -> text {
+    "{\"label\":"+editor_quote(name)+",\"kind\":"+int_text(kind)+",\"detail\":"+editor_quote(detail)+
+        ",\"documentation\":"+editor_quote(docs)+"}"
+}
+
+// Distinguish a qualified type from a constructor of the same name.
+// The nearest statement may still be missing a delimiter.
+fn editor_library_type(int at, fn(int) -> text word) -> bool {
+    if at>=2 {
+        let prev = word(at-2);
+        let last = word(at-1);
+        if prev=="-" && last==">" { return true; }
+        if last=="<" {
+            let first = text_byte_at(prev,0);
+            if first>=65 && first<=90 { return true; }
+            match prev {
+                ":" | "option" | "result" | "array" | "list" | "map" | "set" | "box" { return true; }
+                _ {}
+            }
+        }
+    }
+    let mut assigned = false;
+    let mut declared = false;
+    let mut binding = false;
+    let mut colon = false;
+    let mut i = at;
+    while i>0 {
+        i-=1;
+        match word(i) {
+            ";" | "{" | "}" { break; }
+            "type" { return true; }
+            "=" { assigned=true; }
+            "struct" | "enum" | "fn" { declared=true; }
+            "let" { binding=true; }
+            ":" { colon=true; }
+            _ {}
+        }
+    }
+    !assigned && (declared || (binding && colon))
+}
+
+// LSP SymbolKind and CompletionItemKind have distinct number spaces.
+fn editor_kind(int symbol) -> int {
+    match symbol {
+        12 { 3 }
+        23 { 22 }
+        10 { 13 }
+        11 { 8 }
+        14 { 21 }
+        26 { 25 }
+        2 { 9 }
+        _ { 6 }
+    }
+}
+
+// Match nested type brackets without counting a callback return arrow.
+// Stop at statement boundaries when a buffer is incomplete.
+fn editor_type_open(int close, fn(int) -> text word) -> option<int> {
+    if word(close)!=">" { return none(); }
+    let mut depth = 1;
+    let mut i = close;
+    while i>0 {
+        i-=1;
+        match word(i) {
+            ">" { if i==0 || word(i-1)!="-" { depth+=1; } }
+            "<" {
+                depth-=1;
+                if depth==0 { return some(i); }
+            }
+            ";" | "{" | "}" | "=" { break; }
+            _ {}
+        }
+    }
+    none()
+}
+
+// Only calls with :: and collection literals admit type arguments in
+// expressions. A neighboring comparison must leave the call visible.
+fn editor_arguments(int close, fn(int) -> text word) -> option<int> {
+    let open = editor_type_open(close,word)?;
+    if open>0 {
+        match word(open-1) {
+            "map" | "list" | "set" | "array" { return some(open); }
+            _ {}
+        }
+    }
+    if open>=3 && word(open-1)==":" && word(open-2)==":" { return some(open-2); }
+    none()
+}
+
+// Find the enclosing callee, argument index and first token of the
+// current argument. Callback headers can contain unparenthesized commas.
+fn editor_call_site(int end, fn(int) -> text word, fn(int) -> option<int> header)
+        -> option<(int,int,int)> {
+    let mut depth = 0;
+    let mut arg = 0;
+    let mut first = none::<int>();
+    let mut i = end;
+    while i>0 {
+        i-=1;
+        if let some(open) = header(i) {
+            i=open;
+            continue;
+        }
+        let token = word(i);
+        match token {
+            ">" {
+                if depth==0 && (word(i+1)=="(" || word(i+1)=="[") {
+                    if let some(open) = editor_arguments(i,word) { i=open; }
+                }
+            }
+            "]" | "}" | ")" { depth+=1; }
+            "[" | "{" | "(" {
+                if depth!=0 { depth-=1; }
+                else if token!="(" { break; }
+                else if i>0 {
+                    let start = option_unwrap_or(editor_arguments(i-1,word),i);
+                    return some((start-1,arg,option_unwrap_or(first,i+1)));
+                }
+            }
+            "," {
+                if depth==0 {
+                    if arg==0 { first=some(i+1); }
+                    arg+=1;
+                }
+            }
+            ";" { if depth==0 { break; } }
+            _ {}
+        }
+    }
+    none()
+}
+
+// A single colon can bind a named argument or a record member. Two
+// colons introduce a path even if the member name is still missing.
+fn editor_label(int i, bool record, fn(int) -> text word) -> bool {
+    if i==0 { return false; }
+    let previous = word(i-1);
+    let opener = if record { "{" } else { "(" };
+    (previous==opener || previous==",") && word(i+1)==":" && word(i+2)!=":"
+}
+
+// Return the record's name, skipping nested field expressions.
+fn editor_record_label(int at, fn(int) -> text word) -> option<int> {
+    if !editor_label(at,true,word) { return none(); }
+    let mut depth = 0;
+    let mut i = at;
+    while i>0 {
+        i-=1;
+        let token = word(i);
+        match token {
+            ")" | "]" | "}" { depth+=1; }
+            "(" | "[" | "{" {
+                if depth!=0 { depth-=1; continue; }
+                if token=="{" && i>=3 && word(i-1)==":" && word(i-2)==":" {
+                    let end = i-3;
+                    if word(end)==">" { return some(editor_arguments(end,word)?-1); }
+                    return some(end);
+                }
+                return none();
+            }
+            ";" { if depth==0 { return none(); } }
+            _ {}
+        }
+    }
+    none()
+}
+
+// Match the last word before a parameter default. Unknown labels keep
+// their positional index. Empty signatures still use activeParameter 0.
+fn editor_signature(text label, list<text> params, text docs, int position, option<text> named) -> text {
+    let mut items = list<text>();
+    let mut index = position;
+    let mut search = named;
+    for i in 0..list_len(params) {
+        let param = params[i];
+        push(items,"{\"label\":"+editor_quote(param)+"}");
+        if let some(name) = search {
+            let head = match utf8.split_once(param,"=") {
+                ok(pair) { pair[0] }
+                err(_) { param }
+            };
+            let parts = utf8.split_delimiters(utf8.trim_end(head),"");
+            if list_last(parts)==some(name) {
+                index=i;
+                search=none();
+            }
+        }
+    }
+    let count = list_len(params);
+    let active = if count==0 { 0 } else if index<count { index } else { count-1 };
+    "{\"activeSignature\":0,\"activeParameter\":"+int_text(active)+",\"signatures\":[{\"label\":"+
+        editor_quote(label)+",\"documentation\":"+editor_quote(docs)+",\"parameters\":["+
+        text_join(items,",")+"]}]}"
+}
