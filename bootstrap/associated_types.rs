@@ -5,9 +5,6 @@
 use super::super::inference::Read;
 use super::{variables, Graph, Id, Model, Rules, Shape, Types, UNKNOWN};
 
-#[cfg(rv_scanner)]
-use super::super::scanner::check_associated;
-
 #[cfg(not(rv_scanner))]
 fn check_associated(
     contract: &str,
@@ -94,6 +91,12 @@ impl Types {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn associated_names(&self, contract: &str) -> Vec<String> {
+        self.model.associated.get(contract).into_iter().flat_map(|m| m.keys().cloned()).collect()
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn check_types(&self, contract: &str, supplied: Vec<String>) -> Option<(usize, String)> {
         let members = self.model.associated.get(contract);
         if members.is_none() && supplied.is_empty() {

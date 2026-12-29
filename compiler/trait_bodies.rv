@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: GPL-3.0-only
+enum MemberOwner { Trait(text,text), Contract(text,text), Inherent }
+enum MemberRead {
+    Begin, Expect(text), Name, Bounds(text), Assigned(text,text), Required, Method(bool)
+}
+struct MemberBody(text code, list<text> members, list<int> definitions,
+                  list<Requirement> provided, list<int> locations);
+
+// Keep the generic declaration on the owner. The implemented trait
+// carries its own application, including the original argument order.
+fn member_header(MemberOwner owner, text declaration, text target) -> text {
+    match owner {
+        MemberOwner::Trait(name,bounds) {
+            "#[allow(async_fn_in_trait)] pub trait rv_"+name+declaration+": Clone + Sized"+bounds+" {\n"
+        }
+        MemberOwner::Contract(name,args) { "impl"+declaration+" rv_"+name+args+" for "+target+" {\n" }
+        MemberOwner::Inherent { "impl"+declaration+" "+target+" {\n" }
+    }
+}
+
+// Lower the block after its opening brace. Each member starts with
+// fresh bindings. Preserve separate source locations for methods and
+// associated types because their diagnostics run in different passes.
+fn member_body(MemberOwner owner, text declaration, text target, mut int pos,
+               fn(int) -> text word, mut fn(MemberRead) -> result<(int,text,list<text>)> read)
+               -> result<MemberBody> {
+    let mut chunks = [member_header(owner,declaration,target)];
+    let mut names = set<text>();
+    let mut members = list<text>();
+    let mut definitions = list<int>();
+    let mut provided = list<Requirement>();
+    let mut locations = list<int>();
+    while word(pos)!="}" {
+        read(MemberRead::Begin)?;
+        if word(pos)=="type" {
+            let (at,_,_) = read(MemberRead::Expect("type"))?;
+            match owner {
+                MemberOwner::Trait(contract,_) {
+                    let (next,name,_) = read(MemberRead::Name)?;
+                    if !set_insert(names,name) {
+                        return err("duplicate associated type "+name+" in trait "+contract);
+                    }
+                    if reserved_type(name) { return err("reserved associated type "+name); }
+                    let mut bounds = "";
+                    if word(next)==":" {
+                        let (_,value,_) = read(MemberRead::Bounds(name))?;
+                        bounds=value;
+                    }
+                    push(chunks,"type rv_"+name+": Clone"+bounds+";\n");
+                }
+                MemberOwner::Contract(contract,_) {
+                    let (_,name,_) = read(MemberRead::Name)?;
+                    let (_,value,_) = read(MemberRead::Assigned(contract,name))?;
+                    push(chunks,"type rv_"+name+" = "+value+";\n");
+                    push(members,name);
+                    push(definitions,at);
+                }
+                MemberOwner::Inherent { return err("an associated type needs a trait implementation"); }
+            }
+            let (end,_,_) = read(MemberRead::Expect(";"))?;
+            pos=end;
+        } else if let MemberOwner::Trait(_,_) = owner {
+            let (next,code,_) = read(MemberRead::Required)?;
+            push(chunks,code);
+            pos=next;
+        } else {
+            let inherent = if let MemberOwner::Inherent = owner { true } else { false };
+            let (next,code,labels) = read(MemberRead::Method(inherent && word(pos)=="pub"))?;
+            if !inherent {
+                push(provided,Requirement(word(pos+1),labels,false));
+                push(locations,pos+1);
+            }
+            push(chunks,code);
+            pos=next;
+        }
+    }
+    push(chunks,"}\n");
+    ok(MemberBody(text_join(chunks,""),members,definitions,provided,locations))
+}
+
+// A missing item has no location. Report it at the closing brace.
+fn member_location(ContractIssue issue, list<int> sites, int end) -> (int,text) {
+    let at = if issue.index<list_len(sites) { sites[issue.index] } else { end };
+    (at+1,issue.message)
+}
+
+// Check names and argument labels before resolving substituted types.
+// Keep the first failure at the corresponding definition's own position.
+fn implementation_issue(text name, MemberBody body, int end, list<text> associated,
+                        list<Requirement> required, mut fn(text,list<text>) -> option<text> signature)
+                        -> option<(int,text)> {
+    let types = check_associated(name,associated,body.members);
+    if types.message!="" { return some(member_location(types,body.definitions,end)); }
+    let methods = check_contract(name,required,body.provided);
+    if methods.message!="" { return some(member_location(methods,body.locations,end)); }
+    for i,method in body.provided {
+        if let some(message) = signature(method.name,method.labels) {
+            return some((body.locations[i]+1,message));
+        }
+    }
+    none()
+}

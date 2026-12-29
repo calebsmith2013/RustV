@@ -171,6 +171,59 @@ impl Parser {
         Ok(())
     }
 
+    // Keep member reads on the parser's cursor. The RustV driver decides
+    // when to start a scope and which user declarations to check.
+    #[cfg(rv_scanner)]
+    fn read_member(
+        &mut self, generics: &super::TypeParameters, params: std::ops::Range<usize>,
+        kind: FunctionKind<'_>, step: super::syntax::rv_MemberRead,
+    ) -> Result<(u64, String, super::syntax::RvList<String>)> {
+        use super::syntax::{rv_MemberRead as Read, RvList};
+        let mut labels = Vec::new();
+        let value = match step {
+            Read::v_Begin => {
+                self.declarations.begin_item();
+                self.declarations.bind_parameters(None, &generics.names);
+                self.declarations.lengths.extend(generics.lengths());
+                self.declarations.bind_parameters(None, &["rv_Self".into()]);
+                self.declarations.contracts.bind(&generics.names, &generics.bounds);
+                String::new()
+            }
+            Read::v_Expect(word) => { self.expect(&word)?; String::new() }
+            Read::v_Name => self.name()?,
+            Read::v_Bounds(member) => {
+                let first = self.words.pos;
+                self.discard()?;
+                let mut bounds = self.type_bounds(&member)?;
+                self.applied_bounds(first, std::slice::from_mut(&mut bounds))?;
+                self.check_bound_imports(&bounds)?;
+                bounds
+            }
+            Read::v_Assigned(contract, name) => {
+                self.expect("=")?;
+                let first = self.words.pos;
+                self.declarations.typing.bind_type_header(&self.words.all[params]);
+                let ty = self.ty()?;
+                let id = self.declarations.annotation(&self.words.all[first..self.words.pos]);
+                self.declarations.typing.member_bounds(first, &contract, &name, id);
+                ty
+            }
+            Read::v_Required => self.function(None, false, kind)?,
+            Read::v_Method(public) => {
+                let start = self.words.pos;
+                if public { self.take()?; }
+                let method = self.function(None, self.standard.contains("native"), kind)?;
+                if let FunctionKind::Implementation(owner) = kind {
+                    let key = super::super::methods::key(owner, &self.words.all[start + 1]);
+                    labels = self.declarations.parameter_names(&key).unwrap_or_default().to_vec();
+                }
+                if let Some(trace) = &mut self.trace { trace.record(start..self.words.pos, &method); }
+                method
+            }
+        };
+        Ok((self.words.pos as u64, value, RvList::new(labels)))
+    }
+
     pub(super) fn trait_definition(&mut self) -> Result<String> {
         self.expect("trait")?;
         let name = self.name()?;
@@ -194,40 +247,55 @@ impl Parser {
             bounds
         } else { String::new() };
         self.expect("{")?;
-        let mut members = std::collections::BTreeSet::new();
-        let mut code = format!("#[allow(async_fn_in_trait)] pub trait rv_{name}{}: Clone + Sized{bounds} {{\n", generics.declaration());
-        while !self.at("}") {
-            self.declarations.begin_item();
-            self.declarations.bind_parameters(None, &generics.names);
-            self.declarations.lengths.extend(generics.lengths());
-            self.declarations.contracts.bind(&generics.names, &generics.bounds);
-            self.declarations.bind_parameters(None, &["rv_Self".into()]);
-            if self.at("type") {
-                self.discard()?;
-                let member = self.name()?;
-                if !members.insert(member.clone()) {
-                    return Err(format!("duplicate associated type {member} in trait {name}"));
-                }
-                if Self::reserved_type(&member) {
-                    return Err(format!("reserved associated type {member}"));
-                }
-                let mut bounds = String::new();
-                if self.at(":") {
-                    let first = self.words.pos;
-                    self.discard()?;
-                    bounds = self.type_bounds(&member)?;
-                    self.applied_bounds(first, std::slice::from_mut(&mut bounds))?;
-                    self.check_bound_imports(&bounds)?;
-                }
-                self.expect(";")?;
-                code.push_str(&format!("type rv_{member}: Clone{bounds};\n"));
-            } else {
-                code.push_str(&self.function(None, false, FunctionKind::Required(&name))?);
-            }
+        #[cfg(rv_scanner)]
+        {
+            use super::syntax::{rv_member_body, rv_MemberOwner};
+            let words = self.words.all.clone();
+            let body = rv_member_body(
+                rv_MemberOwner::v_Trait(name.clone(), bounds), generics.declaration(), String::new(),
+                self.words.pos as u64, |at| words.get(at as usize).cloned().unwrap_or_default(),
+                |step| self.read_member(&generics, 0..0, FunctionKind::Required(&name), step),
+            )?;
+            self.expect("}")?;
+            Ok(body.p_code)
         }
-        self.expect("}")?;
-        code.push_str("}\n");
-        Ok(code)
+        #[cfg(not(rv_scanner))]
+        {
+            let mut members = std::collections::BTreeSet::new();
+            let mut code = format!("#[allow(async_fn_in_trait)] pub trait rv_{name}{}: Clone + Sized{bounds} {{\n", generics.declaration());
+            while !self.at("}") {
+                self.declarations.begin_item();
+                self.declarations.bind_parameters(None, &generics.names);
+                self.declarations.lengths.extend(generics.lengths());
+                self.declarations.contracts.bind(&generics.names, &generics.bounds);
+                self.declarations.bind_parameters(None, &["rv_Self".into()]);
+                if self.at("type") {
+                    self.discard()?;
+                    let member = self.name()?;
+                    if !members.insert(member.clone()) {
+                        return Err(format!("duplicate associated type {member} in trait {name}"));
+                    }
+                    if Self::reserved_type(&member) {
+                        return Err(format!("reserved associated type {member}"));
+                    }
+                    let mut bounds = String::new();
+                    if self.at(":") {
+                        let first = self.words.pos;
+                        self.discard()?;
+                        bounds = self.type_bounds(&member)?;
+                        self.applied_bounds(first, std::slice::from_mut(&mut bounds))?;
+                        self.check_bound_imports(&bounds)?;
+                    }
+                    self.expect(";")?;
+                    code.push_str(&format!("type rv_{member}: Clone{bounds};\n"));
+                } else {
+                    code.push_str(&self.function(None, false, FunctionKind::Required(&name))?);
+                }
+            }
+            self.expect("}")?;
+            code.push_str("}\n");
+            Ok(code)
+        }
     }
 
     pub(super) fn implementation(&mut self) -> Result<String> {
@@ -250,10 +318,9 @@ impl Parser {
             self.discard()?;
             return Err(error);
         }
-        let base = if let Some(name) = &contract {
+        if let Some(name) = &contract {
             self.declarations.contracts.implement(name, &owner)?;
-            format!("rv_{name}{arguments} for ")
-        } else { String::new() };
+        }
         let start = self.words.pos;
         let target = self.ty()?;
         if let Some(contract) = &contract {
@@ -265,74 +332,115 @@ impl Parser {
             }
         }
         self.expect("{")?;
-        let mut code = format!("impl{} {base}{target} {{\n", generics.declaration());
-        let mut members = Vec::new();
-        let mut definitions = Vec::new();
-        let mut provided = Vec::new();
-        let mut locations = Vec::new();
-        while !self.at("}") {
-            self.declarations.begin_item();
-            self.declarations.bind_parameters(None, &generics.names);
-            self.declarations.lengths.extend(generics.lengths());
-            self.declarations.bind_parameters(None, &["rv_Self".into()]);
-            self.declarations.contracts.bind(&generics.names, &generics.bounds);
-            if self.at("type") {
-                self.discard()?;
-                let Some(contract) = &contract else {
-                    return Err("an associated type needs a trait implementation".into());
-                };
-                definitions.push(self.words.pos);
-                let name = self.name()?;
-                self.expect("=")?;
-                let first = self.words.pos;
-                self.declarations.typing.bind_type_header(&self.words.all[params.clone()]);
-                let ty = self.ty()?;
-                let id = self.declarations.annotation(&self.words.all[first..self.words.pos]);
-                self.declarations.typing.member_bounds(first, contract, &name, id);
-                self.expect(";")?;
-                code.push_str(&format!("type rv_{name} = {ty};\n"));
-                members.push(name);
-                continue;
-            }
-            let start = self.words.pos;
-            let kind = if contract.is_some() {
-                FunctionKind::Implementation(&owner)
-            } else {
-                if self.at("pub") { self.take()?; }
-                FunctionKind::Method(&owner)
+        #[cfg(rv_scanner)]
+        {
+            use super::syntax::{rv_implementation_issue, rv_member_body, rv_MemberOwner, rv_Requirement, RvList};
+            let words = self.words.all.clone();
+            let (source, kind) = match &contract {
+                Some(name) => (
+                    rv_MemberOwner::v_Contract(name.clone(), arguments),
+                    FunctionKind::Implementation(&owner),
+                ),
+                None => (rv_MemberOwner::v_Inherent, FunctionKind::Method(&owner)),
             };
-            let method = self.function(None, self.standard.contains("native"), kind)?;
-            if contract.is_some() {
-                let name = self.words.all[start + 1].clone();
-                let key = super::super::methods::key(&owner, &name);
-                let labels = self.declarations.parameter_names(&key).unwrap_or_default().to_vec();
-                locations.push(start + 1);
-                provided.push(super::super::constraints::Requirement { name, labels, defaulted: false });
-            }
-            if let Some(trace) = &mut self.trace { trace.record(start..self.words.pos, &method); }
-            code.push_str(&method);
-        }
-        if let Some(contract) = &contract {
-            if let Some((index, message)) = self.declarations.typing.check_types(contract, members) {
-                self.words.pos = definitions.get(index).copied().unwrap_or(self.words.pos) + 1;
-                return Err(message);
-            }
-            if let Some((index, message)) = self.declarations.contracts.check(contract, &provided) {
-                self.words.pos = locations.get(index).copied().unwrap_or(self.words.pos) + 1;
-                return Err(message);
-            }
-            for (method, location) in provided.iter().zip(locations) {
-                if let Some(problem) = self.declarations.typing.signature_problem(
-                    &owner, contract, &method.name, &method.labels,
+            let body = rv_member_body(
+                source, generics.declaration(), target, self.words.pos as u64,
+                |at| words.get(at as usize).cloned().unwrap_or_default(),
+                |step| self.read_member(&generics, params.clone(), kind, step),
+            )?;
+            let code = body.p_code.clone();
+            if let Some(name) = &contract {
+                let required = self.declarations.contracts.members[name].iter().map(|m| rv_Requirement {
+                    p_name: m.name.clone(),
+                    p_labels: RvList::new(m.labels.clone()),
+                    p_defaulted: m.defaulted,
+                }).collect();
+                if let Some((at, message)) = rv_implementation_issue(
+                    name.clone(), body, self.words.pos as u64,
+                    RvList::new(self.declarations.typing.associated_names(name)), RvList::new(required),
+                    |method, labels| self.declarations.typing.signature_problem(
+                        &owner, name, &method, labels.as_slice(),
+                    ),
                 ) {
-                    self.words.pos = location + 1;
-                    return Err(problem);
+                    self.words.pos = at as usize;
+                    return Err(message);
                 }
             }
+            self.expect("}")?;
+            Ok(code)
         }
-        self.expect("}")?;
-        code.push_str("}\n");
-        Ok(code)
+        #[cfg(not(rv_scanner))]
+        {
+            let base = contract.as_ref().map(|name| format!("rv_{name}{arguments} for ")).unwrap_or_default();
+            let mut code = format!("impl{} {base}{target} {{\n", generics.declaration());
+            let mut members = Vec::new();
+            let mut definitions = Vec::new();
+            let mut provided = Vec::new();
+            let mut locations = Vec::new();
+            while !self.at("}") {
+                self.declarations.begin_item();
+                self.declarations.bind_parameters(None, &generics.names);
+                self.declarations.lengths.extend(generics.lengths());
+                self.declarations.bind_parameters(None, &["rv_Self".into()]);
+                self.declarations.contracts.bind(&generics.names, &generics.bounds);
+                if self.at("type") {
+                    self.discard()?;
+                    let Some(contract) = &contract else {
+                        return Err("an associated type needs a trait implementation".into());
+                    };
+                    definitions.push(self.words.pos);
+                    let name = self.name()?;
+                    self.expect("=")?;
+                    let first = self.words.pos;
+                    self.declarations.typing.bind_type_header(&self.words.all[params.clone()]);
+                    let ty = self.ty()?;
+                    let id = self.declarations.annotation(&self.words.all[first..self.words.pos]);
+                    self.declarations.typing.member_bounds(first, contract, &name, id);
+                    self.expect(";")?;
+                    code.push_str(&format!("type rv_{name} = {ty};\n"));
+                    members.push(name);
+                    continue;
+                }
+                let start = self.words.pos;
+                let kind = if contract.is_some() {
+                    FunctionKind::Implementation(&owner)
+                } else {
+                    if self.at("pub") { self.take()?; }
+                    FunctionKind::Method(&owner)
+                };
+                let method = self.function(None, self.standard.contains("native"), kind)?;
+                if contract.is_some() {
+                    let name = self.words.all[start + 1].clone();
+                    let key = super::super::methods::key(&owner, &name);
+                    let labels = self.declarations.parameter_names(&key).unwrap_or_default().to_vec();
+                    locations.push(start + 1);
+                    provided.push(super::super::constraints::Requirement { name, labels, defaulted: false });
+                }
+                if let Some(trace) = &mut self.trace { trace.record(start..self.words.pos, &method); }
+                code.push_str(&method);
+            }
+            if let Some(contract) = &contract {
+                if let Some((index, message)) = self.declarations.typing.check_types(contract, members) {
+                    self.words.pos = definitions.get(index).copied().unwrap_or(self.words.pos) + 1;
+                    return Err(message);
+                }
+                if let Some((index, message)) = self.declarations.contracts.check(contract, &provided) {
+                    self.words.pos = locations.get(index).copied().unwrap_or(self.words.pos) + 1;
+                    return Err(message);
+                }
+                for (method, location) in provided.iter().zip(locations) {
+                    if let Some(problem) = self.declarations.typing.signature_problem(
+                        &owner, contract, &method.name, &method.labels,
+                    ) {
+                        self.words.pos = location + 1;
+                        return Err(problem);
+                    }
+                }
+            }
+            self.expect("}")?;
+            code.push_str("}\n");
+            Ok(code)
+        }
     }
 
     // An associated call has no runtime receiver. Keep its type arguments

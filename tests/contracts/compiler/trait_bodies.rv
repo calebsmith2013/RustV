@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_trait_bodies() -> result<unit> {
+    trials(|n| {
+        let contract = "Reader"+int_text(n);
+        let member = "Item"+int_text(n);
+        let label = "key"+int_text(n);
+        let method = "get"+int_text(n);
+        let target = "rv_Data<T>";
+        let declaration = "<T: Clone>";
+        let kind = MemberOwner::Trait(contract," + Send");
+        let bound = MemberOwner::Contract(contract,"<T>");
+        let trait_start = "#[allow(async_fn_in_trait)] pub trait rv_"+contract+declaration+": Clone + Sized + Send {\n";
+        let impl_start = "impl"+declaration+" rv_"+contract+"<T> for "+target+" {\n";
+        let inherent = "impl"+declaration+" "+target+" {\n";
+        test.equal(member_header(kind,declaration,target),trait_start);
+        test.equal(member_header(bound,declaration,target),impl_start);
+        test.equal(member_header(MemberOwner::Inherent,declaration,target),inherent);
+
+        // Each nested reader advances the cursor by its own input width.
+        let parse = |owner,tokens,fail| {
+            let mut pos = 0;
+            let mut calls = 0;
+            let body = member_body(owner,declaration,target,0,|i| tokens[i],|op| {
+                calls+=1;
+                if calls==fail { return err("interrupted"); }
+                let word = tokens[pos];
+                let mut out = "";
+                let mut labels = list<text>();
+                match op {
+                    MemberRead::Begin {}
+                    MemberRead::Expect(expected) {
+                        test.equal(word,expected);
+                        pos+=1;
+                    }
+                    MemberRead::Name { out=word; pos+=1; }
+                    MemberRead::Bounds(name) {
+                        test.equal(name,member);
+                        test.equal(word,":");
+                        out=" + Send";
+                        pos+=2;
+                    }
+                    MemberRead::Assigned(name,key) {
+                        test.equal(name,contract);
+                        test.equal(key,member);
+                        test.equal(word,"=");
+                        out=tokens[pos+1];
+                        pos+=2;
+                    }
+                    MemberRead::Required { test.equal(word,"fn"); pos+=2; out="required;"; }
+                    MemberRead::Method(public) {
+                        test.equal(public,word=="pub");
+                        if public { pos+=1; }
+                        test.equal(tokens[pos],"fn");
+                        out=tokens[pos+1]+"();";
+                        labels=[label];
+                        pos+=2;
+                    }
+                }
+                ok((pos,out,labels))
+            });
+            (body,pos,calls)
+        };
+        let header = ["type",member,":","send",";","fn",method,"type","Other",";","}"];
+        let methods = ["type",member,"=","T",";","fn",method,"fn","next","}"];
+        let plain = ["pub","fn",method,"fn","next","}"];
+        let declared = parse(kind,header,0).0?;
+        test.equal(declared.code,trait_start+"type rv_"+member+": Clone + Send;\nrequired;type rv_Other: Clone;\n}\n");
+        let body = parse(bound,methods,0).0?;
+        test.equal(body.code,impl_start+"type rv_"+member+" = T;\n"+method+"();next();}\n");
+        test.equal(body.members,[member]);
+        test.equal(body.locations,[6,8]);
+        test.equal(body.definitions,[1]);
+        test.equal(body.provided[0].name,method);
+        test.equal(body.provided[0].labels,[label]);
+        test.equal(body.provided[0].defaulted,false);
+        let simple = parse(MemberOwner::Inherent,plain,0).0?;
+        test.equal(simple.code,inherent+method+"();next();}\n");
+        test.equal(list_len(simple.provided),0);
+        for (owner,items) in [(kind,header),(bound,methods),(MemberOwner::Inherent,plain)] {
+            let (_,end,count) = parse(owner,items,0);
+            test.equal(end,list_len(items)-1);
+            for stop in 1..count+1 {
+                let (result,_,seen) = parse(owner,items,stop);
+                let err(message) = result else { return err("expected interruption"); };
+                test.equal(message,"interrupted");
+                test.equal(seen,stop);
+            }
+        }
+        for (owner,items,reason) in [
+            (kind,["type",member,";","type",member], "duplicate associated type "+member+" in trait "+contract),
+            (kind,["type","int"],"reserved associated type int"),
+            (MemberOwner::Inherent,["type"],"an associated type needs a trait implementation")
+        ] {
+            let (result,_,_) = parse(owner,items,0);
+            let err(message) = result else { return err("accepted invalid member"); };
+            test.equal(message,reason);
+        }
+        test.equal(member_location(ContractIssue(1,"word"),[5,12],14),(13,"word"));
+        test.equal(member_location(ContractIssue(2,"word"),[5,12],14),(15,"word"));
+        let want = [Requirement(method,[label],false),Requirement("next",[label],true)];
+        let skip = |key,labels| some("late");
+        test.equal(implementation_issue(contract,body,9,[],want,skip),
+                   some((2,"associated type "+member+" is not part of trait "+contract)));
+        test.equal(implementation_issue(contract,body,9,[member,"Other"],want,skip),
+                   some((10,"missing associated type Other for trait "+contract)));
+        test.equal(implementation_issue(contract,body,9,[member],[],skip),
+                   some((7,"method "+method+" is not part of trait "+contract)));
+        let mut checked = list<text>();
+        test.equal(implementation_issue(contract,body,9,[member],want,|key,labels| {
+            push(checked,key);
+            test.equal(labels,[label]);
+            if key=="next" { return some("signature"); }
+            none()
+        }),some((9,"signature")));
+        test.equal(checked,[method,"next"]);
+        test.equal(implementation_issue(contract,body,9,[member],want,|key,labels| none()),none());
+        ok(())
+    })
+}

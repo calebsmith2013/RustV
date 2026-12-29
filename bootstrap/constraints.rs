@@ -160,30 +160,26 @@ impl Contracts {
         Ok(())
     }
 
+    #[cfg(not(rv_scanner))]
     pub fn check(&self, name: &str, provided: &[Requirement]) -> Option<(usize, String)> {
         let required = &self.members[name];
-        #[cfg(rv_scanner)]
-        { super::scanner::check_contract(name, required, provided) }
-        #[cfg(not(rv_scanner))]
-        {
-            for (i, member) in provided.iter().enumerate() {
-                let method = &member.name;
-                let Some(want) = required.iter().find(|r| r.name == *method) else {
-                    return Some((i, format!("method {method} is not part of trait {name}")));
-                };
-                if want.labels.len() != member.labels.len() {
-                    let args = super::declarations::arguments(want.labels.len());
-                    return Some((i, format!("method {name}.{method} expects {args}")));
-                }
-                for (j, label) in want.labels.iter().enumerate() {
-                    if *label != member.labels[j] {
-                        return Some((i, format!("method {name}.{method} needs parameter {label} at position {}", j + 1)));
-                    }
+        for (i, member) in provided.iter().enumerate() {
+            let method = &member.name;
+            let Some(want) = required.iter().find(|r| r.name == *method) else {
+                return Some((i, format!("method {method} is not part of trait {name}")));
+            };
+            if want.labels.len() != member.labels.len() {
+                let args = super::declarations::arguments(want.labels.len());
+                return Some((i, format!("method {name}.{method} expects {args}")));
+            }
+            for (j, label) in want.labels.iter().enumerate() {
+                if *label != member.labels[j] {
+                    return Some((i, format!("method {name}.{method} needs parameter {label} at position {}", j + 1)));
                 }
             }
-            required.iter().find(|m| !m.defaulted && !provided.iter().any(|p| p.name == m.name)).map(|r| {
-                (provided.len(), format!("missing method {} for trait {name}", r.name))
-            })
         }
+        required.iter().find(|m| !m.defaulted && !provided.iter().any(|p| p.name == m.name)).map(|r| {
+            (provided.len(), format!("missing method {} for trait {name}", r.name))
+        })
     }
 }

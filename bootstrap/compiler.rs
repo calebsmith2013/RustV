@@ -2495,29 +2495,6 @@ mod scanner {
         }
     }
 
-    pub(super) fn check_associated(
-        name: &str, required: Vec<String>, supplied: Vec<String>,
-    ) -> Option<(usize, String)> {
-        let issue = rv_check_associated(name.into(), RvList::new(required), RvList::new(supplied));
-        (!issue.p_message.is_empty()).then_some((issue.p_index as usize, issue.p_message))
-    }
-
-    pub(super) fn check_contract(
-        name: &str,
-        required: &[super::constraints::Requirement],
-        provided: &[super::constraints::Requirement],
-    ) -> Option<(usize, String)> {
-        let convert = |members: &[super::constraints::Requirement]| {
-            RvList::new(members.iter().map(|m| rv_Requirement {
-                p_name: m.name.clone(),
-                p_labels: RvList::new(m.labels.clone()),
-                p_defaulted: m.defaulted,
-            }).collect())
-        };
-        let issue = rv_check_contract(name.to_owned(), convert(required), convert(provided));
-        (!issue.p_message.is_empty()).then_some((issue.p_index as usize, issue.p_message))
-    }
-
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn flow_warnings(words: &[String]) -> Vec<(usize, u8)> {
         let warnings = rv_flow_warnings(RvList::new(words.to_vec()));
