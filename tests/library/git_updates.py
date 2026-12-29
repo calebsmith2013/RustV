@@ -2068,6 +2068,19 @@ def exercise(app, work):
                        env=env, timeout=30)
         assert git(backup, "show-ref") == git(clone, "show-ref")
 
+    # The mirror must retain the bare repository's own HEAD, independent
+    # of the sender's checkout, and must never write fetch metadata.
+    previous_head = (backup / "HEAD").read_bytes()
+    git(backup, "branch", "old-tip")
+    git(backup, "tag", "-a", "old-tag", "-m", "delete me")
+    git(backup, "pack-refs", "--all", "--prune")
+    git(clone, "update-ref", "refs/private/nested", git(clone, "rev-parse", "HEAD"))
+    subprocess.run([app, "mirror", str(backup)], check=True, cwd=clone, env=env, timeout=30)
+    assert (backup / "HEAD").read_bytes() == previous_head
+    assert not (backup / "FETCH_HEAD").exists()
+    assert git(backup, "show-ref") == git(clone, "show-ref")
+    git(backup, "fsck", "--no-dangling")
+
 
 for driver in sys.argv[1:] or [ROOT / "build/rustv2"]:
     with tempfile.TemporaryDirectory() as folder:

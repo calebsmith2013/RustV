@@ -623,6 +623,8 @@ pub fn rv_mirror(Repository repo, text destination) -> TaskFuture<result<(), tex
 
 // Push local refs and remove obsolete refs at the backup destination.
 fn mirror_refs(&driver::Repository repo, &str destination) -> result<(), Error> {
+    #[cfg(target_os = "linux")]
+    if let some(outcome) = repo.mirror_local(destination) { return outcome; }
     let mut local = Vec::new();
     for reference in repo.references()? {
         let name = reference.name()?.to_owned();

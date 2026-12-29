@@ -69,7 +69,8 @@ fn _fetch_head(_LocalOrigin origin, map<text,bytes> branches, map<text,bytes> ta
 
 eq struct _FetchChange(text key, option<bytes> prior, bytes target, bool log);
 eq struct _FetchPrune(text key, bytes prior);
-eq struct _FetchPlan(bytes head, list<_FetchChange> changes, bool download, list<_FetchPrune> stale);
+// Only a fetch writes FETCH_HEAD. A mirror shares the same reference transaction.
+eq struct _FetchPlan(option<bytes> head, list<_FetchChange> changes, bool download, list<_FetchPrune> stale);
 
 // Keep the remote HEAD alias and local tags outside the pruning set.
 fn _fetch_observed(list<(bytes,_LiveRef)> local) -> option<(map<bytes,bytes>,int)> {
@@ -144,19 +145,23 @@ fn _current_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local,
     if map_len(updates)+list_len(stale)>128 { return none(); }
     let mut changes = list<_FetchChange>();
     for key in map_keys(updates) { push(changes,map_get(updates,key)?); }
-    some(_FetchPlan(_fetch_head(origin,branches,tags)?,changes,download,stale))
+    some(_FetchPlan(some(_fetch_head(origin,branches,tags)?),changes,download,stale))
 }
 
 // Remove only the selected tracking rows and their peel records. Keep
 // all other bytes, including comments, non-UTF-8 names and CRLF lines.
 // A newer loose ID may shadow the older packed value being removed.
-fn _fetch_prune(bytes packed, list<_FetchPrune> stale) -> result<option<bytes>> {
+fn _fetch_prune(bytes packed, list<_FetchPrune> stale, bool mirror) -> result<option<bytes>> {
     let names = _packed_refs(packed)?;
     let mut remove = set<bytes>();
     for entry in stale {
         let key = encoding.bytes(entry.key);
-        let some(name) = utf8.strip_prefix(entry.key,"refs/remotes/origin/") else { return err("invalid pruning target"); };
-        if !_clone_branch(name) || utf8.starts_with(name,"HEAD/") { return err("invalid pruning target"); }
+        if mirror {
+            if !_mirror_ref(entry.key) || !_ref_name(entry.key) { return err("invalid backup target"); }
+        } else {
+            let some(name) = utf8.strip_prefix(entry.key,"refs/remotes/origin/") else { return err("invalid pruning target"); };
+            if !_clone_branch(name) || utf8.starts_with(name,"HEAD/") { return err("invalid pruning target"); }
+        }
         if map_contains(names,key) { set_insert(remove,key); }
     }
     if set_len(remove)==0 { return ok(none()); }
@@ -189,7 +194,7 @@ eq enum _FetchStep {
 // visible before refs can point at it. Commit FETCH_HEAD last.
 fn _fetch_publish(_FetchPlan plan, _GitSettings settings, int epoch, int local,
                   mut fn(_FetchStep) -> result<unit> run) -> result<unit> {
-    run(_FetchStep::Stage("FETCH_HEAD",plan.head))?;
+    if let some(head) = plan.head { run(_FetchStep::Stage("FETCH_HEAD",head))?; }
     for change in plan.changes {
         let data = encoding.bytes(encoding.hex(change.target)+"\n");
         run(_FetchStep::Stage(change.key,data))?;
@@ -213,5 +218,6 @@ fn _fetch_publish(_FetchPlan plan, _GitSettings settings, int epoch, int local,
     // Never expose the older packed target by deleting the loose ref first.
     if list_len(plan.stale)>0 { run(_FetchStep::ReplacePacked)?; }
     for entry in plan.stale { run(_FetchStep::Prune(entry.key,entry.prior))?; }
-    run(_FetchStep::Commit("FETCH_HEAD",false))
+    if is_some(plan.head) { run(_FetchStep::Commit("FETCH_HEAD",false))?; }
+    ok(())
 }

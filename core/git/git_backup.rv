@@ -1,0 +1,65 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Plan a mirror to a separately opened local bare repository.
+use std bytes as buf;
+use std encoding;
+use std text as utf8;
+
+// Preserve the one-off destination. Defer settings that can rewrite
+// a push, hide refs or require logging in an otherwise bare repository.
+fn _mirror_settings(path file, bool backup, fn(path) -> result<option<bytes>> read) -> bool {
+    let mut direct = true;
+    let mut bare = false;
+    let parsed = _config_each(file,read,|_,_,_| err("backup include"),|_,_| false,|key,value| {
+        for prefix in [b"include.",b"includeif.",b"url.",b"protocol.",b"extensions.",
+                       b"transfer.",b"receive.",b"uploadpack.",b"push."] {
+            if buf.starts_with(key,prefix) { direct=false; }
+        }
+        if backup {
+            if key==b"core.bare" { bare=_config_boolean(value)==some(true); }
+            if key==b"core.logallrefupdates" && _config_boolean(value)!=some(false) { direct=false; }
+        }
+    });
+    direct && is_ok(parsed) && (!backup || bare)
+}
+
+// File URLs and absolute paths share the local object and reference
+// writers. Leave relative addresses and named transports to the remote.
+fn _mirror_address(text address) -> option<bytes> {
+    if utf8.starts_with(address,"/") && _clone_path(address) { return some(encoding.bytes(address)); }
+    _clone_file_url(address)
+}
+
+// A mirror force-updates every eligible name and removes destination-only
+// names. Resolve symbolic source aliases before planning. Never update a
+// symbolic destination or replace its HEAD or FETCH_HEAD.
+fn _mirror_plan(list<(text,bytes)> local, list<(bytes,_LiveRef)> remote,
+                fn(bytes) -> option<bool> present) -> option<(_FetchPlan,list<bytes>)> {
+    let mut before = map<text,bytes>();
+    for (raw,value) in remote {
+        let ok(name) = encoding.text(raw) else { return none(); };
+        if !_mirror_ref(name) || !_ref_name(name) || map_contains(before,name) { return none(); }
+        let id = match value { _LiveRef::Direct(target) { target } _ { return none(); } };
+        if buf.len(id)!=20 { return none(); }
+        put(before,name,id);
+    }
+    let mut after = map<text,bytes>();
+    for (key,id) in local {
+        if !_mirror_ref(key) || !_ref_name(key) || map_contains(after,key) || buf.len(id)!=20 { return none(); }
+        put(after,key,id);
+    }
+    let mut tips = list<bytes>();
+    let mut changes = list<_FetchChange>();
+    let mut stale = list<_FetchPrune>();
+    for name in map_keys(after) {
+        let id = map_get(after,name)?;
+        let prior = map_get(before,name);
+        if prior==some(id) { continue; }
+        if !present(id)? { push(tips,id); }
+        push(changes,_FetchChange(name,prior,id,false));
+    }
+    for name in map_keys(before) {
+        if !map_contains(after,name) { push(stale,_FetchPrune(name,map_get(before,name)?)); }
+    }
+    if list_len(changes)+list_len(stale)>128 { return none(); }
+    some((_FetchPlan(none(),changes,list_len(tips)>0,stale),tips))
+}

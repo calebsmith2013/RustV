@@ -414,6 +414,60 @@ impl Repository {
         some(rustv::RvList::new(self.references().ok()?.into_iter().map(|item| (item.key, item.value)).collect()))
     }
 
+    // Resolve symbolic source aliases into direct backup targets, as
+    // the ordinary push refspec does. Do not persist a backup remote.
+    pub(super) fn mirror_local(&self, &str address) -> option<result<(), Error>> {
+        self.original.as_ref()?;
+        if self.raw.get().is_some() || !Path::new("/proc/self/fd").is_dir() { return none(); }
+        let path = stored_git_path(rustv::rv__mirror_address(address.to_owned())?)?;
+        let backup = transfer_source(&path)?;
+        if is_some(backup.workdir()) || backup.path() == self.path() { return none(); }
+        let valid = || {
+            let (_, files, _, _) = config_locations(false).ok()?;
+            rustv::rv__clone_defaults(files, config_bytes)?;
+            if !rustv::rv__mirror_settings(self.path().join("config"), false, config_bytes)
+                || !rustv::rv__mirror_settings(backup.path().join("config"), true, config_bytes)
+                || !backup.path().join("logs").symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+            { return none(); }
+            some(())
+        };
+        valid()?;
+        let mut rows = Vec::new();
+        for reference in self.references().ok()? {
+            let name = reference.name().ok()?.to_owned();
+            let target = reference.target().or_else(|| self.resolve(&reference).ok()?.target())?;
+            push(rows, (name, Arc::from(target.as_bytes())));
+        }
+        let from = self.odb();
+        let into = backup.odb();
+        let (plan, tips) = rustv::rv__mirror_plan(rustv::RvList::new(rows), backup.transfer_refs()?, |id| {
+            let key = Oid::from_bytes(&id).ok()?;
+            let header = from.read_header(key).ok()?;
+            match into.read_header(key) {
+                ok(other) if other == header => some(true),
+                err(issue) if issue.missing() => some(false),
+                _ => none(),
+            }
+        })?;
+        if !plan.p_stale.as_slice().is_empty() {
+            rustv::rv__packed_refs(backup.packed_table().ok()?).ok()?;
+        }
+        let pack = if plan.p_download {
+            let user = repository_user().ok()?;
+            for dir in [self.path(), backup.path()] {
+                let objects = dir.join("objects");
+                rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
+            }
+            some(transfer_pack(&from, some(&into), tips)?)
+        } else { none() };
+        let mut transaction = backup.transaction();
+        some(transaction.publish_transfer(plan, pack, || {
+            self.check_identity()?;
+            backup.check_identity()?;
+            valid().ok_or_else(|| "backup configuration changed during transfer".to_owned())
+        }).map_err(Error::new))
+    }
+
     // All unsupported states return before writing. Verify configuration
     // and repository identities again under the FETCH_HEAD lock.
     pub(super) fn fetch_current(&self, &str branch, option<&str> expected) -> option<result<(), Error>> {
@@ -450,7 +504,7 @@ impl Repository {
             some(transfer_pack(&from, some(&into), rustv::rv__pack_tips(advertised)?)?)
         } else { none() };
         let mut transaction = self.transaction();
-        some(transaction.fetch_head(plan, pack, || {
+        some(transaction.publish_transfer(plan, pack, || {
             self.check_identity()?;
             source.check_identity()?;
             if self.local_origin(branch, expected).as_ref() != some(&origin) {

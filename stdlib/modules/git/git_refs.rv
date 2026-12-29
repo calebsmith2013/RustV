@@ -758,9 +758,10 @@ impl Transaction<'_> {
     // Resolve and verify every changed reference before committing any
     // rename. PendingLog handles undo uncommitted appends on failure.
     #[cfg(target_os = "linux")]
-    fn fetch_head(&mut self, rustv::rv__FetchPlan plan, option<rustv::rv__PackOutput> pack,
+    fn publish_transfer(&mut self, rustv::rv__FetchPlan plan, option<rustv::rv__PackOutput> pack,
                   impl Fn() -> result<(), text> validate) -> result<(), text> {
         use rustv::rv__FetchStep as Step;
+        let mirror = plan.p_head.is_none();
         let settings = self.repo.configuration(true).map_err(|e| e.to_string())?;
         let (epoch, local) = reflog_clock();
         let mut pack = pack;
@@ -786,7 +787,7 @@ impl Transaction<'_> {
                 Step::v_Filter(stale) => {
                     self.lock_ref("packed-refs")?;
                     let table = self.repo.packed_table()?;
-                    if let some(data) = rustv::rv__fetch_prune(table.clone(), stale)? {
+                    if let some(data) = rustv::rv__fetch_prune(table.clone(), stale, mirror)? {
                         self.locks.last_mut().ok_or("missing packed-refs lock")?.stage(&data)?;
                         packed = some(table);
                     }
@@ -802,7 +803,7 @@ impl Transaction<'_> {
                 Step::v_Prune(key, prior) => {
                     let dir = self.repo.commondir();
                     prune_loose(&dir, &key, some(&prior))?;
-                    prune_loose(&dir, &format!("logs/{key}"), none())?;
+                    if !mirror { prune_loose(&dir, &format!("logs/{key}"), none())?; }
                 }
                 Step::v_Validate => validate()?,
                 Step::v_Pack => {
