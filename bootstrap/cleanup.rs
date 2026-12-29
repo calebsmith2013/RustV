@@ -3,9 +3,46 @@
 //! executes only the actions in scopes it actually leaves. No blocking
 //! executor, runtime stack or process-global registry is needed.
 use super::super::inference::Id;
-use super::super::ir::{Exit, ExitKind, ExitPlan, Value};
+use super::super::ir::{Exit, ExitKind, Value};
+#[cfg(rv_scanner)]
+use super::super::scanner::{cleanup_code, rv_deferred_code as deferred_code};
 use super::{ClosureMode, FlowOp, LoopKind, Parser, Result, Scope};
-use std::{fmt::Write, sync::Arc};
+use std::sync::Arc;
+
+#[cfg(not(rv_scanner))]
+fn deferred_code(site: u64, setup: String, body: String, expression: bool, synchronous: bool) -> String {
+    let body = if expression { format!("{{ {body} }}") } else { body };
+    let callable = if synchronous { "move || -> ()" } else { "async move" };
+    format!("let __cleanup_{site} = {{ {setup}{callable} {body} }}; let __result_{site} = {{\n")
+}
+
+#[cfg(not(rv_scanner))]
+fn cleanup_code(exit: &Exit, active: Arc<Vec<u64>>, synchronous: bool, value: Option<String>) -> String {
+    use std::fmt::Write;
+    let plan = exit.plan(&active);
+    let tail = matches!(exit.kind, ExitKind::v_Tail);
+    let call = if synchronous { "()" } else { ".await" };
+    let mut code = String::new();
+    if let Some(expr) = value {
+        if !plan.preserve {
+            return expr;
+        }
+        write!(code, "{{ let __exit = {expr}; ").unwrap();
+    }
+    for site in plan.actions {
+        if tail {
+            code.push_str("}; ");
+        }
+        write!(code, "let () = __cleanup_{site}{call}; ").unwrap();
+        if tail {
+            writeln!(code, "__result_{site}").unwrap();
+        }
+    }
+    if plan.preserve && !tail {
+        code.push_str("__exit }");
+    }
+    code
+}
 
 impl Scope {
     fn exit(&self, kind: ExitKind, block: usize, value: Option<Value>) -> Exit {
@@ -18,10 +55,11 @@ impl Scope {
         }
     }
 
-    fn plan(&self, exit: &Exit) -> ExitPlan {
-        self.cleanup
-            .as_ref()
-            .map_or_else(ExitPlan::default, |active| exit.plan(active))
+    fn render_exit(&self, exit: Exit, synchronous: bool, value: Option<String>) -> String {
+        match &self.cleanup {
+            Some(active) => cleanup_code(&exit, active.clone(), synchronous, value),
+            None => value.unwrap_or_default(),
+        }
     }
 
     pub(super) fn callable_scope(&self) -> Scope {
@@ -50,7 +88,8 @@ impl Parser {
         inner.return_type = unit;
         let captures = inner.begin_capture(ClosureMode::Stored, false);
         self.flow.push(FlowOp::v_Closure);
-        let body = if self.at("{") {
+        let expression = !self.at("{");
+        let body = if !expression {
             let body = self.callable_body(inner, Some("()"))?;
             if self.at(";") {
                 self.discard()?;
@@ -64,27 +103,13 @@ impl Parser {
             let expr = self.expression(&inner, 0)?;
             self.expect_expression(&inner, first, unit);
             self.expect(";")?;
-            format!("{{ {expr} }}")
+            expr
         };
         self.flow.close();
         let setup = self.cleanup_captures(scope, captures)?;
-        let callable = if self.synchronous {
-            "move || -> ()"
-        } else {
-            "async move"
-        };
-        writeln!(
-            code,
-            "let __cleanup_{site} = {{ {setup}{callable} {body} }}; let __result_{site} = {{"
-        )
-        .unwrap();
+        code.push_str(&deferred_code(site as u64, setup, body, expression, self.synchronous));
         Arc::make_mut(scope.cleanup.get_or_insert_with(Arc::default)).push(site as u64);
         Ok(())
-    }
-
-    fn execute(&self, code: &mut String, action: u64) {
-        let call = if self.synchronous { "()" } else { ".await" };
-        write!(code, "let () = __cleanup_{action}{call}; ").unwrap();
     }
 
     pub(super) fn finish_block(&self, scope: &Scope, code: &mut String, block: usize) {
@@ -96,20 +121,14 @@ impl Parser {
             ty: scope.tail_type,
         };
         let exit = scope.exit(ExitKind::v_Tail, block, Some(value));
-        for action in scope.plan(&exit).actions {
-            code.push_str("}; ");
-            self.execute(code, action);
-            writeln!(code, "__result_{action}").unwrap();
-        }
+        code.push_str(&scope.render_exit(exit, self.synchronous, None));
     }
 
     pub(super) fn exit_actions(&self, scope: &Scope, kind: ExitKind, code: &mut String) {
         if scope.cleanup.is_none() {
             return;
         }
-        for action in scope.plan(&scope.exit(kind, 0, None)).actions {
-            self.execute(code, action);
-        }
+        code.push_str(&scope.render_exit(scope.exit(kind, 0, None), self.synchronous, None));
     }
 
     pub(super) fn transfer_value(
@@ -128,15 +147,6 @@ impl Parser {
                 .graph
                 .expect(input.token, target, input.ty);
         }
-        let plan = scope.plan(&exit);
-        if !plan.preserve {
-            return value;
-        }
-        let mut code = format!("{{ let __exit = {value}; ");
-        for action in plan.actions {
-            self.execute(&mut code, action);
-        }
-        code.push_str("__exit }");
-        code
+        scope.render_exit(exit, self.synchronous, Some(value))
     }
 }

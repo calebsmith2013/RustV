@@ -187,36 +187,30 @@ pub(super) struct Exit {
     pub attempt: usize,
 }
 
-#[derive(Default)]
+#[cfg(not(rv_scanner))]
 pub(super) struct ExitPlan {
     pub actions: Vec<u64>,
     pub preserve: bool,
 }
 
+#[cfg(not(rv_scanner))]
 impl Exit {
     pub fn plan(&self, active: &std::sync::Arc<Vec<u64>>) -> ExitPlan {
-        #[cfg(rv_scanner)]
-        {
-            super::scanner::cleanup_plan(self, active.clone())
-        }
-        #[cfg(not(rv_scanner))]
-        {
-            let boundary = match self.kind {
-                ExitKind::v_Return => 0,
-                ExitKind::v_Break | ExitKind::v_Continue => self.iteration,
-                ExitKind::v_Propagate => self.attempt,
-                ExitKind::v_Tail => self.block,
-            };
-            let actions: Vec<_> = active
-                .iter()
-                .rev()
-                .copied()
-                .take_while(|&site| site >= boundary as u64)
-                .collect();
-            ExitPlan {
-                preserve: self.value.is_some() && !actions.is_empty(),
-                actions,
-            }
+        let boundary = match self.kind {
+            ExitKind::v_Return => 0,
+            ExitKind::v_Break | ExitKind::v_Continue => self.iteration,
+            ExitKind::v_Propagate => self.attempt,
+            ExitKind::v_Tail => self.block,
+        };
+        let actions: Vec<_> = active
+            .iter()
+            .rev()
+            .copied()
+            .take_while(|&site| site >= boundary as u64)
+            .collect();
+        ExitPlan {
+            preserve: self.value.is_some() && !actions.is_empty(),
+            actions,
         }
     }
 }

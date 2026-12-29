@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_cleanup_code() -> result<unit> {
+    trials(|n| {
+        let max = 18446744073709551615;
+        let base = n%100000;
+        let active = [base,base+3,max];
+        let expr = "step("+int_text(n)+")";
+        let body = "{ "+expr+" }";
+        let setup = "let x = snapshot(); ";
+        for sync in [false,true] {
+            let suffix = if sync { "()" } else { ".await" };
+            let head = if sync { "move || -> () " } else { "async move " };
+            let first = "let () = __cleanup_"+int_text(base)+suffix+"; ";
+            let second = "let () = __cleanup_"+int_text(base+3)+suffix+"; ";
+            let last = "let () = __cleanup_18446744073709551615"+suffix+"; ";
+            for site in active {
+                let name = int_text(site);
+                let code = "let __cleanup_"+name+" = { "+setup+head+body+" }; let __result_"+name+" = {\n";
+                test.equal(deferred_code(site,setup,expr,true,sync),code);
+                test.equal(deferred_code(site,setup,body,false,sync),code);
+            }
+            let saved = "{ let __exit = "+expr+"; ";
+            test.equal(cleanup_code(ExitKind::Return,active,max,max,max,sync,some(expr)),
+                       saved+last+second+first+"__exit }");
+            test.equal(cleanup_code(ExitKind::Break,active,max,base+3,0,sync,some(expr)),
+                       saved+last+second+"__exit }");
+            test.equal(cleanup_code(ExitKind::Continue,active,0,base+1,max,sync,none()),last+second);
+            test.equal(cleanup_code(ExitKind::Propagate,active,0,base,max,sync,none()),last);
+            test.equal(cleanup_code(ExitKind::Tail,active,base+3,0,max,sync,none()),
+                       "}; "+last+"__result_18446744073709551615\n}; "+second+"__result_"+int_text(base+3)+"\n");
+            test.equal(cleanup_code(ExitKind::Tail,[base],max,0,0,sync,none()),"");
+            test.equal(cleanup_code(ExitKind::Break,[base],0,base+1,0,sync,some(expr)),expr);
+            test.equal(cleanup_code(ExitKind::Return,[],0,0,0,sync,none()),"");
+        }
+        ok(())
+    })
+}

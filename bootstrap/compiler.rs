@@ -2351,10 +2351,11 @@ mod scanner {
         (params.into_vec(), args.into_vec(), inputs.into_vec())
     }
 
-    pub(super) fn cleanup_plan(exit: &super::ir::Exit, active: Arc<Vec<u64>>) -> super::ir::ExitPlan {
-        let plan = rv_cleanup_plan(exit.kind, RvList(active), exit.block as u64, exit.iteration as u64,
-            exit.attempt as u64, exit.value.is_some());
-        super::ir::ExitPlan { actions: plan.p_actions.into_vec(), preserve: plan.p_preserve }
+    pub(super) fn cleanup_code(
+        exit: &super::ir::Exit, active: Arc<Vec<u64>>, synchronous: bool, value: Option<String>,
+    ) -> String {
+        rv_cleanup_code(exit.kind, RvList(active), exit.block as u64, exit.iteration as u64,
+            exit.attempt as u64, synchronous, value)
     }
 
     pub(super) fn length_argument_end(words: Arc<Vec<String>>, start: usize) -> usize {

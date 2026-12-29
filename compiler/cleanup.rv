@@ -50,3 +50,35 @@ fn propagation_code(text value, option<int> target, bool external,
     text_join(["(match RvPropagate::branch",param,"(",value,") { Ok(next) => ",success,
         ", Err(exit) => ",failure," })"],"")
 }
+
+// The setup captures snapshots before entering the protected block.
+// An expression needs its own braces. A parsed block already has them.
+fn deferred_code(int site, text setup, text body, bool expression, bool synchronous) -> text {
+    let label = int_text(site);
+    let callable = if synchronous { "move || -> ()" } else { "async move" };
+    let action = if expression { "{ "+body+" }" } else { body };
+    text_join(["let __cleanup_",label," = { ",setup,callable," ",action,
+               " }; let __result_",label," = {\n"],"")
+}
+
+// A block's tail closes each nested result binding. A transfer evaluates
+// its value once before calling any action that might change that value.
+fn cleanup_code(ExitKind kind, list<int> active, int block, int iteration, int attempt,
+                bool synchronous, option<text> value) -> text {
+    let plan = cleanup_plan(kind,active,block,iteration,attempt,is_some(value));
+    let tail = kind==ExitKind::Tail;
+    let call = if synchronous { "()" } else { ".await" };
+    let mut code = "";
+    if let some(expr) = value {
+        if !plan.preserve { return expr; }
+        code="{ let __exit = "+expr+"; ";
+    }
+    for site in plan.actions {
+        let label = int_text(site);
+        if tail { code+="}; "; }
+        code+="let () = __cleanup_"+label+call+"; ";
+        if tail { code+="__result_"+label+"\n"; }
+    }
+    if plan.preserve { code+="__exit }"; }
+    code
+}
