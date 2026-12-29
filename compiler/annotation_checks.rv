@@ -1,0 +1,26 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Avoid scanning every type for a restricted module when the current
+// target permits all imported types.
+fn restricted_annotations(bool synchronous, bool web, fn(text) -> bool imported) -> bool {
+    if (synchronous || web) && imported("stats") { return true; }
+    synchronous && (imported("url") || imported("unicode") || imported("encoding"))
+}
+
+// Check qualified types before const parameters. The diagnostic cursor
+// follows the offending token so a member highlights its name, not the dot.
+fn annotation_issue(list<text> tokens, int first, int end, bool restricted, bool lengths,
+                    fn(int,int) -> option<text> check, fn(int) -> bool length) -> option<(int,text)> {
+    if first>=end || end>list_len(tokens) { return none(); }
+    if restricted && end-first>=3 {
+        for i in first..end-2 {
+            if tokens[i+1]!="." { continue; }
+            if let some(message) = check(i,i+2) { return some((i+3,message)); }
+        }
+    }
+    if lengths {
+        for i in first..end {
+            if length(i) { return some((i+1,"const "+tokens[i]+" is an array length, not a type")); }
+        }
+    }
+    none()
+}

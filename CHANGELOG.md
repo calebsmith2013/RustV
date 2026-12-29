@@ -524,6 +524,7 @@
 
 ### Fixed
 
+- Synchronous type errors now highlight the qualified member, including through an alias. `encoding.Sha1` and `encoding.Sha256` report the synchronous restriction even without an unrelated import.
 - Git, HTTP and time [contract suites](docs/contract-tests.md) can run together again. The Git history and HTTP header decoders now have distinct private names.
 - Git [contract tests](docs/contract-tests.md) now cover shared object stores, included configuration files, byte-valued branch names, local changes in a nested checkout and matching conflict reports for unregistered filters and literal attribute values.
 - The [standalone symbol scan](tests/stages/symbols.py) builds with the shared generic parameter checks on all three compiler stages.

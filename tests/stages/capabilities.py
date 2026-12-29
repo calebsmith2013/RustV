@@ -116,6 +116,13 @@ with TemporaryDirectory(prefix="RustV targets ") as tmp:
                 query("check", "--fast", "--for", mode, app)
         blocked("sync", 'use std unicode as u; fn main() { let n = u.graphemes("π"); }',
                 "graphemes", "unicode.graphemes", "native")
+        # An annotation should name the same restricted type and point to
+        # the same member with or without another synchronous import.
+        for module, item, hint in (("encoding", "Sha1", "conversions"), ("encoding", "Sha256", "conversions"),
+                                   ("stats", "Table", "native SDK"), ("url", "Url", "CIDR")):
+            for extra in ("", "use std unicode; "):
+                source = f"{extra}use std {module} as lib; fn visit(lib.{item} arg) {{}} fn main() {{}}"
+                blocked("sync", source, item, module + "." + item, hint)
         blocked("web", "use sdk local_package; fn main() {}",
                 "local_package", "sdk local_package", "native")
         blocked("installed", "use sdk local_package; fn main() {}",

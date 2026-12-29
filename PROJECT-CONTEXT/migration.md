@@ -1162,7 +1162,7 @@ and `python3 tests/stages/decimal_text.py`.
 `compiler/module_access.rv` checks import conflicts before aliases and
 applies target limits to canonical names. Native statistics take precedence
 over target messages, then the synchronous subset. Type and value paths
-share this check. For values the parser supplies worker availability and
+share this check. `compiler/annotation_checks.rv` checks qualified types before const length names, returning a cursor one past the offending token. Include encoding in the synchronous import check even when no URL, Unicode or statistics types occur. Verify alias locations with `python3 tests/stages/capabilities.py`. For values the parser supplies worker availability and
 a lazy spelling lookup. Keep the independent seed in `bootstrap/parser.rs`.
 Run `python3 tools/contracts.py compiler.module_access` and
 `python3 tests/compiler/aliases.py`.

@@ -1073,15 +1073,41 @@ impl Parser {
         self.read_type(false)
     }
 
+    #[cfg(rv_scanner)]
+    fn reference_types(&mut self, range: std::ops::Range<usize>) -> Result<()> {
+        let restricted = syntax::rv_restricted_annotations(
+            self.synchronous, self.compiled_web, |name| self.standard.contains(&name),
+        );
+        let lengths = !self.declarations.lengths.is_empty();
+        if restricted || lengths {
+            let words = &self.words.all;
+            if let Some((cursor, message)) = syntax::rv_annotation_issue(
+                syntax::shared_tokens(words.clone()), range.start as u64, range.end as u64, restricted, lengths,
+                |owner, item| {
+                    let name = &words[owner as usize];
+                    self.restricted_item(self.aliases.get(name).unwrap_or(name), &words[item as usize])
+                },
+                |i| self.declarations.lengths.contains(&words[i as usize]),
+            ) {
+                self.words.pos = cursor as usize;
+                return Err(message);
+            }
+        }
+        self.declarations.reference_types(&self.words.all, range);
+        Ok(())
+    }
+
+    #[cfg(not(rv_scanner))]
     fn reference_types(&mut self, range: std::ops::Range<usize>) -> Result<()> {
         if ((self.synchronous || self.compiled_web) && self.standard.contains("stats"))
-            || (self.synchronous && (self.standard.contains("url") || self.standard.contains("unicode")))
+            || (self.synchronous && (self.standard.contains("url") || self.standard.contains("unicode")
+                || self.standard.contains("encoding")))
         {
             for (i, path) in self.words.all[range.clone()].windows(3).enumerate() {
                 if path[1] != "." { continue; }
                 let module = self.aliases.get(&path[0]).unwrap_or(&path[0]);
                 if let Some(message) = self.restricted_item(module, &path[2]) {
-                    self.words.pos = range.start + i + 2;
+                    self.words.pos = range.start + i + 3;
                     return Err(message);
                 }
             }

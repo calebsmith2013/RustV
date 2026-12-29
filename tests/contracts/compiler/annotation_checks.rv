@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_annotation_checks() -> result<unit> {
+    trials(|n| {
+        for sync in [true,false] {
+            for web in [true,false] {
+                for module in ["stats","url","unicode","encoding","json"] {
+                    let actual = restricted_annotations(sync,web,|label| label==module);
+                    test.equal(actual,if module=="stats" { sync || web } else { module!="json" && sync });
+                }
+            }
+        }
+        let alias = "a"+int_text(n);
+        let tokens = [".","N",",",alias,".","X",",","other",".","Y","."];
+        let issue = "unavailable "+alias;
+        let missing = none::<(int,text)>();
+        let skip = |i,j| { test.expect(false,"invalid type path"); none::<text>() };
+        let unused = |i| { test.expect(false,"unnecessary length lookup"); false };
+        test.equal(annotation_issue(tokens,1,10,true,true,|i,j| {
+            test.equal((i,j),(3,5));
+            some(issue)
+        },unused),some((6,issue)));
+        test.equal(annotation_issue(tokens,1,10,true,false,|i,j| {
+            if i==3 { return none::<text>(); }
+            test.equal((i,j),(7,9));
+            some(issue)
+        },unused),some((10,issue)));
+        test.equal(annotation_issue(tokens,1,10,false,true,skip,|i| i==1),
+                   some((2,"const N is an array length, not a type")));
+        test.equal(annotation_issue(tokens,2,10,true,true,|i,j| none(),|i| i<2),missing);
+        for bounds in [(1,1),(3,2),(3,5),(3,4),(4,6),(9,11),(0,12),(1,18446744073709551615)] {
+            test.equal(annotation_issue(tokens,bounds.0,bounds.1,true,false,skip,unused),missing);
+        }
+        test.equal(annotation_issue(tokens,1,5,true,false,skip,unused),missing);
+        test.equal(annotation_issue(tokens,1,10,false,false,skip,unused),missing);
+        ok(())
+    })
+}

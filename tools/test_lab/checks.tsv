@@ -2624,3 +2624,4 @@ Integrity	compiler.parameter_slots	test_compiler_parameter_slots	compiler.parame
 Integrity	compiler.constructor_paths	test_compiler_constructor_paths	compiler.construct_value compiler.native_variant compiler.imported_variant	Separate type arguments from lookup keys for records and enum variants and preserve native host names.
 Integrity	compiler.task_bodies	test_compiler_task_bodies	compiler.spawn_context compiler.spawn_statement compiler.task_body	Check scheduler diagnostics, owned child calls, per-invocation joins and shared callback setup.
 Integrity	compiler.local_writes	test_compiler_local_writes	compiler.local_assignment	Only ordinary local assignments use the direct store with one checked snapshot decision.
+Integrity	compiler.annotation_checks	test_compiler_annotation_checks	compiler.restricted_annotations compiler.annotation_issue	Check target-specific type annotations before const lengths and highlight the exact member.
