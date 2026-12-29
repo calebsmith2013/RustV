@@ -7801,3 +7801,24 @@ fn test_git_observed_peel() -> result<unit> {
         ok(())
     })
 }
+
+// Resolve a damaged reference in an isolated checkout, then repair the
+// same name. Neither a failed lookup nor its fallback may poison HEAD.
+fn test_git_reference_recovery() -> result<unit> {
+    let some(template) = env.path("RUSTV_CONTRACT_CHECKOUT") else { return err("missing worktree fixture"); };
+    trials(|n| {
+        let temp = fs.temporary()?;
+        let root = fs.join(temp.path,"work");
+        let _ = fs.copy_tree(template,root,256,1048576)?;
+        let name = "refs/heads/recovery-" + int_text(n);
+        let file = fs.join(fs.join(root,".git"),name);
+        let bad = if n%2==0 { "invalid object ID\n" } else { "ref: "+name+"\n" };
+        test.expect(fs.create_text(file,bad)?,"create damaged reference");
+        test.equal(git.snapshot_text(root,some(name),"z",6),none::<text>());
+        test.equal(git.snapshot_text(root,some("HEAD"),"z",6),some("hello\n"));
+        fs.replace_text(file,"ref: refs/heads/main\n")?;
+        test.equal(git.snapshot_text(root,some(name),"z",6),some("hello\n"));
+        test.equal(git.snapshot_text(root,some(name),"z",5),none::<text>());
+        ok(())
+    })
+}

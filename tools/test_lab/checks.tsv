@@ -2707,3 +2707,4 @@ Integrity	compiler.usage_rules	test_compiler_use_types	compiler.type_use_issue c
 Integrity	compiler.usage_rules	test_compiler_value_reference	compiler.value_reference	Record and enum ownership, alias shadowing, function arity and named payload selection
 Integrity	compiler.usage_rules	test_compiler_validation_order	compiler.validate_uses	Source order, independent type issues, structural errors and the caller's diagnostic limit
 Integrity	stdlib.compression	test_compression_deflate	compression.deflate compression.inflate	Check raw DEFLATE levels, bit padding, exact input consumption, counting retries and output budgets
+Integrity	stdlib.git	test_git_reference_recovery	git.snapshot_text	Read HEAD after a failed loose reference lookup and observe the repaired branch on the next bounded read

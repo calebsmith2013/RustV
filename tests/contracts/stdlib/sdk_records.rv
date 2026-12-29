@@ -85,6 +85,17 @@ fn test_package_transactions() -> result<unit> {
         let absent = sqlite_store.change("DELETE FROM items WHERE id=?1",[json.value(2)?],1);
         test.expect(is_err(await_rust(sqlite_store.apply(file,app,version,[update,absent]))),"incorrect affected rows");
         test.expect(is_err(await_rust(sqlite_store.apply(file,app,version+1,[update]))),"wrong header");
+        // The budget covers both array brackets, all fields and every
+        // scalar. A short last cell must discard the whole snapshot.
+        let scalars = "SELECT id, NULL AS n, 1.25 AS v FROM items";
+        let expected = "[{\"id\":1,\"n\":null,\"v\":1.25}]";
+        let size = text.byte_len(expected);
+        let exact = await_rust(sqlite.read_snapshot(file,scalars,[],1,size))?;
+        test.equal(json.value(exact.rows)?,json.parse(expected)?);
+        test.expect(is_err(await_rust(sqlite.read_snapshot(file,scalars,[],1,size-1))),
+                    "fraction exceeds last byte");
+        test.expect(is_err(await_rust(sqlite.read_snapshot(file,scalars,[],1,size-5))),
+                    "null exceeds budget");
         let query = "SELECT label FROM items WHERE id = ?1";
         let bindings = [json.value(1)?];
         let before = await_rust(sqlite.read_snapshot(file,query,bindings,1,256))?;

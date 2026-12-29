@@ -416,6 +416,12 @@ Run `make bench-native` for the [native kernels](../docs/toolchain.md#native-exe
 
 ## Native coverage
 
+Use `python3 tools/contracts.py stdlib.git stdlib.sdk_records --stage 2 --sdk-coverage --timeout 1800`
+for reference recovery and SQLite scalar sizing. A malformed or circular
+loose reference reaches `Repository.reference_id` through `git.snapshot_text`.
+Text cells use a borrowed string path, so keep non-text values in
+`test_package_transactions` to exercise `Value.compact_len`.
+
 - For file adapters run `python3 tests/compiler/generated_sources.py`, `python3 tests/contract_runner.py` and `make check-standard`. The last command exercises the generated event queue and polling watcher with the SDK. For Windows, also run the named pipe tests on a Windows host or in Wine.
 - `python3 tests/compiler/generated_sources.py` checks the native module manifest against the build and keeps Rust files out of `stdlib/modules/`. Run `make check-standalone-sdk` for the relocated kit and the [module tests](../tests/programs/runtime/modules/) for the full library.
 - Freeze `stdlib/modules/bindings.list` with the sources when capturing contract runs. Production coverage excludes inline test modules and test functions. The independent HTTP fixtures request `include_tests=True` when reading and instrumenting their private support tests. Conditional implementations with matching names have separate source keys, so check each platform's report before drawing conclusions about overall coverage.
