@@ -4203,22 +4203,22 @@ fn test_git_message_parse() -> result<unit> {
         let global = _message_revision(":/from: source",resolve,|start,pattern| {
             test.equal(start,none::<bytes>());
             test.equal(pattern,"from: source");
-            some(raw)
+            _RevisionRead::Found(raw)
         });
-        test.equal(global,some(id));
+        test.equal(global,_RevisionRead::Found(id));
         let mut calls = list<text>();
         let chain = name+"^{/^first}^{/recent: message}~3";
         let local = _message_revision(chain,resolve,|start,pattern| {
             test.equal(start,some(raw));
             push(calls,pattern);
-            some(raw)
+            _RevisionRead::Found(raw)
         });
-        test.equal(local,some(id+"~3"));
+        test.equal(local,_RevisionRead::Found(id+"~3"));
         test.equal(calls,["^first","recent: message"]);
-        let miss = |start,pattern| none::<bytes>();
-        test.equal(_message_revision(name+"~",resolve,miss),some(name+"~"));
+        let miss = |start,pattern| _RevisionRead::<bytes>::Retry;
+        test.equal(_message_revision(name+"~",resolve,miss),_RevisionRead::Found(name+"~"));
         for bad in ["^{/x}","@^{/x}","HEAD^{/}","HEAD^{/x}b",":/","x^{/bad",name+"^{/absent}"] {
-            test.equal(_message_revision(bad,resolve,miss),none::<text>());
+            test.equal(_message_revision(bad,resolve,miss),_RevisionRead::Retry);
         }
         test.equal(_directory_split(chain+":dir:leaf"),some(text.byte_len(chain)));
         test.equal(_directory_split(name+"^{/bad:"),none::<int>());
@@ -4279,19 +4279,19 @@ fn test_git_message_walk() -> result<unit> {
             if id==b"base" { return some(_MessageEntry::Commit(age+5,true,[])); }
             some(_MessageEntry::Other)
         });
-        test.equal(selected,some(b"base"));
+        test.equal(selected,_RevisionRead::Found(b"base"));
         test.equal(seen,[b"blob",b"tag",b"top",b"a",b"b",b"base"]);
         let tied = |id| some(_MessageEntry::Commit(age,true,[]));
-        test.equal(_message_walk([b"a",b"b"],false,tied),none::<bytes>());
-        test.equal(_message_walk([b"a",b"a"],false,tied),some(b"a"));
-        test.equal(_message_walk([b"loop"],false,|id| some(_MessageEntry::Tag(id))),none::<bytes>());
-        test.equal(_message_walk([b"tip"],false,|id| none()),none::<bytes>());
+        test.equal(_message_walk([b"a",b"b"],false,tied),_RevisionRead::Retry);
+        test.equal(_message_walk([b"a",b"a"],false,tied),_RevisionRead::Found(b"a"));
+        test.equal(_message_walk([b"loop"],false,|id| some(_MessageEntry::Tag(id))),_RevisionRead::Retry);
+        test.equal(_message_walk([b"tip"],false,|id| none()),_RevisionRead::Retry);
         let order = _message_walk([b"t"],false,|id| {
             if id==b"t" { return some(_MessageEntry::Commit(age+1,false,[b"a",b"b",b"c"])); }
             some(_MessageEntry::Commit(age,true,[]))
         });
-        test.equal(order,some(b"c"));
-        test.equal(_message_walk([b"t"],false,|id| some(_MessageEntry::Commit(age,false,[id]))),none::<bytes>());
+        test.equal(order,_RevisionRead::Found(b"c"));
+        test.equal(_message_walk([b"t"],false,|id| some(_MessageEntry::Commit(age,false,[id]))),_RevisionRead::Missing);
         ok(())
     })
 }
@@ -5232,8 +5232,8 @@ fn test_git_pattern_classes() -> result<unit> {
         test.equal(_message_revision(spec,|base| none(),|start,pattern| {
             test.equal(start,none::<bytes>());
             test.equal(pattern,"^[0-9]{1,3} "+suffix);
-            some(raw)
-        }),some(encoding.hex(raw)));
+            _RevisionRead::Found(raw)
+        }),_RevisionRead::Found(encoding.hex(raw)));
         ok(())
     })
 }
@@ -6165,13 +6165,13 @@ fn test_git_message_order() -> result<unit> {
         test.equal(names,[b"refs/a",b"refs/folder-",b"refs/folder/one",b"refs/folder/zz",
                           b"refs/folder1",b"refs/z",b"refs/b"]);
         let tied = |id| some(_MessageEntry::Commit(n,true,[]));
-        test.equal(_message_walk(names,true,tied),some(b"refs/b"));
-        test.equal(_message_walk(names,false,tied),none::<bytes>());
-        test.equal(_message_walk([b"a",b"z",b"a"],true,tied),some(b"a"));
+        test.equal(_message_walk(names,true,tied),_RevisionRead::Found(b"refs/b"));
+        test.equal(_message_walk(names,false,tied),_RevisionRead::Retry);
+        test.equal(_message_walk([b"a",b"z",b"a"],true,tied),_RevisionRead::Found(b"a"));
         test.equal(_message_walk(names,true,|id| {
             if id==b"refs/b" { return some(_MessageEntry::Tag(b"refs/folder/one")); }
             tied(id)
-        }),some(b"refs/folder/one"));
+        }),_RevisionRead::Found(b"refs/folder/one"));
         let settings = |entries| _GitSettings(entries,set<bytes>(),list<(bytes,option<bytes>)>());
         let mut entries = map<bytes,option<bytes>>();
         test.expect(_message_order(settings(entries)),"unmodified byte order");
@@ -6374,6 +6374,40 @@ fn test_git_bare_inspection() -> result<unit> {
         }
         put(entries,b"core.worktree",some(b".."));
         test.expect(!_inspection_layout(user,true,own,absent,|| make(entries)),"custom worktree");
+        ok(())
+    })
+}
+
+fn test_git_message_exhaustion() -> result<unit> {
+    trials(|n| {
+        let read = |id| {
+            if id==b"tag" { return some(_MessageEntry::Tag(b"child")); }
+            if id==b"child" { return some(_MessageEntry::Commit(n,false,[b"parent"])); }
+            if id==b"parent" { return some(_MessageEntry::Commit(n,false,[])); }
+            if id==b"broken" { return some(_MessageEntry::Commit(n,false,[b"unreadable"])); }
+            none::<_MessageEntry>()
+        };
+        let empty = _message_walk([],true,read);
+        let exhausted = _message_walk([b"tag",b"parent"],false,read);
+        let failed = _message_walk([b"broken"],true,read);
+        test.equal(empty,_RevisionRead::Missing);
+        test.equal(exhausted,_RevisionRead::Missing);
+        test.equal(failed,_RevisionRead::Retry);
+        let raw = encoding.bytes(text.repeat("a",20));
+        let resolve = |base| some(raw);
+        let search = |start,pattern| {
+            if pattern=="child" { return _RevisionRead::Found(raw); }
+            if pattern=="failed" { return failed; }
+            exhausted
+        };
+        for spec in [":/absent","HEAD^{/absent}","HEAD^{/child}^{/absent}~2","HEAD^{/absent}^{/child}"] {
+            test.equal(_message_revision(spec,resolve,search),_RevisionRead::Missing);
+        }
+        for spec in [":/failed","HEAD^{/child}^{/failed}","HEAD^{/failed}^{/absent}"] {
+            test.equal(_message_revision(spec,resolve,search),_RevisionRead::Retry);
+        }
+        test.equal(_message_revision("HEAD^{/no}",|base| none(),search),_RevisionRead::Retry);
+        test.equal(_message_revision(text.repeat("a",4097),resolve,search),_RevisionRead::Retry);
         ok(())
     })
 }

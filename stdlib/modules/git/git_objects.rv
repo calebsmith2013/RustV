@@ -126,18 +126,22 @@ impl Repository {
     // Resolve message groups before applying any trailing parent or tree steps.
     fn revision_base(&self, &Database<'_> odb, text name) -> rustv::rv__RevisionRead<rustv::rv__RevisionValue> {
         use rustv::rv__RevisionRead as Read;
-        let some(selected) = rustv::rv__message_revision(name,
+        match rustv::rv__message_revision(name,
             |base| match self.revision_item(odb, &base, true) {
                 Read::v_Found(item) => some(item.p_id),
                 _ => none(),
             },
-            |start, pattern| self.message_search(odb, start, pattern)) else { return Read::v_Retry; };
-        self.revision_item(odb, &selected, false)
+            |start, pattern| self.message_search(odb, start, pattern).unwrap_or(Read::v_Retry)) {
+            Read::v_Found(selected) => self.revision_item(odb, &selected, false),
+            Read::v_Missing => Read::v_Missing,
+            Read::v_Retry => Read::v_Retry,
+        }
     }
 
     // Compile once per search. The engine receives raw bytes, since the
     // commit message need not be UTF-8 and a dot selects one byte.
-    fn message_search(&self, &Database<'_> odb, option<Arc<[u8]>> start, text pattern) -> option<Arc<[u8]>> {
+    fn message_search(&self, &Database<'_> odb, option<Arc<[u8]>> start, text pattern)
+            -> option<rustv::rv__RevisionRead<Arc<[u8]>>> {
         use crate::regex_text::engine;
         let pattern = engine::rv_compile_bytes(format!("(?-u:{pattern})"), false, false, false).ok()?;
         let (tips, ordered) = if let some(id) = start {
@@ -151,7 +155,7 @@ impl Repository {
             (tips, self.config().is_ok_and(rustv::rv__message_order))
         };
         let overrides = self.parent_overrides().ok()?;
-        rustv::rv__message_walk(rustv::RvList::new(tips), ordered, |key| {
+        some(rustv::rv__message_walk(rustv::RvList::new(tips), ordered, |key| {
             let id = Oid::from_bytes(&key).ok()?;
             let stored = odb.read_object(id).ok()?;
             let data = stored.data();
@@ -159,7 +163,7 @@ impl Repository {
                 |i| data[i as usize] as int, rustv::rv_map_get(overrides.clone(), key),
                 |i, j| engine::rv_matches_bytes(pattern.clone(), Arc::from(&data[i as usize..j as usize])),
             ).ok()
-        })
+        }))
     }
 
     // Load grafts only for expressions that actually need parents.

@@ -854,6 +854,8 @@ def exercise(app, work):
     assert read("HEAD^{/objects}~", "dir/é 7") == b"-"
     assert read("HEAD~^{/objects}", "dir/é 7") == b"-"
     assert read("HEAD^{/does-not-exist}", "dir/é 7") == b"-"
+    assert read(":/does-not-exist", "dir/é 7") == b"-"
+    assert read("HEAD^{/objects}^{/does-not-exist}~2", "dir/é 7") == b"-"
 
     # A packed commit, a tree and a loose annotated tag. Odd nibble
     # counts and uppercase spellings must preserve the same selection.

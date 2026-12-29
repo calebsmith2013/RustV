@@ -88,23 +88,31 @@ fn _message_pattern(text pattern) -> bool {
 
 // A global search takes the rest of the expression. A caret search
 // starts at the preceding commit and preserves the next parent or peel.
-// Resolving another search always consumes at least one complete group.
+// Only an exhausted history proves absence. Preserve incomplete walks
+// and unsupported patterns for the full revision parser.
 fn _message_revision(mut text name, fn(text) -> option<bytes> resolve,
-                     mut fn(option<bytes>,text) -> option<bytes> search) -> option<text> {
-    if utf8.byte_len(name)>4096 { return none(); }
-    if let some(pattern) = utf8.strip_prefix(name,":/") {
-        if !_message_pattern(pattern) { return none(); }
-        return some(encoding.hex(search(none(),pattern)?));
-    }
+                     mut fn(option<bytes>,text) -> _RevisionRead<bytes> search) -> _RevisionRead<text> {
+    if utf8.byte_len(name)>4096 { return _RevisionRead::Retry; }
     loop {
-        let ok(parts) = utf8.split_once(name,"^{/") else { return some(name); };
-        let ok(tail) = utf8.split_once(parts[1],"}") else { return none(); };
-        if parts[0]=="" || parts[0]=="@" || !_message_pattern(tail[0]) { return none(); }
-        let rest = tail[1];
-        if rest!="" && !utf8.starts_with(rest,"^") && !utf8.starts_with(rest,"~") { return none(); }
-        let start = resolve(parts[0])?;
-        let id = search(some(start),tail[0])?;
-        name=encoding.hex(id)+rest;
+        let (start,pattern,rest) = if let some(global) = utf8.strip_prefix(name,":/") {
+            if !_message_pattern(global) { return _RevisionRead::Retry; }
+            (none::<bytes>(),global,"")
+        } else {
+            let ok(parts) = utf8.split_once(name,"^{/") else { return _RevisionRead::Found(name); };
+            let ok(tail) = utf8.split_once(parts[1],"}") else { return _RevisionRead::Retry; };
+            if parts[0]=="" || parts[0]=="@" || !_message_pattern(tail[0]) { return _RevisionRead::Retry; }
+            let suffix = tail[1];
+            if suffix!="" && !utf8.starts_with(suffix,"^") && !utf8.starts_with(suffix,"~") {
+                return _RevisionRead::Retry;
+            }
+            let some(base) = resolve(parts[0]) else { return _RevisionRead::Retry; };
+            (some(base),tail[0],suffix)
+        };
+        match search(start,pattern) {
+            _RevisionRead::Found(id) { name=encoding.hex(id)+rest; }
+            _RevisionRead::Missing { return _RevisionRead::Missing; }
+            _RevisionRead::Retry { return _RevisionRead::Retry; }
+        }
     }
 }
 
@@ -160,7 +168,7 @@ struct _MessageHit(bytes id, int time, bool hit);
 // inserting a later discovery after earlier commits with equal times.
 // The separate output heap handles clock skew across generations and
 // gives equal timestamps the same traversal order as Git's time walk.
-fn _message_walk(mut list<bytes> tips, bool ordered, mut fn(bytes) -> option<_MessageEntry> read) -> option<bytes> {
+fn _message_walk(mut list<bytes> tips, bool ordered, mut fn(bytes) -> option<_MessageEntry> read) -> _RevisionRead<bytes> {
     let mut seen = set<bytes>();
     let mut ready = list<_SearchCommit>();
     let mut order = list<_MessageHit>();
@@ -171,9 +179,10 @@ fn _message_walk(mut list<bytes> tips, bool ordered, mut fn(bytes) -> option<_Me
         let mut id = target;
         let mut tags = set<bytes>();
         loop {
-            if !set_insert(tags,id) { return none(); }
+            if !set_insert(tags,id) { return _RevisionRead::Retry; }
             if set_contains(seen,id) { break; }
-            match read(id)? {
+            let some(entry) = read(id) else { return _RevisionRead::Retry; };
+            match entry {
                 _MessageEntry::Other { break; }
                 _MessageEntry::Tag(next) { id=next; }
                 _MessageEntry::Commit(stamp,hit,parents) {
@@ -189,7 +198,7 @@ fn _message_walk(mut list<bytes> tips, bool ordered, mut fn(bytes) -> option<_Me
     while let some(node) = list_pop(ready) {
         for id in node.parents {
             if !set_insert(seen,id) { continue; }
-            let _MessageEntry::Commit(stamp,hit,parents) = read(id)? else { return none(); };
+            let some(_MessageEntry::Commit(stamp,hit,parents)) = read(id) else { return _RevisionRead::Retry; };
             let mut at = list_len(ready);
             while at>0 && ready[at-1].time>=stamp { at-=1; }
             list_insert(ready,at,_SearchCommit(id,stamp,hit,parents));
@@ -210,10 +219,10 @@ fn _message_walk(mut list<bytes> tips, bool ordered, mut fn(bytes) -> option<_Me
             // between matches reached from multiple starting tips.
             if uncertain {
                 for other in order {
-                    if other.hit && other.time==current.time { return none(); }
+                    if other.hit && other.time==current.time { return _RevisionRead::Retry; }
                 }
             }
-            return some(current.id);
+            return _RevisionRead::Found(current.id);
         }
         let mut pos = 0;
         loop {
@@ -225,7 +234,7 @@ fn _message_walk(mut list<bytes> tips, bool ordered, mut fn(bytes) -> option<_Me
             pos=child;
         }
     }
-    none()
+    _RevisionRead::Missing
 }
 
 // In a byte-ordered repository the loose roots can be traversed in
