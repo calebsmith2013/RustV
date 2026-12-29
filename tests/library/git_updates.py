@@ -88,6 +88,16 @@ def exercise(app, work):
         return subprocess.check_output([app, "read", "HEAD", "tracked", "20"],
                                        cwd=classic, env=env, timeout=30)
     assert inspect_checkout() == b"=tracked"
+    bare = work / "ordinary.git"
+    git(work, "clone", "-q", "--bare", str(classic), str(bare))
+    def inspect_bare():
+        return subprocess.check_output([app, "read", "HEAD", "tracked", "20"],
+                                       cwd=bare, env=env, timeout=30)
+    assert inspect_bare() == b"=tracked"
+    git(bare, "gc", "--quiet")
+    assert inspect_bare() == b"=tracked"
+    git(bare, "config", "core.repositoryformatversion", "99")
+    assert inspect_bare() == b"-"
     original = (classic / ".git/config").read_bytes()
     versioned = original + b"[core]\n\trepositoryformatversion = 1\n[extensions]\n"
     for flag in (b"objectFormat = sha1", b"noop = true", b"worktreeConfig = true",

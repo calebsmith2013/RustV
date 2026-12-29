@@ -6112,25 +6112,25 @@ fn test_git_inspection_layout() -> result<unit> {
         let make = |entries| some(_GitSettings(entries,set<bytes>(),list<(bytes,option<bytes>)>()));
         let empty = || make(map<bytes,option<bytes>>());
         let skip = || { test.expect(false,"read configuration before checking the layout"); none::<_GitSettings>() };
-        test.expect(_inspection_layout(user,own,absent,empty),"classic checkout");
+        test.expect(_inspection_layout(user,false,own,absent,empty),"classic checkout");
         for name in [".",".git",".git/HEAD",".git/objects",".git/refs",".git/config"] {
-            test.expect(!_inspection_layout(user,|key| {
+            test.expect(!_inspection_layout(user,false,|key| {
                 if key==name { return none::<(int,bool)>(); }
                 own(key)
             },absent,skip),"missing path");
-            test.expect(!_inspection_layout(user,|key| some((user+(if key==name { 1 } else { 0 }),dir(key))),
+            test.expect(!_inspection_layout(user,false,|key| some((user+(if key==name { 1 } else { 0 }),dir(key))),
                                            absent,skip),"another owner");
-            test.expect(!_inspection_layout(user,|key| some((user,dir(key)!=(key==name))),absent,skip),"wrong kind");
+            test.expect(!_inspection_layout(user,false,|key| some((user,dir(key)!=(key==name))),absent,skip),"wrong kind");
         }
         for marker in ["commondir","gitdir","shallow","info/grafts","config.worktree"] {
-            test.expect(!_inspection_layout(user,own,|key| key!=marker,skip),"extra metadata");
+            test.expect(!_inspection_layout(user,false,own,|key| key!=marker,skip),"extra metadata");
         }
-        test.expect(!_inspection_layout(user,own,absent,|| none()),"missing settings");
+        test.expect(!_inspection_layout(user,false,own,absent,|| none()),"missing settings");
         let mut entries = map<bytes,option<bytes>>();
         put(entries,b"core.bare",some(b"false"));
         put(entries,b"core.repositoryformatversion",some(b"0"));
         put(entries,b"core.filemode",some(b"true"));
-        test.expect(_inspection_layout(user,own,absent,|| make(entries)),"default format");
+        test.expect(_inspection_layout(user,false,own,absent,|| make(entries)),"default format");
         for key in [b"core.bare",b"core.worktree",b"core.repositoryformatversion",
                     b"extensions.worktreeconfig",b"extensions.objectformat",b"extensions.unknown"] {
             test.expect(_config_relevant(key),"required for a direct open");
@@ -6138,10 +6138,10 @@ fn test_git_inspection_layout() -> result<unit> {
                 let mut other = entries;
                 put(other,key,value);
                 if key==b"core.repositoryformatversion" && value==some(b"1") {
-                    test.expect(_inspection_layout(user,own,absent,|| make(other)),"ordinary format one");
+                    test.expect(_inspection_layout(user,false,own,absent,|| make(other)),"ordinary format one");
                     continue;
                 }
-                test.expect(!_inspection_layout(user,own,absent,|| make(other)),"requires full validation");
+                test.expect(!_inspection_layout(user,false,own,absent,|| make(other)),"requires full validation");
             }
         }
         ok(())
@@ -6341,6 +6341,39 @@ fn test_git_revision_mismatches() -> result<unit> {
             let named = _revision_root(name+"^{tag}",false,lookup,no_short,tags,parents);
             test.equal(named,_RevisionRead::Found(_RevisionValue(kind,b"peeled",b"root")));
         }
+        ok(())
+    })
+}
+
+fn test_git_bare_inspection() -> result<unit> {
+    trials(|n| {
+        let user = n%65536;
+        let dir = |key| key=="." || key=="objects" || key=="refs";
+        let own = |key| some((user,dir(key)));
+        let absent = |name| true;
+        let make = |entries| some(_GitSettings(entries,set<bytes>(),list<(bytes,option<bytes>)>()));
+        let skip = || { test.expect(false,"read configuration before checking the layout"); none::<_GitSettings>() };
+        for name in [".","objects","refs","HEAD","config"] {
+            test.expect(!_inspection_layout(user,true,|key| {
+                if key==name { return none(); }
+                own(key)
+            },absent,skip),"missing bare metadata");
+            test.expect(!_inspection_layout(user,true,|key| some((user+(if key==name { 1 } else { 0 }),dir(key))),
+                                           absent,skip),"another owner");
+            test.expect(!_inspection_layout(user,true,|key| some((user,dir(key)!=(key==name))),absent,skip),"wrong kind");
+        }
+        for marker in ["commondir","gitdir","shallow","info/grafts","config.worktree"] {
+            test.expect(!_inspection_layout(user,true,own,|key| key!=marker,skip),"extra metadata");
+        }
+        let mut entries = map<bytes,option<bytes>>();
+        test.expect(!_inspection_layout(user,true,own,absent,|| make(entries)),"requires explicit bare setting");
+        for value in [none::<bytes>(),some(b"false"),some(b"0"),some(b"unknown"),some(b"1"),some(b"true")] {
+            put(entries,b"core.bare",value);
+            let valid = value==some(b"1") || value==some(b"true");
+            test.expect(_inspection_layout(user,true,own,absent,|| make(entries))==valid,"bare flag");
+        }
+        put(entries,b"core.worktree",some(b".."));
+        test.expect(!_inspection_layout(user,true,own,absent,|| make(entries)),"custom worktree");
         ok(())
     })
 }

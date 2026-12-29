@@ -169,15 +169,17 @@ impl Repository {
         if inspection {
             use std::os::unix::fs::MetadataExt;
             if let (ok(root), ok(user)) = (path.canonicalize(), repository_user()) {
-                repo.directory = root.join(".git");
+                let marker = root.join(".git");
+                let bare = marker.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+                repo.directory = if bare { root.clone() } else { marker };
                 repo.common = repo.directory.clone();
-                if rustv::rv__inspection_layout(user as int, |name| {
+                if rustv::rv__inspection_layout(user as int, bare, |name| {
                     let data = root.join(name).symlink_metadata().ok()?;
                     (data.is_file() || data.is_dir()).then(|| (data.uid() as int, data.is_dir()))
                 }, |name| {
                     repo.directory.join(name).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
                 }, || repo.config().ok()) {
-                    repo.checkout = some(root);
+                    if !bare { repo.checkout = some(root); }
                     return ok(repo);
                 }
             }
