@@ -6119,7 +6119,7 @@ fn test_git_inspection_layout() -> result<unit> {
                                            absent,skip),"another owner");
             test.expect(!_inspection_layout(user,|key| some((user,dir(key)!=(key==name))),absent,skip),"wrong kind");
         }
-        for marker in ["commondir","gitdir","shallow","info/grafts"] {
+        for marker in ["commondir","gitdir","shallow","info/grafts","config.worktree"] {
             test.expect(!_inspection_layout(user,own,|key| key!=marker,skip),"extra metadata");
         }
         test.expect(!_inspection_layout(user,own,absent,|| none()),"missing settings");
@@ -6134,6 +6134,10 @@ fn test_git_inspection_layout() -> result<unit> {
             for value in [none::<bytes>(),some(b"1"),some(b"true"),some(b"unknown")] {
                 let mut other = entries;
                 put(other,key,value);
+                if key==b"core.repositoryformatversion" && value==some(b"1") {
+                    test.expect(_inspection_layout(user,own,absent,|| make(other)),"ordinary format one");
+                    continue;
+                }
                 test.expect(!_inspection_layout(user,own,absent,|| make(other)),"requires full validation");
             }
         }
@@ -6234,6 +6238,42 @@ fn test_git_attribute_literals() -> result<unit> {
         test.equal(map_get(flags,b"text"),some(_AttributeValue::Enabled));
         test.equal(map_get(flags,b"crlf"),some(_AttributeValue::Disabled));
         test.equal(map_get(flags,b"ident"),some(_AttributeValue::Reset));
+        ok(())
+    })
+}
+
+fn test_git_inspection_format() -> result<unit> {
+    trials(|n| {
+        let version = b"core.repositoryformatversion";
+        let object = b"extensions.objectformat";
+        let mut settings = map<bytes,option<bytes>>();
+        put(settings,b"core.filemode",some(b"true"));
+        test.expect(_inspection_format(settings),"unversioned checkout");
+        put(settings,version,some(b"1"));
+        test.expect(_inspection_format(settings),"version one");
+        for key in [b"extensions.noop",b"extensions.worktreeconfig",b"extensions.relativeworktrees",
+                    b"extensions.preciousobjects"] {
+            put(settings,key,some(b"maybe"));
+            test.expect(!_inspection_format(settings),"uncertain flag");
+            for value in [none::<bytes>(),some(b"true"),some(b"0"),some(b"false")] {
+                put(settings,key,value);
+                test.expect(_inspection_format(settings),"supported flag");
+            }
+        }
+        for format in [none::<bytes>(),some(b"sha256"),some(b"true"),some(b"")] {
+            put(settings,object,format);
+            test.expect(!_inspection_format(settings),"unsupported object format");
+        }
+        put(settings,object,some(b"sha1"));
+        test.expect(_inspection_format(settings),"ordinary object storage");
+        let extension = bytes.concat(b"extensions.future",encoding.bytes(int_text(n)));
+        let mut other = settings;
+        put(other,extension,some(b"false"));
+        test.expect(!_inspection_format(other),"unknown extension");
+        for value in [none::<bytes>(),some(b"0"),some(b"2"),some(b"one")] {
+            put(settings,version,value);
+            test.expect(!_inspection_format(settings),"unexpected format");
+        }
         ok(())
     })
 }

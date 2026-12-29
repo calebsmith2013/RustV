@@ -143,7 +143,7 @@ fn _work_directory(path dir, path common, path fallback, fn() -> result<bool> li
 
 // A short-lived inspection can use the conventional checkout directly.
 // Require an ordinary directory and metadata owned by the effective user.
-// Hand other layouts, errors and any additional format rules to the full
+// Hand other layouts, errors and unknown format rules to the full
 // opener, which checks ownership and the user's safe-directory settings.
 fn _inspection_layout(int user, fn(text) -> option<(int,bool)> metadata,
                       fn(text) -> bool absent, fn() -> option<_GitSettings> config) -> bool {
@@ -152,7 +152,7 @@ fn _inspection_layout(int user, fn(text) -> option<(int,bool)> metadata,
         let directory = key!=".git/HEAD" && key!=".git/config";
         if id!=user || directory!=folder { return false; }
     }
-    for name in ["commondir","gitdir","shallow","info/grafts"] {
+    for name in ["commondir","gitdir","shallow","info/grafts","config.worktree"] {
         if !absent(name) { return false; }
     }
     let some(settings) = config() else { return false; };
@@ -161,11 +161,27 @@ fn _inspection_layout(int user, fn(text) -> option<(int,bool)> metadata,
     if let some(bare) = map_get(entries,b"core.bare") {
         if bare!=some(b"false") && bare!=some(b"0") { return false; }
     }
-    if let some(version) = map_get(entries,b"core.repositoryformatversion") {
-        if version!=some(b"0") { return false; }
-    }
+    _inspection_format(entries)
+}
+
+// Only version one declares extensions. On an ordinary unlinked checkout
+// without a worktree config file, the supported flags leave storage
+// unchanged. An unknown format still needs the full repository checks.
+fn _inspection_format(map<bytes,option<bytes>> entries) -> bool {
+    let version = option_unwrap_or(map_get(entries,b"core.repositoryformatversion"),some(b"0"));
+    if version!=some(b"0") && version!=some(b"1") { return false; }
     for key in map_keys(entries) {
-        if buf.starts_with(key,b"extensions.") { return false; }
+        if !buf.starts_with(key,b"extensions.") { continue; }
+        if version!=some(b"1") { return false; }
+        if key==b"extensions.objectformat" {
+            if map_get(entries,key)!=some(some(b"sha1")) { return false; }
+        } else if key==b"extensions.noop" || key==b"extensions.worktreeconfig" ||
+                  key==b"extensions.preciousobjects" || key==b"extensions.relativeworktrees" {
+            let some(value) = map_get(entries,key) else { return false; };
+            if is_none(_config_boolean(value)) { return false; }
+        } else {
+            return false;
+        }
     }
     true
 }
