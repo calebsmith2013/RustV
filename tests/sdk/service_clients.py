@@ -99,6 +99,10 @@ def signed_json(folder):
 
 def check(folder):
     signed_json(folder)
+    passwords = folder / "passwords"
+    subprocess.run([SDK / "rustv1", "build", "--sdk-only", PROGRAMS / "passwords.rv", "-o", passwords],
+                   check=True)
+    subprocess.run([passwords], check=True, timeout=60)
     idp = folder / "provider"
     provider(idp)
     client = folder / "exchange"

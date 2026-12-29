@@ -23,7 +23,15 @@ Import `use sdk password_bcrypt;`. Both functions take text, except the integer 
 - `hash(password, cost)` returns a bcrypt digest with a fresh salt.
 - `verify(password, digest)` returns a boolean. A malformed digest returns an error.
 
-Select a cost for your host. This interface follows the bcrypt crate's compatibility behavior. Enforce the 72-byte input limit for new passwords in the application and preserve the policy of existing digests when migrating them.
+The RustV implementation writes [bcrypt](https://man.openbsd.org/crypt.3)
+digests with a `2b` prefix, a cost from 4 to 31 and a fresh 16-byte salt.
+Select a cost for your host. Only verify digests from trusted storage
+because the cost in each digest controls the work done on your host.
+
+The compatibility rule matches the previous client. Append a zero byte
+to the UTF-8 password and use at most the first 72 bytes. Enforce the
+72-byte limit for new passwords in the application and preserve the
+policy of existing digests when migrating them.
 
 ## Signed JSON
 

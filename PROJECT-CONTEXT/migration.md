@@ -125,6 +125,13 @@ blocking entry points to preserve existing `use sdk` calls. The current
 clients use text, bool and int parameters with a single result and a text
 error. Keep `bootstrap/standard.api` identical when porting each client.
 
+`password_bcrypt` preserves the former client's 72-byte input rule.
+It reads a fresh 16-byte salt through `std crypto` and uses `hash.equal`
+for the checksum comparison. The Blowfish table is the first 8,336 hex
+digits after the radix point in pi. Keep its array subscripts simple to
+let the compiler borrow the state on each read. `tests/programs/service_clients/passwords.rv`
+checks independent fixed-salt vectors, format errors and salt renewal.
+
 `jwt_hs256` verifies the original compact input with `crypto.verify_hmac_sha256`
 before parsing claims. The typed readers reject duplicate algorithm and
 time fields. Run `make check-service-clients` for the Python HMAC comparison,

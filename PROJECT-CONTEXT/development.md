@@ -104,7 +104,7 @@ The [RustV migration](migration.md) adds two goals to this release. Both
 are in progress. Goal 23 includes the 16 new RustV modules and four
 extensions from [PR #63](library.md#portable-modules-added-for-010) and
 the five optional [service clients](../stdlib/service_clients/README.md)
-from PR #64. The portable modules and the JWT client use RustV. Track
+from PR #64. The portable modules, JWT and bcrypt clients use RustV. Track
 shared dependencies once across both workspaces. Goal 24 moves the
 compiler to RustV while retaining the Rust bootstrap.
 

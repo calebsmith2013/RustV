@@ -56,8 +56,9 @@ def rustv_package(source, target):
     root = target / f"{name}.rs"
     root.write_text("\n".join(code) + "\n")
     library = target / f"lib{name}.rlib"
+    # Retain the optimized password work factor when a client leaves Cargo.
     subprocess.run([
-        "rustc", "--edition=2021", "--crate-name", name, "--crate-type=rlib", "-Dwarnings",
+        "rustc", "--edition=2021", "--crate-name", name, "--crate-type=rlib", "-Dwarnings", "-Copt-level=3",
         "--extern", f"rustv_std={BUILD / 'librustv_std.rlib'}",
         "--extern", f"rustv_modules={BUILD / 'librustv_modules.rlib'}",
         "-L", f"dependency={BUILD}", "-L", f"dependency={BUILD / 'stdlib-deps'}",
