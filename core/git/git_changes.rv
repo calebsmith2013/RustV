@@ -360,7 +360,7 @@ fn _checkout_file(mut _StatusFile file, _CheckoutNames visible) -> _StatusFile {
 fn _checkout_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames visible,
                    bool cleanup, fn(_StatusFile) -> option<int> change) -> option<bool> {
     if map_len(stage.flags)!=0 { return some(false); }
-    if set_len(stage.links)!=0 { return none(); }
+    if cleanup && set_len(stage.links)!=0 { return none(); }
     if cleanup && visible.hidden { return some(false); }
     if list_len(visible.paths)!=set_len(stage.tracked) { return some(false); }
     for file in files {

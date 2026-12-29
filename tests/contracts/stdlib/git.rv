@@ -5312,8 +5312,14 @@ fn test_git_nested_checkout() -> result<unit> {
         test.expect(set_contains(staged.links,b"sub"),"module path");
         test.equal(map_len(staged.flags),0);
         let visible = _CheckoutNames([b"sub",b"extra"],map<bytes,bytes>(),false,false);
-        test.equal(_link_clean(staged,[link],visible,true,|file| some(0)),none::<bool>());
-        test.equal(_checkout_clean(staged,[link],visible,false,|file| some(0)),none::<bool>());
+        test.equal(_link_clean(staged,[link],visible,true,|file| some(0)),some(false));
+        test.equal(_checkout_clean(staged,[link],visible,false,|file| some(0)),some(false));
+        let just = _CheckoutNames([b"sub"],map<bytes,bytes>(),false,false);
+        test.equal(_link_clean(staged,[link],just,true,|file| some(0)),some(true));
+        test.equal(_link_clean(staged,[link],just,true,|file| some(256)),some(false));
+        test.equal(_checkout_clean(staged,[link],just,false,|file| some(0)),some(true));
+        test.equal(_checkout_clean(staged,[link],just,false,|file| some(256)),some(false));
+        test.equal(_checkout_clean(staged,[link],just,true,|file| some(0)),none::<bool>());
         let tracked = _StatusFile(b"sub",id,0o100644,b"",0,false,false);
         let some(plain) = _staged_changes([_StatusEntry(b"sub",id,0o100644)],[tracked],0,|oid| none())
             else { return err("file"); };
@@ -5580,6 +5586,24 @@ fn test_git_reflog_author() -> result<unit> {
         let read = settings(false)?;
         test.equal(_update_ident(read),none::<bytes>());
         test.equal(_setting_bytes(read,"core.logallrefupdates"),none::<bytes>());
+        ok(())
+    })
+}
+
+fn test_git_link_depth() -> result<unit> {
+    trials(|n| {
+        let mut links = set<bytes>();
+        let rules = _LinkRules(none(),map<bytes,_LinkIgnore>(),set<bytes>());
+        let skip = || {
+            test.expect(false,"unexpected module file read");
+            some(rules)
+        };
+        test.expect(is_some(_link_context(links,n,skip)),"leaf");
+        set_insert(links,b"module");
+        test.expect(is_none(_link_context(links,8,skip)),"depth");
+        test.expect(is_none(_link_context(links,n%8,|| none())),"bad module file");
+        let some(local) = _link_context(links,n%8,|| some(rules)) else { return err("missing rules"); };
+        test.expect(is_some(local),"local rules");
         ok(())
     })
 }

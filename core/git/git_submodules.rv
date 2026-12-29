@@ -72,13 +72,21 @@ fn _link_change(_StatusFile file, int mode, _LinkRules rules, fn() -> option<boo
     some(256)
 }
 
+// A repository without indexed links needs no module file, even at
+// the depth limit. Delegate deeper trees or incomplete configuration.
+fn _link_context(set<bytes> links, int depth, fn() -> option<_LinkRules> load)
+                 -> option<option<_LinkRules>> {
+    if set_len(links)==0 { return some(none()); }
+    if depth>=8 { return none(); }
+    some(some(load()?))
+}
+
 // Compare the nested checkout only after its current commit matched.
-// A deeper submodule requires a separate repository policy. A staged
-// change or unresolved merge is already enough to mark this one dirty.
+// The callback applies this repository's rules to deeper submodules.
+// Staged changes and unresolved merges are enough to mark it dirty.
 fn _link_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames visible,
                bool untracked, fn(_StatusFile) -> option<int> change) -> option<bool> {
     if map_len(stage.flags)>0 { return some(false); }
-    if set_len(stage.links)>0 { return none(); }
     if untracked && list_len(_untracked_paths(stage.tracked,visible,stage.flags))!=0 { return some(false); }
     for file in files {
         if !file.assume && change(_checkout_file(file,visible))?!=0 { return some(false); }

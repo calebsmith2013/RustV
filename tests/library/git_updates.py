@@ -275,6 +275,40 @@ def exercise(app, work):
     child.mkdir()
     module_status(b"")
 
+    # A deep edit makes each enclosing gitlink dirty. Each repository
+    # applies its own ignore policy to the next link, including preflight.
+    nested = work / "nested"
+    git(work, "init", "-q", "-b", "main", str(nested))
+    first = nested / "sub"
+    second = first / "sub"
+    third = second / "sub"
+    for folder in (first, second, third):
+        git(folder.parent, "init", "-q", "-b", "inner", "sub")
+        commit(folder, "file")
+    for folder in (third, second, first):
+        link = git(folder, "rev-parse", "HEAD")
+        git(folder.parent, "update-index", "--add", "--cacheinfo", f"160000,{link},sub")
+        git(folder.parent, "commit", "-qm", "record child")
+
+    def nested_status(dirty):
+        report = subprocess.check_output([app, "report", "4096"], cwd=nested, env=env, timeout=30)
+        assert report == b"all\0## main\0" + (b" M sub\0" if dirty else b""), report
+        state = subprocess.check_output([app, "status", ""], cwd=nested, env=env, timeout=30)
+        assert state.strip() == (b"dirty" if dirty else b"ready"), state
+
+    nested_status(False)
+    (third / "extra").write_bytes(b"new")
+    nested_status(True)
+    git(second, "config", "diff.ignoreSubmodules", "untracked")
+    nested_status(False)
+    (third / "file").write_bytes(b"modified")
+    nested_status(True)
+    git(first, "config", "diff.ignoreSubmodules", "dirty")
+    nested_status(False)
+    git(first, "config", "--unset", "diff.ignoreSubmodules")
+    git(third, "commit", "-qam", "new head")
+    nested_status(True)
+
     # A byte budget may end inside a rename. Do not emit a partial pair.
     status_dir = work / "plain-status"
     git(work, "init", "-q", "-b", "main", str(status_dir))

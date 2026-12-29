@@ -313,7 +313,7 @@ fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header,
 
 // The caller has checked all path components and the presence of .git.
 // Open exactly this checkout. Never follow a URL from .gitmodules.
-fn checkout_link(&Path path, text oid, bool content, bool untracked) -> option<bool> {
+fn checkout_link(&Path path, text oid, bool content, bool untracked, int depth) -> option<bool> {
     let nested = Repository::open(path).ok()?;
     if nested.workdir()?.canonicalize().ok()? != path.canonicalize().ok()? { return none(); }
     let expected = rustv::rv__object_id(oid, super::invalid_oid).ok()?;
@@ -327,15 +327,16 @@ fn checkout_link(&Path path, text oid, bool content, bool untracked) -> option<b
     let odb = nested.odb();
     let policy = rustv::rv__status_policy(nested.config().ok()?)?;
     let (files, staged, visible, attributes, stamp) = nested.checkout_inputs(&odb, 0)?;
+    let links = nested.checkout_rules(path, &staged, depth)?;
     rustv::rv__link_clean(staged, files, visible, untracked,
-        |file| checkout_change(path, file, &odb, &policy, &attributes, stamp, none()))
+        |file| checkout_change(path, file, &odb, &policy, &attributes, stamp, links.as_ref(), depth))
 }
 
 // Read one index path without descending through a link in its parent
 // chain. Missing files and missing parents represent a deletion.
 fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
                    &rustv::rv__WorkPolicy policy, &rustv::rv__Attributes attributes,
-                   option<(int,int)> stamp, option<&rustv::rv__LinkRules> links) -> option<int> {
+                   option<(int,int)> stamp, option<&rustv::rv__LinkRules> links, int depth) -> option<int> {
     let mut path = root.to_path_buf();
     let mut meta = none();
     let relative = stored_git_path(file.p_path.clone())?;
@@ -387,7 +388,7 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
                 err(e) if e.kind() == std::io::ErrorKind::NotFound => some(false),
                 _ => none(),
             }
-        }, |content, untracked| checkout_link(&path, file.p_oid.clone(), content, untracked));
+        }, |content, untracked| checkout_link(&path, file.p_oid.clone(), content, untracked, depth + 1));
     }
     // Both physical links and their plain-file representation keep the
     // target spelling, even with text or ident attributes on this path.
@@ -445,19 +446,26 @@ impl Repository {
         some((files, staged, visible, attributes, stamp))
     }
 
+    // Load each repository's own module settings only when the index
+    // has a gitlink and we can still descend into it.
+    fn checkout_rules(&self, &Path root, &rustv::rv__StageChanges stage, int depth)
+            -> option<option<rustv::rv__LinkRules>> {
+        rustv::rv__link_context(stage.p_links.clone(), depth, || {
+            let modules = ref_file(root.to_path_buf(), ".gitmodules", 2097152).ok()?;
+            rustv::rv__link_rules(self.config().ok()?, modules)
+        })
+    }
+
     // Assemble only a complete comparison. The provider handles filters,
-    // deeper module trees and comparisons outside the rename scan limits.
+    // deep module trees and comparisons outside the rename scan limits.
     pub(super) fn checkout_report(&self, text branch, int limit, int rename_limit, rustv::rv__WorkPolicy policy)
             -> option<rustv::rv_StatusReport> {
         let root = self.workdir()?;
         let odb = self.odb();
         let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, rename_limit)?;
-        let links = if staged.p_links.as_set().is_empty() { none() } else {
-            let modules = ref_file(root.clone(), ".gitmodules", 2097152).ok()?;
-            some(rustv::rv__link_rules(self.config().ok()?, modules)?)
-        };
+        let links = self.checkout_rules(&root, &staged, 0)?;
         rustv::rv__checkout_status(branch, limit, staged, files, visible,
-            |file| checkout_change(&root, file, &odb, &policy, &attributes, stamp, links.as_ref()))
+            |file| checkout_change(&root, file, &odb, &policy, &attributes, stamp, links.as_ref(), 0))
     }
 
     // Cleanup checks content even on a matching cached timestamp.
@@ -467,12 +475,13 @@ impl Repository {
         let root = self.workdir()?;
         let odb = self.odb();
         let (files, staged, visible, attributes, stamp) = self.checkout_inputs(&odb, 0)?;
+        let links = if cleanup { none() } else { self.checkout_rules(&root, &staged, 0)? };
         let cache = if cleanup { none() } else { stamp };
         rustv::rv__checkout_clean(staged, files, visible, cleanup,
-            |file| checkout_change(&root, file, &odb, &policy, &attributes, cache, none()))
+            |file| checkout_change(&root, file, &odb, &policy, &attributes, cache, links.as_ref(), 0))
     }
 
-    // Fall back for unsupported filters, submodules or a failed filesystem read.
+    // Fall back for unsupported filters, deep or redirected submodules or a failed filesystem read.
     pub(super) fn unchanged(&self, bool cleanup) -> result<bool, Error> {
         if let some(clean) = self.clean_files(cleanup) { return ok(clean); }
         let scan = if cleanup { Scan::Export } else { Scan::Update };
