@@ -16,6 +16,9 @@ fn gzip_interchange() {
     let n = len(input) as int;
     for level in 0..=9 {
         let coded = encode(&input, level).unwrap();
+        let raw = compression::compress(&input, level, false).unwrap();
+        assert_eq!(raw, coded[10..coded.len()-8]);
+        fs::write(format!("raw-{level}"), raw).unwrap();
         assert_eq!(coded, encode(&input, level).unwrap());
         let xfl = match level {
             0 | 1 => 4,
@@ -28,6 +31,19 @@ fn gzip_interchange() {
             assert!(coded.len() < input.len() / 2);
         }
         fs::write(format!("level-{level}"), coded).unwrap();
+    }
+    for file in ["stored", "fixed", "dynamic", "mixed"] {
+        let mut data = fs::read(format!("raw-{file}")).unwrap();
+        let unpack = |input: &[u8], limit: u64| {
+            compression::expand(input, limit, "over limit", |out, work| {
+                rustv::rv_inflate(input, 0, 0, limit, out, work)
+            })
+        };
+        assert_eq!(unpack(&data, n).unwrap(), input, "{file}");
+        assert_eq!(unpack(&data, n-1).unwrap_err(), "over limit");
+        assert!(unpack(&data[..data.len()-1], n).is_err());
+        push(data, 0);
+        assert_eq!(unpack(&data, n).unwrap_err(), "trailing DEFLATE data");
     }
     for file in ["stored", "fixed", "dynamic", "mixed", "optional", "members"] {
         let data = fs::read(file).unwrap();

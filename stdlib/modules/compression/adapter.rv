@@ -102,6 +102,7 @@ mod host {
         await_rust(worker(move || {
             match codec {
                 super::c__GZIP => gzip::encode(&data, level),
+                super::c__DEFLATE => gzip::compress(&data, level, false),
                 super::c__SNAPPY => write_raw(&data),
                 _ => write_frame(&data, level),
             }.map(Arc::from)
@@ -113,6 +114,10 @@ mod host {
         await_rust(worker(move || {
             match codec {
                 super::c__GZIP => gzip::decode(&data, limit),
+                super::c__DEFLATE => gzip::expand(
+                    &data, limit, "DEFLATE output exceeds the byte limit",
+                    |out, work| gzip::rustv::rv_inflate(&data, 0, 0, limit, out, work),
+                ),
                 super::c__SNAPPY => read_raw(&data, limit),
                 _ => read_frames(&data, limit),
             }.map(Arc::from)

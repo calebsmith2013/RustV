@@ -8,6 +8,7 @@ const _MAX_CODED = 83886080;
 const _GZIP = 0;
 const _SNAPPY = 1;
 const _ZSTD = 2;
+const _DEFLATE = 3;
 
 // Run a complete encoding operation on the runtime's blocking worker.
 host fn pack(bytes data, int codec, int level) -> result<bytes>;
@@ -40,6 +41,17 @@ fn gzip(bytes data, int level) -> result<bytes> {
 // Decode and check every gzip member, sharing the byte limit across them.
 fn gunzip(bytes data, int limit) -> result<bytes> {
     _unpack(data, _GZIP, limit)
+}
+
+// Encode a single raw DEFLATE stream without a gzip or zlib wrapper.
+fn deflate(bytes data, int level) -> result<bytes> {
+    if level > 9 { return err("DEFLATE compression level must be in 0..=9"); }
+    _pack(data, _DEFLATE, level)
+}
+
+// Require a final block and reject bytes after its last partial octet.
+fn inflate(bytes data, int limit) -> result<bytes> {
+    _unpack(data, _DEFLATE, limit)
 }
 
 // Encode one raw Snappy block with its uncompressed length prefix.

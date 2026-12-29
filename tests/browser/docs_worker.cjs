@@ -145,6 +145,8 @@ fn main() -> result<unit> {
 {
     const checked = run(fs.readFileSync(path.join(__dirname, "../programs/formats/compression_buffers.rv"), "utf8"));
     assert.equal(checked.status, 0, checked.error || checked.stderr);
+    const raw = run('use std compression; fn main() { let value = compression.inflate(hex"0300",131073); print(f"{is_err(value)}"); }');
+    assert.equal(raw.stdout, "true\n", raw.error || raw.stderr);
     const large = run('use std compression; fn main() { let value = compression.unsnappy(hex"00",131073); print(f"{is_err(value)}"); }');
     assert.equal(large.stdout, "true\n", large.error || large.stderr);
 }

@@ -1295,6 +1295,10 @@ check whenever the package is installed.
 ## Bounded byte compression
 
 [The public API](../docs/api/compression.md) is `core/compression/compression.rv`.
+For raw DEFLATE, pass the whole input to `inflate` with zero starting
+offset and history. Check `end` before allocating a retry buffer. An extra
+byte or a second stream is an error. Leave final-byte padding to the kernel.
+`tests/library/compression.py` exchanges raw and gzip data with zlib.
 The private DEFLATE kernel already uses `build/compression.rs` in the
 bootstrap importer, so generate the public declarations as `compression_api.rs`.
 The SDK, compiled web runtime and playground include one

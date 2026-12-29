@@ -925,6 +925,7 @@ async fn dispatch(&str op, &Value v) -> Reply {
         "crypto.hkdf_sha256" => reply(wire_hex(
             await_rust(crate::crypto::rv_hkdf_sha256(bytes(a)?, bytes(b)?, bytes(c)?, number(&v[4])?))?
         )),
+        "compression.deflate" => byte_reply(await_rust(crate::compression::rv_deflate(bytes(a)?, number(b)?))?),
         "compression.gzip" => byte_reply(await_rust(crate::compression::rv_gzip(bytes(a)?, number(b)?))?),
         "compression.snappy" => byte_reply(await_rust(crate::compression::rv_snappy(bytes(a)?))?),
         "compression.zstd" => byte_reply(await_rust(crate::compression::rv_zstd(bytes(a)?, number(b)?))?),
@@ -933,13 +934,14 @@ async fn dispatch(&str op, &Value v) -> Reply {
         "compression.zstd_frame_size" => reply(
             await_rust(crate::compression::rv_zstd_frame_size(bytes(a)?))?.map(|size| size.to_string())
         ),
-        "compression.gunzip" | "compression.unsnappy" | "compression.unzstd" => {
+        "compression.gunzip" | "compression.inflate" | "compression.unsnappy" | "compression.unzstd" => {
             let limit = number(b)?;
             if limit > MAX_TEXT as int {
                 return err("playground decompression limit exceeds 128 KiB".into());
             }
             let input = bytes(a)?;
             byte_reply(match op {
+                "compression.inflate" => await_rust(crate::compression::rv_inflate(input, limit))?,
                 "compression.gunzip" => await_rust(crate::compression::rv_gunzip(input, limit))?,
                 "compression.unsnappy" => await_rust(crate::compression::rv_unsnappy(input, limit))?,
                 _ => await_rust(crate::compression::rv_unzstd(input, limit))?,

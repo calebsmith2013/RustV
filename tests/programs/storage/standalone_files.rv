@@ -57,6 +57,7 @@ fn main() -> result<unit> {
     if wav.info(clip)?.frames != 3 || wav.read_pcm16(clip)?[1] != -0.5 { return err("wave"); }
     let raw = b"payload";
     if compression.gunzip(compression.gzip(raw, 5)?, 7)? != raw ||
+       compression.inflate(compression.deflate(raw, 5)?, 7)? != raw ||
        compression.unsnappy(compression.snappy(raw)?, 7)? != raw ||
        compression.unzstd(compression.zstd(raw, 3)?, 7)? != raw {
         return err("memory compression");

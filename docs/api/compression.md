@@ -4,7 +4,7 @@ Use `std compression` for a response body, snapshot or data block in a
 native or compiled web program. Start from bytes. Convert text with
 [encoding.bytes](encoding.md#send-text-through-a-binary-field) and convert back after decoding.
 
-Choose an output limit from the application protocol. All three decoders
+Choose an output limit from the application protocol. All four decoders
 return an error if the decoded bytes would exceed it. A limit of zero
 accepts a valid encoding of empty data. The input to an encoder and the
 decoder's output limit can each be at most 64 MiB. A decoder accepts up to
@@ -47,6 +47,42 @@ For the existing worker interface see [the gzip SDK package](gzip.md).
 Decode consecutive members, checking their headers, trailers and checksums.
 Reject truncated input and trailing garbage. An error discards all decoded
 bytes, including earlier members.
+
+## Send one raw DEFLATE stream
+
+Choose raw DEFLATE when a protocol supplies its own framing. The caller
+must know the encoded length and provide any integrity checks the protocol
+requires. Use the gzip functions for a body with a gzip header and trailer.
+
+```rustv playground
+use std bytes;
+use std compression;
+use std encoding;
+
+fn main() -> result<unit> {
+    let stream = compression.deflate(b"route=west", 6)?;
+    print(encoding.text(compression.inflate(stream, 10)?)?);
+    let extra = bytes.concat(stream, hex"00");
+    print(f"{is_err(compression.inflate(extra, 10))}");
+    ok(())
+}
+```
+
+```text
+route=west
+true
+```
+
+### `compression.deflate`
+
+Write one stream using stored blocks at level 0 or compression levels
+1 through 9. The result omits the gzip and zlib headers and trailers.
+
+### `compression.inflate`
+
+Decode stored, fixed and dynamic blocks up to the final block. Reject
+truncated streams, trailing bytes, a second stream and output beyond the
+byte limit. An empty message still requires a complete encoded stream.
 
 ## Store a raw Snappy block
 

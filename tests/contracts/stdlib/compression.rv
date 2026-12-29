@@ -531,3 +531,36 @@ fn test_compression_refusals() -> result<unit> {
         ok(())
     })
 }
+
+// Raw streams can end at a bit boundary, but every input byte must belong
+// to that one stream. Cross-check the independent gzip package's framing.
+fn test_compression_deflate() -> result<unit> {
+    let long = encoding.bytes(text.repeat("abcdefgh", 17421));
+    let tiny = compression.deflate(long, 9)?;
+    test.equal(compression.inflate(tiny, bytes.len(long))?, long);
+    test.expect(is_err(compression.inflate(tiny, bytes.len(long)-1)), "counted size exceeds limit");
+    test.equal(compression.inflate(hex"0300", 0)?, b"");
+    test.equal(compression.inflate(hex"03fc", 0)?, b"");
+    test.equal(compression.inflate(hex"010300fcff616263", 3)?, b"abc");
+    test.equal(compression.inflate(hex"4b4c4a0600", 3)?, b"abc");
+    test.expect(is_err(compression.inflate(hex"07", 0)), "reserved block");
+    test.expect(is_err(compression.inflate(hex"0300", 67108865)), "invalid expansion budget");
+    test.expect(is_err(compression.deflate(b"", 10)), "invalid level");
+    trials(|n| {
+        let data = sample_bytes(n, n % 521);
+        let length = bytes.len(data);
+        let level = n % 10;
+        let stream = compression.deflate(data, level)?;
+        let packaged = await_rust(gzip.compress(data, level))?;
+        test.equal(stream, packaged[10..bytes.len(packaged)-8]);
+        test.equal(compression.inflate(stream, length)?, data);
+        let at = draw(n, 5) % bytes.len(stream);
+        test.expect(is_err(compression.inflate(stream[..at], length)), "truncated stream");
+        test.expect(is_err(compression.inflate(bytes.concat(stream, hex"00"), length)), "trailing byte");
+        test.expect(is_err(compression.inflate(bytes.concat(stream, hex"0300"), length)), "two streams");
+        if length>0 {
+            test.expect(is_err(compression.inflate(stream, length-1)), "short budget");
+        }
+        ok(())
+    })
+}

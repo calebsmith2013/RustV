@@ -13,17 +13,27 @@ pub(crate) fn buffer(int bytes) -> result<list<u8>, text> {
     ok(output)
 }
 
-// Use the stored-block bound so incompressible input still fits.
+// Preserve the gzip package's worker interface.
 pub(crate) fn encode(&[u8] input, int level) -> result<list<u8>, text> {
+    compress(input,level,true)
+}
+
+// Use the stored-block bound so incompressible input still fits.
+pub(crate) fn compress(&[u8] input, int level, bool wrapped) -> result<list<u8>, text> {
     if level > 9 {
         return err("gzip compression level must be in 0..=9".into());
     }
     let size = len(input) as int;
     let mut table = buffer(rustv::rv_deflate_workspace(size, level))?;
-    let mut output = buffer(rustv::rv_gzip_bound(size))?;
-    let written = rustv::rv_gzip_compress(input, level, &mut output, &mut table);
+    let capacity = if wrapped { rustv::rv_gzip_bound(size) } else { rustv::rv_deflate_bound(size) };
+    let mut output = buffer(capacity)?;
+    let written = if wrapped {
+        rustv::rv_gzip_compress(input, level, &mut output, &mut table)
+    } else {
+        rustv::rv_deflate(input, level, &mut output, &mut table)
+    };
     if written == 0 {
-        return err("gzip compression failed".into());
+        return err(if wrapped { "gzip compression failed" } else { "DEFLATE compression failed" }.into());
     }
     output.truncate(written as usize);
     ok(output)
@@ -53,6 +63,7 @@ pub(crate) fn expand(
     loop {
         let result = read(&mut output, &mut table);
         match result.p_status {
+            0 if result.p_end != len(input) as int => return err("trailing DEFLATE data".into()),
             0 if result.p_written > len(output) as int => {
                 output = buffer(result.p_written)?;
             }

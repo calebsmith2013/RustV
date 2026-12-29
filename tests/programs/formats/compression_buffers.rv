@@ -6,6 +6,11 @@ use std compression;
 fn main() -> result<unit> {
     for data in [b"", hex"0001ff0042", b"hello hello hello hello"] {
         let size = bytes.len(data);
+        let stream = compression.deflate(data, 6)?;
+        if compression.inflate(stream, size)? != data ||
+           !is_err(compression.inflate(bytes.concat(stream, b"x"), size)) {
+            return err("raw DEFLATE framing");
+        }
         let gz = compression.gzip(data, 6)?;
         let raw = compression.snappy(data)?;
         let frame = compression.zstd(data, 2)?;

@@ -41,6 +41,10 @@ with tempfile.TemporaryDirectory(prefix="gzip codec ", dir=ROOT / "build") as di
     (work / "fixed").write_bytes(member(plain, deflate(plain, strategy=zlib.Z_FIXED)))
     (work / "stored").write_bytes(member(plain, deflate(plain, 0)))
     (work / "mixed").write_bytes(member(plain, deflate(plain, split=True)))
+    for name in ("stored", "fixed", "dynamic", "mixed"):
+        payload = (work / name).read_bytes()[10:-8]
+        assert zlib.decompress(payload, -15) == plain
+        (work / f"raw-{name}").write_bytes(payload)
     (work / "optional").write_bytes(member(plain, coded, optional=True))
     (work / "members").write_bytes(
         gzip.compress(plain[:17]) + gzip.compress(b"") + gzip.compress(plain[17:]))
@@ -60,5 +64,8 @@ with tempfile.TemporaryDirectory(prefix="gzip codec ", dir=ROOT / "build") as di
         assert data[:8] == bytes([31, 139, 8, 0, 0, 0, 0, 0])
         assert gzip.decompress(data) == plain
         assert zlib.decompress(data[10:-8], -15) == plain
+        decoder = zlib.decompressobj(-15)
+        assert decoder.decompress((work / f"raw-{level}").read_bytes()) == plain
+        assert decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail
 
-print("RustV and zlib exchanged gzip members at levels 0 through 9")
+print("RustV and zlib exchanged raw DEFLATE streams and gzip members at levels 0 through 9")
