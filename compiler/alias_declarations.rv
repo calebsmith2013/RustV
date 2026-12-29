@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Reject a bounded alias before reading its target. Generic bounds
+// belong on declarations that consume the alias.
+fn alias_header(int size, fn(int) -> text word) -> result<unit> {
+    for i in 0..size {
+        if word(i)==":" {
+            return err("type alias parameters cannot have bounds. Put bounds on the function or record");
+        }
+    }
+    ok(())
+}
+
+// A module-qualified type has no local dependency on either component.
+// The constant pass marks array dimensions separately from type names.
+fn alias_names(int size, fn(int) -> text word) -> (set<text>,set<text>) {
+    let mut names = set<text>();
+    let mut lengths = set<text>();
+    for i in 0..size {
+        let token = word(i);
+        if let some(name) = utf8.strip_prefix(token,"@#") {
+            set_insert(lengths,name);
+        } else if identifier_spelling(token) && (i==0 || word(i-1)!=".") &&
+                  (i+1==size || word(i+1)!=".") {
+            set_insert(names,token);
+        }
+    }
+    (names,lengths)
+}
+
+// Keep the const declaration for a dimension. Ordinary parameters
+// appear without their inferred bounds in the emitted type alias.
+fn alias_declaration(text name, list<text> params, list<text> bounds,
+                     text target, int size, fn(int) -> text word) -> result<(text,list<text>)> {
+    let (used,lengths) = alias_names(size,word);
+    let mut deps = used;
+    let mut args = list<text>();
+    for i,param in params {
+        let plain = option_unwrap_or(utf8.strip_prefix(param,"rv_"),param);
+        if !set_remove(deps,plain) && !set_contains(lengths,plain) {
+            return err("unused type parameter "+plain+" in alias "+name);
+        }
+        let bound = bounds[i];
+        push(args,if utf8.starts_with(bound,"const ") { bound } else { param });
+    }
+    let header = if list_len(args)==0 { "" } else { "<"+text_join(args,",")+">" };
+    ok(("pub type rv_"+name+header+" = "+target+";\n",set_values(deps)))
+}
+
+// An alias closes a cycle only through previously declared aliases.
+// Records, enums and unknown names stop the search. Visit shared
+// dependencies once even if several paths converge on the same alias.
+fn alias_cycle(text name, mut list<text> pending,
+               mut fn(text) -> list<text> edges) -> result<unit> {
+    let mut seen = set<text>();
+    while let some(key) = list_pop(pending) {
+        if key==name { return err("recursive type alias "+name); }
+        if set_insert(seen,key) {
+            for child in edges(key) { push(pending,child); }
+        }
+    }
+    ok(())
+}

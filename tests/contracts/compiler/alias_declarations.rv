@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_alias_declarations() -> result<unit> {
+    trials(|n| {
+        let name = "Alias"+int_text(n);
+        let arg = "Item"+int_text(n);
+        let formal = "rv_"+arg;
+        let columns = ["<",arg,",","N",">"];
+        test.equal(alias_header(5,|i| columns[i]),ok(()));
+        test.equal(alias_header(0,|i| ":"),ok(()));
+        test.equal(alias_header(4,|i| if i==n%4 { ":" } else { "T" }),
+                   err("type alias parameters cannot have bounds. Put bounds on the function or record"));
+        let parts = ["other",".",name,"<",arg,",","@#N",">",",","Pair",",",arg];
+        let (names,dimensions) = alias_names(list_len(parts),|i| parts[i]);
+        test.equal(set_len(names),2);
+        test.equal(set_contains(names,arg) && set_contains(names,"Pair"),true);
+        test.equal(set_len(dimensions),1);
+        test.equal(set_contains(dimensions,"N"),true);
+        let simple = alias_declaration(name,[],[],"u64",1,|i| "int");
+        test.equal(simple,ok(("pub type rv_"+name+" = u64;\n",["int"])));
+        let target = "RvArray<"+formal+",rv_N>";
+        let items = ["array","<",arg,",","@#N",">"];
+        let bounds = [formal+": Clone","const rv_N: usize"];
+        let array = alias_declaration(name,[formal,"rv_N"],bounds,target,6,|i| items[i]);
+        let declaration = "pub type rv_"+name+"<"+formal+",const rv_N: usize> = "+target+";\n";
+        test.equal(array,ok((declaration,["array"])));
+        let unused = "unused type parameter "+arg+" in alias "+name;
+        test.equal(alias_declaration(name,[formal],[formal],"()",0,|i| arg),err(unused));
+        test.equal(alias_declaration(name,[formal],[formal],"X",3,
+                   |i| if i==1 { "." } else { arg }),err(unused));
+        test.equal(alias_declaration(name,[formal],[formal],formal,1,|i| arg),
+                   ok(("pub type rv_"+name+"<"+formal+"> = "+formal+";\n",list<text>())));
+        let reason = err("recursive type alias "+name);
+        test.equal(alias_cycle(name,[name],|key| []),reason);
+        let mut calls = 0;
+        let diamond = alias_cycle(name,["A","B"],|key| {
+            calls+=1;
+            if key=="A" || key=="B" { ["Shared"] } else { [] }
+        });
+        test.equal(diamond,ok(()));
+        test.equal(calls,3);
+        test.equal(alias_cycle(name,["A"],|key| if key=="A" { ["B"] } else { [name] }),reason);
+        test.equal(alias_cycle(name,["A"],|key| [key]),ok(()));
+        test.equal(alias_cycle(name,[],|key| [name]),ok(()));
+        ok(())
+    })
+}

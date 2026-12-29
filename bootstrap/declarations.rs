@@ -25,8 +25,13 @@ pub(super) enum Fields<F = BTreeSet<String>> {
 // Unlike a declaration, a use must remember where each field was written.
 type Supplied = Fields<BTreeMap<String, usize>>;
 
+#[cfg(rv_scanner)]
+type AliasNames = super::scanner::RvList<String>;
+#[cfg(not(rv_scanner))]
+type AliasNames = BTreeSet<String>;
+
 enum Declaration {
-    Alias(BTreeSet<String>),
+    Alias(AliasNames),
     Record(BTreeSet<String>),
     Enum(BTreeMap<String, Fields>),
 }
@@ -514,16 +519,26 @@ impl Declarations {
         Ok(())
     }
 
-    pub(super) fn type_alias(&mut self, name: &str, dependencies: BTreeSet<String>) -> Result<()> {
+    pub(super) fn type_alias(&mut self, name: &str, dependencies: AliasNames) -> Result<()> {
         // Each cycle closes when its last declaration is parsed, even across
         // files. Follow only other aliases. A record is a real type boundary.
-        let mut pending: Vec<_> = dependencies.iter().collect();
-        let mut seen = BTreeSet::new();
-        while let Some(item) = pending.pop() {
-            if item == name { return Err(format!("recursive type alias {name}")); }
-            if seen.insert(item) {
-                if let Some(Declaration::Alias(next)) = self.types.get(item) {
-                    pending.extend(next);
+        #[cfg(rv_scanner)]
+        super::scanner::rv_alias_cycle(name.to_owned(), dependencies.clone(), |item| {
+            match self.types.get(&item) {
+                Some(Declaration::Alias(next)) => next.clone(),
+                _ => AliasNames::new(Vec::new()),
+            }
+        })?;
+        #[cfg(not(rv_scanner))]
+        {
+            let mut pending: Vec<_> = dependencies.iter().collect();
+            let mut seen = BTreeSet::new();
+            while let Some(item) = pending.pop() {
+                if item == name { return Err(format!("recursive type alias {name}")); }
+                if seen.insert(item) {
+                    if let Some(Declaration::Alias(next)) = self.types.get(item) {
+                        pending.extend(next);
+                    }
                 }
             }
         }

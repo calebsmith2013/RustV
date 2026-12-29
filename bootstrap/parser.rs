@@ -1325,6 +1325,10 @@ impl Parser {
         }
         let parameters = self.words.pos;
         let params = self.type_parameters(Some(&name))?;
+        #[cfg(rv_scanner)]
+        syntax::rv_alias_header((self.words.pos - parameters) as u64,
+            |i| self.words.all[parameters + i as usize].clone())?;
+        #[cfg(not(rv_scanner))]
         if self.words.all[parameters..self.words.pos].iter().any(|word| word == ":") {
             return Err("type alias parameters cannot have bounds. Put bounds on the function or record".into());
         }
@@ -1332,25 +1336,39 @@ impl Parser {
         let start = self.words.pos;
         let target = self.ty()?;
         let words = &self.words.all[start..self.words.pos];
-        let mut dependencies: BTreeSet<_> = words.iter().enumerate()
-            .filter(|(i, word)| super::modules::ident(word)
-                && (*i == 0 || words[*i - 1] != ".")
-                && words.get(*i + 1).is_none_or(|next| next != "."))
-            .map(|(_, word)| word.clone())
-            .collect();
-        for parameter in &params.names {
-            let plain = parameter.strip_prefix("rv_").unwrap();
-            if !dependencies.remove(plain) && !words.iter().any(|t| t.strip_prefix("@#") == Some(plain)) {
-                return Err(format!("unused type parameter {plain} in alias {name}"));
+        #[cfg(rv_scanner)]
+        let (code, dependencies) = syntax::rv_alias_declaration(
+            name.clone(), syntax::RvList::new(params.names), syntax::RvList::new(params.bounds),
+            target, words.len() as u64, |i| words[i as usize].clone(),
+        )?;
+        #[cfg(not(rv_scanner))]
+        let dependencies = {
+            let mut dependencies: BTreeSet<_> = words.iter().enumerate()
+                .filter(|(i, word)| super::modules::ident(word)
+                    && (*i == 0 || words[*i - 1] != ".")
+                    && words.get(*i + 1).is_none_or(|next| next != "."))
+                .map(|(_, word)| word.clone())
+                .collect();
+            for parameter in &params.names {
+                let plain = parameter.strip_prefix("rv_").unwrap();
+                if !dependencies.remove(plain) && !words.iter().any(|t| t.strip_prefix("@#") == Some(plain)) {
+                    return Err(format!("unused type parameter {plain} in alias {name}"));
+                }
             }
-        }
+            dependencies
+        };
         self.declarations.type_alias(&name, dependencies)?;
         self.expect(";")?;
         self.exports.push(format!("rv_{name}"));
-        let args = params.names.iter().zip(&params.bounds).map(|(n, b)|
-            if b.starts_with("const ") { b.as_str() } else { n }).collect::<Vec<_>>();
-        let args = if args.is_empty() { String::new() } else { format!("<{}>", args.join(",")) };
-        Ok(format!("pub type rv_{name}{args} = {target};\n"))
+        #[cfg(rv_scanner)]
+        return Ok(code);
+        #[cfg(not(rv_scanner))]
+        {
+            let args = params.names.iter().zip(&params.bounds).map(|(n, b)|
+                if b.starts_with("const ") { b.as_str() } else { n }).collect::<Vec<_>>();
+            let args = if args.is_empty() { String::new() } else { format!("<{}>", args.join(",")) };
+            Ok(format!("pub type rv_{name}{args} = {target};\n"))
+        }
     }
 
     #[cfg(rv_scanner)]
