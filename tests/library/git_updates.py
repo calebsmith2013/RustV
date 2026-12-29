@@ -2055,6 +2055,22 @@ def exercise(app, work):
                            check=True, timeout=45)
             assert git(extra, "rev-parse", "HEAD") == final
             assert (extra / "default").read_bytes() == b"default"
+            # A detached HEAD can point outside the branch and tag
+            # history. Request that commit in the same upload-pack.
+            git(remote, "checkout", "--quiet", "--detach")
+            detached = commit(remote, "unnamed")
+            unnamed = work / "detached-http"
+            calls.clear()
+            subprocess.run([app, "clone-public", url, unnamed], cwd=work, env=env,
+                           check=True, timeout=45)
+            assert [call[0] for call in calls] == ["GET", "POST"], calls
+            assert (unnamed / ".git/HEAD").read_text() == detached + "\n"
+            assert (unnamed / "unnamed").read_bytes() == b"unnamed"
+            assert git(unnamed, "rev-parse", "origin/main") == final
+            assert not git(unnamed, "for-each-ref", "refs/heads")
+            assert not git(unnamed, "status", "--porcelain")
+            git(unnamed, "fsck", "--no-dangling")
+            git(remote, "checkout", "--quiet", "main")
             git(checkout, "config", "remote.origin.url", "team:source")
             git(checkout, "config", f"url.{url}.insteadOf", "team:source")
             calls.clear()

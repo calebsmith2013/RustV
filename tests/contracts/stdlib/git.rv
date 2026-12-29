@@ -9172,6 +9172,42 @@ fn test_git_detached_clone() -> result<unit> {
     })
 }
 
+fn test_git_detached_http() -> result<unit> {
+    trials(|n| {
+        let pkt = |body| {
+            let ok(size) = encoding.uint_be(bytes.len(body)+4,2) else { return b""; };
+            bytes.concat(encoding.bytes(encoding.hex(size)),body)
+        };
+        let tip = text.repeat("a7",20);
+        let other = text.repeat("63",20);
+        let id = encoding.unhex(tip)?;
+        let prior = encoding.unhex(other)?;
+        let service = b"001e# service=git-upload-pack\n0000";
+        let caps = "side-band-64k ofs-delta";
+        let start = pkt(encoding.bytes(tip+" HEAD\0"+caps+"\n"));
+        let branch = "branch/"+int_text(n);
+        let line = pkt(encoding.bytes(other+" refs/heads/main\n"));
+        let matching = pkt(encoding.bytes(tip+" refs/heads/"+branch+"\n"));
+        let read = |rows| _smart_discovery(bytes.join([service,start,bytes.join(rows,b""),b"0000"],b""));
+        let some(only) = read(list<bytes>()) else { return err("standalone HEAD"); };
+        test.equal(only.head,encoding.bytes(tip+"\n"));
+        test.equal(only.wants,[id]);
+        test.equal(list_len(only.refs),0);
+        let some(direct) = read([line]) else { return err("unnamed commit"); };
+        test.equal(direct.wants,[prior,id]);
+        test.equal(_clone_target(direct.head,direct.refs,"main"),some(("",some(id))));
+        let some(shared) = read([line,matching]) else { return err("matching branch"); };
+        test.equal(shared.wants,[prior,id]);
+        test.equal(_clone_target(shared.head,shared.refs,"main"),some((branch,none::<bytes>())));
+        test.equal(_smart_capabilities(encoding.bytes(caps)),some(("",false)));
+        for bad in ["HEAD","HEAD:","HEAD:refs/heads/../x","HEAD:refs/tags/v1","BAD:refs/heads/x"] {
+            test.expect(is_none(_smart_capabilities(encoding.bytes(caps+" symref="+bad))),"invalid symbolic HEAD");
+        }
+        test.expect(is_none(_smart_discovery(bytes.concat(service,b"0000"))),"empty advertisement");
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

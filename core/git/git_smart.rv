@@ -25,8 +25,8 @@ fn _smart_packet(bytes data, int at) -> option<(int,bytes)> {
     some((at+size,data[at+4..at+size]))
 }
 
-// The first reference carries all capabilities. A symbolic default
-// branch is required to install a matching local branch and upstream.
+// The first reference carries all capabilities. An absent symref
+// asks the checkout to select a branch by ID or detach at HEAD.
 fn _smart_capabilities(bytes raw) -> option<(text,bool)> {
     let ok(caps) = encoding.text(raw) else { return none(); };
     if utf8.has_control(caps) { return none(); }
@@ -39,14 +39,15 @@ fn _smart_capabilities(bytes raw) -> option<(text,bool)> {
         if value=="ofs-delta" { delta=true; }
         if value=="no-progress" { quiet=true; }
         if utf8.starts_with(value,"object-format=") && value!="object-format=sha1" { return none(); }
-        if let some(key) = utf8.strip_prefix(value,"symref=HEAD:") {
+        if utf8.starts_with(value,"symref=") {
+            let key = utf8.strip_prefix(value,"symref=HEAD:")?;
             let name = utf8.strip_prefix(key,"refs/heads/")?;
             if is_some(target) || !_clone_branch(name) { return none(); }
             target=some(key);
         }
     }
     if !band || !delta { return none(); }
-    some((target?,quiet))
+    some((option_unwrap_or(target,""),quiet))
 }
 
 // Check each direct name exactly once. A peeled tag describes the
@@ -104,7 +105,14 @@ fn _smart_discovery(bytes data) -> option<_SmartRefs> {
         push(refs,(encoding.bytes(name),_LiveRef::Direct(id)));
         if set_insert(targets,id) { push(wants,id); }
     }
-    if !matched || at!=buf.len(data) { return none(); }
+    if first || at!=buf.len(data) { return none(); }
+    if branch=="" {
+        // HEAD may be the only name for this commit. Include it even
+        // when no branch or tag reaches it. Fetch still uses refs only.
+        if set_insert(targets,head) { push(wants,head); }
+        return some(_SmartRefs(encoding.bytes(encoding.hex(head)+"\n"),refs,wants,quiet));
+    }
+    if !matched { return none(); }
     some(_SmartRefs(encoding.bytes("ref: "+branch+"\n"),refs,wants,quiet))
 }
 
