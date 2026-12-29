@@ -67,21 +67,27 @@ fn config_name(PathBuf file) -> Arc<[u8]> {
     rustv::rv__metadata_name(raw, cfg!(windows))
 }
 
+// Never select user configuration under a different effective identity.
+#[cfg(unix)]
+fn repository_user() -> result<u32, Error> {
+    unsafe extern "C" {
+        // Read the actual user ID for this process.
+        fn getuid() -> u32;
+        // Read the effective user ID for this process.
+        fn geteuid() -> u32;
+    }
+    let user = unsafe { getuid() };
+    if user != unsafe { geteuid() } {
+        return err(Error::new("cannot read user configuration with a different effective UID".into()));
+    }
+    ok(user)
+}
+
 // git_repository_open does not use the OPEN_FROM_ENV configuration overrides.
 fn config_locations(bool attributes) -> result<(option<PathBuf>, rustv::RvList<PathBuf>,
     rustv::RvList<PathBuf>, option<PathBuf>), Error> {
     #[cfg(unix)]
-    {
-        unsafe extern "C" {
-            // Read the actual user ID for this process.
-            fn getuid() -> u32;
-            // Read the effective user ID for this process.
-            fn geteuid() -> u32;
-        }
-        if unsafe { getuid() != geteuid() } {
-            return err(Error::new("cannot read user configuration with a different effective UID".into()));
-        }
-    }
+    repository_user()?;
     #[cfg(windows)]
     let registry = |hive: u64, key: String, value: String| -> Option<PathBuf> {
         use std::{ffi::{c_void, OsString}, os::windows::ffi::OsStringExt};
@@ -338,7 +344,7 @@ fn checkout_digest(&Path path, bool link, int size, Arc<[u8]> header,
 // The caller has checked all path components and the presence of .git.
 // Open exactly this checkout. Never follow a URL from .gitmodules.
 fn checkout_link(&Path path, text oid, bool content, bool untracked, int depth) -> option<bool> {
-    let nested = Repository::open(path).ok()?;
+    let nested = Repository::open(path, true).ok()?;
     if nested.workdir()?.canonicalize().ok()? != path.canonicalize().ok()? { return none(); }
     let expected = rustv::rv__object_id(oid, super::invalid_oid).ok()?;
     let head = match nested.head() {
@@ -560,7 +566,8 @@ impl Repository {
         let mut options: ffi::git_status_options = unsafe { std::mem::zeroed() };
         options.version = version as u32;
         options.flags = flags as u32;
-        unsafe { owned(ffi::git_status_list_free, |out| ffi::git_status_list_new(out, self.raw, &options)) }
+        let repo = self.engine()?;
+        unsafe { owned(ffi::git_status_list_free, |out| ffi::git_status_list_new(out, repo, &options)) }
     }
 }
 

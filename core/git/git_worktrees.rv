@@ -140,3 +140,32 @@ fn _work_directory(path dir, path common, path fallback, fn() -> result<bool> li
     }
     ok(some(fallback))
 }
+
+// A short-lived inspection can use the conventional checkout directly.
+// Require an ordinary directory and metadata owned by the effective user.
+// Hand other layouts, errors and any additional format rules to the full
+// opener, which checks ownership and the user's safe-directory settings.
+fn _inspection_layout(int user, fn(text) -> option<(int,bool)> metadata,
+                      fn(text) -> bool absent, fn() -> option<_GitSettings> config) -> bool {
+    for key in [".",".git",".git/objects",".git/refs",".git/HEAD",".git/config"] {
+        let some((id,folder)) = metadata(key) else { return false; };
+        let directory = key!=".git/HEAD" && key!=".git/config";
+        if id!=user || directory!=folder { return false; }
+    }
+    for name in ["commondir","gitdir","shallow","info/grafts"] {
+        if !absent(name) { return false; }
+    }
+    let some(settings) = config() else { return false; };
+    let entries = settings.entries;
+    if map_contains(entries,b"core.worktree") { return false; }
+    if let some(bare) = map_get(entries,b"core.bare") {
+        if bare!=some(b"false") && bare!=some(b"0") { return false; }
+    }
+    if let some(version) = map_get(entries,b"core.repositoryformatversion") {
+        if version!=some(b"0") { return false; }
+    }
+    for key in map_keys(entries) {
+        if buf.starts_with(key,b"extensions.") { return false; }
+    }
+    true
+}

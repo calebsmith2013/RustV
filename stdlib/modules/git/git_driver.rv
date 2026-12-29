@@ -101,7 +101,8 @@ unsafe fn name<'a>(*const c_char raw) -> result<&'a str, Error> {
 }
 
 pub struct Repository {
-    *mut ffi::git_repository raw,
+    std::cell::OnceCell<*mut ffi::git_repository> raw,
+    CString location,
     PathBuf directory,
     PathBuf common,
     option<PathBuf> checkout,
@@ -114,7 +115,9 @@ unsafe impl Send for Repository {}
 impl Drop for Repository {
     // Only a successful open transfers ownership of a repository.
     fn drop(&mut self) {
-        unsafe { ffi::git_repository_free(self.raw); }
+        if let some(raw) = self.raw.take() {
+            unsafe { ffi::git_repository_free(raw); }
+        }
     }
 }
 
@@ -144,15 +147,44 @@ unsafe fn owned<'r,T>(
 }
 
 impl Repository {
-    // Open an exact location without searching parent directories.
-    pub(super) fn open(&Path path) -> result<Self, Error> {
+    // A transient reader may need the provider for an unsupported
+    // expression or status scan. Keep its handle until all borrows end.
+    fn engine(&self) -> result<*mut ffi::git_repository, Error> {
+        if let some(raw) = self.raw.get() { return ok(*raw); }
         initialize()?;
-        let file = path_string(path)?;
         let mut raw = ptr::null_mut();
-        check(unsafe { ffi::git_repository_open(&mut raw, file.as_ptr()) })?;
+        check(unsafe { ffi::git_repository_open(&mut raw, self.location.as_ptr()) })?;
         if raw.is_null() { return err(Error::new("missing Git repository".into())); }
-        // Own the handle before resolving pointers so any error drops it.
-        let mut repo = Self { raw, directory: PathBuf::new(), common: PathBuf::new(), checkout: none() };
+        ok(*self.raw.get_or_init(|| raw))
+    }
+
+    // Open an exact location without searching parent directories.
+    // Long-lived handles and writes always bind to the engine up front.
+    pub(super) fn open(&Path path, bool inspection) -> result<Self, Error> {
+        let mut repo = Self {
+            raw: std::cell::OnceCell::new(), location: path_string(path)?,
+            directory: PathBuf::new(), common: PathBuf::new(), checkout: none(),
+        };
+        #[cfg(unix)]
+        if inspection {
+            use std::os::unix::fs::MetadataExt;
+            if let (ok(root), ok(user)) = (path.canonicalize(), repository_user()) {
+                repo.directory = root.join(".git");
+                repo.common = repo.directory.clone();
+                if rustv::rv__inspection_layout(user as int, |name| {
+                    let data = root.join(name).symlink_metadata().ok()?;
+                    (data.is_file() || data.is_dir()).then(|| (data.uid() as int, data.is_dir()))
+                }, |name| {
+                    repo.directory.join(name).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                }, || repo.config().ok()) {
+                    repo.checkout = some(root);
+                    return ok(repo);
+                }
+            }
+        }
+        #[cfg(not(unix))]
+        let _ = inspection;
+        repo.engine()?;
         let start = path.canonicalize().map_err(|e| Error::new(e.to_string()))?;
         let (directory, common, marker) = rustv::rv__metadata_paths(start, |dir, file| dir.join(file),
             metadata_kind, metadata_pointer, worktree_storage, |dir| {

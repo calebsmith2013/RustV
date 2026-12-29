@@ -201,9 +201,10 @@ impl Repository {
     fn parsed_root(&self, &Database<'_> odb, &str revision, bool commit)
             -> option<result<Arc<[u8]>, text>> {
         let spec = string(revision).ok()?;
+        let repo = self.engine().ok()?;
         let id = unsafe {
             let object = owned(ffi::git_object_free, |out| {
-                ffi::git_revparse_single(out, self.raw, spec.as_ptr())
+                ffi::git_revparse_single(out, repo, spec.as_ptr())
             }).ok()?;
             Oid::copy(ffi::git_object_id(object.raw))
         };

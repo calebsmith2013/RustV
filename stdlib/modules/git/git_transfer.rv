@@ -141,15 +141,17 @@ impl Repository {
     // Look up the exact remote from a checked branch configuration.
     pub(super) fn find_remote(&self, impl AsRef<[u8]> key) -> result<Remote<'_>, Error> {
         let key = string(key)?;
-        let handle = unsafe { owned(ffi::git_remote_free, |out| ffi::git_remote_lookup(out, self.raw, key.as_ptr()))? };
+        let repo = self.engine()?;
+        let handle = unsafe { owned(ffi::git_remote_free, |out| ffi::git_remote_lookup(out, repo, key.as_ptr()))? };
         ok(Remote { handle, attempt: Box::new(Attempt::new(TransportAuth::Anonymous)) })
     }
 
     // Use a one-off destination for the mirror without writing a remote.
     pub(super) fn backup(&self, &str destination) -> result<Remote<'_>, Error> {
         let url = string(destination)?;
+        let repo = self.engine()?;
         let handle = unsafe { owned(ffi::git_remote_free, |out| {
-            ffi::git_remote_create_anonymous(out, self.raw, url.as_ptr())
+            ffi::git_remote_create_anonymous(out, repo, url.as_ptr())
         })? };
         ok(Remote { handle, attempt: Box::new(Attempt::new(TransportAuth::Agent)) })
     }

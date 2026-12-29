@@ -79,6 +79,23 @@ def exercise(app, work):
             report = subprocess.check_output([app, "report", "4096"], cwd=separate, env=env, timeout=30)
             assert report == b"all\0## main\0", report
 
+    # Exercise the short-lived snapshot reader without opening an update
+    # handle. An unsupported repository version still requires validation.
+    classic = work / "ordinary"
+    git(work, "init", "-q", "-b", "main", str(classic))
+    commit(classic, "tracked")
+    def inspect_checkout():
+        return subprocess.check_output([app, "read", "HEAD", "tracked", "20"],
+                                       cwd=classic, env=env, timeout=30)
+    assert inspect_checkout() == b"=tracked"
+    git(classic, "config", "core.repositoryformatversion", "99")
+    assert inspect_checkout() == b"-"
+    (classic / ".git/config").write_bytes(b"[core]\n\tbare = false\n\trepositoryformatversion = 1\n"
+                                            b"[extensions]\n\tfixture = true\n")
+    assert inspect_checkout() == b"-"
+    (classic / ".git/config").write_bytes(b"[core]\n\tbare = false\n")
+    assert inspect_checkout() == b"=tracked"
+
     # Resolve linked checkouts from both the primary and a linked root.
     # A stale sibling must never hide the remaining valid registrations.
     group = work / "checkouts"

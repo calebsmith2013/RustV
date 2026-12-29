@@ -6105,6 +6105,47 @@ fn test_git_status_rows() -> result<unit> {
     })
 }
 
+fn test_git_inspection_layout() -> result<unit> {
+    trials(|n| {
+        let user = n%65536;
+        let dir = |key| key!=".git/HEAD" && key!=".git/config";
+        let own = |key| some((user,dir(key)));
+        let absent = |name| true;
+        let make = |entries| some(_GitSettings(entries,set<bytes>(),list<(bytes,option<bytes>)>()));
+        let empty = || make(map<bytes,option<bytes>>());
+        let skip = || { test.expect(false,"read configuration before checking the layout"); none::<_GitSettings>() };
+        test.expect(_inspection_layout(user,own,absent,empty),"classic checkout");
+        for name in [".",".git",".git/HEAD",".git/objects",".git/refs",".git/config"] {
+            test.expect(!_inspection_layout(user,|key| {
+                if key==name { return none::<(int,bool)>(); }
+                own(key)
+            },absent,skip),"missing path");
+            test.expect(!_inspection_layout(user,|key| some((user+(if key==name { 1 } else { 0 }),dir(key))),
+                                           absent,skip),"another owner");
+            test.expect(!_inspection_layout(user,|key| some((user,dir(key)!=(key==name))),absent,skip),"wrong kind");
+        }
+        for marker in ["commondir","gitdir","shallow","info/grafts"] {
+            test.expect(!_inspection_layout(user,own,|key| key!=marker,skip),"extra metadata");
+        }
+        test.expect(!_inspection_layout(user,own,absent,|| none()),"missing settings");
+        let mut entries = map<bytes,option<bytes>>();
+        put(entries,b"core.bare",some(b"false"));
+        put(entries,b"core.repositoryformatversion",some(b"0"));
+        put(entries,b"core.filemode",some(b"true"));
+        test.expect(_inspection_layout(user,own,absent,|| make(entries)),"default format");
+        for key in [b"core.bare",b"core.worktree",b"core.repositoryformatversion",
+                    b"extensions.worktreeconfig",b"extensions.objectformat",b"extensions.unknown"] {
+            test.expect(_config_relevant(key),"required for a direct open");
+            for value in [none::<bytes>(),some(b"1"),some(b"true"),some(b"unknown")] {
+                let mut other = entries;
+                put(other,key,value);
+                test.expect(!_inspection_layout(user,own,absent,|| make(other)),"requires full validation");
+            }
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

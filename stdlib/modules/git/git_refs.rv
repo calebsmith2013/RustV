@@ -202,12 +202,13 @@ impl Repository {
     // Apply a fast-forward without replacing local changes. The caller still
     // holds the reference locks and commits the new branch only on success.
     pub(super) fn checkout(&self, Oid target) -> result<(), Error> {
+        let repo = self.engine()?;
         unsafe {
             let commit = owned(ffi::git_object_free, |out| {
-                ffi::git_object_lookup(out, self.raw, &target.raw(), ffi::GIT_OBJECT_COMMIT)
+                ffi::git_object_lookup(out, repo, &target.raw(), ffi::GIT_OBJECT_COMMIT)
             })?;
             let opts = checkout_options(false);
-            check(ffi::git_checkout_tree(self.raw, commit.raw, &opts))?;
+            check(ffi::git_checkout_tree(repo, commit.raw, &opts))?;
         }
         ok(())
     }

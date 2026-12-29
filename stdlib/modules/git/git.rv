@@ -24,15 +24,15 @@ use std::{
 
 pub type Repository = Arc<Mutex<driver::Repository>>;
 
-// Open the repository at the requested filesystem path.
+// Open an inspection scoped to the current operation.
 fn open_repository(&std::path::Path path) -> result<driver::Repository, Error> {
-    driver::Repository::open(path)
+    driver::Repository::open(path, true)
 }
 
 // Return a shared repository handle after opening the path on a worker.
 pub fn rv_open(PathBuf path) -> TaskFuture<result<Repository, text>> {
     Box::pin(worker(move || {
-        let repo = open_repository(&path)
+        let repo = driver::Repository::open(&path, false)
             .map(|repo| Arc::new(Mutex::new(repo)))
             .map_err(|e| e.to_string());
         rustv::rv_open(repo, || path.display().to_string())
