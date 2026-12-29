@@ -1,0 +1,68 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_call_entries() -> result<unit> {
+    trials(|n| {
+        let name = "go"+int_text(n);
+        for target in ["rv_sorted_by","rv_sorted_with"] {
+            test.equal(special_call(target,|| false),SpecialCall::Sort);
+            test.equal(special_call(target,|| true),SpecialCall::Ordinary);
+        }
+        test.equal(special_call("rv_sorted",|| false),SpecialCall::Ordinary);
+        test.equal(special_call("rustv_modules::native::rv_table_"+name,|| true),SpecialCall::Table(name));
+
+        let json = "rustv_modules::json::rv_"+name;
+        let item = resolved_inputs(json,true,true,true,true,true,false,true,|request| {
+            if request==CallRead::Json(name) { return some(name); }
+            none()
+        });
+        test.equal(item,CallInputs::Read(name,false));
+        test.equal(resolved_inputs(json,false,false,false,false,false,false,false,|_| none()),
+                   CallInputs::Invoke(json,true,false));
+        let lines = "rustv_modules::text::rv_lines";
+        let view = "rustv_modules::text::rv_iter_lines";
+        let read = |request| if request==CallRead::Loop { some("loop") } else { some("item") };
+        test.equal(resolved_inputs(lines,false,false,false,false,false,true,false,read),CallInputs::Read("loop",true));
+        test.equal(resolved_inputs(lines,false,false,false,false,false,true,true,read),CallInputs::Read("item",false));
+        test.equal(resolved_inputs(lines,false,false,false,false,false,false,false,read),CallInputs::Read("item",false));
+        test.equal(resolved_inputs(lines,false,false,false,false,true,true,false,|_| none()),CallInputs::Invoke(view,true,false));
+        for (setup,typed,omitted,declared,stored) in [(true,false,false,false,true),(false,true,false,false,false),
+                 (false,false,true,false,true),(false,false,false,true,true),(false,false,false,true,false)] {
+            test.equal(resolved_inputs(name,setup,typed,omitted,declared,stored,false,false,read),
+                       CallInputs::Invoke(name,false,stored && declared));
+        }
+        for task in ["rustv_modules::task::rv_retry","rustv_modules::task::rv_retry_until"] {
+            test.equal(resolved_inputs(task,true,false,false,false,false,false,false,|_| none()),CallInputs::Retry);
+            test.equal(resolved_inputs(task,false,true,false,false,false,false,false,|_| none()),
+                       CallInputs::Invoke(task,false,false));
+        }
+        let wide = some(((false,8),(true,16),"i16"));
+        let narrow = some(((true,16),(false,8),"u8"));
+        test.equal(resolved_entry(wide,true,false,none(),none(),|| false),(Invocation::Widen,"i16"));
+        test.equal(resolved_entry(narrow,false,false,some(false),some(true),|| true),(Invocation::Indirect,"u8"));
+        test.equal(resolved_entry(none(),false,false,none(),some(true),|| false),(Invocation::Direct,""));
+        test.equal(resolved_entry(none(),false,true,some(true),none(),|| true),(Invocation::Plain,""));
+        test.equal(resolved_entry(none(),false,false,none(),none(),|| n%2==0),
+                   (if n%2==0 { Invocation::Direct } else { Invocation::Indirect },""));
+
+        for (entry,target,sync,scalar,direct,conversion,sites) in [
+                (Invocation::Widen,name,false,true,true,wide,list<bool>()),
+                (Invocation::Scalar,name,false,true,true,none(),[false]),
+                (Invocation::Plain,name,true,false,true,none(),[true]),
+                (Invocation::Plain,"::"+name,false,false,true,none(),[true]),
+                (Invocation::Direct,name,false,false,true,none(),[true,false]),
+                (Invocation::Indirect,name,false,false,false,none(),[true,false])] {
+            let mut seen = list<bool>();
+            let code = finish_invocation(target,"","arg",n%2==0,n%3==0,sync,scalar,some(direct),none(),
+                                         conversion,|| false,|assertion| {
+                push(seen,assertion);
+                if assertion { some(n) } else { some(n%47) }
+            });
+            test.equal(seen,sites);
+            test.equal(code,invocation_expression(entry,target,"","arg",n%2==0,n%3==0,"i16",
+                        if entry!=Invocation::Widen && entry!=Invocation::Scalar { some(n) } else { none() },
+                        if entry!=Invocation::Widen && entry!=Invocation::Plain { some(n%47) } else { none() }));
+        }
+        ok(())
+    })
+}

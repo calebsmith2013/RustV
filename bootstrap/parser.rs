@@ -1,7 +1,7 @@
 use super::{
     abi::Interface,
     flow::Action as FlowOp,
-    ir::{Argument, Call, ExitKind, Invocation, Op, Value},
+    ir::{Argument, Call, ExitKind, Op, Value},
     declarations::{Declarations, Fields},
     Result,
 };
@@ -3030,17 +3030,19 @@ impl Parser {
     }
 
     fn resolved_call(&mut self, pos: usize, target: String, types: &str, slots: &[super::inference::Id], scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
-        if matches!(target.as_str(), "rv_sorted_by" | "rv_sorted_with")
-            && !self.declarations.is_function(&target) && self.declarations.constructor_fields(&target).is_none()
-        {
-            return self.sorted_by(scope, pos, &target, types, slots);
-        }
-        if let Some(kind) = target.strip_prefix("rustv_modules::native::rv_table_") {
-            let code = self.native_table(kind)?;
-            let graph = &mut self.declarations.typing.graph;
-            let view = graph.atom("native.View");
-            graph.remember(pos, self.words.pos, view);
-            return Ok(code);
+        use syntax::{rv_CallInputs as Inputs, rv_CallRead as Read, rv_SpecialCall as Special};
+        match syntax::rv_special_call(target.clone(), || {
+            self.declarations.is_function(&target) || self.declarations.constructor_fields(&target).is_some()
+        }) {
+            Special::v_Sort => return self.sorted_by(scope, pos, &target, types, slots),
+            Special::v_Table(kind) => {
+                let code = self.native_table(&kind)?;
+                let graph = &mut self.declarations.typing.graph;
+                let view = graph.atom("native.View");
+                graph.remember(pos, self.words.pos, view);
+                return Ok(code);
+            }
+            Special::v_Ordinary => {}
         }
         let start = self.words.pos + 1;
         let Arguments { setup, values: args, omitted, call } = self.call_arguments(&target, scope, pos, slots)?;
@@ -3068,71 +3070,45 @@ impl Parser {
             };
             return Ok(named_arguments::with_setup(setup, value));
         }
-        let reads = reads::Reads { scope, graph: &self.declarations.typing.graph };
-        if let Some(operation) = target.strip_prefix("rustv_modules::json::rv_") {
-            let words = &self.words.all[start..self.words.pos - 1];
-            if let Some(read) = reads.json_read(operation, words, args.len()) {
-                if let Some(trace) = &mut self.trace {
-                    trace.borrow_arguments(start, &read);
-                }
-                return Ok(read);
-            }
-        }
         let direct = self.declarations.direct_call(&target);
-        if scope.stored_body && direct.is_some() {
-            self.deferred_calls.insert(target.clone());
-        }
-        let builtin = setup.is_empty() && types.is_empty() && !omitted && direct.is_none();
-        let complete_source = loop_source.is_some() && self.at("{");
-        if builtin {
-            let words = &self.words.all[start..self.words.pos - 1];
-            // Custom lazy cursors still need a sequence with the Advance
-            // interface. For ordinary loops keep the checked source type
-            // for inference, but emit a borrowed Rust iterator directly.
-            if let Some(output) = loop_source.filter(|_| complete_source && !self.standard.contains("iter")) {
-                if let Some(read) = reads.text_loop(&target, words) {
-                    *output = true;
-                    if let Some(trace) = &mut self.trace {
-                        trace.borrow_arguments(start, &read);
-                    }
-                    return Ok(read);
+        let reads = reads::Reads { scope, graph: &self.declarations.typing.graph };
+        let inputs = syntax::rv_resolved_inputs(
+            target.clone(), !setup.is_empty(), !types.is_empty(), omitted, direct.is_some(),
+            scope.stored_body, loop_source.is_some() && self.at("{"), self.standard.contains("iter"),
+            |request| {
+                let words = &self.words.all[start..self.words.pos - 1];
+                match request {
+                    Read::v_Json(op) => reads.json_read(&op, words, args.len()),
+                    Read::v_Loop => reads.text_loop(&target, words),
+                    Read::v_Value => reads.value_read(&target, words, &args),
                 }
+            },
+        );
+        let (entry, builtin) = match inputs {
+            Inputs::v_Read(code, iterator) => {
+                if iterator { *loop_source.unwrap() = true; }
+                if let Some(trace) = &mut self.trace { trace.borrow_arguments(start, &code); }
+                return Ok(code);
             }
-            if let Some(read) = reads.value_read(&target, words, &args) {
-                if let Some(trace) = &mut self.trace {
-                    trace.borrow_arguments(start, &read);
-                }
-                return Ok(read);
+            Inputs::v_Retry => {
+                // A stored callable or forwarded action can still capture a borrow.
+                let named = args.last().is_some_and(|value| self.declarations.is_function(value));
+                let retry = syntax::rv_retry_expression(target, named, args.join(","));
+                return Ok(named_arguments::with_setup(setup, retry));
             }
-        }
-        if types.is_empty() && matches!(target.as_str(),
-            "rustv_modules::task::rv_retry" | "rustv_modules::task::rv_retry_until")
-        {
-            // Require the actual function item. A named argument temporary,
-            // stored callable or forwarded action can still capture a borrow.
-            let named = args.last().is_some_and(|value| self.declarations.is_function(value));
-            let retry = syntax::rv_retry_expression(target, named, args.join(","));
-            return Ok(named_arguments::with_setup(setup, retry));
-        }
-        let args = args.join(",");
-        let target = if complete_source { syntax::rv_loop_target(target) } else { target };
-        let relay = scope.callback_refs && self.declarations.callback_body(&target);
-        // The async entry remains available for spawn and stored values.
-        let plain = self.synchronous || target.starts_with("::");
-        let plan = call.plan(&self.declarations.typing.graph, builtin.then_some(target.as_str()),
-            direct == Some(true) && self.declarations.scalar_call(&target),
-            plain, !plain && direct.or(call.library_direct).unwrap_or_else(|| operations::prelude_value(&target)));
-        // Register only sites the selected entry will use. A widening is
-        // an expression, and a scalar entry has no assertion wrapper.
-        let (widening, assertion, site) = match plan.invoke {
-            Invocation::v_Widen => (plan.conversion.unwrap().host(), None, None),
-            Invocation::v_Scalar => ("", None, self.runtime_site(pos)),
-            Invocation::v_Plain => ("", self.assertion_site(pos, &target), None),
-            _ => ("", self.assertion_site(pos, &target), self.runtime_site(pos)),
+            Inputs::v_Invoke(entry, builtin, deferred) => {
+                if deferred { self.deferred_calls.insert(target); }
+                (entry, builtin)
+            }
         };
-        let call = syntax::rv_invocation_expression(
-            plan.invoke, target, types.to_owned(), args, relay, omitted, widening.to_owned(),
-            assertion, site.map(|i| i as u64),
+        let relay = scope.callback_refs && self.declarations.callback_body(&entry);
+        let scalar = direct == Some(true) && self.declarations.scalar_call(&entry);
+        let conversion = builtin.then(|| call.conversion(&self.declarations.typing.graph, &entry)).flatten();
+        let call = syntax::rv_finish_invocation(
+            entry.clone(), types.to_owned(), args.join(","), relay, omitted, self.synchronous,
+            scalar, direct, call.library_direct, conversion, || operations::prelude_value(&entry),
+            |assertion| if assertion { self.assertion_site(pos, &entry) }
+                else { self.runtime_site(pos).map(|i| i as u64) },
         );
         Ok(named_arguments::with_setup(setup, call))
     }

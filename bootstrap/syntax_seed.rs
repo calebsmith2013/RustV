@@ -1934,6 +1934,67 @@ pub(super) fn rv_mutation_expression(
     Ok(if setup.is_empty() { code } else { format!("{{{setup}{code}}}") })
 }
 
+pub(super) enum rv_SpecialCall { v_Sort, v_Table(String), v_Ordinary }
+
+pub(super) fn rv_special_call(target: String, shadowed: impl Fn() -> bool) -> rv_SpecialCall {
+    if matches!(target.as_str(), "rv_sorted_by" | "rv_sorted_with") && !shadowed() {
+        return rv_SpecialCall::v_Sort;
+    }
+    if let Some(kind) = target.strip_prefix("rustv_modules::native::rv_table_") {
+        return rv_SpecialCall::v_Table(kind.to_owned());
+    }
+    rv_SpecialCall::v_Ordinary
+}
+
+pub(super) enum rv_CallRead { v_Json(String), v_Loop, v_Value }
+pub(super) enum rv_CallInputs { v_Read(String, bool), v_Retry, v_Invoke(String, bool, bool) }
+
+pub(super) fn rv_resolved_inputs(
+    target: String, setup: bool, typed: bool, omitted: bool, declared: bool, stored: bool,
+    complete: bool, cursors: bool, read: impl Fn(rv_CallRead) -> Option<String>,
+) -> rv_CallInputs {
+    use rv_CallInputs::*;
+    if let Some(name) = target.strip_prefix("rustv_modules::json::rv_") {
+        if let Some(code) = read(rv_CallRead::v_Json(name.to_owned())) { return v_Read(code, false); }
+    }
+    let builtin = !setup && !typed && !omitted && !declared;
+    if builtin {
+        if complete && !cursors {
+            if let Some(code) = read(rv_CallRead::v_Loop) { return v_Read(code, true); }
+        }
+        if let Some(code) = read(rv_CallRead::v_Value) { return v_Read(code, false); }
+    }
+    if !typed && matches!(target.as_str(),
+        "rustv_modules::task::rv_retry" | "rustv_modules::task::rv_retry_until")
+    {
+        return v_Retry;
+    }
+    v_Invoke(if complete { rv_loop_target(target) } else { target }, builtin, stored && declared)
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum rv_Invocation { v_Widen, v_Scalar, v_Plain, v_Direct, v_Indirect }
+
+pub(super) fn rv_finish_invocation(
+    target: String, types: String, arguments: String, relay: bool, omitted: bool,
+    synchronous: bool, scalar: bool, declared: Option<bool>, library: Option<bool>,
+    conversion: Option<((bool, u64), (bool, u64), String)>, prelude: impl Fn() -> bool,
+    mut site: impl FnMut(bool) -> Option<u64>,
+) -> String {
+    use rv_Invocation::*;
+    let plain = synchronous || target.starts_with("::");
+    let direct = !plain && declared.or(library).unwrap_or_else(prelude);
+    let widening = conversion.filter(|&((signed, a), (output, b), _)| {
+        if signed == output { a <= b } else { !signed && a < b }
+    });
+    let entry = if widening.is_some() { v_Widen } else if scalar { v_Scalar }
+        else if plain { v_Plain } else if direct { v_Direct } else { v_Indirect };
+    let assertion = if matches!(entry, v_Widen | v_Scalar) { None } else { site(true) };
+    let location = if matches!(entry, v_Widen | v_Plain) { None } else { site(false) };
+    rv_invocation_expression(entry, target, types, arguments, relay, omitted,
+        widening.map_or_else(String::new, |(_, _, name)| name), assertion, location)
+}
+
 // Stage zero has no generated call planner. Mirror compiler/invocations.rv
 // while using the independently checked entry from the Rust seed.
 pub(super) fn rv_loop_target(target: String) -> String {
@@ -1947,10 +2008,10 @@ pub(super) fn rv_loop_target(target: String) -> String {
 }
 
 pub(super) fn rv_invocation_expression(
-    entry: super::Invocation, target: String, types: String, arguments: String,
+    entry: rv_Invocation, target: String, types: String, arguments: String,
     relay: bool, omitted: bool, widening: String, assertion: Option<u64>, site: Option<u64>,
 ) -> String {
-    use super::Invocation::*;
+    use rv_Invocation::*;
     match entry {
         v_Widen => format!("::core::option::Option::Some(<{widening}>::from({arguments}))"),
         v_Scalar => {

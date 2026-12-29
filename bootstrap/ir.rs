@@ -228,25 +228,6 @@ pub(super) struct Argument {
     pub actual: Value,
 }
 
-#[cfg(rv_scanner)]
-pub(super) use super::scanner::rv_Invocation as Invocation;
-
-#[cfg(not(rv_scanner))]
-#[derive(Clone, Copy)]
-#[allow(non_camel_case_types)]
-pub(super) enum Invocation {
-    v_Widen,
-    v_Scalar,
-    v_Plain,
-    v_Direct,
-    v_Indirect,
-}
-
-pub(super) struct CallPlan {
-    pub invoke: Invocation,
-    pub conversion: Option<super::integers::Integer>,
-}
-
 impl Call {
     pub fn new(site: usize, result: Value) -> Self {
         Self {
@@ -260,11 +241,11 @@ impl Call {
 
     // Only plain prelude calls are eligible. Preserve explicit type
     // arguments, default wrappers, module lookups and user shadowing.
-    fn conversion(
+    pub fn conversion(
         &self,
         graph: &super::inference::Graph,
         target: &str,
-    ) -> Option<(super::integers::Integer, super::integers::Integer)> {
+    ) -> Option<((bool, u64), (bool, u64), String)> {
         use super::integers::Integer;
         let name = target.strip_prefix("rv_to_")?;
         let input = self.unary?;
@@ -280,57 +261,9 @@ impl Call {
         let (from, []) = graph.parts(input.ty)? else {
             return None;
         };
-        Some((Integer::named(from)?, Integer::named(output)?))
-    }
-
-    pub fn plan(
-        &self,
-        graph: &super::inference::Graph,
-        builtin: Option<&str>,
-        scalar: bool,
-        synchronous: bool,
-        direct: bool,
-    ) -> CallPlan {
-        let conversion = builtin.and_then(|name| self.conversion(graph, name));
-        #[cfg(rv_scanner)]
-        let invoke = {
-            use super::scanner::{rv_CallInteger as Kind, rv_plan_call};
-            let kind = |ty: super::integers::Integer| {
-                if ty.signed {
-                    Kind::v_Signed(ty.bits.into())
-                } else {
-                    Kind::v_Unsigned(ty.bits.into())
-                }
-            };
-            let (input, output) = conversion
-                .map_or((Kind::v_Unknown, Kind::v_Unknown), |(a, b)| {
-                    (kind(a), kind(b))
-                });
-            rv_plan_call(input, output, scalar, synchronous, direct)
-        };
-        #[cfg(not(rv_scanner))]
-        let invoke = {
-            use Invocation::*;
-            if conversion.is_some_and(|(a, b)| {
-                let (lo, hi) = a.bounds();
-                let (min, max) = b.bounds();
-                min <= lo && hi <= max
-            }) {
-                v_Widen
-            } else if scalar {
-                v_Scalar
-            } else if synchronous {
-                v_Plain
-            } else if direct {
-                v_Direct
-            } else {
-                v_Indirect
-            }
-        };
-        CallPlan {
-            invoke,
-            conversion: conversion.map(|(_, output)| output),
-        }
+        let shape = |ty: Integer| (ty.signed, u64::from(ty.bits));
+        let output = Integer::named(output)?;
+        Some((shape(Integer::named(from)?), shape(output), output.host().to_owned()))
     }
 }
 

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
 // A known widening keeps the option result and evaluates the input once.
 // The call graph supplies scalar and direct proofs. Recursion and foreign
 // callbacks keep an indirect future unless the caller is synchronous.
@@ -65,4 +67,76 @@ fn invocation_expression(Invocation entry, text target, text types, text argumen
     if let some(index) = site { call = trace_expression(TraceStep::Call,index,call); }
     if entry==Invocation::Direct { return call+".await"; }
     text_join(["Box::pin(",call,").await"],"")
+}
+
+eq enum SpecialCall { Sort, Table(text), Ordinary }
+
+// A local function or a record can shadow either sorting helper. Native
+// tables use a dedicated grammar even when the result is immediately read.
+fn special_call(text target, fn() -> bool shadowed) -> SpecialCall {
+    if (target=="rv_sorted_by" || target=="rv_sorted_with") && !shadowed() {
+        return SpecialCall::Sort;
+    }
+    if let some(kind) = utf8.strip_prefix(target,"rustv_modules::native::rv_table_") {
+        return SpecialCall::Table(kind);
+    }
+    SpecialCall::Ordinary
+}
+
+eq enum CallRead { Json(text), Loop, Value }
+eq enum CallInputs { Read(text,bool), Retry, Invoke(text,bool,bool) }
+
+// Preserve the checked collection type while borrowing a complete loop
+// source. A cursor adapter still needs a value with the Advance interface.
+// Only unshadowed calls without setup, type arguments or defaults may use
+// the ordinary built-in read and integer conversion paths.
+fn resolved_inputs(text target, bool setup, bool typed, bool omitted, bool declared,
+                   bool stored, bool complete, bool cursors, fn(CallRead) -> option<text> read) -> CallInputs {
+    if let some(name) = utf8.strip_prefix(target,"rustv_modules::json::rv_") {
+        if let some(code) = read(CallRead::Json(name)) { return CallInputs::Read(code,false); }
+    }
+    let builtin = !setup && !typed && !omitted && !declared;
+    if builtin {
+        if complete && !cursors {
+            if let some(code) = read(CallRead::Loop) { return CallInputs::Read(code,true); }
+        }
+        if let some(code) = read(CallRead::Value) { return CallInputs::Read(code,false); }
+    }
+    if !typed && (target=="rustv_modules::task::rv_retry" || target=="rustv_modules::task::rv_retry_until") {
+        return CallInputs::Retry;
+    }
+    let name = if complete { loop_target(target) } else { target };
+    CallInputs::Invoke(name,builtin,stored && declared)
+}
+
+// The graph supplies widths only for a verified option conversion. A
+// declared entry outranks the library and prelude even when indirect.
+fn resolved_entry(option<((bool,int),(bool,int),text)> conversion, bool scalar, bool plain,
+                  option<bool> declared, option<bool> library, fn() -> bool prelude) -> (Invocation,text) {
+    let direct = if plain { false } else {
+        match (declared,library) {
+            (some(proof),_) { proof }
+            (_,some(proof)) { proof }
+            _ { prelude() }
+        }
+    };
+    let some(((signed,a),(output,b),name)) = conversion else {
+        return (plan_call(CallInteger::Unknown,CallInteger::Unknown,scalar,plain,direct),"");
+    };
+    let source = if signed { CallInteger::Signed(a) } else { CallInteger::Unsigned(a) };
+    let target = if output { CallInteger::Signed(b) } else { CallInteger::Unsigned(b) };
+    (plan_call(source,target,scalar,plain,direct),name)
+}
+
+// Request the assertion position before the runtime site. Widening is a
+// pure expression and scalar calls have no assertion wrapper.
+fn finish_invocation(text target, text types, text arguments, bool relay, bool omitted, bool synchronous,
+                     bool scalar, option<bool> declared, option<bool> library,
+                     option<((bool,int),(bool,int),text)> conversion, fn() -> bool prelude,
+                     mut fn(bool) -> option<int> site) -> text {
+    let plain = synchronous || utf8.starts_with(target,"::");
+    let (entry,name) = resolved_entry(conversion,scalar,plain,declared,library,prelude);
+    let assertion = if entry==Invocation::Widen || entry==Invocation::Scalar { none() } else { site(true) };
+    let location = if entry==Invocation::Widen || entry==Invocation::Plain { none() } else { site(false) };
+    invocation_expression(entry,target,types,arguments,relay,omitted,name,assertion,location)
 }
