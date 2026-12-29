@@ -1,0 +1,50 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A range always has one binding. Ordinary loops and comprehensions
+// use the lazy cursor for an imported iterator or an inferred Iter.
+fn iteration_mode(bool range, bool pair, fn() -> bool imported, fn() -> bool iterator) -> result<bool> {
+    if range {
+        if pair { return err("integer range loop takes one binding"); }
+        return ok(false);
+    }
+    ok(imported() || iterator())
+}
+
+// Collect a guarded expression inside the loop so control flow and
+// propagation reach the same destinations as an ordinary statement.
+fn iteration_block(text prefix, option<text> guard, option<LiteralFamily> sink) -> (text,text) {
+    let mut start = "{\n" + prefix;
+    if let some(condition) = guard { text_append(start,"if " + condition + " "); }
+    let some(kind) = sink else { return (start,"}\n"); };
+    (start + "{ let __item = ","; " + comprehension_sink(kind) + " }\n}\n")
+}
+
+// The ordinary sequence literal and comprehension build different
+// containers. Apply the public list wrapper once, after the final item.
+fn comprehension_start(LiteralFamily kind, text ty) -> text {
+    let variable = "{ let mut __items";
+    match kind {
+        LiteralFamily::List { variable + " = Vec::new();\n" }
+        LiteralFamily::Set { variable + ": " + ty + " = RvSet::new();\n" }
+        LiteralFamily::Map { variable + ": " + ty + " = RvMap::new();\n" }
+    }
+}
+
+// Name the container in an incomplete comprehension.
+fn collection_name(LiteralFamily kind) -> text {
+    match kind {
+        LiteralFamily::List { "list" }
+        LiteralFamily::Map { "map" }
+        LiteralFamily::Set { "set" }
+    }
+}
+
+// Reject additional elements before consuming the closing bracket.
+fn comprehension_end(LiteralFamily kind, bool closed) -> result<text> {
+    let sequence = kind==LiteralFamily::List;
+    if !closed {
+        let hint = if sequence { ". Use .. to combine lists" } else { "" };
+        return err("expected ] after a " + collection_name(kind) + " comprehension" + hint);
+    }
+    if sequence { return ok("RvList::from_vec(__items) }"); }
+    ok("__items }")
+}

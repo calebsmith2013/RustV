@@ -3506,12 +3506,11 @@ impl Parser {
         };
         let first = first.bind(self, &mut inner, item);
         let second = second.map(|pattern| pattern.bind(self, &mut inner, value));
-        let lazy = !range && (self.standard.contains("iter")
-            || matches!(self.declarations.typing.graph.parts(source), Some(("iter.Iter", _))));
+        let lazy = syntax::rv_iteration_mode(
+            range, second.is_some(), || self.standard.contains("iter"),
+            || matches!(self.declarations.typing.graph.parts(source), Some(("iter.Iter", _))),
+        )?;
         let bounds = if range {
-            if second.is_some() {
-                return Err("integer range loop takes one binding".into());
-            }
             let inclusive = self.take()? == "..=";
             let at = self.words.pos;
             let end = self.expression(scope, 0)?;
@@ -3537,24 +3536,22 @@ impl Parser {
             code.push_str(&close);
             return Ok(());
         }
-        code.push_str("{\n");
-        code.push_str(&prefix);
-        if guarded {
+        let guard = if guarded {
             self.discard()?;
             let (guard, success) = self.condition(&inner)?;
             if let Some(scope) = success { inner = scope; }
-            code.push_str(&format!("if {guard} "));
-        }
-        if let Some((kind, element)) = collect {
-            code.push_str("{ let __item = ");
+            Some(guard)
+        } else {
+            None
+        };
+        let (open, end) = syntax::rv_iteration_block(prefix, guard, collect.map(|(kind, _)| kind));
+        code.push_str(&open);
+        if let Some((_, element)) = collect {
             self.block_with_prefix(inner, code, "", element)?;
-            code.push_str("; ");
-            code.push_str(&kind.insert());
-            code.push_str(" }\n");
         } else {
             self.block(inner, code)?;
         }
-        code.push_str("}\n");
+        code.push_str(&end);
         code.push_str(&close);
         self.flow.close();
         Ok(())

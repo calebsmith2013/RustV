@@ -1094,6 +1094,64 @@ pub(super) fn length_argument_end(words: Arc<Vec<String>>, start: usize) -> usiz
     words.len()
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum rv_LiteralFamily {
+    v_List,
+    v_Map,
+    v_Set,
+}
+
+pub(super) fn rv_comprehension_sink(kind: rv_LiteralFamily) -> &'static str {
+    use rv_LiteralFamily::*;
+    match kind {
+        v_List => "__items.push(__item);",
+        v_Set => "RvSet::insert(&mut __items, __item);",
+        v_Map => "let (__key, __value) = __item; RvMap::insert(&mut __items, __key, __value);",
+    }
+}
+
+pub(super) fn rv_iteration_mode(
+    range: bool, pair: bool, imported: impl Fn() -> bool, iterator: impl Fn() -> bool,
+) -> Result<bool, String> {
+    if range && pair { return Err("integer range loop takes one binding".into()); }
+    Ok(!range && (imported() || iterator()))
+}
+
+pub(super) fn rv_iteration_block(
+    prefix: String, guard: Option<String>, sink: Option<rv_LiteralFamily>,
+) -> (String, String) {
+    let mut start = format!("{{\n{prefix}");
+    if let Some(condition) = guard { start.push_str(&format!("if {condition} ")); }
+    match sink {
+        None => (start, "}\n".into()),
+        Some(kind) => (start + "{ let __item = ", format!("; {} }}\n}}\n", rv_comprehension_sink(kind))),
+    }
+}
+
+pub(super) fn rv_comprehension_start(kind: rv_LiteralFamily, ty: String) -> String {
+    use rv_LiteralFamily::*;
+    match kind {
+        v_List => "{ let mut __items = Vec::new();\n".into(),
+        v_Set => format!("{{ let mut __items: {ty} = RvSet::new();\n"),
+        v_Map => format!("{{ let mut __items: {ty} = RvMap::new();\n"),
+    }
+}
+
+pub(super) fn rv_collection_name(kind: rv_LiteralFamily) -> String {
+    use rv_LiteralFamily::*;
+    match kind { v_List => "list", v_Set => "set", v_Map => "map" }.into()
+}
+
+pub(super) fn rv_comprehension_end(kind: rv_LiteralFamily, closed: bool) -> Result<String, String> {
+    if kind == rv_LiteralFamily::v_List {
+        if !closed { return Err("expected ] after a list comprehension. Use .. to combine lists".into()); }
+        Ok("RvList::from_vec(__items) }".into())
+    } else {
+        if !closed { return Err(format!("expected ] after a {} comprehension", rv_collection_name(kind))); }
+        Ok("__items }".into())
+    }
+}
+
 // Stage zero lowers loops without calling any generated parser code.
 pub(super) fn rv_loop_label(target: Option<u64>) -> String {
     target.map_or_else(String::new, |at| format!("'__rv_loop_{at}: "))

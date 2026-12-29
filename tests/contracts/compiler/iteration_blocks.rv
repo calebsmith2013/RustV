@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_iteration_blocks() -> result<unit> {
+    trials(|n| {
+        let skip = || { test.expect(false,"unneeded iterator check"); false };
+        test.equal(iteration_mode(true,false,skip,skip),ok(false));
+        test.equal(iteration_mode(true,true,skip,skip),err("integer range loop takes one binding"));
+        test.equal(iteration_mode(false,true,|| true,skip),ok(true));
+        for lazy in [true,false] {
+            test.equal(iteration_mode(false,false,|| false,|| lazy),ok(lazy));
+        }
+        let ty = "T" + int_text(n);
+        let guard = "check" + int_text(n);
+        let prefix = "bind" + int_text(n) + ";\n";
+        let head = "{\n" + prefix;
+        let guarded = head + "if " + guard + " ";
+        test.equal(iteration_block(prefix,some(guard),none()),(guarded,"}\n"));
+        for kind in [LiteralFamily::List,LiteralFamily::Set,LiteralFamily::Map] {
+            let (label,init,insert) = match kind {
+                LiteralFamily::List { ("list"," = Vec::new();\n","__items.push(__item);") }
+                LiteralFamily::Set { ("set",": "+ty+" = RvSet::new();\n","RvSet::insert(&mut __items, __item);") }
+                LiteralFamily::Map { ("map",": "+ty+" = RvMap::new();\n",
+                    "let (__key, __value) = __item; RvMap::insert(&mut __items, __key, __value);") }
+            };
+            test.equal(collection_name(kind),label);
+            test.equal(comprehension_start(kind,ty),"{ let mut __items"+init);
+            let tail = "; " + insert + " }\n}\n";
+            test.equal(iteration_block(prefix,none(),some(kind)),(head+"{ let __item = ",tail));
+            test.equal(iteration_block(prefix,some(guard),some(kind)),(guarded+"{ let __item = ",tail));
+            let list_kind = label=="list";
+            test.equal(comprehension_end(kind,true),ok(if list_kind { "RvList::from_vec(__items) }" } else { "__items }" }));
+            let hint = if list_kind { ". Use .. to combine lists" } else { "" };
+            test.equal(comprehension_end(kind,false),err("expected ] after a "+label+" comprehension"+hint));
+        }
+        ok(())
+    })
+}

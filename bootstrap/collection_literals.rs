@@ -3,12 +3,7 @@
 use super::super::inference::{Id, UNKNOWN};
 use super::{syntax, Binding, ExpressionSite, Parser, Result, Scope};
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum Collection {
-    List,
-    Map,
-    Set,
-}
+pub(super) use super::syntax::rv_LiteralFamily as Collection;
 
 impl Parser {
     pub(super) fn list_literal(&mut self, scope: &Scope) -> Result<String> {
@@ -23,15 +18,11 @@ impl Parser {
             self.declarations.typing.graph.incomplete_value(first, list);
         }
         if self.at("for") {
-            let mut code = String::from("{ let mut __items = Vec::new();\n");
-            self.for_loop(scope, &mut code, Some((Collection::List, element)))?;
-            if !self.at("]") {
-                return Err(
-                    "expected ] after a list comprehension. Use .. to combine lists".into(),
-                );
-            }
+            let mut code = syntax::rv_comprehension_start(Collection::v_List, String::new());
+            self.for_loop(scope, &mut code, Some((Collection::v_List, element)))?;
+            let end = syntax::rv_comprehension_end(Collection::v_List, self.at("]"))?;
             self.take()?;
-            code.push_str("RvList::from_vec(__items) }");
+            code.push_str(&end);
             self.declarations
                 .typing
                 .graph
@@ -152,10 +143,10 @@ impl Parser {
                     self.expect(",")?;
                 }
                 let (item, value) = self.collection_argument(explicit)?;
-                (Collection::Map, format!("RvMap<{arg},{item}>"), value)
+                (Collection::v_Map, format!("RvMap<{arg},{item}>"), value)
             }
-            "set" => (Collection::Set, format!("RvSet<{arg}>"), UNKNOWN),
-            _ => (Collection::List, format!("RvList<{arg}>"), UNKNOWN),
+            "set" => (Collection::v_Set, format!("RvSet<{arg}>"), UNKNOWN),
+            _ => (Collection::v_List, format!("RvList<{arg}>"), UNKNOWN),
         };
         if explicit {
             self.expect(">")?;
@@ -163,21 +154,21 @@ impl Parser {
         if self.at("[") {
             #[cfg(browser_frontend)]
             self.words.literals.push(start);
-            if kind == Collection::List {
+            if kind == Collection::v_List {
                 self.take()?;
                 let items = self.list_items(scope, start, key)?;
                 return Ok(format!("{{ let __typed: {ty} = {items}; __typed }}"));
             }
         }
-        let args = if kind == Collection::Map {
+        let args = if kind == Collection::v_Map {
             vec![key, value]
         } else {
             vec![key]
         };
         let container = match kind {
-            Collection::Map => "map",
-            Collection::Set => "set",
-            Collection::List => "list",
+            Collection::v_Map => "map",
+            Collection::v_Set => "set",
+            Collection::v_List => "list",
         };
         let whole = self.declarations.typing.collection_type(start, container, &args);
         if !self.at("[") || self.words.as_slice().get(1).is_some_and(|w| w == "]") {
@@ -186,7 +177,7 @@ impl Parser {
         if !self.at("[") {
             self.expect("(")?;
             self.expect(")")?;
-            let empty = if kind == Collection::List {
+            let empty = if kind == Collection::v_List {
                 "Vec::new()"
             } else {
                 ""
@@ -196,7 +187,7 @@ impl Parser {
                 .graph
                 .remember(start, self.words.pos, whole);
             if let ExpressionSite::MutableInitializer { name, binding } = site {
-                if kind == Collection::List && self.at(";") && !scope.in_callback
+                if kind == Collection::v_List && self.at(";") && !scope.in_callback
                     && self.external.is_empty()
                     && !scope.bindings.contains_key("push") && !scope.bindings.contains_key("list_len")
                     && self.declarations.constructor_fields("rv_list_len").is_none()
@@ -211,41 +202,29 @@ impl Parser {
             return Ok(format!("{}::new({empty})", ty.replacen('<', "::<", 1)));
         }
         self.take()?;
-        let mut code = format!("{{ let mut __items: {ty} = ");
+        let mut code;
+        let end;
         if self.at("for") {
-            code.push_str(if kind == Collection::Set { "RvSet::new()" } else { "RvMap::new()" });
-            code.push_str(";\n");
-            let element = if kind == Collection::Map {
+            code = syntax::rv_comprehension_start(kind, ty);
+            let element = if kind == Collection::v_Map {
                 self.declarations.typing.graph.map_pair(key, value)
             } else {
                 key
             };
             self.for_loop(scope, &mut code, Some((kind, element)))?;
-            if !self.at("]") {
-                return Err(format!("expected ] after a {name} comprehension"));
-            }
+            end = syntax::rv_comprehension_end(kind, self.at("]"))?;
         } else {
+            code = format!("{{ let mut __items: {ty} = ");
             code.push_str(&self.ordered_values(scope, kind, whole, key, value)?);
+            end = "__items }".to_owned();
         }
         self.expect("]")?;
         self.declarations
             .typing
             .graph
             .remember(start, self.words.pos, whole);
-        code.push_str("__items }");
+        code.push_str(&end);
         Ok(code)
-    }
-}
-
-#[cfg(rv_scanner)]
-impl Collection {
-    pub(super) fn insert(self) -> String {
-        use syntax::rv_LiteralFamily::*;
-        syntax::rv_comprehension_sink(match self {
-            Self::List => v_List,
-            Self::Map => v_Map,
-            Self::Set => v_Set,
-        })
     }
 }
 
@@ -337,26 +316,13 @@ impl Parser {
         let mut types = Operands { whole, item, value, length: None };
         let parsed = syntax::rv_ordered_literal(
             syntax::RvList::from_shared(self.words.all.clone()), self.words.pos as u64,
-            kind == Collection::Map,
+            kind == Collection::v_Map,
             |at, slot| self.literal_operand(scope, &mut types, at, slot),
         );
         Ok(self.literal_cursor(parsed)?.p_code)
     }
 }
 
-
-#[cfg(not(rv_scanner))]
-impl Collection {
-    pub(super) fn insert(self) -> &'static str {
-        match self {
-            Self::List => "__items.push(__item);",
-            Self::Set => "RvSet::insert(&mut __items, __item);",
-            Self::Map => {
-                "let (__key, __value) = __item; RvMap::insert(&mut __items, __key, __value);"
-            }
-        }
-    }
-}
 
 #[cfg(not(rv_scanner))]
 impl Parser {
@@ -452,9 +418,9 @@ impl Parser {
     fn ordered_values(
         &mut self, scope: &Scope, kind: Collection, whole: Id, key: Id, value: Id,
     ) -> Result<String> {
-        let name = if kind == Collection::Map { "map" } else { "set" };
+        let name = if kind == Collection::v_Map { "map" } else { "set" };
         let mut code = String::new();
-        let empty = if kind == Collection::Set {
+        let empty = if kind == Collection::v_Set {
             "RvSet::new()"
         } else {
             "RvMap::new()"
@@ -477,21 +443,21 @@ impl Parser {
                 if first {
                     code.push_str(&format!("{source}; "));
                 } else {
-                    let method = if kind == Collection::Set {
+                    let method = if kind == Collection::v_Set {
                         "RvSet::elements"
                     } else {
                         "RvMap::pairs"
                     };
                     code.push_str(&format!(
                         "for __item in {method}(&({source})) {{ {} }} ",
-                        kind.insert()
+                        syntax::rv_comprehension_sink(kind)
                     ));
                 }
             } else {
                 let at = self.words.pos;
                 let key_code = self.expression(scope, 0)?;
                 self.expect_expression(scope, at, key);
-                if kind == Collection::Map {
+                if kind == Collection::v_Map {
                     if !self.at("=") || self.words.as_slice().get(1).is_none_or(|s| s != ">") {
                         return Err("expected => between a map key and its value".into());
                     }
