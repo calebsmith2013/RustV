@@ -2778,7 +2778,7 @@ fn test_git_revision_names() -> result<unit> {
         let name = "branch"+int_text(n);
         let id = encoding.bytes(text.repeat("x",20));
         let mut tried = list<text>();
-        let short = |dir,low,high| none::<bytes>();
+        let short = |dir,low,high| _RevisionRead::Retry;
         let target = _revision_base(name,|key| {
             push(tried,key);
             if key=="refs/remotes/"+name+"/HEAD" { return ok(some(id)); }
@@ -2802,7 +2802,7 @@ fn test_git_revision_parents() -> result<unit> {
     trials(|n| {
         let name = "tag"+int_text(n);
         let lookup = |key| ok(some(b"tag"));
-        let short = |dir,low,high| none::<bytes>();
+        let short = |dir,low,high| _RevisionRead::Retry;
         let peel = |id| {
             if id==b"tag" { return some(_RevisionValue(1,b"tip",b"today")); }
             some(_RevisionValue(1,id,b"previous"))
@@ -3059,7 +3059,7 @@ fn test_git_abbreviation_ranges() -> result<unit> {
         }
         let abbreviated = |key,first,last| {
             test.equal((key,first,last),(dir,low,high));
-            some(low)
+            _RevisionRead::Found(low)
         };
         test.equal(_revision_base(prefix,|key| ok(none()),abbreviated),_RevisionRead::Found(low));
         test.equal(_revision_base(prefix,|key| {
@@ -3079,25 +3079,25 @@ fn test_git_abbreviation_ranges() -> result<unit> {
             if j==0 { return ok(none()); }
             ok(some(low))
         });
-        test.equal(id,some(low));
+        test.equal(id,_RevisionRead::Found(low));
         let empty = |store| ok(none::<text>());
-        test.equal(_abbreviated_id(dir,low,high,1,|store| some(0),empty,|store,j,a,b| err("unexpected read")),none());
-        test.equal(_abbreviated_id(dir,low,high,1,|store| some(2),empty,|store,j,a,b| ok(some(a))),some(low));
-        test.equal(_abbreviated_id(dir,low,high,1,|store| some(2),empty,|store,j,a,b| ok(some(if j==0 { a } else { b }))),none());
-        test.equal(_abbreviated_id(dir,low,high,1,|store| some(1),empty,|store,j,a,b| err("unreadable pack")),none());
-        test.equal(_abbreviated_id(dir,low,high,1,|store| some(1),|store| err("unreadable bucket"),|store,j,a,b| ok(some(a))),none());
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(0),empty,|store,j,a,b| err("unexpected read")),_RevisionRead::Missing);
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(2),empty,|store,j,a,b| ok(some(a))),_RevisionRead::Found(low));
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(2),empty,|store,j,a,b| ok(some(if j==0 { a } else { b }))),_RevisionRead::Retry);
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(1),empty,|store,j,a,b| err("unreadable pack")),_RevisionRead::Retry);
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(1),|store| err("unreadable bucket"),|store,j,a,b| ok(some(a))),_RevisionRead::Retry);
         let mut k = 0;
         test.equal(_abbreviated_id(dir,low,high,1,|store| some(1),|store| {
             k+=1;
             if k>1 { return ok(none()); }
             ok(some(encoding.hex(low)[2..]))
-        },|store,j,a,b| ok(some(b))),none());
+        },|store,j,a,b| ok(some(b))),_RevisionRead::Retry);
         let mut j = 0;
         test.equal(_abbreviated_id(dir,low,high,1,|store| some(0),|store| {
             j+=1;
             if j>2 { return ok(none()); }
             ok(some(encoding.hex(if j==1 { low } else { high })[2..]))
-        },|store,p,a,b| ok(none())),none());
+        },|store,p,a,b| ok(none())),_RevisionRead::Retry);
         ok(())
     })
 }
@@ -4130,22 +4130,22 @@ fn test_git_described_id() -> result<unit> {
             test.equal(_described_id(name),none::<text>());
         }
         let missing = |key| ok(none::<bytes>());
-        let exact = _revision_base(label+base,missing,|dir,low,high| none());
+        let exact = _revision_base(label+base,missing,|dir,low,high| _RevisionRead::Retry);
         test.equal(exact,_RevisionRead::Found(id));
         let short = label+base[..5+n%34];
         let found = _revision_base(short,missing,|dir,low,high| {
             test.equal(dir,"fa");
             test.expect(low<=id && id<=high,"object outside prefix");
-            some(id)
+            _RevisionRead::Found(id)
         });
         test.equal(found,_RevisionRead::Found(id));
         let other = encoding.bytes(text.repeat("x",20));
         let direct = _revision_base(short,|key| {
             if key=="refs/heads/"+short { return ok(some(other)); }
             ok(none())
-        },|dir,low,high| some(id));
+        },|dir,low,high| _RevisionRead::Found(id));
         test.equal(direct,_RevisionRead::Found(other));
-        test.equal(_revision_base(short,|key| err("cannot read"),|dir,low,high| some(id)),_RevisionRead::Retry);
+        test.equal(_revision_base(short,|key| err("cannot read"),|dir,low,high| _RevisionRead::Found(id)),_RevisionRead::Retry);
         ok(())
     })
 }
@@ -4854,7 +4854,7 @@ fn test_git_long_parent_steps() -> result<unit> {
         let cycle = [b"a",b"b",b"c"];
         let mut visits = 0;
         let picked = _revision_root(spec,true,|key| ok(some(b"start")),
-            |dir,low,high| none(),|id| some(_RevisionValue(1,id,b"root")),|id| {
+            |dir,low,high| _RevisionRead::Retry,|id| some(_RevisionValue(1,id,b"root")),|id| {
                 visits+=1;
                 if visits>32 { return none(); }
                 if id==b"start" { return some([b"a"]); }
@@ -4865,7 +4865,7 @@ fn test_git_long_parent_steps() -> result<unit> {
         test.equal(picked,_RevisionRead::Found(_RevisionValue(1,cycle[hops%3],b"root")));
         test.expect(visits<=32,"bounded cyclic walk");
         let missing = _revision_root("HEAD~2147483647",false,|key| ok(some(b"x")),
-            |dir,low,high| none(),|id| some(_RevisionValue(1,id,b"root")),|id| none());
+            |dir,low,high| _RevisionRead::Retry,|id| some(_RevisionValue(1,id,b"root")),|id| none());
         test.equal(missing,_RevisionRead::Retry);
         ok(())
     })
@@ -5385,7 +5385,7 @@ fn test_git_revision_kinds() -> result<unit> {
         test.equal(picked,ok(blob));
         test.equal(visited,[(first,0),(second,4),(key,3)]);
         let lookup = |name| ok(some(first));
-        let short = |a,b,c| none::<bytes>();
+        let short = |a,b,c| _RevisionRead::Retry;
         let parents = |id| some([b"tip"]);
         for name in ["rev","rev^{}","rev^{tag}","rev^{blob}","rev^{tag}^{}^{blob}^{blob}"] {
             test.equal(_revision_root(name,false,lookup,short,|id| some(blob),parents),_RevisionRead::Found(blob));
@@ -6285,7 +6285,7 @@ fn test_git_revision_absence() -> result<unit> {
     trials(|n| {
         let name = "ghost"+int_text(n);
         let absent = |key| ok(none::<bytes>());
-        let short = |dir,low,high| none::<bytes>();
+        let short = |dir,low,high| _RevisionRead::Retry;
         let peel = |id| some(_RevisionValue(1,id,b"root"));
         let refs = |key| ok(some(b"tip"));
         let empty = |id| some(list<bytes>());
@@ -6317,7 +6317,7 @@ fn test_git_revision_mismatches() -> result<unit> {
     trials(|n| {
         let name = "v"+int_text(n);
         let lookup = |key| ok(some(b"origin"));
-        let no_short = |dir,low,high| none::<bytes>();
+        let no_short = |dir,low,high| _RevisionRead::Retry;
         let parents = |id| { test.expect(false,"unexpected parent read"); none::<list<bytes>>() };
         let find = |root,i,j| { test.expect(false,"unexpected tree read"); none::<(bytes,bool)>() };
         let reject = || { test.expect(false,"retry after verified object kind"); none::<result<bytes>>() };
@@ -6408,6 +6408,31 @@ fn test_git_message_exhaustion() -> result<unit> {
         }
         test.equal(_message_revision("HEAD^{/no}",|base| none(),search),_RevisionRead::Retry);
         test.equal(_message_revision(text.repeat("a",4097),resolve,search),_RevisionRead::Retry);
+        ok(())
+    })
+}
+
+fn test_git_abbreviation_absence() -> result<unit> {
+    trials(|n| {
+        let key = "aaab"+text.repeat("9",n%36);
+        let some((dir,low,high)) = _revision_range(key) else { return err("prefix"); };
+        let empty = |store| ok(none::<text>());
+        let count = |store| some(store);
+        let absent = |store,i,a,b| ok(none::<bytes>());
+        let missing = |d,a,b| _abbreviated_id(d,a,b,3,count,empty,absent);
+        let skip = |id| { test.expect(false,"read absent object"); none::<_RevisionValue>() };
+        let no_ref = |name| ok(none::<bytes>());
+        test.equal(missing(dir,low,high),_RevisionRead::Missing);
+        test.equal(_revision_base(key,no_ref,missing),_RevisionRead::Missing);
+        test.equal(_revision_base("tag-2-g"+key,no_ref,missing),_RevisionRead::Missing);
+        test.equal(_revision_root(key+"^",true,no_ref,missing,skip,|id| none()),_RevisionRead::Missing);
+        let partial = |d,a,b| _abbreviated_id(d,a,b,3,count,empty,|store,i,x,y| {
+            if store==2 { return err("unreadable index"); }
+            ok(none())
+        });
+        test.equal(_revision_base(key,no_ref,partial),_RevisionRead::Retry);
+        test.equal(_abbreviated_id(dir,low,high,1,|store| some(1),empty,|store,i,x,y| ok(some(b"x"))),
+                   _RevisionRead::Retry);
         ok(())
     })
 }
@@ -6552,28 +6577,28 @@ fn test_git_alternate_prefix() -> result<unit> {
         let no_pack = |store,row,a,b| ok(none::<bytes>());
         let both = |store,row,a,b| ok(some(if store==0 { a } else { b }));
         let counts = |store| some(if store==1 { 2 } else { 0 });
-        test.equal(_abbreviated_id(dir,low,high,3,counts,bucket_empty,both),some(high));
-        test.equal(_abbreviated_id(dir,low,high,2,|store| some(1),bucket_empty,both),none());
+        test.equal(_abbreviated_id(dir,low,high,3,counts,bucket_empty,both),_RevisionRead::Found(high));
+        test.equal(_abbreviated_id(dir,low,high,2,|store| some(1),bucket_empty,both),_RevisionRead::Retry);
         let partial = |store| if store==1 { none::<int>() } else { some(1) };
-        test.equal(_abbreviated_id(dir,low,high,2,partial,bucket_empty,both),none());
+        test.equal(_abbreviated_id(dir,low,high,2,partial,bucket_empty,both),_RevisionRead::Retry);
         let mut last = 0;
         test.equal(_abbreviated_id(dir,low,high,3,counts,|store| {
             if store==0 || store==last { return ok(none()); }
             last=store;
             ok(some(encoding.hex(high)[2..]))
-        },both),some(high));
+        },both),_RevisionRead::Found(high));
         test.equal(last,2);
         let mut calls = 0;
         test.equal(_abbreviated_id(dir,low,high,2,|store| some(0),|store| {
             calls+=1;
             if calls%2==0 { return ok(none()); }
             ok(some(encoding.hex(if store==0 { low } else { high })[2..]))
-        },no_pack),none());
+        },no_pack),_RevisionRead::Retry);
         test.equal(calls,3);
         test.equal(_abbreviated_id(dir,low,high,3,counts,|store| {
             if store==2 { return err("unreadable alternate"); }
             ok(none())
-        },both),none());
+        },both),_RevisionRead::Retry);
         ok(())
     })
 }

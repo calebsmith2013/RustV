@@ -864,6 +864,10 @@ def exercise(app, work):
         for width in (9, 12, 39):
             assert read(key[:width].upper(), "dir/é 7") == b"=plain"
     assert read(tip[:11] + "^0", "dir/é 7") == b"=plain"
+    for width in (9, 12, 39):
+        missing = "f" * width
+        assert read(missing, "dir/é 7") == b"-"
+        assert read("unused-42-g" + missing, "dir/é 7") == b"-"
     # Describe suffixes are a last resort. A branch matching the entire
     # label overrides the abbreviated ID, even after packing refs.
     git(objects, "tag", "base-point", seed)

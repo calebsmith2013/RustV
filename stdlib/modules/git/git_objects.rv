@@ -521,8 +521,9 @@ impl Database<'_> {
 
     // Search one directory at a time. The RustV reader drains each
     // bucket before advancing and rejects incomplete pack inventories.
-    fn abbreviation(&self, text dir, Arc<[u8]> low, Arc<[u8]> high) -> option<Arc<[u8]>> {
-        let stores = std::iter::once(&self.primary).chain(self.alternates()?).collect::<Vec<_>>();
+    fn abbreviation(&self, text dir, Arc<[u8]> low, Arc<[u8]> high) -> rustv::rv__RevisionRead<Arc<[u8]>> {
+        let some(alternates) = self.alternates() else { return rustv::rv__RevisionRead::v_Retry; };
+        let stores = std::iter::once(&self.primary).chain(alternates).collect::<Vec<_>>();
         let mut loose = none();
         rustv::rv__abbreviated_id(dir.clone(), low, high, len(stores) as int, |store| {
             let inventory = stores[store as usize].pack_inventory();

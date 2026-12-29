@@ -95,34 +95,35 @@ fn _revision_range(text name) -> option<(text,bytes,bytes)> {
 }
 
 // A repack or shared store can leave one object in multiple places.
-// Search every store under the same loose-entry limit before accepting
-// a unique ID. An incomplete inventory cannot establish uniqueness.
+// Only a complete inventory proves that an abbreviation is absent.
+// Keep conflicting candidates and interrupted scans with the provider.
 fn _abbreviated_id(text dir, bytes low, bytes high, int stores,
                    fn(int) -> option<int> packs, mut fn(int) -> result<option<text>> next,
-                   fn(int,int,bytes,bytes) -> result<option<bytes>> packed) -> option<bytes> {
+                   fn(int,int,bytes,bytes) -> result<option<bytes>> packed) -> _RevisionRead<bytes> {
     let mut found = none::<bytes>();
     let mut visited = 0;
     for store in 0..stores {
-        let count = packs(store)?;
+        let some(count) = packs(store) else { return _RevisionRead::Retry; };
         loop {
-            let ok(item) = next(store) else { return none(); };
+            let ok(item) = next(store) else { return _RevisionRead::Retry; };
             let some(name) = item else { break; };
-            if visited>=65536 { return none(); }
+            if visited>=65536 { return _RevisionRead::Retry; }
             visited+=1;
             if utf8.byte_len(name)!=38 { continue; }
             let ok(id) = encoding.unhex(dir+name) else { continue; };
             if id<low || id>high { continue; }
-            if is_some(found) && found!=some(id) { return none(); }
+            if is_some(found) && found!=some(id) { return _RevisionRead::Retry; }
             found=some(id);
         }
         for i in 0..count {
-            let ok(candidate) = packed(store,i,low,high) else { return none(); };
+            let ok(candidate) = packed(store,i,low,high) else { return _RevisionRead::Retry; };
             let some(id) = candidate else { continue; };
-            if id<low || id>high || (is_some(found) && found!=some(id)) { return none(); }
+            if id<low || id>high || (is_some(found) && found!=some(id)) { return _RevisionRead::Retry; }
             found=some(id);
         }
     }
-    found
+    let some(id) = found else { return _RevisionRead::Missing; };
+    _RevisionRead::Found(id)
 }
 
 // Try a possible top-level reference before expanding a shorthand.
@@ -328,7 +329,7 @@ eq enum _RevisionRead<T> { Found(T), Missing, Retry }
 // Exact IDs precede names. Look up a short name in Git's namespace
 // order. An inaccessible ref must never be silently shadowed by another.
 fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
-                  fn(text,bytes,bytes) -> option<bytes> abbreviated) -> _RevisionRead<bytes> {
+                  fn(text,bytes,bytes) -> _RevisionRead<bytes> abbreviated) -> _RevisionRead<bytes> {
     if utf8.byte_len(name)==40 {
         if let ok(id) = encoding.unhex(name) { return _RevisionRead::Found(id); }
     }
@@ -341,8 +342,7 @@ fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
         if let ok(id) = encoding.unhex(suffix) { return _RevisionRead::Found(id); }
     }
     if let some((dir,low,high)) = _revision_range(suffix) {
-        let some(id) = abbreviated(dir,low,high) else { return _RevisionRead::Retry; };
-        return _RevisionRead::Found(id);
+        return abbreviated(dir,low,high);
     }
     // A name may still be a describe suffix outside the direct grammar,
     // or need the provider's ref normalization.
@@ -354,7 +354,7 @@ fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
 // initial tag before selecting any parents. A stored parent must name
 // a commit directly, never a second implicit tag chain.
 fn _revision_root(text expression, bool require_commit, fn(text) -> result<option<bytes>> lookup,
-                  fn(text,bytes,bytes) -> option<bytes> abbreviated,
+                  fn(text,bytes,bytes) -> _RevisionRead<bytes> abbreviated,
                   fn(bytes) -> option<_RevisionValue> peel,
                   mut fn(bytes) -> option<list<bytes>> parents) -> _RevisionRead<_RevisionValue> {
     let some(plan) = _revision_plan(expression) else { return _RevisionRead::Retry; };
