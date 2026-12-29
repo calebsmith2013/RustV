@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_alias_option() -> result<unit> {
+    trials(|n| {
+        let key = "Name"+int_text(n);
+        let header = |words| alias_target(list_len(words),|i| words[i]);
+        test.equal(header(["pub","type",key,"<","T",">","=","T",";"]),some((2,6,8)));
+        test.equal(header(["type",key,"=","int"]),some((1,2,4)));
+        test.equal(header(["type",key]),none::<(int,int,int)>());
+        test.equal(header(["type","2","=","X"]),none::<(int,int,int)>());
+        test.equal(header(["type",key,";"]),none::<(int,int,int)>());
+        test.equal(header(["type",key,"<","T",">"]),none::<(int,int,int)>());
+        let args = ["(","A",",","B",")",",","map","<","A",",","B",">",",","C"];
+        test.equal(alias_argument(args,0,14,0),some((0,5)));
+        test.equal(alias_argument(args,0,14,1),some((6,12)));
+        test.equal(alias_argument(args,0,14,2),some((13,14)));
+        test.equal(alias_argument(args,0,14,3),none::<(int,int)>());
+        test.equal(alias_argument([")"],0,1,0),none::<(int,int)>());
+        test.equal(alias_argument(["A",","],0,2,1),none::<(int,int)>());
+        test.equal(alias_outer(["(","(",key,")",")"],0,5),some((2,3)));
+        test.equal(alias_outer(["(",key,"(",")",")"],0,5),some((1,4)));
+        test.equal(alias_outer(["(",key,",",")"],0,4),none::<(int,int)>());
+        test.equal(alias_outer(["(",")"],0,2),none::<(int,int)>());
+        test.equal(alias_outer(["(",key],0,2),some((0,2)));
+        test.equal(alias_outer([key,".","Entry"],0,3),none::<(int,int)>());
+        test.equal(alias_outer([],0,0),none::<(int,int)>());
+        let aliases = |name| {
+            if name==key { return some(AliasBody([],["option","<","bool",">"])); }
+            match name {
+                "Loop" { some(AliasBody([],["Back"])) }
+                "Back" { some(AliasBody([],["Loop"])) }
+                "Id" { some(AliasBody(["T"],["T"])) }
+                "Group" { some(AliasBody(["T"],["Id","<","(","T",")",">"])) }
+                "Right" { some(AliasBody(["A","B"],["B"])) }
+                _ { none() }
+            }
+        };
+        let check = |input| alias_optional(input,[],aliases);
+        test.equal(check([key]),true);
+        test.equal(alias_optional([key],["rv_"+key],aliases),false);
+        test.equal(check(["Group","<","Id","<",key,">",">"]),true);
+        test.equal(check(["Right","<","(","X",",","Y",")",",","option","<","T",">",">"]),true);
+        test.equal(check(["Right","<",key,",","T",">"]),false);
+        test.equal(check(["Loop"]),false);
+        test.equal(check(["Right","<",key,">"]),false);
+        test.equal(check(["Id","<","(",key,",",")",">"]),false);
+        test.equal(check(["Id"]),false);
+        test.equal(check(["Id","(",key,")"]),false);
+        test.equal(check(["Id","<",key,")"]),false);
+        test.equal(check(["Id","<",key,">"]),true);
+        let mut visits = 0;
+        let nested = alias_optional(["Id","<","Id","<","Id","<","option",">",">",">"],[],|label| {
+            visits+=1;
+            aliases(label)
+        });
+        test.equal(nested,true);
+        test.equal(visits,1);
+        if n==0 {
+            let mut chain = map<text,AliasBody>();
+            for i in 0..4096 {
+                put(chain,int_text(i),AliasBody([],[int_text(i+1)]));
+            }
+            put(chain,"4096",AliasBody([],["option"]));
+            test.equal(alias_optional(["0"],[],|k| map_get(chain,k)),true);
+        }
+        ok(())
+    })
+}

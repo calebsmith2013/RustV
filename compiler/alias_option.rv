@@ -1,0 +1,107 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// Locate a declaration even before its destination type exists. Preserve
+// the original token slices for the semantic model and the bound parser.
+fn alias_target(int size, fn(int) -> text word) -> option<(int,int,int)> {
+    if size<3 { return none(); }
+    for i in 0..size-2 {
+        if word(i)!="type" || !identifier_spelling(word(i+1)) { continue; }
+        if word(i+2)!="=" && word(i+2)!="<" { continue; }
+        let end = if word(size-1)==";" { size-1 } else { size };
+        for j in i+2..end {
+            if word(j)=="=" { return some((i+1,j,end)); }
+        }
+        break;
+    }
+    none()
+}
+
+// Keep nested commas inside an argument. A trailing comma at the
+// current depth distinguishes a one-element tuple from a grouping.
+fn alias_argument(list<text> words, int start, int end, mut int slot) -> option<(int,int)> {
+    let mut depth = 0;
+    let mut first = start;
+    for i in start..end {
+        match words[i] {
+            "(" | "<" { depth+=1; }
+            ")" | ">" {
+                if depth==0 { return none(); }
+                depth-=1;
+            }
+            "," {
+                if depth==0 {
+                    if slot==0 { return some((first,i)); }
+                    first=i+1;
+                    slot-=1;
+                }
+            }
+            _ {}
+        }
+    }
+    if slot==0 && first<end { return some((first,end)); }
+    none()
+}
+
+// Remove only complete groups. A module-qualified type cannot take
+// its meaning from another alias with the same local name.
+fn alias_outer(list<text> words, mut int start, mut int end) -> option<(int,int)> {
+    while start+1<end && words[start]=="(" && words[end-1]==")" {
+        let (_,close) = alias_argument(words,start+1,end-1,0)?;
+        if close!=end-1 { return none(); }
+        start+=1;
+        end-=1;
+    }
+    if start>=end || (start+1<end && words[start+1]==".") { return none(); }
+    some((start,end))
+}
+
+struct AliasBody(list<text> params, list<text> words);
+enum AliasKind { Other, Optional, Slot(int) }
+enum AliasStep { Inspect(AliasBody,int,int), Remember(text), Apply(AliasBody,int,int) }
+
+// Resolve only the outer kind for sparse record fields. Cache a formal
+// slot before substituting the caller's arguments. A provisional Other
+// breaks cycles during lookahead, before declaration checks can run.
+fn alias_optional(list<text> words, list<text> params,
+                  mut fn(text) -> option<AliasBody> lookup) -> bool {
+    let local = [for key in params { option_unwrap_or(utf8.strip_prefix(key,"rv_"),key) }];
+    let mut todo = [AliasStep::Inspect(AliasBody(local,words),0,list_len(words))];
+    let mut saved = map<text,AliasKind>();
+    let mut kind = AliasKind::Other;
+    while let some(step) = list_pop(todo) {
+        match step {
+            AliasStep::Inspect(body,start,end) {
+                kind=AliasKind::Other;
+                let some((first,stop)) = alias_outer(body.words,start,end) else { continue; };
+                let name = body.words[first];
+                if name=="option" { kind=AliasKind::Optional; continue; }
+                let mut parameter = false;
+                for index,key in body.params {
+                    if key==name { parameter=true; kind=AliasKind::Slot(index); break; }
+                }
+                if parameter { continue; }
+                if let some(existing) = map_get(saved,name) {
+                    kind=existing;
+                    push(todo,AliasStep::Apply(body,first,stop));
+                    continue;
+                }
+                let some(target) = lookup(name) else { continue; };
+                put(saved,name,AliasKind::Other);
+                push(todo,AliasStep::Apply(body,first,stop));
+                push(todo,AliasStep::Remember(name));
+                push(todo,AliasStep::Inspect(target,0,list_len(target.words)));
+            }
+            AliasStep::Remember(name) { put(saved,name,kind); }
+            AliasStep::Apply(body,start,end) {
+                let AliasKind::Slot(slot) = kind else { continue; };
+                kind=AliasKind::Other;
+                if end-start<3 || body.words[start+1]!="<" || body.words[end-1]!=">" { continue; }
+                let some((a,b)) = alias_argument(body.words,start+2,end-1,slot) else { continue; };
+                push(todo,AliasStep::Inspect(body,a,b));
+            }
+        }
+    }
+    if let AliasKind::Optional = kind { return true; }
+    false
+}

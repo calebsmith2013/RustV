@@ -3,15 +3,19 @@
 //! shape of a field for sparse JSON. The declaration parser validates the
 //! full type and reports cycles. Neither pass expands types into strings.
 use std::collections::HashMap;
+#[cfg(rv_scanner)]
+use super::super::scanner::{self, rv_AliasBody as Template, RvList};
 
 #[derive(Default)]
 pub(super) struct Aliases(HashMap<String, Template>);
 
+#[cfg(not(rv_scanner))]
 struct Template {
     params: Vec<String>,
     target: Vec<String>,
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Clone, Copy)]
 enum Shape {
     Optional,
@@ -19,6 +23,37 @@ enum Shape {
     Other,
 }
 
+#[cfg(rv_scanner)]
+impl Aliases {
+    pub fn discover(
+        &mut self,
+        statement: &[String],
+        types: &mut super::super::semantic_types::Types,
+    ) {
+        let Some((label, eq, end)) = scanner::rv_alias_target(
+            statement.len() as u64, |i| statement[i as usize].clone(),
+        ) else { return; };
+        let name = &statement[label as usize];
+        let header = &statement[label as usize + 1..eq as usize];
+        let params: Vec<_> = super::super::generics::names(header)
+            .into_iter().map(str::to_owned).collect();
+        let target = &statement[eq as usize + 1..end as usize];
+        types.alias(name, &params, target);
+        self.0.insert(name.clone(), Template {
+            p_params: RvList::new(params),
+            p_words: RvList::new(target.to_vec()),
+        });
+    }
+
+    pub fn optional(&self, words: &[String], parameters: &[String]) -> bool {
+        scanner::rv_alias_optional(
+            RvList::new(words.to_vec()), RvList::new(parameters.to_vec()),
+            |key| self.0.get(&key).cloned(),
+        )
+    }
+}
+
+#[cfg(not(rv_scanner))]
 impl Aliases {
     // Look ahead across all files. A generic alias can be declared after
     // the JSON record or in a separate local module.
@@ -122,6 +157,7 @@ impl Aliases {
     }
 }
 
+#[cfg(not(rv_scanner))]
 fn argument(words: &[String], mut index: usize) -> Option<&[String]> {
     let mut depth = 0usize;
     let mut first = 0;

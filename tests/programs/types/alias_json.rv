@@ -11,6 +11,8 @@ type Tag = Maybe<int>;
 type Maybe<T> = option<T>;
 type Via<T> = Identity<Identity<option<T>>>;
 type Identity<T> = T;
+json sparse struct Mixed(Outer<Maybe<bool>> hidden, Outer<int> count, Identity<Tag> nested, Identity<(Tag,)> present);
+type Outer<T> = Identity<(Identity<T>)>;
 
 fn unpack(text raw) -> Envelope<Payload> {
     codec.decode(raw)
@@ -23,5 +25,7 @@ fn main() -> result<unit> {
     print(codec.encode_record(current)?);
     let empty = Sparse(none(), none(), none(), (none(),));
     if codec.encode_record(empty)? != "{\"pair\":[null]}" { return err("sparse optional aliases"); }
+    let mixed = Mixed(none(),7,none(),(none(),));
+    if codec.encode_record(mixed)? != "{\"count\":7,\"present\":[null]}" { return err("forwarded generic arguments"); }
     ok(())
 }
