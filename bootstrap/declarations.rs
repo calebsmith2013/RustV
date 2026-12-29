@@ -12,8 +12,6 @@ mod type_aliases;
 mod constructor_checks;
 #[cfg(rv_scanner)]
 pub(super) use constructor_checks::arguments;
-#[cfg(rv_scanner)]
-use constructor_checks::{callback, count, exhaustive, named};
 
 #[derive(Clone)]
 pub(super) enum Fields<F = BTreeSet<String>> {
@@ -98,12 +96,6 @@ pub(super) fn punctuation(words: &[String]) -> impl Fn(u64) -> u64 + '_ {
 #[cfg(rv_scanner)]
 fn arity(words: &[String]) -> usize {
     super::scanner::rv_declaration_arity(words.len() as u64, punctuation(words)) as usize
-}
-
-#[cfg(rv_scanner)]
-pub(super) fn check_arity(name: &str, expected: usize, actual: usize) -> Result<()> {
-    let issue = super::scanner::rv_declaration_arity_issue(name.to_owned(), expected as u64, actual as u64);
-    if issue.is_empty() { Ok(()) } else { Err(issue) }
 }
 
 // The type parser already checked the syntax. Count top-level arguments
@@ -761,6 +753,7 @@ impl Declarations {
         Checks(checks)
     }
 
+    #[cfg(not(rv_scanner))]
     pub(super) fn validate(
         &self,
         checks: Checks,
@@ -807,6 +800,7 @@ impl Declarations {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     fn check(&self, usage: Usage, at: &mut usize) -> Result<()> {
         match usage {
             Usage::TypeName(name, actual) => {

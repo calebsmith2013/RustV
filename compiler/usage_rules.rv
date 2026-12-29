@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Resolve uses after all files have contributed their declarations.
+use std text as utf8;
+
+// A source type takes precedence over an SDK spelling. Only request
+// suggestions on complete inputs, where missing names are errors.
+fn type_use_issue(text name, int actual, option<int> declared, bool container,
+                  bool complete, fn() -> text unknown) -> text {
+    if let some(count) = declared { return declaration_arity_issue(name,count,actual); }
+    if container {
+        if name == "result" { return "result expects 1 or 2 type arguments, got 0"; }
+        let count = if utf8.starts_with(name,"map") { 2 } else { 1 };
+        return declaration_arity_issue(name,count,actual);
+    }
+    if complete { return unknown(); }
+    ""
+}
+
+// A nongeneric local item still hides a generic prelude definition.
+fn explicit_use_issue(text name, int actual, option<int> declared,
+                      fn() -> int prelude) -> text {
+    if let some(count) = declared { return declaration_arity_issue(name,count,actual); }
+    declaration_arity_issue(name,prelude(),actual)
+}
+
+// Target capabilities outrank the browser's fallback list. Both apply
+// to bare callbacks and positional calls, including forward references.
+fn call_restriction(text name, bool local, fn() -> option<text> unavailable,
+                    fn() -> bool native) -> text {
+    if local { return ""; }
+    if let some(message) = unavailable() { return message; }
+    if !native() { return ""; }
+    if name == "sleep" { return "sleep requires the native scheduler"; }
+    name+" is unavailable in the playground"
+}
+
+enum ValueOwner { Missing, Alias, Record, Enum(option<Payload>) }
+
+// Only a pair of named shapes needs the source field maps. Return the
+// owner and optional variant so the adapter can lend those two maps.
+fn value_reference(text target, Payload supplied, fn(text,text) -> ValueOwner lookup,
+                   fn(text) -> option<int> arity) -> result<option<(text,text)>> {
+    let split = utf8.find(target,"::v_");
+    let name = if let some(i) = split { target[..i] } else { target };
+    let member = if let some(i) = split { target[i+4..] } else { "" };
+    let declaration = lookup(name,member);
+    if let ValueOwner::Alias = declaration {
+        if is_none(arity(name)) { return err(name+" is a type alias. Use the original constructor"); }
+    }
+    if is_some(split) {
+        match declaration {
+            ValueOwner::Enum(shape) {
+                let label = name+"::"+member;
+                let some(expected) = shape else { return err("unknown variant "+label); };
+                let issue = payload_issue(label,expected,supplied);
+                if issue != "" { return err(issue); }
+                if let Payload::Named = supplied { return ok(some((name,member))); }
+            }
+            ValueOwner::Record { return err(name+" is a record and has no variants"); }
+            _ {}
+        }
+    } else if let Payload::Positional(actual) = supplied {
+        if let some(expected) = arity(name) {
+            let issue = argument_issue(expected,actual,false,|| name);
+            if issue != "" { return err(issue); }
+        }
+    } else if let Payload::Named = supplied {
+        match declaration {
+            ValueOwner::Record { return ok(some((name,""))); }
+            ValueOwner::Enum(_) { return err("expected a variant of "+name); }
+            _ {}
+        }
+    }
+    ok(none())
+}
+
+// References to types are independent. Stop at a structural error or
+// when the caller has collected its last diagnostic for this input.
+fn validate_uses(int count, mut fn(int) -> (int,bool,text) resolve,
+                 mut fn(int,text) -> bool report) -> unit {
+    for i in 0..count {
+        let (site,independent,message) = resolve(i);
+        if message == "" { continue; }
+        if !report(site,message) || !independent { return; }
+    }
+}

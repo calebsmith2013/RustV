@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_use_types() -> result<unit> {
+    trials(|n| {
+        let name = "T"+int_text(n);
+        let unknown = || "no such "+name;
+        test.equal(type_use_issue(name,n,some(n),true,true,unknown),"");
+        test.equal(type_use_issue(name,1,none(),false,false,unknown),"");
+        test.equal(type_use_issue(name,1,none(),false,true,unknown),unknown());
+        test.equal(type_use_issue("result",0,none(),true,true,unknown),
+                   "result expects 1 or 2 type arguments, got 0");
+        test.equal(type_use_issue("map_value_view",0,none(),true,false,unknown),
+                   "map_value_view expects 2 type arguments, got 0");
+        test.equal(type_use_issue("list",0,none(),true,true,unknown),
+                   "list expects 1 type argument, got 0");
+        test.equal(explicit_use_issue(name,n,some(n),|| 17),"");
+        test.equal(explicit_use_issue(name,n,none(),|| n),"");
+        test.equal(explicit_use_issue(name,1,some(0),|| 1),
+                   name+" expects 0 type arguments, got 1");
+        let target = || some("restricted "+name);
+        test.equal(call_restriction(name,true,target,|| true),"");
+        test.equal(call_restriction(name,false,target,|| true),"restricted "+name);
+        test.equal(call_restriction(name,false,|| none(),|| false),"");
+        test.equal(call_restriction(name,false,|| none(),|| true),name+" is unavailable in the playground");
+        test.equal(call_restriction("sleep",false,|| none(),|| true),"sleep requires the native scheduler");
+        ok(())
+    })
+}
+
+fn test_compiler_value_reference() -> result<unit> {
+    trials(|n| {
+        let name = "mod::Type"+int_text(n);
+        let label = name+"::Item";
+        let key = name+"::v_Item";
+        let missing = |owner,tag| ValueOwner::Missing;
+        let record = |owner,tag| ValueOwner::Record;
+        let alias = |owner,tag| ValueOwner::Alias;
+        let named = |owner,tag| {
+            test.equal(owner,name);
+            if tag=="Item" { return ValueOwner::Enum(some(Payload::Named)); }
+            ValueOwner::Enum(none())
+        };
+        let unit = Payload::Unit;
+        let fields = Payload::Named;
+        let size = n%23;
+        let call = Payload::Positional(size);
+        let absent = |target| none::<int>();
+        let lookup_size = |target| some(size);
+        test.equal(value_reference(key,unit,record,absent),err(name+" is a record and has no variants"));
+        test.equal(value_reference(key,unit,alias,absent),err(name+" is a type alias. Use the original constructor"));
+        test.equal(value_reference(name,call,alias,lookup_size),ok(none()));
+        test.equal(value_reference(key,unit,missing,absent),ok(none()));
+        test.equal(value_reference(key,fields,named,absent),ok(some((name,"Item"))));
+        test.equal(value_reference(key,unit,named,absent),err(label+" expects named fields"));
+        test.equal(value_reference(key+"X",unit,named,absent),err("unknown variant "+label+"X"));
+        test.equal(value_reference(key,call,|a,b| ValueOwner::Enum(some(call)),absent),ok(none()));
+        test.equal(value_reference(name,unit,missing,absent),ok(none()));
+        test.equal(value_reference(name,call,missing,absent),ok(none()));
+        test.equal(value_reference(name,call,record,lookup_size),ok(none()));
+        test.equal(value_reference(name,call,record,|a| some(25)),
+                   err(name+" expects 25 arguments, got "+int_text(size)));
+        test.equal(value_reference(name,fields,record,absent),ok(some((name,""))));
+        test.equal(value_reference(name,fields,named,absent),err("expected a variant of "+name));
+        test.equal(value_reference(name,fields,missing,absent),ok(none()));
+        ok(())
+    })
+}
+
+fn test_compiler_validation_order() -> result<unit> {
+    trials(|n| {
+        let first = int_text(n);
+        let mut messages = list<text>();
+        let mut seen = 0;
+        validate_uses(6,|index| {
+            seen+=1;
+            if index==0 { return (42,true,""); }
+            if index==1 { return (n,true,first); }
+            (3,false,"structural")
+        },|site,issue| {
+            push(messages,int_text(site)+":"+issue);
+            true
+        });
+        test.equal(messages,[first+":"+first,"3:structural"]);
+        test.equal(seen,3);
+        let mut limited = list<int>();
+        validate_uses(5,|index| (index,true,"problem"),|site,issue| {
+            push(limited,site);
+            false
+        });
+        test.equal(limited,[0]);
+        validate_uses(n%29,|index| (index,false,""),|site,issue| {
+            push(limited,site);
+            false
+        });
+        test.equal(limited,[0]);
+        ok(())
+    })
+}
