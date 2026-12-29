@@ -1897,7 +1897,38 @@ def exercise(app, work):
     probe("fetch", "no_upstream main")
     git(clone, "config", "branch.main.remote", "origin")
     git(clone, "remote", "remove", "other")
+    # A valid loose-only repository need not have received a pack yet.
+    first_pack = None
+    if sys.platform.startswith("linux") and Path("/proc/self/fd").is_dir():
+        first_pack = work / "first-pack"
+        git(work, "clone", "-q", "--no-hardlinks", str(upstream), str(first_pack))
+        (first_pack / ".git/objects/pack").rmdir()
     target = commit(upstream, "next")
+    if first_pack is not None:
+        status = subprocess.check_output([app, "fetch", address], cwd=first_pack, env=env,
+                                         text=True, timeout=30).strip()
+        assert status == "behind"
+        assert git(first_pack, "rev-parse", "FETCH_HEAD") == target
+        git(first_pack, "fsck", "--no-dangling")
+
+    # Complete the object transfer, update two tracking branches, and
+    # follow a new annotated tag. Keep an existing tag at its old ID.
+    git(upstream, "branch", "incoming", target)
+    git(upstream, "tag", "-a", "-m", "new version", "new-tag", target)
+    git(upstream, "tag", "existing", target)
+    git(clone, "tag", "existing", base)
+    probe("fetch", "behind")
+    assert git(clone, "rev-parse", "refs/remotes/origin/incoming") == target
+    assert git(clone, "rev-parse", "refs/tags/existing") == base
+    assert git(clone, "rev-parse", "refs/tags/new-tag") == git(upstream, "rev-parse", "refs/tags/new-tag")
+    assert git(clone, "rev-parse", "FETCH_HEAD") == target
+    assert "tag 'new-tag' of " in fetch_head.read_text()
+    probe("fetch", "behind")
+    assert "tag 'new-tag' of " not in fetch_head.read_text()
+    assert git(clone, "reflog", "show", "-1", "--format=%gs", "origin/main") == "fetch origin"
+    git(clone, "fsck", "--no-dangling")
+    git(upstream, "branch", "-D", "incoming")
+    check_unmoved()
     stale = "refs/remotes/origin/removed"
     git(clone, "update-ref", stale, base)
     probe("fetch", "behind")

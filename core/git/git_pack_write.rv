@@ -107,7 +107,8 @@ fn _pack_tables(map<bytes,(int,int)> positions, bytes pack_id) -> option<bytes> 
 
 // Send each reachable object once. Bound input, output and pending edges
 // independently. Finish both checksums before touching the destination.
-fn _pack_output(list<bytes> tips, fn(bytes,int) -> option<(int,bytes)> load,
+fn _pack_output(list<bytes> tips, fn(bytes) -> option<int> known,
+                fn(bytes,int) -> option<(int,bytes)> load,
                 fn(bytes) -> option<(bytes,int)> deflate, fn(bytes) -> int crc,
                 fn(bytes) -> text digest) -> option<_PackOutput> {
     if list_len(tips)==0 || list_len(tips)>65536 { return none(); }
@@ -124,6 +125,12 @@ fn _pack_output(list<bytes> tips, fn(bytes,int) -> option<(int,bytes)> load,
             continue;
         }
         if map_len(seen)>=65536 { return none(); }
+        // The receiver already has this object and its dependencies.
+        if let some(kind) = known(id) {
+            if kind<1 || kind>4 || (expected!=0 && kind!=expected) { return none(); }
+            put(seen,id,kind);
+            continue;
+        }
         let (kind,data) = load(id,room)?;
         if (expected!=0 && kind!=expected) || buf.len(data)>room { return none(); }
         room-=buf.len(data);
@@ -140,6 +147,7 @@ fn _pack_output(list<bytes> tips, fn(bytes,int) -> option<(int,bytes)> load,
         offset+=buf.len(record);
         push(records,record);
     }
+    if list_len(records)==0 { return none(); }
     let ok(count) = encoding.uint_be(list_len(records),4) else { return none(); };
     let data = buf.join([hex"5041434b00000002",count,buf.join(records,b"")],b"");
     let ok(id) = _ref_oid(digest(data)) else { return none(); };

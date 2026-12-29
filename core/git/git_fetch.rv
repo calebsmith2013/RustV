@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// A default local fetch can finish without transferring objects when
-// the advertised branches and tags already match the destination.
+// Plan a conventional origin fetch and publish the resulting references.
 use std bytes as buf;
 use std encoding;
 use std text as utf8;
@@ -21,6 +20,8 @@ fn _local_origin(text branch, option<text> expected, path file,
            key==b"remote.origin.fetch" || key==b"remote.origin.url" {
             if is_none(value) || map_contains(entries,key) { direct=false; }
             put(entries,key,option_unwrap_or(value,b""));
+        } else if key==b"core.logallrefupdates" {
+            if _config_boolean(value)!=some(true) { direct=false; }
         } else {
             for prefix in [b"include.",b"includeif.",b"remote.origin.",b"url.",b"protocol.",
                            b"extensions.",b"transfer.",b"fetch.",b"uploadpack.",b"remotes."] {
@@ -66,16 +67,16 @@ fn _fetch_head(_LocalOrigin origin, map<text,bytes> branches, map<text,bytes> ta
     some(buf.concat(first,buf.join(records,b"")))
 }
 
-// Refuse missing, stale and changed tracking refs before taking a lock.
-// A remote HEAD alias is not a tracking branch. A matching ref alone
-// does not establish that its target object is available.
-fn _current_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local,
-                  list<(bytes,_LiveRef)> advertised, fn(bytes,bool) -> bool present) -> option<bytes> {
+eq struct _FetchChange(text key, option<bytes> prior, bytes target, bool log);
+eq struct _FetchPlan(bytes head, list<_FetchChange> changes, bool download);
+
+// A remote HEAD alias is not a branch. Keep a stale branch for the
+// provider to prune until its loose and packed copies can both be retired.
+fn _fetch_observed(list<(bytes,_LiveRef)> local) -> option<(map<bytes,bytes>,int)> {
     let mut observed = map<bytes,bytes>();
     let mut tracked = 0;
-    let tracking = b"refs/remotes/origin/";
     for (key,value) in local {
-        let branch = buf.starts_with(key,tracking);
+        let branch = buf.starts_with(key,b"refs/remotes/origin/");
         if !branch && !buf.starts_with(key,b"refs/tags/") { continue; }
         let id = match value {
             _LiveRef::Symbolic(_) {
@@ -87,21 +88,82 @@ fn _current_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local,
         if branch { tracked+=1; }
         put(observed,key,id);
     }
+    some((observed,tracked))
+}
+
+// A missing branch object triggers local negotiation. The local
+// transport sends all advertised tips in that pack. Without a pack,
+// follow only tags already present in the destination object store.
+// An existing tag is never moved by an automatic fetch.
+fn _current_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local,
+                  list<(bytes,_LiveRef)> advertised, fn(bytes,bool) -> option<bool> present) -> option<_FetchPlan> {
+    let (observed,tracked) = _fetch_observed(local)?;
+    let mut found = 0;
+    let mut download = false;
     let mut branches = map<text,bytes>();
+    let mut candidates = map<text,(bytes,bool)>();
+    let mut updates = map<text,_FetchChange>();
     for (key,value) in advertised {
         let branch = buf.starts_with(key,b"refs/heads/");
         if !branch && !buf.starts_with(key,b"refs/tags/") { continue; }
         let id = match value { _LiveRef::Direct(target) { target } _ { return none(); } };
         let ok(full) = encoding.text(key) else { return none(); };
-        if !_ref_name(full) { return none(); }
+        if !_ref_name(full) || buf.len(id)!=20 { return none(); }
         if branch {
             let name = utf8.strip_prefix(full,"refs/heads/")?;
             if !_clone_branch(name) || utf8.starts_with(name,"HEAD/") { return none(); }
-            if map_get(observed,buf.concat(tracking,encoding.bytes(name)))?!=id { return none(); }
+            let dest = "refs/remotes/origin/"+name;
+            let prior = map_get(observed,encoding.bytes(dest));
+            if is_some(prior) { found+=1; }
+            if !present(id,true)? { download=true; }
             put(branches,name,id);
-        } else if map_get(observed,key)?!=id { return none(); }
-        if !present(id,branch) { return none(); }
+            if prior!=some(id) { put(updates,dest,_FetchChange(dest,prior,id,true)); }
+        } else if !map_contains(observed,key) {
+            put(candidates,full,(id,present(id,false)?));
+        }
     }
-    if tracked!=map_len(branches) { return none(); }
-    _fetch_head(origin,branches,map<text,bytes>())
+    if found!=tracked { return none(); }
+    let mut tags = map<text,bytes>();
+    for full in map_keys(candidates) {
+        let (id,available) = map_get(candidates,full)?;
+        if !download && !available { continue; }
+        let name = utf8.strip_prefix(full,"refs/tags/")?;
+        put(tags,name,id);
+        put(updates,full,_FetchChange(full,none(),id,false));
+    }
+    // Bound open files. Stage all ref locks before appending any log.
+    if map_len(updates)>128 { return none(); }
+    let mut changes = list<_FetchChange>();
+    for key in map_keys(updates) { push(changes,map_get(updates,key)?); }
+    some(_FetchPlan(_fetch_head(origin,branches,tags)?,changes,download))
+}
+
+eq enum _FetchStep {
+    Stage(text,bytes), Check(text,option<bytes>), Validate, Pack,
+    Append(text,bytes), Commit(text,bool)
+}
+
+// Lock in byte order and check all prior IDs again. A pack must be
+// visible before refs can point at it. Commit FETCH_HEAD last.
+fn _fetch_publish(_FetchPlan plan, _GitSettings settings, int epoch, int local,
+                  mut fn(_FetchStep) -> result<unit> run) -> result<unit> {
+    run(_FetchStep::Stage("FETCH_HEAD",plan.head))?;
+    for change in plan.changes {
+        let data = encoding.bytes(encoding.hex(change.target)+"\n");
+        run(_FetchStep::Stage(change.key,data))?;
+    }
+    for change in plan.changes { run(_FetchStep::Check(change.key,change.prior))?; }
+    run(_FetchStep::Validate)?;
+    if plan.download { run(_FetchStep::Pack)?; }
+    let author = option_unwrap_or(_update_ident(settings),b"unknown <unknown>");
+    let stamp = encoding.bytes(" "+_update_stamp(epoch,local)+"\tfetch origin\n");
+    for change in plan.changes {
+        if !change.log { continue; }
+        let old = option_unwrap_or(change.prior,hex"0000000000000000000000000000000000000000");
+        let ids = encoding.bytes(encoding.hex(old)+" "+encoding.hex(change.target)+" ");
+        let row = buf.join([ids,author,stamp],b"");
+        run(_FetchStep::Append("logs/"+change.key,row))?;
+    }
+    for change in plan.changes { run(_FetchStep::Commit(change.key,change.log))?; }
+    run(_FetchStep::Commit("FETCH_HEAD",false))
 }

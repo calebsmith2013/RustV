@@ -254,9 +254,13 @@ fn clone_attributes() -> option<rustv::RvList<Arc<[u8]>>> {
 // Share the same verified database, RustV byte kernels and digest reader
 // used for .git/index. The pack writer controls the object budget.
 #[cfg(target_os = "linux")]
-fn transfer_pack(&Database<'_> odb, rustv::RvList<Arc<[u8]>> tips) -> option<rustv::rv__PackOutput> {
+fn transfer_pack(&Database<'_> odb, option<&Database<'_>> destination,
+                 rustv::RvList<Arc<[u8]>> tips) -> option<rustv::rv__PackOutput> {
     use crate::compression::deflate;
-    rustv::rv__pack_output(tips, |raw, room| {
+    rustv::rv__pack_output(tips, |raw| {
+        let key = Oid::from_bytes(&raw).ok()?;
+        some(destination?.read_header(key).ok()?.1 as int)
+    }, |raw, room| {
         let key = Oid::from_bytes(&raw).ok()?;
         let (size, kind) = odb.read_header(key).ok()?;
         if size as int > room { return none(); }
@@ -278,7 +282,7 @@ fn write_clone_pack(&Path root, rustv::rv__PackOutput output) -> result<(), text
         let path = root.join(&output.p_name).with_extension(extension);
         let mut file = std::fs::OpenOptions::new().create_new(true).write(true).mode(0o444)
             .open(path).map_err(|e| e.to_string())?;
-        file.write_all(&data).map_err(|e| e.to_string())?;
+        file.write_all(&data).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
     }
     ok(())
 }
@@ -321,7 +325,7 @@ fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url
     let entries = checkout_files(&odb, tree)?;
     let plan = rustv::rv__clone_checkout(entries, settings, clone_attributes()?,
         |oid, room| checkout_body(&odb, oid, room))?;
-    let pack = if let some(ids) = tips { some(transfer_pack(&odb, ids)?) } else { none() };
+    let pack = if let some(ids) = tips { some(transfer_pack(&odb, none(), ids)?) } else { none() };
     some(LocalCheckout { user, objects, groups, refs, plan, pack })
 }
 
@@ -345,6 +349,38 @@ impl LocalCheckout {
             |data| object_digest(&data, data.len() as int))?;
         clone_entry(dest, "index".into(), rustv::rv__CloneEntry::v_File(index, false))
     }
+}
+
+// All files are fully written in a private directory on this volume.
+// Use exclusive links, publish the index last, and never replace a pack
+// or index that another process installed under the same name.
+#[cfg(target_os = "linux")]
+fn install_fetch_pack(&Path dir, rustv::rv__PackOutput pack) -> result<(), text> {
+    // A loose-only database can lack the pack subdirectory. Resolve it
+    // through the checked parent, then open the leaf without following
+    // links before creating the private staging area.
+    let (objects, parent) = CheckoutParent::pin(dir, Path::new("objects"))?;
+    match std::fs::create_dir(parent.join("pack")) {
+        ok(()) => (),
+        err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        err(e) => return err(e.to_string()),
+    }
+    let (held, root) = CheckoutParent::pin(dir, Path::new("objects/pack"))?;
+    if !objects.unchanged() { return err("Git objects directory changed during fetch".into()); }
+    let pending = rustv_temp::Entry::directory(&root, ".fetch-").map_err(|e| e.to_string())?;
+    let name = pack.p_name.clone();
+    write_clone_pack(pending.path(), pack)?;
+    let check = || {
+        if !held.unchanged() { return err("Git pack directory changed during fetch".to_owned()); }
+        pending.verify().map_err(|e| e.to_string())
+    };
+    for extension in ["pack","idx"] {
+        check()?;
+        let from = pending.path().join(&name).with_extension(extension);
+        let to = root.join(&name).with_extension(extension);
+        std::fs::hard_link(from, to).map_err(|e| e.to_string())?;
+    }
+    check()
 }
 
 // Open an explicitly named .git as part of its enclosing checkout.
@@ -386,15 +422,29 @@ impl Repository {
         if !rustv::rv__clone_exports(source.path().join("config"), config_bytes) { return none(); }
         let from = source.odb();
         let into = self.odb();
-        let records = rustv::rv__current_fetch(origin.clone(), self.transfer_refs()?,
-            source.transfer_refs()?, |id, branch| {
-                let ok(key) = Oid::from_bytes(&id) else { return false; };
-                let ok(header) = into.read_header(key) else { return false; };
-                (!branch || header.1 == ffi::GIT_OBJECT_COMMIT) &&
-                    from.read_header(key).is_ok_and(|other| other == header)
+        let advertised = source.transfer_refs()?;
+        let plan = rustv::rv__current_fetch(origin.clone(), self.transfer_refs()?,
+            advertised.clone(), |id, branch| {
+                let key = Oid::from_bytes(&id).ok()?;
+                let header = from.read_header(key).ok()?;
+                if branch && header.1 != ffi::GIT_OBJECT_COMMIT { return none(); }
+                match into.read_header(key) {
+                    ok(other) if other == header => some(true),
+                    err(issue) if issue.missing() => some(false),
+                    _ => none(),
+                }
             })?;
+        let pack = if plan.p_download {
+            let user = repository_user().ok()?;
+            for dir in [source.path(), self.path()] {
+                let objects = dir.join("objects");
+                rustv::rv__clone_objects(|key| clone_directory(&objects, key, user))?;
+            }
+            if !Path::new("/proc/self/fd").is_dir() { return none(); }
+            some(transfer_pack(&from, some(&into), rustv::rv__pack_tips(advertised)?)?)
+        } else { none() };
         let mut transaction = self.transaction();
-        some(transaction.fetch_head(records, || {
+        some(transaction.fetch_head(plan, pack, || {
             self.check_identity()?;
             source.check_identity()?;
             if self.local_origin(branch, expected).as_ref() != some(&origin) {

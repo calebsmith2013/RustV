@@ -8016,7 +8016,7 @@ fn test_git_pack_transfer() -> result<unit> {
         test.equal(_pack_children(3,b"abc"),some(list<(bytes,int)>()));
         test.equal(_pack_children(4,encoding.bytes("object "+oid+"\ntype blob\ntag first\n\nbody")),some([(id,3)]));
         for bad in [0,1,2,4,5] { test.expect(is_none(_pack_children(bad,b"x")),"invalid header"); }
-        let output = _pack_output([id,id],|key,limit| {
+        let output = _pack_output([id,id],|_| none(),|key,limit| {
             test.equal(key,id);
             test.expect(limit>=3,"budget");
             some((3,b"abc"))
@@ -8076,12 +8076,54 @@ fn test_git_current_fetch() -> result<unit> {
         let mark = (b"refs/tags/v1",_LiveRef::Direct(id));
         let local = [alias,head,short,mark];
         let remote = [(encoding.bytes(branch),_LiveRef::Direct(id)),mark,(b"refs/heads/a",_LiveRef::Direct(other))];
-        test.equal(_current_fetch(origin,local,remote,|_,_| true),some(encoding.bytes(main+a)));
-        test.equal(_current_fetch(origin,local,remote,|_,is_branch| is_branch),none::<bytes>());
-        test.equal(_current_fetch(origin,[head,mark],remote,|_,_| true),none::<bytes>());
-        test.equal(_current_fetch(origin,[head,short],remote,|_,_| true),none::<bytes>());
-        test.equal(_current_fetch(origin,local,[(encoding.bytes(branch),_LiveRef::Direct(id))],|_,_| true),none::<bytes>());
-        test.equal(_current_fetch(origin,local,[(encoding.bytes(branch),_LiveRef::Direct(other))],|_,_| true),none::<bytes>());
+        let mut pairs = map<bytes,bytes>();
+        put(pairs,b"refs/remotes/origin/a",other);
+        test.equal(_fetch_observed([alias,short]),some((pairs,1)));
+        let fresh = _FetchPlan(encoding.bytes(main+a),[],false);
+        test.equal(_current_fetch(origin,local,remote,|_,_| some(true)),some(fresh));
+        test.equal(_current_fetch(origin,local,remote,|_,_| none()),none::<_FetchPlan>());
+        let change = _FetchChange("refs/remotes/origin/a",none(),other,true);
+        let add = _FetchChange("refs/tags/v1",none(),id,false);
+        test.equal(_current_fetch(origin,[head,mark],remote,|_,_| some(true)),
+                   some(_FetchPlan(fresh.head,[change],false)));
+        test.equal(_current_fetch(origin,[head,short],remote,|_,is_branch| some(is_branch)),some(fresh));
+        test.equal(_current_fetch(origin,[head,short],remote,|_,_| some(true)),
+                   some(_FetchPlan(encoding.bytes(main+a+tag),[add],false)));
+        test.equal(_current_fetch(origin,local,[(encoding.bytes(branch),_LiveRef::Direct(id))],|_,_| some(true)),
+                   none::<_FetchPlan>());
+        let before = (name,_LiveRef::Direct(other));
+        let changed = _FetchChange("refs/remotes/origin/"+key,some(other),id,true);
+        let plan = _FetchPlan(encoding.bytes(main+a+tag),[change,changed,add],true);
+        test.equal(_current_fetch(origin,[before],remote,|_,_| some(false)),some(plan));
+        let settings = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
+        let mut sequence = list<_FetchStep>();
+        _fetch_publish(plan,settings,n,n,|step| { push(sequence,step); ok(()) })?;
+        let line = encoding.hex(other)+" "+encoding.hex(id)+" unknown <unknown> "+int_text(n)+" +0000\tfetch origin\n";
+        test.equal(sequence,[
+            _FetchStep::Stage("FETCH_HEAD",plan.head),
+            _FetchStep::Stage(change.key,encoding.bytes(encoding.hex(other)+"\n")),
+            _FetchStep::Stage(changed.key,encoding.bytes(encoding.hex(id)+"\n")),
+            _FetchStep::Stage(add.key,encoding.bytes(encoding.hex(id)+"\n")),
+            _FetchStep::Check(change.key,none()),
+            _FetchStep::Check(changed.key,some(other)),
+            _FetchStep::Check(add.key,none()),
+            _FetchStep::Validate,_FetchStep::Pack,
+            _FetchStep::Append("logs/"+change.key,
+                encoding.bytes("0000000000000000000000000000000000000000 "+encoding.hex(other)+
+                               " unknown <unknown> "+int_text(n)+" +0000\tfetch origin\n")),
+            _FetchStep::Append("logs/"+changed.key,encoding.bytes(line)),
+            _FetchStep::Commit(change.key,true),_FetchStep::Commit(changed.key,true),
+            _FetchStep::Commit(add.key,false),_FetchStep::Commit("FETCH_HEAD",false)]);
+        let stop = n%list_len(sequence);
+        let mut calls = 0;
+        let result = _fetch_publish(plan,settings,n,n,|step| {
+            test.equal(step,sequence[calls]);
+            calls+=1;
+            if calls>stop { return err("stop"); }
+            ok(())
+        });
+        test.equal(result,err("stop"));
+        test.equal(calls,stop+1);
         ok(())
     })
 }

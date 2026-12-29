@@ -413,6 +413,23 @@ struct LockedReference {
     option<std::fs::File> file,
 }
 
+impl LockedReference {
+    // A failed write never changes the destination reference.
+    fn stage(&mut self, &[u8] data) -> result<(), text> {
+        use std::io::Write;
+        let mut file = self.file.take().ok_or("missing Git reference lock")?;
+        file.write_all(data).and_then(|_| file.sync_all()).map_err(|e| e.to_string())
+    }
+
+    // An installed reference no longer owns the temporary lock name.
+    fn install(&mut self) -> result<(), text> {
+        let path = self.path.as_ref().ok_or("missing Git reference path")?;
+        std::fs::rename(path, &self.destination).map_err(|e| e.to_string())?;
+        self.path = none();
+        ok(())
+    }
+}
+
 impl Drop for LockedReference {
     // Only a successful create_new enters this guard. Release the handle
     // first for Windows, and never unlink a lock once it has been renamed.
@@ -713,26 +730,58 @@ impl Transaction<'_> {
         ok(())
     }
 
-    // Preserve an existing FETCH_HEAD if validation or staging fails.
+    // Resolve and verify every changed reference before committing any
+    // rename. PendingLog handles undo uncommitted appends on failure.
     #[cfg(target_os = "linux")]
-    fn fetch_head(&mut self, Arc<[u8]> records, impl FnOnce() -> result<(), text> validate) -> result<(), text> {
-        use std::io::Write;
-        self.lock_ref("FETCH_HEAD")?;
-        let lock = self.locks.last_mut().ok_or("missing FETCH_HEAD lock")?;
-        let mut file = lock.file.take().ok_or("missing FETCH_HEAD file")?;
-        file.write_all(&records).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
-        drop(file);
-        validate()?;
-        let path = lock.path.as_ref().ok_or("missing FETCH_HEAD path")?;
-        std::fs::rename(path, &lock.destination).map_err(|e| e.to_string())?;
-        lock.path = none();
-        ok(())
+    fn fetch_head(&mut self, rustv::rv__FetchPlan plan, option<rustv::rv__PackOutput> pack,
+                  impl Fn() -> result<(), text> validate) -> result<(), text> {
+        use rustv::rv__FetchStep as Step;
+        let settings = self.repo.configuration(true).map_err(|e| e.to_string())?;
+        let (epoch, local) = reflog_clock();
+        let mut pack = pack;
+        let mut committed = 0;
+        rustv::rv__fetch_publish(plan, settings, epoch, local, |action| {
+            match action {
+                Step::v_Stage(key, data) => {
+                    self.lock_ref(&key)?;
+                    self.locks.last_mut().ok_or("missing Git reference lock")?.stage(&data)?;
+                }
+                Step::v_Check(key, expected) => {
+                    let current = match self.repo.find_reference(&key) {
+                        ok(reference) => some(reference.target().ok_or("unexpected symbolic Git reference")?),
+                        err(issue) if issue.missing() => none(),
+                        err(issue) => return err(issue.to_string()),
+                    };
+                    if current.as_ref().map(|id| id.as_bytes()) != expected.as_deref() {
+                        return err("tracking reference changed during fetch".into());
+                    }
+                }
+                Step::v_Validate => validate()?,
+                Step::v_Pack => {
+                    install_fetch_pack(&self.repo.path(), pack.take().ok_or("missing Git fetch pack")?)?;
+                }
+                Step::v_Append(name, data) => {
+                    let path = writable_reference(self.repo.commondir(), &name)?;
+                    let mut log = PendingLog::open(path)?;
+                    log.append(&data)?;
+                    self.logs.push(log);
+                }
+                Step::v_Commit(name, logged) => {
+                    let lock = self.locks.iter_mut().find(|item| item.key == name).ok_or("unlocked Git reference")?;
+                    lock.install()?;
+                    if logged {
+                        self.logs[committed].pending = false;
+                        committed += 1;
+                    }
+                }
+            }
+            ok(())
+        })
     }
 
     // Keep the old branch live during checkout. Commit with one rename.
     pub(super) fn publish(mut self, &str branch, Oid old, Oid target) -> result<(), text> {
         use rustv::rv__PublishStep as Step;
-        use std::io::Write;
         let settings = self.repo.configuration(true).map_err(|e| e.to_string())?;
         let repo = self.repo;
         let lock = self.locks.iter_mut().find(|item| item.key == branch).ok_or("unlocked Git branch")?;
@@ -740,10 +789,7 @@ impl Transaction<'_> {
         rustv::rv__publish_update(branch.to_owned(), Arc::from(old.as_bytes()), Arc::from(target.as_bytes()),
             settings, reflog_clock, || repo.checkout(target).map_err(|e| e.to_string()), |action| {
                 match action {
-                    Step::v_Stage(data) => {
-                        let file = lock.file.as_mut().ok_or("missing Git branch lock")?;
-                        file.write_all(&data).and_then(|_| file.sync_all()).map_err(|e| e.to_string())?;
-                    }
+                    Step::v_Stage(data) => lock.stage(&data)?,
                     Step::v_OpenLog(name, local) => {
                         let root = if local { repo.path() } else { repo.commondir() };
                         logs.push(PendingLog::open(writable_reference(root, &name)?)?);
@@ -752,10 +798,7 @@ impl Transaction<'_> {
                         for log in logs.iter_mut() { log.append(&row)?; }
                     }
                     Step::v_Install => {
-                        lock.file.take();
-                        let path = lock.path.as_ref().ok_or("missing Git branch path")?;
-                        std::fs::rename(path, &lock.destination).map_err(|e| e.to_string())?;
-                        lock.path = none();
+                        lock.install()?;
                         for log in logs.iter_mut() { log.pending = false; }
                     }
                 }
