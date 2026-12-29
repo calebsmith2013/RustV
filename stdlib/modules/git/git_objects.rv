@@ -162,9 +162,14 @@ impl Repository {
     fn revision_item(&self, &Database<'_> odb, &str name, bool commit) -> option<rustv::rv__RevisionValue> {
         let read = std::cell::OnceCell::new();
         let revision = rustv::rv__revision_selector(name.to_owned(),
-            |value| rustv::rv__selector_date(value,
-                || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok().map(|t| t.as_secs()),
-                reflog_local),
+            |value| {
+                let now = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()
+                    .map(|t| t.as_secs());
+                rustv::rv__selector_date(value.clone(), now, reflog_local).or_else(|| {
+                    rustv::rv__calendar_position(value, now, reflog_wall,
+                        |wall, daylight| reflog_convert(wall, c_int::from(daylight)))
+                })
+            },
             |key| self.file_reference(odb, key),
             |branch| self.upstream_name(&branch).ok().flatten(),
             |log, position, checkout| {

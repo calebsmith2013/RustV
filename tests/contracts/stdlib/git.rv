@@ -947,7 +947,7 @@ fn test_shared_object_checkout() -> result<unit> {
         let repo = git.open(root)?;
         let id = git.commit(repo)?;
         let prefix = id[..8+n%31];
-        for revision in [prefix,"HEAD","main","HEAD^{/Fixture}","main@{0}"] {
+        for revision in [prefix,"HEAD","main","HEAD^{/Fixture}","main@{0}","main@{one month ago}","main@{noon}"] {
             test.equal(git.snapshot_text(root,some(revision),"z",6),some("hello\n"));
         }
         test.equal(git.snapshot_text(root,some("main@{1}"),"z",6),none());
@@ -6007,6 +6007,66 @@ fn test_git_revision_request() -> result<unit> {
         test.equal(_revision_request(name+":",false,resolve,absent,load,reject),some(ok(b"tree")));
         test.equal(_revision_request(name+":file",true,resolve,file,load,reject),invalid);
         test.equal(_revision_request(name+":file",false,resolve,file,load,reject),none::<result<bytes>>());
+        ok(())
+    })
+}
+
+fn test_git_log_calendar() -> result<unit> {
+    trials(|n| {
+        let second = n%60;
+        let clock = 9*3600+17*60+second;
+        let epoch = 1711843200+clock;
+        let now = || some(epoch);
+        let sunday = _LogWall(2024,3,31,9,17,second,true);
+        let local = |at| {
+            if at==epoch { return some(sunday); }
+            test.equal(at,epoch-86400);
+            some(_LogWall(2024,3,30,8,17,second,false))
+        };
+        let wall = |at,daylight| {
+            test.expect(daylight,"keep source daylight flag");
+            some(at)
+        };
+        test.equal(_calendar_position("last.month",now,local,wall),some(1709337600+clock));
+        test.equal(_calendar_position("two months ago",now,local,wall),some(1706659200+clock));
+        test.equal(_calendar_position("3MONTHS",now,local,wall),some(1703980800+clock));
+        test.equal(_calendar_position("ONE year AGO",now,local,wall),some(1680220800+clock));
+        test.equal(_calendar_position("last year",|| some(1709164800+clock),
+                   |at| some(_LogWall(2024,2,29,9,17,second,true)),wall),some(1677628800+clock));
+        let count = n%20+1;
+        let reject = |at,dst| { test.expect(false,"unexpected conversion"); none::<int>() };
+        for i, name in ["sun","monday","Tuesday","wed","Thursdays","fri","saturday"] {
+            let days = 7*count-i;
+            test.equal(_calendar_position(int_text(count)+"."+name+".ago",now,local,reject),
+                       some(epoch-days*86400));
+        }
+        test.equal(_calendar_position("last Friday",now,local,reject),some(epoch-172800));
+        test.equal(_calendar_position("midnight",now,local,wall),some(1711843200));
+        test.equal(_calendar_position("12am",now,local,wall),some(1711843200));
+        test.equal(_calendar_position("12 PM",now,local,wall),some(1711843200+43200));
+        test.equal(_calendar_position("5 pm",now,local,wall),some(1711843200+61200));
+        let prior = |at,dst| { test.expect(!dst,"yesterday uses its own daylight flag"); some(at) };
+        test.equal(_calendar_position("noon",now,local,prior),some(1711756800+43200));
+        test.equal(_calendar_position("tea",now,local,prior),some(1711756800+61200));
+        test.equal(_calendar_position("tea",now,
+                   |at| some(_LogWall(2024,3,31,17,0,0,true)),wall),some(1711843200+61200));
+        let skip = || { test.expect(false,"invalid date read clock"); none::<int>() };
+        for bad in ["","12","ago","last","1 day","last month now","0 years","16 pm","2 am ago",
+                    "2024-02-01","month ago","3 fri 4 days","1 sunx","4th","3/noon"] {
+            test.equal(_calendar_position(bad,skip,local,reject),none::<int>());
+        }
+        test.equal(_calendar_position("noon",|| none(),local,reject),none::<int>());
+        test.equal(_calendar_position("noon",now,|at| none(),reject),none::<int>());
+        test.equal(_calendar_position("midnight",now,local,|at,dst| none()),none::<int>());
+        for key in ["last month","one year","noon","last thu","2147483647 years"] {
+            test.equal(_calendar_position(key,|| some(22),|at| some(_LogWall(1970,1,1,0,0,22,false)),reject),none::<int>());
+        }
+        test.equal(_log_day(sunday),some(1711843200/86400));
+        test.equal(_log_day(_LogWall(1970,1,1,0,0,0,false)),some(0));
+        test.equal(_log_day(_LogWall(1969,12,31,23,59,59,false)),none::<int>());
+        test.equal(_log_day(_LogWall(2023,2,29,0,0,0,true)),none::<int>());
+        test.equal(_log_day(_LogWall(2024,2,29,24,60,60,true)),none::<int>());
+        test.expect(is_none(_calendar_target("last week")),"week belongs to fixed intervals");
         ok(())
     })
 }

@@ -229,3 +229,80 @@ fn _selector_date(text value, fn() -> option<int> now, fn(int) -> option<int> lo
     if epoch>=wall { return some(wall+(epoch-wall)/60*60); }
     some(wall-(wall-epoch)/60*60)
 }
+
+// Preserve the source daylight flag when moving calendar fields. Git
+// applies a fixed number of seconds for weekdays, even across a transition.
+struct _LogWall(int year, int month, int day, int hour, int minute, int second, bool daylight);
+enum _LogTarget { Months(int), Weekday(int,int), Hour(int,bool) }
+
+// Recognize a single calendar adjustment before consulting the local
+// clock. Keep date fragments and mixed adjustments with the provider.
+fn _calendar_target(text value) -> option<_LogTarget> {
+    let words = _log_words(utf8.ascii_lower(value))?;
+    let size = list_len(words);
+    if size==1 {
+        return match words[0] {
+            "midnight" { some(_LogTarget::Hour(0,true)) }
+            "noon" { some(_LogTarget::Hour(12,true)) }
+            "tea" { some(_LogTarget::Hour(17,true)) }
+            _ { none() }
+        };
+    }
+    if size!=2 && (size!=3 || words[2]!="ago") { return none(); }
+    let count = _log_count(words[0])?;
+    if count==0 { return none(); }
+    let unit = words[1];
+    if unit=="month" || unit=="months" { return some(_LogTarget::Months(count)); }
+    if unit=="year" || unit=="years" { return some(_LogTarget::Months(count*12)); }
+    if size==2 && (unit=="am" || unit=="pm") && count<=12 && utf8.ascii_digits(words[0]) {
+        let add = if unit=="am" { 0 } else { 12 };
+        return some(_LogTarget::Hour(count%12+add,false));
+    }
+    for i, day in ["sunday","monday","tuesday","wednesday","thursday","friday","saturday"] {
+        if unit==day || unit==day+"s" || unit==day[..3] {
+            return some(_LogTarget::Weekday(i,count));
+        }
+    }
+    none()
+}
+
+// Return local days since the epoch. Reject unavailable or unsupported
+// platform calendar values before subtracting unsigned day numbers.
+fn _log_day(_LogWall wall) -> option<int> {
+    if wall.year<1970 || wall.hour>=24 || wall.minute>=60 || wall.second>=60 { return none(); }
+    some(_day_number(wall.year,wall.month,wall.day)?-_year_start(1970))
+}
+
+// Use one clock reading and ask the host only for local-time conversion.
+// Subtract whole months from the first day, then add the zero-based day.
+// March 31 minus one month can therefore fall in early March.
+fn _calendar_position(text value, fn() -> option<int> now, fn(int) -> option<_LogWall> local,
+                      fn(int,bool) -> option<int> convert) -> option<int> {
+    let target = _calendar_target(value)?;
+    let epoch = now()?;
+    let wall = local(epoch)?;
+    let day = _log_day(wall)?;
+    match target {
+        _LogTarget::Months(count) {
+            let month = (wall.year-1970)*12+wall.month-1;
+            if count>month { return none(); }
+            let start = _day_number(1970+(month-count)/12,1+(month-count)%12,1)?;
+            let shifted = start-_year_start(1970)+wall.day-1;
+            convert(shifted*86400+wall.hour*3600+wall.minute*60+wall.second,wall.daylight)
+        }
+        _LogTarget::Weekday(index,count) {
+            let days = (day+4+6-index)%7+1+7*(count-1);
+            let elapsed = days*86400;
+            if elapsed>epoch { return none(); }
+            some(epoch-elapsed)
+        }
+        _LogTarget::Hour(hour,previous) {
+            if previous && wall.hour<hour {
+                if epoch<86400 { return none(); }
+                let prior = local(epoch-86400)?;
+                return convert(_log_day(prior)?*86400+hour*3600,prior.daylight);
+            }
+            convert(day*86400+hour*3600,wall.daylight)
+        }
+    }
+}

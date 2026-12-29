@@ -752,7 +752,8 @@ def exercise(app, work):
     ).encode("ascii"))
     for date in ("yesterday", "one day ago", "4.hours.ago", "one day 3 hours ago"):
         assert read("timeline@{" + date + "}", "dir/é 7") == b"=plain", date
-    for date in ("now", "two hours ago", "last week", "8.days.ago"):
+    for date in ("now", "two hours ago", "last week", "8.days.ago", "last month",
+                 "two.years.ago", "three Fridays ago", "2.mon"):
         assert read("timeline@{" + date + "}", "dir/é 7") == b"-", date
     # Let one entry span more than two windows and put the selected
     # change beyond two MiB. Setting a date before the whole log selects

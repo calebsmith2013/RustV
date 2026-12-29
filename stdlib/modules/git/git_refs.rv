@@ -278,7 +278,7 @@ impl Reference {
 
 // The C time functions on the SDK's 64-bit Unix and Windows targets
 // share nine initial int fields. Reserve aligned space for the Unix
-// offset and zone pointer. Only tm_isdst is modified after conversion.
+// offset and zone pointer. Keep tm_isdst for calendar adjustments.
 #[cfg(any(windows, all(unix, target_pointer_width = "64")))]
 #[repr(C)]
 struct ReflogCalendar {
@@ -298,6 +298,12 @@ fn reflog_clock() -> (u64, u64) {
 // Convert a validated wall time through the platform timezone database.
 // Date queries must distinguish an unavailable conversion from UTC.
 fn reflog_local(u64 epoch) -> option<u64> {
+    reflog_convert(epoch, -1)
+}
+
+// Interpret UTC fields in the local zone with a caller-selected daylight
+// flag. Absolute dates use -1 to detect daylight at the target time.
+fn reflog_convert(u64 epoch, c_int daylight) -> option<u64> {
     #[cfg(any(windows, all(unix, target_pointer_width = "64")))]
     {
         unsafe extern "C" {
@@ -307,7 +313,7 @@ fn reflog_local(u64 epoch) -> option<u64> {
             // Fill the same calendar on Windows with a 64-bit timestamp.
             #[cfg(windows)]
             fn _gmtime64_s(*mut ReflogCalendar utc, *const i64 value) -> c_int;
-            // Interpret UTC fields as a local time with daylight detection.
+            // Interpret UTC fields as a local time.
             #[cfg_attr(windows, link_name = "_mktime64")]
             fn mktime(*mut ReflogCalendar local) -> i64;
         }
@@ -318,9 +324,41 @@ fn reflog_local(u64 epoch) -> option<u64> {
         #[cfg(windows)]
         let valid = unsafe { _gmtime64_s(&mut calendar, &time) } == 0;
         if valid {
-            calendar.daylight = -1;
+            calendar.daylight = daylight;
             let local = unsafe { mktime(&mut calendar) };
             if local >= 0 { return some(local as u64); }
+        }
+    }
+    #[cfg(not(any(windows, all(unix, target_pointer_width = "64"))))]
+    let _ = (epoch, daylight);
+    none()
+}
+
+// Read the local fields for a single instant into caller-owned storage.
+fn reflog_wall(u64 epoch) -> option<rustv::rv__LogWall> {
+    #[cfg(any(windows, all(unix, target_pointer_width = "64")))]
+    {
+        unsafe extern "C" {
+            // Convert a Unix timestamp to local calendar fields.
+            #[cfg(unix)]
+            fn localtime_r(*const i64 value, *mut ReflogCalendar local) -> *mut ReflogCalendar;
+            // Windows takes the output pointer first.
+            #[cfg(windows)]
+            fn _localtime64_s(*mut ReflogCalendar local, *const i64 value) -> c_int;
+        }
+        let time = i64::try_from(epoch).ok()?;
+        let mut calendar = ReflogCalendar { fields: [0; 8], daylight: 0, extension: [0; 4] };
+        #[cfg(unix)]
+        let valid = !unsafe { localtime_r(&time, &mut calendar) }.is_null();
+        #[cfg(windows)]
+        let valid = unsafe { _localtime64_s(&mut calendar, &time) } == 0;
+        if valid && calendar.daylight >= 0 {
+            let [second, minute, hour, day, month, year, _, _] = calendar.fields;
+            return some(rustv::rv__LogWall {
+                p_year: (year as i64 + 1900) as u64, p_month: (month + 1) as u64, p_day: day as u64,
+                p_hour: hour as u64, p_minute: minute as u64, p_second: second as u64,
+                p_daylight: calendar.daylight != 0,
+            });
         }
     }
     #[cfg(not(any(windows, all(unix, target_pointer_width = "64"))))]
