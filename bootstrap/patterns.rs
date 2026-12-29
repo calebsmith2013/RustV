@@ -475,7 +475,7 @@ fn bind_locals(scope: &mut Scope, names: BTreeSet<String>) -> Result<()> {
     for name in names {
         if scope
             .bindings
-            .bind(name.clone(), Binding::Immutable)
+            .bind(name.clone(), Binding::v_Immutable)
             .is_some()
         {
             return Err(format!("duplicate binding {name}"));
@@ -487,7 +487,7 @@ fn bind_locals(scope: &mut Scope, names: BTreeSet<String>) -> Result<()> {
 fn with_names(scope: &Scope, names: &BTreeSet<String>) -> Scope {
     let mut inner = scope.clone();
     for name in names {
-        inner.bindings.define(name.clone(), Binding::Immutable, 0);
+        inner.bindings.define(name.clone(), Binding::v_Immutable, 0);
     }
     inner
 }
@@ -1219,7 +1219,7 @@ impl Parser {
         let test = format!("let {}", Self::binding_test(&choices, &names, value));
         let inner = success.get_or_insert_with(|| scope.clone());
         for name in &names {
-            inner.bindings.define(name.clone(), Binding::Immutable, 0);
+            inner.bindings.define(name.clone(), Binding::v_Immutable, 0);
         }
         for case in &choices { case.bind_types(self, inner, first, input); }
         self.pattern_locals(first, end, inner);
@@ -1334,7 +1334,7 @@ impl Parser {
         self.pattern_locals(pos, end, scope);
         if writable {
             for name in names {
-                if scope.bindings.bind(name.clone(), Binding::Mutable).is_some() {
+                if scope.bindings.bind(name.clone(), Binding::v_Mutable).is_some() {
                     return Err(format!("duplicate binding {name}"));
                 }
                 #[cfg(not(rv_scanner))]

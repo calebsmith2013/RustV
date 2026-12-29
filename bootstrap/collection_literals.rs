@@ -183,7 +183,7 @@ impl Parser {
                     !self.external.is_empty(), |key| scope.bindings.contains_key(key),
                     |key| self.declarations.constructor_fields(key).is_some(),
                 ) {
-                    *binding = Binding::LocalList { finish };
+                    *binding = Binding::v_LocalList(finish as u64);
                     return Ok(format!("Vec::<{arg}>::new()"));
                 }
             }

@@ -26,7 +26,7 @@ impl Reads<'_> {
             "rustv_modules::text::rv_iter_words" => "split_whitespace().map(str::to_owned)",
             _ => return None,
         };
-        if !matches!(self.scope.bindings.get(words.first()?), Some(super::Binding::Immutable)) {
+        if !matches!(self.scope.bindings.get(words.first()?), Some(super::Binding::v_Immutable)) {
             return None;
         }
         let place = self.scope.simple_place(words)?;
@@ -331,9 +331,9 @@ pub(super) fn tokens(scope: &Scope, graph: Option<&Graph>, words: &[String]) -> 
         Token {
             p_word: word.clone(),
             p_place: if binding.is_some() { scope.place(word) } else { String::new() },
-            p_immutable: matches!(binding, Some(super::Binding::Immutable)),
+            p_immutable: matches!(binding, Some(super::Binding::v_Immutable)),
             p_indexed: indexed,
-            p_local: matches!(binding, Some(super::Binding::LocalList { .. })),
+            p_local: matches!(binding, Some(super::Binding::v_LocalList(_))),
             p_integer: if number { integer_literal(word, false).unwrap_or_default() } else { String::new() },
         }
     }).collect())

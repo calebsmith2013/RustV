@@ -9,15 +9,21 @@ use std::fmt::Write;
 
 use super::syntax;
 
+#[cfg(rv_scanner)]
+pub(super) fn callable_source(scope: &Scope, name: &str) -> syntax::rv_CallableSource {
+    syntax::rv_callable_source(scope.bindings.get(name).copied())
+}
+
+#[cfg(not(rv_scanner))]
 pub(super) fn callable_source(scope: &Scope, name: &str) -> syntax::rv_CallableSource {
     use syntax::rv_CallableSource::*;
     match scope.bindings.get(name) {
         None => v_Named,
-        Some(Binding::Immutable | Binding::Mutable | Binding::Lent { .. }) => v_Local,
-        Some(Binding::LocalList { .. }) => v_LocalList,
-        Some(Binding::Callback { writable: false, .. }) => v_Callback,
-        Some(Binding::Callback { writable: true, .. }) => v_Writable,
-        Some(Binding::FrozenCallback) => v_Frozen,
+        Some(Binding::v_Immutable | Binding::v_Mutable | Binding::v_Lent(_)) => v_Local,
+        Some(Binding::v_LocalList(_)) => v_LocalList,
+        Some(Binding::v_Callback(_, false)) => v_Callback,
+        Some(Binding::v_Callback(_, true)) => v_Writable,
+        Some(Binding::v_FrozenCallback) => v_Frozen,
     }
 }
 
@@ -181,6 +187,15 @@ impl Parser {
         Ok(format!("{outer}\n#[doc(hidden)] {code}"))
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn move_callback(&self, scope: &Scope, at: usize, name: &str) -> bool {
+        syntax::rv_move_callback(
+            syntax::shared_tokens(self.words.all.clone()), scope.callback_body as u64, at as u64, name.into(),
+            scope.callback_refs, self.synchronous, scope.in_callback, scope.loop_kind != super::LoopKind::Outside,
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn move_callback(&self, scope: &Scope, at: usize, name: &str) -> bool {
         if scope.callback_refs { return false; }
         !self.synchronous && !scope.in_callback && scope.loop_kind == super::LoopKind::Outside
@@ -199,30 +214,23 @@ impl Parser {
     fn captures(
         &mut self, scope: &Scope, uses: Uses, mode: ClosureMode, escaping: bool,
     ) -> Result<syntax::rv_ClosureParts> {
-        use syntax::{rv_CaptureKind as Kind, rv_CaptureUse};
-        let implicit = matches!(mode, ClosureMode::Borrowed { writable, .. } if writable || self.synchronous);
-        let owned = matches!(mode, ClosureMode::Stored | ClosureMode::Job(_));
+        let writable = matches!(mode, ClosureMode::Borrowed { writable: true, .. });
+        let (implicit, owned, constrain) = syntax::rv_capture_policy(
+            closure_style(mode), writable, self.synchronous, escaping,
+        );
         let mut uses = std::mem::take(&mut *uses.borrow_mut()).into_iter();
         let next = || loop {
             let (name, (pos, write)) = uses.next()?;
             let Some(binding) = scope.bindings.get(&name) else { continue };
             scope.access(&name, pos, write);
             if implicit { continue; }
-            if escaping && owned {
+            if constrain {
                 if let Some(&ty) = scope.bindings.ty(&name) {
                     self.declarations.typing.graph.bound(pos, ty, "send", None);
                 }
             }
-            let kind = match binding {
-                Binding::Immutable | Binding::Mutable => Kind::v_Local(false),
-                Binding::Lent { .. } => Kind::v_Local(true),
-                Binding::LocalList { .. } => Kind::v_List,
-                Binding::Callback { writable: true, .. } => Kind::v_Writable,
-                Binding::Callback { writable: false, .. } =>
-                    Kind::v_Callback(!owned && self.move_callback(scope, pos, &name)),
-                Binding::FrozenCallback => Kind::v_Frozen,
-            };
-            return Some(rv_CaptureUse { p_name: name, p_write: write, p_kind: kind });
+            let kind = syntax::rv_capture_kind(*binding, owned, || self.move_callback(scope, pos, &name));
+            return Some(syntax::rv_CaptureUse { p_name: name, p_write: write, p_kind: kind });
         };
         let result = syntax::rv_closure_captures(
             closure_style(mode), scope.action, scope.callback_refs, next,
@@ -249,16 +257,16 @@ impl Parser {
                 }
             }
             match binding {
-                Binding::Callback { writable: true, .. } if action => {
+                Binding::v_Callback(_, true) if action => {
                     captures.loan(&name, true, scope.reborrow(&name));
                     continue;
                 }
-                Binding::Immutable | Binding::Mutable | Binding::Lent { .. } if action => {
+                Binding::v_Immutable | Binding::v_Mutable | Binding::v_Lent(_) if action => {
                     let prefix = if write { "&mut " } else { "&" };
                     captures.loan(&name, write, format!("{prefix}{}", scope.place(&name)));
                     continue;
                 }
-                Binding::Callback { writable: false, .. }
+                Binding::v_Callback(_, false)
                     if action || matches!(mode, ClosureMode::Borrowed { .. }) =>
                 {
                     if self.move_callback(scope, pos, &name) {
@@ -267,7 +275,7 @@ impl Parser {
                     }
                     if !scope.callback_refs { self.shared_callbacks.insert(name.clone()); }
                 }
-                Binding::Callback { .. } | Binding::FrozenCallback => {
+                Binding::v_Callback(..) | Binding::v_FrozenCallback => {
                     return Err(format!("stored function cannot capture borrowed callback {name}"));
                 }
                 _ => {}
@@ -396,7 +404,7 @@ impl Parser {
     pub(super) fn stored_argument(&self, scope: &Scope) -> bool {
         let Some(name) = self.words.as_slice().first() else { return false };
         let binding = scope.bindings.get(name);
-        let local = matches!(binding, Some(Binding::Immutable | Binding::Mutable | Binding::Lent { .. }));
+        let local = matches!(binding, Some(Binding::v_Immutable | Binding::v_Mutable | Binding::v_Lent(_)));
         let target = format!("rv_{name}");
         let declared = self.declarations.is_function(&target);
         let factory = binding.is_some() || name == "option_unwrap_or"
@@ -454,6 +462,21 @@ impl Captures {
 pub(super) type Uses = std::rc::Rc<std::cell::RefCell<BTreeMap<String, (usize, bool)>>>;
 
 impl Scope {
+    #[cfg(rv_scanner)]
+    pub(super) fn begin_capture(&mut self, mode: ClosureMode, writable: bool) -> Uses {
+        let uses = Uses::default();
+        self.uses = Some(uses.clone());
+        let action = matches!(mode, ClosureMode::Action { .. });
+        self.action |= action;
+        if action || !writable {
+            for binding in self.bindings.values_mut() {
+                *binding = syntax::rv_capture_binding(*binding, action, writable);
+            }
+        }
+        uses
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn begin_capture(&mut self, mode: ClosureMode, writable: bool) -> Uses {
         let uses = Uses::default();
         self.uses = Some(uses.clone());
@@ -461,16 +484,16 @@ impl Scope {
             self.action = true;
             for binding in self.bindings.values_mut() {
                 *binding = match *binding {
-                    Binding::Mutable => Binding::Lent { writable: true },
-                    Binding::Immutable => Binding::Lent { writable: false },
+                    Binding::v_Mutable => Binding::v_Lent(true),
+                    Binding::v_Immutable => Binding::v_Lent(false),
                     other => other,
                 };
             }
         } else if !writable {
             for binding in self.bindings.values_mut() {
                 *binding = match *binding {
-                    Binding::Mutable | Binding::Lent { .. } => Binding::Immutable,
-                    Binding::Callback { writable: true, .. } => Binding::FrozenCallback,
+                    Binding::v_Mutable | Binding::v_Lent(_) => Binding::v_Immutable,
+                    Binding::v_Callback(_, true) => Binding::v_FrozenCallback,
                     other => other,
                 };
             }
@@ -498,7 +521,7 @@ impl Scope {
     }
 
     pub(super) fn place_with_capacity(&self, name: &str, extra: usize) -> String {
-        let lent = self.action && matches!(self.bindings.get(name), Some(Binding::Lent { .. }));
+        let lent = self.action && matches!(self.bindings.get(name), Some(Binding::v_Lent(_)));
         let mut value = String::with_capacity(name.len() + extra + if lent { 5 } else { 2 });
         value.push_str(if lent { "(*p_" } else { "p_" });
         value.push_str(name);
@@ -576,7 +599,7 @@ impl Parser {
             return self.closure(scope, ClosureMode::Action { arity });
         }
         let reborrow = matches!(self.words.as_slice().first().and_then(|name| scope.bindings.get(name)),
-            Some(Binding::Callback { writable: true, .. }));
+            Some(Binding::v_Callback(_, true)));
         if stored { return self.expression(scope, 0); }
         let callback = self.callback_argument(scope, arity, true, true, true)?;
         if reborrow { return Ok(callback); }

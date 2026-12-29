@@ -1,0 +1,74 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_scope_bindings() -> result<unit> {
+    trials(|n| {
+        let ro = ScopeBinding::Immutable;
+        let rw = ScopeBinding::Mutable;
+        let list_slot = ScopeBinding::LocalList(n);
+        let serial = ScopeBinding::Callback(n,true);
+        let shared = ScopeBinding::Callback(n,false);
+        let frozen = ScopeBinding::FrozenCallback;
+        let read = ScopeBinding::Lent(false);
+        let write = ScopeBinding::Lent(true);
+        let slots = [ro,rw,list_slot,read,write,serial,shared,frozen];
+        let local = CallableSource::Local;
+        let sources = [local,local,CallableSource::LocalList,local,local,CallableSource::Writable,
+                       CallableSource::Callback,CallableSource::Frozen];
+        let borrowed = [read,write,list_slot,read,write,serial,shared,frozen];
+        let immutable = [ro,ro,list_slot,ro,ro,frozen,shared,frozen];
+        test.expect(callable_source(none())==CallableSource::Named,"declared name");
+        let name = "name"+int_text(n);
+        let unknown = || name;
+        match assignment_access(false,none(),unknown) {
+            PlaceAccess::Missing(message) { test.equal(message,name); }
+            _ { return err("unresolved name"); }
+        }
+        match assignment_access(true,some(rw),unknown) {
+            PlaceAccess::Constant {}
+            _ { return err("constant precedence"); }
+        }
+        for i in 0..list_len(slots) {
+            let slot = slots[i];
+            test.expect(callable_source(some(slot))==sources[i],"call source");
+            test.expect(capture_binding(slot,true,true)==borrowed[i],"action loan");
+            test.expect(capture_binding(slot,false,false)==immutable[i],"frozen capture");
+            test.expect(capture_binding(slot,false,true)==slot,"writable capture");
+            let access = match assignment_access(false,some(slot),unknown) {
+                PlaceAccess::Writable { true }
+                PlaceAccess::ReadOnly { false }
+                _ { return err("bound name"); }
+            };
+            test.equal(access,i==1 || i==2 || i==4);
+            for owned in [true,false] {
+                for allow in [true,false] {
+                    let tag = match capture_kind(slot,owned,|| allow) {
+                        CaptureKind::Local(lent) { if lent { 2 } else { 1 } }
+                        CaptureKind::List { 3 }
+                        CaptureKind::Writable { 4 }
+                        CaptureKind::Callback(transfer) { if transfer { 5 } else { 6 } }
+                        CaptureKind::Frozen { 7 }
+                    };
+                    let expected = [1,1,3,2,2,4,if allow && !owned { 5 } else { 6 },7];
+                    test.equal(tag,expected[i]);
+                }
+            }
+        }
+        let words = ["{","invoke","(",name,")","}"];
+        for a in [true,false] {
+            for b in [true,false] {
+                for c in [true,false] {
+                    for d in [true,false] {
+                        test.equal(move_callback(words,0,3,name,a,b,c,d),!(a || b || c || d));
+                    }
+                    for style in [ClosureStyle::Action,ClosureStyle::Borrowed,ClosureStyle::Job,ClosureStyle::Stored] {
+                        let own = style==ClosureStyle::Stored || style==ClosureStyle::Job;
+                        test.equal(capture_policy(style,a,b,c),(style==ClosureStyle::Borrowed && (a || b),own,c && own));
+                    }
+                }
+            }
+        }
+        test.expect(!move_callback(["{",name,name,"}"],0,1,name,false,false,false,false),"later use");
+        ok(())
+    })
+}

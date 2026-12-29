@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The unshared list records the last whole-list use. A lent local
+// retains its owner's permission. A callback carries its input count.
+copy enum ScopeBinding {
+    Immutable, Mutable, LocalList(int), Lent(bool), Callback(int,bool), FrozenCallback
+}
+
+// A closure refines the outer slot without altering the enclosing scope.
+// Actions borrow storage. A read-only body freezes mutable parameters.
+fn capture_binding(ScopeBinding slot, bool action, bool writable) -> ScopeBinding {
+    if action {
+        match slot {
+            ScopeBinding::Mutable { return ScopeBinding::Lent(true); }
+            ScopeBinding::Immutable { return ScopeBinding::Lent(false); }
+            _ {}
+        }
+    } else if !writable {
+        match slot {
+            ScopeBinding::Mutable | ScopeBinding::Lent(_) { return ScopeBinding::Immutable; }
+            ScopeBinding::Callback(_,stateful) {
+                if stateful { return ScopeBinding::FrozenCallback; }
+            }
+            _ {}
+        }
+    }
+    slot
+}
+
+// A local list shadows any declared factory with the same name.
+fn callable_source(option<ScopeBinding> slot) -> CallableSource {
+    let some(value) = slot else { return CallableSource::Named; };
+    match value {
+        ScopeBinding::Mutable | ScopeBinding::Immutable | ScopeBinding::Lent(_) { CallableSource::Local }
+        ScopeBinding::LocalList(_) { CallableSource::LocalList }
+        ScopeBinding::Callback(_,stateful) {
+            if stateful { CallableSource::Writable } else { CallableSource::Callback }
+        }
+        ScopeBinding::FrozenCallback { CallableSource::Frozen }
+    }
+}
+
+// A constant or length parameter takes precedence. Only produce a
+// spelling suggestion for a missing local.
+fn assignment_access(bool constant, option<ScopeBinding> slot, fn() -> text missing) -> PlaceAccess {
+    if constant { return PlaceAccess::Constant; }
+    let some(value) = slot else { return PlaceAccess::Missing(missing()); };
+    match value {
+        ScopeBinding::Mutable | ScopeBinding::LocalList(_) { PlaceAccess::Writable }
+        ScopeBinding::Lent(writable) { if writable { PlaceAccess::Writable } else { PlaceAccess::ReadOnly } }
+        _ { PlaceAccess::ReadOnly }
+    }
+}
+
+// A borrowed callback can capture implicitly in a synchronous body.
+// Only an escaping owned closure constrains the captured types to Send.
+fn capture_policy(ClosureStyle style, bool writable, bool synchronous, bool escaping) -> (bool,bool,bool) {
+    let implicit = style==ClosureStyle::Borrowed && (writable || synchronous);
+    let owned = style==ClosureStyle::Stored || style==ClosureStyle::Job;
+    (implicit,owned,escaping && owned)
+}
+
+// Consult the transfer analysis only for an unowned, read-only callback.
+fn capture_kind(ScopeBinding slot, bool owned, fn() -> bool movable) -> CaptureKind {
+    match slot {
+        ScopeBinding::Immutable | ScopeBinding::Mutable { CaptureKind::Local(false) }
+        ScopeBinding::Lent(_) { CaptureKind::Local(true) }
+        ScopeBinding::LocalList(_) { CaptureKind::List }
+        ScopeBinding::Callback(_,stateful) {
+            if stateful { return CaptureKind::Writable; }
+            CaptureKind::Callback(!owned && movable())
+        }
+        ScopeBinding::FrozenCallback { CaptureKind::Frozen }
+    }
+}
+
+// Captures and loop bodies may run repeatedly. Only scan the remaining
+// tokens for a first-level asynchronous use of an owned parameter.
+fn move_callback(list<text> tokens, int body, int at, text name, bool shared,
+                 bool synchronous, bool nested, bool repeated) -> bool {
+    !shared && !synchronous && !nested && !repeated && callback_once(tokens,body,at,name)
+}

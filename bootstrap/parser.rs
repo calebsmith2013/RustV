@@ -144,16 +144,20 @@ pub(super) fn operator_level(op: super::ir::Op) -> u8 {
 #[path = "operations.rs"]
 mod operations;
 
+#[cfg(rv_scanner)]
+pub(super) use syntax::rv_ScopeBinding as Binding;
+
+// Seed counterpart of compiler/scope_bindings.rv.
+#[cfg(not(rv_scanner))]
+#[allow(non_camel_case_types)]
 #[derive(Clone, Copy)]
 pub(super) enum Binding {
-    Immutable,
-    Mutable,
-    // An unshared list. Only the last whole-list use needs a wrapper.
-    LocalList { finish: usize },
-    // A local borrowed by an enclosing mutable callback.
-    Lent { writable: bool },
-    Callback { arity: usize, writable: bool },
-    FrozenCallback,
+    v_Immutable,
+    v_Mutable,
+    v_LocalList(u64),
+    v_Lent(bool),
+    v_Callback(u64, bool),
+    v_FrozenCallback,
 }
 
 enum ArgumentContext<'a> {
@@ -322,7 +326,7 @@ impl Scope {
     }
 
     fn local_list(&self, name: &str) -> bool {
-        matches!(self.bindings.get(name), Some(Binding::LocalList { .. }))
+        matches!(self.bindings.get(name), Some(Binding::v_LocalList(_)))
     }
 
     #[cfg(not(rv_scanner))]
@@ -2070,14 +2074,14 @@ impl Parser {
         let name = self.name()?;
         let binding = scope.bindings.get(&name);
         let parameter = match binding {
-            Some(Binding::Callback { arity, writable }) => {
+            Some(Binding::v_Callback(arity, writable)) => {
                 scope.record(&name, pos);
-                Some((*arity as u64, *writable))
+                Some((*arity, *writable))
             }
             _ => None,
         };
         if let Some((code, share)) = syntax::rv_callback_binding(
-            name.clone(), matches!(binding, Some(Binding::FrozenCallback)), parameter,
+            name.clone(), matches!(binding, Some(Binding::v_FrozenCallback)), parameter,
             arity as u64, writable, self.synchronous, forward, scope.action, scope.callback_refs,
             || self.move_callback(scope, pos, &name),
         )? {
@@ -2110,15 +2114,15 @@ impl Parser {
         if !self.at("|") && !self.at("||") {
             let pos = self.words.pos;
             let name = self.name()?;
-            if matches!(scope.bindings.get(&name), Some(Binding::FrozenCallback)) {
+            if matches!(scope.bindings.get(&name), Some(Binding::v_FrozenCallback)) {
                 return Err(format!("cannot use mutable callback {name} inside a read-only callback"));
             }
-            if let Some(Binding::Callback { arity: count, writable: stateful }) = scope.bindings.get(&name) {
+            if let Some(Binding::v_Callback(count, stateful)) = scope.bindings.get(&name) {
                 scope.record(&name, pos);
-                if *count != arity {
+                if *count != arity as u64 {
                     return Err(format!(
                         "callback {name} expects {} but this operation supplies {arity}",
-                        super::declarations::arguments(*count)
+                        super::declarations::arguments(*count as usize)
                     ));
                 }
                 if self.synchronous && forward && (!*stateful || writable) {
@@ -2445,7 +2449,7 @@ impl Parser {
         self.words.pos = end as usize;
         self.declarations.typing.graph.remember(call.result.token, self.words.pos, call.result.ty);
         let callback = target.strip_prefix("p_").and_then(|name| match scope.bindings.get(name) {
-            Some(Binding::Callback { arity, .. }) => Some(*arity as u64),
+            Some(Binding::v_Callback(arity, _)) => Some(*arity),
             _ => None,
         });
         syntax::rv_runtime_count(family, args.len() as u64, lantern, callback, || target.to_owned())?;
@@ -2469,18 +2473,12 @@ impl Parser {
 
     #[cfg(rv_scanner)]
     fn place_path(&mut self, scope: &Scope, assignment: bool) -> Result<Place> {
-        use syntax::rv_PlaceAccess::*;
         let tokens = syntax::shared_tokens(self.words.all.clone());
         let (next, local) = syntax::rv_place_head(tokens.clone(), self.words.pos as u64, |name| {
-            if self.declarations.constants.contains_key(&name) || self.declarations.lengths.contains(&name) {
-                return v_Constant;
-            }
-            match scope.bindings.get(&name) {
-                None => v_Missing(super::spelling::unknown("local", &name, scope.bindings.keys().map(String::as_str))),
-                Some(Binding::Immutable | Binding::Lent { writable: false } |
-                    Binding::Callback { .. } | Binding::FrozenCallback) => v_ReadOnly,
-                Some(Binding::Mutable | Binding::LocalList { .. } | Binding::Lent { writable: true }) => v_Writable,
-            }
+            let constant = self.declarations.constants.contains_key(&name) || self.declarations.lengths.contains(&name);
+            syntax::rv_assignment_access(constant, scope.bindings.get(&name).copied(), || {
+                super::spelling::unknown("local", &name, scope.bindings.keys().map(String::as_str))
+            })
         }).map_err(|(pos, error)| { self.words.pos = pos as usize; error })?;
         let mut ty = scope.bindings.ty(&local).copied().unwrap_or_default();
         scope.access(&local, next as usize - 1, true);
@@ -2510,10 +2508,10 @@ impl Parser {
         }
         match scope.bindings.get(&local) {
             None => return Err(super::spelling::unknown("local", &local, scope.bindings.keys().map(String::as_str))),
-            Some(Binding::Immutable | Binding::Lent { writable: false } | Binding::Callback { .. } | Binding::FrozenCallback) => {
+            Some(Binding::v_Immutable | Binding::v_Lent(false) | Binding::v_Callback(..) | Binding::v_FrozenCallback) => {
                 return Err(format!("cannot modify immutable binding {local}"))
             }
-            Some(Binding::Mutable | Binding::LocalList { .. } | Binding::Lent { writable: true }) => {}
+            Some(Binding::v_Mutable | Binding::v_LocalList(_) | Binding::v_Lent(true)) => {}
         }
         let mut ty = scope.bindings.ty(&local).copied().unwrap_or_default();
         scope.access(&local, self.words.pos - 1, true);
@@ -3000,12 +2998,12 @@ impl Parser {
 
     #[cfg(not(rv_scanner))]
     fn named_call(&mut self, token: String, scope: &Scope, loop_source: Option<&mut bool>) -> Result<String> {
-        if matches!(scope.bindings.get(&token), Some(Binding::FrozenCallback)) {
+        if matches!(scope.bindings.get(&token), Some(Binding::v_FrozenCallback)) {
             return Err(format!("cannot use mutable callback {token} inside a read-only callback"));
         }
-        if self.at("(") && matches!(scope.bindings.get(&token), Some(Binding::Callback { .. })) {
+        if self.at("(") && matches!(scope.bindings.get(&token), Some(Binding::v_Callback(..))) {
             scope.record(&token, self.words.pos - 1);
-            if !self.synchronous && matches!(scope.bindings.get(&token), Some(Binding::Callback { writable: true, .. })) {
+            if !self.synchronous && matches!(scope.bindings.get(&token), Some(Binding::v_Callback(_, true))) {
                 let args = self.call_arguments(&format!("p_{token}"), scope, self.words.pos - 1, &[])?;
                 return Ok(format!("p_{token}.rv_invoke({}).await", tuple_code(args.values)));
             }
@@ -3330,7 +3328,7 @@ impl Parser {
         let local = scope.bindings.lookup(token);
         let binding = local.and_then(|entry| entry.binding);
         let start = self.words.pos - 1;
-        let callback = matches!(binding, Some(Binding::Callback { .. } | Binding::FrozenCallback));
+        let callback = matches!(binding, Some(Binding::v_Callback(..) | Binding::v_FrozenCallback));
         let action = syntax::name_action(self.words.all.clone(), start, binding.is_some(), callback, |query| {
             match query {
                 Query::v_Receiver => scope.receivers.contains_key("Self"),
@@ -3375,7 +3373,7 @@ impl Parser {
                     p_limit: scope.return_end as u64,
                     p_transfer: scope.transfer.map(|pos| pos as u64),
                     p_finish: match binding {
-                        Some(Binding::LocalList { finish }) => Some(finish as u64),
+                        Some(Binding::v_LocalList(finish)) => Some(finish),
                         _ => None,
                     },
                     p_scalar: self.declarations.typing.graph.is_copy_scalar(ty),
@@ -3923,7 +3921,7 @@ impl Parser {
                     && self.standard.contains(self.aliases.get(&name).map_or(name.as_str(), String::as_str)),
                 |name| scope.bindings.contains_key(&name),
                 |name| scope.bindings.lookup(&name).and_then(|local| {
-                    matches!(local.binding, Some(Binding::Immutable | Binding::Mutable))
+                    matches!(local.binding, Some(Binding::v_Immutable | Binding::v_Mutable))
                         .then_some(local.declared as u64)
                 }),
             );
@@ -3945,7 +3943,7 @@ impl Parser {
                 scope.transfer = syntax::final_match(self.words.all.clone(), start).filter(|&pos| {
                     scope.bindings.lookup(&self.words.all[pos]).is_some_and(|local| {
                         local.declared >= scope.return_block
-                            && matches!(local.binding, Some(Binding::Immutable | Binding::Mutable))
+                            && matches!(local.binding, Some(Binding::v_Immutable | Binding::v_Mutable))
                     })
                 });
             }
@@ -4110,8 +4108,8 @@ impl Parser {
             |pos| {
                 let slot = scope.bindings.lookup(&words[pos as usize])?;
                 let writable = match slot.binding {
-                    Some(Binding::Mutable) => true,
-                    Some(Binding::Immutable) => false,
+                    Some(Binding::v_Mutable) => true,
+                    Some(Binding::v_Immutable) => false,
                     _ => return None,
                 };
                 Some((writable, slot.ty.unwrap_or(0)))
@@ -4142,8 +4140,8 @@ impl Parser {
         }
         let Some(to) = scope.bindings.lookup(dst) else { return false };
         let Some(from) = scope.bindings.lookup(src) else { return false };
-        if !matches!(to.binding, Some(Binding::Mutable))
-            || !matches!(from.binding, Some(Binding::Mutable | Binding::Immutable)) {
+        if !matches!(to.binding, Some(Binding::v_Mutable))
+            || !matches!(from.binding, Some(Binding::v_Mutable | Binding::v_Immutable)) {
             return false;
         }
         let first = self.words.pos;
@@ -4165,7 +4163,7 @@ impl Parser {
     fn local_binding(&mut self, scope: &mut Scope, code: &mut String, local: String, writable: bool) -> Result<()> {
         use syntax::rv_BindingStep::*;
         let token = self.words.pos - 1;
-        let mut binding = if writable { Binding::Mutable } else { Binding::Immutable };
+        let mut binding = if writable { Binding::v_Mutable } else { Binding::v_Immutable };
         let words = syntax::shared_tokens(self.words.all.clone());
         let output = syntax::rv_local_binding(words, self.words.pos as u64, local.clone(), writable, |step, at| {
             self.words.pos = at as usize;
@@ -4211,7 +4209,7 @@ impl Parser {
 
     #[cfg(not(rv_scanner))]
     fn local_binding(&mut self, scope: &mut Scope, code: &mut String, local: String, writable: bool) -> Result<()> {
-        let mut binding = if writable { Binding::Mutable } else { Binding::Immutable };
+        let mut binding = if writable { Binding::v_Mutable } else { Binding::v_Immutable };
         let token = self.words.pos - 1;
         let mut expected = 0;
         let annotation = if self.at(":") {
@@ -4485,7 +4483,7 @@ impl Parser {
         } else {
             format!("impl {callable}{suffix}({}) -> {output}", params.join(","))
         };
-        Ok((ty, Binding::Callback { arity, writable }))
+        Ok((ty, Binding::v_Callback(arity as u64, writable)))
     }
 
     #[cfg(rv_scanner)]
@@ -4495,7 +4493,7 @@ impl Parser {
         if self.at("=") {
             self.discard()?;
             let value = syntax::rv_parameter_default(
-                param.clone(), values.exported, matches!(binding, Binding::Callback { .. }),
+                param.clone(), values.exported, matches!(binding, Binding::v_Callback(..)),
                 self.at(")") || self.at(","), || {
                     let start = self.words.pos;
                     let value = self.expression(&values.scope, 0)?;
@@ -4508,7 +4506,7 @@ impl Parser {
             values.defaults.push((values.params.len(), value));
         }
         let duplicate = values.scope.bindings.define(param.clone(), binding, expected).is_some();
-        let writable = matches!(binding, Binding::Mutable | Binding::Callback { writable: true, .. });
+        let writable = matches!(binding, Binding::v_Mutable | Binding::v_Callback(_, true));
         let receiver = self.declarations.methods.enabled().then(|| syntax::rv_receiver_name(ty.clone()));
         let output = syntax::rv_parameter_output(param, ty, writable, values.exported, duplicate)?;
         if let Some(external) = output.p_external {
@@ -4531,7 +4529,7 @@ impl Parser {
             if values.exported {
                 return Err("exported native functions cannot have parameter defaults".into());
             }
-            if matches!(binding, Binding::Callback { .. }) {
+            if matches!(binding, Binding::v_Callback(..)) {
                 return Err("callback parameters cannot have default values".into());
             }
             if self.at(")") || self.at(",") {
@@ -4552,7 +4550,7 @@ impl Parser {
         if values.exported {
             values.external.push((format!("p_{param}"), ty.clone()));
         }
-        let prefix = if matches!(binding, Binding::Mutable | Binding::Callback { writable: true, .. }) { "mut " } else { "" };
+        let prefix = if matches!(binding, Binding::v_Mutable | Binding::v_Callback(_, true)) { "mut " } else { "" };
         if self.declarations.methods.enabled() {
             values.scope.receivers.insert(param.clone(), super::methods::receiver_name(&ty).to_owned());
         }
@@ -4573,9 +4571,9 @@ impl Parser {
                 }
                 self.callback_type(writable)?
             } else if writable {
-                (self.ty()?, Binding::Mutable)
+                (self.ty()?, Binding::v_Mutable)
             } else {
-                (self.ty()?, Binding::Immutable)
+                (self.ty()?, Binding::v_Immutable)
             };
             let param = self.name()?;
             self.parameter(values, param, ty, binding)?;
@@ -4641,11 +4639,11 @@ impl Parser {
         for param in params {
             self.parameter_references(param.p_next as usize)?;
             let binding = if param.p_callback {
-                Binding::Callback { arity: param.p_arity as usize, writable: param.p_writable }
+                Binding::v_Callback(param.p_arity, param.p_writable)
             } else if param.p_writable {
-                Binding::Mutable
+                Binding::v_Mutable
             } else {
-                Binding::Immutable
+                Binding::v_Immutable
             };
             self.parameter(values, param.p_name, param.p_code, binding)?;
             if cache && values.defaults.is_empty() {
@@ -4917,7 +4915,7 @@ impl Parser {
             if self.take()? != "self" {
                 return Err("a method needs self as its first parameter".into());
             }
-            let binding = if writable { Binding::Mutable } else { Binding::Immutable };
+            let binding = if writable { Binding::v_Mutable } else { Binding::v_Immutable };
             values.scope.bindings.define("self".into(), binding, values.interface.receiver);
             values.scope.receivers.insert("self".into(), owner.into());
             prefix.push_str(if writable { "let mut p_self = self;\n" } else { "let p_self = self;\n" });
@@ -4968,9 +4966,9 @@ impl Parser {
             let local = super::modules::display(name);
             let short = local.rsplit('.').next().unwrap();
             let args = names.iter().map(|name| {
-                if let Some(Binding::Callback { writable: true, arity }) = scope.bindings.get(name) {
+                if let Some(Binding::v_Callback(arity, true)) = scope.bindings.get(name) {
                     if !self.synchronous {
-                        return function_values::native_callback(name, *arity);
+                        return function_values::native_callback(name, *arity as usize);
                     }
                 }
                 format!("p_{name}")
