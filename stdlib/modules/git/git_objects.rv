@@ -186,7 +186,9 @@ impl Repository {
                 Read::v_Missing => return Read::v_Missing,
                 Read::v_Retry => return Read::v_Retry,
             };
-        rustv::rv__revision_root(revision, commit,
+        let literal = name == revision;
+        rustv::rv__revision_root(revision, commit, literal,
+            |raw| Oid::from_bytes(&raw).is_ok_and(|id| odb.read_header(id).is_err_and(|e| e.missing())),
             |key| self.file_reference(odb, key.clone()).map(|found| found.map(|(_, tip)| tip.p_id))
                 .or_else(|_| self.reference_id(key)),
             |dir, low, high| odb.abbreviation(dir, low, high),

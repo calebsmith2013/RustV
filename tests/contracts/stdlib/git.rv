@@ -2809,24 +2809,24 @@ fn test_git_revision_parents() -> result<unit> {
             some(_RevisionValue(1,id,b"previous"))
         };
         let mut visited = list<bytes>();
-        let root = _revision_root(name+"^2~",false,lookup,short,peel,|id| {
+        let root = _revision_root(name+"^2~",false,true,|id| false,lookup,short,peel,|id| {
             push(visited,id);
             if id==b"tip" { return some([b"first",b"other"]); }
             some([b"base"])
         });
         test.equal(root,_RevisionRead::Found(_RevisionValue(1,b"base",b"previous")));
         test.equal(visited,[b"tip",b"other"]);
-        test.equal(_revision_root(name+"^{tag}",false,lookup,short,peel,|id| none()),_RevisionRead::Found(_RevisionValue(1,b"tip",b"today")));
-        test.equal(_revision_root(name+"^{tag}^1",true,lookup,short,peel,|id| some([b"base"])),
+        test.equal(_revision_root(name+"^{tag}",false,true,|id| false,lookup,short,peel,|id| none()),_RevisionRead::Found(_RevisionValue(1,b"tip",b"today")));
+        test.equal(_revision_root(name+"^{tag}^1",true,true,|id| false,lookup,short,peel,|id| some([b"base"])),
             _RevisionRead::Found(_RevisionValue(1,b"base",b"previous")));
-        test.equal(_revision_root(name+"^{tag}",false,|key| ok(some(b"tip")),short,peel,|id| none()),
+        test.equal(_revision_root(name+"^{tag}",false,true,|id| false,|key| ok(some(b"tip")),short,peel,|id| none()),
             _RevisionRead::Missing);
-        test.equal(_revision_root(name+"^0",true,lookup,short,peel,|id| none()),_RevisionRead::Found(_RevisionValue(1,b"tip",b"today")));
-        test.equal(_revision_root(name+"^{tree}",true,lookup,short,peel,|id| none()),_RevisionRead::Missing);
+        test.equal(_revision_root(name+"^0",true,true,|id| false,lookup,short,peel,|id| none()),_RevisionRead::Found(_RevisionValue(1,b"tip",b"today")));
+        test.equal(_revision_root(name+"^{tree}",true,true,|id| false,lookup,short,peel,|id| none()),_RevisionRead::Missing);
         for invalid in ["HEAD^","HEAD~2","HEAD^2"] {
-            test.equal(_revision_root(invalid,false,lookup,short,peel,|id| some([])),_RevisionRead::Missing);
+            test.equal(_revision_root(invalid,false,true,|id| false,lookup,short,peel,|id| some([])),_RevisionRead::Missing);
         }
-        test.equal(_revision_root(name+"^",false,lookup,short,peel,|id| some([b"tag"])),_RevisionRead::Retry);
+        test.equal(_revision_root(name+"^",false,true,|id| false,lookup,short,peel,|id| some([b"tag"])),_RevisionRead::Retry);
         ok(())
     })
 }
@@ -3067,7 +3067,7 @@ fn test_git_abbreviation_ranges() -> result<unit> {
             if key=="refs/heads/"+prefix { return ok(some(high)); }
             ok(none())
         },abbreviated),_RevisionRead::Found(high));
-        test.equal(_revision_root(prefix+"^0",false,|key| ok(none()),abbreviated,
+        test.equal(_revision_root(prefix+"^0",false,true,|id| false,|key| ok(none()),abbreviated,
             |id| some(_RevisionValue(1,id,id)),|id| none()),_RevisionRead::Found(_RevisionValue(1,low,low)));
         let names = ["temporary",text.repeat("z",38),text.repeat("0",38),encoding.hex(low)[2..]];
         let mut i = 0;
@@ -4867,7 +4867,7 @@ fn test_git_long_parent_steps() -> result<unit> {
         test.equal(merge.parents,[(65536,1),(1,4097)]);
         let cycle = [b"a",b"b",b"c"];
         let mut visits = 0;
-        let picked = _revision_root(spec,true,|key| ok(some(b"start")),
+        let picked = _revision_root(spec,true,true,|id| false,|key| ok(some(b"start")),
             |dir,low,high| _RevisionRead::Retry,|id| some(_RevisionValue(1,id,b"root")),|id| {
                 visits+=1;
                 if visits>32 { return none(); }
@@ -4878,7 +4878,7 @@ fn test_git_long_parent_steps() -> result<unit> {
             });
         test.equal(picked,_RevisionRead::Found(_RevisionValue(1,cycle[hops%3],b"root")));
         test.expect(visits<=32,"bounded cyclic walk");
-        let missing = _revision_root("HEAD~2147483647",false,|key| ok(some(b"x")),
+        let missing = _revision_root("HEAD~2147483647",false,true,|id| false,|key| ok(some(b"x")),
             |dir,low,high| _RevisionRead::Retry,|id| some(_RevisionValue(1,id,b"root")),|id| none());
         test.equal(missing,_RevisionRead::Retry);
         ok(())
@@ -5402,19 +5402,19 @@ fn test_git_revision_kinds() -> result<unit> {
         let short = |a,b,c| _RevisionRead::Retry;
         let parents = |id| some([b"tip"]);
         for name in ["rev","rev^{}","rev^{tag}","rev^{blob}","rev^{tag}^{}^{blob}^{blob}"] {
-            test.equal(_revision_root(name,false,lookup,short,|id| some(blob),parents),_RevisionRead::Found(blob));
-            test.equal(_revision_root(name,true,lookup,short,|id| some(blob),parents),_RevisionRead::Missing);
+            test.equal(_revision_root(name,false,true,|id| false,lookup,short,|id| some(blob),parents),_RevisionRead::Found(blob));
+            test.equal(_revision_root(name,true,true,|id| false,lookup,short,|id| some(blob),parents),_RevisionRead::Missing);
         }
         for name in ["rev^0","rev~1","rev^{tree}","rev^{commit}"] {
-            test.equal(_revision_root(name,false,lookup,short,|id| some(blob),parents),_RevisionRead::Missing);
+            test.equal(_revision_root(name,false,true,|id| false,lookup,short,|id| some(blob),parents),_RevisionRead::Missing);
         }
-        test.equal(_revision_root("rev^{blob}",false,lookup,short,|id| some(tree),parents),_RevisionRead::Missing);
-        test.equal(_revision_root("rev^{blob}",false,lookup,short,|id| some(commit),parents),_RevisionRead::Missing);
+        test.equal(_revision_root("rev^{blob}",false,true,|id| false,lookup,short,|id| some(tree),parents),_RevisionRead::Missing);
+        test.equal(_revision_root("rev^{blob}",false,true,|id| false,lookup,short,|id| some(commit),parents),_RevisionRead::Missing);
         for name in ["rev^{tree}","rev~^{tree}","rev^{commit}^{tree}","rev^{tree}^{}"] {
-            test.equal(_revision_root(name,false,lookup,short,|id| some(commit),parents),_RevisionRead::Found(tree));
+            test.equal(_revision_root(name,false,true,|id| false,lookup,short,|id| some(commit),parents),_RevisionRead::Found(tree));
         }
-        test.equal(_revision_root("rev",false,lookup,short,|id| some(tree),parents),_RevisionRead::Found(tree));
-        test.equal(_revision_root("rev",true,lookup,short,|id| some(tree),parents),_RevisionRead::Missing);
+        test.equal(_revision_root("rev",false,true,|id| false,lookup,short,|id| some(tree),parents),_RevisionRead::Found(tree));
+        test.equal(_revision_root("rev",true,true,|id| false,lookup,short,|id| some(tree),parents),_RevisionRead::Missing);
         ok(())
     })
 }
@@ -6309,18 +6309,18 @@ fn test_git_revision_absence() -> result<unit> {
         test.equal(_revision_base("bad//branch",absent,short),_RevisionRead::Retry);
         test.equal(_revision_base("ref-gabc",absent,short),_RevisionRead::Retry);
         for spec in [name,name+"^2","refs/heads/"+name,name+"~99",name+"^{tree}"] {
-            let resolve = |base| _revision_root(base,false,absent,short,peel,empty);
+            let resolve = |base| _revision_root(base,false,true,|id| false,absent,short,peel,empty);
             test.equal(resolve(spec),_RevisionRead::Missing);
             test.equal(_revision_request(spec+":docs",false,resolve,find,peel,reject),none::<result<bytes>>());
         }
-        let parent = |base| _revision_root(base,false,refs,short,peel,empty);
+        let parent = |base| _revision_root(base,false,true,|id| false,refs,short,peel,empty);
         test.equal(parent("HEAD~3"),_RevisionRead::Missing);
         test.equal(_revision_request("HEAD^2",true,parent,find,peel,reject),none::<result<bytes>>());
-        test.equal(_revision_root(name,false,|key| err("access"),short,peel,empty),_RevisionRead::Retry);
-        test.equal(_revision_root("HEAD^",false,refs,short,peel,|id| none()),_RevisionRead::Retry);
-        test.equal(_revision_root(name,false,refs,short,|id| none(),empty),_RevisionRead::Retry);
-        test.equal(_revision_root("a..b",false,refs,short,peel,empty),_RevisionRead::Retry);
-        test.equal(_revision_root(name,false,refs,short,peel,empty),
+        test.equal(_revision_root(name,false,true,|id| false,|key| err("access"),short,peel,empty),_RevisionRead::Retry);
+        test.equal(_revision_root("HEAD^",false,true,|id| false,refs,short,peel,|id| none()),_RevisionRead::Retry);
+        test.equal(_revision_root(name,false,true,|id| false,refs,short,|id| none(),empty),_RevisionRead::Retry);
+        test.equal(_revision_root("a..b",false,true,|id| false,refs,short,peel,empty),_RevisionRead::Retry);
+        test.equal(_revision_root(name,false,true,|id| false,refs,short,peel,empty),
                    _RevisionRead::Found(_RevisionValue(1,b"tip",b"root")));
         ok(())
     })
@@ -6336,7 +6336,7 @@ fn test_git_revision_mismatches() -> result<unit> {
         let reject = || { test.expect(false,"retry after verified object kind"); none::<result<bytes>>() };
         for kind in [1,2,3] {
             let peel = |id| some(_RevisionValue(kind,id,b"root"));
-            let resolve = |base| _revision_root(base,false,lookup,no_short,peel,parents);
+            let resolve = |base| _revision_root(base,false,true,|id| false,lookup,no_short,peel,parents);
             for (suffix,allowed) in [("^{tag}",false),("^{commit}",kind==1),("^{tree}",kind!=3),
                                      ("^{blob}",kind==3),("^0",kind==1),("~0",kind==1)] {
                 let spec = name+suffix;
@@ -6351,7 +6351,7 @@ fn test_git_revision_mismatches() -> result<unit> {
                 }
             }
             let tags = |id| some(_RevisionValue(kind,b"peeled",b"root"));
-            let named = _revision_root(name+"^{tag}",false,lookup,no_short,tags,parents);
+            let named = _revision_root(name+"^{tag}",false,true,|id| false,lookup,no_short,tags,parents);
             test.equal(named,_RevisionRead::Found(_RevisionValue(kind,b"peeled",b"root")));
         }
         ok(())
@@ -6438,7 +6438,7 @@ fn test_git_abbreviation_absence() -> result<unit> {
         test.equal(missing(dir,low,high),_RevisionRead::Missing);
         test.equal(_revision_base(key,no_ref,missing),_RevisionRead::Missing);
         test.equal(_revision_base("tag-2-g"+key,no_ref,missing),_RevisionRead::Missing);
-        test.equal(_revision_root(key+"^",true,no_ref,missing,skip,|id| none()),_RevisionRead::Missing);
+        test.equal(_revision_root(key+"^",true,true,|id| false,no_ref,missing,skip,|id| none()),_RevisionRead::Missing);
         let partial = |d,a,b| _abbreviated_id(d,a,b,3,count,empty,|store,i,x,y| {
             if store==2 { return err("unreadable index"); }
             ok(none())
@@ -7036,6 +7036,43 @@ fn test_git_reflog_results() -> result<unit> {
         test.equal(follow(|key| err("incomplete configuration")),retry);
         test.equal(follow(|key| ok(some(b"FAIL"))),retry);
         test.equal(follow(|key| ok(some(hex"ff"))),retry);
+        ok(())
+    })
+}
+
+fn test_git_exact_names() -> result<unit> {
+    trials(|n| {
+        let name = if n%2==0 { text.repeat("Aa",20) } else { text.repeat("0b",20) };
+        let raw = _ref_oid(name)?;
+        let other = _RevisionValue(1,b"tip",b"root");
+        let direct = _RevisionValue(1,raw,b"exact");
+        let found = _RevisionRead::Found(other);
+        let no_short = |dir,low,high| _RevisionRead::Retry;
+        let lookup = |key| ok(if key=="refs/heads/"+name { some(b"tip") } else { none() });
+        let missing = |id| id==raw;
+        let parents = |id| some([b"tip"]);
+        let peel = |id| if id==b"tip" { some(other) } else { none() };
+        test.equal(_revision_named(name,lookup),ok(some(b"tip")));
+        test.equal(_revision_named(name,|key| err("read")),err("read"));
+        test.equal(_revision_root(name,false,true,missing,lookup,no_short,
+                                   |id| some(direct),parents),_RevisionRead::Found(direct));
+        test.equal(_revision_root(name+"^0",true,true,missing,lookup,no_short,peel,parents),found);
+        test.equal(_revision_root(name+"^{tag}",false,true,missing,lookup,no_short,peel,parents),
+                   _RevisionRead::Missing);
+        test.equal(_revision_root(name+"^{tag}",false,true,missing,
+            |key| ok(some(b"tag")),no_short,|id| if id==b"tag" { some(other) } else { none() },parents),found);
+        test.equal(_revision_root(name,false,false,missing,lookup,no_short,peel,parents),_RevisionRead::Missing);
+        test.equal(_revision_root("v-3-g"+name,false,true,missing,lookup,no_short,peel,parents),
+                   _RevisionRead::Missing);
+        test.equal(_revision_root(name,false,true,missing,|key| ok(none()),no_short,peel,parents),
+                   _RevisionRead::Missing);
+        test.equal(_revision_root(name,false,true,|id| false,lookup,no_short,peel,parents),_RevisionRead::Retry);
+        test.equal(_revision_root(name,false,true,missing,|key| err("failed"),no_short,peel,parents),
+                   _RevisionRead::Retry);
+        test.equal(_revision_root(name,false,true,missing,lookup,no_short,|id| none(),parents),
+                   _RevisionRead::Retry);
+        test.equal(_revision_root("v-3-g"+name,false,true,|id| true,
+                   |key| ok(some(b"broken")),no_short,peel,parents),_RevisionRead::Retry);
         ok(())
     })
 }

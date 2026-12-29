@@ -350,17 +350,23 @@ fn _described_id(text name) -> option<text> {
 // repository provider. Neither case can stand in for a selected object.
 eq enum _RevisionRead<T> { Found(T), Missing, Retry }
 
-// Exact IDs precede names. Look up a short name in Git's namespace
-// order. An inaccessible ref must never be silently shadowed by another.
+// Try each spelling in namespace order. Stop at the first inaccessible
+// reference because a later candidate could shadow it.
+fn _revision_named(text name, mut fn(text) -> result<option<bytes>> lookup) -> result<option<bytes>> {
+    for key in _revision_refs(name) {
+        if let some(id) = lookup(key)? { return ok(some(id)); }
+    }
+    ok(none())
+}
+
+// Exact IDs precede names. A short name precedes any abbreviation.
 fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
                   fn(text,bytes,bytes) -> _RevisionRead<bytes> abbreviated) -> _RevisionRead<bytes> {
     if utf8.byte_len(name)==40 {
         if let ok(id) = encoding.unhex(name) { return _RevisionRead::Found(id); }
     }
-    for key in _revision_refs(name) {
-        let ok(found) = lookup(key) else { return _RevisionRead::Retry; };
-        if let some(id) = found { return _RevisionRead::Found(id); }
-    }
+    let ok(named) = _revision_named(name,|key| lookup(key)) else { return _RevisionRead::Retry; };
+    if let some(id) = named { return _RevisionRead::Found(id); }
     let suffix = option_unwrap_or(_described_id(name),name);
     if utf8.byte_len(suffix)==40 {
         if let ok(id) = encoding.unhex(suffix) { return _RevisionRead::Found(id); }
@@ -377,19 +383,38 @@ fn _revision_base(text name, mut fn(text) -> result<option<bytes>> lookup,
 // The parent reader supplies shallow boundaries and grafts. Peel an
 // initial tag before selecting any parents. A stored parent must name
 // a commit directly, never a second implicit tag chain.
-fn _revision_root(text expression, bool require_commit, fn(text) -> result<option<bytes>> lookup,
+fn _revision_root(text expression, bool require_commit, bool literal, fn(bytes) -> bool absent,
+                  fn(text) -> result<option<bytes>> lookup,
                   fn(text,bytes,bytes) -> _RevisionRead<bytes> abbreviated,
                   fn(bytes) -> option<_RevisionValue> peel,
                   mut fn(bytes) -> option<list<bytes>> parents) -> _RevisionRead<_RevisionValue> {
     let some(plan) = _revision_plan(expression) else { return _RevisionRead::Retry; };
     if (plan.tree || plan.blob) && require_commit { return _RevisionRead::Missing; }
-    let origin = match _revision_base(plan.name,lookup,abbreviated) {
+    let mut origin = match _revision_base(plan.name,lookup,abbreviated) {
         _RevisionRead::Found(id) { id }
         _RevisionRead::Missing { return _RevisionRead::Missing; }
         _RevisionRead::Retry { return _RevisionRead::Retry; }
     };
-    let some(initial) = peel(origin) else { return _RevisionRead::Retry; };
-    let mut selected = initial;
+    let mut selected = if let some(initial) = peel(origin) { initial }
+    else {
+        // A full ID can also spell a reference. Only a complete miss
+        // permits that lookup. An unreadable object or dangling tag
+        // must not yield to a different object with the same spelling.
+        let exact = is_ok(_ref_oid(plan.name));
+        if !exact {
+            let some(suffix) = _described_id(plan.name) else { return _RevisionRead::Retry; };
+            let ok(raw) = _ref_oid(suffix) else { return _RevisionRead::Retry; };
+            if raw!=origin { return _RevisionRead::Retry; }
+        }
+        if !absent(origin) { return _RevisionRead::Retry; }
+        // Reflog targets and describe suffixes are already IDs.
+        if !literal || !exact { return _RevisionRead::Missing; }
+        let ok(named) = _revision_named(plan.name,lookup) else { return _RevisionRead::Retry; };
+        let some(target) = named else { return _RevisionRead::Missing; };
+        let some(object) = peel(target) else { return _RevisionRead::Retry; };
+        origin=target;
+        object
+    };
     // Only a tag changes the ID during a successful peel. Once we have
     // a verified terminal object, incompatible kind requests cannot
     // succeed through another reader. A failed peel still needs a retry.

@@ -965,6 +965,23 @@ def exercise(app, work):
         missing = "f" * width
         assert read(missing, "dir/é 7") == b"-"
         assert read("unused-42-g" + missing, "dir/é 7") == b"-"
+    # A 40-digit spelling selects a real object first. A verified miss
+    # can still be a branch. A describe suffix cannot select that branch.
+    missing = "e" * 40
+    git(objects, "update-ref", "refs/heads/" + seed, tip)
+    git(objects, "update-ref", "refs/heads/" + missing, tip)
+    try:
+        assert read(seed, "dir/é 7") == b"-"
+        assert read("refs/heads/" + seed, "dir/é 7") == b"=plain"
+        assert read(missing, "dir/é 7") == b"=plain"
+        assert read(missing + "^:dir", "é 7") == b"-"
+        assert read("unused-1-g" + missing, "dir/é 7") == b"-"
+        git(objects, "pack-refs", "--all")
+        assert read(missing + "^0:dir", "é 7") == b"=plain"
+        assert read(seed, "dir/é 7") == b"-"
+    finally:
+        for name in (seed, missing):
+            git(objects, "update-ref", "-d", "refs/heads/" + name)
     # Describe suffixes are a last resort. A branch matching the entire
     # label overrides the abbreviated ID, even after packing refs.
     git(objects, "tag", "base-point", seed)
