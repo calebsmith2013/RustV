@@ -2343,12 +2343,8 @@ mod scanner {
         rv_closure_signature(RvList::new(patterns), RvList::new(inputs), tupled)
     }
 
-    pub(super) fn reference_arguments(
-        count: usize, slots: &[super::signatures::CallbackSlot], synchronous: bool, stored: bool,
-    ) -> (Vec<String>, Vec<String>, Vec<String>) {
-        let slots = slots.iter().map(|s| (s.position as u64, s.arity as u64, s.writable)).collect();
-        let (params, args, inputs) = rv_reference_arguments(count as u64, RvList::new(slots), synchronous, stored);
-        (params.into_vec(), args.into_vec(), inputs.into_vec())
+    pub(super) fn reference_slots(slots: &[super::signatures::CallbackSlot]) -> RvList<(u64, u64, bool)> {
+        RvList::new(slots.iter().map(|s| (s.position as u64, s.arity as u64, s.writable)).collect())
     }
 
     pub(super) fn cleanup_code(

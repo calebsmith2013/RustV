@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A higher-order callback needs a wrapper only when every declared
+// callback slot fits. Let the normal arity diagnostic handle stale slots.
+fn direct_function(text target, int count, list<(int,int,bool)> slots, bool synchronous) -> text {
+    if list_len(slots)==0 { return target; }
+    for (position,_,_) in slots {
+        if position>=count { return target; }
+    }
+    let (params,args,_) = reference_arguments(count,slots,synchronous,false);
+    text_join(["|",text_join(params,","),"| ",target,"(",text_join(args,","),")"],"")
+}
+
+// A stored reference keeps its call site for error helpers. Canvas and
+// Input borrow the engine for one call, so synchronous signatures name
+// them explicitly to allow fresh lifetimes on each invocation.
+fn stored_function(text target, int count, list<(int,int,bool)> slots, bool synchronous,
+                   option<int> site, fn(int) -> text input) -> text {
+    let (params,args,types) = reference_arguments(count,slots,synchronous,true);
+    let arguments = text_join(args,",");
+    let call = match site {
+        some(index) { error_value(index,arguments,synchronous) }
+        none() { target+"("+arguments+")" }
+    };
+    if !synchronous { return closure_reference(call,params,types,false); }
+    let mut inputs = types;
+    for i in 0..count {
+        inputs[i]=match input(i) {
+            "engine.Canvas" { "rustv_modules::engine::Canvas" }
+            "engine.Input" { "rustv_modules::engine::Input" }
+            _ { "_" }
+        };
+    }
+    closure_reference(call,params,inputs,true)
+}

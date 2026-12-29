@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_function_references() -> result<unit> {
+    trials(|n| {
+        let target = "rv_f"+int_text(n)+"::<T>";
+        let arity = n%4;
+        let items = text_join([for i in 0..arity { "item"+int_text(i) }],",");
+        let types = text_join(["_";arity],",");
+        let tuple = "("+items+(if arity!=0 { "," } else { "" })+")";
+        let hints = "("+types+(if arity!=0 { "," } else { "" })+")";
+        let ty = "RvFunction<"+hints+",_>";
+        let owned = "std::sync::Arc<dyn Fn("+types+") -> _ + Send + Sync>";
+        let mutable = [(0,arity,true)];
+        let readonly = [(0,arity,false)];
+        let callback = "move |"+items+"| arg0("+items+")";
+        let adapter = "move |"+items+"| arg0.rv_call("+tuple+")";
+        let no_engine = |i| { test.expect(false,"async reference read a host type"); "" };
+        for sync in [true,false] {
+            test.equal(direct_function(target,n,[],sync),target);
+            test.equal(direct_function(target,1,[(0,arity,false),(1,arity,true)],sync),target);
+        }
+        test.equal(direct_function(target,1,readonly,true),
+                   "|arg0: "+owned+"| "+target+"("+callback+")");
+        test.equal(direct_function(target,2,mutable,false),
+                   "|arg0: "+ty+",arg1| "+target+"(arg0,arg1)");
+        test.equal(direct_function(target,1,readonly,false),
+                   "|arg0: "+ty+"| "+target+"("+adapter+")");
+        let full = "rustv_modules::engine::";
+        let names = ["engine.Canvas","engine.Input","Input"];
+        let wanted = [full+"Canvas",full+"Input","_"];
+        test.equal(stored_function(target,3,[],true,none(),|i| names[i]),
+                   closure_reference(target+"(arg0,arg1,arg2)",["arg0","arg1","arg2"],wanted,true));
+        test.equal(stored_function(target,1,readonly,true,none(),|i| "fn"),
+                   closure_reference(target+"("+callback+")",["arg0: "+owned],["_"],true));
+        test.equal(stored_function(target,1,readonly,false,none(),no_engine),
+                   closure_reference(target+"("+adapter+")",["arg0"],[ty],false));
+        test.equal(stored_function(target,1,mutable,false,none(),no_engine),
+                   closure_reference(target+"(arg0)",["arg0"],[ty],false));
+        let site = "__RUSTV_ERROR_SITES["+int_text(n)+"]";
+        test.equal(stored_function("here",0,[],true,some(n),no_engine),
+                   closure_reference("rustv_modules::error::here("+site+")",[],[],true));
+        test.equal(stored_function("trace",1,[],false,some(n),no_engine),
+                   closure_reference("std::future::ready(rustv_modules::error::trace(arg0,"+site+"))",["arg0"],["_"],false));
+        ok(())
+    })
+}

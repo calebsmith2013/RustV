@@ -25,9 +25,6 @@ fn arguments(n: usize) -> Vec<String> {
     (0..n).map(|i| format!("arg{i}")).collect()
 }
 
-#[cfg(rv_scanner)]
-use super::super::scanner::reference_arguments;
-
 // Independent seed for compiler/closure_types.rv.
 #[cfg(not(rv_scanner))]
 fn reference_arguments(
@@ -278,12 +275,19 @@ impl Parser {
 
     pub(super) fn direct_reference(&self, target: String, suffix: &str, arity: usize) -> String {
         let callbacks = self.declarations.reference_slots(&target);
-        // The normal arity diagnostic owns malformed calls.
-        if callbacks.is_empty() || callbacks.iter().any(|s| s.position >= arity) {
-            return target + suffix;
+        #[cfg(rv_scanner)]
+        {
+            syntax::rv_direct_function(target + suffix, arity as u64, syntax::reference_slots(&callbacks), self.synchronous)
         }
-        let (params, args, _) = reference_arguments(arity, &callbacks, self.synchronous, false);
-        format!("|{}| {target}{suffix}({})", params.join(","), args.join(","))
+        #[cfg(not(rv_scanner))]
+        {
+            // The normal arity diagnostic owns malformed calls.
+            if callbacks.is_empty() || callbacks.iter().any(|s| s.position >= arity) {
+                return target + suffix;
+            }
+            let (params, args, _) = reference_arguments(arity, &callbacks, self.synchronous, false);
+            format!("|{}| {target}{suffix}({})", params.join(","), args.join(","))
+        }
     }
 
     pub(super) fn stored_reference(
@@ -310,34 +314,43 @@ impl Parser {
             }
         }
         let callbacks = self.declarations.reference_slots(&target);
-        let (params, args, mut inputs) = reference_arguments(arity, &callbacks, self.synchronous, true);
-        let call = if syntax::rv_error_target(target.clone()) {
-            syntax::rv_error_value(self.error_site(first), args.join(","), self.synchronous)
-        } else {
-            format!("{target}{suffix}({})", args.join(","))
-        };
-        if self.synchronous && self.standard.contains("engine") {
-            // Canvas and Input borrow their host for just one call. Name
-            // those types in Fn so each invocation gets fresh lifetimes.
-            let graph = &self.declarations.typing.graph;
-            if let Some(("fn", types)) = graph.parts(ty) {
-                for (input, &slot) in inputs.iter_mut().zip(types) {
-                    *input = match graph.parts(slot) {
-                        Some(("engine.Canvas", _)) => "rustv_modules::engine::Canvas",
-                        Some(("engine.Input", _)) => "rustv_modules::engine::Input",
-                        _ => "_",
-                    }.into();
-                }
-            }
-        }
         #[cfg(rv_scanner)]
         {
-            Ok(syntax::rv_closure_reference(
-                call, syntax::RvList::new(params), syntax::RvList::new(inputs), self.synchronous,
+            let site = syntax::rv_error_target(target.clone()).then(|| self.error_site(first));
+            let graph = &self.declarations.typing.graph;
+            let types = if self.synchronous && self.standard.contains("engine") {
+                graph.parts(ty).and_then(|(kind, types)| (kind == "fn").then_some(types))
+            } else {
+                None
+            };
+            Ok(syntax::rv_stored_function(
+                target + suffix, arity as u64, syntax::reference_slots(&callbacks), self.synchronous, site,
+                |i| types.and_then(|slots| slots.get(i as usize))
+                    .and_then(|&slot| graph.parts(slot)).map(|(name, _)| name.to_owned()).unwrap_or_default(),
             ))
         }
         #[cfg(not(rv_scanner))]
         {
+            let (params, args, mut inputs) = reference_arguments(arity, &callbacks, self.synchronous, true);
+            let call = if syntax::rv_error_target(target.clone()) {
+                syntax::rv_error_value(self.error_site(first), args.join(","), self.synchronous)
+            } else {
+                format!("{target}{suffix}({})", args.join(","))
+            };
+            if self.synchronous && self.standard.contains("engine") {
+                // Canvas and Input borrow their host for just one call. Name
+                // those types in Fn so each invocation gets fresh lifetimes.
+                let graph = &self.declarations.typing.graph;
+                if let Some(("fn", types)) = graph.parts(ty) {
+                    for (input, &slot) in inputs.iter_mut().zip(types) {
+                        *input = match graph.parts(slot) {
+                            Some(("engine.Canvas", _)) => "rustv_modules::engine::Canvas",
+                            Some(("engine.Input", _)) => "rustv_modules::engine::Input",
+                            _ => "_",
+                        }.into();
+                    }
+                }
+            }
             // Use the callee's future directly. A second async block forces
             // the backend to prove Send across borrowed callback lifetimes.
             if !self.synchronous {
