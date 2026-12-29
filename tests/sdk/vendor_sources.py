@@ -157,6 +157,10 @@ with tempfile.TemporaryDirectory() as td:
     assert functions["password_bcrypt"] == {
         "rustv": ["password_bcrypt.hash", "password_bcrypt.verify"], "other": []}
     assert functions["mail_smtp"] == {"rustv": ["mail_smtp.send", "mail_smtp.verify"], "other": []}
+    assert functions["directory_auth"] == {
+        "rustv": ["directory_auth.bind", "directory_auth.verify"], "other": []}
+    assert clients["native_adapters"] == ["directory_auth/peer.rv"]
+    assert {"ldap3", "lber", "native-tls", "tokio-openssl", "openssl"}.isdisjoint(clients["resolved"])
     assert {"bcrypt", "blowfish", "jsonwebtoken", "lettre"}.isdisjoint(clients["resolved"])
     assert all(name in functions for owners in clients["direct"].values() for name in owners)
     assert all((ROOT / "stdlib/service_clients" / name / "Cargo.toml").is_file()

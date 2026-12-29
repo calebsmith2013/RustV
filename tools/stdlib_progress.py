@@ -41,6 +41,9 @@ def service_inventory():
     report = inventory(graph)
     # Pure RustV packages no longer appear in the Cargo member list.
     report["functions"] = {}
+    report["native_adapters"] = sorted(
+        path.relative_to(workspace).as_posix() for path in workspace.glob("*/*.rv")
+        if path.name != "lib.rv" and path.read_text(encoding="utf-8").startswith("use rust native;"))
     for path in sorted(workspace.glob("*/lib.rv")):
         name = path.parent.name
         source, entries = docs_api.service_exports(path)
@@ -126,6 +129,8 @@ def main():
             count = len(group["rustv"])
             total = count + len(group["other"])
             print(f"{package:30}  {count}/{total} RustV function bodies")
+        for path in report["service_clients"]["native_adapters"]:
+            print(f"Native service adapter {path}")
         print_inventory(report["service_clients"])
         print("\nBoth workspaces, counting shared dependencies once")
         print_inventory(report["combined"])

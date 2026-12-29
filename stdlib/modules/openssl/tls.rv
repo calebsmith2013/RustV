@@ -43,7 +43,8 @@ const WANT_READ: c_int = 2;
 const PEER_CLOSED: c_int = 6;
 const HTTP_ALPN: &[u8] = b"\x08http/1.1";
 
-#[link(name = "libcrypto.so.3", kind = "dylib", modifiers = "+verbatim")]
+#[cfg_attr(target_os = "linux", link(name = "libcrypto.so.3", kind = "dylib", modifiers = "+verbatim"))]
+#[cfg_attr(not(target_os = "linux"), link(name = "crypto"))]
 unsafe extern "C" {
     // Start each SSL operation with an empty thread-local error queue.
     fn ERR_clear_error();
@@ -75,7 +76,8 @@ unsafe extern "C" {
     fn BIO_write_ex(*mut Bio bio, *const c_void data, usize size, *mut usize count) -> c_int;
 }
 
-#[link(name = "libssl.so.3", kind = "dylib", modifiers = "+verbatim")]
+#[cfg_attr(target_os = "linux", link(name = "libssl.so.3", kind = "dylib", modifiers = "+verbatim"))]
+#[cfg_attr(not(target_os = "linux"), link(name = "ssl"))]
 unsafe extern "C" {
     // Select the version-negotiating TLS implementation.
     fn TLS_method() -> *const c_void;

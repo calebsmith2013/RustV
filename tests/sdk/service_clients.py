@@ -97,14 +97,14 @@ def signed_json(folder):
     print(f"Verified {len(cases) + 10} signed JSON cases with the SDK")
 
 
-def loopback_tls(folder):
+def loopback_tls(folder, *, address="127.0.0.1"):
     """An ephemeral CA and a server certificate valid only for this test listener."""
     import ssl
 
     ca, issuer = certificate(folder, "root")
     key, request = folder / "loopback.key", folder / "loopback.csr"
     leaf, extensions = folder / "loopback.crt", folder / "loopback.ext"
-    extensions.write_text("subjectAltName=IP:127.0.0.1\nbasicConstraints=CA:FALSE\n"
+    extensions.write_text(f"subjectAltName=IP:{address}\nbasicConstraints=CA:FALSE\n"
                           "extendedKeyUsage=serverAuth\n")
     subprocess.run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes", "-subj",
                     "/CN=loopback", "-keyout", key, "-out", request], check=True, stderr=subprocess.PIPE)
@@ -336,9 +336,213 @@ def mail_submission(folder):
     print(f"Local SMTP passed 17 sessions and {len(cases)} input checks")
 
 
+def directory_bind(folder):
+    """Verify LDAPv3 BER against an independent loopback-only directory fixture."""
+    import socket
+    import ssl
+
+    client = folder / "directory"
+    subprocess.run([SDK / "rustv1", "build", "--sdk-only", PROGRAMS / "directory.rv", "-o", client],
+                   check=True)
+    home = folder / "ldap"
+    home.mkdir()
+    context, ca = loopback_tls(home)
+    # A verify-only client closes as soon as the handshake succeeds.
+    # Suppress post-handshake ticket writes while checking for application bytes.
+    context.num_tickets = 0
+    wrong = home / "wrong"
+    wrong.mkdir()
+    different_name, _ = loopback_tls(wrong, address="127.0.0.2")
+    legacy = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    legacy.maximum_version = ssl.TLSVersion.TLSv1_2
+    legacy.load_cert_chain(home / "loopback.crt", home / "loopback.key")
+    leaf = home / "loopback.crt"
+    account = dict(action="bind", principal="cn=Demo,dc=example", password="example" * 30,
+                   login="Name(*)\\\0☃", attribute="uid", base="dc=example", ca=str(ca), peer="")
+    identity = dict(email="team@example.test", fullname="Test 雪")
+    accepted = "=" + json.dumps(identity, ensure_ascii=False, separators=(",", ":"))
+    offline = "Directory unavailable"
+    failed = "Directory search failed"
+    pinned = "Directory identity verification failed"
+    invalid = "Invalid directory endpoint"
+
+    def field(tag, value, *, padded=False):
+        size = len(value)
+        if padded:
+            length = b"\x84" + size.to_bytes(4, "big")
+        elif size < 128:
+            length = bytes([size])
+        else:
+            width = (size.bit_length() + 7) // 8
+            length = bytes([128 + width]) + size.to_bytes(width, "big")
+        return bytes([tag]) + length + value
+
+    def string(value):
+        return field(4, value.encode())
+
+    def envelope(number, tag, data, *, padded=False):
+        return field(48, field(2, bytes([number])) + field(tag, data), padded=padded)
+
+    def result(number, tag, code=0, extra=b""):
+        return envelope(number, tag, field(10, bytes([code])) + string("") +
+                        string("fixture detail") + extra)
+
+    def entry():
+        def attribute(name, *values):
+            choices = field(49, b"".join(string(value) for value in values))
+            return field(48, string(name) + choices)
+
+        values = (attribute("CN", identity["fullname"], "Alternate") +
+                  attribute("mail", identity["email"]) + attribute("unused", "padding" * 2500))
+        return envelope(3, 100, string(account["principal"]) + field(48, values), padded=True)
+
+    def exact(peer, count):
+        data = bytearray()
+        while len(data) < count:
+            part = peer.recv(count - len(data))
+            assert part, "unexpected LDAP EOF"
+            data.extend(part)
+        return bytes(data)
+
+    def expect(peer, packet):
+        assert exact(peer, len(packet)) == packet, "LDAP request differs from expected wire format"
+
+    def no_request(peer):
+        try:
+            assert peer.recv(1) == b""
+        except (ConnectionResetError, ssl.SSLEOFError):
+            pass
+
+    def session(peer, scenario, config):
+        if config["action"] == "verify" or scenario in ("wrong-leaf", "wrong-name"):
+            no_request(peer)
+            return
+        credentials = field(2, b"\x03") + string(config["principal"]) + field(128, config["password"].encode())
+        expect(peer, envelope(2, 96, credentials))
+        if scenario == "other-id":
+            peer.sendall(result(1, 97))
+            return
+        if scenario == "no-length":
+            peer.sendall(b"\x30\x80")
+            return
+        if scenario == "overflow":
+            peer.sendall(b"\x30\x84\x01\x00\x00\x00")
+            return
+        if scenario == "not-bind":
+            peer.sendall(result(2, 101))
+            return
+        if scenario == "protocol":
+            peer.sendall(result(2, 97, 2))
+            return
+        refused = scenario == "rejected"
+        bound = result(2, 97, 49 if refused else 0)
+        peer.sendall(bound[:1])
+        peer.sendall(bound[1:])
+        if not refused and config["base"]:
+            limits = b"\x0a\x01\x02\x0a\x01\x00\x02\x01\x02\x02\x01\x06\x01\x01\x00"
+            equality = field(163, string(config["attribute"]) + string(config["login"]))
+            names = field(48, string("cn") + string("mail"))
+            expect(peer, envelope(3, 99, string(config["base"]) + limits + equality + names))
+            if scenario == "search-error":
+                peer.sendall(result(3, 101, 50))
+                return
+            if scenario == "malformed":
+                peer.sendall(envelope(3, 100, string("name") + b"\x30\x02\x30"))
+                return
+            if scenario == "empty":
+                data = b""
+            elif scenario == "multiple":
+                data = entry() * 2
+            else:
+                data = entry()
+            peer.sendall(data + result(3, 101))
+        expect(peer, envelope(4, 66, b""))
+
+    def serve(listener, config, scenario):
+        sock, _ = listener.accept()
+        with sock:
+            sock.settimeout(7)
+            if config["url"].startswith("ldap://"):
+                oid = b"1.3.6.1.4.1.1466.20037"
+                expect(sock, envelope(1, 119, field(128, oid)))
+                if scenario == "refused":
+                    sock.sendall(result(1, 120, 52))
+                    no_request(sock)
+                    return
+                if scenario == "other-response":
+                    sock.sendall(result(1, 120, extra=field(138, b"1.2.3")))
+                    no_request(sock)
+                    return
+                sock.sendall(result(1, 120, extra=field(138, oid)))
+            try:
+                server = {"wrong-name": different_name, "tls12": legacy}.get(scenario, context)
+                tls = server.wrap_socket(sock, server_side=True)
+            except ssl.SSLError:
+                # The client can withhold its last handshake flight after it has
+                # checked the server certificate but before sending any bind.
+                assert scenario in ("untrusted", "wrong-leaf", "wrong-name")
+                return
+            with tls:
+                assert scenario != "untrusted"
+                session(tls, scenario, config)
+
+    def run(scenario, expected, *, scheme="ldaps", **changes):
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            listener.settimeout(7)
+            url = f"{scheme}://127.0.0.1:{listener.getsockname()[1]}"
+            config = account | dict(url=url) | changes
+            with subprocess.Popen([client], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  text=True) as proc:
+                try:
+                    proc.stdin.write(json.dumps(config) + "\n")
+                    proc.stdin.close()
+                    serve(listener, config, scenario)
+                    assert proc.wait(timeout=10) == 0
+                    assert proc.stdout.read().strip() == expected, scenario
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+
+    bad = [(dict(url=url), invalid) for url in [
+        "", "ldapi:///", "https://example.test", "ldap://a@b", "ldap://a/dc=example",
+        "ldap://x#fragment", "ldap://host?query", "ldap://a:70000", "ldap://a:0",
+        "ldaps://a:b", "ldaps://a:", "ldaps://[127.0.0.1]", "ldaps://a b"]]
+    bad += [(dict(attribute=value), "Invalid directory login attribute")
+            for value in ["0uid", "u.id", "uid;", "-name", ""]]
+    bad += [(dict(principal=""), "="), (dict(password=""), "="), (dict(login=""), "="),
+            (dict(peer=str(leaf)), "Invalid directory trust settings"),
+            (dict(ca="", peer=str(leaf), url="ldap://127.0.0.1:1"), "Invalid directory trust settings"),
+            (dict(ca=str(home / "absent")), "Cannot read directory CA")]
+    requests = [json.dumps(account | dict(url="ldaps://127.0.0.1:1") | changes) for changes, _ in bad]
+    replies = subprocess.check_output([client], input="\n".join(requests) + "\n", text=True, timeout=10)
+    assert replies.splitlines() == [answer for _, answer in bad]
+    run("verify", "ok", action="verify")
+    run("starttls", "ok", scheme="ldap", action="verify")
+    run("refused", offline, scheme="ldap")
+    run("other-response", offline, scheme="ldap")
+    run("untrusted", offline, ca="")
+    run("profile", accepted, scheme="ldap")
+    run("no-search", '={"email":"","fullname":""}', base="")
+    run("rejected", "=")
+    run("empty", "=")
+    run("multiple", "=")
+    run("search-error", failed)
+    run("malformed", failed)
+    for name in ["protocol", "other-id", "no-length", "overflow", "not-bind"]:
+        run(name, offline)
+    run("pinned", accepted, ca="", peer=str(leaf))
+    run("wrong-leaf", pinned, ca="", peer=str(ca))
+    run("wrong-name", pinned, ca="", peer=str(wrong / "loopback.crt"))
+    run("tls12", accepted, ca="", peer=str(leaf))
+    print(f"Local LDAP passed 21 sessions and {len(bad)} input checks")
+
+
 def check(folder):
     signed_json(folder)
     mail_submission(folder)
+    directory_bind(folder)
     passwords = folder / "passwords"
     subprocess.run([SDK / "rustv1", "build", "--sdk-only", PROGRAMS / "passwords.rv", "-o", passwords],
                    check=True)

@@ -15,12 +15,16 @@ import contract_coverage as coverage
 ROOT = Path(__file__).resolve().parents[1]
 CLIENTS = ("directory_auth", "jwt_hs256", "mail_smtp", "password_bcrypt", "saml_sp")
 # Additional source files must still fail the main inventory until measured.
-SOURCES = frozenset(f"stdlib/service_clients/{name}/lib.rv" for name in CLIENTS)
+SOURCES = frozenset(f"stdlib/service_clients/{name}/lib.rv" for name in CLIENTS) | {
+    "stdlib/service_clients/directory_auth/peer.rv",
+}
 
 
 def inputs(root):
     """Include the optional lock, manifests and executable checks in the proof."""
     workspace = root / "stdlib/service_clients"
+    for part in ("openssl/tls", "openssl/stream", "net/socket_io"):
+        yield root / f"stdlib/modules/{part}.rv"
     yield from workspace.glob("Cargo.*")
     yield from workspace.glob("*/Cargo.toml")
     yield from (root / "tests/programs/service_clients").glob("*.rv")
@@ -75,7 +79,7 @@ def measure():
         def instrument(source, code):
             file = source.relative_to(ROOT).as_posix()
             names = {name: f"{file}/{name}" for name in coverage.definitions(source)}
-            if source.parent.name in builder.NATIVE:
+            if source.read_text(encoding="utf-8").startswith("use rust native;"):
                 return coverage.instrument_native(code, names, probe)
             return coverage.instrument(code, names, probe)
 

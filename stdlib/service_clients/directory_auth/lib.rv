@@ -1,189 +1,434 @@
-use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-use ldap3::{ldap_escape, Ldap, LdapConnAsync, LdapConnSettings, Scope, SearchEntry};
-use native_tls::{Certificate, TlsConnector};
-use std::{fs, future::Future, thread, time::Duration};
+// LDAPv3 simple authentication over verified TLS. Only successful binds
+// may issue a single equality search. Never return protocol diagnostics.
+use host;
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std json;
+use std net;
+use std text as utf8;
+use std time;
+use std url as urls;
 
-const TIMEOUT: Duration = Duration::from_secs(6);
+const _OFFLINE = "Directory unavailable";
+const _INVALID = "Invalid directory endpoint";
+const _PIN = "Directory identity verification failed";
+const _SEARCH = "Directory search failed";
+const _WAIT = 6000;
+const _LIMIT = 8388608;
+const _TLS_OID = "1.3.6.1.4.1.1466.20037";
 
-/// Run the LDAP client outside RustV's executor. No LDAP handle, network
-/// error detail, or directory password crosses back into the application.
-fn run<T: Send + 'static>(
-    impl Future<Output = result<T, text>> + Send + 'static request,
-) -> result<T, text> {
-    thread::Builder::new()
-        .name("directory-client".into())
-        .spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .map_err(|_| "Cannot start directory client")?;
-            runtime.block_on(async {
-                tokio::time::timeout(Duration::from_secs(18), request)
-                    .await
-                    .map_err(|_| "Directory request timed out")?
-            })
-        })
-        .map_err(|_| "Cannot start directory client")?
-        .join()
-        .map_err(|_| "Directory unavailable")?
+struct _Target(text address, text hostname, bool implicit);
+struct _Channel(net.Connection stream, option<host.Pinned> peer);
+struct _Window(bytes pending, int offset);
+struct _Response(int tag, bytes content, _Window rest);
+struct _Field(int tag, bytes value, int next);
+json struct _Profile(text email, text fullname);
+
+// A directly trusted end entity still needs name, validity and purpose
+// verification. Only the TLS provider can check the live leaf against it.
+host fn pin(text hostname, bytes expected) -> result<host.Pinned>;
+host fn handshake(host.Pinned session, bytes input) -> result<(bytes,bool)>;
+host fn open_record(host.Pinned session, bytes input) -> result<(bytes,bytes)>;
+host fn seal_record(host.Pinned session, bytes data) -> result<bytes>;
+
+// Only a DNS name or literal address belongs in the endpoint. Credentials,
+// base DN, filter, scope and extensions never come from an LDAP URL.
+fn _target(text endpoint) -> result<_Target> {
+    let implicit = utf8.starts_with(endpoint,"ldaps://");
+    if !implicit && !utf8.starts_with(endpoint,"ldap://") { return err(_INVALID); }
+    let address = if implicit { endpoint[8..] } else { endpoint[7..] };
+    let mut hostname = address;
+    let mut port = if implicit { 636 } else { 389 };
+    let split = utf8.rfind(address,":");
+    if let some(i) = split {
+        if !utf8.ends_with(address,"]") {
+            let value = address[i+1..];
+            if value=="" || !utf8.ascii_digits(value) { return err(_INVALID); }
+            let ok(n) = parse_int(value) else { return err(_INVALID); };
+            if n==0 || n>65535 { return err(_INVALID); }
+            port = n;
+            hostname = address[..i];
+        }
+    }
+    let server = hostname;
+    let n = utf8.byte_len(hostname);
+    if n>2 && utf8.starts_with(hostname,"[") && utf8.ends_with(hostname,"]") {
+        hostname = hostname[1..n-1];
+        let some(ip) = urls.ip(hostname) else { return err(_INVALID); };
+        if ip.version!=6 { return err(_INVALID); }
+    } else {
+        if n==0 || n>253 { return err(_INVALID); }
+        for label in text_split(hostname,".") {
+            if label=="" || utf8.byte_len(label)>63 || utf8.starts_with(label,"-") ||
+               utf8.ends_with(label,"-") { return err(_INVALID); }
+            for c in utf8.iter_codepoints(label) {
+                if c!=45 && !(c>=48 && c<=57) && !(c>=65 && c<=90) && !(c>=97 && c<=122) {
+                    return err(_INVALID);
+                }
+            }
+        }
+    }
+    ok(_Target(f"{server}:{port}",hostname,implicit))
 }
 
-/// A private directory may provide only its server certificate. Trust one
-/// configured end entity for this host, without adding a system-wide root.
-/// OpenSSL still checks server usage, validity, hostname and the handshake.
-/// Match the full DER certificate before passing any LDAP data to the stream.
-#[cfg(unix)]
-async fn pinned_connection(&str url, &str peer) -> result<Ldap, Box<dyn std::error::Error>> {
-    use ldap3::StdStream;
-    use openssl::{
-        ssl::{SslConnector, SslMethod, SslVerifyMode, SslVersion},
-        x509::{store::X509StoreBuilder, verify::X509VerifyFlags, X509},
+// Read one PEM certificate with a bounded DER payload.
+fn _certificate(text file) -> result<bytes> {
+    let ok(source) = fs.read_text_bounded(path(file),131072) else { return err("Cannot read directory CA"); };
+    let pem = utf8.trim(source);
+    let begin = "-----BEGIN CERTIFICATE-----";
+    let end = "-----END CERTIFICATE-----";
+    if utf8.byte_len(pem) <= utf8.byte_len(begin) + utf8.byte_len(end) ||
+       !utf8.starts_with(pem,begin) || !utf8.ends_with(pem,end) {
+        return err("Invalid directory CA");
+    }
+    let body = pem[utf8.byte_len(begin)..utf8.byte_len(pem)-utf8.byte_len(end)];
+    let ok(der) = encoding.decode64(text_replace(text_replace(body,"\r",""),"\n",""))
+        else { return err("Invalid directory CA"); };
+    if buf.len(der)==0 || buf.len(der)>65536 { return err("Invalid directory CA"); }
+    ok(der)
+}
+
+// Construct definite-length BER elements. LDAP tags used here fit in one octet.
+fn _field(int tag, bytes data) -> result<bytes> {
+    let size = buf.len(data);
+    if size>_LIMIT { return err(_OFFLINE); }
+    let mut header = [tag];
+    if size<128 {
+        push(header,size);
+    } else {
+        let width = if size<256 { 1 } else if size<65536 { 2 } else { 3 };
+        push(header,128+width);
+        for i in 0..width { push(header,(size>>((width-i-1)*8))&255); }
+    }
+    let some(start) = buf.from_octets(header) else { return err(_OFFLINE); };
+    ok(buf.concat(start,data))
+}
+
+// LDAP strings and equality assertion values use a primitive OCTET STRING.
+fn _string(text value) -> result<bytes> { _field(4,encoding.bytes(value)) }
+
+// A connection has at most four requests, each with a different positive ID.
+fn _request(int id, int operation, bytes content) -> result<bytes> {
+    let some(prefix) = buf.from_octets([2,1,id]) else { return err(_OFFLINE); };
+    _field(48,buf.concat(prefix,_field(operation,content)?))
+}
+
+// A direct BER equality filter treats even asterisks and parentheses as
+// literal login bytes. Limit returned profiles to two to detect ambiguity.
+fn _query(text base, text attribute, text login) -> result<bytes> {
+    let filter = _field(163,buf.concat(_string(attribute)?,_string(login)?))?;
+    let names = _field(48,buf.concat(_string("cn")?,_string("mail")?))?;
+    let limits = b"\x0a\x01\x02\x0a\x01\x00\x02\x01\x02\x02\x01\x06\x01\x01\x00";
+    _request(3,99,buf.join([_string(base)?,limits,filter,names],b""))
+}
+
+// Return the size of the rest of the length field. LDAP prohibits indefinite
+// lengths. Accept fixed-width, zero-extended length encodings used by servers.
+fn _width(int first) -> result<int> {
+    if first<128 { return ok(0); }
+    if first==128 || first>132 { return err(_OFFLINE); }
+    ok(first-128)
+}
+
+// Decode a complete length prefix and bound it before allocating or slicing.
+fn _length(int first, bytes tail) -> result<int> {
+    if first<128 { return ok(first); }
+    let mut count = 0;
+    for i in 0..buf.len(tail) { count = (count<<8) | tail[i]; }
+    if count>_LIMIT { return err(_OFFLINE); }
+    ok(count)
+}
+
+// All subfields must fit inside their enclosing element.
+fn _take(bytes data, int offset) -> result<_Field> {
+    let end = buf.len(data);
+    if offset+2>end { return err(_OFFLINE); }
+    let first = data[offset+1];
+    let start = offset+2+_width(first)?;
+    if start>end { return err(_OFFLINE); }
+    let next = start+_length(first,data[offset+2..start])?;
+    if next>end { return err(_OFFLINE); }
+    ok(_Field(data[offset],data[start..next],next))
+}
+
+// Only an expected protocol tag may advance the decoder.
+fn _expect(bytes data, int offset, int tag) -> result<_Field> {
+    let item = _take(data,offset)?;
+    if item.tag!=tag { return err(_OFFLINE); }
+    ok(item)
+}
+
+// Consume a result without exporting the matched DN or server diagnostic.
+// A successful STARTTLS response can repeat its OID but has no response value.
+fn _result(_Response message, int tag) -> result<int> {
+    if message.tag!=tag { return err(_OFFLINE); }
+    let data = message.content;
+    let code = _expect(data,0,10)?;
+    if buf.len(code.value)!=1 || code.value[0]>127 { return err(_OFFLINE); }
+    let matched = _expect(data,code.next,4)?;
+    let detail = _expect(data,matched.next,4)?;
+    if detail.next!=buf.len(data) {
+        let extra = _take(data,detail.next)?;
+        if extra.next!=buf.len(data) { return err(_OFFLINE); }
+        if tag==120 && extra.tag==138 {
+            if encoding.text(extra.value)?!=_TLS_OID { return err(_OFFLINE); }
+        } else if extra.tag!=163 || code.value[0]!=10 { return err(_OFFLINE); }
+    }
+    ok(code.value[0])
+}
+
+// Attribute descriptions are case insensitive. Use the first textual value
+// of each requested attribute and consume any remaining values in the set.
+fn _profile(bytes content) -> result<_Profile> {
+    let dn = _expect(content,0,4)?;
+    let attributes = _expect(content,dn.next,48)?;
+    if attributes.next!=buf.len(content) { return err(_SEARCH); }
+    let mut name = "";
+    let mut mail = "";
+    let mut at = 0;
+    while at<buf.len(attributes.value) {
+        let entry = _expect(attributes.value,at,48)?;
+        let kind = _expect(entry.value,0,4)?;
+        let label = utf8.ascii_lower(encoding.text(kind.value)?);
+        let values = _expect(entry.value,kind.next,49)?;
+        if values.next!=buf.len(entry.value) { return err(_SEARCH); }
+        let mut i = 0;
+        while i<buf.len(values.value) {
+            let item = _expect(values.value,i,4)?;
+            if i==0 && (label=="cn" || label=="mail") {
+                let value = encoding.text(item.value)?;
+                if label=="cn" { name = value; } else { mail = value; }
+            }
+            i = item.next;
+        }
+        at = entry.next;
+    }
+    ok(_Profile(mail,name))
+}
+
+// Share the same timeout across partial reads, TLS records and LDAP fields.
+fn _wait(int deadline) -> result<int> {
+    let now = time.monotonic_ms();
+    if now>=deadline { return err("Directory request timed out"); }
+    ok(deadline-now)
+}
+
+// Treat both timeout and clean transport EOF as incomplete messages.
+fn _wire(net.Connection stream, int deadline) -> result<bytes> {
+    let some(chunk) = net.tcp_read(stream,16384,_wait(deadline)?)? else { return err(_OFFLINE); };
+    if buf.len(chunk)==0 { return err(_OFFLINE); }
+    ok(chunk)
+}
+
+// The pinned provider uses the same socket and deadline as ordinary TLS.
+fn _pinned(net.Connection stream, host.Pinned session, int deadline) -> result<unit> {
+    let mut input = b"";
+    loop {
+        let (wire,done) = handshake(session,input)?;
+        if buf.len(wire)>0 { net.tcp_write(stream,wire,_wait(deadline)?)?; }
+        if done { return ok(()); }
+        input = _wire(stream,deadline)?;
+    }
+}
+
+// Flush any protocol traffic before waiting for another encrypted fragment.
+fn _record(net.Connection stream, host.Pinned session, int deadline) -> result<bytes> {
+    let mut input = b"";
+    loop {
+        let (data,wire) = open_record(session,input)?;
+        if buf.len(wire)>0 { net.tcp_write(stream,wire,_wait(deadline)?)?; }
+        if buf.len(data)>0 { return ok(data); }
+        input = _wire(stream,deadline)?;
+    }
+}
+
+// A decrypted record can span several messages. Keep its unread suffix for
+// the caller. Ordinary TLS has the same behavior in the SDK read cursor.
+fn _exact(_Channel channel, _Window previous, int count, int deadline) -> result<(bytes,_Window)> {
+    if count==0 { return ok((b"",previous)); }
+    let some(session) = channel.peer else {
+        let some(data) = net.tcp_read_exact(channel.stream,count,_wait(deadline)?)?
+            else { return err(_OFFLINE); };
+        if buf.len(data)!=count { return err(_OFFLINE); }
+        return ok((data,previous));
     };
-    use std::pin::Pin;
-    use tokio::net::{TcpStream, UnixStream};
-
-    let address = ok_or(url.strip_prefix("ldaps://"), "LDAPS required")?;
-    let (host, port) = ok_or(address.rsplit_once(':'), "Missing port")?;
-    let expected = X509::from_pem(&fs::read(peer)?)?;
-    let certificate = expected.to_der()?;
-    let mut store = X509StoreBuilder::new()?;
-    store.set_flags(X509VerifyFlags::PARTIAL_CHAIN)?;
-    store.add_cert(expected)?;
-    let mut builder = SslConnector::builder(SslMethod::tls_client())?;
-    builder.set_cert_store(store.build());
-    builder.set_verify(SslVerifyMode::PEER);
-    builder.set_min_proto_version(some(SslVersion::TLS1_2))?;
-    let ssl = builder.build().configure()?.into_ssl(host)?;
-    let tcp = await_rust(TcpStream::connect((host, port.parse::<u16>()?)))?;
-    let mut tls = tokio_openssl::SslStream::new(ssl, tcp)?;
-    await_rust(Pin::new(&mut tls).connect())?;
-    let actual = ok_or(tls.ssl().peer_certificate(), "No peer certificate")?;
-    if actual.to_der()? != certificate {
-        return err("Directory certificate changed".into());
+    let mut pending = previous.pending;
+    let mut at = previous.offset;
+    let mut chunks = list<bytes>();
+    let mut needed = count;
+    while needed>0 {
+        if at==buf.len(pending) {
+            pending = _record(channel.stream,session,deadline)?;
+            at = 0;
+        }
+        let available = buf.len(pending)-at;
+        let n = if available>needed { needed } else { available };
+        push(chunks,pending[at..at+n]);
+        needed -= n;
+        at += n;
     }
-
-    // ldap3 accepts a socket, not an arbitrary AsyncRead + AsyncWrite.
-    // An unnamed pair keeps the verified tunnel private to this process.
-    let (client, relay) = std::os::unix::net::UnixStream::pair()?;
-    relay.set_nonblocking(true)?;
-    let mut local = UnixStream::from_std(relay)?;
-    let settings = LdapConnSettings::new().set_std_stream(StdStream::Unix(client));
-    let (driver, ldap) = await_rust(LdapConnAsync::with_settings(settings, "ldapi:///"))?;
-    tokio::spawn(async move {
-        let _ = await_rust(tokio::io::copy_bidirectional(&mut local, &mut tls));
-    });
-    ldap3::drive!(driver);
-    ok(ldap)
+    ok((buf.join(chunks,b""),_Window(pending,at)))
 }
 
-async fn connect(&str url, &str ca, &str peer) -> result<Ldap, text> {
-    // Accept only a server endpoint. Never take bind options or search data from a URL.
-    let server = url.strip_prefix("ldaps://").or_else(|| url.strip_prefix("ldap://"))
-        .ok_or("Invalid directory endpoint")?;
-    if is_empty(server) || server.contains(['/', '?', '#', '@']) || server.chars().any(char::is_whitespace) {
-        return err("Invalid directory endpoint".into());
+// Check every message ID. Accept at most one trailing controls sequence,
+// and ignore controls because this client never requests any.
+fn _response(_Channel channel, _Window previous, int id, int deadline) -> result<_Response> {
+    let (header,first) = _exact(channel,previous,2,deadline)?;
+    if header[0]!=48 { return err(_OFFLINE); }
+    let (tail,second) = _exact(channel,first,_width(header[1])?,deadline)?;
+    let (data,rest) = _exact(channel,second,_length(header[1],tail)?,deadline)?;
+    let number = _expect(data,0,2)?;
+    if buf.len(number.value)!=1 || number.value[0]!=id { return err(_OFFLINE); }
+    let operation = _take(data,number.next)?;
+    if operation.next!=buf.len(data) {
+        let controls = _expect(data,operation.next,160)?;
+        if controls.next!=buf.len(data) { return err(_OFFLINE); }
     }
-    if !is_empty(peer) {
-        if !is_empty(ca) || !url.starts_with("ldaps://") {
-            return err("Invalid directory trust settings".into());
-        }
-        #[cfg(unix)]
-        return tokio::time::timeout(TIMEOUT, pinned_connection(url, peer))
-            .await
-            .map_err(|_| "Directory connection timed out")?
-            .map_err(|_| "Directory identity verification failed".into());
-        #[cfg(not(unix))]
-        return err("Server certificate pins require a Unix host".into());
-    }
-    if !url.starts_with("ldaps://") && !url.starts_with("ldap://") {
-        return err("Invalid directory configuration".into());
-    }
-    let mut settings = LdapConnSettings::new()
-        .set_conn_timeout(TIMEOUT)
-        .set_starttls(url.starts_with("ldap://"));
-    if !is_empty(ca) {
-        let cert = fs::read(ca).map_err(|_| "Cannot read directory CA")?;
-        let root = Certificate::from_pem(&cert).map_err(|_| "Invalid directory CA")?;
-        let connector = TlsConnector::builder()
-            .add_root_certificate(root)
-            .build()
-            .map_err(|_| "Cannot load directory CA")?;
-        settings = settings.set_connector(connector);
-    }
-    let (driver, ldap) = LdapConnAsync::with_settings(settings, url)
-        .await
-        .map_err(|_| "Directory unavailable")?;
-    ldap3::drive!(driver);
-    ok(ldap)
+    ok(_Response(operation.tag,operation.value,rest))
 }
 
-/// Check only the handshake. Do not bind, search, or use an account.
-pub fn verify(text url, text ca, text peer) -> result<bool, text> {
-    run(async move {
-        let _connection = await_rust(connect(&url, &ca, &peer))?;
-        ok(true)
-    })
+// Send a complete request over exactly one channel, in order.
+fn _send(_Channel channel, bytes data, int deadline) -> result<unit> {
+    let some(session) = channel.peer else {
+        return net.tcp_write(channel.stream,data,_wait(deadline)?);
+    };
+    let mut at = 0;
+    while at<buf.len(data) {
+        let end = if buf.len(data)-at>16384 { at+16384 } else { buf.len(data) };
+        let wire = seal_record(session,data[at..end])?;
+        net.tcp_write(channel.stream,wire,_wait(deadline)?)?;
+        at = end;
+    }
+    ok(())
 }
 
-pub fn bind(
-    text url,
-    text principal,
-    text password,
-    text login,
-    text attribute,
-    text base,
-    text ca,
-    text peer,
-) -> result<text, text> {
-    if is_empty(password) || is_empty(principal) || is_empty(login) {
-        return ok(String::new());
-    }
-    if !is_empty(base) && (!attribute.starts_with(|c: char| c.is_ascii_alphabetic())
-        || !attribute.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')) {
-        return err("Invalid directory login attribute".into());
-    }
-    run(async move {
-        let mut conn = await_rust(connect(&url, &ca, &peer))?;
-        let result = conn
-            .with_timeout(TIMEOUT)
-            .simple_bind(&principal, &password)
-            .await
-            .map_err(|_| "Directory unavailable")?;
-        // RFC 4511 distinguishes a rejected credential from directory and
-        // protocol failures. Only success may proceed to a profile lookup.
-        match result.rc {
-            0 => {}
-            49 => return ok(String::new()),
-            _ => return err("Directory unavailable".into()),
+// No bind data can be written until the StartTLS success and handshake.
+fn _upgrade(net.Connection stream, int deadline) -> result<unit> {
+    let plain = _Channel(stream,none());
+    let request = _request(1,119,_field(128,encoding.bytes(_TLS_OID))?)?;
+    _send(plain,request,deadline)?;
+    let response = _response(plain,_Window(b"",0),1,deadline)?;
+    if _result(response,120)?!=0 { return err(_OFFLINE); }
+    ok(())
+}
+
+// Consume or close the plaintext stream on every path.
+fn _connect(text endpoint, text ca, text peer) -> result<_Channel> {
+    let server = _target(endpoint)?;
+    let deadline = time.monotonic_ms()+_WAIT;
+    if peer!="" {
+        if ca!="" || !server.implicit { return err("Invalid directory trust settings"); }
+        let ok(leaf) = _certificate(peer) else { return err(_PIN); };
+        let ok(session) = pin(server.hostname,leaf) else { return err(_PIN); };
+        let ok(stream) = net.tcp_connect(server.address,_wait(deadline)?) else { return err(_PIN); };
+        if is_err(_pinned(stream,session,deadline)) {
+            net.tcp_close(stream);
+            return err(_PIN);
         }
-        let mut fullname = String::new();
-        let mut email = String::new();
-        if !is_empty(base) {
-            let filter = format!("({}={})", attribute, ldap_escape(login));
-            let (entries, _) = conn
-                .with_timeout(TIMEOUT)
-                .search(&base, Scope::Subtree, &filter, list!["cn", "mail"])
-                .await
-                .and_then(|response| response.success())
-                .map_err(|_| "Directory search failed")?;
-            let mut entries = entries.into_iter();
-            let (Some(entry), None) = (entries.next(), entries.next()) else {
-                return ok(String::new());
-            };
-            let entry = SearchEntry::construct(entry);
-            let attribute = |name: &str| {
-                entry
-                    .attrs
-                    .get(name)
-                    .and_then(|v| v.first())
-                    .cloned()
-                    .unwrap_or_default()
-            };
-            fullname = attribute("cn");
-            email = attribute("mail");
+        return ok(_Channel(stream,some(session)));
+    }
+    let root = if ca=="" { none() } else { some(_certificate(ca)?) };
+    let ok(raw) = net.tcp_connect(server.address,_wait(deadline)?) else { return err(_OFFLINE); };
+    if !server.implicit && is_err(_upgrade(raw,deadline)) {
+        net.tcp_close(raw);
+        return err(_OFFLINE);
+    }
+    let ok(remaining) = _wait(deadline) else {
+        net.tcp_close(raw);
+        return err("Directory connection timed out");
+    };
+    let ok(stream) = net.tcp_start_tls(raw,server.hostname,root,remaining) else { return err(_OFFLINE); };
+    ok(_Channel(stream,none()))
+}
+
+// Disconnect without returning transport diagnostics to callers.
+fn _close(_Channel channel) -> unit {
+    if let some(session) = channel.peer {
+        if let ok(wire) = seal_record(session,b"") {
+            let _ = net.tcp_write(channel.stream,wire,500);
         }
-        let _ = await_rust(conn.unbind());
-        ok(serde_json::json!({ "fullname": fullname, "email": email }).to_string())
-    })
+    }
+    net.tcp_close(channel.stream);
+}
+
+// Verify the server without sending any credentials, search or bind.
+fn verify(text url, text ca, text peer) -> result<bool> {
+    let channel = _connect(url,ca,peer)?;
+    _close(channel);
+    ok(true)
+}
+
+// Emit an UnbindRequest after a completed operation. There is no response.
+fn _unbind(_Channel channel) -> unit {
+    let _ = _send(channel,b"\x30\x05\x02\x01\x04\x42\x00",time.monotonic_ms()+500);
+}
+
+// A profile is usable only after the directory completes the search and
+// exactly one entry was received. Never follow referrals with credentials.
+fn _search(_Channel channel, _Window previous, bytes request) -> result<text> {
+    let deadline = time.monotonic_ms()+_WAIT;
+    _send(channel,request,deadline)?;
+    let mut window = previous;
+    let mut match_profile = none::<_Profile>();
+    loop {
+        let message = _response(channel,window,3,deadline)?;
+        if message.tag==101 {
+            if _result(message,101)?!=0 { return err(_SEARCH); }
+            let some(profile) = match_profile else { return ok(""); };
+            return json.encode_record(profile);
+        }
+        if message.tag!=100 { return err(_SEARCH); }
+        if is_some(match_profile) { return ok(""); }
+        match_profile = some(_profile(message.content)?);
+        window = message.rest;
+    }
+}
+
+// Bind with LDAP version 3. Distinguish invalidCredentials from all
+// operational errors and keep both credential fields out of diagnostics.
+fn _bind(_Channel channel, bytes request, option<bytes> query) -> result<text> {
+    let deadline = time.monotonic_ms()+_WAIT;
+    _send(channel,request,deadline)?;
+    let answer = _response(channel,_Window(b"",0),2,deadline)?;
+    let code = _result(answer,97)?;
+    if code==49 { return ok(""); }
+    if code!=0 { return err(_OFFLINE); }
+    let some(search) = query else { return json.encode_record(_Profile("","")); };
+    let ok(profile) = _search(channel,answer.rest,search) else { return err(_SEARCH); };
+    ok(profile)
+}
+
+// Attribute descriptions are trusted configuration. Keep the original
+// restriction to a single ASCII name without matching rules or options.
+fn _attribute(text value) -> bool {
+    let mut first = true;
+    for c in utf8.iter_codepoints(value) {
+        if (c>=65 && c<=90) || (c>=97 && c<=122) { first = false; continue; }
+        if first || (c!=45 && (c<48 || c>57)) { return false; }
+    }
+    !first
+}
+
+// Empty credentials must never become an anonymous or unauthenticated bind.
+fn bind(text url, text principal, text password, text login, text attribute, text base,
+        text ca, text peer) -> result<text> {
+    if password=="" || principal=="" || login=="" { return ok(""); }
+    if base!="" && !_attribute(attribute) { return err("Invalid directory login attribute"); }
+    let identity = _string(principal)?;
+    let proof = _field(128,encoding.bytes(password))?;
+    let request = _request(2,96,buf.join([b"\x02\x01\x03",identity,proof],b""))?;
+    let query = if base=="" { none() } else { some(_query(base,attribute,login)?) };
+    let channel = _connect(url,ca,peer)?;
+    let result = _bind(channel,request,query);
+    if is_ok(result) { _unbind(channel); }
+    _close(channel);
+    match result {
+        ok(profile) { ok(profile) }
+        err(reason) {
+            if reason==_SEARCH { return err(_SEARCH); }
+            err(_OFFLINE)
+        }
+    }
 }

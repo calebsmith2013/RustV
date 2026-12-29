@@ -3779,8 +3779,8 @@ bodies and rejects stale reports. Run `python3 tools/contracts.py --list
 --service-report build/service-clients/coverage.json` to check the report
 against the current sources and fixtures. Pass the same option on a full
 check to include the result. Keep this opt-in so the offline SDK can be
-checked without fetching the clients' dependencies. Only the five known
-source paths are separate. Additional files still need probes.
+checked without fetching the clients' dependencies. Only the five entry files and the directory
+peer adapter are separate. Additional files still need probes.
 
 The standalone HTTP kit has two inventories. In `tools/contract_winhttp.py`
 `SOURCES` covers the shared builder, client, Win64 transport, example and

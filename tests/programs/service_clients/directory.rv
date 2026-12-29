@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk directory_auth;
+use std io;
+use std json;
+
+json struct Request(text action, text url, text principal, text password, text login,
+                    text attribute, text base, text ca, text peer);
+
+// Print only the public result of a local test with synthetic profile data.
+fn main() -> result<unit> {
+    while let some(line) = io.read_line()? {
+        let request = json.decode::<Request>(line)?;
+        if request.action=="verify" {
+            match directory_auth.verify(request.url,request.ca,request.peer) {
+                ok(true) { print("ok"); }
+                ok(false) { print("false"); }
+                err(reason) { print(reason); }
+            }
+        } else {
+            let reply = directory_auth.bind(request.url,request.principal,request.password,
+                request.login,request.attribute,request.base,request.ca,request.peer);
+            match reply {
+                ok(value) { print("=" + value); }
+                err(reason) { print(reason); }
+            }
+        }
+    }
+    ok(())
+}

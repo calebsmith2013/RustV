@@ -27,7 +27,25 @@ def lower(source, output, transform=None):
         output.write_bytes(code)
 
 
-def rustv_package(source, target, transform=None):
+def pinned_peer(target, transform):
+    """Use the service TLS provider for exact leaf trust in the optional host SDK."""
+    target.mkdir(parents=True, exist_ok=True)
+    for part in ("openssl/tls", "openssl/stream", "net/socket_io"):
+        name = part.removeprefix("net/").replace("/", "_")
+        lower(ROOT / f"stdlib/modules/{part}.rv", target / f"{name}.rs")
+    source = target / "peer.rs"
+    lower(SOURCE / "directory_auth/peer.rv", source, transform)
+    library = target / "librustv_pinned_peer.rlib"
+    subprocess.run([
+        "rustc", "--edition=2021", "--crate-name", "rustv_pinned_peer", "--crate-type=rlib",
+        "-Dwarnings", "-Copt-level=3", "--extern", f"rustv_std={BUILD / 'librustv_std.rlib'}",
+        "-L", f"dependency={BUILD}", "-L", f"dependency={BUILD / 'stdlib-deps'}",
+        source, "-o", library,
+    ], env=dict(os.environ, RUSTV_CORE_DIR=str(target)), check=True)
+    return library
+
+
+def rustv_package(source, target, transform=None, *, peer=None):
     """Give ordinary RustV functions the same blocking SDK entry points as host packages."""
     name = source.parent.name
     target.mkdir(parents=True, exist_ok=True)
@@ -46,6 +64,12 @@ def rustv_package(source, target, transform=None):
         f'    include!("{module.name}");',
         "}",
     ]
+    extra = []
+    if name == "directory_auth":
+        if peer is None:
+            peer = pinned_peer(target, transform)
+        extra.extend(["--extern", f"rustv_pinned_peer={peer}"])
+        code.insert(-2, "    use rustv_pinned_peer as host;")
     for function, params, args, result in rustv_exports(source):
         if not result.startswith("result<") or not result.endswith(">"):
             raise ValueError(f"{name}.{function} must return a result")
@@ -66,7 +90,7 @@ def rustv_package(source, target, transform=None):
         "--extern", f"rustv_std={BUILD / 'librustv_std.rlib'}",
         "--extern", f"rustv_modules={BUILD / 'librustv_modules.rlib'}",
         "-L", f"dependency={BUILD}", "-L", f"dependency={BUILD / 'stdlib-deps'}",
-        "-L", f"dependency={BUILD / 'packages'}", root, "-o", library,
+        "-L", f"dependency={BUILD / 'packages'}", *extra, root, "-o", library,
     ], check=True)
     return library
 
@@ -103,10 +127,12 @@ def compile_clients(*, output=BUILD, transform=None):
             if dest in artifacts and artifacts[dest] != file:
                 raise ValueError(f"multiple artifacts for {dest}")
             artifacts[dest] = file
+    folder = target if output == BUILD else output
+    peer = pinned_peer(folder / "rustv", transform)
+    artifacts[Path("stdlib-deps") / peer.name] = peer
     for name in CLIENTS:
         if name not in NATIVE:
-            folder = target if output == BUILD else output
-            file = rustv_package(SOURCE / name / "lib.rv", folder / "rustv", transform)
+            file = rustv_package(SOURCE / name / "lib.rv", folder / "rustv", transform, peer=peer)
             artifacts[Path("packages") / file.name] = file
         if Path(f"packages/lib{name}.rlib") not in artifacts:
             raise ValueError(f"missing SDK client {name}")

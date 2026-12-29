@@ -4,7 +4,7 @@ These five host packages provide blocking calls for applications that use direct
 
 ## Build the host SDK
 
-Use the [source build prerequisites](../../docs/toolchain.md) and the OpenSSL development files. Run these commands on the host that will compile the application. On macOS with Homebrew OpenSSL, add the output of `pkg-config --variable=libdir openssl` to `LIBRARY_PATH` before linking.
+Use the [source build prerequisites](../../docs/toolchain.md) and the OpenSSL 3 development files. Run these commands on the host that will compile the application. On macOS with Homebrew OpenSSL, add the output of `pkg-config --variable=libdir openssl` to `LIBRARY_PATH` before linking.
 
 ```sh
 make sdk-service-clients
@@ -57,7 +57,13 @@ Decode verified claims into the application's own record and enforce issuer, sub
 
 ## Directory authentication
 
-Import `use sdk directory_auth;`. Supply a server endpoint with a port. Use `ldaps://` for implicit TLS or `ldap://` for required StartTLS. Supply empty strings for both trust paths to use system trust. A PEM file in `ca` adds a trust root. A PEM file in `peer` instead pins a single LDAPS certificate on Unix and still checks the hostname and certificate validity.
+Import `use sdk directory_auth;`. Supply a server endpoint with a port. Use `ldaps://` for implicit TLS or `ldap://` for required StartTLS. Supply empty strings for both trust paths to use the [SDK TLS trust roots](../../docs/api/net.md).
+When migrating a `ca` setting, supply one PEM certificate for the directory.
+It replaces the SDK roots. Use `peer` only with LDAPS on Unix and leave
+`ca` empty in that case. Supply the exact server certificate in PEM format.
+The native TLS adapter uses OpenSSL 3 to verify the name, purpose and
+certificate validity before checking the exact certificate. Use the
+server's DNS name or IP address from its subject alternative names.
 
 - `verify(url, ca, peer)` completes the TLS handshake and returns true. It sends no credentials.
 - `bind(url, principal, password, login, attribute, base, ca, peer)` returns empty text for rejected credentials or an ambiguous profile. Connection and protocol failures return errors. A successful bind returns a JSON object with `fullname` and `email`. With an empty base both fields are empty and there is no search. Otherwise the client performs an escaped, single-attribute lookup of the login under the base DN and reads `cn` and `mail` from one matching entry. Select the attribute and base in trusted configuration.
