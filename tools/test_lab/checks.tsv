@@ -2726,3 +2726,4 @@ Integrity	compiler.qualified_values	test_compiler_qualified_values	compiler.modu
 Integrity	compiler.spawn_calls	test_compiler_spawn_calls	compiler.spawn_head compiler.spawn_finish	Preserve spawn diagnostics, callback ownership, argument order and trace placement before task scheduling.
 Integrity	compiler.assignment_paths	test_compiler_assignment_paths	compiler.place_head compiler.place_scalar compiler.place_suffix	Check mutable assignment paths, field positions, subscript order and slice diagnostics.
 Integrity	stdlib.git	test_git_additive_update	git.clone git.fetch_update git.apply_update git.snapshot_text git.update_status	Advance a populated checkout and verify new root and nested files against the live index
+Integrity	compiler.argument_items	test_compiler_argument_items	compiler.argument_items	Preserve argument labels, parameter positions, qualified values and errors at malformed separators.

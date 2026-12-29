@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+eq enum ArgumentItem { Label(int,text), Value(int) }
+
+// The caller resolves a label to its declaration slot and parses values
+// with that slot's type. Keep the original token position for the editor.
+// A path with two colons is a value, even at the start of an argument.
+fn argument_items(list<text> tokens, mut int at,
+                  mut fn(int,ArgumentItem) -> result<int,(int,text)> read) -> result<int,(int,text)> {
+    let mut index = 0;
+    let mut named = false;
+    while type_token(tokens,at)!=")" {
+        let pair = at<list_len(tokens) && list_len(tokens)-at>=3;
+        let colon = pair && tokens[at+1]==":";
+        let qualified = pair && tokens[at+2]==":";
+        let label = match argument_form(named,colon,qualified,|| identifier_spelling(tokens[at])) {
+            ok(flag) { flag }
+            err(issue) {
+                if at==list_len(tokens) { return err((at,"unexpected end of file")); }
+                return err((at+1,issue));
+            }
+        };
+        let mut slot = index;
+        if label {
+            let name = tokens[at];
+            slot=read(at+1,ArgumentItem::Label(index,name))?;
+            at+=2;
+            named=true;
+            let mark = tokens[at];
+            if let err(issue) = argument_value(mark==")",mark==",",|| name) {
+                return err((at+1,issue));
+            }
+        }
+        let next = read(at,ArgumentItem::Value(slot))?;
+        if next<=at || next>list_len(tokens) { return err((at,"invalid argument cursor")); }
+        at=next;
+        index+=1;
+        if type_token(tokens,at)!="," { break; }
+        at+=1;
+    }
+    pattern_close(tokens,at,")")
+}

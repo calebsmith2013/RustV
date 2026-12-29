@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_argument_items() -> result<unit> {
+    trials(|n| {
+        let name = "slot_"+int_text(n);
+        let words = ["(","x",",",name,":","foo",":",":","X",",","id",":","y",",",")","+"];
+        let mut seen = list<(int,ArgumentItem)>();
+        let parsed = argument_items(words,1,|at,item| {
+            push(seen,(at,item));
+            match item {
+                ArgumentItem::Label(index,_) { ok(3-index) }
+                ArgumentItem::Value(_) { ok(if at==5 { 9 } else { at+1 }) }
+            }
+        });
+        test.equal(parsed,ok(15));
+        test.equal(seen,[(1,ArgumentItem::Value(0)),(4,ArgumentItem::Label(1,name)),(5,ArgumentItem::Value(2)),
+                         (11,ArgumentItem::Label(2,"id")),(12,ArgumentItem::Value(1))]);
+        let advance = |at,_| ok(at+1);
+        test.equal(argument_items([")"],0,advance),ok(1));
+        test.equal(argument_items(["x",")"],0,advance),ok(2));
+        test.equal(argument_items(["x",":",":","Type",")"],0,|_,piece| {
+            test.equal(piece,ArgumentItem::Value(0));
+            ok(4)
+        }),ok(5));
+        test.equal(argument_items(["0",":","x",")"],0,advance),err((2,"expected ), got :")));
+        test.equal(argument_items(["x",":"],0,advance),err((2,"expected ), got :")));
+        test.equal(argument_items(["item",":","x",",","y",")"],0,advance),
+                   err((5,"positional arguments must come before named arguments")));
+        test.equal(argument_items(["item",":","x",","],0,advance),err((4,"unexpected end of file")));
+        for bad in [")",","] {
+            test.equal(argument_items([name,":",bad],0,advance),err((3,"expected a value for argument "+name)));
+        }
+        test.equal(argument_items(["a","@}"],0,advance),err((2,"expected ) before the end of the interpolation field")));
+        test.equal(argument_items([name,":","x",")"],0,|at,_| err((at,"unknown"))),err((1,"unknown")));
+        test.equal(argument_items(["x"],0,|at,_| err((at,"value"))),err((0,"value")));
+        test.equal(argument_items(["x"],0,|_,_| ok(0)),err((0,"invalid argument cursor")));
+        test.equal(argument_items(["x"],0,|_,_| ok(2)),err((0,"invalid argument cursor")));
+        test.equal(argument_items(["x"],0,advance),err((1,"unexpected end of file")));
+        ok(())
+    })
+}

@@ -2273,73 +2273,84 @@ impl Parser {
         if signature.output != 0 && self.declarations.constructor_fields(target).is_some() {
             self.declarations.typing.graph.constructor(first, signature.output);
         }
-        while !self.at(")") {
-            let position = order.parameter(self, target, args.len())?;
-            let declared = self.declarations.callback_slot(target, position);
+        let mut read = |parser: &mut Self, part: syntax::rv_ArgumentItem| -> Result<u64> {
+            use syntax::rv_ArgumentItem::*;
+            let position = match part {
+                v_Label(index, name) => return order.parameter(parser, target, index as usize, name).map(|n| n as u64),
+                v_Value(slot) => slot as usize,
+            };
+            let declared = parser.declarations.callback_slot(target, position);
             let arity = syntax::rv_parameter_callback(
                 family, position as u64, declared.map(|slot| slot.arity as u64),
                 lantern.as_ref().map(|(count, n, _)| (*count, *n)), standard.is_some(),
                 || standard.as_ref()?.callbacks.iter()
                     .find_map(|&(index, arity)| (index == position).then_some(arity as u64)),
             ).map(|n| n as usize);
-            let start = self.words.pos;
+            let start = parser.words.pos;
             let expected = match context {
-                ArgumentContext::Method(method) => method.input(&mut self.declarations.typing.graph, start, position),
-                _ => self.declarations.typing.input(&signature, start, position),
+                ArgumentContext::Method(method) => method.input(&mut parser.declarations.typing.graph, start, position),
+                _ => parser.declarations.typing.input(&signature, start, position),
             };
             if let Some(arity) = arity {
                 use syntax::rv_CallbackRoute as Route;
-                let name = self.words.as_slice().first().map(String::as_str).unwrap_or("");
+                let name = parser.words.as_slice().first().map(String::as_str).unwrap_or("");
                 let plan = match syntax::rv_callback_plan(
-                    family, declared.map(|slot| slot.writable), standard.is_some(), lantern.is_some(), self.synchronous,
+                    family, declared.map(|slot| slot.writable), standard.is_some(), lantern.is_some(), parser.synchronous,
                     function_values::callable_source(scope, name), matches!(name, "|" | "||"),
-                    || self.stored_argument(scope),
+                    || parser.stored_argument(scope),
                 ) {
                     Ok(plan) => plan,
-                    Err(message) => { self.discard()?; return Err(message); }
+                    Err(message) => { parser.discard()?; return Err(message); }
                 };
                 let relay = scope.callback_refs && matches!(context, ArgumentContext::Ordinary)
-                    && self.declarations.callback_body(target);
+                    && parser.declarations.callback_body(target);
                 if !plan.p_stored { order.inline_callback(position); }
                 let callback = match plan.p_route {
-                    Route::v_Action => self.action_argument(scope, arity, plan.p_stored)?,
-                    Route::v_Stored => self.forward_value(scope, arity)?,
-                    Route::v_Job => self.closure(scope, ClosureMode::Job(arity))?,
+                    Route::v_Action => parser.action_argument(scope, arity, plan.p_stored)?,
+                    Route::v_Stored => parser.forward_value(scope, arity)?,
+                    Route::v_Job => parser.closure(scope, ClosureMode::Job(arity))?,
                     Route::v_Named(inline, forward) => {
-                        self.callback_argument(scope, arity, inline, plan.p_writable, forward)?
+                        parser.callback_argument(scope, arity, inline, plan.p_writable, forward)?
                     }
                 };
                 if declared.is_some() {
-                    if let Some(trace) = &mut self.trace {
-                        trace.record(start..self.words.pos, &callback);
+                    if let Some(trace) = &mut parser.trace {
+                        trace.record(start..parser.words.pos, &callback);
                     }
                 }
-                if !self.at(")") && !self.at(",") {
+                if !parser.at(")") && !parser.at(",") {
                     syntax::rv_callback_boundary(family, declared.is_some(), || {
                         standard.as_ref().map(|op| format!("{}.{}", op.module, op.name))
                     })?;
                 }
                 args.push(if relay {
-                    syntax::rv_relay_callback(callback, self.words.all[start].clone(), plan.p_borrowed, plan.p_writable)
+                    syntax::rv_relay_callback(callback, parser.words.all[start].clone(), plan.p_borrowed, plan.p_writable)
                 } else { callback });
             } else {
-                args.push(self.expression(scope, 0)?);
+                args.push(parser.expression(scope, 0)?);
             }
             let crosses_threads = syntax::rv_thread_argument(
                 family, matches!(context, ArgumentContext::Spawn), arity.is_some(),
             );
-            let ty = if expected == 0 && !crosses_threads { 0 } else { self.expression_type(scope, start) };
+            let ty = if expected == 0 && !crosses_threads { 0 } else { parser.expression_type(scope, start) };
             if crosses_threads {
-                self.declarations.typing.graph.bound(start, ty, "send", signature.definition);
+                parser.declarations.typing.graph.bound(start, ty, "send", signature.definition);
             }
             let input = Argument { parameter: position, expected, actual: Value { token: start, ty } };
-            self.declarations.typing.graph.argument(&mut call, input, signature.definition);
-            if !self.at(",") {
-                break;
-            }
-            self.discard()?;
-        }
-        self.expect(")")?;
+            parser.declarations.typing.graph.argument(&mut call, input, signature.definition);
+            Ok(parser.words.pos as u64)
+        };
+        let words = self.words.all.clone();
+        #[cfg(rv_scanner)]
+        let words = syntax::shared_tokens(words);
+        let end = syntax::rv_argument_items(words, self.words.pos as u64, |at, part| {
+            self.words.pos = at as usize;
+            read(self, part).map_err(|issue| (self.words.pos as u64, issue))
+        }).map_err(|(at, issue)| {
+            self.words.pos = at as usize;
+            issue
+        })?;
+        self.words.pos = end as usize;
         self.declarations.typing.graph.remember(call.result.token, self.words.pos, call.result.ty);
         let callback = target.strip_prefix("p_").and_then(|name| match scope.bindings.get(name) {
             Some(Binding::Callback { arity, .. }) => Some(*arity as u64),

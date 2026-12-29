@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! A call may start with positional arguments and finish with labels. The
 //! argument order is resolved before parsing each value, including callbacks.
-use super::super::{ir::Call, modules, spelling};
+use super::super::{ir::Call, spelling};
 use super::{Parser, Result};
 use super::syntax;
 #[cfg(not(rv_scanner))]
@@ -90,23 +90,14 @@ impl Order {
         self.1.push(position);
     }
 
+    // The RustV list reader has consumed a label but not its colon.
     pub(super) fn parameter(
         &mut self,
         parser: &mut Parser,
         target: &str,
         index: usize,
+        name: String,
     ) -> Result<usize> {
-        let words = parser.words.as_slice();
-        let (colon, qualified) = match words {
-            [_, mark, next, ..] => (mark == ":", next == ":"),
-            _ => (false, false),
-        };
-        match syntax::rv_argument_form(self.0.is_some(), colon, qualified, || modules::ident(&words[0])) {
-            Ok(false) => return Ok(index),
-            Ok(true) => {}
-            Err(issue) => { parser.take()?; return Err(issue); }
-        }
-        let name = parser.name()?;
         let signature = parser.declarations.parameter_names(target);
         let names = signature.unwrap_or_default();
         let position = syntax::rv_argument_position(
@@ -122,11 +113,6 @@ impl Order {
         // parameter mapping, including across local-module boundaries.
         #[cfg(browser_frontend)]
         parser.words.labels.push((parser.words.pos - 1, position));
-        parser.expect(":")?;
-        if let Err(issue) = syntax::rv_argument_value(parser.at(")"), parser.at(","), || name.clone()) {
-            parser.take()?;
-            return Err(issue);
-        }
         Ok(position)
     }
 

@@ -291,6 +291,45 @@ pub(super) fn rv_library_count(
     Err(format!("{} expects {hint}, got {actual}", operation()))
 }
 
+// Seed reader for compiler/argument_items.rv.
+pub(super) enum rv_ArgumentItem {
+    v_Label(u64, String),
+    v_Value(u64),
+}
+
+pub(super) fn rv_argument_items(
+    words: Arc<Vec<String>>, mut at: u64,
+    mut read: impl FnMut(u64, rv_ArgumentItem) -> Result<u64, (u64, String)>,
+) -> Result<u64, (u64, String)> {
+    let mut named = false;
+    let mut index = 0;
+    let word = |pos| words.get(pos as usize).map_or("", String::as_str);
+    while word(at) != ")" {
+        let (colon, qualified) = match &words[at as usize..] {
+            [_, mark, next, ..] => (mark == ":", next == ":"),
+            _ => (false, false),
+        };
+        let label = rv_argument_form(named, colon, qualified, || super::super::modules::ident(word(at)))
+            .map_err(|issue| if word(at).is_empty() { (at, "unexpected end of file".into()) } else { (at + 1, issue) })?;
+        let slot = if label {
+            let name = word(at).to_owned();
+            let resolved = read(at + 1, rv_ArgumentItem::v_Label(index, name.clone()))?;
+            at += 2;
+            named = true;
+            rv_argument_value(word(at) == ")", word(at) == ",", || name.clone()).map_err(|e| (at + 1, e))?;
+            resolved
+        } else { index };
+        let next = read(at, rv_ArgumentItem::v_Value(slot))?;
+        if next <= at || next > words.len() as u64 { return Err((at, "invalid argument cursor".into())); }
+        at = next;
+        index += 1;
+        if word(at) != "," { break; }
+        at += 1;
+    }
+    if word(at) != ")" { return Err((at + u64::from(!word(at).is_empty()), expected(word(at), ")"))); }
+    Ok(at + 1)
+}
+
 // Seed checks for compiler/argument_labels.rv.
 pub(super) fn rv_argument_form(
     named: bool, colon: bool, qualified: bool, identifier: impl Fn() -> bool,
