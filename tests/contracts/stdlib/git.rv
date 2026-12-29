@@ -7148,6 +7148,50 @@ fn test_git_checkout_stream() -> result<unit> {
     })
 }
 
+fn test_git_checkout_path() -> result<unit> {
+    trials(|n| {
+        let middle = if n%2==0 { hex"ff80" } else { encoding.bytes("雪"+int_text(n)) };
+        let key = bytes.concat(bytes.concat(b"src/",middle),b"/file");
+        let parts = [b"src",middle,b"file"];
+        let mut calls = 0;
+        let result = _checkout_path(key,false,|start,end| {
+            test.equal(key[start..end],parts[calls]);
+            calls+=1;
+            some(if calls==3 { _CheckoutEntry::Leaf } else { _CheckoutEntry::Directory })
+        });
+        test.equal(result,some(true));
+        test.equal(calls,3);
+        for stop in 0..3 {
+            for kind in 0..3 {
+                let mut seen = 0;
+                let found = _checkout_path(key,false,|start,end| {
+                    let i = seen;
+                    seen+=1;
+                    test.equal(key[start..end],parts[i]);
+                    if i!=stop { return some(_CheckoutEntry::Directory); }
+                    if kind==0 { return none(); }
+                    if kind==1 { return some(_CheckoutEntry::Absent); }
+                    some(_CheckoutEntry::Leaf)
+                });
+                test.equal(seen,stop+1);
+                test.equal(found,if kind==0 { none() } else { some(kind==2 && stop==2) });
+            }
+        }
+        for bad in [b"",b"/name",b"src/",b"src//x",b"src/.",b"../name",b".GiT/config",
+                    b"src/.git/data",b"src/.GITATTRIBUTES",b".gitattributes/x",b"bad\0name"] {
+            test.equal(_checkout_path(bad,false,|a,b| some(_CheckoutEntry::Absent)),none());
+        }
+        for name in [b"one\\two",b"src/C:other",b"src/name:extra"] {
+            let mut accessed = false;
+            test.equal(_checkout_path(name,true,|a,b| { accessed=true; some(_CheckoutEntry::Directory) }),none());
+            test.equal(accessed,false);
+            test.equal(_checkout_path(name,false,|a,b| some(_CheckoutEntry::Directory)),some(true));
+        }
+        test.equal(_checkout_path(b"src/.gitattributes",true,|a,b| some(_CheckoutEntry::Directory)),some(true));
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

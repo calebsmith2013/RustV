@@ -242,20 +242,44 @@ fn _checkout_stream<T>(int size, bytes header, bool ident, option<(text,bool)> n
     some(state)
 }
 
-// Reject traversal components and ambiguous attribute names before the host
-// reads the checkout. Names do not need to round-trip through Unicode.
-fn _status_path(bytes key) -> bool {
+enum _CheckoutEntry { Directory, Leaf, Absent }
+
+// Git stores byte paths with slash separators. Give the host only one
+// normal component at a time. A link counts as a leaf even when its
+// target is a directory. A missing entry or a non-directory
+// parent means the indexed path has been deleted. Unsafe names and
+// failed probes stop direct inspection.
+fn _checkout_path(bytes key, bool windows, mut fn(int,int) -> option<_CheckoutEntry> probe)
+                  -> option<bool> {
+    if buf.contains(key,0) || (windows && (buf.contains(key,92) || buf.contains(key,58))) {
+        return none();
+    }
+    let size = buf.len(key);
     let mut start = 0;
-    for end in 0..buf.len(key)+1 {
-        if end<buf.len(key) && byte_at(key,end)!=47 { continue; }
+    let mut present = true;
+    for end in 0..size+1 {
+        if end<size && byte_at(key,end)!=47 { continue; }
         let part = key[start..end];
         if part==b"" || part==b"." || part==b".." || _index_match(part,b".git",true) ||
-           (_index_match(part,b".gitattributes",true) && (part!=b".gitattributes" || end!=buf.len(key))) {
-            return false;
+           (_index_match(part,b".gitattributes",true) && (part!=b".gitattributes" || end!=size)) {
+            return none();
+        }
+        if present {
+            match probe(start,end)? {
+                _CheckoutEntry::Absent { present=false; }
+                _CheckoutEntry::Leaf { present=end==size; }
+                _CheckoutEntry::Directory {}
+            }
         }
         start=end+1;
     }
-    true
+    some(present)
+}
+
+// Validate the complete index spelling before reading the worktree.
+// The platform check runs again on the actual spelling used for lookup.
+fn _status_path(bytes key) -> bool {
+    is_some(_checkout_path(key,false,|start,end| some(_CheckoutEntry::Directory)))
 }
 
 // The public snapshot requires safe text paths. Status instead budgets

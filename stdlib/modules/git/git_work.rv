@@ -323,25 +323,28 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
                    bool cleanup) -> option<int> {
     let mut path = root.to_path_buf();
     let mut meta = none();
-    let relative = stored_git_path(file.p_path.clone())?;
-    let mut parts = relative.components().peekable();
-    while let some(component) = parts.next() {
-        let std::path::Component::Normal(name) = component else { return none(); };
-        if name.eq_ignore_ascii_case(std::ffi::OsStr::new(".git")) { return none(); }
-        path.push(name);
+    use rustv::rv__CheckoutEntry as Entry;
+    let present = rustv::rv__checkout_path(file.p_path.clone(), cfg!(windows), |start, end| {
+        let name = &file.p_path[start as usize..end as usize];
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            path.push(std::ffi::OsStr::from_bytes(name));
+        }
+        #[cfg(not(unix))]
+        path.push(std::str::from_utf8(name).ok()?);
         match path.symlink_metadata() {
-            ok(info) => meta = some(info),
-            err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
-                meta = none();
-                break;
+            ok(info) => {
+                let kind = if info.is_dir() { Entry::v_Directory } else { Entry::v_Leaf };
+                meta = some(info);
+                some(kind)
             }
-            err(_) => return none(),
+            err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => {
+                some(Entry::v_Absent)
+            }
+            err(_) => none(),
         }
-        if parts.peek().is_some() && !meta.as_ref()?.is_dir() {
-            meta = none();
-            break;
-        }
-    }
+    })?;
     let mut mode = 0;
     let mut size = 0;
     let mut link = false;
@@ -349,7 +352,8 @@ fn checkout_change(&Path root, rustv::rv__StatusFile file, &Database<'_> odb,
     let mut fields = Vec::new();
     #[cfg(not(unix))]
     let fields = Vec::new();
-    if let some(data) = meta {
+    if present {
+        let data = meta?;
         link = data.is_symlink();
         size = data.len();
         #[cfg(unix)]

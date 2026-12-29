@@ -559,6 +559,26 @@ def exercise(app, work):
     git(status_dir, "rm", "-q", "source")
     git(status_dir, "commit", "-qm", "remove source")
 
+    # Replacing a directory with a link to the identical contents still
+    # removes the indexed child. Do not follow a file or link in a parent.
+    parent = status_dir / "block"
+    (parent / "dir").mkdir(parents=True)
+    (parent / "dir" / "name").write_bytes(b"checking")
+    git(status_dir, "add", "block")
+    git(status_dir, "commit", "-qm", "nested checkout")
+    other = work / "moved-directory"
+    parent.rename(other)
+    flagged_status(b" D block/dir/name\0")
+    parent.write_bytes(b"ordinary file")
+    flagged_status(b" D block/dir/name\0?? block\0")
+    parent.unlink()
+    if os.name != "nt":
+        parent.symlink_to(other)
+        flagged_status(b" D block/dir/name\0?? block\0")
+        parent.unlink()
+    other.rename(parent)
+    flagged_status(b"")
+
     if hasattr(os, "mkfifo"):
         pipe = status_dir / "pipe"
         os.mkfifo(pipe)
