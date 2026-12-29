@@ -141,6 +141,44 @@ fn _work_directory(path dir, path common, path fallback, fn() -> result<bool> li
     ok(some(fallback))
 }
 
+// Inspect a gitfile only if its canonical absolute pointer and the
+// files it selects belong to this user. For a linked checkout, verify
+// the reverse pointer and the exact registration under worktrees.
+fn _inspection_pointer(int user, path root, fn(path,text) -> option<(int,bool)> metadata,
+                       fn(path,text) -> bool absent, fn(path,text) -> option<bytes> read,
+                       fn(path,bytes) -> result<path> resolve, fn(path) -> bytes raw) -> option<(path,path)> {
+    if metadata(root,".")!=some((user,true)) || metadata(root,".git")!=some((user,false)) { return none(); }
+    let pointer = _metadata_link(read(root,".git")?)?;
+    let ok(dir) = resolve(root,pointer) else { return none(); };
+    if raw(dir)!=pointer || metadata(dir,".")!=some((user,true)) { return none(); }
+    if metadata(dir,"HEAD")!=some((user,false)) { return none(); }
+    let shared = if absent(dir,"commondir") {
+        if !absent(dir,"gitdir") { return none(); }
+        dir
+    } else {
+        for key in ["commondir","gitdir"] {
+            if metadata(dir,key)!=some((user,false)) { return none(); }
+        }
+        if _worktree_link(read(dir,"commondir")?)!=some(b"../..") { return none(); }
+        if _worktree_link(read(dir,"gitdir")?)!=some(buf.concat(raw(root),b"/.git")) { return none(); }
+        let ok(common) = resolve(dir,b"../..") else { return none(); };
+        if metadata(common,".")!=some((user,true)) || metadata(common,"worktrees")!=some((user,true)) {
+            return none();
+        }
+        let name = buf.strip_prefix(pointer,buf.concat(raw(common),b"/worktrees/"))?;
+        if buf.len(name)==0 || buf.contains(name,47) { return none(); }
+        if !absent(common,"commondir") || !absent(common,"gitdir") { return none(); }
+        common
+    };
+    for item in ["objects","refs","config"] {
+        if metadata(shared,item)!=some((user,item!="config")) { return none(); }
+    }
+    for marker in ["shallow","info/grafts","config.worktree"] {
+        if !absent(dir,marker) || (dir!=shared && !absent(shared,marker)) { return none(); }
+    }
+    some((dir,shared))
+}
+
 // Short-lived inspections can read a conventional checkout or an explicit
 // bare repository directly. Verify ownership and kinds before reading
 // settings. The full opener handles other layouts and safe directories.
@@ -156,7 +194,12 @@ fn _inspection_layout(int user, bool bare, fn(text) -> option<(int,bool)> metada
     for name in ["commondir","gitdir","shallow","info/grafts","config.worktree"] {
         if !absent(name) { return false; }
     }
-    let some(settings) = config() else { return false; };
+    _inspection_settings(bare,config())
+}
+
+// Validate settings only after checking all metadata directories.
+fn _inspection_settings(bool bare, option<_GitSettings> config) -> bool {
+    let some(settings) = config else { return false; };
     let entries = settings.entries;
     if map_contains(entries,b"core.worktree") { return false; }
     let flag = option_unwrap_or(map_get(entries,b"core.bare"),some(b"false"));
@@ -166,7 +209,7 @@ fn _inspection_layout(int user, bool bare, fn(text) -> option<(int,bool)> metada
     _inspection_format(entries)
 }
 
-// Only version one declares extensions. On an ordinary unlinked checkout
+// Only version one declares extensions. On an ordinary checkout
 // without a worktree config file, the supported flags leave storage
 // unchanged. An unknown format still needs the full repository checks.
 fn _inspection_format(map<bytes,option<bytes>> entries) -> bool {

@@ -169,18 +169,30 @@ impl Repository {
         if inspection {
             use std::os::unix::fs::MetadataExt;
             if let (ok(root), ok(user)) = (path.canonicalize(), repository_user()) {
+                let metadata = |dir: PathBuf, name: text| {
+                    let data = dir.join(name).symlink_metadata().ok()?;
+                    (data.is_file() || data.is_dir()).then(|| (data.uid() as int, data.is_dir()))
+                };
+                let absent = |dir: PathBuf, name: text| {
+                    dir.join(name).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                };
                 let marker = root.join(".git");
-                let bare = marker.symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+                let bare = absent(root.clone(), ".git".into());
                 repo.directory = if bare { root.clone() } else { marker };
                 repo.common = repo.directory.clone();
-                if rustv::rv__inspection_layout(user as int, bare, |name| {
-                    let data = root.join(name).symlink_metadata().ok()?;
-                    (data.is_file() || data.is_dir()).then(|| (data.uid() as int, data.is_dir()))
-                }, |name| {
-                    repo.directory.join(name).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
-                }, || repo.config().ok()) {
+                if rustv::rv__inspection_layout(user as int, bare, |name| metadata(root.clone(), name),
+                    |name| absent(repo.directory.clone(), name), || repo.config().ok()) {
                     if !bare { repo.checkout = some(root); }
                     return ok(repo);
+                }
+                if let some((local, common)) = rustv::rv__inspection_pointer(user as int, root.clone(),
+                    metadata, absent, worktree_pointer, worktree_storage, config_name) {
+                    repo.directory = local;
+                    repo.common = common;
+                    if rustv::rv__inspection_settings(false, repo.config().ok()) {
+                        repo.checkout = some(root);
+                        return ok(repo);
+                    }
                 }
             }
         }

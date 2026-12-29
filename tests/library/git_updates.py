@@ -171,6 +171,12 @@ def exercise(app, work):
     git(group, "worktree", "add", "-q", "--detach", str(detached))
     git(group, "worktree", "add", "-q", "--detach", str(stale))
     stale.rename(work / "unregistered location")
+    # Linked checkouts have separate indices and share the committed tree.
+    (attached / "start").write_bytes(b"linked edit")
+    for checkout, label, extra in ((attached, b"other", b" M start\0"), (group, b"main", b"")):
+        report = subprocess.check_output([app, "report", "4096"], cwd=checkout, env=env, timeout=30)
+        assert report == b"all\0## " + label + b"\0" + extra, report
+    git(attached, "restore", "--", "start")
     # Accept both kinds of pointer, including CRLF. Neither an incomplete
     # registration nor an invalid link may hide a usable checkout.
     registrations = group / ".git/worktrees"

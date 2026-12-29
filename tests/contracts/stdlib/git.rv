@@ -6563,6 +6563,73 @@ fn test_git_named_message_classes() -> result<unit> {
     })
 }
 
+fn test_git_inspection_pointer() -> result<unit> {
+    trials(|n| {
+        let user = n%65536;
+        let root = path("root");
+        let dir = path("registration");
+        let shared = path("common");
+        let marker = encoding.bytes("/project/.git/worktrees/branch"+int_text(n));
+        let plain = |key| if key==root { b"/repo" } else if key==shared { b"/project/.git" } else { marker };
+        let missing = none::<(path,path)>();
+        let directory = |key| key=="." || key=="worktrees" || key=="objects" || key=="refs";
+        let data = |base,key| some((user,directory(key)));
+        let absent = |base,key| base!=dir || (key!="gitdir" && key!="commondir");
+        let read = |base,key| {
+            if key==".git" { return some(bytes.concat(b"gitdir: ",marker)); }
+            if key=="commondir" { return some(b"../..\r\n"); }
+            some(b"/repo/.git\n")
+        };
+        let resolve = |base,key| {
+            if base==root && key==marker { return ok(dir); }
+            if base==dir && key==b"../.." { return ok(shared); }
+            err("bad pointer")
+        };
+        test.equal(_inspection_pointer(user,root,data,absent,read,resolve,plain),some((dir,shared)));
+        test.equal(_inspection_pointer(user,root,data,|base,key| true,read,resolve,plain),some((dir,dir)));
+        test.equal(_inspection_pointer(user,root,data,|base,key| key!="gitdir",read,resolve,plain),missing);
+        let settings = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),list<(bytes,option<bytes>)>());
+        test.expect(_inspection_settings(false,some(settings)),"separate directory");
+        test.expect(!_inspection_settings(false,none()),"missing configuration");
+        for pair in [(root,"."),(root,".git"),(dir,"."),(dir,"HEAD"),(dir,"gitdir"),(dir,"commondir"),
+                     (shared,"."),(shared,"worktrees"),(shared,"objects"),(shared,"refs"),(shared,"config")] {
+            for mode in 0..3 {
+                let inspect = |base,key| {
+                    if pair!=(base,key) { return data(base,key); }
+                    if mode==0 { return none::<(int,bool)>(); }
+                    some((if mode==1 { user+1 } else { user },directory(key)!=(mode==2)))
+                };
+                test.equal(_inspection_pointer(user,root,inspect,absent,read,resolve,plain),missing);
+            }
+        }
+        for pair in [(shared,"gitdir"),(shared,"commondir"),(shared,"config.worktree"),(dir,"info/grafts"),
+                     (shared,"shallow"),(dir,"config.worktree"),(dir,"shallow")] {
+            test.equal(_inspection_pointer(user,root,data,|base,key| {
+                pair!=(base,key) && absent(base,key)
+            },read,resolve,plain),missing);
+        }
+        for pair in [(".git",b"gitdir: not-the-directory"),(".git",b"broken"),("gitdir",b"/repo2/.git"),
+                     ("commondir",b"../../elsewhere"),("gitdir",b"")] {
+            let (file,replacement) = pair;
+            test.equal(_inspection_pointer(user,root,data,absent,|base,key| {
+                if key==file { return some(replacement); }
+                read(base,key)
+            },resolve,plain),missing);
+        }
+        for bad in [root,dir,shared] {
+            test.equal(_inspection_pointer(user,root,data,absent,read,resolve,|base| {
+                if base==bad { return b"/changed"; }
+                plain(base)
+            }),missing);
+        }
+        test.equal(_inspection_pointer(user,root,data,absent,read,|base,key| {
+            if base==dir { return err("missing common directory"); }
+            resolve(base,key)
+        },plain),missing);
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;
