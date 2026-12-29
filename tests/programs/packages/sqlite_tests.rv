@@ -5,14 +5,33 @@ use super::*;
 // A cell must retain signed precision or fail before its JSON value is published.
 #[test]
 fn cell_kinds_and_encoding() {
-    assert_eq!(cell(ValueRef::Integer(i64::MIN)).unwrap().as_i64(), Some(i64::MIN));
-    assert!(cell(ValueRef::Null).unwrap().is_null());
-    let checked_1 = is_err(cell(ValueRef::Real(f64::INFINITY)));
+    assert_eq!(cell(ValueRef::Integer(i64::MIN),64).unwrap().p_value.as_i64(), Some(i64::MIN));
+    assert!(cell(ValueRef::Null,64).unwrap().p_value.is_null());
+    let checked_1 = is_err(cell(ValueRef::Real(f64::INFINITY),64));
     assert!(checked_1);
-    let checked_2 = is_err(cell(ValueRef::Text(&[255])));
+    let checked_2 = is_err(cell(ValueRef::Text(&[255]),64));
     assert!(checked_2);
-    let checked_3 = is_err(cell(ValueRef::Blob));
+    let checked_3 = is_err(cell(ValueRef::Blob,64));
     assert!(checked_3);
+}
+
+// Compare the borrowed measurement against the dynamic JSON writer.
+#[test]
+fn quoted_cell_width() {
+    for byte in 0..=127u8 {
+        let source = [byte, 34, 92, 0xe9, 0x9b, 0xaa];
+        let expected = Value::from(std::str::from_utf8(&source).unwrap().to_owned());
+        let width = expected.compact_len(64).unwrap();
+        let exact = cell(ValueRef::Text(&source), width).unwrap();
+        assert_eq!(exact.p_width, Some(width));
+        assert_eq!(exact.p_value, expected);
+        let short = cell(ValueRef::Text(&source), width - 1);
+        assert!(short.is_err());
+    }
+    let raw = cell(ValueRef::Text(&[255]), 0);
+    assert_eq!(raw.err().unwrap(), "SQLite result exceeds byte limit");
+    let invalid = cell(ValueRef::Text(&[255]), 1);
+    assert!(invalid.err().unwrap().contains("utf-8"));
 }
 
 // Accept one result set and reject a second statement even if both are read-only.

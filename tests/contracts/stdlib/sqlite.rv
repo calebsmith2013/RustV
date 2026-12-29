@@ -199,6 +199,40 @@ fn test_sqlite_statements() -> result<unit> {
     })
 }
 
+fn test_sqlite_cell_sizes() -> result<unit> {
+    trials(|n| {
+        let count = n%65;
+        let code = n%256;
+        let cost = if list_contains([8,9,10,12,13,34,92],code) { 2 } else if code<32 { 6 } else { 1 };
+        let need = 2+count*cost;
+        test.equal(_sql_quoted(count,need,|i| code),some(need));
+        test.equal(_sql_quoted(count,need-1,|i| code),none::<int>());
+        test.equal(_sql_quoted(count,MAX_INT,|i| code),some(need));
+        test.equal(_sql_quoted(MAX_INT,MAX_INT,|i| 65),none::<int>());
+        test.equal(_sql_quoted(2,4,|i| {
+            test.equal(i,0);
+            10
+        }),none::<int>());
+        let skip = || err::<_SqlCell<int>>("unexpected text read");
+        let measure = |value,limit| if value<=limit { some(value) } else { none::<int>() };
+        let scalar = _sql_cell(_SqlOutput::Scalar(n),n,skip,measure)?;
+        test.equal((scalar.value,scalar.width),(n,some(n)));
+        let real = _sql_cell(_SqlOutput::Real(some(7)),6,skip,measure)?;
+        test.equal(real.width,none::<int>());
+        let issue = |input| match _sql_cell(input,6,skip,measure) {
+            ok(_) { "unexpected success" }
+            err(message) { message }
+        };
+        test.equal(issue(_SqlOutput::Text(7)),"SQLite result exceeds byte limit");
+        test.equal(issue(_SqlOutput::Text(6)),"unexpected text read");
+        test.equal(issue(_SqlOutput::Blob),"use hex() to select a binary column as text");
+        test.equal(issue(_SqlOutput::Real(none())),"non-finite SQLite real");
+        let read = _sql_cell(_SqlOutput::Text(3),5,|| ok(_SqlCell(n,some(5))),measure)?;
+        test.equal((read.value,read.width),(n,some(5)));
+        ok(())
+    })
+}
+
 fn test_sqlite_record_budget() -> result<unit> {
     trials(|n| {
         let keys = ["z","a"];

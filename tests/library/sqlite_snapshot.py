@@ -66,6 +66,14 @@ def exercise(driver, directory):
     total = len(json.dumps(escaped_rows, ensure_ascii=False, separators=(",", ":")).encode())
     assert query(query_rows, params, size=total) == escaped_rows
     query(query_rows, params, size=total - 1, reject=True)
+    # The raw string fits at both limits. Its escaped form fits exactly
+    # at the higher limit, including a zero byte and every control escape.
+    controls = "".join(map(chr, range(32))) + '"\\雪'
+    bounded = {"\\\n\"": controls * 13}
+    width = len(json.dumps([bounded], ensure_ascii=False, separators=(",", ":")).encode())
+    selection = 'SELECT ?1 AS "\\\n"""'
+    assert query(selection, [controls * 13], size=width) == [bounded]
+    query(selection, [controls * 13], size=width - 1, reject=True)
     # Reuse quoted keys across rows. Empty results pay only for brackets,
     # even when a single key would be longer than the entire allowance.
     assert query(query_rows.split(" UNION")[0] + " WHERE 0", params, size=2) == []

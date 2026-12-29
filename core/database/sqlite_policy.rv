@@ -306,6 +306,45 @@ fn _sql_layout(list<text> names, int limit, fn(text,int) -> option<int> quote) -
 struct _SqlCell<T>(T value, option<int> width);
 struct _SqlRecord<T>(map<text,T> fields, int size);
 
+// Measure a borrowed UTF-8 value using the escapes in core/json/json_string.rv.
+// Reserve the raw byte length and quotes first, then charge only the extra
+// bytes. Multibyte characters stay unchanged and the total cannot wrap.
+fn _sql_quoted(int size, int budget, fn(int) -> int byte) -> option<int> {
+    if budget<2 || size>budget-2 { return none(); }
+    let mut left = budget-2-size;
+    for i in 0..size {
+        let c = byte(i);
+        let extra = match c {
+            8 | 9 | 10 | 12 | 13 | 34 | 92 { 1 }
+            _ { if c<32 { 5 } else { 0 } }
+        };
+        if extra>left { return none(); }
+        left-=extra;
+    }
+    some(budget-left)
+}
+
+enum _SqlOutput<T> { Scalar(T), Real(option<T>), Text(int), Blob }
+
+// The raw size check precedes UTF-8 validation. Preserve that diagnostic
+// order, and defer copying text until the escaped token fits as well.
+fn _sql_cell<T>(_SqlOutput<T> source, int room, fn() -> result<_SqlCell<T>> string,
+                fn(T,int) -> option<int> measure) -> result<_SqlCell<T>> {
+    let value = match source {
+        _SqlOutput::Text(size) {
+            _sql_bytes(room,some(size))?;
+            return string();
+        }
+        _SqlOutput::Blob { return err("use hex() to select a binary column as text"); }
+        _SqlOutput::Scalar(item) { item }
+        _SqlOutput::Real(real) {
+            let some(item) = real else { return err("non-finite SQLite real"); };
+            item
+        }
+    };
+    ok(_SqlCell(value,measure(value,room)))
+}
+
 // Read in column order, debiting each compact JSON scalar before the
 // next cell is borrowed. Do not retain partial records after an error.
 fn _sql_record<T>(list<text> names, int budget, option<int> overhead,

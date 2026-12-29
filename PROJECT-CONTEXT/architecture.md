@@ -870,7 +870,7 @@ time so a later invalid binding cannot mask an earlier SQLite error. Keep
 signed insert IDs and the cumulative total (including cascades) separate
 from the direct counts. Only commit after receiving the full receipt.
 `stdlib/packages/sqlite/binding.rv` maps callbacks and borrowed scalar views into that policy.
-Keep string allocation after the byte check. `_sql_transaction` controls
+`_sql_cell` checks raw text length before UTF-8 validation. `_sql_quoted` charges quotes and escapes before the first owned copy. Keep its counts aligned with `core/json/json_string.rv` using `quoted_cell_width` in `tests/programs/packages/sqlite_tests.rv` and `tests/library/sqlite_snapshot.py`. `_sql_transaction` controls
 the lock, header reads, creation writes, body and commit in that order.
 `binding::transaction` owns the connection until commit succeeds. A failed
 step drops the connection to roll back the transaction. Use named `_SqlHeader`, `_SqlCell` and `_SqlRecord` types because

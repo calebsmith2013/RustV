@@ -21,15 +21,27 @@ pub struct Snapshot {
     pub RvList<Value> p_rows,
 }
 
-// Preserve JSON scalar types and reject binary, nonfinite and malformed text values.
-fn cell(ValueRef<'_> value) -> ReadResult<Value> {
-    ok(match value {
-        ValueRef::Null => Value::default(),
-        ValueRef::Integer(number) => Value::from(number),
-        ValueRef::Real(number) => Value::try_from(number).map_err(|_| "non-finite SQLite real")?,
-        ValueRef::Text(bytes) => Value::from(std::str::from_utf8(bytes)?.to_owned()),
-        ValueRef::Blob => return err("use hex() to select a binary column as text".into()),
-    })
+// Borrow SQLite text through validation and measurement. Copy only the
+// UTF-8 bytes which fit in the remaining compact JSON budget.
+fn cell(ValueRef<'_> value, int room) -> result<policy::rv__SqlCell<Value>, text> {
+    use policy::rv__SqlOutput as Output;
+    let mut raw: &[u8] = &[];
+    let input = match value {
+        ValueRef::Null => Output::v_Scalar(Value::default()),
+        ValueRef::Integer(number) => Output::v_Scalar(Value::from(number)),
+        ValueRef::Real(number) => Output::v_Real(Value::try_from(number).ok()),
+        ValueRef::Text(bytes) => {
+            raw = bytes;
+            Output::v_Text(len(bytes) as int)
+        }
+        ValueRef::Blob => Output::v_Blob,
+    };
+    policy::rv__sql_cell(input, room, || {
+        let decoded = std::str::from_utf8(raw).map_err(|e| e.to_string())?;
+        let width = policy::rv__sql_quoted(len(raw) as int, room, |i| raw[i as usize] as int);
+        policy::rv__sql_bytes(room, width)?;
+        ok(policy::rv__SqlCell { p_value: Value::from(decoded.to_owned()), p_width: width })
+    }, |scalar, limit| scalar.compact_len(limit))
 }
 
 // Read the header and bounded results under the same read-only transaction.
@@ -73,7 +85,7 @@ fn query(
     let names = statement.column_names()?;
     let names = policy::rv__sql_columns(policy::RvList::new(names))?;
     let overhead = policy::rv__sql_layout(names.clone(), max_bytes, |key, room| {
-        Value::from(key).compact_len(room)
+        policy::rv__sql_quoted(len(key.as_bytes()) as int, room, |i| key.as_bytes()[i as usize] as int)
     });
     let (bindings, _) = binding::parameters(parameters.as_slice(), len(sql) as int, none())?;
     let mut cursor = statement.query(&bindings)?;
@@ -87,13 +99,7 @@ fn query(
             return ok(Step::v_Row(none()));
         }
         let record = policy::rv__sql_record(names.clone(), remaining, overhead, |index, room| {
-            let raw = row.get_ref(index as usize)?;
-            if let ValueRef::Text(bytes) = raw {
-                policy::rv__sql_bytes(room, some(len(bytes) as int))?;
-            }
-            let value = cell(raw).map_err(|e| e.to_string())?;
-            let width = value.compact_len(room);
-            ok(policy::rv__SqlCell { p_value: value, p_width: width })
+            cell(row.get_ref(index as usize)?, room)
         })?;
         push(rows, Value::from(record.p_fields.into_map()));
         ok(Step::v_Row(some(record.p_size)))
