@@ -1,63 +1,77 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Plan a conventional origin fetch and publish the resulting references.
+// Plan a conventional branch fetch and publish the resulting references.
 use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
-eq struct _LocalOrigin(text url, bytes directory, text merge);
+eq struct _LocalOrigin(text remote, text url, bytes directory, text merge);
 
-// Require the ordinary fetch mapping and a single unambiguous origin.
+// Select exactly one tracking namespace. A slash would make the
+// ownership of stale names ambiguous between two remotes.
+fn _tracking_prefix(text remote) -> option<text> {
+    if utf8.byte_len(remote)>255 || utf8.contains_any(remote,[47]) || !_clone_branch(remote) { return none(); }
+    some("refs/remotes/"+remote+"/")
+}
+
+// Require the ordinary fetch mapping and one unambiguous remote.
 // Reject config stacks that can rewrite URLs or change the transport.
 // Keep file URLs in their original spelling in FETCH_HEAD.
-fn _local_origin(text branch, option<text> expected, path file,
+fn _local_origin(text branch, text remote, option<text> expected, path file,
                  fn(path) -> result<option<bytes>> read) -> option<_LocalOrigin> {
-    _fetch_origin(branch,expected,false,file,read)
+    _fetch_origin(branch,remote,expected,false,file,read)
 }
 
 // An HTTP transfer requires a previously checked exact URL. No path
 // from it is ever interpreted as a local object directory.
-fn _fetch_origin(text branch, option<text> expected, bool network, path file,
+fn _fetch_origin(text branch, text remote, option<text> expected, bool network, path file,
                  fn(path) -> result<option<bytes>> read) -> option<_LocalOrigin> {
-    let (url,short) = _origin_config(branch,network,file,read)?;
+    if (network || is_some(expected)) && remote!="origin" { return none(); }
+    let (url,short) = _origin_config(branch,remote,network,file,read)?;
     if let some(wanted) = expected { if wanted!=url { return none(); } }
     if network {
         if is_none(expected) || is_none(_smart_requests(url)) { return none(); }
-        return some(_LocalOrigin(url,b"",short));
+        return some(_LocalOrigin(remote,url,b"",short));
     }
     let directory = if utf8.starts_with(url,"/") && _clone_path(url) { encoding.bytes(url) }
                     else { _clone_file_url(url)? };
-    some(_LocalOrigin(url,directory,short))
+    some(_LocalOrigin(remote,url,directory,short))
 }
 
 // Parse local and HTTP origin candidates with the same exclusions.
-fn _origin_config(text branch, bool network, path file, fn(path) -> result<option<bytes>> read)
+fn _origin_config(text branch, text selected, bool network, path file, fn(path) -> result<option<bytes>> read)
     -> option<(text,text)> {
     let ok(remote) = _branch_key(branch,"remote") else { return none(); };
     let ok(merge) = _branch_key(branch,"merge") else { return none(); };
+    let tracking = _tracking_prefix(selected)?;
+    let section_name = "remote."+selected;
+    let nested = encoding.bytes(section_name+"/");
+    let section = encoding.bytes(section_name+".");
+    let fetch = encoding.bytes(section_name+".fetch");
+    let address = encoding.bytes(section_name+".url");
     let mut direct = true;
     let mut entries = map<bytes,bytes>();
     let parsed = _config_each(file,read,|_,_,_| err("fetch include"),|_,_| false,|key,value| {
         if network && (buf.starts_with(key,b"http.") || buf.starts_with(key,b"https.") ||
                        buf.starts_with(key,b"credential.")) { direct=false; }
         if key==encoding.bytes(remote) || key==encoding.bytes(merge) ||
-           key==b"remote.origin.fetch" || key==b"remote.origin.url" {
+           key==fetch || key==address {
             if is_none(value) || map_contains(entries,key) { direct=false; }
             put(entries,key,option_unwrap_or(value,b""));
         } else if key==b"core.logallrefupdates" {
             if _config_boolean(value)!=some(true) { direct=false; }
         } else {
-            for prefix in [b"include.",b"includeif.",b"remote.origin.",b"url.",b"protocol.",
+            for prefix in [b"include.",b"includeif.",section,nested,b"url.",b"protocol.",
                            b"extensions.",b"transfer.",b"fetch.",b"uploadpack.",b"remotes."] {
                 if buf.starts_with(key,prefix) { direct=false; }
             }
         }
     });
-    if !direct || is_err(parsed) || map_get(entries,encoding.bytes(remote))?!=b"origin" ||
-       map_get(entries,b"remote.origin.fetch")?!=b"+refs/heads/*:refs/remotes/origin/*" { return none(); }
+    if !direct || is_err(parsed) || map_get(entries,encoding.bytes(remote))?!=encoding.bytes(selected) ||
+       map_get(entries,fetch)?!=encoding.bytes("+refs/heads/*:"+tracking+"*") { return none(); }
     let ok(full) = encoding.text(map_get(entries,encoding.bytes(merge))?) else { return none(); };
     let short = utf8.strip_prefix(full,"refs/heads/")?;
     if !_clone_branch(short) { return none(); }
-    let ok(url) = encoding.text(map_get(entries,b"remote.origin.url")?) else { return none(); };
+    let ok(url) = encoding.text(map_get(entries,address)?) else { return none(); };
     if utf8.byte_len(url)>12288 { return none(); }
     some((url,short))
 }
@@ -67,7 +81,7 @@ fn _origin_config(text branch, bool network, path file, fn(path) -> result<optio
 // readers must agree before the network client can use this candidate.
 fn _default_http(text branch, path file, fn(path) -> result<option<bytes>> read,
                  fn(text) -> bool validate) -> option<text> {
-    let (url,_) = _origin_config(branch,true,file,read)?;
+    let (url,_) = _origin_config(branch,"origin",true,file,read)?;
     if is_none(_smart_requests(url)) || !validate(url) { return none(); }
     some(url)
 }
@@ -100,18 +114,20 @@ fn _fetch_head(_LocalOrigin origin, map<text,bytes> branches, map<text,bytes> ta
 eq struct _FetchChange(text key, option<bytes> prior, bytes target, bool log);
 eq struct _FetchPrune(text key, bytes prior);
 // Only a fetch writes FETCH_HEAD. A mirror shares the same reference transaction.
-eq struct _FetchPlan(option<bytes> head, list<_FetchChange> changes, bool download, list<_FetchPrune> stale);
+eq struct _FetchPlan(text remote, option<bytes> head, list<_FetchChange> changes, bool download, list<_FetchPrune> stale);
 
 // Keep the remote HEAD alias and local tags outside the pruning set.
-fn _fetch_observed(list<(bytes,_LiveRef)> local) -> option<(map<bytes,bytes>,int)> {
+fn _fetch_observed(text tracking, list<(bytes,_LiveRef)> local) -> option<(map<bytes,bytes>,int)> {
     let mut observed = map<bytes,bytes>();
     let mut tracked = 0;
+    let prefix = encoding.bytes(tracking);
+    let alias = encoding.bytes(tracking+"HEAD");
     for (key,value) in local {
-        let branch = buf.starts_with(key,b"refs/remotes/origin/");
+        let branch = buf.starts_with(key,prefix);
         if !branch && !buf.starts_with(key,b"refs/tags/") { continue; }
         let id = match value {
             _LiveRef::Symbolic(_) {
-                if key==b"refs/remotes/origin/HEAD" { continue; }
+                if key==alias { continue; }
                 return none();
             }
             _LiveRef::Direct(target) { target }
@@ -128,7 +144,8 @@ fn _fetch_observed(list<(bytes,_LiveRef)> local) -> option<(map<bytes,bytes>,int
 // An existing tag is never moved by an automatic fetch.
 fn _current_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local,
                   list<(bytes,_LiveRef)> advertised, fn(bytes,bool) -> option<bool> present) -> option<_FetchPlan> {
-    let (observed,tracked) = _fetch_observed(local)?;
+    let tracking = _tracking_prefix(origin.remote)?;
+    let (observed,tracked) = _fetch_observed(tracking,local)?;
     let mut found = 0;
     let mut download = false;
     let mut branches = map<text,bytes>();
@@ -143,7 +160,7 @@ fn _current_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local,
         if branch {
             let name = utf8.strip_prefix(full,"refs/heads/")?;
             if !_clone_branch(name) || utf8.starts_with(name,"HEAD/") { return none(); }
-            let dest = "refs/remotes/origin/"+name;
+            let dest = tracking+name;
             let prior = map_get(observed,encoding.bytes(dest));
             if is_some(prior) { found+=1; }
             if !present(id,true)? { download=true; }
@@ -156,11 +173,11 @@ fn _current_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local,
     let mut stale = list<_FetchPrune>();
     if found!=tracked {
         for key in map_keys(observed) {
-            let some(path) = buf.strip_prefix(key,b"refs/remotes/origin/") else { continue; };
+            let some(path) = buf.strip_prefix(key,encoding.bytes(tracking)) else { continue; };
             let ok(name) = encoding.text(path) else { return none(); };
             if map_contains(branches,name) { continue; }
             if !_clone_branch(name) || utf8.starts_with(name,"HEAD/") { return none(); }
-            push(stale,_FetchPrune("refs/remotes/origin/"+name,map_get(observed,key)?));
+            push(stale,_FetchPrune(tracking+name,map_get(observed,key)?));
         }
     }
     let mut tags = map<text,bytes>();
@@ -175,21 +192,22 @@ fn _current_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local,
     if map_len(updates)+list_len(stale)>128 { return none(); }
     let mut changes = list<_FetchChange>();
     for key in map_keys(updates) { push(changes,map_get(updates,key)?); }
-    some(_FetchPlan(some(_fetch_head(origin,branches,tags)?),changes,download,stale))
+    some(_FetchPlan(origin.remote,some(_fetch_head(origin,branches,tags)?),changes,download,stale))
 }
 
 // Remove only the selected tracking rows and their peel records. Keep
 // all other bytes, including comments, non-UTF-8 names and CRLF lines.
 // A newer loose ID may shadow the older packed value being removed.
-fn _fetch_prune(bytes packed, list<_FetchPrune> stale, bool mirror) -> result<option<bytes>> {
+fn _fetch_prune(bytes packed, list<_FetchPrune> stale, text remote) -> result<option<bytes>> {
     let names = _packed_refs(packed)?;
     let mut remove = set<bytes>();
     for entry in stale {
         let key = encoding.bytes(entry.key);
-        if mirror {
+        if remote=="" {
             if !_mirror_ref(entry.key) || !_ref_name(entry.key) { return err("invalid backup target"); }
         } else {
-            let some(name) = utf8.strip_prefix(entry.key,"refs/remotes/origin/") else { return err("invalid pruning target"); };
+            let tracking = option_ok_or(_tracking_prefix(remote),"invalid tracking remote")?;
+            let some(name) = utf8.strip_prefix(entry.key,tracking) else { return err("invalid pruning target"); };
             if !_clone_branch(name) || utf8.starts_with(name,"HEAD/") { return err("invalid pruning target"); }
         }
         if map_contains(names,key) { set_insert(remove,key); }
@@ -224,6 +242,9 @@ eq enum _FetchStep {
 // visible before refs can point at it. Commit FETCH_HEAD last.
 fn _fetch_publish(_FetchPlan plan, _GitSettings settings, int epoch, int local,
                   mut fn(_FetchStep) -> result<unit> run) -> result<unit> {
+    if is_some(plan.head) {
+        if is_none(_tracking_prefix(plan.remote)) { return err("invalid tracking remote"); }
+    } else if plan.remote!="" { return err("invalid mirror remote"); }
     if let some(head) = plan.head { run(_FetchStep::Stage("FETCH_HEAD",head))?; }
     for change in plan.changes {
         let data = encoding.bytes(encoding.hex(change.target)+"\n");
@@ -236,7 +257,7 @@ fn _fetch_publish(_FetchPlan plan, _GitSettings settings, int epoch, int local,
     run(_FetchStep::Validate)?;
     if plan.download { run(_FetchStep::Pack)?; }
     let author = option_unwrap_or(_update_ident(settings),b"unknown <unknown>");
-    let stamp = encoding.bytes(" "+_update_stamp(epoch,local)+"\tfetch origin\n");
+    let stamp = encoding.bytes(" "+_update_stamp(epoch,local)+"\tfetch "+plan.remote+"\n");
     for change in plan.changes {
         if !change.log { continue; }
         let old = option_unwrap_or(change.prior,hex"0000000000000000000000000000000000000000");

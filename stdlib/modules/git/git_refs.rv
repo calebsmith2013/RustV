@@ -1102,6 +1102,7 @@ impl Transaction<'_> {
                   impl Fn() -> result<(), text> validate) -> result<(), text> {
         use rustv::rv__FetchStep as Step;
         let mirror = plan.p_head.is_none();
+        let remote = plan.p_remote.clone();
         let settings = self.repo.configuration(true).map_err(|e| e.to_string())?;
         let (epoch, local) = reflog_clock();
         let mut pack = pack;
@@ -1127,7 +1128,7 @@ impl Transaction<'_> {
                 Step::v_Filter(stale) => {
                     self.lock_ref("packed-refs")?;
                     let table = self.repo.packed_table()?;
-                    if let some(data) = rustv::rv__fetch_prune(table.clone(), stale, mirror)? {
+                    if let some(data) = rustv::rv__fetch_prune(table.clone(), stale, remote.clone())? {
                         self.locks.last_mut().ok_or("missing packed-refs lock")?.stage(&data)?;
                         packed = some(table);
                     }

@@ -486,7 +486,7 @@ impl Repository {
         let head = self.head().ok()?;
         if !head.is_branch() { return none(); }
         let branch = head.name().ok()?.to_owned();
-        let origin = rustv::rv__fetch_origin(branch.clone(), some(address.into()), true,
+        let origin = rustv::rv__fetch_origin(branch.clone(), "origin".into(), some(address.into()), true,
             self.path().join("config"), config_bytes)?;
         let local = head.peel_to_commit(&self.odb()).ok()?;
         some((branch, local, origin))
@@ -680,12 +680,12 @@ fn transfer_source(&Path source) -> option<Repository> {
 impl Repository {
     // Keep the configured URL local to this operation. A retained
     // transport handle must keep using its own configuration snapshot.
-    fn local_origin(&self, &str branch, option<&str> expected) -> option<rustv::rv__LocalOrigin> {
+    fn local_origin(&self, &str branch, &str remote, option<&str> expected) -> option<rustv::rv__LocalOrigin> {
         self.original.as_ref()?;
         if self.raw.get().is_some() { return none(); }
         let (_, files, _, _) = config_locations(false).ok()?;
         rustv::rv__clone_defaults(files, config_bytes)?;
-        rustv::rv__local_origin(branch.to_owned(), expected.map(str::to_owned),
+        rustv::rv__local_origin(branch.to_owned(), remote.to_owned(), expected.map(str::to_owned),
             self.path().join("config"), config_bytes)
     }
 
@@ -785,8 +785,8 @@ impl Repository {
 
     // All unsupported states return before writing. Verify configuration
     // and repository identities again under the FETCH_HEAD lock.
-    pub(super) fn fetch_current(&self, &str branch, option<&str> expected) -> option<result<(), Error>> {
-        let origin = self.local_origin(branch, expected)?;
+    pub(super) fn fetch_current(&self, &str branch, &str remote, option<&str> expected) -> option<result<(), Error>> {
+        let origin = self.local_origin(branch, remote, expected)?;
         let source = transfer_source(&stored_git_path(origin.p_directory.clone())?)?;
         if !rustv::rv__clone_exports(source.path().join("config"), config_bytes) { return none(); }
         let from = source.odb();
@@ -822,7 +822,7 @@ impl Repository {
         some(transaction.publish_transfer(plan, pack, || {
             self.check_identity()?;
             source.check_identity()?;
-            if self.local_origin(branch, expected).as_ref() != some(&origin) {
+            if self.local_origin(branch, remote, expected).as_ref() != some(&origin) {
                 return err("Git origin changed during fetch".into());
             }
             ok(())

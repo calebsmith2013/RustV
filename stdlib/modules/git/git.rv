@@ -522,8 +522,8 @@ fn inspect_fetch(
     let branch_ref = branch.name()?.to_owned();
     let remote_name = repo.upstream_remote(&branch_ref)?;
     #[cfg(target_os = "linux")]
-    let direct = if local_fetch && remote_name == "origin" {
-        repo.fetch_current(&branch_ref, expected.as_deref())
+    let direct = if local_fetch {
+        repo.fetch_current(&branch_ref, &remote_name, expected.as_deref())
     } else { none() };
     #[cfg(not(target_os = "linux"))]
     let direct: option<result<(), Error>> = none();

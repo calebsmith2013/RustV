@@ -63,5 +63,5 @@ fn _mirror_plan(list<(text,bytes)> local, list<(bytes,_LiveRef)> remote,
         if !map_contains(after,name) { push(stale,_FetchPrune(name,map_get(before,name)?)); }
     }
     if list_len(changes)+list_len(stale)>128 { return none(); }
-    some((_FetchPlan(none(),changes,list_len(tips)>0,stale),tips))
+    some((_FetchPlan("",none(),changes,list_len(tips)>0,stale),tips))
 }

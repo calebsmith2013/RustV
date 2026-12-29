@@ -2281,6 +2281,17 @@ def exercise(app, work):
     git(clone, "remote", "add", "other", address)
     git(clone, "config", "branch.main.remote", "other")
     probe("fetch", "origin_mismatch")
+    if sys.platform.startswith("linux"):
+        git(clone, "update-ref", "refs/remotes/other/stale", base)
+        git(clone, "update-ref", "refs/remotes/origin/keep", base)
+        git(clone, "pack-refs", "--all")
+        probe("fetch-default", "up_to_date")
+        assert git(clone, "rev-parse", "other/main") == base
+        assert git(clone, "rev-parse", "origin/keep") == base
+        assert "other/stale" not in git(clone, "branch", "-r")
+        assert (clone / ".git/logs/refs/remotes/other/main").read_bytes().endswith(b"\tfetch other\n")
+        probe("fetch", "origin_mismatch")
+        git(clone, "update-ref", "-d", "refs/remotes/origin/keep")
     git(clone, "config", "branch.main.remote", "")
     probe("fetch", "no_upstream main")
     git(clone, "config", "branch.main.remote", "origin")
