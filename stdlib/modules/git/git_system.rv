@@ -323,8 +323,6 @@ unsafe extern "C" {
         *const git_push_options opts) -> c_int;
     // Borrow the configured fetch URL.
     pub fn git_remote_url(*const git_remote remote) -> *const c_char;
-    // Borrow the shared metadata directory for linked worktrees.
-    pub fn git_repository_commondir(*const git_repository repo) -> *const c_char;
     // Release the owned repository handle.
     pub fn git_repository_free(*mut git_repository repo);
     // Open an existing repository at the supplied path.

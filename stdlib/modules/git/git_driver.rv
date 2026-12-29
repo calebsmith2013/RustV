@@ -114,6 +114,7 @@ unsafe fn path_buf(*const c_char raw) -> PathBuf {
 
 pub struct Repository {
     *mut ffi::git_repository raw,
+    PathBuf common,
 }
 
 // A repository can move between workers. The SDK holds its mutex across
@@ -160,7 +161,11 @@ impl Repository {
         let mut raw = ptr::null_mut();
         check(unsafe { ffi::git_repository_open(&mut raw, file.as_ptr()) })?;
         if raw.is_null() { return err(Error::new("missing Git repository".into())); }
-        ok(Self { raw })
+        // Own the handle before resolving pointers so any error drops it.
+        let mut repo = Self { raw, common: PathBuf::new() };
+        repo.common = rustv::rv__common_directory(repo.path(), registration_file,
+            worktree_pointer, worktree_storage).map_err(Error::new)?;
+        ok(repo)
     }
 
     // Copy the metadata directory for this worktree.
@@ -170,7 +175,7 @@ impl Repository {
 
     // Return the repository-wide directory shared by related worktrees.
     pub(super) fn commondir(&self) -> PathBuf {
-        unsafe { path_buf(ffi::git_repository_commondir(self.raw)) }
+        self.common.clone()
     }
 
     // Bare repositories have no checkout directory.

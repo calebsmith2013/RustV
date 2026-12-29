@@ -47,3 +47,15 @@ fn _registered_root(path dir, fn(path,text) -> option<bytes> read,
     let link = _worktree_link(read(dir,"gitdir")?)?;
     parent(dir,link)
 }
+
+// Cache one shared root when opening the repository. Only an absent
+// commondir marker selects the private directory. A present marker
+// must resolve before we can read refs, publish updates or clean up.
+fn _common_directory(path dir, fn(path,text) -> result<bool> present,
+                     fn(path,text) -> option<bytes> read,
+                     fn(path,bytes) -> result<path> resolve) -> result<path> {
+    if !present(dir,"commondir")? { return ok(dir); }
+    let some(raw) = read(dir,"commondir") else { return err("cannot read Git commondir"); };
+    let some(link) = _worktree_link(raw) else { return err("invalid Git commondir"); };
+    resolve(dir,link)
+}

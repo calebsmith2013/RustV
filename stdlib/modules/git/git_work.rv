@@ -134,6 +134,15 @@ fn worktree_parent(PathBuf dir, Arc<[u8]> link) -> option<PathBuf> {
     dir.join(stored_git_path(link)?).parent().map(Path::to_path_buf)
 }
 
+// Resolve the shared directory once. Absolute links replace the base,
+// and relative links keep their owning registration as the base.
+fn worktree_storage(PathBuf dir, Arc<[u8]> link) -> result<PathBuf, text> {
+    let target = dir.join(stored_git_path(link).ok_or("invalid Git commondir path")?);
+    let root = target.canonicalize().map_err(|e| e.to_string())?;
+    if !root.is_dir() { return err("expected a Git common directory".into()); }
+    ok(root)
+}
+
 // An absent marker is ordinary. Other filesystem failures must not
 // silently make a checkout appear eligible for removal.
 fn registration_file(PathBuf dir, text file) -> result<bool, text> {

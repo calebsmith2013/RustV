@@ -5608,6 +5608,34 @@ fn test_git_link_depth() -> result<unit> {
     })
 }
 
+fn test_git_common_directory() -> result<unit> {
+    trials(|n| {
+        let dir = path("worktrees/tree"+int_text(n));
+        let common = path("shared");
+        let missing = |base,key| none::<bytes>();
+        let exists = |base,key| ok(base==dir && key=="commondir");
+        let reject = |base,value| err::<path>("not a directory");
+        test.equal(_common_directory(dir,|base,key| ok(false),missing,reject),ok(dir));
+        test.equal(_common_directory(dir,|base,key| err("access"),missing,reject),err("access"));
+        test.equal(_common_directory(dir,exists,missing,reject),err("cannot read Git commondir"));
+        for link in [b"",b" \t\r\n",b"../..\0invalid"] {
+            test.equal(_common_directory(dir,exists,|base,key| some(link),reject),err("invalid Git commondir"));
+        }
+        test.equal(_common_directory(dir,exists,|base,key| some(b"file"),reject),err("not a directory"));
+        for link in [b"../..",b"/shared repo",b" leading",hex"ff2f2e676974"] {
+            let found = _common_directory(dir,exists,|base,key| {
+                test.equal((base,key),(dir,"commondir"));
+                some(bytes.concat(link,b" \t\r\n"))
+            },|base,value| {
+                test.equal((base,value),(dir,link));
+                ok(common)
+            });
+            test.equal(found,ok(common));
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

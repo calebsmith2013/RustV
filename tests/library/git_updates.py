@@ -103,6 +103,15 @@ def exercise(app, work):
     # registration nor an invalid link may hide a usable checkout.
     registrations = group / ".git/worktrees"
     reverse = Path(git(attached, "rev-parse", "--absolute-git-dir")) / "gitdir"
+    # Read the same shared refs from a relative and an absolute
+    # commondir marker. The primary checkout has no marker at all.
+    shared = reverse.parent / "commondir"
+    pointer = shared.read_bytes()
+    for target in (os.path.relpath(group / ".git", reverse.parent), group / ".git"):
+        shared.write_bytes(os.fsencode(target) + b" \t\r\n")
+        assert branch_line(attached) == "## other"
+        assert branch_line(group) == "## main"
+    shared.write_bytes(pointer)
     original = reverse.read_bytes()
     relative = os.path.relpath(attached / ".git", reverse.parent)
     reverse.write_bytes(os.fsencode(relative) + b"\r\n")
