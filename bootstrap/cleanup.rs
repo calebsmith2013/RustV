@@ -5,9 +5,20 @@
 use super::super::inference::Id;
 use super::super::ir::{Exit, ExitKind, Value};
 #[cfg(rv_scanner)]
-use super::super::scanner::{cleanup_code, rv_deferred_code as deferred_code};
+use super::super::scanner::{cleanup_code, rv_defer_statement as defer_statement};
 use super::{ClosureMode, FlowOp, LoopKind, Parser, Result, Scope};
 use std::sync::Arc;
+
+#[cfg(not(rv_scanner))]
+fn defer_statement(
+    first: String, site: u64, synchronous: bool,
+    mut read: impl FnMut(bool) -> Result<(String, String)>,
+) -> Result<String> {
+    if first == ";" || first == "}" { return Err("defer needs an expression or a block".into()); }
+    let expression = first != "{";
+    let (setup, body) = read(expression)?;
+    Ok(deferred_code(site, setup, body, expression, synchronous))
+}
 
 #[cfg(not(rv_scanner))]
 fn deferred_code(site: u64, setup: String, body: String, expression: bool, synchronous: bool) -> String {
@@ -83,31 +94,28 @@ impl Parser {
         code: &mut String,
         site: usize,
     ) -> Result<()> {
-        let unit = self.declarations.typing.graph.atom("unit");
-        let mut inner = scope.callable_scope();
-        inner.return_type = unit;
-        let captures = inner.begin_capture(ClosureMode::Stored, false);
-        self.flow.push(FlowOp::v_Closure);
-        let expression = !self.at("{");
-        let body = if !expression {
-            let body = self.callable_body(inner, Some("()"))?;
-            if self.at(";") {
-                self.discard()?;
-            }
-            body
-        } else {
-            if self.at(";") || self.at("}") {
-                return Err("defer needs an expression or a block".into());
-            }
-            let first = self.words.pos;
-            let expr = self.expression(&inner, 0)?;
-            self.expect_expression(&inner, first, unit);
-            self.expect(";")?;
-            expr
-        };
-        self.flow.close();
-        let setup = self.cleanup_captures(scope, captures)?;
-        code.push_str(&deferred_code(site as u64, setup, body, expression, self.synchronous));
+        let token = self.words.as_slice().first().cloned().unwrap_or_default();
+        let action = defer_statement(token, site as u64, self.synchronous, |expression| {
+            let unit = self.declarations.typing.graph.atom("unit");
+            let mut inner = scope.callable_scope();
+            inner.return_type = unit;
+            let captures = inner.begin_capture(ClosureMode::Stored, false);
+            self.flow.push(FlowOp::v_Closure);
+            let body = if expression {
+                let first = self.words.pos;
+                let expr = self.expression(&inner, 0)?;
+                self.expect_expression(&inner, first, unit);
+                self.expect(";")?;
+                expr
+            } else {
+                let body = self.callable_body(inner, Some("()"))?;
+                if self.at(";") { self.discard()?; }
+                body
+            };
+            self.flow.close();
+            Ok((self.cleanup_captures(scope, captures)?, body))
+        })?;
+        code.push_str(&action);
         Arc::make_mut(scope.cleanup.get_or_insert_with(Arc::default)).push(site as u64);
         Ok(())
     }

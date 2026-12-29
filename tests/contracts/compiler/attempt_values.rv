@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_attempt_values() -> result<unit> {
+    trials(|n| {
+        let token = int_text(n);
+        let value = "v"+token;
+        let mut reads = 0;
+        for kind in ["option","result"] {
+            let actual = attempt_expression(n,kind,|code| { reads+=1; ok(code+value) })?;
+            test.equal(actual,attempt_header(n,kind)+value+") })");
+            let err(why) = attempt_expression(n,kind,|_| err("no body")) else { return err("missing body"); };
+            test.equal(why,"no body");
+        }
+        test.equal(reads,2);
+        for local in [true,false] {
+            for opaque in [false,true] {
+                for pending in [true,false] {
+                    for probes in [false,true] {
+                        let attempt = if local { some((n,7)) } else { none() };
+                        let mut rows = list<(int,bool,bool)>();
+                        let code = propagate_operand(value,attempt,9,opaque,n%2==0,pending,probes,|ty,here,hit| {
+                            push(rows,(ty,here,hit));
+                            ("pass(); ","fail(); ")
+                        });
+                        let expected = if local { 7 } else if opaque { 0 } else { 9 };
+                        test.equal(rows,[(expected,local,pending || probes)]);
+                        let actions = if probes || pending { some(("pass(); ","fail(); ")) } else { none() };
+                        let target = if local { some(n) } else { none() };
+                        test.equal(code,propagation_code(value,target,n%2==0,actions));
+                    }
+                }
+            }
+        }
+        for first in [";","}"] {
+            let err(issue) = defer_statement(first,n,true,|_| { reads+=1; err("parsed") })
+                else { return err("accepted empty defer"); };
+            test.equal(issue,"defer needs an expression or a block");
+        }
+        test.equal(reads,2);
+        for (first,expr) in [("{",false),(value,true)] {
+            let mut seen = list<bool>();
+            let result = defer_statement(first,n,n%2==0,|is_expr| {
+                push(seen,is_expr);
+                ok(("let captured = 2; ",value))
+            })?;
+            test.equal(seen,[expr]);
+            test.equal(result,deferred_code(n,"let captured = 2; ",value,expr,n%2==0));
+            test.expect(is_err(defer_statement(first,n,false,|_| err("unfinished"))),"missing terminator");
+        }
+        ok(())
+    })
+}

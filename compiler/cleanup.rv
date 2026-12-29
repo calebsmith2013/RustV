@@ -82,3 +82,37 @@ fn cleanup_code(ExitKind kind, list<int> active, int block, int iteration, int a
     if plan.preserve { code+="__exit }"; }
     code
 }
+
+// A local try changes the destination of ? without introducing a new
+// callable. Parse the body into the open label and close it only on success.
+fn attempt_expression(int target, text kind, mut fn(text) -> result<text> block) -> result<text> {
+    let mut code = block(attempt_header(target,kind))?;
+    text_append(code,") })");
+    ok(code)
+}
+
+// The closest local try takes precedence over the return type, even
+// inside a module that imports foreign error conversions. Record the
+// payload before requesting branch probes or pending cleanup actions.
+fn propagate_operand(text value, option<(int,int)> attempt, int output, bool opaque, bool external,
+                     bool pending, bool probes, mut fn(int,bool,bool) -> (text,text) record) -> text {
+    let mut target = none::<int>();
+    let mut exit = output;
+    if let some((at,ty)) = attempt {
+        target=some(at);
+        exit=ty;
+    } else if opaque { exit=0; }
+    let tracked = pending || probes;
+    let actions = record(exit,is_some(target),tracked);
+    propagation_code(value,target,external,if tracked { some(actions) } else { none() })
+}
+
+// Reject an empty defer at its original token. Snapshot captures only
+// after the expression or block and its terminator have been consumed.
+fn defer_statement(text first, int site, bool synchronous,
+                   mut fn(bool) -> result<(text,text)> read) -> result<text> {
+    if first==";" || first=="}" { return err("defer needs an expression or a block"); }
+    let expression = first!="{";
+    let (setup,body) = read(expression)?;
+    ok(deferred_code(site,setup,body,expression,synchronous))
+}

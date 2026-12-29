@@ -1602,6 +1602,28 @@ pub(super) fn rv_loop_jump(target: Option<u64>, mut keyword: String, value: Opti
     keyword
 }
 
+pub(super) fn rv_attempt_expression(
+    target: u64, kind: String, mut block: impl FnMut(String) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut code = block(rv_attempt_header(target, kind))?;
+    code.push_str(") })");
+    Ok(code)
+}
+
+pub(super) fn rv_propagate_operand(
+    value: String, attempt: Option<(u64, u64)>, output: u64, opaque: bool, external: bool,
+    pending: bool, probes: bool, mut record: impl FnMut(u64, bool, bool) -> (String, String),
+) -> String {
+    let exit = match attempt {
+        Some((_, ty)) => ty,
+        None if !opaque => output,
+        None => 0,
+    };
+    let tracked = pending || probes;
+    let actions = record(exit, attempt.is_some(), tracked);
+    rv_propagation_code(value, attempt.map(|(at, _)| at), external, tracked.then_some(actions))
+}
+
 pub(super) fn rv_attempt_header(target: u64, kind: String) -> String {
     let wrap = if kind == "option" { "Option::Some" } else { "Result::Ok" };
     format!("('__rv_try_{target}: {{ {wrap}(")

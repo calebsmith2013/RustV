@@ -3432,16 +3432,23 @@ impl Parser {
     fn propagate_value(&mut self, scope: &Scope, first: usize, value: String) -> String {
         let receiver = self.expression_type(scope, first);
         self.words.pos += 1;
-        let graph = &mut self.declarations.typing.graph;
-        let exit = match scope.try_target {
-            Some((_, ty)) => ty,
-            None if !self.declarations.typing.opaque_imports => scope.return_type,
-            None => 0, // The host can convert foreign errors.
-        };
-        if scope.try_target.is_some() { self.flow.push(FlowOp::v_Propagate); }
-        let ty = graph.payload(self.words.pos - 1, receiver, exit, scope.try_target.is_some());
-        graph.remember(first, self.words.pos, ty);
-        self.propagate(scope, value)
+        let site = self.words.pos - 1;
+        syntax::rv_propagate_operand(
+            value, scope.try_target.map(|(at, ty)| (at as u64, ty)), scope.return_type,
+            self.declarations.typing.opaque_imports, !self.external.is_empty(),
+            scope.cleanup.is_some(), self.probes.is_some(),
+            |exit, local, tracked| {
+                if local { self.flow.push(FlowOp::v_Propagate); }
+                let graph = &mut self.declarations.typing.graph;
+                let ty = graph.payload(site, receiver, exit, local);
+                graph.remember(first, self.words.pos, ty);
+                if !tracked { return (String::new(), String::new()); }
+                let next = self.arm_probe(site, "?", 0);
+                let mut failed = self.arm_probe(site, "?", 1);
+                self.exit_actions(scope, ExitKind::v_Propagate, &mut failed);
+                (next, failed)
+            },
+        )
     }
 
     // The type graph belongs to this parser. Leave the cursor on the
@@ -3773,32 +3780,17 @@ impl Parser {
     // A labelled block changes only the destination of ?. It adds no
     // callback, future, task list or return boundary.
     fn try_block(&mut self, scope: &Scope, first: usize, kind: &str) -> Result<String> {
-        let mut inner = scope.clone();
         let target = self.words.pos;
         let (payload, output) = self.declarations.typing.graph.try_block(first, kind);
-        inner.try_target = Some((target, output));
-        let mut code = syntax::rv_attempt_header(target as u64, kind.to_owned());
-        self.flow.push(FlowOp::v_Attempt);
-        self.block_with_prefix(inner, &mut code, "", payload)?;
-        self.flow.close();
-        self.declarations.typing.graph.remember(first, self.words.pos, output);
-        code.push_str(") })");
-        Ok(code)
-    }
-
-    fn propagate(&mut self, scope: &Scope, value: String) -> String {
-        let actions = if scope.cleanup.is_some() || self.probes.is_some() {
-            let site = self.words.pos - 1;
-            let next = self.arm_probe(site, "?", 0);
-            let mut failed = self.arm_probe(site, "?", 1);
-            self.exit_actions(scope, ExitKind::v_Propagate, &mut failed);
-            Some((next, failed))
-        } else {
-            None
-        };
-        syntax::rv_propagation_code(
-            value, scope.try_target.map(|(at, _)| at as u64), !self.external.is_empty(), actions,
-        )
+        syntax::rv_attempt_expression(target as u64, kind.to_owned(), |mut code| {
+            let mut inner = scope.clone();
+            inner.try_target = Some((target, output));
+            self.flow.push(FlowOp::v_Attempt);
+            self.block_with_prefix(inner, &mut code, "", payload)?;
+            self.flow.close();
+            self.declarations.typing.graph.remember(first, self.words.pos, output);
+            Ok(code)
+        })
     }
 
     // Rust requires an explicit loop target when a break or continue
