@@ -1,0 +1,81 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_named_fields() -> result<unit> {
+    trials(|n| {
+        let name = "field"+int_text(n);
+        let label = "p_"+name;
+        let base = n%128;
+        let mut short = list<NamedRead>();
+        test.equal(named_entry(name,base,false,|event| {
+            push(short,event);
+            ok((base+1,"clone"))
+        }),ok((base+1,label+": clone")));
+        test.equal(short,[NamedRead::Short(name,base),NamedRead::Expect(label,base)]);
+        let mut literal = list<NamedRead>();
+        test.equal(named_entry(name,base,true,|event| {
+            push(literal,event);
+            ok((base+list_len(literal),"value"))
+        }),ok((base+2,label+": value")));
+        test.equal(literal,[NamedRead::Skip,NamedRead::Expression,NamedRead::Expect(label,base+1)]);
+        let sample = [name,":","nested",",","..","source","}"];
+        // Fail each read in turn, including both constraints and the
+        // comma between the field and the base. Do not read past it.
+        for stop in 0..8 {
+            let mut step = 0;
+            let mut cursor = 0;
+            let failed = named_fields(false,0,|i| sample[i],|event| {
+                step+=1;
+                if step==stop+1 { return err(name); }
+                match event {
+                    NamedRead::Expect(key,i) { ok((cursor,"")) }
+                    _ {
+                        let value = sample[cursor];
+                        cursor+=1;
+                        ok((cursor,value))
+                    }
+                }
+            });
+            test.equal(failed,err(name));
+            test.equal(step,stop+1);
+        }
+        let parse = |tokens,variant| {
+            let mut pos = 0;
+            let mut labels = list<(text,int)>();
+            let result = named_fields(variant,0,|i| if i<list_len(tokens) { tokens[i] } else { "" },|event| {
+                match event {
+                    NamedRead::Name | NamedRead::Expression | NamedRead::Skip {
+                        if pos>=list_len(tokens) { return err("end"); }
+                        let value = tokens[pos];
+                        pos+=1;
+                        ok((pos,value))
+                    }
+                    NamedRead::Short(key,i) { ok((pos,"copy_"+key)) }
+                    NamedRead::Expect(key,i) {
+                        push(labels,(key,i));
+                        ok((pos,""))
+                    }
+                }
+            });
+            (result,labels,pos)
+        };
+        let (empty,unused,cursor) = parse(["}"],false);
+        test.equal(empty,ok(("{  }",list<(text,int)>(),false)));
+        test.equal(cursor,0);
+        let (value,expected,end) = parse([name,":","nested",",","other",",","..","source","}"],false);
+        test.equal(value,ok(("{ "+label+": nested, p_other: copy_other, ..(source) }",[(name,0),("other",4)],true)));
+        test.equal(expected,[(label,2),("p_other",4),("",7)]);
+        test.equal(end,8);
+        let single = ok(("{ "+label+": copy_"+name+" }",[(name,0)],false));
+        test.equal(parse([name,"}"],true).0,single);
+        test.equal(parse([name,",","}"],false).0,single);
+        let conflict = parse([name,",",name,":"],false);
+        test.equal(conflict.0,err("duplicate field "+name));
+        test.equal(conflict.2,3);
+        test.equal(parse(["..","source","}"],true).0,err("only records support a base value"));
+        test.equal(parse(["..","source",",","}"],false).0,err("the base value must be last in a record"));
+        test.equal(parse([name,":"],false).0,err("end"));
+        test.equal(parse(list<text>(),false).0,err("end"));
+        ok(())
+    })
+}

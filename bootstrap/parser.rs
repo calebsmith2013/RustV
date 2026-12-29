@@ -1701,6 +1701,55 @@ impl Parser {
         self.expect(":")
     }
 
+    #[cfg(rv_scanner)]
+    fn named_entries(&mut self, scope: &Scope, target: &str, pos: usize, variant: bool,
+                     signature: &super::semantic_types::Interface) -> Result<String> {
+        use syntax::rv_NamedRead as Read;
+        self.expect("{")?;
+        let words = self.words.all.clone();
+        let (body, names, rest) = syntax::rv_named_fields(
+            variant, self.words.pos as u64,
+            |i| words.get(i as usize).cloned().unwrap_or_default(),
+            |step| {
+                let value = match step {
+                    Read::v_Name => self.name()?,
+                    Read::v_Skip => { self.discard()?; String::new() }
+                    Read::v_Expression => self.expression(scope, 0)?,
+                    Read::v_Short(name, at) => {
+                        if scope.bindings.contains_key(&name) {
+                            scope.record(&name, at as usize);
+                            format!("Clone::clone(&{})", scope.place(&name))
+                        } else if let Some(value) = self.declarations.constants.get(&name) {
+                            let graph = &mut self.declarations.typing.graph;
+                            let ty = graph.atom(&value.ty());
+                            graph.remember(at as usize, self.words.pos, ty);
+                            value.reference(&name)
+                        } else {
+                            return Err(self.unknown_value(scope, &name));
+                        }
+                    }
+                    Read::v_Expect(label, at) => {
+                        let expected = if label.is_empty() {
+                            Some(signature.output)
+                        } else {
+                            self.declarations.constructor_fields(target)
+                                .and_then(|labels| labels.iter().position(|s| s == &label))
+                                .and_then(|index| signature.inputs.get(index).copied())
+                        };
+                        if let Some(id) = expected { self.expect_expression(scope, at as usize, id); }
+                        String::new()
+                    }
+                };
+                Ok((self.words.pos as u64, value))
+            },
+        )?;
+        self.expect("}")?;
+        let fields = names.into_vec().into_iter().map(|(key, at)| (key, at as usize)).collect();
+        self.declarations.value(pos, target, Fields::Named(fields), rest);
+        Ok(body)
+    }
+
+    #[cfg(not(rv_scanner))]
     fn named_entries(&mut self, scope: &Scope, target: &str, pos: usize, variant: bool,
                      signature: &super::semantic_types::Interface) -> Result<String> {
         self.expect("{")?;

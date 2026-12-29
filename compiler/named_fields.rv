@@ -1,0 +1,59 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Named record and enum payloads. Let the enclosing parser handle nested
+// expressions, bindings and source diagnostics on its original cursor.
+eq enum NamedRead {
+    Name,
+    Skip,
+    Expression,
+    Short(text,int),
+    Expect(text,int)
+}
+
+// Use an empty label only for a record base. Both explicit and shorthand
+// entries need a constraint at the beginning of the value expression.
+fn named_entry(text name, int start, bool explicit,
+               mut fn(NamedRead) -> result<(int,text)> read) -> result<(int,text)> {
+    let label = "p_"+name;
+    let mut at = start;
+    if explicit {
+        let next = read(NamedRead::Skip)?;
+        at=next.0;
+    }
+    let kind = if explicit { NamedRead::Expression } else { NamedRead::Short(name,start) };
+    let (end,value) = read(kind)?;
+    read(NamedRead::Expect(label,at))?;
+    ok((end,label+": "+value))
+}
+
+// Track only supplied names, in source order, until the declaration
+// checker has the target record. A duplicate fails before its expression
+// is evaluated. Leave the closing brace for the shared delimiter check.
+fn named_fields(bool variant, mut int pos, fn(int) -> text word,
+                mut fn(NamedRead) -> result<(int,text)> read)
+                -> result<(text,list<(text,int)>,bool)> {
+    let mut seen = set<text>();
+    let mut names = list<(text,int)>();
+    let mut fields = list<text>();
+    let mut rest = false;
+    while word(pos)!="}" {
+        if word(pos)==".." {
+            let start = read(NamedRead::Skip)?;
+            if variant { return err("only records support a base value"); }
+            let (end,value) = read(NamedRead::Expression)?;
+            read(NamedRead::Expect("",start.0))?;
+            if word(end)!="}" { return err("the base value must be last in a record"); }
+            push(fields,"..("+value+")");
+            rest=true;
+            break;
+        }
+        let (next,name) = read(NamedRead::Name)?;
+        if !set_insert(seen,name) { return err("duplicate field "+name); }
+        push(names,(name,pos));
+        let (end,field) = named_entry(name,pos,word(next)==":",|kind| read(kind))?;
+        push(fields,field);
+        if word(end)!="," { break; }
+        let comma = read(NamedRead::Skip)?;
+        pos=comma.0;
+    }
+    ok(("{ "+text_join(fields,", ")+" }",names,rest))
+}
