@@ -4087,27 +4087,34 @@ impl Parser {
                 self.discard()?;
                 let target = self.name()?;
                 let pos = self.words.pos - 1;
-                let (target, call) = match scope.bindings.get(&target) {
-                    Some(Binding::Immutable | Binding::Mutable | Binding::Lent { .. }) if self.at("(") => {
-                        scope.record(&target, pos);
-                        let target = scope.place(&target);
-                        let name = &self.words.all[pos];
-                        let ty = scope.bindings.ty(name).copied().unwrap_or_default();
-                        let signature = self.declarations.typing.callable(pos, ty);
-                        let args = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?;
-                        self.declarations.typing.graph.call(pos, ty, args.values.len());
-                        let call = format!("{target}.rv_call({})", tuple_code(args.values));
-                        (target, call)
-                    }
+                #[cfg(rv_scanner)]
+                let owned = syntax::rv_spawn_owned(function_values::callable_source(scope, &target), self.at("("))?;
+                #[cfg(not(rv_scanner))]
+                let owned = match scope.bindings.get(&target) {
+                    Some(Binding::Immutable | Binding::Mutable | Binding::Lent { .. }) => self.at("("),
                     Some(Binding::Callback { .. } | Binding::FrozenCallback) => {
                         return Err("spawn requires an owned function or a named function".into());
                     }
-                    _ => {
-                        let target = self.qualified(target)?;
-                        let signature = self.declarations.typing.instantiate(&target, Some(self.words.pos - 1), &[]);
-                        let call = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?.render(&target);
-                        (target, call)
-                    }
+                    _ => false,
+                };
+                let (target, call) = if owned {
+                    scope.record(&target, pos);
+                    let target = scope.place(&target);
+                    let name = &self.words.all[pos];
+                    let ty = scope.bindings.ty(name).copied().unwrap_or_default();
+                    let signature = self.declarations.typing.callable(pos, ty);
+                    let args = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?;
+                    self.declarations.typing.graph.call(pos, ty, args.values.len());
+                    #[cfg(rv_scanner)]
+                    let call = syntax::rv_spawned_call(target.clone(), syntax::RvList::new(args.values));
+                    #[cfg(not(rv_scanner))]
+                    let call = format!("{target}.rv_call({})", tuple_code(args.values));
+                    (target, call)
+                } else {
+                    let target = self.qualified(target)?;
+                    let signature = self.declarations.typing.instantiate(&target, Some(self.words.pos - 1), &[]);
+                    let call = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?.render(&target);
+                    (target, call)
                 };
                 let call = self.test_call(pos, &target, call);
                 let call = self.located(first, call);

@@ -10,6 +10,19 @@ use std::fmt::Write;
 use super::syntax;
 
 #[cfg(rv_scanner)]
+pub(super) fn callable_source(scope: &Scope, name: &str) -> syntax::rv_CallableSource {
+    use syntax::rv_CallableSource::*;
+    match scope.bindings.get(name) {
+        None => v_Named,
+        Some(Binding::Immutable | Binding::Mutable | Binding::Lent { .. }) => v_Local,
+        Some(Binding::LocalList { .. }) => v_LocalList,
+        Some(Binding::Callback { writable: false, .. }) => v_Callback,
+        Some(Binding::Callback { writable: true, .. }) => v_Writable,
+        Some(Binding::FrozenCallback) => v_Frozen,
+    }
+}
+
+#[cfg(rv_scanner)]
 fn closure_style(mode: ClosureMode) -> syntax::rv_ClosureStyle {
     use syntax::rv_ClosureStyle as Style;
     match mode {
@@ -368,6 +381,17 @@ impl Parser {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn stored_argument(&self, scope: &Scope) -> bool {
+        let Some(name) = self.words.as_slice().first() else { return false };
+        let target = format!("rv_{name}");
+        syntax::rv_stored_input(
+            syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64, callable_source(scope, name),
+            self.declarations.is_function(&target), || self.declarations.typing.may_return_function(&target),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn stored_argument(&self, scope: &Scope) -> bool {
         let Some(name) = self.words.as_slice().first() else { return false };
         let binding = scope.bindings.get(name);
@@ -526,6 +550,24 @@ impl Parser {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub(super) fn action_argument(
+        &mut self, scope: &Scope, arity: usize, stored: bool,
+    ) -> Result<String> {
+        use syntax::rv_ActionInput::*;
+        let name = self.words.as_slice().first().map(String::as_str).unwrap_or("");
+        match syntax::rv_action_input(name.to_owned(), callable_source(scope, name), stored) {
+            v_Closure => self.closure(scope, ClosureMode::Action { arity }),
+            v_Stored => self.expression(scope, 0),
+            v_Borrow => self.callback_argument(scope, arity, true, true, true),
+            v_Adapt => {
+                let callback = self.callback_argument(scope, arity, true, true, true)?;
+                Ok(syntax::rv_closure_action(callback, arity as u64))
+            }
+        }
+    }
+
+    #[cfg(not(rv_scanner))]
     pub(super) fn action_argument(
         &mut self, scope: &Scope, arity: usize, stored: bool,
     ) -> Result<String> {
@@ -537,17 +579,10 @@ impl Parser {
         if stored { return self.expression(scope, 0); }
         let callback = self.callback_argument(scope, arity, true, true, true)?;
         if reborrow { return Ok(callback); }
-        #[cfg(rv_scanner)]
-        {
-            Ok(syntax::rv_closure_action(callback, arity as u64))
-        }
-        #[cfg(not(rv_scanner))]
-        {
-            let args = arguments(arity);
-            let values = args.join(",");
-            let pattern = super::tuple_code(args);
-            Ok(format!("{{ let action = {callback}; RvDirect(async move |{pattern}| action({values}).await) }}"))
-        }
+        let args = arguments(arity);
+        let values = args.join(",");
+        let pattern = super::tuple_code(args);
+        Ok(format!("{{ let action = {callback}; RvDirect(async move |{pattern}| action({values}).await) }}"))
     }
 
     #[cfg(not(rv_scanner))]

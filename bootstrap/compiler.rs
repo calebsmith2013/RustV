@@ -2580,12 +2580,6 @@ mod scanner {
         rv_callback_once(RvList(words), body as u64, at as u64, name.to_owned())
     }
 
-    pub fn callback_value(
-        words: Arc<Vec<String>>, first: usize, local: bool, declared: bool, factory: bool,
-    ) -> bool {
-        rv_callback_value(RvList(words), first as u64, local, declared, factory)
-    }
-
     pub fn comparison(words: Arc<Vec<String>>, start: usize, end: usize, bound: impl Fn(usize) -> bool) -> bool {
         rv_read_comparison(RvList(words), start as u64, end as u64, |index| bound(index as usize))
     }

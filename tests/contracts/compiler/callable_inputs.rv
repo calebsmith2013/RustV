@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_callable_inputs() -> result<unit> {
+    trials(|n| {
+        let name = "run"+int_text(n);
+        let prefix = ["x";n%4];
+        let pos = list_len(prefix);
+        let skip = || { test.expect(false,"unexpected factory lookup"); false };
+        let named = CallableSource::Named;
+        let local = CallableSource::Local;
+        let writable = CallableSource::Writable;
+        let sources = [named,local,CallableSource::LocalList,CallableSource::Callback,writable,CallableSource::Frozen];
+        test.expect(!stored_input(prefix,18446744073709551615,named,true,skip),"end of input");
+        let call = [..prefix,name,"(",")",","];
+        test.expect(!stored_input(call,pos,named,false,skip),"unknown factory");
+        test.expect(stored_input(call,pos,named,true,|| true),"declared factory");
+        test.expect(!stored_input(call,pos,named,true,|| false),"ordinary function");
+        test.expect(stored_input([..prefix,"option_unwrap_or","(",")"],pos,named,true,skip),"built-in factory");
+        for source in sources {
+            if source!=named { test.expect(stored_input(call,pos,source,true,skip),"local factory"); }
+            test.equal(stored_input([..prefix,name,","],pos,source,false,skip),source==local);
+            for stored in [false,true] {
+                for bar in ["|","||"] {
+                    test.expect(action_input(bar,source,stored)==ActionInput::Closure,"closure precedence");
+                }
+                let expected = if stored { ActionInput::Stored }
+                    else if source==writable { ActionInput::Borrow }
+                    else { ActionInput::Adapt };
+                test.expect(action_input(name,source,stored)==expected,"action route");
+                if source==local || source==named || source==CallableSource::LocalList {
+                    test.equal(spawn_owned(source,stored)?,source==local && stored);
+                } else {
+                    test.expect(spawn_owned(source,stored)==err("spawn requires an owned function or a named function"),
+                                "borrows cannot escape");
+                }
+            }
+        }
+        test.equal(spawned_call(name,[]),name+".rv_call(())");
+        test.equal(spawned_call(name,["x"]),name+".rv_call((x,))");
+        test.equal(spawned_call(name,["x","y"]),name+".rv_call((x,y,))");
+        ok(())
+    })
+}

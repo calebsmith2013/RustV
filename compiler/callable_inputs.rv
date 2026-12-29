@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Preserve local lists as bindings even though they are not callable.
+// An invocation can return a callable through an index or a field.
+copy enum CallableSource { Named, Local, LocalList, Callback, Writable, Frozen }
+copy enum ActionInput { Closure, Stored, Borrow, Adapt }
+
+// Resolve unqualified factories only when the name is not already bound.
+// The token reader keeps the precedence of a plain declared reference.
+fn stored_input(list<text> tokens, int pos, CallableSource source, bool declared,
+                fn() -> bool returns_function) -> bool {
+    if pos>=list_len(tokens) { return false; }
+    let factory = source!=CallableSource::Named || tokens[pos]=="option_unwrap_or" ||
+                  (declared && returns_function());
+    callback_value(tokens,pos,source==CallableSource::Local,declared,factory)
+}
+
+// Literal closures own their capture plan. A writable parameter can be
+// reborrowed for this call without allocating a second adapter.
+fn action_input(text first, CallableSource source, bool stored) -> ActionInput {
+    if first=="|" || first=="||" { return ActionInput::Closure; }
+    if stored { return ActionInput::Stored; }
+    if source==CallableSource::Writable { return ActionInput::Borrow; }
+    ActionInput::Adapt
+}
+
+// A spawned task may outlive a callback loan. Only an immediate call on
+// a local value goes through the stored function interface.
+fn spawn_owned(CallableSource source, bool immediate) -> result<bool> {
+    match source {
+        CallableSource::Callback | CallableSource::Writable | CallableSource::Frozen {
+            err("spawn requires an owned function or a named function")
+        }
+        CallableSource::Local { ok(immediate) }
+        _ { ok(false) }
+    }
+}
+
+// Schedule the returned future. Awaiting here would run it in the parent.
+fn spawned_call(text target, list<text> values) -> text {
+    target+".rv_call("+tuple_type(values)+")"
+}
