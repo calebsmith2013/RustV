@@ -154,6 +154,8 @@ unsafe extern "C" {
     pub fn gtk_widget_set_sensitive(widget: Obj, enabled: i32);
     pub fn gtk_widget_set_visible(widget: Obj, visible: i32);
     pub fn gtk_widget_get_visible(widget: Obj) -> i32;
+    pub fn gtk_widget_realize(widget: Obj);
+    pub fn gtk_widget_get_realized(widget: Obj) -> i32;
     pub fn gtk_widget_get_mapped(widget: Obj) -> i32;
     pub fn gtk_widget_get_has_window(widget: Obj) -> i32;
     pub fn gtk_widget_get_window(widget: Obj) -> Obj;
@@ -171,6 +173,7 @@ unsafe extern "C" {
     pub fn gtk_drag_get_source_widget(context: Obj) -> Obj;
     pub fn gtk_drag_finish(context: Obj, success: i32, delete: i32, time: u32);
     pub fn gtk_container_add(container: Obj, child: Obj);
+    pub fn gtk_container_check_resize(container: Obj);
     pub fn gtk_container_remove(container: Obj, child: Obj);
     pub fn gtk_box_new(orientation: i32, spacing: i32) -> Obj;
     pub fn gtk_box_set_child_packing(parent: Obj, child: Obj, expand: i32, fill: i32, padding: u32, direction: i32);
@@ -216,6 +219,7 @@ unsafe extern "C" {
     pub fn gtk_combo_box_text_append_text(combo: Obj, label: Str);
     pub fn gtk_combo_box_text_remove_all(combo: Obj);
     pub fn gtk_combo_box_text_get_active_text(combo: Obj) -> *mut c_char;
+    pub fn gtk_combo_box_get_active(combo: Obj) -> i32;
     pub fn gtk_combo_box_set_active(combo: Obj, which: i32);
     pub fn gtk_search_entry_new() -> Obj;
     pub fn gtk_entry_new() -> Obj;
@@ -225,6 +229,12 @@ unsafe extern "C" {
     pub fn gtk_range_set_increments(widget: Obj, step: f64, page: f64);
     pub fn gtk_range_set_value(widget: Obj, number: f64);
     pub fn gtk_range_get_value(widget: Obj) -> f64;
+    pub fn gtk_calendar_new() -> Obj;
+    pub fn gtk_calendar_select_month(calendar: Obj, month: u32, year: u32);
+    pub fn gtk_calendar_select_day(calendar: Obj, day: u32);
+    pub fn gtk_calendar_get_date(calendar: Obj, year: *mut u32, month: *mut u32, day: *mut u32);
+    pub fn gtk_entry_set_icon_from_icon_name(entry: Obj, position: i32, name: Str);
+    pub fn gtk_entry_set_icon_tooltip_text(entry: Obj, position: i32, tooltip: Str);
     pub fn gtk_entry_set_text(entry: Obj, value: Str);
     pub fn gtk_entry_set_placeholder_text(entry: Obj, value: Str);
     pub fn gtk_entry_set_width_chars(entry: Obj, width: i32);
@@ -257,6 +267,7 @@ unsafe extern "C" {
     pub fn gtk_text_view_get_iter_location(view: Obj, pos: *const Iter, rect: *mut [i32;4]);
     pub fn gtk_text_view_buffer_to_window_coords(view: Obj, kind: i32, x: i32, y: i32, wx: *mut i32, wy: *mut i32);
     pub fn gtk_text_view_get_buffer(view: Obj) -> Obj;
+    pub fn gtk_text_view_set_accepts_tab(view: Obj, accepts: i32);
     pub fn gtk_text_view_set_wrap_mode(view: Obj, mode: i32);
     pub fn gtk_text_view_set_editable(view: Obj, yes: i32);
     pub fn gtk_text_view_set_cursor_visible(view: Obj, yes: i32);

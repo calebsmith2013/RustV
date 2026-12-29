@@ -1,0 +1,120 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A trial holds the definition it started with. Only field edits, page
+// transitions and validation run here. No application code is loaded.
+use std encoding;
+use std forms;
+use std text;
+
+struct FormTrial(text source, forms.Design plan, forms.Form data, int page, int at, bool passed);
+const TRIAL_ROWS=24;
+
+fn form_trial(text raw) -> result<FormTrial> {
+    let plan=forms.decode_design(raw)?;
+    ok(FormTrial(raw,plan,forms.instantiate(plan),0,0,false))
+}
+
+fn trial_version(FormTrial trial) -> SourceVersion {
+    SourceVersion("layout.form",encoding.sha256(encoding.bytes(trial.source)))
+}
+
+// Keep a large page usable. Browsing groups of controls is independent
+// of advancing a real form page. The latter performs validation.
+fn trial_range(FormTrial trial) -> result<(int,int,int,int)> {
+    let (first,limit)=forms.page_range(trial.plan,trial.page)?;
+    let at=if trial.at>=first && trial.at<limit { trial.at } else { first };
+    let start=first+(at-first)/TRIAL_ROWS*TRIAL_ROWS;
+    ok((first,start,if start+TRIAL_ROWS<limit { start+TRIAL_ROWS } else { limit },limit))
+}
+
+fn trial_item(mut FormTrial trial, int index, text input) -> result<FormTrial> {
+    let items=canvas_items(trial.plan);
+    if index>=list_len(items) { return err("Field is no longer on this form."); }
+    let key=items[index].name;
+    if forms.value(trial.data,key)?!=input {
+        trial.data=forms.edit(trial.data,key,input)?;
+        trial.passed=false;
+    }
+    ok(trial)
+}
+
+fn trial_advance(mut FormTrial trial, bool back) -> result<(FormTrial,option<int>)> {
+    let (first,start,end,limit)=trial_range(trial)?;
+    trial.passed=false;
+    if back && start>first {
+        trial.at=start-1;
+        return ok((trial,none()));
+    }
+    if !back && end<limit {
+        trial.at=end;
+        return ok((trial,none()));
+    }
+    let step=forms.advance_page(trial.plan,trial.data,trial.page,back)?;
+    trial.data=step.data;
+    trial.page=step.page;
+    trial.passed=step.complete;
+    if step.complete { return ok((trial,none())); }
+    let (low,high)=forms.page_range(trial.plan,step.page)?;
+    trial.at=if back && high>low { high-1 } else { low };
+    if let some(invalid)=step.invalid {
+        let fields=canvas_items(trial.plan);
+        for i in low..high {
+            if fields[i].name==invalid {
+                trial.at=i;
+                return ok((trial,some(i)));
+            }
+        }
+        return err("Could not locate a field with an error.");
+    }
+    ok((trial,none()))
+}
+
+// Use searchable captions and keys when a short dropdown would hide
+// choices or make two different choices look identical.
+fn trial_picker(forms.Field item) -> bool {
+    if item.kind!=forms.Kind::Choice { return false; }
+    if list_len(item.choices)>12 { return true; }
+    let mut seen=set<text>();
+    for (_,label) in item.choices {
+        if text.char_count(label)>26 || set_contains(seen,label) || label=="Choose an option" { return true; }
+        set_insert(seen,label);
+    }
+    false
+}
+
+fn trial_choice(forms.Field item, int selected) -> text {
+    if selected==0 || selected>list_len(item.choices) { return ""; }
+    item.choices[selected-1].0
+}
+
+fn trial_slider(forms.Field item) -> bool {
+    // GtkRange uses a double. Move in whole ticks from the start of
+    // the interval, even for values that are too large to represent.
+    item.kind==forms.Kind::Slider && item.step!=0 && (item.maximum-item.minimum)/item.step<=9007199254740991
+}
+
+fn trial_tick(forms.Field item, text input) -> int {
+    let ok(number)=parse_int(input) else { return 0; };
+    if number<item.minimum || number>item.maximum { return 0; }
+    (number-item.minimum)/item.step
+}
+
+fn trial_amount(forms.Field item, text tick) -> text {
+    let ok(n)=parse_int(tick) else { return ""; };
+    if n>(item.maximum-item.minimum)/item.step { return ""; }
+    int_text(item.minimum+n*item.step)
+}
+
+// A note points to the first line of its field in the frozen source.
+// The line can differ from the current file if the user kept editing.
+fn trial_line(FormTrial trial, option<int> index) -> int {
+    let some(at)=index else { return 1; };
+    if at>=list_len(canvas_items(trial.plan)) { return 1; }
+    let (first,_)=canvas_source(canvas_pick(trial.plan,at,0,"field"));
+    first+1
+}
+
+fn trial_summary(FormTrial trial) -> text {
+    let total=forms.page_count(trial.plan);
+    if total>1 { return f"Form test   ·   Page {trial.page+1} of {total}"; }
+    "Form test"
+}

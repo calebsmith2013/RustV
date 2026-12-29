@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Keep incomplete input until the user explicitly picks a day.
+fn calendar_action(text action, text target) {
+    if action=="calendar-open" {
+        if !visible(target) { return; }
+        remove_widget("day-pop");
+        widget(target,"day-pop","popover","","form-day",false);
+        column("day-pop","day-box",8,"day-box");
+        label("day-box","day-target",target);
+        show("day-target",false);
+        widget("day-box","day-grid","calendar",value(target),"",true);
+        row("day-box","day-actions",5);
+        button("day-actions","calendar-clear","Clear","compact quiet");
+        button("day-actions","calendar-close","Cancel","compact outline");
+        button("day-actions","calendar-apply","Use date","primary compact","","Apply date   Enter",true);
+        show("day-pop",true);
+        focus("day-grid");
+        return;
+    }
+    if !visible("day-pop") { return; }
+    let id=value("day-target");
+    let chosen=value("day-grid");
+    remove_widget("day-pop");
+    if !visible(id) { return; }
+    if action=="calendar-clear" { set_value(id,""); }
+    if action=="calendar-apply" && chosen!="" { set_value(id,chosen); }
+    focus(id);
+}

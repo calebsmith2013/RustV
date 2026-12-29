@@ -35,5 +35,7 @@ overlays and never enter the saved evidence.
 
 [widgets.rv](widgets.rv) distinguishes internal field drops above and below a row from attachment drops. [editor.rv](editor.rv) gives Design access to the existing tab's undo manager. Both Code and Design operate on the same GtkSourceBuffer.
 
+[dates.rv](dates.rv) moves the selected calendar date across month and year boundaries. During a form test, the current row owns the source link even when the user clicks a toolbar button. [surface.rv](surface.rv) draws the validated form area after resolving pending allocations.
+
 Run `make check-ide-desktop` at the repository root. This uses a temporary
 display and projects, including a second display for the game preview.

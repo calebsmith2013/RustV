@@ -36,11 +36,12 @@ fn choose_command(Studio s) -> option<text> {
             for item in [("check","Check project","Ctrl+Shift+B"),("test","Test project","Ctrl+Shift+T"),
                 ("build","Build project","Ctrl+B")] { push(commands,item); }
         }
-        if s.command!=0 || s.runner.process_id!=0 || s.runner.display!=0 {
+        if s.command!=0 || running(s.runner) {
             push(commands,("stop","Stop project","Shift+F5"));
         }
         if list_contains(w.project.files,FORM_FILE) {
             push(commands,("design-mode","Design form","Visual layout   ·   Ctrl+4"));
+            push(commands,("try-form","Try form","Check the layout without submitting   ·   F6"));
             if list_contains(w.project.files,"designer/main.rv") {
                 push(commands,("form-designer","Run project designer","rustv run designer"));
             }

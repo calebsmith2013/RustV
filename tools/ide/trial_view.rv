@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Render only the current group of controls. The form and its validation
+// messages share one capturable surface. Studio actions stay outside it.
+use std forms;
+use std text;
+
+fn trial_view() {
+    column("screens","trial-shell",0,"",true);
+    row("trial-shell","trial-tools",4,"canvas-bar");
+    label("trial-tools","trial-mode","Local form test   ·   No submission","caption",true);
+    tip("trial-mode","Checks layout.form without starting the app or calling on_submit.");
+    button("trial-tools","trial-attach","","icon small-icon","mail-attachment","Attach this field’s layout to Assistant   Ctrl+L");
+    button("trial-tools","trial-design","Design","compact quiet","applications-graphics","Edit the form   Ctrl+4");
+    button("trial-tools","trial-restart","Try again","compact quiet","view-refresh","Start a new run from the current tab   F6");
+    column("trial-shell","trial-screen",0,"trial-background",true);
+    widget("trial-screen","trial-bounds","bounded","588","",true);
+    column("trial-bounds","trial-panel",0);
+    widget("trial-panel","trial-scroll","scroll","","",true);
+    column("trial-scroll","trial-sheet",0,"trial-paper");
+    column("trial-panel","trial-footer",6,"trial-footer");
+    row("trial-footer","trial-summary",6);
+    glyph("trial-summary","trial-flag","dialog-information","trial-state");
+    label("trial-summary","trial-status","","trial-state",true);
+    button("trial-summary","trial-reset","Reset","compact","edit-undo","Restore this run’s defaults");
+    row("trial-footer","trial-buttons",7);
+    button("trial-buttons","trial-back","Back","compact","go-previous","Keep entries and return to the previous page");
+    widget("trial-buttons","trial-submit","action","","trial-submit",true);
+    label("trial-submit","trial-caption","","",true);
+    tip("trial-submit","Check the current values   Ctrl+Enter");
+}
+
+fn trial_width(int space) {
+    if space<=1 { return; }
+    insets("trial-sheet",0,if space>470 { 24 } else { 10 });
+    insets("trial-footer",0,6);
+    class("trial-shell","thin-trial",space<420);
+    set_value("trial-design",if space>492 { "Design" } else { "" });
+    set_value("trial-restart",if space>400 { "Try again" } else { "" });
+}
+
+fn trial_index(text id) -> option<int> {
+    let raw=text.strip_prefix(id,"trial:")?;
+    if let ok(index)=parse_int(raw) { return some(index); }
+    none()
+}
+
+fn trial_option(text id, forms.Field item, text entered) {
+    let mut title="Choose an option";
+    for (key,name) in item.choices {
+        if key==entered { title=name; break; }
+    }
+    set_value(id+"#shown",title);
+    class(id+"#shown","sample-empty",entered=="");
+    tip(id,if entered=="" { "Search options" } else { title+"   ·   "+entered });
+}
+
+fn trial_control(int i, forms.Field item, text entered) {
+    let id=f"trial:{i}";
+    let holder=f"trial-row:{i}";
+    column("trial-fields",holder,5,"trial-field");
+    let title=item.label+if item.required { " *" } else { "" };
+    label(holder,id+"#title",title,"sample-label",true);
+    tip(id+"#title",title);
+    if trial_picker(item) {
+        action_row(holder,id,"trial-select","Search options");
+        label(id+"#line",id+"#shown","","",true);
+        glyph(id+"#line",id+"#arrow","pan-down");
+        trial_option(id,item,entered);
+    } else if item.kind==forms.Kind::Choice {
+        widget(holder,id,"combo","","trial-control",false);
+        let mut selected=0;
+        let mut labels=["Choose an option"];
+        for at,(key,name) in item.choices {
+            if key==entered { selected=at+1; }
+            push(labels,name);
+        }
+        choice(id,labels,selected);
+    } else if item.kind==forms.Kind::Toggle {
+        let inline=text.char_count(title)<=31;
+        show(id+"#title",!inline);
+        widget(holder,id,"check",if inline { title } else { "Yes" },"trial-control",false);
+        set_value(id,entered);
+    } else if trial_slider(item) {
+        row(holder,id+"#slider",10);
+        widget(id+"#slider",id,"slider","","trial-control",true);
+        slider_setup(id,0,(item.maximum-item.minimum)/item.step,1,trial_tick(item,entered));
+        label(id+"#slider",id+"#number",entered,"trial-number");
+    } else {
+        let date=item.kind==forms.Kind::Date;
+        let memo=item.kind==forms.Kind::Memo || item.kind==forms.Kind::Input && item.maximum>16383;
+        let hint=if date { "YYYY-MM-DD" } else if memo { "Type a response" }
+            else if canvas_numeric(item.kind) { f"{item.minimum} – {item.maximum}" } else { "" };
+        widget(holder,id,if memo { "memo" } else if date { "date" } else { "search" },hint,"trial-control",false);
+        if memo { size(id,-1i32,95i32); }
+        set_value(id,entered);
+    }
+    if !trial_picker(item) { tip(id,title); }
+    if item.hint!="" { widget(holder,id+"#hint","paragraph",item.hint,"sample-hint",false); }
+    widget(holder,id+"#issue","paragraph","","trial-issue",false);
+    show(id+"#issue",false);
+}
+
+fn trial_messages(FormTrial trial) {
+    let ok((first,start,end,limit))=trial_range(trial) else { return; };
+    let fields=canvas_items(trial.plan);
+    let mut count=0;
+    for i in start..end {
+        let problem=forms.message(trial.data,fields[i].name);
+        let id=f"trial:{i}";
+        class(id,"invalid",is_some(problem));
+        show(id+"#issue",is_some(problem));
+        if let some(issue)=problem {
+            count+=1;
+            set_value(id+"#issue",issue);
+        }
+    }
+    let n=list_len(fields);
+    let summary=if trial.passed { "Checks passed   ·   Nothing submitted" }
+        else if count==1 { "Check the highlighted field" }
+        else if count>1 { f"Check {count} highlighted fields" }
+        else if start>first || end<limit { f"Fields {start+1}–{end} of {n}" }
+        else if n==1 { "1 field" } else { f"{n} fields" };
+    class("trial-summary","trial-warn",count>0);
+    class("trial-summary","trial-ok",trial.passed);
+    icon("trial-flag",if count>0 { "dialog-warning-symbolic" }
+        else if trial.passed { "object-select-symbolic" } else { "dialog-information-symbolic" });
+    set_value("trial-status",summary);
+    tip("trial-status",summary);
+}
+
+fn trial_controls(FormTrial trial, option<int> problem=none()) -> result<unit> {
+    remove_widget("trial-fields");
+    column("trial-sheet","trial-fields",16,"trial-fields");
+    let fields=canvas_items(trial.plan);
+    let (title,submit)=forms.headings(trial.plan);
+    let (first,start,end,limit)=trial_range(trial)?;
+    let pages=forms.page_count(trial.plan);
+    let continuation=trial.page+1<pages || end<limit;
+    let back=trial.page>0 || start>first;
+    label("trial-fields","trial-title",title,"trial-title",true);
+    tip("trial-title",title);
+    if pages>1 { label("trial-fields","trial-page",f"Page {trial.page+1} of {pages}","sample-page"); }
+    for i in start..end {
+        let item=fields[i];
+        trial_control(i,item,forms.value(trial.data,item.name)?);
+    }
+    if start==end { label("trial-fields","trial-none","Add a field in Design to try it here.","sample-hint",true); }
+    set_value("trial-caption",if end<limit { "More fields" } else if continuation { "Continue" } else { submit });
+    set_value("trial-back",if start>first { "Earlier fields" } else { "Back" });
+    show("trial-back",back);
+    trial_messages(trial);
+    if let some(index)=problem {
+        reveal_item("trial-scroll",f"trial-row:{index}");
+        focus(f"trial:{index}");
+    } else {
+        reveal_item("trial-scroll","trial-title");
+        if trial.passed || start==end { focus("trial-submit"); } else { focus(f"trial:{start}"); }
+    }
+    ok(())
+}
+
+fn trial_input(forms.Field item, int i) -> text {
+    let id=f"trial:{i}";
+    if item.kind==forms.Kind::Choice { return trial_choice(item,choice_index(id)); }
+    if trial_slider(item) { return trial_amount(item,value(id)); }
+    value(id)
+}
+
+fn trial_read(mut FormTrial trial) -> result<FormTrial> {
+    let (_,start,end,_)=trial_range(trial)?;
+    let fields=canvas_items(trial.plan);
+    for i in start..end {
+        if !trial_picker(fields[i]) { trial=trial_item(trial,i,trial_input(fields[i],i))?; }
+    }
+    ok(trial)
+}
+
+fn trial_signal(text action, text data) -> bool {
+    text.starts_with(action,"trial-") || text.starts_with(action,"trial:") ||
+    text.starts_with(action,"filter:trial:") || action=="composed" && text.starts_with(data,"trial:")
+}
+
+fn trial_event(mut Studio s, text action, text data) -> result<Studio> {
+    let some(session)=s.trial else { return ok(s); };
+    let screen=unbox(session);
+    let mut trial=screen.run;
+    if let some(number)=text.strip_prefix(action,"trial-row:") {
+        let at=parse_int(number)?;
+        let (_,start,end,_)=trial_range(trial)?;
+        if at>=start && at<end && trial.at!=at {
+            trial.at=at;
+            reveal_item("trial-scroll",action);
+            if s.editor.page=="preview" { trial_caption(trial); }
+        }
+    } else if action=="trial-reset" {
+        trial=form_trial(trial.source)?;
+        trial_controls(trial)?;
+    } else if action=="trial-submit" || action=="trial-back" {
+        let (next,issue)=trial_advance(trial_read(trial)?,action=="trial-back")?;
+        if trial_range(trial)?!=trial_range(next)? {
+            trial_controls(next,issue)?;
+        } else {
+            // Preserve the local undo stack and scroll position when
+            // validation only changes messages on the current page.
+            trial_messages(next);
+            if let some(invalid)=issue {
+                focus(f"trial:{invalid}");
+                reveal_item("trial-scroll",f"trial-row:{invalid}");
+            } else { focus("trial-submit"); }
+        }
+        trial=next;
+    } else {
+        let id=if action=="composed" { data } else { option_unwrap_or(text.strip_prefix(action,"filter:"),action) };
+        let some(i)=trial_index(id) else { return ok(s); };
+        let (_,start,end,_)=trial_range(trial)?;
+        if i<start || i>=end || !visible(id) { return ok(s); }
+        let item=canvas_items(trial.plan)[i];
+        let input=if trial_picker(item) {
+            if action!=id { return ok(s); }
+            let mut choices=list<(text,text)>();
+            let mut keys=list<text>();
+            let current=forms.value(trial.data,item.name)?;
+            // The picker starts on row zero. Let Enter keep the value.
+            for active in [true,false] {
+                if active==(current=="") {
+                    push(choices,("Clear selection","Leave this field empty"));
+                    push(keys,"");
+                }
+                for (key,title) in item.choices {
+                    if active==(key==current) {
+                        push(choices,(title,if active { "Selected   ·   "+key } else { key }));
+                        push(keys,key);
+                    }
+                }
+            }
+            let some(at)=pick("Choose   ·   "+text.take_chars(item.label,64),choices) else { return ok(s); };
+            let chosen=keys[at];
+            trial_option(id,item,chosen);
+            chosen
+        } else { trial_input(item,i) };
+        if input!=forms.value(trial.data,item.name)? {
+            trial=trial_item(trial,i,input)?;
+            if trial_slider(item) { set_value(id+"#number",input); }
+            trial_messages(trial);
+        }
+        if action==id && !trial_slider(item) && item.kind!=forms.Kind::Choice && item.kind!=forms.Kind::Toggle {
+            if i+1<end { focus(f"trial:{i+1}"); }
+            else { focus("trial-submit"); }
+        }
+    }
+    if s.editor.page=="preview" && list_contains(["trial-reset","trial-submit","trial-back"],action) {
+        trial_caption(trial);
+    }
+    s.trial=some(box(TrialScreen(trial,screen.width)));
+    ok(s)
+}

@@ -103,6 +103,7 @@ fn assistant_source(Studio s) -> result<Reference> {
         if c.raw!=value(FORM_TAB) { return err("Refresh the form layout first."); }
         return ok(canvas_reference(c));
     }
+    if s.editor.page=="preview" && is_some(s.trial) { return trial_source(s); }
     source_reference(s.editor)
 }
 
@@ -389,7 +390,7 @@ fn canvas_guard(text action) -> bool {
     for prefix in ["file:","tab:","recent:","starter:","dismiss:","issue:","hit:","note-source:","pin-file:"] {
         if text.starts_with(action,prefix) { return true; }
     }
-    list_contains(["run","review-run","check","test","build","form-designer","save","save-all","dirty-count",
+    list_contains(["try-form","trial-restart","run","review-run","check","test","build","form-designer","save","save-all","dirty-count",
         "disk-merge","disk-review","save-copy","refresh","reload-file","close-file","next-tab","previous-tab","list-tabs","earlier-tabs","later-tabs",
         "open","open-file","home","run-mode","split-mode","rail-preview","to-preview","add-file","switch-file",
         "guide-code","guide-test","guide-edit","nav-back","nav-forward","quick-edit","undo-project","redo-project","find-open","project-replace"],action)

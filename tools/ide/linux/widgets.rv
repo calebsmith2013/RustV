@@ -52,6 +52,36 @@ pub unsafe fn event_id<'a>(Obj data) -> &'a str {
     unsafe { &*data.cast::<String>() }
 }
 
+// Track focus at the row, including children of composite controls.
+// A click on Note or Design can move focus away before it is handled.
+unsafe extern "C" fn trial_child(Obj _parent, Obj child, Obj _data) {
+    if child.is_null() { return; }
+    NODES.with_borrow(|nodes| {
+        if let Some((id,_))=nodes.iter().find(|(_,node)|node.slot==child && node.parent=="trial-fields") {
+            if id.starts_with("trial-row:") { send(id,"focus"); }
+        }
+    });
+}
+
+unsafe extern "C" fn calendar_icon(Obj _entry, i32 _icon, Obj _event, Obj data) {
+    send("calendar-open",unsafe { event_id(data) });
+}
+
+// A modal GtkPopover forwards keys to the focused child itself on
+// some GTK versions. Handle navigation there as well as at window level.
+unsafe extern "C" fn calendar_keys(Obj grid, Obj event, Obj _data) -> i32 {
+    let (mut value,mut state)=(0,0);
+    unsafe {
+        gdk_event_get_keyval(event,&mut value);
+        gdk_event_get_state(event,&mut state);
+        state&=gtk_accelerator_get_default_mod_mask();
+        if value==0xff1b { send("calendar-close",""); return 1; }
+        if matches!(value,0xff0d|0xff8d|0x20) { send("calendar-apply",""); return 1; }
+        if state==0 && crate::dates::navigate(grid,value) { return 1; }
+    }
+    0
+}
+
 unsafe extern "C" fn action(Obj _source, Obj data) {
     send(unsafe { event_id(data) },"");
 }
@@ -68,6 +98,22 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
         gdk_event_get_state(event,&mut state);
         state &= gtk_accelerator_get_default_mod_mask();
         value = gdk_keyval_to_lower(value);
+    }
+    let focus=unsafe { gtk_window_get_focus(_window) };
+    if lookup("day-pop").is_some_and(|n|unsafe { gtk_widget_get_mapped(n.slot)!=0 }) {
+        if value==0xff1b { send("calendar-close",""); return 1; }
+        return if lookup("day-grid").is_some_and(|n|n.widget==focus) {
+            unsafe { calendar_keys(focus,event,NIL) }
+        } else { 0 };
+    }
+    if value==0xff54 && state==8 {
+        let date=NODES.with_borrow(|nodes|nodes.iter().find(|(_,n)|n.widget==focus && n.kind=="date")
+            .map(|(key,_)|key.clone()));
+        if let Some(target)=date { send("calendar-open",&target); return 1; }
+    }
+    if matches!(value,0xff0d|0xff8d) && state==4 && !focus.is_null() &&
+        lookup("trial-screen").is_some_and(|n|unsafe { gtk_widget_is_ancestor(focus,n.widget)!=0 }) {
+        send("trial-submit",""); return 1;
     }
     if lookup("mentions").is_some() {
         let inside=lookup("request").is_some_and(|n|unsafe { gtk_window_get_focus(_window)==n.widget });
@@ -330,8 +376,26 @@ pub async fn rv_next_event(int period) -> (text,text) {
     crate::follow::sync();
     crate::editor::after_layout();
     // A just-added tab has no coordinates until GTK finishes its layout.
+    if REVEAL.with_borrow(|all|all.contains_key("trial-scroll")) {
+        // A newly visible error belongs to the row being revealed.
+        unsafe { gtk_container_check_resize(widget("window")); }
+    }
     REVEAL.with_borrow_mut(|all| all.retain(|area,item| !bring_into_view(area,item)));
     EVENTS.with_borrow_mut(|q| q.pop_front()).unwrap_or_default()
+}
+
+// A centered column must be able to shrink in the same frame as a
+// paned divider. Last frame's margins may exceed its entire new width.
+unsafe extern "C" fn center_column(Obj overlay, Obj _child, *mut [i32;4] rect, Obj data) -> i32 {
+    unsafe {
+        let limit=event_id(data).parse::<i32>().unwrap_or(600).max(1);
+        let w=gtk_widget_get_allocated_width(overlay).max(1);
+        let h=gtk_widget_get_allocated_height(overlay).max(1);
+        let inset=if w>410 { 23 } else { 9 };
+        let wide=(w-inset*2).clamp(1,limit);
+        *rect=[(w-wide)/2,0,wide,h];
+    }
+    1
 }
 
 unsafe fn attach(&Node parent, Obj child, &str id, bool expand) {
@@ -339,6 +403,7 @@ unsafe fn attach(&Node parent, Obj child, &str id, bool expand) {
     unsafe {
         match parent.kind.as_str() {
             "row" | "column" => gtk_box_pack_start(p,child,expand.into(),1,0),
+            "bounded" => gtk_overlay_add_overlay(p,child),
             "stack" => gtk_stack_add_named(p,child,c(id).as_ptr()),
             "horizontal" | "vertical" => {
                 if gtk_paned_get_child1(p).is_null() { gtk_paned_pack1(p,child,expand.into(),1); }
@@ -421,6 +486,12 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
     unsafe {
         let w = match kind.as_str() {
             "row" | "column" => gtk_box_new((kind=="column").into(),caption.parse().unwrap_or(0)),
+            "bounded" => {
+                let overlay=gtk_overlay_new();
+                gtk_container_add(overlay,gtk_box_new(1,0));
+                connect(overlay,c"get-child-position",center_column as *const (),&caption);
+                overlay
+            }
             "horizontal" | "vertical" => {
                 let pane = gtk_paned_new((kind=="vertical").into());
                 if let ok(pos) = caption.parse() { gtk_paned_set_position(pane,pos); }
@@ -439,7 +510,7 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
             }
             "popover" => {
                 let popup=gtk_popover_new(container.widget);
-                gtk_popover_set_modal(popup,0);
+                gtk_popover_set_modal(popup,(id=="day-pop").into());
                 gtk_popover_set_position(popup,if id=="mentions" { 2 } else { 3 });
                 gtk_popover_set_transitions_enabled(popup,0);
                 popup
@@ -476,14 +547,29 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
                 connect(select,c"changed",action as *const (),&id);
                 select
             }
-            "entry" | "search" => {
+            "calendar" => {
+                let grid=gtk_calendar_new();
+                if let Some((year,month,day))=crate::dates::iso_date(&caption) {
+                    gtk_calendar_select_month(grid,month-1,year);
+                    gtk_calendar_select_day(grid,day);
+                }
+                connect(grid,c"key-press-event",calendar_keys as *const (),"");
+                connect(grid,c"day-selected-double-click",action as *const (),"calendar-apply");
+                grid
+            }
+            "entry" | "search" | "date" => {
                 let entry = if matches!(id.as_str(),"picker-search"|"timeline-search") { gtk_search_entry_new() } else { gtk_entry_new() };
                 let columns=if matches!(id.as_str(),"find"|"replacement"|"prop:min"|"prop:max"|"prop:step") { 3 }
                     else if id.starts_with("prop:option-key:") { 4 } else { 9 };
                 gtk_entry_set_width_chars(entry,columns);
                 gtk_entry_set_placeholder_text(entry,title.as_ptr());
                 connect(entry,c"activate",action as *const (),&id);
-                if kind=="search" {
+                if kind=="date" {
+                    gtk_entry_set_icon_from_icon_name(entry,1,c"x-office-calendar-symbolic".as_ptr());
+                    gtk_entry_set_icon_tooltip_text(entry,1,c"Choose a date   Alt+Down".as_ptr());
+                    connect(entry,c"icon-press",calendar_icon as *const (),&id);
+                }
+                if kind=="search" || kind=="date" {
                     let event = format!("filter:{id}");
                     connect(entry,c"changed",action as *const (),&event);
                 }
@@ -528,6 +614,7 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
             if kind=="memo" && !caption.is_empty() { memo_overlay(&id,w,area,title.as_ptr()) }
             else { area }
         } else { w };
+        if id=="trial-fields" { connect(w,c"set-focus-child",trial_child as *const (),""); }
         if kind!="popover" {
             attach(&container,slot,&id,expand);
             gtk_widget_show_all(slot);
@@ -720,7 +807,15 @@ fn bring_into_view(&str area, &str child) -> bool {
         let (start,length) = if horizontal { (x,w) } else { (y,h) };
         // GtkViewport translates child coordinates into its visible window.
         let low = gtk_adjustment_get_value(adj)+start as f64;
-        gtk_adjustment_clamp_page(adj,low-3.0,low+length as f64+3.0);
+        if area=="trial-scroll" {
+            let page=gtk_adjustment_get_page_size(adj);
+            if page<2.0 { return false; }
+            let before=gtk_adjustment_get_value(adj);
+            if child=="trial-title" { gtk_adjustment_set_value(adj,0.0); }
+            else if low<before+8.0 || low+length as f64>before+page-8.0 {
+                gtk_adjustment_set_value(adj,low-(page-length as f64).max(0.0)*0.45);
+            }
+        } else { gtk_adjustment_clamp_page(adj,low-3.0,low+length as f64+3.0); }
     }
     true
 }
@@ -746,8 +841,18 @@ pub async fn rv_icon(text id, text value) {
 pub async fn rv_focus(text id) {
     if let some(node) = lookup(&id) {
         unsafe {
+            // Keyboard shortcuts can put focus into a newly mounted
+            // pane before its first frame. Make the destination ready
+            // to receive the following key release, including in Split.
+            if gtk_widget_get_realized(node.widget)==0 {
+                let main=widget("window");
+                if gtk_widget_get_realized(main)!=0 && gtk_widget_is_ancestor(node.widget,main)!=0 {
+                    gtk_container_check_resize(main);
+                    if gtk_widget_get_realized(node.widget)==0 { gtk_widget_realize(node.widget); }
+                }
+            }
             gtk_widget_grab_focus(node.widget);
-            if matches!(node.kind.as_str(),"entry" | "search") { gtk_editable_select_region(node.widget,0,-1); }
+            if matches!(node.kind.as_str(),"entry" | "search" | "date") { gtk_editable_select_region(node.widget,0,-1); }
         }
     }
 }
@@ -761,6 +866,12 @@ pub async fn rv_slider_setup(text id, int low, int high, int step, int current) 
         gtk_range_set_increments(n.widget,step as f64,step as f64);
         gtk_range_set_value(n.widget,current.clamp(low,high) as f64);
     }
+}
+
+pub async fn rv_choice_index(text id) -> int {
+    let n=lookup(&id).expect("missing dropdown");
+    assert_eq!(n.kind,"combo");
+    unsafe { gtk_combo_box_get_active(n.widget).max(0) as int }
 }
 
 pub async fn rv_choice(text id, RvList<text> values, int active) {
@@ -793,7 +904,7 @@ pub async fn rv_set_value(text id, text value) {
             "check" => gtk_toggle_button_set_active(w,(value=="1").into()),
             "stack" => gtk_stack_set_visible_child_name(w,p),
             "horizontal" | "vertical" => gtk_paned_set_position(w,value.parse().unwrap_or(-1)),
-            "search" | "entry" => gtk_entry_set_text(w,p),
+            "search" | "entry" | "date" => gtk_entry_set_text(w,p),
             "label" | "paragraph" | "heading" => {
                 if CStr::from_ptr(gtk_label_get_text(w))!=arg.as_c_str() { gtk_label_set_text(w,p); }
             }
@@ -812,7 +923,13 @@ pub async fn rv_value(text id) -> text {
     unsafe {
         match n.kind.as_str() {
             "heading" | "label" | "paragraph" => string(gtk_label_get_text(n.widget)),
-            "entry" | "search" => string(gtk_entry_get_text(n.widget)),
+            "entry" | "search" | "date" => string(gtk_entry_get_text(n.widget)),
+            "calendar" => {
+                let (mut year,mut month,mut day)=(0,0,0);
+                gtk_calendar_get_date(n.widget,&mut year,&mut month,&mut day);
+                if year==0 || year>9999 || day==0 { return String::new(); }
+                format!("{year:04}-{:02}-{day:02}",month+1)
+            }
             "stack" => string(gtk_stack_get_visible_child_name(n.widget)),
             "check" => gtk_toggle_button_get_active(n.widget).to_string(),
             "slider" => (gtk_range_get_value(n.widget).round() as int).to_string(),

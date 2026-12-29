@@ -319,6 +319,7 @@ fn freeze_view(Studio s) -> result<Capture> {
     let stamp = time.now_rfc3339()?;
     let elapsed = time.monotonic_ms()-s.runner.started;
     let image = snapshot(s.runner.view)?;
+    if let some(screen)=s.trial { return trial_capture(unbox(screen),image,stamp,elapsed); }
     let name = s.editor.file;
     let line = if name=="" { 0 } else { let (y,_,_) = cursor("doc:"+name); y+1 };
     let view = if s.runner.address!="" { s.runner.address } else { s.runner.mode };

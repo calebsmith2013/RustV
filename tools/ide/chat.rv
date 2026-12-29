@@ -371,7 +371,7 @@ fn chat_command(text id) -> bool {
         || text.starts_with(id,"show-context:") || text.starts_with(id,"remove-context:") || text.starts_with(id,"attach-note:") || text.starts_with(id,"fix-issue:")
 }
 
-fn chat_action(mut Studio s, text action) -> result<Studio> {
+fn chat_action(mut Studio s, text action, option<Reference> attached=none()) -> result<Studio> {
     if list_contains(["queue-agent","unqueue-agent","dismiss-draft"],action) { return ok(queue_action(s,action)); }
     if action=="sent-context" || action=="live-request" {
         if reviewing(s) { return ok(s); }
@@ -451,7 +451,7 @@ fn chat_action(mut Studio s, text action) -> result<Studio> {
             s.chat = add_reference(s.chat,Reference("diagnostic",issue.file+f" L{issue.span.start.line+1}",issue_context([issue])))?;
             if text.trim(value("request"))=="" { set_value("request","Fix the attached compiler diagnostic."); }
         } else {
-            let item = assistant_source(s)?;
+            let item=if let some(source)=attached { source } else { assistant_source(s)? };
             if item.kind=="selection" { s.chat = add_reference(s.chat,item)?; }
         }
         s=chat_mode(s,"Edit");

@@ -10,7 +10,7 @@ struct Studio(path driver, Workspace editor, Runner runner, int command, text op
     ModelMenu models, Searches search, ViewState view, Refactor refactor, option<box<Approval>> pending,
     option<box<EditReview>> editing, option<box<FileReview>> files, Chats chats, LogFind reading, bool keys, option<box<MergeReview>> merge,
     option<box<Retest>> retest, option<box<Mention>> mention, option<box<ContextPicker>> picker, option<box<TimelineView>> timeline,
-    option<box<BlockPanel>> block, option<box<ReplaceReview>> replacing, option<box<ProjectEdit>> last_edit, option<box<FormCanvas>> canvas);
+    option<box<BlockPanel>> block, option<box<ReplaceReview>> replacing, option<box<ProjectEdit>> last_edit, option<box<FormCanvas>> canvas, option<box<TrialScreen>> trial);
 
 fn reviewing(Studio s) -> bool {
     is_some(s.pending) || is_some(s.editing) || is_some(s.files) || s.chats.open || s.keys || is_some(s.merge) || is_some(s.retest) || is_some(s.picker) || is_some(s.block) || is_some(s.replacing)
@@ -105,7 +105,15 @@ fn sync_reference_target(mut Studio s, text previous, text target, bool closed=f
 
 fn dispatch(Studio s, text action, text data) -> result<Studio> {
     let mut next=route_action(s,action,data)?;
-    if (s.editor.page=="design")!=(next.editor.page=="design") { render_references(next); }
+    if (s.editor.page=="design")!=(next.editor.page=="design") ||
+        (is_some(s.trial) || is_some(next.trial)) && (s.editor.page!=next.editor.page || s.runner.run!=next.runner.run ||
+        is_some(s.trial)!=is_some(next.trial)) { render_references(next); }
+    if is_some(next.trial) && (data==FORM_TAB || action=="close-file" || action=="dismiss:layout.form" ||
+        action=="refresh" || action=="reload-file" || next.editor.page!=s.editor.page) { trial_notice(next); }
+    if is_some(next.trial) && next.editor.page=="preview" && s.editor.page!="preview" &&
+        list_contains(["run-mode","expand-preview","rail-preview","to-preview"],action) {
+        resume_trial(next);
+    }
     if next.search.tabs && next.search.query.term!="" && list_len(s.editor.docs)!=list_len(next.editor.docs) {
         next.search=queue_search(next.search,240);
     }
@@ -130,6 +138,7 @@ fn route_action(mut Studio s, text action, text data) -> result<Studio> {
 }
 
 fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
+    if text.starts_with(action,"calendar-") { calendar_action(action,data); return ok(s); }
     if text.starts_with(action,"rewrite-") { return review_replacement_action(s,action); }
     if text.starts_with(action,"block-") { return block_action(s,action,data); }
     if text.starts_with(action,"compare-request:") { return ok(compare_request(s,action)); }
@@ -161,6 +170,10 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
         (action=="changed" || action=="modified") && data==FORM_TAB && s.editor.page=="design" {
         if action=="modified" && data==FORM_TAB { mark_edit(s.editor,FORM_FILE); }
         return canvas_action(s,action,data);
+    }
+    if !list_contains(["trial-restart","trial-design","trial-attach"],action) && trial_signal(action,data) {
+        if is_some(s.book.draft) { return ok(s); }
+        return trial_event(s,action,data);
     }
     if action=="composed" {
         if data=="request" {
@@ -196,7 +209,15 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
         let some(chosen) = choose_command(s) else { return ok(s); };
         action = chosen;
     }
-    if action=="design-mode" { return open_canvas(s); }
+    if is_some(s.trial) && shows_preview(s.editor) {
+        let from_test=s.editor.page=="preview" || focus_within("trial-shell");
+        if action=="trial-attach" || from_test && action=="quick-source" { return attach_trial(s); }
+        if action=="trial-design" || from_test && action=="design-mode" { return design_trial(s,false); }
+        if from_test && (action=="quick-edit" || action=="guide-edit") && s.chat.job==0 {
+            return design_trial(s,true);
+        }
+    }
+    if action=="design-mode" || action=="trial-design" { return open_canvas(s); }
     if s.editor.page=="design" {
         if action=="escape" && focus_within("design") { return canvas_action(s,"canvas-reset",""); }
         if action=="quick-source" { return canvas_action(s,"canvas-attach",""); }
@@ -207,6 +228,7 @@ fn handle_action(mut Studio s, mut text action, text data) -> result<Studio> {
         s=ready;
         if !allowed { return ok(s); }
     }
+    if action=="try-form" || action=="trial-restart" { return try_form(s); }
     if action=="start-keys" || action=="help" { return ok(open_keys(s)); }
     if action=="preferences" || action=="start-settings" {
         let some(chosen) = settings_menu(s.editor,s.view.saved) else { return ok(s); };
@@ -327,7 +349,7 @@ fn initialize_studio(path driver, path assets) -> result<Studio> {
     shortcuts();
     ok(Studio(driver,empty_workspace(),idle(),0,"",0,default_options(),empty_browser(),empty_book(),
         empty_archive(),empty_chat(),no_server(),model_menu(),empty_search(),ViewState(none(),default_preferences()),
-        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none(),none(),none(),none(),none()))
+        no_refactor(),none(),none(),none(),empty_chats(),LogFind("",""),false,none(),none(),none(),none(),none(),none(),none(),none(),none(),none()))
 }
 
 fn update_layout(mut Studio s) -> Studio {
@@ -337,6 +359,7 @@ fn update_layout(mut Studio s) -> Studio {
     if s.editor.page=="design" && s.editor.layout.center!=center {
         if let some(session)=s.canvas { canvas_fit(s.editor.layout.center,unbox(session).inspecting); }
     }
+    if is_some(s.trial) && shows_preview(s.editor) { s=trial_resize(s); }
     if s.editor.layout.height!=height { chat_layout(s); }
     if shows_preview(s.editor) && text.starts_with(s.runner.view,"web:") {
         s.browser=sync_browser(s.browser,s.runner.view);
@@ -358,7 +381,7 @@ fn update_studio(mut Studio s, int now) -> Studio {
     }
     let previous = s.runner.run;
     let old=s.editor.file;
-    if s.runner.process_id!=0 || s.runner.display!=0 || s.command!=0 { s = tick_runner(s,now); }
+    if running(s.runner) || s.command!=0 { s = tick_runner(s,now); }
     if s.chat.job!=0 { s = chat_events(s,now); }
     s=sync_timeline(s,now);
     if is_some(s.pending) { s = approval_events(s); }

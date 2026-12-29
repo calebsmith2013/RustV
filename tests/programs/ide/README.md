@@ -1,12 +1,12 @@
 # Studio checks
 
 Run `make check-ide` on Linux for the RustV [Studio](../../../tools/ide/README.md)
-logic and native adapter checks. These cover [form layout edits](form_layout.rv), navigation, search, file filters,
+logic and native adapter checks. These cover [form layout edits and local page validation](form_layout.rv), navigation, search, file filters,
 [replacement previews](replacements.rv), line
 commands, merge choices, language-server coordinates, simultaneous review
 writes, [numbered marks](reviews.rv), older evidence links, attachment offsets, file version approvals,
 [request comparison](request_changes.rv), parallel provider operations,
-plan updates, [queued Ask context](outbox.rv), code block parsing and placement. Adapter tests include picker ranking, zoom coordinates and
+plan updates, [queued Ask context](outbox.rv), code block parsing and placement. Adapter tests include picker ranking, calendar navigation, zoom coordinates and
 pixel changes.
 The Ollama fixture binds an ephemeral loopback port.
 

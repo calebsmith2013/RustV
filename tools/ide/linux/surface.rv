@@ -372,7 +372,10 @@ pub async fn rv_snapshot(text id) -> result<Png,text> {
     match n.kind.as_str() {
         "live" => PICTURES.with_borrow(|m| m.get(&id).ok_or("No desktop frame yet.")?.surface.png()),
         "web" => crate::web::snapshot(w),
-        "output" => unsafe {
+        "output" | "column" if n.kind=="output" || id=="trial-screen" => unsafe {
+            // A validation result can change the field heights just
+            // before F8. Resolve pending allocations before drawing.
+            gtk_container_check_resize(crate::widgets::widget("window"));
             let image = Surface::blank(gtk_widget_get_allocated_width(n.slot),gtk_widget_get_allocated_height(n.slot))?;
             let cr = cairo_create(image.0);
             gtk_widget_draw(n.slot,cr);

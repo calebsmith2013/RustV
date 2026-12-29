@@ -3,6 +3,7 @@
 // handlers, LSP, compiler, renderer and storage are the production ones.
 use std encoding;
 use std fs;
+use std forms;
 use std io;
 use std json;
 use std raster;
@@ -652,6 +653,7 @@ fn studio_main() -> result<unit> {
     s = load_studio(s,form)?;
     if s.options.raw!="" || s.chat.pinned!="" || is_some(s.last_edit) { return err("Project options leaked to another project."); }
     s=canvas_checks(s)?;
+    s=trial_checks(s,tmp.path)?;
     s=load_studio(s,form)?;
     s = navigation_checks(s)?;
     print("ok  designer analysis, navigation, unsaved project search, references and find");
@@ -1975,5 +1977,97 @@ fn canvas_proposal_checks(mut Studio s, text original) -> result<Studio> {
     s=pump(dispatch(s,"save","")?,120)?;
     if editor_text(read_document(s.editor.project.root,FORM_FILE)?)!=original { return err("Failed to restore the form template."); }
     print("ok  live form properties, automatic proposal preflight and merge after an external change");
+    ok(s)
+}
+
+fn trial_checks(mut Studio s, path tmp) -> result<Studio> {
+    let form=new_project(s.driver,"Desktop form",fs.join(tmp,"Test layout"))?;
+    s=load_studio(s,form)?;
+    let original=editor_text(read_document(form.root,FORM_FILE)?);
+    let handler=editor_text(read_document(form.root,"events.rv")?);
+    let fields=[forms.required(forms.input("name","Visitor","",48)),
+        forms.choice("area","Area","b",[("a","East"),("b","West")]),
+        forms.date("from","Start","2032-02-28"),forms.date("until","End","2032-02-29"),
+        forms.toggle("kit","Include materials",false),forms.slider("count","Sets",5,3,13,2),
+        forms.memo("notes","Notes","",160)];
+    let rule=forms.Rule("from",forms.Relation::Before,"until","Choose a later day.");
+    let plan=forms.design("Sign up","Confirm",fields,[rule])?;
+    let raw=forms.encode_design(forms.with_page_breaks(plan,[3])?)?;
+    s.editor=open_document(s.editor,FORM_FILE)?;
+    replace_spans(FORM_TAB,document_changes(original,raw));
+    s=pump(dispatch(s,"try-form","")?,350)?;
+    let run=load_review(store_path(form)?,1)?.run;
+    if s.editor.page!="preview" || !running(s.runner) || s.runner.process_id!=0 || s.runner.view!="trial-screen" ||
+        s.runner.run!=1 || !s.runner.ready || run.target!="Form test" || list_len(run.sources)!=1 ||
+        run.sources[0].name!=FORM_FILE || run.sources[0].sha256!=encoding.sha256(encoding.bytes(raw)) {
+        return err("The test did not identify the unsaved layout.");
+    }
+    if focused()!="trial:0" || value("trial:1")!="West" { return err("Lost initial focus or dropdown selection."); }
+    s=pump(dispatch(s,"trial-submit","")?,130)?;
+    if !visible("trial:0#issue") || value("trial:0#issue")!="Required." || focused()!="trial:0" {
+        return err("Continue did not reveal the missing value.");
+    }
+    set_value("trial:0","Guest 🌕");
+    set_value("trial:1","1");
+    s=pump(dispatch(s,"trial-submit","")?,150)?;
+    if focused()!="trial:3" || !visible("trial-back") { return err("Wrong second page."); }
+    s=pump(dispatch(s,"calendar-open","trial:3")?,100)?;
+    if value("day-grid")!="2032-02-29" { return err("Calendar did not select leap day."); }
+    s=pump(dispatch(s,"calendar-clear","")?,80)?;
+    if value("trial:3")!="" || focused()!="trial:3" { return err("Could not clear a date."); }
+    set_value("trial:3","2032-02-27");
+    set_value("trial:4","1");
+    set_value("trial:5","4");
+    set_value("trial:6","First\nSecond");
+    s=pump(dispatch(s,"trial-back","")?,100)?;
+    if value("trial:0")!="Guest 🌕" || value("trial:1")!="East" { return err("Going back lost earlier answers."); }
+    s=pump(dispatch(s,"trial-submit","")?,130)?;
+    if value("trial:6")!="First\nSecond" || value("trial:5#number")!="11" || value("trial:4")!="1" {
+        return err("Lost an answer or miscounted slider steps.");
+    }
+    let before=snapshot(s.runner.view)?;
+    s=pump(dispatch(s,"trial-submit","")?,150)?;
+    if focused()!="trial:3" || !visible("trial:3#issue") || value("trial:3#issue")!="Choose a later day." {
+        return err("Missing cross-page error.");
+    }
+    let stamp=freeze_view(s)?;
+    if stamp.view!="Form test   ·   Page 2 of 2" || stamp.width!=width("trial-screen") ||
+        stamp.height!=height("trial-screen") || stamp.png==before || stamp.file!=FORM_FILE || stamp.line!=7 {
+        return err("Wrong screenshot bounds, source or page in a local form test.");
+    }
+    focus("trial:6");
+    s=pump(s,110)?;
+    s=dispatch(s,"quick-source","")?;
+    if list_len(s.chat.refs)!=1 || !text.starts_with(s.chat.refs[0].body,"field\tmemo") ||
+        !text_contains(s.chat.refs[0].name,"Run #1") || text_contains(s.chat.refs[0].body,"First") {
+        return err("Studio attached an answer or the wrong field.");
+    }
+    s=pump(dispatch(s,"quick-edit","")?,120)?;
+    if s.editor.page!="design" || value("prop:key")!="notes" || s.chat.pinned!=FORM_FILE || list_len(s.chat.refs)!=1 {
+        return err("Edit missed the tested control.");
+    }
+    set_value("prop:label","Questions");
+    s=pump(dispatch(s,"run-mode","")?,100)?;
+    if !text.starts_with(value("trial-mode"),"Layout changed") || value("trial:6")!="First\nSecond" ||
+        value("trial:6#title")!="Notes" { return err("Design replaced the running layout."); }
+    set_value("trial:3","2032-03-01");
+    s=pump(dispatch(s,"trial-submit","")?,100)?;
+    if !text.starts_with(value("trial-status"),"Checks passed") { return err("Valid answers failed."); }
+    s=pump(dispatch(s,"trial-reset","")?,100)?;
+    if value("trial:0")!="" || value("trial:1")!="West" || s.runner.run!=1 { return err("Reset changed the run."); }
+    s=pump(dispatch(s,"trial-restart","")?,150)?;
+    let second=load_review(store_path(form)?,2)?.run;
+    if s.runner.run!=2 || text.starts_with(value("trial-mode"),"Layout changed") ||
+        second.sources[0].sha256==run.sources[0].sha256 { return err("Restart reused a stale layout."); }
+    print("ok  unsaved form tests, calendar, step sizes, validation, previous answers and field context");
+    s=dispatch(s,"trial-submit","")?;
+    s=record_frame(s,"Missing name on page one",1,true)?;
+    let note=load_review(store_path(form)?,2)?.notes[0];
+    if is_some(s.trial) || running(s.runner) || note.file!=FORM_FILE || note.line!=2 ||
+        editor_text(read_document(form.root,FORM_FILE)?)!=original ||
+        editor_text(read_document(form.root,"events.rv")?)!=handler {
+        return err("Form note, layout file or event changed after stopping.");
+    }
+    print("ok  local form test reset, restart, review screenshot, source line and stop");
     ok(s)
 }

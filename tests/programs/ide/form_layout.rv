@@ -93,3 +93,47 @@ fn test_canvas_palette() -> result<unit> {
     test.expect(layout.plan==blank && layout.sheet=="form","remove to empty");
     ok(())
 }
+
+fn test_form_trial_steps() -> result<unit> {
+    let layout=sample_canvas()?;
+    let raw=forms.encode_design(layout.plan)?;
+    let trial=form_trial(raw)?;
+    let (second,_)=trial_advance(trial_item(trial,0,"A guest")?,false)?;
+    test.expect(second.page==1 && trial_line(second,some(2))==6,"choice rows before a later page");
+    let (third,_)=trial_advance(second,false)?;
+    let expired=trial_item(third,3,"2031-01-01")?;
+    let (back,_)=trial_advance(expired,true)?;
+    test.expect(forms.value(back.data,"end")?=="2031-01-01" && back.page==1,"back preserves invalid draft");
+    let (checked,problem)=trial_advance(expired,false)?;
+    test.expect(problem==some(3) && !checked.passed && checked.page==2,"ordered rule");
+    let (accepted,ok_at)=trial_advance(trial_item(checked,3,"2032-01-08")?,false)?;
+    test.expect(accepted.passed && is_none(ok_at),"final check");
+    let edited=trial_item(accepted,4,"1")?;
+    test.expect(!edited.passed && trial_version(edited).sha256==trial_version(trial).sha256,"state never changes source identity");
+    test.expect(trial_summary(edited)=="Form test   ·   Page 3 of 3","note caption");
+    ok(())
+}
+
+fn test_form_trial_groups() -> result<unit> {
+    let fields=[for n in 0..51 { forms.required(forms.input(f"q{n}","Value",if n==28 { "" } else { "ok" },16)) }];
+    let plan=forms.design("Questions","Submit",fields,[])?;
+    let trial=form_trial(forms.encode_design(plan)?)?;
+    let (second,_)=trial_advance(trial,false)?;
+    let (last,_)=trial_advance(second,false)?;
+    test.expect(trial_range(last)?==(0,48,51,51) && !last.passed,"large page groups");
+    let (check,issue)=trial_advance(last,false)?;
+    test.expect(issue==some(28) && trial_range(check)?==(0,24,48,51),"reveal invalid earlier group");
+    let (fixed,_)=trial_advance(trial_item(check,28,"Fixed")?,false)?;
+    let (complete,_)=trial_advance(fixed,false)?;
+    test.expect(complete.passed && trial_range(complete)?==trial_range(last)?,"finish on the group that was checked");
+    let (first,_)=trial_advance(check,true)?;
+    test.expect(trial_range(first)?==(0,0,24,51),"earlier group");
+    let item=forms.choice("color","Color","",[("a","Green"),("b","Green")]);
+    test.expect(trial_picker(item) && !trial_picker(forms.choice("name","Name","",[("a","Guest")])),"search repeated captions");
+    test.expect(trial_choice(item,0)=="" && trial_choice(item,2)=="b","choice identities");
+    test.expect(!trial_slider(forms.slider("n","Exact",1,0,9007199254740992,1)),"preserve large integers");
+    let big=forms.slider("x","Exact",9007199254740993,9007199254740983,9007199254741013,10);
+    test.expect(trial_slider(big) && trial_tick(big,big.initial)==1 && trial_amount(big,"1")==big.initial,"discrete ticks");
+    test.expect(trial_amount(big,"3")=="9007199254741013" && trial_amount(big,"4")=="","slider bounds");
+    ok(())
+}

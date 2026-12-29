@@ -33,6 +33,7 @@ host fn tip(text id, text hint);
 host fn icon(text id, text name);
 host fn focus(text id);
 host fn slider_setup(text id, int low, int high, int step, int current);
+host fn choice_index(text id) -> int;
 host fn choice(text id, list<text> labels, int active);
 host fn set_value(text id, text value);
 host fn value(text id) -> text;

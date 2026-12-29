@@ -151,6 +151,7 @@ pub unsafe fn view(&str kind, &str language, &str id) -> Obj {
                 gtk_source_buffer_set_highlight_matching_brackets(buffer,0);
                 gtk_source_buffer_set_max_undo_levels(buffer,96);
                 let memo=gtk_source_view_new_with_buffer(buffer);
+                if id.starts_with("trial:") || id.starts_with("prop:") { gtk_text_view_set_accepts_tab(memo,0); }
                 g_object_unref(buffer);
                 memo
             };

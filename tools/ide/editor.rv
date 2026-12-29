@@ -62,6 +62,12 @@ fn set_page(mut Workspace w, text page) -> Workspace {
     show("preview",shows_preview(w));
     if name=="design" { w.layout.split_tools=false; }
     if entering {
+        // Restore a useful first allocation even if a single pane
+        // filled a much smaller window while the divider was hidden.
+        let room=width("stage-panes");
+        if room>200 {
+            set_value("stage-panes",int_text(if w.layout.stacked { height("stage-panes")/2 } else { split_width(room) }));
+        }
         w.layout.split_tools=false;
         w.layout.balance = true;
         if w.layout.span!=0 && w.layout.span<1090 && w.side!="" { w = open_side(w,""); }

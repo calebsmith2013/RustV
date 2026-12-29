@@ -66,14 +66,14 @@ fn argument_action(mut RunOptions options, text action) -> RunOptions {
 fn activity(Studio s) {
     activity_state(s);
     set_value("activity",if s.command!=0 { "Running rustv "+s.operation+"…" }
-        else if s.runner.process_id!=0 { "Running  ·  "+s.runner.mode } else { "" });
+        else if running(s.runner) { "Running  ·  "+s.runner.mode } else { "" });
 }
 
 fn activity_state(Studio s) {
-    let running = s.runner.process_id!=0 || s.runner.display!=0;
+    let running = running(s.runner);
     show("stop",running || s.command!=0);
     enable("stop",running || s.command!=0);
-    set_value("run",if running { "Restart" } else { "Run" });
+    set_value("run",if running && s.runner.phase!="trial" { "Restart" } else { "Run" });
     show("launching",running && !s.runner.ready);
     class("rail-preview","running",running);
     let available = s.editor.project.target!="" && s.command==0;
@@ -88,6 +88,7 @@ fn wait_for(text title, text message) {
 }
 
 fn release_runner(Runner r) {
+    if r.phase=="trial" { remove_widget("trial-fields"); }
     if r.process_id!=0 { stop_job(r.process_id); }
     if r.display!=0 { disconnect_display(); stop_job(r.display); }
     if text.starts_with(r.view,"web:") { remove_widget(r.view); }
@@ -102,6 +103,7 @@ fn release_runner(Runner r) {
 fn end_preview(mut Studio s, text message, bool failed=false) -> Studio {
     let r = s.runner;
     release_runner(r);
+    s.trial=none();
     s.runner = idle();
     if r.mode=="Design" {
         if let ok(w) = refresh_project(s.editor) { s.editor = w; }
@@ -126,7 +128,7 @@ fn end_preview(mut Studio s, text message, bool failed=false) -> Studio {
 
 fn stop_all(mut Studio s) -> Studio {
     if s.command!=0 { stop_job(s.command); s.command=0; status("Stopped rustv "+s.operation); }
-    if s.runner.process_id!=0 || s.runner.display!=0 { s = end_preview(s,"Stopped"); }
+    if running(s.runner) { s = end_preview(s,"Stopped"); }
     activity(s);
     s
 }
@@ -190,6 +192,7 @@ fn start_operation(mut Studio s, text action) -> Studio {
     match prepare(s,designer) {
         ok(r) {
             release_runner(s.runner);
+            s.trial=none();
             s.runner = r;
             set_value("console","");
             set_value("stdin","");
@@ -373,11 +376,11 @@ fn tick_runner(mut Studio s, int now) -> Studio {
     s = command_events(s);
     s = display_events(s);
     s = program_events(s);
-    if (s.command!=0 || s.runner.process_id!=0 || s.runner.display!=0) && now>=s.runner.next_status {
+    if (s.command!=0 || running(s.runner)) && now>=s.runner.next_status {
         s.runner.next_status=now+400;
         let r=s.runner;
         let elapsed=if now>r.since { clock_face(now-r.since) } else { "0:00" };
-        if r.process_id!=0 || r.display!=0 {
+        if running(r) {
             set_value("live-time",elapsed);
             if r.phase=="building" {
                 let hint=if now>=r.since+12000 { "   ·   See Output for details" } else { "" };

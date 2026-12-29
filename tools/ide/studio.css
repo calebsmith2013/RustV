@@ -514,3 +514,45 @@ button.sample:focus, button.sample-title:focus { outline-width: 0; }
 .sample-scale highlight { background: #08796d; border: none; min-height: 5px; }
 .sample-scale slider { background: #08796d; border: none; min-width: 13px; min-height: 13px; box-shadow: none; }
 .sample-value.sample-empty { color: #738ba3; }
+
+/* A local validation run uses the same light paper as the Design view.
+   Its Studio toolbar stays outside the F8 capture. */
+.trial-background, .trial-background viewport { background: #edf3f8; }
+.trial-paper { background: white; border-radius: 12px; margin-bottom: 8px; border-top: 5px solid #08796d; }
+.trial-fields { padding: 24px 30px; }
+.thin-trial .trial-fields { padding: 16px; }
+.trial-title { color: #163451; font-size: 21px; font-weight: 700; }
+.thin-trial .trial-title { font-size: 18px; }
+.trial-field entry, .trial-field combobox button, .trial-field textview, .trial-field textview text {
+  background-color: white; color: #173451; border-color: #a9bed2; min-height: 28px; caret-color: #183852;
+}
+.trial-field textview { border: 1px solid #a9bed2; border-radius: 6px; }
+.trial-field textview:focus, .trial-field entry:focus, .trial-field combobox button:focus { border-color: #08796d; box-shadow: 0 0 0 1px #08796d; }
+.trial-field entry placeholder, .trial-field combobox arrow, .trial-field entry image { color: #607890; }
+.trial-field checkbutton { color: #23496b; }
+.trial-field checkbutton check { background: white; border-color: #90a9c2; padding: 2px; }
+.trial-field checkbutton check:checked { color: white; background: #08796d; border-color: #08796d; }
+.trial-field scale { padding: 8px; }
+.trial-field scale trough { background: #dae5ee; border: none; min-height: 6px; }
+.trial-field scale highlight { background: #08796d; min-height: 6px; }
+.trial-field scale slider { background: white; border: 2px solid #08796d; min-height: 14px; min-width: 14px; }
+.trial-field .invalid, .trial-field .invalid button, .trial-field .invalid check,
+.trial-field entry.invalid:focus { border-color: #b54138; }
+.trial-field entry.invalid:focus { box-shadow: 0 0 0 1px #b54138; }
+.trial-issue { color: #b32e27; font-weight: 600; font-size: 12px; }
+.trial-number { color: #08796d; font-weight: 700; }
+.trial-footer { padding-bottom: 14px; }
+.trial-state { color: #4b6079; font-size: 12px; }
+.trial-ok .trial-state { color: #087364; font-weight: 700; }
+.trial-warn .trial-state { color: #ad352d; font-weight: 700; }
+.trial-footer button { color: #23486b; padding: 4px 12px; }
+.trial-footer button:hover { background: #deebf7; }
+.trial-footer button.trial-submit { background: #08796d; color: white; padding: 6px 13px; font-weight: 700; }
+.trial-footer button.trial-submit:hover { background: #056358; }
+.day-box { padding: 10px; }
+.day-box calendar { padding: 4px; border: none; color: @fg; }
+.day-box calendar:selected { background-color: @mint; color: #0a2923; }
+.day-box calendar:indeterminate { color: #7a879b; }
+.trial-field button.trial-select { color: #163451; background: white; border: 1px solid #a9bed2; padding: 5px 10px; border-radius: 6px; }
+.trial-field button.trial-select:hover, .trial-field button.trial-select:focus { border-color: #08796d; background: #f2fcfa; }
+.trial-field button.trial-select.invalid { border-color: #b54138; }

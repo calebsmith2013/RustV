@@ -42,7 +42,7 @@ rustv ide --assistant parade
 
 ## Design a form
 
-Choose **New → Desktop form** or **New → Web form**. Press **Ctrl+4** or click **Design** to open the project's `layout.form` tab as a visual canvas. Studio reads the current buffer, including unsaved edits, without starting the compiler. The canvas shows the form's structure and defaults. Press **F5** to save and try the actual app and its callback.
+Choose **New → Desktop form** or **New → Web form**. Press **Ctrl+4** or click **Design** to open the project's `layout.form` tab as a visual canvas. Studio reads the current buffer, including unsaved edits, without starting the compiler. The canvas shows the form's structure and defaults. Use **F6** for local validation or **F5** to save and run the actual app with its callback.
 
 ![Editing the visible captions, stored values and default of a dropdown in Design](assets/rustv-studio-design.png)
 
@@ -55,6 +55,17 @@ Choose **New → Desktop form** or **New → Web form**. Press **Ctrl+4** or cli
 Use **Ctrl+F** on the canvas to jump to a field, page or rule. **Ctrl+1** selects the corresponding source rows. **Ctrl+4** follows the source selection back. **Ctrl+L** attaches those rows to Assistant. **Ctrl+I** targets the form tab for a proposed edit. Studio checks that selected replacements produce a readable form before applying them. If the tab changes while you're editing properties, **Reset** reloads the new layout.
 
 The [project designer](toolchain.md#build-a-form-visually) remains available through **Ctrl+Shift+P → Run project designer**. It runs your project's `designer/` program. Save any edits inside that window before stopping it. Studio reloads clean tabs when it stops.
+
+### Test the layout as you design
+
+Press **F6** or choose **Try form**. Studio applies valid properties to the tab and starts a numbered **Form test** in Preview. It reads the current layout without saving, compiling or calling `on_submit`. The controls use Studio's styling. Run the project with **F5** to check its own rendering, event handlers and side effects.
+
+![A local form test with an invalid pair of dates and an inline error](assets/rustv-studio-trial.png)
+
+1. Enter a name and select a workshop. In a date field, press **Alt+Down**. Move by day with Left and Right, by week with Up and Down, or by month with Page Up and Page Down. **Enter** accepts the day. **Esc** keeps the previous text.
+2. Set the last day equal to the first. Press **Ctrl+Enter** inside the form. The invalid field gets focus and the rule displays its message. For long dropdowns and repeated captions, the picker searches both captions and stored values. In a longer form, **Continue** checks the current page. **Back** keeps the answers. The final check visits all pages and rules.
+3. Press **F8** to capture a note for this run. The screenshot includes visible answers and errors. For a text reference, **Ctrl+L** adds only the active field's definition, including any dropdown choices and defaults. **Ctrl+I** opens Design at that field and prepares a proposed edit.
+4. Switch to **Design** with **Ctrl+4** and edit the label. **Ctrl+2** returns to the same test with its answers intact. **Reset** restores this run's defaults. **F6** starts a new run from the edited layout. Save any screenshots you want to keep before restarting.
 
 ## Find and edit code
 
@@ -259,6 +270,7 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Hide or show marks, undo a mark | Alt+0, Alt+Backspace |
 | Code, Preview, split, Assistant, Design | Ctrl+1, Ctrl+2, Ctrl+Alt+2, Ctrl+3, Ctrl+4 |
 | In Design, edit properties, duplicate, apply | F2, Ctrl+D, Ctrl+Enter |
+| Try form, check values, open date picker | F6, Ctrl+Enter, Alt+Down |
 | Toggle review panel, explorer, output | Ctrl+J, Ctrl+backslash, Ctrl+grave |
 | Attach selection, add context, prepare edit | Ctrl+L, Ctrl+Shift+A, Ctrl+I |
 | Inspect last sent request, toggle timeline | Ctrl+Alt+P, Ctrl+Shift+Y |

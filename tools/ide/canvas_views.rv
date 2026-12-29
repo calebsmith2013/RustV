@@ -16,6 +16,7 @@ fn canvas_view() {
     button("canvas-top","canvas-more","Add","compact quiet","list-add","Insert a control");
     button("canvas-top","canvas-events","Events","compact quiet","system-run","Open on_submit in events.rv");
     button("canvas-top","canvas-attach","Attach","compact quiet","mail-attachment","Add this definition to Assistant   Ctrl+L");
+    button("canvas-top","try-form","Try form","compact outline accent","media-playback-start","Test the layout without submitting   F6");
     button("canvas-top","canvas-inspect","Properties","compact outline","preferences-system","Toggle properties");
     row("design","canvas-body",0,"",true);
     column("canvas-body","canvas-tools",5,"canvas-tools");
@@ -74,9 +75,12 @@ fn canvas_fit(int room, bool inspect) {
     show("canvas-props",props);
     show("canvas-middle",middle);
     show("canvas-inspect",narrow);
+    show("canvas-attach",room>=480);
+    show("canvas-find",room>=474);
     show("canvas-more",!tools);
     set_value("canvas-inspect",if inspect { "Layout" } else { "Properties" });
-    let tiny=room<540;
+    let tiny=room<624;
+    set_value("try-form",if tiny { "" } else { "Try form" });
     set_value("canvas-source",if tiny { "" } else { "layout.form" });
     for (id,title) in [("canvas-events","Events"),("canvas-find","Find"),("canvas-attach","Attach"),("canvas-more","Add")] {
         set_value(id,if tiny { "" } else { title });

@@ -378,6 +378,8 @@ fn render_references(Studio s) {
             let (a,b)=canvas_source(unbox(session).layout);
             selection_caption(s.editor,a+1,b);
         }
+    } else if s.editor.page=="preview" && is_some(s.trial) {
+        if let some(session)=s.trial { trial_caption(unbox(session).run); }
     } else { selection_caption(s.editor,first,last); }
     enable("quick-source",active);
     enable("include-images",notes_on || pins);
@@ -387,7 +389,7 @@ fn render_references(Studio s) {
     show("guide-review",note_count>0);
     show("guide-test",agent || note_count==0);
     set_value("guide-review#caption",f"Review Run #{book_id(s.book)}   ·   {note_count} open");
-    let design=s.editor.page=="design";
+    let design=s.editor.page=="design" || s.editor.page=="preview" && is_some(s.trial);
     set_value("guide-code#caption",if design { "Review this selection" } else { "Explain this code" });
     set_value("guide-edit#caption",if design { "Edit this form" } else { "Edit this file" });
     set_value("guide-test#caption",if agent { "Run tests and fix failures" } else if design { "Test form validation" } else { "Plan tests for this file" });
@@ -416,7 +418,7 @@ fn guided_prompt(mut Studio s, text action) -> result<Studio> {
         s=chat_mode(s,"Ask");
         s.chat=add_to_draft(s,item)?;
         set_value("include-notes","0");
-        if s.editor.page=="design" {
+        if s.editor.page=="design" || s.editor.page=="preview" && is_some(s.trial) {
             message=if action=="guide-code" {
                 "Review the attached RustV form definition for clarity, accessibility and validation. Suggest specific improvements."
             } else { "Propose RustV validation tests for this form selection, including invalid and boundary values." };

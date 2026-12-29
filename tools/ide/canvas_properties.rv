@@ -60,7 +60,9 @@ fn choice_rows(ChoiceRows rows) {
         class(star,"chosen",primary);
         for (prop,hint,content) in [("key","Value",rows.entries[i].0),("label","Caption",rows.entries[i].1)] {
             let id=f"prop:option-{prop}:{i}";
-            widget(line,id,"search",hint,"option-value",true);
+            let large=text.byte_len(content)>65000;
+            widget(line,id,if large { "memo" } else { "search" },hint,"option-value",true);
+            if large { size(id,-1i32,84i32); }
             set_value(id,content);
             tip(id,if prop=="key" { "Stored value" } else { "Visible caption" });
         }
@@ -107,8 +109,12 @@ fn property_input(text parent, text key, text title, text content, text hint="",
     let row="prop-row:"+key;
     column(parent,row,4,"prop-input",parent!="canvas-fields");
     label(row,"prop-title:"+key,title,"prop-label");
-    widget(row,id,if multi { "memo" } else { "search" },hint,"property",false);
-    if multi { size(id,-1i32,84i32); }
+    // Single-line GTK entries can silently cut off a long value when
+    // loading a valid form. Use a full buffer to preserve every byte.
+    let block=multi || text.byte_len(content)>65000;
+    let placeholder=if block && hint=="" { title } else { hint };
+    widget(row,id,if block { "memo" } else if hint=="YYYY-MM-DD" { "date" } else { "search" },placeholder,"property",false);
+    if block { size(id,-1i32,84i32); }
     set_value(id,content);
 }
 
@@ -138,7 +144,8 @@ fn field_properties(FormCanvas c) {
         property_check("initial","Checked by default",item.initial=="1");
     } else {
         let placeholder=if item.kind==forms.Kind::Date { "YYYY-MM-DD" } else { "Empty" };
-        property_input("canvas-fields","initial","Default value",item.initial,placeholder,item.kind==forms.Kind::Memo);
+        property_input("canvas-fields","initial","Default value",item.initial,placeholder,
+            item.kind==forms.Kind::Memo || item.kind==forms.Kind::Input && item.maximum>16383);
     }
     if canvas_numeric(item.kind) {
         row("canvas-fields","number-range",7,"equal");

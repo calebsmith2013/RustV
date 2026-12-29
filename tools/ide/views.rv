@@ -136,6 +136,7 @@ fn preview_view() {
     browser_bar();
     widget("preview","preview-panes","horizontal","445","canvas",true);
     widget("preview-panes","screens","stack","","canvas",true);
+    trial_view();
     widget("screens","live","live","","",true);
     row("screens","web-stage",0,"canvas",true);
     column("web-stage","web-frame",0,"",true);

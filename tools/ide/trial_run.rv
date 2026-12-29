@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A layout test is a real reviewable run of std forms. It has no
+// subprocess or display server and never calls an application event.
+use std time;
+use std text;
+
+struct TrialScreen(FormTrial run, int width);
+
+fn running(Runner r) -> bool {
+    r.process_id!=0 || r.display!=0 || r.phase=="trial"
+}
+
+fn try_form(mut Studio s) -> result<Studio> {
+    let p=s.editor.project;
+    if !list_contains(p.files,FORM_FILE) { return err("Open a form project first."); }
+    let raw=if is_some(document_index(s.editor,FORM_FILE)) { value(FORM_TAB) }
+        else { editor_text(read_document(p.root,FORM_FILE)?) };
+    let trial=form_trial(raw)?;
+    if s.runner.mode=="Design" && is_none(prompt("Leave Form Studio",
+        "Save the layout in the project designer before starting a local test.","Leave and try form",none())) {
+        return ok(s);
+    }
+    let mode="Form test";
+    let record=start_run(review_root(p.root)?,p.title,mode,"Try layout.form   ·   Local validation, no on_submit",[trial_version(trial)])?;
+    let id=record.id;
+    let now=time.monotonic_ms();
+    let tag=f"Run #{id}";
+    let split=s.editor.page=="split";
+    release_runner(s.runner);
+    s.runner=Runner("trial",mode,FORM_FILE,none(),0,0,b"","",[],id,now,0,"trial-screen","",true,[],false,now,0);
+    s.trial=some(box(TrialScreen(trial,0)));
+    s.editor=open_drawer(s.editor,"");
+    s.editor=set_page(s.editor,if split { "split" } else { "preview" });
+    set_value("screens","trial-shell");
+    set_value("live-tag",tag);
+    set_value("live-time","0:00");
+    set_value("live-title",p.title+"   /   "+mode);
+    set_value("trial-mode","Local form test   ·   No submission");
+    class("trial-mode","warm-text",false);
+    activity(s);
+    log_line(tag+"   ·   "+record.command);
+    s=show_history(s,id);
+    if let err(why)=trial_controls(trial) { return ok(end_preview(s,why,true)); }
+    status(tag+"   ·   Local form test   ·   F8 captures a note   ·   F5 runs the app");
+    ok(s)
+}
+
+fn trial_resize(mut Studio s) -> Studio {
+    let some(session)=s.trial else { return s; };
+    let mut screen=unbox(session);
+    let room=width("trial-screen");
+    if room!=screen.width && room>1 {
+        trial_width(room);
+        let trial=screen.run;
+        if visible(f"trial:{trial.at}#issue") { reveal_item("trial-scroll",f"trial-row:{trial.at}"); }
+        screen.width=room;
+        s.trial=some(box(screen));
+    }
+    s
+}
+
+fn trial_notice(Studio s) {
+    let some(session)=s.trial else { return; };
+    let trial=unbox(session).run;
+    let stale=if is_some(document_index(s.editor,FORM_FILE)) { value(FORM_TAB)!=trial.source }
+        else if let ok(doc)=read_document(s.editor.project.root,FORM_FILE) { editor_text(doc)!=trial.source } else { true };
+    set_value("trial-mode",if stale { "Layout changed   ·   Try again with F6" } else { "Local form test   ·   No submission" });
+    class("trial-mode","warm-text",stale);
+}
+
+fn trial_capture(TrialScreen screen, bytes png, text stamp, int elapsed) -> result<Capture> {
+    let trial=screen.run;
+    let index=trial_index(focused());
+    let line=trial_line(trial,if is_some(index) { index } else { some(trial.at) });
+    capture_frame(png,stamp,elapsed,trial_summary(trial),FORM_FILE,line)
+}
+
+// Share the definition the user tested, with no runtime answers.
+// Match the selected control to its source even after focus leaves it.
+fn trial_caption(FormTrial trial) {
+    let view=canvas_pick(trial.plan,trial.at,0,"field");
+    let (a,b)=canvas_source(view);
+    let label=if view.sheet=="field" { canvas_items(trial.plan)[view.field].name } else { "Form settings" };
+    set_value("quick-name",line_caption(a+1,b)+"   ·   "+label);
+    class("quick-source","accent",true);
+}
+
+fn trial_source(Studio s) -> result<Reference> {
+    let session=option_ok_or(s.trial,"Start a form test first.")?;
+    let trial=unbox(session).run;
+    let view=canvas_pick(trial.plan,trial.at,0,"field");
+    let mut item=canvas_reference(canvas_snapshot(view,trial.source));
+    item.name+=f"   ·   Run #{s.runner.run}";
+    ok(item)
+}
+
+fn attach_trial(mut Studio s) -> result<Studio> {
+    s.chat=add_to_draft(s,trial_source(s)?)?;
+    s.editor=open_side(s.editor,"assistant");
+    render_references(s);
+    focus("request");
+    status("Added the tested field definition   ·   Answers excluded");
+    ok(s)
+}
+
+fn design_trial(mut Studio s, bool edit) -> result<Studio> {
+    let session=option_ok_or(s.trial,"Start a form test first.")?;
+    let trial=unbox(session).run;
+    s=open_canvas(s)?;
+    let some(current)=s.canvas else { return ok(s); };
+    let c=unbox(current);
+    if c.raw!=trial.source || value(FORM_TAB)!=trial.source || canvas_dirty(c) {
+        status("The layout changed. Press F6 to test it before editing this field.",true);
+        return ok(s);
+    }
+    if trial.at<list_len(canvas_items(trial.plan)) {
+        s=canvas_action(s,f"canvas-row:{trial.at}","")?;
+    }
+    if edit { return chat_action(s,"quick-edit",some(trial_source(s)?)); }
+    ok(s)
+}
+
+fn resume_trial(Studio s) {
+    let some(session)=s.trial else { return; };
+    let trial=unbox(session).run;
+    let id=f"trial:{trial.at}";
+    if visible(id) && !trial.passed {
+        reveal_item("trial-scroll",f"trial-row:{trial.at}");
+        focus(id);
+    } else { focus("trial-submit"); }
+    status(f"Run #{s.runner.run}   ·   Ctrl+Enter checks the form   ·   F8 captures a note");
+}

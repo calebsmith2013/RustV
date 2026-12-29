@@ -22,7 +22,8 @@ filtering, expiring rows, overlapping tools, timing, reported plans and the
 boundary between a streamed message and its final version.
 
 The Design checks exercise dropdown defaults, form and rule edits, source selection, drag operations, undo, assistant proposals and an external merge.
-It also runs the console, WebKit at a phone width, the project designer
+Local form tests check page navigation, leap day, discrete slider values, focus, field definitions without answers, an unsaved source hash and F8 capture before stopping.
+The suite also runs the console, WebKit at a phone width, the project designer
 and a Lantern game. Review checks read the original PNG and exercise
 zoom, search, linked follow-ups, pixel comparison, F8 drafts after stop,
 verification and attachments across runs.

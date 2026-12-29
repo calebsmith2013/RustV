@@ -46,6 +46,12 @@ account or test mode in the shipped executable is required.
   manual or automatic application, including partial selections. The
   `form-designer` command runs the independent project-owned designer in a
   private display. Keep it available for customized projects.
+- F6 uses `form_trial.rv` and `std forms` to test an immutable layout
+  without saving or invoking callbacks. `trial_view.rv` renders at most
+  24 fields per group. Only page transitions validate. `trial_run.rv`
+  records the exact LF buffer hash as the run source. F8 draws just the
+  test surface, including visible answers. Ctrl+L attaches the definition
+  from that run, never the answer. See `trial_checks` in the desktop suite.
 - `search.rv` records character and byte offsets. File masks narrow
   the background search before the scan limit. `replacements.rv` validates
   just the listed hits on a worker. `replace_review.rv` freezes their order
