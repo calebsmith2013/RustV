@@ -4,12 +4,14 @@
 //! uses a fresh full compiler. Neither process writes to the source tree.
 #[cfg(rv_scanner)]
 use super::super::scanner;
+#[cfg(not(rv_scanner))]
+use super::{index::Document, protocol::quote};
 use super::super::{capabilities::Target, package_scope::Packages, EditorSnapshot};
 use super::{
     driver_path,
-    index::{Document, Index},
+    index::Index,
     json,
-    protocol::{self, quote},
+    protocol,
     Buffers, Result,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -286,13 +288,23 @@ fn check(index: &Index, frontend: &mut Option<Frontend>, reports: &mut Reports,
          target: Option<Target>) -> Result<()> {
     // Standard packages travel in the same catalog as the editor. Keep
     // custom packages on the full check path and never start Cargo here.
-    if target.is_none() && index.files.values().any(|doc| {
+    #[cfg(rv_scanner)]
+    let separate = index.files.values().any(|doc| {
+        scanner::rv_editor_separate(
+            target.is_some(), doc.names.len() as u64,
+            |i| doc.word(i as usize) == "use", |i| doc.word(i as usize).to_owned(),
+            |package| super::super::semantic_types::sdk_package(&package),
+        )
+    });
+    #[cfg(not(rv_scanner))]
+    let separate = target.is_none() && index.files.values().any(|doc| {
         doc.names.windows(3).any(|words| {
             words[0] == "use"
                 && (words[1] == "rust"
                     || words[1] == "sdk" && !super::super::semantic_types::sdk_package(&words[2]))
         })
-    }) {
+    });
+    if separate {
         collect(
             index,
             &String::from_utf8_lossy(&compiler(index)?.stderr),
@@ -313,6 +325,21 @@ fn check(index: &Index, frontend: &mut Option<Frontend>, reports: &mut Reports,
     collect_source(index, &reply?, reports)
 }
 
+#[cfg(rv_scanner)]
+fn collect_source(index: &Index, result: &json::Value, reports: &mut Reports) -> Result<()> {
+    scanner::rv_editor_source_reports(
+        result.clone(), usize::MAX as u64,
+        |path| index.files.contains_key(std::path::Path::new(&path)),
+        |path, start, end| {
+            let doc = index.files.get(std::path::Path::new(&path))?;
+            doc.text.get(start as usize..end as usize)?;
+            Some((doc.uri.clone(), doc.lines.range(&doc.text, start as usize, end as usize)))
+        },
+        |uri, item| { reports.entry(uri).or_default().1.insert(item); },
+    )
+}
+
+#[cfg(not(rv_scanner))]
 // Convert offsets only at the protocol boundary. A filename (or the source
 // line in a diagnostic) may itself contain colons, spaces or Unicode.
 fn source_location<'a>(
@@ -334,6 +361,7 @@ fn source_location<'a>(
     Ok(Some((doc, doc.lines.range(&doc.text, start, end))))
 }
 
+#[cfg(not(rv_scanner))]
 fn collect_source(index: &Index, result: &json::Value, reports: &mut Reports) -> Result<()> {
     for row in result.field("diagnostics")?.list()? {
         let Some((doc, range)) = source_location(index, row.field("location")?)? else {
@@ -369,6 +397,7 @@ fn collect_source(index: &Index, result: &json::Value, reports: &mut Reports) ->
     Ok(())
 }
 
+#[cfg(not(rv_scanner))]
 fn diagnostic(doc: &Document, line: usize, col: usize, message: &str) -> String {
     let start = doc.lines.scalar(&doc.text, line, col);
     let end = doc
@@ -385,6 +414,26 @@ fn diagnostic(doc: &Document, line: usize, col: usize, message: &str) -> String 
 
 type Reports = BTreeMap<String, (Option<usize>, BTreeSet<String>)>;
 
+#[cfg(rv_scanner)]
+fn collect(index: &Index, output: &str, reports: &mut Reports) {
+    let (paths, documents): (Vec<_>, Vec<_>) = index.files.iter()
+        .filter_map(|(path, doc)| Some((path.to_str()?.to_owned(), doc))).unzip();
+    scanner::rv_editor_output(
+        output.to_owned(), scanner::RvList::new(paths), usize::MAX as u64,
+        |i, line, column| {
+            let doc = documents[i as usize];
+            let start = doc.lines.scalar(&doc.text, line as usize, column as usize);
+            let token = doc.token(start).map(|n| doc.end(n) as u64);
+            let end = scanner::rv_editor_message_range(start as u64, token, || {
+                doc.text[start..].chars().next().map_or(0, char::len_utf8) as u64
+            });
+            (doc.uri.clone(), doc.lines.range(&doc.text, start, end as usize))
+        },
+        |uri, item| { reports.entry(uri).or_default().1.insert(item); },
+    )
+}
+
+#[cfg(not(rv_scanner))]
 fn collect(index: &Index, output: &str, reports: &mut Reports) {
     let mut rows = output.lines().peekable();
     while let Some(row) = rows.next() {
@@ -425,6 +474,14 @@ fn collect(index: &Index, output: &str, reports: &mut Reports) {
     }
 }
 
+#[cfg(rv_scanner)]
+fn publish(uri: &str, version: Option<usize>, errors: &BTreeSet<String>) -> Result<()> {
+    protocol::send(&scanner::rv_editor_publish(
+        uri.to_owned(), version.map(|v| v as u64), scanner::RvList::new(errors.iter().cloned().collect()),
+    ))
+}
+
+#[cfg(not(rv_scanner))]
 fn publish(uri: &str, version: Option<usize>, errors: &BTreeSet<String>) -> Result<()> {
     let version = version
         .map(|v| format!(r#","version":{v}"#))

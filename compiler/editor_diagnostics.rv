@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// A custom package requires a separate SDK-only check. Do not invoke
+// Cargo from a background editor task or rescan imports for a fixed target.
+fn editor_separate(bool targeted, int count, fn(int) -> bool is_use,
+                   fn(int) -> text word, fn(text) -> bool standard) -> bool {
+    if targeted || count<3 { return false; }
+    for i in 0..count-2 {
+        if !is_use(i) { continue; }
+        let kind = word(i+1);
+        if kind=="rust" || (kind=="sdk" && !standard(word(i+2))) { return true; }
+    }
+    false
+}
+
+// Ignore locations outside this snapshot before validating their offsets.
+// A host path may contain colons or have multiple equivalent spellings.
+fn editor_site(DriverValue location, int maximum, fn(text) -> bool present,
+               fn(text,int,int) -> option<(text,text)> locate) -> result<option<(text,text)>> {
+    if let DriverValue::Null = location { return ok(none()); }
+    let path = editor_string(editor_field(location,"path")?)?;
+    if !present(path) { return ok(none()); }
+    let start = editor_number(editor_field(location,"start")?,maximum)?;
+    let end = editor_number(editor_field(location,"end")?,maximum)?;
+    ok(locate(path,start,end))
+}
+
+// Turn frontend diagnostics into LSP errors. Keep notes in source order.
+// Inline help stays in the message even when there is no diagnostic code.
+fn editor_source_reports(DriverValue reply, int maximum, fn(text) -> bool present,
+                         fn(text,int,int) -> option<(text,text)> locate,
+                         mut fn(text,text) -> unit record) -> result<unit> {
+    let rows = editor_array(editor_field(reply,"diagnostics")?)?;
+    for row in rows {
+        let site = editor_field(row,"location")?;
+        let some((uri,span)) = editor_site(site,maximum,present,locate)? else { continue; };
+        let mut message = editor_string(editor_field(row,"message")?)?;
+        for hint in editor_array(editor_field(row,"help")?)? {
+            text_append(message,"\n"+editor_string(hint)?);
+        }
+        let code = match editor_field(row,"code")? {
+            DriverValue::Text(value) { ",\"code\":"+editor_quote(value) }
+            _ { "" }
+        };
+        let mut related = list<text>();
+        for note in editor_array(editor_field(row,"related")?)? {
+            let source = editor_field(note,"location")?;
+            let some((file,area)) = editor_site(source,maximum,present,locate)? else { continue; };
+            let label = editor_string(editor_field(note,"message")?)?;
+            push(related,"{\"location\":{\"uri\":"+editor_quote(file)+",\"range\":"+area+
+                "},\"message\":"+editor_quote(label)+"}");
+        }
+        record(uri,"{\"range\":"+span+",\"severity\":1,\"source\":\"RustV\",\"message\":"+
+            editor_quote(message)+code+",\"relatedInformation\":["+text_join(related,",")+"]}");
+    }
+    ok(())
+}
+
+// A diagnostic at the end of a name should select the following scalar.
+// At the end of the file the fallback width is zero.
+fn editor_message_range(int start, option<int> finish, fn() -> int width) -> int {
+    if let some(end) = finish {
+        if end>start { return end; }
+    }
+    start+width()
+}
+
+// Parse a CLI diagnostic only after removing a complete known path.
+// The first matching path wins, even when its numeric suffix is invalid.
+fn editor_row(text input, list<text> paths, int maximum) -> option<(int,int,int,text)> {
+    let row = option_unwrap_or(utf8.strip_prefix(input,"rustv: "),input);
+    for i in 0..list_len(paths) {
+        let some(rest) = utf8.strip_prefix(row,paths[i]+":") else { continue; };
+        let ok(source) = utf8.split_once(rest,":") else { return none(); };
+        let ok(tail) = utf8.split_once(source[1],": ") else { return none(); };
+        let line = utf8.parse_u64(source[0])?;
+        let col = utf8.parse_u64(tail[0])?;
+        if line>maximum || col>maximum || text_contains(tail[1],"requires Cargo, which is disabled by --sdk-only") {
+            return none();
+        }
+        return some((i,line,col,tail[1]));
+    }
+    none()
+}
+
+// Skip rendered excerpts but append every adjacent help line. Continue
+// at the next unconsumed row so a second diagnostic is never swallowed.
+fn editor_output(text output, list<text> paths, int maximum,
+                 fn(int,int,int) -> (text,text) site, mut fn(text,text) -> unit record) -> unit {
+    let rows = utf8.lines(output);
+    let mut at = 0;
+    while at<list_len(rows) {
+        let header = editor_row(rows[at],paths,maximum);
+        at+=1;
+        let some((index,line,col,title)) = header else { continue; };
+        let mut message = title;
+        while at<list_len(rows) {
+            let hint = rows[at];
+            if let some(body) = utf8.strip_prefix(hint,"  = ") {
+                text_append(message,"\n"+body);
+            } else if !utf8.starts_with(hint,"  |") { break; }
+            at+=1;
+        }
+        let (uri,span) = site(index,line,col);
+        record(uri,"{\"range\":"+span+",\"severity\":1,\"source\":\"RustV\",\"message\":"+
+            editor_quote(message)+"}");
+    }
+}
+
+// Preserve the order of the driver's deduplicated report set.
+fn editor_publish(text uri, option<int> version, list<text> errors) -> text {
+    let suffix = if let some(n) = version { ",\"version\":"+int_text(n) } else { "" };
+    "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":"+
+        editor_quote(uri)+suffix+",\"diagnostics\":["+text_join(errors,",")+"]}}"
+}

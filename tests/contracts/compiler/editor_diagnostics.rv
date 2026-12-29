@@ -1,0 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_source_reports() -> result<unit> {
+    trials(|n| {
+        let read = |s| driver_json(|i| text_byte_at(s,i),|a,b| s[a..b]);
+        let uri = "file:///demo"+int_text(n)+".rv";
+        let lookup = |path,a,b| if a<=b { some((uri,"{}")) } else { none::<(text,text)>() };
+        let known = |p| p=="here";
+        let site = "{\"path\":\"here\",\"start\":1,\"end\":2}";
+        test.equal(editor_site(DriverValue::Null,~0,known,lookup),ok(none::<(text,text)>()));
+        test.equal(editor_site(read(site)?,~0,known,lookup),ok(some((uri,"{}"))));
+        test.equal(editor_site(read("{\"path\":\"gone\"}")?,~0,known,lookup),ok(none::<(text,text)>()));
+        for s in ["{}","{\"path\":0}","{\"path\":\"here\"}","{\"path\":\"here\",\"start\":null}",
+                  "{\"path\":\"here\",\"start\":0}",site] {
+            test.expect(is_err(editor_site(read(s)?,1,known,lookup)),"invalid location");
+        }
+        let prefix = "{\"location\":"+site;
+        let title = prefix+",\"message\":\"雪\"";
+        let tips = title+",\"help\":[\"help\"]";
+        let main = tips+",\"code\":\"E1\"";
+        let bad = prefix+",\"message\":0";
+        let doc = |rows| read("{\"diagnostics\":["+rows+"]}");
+        let run = |value| editor_source_reports(value,~0,known,lookup,|_,_| ());
+        test.equal(run(DriverValue::Null),err("expected JSON object"));
+        test.equal(run(read("{\"diagnostics\":null}")?),err("expected JSON array"));
+        for fields in ["{","{\"location\":1",prefix,bad,title,title+",\"help\":null",
+                       title+",\"help\":[1]",tips,main,main+",\"related\":false"] {
+            test.expect(is_err(run(doc(fields+"}")?)),"missing or invalid field");
+        }
+        for fields in ["{","{\"location\":1",prefix,bad] {
+            test.expect(is_err(run(doc(main+",\"related\":["+fields+"}]}")?)),"invalid note");
+        }
+        let other = "{\"location\":null}";
+        let with_note = main+",\"related\":["+other+","+title+"}]}";
+        let no_code = title+",\"help\":[],\"code\":null,\"related\":[]}";
+        let mut items = list<(text,text)>();
+        let reply = doc(other+","+with_note+","+no_code)?;
+        editor_source_reports(reply,~0,known,lookup,|file,item| push(items,(file,item)))?;
+        let beginning = "{\"range\":{},\"severity\":1,\"source\":\"RustV\",\"message\":";
+        let detail = "{\"location\":{\"uri\":"+editor_quote(uri)+",\"range\":{}},\"message\":\"雪\"}";
+        let message = beginning+"\"雪\\nhelp\",\"code\":\"E1\",\"relatedInformation\":["+detail+"]}";
+        test.equal(items,[(uri,message),(uri,beginning+"\"雪\",\"relatedInformation\":[]}")]);
+        ok(())
+    })
+}
+
+fn test_editor_cli_reports() -> result<unit> {
+    trials(|n| {
+        let name = "D:/x: y/file"+int_text(n)+".rv";
+        let paths = ["other.rv",name];
+        let skip = |line| editor_row(line,paths,4);
+        let absent = none::<(int,int,int,text)>();
+        test.equal(skip("rustv: "+name+":2:3: a: b"),some((1,2,3,"a: b")));
+        test.equal(skip("other.rv:1:0: title"),some((0,1,0,"title")));
+        for tail in ["1","1:2","a:3: err","1:b: err","5:1: err","1:5: err",
+                     "1:1: requires Cargo, which is disabled by --sdk-only"] {
+            test.equal(skip(name+":"+tail),absent);
+        }
+        test.equal(skip("missing:2:1: err"),absent);
+        test.equal(editor_message_range(3,some(6),|| n),6);
+        test.equal(editor_message_range(3,some(3),|| 4),7);
+        test.equal(editor_message_range(3,none(),|| 0),3);
+        let input = "noise\nrustv: "+name+":1:2: problem\r\n  | shown\n  = one\n  = two\nother.rv:3:4: last";
+        let mut rows = list<(text,text)>();
+        editor_output(input,paths,~0,|i,line,col| (paths[i],editor_point(line,col)),
+                      |path,item| push(rows,(path,item)));
+        let item = |a,b,msg| "{\"range\":"+editor_point(a,b)+",\"severity\":1,\"source\":\"RustV\",\"message\":"+editor_quote(msg)+"}";
+        test.equal(rows,[(name,item(1,2,"problem\none\ntwo")),("other.rv",item(3,4,"last"))]);
+        let start = "{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/publishDiagnostics\",\"params\":{\"uri\":"+editor_quote(name);
+        test.equal(editor_publish(name,none(),[]),start+",\"diagnostics\":[]}}");
+        test.equal(editor_publish(name,some(n),["{}","{}"]),start+",\"version\":"+int_text(n)+",\"diagnostics\":[{},{}]}}");
+        ok(())
+    })
+}
+
+fn test_editor_separate() -> result<unit> {
+    trials(|n| {
+        let package = "pkg"+int_text(n);
+        let separate = |target,tokens| editor_separate(target,list_len(tokens),
+            |i| tokens[i]=="use",|i| tokens[i],|key| key==package);
+        test.equal(separate(false,["use","rust"]),false);
+        test.equal(separate(true,["use","rust",package]),false);
+        test.equal(separate(false,["fn","use","rust",package]),true);
+        test.equal(separate(false,["use","sdk",package]),false);
+        test.equal(separate(false,["use","sdk","other"]),true);
+        test.equal(separate(false,["use","std","text"]),false);
+        ok(())
+    })
+}
