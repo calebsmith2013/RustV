@@ -3810,6 +3810,35 @@ impl Parser {
 
     // Plain local writes have no field lookup, delayed index or temporary
     // borrow. Keep the resolved operands as positions through emission.
+    #[cfg(rv_scanner)]
+    fn local_store(&mut self, scope: &Scope, code: &mut String) -> bool {
+        let first = self.words.pos;
+        let words = &self.words.all;
+        let store = syntax::rv_local_assignment(
+            syntax::shared_tokens(words.clone()), first as u64, self.trace.is_some(), scope.counter_guard.is_some(),
+            |pos| {
+                let slot = scope.bindings.lookup(&words[pos as usize])?;
+                let writable = match slot.binding {
+                    Some(Binding::Mutable) => true,
+                    Some(Binding::Immutable) => false,
+                    _ => return None,
+                };
+                Some((writable, slot.ty.unwrap_or(0)))
+            },
+            |to, from| {
+                let instruction = Instruction::binary((first, to), "=", first + 1, (first + 2, from)).ok()?;
+                scope.access(&words[first], first, true);
+                scope.record(&words[first + 2], first + 2);
+                Some(self.declarations.typing.graph.check_operation(instruction).snapshot)
+            },
+        );
+        let Some(store) = store else { return false };
+        code.push_str(&store);
+        self.words.pos += 4;
+        true
+    }
+
+    #[cfg(not(rv_scanner))]
     fn local_store(&mut self, scope: &Scope, code: &mut String) -> bool {
         let [dst, op, src, end, ..] = self.words.as_slice() else { return false };
         if op != "=" || end != ";" || self.trace.is_some() || scope.counter_guard.is_some() {

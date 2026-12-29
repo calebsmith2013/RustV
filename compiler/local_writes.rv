@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Recognize a complete local store before trying the general assignment
+// grammar. Accessing a field, guarding a counter or tracing an expression
+// needs the full parser. Keep operands as positions until both qualify.
+fn local_assignment(list<text> tokens, int first, bool traced, bool guarded,
+                    fn(int) -> option<(bool,int)> binding,
+                    mut fn(int,int) -> option<bool> check) -> option<text> {
+    let size = list_len(tokens);
+    if traced || guarded || first>=size || size-first<4 { return none(); }
+    if tokens[first+1]!="=" || tokens[first+3]!=";" { return none(); }
+    let (writable,destination) = binding(first)?;
+    if !writable { return none(); }
+    let (_,source) = binding(first+2)?;
+    let snapshot = check(destination,source)?;
+    let left = tokens[first];
+    let right = tokens[first+2];
+    if snapshot { return some(text_join(["p_",left," = Clone::clone(&p_",right,");\n"],"")); }
+    some(text_join(["p_",left," = p_",right,";\n"],""))
+}
