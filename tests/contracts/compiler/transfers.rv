@@ -380,3 +380,49 @@ fn test_compiler_index_groups() -> result<unit> {
         ok(())
     })
 }
+
+fn test_compiler_binding_values() -> result<unit> {
+    trials(|n| {
+        let pad = [";";n%9];
+        let first = list_len(pad);
+        let end = first+1;
+        let name = "input"+int_text(n);
+        let place = "p_"+name+".p_name";
+        let value = [..pad,name,".",name,";"];
+        let clone = "Clone::clone(&"+place+")";
+        let local = BindingRead(first,first,0,none(),none(),false,false);
+        let mut queries = 0;
+        test.equal(binding_value(value,first,end,place,local,|| {
+            queries += 1;
+            false
+        }),clone);
+        test.equal(queries,1);
+        test.equal(binding_value(value,first,end,place,local,|| { true }),place);
+        test.equal(binding_value(value,first,MAX_INT,place,local,|| { false }),clone);
+        test.equal(binding_value([..pad,name,"[","(",name,")","]"],first,end,place,local,
+                                  || { false }),place);
+        test.equal(binding_value([..pad,name,"[",name,"(",")","]"],first,end,place,local,
+                                  || { false }),clone);
+        let native = BindingRead(first,first,0,none(),none(),false,true);
+        test.equal(binding_value(value,first,end,place,native,|| { false }),place);
+        test.equal(binding_value(value,first,end+2,place,native,|| { false }),clone);
+        let scalar = BindingRead(first,first,0,none(),none(),true,false);
+        let moved = BindingRead(first,first,0,some(first),none(),false,false);
+        let last = BindingRead(first,first,end,none(),none(),false,false);
+        for site in [scalar,moved,last] {
+            test.equal(binding_value(value,first,end,place,site,|| {
+                queries += 1;
+                false
+            }),place);
+        }
+        test.equal(queries,1);
+        let repeated = BindingRead(first,first,end+2,some(end),some(end),false,false);
+        test.equal(binding_value(value,first,end,place,repeated,|| { false }),clone);
+        let outer = BindingRead(first,end,end,none(),none(),false,false);
+        test.equal(binding_value(value,first,end,place,outer,|| { false }),clone);
+        let finish = BindingRead(first,first,end,some(first),some(first),false,false);
+        test.equal(binding_value(value,first,end,place,finish,|| { false }),
+                   "RvList::from_vec("+place+")");
+        ok(())
+    })
+}

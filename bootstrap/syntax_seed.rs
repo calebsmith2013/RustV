@@ -489,6 +489,37 @@ pub(super) fn final_input(words: Arc<Vec<String>>, first: usize, block: usize) -
     None
 }
 
+// Seed equivalent of compiler/transfers.rv for local and field reads.
+pub(super) struct rv_BindingRead {
+    pub p_declared: u64,
+    pub p_block: u64,
+    pub p_limit: u64,
+    pub p_transfer: Option<u64>,
+    pub p_finish: Option<u64>,
+    pub p_scalar: bool,
+    pub p_external: bool,
+}
+
+pub(super) fn binding_value(
+    words: Arc<Vec<String>>, first: usize, end: usize, place: String, site: rv_BindingRead,
+    comparison: impl Fn() -> bool,
+) -> String {
+    let at = Some(first as u64);
+    if site.p_finish == at {
+        return format!("RvList::from_vec({place})");
+    }
+    let next = words.get(end).map(String::as_str);
+    if site.p_scalar || site.p_transfer == at || first < site.p_limit as usize && final_read(
+        words.clone(), first, site.p_limit as usize, site.p_block as usize, site.p_declared as usize,
+    ) || site.p_external && next == Some(".")
+        || next == Some("[") && index_receiver(words, end) || comparison()
+    {
+        place
+    } else {
+        format!("Clone::clone(&{place})")
+    }
+}
+
 pub(super) fn final_read(
     words: Arc<Vec<String>>, first: usize, end: usize, block: usize, declared: usize,
 ) -> bool {

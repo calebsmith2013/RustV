@@ -374,6 +374,29 @@ fn index_receiver(list<text> tokens, int first) -> bool {
     false
 }
 
+// Read facts supplied by the resolved binding and the active block.
+// The list's final use converts its private vector to a shared list.
+struct BindingRead(int declared, int block, int limit, option<int> transfer,
+                   option<int> finish, bool scalar, bool external);
+
+// A final use can give up a value. Other reads preserve a snapshot unless
+// the consuming expression can borrow the place without modifying it.
+// Defer the comparison query until no cheaper rule applies.
+fn binding_value(list<text> tokens, int first, int end, text place,
+                 BindingRead site, mut fn() -> bool comparison) -> text {
+    if site.finish == some(first) { return text_join(["RvList::from_vec(",place,")"],""); }
+    if site.scalar || site.transfer == some(first) { return place; }
+    if first < site.limit && final_read(tokens,first,site.limit,site.block,site.declared) {
+        return place;
+    }
+    if end < list_len(tokens) {
+        if site.external && tokens[end] == "." { return place; }
+        if tokens[end] == "[" && index_receiver(tokens,end) { return place; }
+    }
+    if comparison() { return place; }
+    text_join(["Clone::clone(&",place,")"],"")
+}
+
 // Read a list element by reference when a new immutable local is only
 // used to project fields in the same straight-line block. The driver
 // verifies the offset, receiver and list type before taking a reference.

@@ -2392,10 +2392,6 @@ impl Parser {
         self.at("..") || self.at("..=")
     }
 
-    fn simple_index(&self) -> bool {
-        self.at("[") && syntax::index_receiver(self.words.all.clone(), self.words.pos)
-    }
-
     fn check_fixed_index(&mut self, pos: usize, id: super::inference::Id, scope: &Scope) {
         if self.words.pos != pos + 2 || !self.at("]") { return; }
         if let Some((kind, _)) = self.declarations.typing.graph.parts(id) {
@@ -3100,25 +3096,21 @@ impl Parser {
                 if self.words.pos > start + 1 {
                     self.declarations.typing.graph.remember(start, self.words.pos, ty);
                 }
-                let scalar = self.declarations.typing.graph.is_copy_scalar(ty);
-                // Use the last occurrence only. For f(x, x) the first
-                // argument must retain a snapshot until the call begins.
-                // A projected field can leave on its receiver's final
-                // occurrence too. The transfer scan excludes method calls.
-                let last = !scalar && start < scope.return_end && syntax::final_read(
-                    self.words.all.clone(), start, scope.return_end, scope.return_block,
-                    local.map_or(0, |entry| entry.declared),
-                );
-                if matches!(binding, Some(Binding::LocalList { finish }) if finish == start) {
-                    format!("RvList::from_vec({place})")
-                } else if scalar || last || scope.transfer == Some(start)
-                    || (self.at(".") && !self.external.is_empty() && !self.declarations.methods.enabled()) || self.simple_index()
-                    || scope.comparison_operand(&self.words.all, start, self.words.pos)
-                {
-                    place
-                } else {
-                    format!("Clone::clone(&{place})")
-                }
+                let site = syntax::rv_BindingRead {
+                    p_declared: local.map_or(0, |entry| entry.declared as u64),
+                    p_block: scope.return_block as u64,
+                    p_limit: scope.return_end as u64,
+                    p_transfer: scope.transfer.map(|pos| pos as u64),
+                    p_finish: match binding {
+                        Some(Binding::LocalList { finish }) => Some(finish as u64),
+                        _ => None,
+                    },
+                    p_scalar: self.declarations.typing.graph.is_copy_scalar(ty),
+                    p_external: !self.external.is_empty() && !self.declarations.methods.enabled(),
+                };
+                let words = &self.words.all;
+                syntax::binding_value(words.clone(), start, self.words.pos, place, site,
+                    || scope.comparison_operand(words, start, self.words.pos))
             }
             _ if (self.at("(")
                 || self.external.contains(token) && self.at(".")

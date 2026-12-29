@@ -2584,10 +2584,6 @@ mod scanner {
         ).map(|i| i as usize)
     }
 
-    pub fn index_receiver(words: Arc<Vec<String>>, first: usize) -> bool {
-        rv_index_receiver(RvList(words), first as u64)
-    }
-
     pub fn append_input(
         words: Arc<Vec<String>>, root: usize, start: usize, end: usize, read: impl Fn() -> Option<String>,
     ) -> (Option<String>, bool) {
@@ -2608,10 +2604,11 @@ mod scanner {
         rv_subscript_value(RvList(words), first as u64, open as u64, close as u64, input, comparison, stable)
     }
 
-    pub fn final_read(
-        words: Arc<Vec<String>>, first: usize, end: usize, block: usize, declared: usize,
-    ) -> bool {
-        rv_final_read(RvList(words), first as u64, end as u64, block as u64, declared as u64)
+    pub fn binding_value(
+        words: Arc<Vec<String>>, first: usize, end: usize, place: String, site: rv_BindingRead,
+        comparison: impl Fn() -> bool,
+    ) -> String {
+        rv_binding_value(RvList(words), first as u64, end as u64, place, site, comparison)
     }
 
     pub fn branch_boundary(words: Arc<Vec<String>>, at: usize, complete: bool) -> bool {
