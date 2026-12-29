@@ -73,6 +73,13 @@ def check(driver, work):
         file.touch()
         expect("modified, untracked, or ignored")
         file.unlink()
+    if hasattr(os, "mkfifo"):
+        folder = repo / "pipes"
+        folder.mkdir()
+        os.mkfifo(folder / "queue")
+        expect("modified, untracked, or ignored")
+        (folder / "queue").unlink()
+        folder.rmdir()
     # An empty untracked directory is harmless. An ignored directory,
     # even if empty, and a nested Git repository must be retained.
     empty = repo / "empty"

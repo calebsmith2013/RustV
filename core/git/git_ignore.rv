@@ -183,7 +183,7 @@ struct _CheckoutNames(list<bytes> paths, map<bytes,bytes> spelling, bool fold, b
 // a directory, also list any untracked files now beneath it. A tracked
 // gitlink always represents the complete submodule at that path.
 fn _visible_files(mut set<bytes> names, set<bytes> links, bool fold, bool status, bytes global, bytes local,
-                  mut fn(bytes) -> option<(bytes,list<(bytes,bool,bool)>)> read) -> option<_CheckoutNames> {
+                  mut fn(bytes) -> option<(bytes,bool,list<(bytes,bool,bool)>)> read) -> option<_CheckoutNames> {
     let mut scopes = list<_IgnoreScope>();
     for data in [global,local] {
         let rules = _ignore_rules(data,fold)?;
@@ -217,7 +217,10 @@ fn _visible_files(mut set<bytes> names, set<bytes> links, bool fold, bool status
             if set_contains(names,folder) { continue; }
         }
         list_truncate(scopes,depth);
-        let (data,entries) = read(prefix)?;
+        // Entries outside the Git file model prevent cleanup even
+        // though ordinary status and file listings omit them.
+        let (data,special,entries) = read(prefix)?;
+        if special { hidden=true; }
         let rules = _ignore_rules(data,fold)?;
         if list_len(rules)>0 { push(scopes,_IgnoreScope(buf.len(prefix),rules)); }
         let inherited = if prefix==b"" { _ignored(scopes,b"",b"",true,fold,false) } else { excluded };

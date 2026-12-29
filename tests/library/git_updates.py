@@ -559,6 +559,14 @@ def exercise(app, work):
     git(status_dir, "rm", "-q", "source")
     git(status_dir, "commit", "-qm", "remove source")
 
+    if hasattr(os, "mkfifo"):
+        pipe = status_dir / "pipe"
+        os.mkfifo(pipe)
+        flagged_status(b"")
+        pipe.replace(status_dir / "edit")
+        flagged_status(b" D edit\0")
+        (status_dir / "edit").unlink()
+        git(status_dir, "reset", "-q", "--hard", "HEAD")
     for flag, removed in (("assume-unchanged", b""), ("skip-worktree", b" D edit\0")):
         git(status_dir, "update-index", "--" + flag, "edit")
         (status_dir / "edit").write_bytes(b"changed")

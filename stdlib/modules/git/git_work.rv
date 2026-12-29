@@ -178,16 +178,17 @@ fn registration_file(PathBuf dir, text file) -> result<bool, text> {
 // or reinterpret an incomplete listing as an empty directory.
 fn checkout_entries(&Path root, Arc<[u8]> prefix, bool status,
                     &mut list<(Arc<[u8]>,Arc<[u8]>)> attributes)
-        -> option<(Arc<[u8]>, rustv::RvList<(Arc<[u8]>, bool, bool)>)> {
+        -> option<(Arc<[u8]>, bool, rustv::RvList<(Arc<[u8]>, bool, bool)>)> {
     let dir = root.join(stored_git_path(prefix.clone())?);
     if !dir.symlink_metadata().ok()?.is_dir() { return none(); }
     let ignores = ref_file(dir.clone(), ".gitignore", 2097152).ok()?.unwrap_or_else(|| Arc::from([]));
+    let mut special = false;
     let mut entries = Vec::new();
     for item in std::fs::read_dir(&dir).ok()? {
         let entry = item.ok()?;
         let kind = entry.file_type().ok()?;
         if !kind.is_file() && !kind.is_dir() && !kind.is_symlink() {
-            if status { return none(); }
+            special = true;
             continue;
         }
         let raw = path_string(Path::new(&entry.file_name())).ok()?;
@@ -204,7 +205,7 @@ fn checkout_entries(&Path root, Arc<[u8]> prefix, bool status,
             kind.is_symlink() && entry.path().is_dir();
         entries.push((Arc::from(raw.as_bytes()), kind.is_dir(), link_dir));
     }
-    some((ignores, rustv::RvList::new(entries)))
+    some((ignores, special, rustv::RvList::new(entries)))
 }
 
 #[derive(Default)]

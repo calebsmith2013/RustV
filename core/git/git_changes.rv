@@ -347,6 +347,13 @@ fn _work_flags(_StatusFile file, _WorkPolicy policy, int mode, int size, list<in
     some(256)
 }
 
+// A socket, pipe or device has no Git object representation. If it
+// replaces an indexed path, it has the same status as a missing file.
+fn _special_entry(int mode) -> bool {
+    let kind = mode&0o170000;
+    kind==0o010000 || kind==0o020000 || kind==0o060000 || kind==0o140000
+}
+
 // Defer attribute lookup until a content comparison is unavoidable.
 // A stored symlink always compares literal target bytes, even when
 // the platform represents it with a plain file.
@@ -355,6 +362,7 @@ fn _work_change(_StatusFile file, _WorkPolicy policy, int mode, int size, list<i
                 fn() -> option<bool> present, fn(text,bool,bool) -> option<bool> nested,
                 fn(bytes,bool) -> (option<bool>,bool) attributes,
                 fn(bytes,option<(text,bool)>,bool) -> option<text> digest) -> option<int> {
+    if _special_entry(mode) { return some(512); }
     if file.mode==0o160000 {
         return _link_change(file,mode,links?,present,|content,untracked| nested(file.oid,content,untracked));
     }
@@ -419,8 +427,8 @@ fn _preflight_scan(bool cleanup, option<(list<_StatusFile>,option<(int,int)>)> i
 fn _checkout_clean(_StageChanges stage, list<_StatusFile> files, _CheckoutNames visible,
                    bool cleanup, fn(_StatusFile) -> option<int> change) -> option<bool> {
     if map_len(stage.flags)!=0 { return some(false); }
-    if cleanup && set_len(stage.links)!=0 { return none(); }
     if cleanup && visible.hidden { return some(false); }
+    if cleanup && set_len(stage.links)!=0 { return none(); }
     if list_len(visible.paths)!=set_len(stage.tracked) { return some(false); }
     for file in files {
         let mut actual = _checkout_file(file,visible);
