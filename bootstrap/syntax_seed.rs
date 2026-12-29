@@ -153,6 +153,51 @@ pub(super) enum rv_CallableSource {
     v_Named, v_Local, v_LocalList, v_Callback, v_Writable, v_Frozen,
 }
 
+// Mirror compiler/spawn_calls.rv without depending on the generated scanner.
+pub(super) fn rv_spawn_head(
+    words: Arc<Vec<String>>, first: u64, denial: Option<String>, playground: bool, synchronous: bool,
+    binding: impl Fn(String) -> rv_CallableSource,
+) -> Result<(u64, String, bool), (u64, String)> {
+    use rv_CallableSource::*;
+    if first >= words.len() as u64 { return Err((words.len() as u64, "unexpected end of file".into())); }
+    let pos = first + 1;
+    if let Some(message) = denial { return Err((pos, message)); }
+    if playground { return Err((pos, "spawn requires the native scheduler".into())); }
+    if synchronous { return Err((first, "spawn needs the async runtime".into())); }
+    if words.get(pos as usize).is_some_and(|word| word == "@}") {
+        return Err((pos + 1, "expected an identifier before the end of the interpolation field".into()));
+    }
+    let next = (pos + 1).min(words.len() as u64);
+    let target = pattern_name(&words, pos as usize).map_err(|message| (next, message))?;
+    let owned = match binding(target.clone()) {
+        v_Local => words.get(next as usize).is_some_and(|token| token == "("),
+        v_Callback | v_Writable | v_Frozen => {
+            return Err((next, "spawn requires an owned function or a named function".into()));
+        }
+        _ => false,
+    };
+    Ok((next, target, owned))
+}
+
+pub(super) enum rv_SpawnChild {
+    v_Named(String),
+    v_Stored(Vec<String>),
+}
+
+pub(super) fn rv_spawn_finish(
+    target: String, child: rv_SpawnChild, decorate: impl FnOnce(String, String) -> String,
+) -> Result<String, String> {
+    let call = match child {
+        rv_SpawnChild::v_Stored(values) => format!("{target}.rv_call({})", super::tuple_code(values)),
+        rv_SpawnChild::v_Named(code) => code,
+    };
+    let call = decorate(target.clone(), call);
+    if target.starts_with("::") {
+        return Err("wrap a Rust call in a RustV function to spawn it".into());
+    }
+    Ok(format!("{{let child = {call}; tasks.push(schedule(Box::pin(async move {{ child.await; }})));}}\n"))
+}
+
 pub(super) enum rv_CallbackRoute {
     v_Action, v_Stored, v_Job, v_Named(bool, bool),
 }

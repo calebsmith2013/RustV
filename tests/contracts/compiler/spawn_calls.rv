@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_spawn_calls() -> result<unit> {
+    trials(|n| {
+        let name = "fetch"+int_text(n);
+        let words = [";","spawn",name,"(","x",")"];
+        let stored = |id| {
+            test.equal(id,name);
+            CallableSource::Local
+        };
+        let ignore = |id| {
+            test.expect(false,"unexpected binding lookup");
+            CallableSource::Named
+        };
+        test.equal(spawn_head(words,1,none(),false,false,stored),ok((3,name,true)));
+        test.equal(spawn_head(words,1,none(),false,false,|_| CallableSource::Named),ok((3,name,false)));
+        test.equal(spawn_head(["spawn",name,".","next"],0,none(),false,false,stored),ok((2,name,false)));
+        test.equal(spawn_head(words,1,some("restricted"),true,true,ignore),err((2,"restricted")));
+        test.equal(spawn_head(words,1,none(),true,true,ignore),err((2,"spawn requires the native scheduler")));
+        test.equal(spawn_head(words,1,none(),false,true,ignore),err((1,"spawn needs the async runtime")));
+        test.equal(spawn_head(words,1,none(),false,false,|_| CallableSource::Callback),
+            err((3,"spawn requires an owned function or a named function")));
+        test.equal(spawn_head(words[..2],1,none(),false,false,ignore),err((2,"unexpected end of file")));
+        test.equal(spawn_head(["spawn","@}"],0,none(),false,false,ignore),
+            err((2,"expected an identifier before the end of the interpolation field")));
+        test.equal(spawn_head(words,18446744073709551615,none(),false,false,ignore),
+            err((6,"unexpected end of file")));
+        let code = name+"(a,b)";
+        let trace = |target,call| {
+            test.equal(target,name);
+            "trace("+call+")"
+        };
+        test.equal(spawn_finish(name,SpawnChild::Named(code),trace),spawn_statement(name,"trace("+code+")"));
+        let staged = spawn_finish(name,SpawnChild::Stored(["a","b"]),trace)?;
+        test.equal(staged,spawn_statement(name,"trace("+name+".rv_call((a,b,)))")?);
+        test.equal(spawn_finish("::sys",SpawnChild::Named(code),|_,value| value),
+            err("wrap a Rust call in a RustV function to spawn it"));
+        ok(())
+    })
+}

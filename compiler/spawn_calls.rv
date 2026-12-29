@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Report a target restriction before checking scheduler availability.
+// Preserve each context's diagnostic position. Only a direct call to
+// a local function value may move its future into the task group.
+fn spawn_head(list<text> words, int first, option<text> denial, bool playground,
+              bool synchronous, fn(text) -> CallableSource binding)
+        -> result<(int,text,bool),(int,text)> {
+    if first>=list_len(words) { return err((list_len(words),"unexpected end of file")); }
+    if let some(message) = denial { return err((first+1,message)); }
+    if let some((consume,message)) = spawn_context(playground,synchronous) {
+        return err((if consume { first+1 } else { first },message));
+    }
+    let (next,name) = pattern_identifier(words,first+1)?;
+    let choice = spawn_owned(binding(name),type_token(words,next)=="(");
+    match choice {
+        ok(owned) { ok((next,name,owned)) }
+        err(message) { err((next,message)) }
+    }
+}
+
+enum SpawnChild { Named(text), Stored(list<text>) }
+
+// Named calls retain their argument reordering. A stored function
+// receives a tuple instead. Trace the constructed future in the caller
+// so evaluating its arguments cannot be deferred to the scheduled task.
+fn spawn_finish(text target, SpawnChild child, mut fn(text,text) -> text decorate) -> result<text> {
+    let call = match child {
+        SpawnChild::Stored(values) { spawned_call(target,values) }
+        SpawnChild::Named(code) { code }
+    };
+    spawn_statement(target,decorate(target,call))
+}

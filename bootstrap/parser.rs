@@ -4133,39 +4133,21 @@ impl Parser {
                 )?);
             }
             v_Spawn => {
-                if let Err(message) = self.check_feature("spawn") {
-                    self.discard()?;
-                    return Err(message);
-                }
+                let words = self.words.all.clone();
                 #[cfg(rv_scanner)]
-                if let Some((consume, message)) = syntax::rv_spawn_context(self.playground.is_some(), self.synchronous) {
-                    if consume { self.discard()?; }
-                    return Err(message);
-                }
-                #[cfg(not(rv_scanner))]
-                {
-                    if self.playground.is_some() {
-                        self.discard()?;
-                        return Err("spawn requires the native scheduler".into());
-                    }
-                    if self.synchronous {
-                        return Err("spawn needs the async runtime".into());
-                    }
-                }
-                self.discard()?;
-                let target = self.name()?;
+                let words = syntax::shared_tokens(words);
+                let parsed = syntax::rv_spawn_head(
+                    words, first as u64, self.check_feature("spawn").err(),
+                    self.playground.is_some(), self.synchronous,
+                    |name| function_values::callable_source(scope, &name),
+                );
+                let (next, target, owned) = parsed.map_err(|(at, message)| {
+                    self.words.pos = at as usize;
+                    message
+                })?;
+                self.words.pos = next as usize;
                 let pos = self.words.pos - 1;
-                #[cfg(rv_scanner)]
-                let owned = syntax::rv_spawn_owned(function_values::callable_source(scope, &target), self.at("("))?;
-                #[cfg(not(rv_scanner))]
-                let owned = match scope.bindings.get(&target) {
-                    Some(Binding::Immutable | Binding::Mutable | Binding::Lent { .. }) => self.at("("),
-                    Some(Binding::Callback { .. } | Binding::FrozenCallback) => {
-                        return Err("spawn requires an owned function or a named function".into());
-                    }
-                    _ => false,
-                };
-                let (target, call) = if owned {
+                let (target, child) = if owned {
                     scope.record(&target, pos);
                     let target = scope.place(&target);
                     let name = &self.words.all[pos];
@@ -4173,28 +4155,20 @@ impl Parser {
                     let signature = self.declarations.typing.callable(pos, ty);
                     let args = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?;
                     self.declarations.typing.graph.call(pos, ty, args.values.len());
+                    let values = args.values;
                     #[cfg(rv_scanner)]
-                    let call = syntax::rv_spawned_call(target.clone(), syntax::RvList::new(args.values));
-                    #[cfg(not(rv_scanner))]
-                    let call = format!("{target}.rv_call({})", tuple_code(args.values));
-                    (target, call)
+                    let values = syntax::RvList::new(values);
+                    (target, syntax::rv_SpawnChild::v_Stored(values))
                 } else {
                     let target = self.qualified(target)?;
                     let signature = self.declarations.typing.instantiate(&target, Some(self.words.pos - 1), &[]);
                     let call = self.read_arguments(&target, scope, pos, signature, ArgumentContext::Spawn)?.render(&target);
-                    (target, call)
+                    (target, syntax::rv_SpawnChild::v_Named(call))
                 };
-                let call = self.test_call(pos, &target, call);
-                let call = self.located(first, call);
-                #[cfg(rv_scanner)]
-                let statement = syntax::rv_spawn_statement(target, call)?;
-                #[cfg(not(rv_scanner))]
-                let statement = {
-                    if target.starts_with("::") {
-                        return Err("wrap a Rust call in a RustV function to spawn it".into());
-                    }
-                    format!("{{let child = {call}; tasks.push(schedule(Box::pin(async move {{ child.await; }})));}}\n")
-                };
+                let statement = syntax::rv_spawn_finish(target, child, |name, call| {
+                    let call = self.test_call(pos, &name, call);
+                    self.located(first, call)
+                })?;
                 self.spawned = true;
                 self.has_spawn = true;
                 code.push_str(&statement);
