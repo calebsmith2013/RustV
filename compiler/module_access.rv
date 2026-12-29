@@ -70,3 +70,50 @@ fn module_value(text module, text item, bool freestanding, bool synchronous, opt
         _ { ok("rustv_modules::"+module+"::rv_"+item) }
     }
 }
+
+// The same immutable imports serve annotations and value paths.
+struct ValueModules(list<text> standard, list<text> external, map<text,text> aliases);
+
+// A missing standard import has an exact fix. Otherwise suggest from
+// all three visible namespaces, keeping ambiguity across them.
+fn module_error(ValueModules imports, text kind, text name, bool familiar) -> text {
+    if familiar {
+        return "unknown "+kind+" "+name+"\n  = add `use std "+name+";` at the top of this file";
+    }
+    let candidates = [..imports.standard,..imports.external,..map_keys(imports.aliases)];
+    spelling_unknown(kind,name,candidates)
+}
+
+// Only apply an alias at a dot. Native paths consume the entire chain.
+// A standard item leaves later fields for the receiver parser. Keep the
+// diagnostic cursor after the offending name, including interpolation.
+fn qualified_value(list<text> words, int start, text first, ValueModules imports,
+                   bool freestanding, bool synchronous, bool web, bool targeted,
+                   fn(text) -> bool known, fn(text) -> option<text> check,
+                   fn(text,text) -> option<bool> available, fn(text,text) -> option<text> suggest)
+        -> result<(int,text),(int,text)> {
+    if type_token(words,start)!="." { return ok((start,"rv_"+first)); }
+    let name = option_unwrap_or(map_get(imports.aliases,first),first);
+    if list_contains(imports.external,name) {
+        let mut at = start;
+        let mut parts = ["",name];
+        while type_token(words,at)=="." {
+            let (end,item) = pattern_identifier(words,at+1)?;
+            push(parts,item);
+            at=end;
+        }
+        return ok((at,text_join(parts,"::")));
+    }
+    if name!="lantern" && !list_contains(imports.standard,name) {
+        return err((start,module_error(imports,"value",name,known(name))));
+    }
+    let (end,item) = pattern_identifier(words,start+1)?;
+    let denied = restricted_item(name,item,synchronous,web,targeted,|label| { check(label) });
+    if let some(message) = denied { return err((end,message)); }
+    let result_value = module_value(name,item,freestanding,synchronous,available(name,item),
+        || { suggest(name,item) });
+    match result_value {
+        ok(code) { ok((end,code)) }
+        err(message) { err((end,message)) }
+    }
+}

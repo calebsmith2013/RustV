@@ -2638,6 +2638,14 @@ mod scanner {
     }
 
     impl TypeImports {
+        pub(super) fn values(&self) -> rv_ValueModules {
+            rv_ValueModules {
+                p_standard: self.standard.clone(),
+                p_external: self.external.clone(),
+                p_aliases: self.aliases.clone(),
+            }
+        }
+
         pub fn new(
             standard: &std::collections::HashSet<String>,
             external: &std::collections::HashSet<String>,

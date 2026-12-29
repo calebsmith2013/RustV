@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_qualified_values() -> result<unit> {
+    trials(|n| {
+        let name = "item"+int_text(n);
+        let mut aliases = map<text,text>();
+        put(aliases,"num","math");
+        put(aliases,"native","lib");
+        let imports = ValueModules(["math"],["lib"],aliases);
+        let known = |word| { word=="bytes" };
+        let check = |key| { if key=="math.bad" { some("target") } else { none() } };
+        let offered = |owner,item| { some(owner!="math" || item!="typo") };
+        let suggest = |owner,item| { some("sqrt") };
+        let words = [".",name,".","field","("];
+        let missing = "unknown value bytes\n  = add `use std bytes;` at the top of this file";
+        test.equal(module_error(imports,"value","bytes",true),missing);
+        test.equal(module_error(imports,"type module","mathh",false),
+            "unknown type module mathh\n  = did you mean `math`?");
+        test.equal(qualified_value(words,4,"num",imports,false,false,false,false,known,check,offered,suggest),
+            ok((4,"rv_num")));
+        test.equal(qualified_value(words,0,"num",imports,false,false,false,true,known,check,offered,suggest),
+            ok((2,"rustv_modules::math::rv_"+name)));
+        test.equal(qualified_value(words,0,"lantern",imports,false,false,false,true,known,check,offered,suggest),
+            ok((2,"lantern::rv_"+name)));
+        test.equal(qualified_value(words,0,"bytes",imports,false,false,false,true,known,check,offered,suggest),
+            err((0,missing)));
+        test.equal(qualified_value(words,0,"native",imports,false,false,false,true,known,check,offered,suggest),
+            ok((4,"::lib::"+name+"::field")));
+        test.equal(qualified_value(words[..3],0,"lib",imports,false,false,false,true,known,check,offered,suggest),
+            err((3,"unexpected end of file")));
+        test.equal(qualified_value([".","@}"],0,"num",imports,false,false,false,true,known,check,offered,suggest),
+            err((2,"expected an identifier before the end of the interpolation field")));
+        test.equal(qualified_value([".","bad"],0,"num",imports,false,false,false,true,known,check,offered,suggest),
+            err((2,"target")));
+        test.equal(qualified_value([".","typo"],0,"num",imports,false,false,false,false,known,check,offered,suggest),
+            err((2,"math.typo is unavailable in the playground\n  = did you mean `math.sqrt`?")));
+        ok(())
+    })
+}

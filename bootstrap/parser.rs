@@ -952,6 +952,7 @@ impl Parser {
         Ok(())
     }
 
+    #[cfg(not(rv_scanner))]
     fn module_name(&self, name: String) -> String {
         if self.at(".") {
             if let Some(module) = self.aliases.get(&name) {
@@ -960,6 +961,14 @@ impl Parser {
         }
         name
     }
+    #[cfg(rv_scanner)]
+    fn unknown_module(&self, kind: &str, name: &str) -> String {
+        syntax::rv_module_error(
+            self.type_imports().values(), kind.to_owned(), name.to_owned(), super::is_standard_module(name),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     fn unknown_module(&self, kind: &str, name: &str) -> String {
         if super::is_standard_module(name) {
             return format!("unknown {kind} {name}\n  = add `use std {name};` at the top of this file");
@@ -1012,27 +1021,37 @@ impl Parser {
         None
     }
 
-    // Use the selected manual's actual worker operations. Resolve first
-    // so a module alias or named callback gets exactly the same check.
+    #[cfg(rv_scanner)]
+    fn qualified(&mut self, first: String) -> Result<String> {
+        let choices = |module: &str| self.playground.as_ref().and_then(|calls| calls.modules.get(module));
+        let parsed = syntax::rv_qualified_value(
+            syntax::shared_tokens(self.words.all.clone()), self.words.pos as u64, first,
+            self.type_imports().values(), self.freestanding, self.synchronous, self.compiled_web, self.target.is_some(),
+            |name| super::is_standard_module(&name),
+            |key| self.target.and_then(|target| target.check("call", &key)),
+            |module, item| self.playground.as_ref().map(|_| {
+                choices(&module).is_some_and(|names| names.contains(&item))
+            }),
+            |module, item| {
+                super::spelling::closest(&item, choices(&module).into_iter().flatten().map(String::as_str))
+                    .map(str::to_owned)
+            },
+        );
+        let (end, value) = match parsed {
+            Ok((at, code)) => (at, Ok(code)),
+            Err((at, message)) => (at, Err(message)),
+        };
+        self.words.pos = end as usize;
+        value
+    }
+
+    #[cfg(not(rv_scanner))]
     fn module_value(&mut self, module: &str) -> Result<String> {
         self.expect(".")?;
         let item = self.name()?;
         if let Some(message) = self.restricted_item(module, &item) {
             return Err(message);
         }
-        #[cfg(rv_scanner)]
-        {
-            let choices = self.playground.as_ref().and_then(|calls| calls.modules.get(module));
-            let offered = self.playground.as_ref().map(|_| {
-                choices.is_some_and(|names| names.contains(&item))
-            });
-            super::scanner::rv_module_value(
-                module.to_owned(), item.clone(), self.freestanding, self.synchronous, offered,
-                || super::spelling::closest(&item, choices.into_iter().flatten().map(String::as_str))
-                    .map(str::to_owned),
-            )
-        }
-        #[cfg(not(rv_scanner))]
         self.seed_module_value(module, &item)
     }
 
@@ -1060,6 +1079,7 @@ impl Parser {
         }
     }
 
+    #[cfg(not(rv_scanner))]
     fn qualified(&mut self, first: String) -> Result<String> {
         let first = self.module_name(first);
         if self.external.contains(&first) && self.at(".") {
