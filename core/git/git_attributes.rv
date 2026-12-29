@@ -182,11 +182,12 @@ fn _attribute_scope(mut map<bytes,_AttributeValue> values, list<_AttributeRule> 
     values
 }
 
-// Resolve identity expansion independently of line conversion. A reset
-// or explicit value cancels a previously enabled identity attribute.
-fn _attribute_mode(_Attributes attrs, bytes path, bool automatic) -> (option<bool>,bool) {
-    let fallback = if automatic { some(true) } else { none::<bool>() };
-    if map_len(attrs.directories)==0 && list_len(attrs.defaults)==0 && list_len(attrs.info)==0 { return (fallback,false); }
+// Resolve the matching attributes once in precedence order. Check-in
+// and checkout differ in how they interpret line ending settings.
+fn _path_attributes(_Attributes attrs, bytes path) -> map<bytes,_AttributeValue> {
+    if map_len(attrs.directories)==0 && list_len(attrs.defaults)==0 && list_len(attrs.info)==0 {
+        return map<bytes,_AttributeValue>();
+    }
     let key = if attrs.fold { _fold_path(path) } else { path };
     let mut starts = [0];
     let mut last = 0;
@@ -200,22 +201,42 @@ fn _attribute_mode(_Attributes attrs, bytes path, bool automatic) -> (option<boo
             values=_attribute_scope(values,rules,path[start..],name,attrs.fold);
         }
     }
-    values=_attribute_scope(values,attrs.info,path,name,attrs.fold);
+    _attribute_scope(values,attrs.info,path,name,attrs.fold)
+}
+
+// Resolve identity expansion independently of line conversion. A reset
+// or explicit value cancels a previously enabled identity attribute.
+fn _attribute_mode(_Attributes attrs, bytes path, bool automatic) -> (option<bool>,bool) {
+    let fallback = if automatic { some(true) } else { none::<bool>() };
+    let values = _path_attributes(attrs,path);
     let ident = map_get(values,b"ident")==some(_AttributeValue::Enabled);
     (_line_mode(values,fallback),ident)
+}
+
+// Keep forced input and automatic detection distinct for checkout.
+copy enum _TextMode { Default, Binary, Input, Text, Automatic }
+
+fn _attribute_text(map<bytes,_AttributeValue> values) -> _TextMode {
+    for attr in [b"text",b"crlf"] {
+        let some(setting) = map_get(values,attr) else { continue; };
+        if setting==_AttributeValue::Disabled { return _TextMode::Binary; }
+        if setting==_AttributeValue::Enabled { return _TextMode::Text; }
+        if let _AttributeValue::Literal(value) = setting {
+            if value==b"auto" { return _TextMode::Automatic; }
+            if value==b"input" { return _TextMode::Input; }
+        }
+    }
+    _TextMode::Default
 }
 
 // None hashes raw lines. Otherwise the flag distinguishes automatic
 // detection from mandatory conversion of CRLF pairs in explicit text.
 fn _line_mode(map<bytes,_AttributeValue> values, option<bool> fallback) -> option<bool> {
-    for attr in [b"text",b"crlf"] {
-        let some(setting) = map_get(values,attr) else { continue; };
-        if setting==_AttributeValue::Disabled { return none(); }
-        if setting==_AttributeValue::Enabled { return some(false); }
-        if let _AttributeValue::Literal(value) = setting {
-            if value==b"auto" { return some(true); }
-            if value==b"input" { return some(false); }
-        }
+    match _attribute_text(values) {
+        _TextMode::Binary { return none(); }
+        _TextMode::Automatic { return some(true); }
+        _TextMode::Text | _TextMode::Input { return some(false); }
+        _TextMode::Default {}
     }
     if let some(_AttributeValue::Literal(ending)) = map_get(values,b"eol") {
         if ending==b"lf" || ending==b"crlf" { return some(false); }

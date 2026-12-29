@@ -49,10 +49,10 @@ fn _status_policy(_GitSettings config) -> option<_WorkPolicy> {
     some(_WorkPolicy(modes,symlinks,automatic,trust_ctime))
 }
 
-// Remove the contents of the first expanded $Id$ before line cleaning.
+// Locate the first $Id$ for expansion or remove its contents when cleaning.
 // Keep the two delimiters and the letters, even across short reads. A
 // binary marker anywhere in the stream cancels the substitution.
-fn _ident_span(int size, mut fn(int) -> option<bytes> read) -> option<(int,int,int)> {
+fn _ident_span(int size, bool expand, mut fn(int) -> option<bytes> read) -> option<(int,int,int)> {
     let mut pos = 0;
     let mut state = 0;
     let mut start = 0;
@@ -91,7 +91,7 @@ fn _ident_span(int size, mut fn(int) -> option<bytes> read) -> option<(int,int,i
     }
     if prefix==0xefbbbf { printable-=3; }
     if controls>printable/128 { return some((0,0,size)); }
-    if end>start { return some((start-2,end,size-(end-start))); }
+    if state==4 && (expand || end>start) { return some((start-2,end,size-(end-start))); }
     if suffix && state!=4 { return some((size-3,size-1,size)); }
     some((0,0,size))
 }
@@ -203,7 +203,7 @@ fn _checkout_stream<T>(int size, bytes header, bool ident, option<(text,bool)> n
                        mut fn(_CheckoutIo) -> option<bytes> io, fn(text) -> option<bool> staged,
                        mut T state, fn(T,bytes) -> T feed) -> option<T> {
     let edit = if ident {
-        let found = _ident_span(size,|want| io(_CheckoutIo::Read(want)))?;
+        let found = _ident_span(size,false,|want| io(_CheckoutIo::Read(want)))?;
         io(_CheckoutIo::Seek(0))?;
         found
     } else { (0,0,size) };

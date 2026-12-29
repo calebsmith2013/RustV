@@ -36,14 +36,107 @@ fn _install_rows(bytes index, list<_StatusFile> files) -> option<map<bytes,bytes
     some(kept)
 }
 
+// On Unix, native line endings are LF. core.autocrlf=input also
+// selects LF, even with core.eol=crlf. An explicit eol attribute can
+// override either default. Defer invalid settings to the provider.
+eq struct _InstallPolicy(bool automatic, bool crlf);
+
+fn _install_policy(_GitSettings config) -> option<_InstallPolicy> {
+    let status = _status_policy(config)?;
+    if let some(raw) = map_get(config.entries,b"core.safecrlf") {
+        if !_index_match(option_unwrap_or(raw,b""),b"warn",true) && is_none(_config_boolean(raw)) { return none(); }
+    }
+    let ending = _fold_path(option_unwrap_or(_setting_bytes(config,"core.eol"),b"native"));
+    if ending!=b"native" && ending!=b"lf" && ending!=b"crlf" { return none(); }
+    if !status.automatic { return some(_InstallPolicy(false,ending==b"crlf")); }
+    let setting = option_unwrap_or(_setting_bytes(config,"core.autocrlf"),b"");
+    some(_InstallPolicy(true,!_index_match(setting,b"input",true)))
+}
+
+// None writes the blob unchanged. Otherwise the flag requests automatic
+// detection, which leaves binary files and existing CRs alone.
+fn _install_lines(map<bytes,_AttributeValue> values, _InstallPolicy policy) -> option<bool> {
+    let kind = _attribute_text(values);
+    if kind==_TextMode::Binary { return none(); }
+    let automatic = kind==_TextMode::Automatic;
+    if let some(_AttributeValue::Literal(ending)) = map_get(values,b"eol") {
+        if ending==b"lf" { return none(); }
+        if ending==b"crlf" { return some(automatic); }
+    }
+    if !policy.crlf || kind==_TextMode::Input { return none(); }
+    if kind==_TextMode::Default {
+        if policy.automatic { return some(true); }
+        return none();
+    }
+    some(automatic)
+}
+
+// Count only unpaired LFs. Automatic mode uses the same printable
+// threshold as cleaning and ignores a terminal DOS end-of-file byte.
+// Reserve the exact expansion before copying, even for all-newline blobs.
+fn _install_crlf(bytes data, bool automatic, int limit) -> option<bytes> {
+    let size = buf.len(data);
+    if size>limit { return none(); }
+    let mut extra = 0;
+    let mut printable = 0;
+    let mut controls = 0;
+    for i in 0..size {
+        let c = byte_at(data,i);
+        if c==10 {
+            if i==0 || byte_at(data,i-1)!=13 { extra+=1; }
+        } else if automatic {
+            if c==13 || c==0 { return some(data); }
+            if c==26 && i+1==size { continue; }
+            if (c>=32 && c!=127) || (c>=8 && c<=12) || c==27 { printable+=1; }
+            else { controls+=1; }
+        }
+    }
+    if extra==0 || controls>printable/128 { return some(data); }
+    if extra>limit-size { return none(); }
+    // Each additional CR corresponds to a distinct input byte. This
+    // slice reserves the extra space and all of it is overwritten.
+    let mut out = buf.concat(data,data[..extra]);
+    let mut write = 0;
+    for i in 0..size {
+        let c = byte_at(data,i);
+        if c==10 && (i==0 || byte_at(data,i-1)!=13) { out[write]=13; write+=1; }
+        out[write]=c;
+        write+=1;
+    }
+    some(out)
+}
+
+// Checkout expands the first identity after line conversion, keeping
+// the opening and closing dollars. The index retains the original ID.
+fn _install_body(bytes raw, text oid, int limit, map<bytes,_AttributeValue> values,
+                 _InstallPolicy policy) -> option<bytes> {
+    if buf.len(raw)>limit { return none(); }
+    let data = match _install_lines(values,policy) {
+        some(automatic) { _install_crlf(raw,automatic,limit)? }
+        none() { raw }
+    };
+    if map_get(values,b"ident")!=some(_AttributeValue::Enabled) { return some(data); }
+    let size = buf.len(data);
+    let mut at = 0;
+    let (start,end,_) = _ident_span(size,true,|want| {
+        let from = at;
+        at+=want;
+        some(data[from..at])
+    })?;
+    if start==0 { return some(data); }
+    let name = encoding.bytes("Id: "+oid+" ");
+    if buf.len(name)>limit-(size-(end-start)) { return none(); }
+    some(buf.join([data[..start],name,data[end..]],b""))
+}
+
 // Accept only an exact superset of the checked index. A root file needs
-// no directory traversal. Keep converted files, changes of attributes
+// no directory traversal. Keep changes of attribute files
 // and case-folded names on the provider path. Bound memory and handles
 // across all new blobs, including zero-length files.
 fn _install_plan(bytes index, list<_StatusFile> files, list<_StatusEntry> entries,
-                 _Attributes attrs, bool clean, bool automatic,
+                 _Attributes attrs, bool clean, _InstallPolicy policy,
                  fn(text,int) -> option<bytes> load) -> option<_InstallPlan> {
-    if !clean || attrs.fold || automatic || list_len(entries)<=list_len(files) ||
+    if !clean || attrs.fold || list_len(entries)<=list_len(files) ||
        list_len(entries)-list_len(files)>128 { return none(); }
     let kept = _install_rows(index,files)?;
     let mut original = map<bytes,(text,int)>();
@@ -59,12 +152,12 @@ fn _install_plan(bytes index, list<_StatusFile> files, list<_StatusEntry> entrie
             continue;
         }
         if (item.mode!=0o100644 && item.mode!=0o100755) || !_status_path(key) ||
-           buf.len(key)>255 || buf.contains(key,47) || _index_match(key,b".gitattributes",true) ||
-           _attribute_mode(attrs,key,false)!=(none::<bool>(),false) { return none(); }
+           buf.len(key)>255 || buf.contains(key,47) || _index_match(key,b".gitattributes",true) { return none(); }
         let ok(oid) = _ref_oid(item.oid) else { return none(); };
-        let body = load(item.oid,room)?;
-        if buf.len(body)>room { return none(); }
-        room-=buf.len(body);
+        let raw = load(item.oid,room)?;
+        let body = _install_body(raw,item.oid,room,_path_attributes(attrs,key),policy)?;
+        // Charge both input and output limits when a long identity shrinks.
+        room-=if buf.len(raw)>buf.len(body) { buf.len(raw) } else { buf.len(body) };
         push(added,_InstallFile(key,oid,item.mode,body));
     }
     if map_len(original)!=0 { return none(); }

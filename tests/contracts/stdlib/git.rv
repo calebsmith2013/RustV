@@ -5081,7 +5081,7 @@ fn test_git_ident_stream() -> result<unit> {
         let want = b"price $$Id$\r\n$Id: more $\n";
         let width = n%9+1;
         let mut pos = 0;
-        let some(skip) = _ident_span(bytes.len(original),|size| {
+        let some(skip) = _ident_span(bytes.len(original),false,|size| {
             let got = if size<width { size } else { width };
             pos+=got;
             some(original[pos-got..pos])
@@ -5106,17 +5106,17 @@ fn test_git_ident_stream() -> result<unit> {
         test.equal(filtered,want);
         for binary in [b"\0",hex"01",hex"fffe",hex"feff"] {
             let input = bytes.concat(binary,original);
-            test.equal(_ident_span(bytes.len(input),|k| some(input)),some((0,0,bytes.len(input))));
+            test.equal(_ident_span(bytes.len(input),false,|k| some(input)),some((0,0,bytes.len(input))));
         }
         for input in [b"",b"$Id$",b"$Id$ $Id: next $",b"$Ix$!",b"$Id: value",b"$Id: text $\0"] {
-            test.equal(_ident_span(bytes.len(input),|k| some(input)),some((0,0,bytes.len(input))));
+            test.equal(_ident_span(bytes.len(input),false,|k| some(input)),some((0,0,bytes.len(input))));
         }
-        test.equal(_ident_span(4,|k| some(b"$It$")),some((1,3,4)));
+        test.equal(_ident_span(4,false,|k| some(b"$It$")),some((1,3,4)));
         let many = bytes.concat(hex"efbbbf",bytes.concat(encoding.bytes(text.repeat("x",130)),bytes.concat(b"$Id: test $",hex"01")));
-        test.equal(_ident_span(bytes.len(many),|k| some(many)),some((134,143,bytes.len(many)-7)));
-        test.equal(_ident_span(2,|k| some(b"")),none::<(int,int,int)>());
-        test.equal(_ident_span(1,|k| some(b"ab")),none::<(int,int,int)>());
-        test.equal(_ident_span(2,|k| none()),none::<(int,int,int)>());
+        test.equal(_ident_span(bytes.len(many),false,|k| some(many)),some((134,143,bytes.len(many)-7)));
+        test.equal(_ident_span(2,false,|k| some(b"")),none::<(int,int,int)>());
+        test.equal(_ident_span(1,false,|k| some(b"ab")),none::<(int,int,int)>());
+        test.equal(_ident_span(2,false,|k| none()),none::<(int,int,int)>());
         ok(())
     })
 }
@@ -7508,6 +7508,7 @@ fn test_git_install_plan() -> result<unit> {
         let base = _InstallPlan(2,map<bytes,bytes>(),[file]);
         let image = _install_index(base,|name,mode,body| ok(stat),|body| id)?;
         let some(files) = _status_index(some(image),|end| id) else { return err("base"); };
+        let plain = _InstallPolicy(false,false);
         let some(attrs) = _attribute_table([],[],[],b"",false,|key| none()) else { return err("attributes"); };
         let current = _StatusEntry(b"z",id,0o100644);
         let extra = _StatusEntry(hex"61ff",id,0o100755);
@@ -7516,7 +7517,7 @@ fn test_git_install_plan() -> result<unit> {
             test.equal((key,limit),(id,16777216));
             some(b"")
         };
-        let some(plan) = _install_plan(image,files,target,attrs,true,false,read) else { return err("addition"); };
+        let some(plan) = _install_plan(image,files,target,attrs,true,plain,read) else { return err("addition"); };
         let mut made = list<bytes>();
         let result = _install_index(plan,|name,mode,body| {
             test.equal((name,mode,body),(extra.path,extra.mode,b""));
@@ -7529,24 +7530,24 @@ fn test_git_install_plan() -> result<unit> {
         test.equal(rows[1].stat,files[0].stat);
         test.equal(_install_index(plan,|name,mode,body| err("occupied"),|body| id),err("occupied"));
         test.expect(is_err(_install_index(plan,|name,mode,body| ok(stat),|body| "bad")),"invalid checksum");
-        test.expect(is_none(_install_plan(image,files,target,attrs,false,false,read)),"staged");
-        test.expect(is_none(_install_plan(image,files,target,attrs,true,true,read)),"automatic");
-        test.expect(is_none(_install_plan(image,files,target,attrs,true,false,|key,limit| none())),"missing blob");
+        test.expect(is_none(_install_plan(image,files,target,attrs,false,plain,read)),"staged");
+        test.expect(is_some(_install_plan(image,files,target,attrs,true,_InstallPolicy(true,true),read)),"automatic");
+        test.expect(is_none(_install_plan(image,files,target,attrs,true,plain,|key,limit| none())),"missing blob");
         for entries in [[],[current],[current,extra,extra],[current;130],[extra,extra],
                         [_StatusEntry(b"z",id,0o100755),extra],
                         [_StatusEntry(b"z",text.repeat("b",40),0o100644),extra]] {
-            test.expect(is_none(_install_plan(image,files,entries,attrs,true,false,|key,limit| some(b""))),"not additive");
+            test.expect(is_none(_install_plan(image,files,entries,attrs,true,plain,|key,limit| some(b""))),"not additive");
         }
         for key in [b".git",b"..",b".gitattributes",b"dir/child",b"/",b"a\0b",encoding.bytes(text.repeat("y",256))] {
             let added = _StatusEntry(key,id,0o100644);
-            test.expect(is_none(_install_plan(image,files,[current,added],attrs,true,false,read)),"special path");
+            test.expect(is_none(_install_plan(image,files,[current,added],attrs,true,plain,read)),"special path");
         }
         for item in [_StatusEntry(b"a",id,0o120000),_StatusEntry(b"a",id,0o160000),_StatusEntry(b"a","aa",0o100644)] {
-            test.expect(is_none(_install_plan(image,files,[current,item],attrs,true,false,read)),"special entry");
+            test.expect(is_none(_install_plan(image,files,[current,item],attrs,true,plain,read)),"special entry");
         }
         for rule in [b"* ident",b"* text"] {
             let some(filtered) = _attribute_table([],[],[],rule,false,|key| none()) else { return err("filter"); };
-            test.expect(is_none(_install_plan(image,files,target,filtered,true,false,read)),"converted path");
+            test.expect(is_some(_install_plan(image,files,target,filtered,true,plain,read)),"converted path");
         }
         ok(())
     })
@@ -7576,6 +7577,7 @@ fn test_git_install_compressed() -> result<unit> {
         }
         let file = |path| _InstallFile(path,id,0o100644,b"");
         let save = |plan| _install_index(plan,|path,mode,body| ok(stat),|body| tag);
+        let plain = _InstallPolicy(false,false);
         let some(attrs) = _attribute_table([],[],[],b"",false,|key| none()) else { return err("attributes"); };
         for version in [2,3,4] {
             let base = _InstallPlan(version,map<bytes,bytes>(),[file(last),file(prev),file(b"z")]);
@@ -7584,7 +7586,7 @@ fn test_git_install_compressed() -> result<unit> {
             let mut entries = [for row in files { _StatusEntry(row.path,row.oid,row.mode) }];
             push(entries,_StatusEntry(added,tag,0o100644));
             push(entries,_StatusEntry(start,tag,0o100644));
-            let some(plan) = _install_plan(image,files,entries,attrs,true,false,
+            let some(plan) = _install_plan(image,files,entries,attrs,true,plain,
                                            |key,size| some(b"")) else { return err("insertion "+int_text(version)+" at "+int_text(length)); };
             let updated = save(plan)?;
             test.equal(encoding.read_uint_be(updated,4,4),some(version));
@@ -7600,6 +7602,94 @@ fn test_git_install_compressed() -> result<unit> {
             let bad = _install_index(plan,|name,mode,data| { wrote=true; ok(stat) },|body| tag);
             test.expect(is_err(bad) && !wrote,"version checked before creation");
         }
+        ok(())
+    })
+}
+
+fn test_git_install_line_filters() -> result<unit> {
+    trials(|n| {
+        let plain = _InstallPolicy(false,false);
+        let crlf = _InstallPolicy(false,true);
+        let auto = _InstallPolicy(true,true);
+        let input = _InstallPolicy(true,false);
+        let mut entries = map<bytes,option<bytes>>();
+        let config = |settings| _GitSettings(settings,set<bytes>(),[]);
+        test.equal(_install_policy(config(entries)),some(plain));
+        put(entries,b"core.eol",some(b"cRlF"));
+        test.equal(_install_policy(config(entries)),some(crlf));
+        put(entries,b"core.autocrlf",some(b"input"));
+        test.equal(_install_policy(config(entries)),some(input));
+        put(entries,b"core.autocrlf",some(b"true"));
+        put(entries,b"core.eol",some(b"lf"));
+        put(entries,b"core.safecrlf",some(b"warn"));
+        test.equal(_install_policy(config(entries)),some(auto));
+        for key in [b"core.safecrlf",b"core.autocrlf",b"core.eol"] {
+            let mut bad = entries;
+            put(bad,key,some(b"other"));
+            test.equal(_install_policy(config(bad)),none::<_InstallPolicy>());
+        }
+        let rules = |rule| {
+            let some(table) = _attribute_table([],[],[],rule,false,|key| none()) else { return err("rule"); };
+            ok(_path_attributes(table,b"name"))
+        };
+        let no = none::<bool>();
+        let forced = some(false);
+        let detect = some(true);
+        let defaults = rules(b"")?;
+        test.equal(_install_lines(defaults,plain),no);
+        test.equal(_install_lines(defaults,crlf),no);
+        test.equal(_install_lines(defaults,auto),detect);
+        test.equal(_install_lines(defaults,input),no);
+        for base in [plain,input,auto,crlf] {
+            test.equal(_install_lines(rules(b"* -text eol=crlf")?,base),no);
+            test.equal(_install_lines(rules(b"* text eol=lf")?,base),no);
+            test.equal(_install_lines(rules(b"* text=auto eol=crlf")?,base),detect);
+            test.equal(_install_lines(rules(b"* eol=crlf")?,base),forced);
+            test.equal(_install_lines(rules(b"* crlf=input")?,base),no);
+            test.equal(_install_lines(rules(b"* text")?,base),if base.crlf { forced } else { no });
+            test.equal(_install_lines(rules(b"* text=auto")?,base),if base.crlf { detect } else { no });
+        }
+        let count = 1+n%67;
+        let raw = encoding.bytes(text.repeat("\n",count));
+        let expanded = encoding.bytes(text.repeat("\r\n",count));
+        test.equal(_install_crlf(raw,true,count*2),some(expanded));
+        test.equal(_install_crlf(raw,false,count*2-1),none::<bytes>());
+        test.equal(_install_crlf(raw,true,count-1),none::<bytes>());
+        test.equal(_install_crlf(b"a\r\nb\nc\r",false,8),some(b"a\r\nb\r\nc\r"));
+        test.equal(_install_crlf(b"\0\n",false,3),some(b"\0\r\n"));
+        for binary in [b"",b"abc",b"x\n\r",b"a\r\nb\n",b"\0\n",hex"010a"] {
+            test.equal(_install_crlf(binary,true,64),some(binary));
+        }
+        test.equal(_install_crlf(hex"610a1a",true,4),some(hex"610d0a1a"));
+        for size in [127,128] {
+            let prefix = encoding.bytes(text.repeat("a",size));
+            let data = bytes.concat(prefix,hex"010a");
+            let tail = if size==127 { hex"010a" } else { hex"010d0a" };
+            test.equal(_install_crlf(data,true,132),some(bytes.concat(prefix,tail)));
+        }
+        ok(())
+    })
+}
+
+fn test_git_install_identity() -> result<unit> {
+    trials(|n| {
+        let id = text.repeat("c",40);
+        let policy = _InstallPolicy(true,true);
+        let some(table) = _attribute_table([],[],[],b"*.c ident",false,|key| none()) else { return err("rule"); };
+        let attrs = _path_attributes(table,b"file.c");
+        let prefix = text.repeat("a",n%15);
+        let expanded = encoding.bytes(prefix+"$Id: "+id+" $\r\n$Id$");
+        for key in ["$Id$","$Id: stale $","$Id: foo\nbar$"] {
+            let data = encoding.bytes(prefix+key+"\n$Id$");
+            test.equal(_install_body(data,id,bytes.len(expanded),attrs,policy),some(expanded));
+            test.equal(_install_body(data,id,bytes.len(expanded)-1,attrs,policy),none::<bytes>());
+        }
+        for skip in [b"",b"$Id: missing",b"\0$Id$",b"$Id$\0",hex"fffe24496424",b"no marker"] {
+            test.equal(_install_body(skip,id,bytes.len(skip),attrs,policy),some(skip));
+        }
+        test.equal(_install_body(b"$Id$",id,3,attrs,policy),none::<bytes>());
+        test.equal(_install_body(b"$Id$",id,4,_path_attributes(table,b"raw"),policy),some(b"$Id$"));
+        test.equal(_install_body(b"$It$",id,47,attrs,policy),some(encoding.bytes("$Id: "+id+" $")));
         ok(())
     })
 }

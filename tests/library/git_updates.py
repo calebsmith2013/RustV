@@ -1551,6 +1551,31 @@ def exercise(app, work):
             assert git(dst, "status", "--porcelain") == ""
             git(dst, "fsck", "--no-dangling")
 
+        # Apply attributes already tracked by the checkout. Store the
+        # original blob IDs even though the bytes and sizes differ.
+        (src / ".gitattributes").write_text("*.c text eol=crlf ident\n*.bin -text\n*.txt text=auto\n")
+        git(src, "add", ".gitattributes")
+        git(src, "commit", "-qm", "set line and identity rules")
+        assert apply_files() == "pulled"
+        git(dst, "config", "core.autocrlf", "true")
+        bodies = {"header.c": b"$Id$\nmore\n", "plain.bin": b"raw\n", "name.txt": b"a\nb\n",
+                  "nul.txt": b"n\0l\n", "auto": b"one\ntwo\n"}
+        for name, data in bodies.items():
+            (src / name).write_bytes(data)
+        git(src, "add", "--", *bodies)
+        git(src, "commit", "-qm", "add filtered files")
+        assert apply_files() == "pulled"
+        blob = git(src, "rev-parse", "HEAD:header.c")
+        assert (dst / "header.c").read_bytes() == f"$Id: {blob} $\r\nmore\r\n".encode()
+        for name in ["plain.bin", "nul.txt"]:
+            assert (dst / name).read_bytes() == bodies[name]
+        for name in ["name.txt", "auto"]:
+            assert (dst / name).read_bytes() == bodies[name].replace(b"\n", b"\r\n")
+        assert git(dst, "ls-files", "--stage") == git(src, "ls-files", "--stage")
+        assert git(dst, "write-tree") == git(src, "rev-parse", "HEAD^{tree}")
+        assert git(dst, "status", "--porcelain") == ""
+        git(dst, "fsck", "--no-dangling")
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))

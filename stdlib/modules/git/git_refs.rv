@@ -508,7 +508,7 @@ impl Repository {
         if !info.is_file() || info.nlink() != 1 || info.len() > 16777216 { return none(); }
         let image = self.index_bytes().ok().flatten()?;
         let files = rustv::rv__status_index(some(image.clone()), |end| object_digest(&image, end))?;
-        let policy = rustv::rv__status_policy(self.config().ok()?)?;
+        let policy = rustv::rv__install_policy(self.config().ok()?)?;
         let odb = self.odb();
         let (id, tree) = odb.revision(target, true).ok()?;
         if id != target { return none(); }
@@ -520,7 +520,7 @@ impl Repository {
         if entries.len() <= files.len() { return none(); }
         let (staged, _, attributes) = self.checkout_inputs(&odb, 0, &files)?;
         let plan = rustv::rv__install_plan(image.clone(), files, entries, attributes,
-            rustv::rv_map_len(staged.p_flags) == 0, policy.p_automatic, |oid, room| {
+            rustv::rv_map_len(staged.p_flags) == 0, policy, |oid, room| {
                 rustv::rv__checkout_blob(oid, room, |key| {
                     let (size, kind) = odb.read_header(Oid::from_bytes(&key).ok()?).ok()?;
                     some((size as int, kind == ffi::GIT_OBJECT_BLOB))
