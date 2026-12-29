@@ -77,13 +77,13 @@ one. Remove completed rows as their changes enter the changelog.
 | 3 | Shared deadlines and cancellation | `tests/stages/task_deadlines.py`, `tests/stages/io_scopes.py` |
 | 4 | Native failure locations, callers and spawn sites | `tests/stages/runtime_sites.py` |
 | 5 | Shared CLI, LSP and manual target checks | `tests/stages/capabilities.py`, `tests/sdk/portable_sdk.py`, `tests/browser/targets.cjs` |
-| 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/51291587025) passed through `3c7a7c60`, including the RustV regular expression engine and offline upgrades from 0.0.4 and 0.0.9. Repeat after SDK changes | `tests/sdk/language_sdk.py`, `tests/sdk/installers.py` |
+| 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/52572278381) passed at `f5d622fff`, including the RustV regular expression engine and offline upgrades from 0.0.4 and 0.0.9. Repeat after SDK changes | `tests/sdk/language_sdk.py`, `tests/sdk/installers.py` |
 | 7 | Versioned offline library ZIPs | `tests/library/library_archive.py` |
 | 8 | Incremental record and trait checks | `tests/compiler/edit_sessions.py` and benchmarks below |
 | 9 | Branch and workspace coverage | `tests/stages/test_coverage.py` |
 | 10 | Modern playground language support | `tests/sdk/language_programs.py --playground`, `tests/sdk/docs.py` |
-| 11 | Optional portable HTTP client | `tests/sdk/http_component.py`, `tests/stages/http_client.py` and six-host installer verification |
-| 12 | Typed two-channel waits with cancellation and timers | `tests/stages/task_channels.py`, `tests/stages/task_deadlines.py` |
+| 11 | Optional portable HTTP client and nested server requests | `tests/sdk/http_component.py`, `tests/stages/http_client.py`, `tests/library/http_server.py` and six-host installer verification |
+| 12 | Typed two-channel waits, cancellation, timers and bounded stack use for nested waits | `tests/stages/task_channels.py`, `tests/stages/task_deadlines.py`, `tests/programs/runtime/tasks/task_jobs.rv` |
 | 13 | Controlled time and event replay | `tests/stages/task_deadlines.py` |
 | 14 | Live task inspection | `tests/stages/runtime_sites.py`, `tools/bench_tasks.py` |
 | 15 | Generic array lengths | `tests/stages/const_lengths.py` |
@@ -99,6 +99,12 @@ The console and HTTP component checks passed on both Linux and both
 Windows hosts in [the component run](https://github.com/ktheindifferent/RustV/actions/runs/50953802112).
 Both macOS hosts passed [the rerun](https://github.com/ktheindifferent/RustV/actions/runs/50956141897)
 after the detailed error test accounted for a local socket timing out.
+
+[PR #65](https://github.com/ktheindifferent/RustV/pull/65) connects goals
+11 and 12. Keep the [HTTP relay check](verification.md) at a 256 KiB
+worker stack. Nested waits borrow the pending operation and response reads
+reuse one buffer per exchange. The limit exercises this request path.
+Arbitrarily deep nesting can still exhaust small stacks in debug builds.
 
 The [RustV migration](migration.md) adds two goals to this release. Both
 are in progress. Goal 23 includes the 16 new RustV modules and four
