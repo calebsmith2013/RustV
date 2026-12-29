@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// A constant name or a library type starts a pattern. Diagnose a length
+// parameter conflict first, even when the following tokens look like a type.
+fn binding_dispatch(text name, bool writable, bool pattern, bool length, fn() -> bool special) -> result<bool> {
+    binding_conflict(name,length)?;
+    if !pattern && !special() { return ok(false); }
+    if writable && name!="(" { return err("let-else bindings are immutable"); }
+    ok(true)
+}
+
+// Keep the parsed annotation, including any inferred placeholder.
+fn binding_code(text name, bool writable, text annotation, text value) -> text {
+    let prefix = if writable { "let mut p_" } else { "let p_" };
+    text_join([prefix,name,annotation," = ",value,";\n"],"")
+}
+
+// A returned closure needs its output hint before the backend infers
+// the parameter types. Only inspect tokens inside the returned expression.
+fn return_statement(list<text> words, int first, int end, option<text> hint, text value) -> text {
+    if let some(output) = hint {
+        for i in first..end {
+            if i>=list_len(words) { break; }
+            if words[i]=="|" || words[i]=="||" {
+                return text_join(["return { let out: ",output," = ",value,"; out };\n"],"");
+            }
+        }
+    }
+    "return "+value+";\n"
+}
+
+// Only a direct replacement can consume the old binding. A failed local
+// try or another callback invocation may still observe the old value.
+fn assignment_transfer(list<text> tokens, int first, int position, text op, bool callback,
+                       bool attempt, fn() -> bool scalar, option<int> previous) -> option<int> {
+    if op!="=" || position<=first || position-first!=1 || callback || attempt || scalar() { return previous; }
+    let argument = rebind_argument(tokens,first);
+    if argument==0 { return none(); }
+    some(argument)
+}

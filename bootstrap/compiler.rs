@@ -2586,11 +2586,6 @@ mod scanner {
         rv_callback_value(RvList(words), first as u64, local, declared, factory)
     }
 
-    pub fn rebind_argument(words: Arc<Vec<String>>, first: usize) -> Option<usize> {
-        let pos = rv_rebind_argument(RvList(words), first as u64) as usize;
-        (pos != 0).then_some(pos)
-    }
-
     pub fn comparison(words: Arc<Vec<String>>, start: usize, end: usize, bound: impl Fn(usize) -> bool) -> bool {
         rv_read_comparison(RvList(words), start as u64, end as u64, |index| bound(index as usize))
     }

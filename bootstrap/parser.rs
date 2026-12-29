@@ -3920,13 +3920,21 @@ impl Parser {
                 let start = self.words.pos;
                 let value = self.expression(scope, 0)?;
                 let value = self.transfer_value(scope, ExitKind::v_Return, start, scope.return_type, value);
-                let closure = scope.output_hint.as_ref().filter(|_| {
-                    self.words.all[start..self.words.pos].iter().any(|word| matches!(word.as_str(), "|" | "||"))
-                });
-                if let Some(ty) = closure {
-                    code.push_str(&format!("return {{ let out: {ty} = {value}; out }};\n"));
-                } else {
-                    code.push_str(&format!("return {value};\n"));
+                #[cfg(rv_scanner)]
+                code.push_str(&syntax::rv_return_statement(
+                    syntax::shared_tokens(self.words.all.clone()), start as u64, self.words.pos as u64,
+                    scope.output_hint.as_deref().map(str::to_owned), value,
+                ));
+                #[cfg(not(rv_scanner))]
+                {
+                    let closure = scope.output_hint.as_ref().filter(|_| {
+                        self.words.all[start..self.words.pos].iter().any(|word| matches!(word.as_str(), "|" | "||"))
+                    });
+                    if let Some(ty) = closure {
+                        code.push_str(&format!("return {{ let out: {ty} = {value}; out }};\n"));
+                    } else {
+                        code.push_str(&format!("return {value};\n"));
+                    }
                 }
             }
             v_While => {
@@ -3960,17 +3968,23 @@ impl Parser {
                 return Ok(());
             }
             v_Bind { p_name: local, p_mutable: writable, p_pattern: pattern } => {
-                if local == "defer" { return Err("defer is a reserved keyword".into()); }
-                if self.declarations.lengths.contains(&local) { self.check_binding(&local)?; }
-                if pattern || self.declarations.constants.contains_key(&local) || self.starts_library_type(&local) {
-                    if writable && local != "(" { return Err("let-else bindings are immutable".into()); }
+                #[cfg(rv_scanner)]
+                if syntax::rv_binding_dispatch(
+                    local.clone(), writable, pattern, self.declarations.lengths.contains(&local),
+                    || self.declarations.constants.contains_key(&local) || self.starts_library_type(&local),
+                )? {
                     return self.let_pattern(local, writable, scope, code);
                 }
-                let (mut binding, mutable) = if writable {
-                    (Binding::Mutable, "mut ")
-                } else {
-                    (Binding::Immutable, "")
-                };
+                #[cfg(not(rv_scanner))]
+                {
+                    if local == "defer" { return Err("defer is a reserved keyword".into()); }
+                    if self.declarations.lengths.contains(&local) { self.check_binding(&local)?; }
+                    if pattern || self.declarations.constants.contains_key(&local) || self.starts_library_type(&local) {
+                        if writable && local != "(" { return Err("let-else bindings are immutable".into()); }
+                        return self.let_pattern(local, writable, scope, code);
+                    }
+                }
+                let mut binding = if writable { Binding::Mutable } else { Binding::Immutable };
                 let token = self.words.pos - 1;
                 let mut expected = 0;
                 let annotation = if self.at(":") {
@@ -4002,8 +4016,14 @@ impl Parser {
                         .or_else(|| self.declarations.methods.receiver(&self.words.all[start..self.words.pos], &scope.receivers));
                     if let Some(owner) = owner { scope.receivers.insert(local.clone(), owner); }
                 }
-                use std::fmt::Write;
-                writeln!(code, "let {mutable}p_{local}{annotation} = {value};").unwrap();
+                #[cfg(rv_scanner)]
+                code.push_str(&syntax::rv_binding_code(local.clone(), writable, annotation, value));
+                #[cfg(not(rv_scanner))]
+                {
+                    use std::fmt::Write;
+                    let mutable = if writable { "mut " } else { "" };
+                    writeln!(code, "let {mutable}p_{local}{annotation} = {value};").unwrap();
+                }
                 if scope.bindings.define_at(local, binding, ty, token).is_some() {
                     return Err(format!("duplicate binding {}", self.words.all[token]));
                 }
@@ -4017,12 +4037,23 @@ impl Parser {
                     op.to_owned()
                 } else { self.take()? };
                 let start = self.words.pos;
-                // A local try block can observe the old binding after a
-                // failed call. A callback can borrow it across invocations.
-                if op == "=" && position == first + 1 && !scope.in_callback && scope.try_target.is_none()
-                    && !self.declarations.typing.graph.is_copy_scalar(ty)
+                #[cfg(rv_scanner)]
                 {
-                    scope.transfer = syntax::rebind_argument(self.words.all.clone(), first);
+                    scope.transfer = syntax::rv_assignment_transfer(
+                        syntax::shared_tokens(self.words.all.clone()), first as u64, position as u64,
+                        op.clone(), scope.in_callback, scope.try_target.is_some(),
+                        || self.declarations.typing.graph.is_copy_scalar(ty), scope.transfer.map(|i| i as u64),
+                    ).map(|i| i as usize);
+                }
+                #[cfg(not(rv_scanner))]
+                {
+                    // A local try block can observe the old binding after a
+                    // failed call. A callback can borrow it across invocations.
+                    if op == "=" && position == first + 1 && !scope.in_callback && scope.try_target.is_none()
+                        && !self.declarations.typing.graph.is_copy_scalar(ty)
+                    {
+                        scope.transfer = syntax::rebind_argument(self.words.all.clone(), first);
+                    }
                 }
                 let value = self.expression(scope, 0)?;
                 let right = self.expression_type(scope, start);

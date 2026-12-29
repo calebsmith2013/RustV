@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_statement_values() -> result<unit> {
+    trials(|n| {
+        let s = int_text(n);
+        let name = "local"+s;
+        let value = "read("+s+")";
+        let ty = "RvList<T"+s+">";
+        let skip = || { test.expect(false,"unexpected binding lookup"); false };
+        for writable in [true,false] {
+            test.equal(binding_dispatch("defer",writable,false,true,skip),err::<bool>("defer is a reserved keyword"));
+            test.equal(binding_dispatch(name,writable,true,true,skip),err::<bool>("binding "+name+" conflicts with a constant"));
+            test.equal(binding_dispatch("(",writable,true,false,skip),ok(true));
+            test.equal(binding_dispatch(name,writable,false,false,|| false),ok(false));
+            let expected = if writable { err::<bool>("let-else bindings are immutable") } else { ok(true) };
+            test.equal(binding_dispatch(name,writable,true,false,skip),expected);
+            test.equal(binding_dispatch(name,writable,false,false,|| true),expected);
+            let prefix = if writable { "let mut p_" } else { "let p_" };
+            for hint in ["",": _",": "+ty] {
+                test.equal(binding_code(name,writable,hint,value),prefix+name+hint+" = "+value+";\n");
+            }
+        }
+        let plain = "return "+value+";\n";
+        let typed = "return { let out: "+ty+" = "+value+"; out };\n";
+        for op in ["|","||"] {
+            let words = [op,"x","(",op,")",name];
+            test.equal(return_statement(words,1,3,some(ty),value),plain);
+            test.equal(return_statement(words,1,4,some(ty),value),typed);
+            test.equal(return_statement(words,3,4,none(),value),plain);
+            test.equal(return_statement(words,4,18446744073709551615,some(ty),value),plain);
+            test.equal(return_statement(words,6,1,some(ty),value),plain);
+        }
+        let tokens = [";",name,"=","tools",".","put","(",name,")",";"];
+        let previous = some(n);
+        test.equal(assignment_transfer(tokens,1,2,"=",false,false,|| false,previous),some(7));
+        test.equal(assignment_transfer(tokens,1,2,"=",false,false,|| true,previous),previous);
+        test.equal(assignment_transfer(tokens,1,2,"+=",false,false,skip,previous),previous);
+        test.equal(assignment_transfer(tokens,1,2,"=",true,false,skip,previous),previous);
+        test.equal(assignment_transfer(tokens,1,2,"=",false,true,skip,previous),previous);
+        for pos in [0,1,3,18446744073709551615] {
+            test.equal(assignment_transfer(tokens,1,pos,"=",false,false,skip,previous),previous);
+        }
+        test.equal(assignment_transfer(tokens[..6],1,2,"=",false,false,|| false,previous),none::<int>());
+        ok(())
+    })
+}
