@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-only
 """Exercise fast-forward plans against local branches and changing references."""
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+from threading import Thread
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -1807,6 +1809,70 @@ def exercise(app, work):
     assert git(target_dir, "write-tree") == git(first, "rev-parse", "HEAD^{tree}")
     assert not list((target_dir / ".git").glob(".checkout-*"))
     assert not git(target_dir, "status", "--porcelain")
+
+    # Use Git itself to advertise and serve a self-contained pack over
+    # HTTP. Exercise both file content and remote-only references.
+    remote = work / "smart-server"
+    checkout = work / "smart-checkout"
+    git(work, "init", "-q", "-b", "main", str(remote))
+    old_tip = commit(remote, "original")
+    git(remote, "branch", "side")
+    git(remote, "tag", "-a", "v1", "-m", "earlier")
+    (remote / "nested").mkdir()
+    image = bytes(range(256)) * 257
+    (remote / "nested/data.bin").write_bytes(image)
+    git(remote, "add", ".")
+    git(remote, "commit", "-qm", "files")
+    calls = []
+
+    class UploadPack(BaseHTTPRequestHandler):
+        def serve_pack(self, advert):
+            calls.append((self.command, self.path, self.headers.get("Authorization")))
+            command = ["git", "upload-pack", "--stateless-rpc"]
+            data = b""
+            if advert:
+                command.append("--advertise-refs")
+            else:
+                data = self.rfile.read(int(self.headers["Content-Length"]))
+            response = subprocess.check_output([*command, "."], input=data, env=env,
+                                               cwd=remote, timeout=30)
+            if advert:
+                response = b"001e# service=git-upload-pack\n0000" + response
+            self.send_response(200)
+            media = "advertisement" if advert else "result"
+            self.send_header("Content-Type", "application/x-git-upload-pack-" + media)
+            self.send_header("Content-Length", str(len(response)))
+            self.end_headers()
+            self.wfile.write(response)
+
+        def do_GET(self):
+            self.serve_pack(True)
+
+        def do_POST(self):
+            self.serve_pack(False)
+
+        def log_message(self, *_):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), UploadPack) as server:
+        url = f"http://127.0.0.1:{server.server_port}/project.git"
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+        thread.start()
+        try:
+            subprocess.run([app, "clone-public", url, checkout], cwd=work, env=env,
+                           check=True, timeout=45)
+        finally:
+            server.shutdown()
+            thread.join()
+    assert calls == [("GET", "/project.git/info/refs?service=git-upload-pack", None),
+                     ("POST", "/project.git/git-upload-pack", None)], calls
+    assert (checkout / "nested/data.bin").read_bytes() == image
+    assert git(checkout, "rev-parse", "HEAD") == git(remote, "rev-parse", "HEAD")
+    assert git(checkout, "rev-parse", "origin/side") == old_tip
+    assert git(checkout, "rev-parse", "v1^{}") == old_tip
+    assert git(checkout, "remote", "get-url", "origin") == url
+    assert not git(checkout, "status", "--porcelain")
+    git(checkout, "fsck", "--strict")
 
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")

@@ -1913,6 +1913,16 @@ fn test_git_pinned_transfers() -> result<unit> {
 }
 
 fn git_absent_repository(http.Request request) -> result<http.Reply> {
+    let advert = request.method=="GET" && request.path=="/smart/info/refs" &&
+        request.query=="service=git-upload-pack";
+    let upload = request.method=="POST" && request.path=="/smart/git-upload-pack";
+    if advert || upload {
+        let some(root) = env.path("RUSTV_CONTRACT_GIT") else { return err("missing repository"); };
+        let some(parent) = fs.parent(root) else { return err("missing parent"); };
+        let name = if advert { "smart-refs" } else { "smart-response" };
+        let media = if advert { "advertisement" } else { "result" };
+        return http.reply(200,"application/x-git-upload-pack-"+media,fs.read_bounded(fs.join(parent,name),4096)?);
+    }
     if request.method != "GET" || !text.ends_with(request.path,"/info/refs") ||
         request.query != "service=git-upload-pack" {
         return http.plain(400,"unexpected Git request");
@@ -2000,6 +2010,12 @@ fn test_git_local_transport() -> result<unit> {
         test.equal(fs.read_text_bounded(file,6)?,"hello\n");
         test.equal(git.update_status(repo,remote)?,"ready");
         test.equal(list_len(fs.entries(temp.path)?),1);
+
+        let smart = fs.join(temp.path,"smart");
+        git.clone_public("http://"+address+"/smart",smart)?;
+        test.equal(git.head_commit(smart),initial);
+        test.equal(fs.read_text_bounded(fs.join(smart,"d/a"),6)?,"hello\n");
+        test.equal(fs.read_text_bounded(fs.join(smart,"z"),6)?,"hello\n");
         ok(())
     });
     task.cancel_group(jobs);
@@ -8470,6 +8486,59 @@ fn test_git_receive_pack() -> result<unit> {
         test.expect(!_receive_connected([last],files),"wrong kind");
         put(files,old,(3,b"one"));
         test.expect(_receive_connected([last],files),"complete tree");
+        ok(())
+    })
+}
+
+fn test_git_http_clone_plan() -> result<unit> {
+    trials(|n| {
+        let base = "https://example.test/repo-"+int_text(n);
+        let some((first,next)) = _smart_requests(base+if n%2==0 { "/" } else { "" })
+            else { return err("anonymous address"); };
+        test.equal((first.method,first.url),("GET",base+"/info/refs?service=git-upload-pack"));
+        test.equal((next.method,next.url),("POST",base+"/git-upload-pack"));
+        for bad in ["file:///path","https://","http:///a","http://name@example.test/x",
+                    "http://example.test/a//b",base+"/.",base+"/..",base+"?query",base+"#fragment",
+                    base+"/%2e",base+"\\file",base+"\n",base+" name"] {
+            test.expect(is_none(_smart_requests(bad)),"unsuitable smart URL");
+        }
+        test.expect(_smart_reply(first,200,["Application/X-Git-Upload-Pack-Advertisement"])?,"media");
+        test.expect(_smart_reply(next,200,[next.accept])?,"pack type");
+        test.expect(!_smart_reply(first,200,[next.accept])?,"wrong service");
+        test.expect(!_smart_reply(first,200,[first.accept,first.accept])?,"duplicate media");
+        test.expect(!_smart_reply(next,302,[])?,"redirect");
+        test.expect(is_err(_smart_reply(next,401,[])),"credential request");
+        test.expect(is_err(_smart_reply(first,404,[])),"missing");
+        for section in ["http","https","credential"] {
+            let config = encoding.bytes("["+section+"]\n helper = plain\n");
+            test.expect(is_none(_clone_settings([path("cfg")],true,|_| { ok(some(config)) })),"transport option");
+            test.expect(is_some(_clone_settings([path("cfg")],false,|_| { ok(some(config)) })),"local option");
+        }
+        let tip = hex"0123456789abcdef0123456789abcdef01234567";
+        let tree = hex"1123456789abcdef0123456789abcdef01234567";
+        let blob = hex"2123456789abcdef0123456789abcdef01234567";
+        let body = encoding.bytes("revision-"+int_text(n));
+        let data = bytes.concat(b"100644 f\0",blob);
+        let by = "A <a@example.test> 1000000000 +0000";
+        let history = encoding.bytes("tree "+encoding.hex(tree)+"\nauthor "+by+"\ncommitter "+by+"\n\norigin\n");
+        let remote = _SmartRefs(b"ref: refs/heads/main\n",[(b"refs/heads/main",_LiveRef::Direct(tip))],[tip],true);
+        let settings = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
+        let mut objects = map<bytes,(int,bytes)>();
+        let entries = _checkout_entries(tree,true,|oid| if oid==tree { some(data) } else { none() });
+        test.equal(list_len(option_unwrap_or(entries,[])),1);
+        let repeated = bytes.join([b"40000 ",encoding.bytes(text.repeat("x",2048)),b"\0",tree],b"");
+        test.expect(is_none(_checkout_entries(tree,true,|_| some(repeated))),"expanded path cap");
+        for (oid,kind,record) in [(tip,1,history),(tree,2,data),(blob,3,body)] {
+            test.expect(is_none(_smart_checkout(remote,objects,base,settings,[],1,0)),"incomplete pack");
+            put(objects,oid,(kind,record));
+        }
+        let some((refs,plan)) = _smart_checkout(remote,objects,base,settings,[],1,0)
+            else { return err("checkout plan"); };
+        test.equal((refs.branch,refs.tip),("main",tip));
+        test.equal(list_len(plan.added),1);
+        test.equal((plan.added[0].name,plan.added[0].data),(b"f",body));
+        put(objects,tip,(3,history));
+        test.expect(is_none(_smart_checkout(remote,objects,base,settings,[],1,0)),"wrong tip type");
         ok(())
     })
 }

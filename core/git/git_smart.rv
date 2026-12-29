@@ -154,3 +154,57 @@ fn _smart_response(bytes data) -> option<bytes> {
     }
     none()
 }
+
+// Form the only two requests needed for a stateless full clone.
+// The caller has checked the anonymous origin with both URL readers.
+struct _SmartRequest(text method, text url, text accept, int limit);
+
+fn _smart_requests(text address) -> option<(_SmartRequest,_SmartRequest)> {
+    if utf8.byte_len(address)>8192 || utf8.has_control(address) ||
+       utf8.contains_any(address,[32,34,35,37,63,64,92]) { return none(); }
+    let ok(parts) = utf8.split_once(address,"://") else { return none(); };
+    if parts[0]!="http" && parts[0]!="https" { return none(); }
+    let base = option_unwrap_or(utf8.strip_suffix(address,"/"),address);
+    if parts[1]=="" || utf8.starts_with(parts[1],"/") || text_contains(parts[1],"//") { return none(); }
+    for field in utf8.iter_split(parts[1],"/") {
+        if field=="." || field==".." { return none(); }
+    }
+    let discover = _SmartRequest("GET",base+"/info/refs?service=git-upload-pack",
+        "application/x-git-upload-pack-advertisement",8388608);
+    let fetch = _SmartRequest("POST",base+"/git-upload-pack","application/x-git-upload-pack-result",50331648);
+    some((discover,fetch))
+}
+
+// Redirects, dumb HTTP and server-specific media types retain their
+// existing transport. Never send an identity in response to a challenge.
+fn _smart_reply(_SmartRequest request, int status, list<text> media) -> result<bool> {
+    if status==401 { return err("remote authentication unavailable"); }
+    if status>=300 && status<400 { return ok(false); }
+    if status!=200 { return err("unexpected HTTP status "+int_text(status)); }
+    ok(list_len(media)==1 && utf8.ascii_lower(media[0])==request.accept)
+}
+
+// Select the advertised branch and prepare the files entirely from
+// verified objects. Resolve attributes against the same committed tree.
+fn _smart_checkout(_SmartRefs remote, map<bytes,(int,bytes)> objects, text address,
+                   _GitSettings settings, list<bytes> defaults, int epoch, int local)
+    -> option<(_CloneRefs,_InstallPlan)> {
+    let initial = _clone_initial(settings)?;
+    let refs = _clone_refs(remote.head,remote.refs,address,initial,settings,epoch,local,|id,branch| {
+        let some((kind,_)) = map_get(objects,id) else { return false; };
+        !branch || kind==1
+    })?;
+    let (kind,commit) = map_get(objects,refs.tip)?;
+    if kind!=1 { return none(); }
+    let ok((tree,_)) = _commit_headers(true,buf.len(commit),|i| byte_at(commit,i),none()) else { return none(); };
+    let entries = _checkout_entries(tree,true,|id| {
+        let (tag,body) = map_get(objects,id)?;
+        if tag==2 { some(body) } else { none() }
+    })?;
+    let plan = _clone_checkout(entries,settings,defaults,|key,room| {
+        let ok(id) = _ref_oid(key) else { return none(); };
+        let (tag,body) = map_get(objects,id)?;
+        if tag==3 && buf.len(body)<=room { some(body) } else { none() }
+    })?;
+    some((refs,plan))
+}

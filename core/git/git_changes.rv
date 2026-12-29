@@ -285,6 +285,14 @@ fn _status_path(bytes key) -> bool {
 // The public snapshot requires safe text paths. Status instead budgets
 // and orders raw bytes, decoding only the visible portion of the report.
 fn _checkout_tree_entries(bytes root, fn(bytes) -> option<bytes> read) -> option<list<_StatusEntry>> {
+    _checkout_entries(root,false,read)
+}
+
+// A remote tree can share a subtree under many different prefixes.
+// Charge every expanded path, including directories, before queuing it.
+fn _checkout_entries(bytes root, bool bounded, fn(bytes) -> option<bytes> read) -> option<list<_StatusEntry>> {
+    let mut remaining = 16777216;
+    let mut count = 0;
     let mut pending = [(b"",root)];
     let mut result = list<_StatusEntry>();
     while let some((prefix,oid)) = list_pop(pending) {
@@ -299,6 +307,11 @@ fn _checkout_tree_entries(bytes root, fn(bytes) -> option<bytes> read) -> option
                 return none();
             }
             let path = buf.concat(prefix,name);
+            if bounded {
+                if buf.len(path)>4095 || buf.len(path)>remaining || count>=131072 { return none(); }
+                remaining-=buf.len(path);
+                count+=1;
+            }
             let child = data[span.nul+1..at];
             if span.mode==0o040000 {
                 push(pending,(buf.concat(path,b"/"),child));

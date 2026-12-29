@@ -280,42 +280,52 @@ fn clone_repository(
     TransportAuth auth,
     option<ExternalTransport> external,
 ) -> TaskFuture<result<(), text>> {
-    Box::pin(worker(move || {
+    Box::pin(async move {
         let public_https = match &auth {
             TransportAuth::Agent => false,
             TransportAuth::Anonymous => rustv::rv_clone_public(address.clone(), public_http(&address))?,
             TransportAuth::Https(pair) => rustv::rv_clone_https(pair.permits(&address))?,
         };
-        let parent = destination
-            .parent()
-            .filter(|p| !is_empty(p.as_os_str()))
-            .unwrap_or(std::path::Path::new("."));
-        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        let stage = rustv_temp::Entry::directory_with_suffix(parent, ".gitbox-clone-", ".partial")
-            .map_err(|e| e.to_string())?;
-        let checkout = stage.path().join("checkout");
-        let builtin = || {
-            // Each attempt owns a fresh directory. A failed libgit2 operation can
-            // leave refs or partially checked out files behind.
-            let attempt = rustv_temp::Entry::directory(stage.path(), "attempt-")
-                .map_err(|e| Error::new(e.to_string()))?;
-            let tree = attempt.path().join("checkout");
-            std::fs::create_dir(&tree).map_err(|e| Error::new(e.to_string()))?;
-            driver::clone_into(&address, &tree, auth.clone(), public_https)?;
-            std::fs::rename(tree, &checkout).map_err(|e| Error::new(e.to_string()))
-        };
-        rustv::rv_clone(
-            || {
-                if let some(transport) = &external {
-                    std::fs::create_dir(&checkout).map_err(|e| e.to_string())?;
-                    transport.transfer(true, &address, &checkout, builtin)
-                } else {
-                    builtin().map_err(|e| e.to_string())
-                }
-            },
-            || super::fs_directory::publish_new(&checkout, &destination).map_err(|e| e.to_string()),
-        )
-    }))
+        #[cfg(target_os = "linux")]
+        let mut prepared = if external.is_none() && matches!(&auth, TransportAuth::Anonymous) {
+            await_rust(driver::smart_clone(address.clone()))?
+        } else { none() };
+        await_rust(worker(move || {
+            let parent = destination
+                .parent()
+                .filter(|p| !is_empty(p.as_os_str()))
+                .unwrap_or(std::path::Path::new("."));
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            let stage = rustv_temp::Entry::directory_with_suffix(parent, ".gitbox-clone-", ".partial")
+                .map_err(|e| e.to_string())?;
+            let checkout = stage.path().join("checkout");
+            let builtin = || {
+                // Each attempt owns a fresh directory. A failed libgit2 operation can
+                // leave refs or partially checked out files behind.
+                let attempt = rustv_temp::Entry::directory(stage.path(), "attempt-")
+                    .map_err(|e| Error::new(e.to_string()))?;
+                let tree = attempt.path().join("checkout");
+                std::fs::create_dir(&tree).map_err(|e| Error::new(e.to_string()))?;
+                driver::clone_into(&address, &tree, auth.clone(), public_https)?;
+                std::fs::rename(tree, &checkout).map_err(|e| Error::new(e.to_string()))
+            };
+            rustv::rv_clone(
+                || {
+                    #[cfg(target_os = "linux")]
+                    if let some(pending) = prepared.take() {
+                        if pending.publish_http(&address, &checkout)? { return ok(()); }
+                    }
+                    if let some(transport) = &external {
+                        std::fs::create_dir(&checkout).map_err(|e| e.to_string())?;
+                        transport.transfer(true, &address, &checkout, builtin)
+                    } else {
+                        builtin().map_err(|e| e.to_string())
+                    }
+                },
+                || super::fs_directory::publish_new(&checkout, &destination).map_err(|e| e.to_string()),
+            )
+        }))
+    })
 }
 
 // Check the branch, worktree and expected remote before fetching.

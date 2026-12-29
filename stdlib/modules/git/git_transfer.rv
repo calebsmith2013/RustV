@@ -288,11 +288,14 @@ fn write_clone_pack(&Path root, rustv::rv__PackOutput output) -> result<(), text
 }
 
 #[cfg(target_os = "linux")]
-struct LocalCheckout {
-    option<rustv::rv__PackOutput> pack,
-    u32 user,
-    PathBuf objects,
-    rustv::RvList<(text,rustv::RvList<text>)> groups,
+enum CloneSource {
+    Pack(rustv::rv__PackOutput),
+    Links(PathBuf, u32, rustv::RvList<(text,rustv::RvList<text>)>),
+}
+
+#[cfg(target_os = "linux")]
+pub(super) struct CloneTree {
+    CloneSource source,
     rustv::rv__CloneRefs refs,
     rustv::rv__InstallPlan plan,
 }
@@ -302,7 +305,7 @@ struct LocalCheckout {
 // through the provider.
 #[cfg(target_os = "linux")]
 fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url, text initial,
-                   rustv::rv__GitSettings settings, bool transfer) -> option<LocalCheckout> {
+                   rustv::rv__GitSettings settings, bool transfer) -> option<CloneTree> {
     use std::os::unix::fs::MetadataExt;
     let user = repository_user().ok()?;
     let objects = repo.path().join("objects");
@@ -325,19 +328,103 @@ fn checkout_source(&Repository repo, &Path destination, Arc<[u8]> head, text url
     let entries = checkout_files(&odb, tree)?;
     let plan = rustv::rv__clone_checkout(entries, settings, clone_attributes()?,
         |oid, room| checkout_body(&odb, oid, room))?;
-    let pack = if let some(ids) = tips { some(transfer_pack(&odb, none(), ids)?) } else { none() };
-    some(LocalCheckout { user, objects, groups, refs, plan, pack })
+    let source = if let some(ids) = tips {
+        CloneSource::Pack(transfer_pack(&odb, none(), ids)?)
+    } else {
+        CloneSource::Links(objects, user, groups)
+    };
+    some(CloneTree { refs, plan, source })
+}
+
+// Use the SDK's asynchronous HTTP client. File I/O and pack decoding
+// run on workers, so no network wait occupies a blocking worker slot.
+#[cfg(target_os = "linux")]
+async fn smart_exchange(crate::http::Client client, rustv::rv__SmartRequest request, option<Arc<[u8]>> body)
+        -> result<option<Arc<[u8]>>, text> {
+    use crate::http;
+    let mut call = await_rust(http::rv_request(request.p_method.clone(), request.p_url.clone()))?;
+    call = await_rust(http::rv_set_header(call, "accept".into(), request.p_accept.clone()))?;
+    if let some(data) = body {
+        call = await_rust(http::rv_bytes_body(call, data));
+        call = await_rust(http::rv_set_header(call, "content-type".into(),
+            "application/x-git-upload-pack-request".into()))?;
+    }
+    let stream = match await_rust(Box::pin(http::rv_open(client, call, request.p_limit))) {
+        ok(stream) => stream,
+        err(e) if e == "response exceeds byte limit" => return ok(none()),
+        err(e) => return err(e),
+    };
+    let media = await_rust(http::rv_header_values(stream.clone(), "content-type".into()));
+    if !rustv::rv__smart_reply(request, stream.p_status, rustv::RvList::new(media.into_vec()))? { return ok(none()); }
+    ok(await_rust(http::rv_read_bytes(stream)).ok())
+}
+
+// Keep one inflater workspace per pack. RustV checks all boundaries,
+// sums, object identities, delta dependencies and the index contents.
+#[cfg(target_os = "linux")]
+fn received_pack(Arc<[u8]> image, rustv::RvList<Arc<[u8]>> tips) -> option<rustv::rv__ReceivedPack> {
+    use crate::compression::{buffer, deflate};
+    let mut work = buffer(deflate::rv_inflate_workspace()).ok()?;
+    rustv::rv__receive_pack(image.clone(), tips, |at, end, size| {
+        let mut out = buffer(size).ok()?;
+        let step = deflate::rv_inflate_zlib_payload(&image[at as usize..end as usize], size, &mut out, &mut work);
+        if step.p_status != 0 || step.p_written != size { return none(); }
+        let sum = deflate::rv_adler32(&out);
+        some((at + step.p_end, Arc::from(out), sum))
+    }, |data| deflate::rv_crc32(&data), packed_digest)
+}
+
+// No credentials are accepted here. Resolve the same repository and
+// attributes policy as a local clone before making the first request.
+#[cfg(target_os = "linux")]
+pub(super) async fn smart_clone(text address) -> result<option<CloneTree>, text> {
+    let some((first, next)) = rustv::rv__smart_requests(address.clone()) else { return ok(none()); };
+    let settings = await_rust(rustv_std::worker(|| {
+        let (_, files, _, _) = config_locations(false).ok()?;
+        rustv::rv__clone_settings(files, true, config_bytes)
+    }));
+    let some(config) = settings else { return ok(none()); };
+    let client = await_rust(crate::http::rv_client(1, 30000))?;
+    let some(data) = await_rust(smart_exchange(client.clone(), first, none()))? else { return ok(none()); };
+    let listing = await_rust(rustv_std::worker(move || {
+        let refs = rustv::rv__smart_discovery(data)?;
+        let wants = rustv::rv__smart_wants(refs.clone())?;
+        some((refs, wants))
+    }));
+    let some((remote, wants)) = listing else { return ok(none()); };
+    let some(reply) = await_rust(smart_exchange(client, next, some(wants)))? else { return ok(none()); };
+    ok(await_rust(rustv_std::worker(move || {
+        let pack = received_pack(rustv::rv__smart_response(reply)?, remote.p_wants.clone())?;
+        let (epoch, local) = reflog_clock();
+        let (refs, plan) = rustv::rv__smart_checkout(remote, pack.p_objects, address, config,
+            clone_attributes()?, epoch, local)?;
+        some(CloneTree { source: CloneSource::Pack(pack.p_files), refs, plan })
+    })))
 }
 
 #[cfg(target_os = "linux")]
-impl LocalCheckout {
+impl CloneTree {
+    // The staging directory is still private. Decline unusual
+    // filesystems before installing any part of the repository.
+    pub(super) fn publish_http(self, &str url, &Path root) -> result<bool, text> {
+        std::fs::create_dir(root).map_err(|e| e.to_string())?;
+        if !clone_filesystem(root).map_err(|e| e.to_string())? {
+            std::fs::remove_dir(root).map_err(|e| e.to_string())?;
+            return ok(false);
+        }
+        let dest = root.join(".git");
+        rustv::rv__clone_layout(url.to_owned(), self.refs.p_branch.clone(),
+            |key, entry| clone_entry(&dest, key, entry))?;
+        self.install(root, &dest)?;
+        ok(true)
+    }
+
     // A published clone has its object store, all tracking refs, logs,
     // a complete tree and a checksummed index, or nothing is published.
     fn install(self, &Path root, &Path dest) -> result<(), text> {
-        if let some(pack) = self.pack {
-            write_clone_pack(&dest.join("objects/pack"), pack)?;
-        } else {
-            clone_links(&self.objects, &dest.join("objects"), self.user, self.groups)?;
+        match self.source {
+            CloneSource::Pack(pack) => write_clone_pack(&dest.join("objects/pack"), pack)?,
+            CloneSource::Links(objects, user, groups) => clone_links(&objects, &dest.join("objects"), user, groups)?,
         }
         for (key, data) in self.refs.p_files.entries() {
             let path = dest.join(key);

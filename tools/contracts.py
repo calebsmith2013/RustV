@@ -1179,6 +1179,32 @@ def git_fixture(root):
     commit = revision(tree, "Fixture", f"parent {initial.hex()}\n")
     (root / "refs/heads/main").write_text(commit.hex() + "\n", encoding="ascii")
 
+    # A complete stateless upload-pack exchange for the same commit.
+    # No Git executable, server trust configuration or external network.
+    def packet(body):
+        return b"%04x" % (len(body) + 4) + body
+
+    records = []
+    for item in sorted((root / "objects").glob("??/*")):
+        info, data = zlib.decompress(item.read_bytes()).split(b"\0", 1)
+        tag = {b"commit": 1, b"tree": 2, b"blob": 3}[info.split()[0]]
+        size = len(data)
+        byte, size = (tag << 4) | (size & 15), size >> 4
+        header = bytearray()
+        while size:
+            header.append(128 | byte)
+            byte, size = size & 127, size >> 7
+        header.append(byte)
+        records.append(bytes(header) + zlib.compress(data))
+    image = b"PACK" + (2).to_bytes(4, "big") + len(records).to_bytes(4, "big") + b"".join(records)
+    image += hashlib.sha1(image, usedforsecurity=False).digest()
+    tip = commit.hex().encode("ascii")
+    remote = b"001e# service=git-upload-pack\n0000"
+    remote += packet(tip + b" HEAD\0side-band-64k ofs-delta no-progress object-format=sha1 symref=HEAD:refs/heads/main agent=rustv\n")
+    remote += packet(tip + b" refs/heads/main\n") + b"0000"
+    (root.parent / "smart-refs").write_bytes(remote)
+    (root.parent / "smart-response").write_bytes(b"0008NAK\n" + packet(b"\x01" + image) + b"0000")
+
     # Keep the extra objects out of the abbreviation and empty-index
     # fixtures. A test advances its own copy only after the first clone.
     growing = root.parent / "growing.git"
@@ -1502,6 +1528,15 @@ def run_batch(suites, args, measurement=None, root=ROOT):
                 contract_engines.install(display)
                 env["RUSTV_CONTRACT_DISPLAY"] = str(display)
         if any(suite["name"] == "stdlib.git" for suite in suites):
+            # Keep personal URL rewrites, credential helpers and HTTP
+            # settings out of the loopback transport tests. Preserve
+            # the toolchain that builds the test program.
+            profile = work / "git-profile"
+            profile.mkdir()
+            env.setdefault("RUSTUP_HOME", str(Path.home() / ".rustup"))
+            env.setdefault("CARGO_HOME", str(Path.home() / ".cargo"))
+            env.update(HOME=str(profile), XDG_CONFIG_HOME=str(profile / ".config"),
+                       GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
             env["RUSTV_CONTRACT_GIT_TEXT"] = git_fixture(work / "history.git")
             env["RUSTV_CONTRACT_GIT"] = str(work / "history.git")
             env["RUSTV_CONTRACT_STAGED"] = str(work / "staged-checkout")

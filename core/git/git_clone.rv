@@ -15,6 +15,12 @@ fn _clone_path(text address) -> bool {
 // destination. Defer config stacks that can rewrite the source, choose a
 // different storage format or change the generated remote.
 fn _clone_defaults(list<path> files, fn(path) -> result<option<bytes>> read) -> option<_GitSettings> {
+    _clone_settings(files,false,read)
+}
+
+// Keep configured HTTP trust, proxy, headers and credential behavior
+// with the original client. These settings have no effect on local copies.
+fn _clone_settings(list<path> files, bool network, fn(path) -> result<option<bytes>> read) -> option<_GitSettings> {
     let mut entries = map<bytes,option<bytes>>();
     let mut direct = true;
     for file in files {
@@ -24,6 +30,8 @@ fn _clone_defaults(list<path> files, fn(path) -> result<option<bytes>> read) -> 
                                b"protocol.",b"clone.",b"transfer.",b"uploadpack.",b"fetch."] {
                     if buf.starts_with(key,prefix) { direct=false; }
                 }
+                if network && (buf.starts_with(key,b"http.") || buf.starts_with(key,b"https.") ||
+                   buf.starts_with(key,b"credential.")) { direct=false; }
                 if key==b"init.defaultbranch" || key==b"user.name" || key==b"user.email" ||
                    key==b"core.autocrlf" || key==b"core.eol" || key==b"core.safecrlf" {
                     put(entries,key,value);
