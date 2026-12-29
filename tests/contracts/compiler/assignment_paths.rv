@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_assignment_paths() -> result<unit> {
+    trials(|n| {
+        let root = "item"+int_text(n);
+        let words = ["mut",root,".","part","[","i","]","[","j","]","="];
+        test.equal(place_head(words,1,|_| PlaceAccess::Constant),err((2,"cannot modify constant "+root)));
+        test.equal(place_head(words,1,|id| PlaceAccess::Missing("no "+id)),err((2,"no "+root)));
+        test.equal(place_head(words,1,|_| PlaceAccess::ReadOnly),err((2,"cannot modify immutable binding "+root)));
+        test.equal(place_head(words,1,|_| PlaceAccess::Writable),ok((2,root)));
+        test.equal(place_head([],0,|_| PlaceAccess::Writable),err((0,"unexpected end of file")));
+        test.equal(place_scalar(".",n),ok(()));
+        for op in ["..","..="] {
+            let reason = "cannot assign to a slice";
+            test.equal(place_scalar(op,n),err((n,reason)));
+            test.equal(place_suffix(["[",op],0,root,true,|_,_| err((0,"prefix"))),err((1,reason)));
+            test.equal(place_suffix(["[","1",op],0,root,true,|_,_| ok((2,"1"))),err((2,reason)));
+        }
+        for store in [true,false] {
+            let mut seen = list<(int,option<text>)>();
+            let ok(path) = place_suffix(words,2,root,store,|at,field| {
+                push(seen,(at,field));
+                ok((at+1,words[at]))
+            }) else { return err("expected a writable place"); };
+            test.equal(seen,[(3,some("p_part")),(5,none()),(8,none())]);
+            test.equal(path.next,10);
+            test.equal(path.setup,"let index_5: u64 = i; let index_8: u64 = j; ");
+            let row = "(*("+root+".p_part).element_mut(index_5))";
+            let nested = "(*("+row+").element_mut(index_8))";
+            test.equal(path.target,if store { row } else { nested });
+            test.equal(path.element,if store { some("index_8") } else { none() });
+        }
+        let ok(plain) = place_suffix([],0,root,true,|_,_| err((0,"unused"))) else { return err("expected a writable place"); };
+        test.equal((plain.target,plain.next,plain.setup),(root,0,""));
+        let tail = ["[","i","]",".","0",";"];
+        let ok(slot) = place_suffix(tail,0,root,true,|at,_| ok((at+1,"first()"))) else { return err("expected a writable place"); };
+        test.equal(slot.target,"(*("+root+").element_mut(index_1)).0");
+        test.equal(slot.next,5);
+        test.equal(slot.element,none::<text>());
+        test.equal(place_suffix([".","01"],0,root,true,|_,_| ok((2,""))),
+                   err((2,"invalid tuple index 01. Use decimal digits without leading zeros")));
+        test.equal(place_suffix([".","v"],0,root,true,|at,_| err((at,"field"))),err((1,"field")));
+        test.equal(place_suffix(["[","i"],0,root,true,|at,_| err((at,"bad"))),err((1,"bad")));
+        test.equal(place_suffix(["[","i","@}"],0,root,true,|_,_| ok((2,"i"))),
+                   err((3,"expected ] before the end of the interpolation field")));
+        ok(())
+    })
+}

@@ -2724,3 +2724,4 @@ Integrity	compiler.local_bindings	test_compiler_local_bindings	compiler.receiver
 Integrity	compiler.store_statements	test_compiler_store_statements	compiler.store_head compiler.store_check	Preserve rebind transfers, split updates, operand positions and snapshot decisions for assignments.
 Integrity	compiler.qualified_values	test_compiler_qualified_values	compiler.module_error compiler.qualified_value	Resolve native paths, aliases, target restrictions and missing modules with precise diagnostic positions.
 Integrity	compiler.spawn_calls	test_compiler_spawn_calls	compiler.spawn_head compiler.spawn_finish	Preserve spawn diagnostics, callback ownership, argument order and trace placement before task scheduling.
+Integrity	compiler.assignment_paths	test_compiler_assignment_paths	compiler.place_head compiler.place_scalar compiler.place_suffix	Check mutable assignment paths, field positions, subscript order and slice diagnostics.

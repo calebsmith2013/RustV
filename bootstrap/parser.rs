@@ -2364,6 +2364,40 @@ impl Parser {
         Ok(arguments)
     }
 
+    #[cfg(rv_scanner)]
+    fn place_path(&mut self, scope: &Scope, assignment: bool) -> Result<Place> {
+        use syntax::rv_PlaceAccess::*;
+        let tokens = syntax::shared_tokens(self.words.all.clone());
+        let (next, local) = syntax::rv_place_head(tokens.clone(), self.words.pos as u64, |name| {
+            if self.declarations.constants.contains_key(&name) || self.declarations.lengths.contains(&name) {
+                return v_Constant;
+            }
+            match scope.bindings.get(&name) {
+                None => v_Missing(super::spelling::unknown("local", &name, scope.bindings.keys().map(String::as_str))),
+                Some(Binding::Immutable | Binding::Lent { writable: false } |
+                    Binding::Callback { .. } | Binding::FrozenCallback) => v_ReadOnly,
+                Some(Binding::Mutable | Binding::LocalList { .. } | Binding::Lent { writable: true }) => v_Writable,
+            }
+        }).map_err(|(pos, error)| { self.words.pos = pos as usize; error })?;
+        let mut ty = scope.bindings.ty(&local).copied().unwrap_or_default();
+        scope.access(&local, next as usize - 1, true);
+        let path = syntax::rv_place_suffix(tokens, next, scope.place(&local), assignment, |at, field| {
+            self.words.pos = at as usize;
+            if let Some(name) = field {
+                ty = self.declarations.typing.field(at as usize, ty, &name);
+                return Ok((at + 1, String::new()));
+            }
+            let pos = at as usize - 1;
+            let expr = self.index_expression(scope).map_err(|error| (self.words.pos as u64, error))?;
+            self.check_fixed_index(pos, ty, scope);
+            ty = self.declarations.typing.graph.subscript(pos, ty, false);
+            Ok((self.words.pos as u64, expr))
+        }).map_err(|(pos, error)| { self.words.pos = pos as usize; error })?;
+        self.words.pos = path.p_next as usize;
+        Ok(Place { indices: path.p_setup, place: path.p_target, element: path.p_element, ty })
+    }
+
+    #[cfg(not(rv_scanner))]
     // Evaluate subscript expressions in source order before the RHS. The
     // generated mutable borrow starts only once all those values are ready.
     fn place_path(&mut self, scope: &Scope, assignment: bool) -> Result<Place> {

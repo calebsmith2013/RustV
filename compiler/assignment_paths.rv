@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-3.0-only
+enum PlaceAccess { Constant, Missing(text), ReadOnly, Writable }
+
+// Constants take precedence over the local binding table. Keep the
+// spelling suggestion lazy and report failure at the consumed name.
+fn place_head(list<text> tokens, int start, fn(text) -> PlaceAccess lookup)
+        -> result<(int,text),(int,text)> {
+    let (next,name) = pattern_identifier(tokens,start)?;
+    match lookup(name) {
+        PlaceAccess::Constant { err((next,"cannot modify constant "+name)) }
+        PlaceAccess::Missing(issue) { err((next,issue)) }
+        PlaceAccess::ReadOnly { err((next,"cannot modify immutable binding "+name)) }
+        PlaceAccess::Writable { ok((next,name)) }
+    }
+}
+
+// Reject both open and bounded slices without consuming the range token.
+fn place_scalar(text token, int at) -> result<unit,(int,text)> {
+    if token==".." || token=="..=" { return err((at,"cannot assign to a slice")); }
+    ok(())
+}
+
+eq struct PlacePath(int next, text setup, text target, option<text> element);
+
+// Resolve fields and evaluate indices in order. A final subscript on
+// a store stays separate from its receiver until the RHS has run.
+// Mutable arguments instead need the element itself at the call site.
+fn place_suffix(list<text> tokens, mut int at, mut text target, bool store,
+                mut fn(int,option<text>) -> result<(int,text),(int,text)> step)
+        -> result<PlacePath,(int,text)> {
+    let mut setup = "";
+    loop {
+        let token = type_token(tokens,at);
+        if token=="." {
+            let (next,field) = field_projection(tokens,at+1)?;
+            let _ = step(at+1,some(field))?;
+            target=text_join([target,".",field],"");
+            at=next;
+        } else if token=="[" {
+            let first = at+1;
+            place_scalar(type_token(tokens,first),first)?;
+            let (end,code) = step(first,none())?;
+            place_scalar(type_token(tokens,end),end)?;
+            at=pattern_close(tokens,end,"]")?;
+            let after = type_token(tokens,at);
+            let last = store && after!="." && after!="[";
+            let (prefix,path,element) = assignment_index(target,first,code,last);
+            setup=setup+prefix;
+            target=path;
+            if is_some(element) { return ok(PlacePath(at,setup,target,element)); }
+        } else { break; }
+    }
+    ok(PlacePath(at,setup,target,none()))
+}
