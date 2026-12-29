@@ -434,6 +434,12 @@ impl Repository {
                     _ => none(),
                 }
             })?;
+        // Keep very large or nonstandard tables with the transport.
+        // Read it again under packed-refs.lock before filtering rows.
+        if !plan.p_stale.as_slice().is_empty() {
+            if !Path::new("/proc/self/fd").is_dir() { return none(); }
+            rustv::rv__packed_refs(self.packed_table().ok()?).ok()?;
+        }
         let pack = if plan.p_download {
             let user = repository_user().ok()?;
             for dir in [source.path(), self.path()] {

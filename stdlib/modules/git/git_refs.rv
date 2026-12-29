@@ -706,6 +706,31 @@ impl Drop for PendingLog {
     }
 }
 
+// Delete only a regular file under a verified parent. The loose ref
+// may be absent when its last copy was in packed-refs. Recheck the ID
+// before unlinking, even while the reference lock is held.
+#[cfg(target_os = "linux")]
+fn prune_loose(&Path dir, &str key, option<&[u8]> expected) -> result<(), text> {
+    let some((path, folder)) = reference_path(dir.to_owned(), Arc::from(key.as_bytes()), none())? else {
+        return ok(());
+    };
+    if folder { return ok(()); }
+    let relative = Path::new(key).parent().ok_or("missing tracking directory")?;
+    let (guard, parent) = CheckoutParent::pin(dir, relative)?;
+    let held = parent.join(path.file_name().ok_or("missing Git tracking name")?);
+    if !guard.unchanged() || !held.symlink_metadata().is_ok_and(|info| info.is_file()) {
+        return err("tracking path changed during fetch".into());
+    }
+    if let some(prior) = expected {
+        let raw = std::fs::read(&held).map_err(|e| e.to_string())?;
+        let id = rustv::rv__live_record(Arc::from(raw))?;
+        if !matches!(id, rustv::rv__LiveRef::v_Direct(target) if target.as_ref() == prior) {
+            return err("tracking reference changed during fetch".into());
+        }
+    }
+    std::fs::remove_file(held).map_err(|e| e.to_string())
+}
+
 // Drop fields in this order to roll back logs before releasing any lock.
 pub(super) struct Transaction<'r> {
     &'r Repository repo,
@@ -740,6 +765,7 @@ impl Transaction<'_> {
         let (epoch, local) = reflog_clock();
         let mut pack = pack;
         let mut committed = 0;
+        let mut packed = none();
         rustv::rv__fetch_publish(plan, settings, epoch, local, |action| {
             match action {
                 Step::v_Stage(key, data) => {
@@ -755,6 +781,28 @@ impl Transaction<'_> {
                     if current.as_ref().map(|id| id.as_bytes()) != expected.as_deref() {
                         return err("tracking reference changed during fetch".into());
                     }
+                }
+                Step::v_Lock(key) => self.lock_ref(&key)?,
+                Step::v_Filter(stale) => {
+                    self.lock_ref("packed-refs")?;
+                    let table = self.repo.packed_table()?;
+                    if let some(data) = rustv::rv__fetch_prune(table.clone(), stale)? {
+                        self.locks.last_mut().ok_or("missing packed-refs lock")?.stage(&data)?;
+                        packed = some(table);
+                    }
+                }
+                Step::v_ReplacePacked => {
+                    if let some(table) = packed.take() {
+                        if self.repo.packed_table()? != table { return err("packed references changed during fetch".into()); }
+                        let lock = self.locks.last_mut().ok_or("missing packed-refs lock")?;
+                        if lock.key != "packed-refs" { return err("unexpected Git fetch lock".into()); }
+                        lock.install()?;
+                    }
+                }
+                Step::v_Prune(key, prior) => {
+                    let dir = self.repo.commondir();
+                    prune_loose(&dir, &key, some(&prior))?;
+                    prune_loose(&dir, &format!("logs/{key}"), none())?;
                 }
                 Step::v_Validate => validate()?,
                 Step::v_Pack => {

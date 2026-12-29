@@ -1108,9 +1108,14 @@ fn test_git_additive_update() -> result<unit> {
         let before = git.head(repo)?;
         test.equal(list_len(before.entries),2);
         fs.replace_text(fs.join(source,"refs/heads/main"),tip)?;
+        let stale = "refs/remotes/origin/stale";
+        fs.replace_text(fs.join(dest,".git/packed-refs"),before.commit+" "+stale+"\n")?;
+        fs.replace_text(fs.join(dest,".git/"+stale),before.commit+"\n")?;
         let pending = git.fetch_update(repo)?;
         test.equal(pending.status,"behind");
         test.equal(git.head_commit(dest),some(before.commit));
+        test.expect(!fs.exists(fs.join(dest,".git/"+stale))?,"retained obsolete tracking file");
+        test.equal(git.snapshot_text(dest,some(stale),"z",6),none::<text>());
         test.equal(git.apply_update(pending)?,"pulled");
         let after = git.head(repo)?;
         test.equal(after.commit+"\n",tip);
@@ -8079,23 +8084,43 @@ fn test_git_current_fetch() -> result<unit> {
         let mut pairs = map<bytes,bytes>();
         put(pairs,b"refs/remotes/origin/a",other);
         test.equal(_fetch_observed([alias,short]),some((pairs,1)));
-        let fresh = _FetchPlan(encoding.bytes(main+a),[],false);
+        let fresh = _FetchPlan(encoding.bytes(main+a),[],false,[]);
         test.equal(_current_fetch(origin,local,remote,|_,_| some(true)),some(fresh));
         test.equal(_current_fetch(origin,local,remote,|_,_| none()),none::<_FetchPlan>());
         let change = _FetchChange("refs/remotes/origin/a",none(),other,true);
         let add = _FetchChange("refs/tags/v1",none(),id,false);
         test.equal(_current_fetch(origin,[head,mark],remote,|_,_| some(true)),
-                   some(_FetchPlan(fresh.head,[change],false)));
+                   some(_FetchPlan(fresh.head,[change],false,[])));
         test.equal(_current_fetch(origin,[head,short],remote,|_,is_branch| some(is_branch)),some(fresh));
         test.equal(_current_fetch(origin,[head,short],remote,|_,_| some(true)),
-                   some(_FetchPlan(encoding.bytes(main+a+tag),[add],false)));
+                   some(_FetchPlan(encoding.bytes(main+a+tag),[add],false,[])));
+        let retired = _FetchPrune("refs/remotes/origin/a",other);
+        let pruned = _FetchPlan(encoding.bytes(main),[],false,[retired]);
         test.equal(_current_fetch(origin,local,[(encoding.bytes(branch),_LiveRef::Direct(id))],|_,_| some(true)),
-                   none::<_FetchPlan>());
+                   some(pruned));
+        let header = "# pack-refs with: peeled fully-peeled sorted \n";
+        let line_a = encoding.hex(id)+" "+retired.key+"\n";
+        let line_b = encoding.hex(other)+" refs/tags/keep\r\n^"+encoding.hex(id)+"\r\n";
+        let table = encoding.bytes(header+line_a+"^"+encoding.hex(other)+"\n"+line_b);
+        test.equal(_fetch_prune(table,[retired]),ok(some(encoding.bytes(header+line_b))));
+        test.equal(_fetch_prune(encoding.bytes(header+line_b),[retired]),ok(none::<bytes>()));
+        test.equal(_fetch_prune(b"",[retired]),ok(none::<bytes>()));
+        test.expect(is_err(_fetch_prune(b"broken",[retired])),"damaged table");
+        for bad in ["refs/remotes/origin/HEAD","refs/tags/t","refs/remotes/origin/../x"] {
+            test.expect(is_err(_fetch_prune(table,[_FetchPrune(bad,id)])),"unsafe pruning target");
+        }
         let before = (name,_LiveRef::Direct(other));
         let changed = _FetchChange("refs/remotes/origin/"+key,some(other),id,true);
-        let plan = _FetchPlan(encoding.bytes(main+a+tag),[change,changed,add],true);
+        let plan = _FetchPlan(encoding.bytes(main+a+tag),[change,changed,add],true,[]);
         test.equal(_current_fetch(origin,[before],remote,|_,_| some(false)),some(plan));
         let settings = _GitSettings(map<bytes,option<bytes>>(),set<bytes>(),[]);
+        let mut removal = list<_FetchStep>();
+        _fetch_publish(pruned,settings,n,n,|step| { push(removal,step); ok(()) })?;
+        test.equal(removal,[_FetchStep::Stage("FETCH_HEAD",pruned.head),
+                   _FetchStep::Lock(retired.key),_FetchStep::Filter([retired]),
+                   _FetchStep::Check(retired.key,some(other)),_FetchStep::Validate,
+                   _FetchStep::ReplacePacked,_FetchStep::Prune(retired.key,other),
+                   _FetchStep::Commit("FETCH_HEAD",false)]);
         let mut sequence = list<_FetchStep>();
         _fetch_publish(plan,settings,n,n,|step| { push(sequence,step); ok(()) })?;
         let line = encoding.hex(other)+" "+encoding.hex(id)+" unknown <unknown> "+int_text(n)+" +0000\tfetch origin\n";

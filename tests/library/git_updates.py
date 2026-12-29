@@ -3,6 +3,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -194,7 +195,6 @@ def exercise(app, work):
     # A shared handle reads new commits in the same repository. Refuse
     # a replacement at the same path even if its copied HEAD is valid.
     if os.name == "posix":
-        import shutil
         (classic / ".git/config").write_bytes(original)
         def held(root, change):
             before = git(root, "rev-parse", "HEAD")
@@ -1931,6 +1931,21 @@ def exercise(app, work):
     check_unmoved()
     stale = "refs/remotes/origin/removed"
     git(clone, "update-ref", stale, base)
+    # A loose update can shadow an older packed copy. Removing only
+    # the loose file would expose the old value again.
+    packed_copy = work / "prune-packed"
+    shutil.copytree(clone, packed_copy)
+    git(packed_copy, "pack-refs", "--all", "--prune")
+    git(packed_copy, "update-ref", stale, target)
+    status = subprocess.check_output([app, "fetch", address], cwd=packed_copy, env=env,
+                                     text=True, timeout=30).strip()
+    assert status == "behind"
+    for stale_name in (stale, "refs/remotes/origin/incoming"):
+        assert git(packed_copy, "for-each-ref", stale_name) == ""
+        assert not (packed_copy / ".git/logs" / stale_name).exists()
+    assert git(packed_copy, "rev-parse", "new-tag") == git(upstream, "rev-parse", "new-tag")
+    assert git(packed_copy, "rev-parse", "existing") == base
+    git(packed_copy, "fsck", "--no-dangling")
     probe("fetch", "behind")
     assert git(clone, "rev-parse", "FETCH_HEAD") == target
     assert git(clone, "for-each-ref", stale) == ""

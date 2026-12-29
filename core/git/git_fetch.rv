@@ -68,10 +68,10 @@ fn _fetch_head(_LocalOrigin origin, map<text,bytes> branches, map<text,bytes> ta
 }
 
 eq struct _FetchChange(text key, option<bytes> prior, bytes target, bool log);
-eq struct _FetchPlan(bytes head, list<_FetchChange> changes, bool download);
+eq struct _FetchPrune(text key, bytes prior);
+eq struct _FetchPlan(bytes head, list<_FetchChange> changes, bool download, list<_FetchPrune> stale);
 
-// A remote HEAD alias is not a branch. Keep a stale branch for the
-// provider to prune until its loose and packed copies can both be retired.
+// Keep the remote HEAD alias and local tags outside the pruning set.
 fn _fetch_observed(list<(bytes,_LiveRef)> local) -> option<(map<bytes,bytes>,int)> {
     let mut observed = map<bytes,bytes>();
     let mut tracked = 0;
@@ -122,7 +122,16 @@ fn _current_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local,
             put(candidates,full,(id,present(id,false)?));
         }
     }
-    if found!=tracked { return none(); }
+    let mut stale = list<_FetchPrune>();
+    if found!=tracked {
+        for key in map_keys(observed) {
+            let some(path) = buf.strip_prefix(key,b"refs/remotes/origin/") else { continue; };
+            let ok(name) = encoding.text(path) else { return none(); };
+            if map_contains(branches,name) { continue; }
+            if !_clone_branch(name) || utf8.starts_with(name,"HEAD/") { return none(); }
+            push(stale,_FetchPrune("refs/remotes/origin/"+name,map_get(observed,key)?));
+        }
+    }
     let mut tags = map<text,bytes>();
     for full in map_keys(candidates) {
         let (id,available) = map_get(candidates,full)?;
@@ -132,15 +141,48 @@ fn _current_fetch(_LocalOrigin origin, list<(bytes,_LiveRef)> local,
         put(updates,full,_FetchChange(full,none(),id,false));
     }
     // Bound open files. Stage all ref locks before appending any log.
-    if map_len(updates)>128 { return none(); }
+    if map_len(updates)+list_len(stale)>128 { return none(); }
     let mut changes = list<_FetchChange>();
     for key in map_keys(updates) { push(changes,map_get(updates,key)?); }
-    some(_FetchPlan(_fetch_head(origin,branches,tags)?,changes,download))
+    some(_FetchPlan(_fetch_head(origin,branches,tags)?,changes,download,stale))
+}
+
+// Remove only the selected tracking rows and their peel records. Keep
+// all other bytes, including comments, non-UTF-8 names and CRLF lines.
+// A newer loose ID may shadow the older packed value being removed.
+fn _fetch_prune(bytes packed, list<_FetchPrune> stale) -> result<option<bytes>> {
+    let names = _packed_refs(packed)?;
+    let mut remove = set<bytes>();
+    for entry in stale {
+        let key = encoding.bytes(entry.key);
+        let some(name) = utf8.strip_prefix(entry.key,"refs/remotes/origin/") else { return err("invalid pruning target"); };
+        if !_clone_branch(name) || utf8.starts_with(name,"HEAD/") { return err("invalid pruning target"); }
+        if map_contains(names,key) { set_insert(remove,key); }
+    }
+    if set_len(remove)==0 { return ok(none()); }
+    let mut kept = list<bytes>();
+    let mut at = 0;
+    let mut skip = false;
+    let size = buf.len(packed);
+    while at<size {
+        let start = at;
+        let line = option_unwrap_or(buf.find_byte(packed,at,10),size);
+        at=if line<size { line+1 } else { line };
+        let mark = byte_at(packed,start);
+        if mark==35 { skip=false; }
+        else if mark!=94 {
+            let stop = if byte_at(packed,line-1)==13 { line-1 } else { line };
+            skip=set_contains(remove,packed[start+41..stop]);
+        }
+        if !skip { push(kept,packed[start..at]); }
+    }
+    ok(some(buf.join(kept,b"")))
 }
 
 eq enum _FetchStep {
     Stage(text,bytes), Check(text,option<bytes>), Validate, Pack,
-    Append(text,bytes), Commit(text,bool)
+    Append(text,bytes), Commit(text,bool), Lock(text), Filter(list<_FetchPrune>),
+    ReplacePacked, Prune(text,bytes)
 }
 
 // Lock in byte order and check all prior IDs again. A pack must be
@@ -152,6 +194,9 @@ fn _fetch_publish(_FetchPlan plan, _GitSettings settings, int epoch, int local,
         let data = encoding.bytes(encoding.hex(change.target)+"\n");
         run(_FetchStep::Stage(change.key,data))?;
     }
+    for entry in plan.stale { run(_FetchStep::Lock(entry.key))?; }
+    if list_len(plan.stale)>0 { run(_FetchStep::Filter(plan.stale))?; }
+    for entry in plan.stale { run(_FetchStep::Check(entry.key,some(entry.prior)))?; }
     for change in plan.changes { run(_FetchStep::Check(change.key,change.prior))?; }
     run(_FetchStep::Validate)?;
     if plan.download { run(_FetchStep::Pack)?; }
@@ -165,5 +210,8 @@ fn _fetch_publish(_FetchPlan plan, _GitSettings settings, int epoch, int local,
         run(_FetchStep::Append("logs/"+change.key,row))?;
     }
     for change in plan.changes { run(_FetchStep::Commit(change.key,change.log))?; }
+    // Never expose the older packed target by deleting the loose ref first.
+    if list_len(plan.stale)>0 { run(_FetchStep::ReplacePacked)?; }
+    for entry in plan.stale { run(_FetchStep::Prune(entry.key,entry.prior))?; }
     run(_FetchStep::Commit("FETCH_HEAD",false))
 }
