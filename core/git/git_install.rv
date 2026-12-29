@@ -142,9 +142,8 @@ fn _install_link(bytes key, bytes data) -> bool {
 // The parent must already contain a tracked path. A sorted lookup avoids
 // building another directory tree or scanning the index for each addition.
 fn _install_parent(bytes key, list<bytes> tracked) -> bool {
-    if buf.len(key)>4095 || !_status_path(key) { return false; }
+    if !_install_path(key) { return false; }
     let start = if let some(slash) = buf.rfind(key,b"/") { slash+1 } else { 0 };
-    if buf.len(key)-start>255 || _index_match(key[start..],b".gitattributes",true) { return false; }
     if start==0 { return true; }
     _install_prefix(key[..start],tracked)
 }
@@ -160,6 +159,45 @@ fn _install_prefix(bytes prefix, list<bytes> tracked) -> bool {
     low<list_len(tracked) && buf.starts_with(tracked[low],prefix)
 }
 
+// Keep the case-sensitive leaf name distinct from a directory component
+// and from lookalike names on a case-folding filesystem.
+fn _install_rule_file(bytes key) -> bool {
+    key==b".gitattributes" || buf.ends_with(key,b"/.gitattributes")
+}
+
+// Only the directory's own rules change. Keep system defaults, macros and
+// info/attributes in their original precedence order. A changed root
+// macro would require re-expanding other files, including unchanged ones.
+fn _install_rules(_Attributes table, bytes key, option<bytes> data) -> option<_Attributes> {
+    if !_install_rule_file(key) { return none(); }
+    let parent = key[..buf.len(key)-14];
+    let mut scopes = table.directories;
+    if let some(body) = data {
+        if parent==b"" && is_some(buf.find(body,b"[attr]")) { return none(); }
+        let (_,rules) = _attribute_file(body,table.groups,false)?;
+        put(scopes,parent,rules);
+    } else {
+        map_take(scopes,parent);
+    }
+    some(_Attributes(scopes,table.defaults,table.info,false,table.groups))
+}
+
+// A retained file can have the same bytes and timestamps but a different
+// normalized blob under the incoming rules. Clear the cached times and
+// size so the next status reads the content. Preserve mode, ID and flags.
+fn _install_refresh(_Attributes before, _Attributes after, bool automatic, list<_StatusFile> files,
+                    mut map<bytes,bytes> retained) -> option<map<bytes,bytes>> {
+    for file in files {
+        let key = file.path;
+        if (file.mode & 0o170000)!=0o100000 || !map_contains(retained,key) { continue; }
+        if _attribute_mode(before,key,automatic)==_attribute_mode(after,key,automatic) { continue; }
+        let row = map_get(retained,key)?;
+        if buf.len(row)!=62 { return none(); }
+        put(retained,key,buf.join([hex"00000000000000000000000000000000",row[16..36],hex"00000000",row[40..]],b""));
+    }
+    some(retained)
+}
+
 // Each component must fit the filesystem, even when no directory in
 // this path has an entry in the original index.
 fn _install_path(bytes key) -> bool {
@@ -167,7 +205,11 @@ fn _install_path(bytes key) -> bool {
     let mut start = 0;
     for end in 0..buf.len(key)+1 {
         if end<buf.len(key) && byte_at(key,end)!=47 { continue; }
-        if end-start>255 || _index_match(key[start..end],b".gitattributes",true) { return false; }
+        if end-start>255 { return false; }
+        let name = key[start..end];
+        if _index_match(name,b".gitattributes",true) && (end!=buf.len(key) || name!=b".gitattributes") {
+            return false;
+        }
         start=end+1;
     }
     true
@@ -198,13 +240,14 @@ fn _install_folders(_InstallPlan plan) -> option<list<bytes>> {
 fn _install_payload(bytes key, text id, int mode, bytes raw, int room,
                     _Attributes attrs, _InstallPolicy policy) -> option<bytes> {
     if mode==0o120000 {
-        if !policy.symlinks || buf.len(raw)>room || !_install_link(key,raw) { return none(); }
+        if _install_rule_file(key) || !policy.symlinks || buf.len(raw)>room || !_install_link(key,raw) { return none(); }
         return some(raw);
     }
+    if key==b".gitattributes" && is_some(buf.find(raw,b"[attr]")) { return none(); }
     _install_body(raw,id,room,_path_attributes(attrs,key),policy)
 }
 
-// Convert each side of a change with the same checked attribute view.
+// Check the original and incoming file under their respective rules.
 // Charge both images against one limit, including any identity expansion.
 fn _install_image(bytes key, text id, int mode, int room, _Attributes attrs, _InstallPolicy policy,
                   fn(text,int) -> option<bytes> load) -> option<(_InstallFile,int)> {
@@ -217,9 +260,8 @@ fn _install_image(bytes key, text id, int mode, int room, _Attributes attrs, _In
 }
 
 // Prepare new files and the exact worktree images to check before
-// replacing or deleting files and links. Leave attribute file changes and
-// case-folded names to the full checkout. Bound memory and handles even
-// when all blobs are empty.
+// replacing or deleting files and links. Bound memory and handles even
+// when all blobs are empty. Keep case-folding checkouts with the provider.
 fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry> entries,
                  _Attributes attrs, bool clean, _InstallPolicy policy,
                  fn(text,int) -> option<bytes> load) -> option<(_InstallPlan,list<_InstallFile>,_InstallMoves)> {
@@ -234,31 +276,49 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
     };
     let mut original = map<bytes,(text,int)>();
     for file in files { put(original,file.path,(file.oid,file.mode)); }
-    let mut added = list<_InstallFile>();
-    let mut prior = list<_InstallFile>();
+    let mut updates = map<bytes,(_StatusEntry,option<(text,int)>)>();
     let mut names = set<bytes>();
-    let mut room = 16777216;
     for item in entries {
         let key = item.path;
         if !set_insert(names,key) { return none(); }
         let previous = map_take(original,key);
         if previous==some((item.oid,item.mode)) { continue; }
-        if list_len(added)>=128 || !_install_path(key) { return none(); }
+        if map_len(updates)>=128 || !_install_path(key) { return none(); }
+        put(updates,key,(item,previous));
+    }
+    let changes = map_len(updates)+map_len(original);
+    if changes==0 || changes>128 { return none(); }
+    // Checkout removes deleted files first. Then write in raw path order,
+    // so an earlier sibling still uses the previous rules. Always verify
+    // original files against the unchanged snapshot.
+    let mut active = attrs;
+    let mut rules_changed = false;
+    for key in map_keys(original) {
+        if _install_rule_file(key) {
+            active=_install_rules(active,key,none())?;
+            rules_changed=true;
+        }
+    }
+    let paths = set_values(names);
+    let mut added = list<_InstallFile>();
+    let mut prior = list<_InstallFile>();
+    let mut room = 16777216;
+    for key in map_keys(updates) {
+        if _install_prefix(buf.concat(key,b"/"),paths) { return none(); }
+        let (item,previous) = map_get(updates,key)?;
         if let some((id,mode)) = previous {
             let (old,left) = _install_image(key,id,mode,room,attrs,policy,load)?;
             push(prior,old);
             room=left;
         }
-        let (file,remaining) = _install_image(key,item.oid,item.mode,room,attrs,policy,load)?;
+        let (file,remaining) = _install_image(key,item.oid,item.mode,room,active,policy,load)?;
+        if _install_rule_file(key) {
+            active=_install_rules(active,key,some(file.data))?;
+            rules_changed=true;
+        }
         room=remaining;
         push(added,file);
     }
-    let paths = set_values(names);
-    for item in added {
-        if _install_prefix(buf.concat(item.name,b"/"),paths) { return none(); }
-    }
-    let changes = list_len(added)+map_len(original);
-    if changes==0 || changes>128 { return none(); }
     // Check for missing parents against the complete old index first.
     // A different file in a directory can replace its last tracked child.
     let create = _install_folders(_InstallPlan(version,kept,added))?;
@@ -272,6 +332,7 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
         room=left;
         push(prior,old);
     }
+    if rules_changed { retained=_install_refresh(attrs,active,policy.automatic,files,retained)?; }
     // The inverse comparison identifies directories that lose their
     // last tracked file. A file/directory conflict in either direction
     // must leave the entire plan to the full checkout.

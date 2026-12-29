@@ -5,7 +5,7 @@ use std bytes as buf;
 
 struct _AttributeRule(bytes pattern, bool relative, bool negative, map<bytes,_AttributeValue> values);
 struct _Attributes(map<bytes,list<_AttributeRule>> directories, list<_AttributeRule> defaults,
-                   list<_AttributeRule> info, bool fold);
+                   list<_AttributeRule> info, bool fold, map<bytes,map<bytes,_AttributeValue>> groups);
 
 // Attribute patterns end at unescaped whitespace. Preserve the escape
 // for the byte matcher, including escaped spaces, tabs and leading # or !.
@@ -166,7 +166,7 @@ fn _attribute_table(list<_StatusFile> files, list<(bytes,bytes)> sources,
         let (_,rules) = _attribute_file(map_get(inputs,key)?,inherited,false)?;
         put(directories,key,rules);
     }
-    some(_Attributes(directories,shared,overrides,fold))
+    some(_Attributes(directories,shared,overrides,fold,inherited))
 }
 
 // Apply only the properties present on matching lines in one scope.

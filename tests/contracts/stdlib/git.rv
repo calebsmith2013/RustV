@@ -7706,7 +7706,13 @@ fn test_git_install_plan() -> result<unit> {
                         [_StatusEntry(b"z",text.repeat("b",39),0o100644),extra]] {
             test.expect(is_none(_install_plan(some(image),files,entries,attrs,true,plain,|key,limit| some(b""))),"no usable change");
         }
-        for key in [b".git",b"..",b".gitattributes",b"dir/.gitattributes",b"/",b"a\0b",encoding.bytes(text.repeat("y",256))] {
+        for key in [b".gitattributes",b"dir/.gitattributes"] {
+            let added = _StatusEntry(key,id,0o100644);
+            test.expect(is_some(_install_plan(some(image),files,[current,added],attrs,true,plain,read)),"attribute addition");
+            let link = _StatusEntry(key,id,0o120000);
+            test.expect(is_none(_install_plan(some(image),files,[current,link],attrs,true,plain,|_,_| some(b"file"))),"attribute link");
+        }
+        for key in [b".git",b"..",b".GitAttributes",b"dir/.gitattributes/file",b"/",b"a\0b",encoding.bytes(text.repeat("y",256))] {
             let added = _StatusEntry(key,id,0o100644);
             test.expect(is_none(_install_plan(some(image),files,[current,added],attrs,true,plain,read)),"special path");
         }
@@ -7871,7 +7877,7 @@ fn test_git_install_parent() -> result<unit> {
         test.equal(_install_parent(bytes.concat(prefix,hex"ff"),tracked),true);
         test.equal(_install_parent(bytes.concat(prefix,b"nested/extra"),tracked),true);
         test.equal(_install_parent(bytes.concat(prefix,b"absent/new"),tracked),false);
-        test.equal(_install_parent(bytes.concat(prefix,b"nested/.gitattributes"),tracked),false);
+        test.equal(_install_parent(bytes.concat(prefix,b"nested/.gitattributes"),tracked),true);
         test.equal(_install_parent(bytes.concat(prefix,b".git/config"),tracked),false);
         test.equal(_install_parent(bytes.concat(prefix,b"../escape"),tracked),false);
         test.equal(_install_parent(bytes.concat(prefix,b".GitAttributes"),tracked),false);
@@ -8292,7 +8298,7 @@ fn test_git_install_directories() -> result<unit> {
         let siblings = [file(b"x/first"),file(key),file(b"a/new/other"),file(b"x/y/more"),file(b"a/a")];
         test.equal(_install_folders(_InstallPlan(4,kept,siblings)),some([b"a/new",b"a/new/sub",b"x",b"x/y"]));
         test.equal(_install_folders(_InstallPlan(3,kept,[file(b"a/file"),file(leaf)])),some(list<bytes>()));
-        for bad in [b".git/config",b"x/../y",b".gitattributes",b"x/.gitattributes",b".GitAttributes/child",
+        for bad in [b".git/config",b"x/../y",b".GITATTRIBUTES",b"dir/.GitAttributes",b".GitAttributes/child",
                     b"a/./b",encoding.bytes(text.repeat("a",256)+"/x")] {
             test.expect(!_install_path(bad),"unsafe checkout path");
             test.expect(is_none(_install_folders(_InstallPlan(2,kept,[file(bad)]))),"invalid child");
@@ -8928,6 +8934,81 @@ fn test_git_named_http() -> result<unit> {
         test.equal(fetch.plan.changes,[_FetchChange(dest,some(old),tip,true)]);
         test.equal(fetch.tips,[tip]);
         test.expect(set_contains(fetch.common,old),"wrong remote base");
+        ok(())
+    })
+}
+
+fn test_git_install_rules() -> result<unit> {
+    trials(|n| {
+        let key = b".gitattributes";
+        let nested = b"lib/.gitattributes";
+        let path = encoding.bytes("lib/"+int_text(n)+".txt");
+        let prior = b"*.txt text eol=crlf\n";
+        let next = b"*.txt text eol=lf\n";
+        let some(attrs) = _attribute_table([],[(b"",prior)],[b"[attr]windows text eol=crlf\n"],
+             b"top.txt text eol=lf\n",false,|_| none()) else { return err("old settings"); };
+        for good in [key,nested] {
+            test.expect(_install_rule_file(good) && _install_path(good),"attribute leaf");
+        }
+        for bad in [b".GitAttributes",b"lib.gitattributes",b".gitattributes/file",b"README"] {
+            test.expect(!_install_rule_file(bad),"not an attribute leaf");
+            test.expect(is_none(_install_rules(attrs,bad,none())),"unrelated path");
+        }
+        test.expect(is_none(_install_rules(attrs,key,some(b"[attr]windows -text"))),"macro replacement");
+        test.expect(is_none(_install_rules(attrs,nested,some(b"bad\0rule"))),"invalid rules");
+        let some(root) = _install_rules(attrs,key,some(next)) else { return err("replace root"); };
+        let some(table) = _install_rules(root,nested,some(b"*.txt windows\n")) else { return err("nested rules"); };
+        let some(back) = _install_rules(table,nested,none()) else { return err("remove rules"); };
+        let policy = _InstallPolicy(false,false,true);
+        let ending = |rules,name| _install_lines(_path_attributes(rules,name),policy);
+        test.equal(ending(attrs,path),some(false));
+        test.equal(ending(attrs,b"top.txt"),none());
+        test.equal(ending(root,path),none());
+        test.equal(ending(table,path),some(false));
+        test.equal(ending(back,path),none());
+        let oid = hex"0102030405060708090a0b0c0d0e0f1011121314";
+        let id = encoding.hex(oid);
+        let fresh = "0102030405060708090a0b0c0d0e0f1011121315";
+        let data = "0102030405060708090a0b0c0d0e0f1011121316";
+        let stat = [1,2,3,4,5,6,7,n,bytes.len(prior)];
+        let file = _InstallFile(key,oid,0o100644,prior);
+        let index = _install_index(_InstallPlan(2+n%3,map<bytes,bytes>(),[file]),|_,_,_| ok(stat),|_| id)?;
+        let some(files) = _status_index(some(index),|_| id) else { return err("index"); };
+        let read = |token,room| {
+            if token==id { return some(prior); }
+            if token==fresh { return some(next); }
+            some(b"line\n")
+        };
+        let rule = _StatusEntry(key,fresh,0o100644);
+        let early = _StatusEntry(b"!early.txt",data,0o100644);
+        let late = _StatusEntry(path,data,0o100644);
+        let some((plan,old,_)) = _install_plan(some(index),files,[late,rule,early],attrs,true,policy,read)
+            else { return err("rule change"); };
+        test.equal(old[0].data,prior);
+        test.equal([for item in plan.added { item.data }],[b"line\r\n",next,b"line\n"]);
+        let some((drop,_,_)) = _install_plan(some(index),files,[early,late],attrs,true,policy,read)
+            else { return err("delete before checkout"); };
+        test.equal([for item in drop.added { item.data }],[b"line\n",b"line\n"]);
+        let stable = _InstallFile(b"top.txt",oid,0o100644,b"abc");
+        let other = _InstallFile(path,oid,0o100644,b"abc");
+        let packed = _install_index(_InstallPlan(4,map<bytes,bytes>(),[stable,other]),
+            |_,_,_| ok([1,2,3,4,5,6,7,n,3]),|_| id)?;
+        let some(kept) = _status_index(some(packed),|_| id) else { return err("files"); };
+        let some(rows) = _install_rows(packed,kept) else { return err("original rows"); };
+        let some(gone) = _install_rules(attrs,key,none()) else { return err("removed rules"); };
+        let some(touched) = _install_refresh(attrs,gone,false,kept,rows) else { return err("stat refresh"); };
+        let some(row) = map_get(touched,path) else { return err("cached row"); };
+        let some(old_row) = map_get(rows,path) else { return err("old row"); };
+        test.equal(row[16..36],old_row[16..36]);
+        test.equal(row[40..],old_row[40..]);
+        test.equal(row[..16],hex"00000000000000000000000000000000");
+        test.equal(row[36..40],hex"00000000");
+        test.equal(map_get(touched,b"top.txt"),map_get(rows,b"top.txt"));
+        let mut broken = rows;
+        put(broken,path,b"");
+        test.expect(is_none(_install_refresh(attrs,gone,false,kept,broken)),"truncated stat");
+        test.equal(_install_payload(key,id,0o120000,b"target",128,attrs,policy),none());
+        test.equal(_install_payload(key,id,0o100644,b"[attr]old -text",128,attrs,policy),none());
         ok(())
     })
 }

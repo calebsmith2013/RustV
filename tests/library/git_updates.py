@@ -1634,14 +1634,14 @@ def exercise(app, work):
         git(src, "commit", "-qm", "link attributes")
         git(work, "clone", "-q", str(src), str(dst))
         remote = git(dst, "remote", "get-url", "origin")
-        def update_links():
+        def update_links(status=""):
             git(src, "add", "-A")
             git(src, "commit", "-qm", "change links")
             lines = subprocess.check_output([app, "apply", remote], cwd=dst, input="continue\n",
                                             text=True, env=env, timeout=30).splitlines()
             assert lines == ["behind", "pulled"], lines
             assert git(dst, "write-tree") == git(src, "rev-parse", "HEAD^{tree}")
-            assert git(dst, "status", "--porcelain") == ""
+            assert git(dst, "status", "--porcelain") == status
             assert not list((dst / ".git").glob(".checkout-*"))
             assert not list(dst.glob(".link-*"))
         target = b"../absent-\xfe/$Id$\n"
@@ -1668,6 +1668,29 @@ def exercise(app, work):
         (src / "more/ref").unlink()
         update_links()
         assert not (dst / "more").exists()
+        rules = src / ".gitattributes"
+        (src / "lib").mkdir()
+        (src / "lib/data.txt").write_bytes(b"initial\n")
+        rules.write_bytes(b"*.txt text eol=crlf\n")
+        update_links()
+        assert (dst / "lib/data.txt").read_bytes() == b"initial\r\n"
+        (src / "lib/.gitattributes").write_bytes(b"*.txt text eol=lf\n")
+        (src / "lib/data.txt").write_bytes(b"local\n")
+        (src / "other.txt").write_bytes(b"root\n")
+        update_links()
+        assert (dst / "lib/data.txt").read_bytes() == b"local\n"
+        assert (dst / "other.txt").read_bytes() == b"root\r\n"
+        (src / "lib/.gitattributes").unlink()
+        (src / "lib/data.txt").write_bytes(b"inherited\n")
+        update_links()
+        assert (dst / "lib/data.txt").read_bytes() == b"inherited\r\n"
+        rules.unlink()
+        (src / "lib/data.txt").write_bytes(b"removed\n")
+        # No write to other.txt. It now has unnormalized CRLF bytes and
+        # the old index stat must not hide the change from Git.
+        update_links("M other.txt")
+        assert (dst / "other.txt").read_bytes() == b"root\r\n"
+        assert (dst / "lib/data.txt").read_bytes() == b"removed\n"
         git(dst, "fsck", "--no-dangling")
 
     # A checked v2 index can take ordinary root additions directly. An
