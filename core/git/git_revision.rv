@@ -435,6 +435,16 @@ fn _revision_location(text expression, mut fn(text) -> option<_RevisionValue> re
 }
 
 
+// Parent operators require an explicit base. A leading colon can
+// select a commit by message, but a stage or index path alone cannot
+// provide a committed snapshot or a verified history starting point.
+fn _revision_unbound(text expression) -> bool {
+    if expression=="" { return true; }
+    let first = text_byte_at(expression,0);
+    if first==94 || first==126 { return true; }
+    first==58 && !utf8.starts_with(expression,":/")
+}
+
 // Once a base object has been selected the remaining suffix is a literal
 // tree path. A missing member is conclusive, even when its name looks
 // like a selector. Consult the provider only for an unresolved expression.
@@ -442,15 +452,19 @@ fn _revision_request(text expression, bool commit, fn(text) -> _RevisionRead<_Re
                      fn(bytes,int,int) -> option<(bytes,bool)> find,
                      fn(bytes) -> option<_RevisionValue> load,
                      fn() -> option<result<bytes>> fallback) -> option<result<bytes>> {
-    let mut resolved = false;
+    if _revision_unbound(expression) { return none(); }
+    // A literal @ before a path may name a branch. Preserve the
+    // provider's lookup and its handling of inputs beyond our budget.
+    if utf8.byte_len(expression)>4096 || utf8.starts_with(expression,"@:") { return fallback(); }
+    let mut retry = false;
     let selected = _revision_location(expression,|base| {
         match resolve(base) {
-            _RevisionRead::Found(object) { resolved=true; some(object) }
-            _RevisionRead::Missing { resolved=true; none() }
-            _RevisionRead::Retry { none() }
+            _RevisionRead::Found(object) { some(object) }
+            _RevisionRead::Missing { none() }
+            _RevisionRead::Retry { retry=true; none() }
         }
     },find,load);
-    if !resolved { return fallback(); }
+    if retry { return fallback(); }
     let object = selected?;
     if commit && object.kind!=1 { return some(err("revision must refer to a commit")); }
     if object.kind==3 { return none(); }

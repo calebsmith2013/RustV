@@ -6668,6 +6668,38 @@ fn test_git_ignore_escapes() -> result<unit> {
     })
 }
 
+fn test_git_unbound_revisions() -> result<unit> {
+    trials(|n| {
+        let member = "entry-"+int_text(n);
+        let absent = |tree,i,j| none::<(bytes,bool)>();
+        let load = |key| none::<_RevisionValue>();
+        let skip = |base| { test.expect(false,"unexpected revision lookup"); _RevisionRead::Retry };
+        let reject = || { test.expect(false,"unexpected revision retry"); none::<result<bytes>>() };
+        let fallback = || some(ok(b"other"));
+        for commit in [true,false] {
+            for spec in ["","^","~","^2","~3:"+member,"^{/sample}",":",":"+member,":0:"+member,":2:"+member] {
+                test.expect(_revision_unbound(spec),spec);
+                test.equal(_revision_request(spec,commit,skip,absent,load,reject),none::<result<bytes>>());
+            }
+            for spec in [member+"^{tree",member+"^{/missing:",member+"@{","@{0"] {
+                test.expect(!_revision_unbound(spec),spec);
+                test.equal(_revision_request(spec,commit,skip,absent,load,reject),none::<result<bytes>>());
+            }
+            for spec in ["@:"+member,member+":"+text.repeat("x",4096)] {
+                test.equal(_revision_request(spec,commit,skip,absent,load,fallback),some(ok(b"other")));
+            }
+            let search = ":/"+member+"^{";
+            test.expect(!_revision_unbound(search),"global search");
+            let hit = _RevisionValue(1,b"id",b"root");
+            test.equal(_revision_request(search,commit,|base| {
+                test.equal(base,search);
+                _RevisionRead::Found(hit)
+            },absent,load,reject),some(ok(b"root")));
+        }
+        ok(())
+    })
+}
+
 fn test_git_interleaved_index() -> result<unit> {
     trials(|n| {
         let bucket = n%256;

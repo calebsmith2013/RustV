@@ -948,6 +948,8 @@ def exercise(app, work):
             assert result == b"revision must refer to a commit", (spec, result)
 
     def directory_snapshots():
+        for spec in ("^", "~2", "^{/objects}", ":plain", ":2:dir/é 7", "HEAD^{tree", "HEAD@{0"):
+            assert read(spec, "plain") == b"-", spec
         for base in ("HEAD", "HEAD^0", "HEAD^{tree}", tree, "release", "nested-entries", tip[:11]):
             assert read(base + ":", "dir/é 7") == b"=plain"
             for path in ("dir", "dir/"):
