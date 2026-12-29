@@ -1,96 +1,365 @@
-use rust native;
 // SPDX-License-Identifier: GPL-3.0-only
-use lettre::transport::smtp::{
-    authentication::Credentials,
-    client::{Certificate, Tls, TlsParameters},
-    extension::ClientId,
-};
-use lettre::{message::Mailbox, Message, SmtpTransport, Transport};
-use serde::Deserialize;
-use std::{fs, time::Duration};
+// Submit a single plain-text message, or check an authenticated connection.
+// Keep the reply text private. The server can include addresses and credentials.
+use std bytes as buf;
+use std encoding;
+use std fs;
+use std json;
+use std net;
+use std text as utf8;
+use std time;
+use std url;
 
-#[derive(Deserialize)]
-struct Smtp {
-    text host,
-    text port,
-    text domain,
-    text sender,
-    text username,
-    text password,
-    text ca,
+json struct _Settings(text host, text port, text domain, text sender, text username,
+                      text password, text ca);
+struct _Mailbox(text address, text header, bool international);
+struct _Relay(text endpoint, bool implicit, text greeting, option<bytes> authority, _Mailbox sender);
+struct _Message(_Mailbox recipient, text content);
+struct _Reply(int code, list<text> lines);
+
+const _WAIT = 10000;
+const _INVALID = "Invalid SMTP settings";
+const _FAILED = "SMTP connection check failed";
+const _REJECTED = "SMTP authentication rejected (535)";
+
+// Accept exactly one PEM certificate. The SDK verifies the chain and server name.
+fn _authority(text file) -> result<option<bytes>> {
+    if file == "" { return ok(none()); }
+    let pem = utf8.trim(fs.read_text_bounded(path(file), 131072)?);
+    let begin = "-----BEGIN CERTIFICATE-----";
+    let end = "-----END CERTIFICATE-----";
+    if utf8.byte_len(pem) <= utf8.byte_len(begin) + utf8.byte_len(end) ||
+       !utf8.starts_with(pem, begin) || !utf8.ends_with(pem, end) { return err(_INVALID); }
+    let block = pem[utf8.byte_len(begin)..utf8.byte_len(pem)-utf8.byte_len(end)];
+    let stripped = text_replace(text_replace(block, "\r", ""), "\n", "");
+    let data = encoding.decode64(stripped)?;
+    if buf.len(data) == 0 || buf.len(data) > 65536 { return err(_INVALID); }
+    ok(some(data))
 }
 
-fn transport(Smtp smtp) -> result<(SmtpTransport, Mailbox), Box<dyn std::error::Error>> {
-    if is_empty(smtp.host) || is_empty(smtp.username) != is_empty(smtp.password) {
-        return err("Incomplete SMTP settings".into());
-    }
-    if smtp.domain.chars().any(|ch| ch.is_control() || ch.is_whitespace()) {
-        return err("Invalid SMTP greeting".into());
-    }
-    let sender = smtp.sender.parse()?;
-    let port: u16 = smtp.port.parse()?;
-    let mut tls = TlsParameters::builder(smtp.host.clone());
-    if !is_empty(smtp.ca) {
-        tls = tls.add_root_certificate(Certificate::from_pem(&fs::read(&smtp.ca)?)?);
-    }
-    let security = if port == 465 {
-        Tls::Wrapper(tls.build()?)
-    } else {
-        Tls::Required(tls.build()?)
-    };
-    let mut client = SmtpTransport::starttls_relay(&smtp.host)?
-        .port(port)
-        .tls(security)
-        .timeout(some(Duration::from_secs(10)));
-    if !is_empty(smtp.domain) {
-        client = client.hello_name(ClientId::Domain(smtp.domain));
-    }
-    if !is_empty(smtp.username) {
-        client = client.credentials(Credentials::new(smtp.username, smtp.password));
-    }
-    ok((client.build(), sender))
-}
-
-// Exercise the same verified TLS connection and SMTP authentication as
-// delivery, but issue only NOOP after login. Never return server reply text.
-pub fn verify(text settings) -> result<bool, text> {
-    let smtp: Smtp = serde_json::from_str(&settings).map_err(|_| "Invalid SMTP settings")?;
-    if is_empty(smtp.username) || is_empty(smtp.password) {
-        return err("SMTP credentials required".into());
-    }
-    let (client, _) = transport(smtp).map_err(|_| "Invalid SMTP settings")?;
-    match client.test_connection() {
-        ok(true) => ok(true),
-        err(error) if error.status().is_some_and(|code| code.to_string() == "535") => {
-            err("SMTP authentication rejected (535)".into())
+// Reject empty DNS labels and a hyphen at either end. The relay must be ASCII.
+fn _domain(text value, bool unicode) -> bool {
+    if value == "" || utf8.byte_len(value) > 253 { return false; }
+    for label in text_split(value, ".") {
+        if label == "" || utf8.byte_len(label) > 63 ||
+           utf8.starts_with(label, "-") || utf8.ends_with(label, "-") { return false; }
+        for c in utf8.iter_codepoints(label) {
+            if c == 45 || (c >= 48 && c <= 57) || (c >= 65 && c <= 90) ||
+               (c >= 97 && c <= 122) || (unicode && c >= 160 && !utf8.is_whitespace(c)) {
+                continue;
+            }
+            return false;
         }
-        _ => err("SMTP connection check failed".into()),
     }
+    true
 }
 
-fn deliver(
-    &str settings,
-    &str to,
-    &str subject,
-    text body,
-) -> result<(), Box<dyn std::error::Error>> {
-    let (client, sender) = transport(serde_json::from_str(settings)?)?;
-    let message = Message::builder()
-        .from(sender)
-        .to(to.parse()?)
-        .subject(subject)
-        .body(body)?;
-    client.send(&message)?;
+// Respect escaped quotes in quoted mailbox names and local parts.
+fn _unquote(text value) -> result<text> {
+    let n = utf8.byte_len(value);
+    if n < 2 || !utf8.starts_with(value, "\"") || !utf8.ends_with(value, "\"") {
+        return err(_INVALID);
+    }
+    let mut out = "";
+    let mut escape = false;
+    for c in utf8.iter_codepoints(value[1..n-1]) {
+        if !escape && c == 34 { return err(_INVALID); }
+        if !escape && c == 92 { escape = true; continue; }
+        text_push_codepoint(out, c);
+        escape = false;
+    }
+    if escape { return err(_INVALID); }
+    ok(out)
+}
+
+// A dot-atom has no empty segment. Quoted local parts remain quoted on the wire.
+fn _local(text value) -> bool {
+    if value == "" || utf8.byte_len(value) > 64 { return false; }
+    if utf8.starts_with(value, "\"") { return is_ok(_unquote(value)); }
+    let mut dot = true;
+    for c in utf8.iter_codepoints(value) {
+        if (c == 46 && dot) || utf8.is_whitespace(c) ||
+           c == 34 || c == 40 || c == 41 || c == 44 || c == 58 || c == 59 ||
+           c == 60 || c == 62 || c == 64 || c == 91 || c == 92 || c == 93 { return false; }
+        dot = c == 46;
+    }
+    !dot
+}
+
+// Include literal destination addresses without allowing a route or a port.
+fn _destination(text name) -> bool {
+    let n = utf8.byte_len(name);
+    if n <= 2 || !utf8.starts_with(name, "[") || !utf8.ends_with(name, "]") {
+        return _domain(name, true);
+    }
+    let literal = name[1..n-1];
+    let ipv6 = utf8.starts_with(utf8.ascii_lower(literal), "ipv6:");
+    let address = if ipv6 { literal[5..] } else { literal };
+    let some(ip) = url.ip(address) else { return false; };
+    (ip.version == 6) == ipv6
+}
+
+// Fold between complete RFC 2047 encoded words. Each fits on a 78-byte line.
+fn _words(text value) -> text {
+    let mut out = "";
+    let mut i = 0;
+    let n = utf8.byte_len(value);
+    while i < n {
+        let mut end = i + 42;
+        if end >= n { end = n; }
+        while end < n && (text_byte_at(value, end) & 192) == 128 { end -= 1; }
+        if i > 0 { text_append(out, "\r\n "); }
+        let part = encoding.base64(encoding.bytes(value[i..end]));
+        text_append(out, "=?UTF-8?B?" + part + "?=");
+        i = end;
+    }
+    out
+}
+
+// Build both the envelope and a single header. Reject controls before trimming.
+fn _mailbox(text input) -> result<_Mailbox> {
+    if utf8.has_control(input) { return err(_INVALID); }
+    let value = utf8.trim(input);
+    let mut name = "";
+    let mut address = value;
+    if utf8.ends_with(value, ">") {
+        let some(open) = utf8.rfind(value, "<") else { return err(_INVALID); };
+        name = utf8.trim(value[..open]);
+        address = value[open+1..utf8.byte_len(value)-1];
+        if utf8.starts_with(name, "\"") { name = _unquote(name)?; }
+        else if utf8.contains_any(name, [34,44,59,60,62]) { return err(_INVALID); }
+    }
+    let some(at) = utf8.rfind(address, "@") else { return err(_INVALID); };
+    if utf8.byte_len(address) > 254 || !_local(address[..at]) || !_destination(address[at+1..]) {
+        return err(_INVALID);
+    }
+    let mut international = false;
+    for c in utf8.iter_codepoints(address) {
+        if c > 127 { international = true; }
+    }
+    let header = if name == "" { address } else { _words(name) + "\r\n <" + address + ">" };
+    ok(_Mailbox(address, header, international))
+}
+
+// A named settings object prevents a positional array from reordering credentials.
+fn _settings(text settings) -> result<_Settings> {
+    if !utf8.starts_with(utf8.trim(settings), "{") { return err(_INVALID); }
+    json.decode::<_Settings>(settings)
+}
+
+// Parse settings before opening any socket. Use one destination for DNS and TLS.
+fn _relay(_Settings smtp) -> result<_Relay> {
+    if (smtp.username == "") != (smtp.password == "") || utf8.has_control(smtp.domain) ||
+       utf8.byte_len(smtp.domain) > 255 || utf8.contains_any(smtp.username, [0]) ||
+       utf8.contains_any(smtp.password, [0]) || !utf8.ascii_digits(smtp.port) {
+        return err(_INVALID);
+    }
+    for c in utf8.iter_codepoints(smtp.domain) {
+        if utf8.is_whitespace(c) { return err(_INVALID); }
+    }
+    let port = parse_int(smtp.port)?;
+    if port == 0 || port > 65535 { return err(_INVALID); }
+    let mut host = smtp.host;
+    if let some(ip) = url.ip(host) {
+        if ip.version == 6 { host = "[" + host + "]"; }
+    } else if !_domain(host, false) { return err(_INVALID); }
+    let greeting = if smtp.domain == "" { "[127.0.0.1]" } else { smtp.domain };
+    ok(_Relay(f"{host}:{port}", port == 465, greeting, _authority(smtp.ca)?, _mailbox(smtp.sender)?))
+}
+
+// Use the UTC date, whole seconds and the numeric zone required by RFC 5322.
+fn _date() -> result<text> {
+    let now = time.now_rfc3339()?;
+    let months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+    let month = parse_int(now[5..7])?;
+    ok(now[8..10] + " " + months[month-1] + " " + now[..4] + " " + now[11..19] + " +0000")
+}
+
+// Canonicalize text line endings before MIME transfer encoding. Base64 has no
+// leading dots, so even a line containing only a period remains part of the body.
+fn _message(_Mailbox sender, text to, text subject, text body) -> result<_Message> {
+    let recipient = _mailbox(to)?;
+    if utf8.has_control_except(subject, "\t") { return err(_INVALID); }
+    let mut out = "Date: " + _date()? + "\r\nFrom: " +
+        sender.header + "\r\nTo: " + recipient.header + "\r\nSubject: " + _words(subject) +
+        "\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n" +
+        "Content-Transfer-Encoding: base64\r\n\r\n";
+    let lf = text_replace(text_replace(body, "\r\n", "\n"), "\r", "\n");
+    let encoded = encoding.base64(encoding.bytes(text_replace(lf, "\n", "\r\n")));
+    let n = utf8.byte_len(encoded);
+    let mut i = 0;
+    while i < n {
+        let end = if n - i > 76 { i + 76 } else { n };
+        text_append(out, encoded[i..end]);
+        text_append(out, "\r\n");
+        i = end;
+    }
+    text_append(out, ".\r\n");
+    ok(_Message(recipient, out))
+}
+
+// Read one reply without pipelining. The deadline covers all fragments and
+// continuation lines. A final line must end the reply, including at STARTTLS.
+fn _read(net.Connection stream) -> result<_Reply> {
+    let deadline = time.monotonic_ms() + _WAIT;
+    let mut pending = b"";
+    let mut code = 0;
+    let mut lines = list<text>();
+    while list_len(lines) < 128 {
+        let now = time.monotonic_ms();
+        if now >= deadline { return err(_FAILED); }
+        let some(lf) = buf.find_byte(pending, 0, 10) else {
+            if buf.len(pending) >= 512 { return err(_FAILED); }
+            let some(chunk) = net.tcp_read(stream, 4096, deadline - now)? else { return err(_FAILED); };
+            if buf.len(chunk) == 0 { return err(_FAILED); }
+            pending = buf.concat(pending, chunk);
+            continue;
+        };
+        if lf < 4 || lf >= 512 || pending[lf-1] != 13 { return err(_FAILED); }
+        let prefix = encoding.text(pending[..3])?;
+        if !utf8.ascii_digits(prefix) { return err(_FAILED); }
+        let status = parse_int(prefix)?;
+        if status < 200 || status > 599 || (code != 0 && status != code) { return err(_FAILED); }
+        code = status;
+        let more = pending[3] == 45;
+        if lf > 4 && !more && pending[3] != 32 { return err(_FAILED); }
+        let line = if lf > 4 { encoding.text(pending[4..lf-1])? } else { "" };
+        if utf8.has_control_except(line, "\t") { return err(_FAILED); }
+        push(lines, line);
+        pending = pending[lf+1..];
+        if !more {
+            if buf.len(pending) != 0 { return err(_FAILED); }
+            return ok(_Reply(code, lines));
+        }
+    }
+    err(_FAILED)
+}
+
+// Keep server diagnostics out of the public error. Only report a 535 during AUTH.
+fn _expect(_Reply reply, int expected, bool login) -> result<unit> {
+    if reply.code == expected { return ok(()); }
+    if login && reply.code == 535 { return err(_REJECTED); }
+    err(_FAILED)
+}
+
+// Write one line and wait for its complete response.
+fn _command(net.Connection stream, text command) -> result<_Reply> {
+    net.tcp_write(stream, encoding.bytes(command + "\r\n"), _WAIT)?;
+    _read(stream)
+}
+
+// The greeting on line one is never an extension, even if it looks like one.
+fn _hello(net.Connection stream, text domain) -> result<set<text>> {
+    let reply = _command(stream, "EHLO " + domain)?;
+    _expect(reply, 250, false)?;
+    let mut capabilities = set<text>();
+    for i in 1..list_len(reply.lines) {
+        if reply.lines[i] == "" { continue; }
+        let parts = text_split(utf8.ascii_lower(reply.lines[i]), " ");
+        if parts[0] == "auth" {
+            for j in 1..list_len(parts) {
+                set_insert(capabilities, "auth " + parts[j]);
+            }
+        } else {
+            set_insert(capabilities, parts[0]);
+        }
+    }
+    ok(capabilities)
+}
+
+// Require a positive upgrade. Discard the entire plaintext capability set.
+fn _upgrade(net.Connection stream, text domain) -> result<unit> {
+    _expect(_read(stream)?, 220, false)?;
+    if !set_contains(_hello(stream, domain)?, "starttls") { return err(_FAILED); }
+    _expect(_command(stream, "STARTTLS")?, 220, false)
+}
+
+// Prefer PLAIN over LOGIN on a verified TLS connection. A long initial
+// response must wait for a continuation instead of overflowing the AUTH line.
+fn _auth(net.Connection stream, _Settings smtp, set<text> offered) -> result<unit> {
+    if smtp.username == "" { return ok(()); }
+    if set_contains(offered, "auth plain") {
+        let response = encoding.base64(encoding.bytes("\0" + smtp.username + "\0" + smtp.password));
+        if utf8.byte_len(response) + 13 <= 512 {
+            return _expect(_command(stream, "AUTH PLAIN " + response)?, 235, true);
+        }
+        _expect(_command(stream, "AUTH PLAIN")?, 334, true)?;
+        return _expect(_command(stream, response)?, 235, true);
+    }
+    if set_contains(offered, "auth login") {
+        _expect(_command(stream, "AUTH LOGIN")?, 334, true)?;
+        _expect(_command(stream, encoding.base64(encoding.bytes(smtp.username)))?, 334, true)?;
+        return _expect(_command(stream, encoding.base64(encoding.bytes(smtp.password)))?, 235, true);
+    }
+    err(_FAILED)
+}
+
+// Declare SMTPUTF8 only when the envelope requires it. One recipient per call.
+fn _submit(net.Connection stream, _Mailbox sender, _Message message, set<text> offered)
+        -> result<unit> {
+    let international = sender.international || message.recipient.international;
+    if international && !set_contains(offered, "smtputf8") { return err(_FAILED); }
+    let extension = if international { " SMTPUTF8" } else { "" };
+    _expect(_command(stream, "MAIL FROM:<" + sender.address + ">" + extension)?, 250, false)?;
+    let received = _command(stream, "RCPT TO:<" + message.recipient.address + ">")?;
+    if received.code != 251 && received.code != 252 { _expect(received, 250, false)?; }
+    _expect(_command(stream, "DATA")?, 354, false)?;
+    net.tcp_write(stream, encoding.bytes(message.content), _WAIT)?;
+    _expect(_read(stream)?, 250, false)
+}
+
+// A missing delivery is the authenticated check. QUIT cannot undo acceptance.
+fn _session(net.Connection stream, _Settings smtp, _Relay relay, option<_Message> delivery)
+        -> result<unit> {
+    if relay.implicit { _expect(_read(stream)?, 220, false)?; }
+    let offered = _hello(stream, relay.greeting)?;
+    _auth(stream, smtp, offered)?;
+    if let some(message) = delivery {
+        _submit(stream, relay.sender, message, offered)?;
+    } else {
+        _expect(_command(stream, "NOOP")?, 250, false)?;
+    }
+    let _ = net.tcp_write(stream, b"QUIT\r\n", _WAIT);
     ok(())
 }
 
-pub fn send(
-    text settings,
-    text to,
-    text subject,
-    text body,
-) -> result<bool, text> {
-    deliver(&settings, &to, &subject, body)
-        .map(|_| true)
-        .map_err(|_| "Email delivery failed".into())
+// tcp_start_tls consumes all aliases of the raw connection, even on failure.
+fn _exchange(_Settings smtp, _Relay relay, option<_Message> delivery) -> result<unit> {
+    let raw = net.tcp_connect(relay.endpoint, _WAIT)?;
+    if !relay.implicit && is_err(_upgrade(raw, relay.greeting)) {
+        net.tcp_close(raw);
+        return err(_FAILED);
+    }
+    let stream = net.tcp_start_tls(raw, smtp.host, relay.authority, _WAIT)?;
+    let outcome = _session(stream, smtp, relay, delivery);
+    net.tcp_close(stream);
+    outcome
+}
+
+// Exercise the same TLS and authentication path as delivery, with no envelope.
+fn verify(text settings) -> result<bool> {
+    let ok(smtp) = _settings(settings) else { return err(_INVALID); };
+    if smtp.username == "" || smtp.password == "" { return err("SMTP credentials required"); }
+    let ok(relay) = _relay(smtp) else { return err(_INVALID); };
+    match _exchange(smtp, relay, none()) {
+        ok(_) { ok(true) }
+        err(reason) {
+            if reason == _REJECTED { return err(_REJECTED); }
+            err(_FAILED)
+        }
+    }
+}
+
+// Prepare the entire message before making a connection.
+fn _deliver(text settings, text to, text subject, text body) -> result<unit> {
+    let smtp = _settings(settings)?;
+    let relay = _relay(smtp)?;
+    let message = _message(relay.sender, to, subject, body)?;
+    _exchange(smtp, relay, some(message))
+}
+
+// Expose one stable delivery failure to callers, independent of the relay.
+fn send(text settings, text to, text subject, text body) -> result<bool> {
+    if is_err(_deliver(settings, to, subject, body)) { return err("Email delivery failed"); }
+    ok(true)
 }

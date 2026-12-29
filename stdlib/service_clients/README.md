@@ -14,7 +14,7 @@ build/clients-sdk/rustv1 build --sdk-only path/to/application -o application
 
 The first build needs Cargo registry access or an existing cache for this workspace's locked dependencies. It leaves the regular SDK and its offline dependency mirror intact. The separate host SDK lives in `build/clients-sdk`. Use the same Rust toolchain for SDK and application builds. Applications only need the imports they use. Build with `--sdk-only` to reject application Cargo imports. The prebuilt release kits do not include these clients.
 
-The packages are synchronous. Run network and expensive password operations on a worker where blocking would delay other tasks. The [client tests](../../tests/programs/service_clients/clients.rv) exercise every call. The [SAML test](../../tests/sdk/service_clients.py) uses throwaway certificates and local processes.
+The packages are synchronous. Run network and expensive password operations on a worker where blocking would delay other tasks. The [client tests](../../tests/programs/service_clients/clients.rv) exercise every call. The [protocol tests](../../tests/sdk/service_clients.py) use temporary certificates, local processes and loopback sockets.
 
 ## Password verification
 
@@ -65,6 +65,17 @@ Import `use sdk mail_smtp;`. The settings argument is a JSON object with text fi
 - `send(settings, to, subject, body)` submits one plain-text message. A relay with no authentication requires both credential fields to be empty.
 
 Both return true on success. The caller decides whether and when to retry a delivery.
+
+The RustV client uses the [SDK TLS trust roots](../../docs/api/net.md)
+when `ca` is empty. To migrate an explicit `ca` setting, supply one
+PEM certificate for this relay. It replaces the default roots. Use the
+bare DNS name or IP address covered by the relay certificate as `host`.
+Authentication requires PLAIN or LOGIN after TLS verification.
+
+Use one mailbox per address, with an optional display name, such as
+`Project Team <team@example.test>`. International addresses require
+SMTPUTF8. Subjects and display names support Unicode. The body is a
+UTF-8 plain-text MIME part with CRLF line endings.
 
 ## SAML service provider
 

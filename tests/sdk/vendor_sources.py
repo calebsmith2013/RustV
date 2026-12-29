@@ -156,7 +156,8 @@ with tempfile.TemporaryDirectory() as td:
     assert functions["jwt_hs256"] == {"rustv": ["jwt_hs256.sign", "jwt_hs256.verify"], "other": []}
     assert functions["password_bcrypt"] == {
         "rustv": ["password_bcrypt.hash", "password_bcrypt.verify"], "other": []}
-    assert {"bcrypt", "blowfish", "jsonwebtoken"}.isdisjoint(clients["resolved"])
+    assert functions["mail_smtp"] == {"rustv": ["mail_smtp.send", "mail_smtp.verify"], "other": []}
+    assert {"bcrypt", "blowfish", "jsonwebtoken", "lettre"}.isdisjoint(clients["resolved"])
     assert all(name in functions for owners in clients["direct"].values() for name in owners)
     assert all((ROOT / "stdlib/service_clients" / name / "Cargo.toml").is_file()
                for owners in clients["direct"].values() for name in owners)

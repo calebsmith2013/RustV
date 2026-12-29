@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Compile with mail_smtp/lib.rv. Keep the production choice of TLS mode,
+// but move the connection to the fixture's unprivileged loopback port.
+use std io;
+use std json;
+
+fn main() -> result<unit> {
+    let settings = option_ok_or(io.read_line()?, "Missing settings")?;
+    let port = option_ok_or(io.read_line()?, "Missing port")?;
+    let smtp = json.decode::<_Settings>(settings)?;
+    let relay = _relay(smtp)?;
+    if smtp.host != "127.0.0.1" || relay.endpoint != "127.0.0.1:465" || !relay.implicit {
+        return err("Expected implicit TLS");
+    }
+    let local = _Relay("127.0.0.1:" + port, relay.implicit, relay.greeting, relay.authority, relay.sender);
+    _exchange(smtp, local, none())?;
+    print("ok");
+    ok(())
+}

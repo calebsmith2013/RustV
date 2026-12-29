@@ -1,0 +1,24 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use sdk mail_smtp;
+use std io;
+use std json;
+
+json struct Request(text action, text settings, text to, text subject, text body);
+
+// Only the local fixture supplies connections. Return the public result unchanged.
+fn main() -> result<unit> {
+    while let some(line) = io.read_line()? {
+        let request = json.decode::<Request>(line)?;
+        let response = match request.action {
+            "verify" { mail_smtp.verify(request.settings) }
+            "send" { mail_smtp.send(request.settings, request.to, request.subject, request.body) }
+            _ { return err("Invalid fixture action"); }
+        };
+        match response {
+            ok(true) { print("ok"); }
+            ok(false) { print("false"); }
+            err(message) { print(message); }
+        }
+    }
+    ok(())
+}

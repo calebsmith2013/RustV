@@ -125,6 +125,13 @@ blocking entry points to preserve existing `use sdk` calls. The current
 clients use text, bool and int parameters with a single result and a text
 error. Keep `bootstrap/standard.api` identical when porting each client.
 
+`mail_smtp` builds the envelope, MIME text, SMTP conversation and AUTH
+exchange in RustV. Only the post-TLS EHLO grants capabilities. Map the
+old PEM file setting to the one DER trust anchor accepted by `std net`.
+The port, TLS name and trust policy stay under host control. Reproduce
+the loopback checks with `make check-service-clients`. The fixture reads
+the message through Python's independent MIME parser.
+
 `password_bcrypt` preserves the former client's 72-byte input rule.
 It reads a fresh 16-byte salt through `std crypto` and uses `hash.equal`
 for the checksum comparison. The Blowfish table is the first 8,336 hex
