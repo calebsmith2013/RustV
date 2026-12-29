@@ -2620,3 +2620,4 @@ Integrity	compiler.interpolation	test_compiler_interpolated_text	compiler.format
 Integrity	compiler.transfers	test_compiler_statement_transfer	compiler.statement_transfer	Keep inherited moves, respect declaration boundaries and allow only final inputs to mutations and local initializers.
 Integrity	compiler.conditionals	test_compiler_conditional_chain	compiler.conditional_chain	Preserve branch coverage, final fallback blocks, missing else errors and counter guards across conditional chains.
 Integrity	compiler.module_items	test_compiler_module_items	compiler.instrument_item compiler.module_items	Select declarations, check target and host modes and skip inline tests when collecting coverage.
+Integrity	compiler.parameter_slots	test_compiler_parameter_slots	compiler.parameter_default compiler.duplicate_parameter compiler.parameter_output	Check default eligibility before reading expressions, and preserve writable and external parameter names.

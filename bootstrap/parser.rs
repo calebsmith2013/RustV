@@ -4061,6 +4061,41 @@ impl Parser {
         Ok((ty, Binding::Callback { arity, writable }))
     }
 
+    #[cfg(rv_scanner)]
+    fn parameter(&mut self, values: &mut Parameters, param: String, ty: String, binding: Binding) -> Result<()> {
+        self.check_binding(&param)?;
+        let expected = values.interface.inputs.get(values.params.len()).copied().unwrap_or(0);
+        if self.at("=") {
+            self.discard()?;
+            let value = syntax::rv_parameter_default(
+                param.clone(), values.exported, matches!(binding, Binding::Callback { .. }),
+                self.at(")") || self.at(","), || {
+                    let start = self.words.pos;
+                    let value = self.expression(&values.scope, 0)?;
+                    self.expect_expression(&values.scope, start, expected);
+                    // Keep the expression parser's diagnostic cursor for a malformed default.
+                    if !self.at(",") && !self.at(")") { self.expect(")")?; }
+                    Ok(value)
+                },
+            )?;
+            values.defaults.push((values.params.len(), value));
+        }
+        let duplicate = values.scope.bindings.define(param.clone(), binding, expected).is_some();
+        let writable = matches!(binding, Binding::Mutable | Binding::Callback { writable: true, .. });
+        let receiver = self.declarations.methods.enabled().then(|| super::methods::receiver_name(&ty).to_owned());
+        let output = syntax::rv_parameter_output(param, ty, writable, values.exported, duplicate)?;
+        if let Some(external) = output.p_external {
+            values.external.push(external);
+        }
+        if let Some(receiver) = receiver {
+            values.scope.receivers.insert(output.p_name.clone(), receiver);
+        }
+        values.params.push(output.p_code);
+        values.names.push(output.p_name);
+        Ok(())
+    }
+
+    #[cfg(not(rv_scanner))]
     fn parameter(&mut self, values: &mut Parameters, param: String, ty: String, binding: Binding) -> Result<()> {
         self.check_binding(&param)?;
         let expected = values.interface.inputs.get(values.params.len()).copied().unwrap_or(0);
@@ -4158,7 +4193,7 @@ impl Parser {
                 self.check_binding(name)?;
                 let expected = values.interface.inputs.get(i).copied().unwrap_or(0);
                 if values.scope.bindings.define(name.clone(), *binding, expected).is_some() {
-                    return Err(format!("duplicate parameter {name}"));
+                    return Err(syntax::rv_duplicate_parameter(name.clone()));
                 }
                 if let Some(ty) = receiver {
                     values.scope.receivers.insert(name.clone(), ty.clone());

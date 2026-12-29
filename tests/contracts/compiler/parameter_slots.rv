@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_compiler_parameter_slots() -> result<unit> {
+    trials(|n| {
+        let name = "var_"+int_text(n);
+        let ty = if n%2==0 { "u64" } else { "impl Fn(String) -> RvList<String>" };
+        let symbol = "p_"+name;
+        let repeated = "duplicate parameter "+name;
+        test.equal(duplicate_parameter(name),repeated);
+        for writable in [true,false] {
+            for exported in [true,false] {
+                let slot = parameter_output(name,ty,writable,exported,false)?;
+                test.equal(slot.name,name);
+                test.equal(slot.code,(if writable { "mut " } else { "" })+symbol+": "+ty);
+                if exported { test.equal(slot.external,some((symbol,ty))); }
+                else { test.expect(is_none(slot.external),"no external parameter"); }
+                match parameter_output(name,ty,writable,exported,true) {
+                    err(issue) { test.equal(issue,repeated); }
+                    ok(_) { return err("duplicate parameter accepted"); }
+                }
+            }
+        }
+        let mut reads = 0;
+        for exported in [true,false] {
+            for callback in [true,false] {
+                for empty in [true,false] {
+                    let value = parameter_default(name,exported,callback,empty,|| {
+                        reads+=1;
+                        ok("p_previous+1")
+                    });
+                    if exported {
+                        test.equal(value,err::<text>("exported native functions cannot have parameter defaults"));
+                    } else if callback {
+                        test.equal(value,err::<text>("callback parameters cannot have default values"));
+                    } else if empty {
+                        test.equal(value,err::<text>("expected a default value for "+name));
+                    } else {
+                        test.equal(value,ok("p_previous+1"));
+                    }
+                }
+            }
+        }
+        test.equal(reads,1);
+        test.equal(parameter_default(name,false,false,false,|| err("unknown binding")),
+                   err::<text>("unknown binding"));
+        ok(())
+    })
+}

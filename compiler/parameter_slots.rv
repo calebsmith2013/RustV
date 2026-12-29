@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The driver has consumed '=' but has not installed the new name yet.
+// Only earlier parameters are in scope while the expression is read.
+fn parameter_default(text name, bool exported, bool callback, bool empty,
+                     mut fn() -> result<text> read) -> result<text> {
+    if exported { return err("exported native functions cannot have parameter defaults"); }
+    if callback { return err("callback parameters cannot have default values"); }
+    if empty { return err("expected a default value for "+name); }
+    read()
+}
+
+// Cached signatures bind fresh type slots but reuse their emitted text.
+// Report collisions just as for a newly parsed declaration.
+fn duplicate_parameter(text name) -> text {
+    "duplicate parameter "+name
+}
+
+struct ParameterOutput(text name, text code, option<(text,text)> external);
+
+// Preserve mutability for writable callbacks as well as ordinary values.
+// External signatures need the clean identifier without its binding mode.
+fn parameter_output(text name, text ty, bool writable, bool exported, bool duplicate)
+                    -> result<ParameterOutput> {
+    if duplicate { return err(duplicate_parameter(name)); }
+    let symbol = "p_"+name;
+    let external = if exported { some((symbol,ty)) } else { none() };
+    let prefix = if writable { "mut " } else { "" };
+    ok(ParameterOutput(name,text_join([prefix,symbol,": ",ty],""),external))
+}
