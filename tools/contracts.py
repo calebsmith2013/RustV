@@ -1187,6 +1187,10 @@ def git_fixture(root):
     expanded = store("tree", b"40000 d\0" + nested + b"100644 extra\0" + blob + b"100644 z\0" + blob, growing)
     tip = revision(expanded, "Added", f"parent {commit.hex()}\n", growing)
     (root.parent / "growing-tip").write_bytes(tip.hex().encode("ascii") + b"\n")
+    body = store("blob", b"revised\n", growing)
+    changed = store("tree", b"40000 d\0" + nested + b"100644 extra\0" + blob + b"100644 z\0" + body, growing)
+    edited = revision(changed, "Revised", f"parent {tip.hex()}\n", growing)
+    (root.parent / "growing-edit").write_bytes(edited.hex().encode("ascii") + b"\n")
 
     backup = root.parent / "mirror.git"
     shutil.copytree(root, backup)

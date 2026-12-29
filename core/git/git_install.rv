@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Prepare an additive fast-forward before creating anything. An existing
-// file, link, conflict or unsupported index must never be rewritten here.
+// Prepare a clean fast-forward before writing. Verify the exact old bytes
+// of a regular file before moving it aside for an exclusive replacement.
 use std bytes as buf;
 use std encoding;
 
@@ -179,13 +179,26 @@ fn _install_folders(_InstallPlan plan) -> option<list<bytes>> {
     some(set_values(directories))
 }
 
-// Accept only an exact superset of the checked index. Keep changes of
-// attribute files and case-folded names on the provider path. Bound memory and handles
-// across all new blobs, including zero-length files.
+// Convert each side of a change with the same checked attribute view.
+// Charge both images against one limit, including any identity expansion.
+fn _install_image(bytes key, text id, int mode, int room, _Attributes attrs, _InstallPolicy policy,
+                  fn(text,int) -> option<bytes> load) -> option<(_InstallFile,int)> {
+    if mode!=0o100644 && mode!=0o100755 { return none(); }
+    let ok(oid) = _ref_oid(id) else { return none(); };
+    let raw = load(id,room)?;
+    let body = _install_body(raw,id,room,_path_attributes(attrs,key),policy)?;
+    let charge = if buf.len(raw)>buf.len(body) { buf.len(raw) } else { buf.len(body) };
+    some((_InstallFile(key,oid,mode,body),room-charge))
+}
+
+// Prepare new files and the exact worktree images to check before
+// replacing regular files. Leave removals, attribute file changes and
+// case-folded names to the full checkout. Bound memory and handles even
+// when all blobs are empty.
 fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry> entries,
                  _Attributes attrs, bool clean, _InstallPolicy policy,
-                 fn(text,int) -> option<bytes> load) -> option<_InstallPlan> {
-    if !clean || attrs.fold || list_len(entries)<=list_len(files) ||
+                 fn(text,int) -> option<bytes> load) -> option<(_InstallPlan,list<_InstallFile>,list<bytes>)> {
+    if !clean || attrs.fold || list_len(entries)<list_len(files) ||
        list_len(entries)-list_len(files)>128 { return none(); }
     let (version,kept) = if let some(image) = index {
         let rows = _install_rows(image,files)?;
@@ -197,25 +210,29 @@ fn _install_plan(option<bytes> index, list<_StatusFile> files, list<_StatusEntry
     let mut original = map<bytes,(text,int)>();
     for file in files { put(original,file.path,(file.oid,file.mode)); }
     let mut added = list<_InstallFile>();
+    let mut prior = list<_InstallFile>();
     let mut names = set<bytes>();
     let mut room = 16777216;
     for item in entries {
         let key = item.path;
         if !set_insert(names,key) { return none(); }
-        if let some(pair) = map_take(original,key) {
-            if pair!=(item.oid,item.mode) { return none(); }
-            continue;
+        let previous = map_take(original,key);
+        if previous==some((item.oid,item.mode)) { continue; }
+        if list_len(added)>=128 || !_install_path(key) { return none(); }
+        if let some((id,mode)) = previous {
+            let (old,left) = _install_image(key,id,mode,room,attrs,policy,load)?;
+            push(prior,old);
+            room=left;
         }
-        if (item.mode!=0o100644 && item.mode!=0o100755) || !_install_path(key) { return none(); }
-        let ok(oid) = _ref_oid(item.oid) else { return none(); };
-        let raw = load(item.oid,room)?;
-        let body = _install_body(raw,item.oid,room,_path_attributes(attrs,key),policy)?;
-        // Charge both input and output limits when a long identity shrinks.
-        room-=if buf.len(raw)>buf.len(body) { buf.len(raw) } else { buf.len(body) };
-        push(added,_InstallFile(key,oid,item.mode,body));
+        let (file,remaining) = _install_image(key,item.oid,item.mode,room,attrs,policy,load)?;
+        room=remaining;
+        push(added,file);
     }
-    if map_len(original)!=0 { return none(); }
-    some(_InstallPlan(version,kept,added))
+    if map_len(original)!=0 || list_len(added)==0 { return none(); }
+    // Keep each saved original at its own relative path so a caller
+    // can recover it if rollback hits a concurrent replacement.
+    let backup = _install_folders(_InstallPlan(2,map<bytes,bytes>(),prior))?;
+    some((_InstallPlan(version,kept,added),prior,backup))
 }
 
 // On disk each stat field occupies four bytes, even on a 64-bit host.

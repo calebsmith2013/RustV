@@ -597,10 +597,161 @@ fn checkout_stat(&std::fs::Metadata info) -> rustv::RvList<int> {
 }
 
 // Reserve the worktree-specific index before the first exclusive create.
+// An updated path has a separate rollback guard. Hold the directory
+// descriptor and the original inode through index publication. Verify
+// contents as well as identity on both sides of each rename.
+#[cfg(target_os = "linux")]
+struct CheckoutOriginal {
+    CheckoutParent parent,
+    PathBuf name,
+    std::fs::File file,
+    Arc<[u8]> data,
+    Arc<[u8]> key,
+    u32 mode,
+    u32 gid,
+    u32 uid,
+    option<(CheckoutParent,PathBuf)> saved,
+}
+
+#[cfg(target_os = "linux")]
+impl CheckoutOriginal {
+    // Refuse links, special files, non-owner files and nonstandard
+    // permission bits. The move to the Git directory must be local.
+    fn capture(&Path root, &rustv::rv__InstallFile item, u32 owner, int device) -> option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let relative = Path::new(stored_git_name(&item.p_name)?);
+        let (parent, held) = CheckoutParent::pin(root, relative.parent()?).ok()?;
+        let name = held.join(relative.file_name()?);
+        let info = name.symlink_metadata().ok()?;
+        if !info.is_file() || info.uid() != owner || info.nlink() != 1 || info.dev() != device
+            || info.mode() & 0o7000 != 0 || (info.mode() & 0o100 != 0) != (item.p_mode == 0o100755) {
+            return none();
+        }
+        let file = rustv_std::unix::open_sample(&name).ok()?;
+        // A replacement must not silently drop ACLs or other extended
+        // attributes. Use the in-place provider for these worktrees.
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            // Query the required size without writing to a buffer.
+            fn flistxattr(i32 fd, *mut c_char names, usize size) -> isize;
+        }
+        if info.mode() & 0o200 == 0 || unsafe { flistxattr(file.as_raw_fd(), std::ptr::null_mut(), 0) } != 0 {
+            return none();
+        }
+        let entry = Self { parent, name, file, data: item.p_data.clone(), key: item.p_name.clone(),
+            mode: info.mode(), gid: info.gid(), uid: owner, saved: none() };
+        entry.matches(&entry.name).then_some(entry)
+    }
+
+    // A rename changes ctime. Compare the live stamp before and after
+    // reading instead of comparing against the time before the move.
+    fn matches(&self, &Path name) -> bool {
+        use std::os::unix::fs::{FileExt, MetadataExt};
+        if !self.parent.unchanged() { return false; }
+        let ok(start) = self.file.metadata() else { return false; };
+        if start.len() != self.data.len() as int || start.mode() != self.mode || start.nlink() != 1
+            || start.uid() != self.uid || start.gid() != self.gid {
+            return false;
+        }
+        let mut contents = vec![0u8; self.data.len()];
+        if self.file.read_exact_at(&mut contents, 0).is_err() || contents.as_slice() != self.data.as_ref() {
+            return false;
+        }
+        let ok(end) = name.symlink_metadata() else { return false; };
+        start.dev() == end.dev() && start.ino() == end.ino()
+            && start.ctime() == end.ctime() && start.ctime_nsec() == end.ctime_nsec()
+    }
+}
+
+// This guard must outlive the guards for replacement files, so they
+// can remove the attempted writes before the originals are restored.
+#[cfg(target_os = "linux")]
+struct CheckoutEdits {
+    Vec<CheckoutOriginal> entries,
+    option<rustv_temp::Entry> stage,
+    rustv::RvList<Arc<[u8]>> folders,
+    option<CheckoutFolders> created,
+    bool pending,
+}
+
+#[cfg(target_os = "linux")]
+impl CheckoutEdits {
+    // All reads finish before acquiring index.lock. Recheck under it.
+    fn capture(&Path root, &Path gitdir, &rustv::RvList<rustv::rv__InstallFile> prior,
+               rustv::RvList<Arc<[u8]>> folders) -> option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let mut entries = Vec::new();
+        if !prior.as_slice().is_empty() {
+            let owner = repository_user().ok()?;
+            let device = gitdir.metadata().ok()?.dev();
+            for old in prior.as_slice() {
+                entries.push(CheckoutOriginal::capture(root, old, owner, device)?);
+            }
+        }
+        some(Self { entries, stage: none(), folders, created: none(), pending: true })
+    }
+
+    // Use a private directory on this volume, with an exclusive rename
+    // for each original. A saved file can never replace another writer.
+    fn save(&mut self, &Path gitdir) -> result<(), text> {
+        if self.entries.is_empty() { return ok(()); }
+        let dir = rustv_temp::Entry::directory(gitdir, ".checkout-").map_err(|e| e.to_string())?;
+        self.stage = some(dir);
+        let stage = self.stage.as_ref().ok_or("missing checkout rollback directory")?;
+        self.created = some(CheckoutFolders::prepare(stage.path(), self.folders.clone())?);
+        for item in &mut self.entries {
+            stage.verify().map_err(|e| e.to_string())?;
+            if !item.matches(&item.name) { return err("Git checkout file changed".into()); }
+            let (parent, path) = CheckoutParent::pin(stage.path(), &item.parent.relative)?;
+            let saved = path.join(item.name.file_name().ok_or("missing original checkout name")?);
+            rustv_temp::publish_new(&item.name, &saved).map_err(|e| e.to_string())?;
+            item.saved = some((parent, saved));
+        }
+        self.verify()
+    }
+
+    // Do not install the new index while an original is being edited.
+    fn verify(&self) -> result<(), text> {
+        if let some(stage) = self.stage.as_ref() { stage.verify().map_err(|e| e.to_string())?; }
+        for item in &self.entries {
+            if !item.saved.as_ref().is_some_and(|(parent, path)| parent.unchanged() && item.matches(path)) {
+                return err("Git checkout original changed".into());
+            }
+        }
+        ok(())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for CheckoutEdits {
+    // Do not recursively clean a staging directory. If another writer
+    // owns the old path or changed a saved file, retain the original.
+    fn drop(&mut self) {
+        let some(stage) = self.stage.take() else { return; };
+        let same = is_ok(stage.verify());
+        let directory = stage.keep();
+        if !same { return; }
+        for item in self.entries.iter().rev() {
+            let some((_, saved)) = item.saved.as_ref() else { continue; };
+            if self.pending {
+                let _ = rustv_temp::publish_new(saved, &item.name);
+            } else if item.matches(saved) {
+                let _ = std::fs::remove_file(saved);
+            }
+        }
+        drop(self.created.take());
+        let _ = std::fs::remove_dir(directory);
+    }
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+struct CheckoutEdits;
+
 // Do not retry a second checkout engine after starting the write phase.
 #[cfg(unix)]
 fn install_additions(&Path root, PathBuf destination, option<Arc<[u8]>> original, u32 permissions,
-                     rustv::rv__InstallPlan plan, rustv::RvList<Arc<[u8]>> folders) -> result<(), text> {
+                     rustv::rv__InstallPlan plan, rustv::RvList<Arc<[u8]>> folders,
+                     CheckoutEdits originals) -> result<(), text> {
     use std::io::Write;
     use std::os::unix::fs::OpenOptionsExt;
     let path = destination.with_file_name("index.lock");
@@ -620,6 +771,12 @@ fn install_additions(&Path root, PathBuf destination, option<Arc<[u8]>> original
     let mut dirs = CheckoutFolders::prepare(root, folders)?;
     #[cfg(not(target_os = "linux"))]
     if !folders.as_slice().is_empty() { return err("unsupported new Git directories".into()); }
+    #[cfg(target_os = "linux")]
+    let mut edits = originals;
+    #[cfg(not(target_os = "linux"))]
+    let _ = originals;
+    #[cfg(target_os = "linux")]
+    edits.save(lock.destination.parent().ok_or("missing Git directory")?)?;
     let mut files = Vec::new();
     let payload = rustv::rv__install_index(plan, |key, mode, data| {
         let relative = Path::new(stored_git_name(&key).ok_or("invalid Git checkout path")?);
@@ -635,14 +792,34 @@ fn install_additions(&Path root, PathBuf destination, option<Arc<[u8]>> original
         #[cfg(not(target_os = "linux"))]
         let name = if folder.as_os_str().is_empty() { root.join(leaf) }
             else { return err("unsupported nested Git checkout".into()); };
+        // Updating contents in place would preserve the file's mode,
+        // including group permissions. An executable-bit transition
+        // instead creates a new file under the process umask.
+        let create_mode = mode as u32 & 0o777;
+        #[cfg(target_os = "linux")]
+        let reuse = edits.entries.iter().find(|old| old.key == key && (old.mode ^ create_mode) & 0o100 == 0);
+        #[cfg(target_os = "linux")]
+        let create_mode = if reuse.is_some() { 0o600 } else { create_mode };
         let file = std::fs::OpenOptions::new().read(true).write(true).create_new(true)
-            .mode(mode as u32 & 0o777).open(&name).map_err(|e| format!("cannot create Git checkout file: {e}"))?;
+            .mode(create_mode).open(&name).map_err(|e| format!("cannot create Git checkout file: {e}"))?;
         let mut guard = CheckoutAddition {
             #[cfg(target_os = "linux")]
             parent,
             name, file, data, pending: true, stamp: none(),
         };
         let write = guard.file.write_all(&guard.data);
+        #[cfg(target_os = "linux")]
+        let write = write.and_then(|_| {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            if let some(old) = reuse {
+                let current = guard.file.metadata()?;
+                if current.uid() != old.uid || current.gid() != old.gid {
+                    return err(std::io::Error::other("Git checkout ownership changed"));
+                }
+                guard.file.set_permissions(std::fs::Permissions::from_mode(old.mode & 0o777))?;
+            }
+            ok(())
+        });
         guard.stamp = guard.file.metadata().ok();
         write.and_then(|_| guard.file.sync_all()).map_err(|e| e.to_string())?;
         let info = guard.stamp.as_ref().ok_or("missing Git checkout file metadata")?;
@@ -656,6 +833,8 @@ fn install_additions(&Path root, PathBuf destination, option<Arc<[u8]>> original
     if !dirs.created.iter().all(|(_, _, child)| child.unchanged()) {
         return err("Git directory changed during checkout".into());
     }
+    #[cfg(target_os = "linux")]
+    edits.verify()?;
     if !current() || !files.iter().all(|item| item.matches(true)) {
         return err("Git checkout changed while installing new files".into());
     }
@@ -665,7 +844,7 @@ fn install_additions(&Path root, PathBuf destination, option<Arc<[u8]>> original
     lock.path = none();
     for item in &mut files { item.pending = false; }
     #[cfg(target_os = "linux")]
-    { dirs.pending = false; }
+    { dirs.pending = false; edits.pending = false; }
     ok(())
 }
 
@@ -690,9 +869,9 @@ impl Repository {
         let (id, tree) = odb.revision(target, true).ok()?;
         if id != target { return none(); }
         let entries = checkout_files(&odb, tree)?;
-        if entries.len() <= files.len() { return none(); }
+        if entries.len() < files.len() { return none(); }
         let (staged, _, attributes) = self.checkout_inputs(&odb, 0, &files)?;
-        let plan = rustv::rv__install_plan(image.clone(), files, entries, attributes,
+        let (plan, prior, backup) = rustv::rv__install_plan(image.clone(), files, entries, attributes,
             rustv::rv_map_len(staged.p_flags) == 0, policy, |oid, room| checkout_body(&odb, oid, room))?;
         if plan.p_added.as_slice().iter().any(|item| item.p_name.contains(&b'/')) &&
             !(cfg!(target_os = "linux") && Path::new("/proc/self/fd").is_dir()) {
@@ -705,7 +884,11 @@ impl Repository {
                 return none();
             }
         }
-        some(install_additions(&root, destination, image, permissions, plan, folders).map_err(Error::new))
+        #[cfg(target_os = "linux")]
+        let originals = CheckoutEdits::capture(&root, destination.parent()?, &prior, backup)?;
+        #[cfg(not(target_os = "linux"))]
+        let originals = if prior.as_slice().is_empty() && backup.as_slice().is_empty() { CheckoutEdits } else { return none(); };
+        some(install_additions(&root, destination, image, permissions, plan, folders, originals).map_err(Error::new))
     }
 }
 

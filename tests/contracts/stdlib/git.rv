@@ -1125,6 +1125,12 @@ fn test_git_additive_update() -> result<unit> {
         test.equal(git.snapshot_text(dest,none(),leaf,6),some("hello\n"));
         test.equal(git.update_status(repo,"")?,"ready");
         test.expect(!fs.exists(fs.join(dest,".git/index.lock"))?,"retained checkout lock");
+        let revised = fs.read_text_bounded(fs.join(parent,"growing-edit"),41)?;
+        fs.replace_text(fs.join(source,"refs/heads/main"),revised)?;
+        test.equal(git.update(repo)?,"pulled");
+        test.equal(fs.read_text_bounded(fs.join(dest,"z"),8)?,"revised\n");
+        test.equal(git.head(repo)?.commit+"\n",revised);
+        test.equal(git.update_status(repo,"")?,"ready");
         ok(())
     })
 }
@@ -7615,7 +7621,7 @@ fn test_git_install_plan() -> result<unit> {
             test.equal((key,limit),(id,16777216));
             some(b"")
         };
-        let some(plan) = _install_plan(some(image),files,target,attrs,true,plain,read) else { return err("addition"); };
+        let some((plan,_,_)) = _install_plan(some(image),files,target,attrs,true,plain,read) else { return err("addition"); };
         let mut made = list<bytes>();
         let result = _install_index(plan,|name,mode,body| {
             test.equal((name,mode,body),(extra.path,extra.mode,b""));
@@ -7632,8 +7638,8 @@ fn test_git_install_plan() -> result<unit> {
         test.expect(is_some(_install_plan(some(image),files,target,attrs,true,_InstallPolicy(true,true),read)),"automatic");
         test.expect(is_none(_install_plan(some(image),files,target,attrs,true,plain,|key,limit| none())),"missing blob");
         for entries in [[],[current],[current,extra,extra],[current;130],[extra,extra],
-                        [_StatusEntry(b"z",id,0o100755),extra],
-                        [_StatusEntry(b"z",text.repeat("b",40),0o100644),extra]] {
+                        [_StatusEntry(b"z",id,0o120000),extra],
+                        [_StatusEntry(b"z",text.repeat("b",39),0o100644),extra]] {
             test.expect(is_none(_install_plan(some(image),files,entries,attrs,true,plain,|key,limit| some(b""))),"not additive");
         }
         for key in [b".git",b"..",b".gitattributes",b"dir/.gitattributes",b"/",b"a\0b",encoding.bytes(text.repeat("y",256))] {
@@ -7684,7 +7690,7 @@ fn test_git_install_compressed() -> result<unit> {
             let mut entries = [for row in files { _StatusEntry(row.path,row.oid,row.mode) }];
             push(entries,_StatusEntry(added,tag,0o100644));
             push(entries,_StatusEntry(start,tag,0o100644));
-            let some(plan) = _install_plan(some(image),files,entries,attrs,true,plain,
+            let some((plan,_,_)) = _install_plan(some(image),files,entries,attrs,true,plain,
                                            |key,size| some(b"")) else { return err("insertion "+int_text(version)+" at "+int_text(length)); };
             let updated = save(plan)?;
             test.equal(encoding.read_uint_be(updated,4,4),some(version));
@@ -8233,7 +8239,7 @@ fn test_git_install_directories() -> result<unit> {
         let some(attrs) = _attribute_table([],[],[],b"",false,|_| none()) else { return err("attributes"); };
         let plain = _InstallPolicy(false,false);
         let target = [_StatusEntry(key,id,0o100644)];
-        let some(first) = _install_plan(none(),[],target,attrs,true,plain,|_,_| some(leaf)) else { return err("first index"); };
+        let some((first,_,_)) = _install_plan(none(),[],target,attrs,true,plain,|_,_| some(leaf)) else { return err("first index"); };
         test.equal(first.version,2);
         test.equal(_install_folders(first),some([b"a",b"a/new",b"a/new/sub"]));
         test.equal(first.added[0].data,leaf);
@@ -8242,6 +8248,44 @@ fn test_git_install_directories() -> result<unit> {
         test.equal(files[0].path,key);
         test.expect(is_none(_install_plan(none(),files,[target[0],_StatusEntry(leaf,id,0o100644)],
                                              attrs,true,plain,|_,_| some(b""))),"lost index");
+        ok(())
+    })
+}
+
+fn test_git_checkout_edits() -> result<unit> {
+    trials(|n| {
+        let oid = hex"0ff1ce6789abcdef0123456789abcdef01234567";
+        let fresh = hex"ff112233445566778899aabbccddeeff00112233";
+        let id = encoding.hex(oid);
+        let path = encoding.bytes("tracked/"+int_text(n)+".txt");
+        let file = _InstallFile(path,oid,0o100644,b"old");
+        let stat = [1,2,3,4,5,6,7,n,3];
+        let index = _install_index(_InstallPlan(2,map<bytes,bytes>(),[file]),|_,_,_| ok(stat),|_| id)?;
+        let some(files) = _status_index(some(index),|_| id) else { return err("base"); };
+        let policy = _InstallPolicy(false,false);
+        let some(attrs) = _attribute_table([],[],[],b"*.txt text eol=crlf",false,|_| none()) else { return err("attributes"); };
+        let target = [_StatusEntry(path,encoding.hex(fresh),0o100755)];
+        let read = |key,limit| {
+            if key==id {
+                test.equal(limit,16777216);
+                return some(b"old\n");
+            }
+            test.equal(limit,16777211);
+            some(b"new\n")
+        };
+        let some((plan,originals,backup)) = _install_plan(some(index),files,target,attrs,true,policy,read)
+            else { return err("edit"); };
+        test.equal(list_len(originals),1);
+        test.equal(backup,[b"tracked"]);
+        test.equal((originals[0].name,originals[0].mode,originals[0].data),(path,0o100644,b"old\r\n"));
+        test.equal(_install_folders(plan),some(list<bytes>()));
+        test.equal((plan.added[0].oid,plan.added[0].mode,plan.added[0].data),(fresh,0o100755,b"new\r\n"));
+        let next = _install_index(plan,|_,_,_| ok([1,2,3,4,5,6,7,n,5]),|_| id)?;
+        let some(edited) = _status_index(some(next),|_| id) else { return err("new index"); };
+        test.equal((edited[0].oid,edited[0].mode),(encoding.hex(fresh),0o100755));
+        test.expect(is_none(_install_plan(some(index),files,target,attrs,true,policy,|_,_| none())),"missing original");
+        test.expect(is_none(_install_image(path,id,0o100644,4,attrs,policy,|_,_| some(b"old\n"))),"expanded size");
+        test.expect(is_none(_install_image(path,id,0o120000,128,attrs,policy,read)),"symlink");
         ok(())
     })
 }

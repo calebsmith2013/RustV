@@ -1773,6 +1773,24 @@ def exercise(app, work):
     assert git(target_dir, "write-tree") == git(first, "rev-parse", "HEAD^{tree}")
     assert not git(target_dir, "status", "--porcelain")
 
+    # Replace content and preserve a concurrent worktree edit.
+    tracked = target_dir / "one/two/a"
+    if sys.platform.startswith("linux"):
+        tracked.chmod(0o640)
+    (first / "one/two/a").write_bytes(b"changed\n")
+    git(first, "add", "one")
+    git(first, "commit", "-qm", "edit existing file")
+    tracked.write_bytes(b"local")
+    assert first_update() == "dirty"
+    assert tracked.read_bytes() == b"local"
+    tracked.write_bytes(b"new")
+    assert first_update() == "pulled"
+    assert tracked.read_bytes() == b"changed\n"
+    if sys.platform.startswith("linux"):
+        assert tracked.stat().st_mode & 0o777 == 0o640
+    assert git(target_dir, "write-tree") == git(first, "rev-parse", "HEAD^{tree}")
+    assert not list((target_dir / ".git").glob(".checkout-*"))
+
     git(work, "init", "-q", "-b", "main", str(upstream))
     base = commit(upstream, "base")
     git(work, "clone", "-q", str(upstream), str(clone))

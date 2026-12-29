@@ -465,6 +465,11 @@ Fetch and prepare an update only for the supplied origin address. A different co
 
 Apply a fetched fast-forward after rechecking the branch, upstream and worktree. A successful fast-forward reports `pulled`. A plan with no pending move returns its status. Ref changes during the operation can cause an error.
 
+On Linux, a fast-forward that replaces tracked files can leave a private
+`.checkout-*` directory inside the Git directory if another writer prevents
+rollback. Each saved original keeps its worktree-relative path. Compare it
+with the current file before deciding which edits to keep.
+
 ## Choose between checking and updating
 
 In a disposable checkout with a configured upstream, use `update` to fetch and apply an eligible fast-forward. For a public HTTP checkout pass `check URL` to fetch without applying or `update URL` to perform both steps. With no arguments this example does no work.
