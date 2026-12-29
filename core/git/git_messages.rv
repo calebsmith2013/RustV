@@ -5,9 +5,9 @@ use std bytes as buf;
 use std encoding;
 use std text as utf8;
 
-// Keep byte classes in the common Git syntax. In particular, nested
-// brackets and doubled set operators have different meanings in the
-// RustV regex engine. A leading or trailing dash is a literal.
+// Keep byte classes in the common Git syntax. Apart from POSIX names,
+// nested brackets and doubled set operators differ between engines.
+// A leading or trailing dash is a literal.
 fn _message_class(bytes raw, mut int at) -> option<int> {
     let size = buf.len(raw);
     if at<size && byte_at(raw,at)==94 { at+=1; }
@@ -18,7 +18,20 @@ fn _message_class(bytes raw, mut int at) -> option<int> {
             if at==start { return none(); }
             return some(at+1);
         }
-        if c<32 || c>126 || c==91 || c==92 || c==123 || c==125 { return none(); }
+        if c==91 {
+            // Only a complete POSIX name can introduce an inner pair.
+            // Use the same portable names as Git ignore patterns. A
+            // class cannot supply either endpoint of a byte range.
+            if at+1>=size || byte_at(raw,at+1)!=58 { return none(); }
+            if at>start+1 && byte_at(raw,at-1)==45 { return none(); }
+            let some(stop) = buf.find_byte(raw,at+2,93) else { return none(); };
+            if stop<=at+2 || byte_at(raw,stop-1)!=58 { return none(); }
+            if is_none(_wild_class(raw[at+2..stop-1],0,false)) { return none(); }
+            at=stop+1;
+            if at+1<size && byte_at(raw,at)==45 && byte_at(raw,at+1)!=93 { return none(); }
+            continue;
+        }
+        if c<32 || c>126 || c==92 || c==123 || c==125 { return none(); }
         if at>start && (c==38 || c==45 || c==126) && byte_at(raw,at-1)==c { return none(); }
         at+=1;
     }

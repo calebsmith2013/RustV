@@ -1356,8 +1356,9 @@ fn test_read_object_ids_and_bounds() -> result<unit> {
         test.equal(git.snapshot_text(root,some("HEAD"),name,limit),expected);
         test.equal(git.snapshot_text(root,some("absent"),name,limit),none());
         test.equal(git.snapshot_text(root,some("HEAD^9"),name,limit),none());
-        // A POSIX class in the commit search needs the provider grammar.
         test.equal(git.snapshot_text(root,some("HEAD^{/^[[:upper:]]ixture}"),name,limit),expected);
+        // The end anchor keeps this expression in the provider grammar.
+        test.equal(git.snapshot_text(root,some("HEAD^{/^Fixture|absent$}"),name,limit),expected);
         ok(())
     })?;
     let repo = git.open(root)?;
@@ -6530,6 +6531,34 @@ fn test_git_callback_diagnostic() -> result<unit> {
         test.equal(_use_refusal(some((-17i64,"transfer failed"))),false);
         test.equal(_use_refusal(some((-1i64,"TLS: Peer Verification Failed"))),false);
         test.equal(_use_refusal(some((-1i64,"Unknown CA"))),false);
+        ok(())
+    })
+}
+
+fn test_git_named_message_classes() -> result<unit> {
+    trials(|n| {
+        let id = b"01234567890123456789";
+        for name in ["alnum","alpha","blank","cntrl","digit","graph","lower","print","punct",
+                     "space","upper","xdigit"] {
+            let token = "[:" + name + ":]";
+            let whole = "[" + token + "]";
+            test.equal(_message_class(encoding.bytes(whole),1),some(text.byte_len(whole)));
+            for pattern in [whole,"[^" + token + "]","[-" + token + "]","[" + token + "-]",
+                            "[" + token + "A-Z]","[" + token + "[:digit:]]"] {
+                test.expect(_message_pattern(pattern),pattern);
+            }
+            let expression = "^" + whole + int_text(n);
+            test.equal(_message_revision("HEAD^{/" + expression + "}",|base| some(id),|start,pattern| {
+                test.equal(start,some(id));
+                test.equal(pattern,expression);
+                _RevisionRead::Found(id)
+            }),_RevisionRead::Found(encoding.hex(id)));
+        }
+        for pattern in ["[[","[[:","[[:digit:","[[:digit:]","[[:digit]]","[[:foo:]]","[[:]]",
+                        "[[::]]","[[:^alpha:]]","[[:a:][:digit:]]","[a-[:digit:]]","[[:digit:]-z]",
+                        "[a&&[:alpha:]]","[[:alpha:]~~a]","[[a-z][0-9]]"] {
+            test.expect(!_message_pattern(pattern),pattern);
+        }
         ok(())
     })
 }
