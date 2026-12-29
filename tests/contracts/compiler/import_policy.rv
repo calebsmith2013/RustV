@@ -7,26 +7,30 @@ fn test_import_form() -> result<unit> {
         let reject = |group,item| { some(group+" "+item+" "+int_text(n)) };
         let abi = "native libraries support use std math and use native";
         for kind in ["sdk","lantern","rust","host","other","std"] {
-            test.equal(import_form(kind,true,true,false,false,reject),err(abi));
+            test.equal(import_form(kind,true,true,false,false,false,reject),err(abi));
         }
-        test.equal(import_form("std",true,true,true,false,open),ok(none::<text>()));
-        test.equal(import_form("native",true,true,false,false,open),ok(some("native")));
+        test.equal(import_form("std",true,true,false,true,false,open),ok(none::<text>()));
+        test.equal(import_form("native",true,true,false,false,false,open),ok(some("native")));
         for kind in ["std","rust","sdk"] {
-            test.equal(import_form(kind,false,false,false,false,open),ok(none::<text>()));
+            test.equal(import_form(kind,false,false,false,false,false,open),ok(none::<text>()));
         }
         for kind in ["native","host","lantern"] {
-            test.equal(import_form(kind,false,true,false,false,open),ok(some(kind)));
-            test.equal(import_form(kind,false,false,false,false,reject),err("module "+kind+" "+int_text(n)));
+            test.equal(import_form(kind,false,true,false,false,false,open),ok(some(kind)));
+            test.equal(import_form(kind,false,false,false,false,false,reject),err("module "+kind+" "+int_text(n)));
         }
-        test.equal(import_form("lantern",false,true,false,true,open),ok(some("engine")));
-        test.equal(import_form("lantern",false,false,false,true,reject),err("module engine "+int_text(n)));
-        test.equal(import_form("rust",false,false,false,false,reject),err("feature cargo "+int_text(n)));
-        test.equal(import_form("lantern",false,false,false,true,open),
+        test.equal(import_form("lantern",false,true,false,false,true,open),ok(some("engine")));
+        test.equal(import_form("lantern",false,false,false,false,true,reject),err("module engine "+int_text(n)));
+        test.equal(import_form("rust",false,false,false,false,false,reject),err("feature cargo "+int_text(n)));
+        test.equal(import_form("lantern",false,false,false,false,true,open),
                    err("use lantern engine needs emit-sync or --lantern-host"));
-        test.equal(import_form("native",false,false,false,false,open),
+        test.equal(import_form("native",false,false,false,false,false,open),
                    err("use native requires build-lib, emit-header or a synchronous module"));
+        test.equal(import_form("host",false,false,true,false,false,open),ok(some("host")));
+        test.equal(import_form("host",true,false,true,false,false,open),err(abi));
+        test.equal(import_form("host",false,false,true,false,false,reject),err("module host "+int_text(n)));
+        test.equal(import_form("missing",false,false,true,false,false,open),err("expected lantern, std, sdk or rust"));
         for kind in ["host","missing"+int_text(n)] {
-            test.equal(import_form(kind,false,false,false,false,open),err("expected lantern, std, sdk or rust"));
+            test.equal(import_form(kind,false,false,false,false,false,open),err("expected lantern, std, sdk or rust"));
         }
         ok(())
     })

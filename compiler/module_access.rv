@@ -51,7 +51,7 @@ fn restricted_item(text module, text item, bool synchronous, bool web, bool targ
 
 // A playground build supplies its worker's actual operation set.
 // Ask for a spelling suggestion only if that worker lacks the item.
-fn module_value(text module, text item, bool freestanding, option<bool> offered,
+fn module_value(text module, text item, bool freestanding, bool synchronous, option<bool> offered,
                 mut fn() -> option<text> suggestion) -> result<text> {
     if freestanding && module=="math" && item=="fixed64" {
         return err("math.fixed64 requires text allocation. Format the number in the host application.");
@@ -63,6 +63,7 @@ fn module_value(text module, text item, bool freestanding, option<bool> offered,
         }
         return err(message);
     }
+    if module=="host" && !synchronous { return ok("host::rv_"+item); }
     match module {
         "audio" | "parquet" { ok("rustv_"+module+"::rv_"+item) }
         "lantern" { ok("lantern::rv_"+item) }

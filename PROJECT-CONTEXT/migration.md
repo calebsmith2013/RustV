@@ -1167,6 +1167,11 @@ positions. `bootstrap/lengths.rs` is now seed-only. Run
 name, then validates named modules against the target and SDK. The
 scanner host in `bootstrap/compiler.rs` consumes `engine` before reporting
 a duplicate and records a package only after successful resolution.
+Allow `use host;` for asynchronous embedded sources wherever `host fn`
+is valid. `compiler/types.rv` and `compiler/module_access.rv` refer to
+the same sibling `host` as typed wrappers. Keep the `rustv_modules`
+alias in synchronous builds. Test single and multiple inputs with
+`python3 tests/stages/host_functions.py`.
 Compare diagnostics on all stages with `python3 tests/stages/fast_check.py`
 and `python3 tests/stages/module_targets.py`.
 

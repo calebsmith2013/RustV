@@ -236,6 +236,26 @@ mod host {
 }
 ```
 
+To pass an opaque value between host calls, import `host` in each
+RustV file that names the type. The Rust host supplies a visible,
+cloneable `Handle` and the two operations. The RustV code can pass
+the handle without knowing how the host stores it.
+
+```rustv
+use host;
+host fn open(int id) -> host.Handle;
+host fn close(host.Handle value) -> int;
+
+fn round_trip(int id) -> int {
+    close(open(id))
+}
+```
+
+A direct `host.value(handle)` call uses the host's `rv_value`
+function. A typed declaration lets the RustV checker verify argument
+names and types before compiling the host. Use `check --fast --lib`
+when checking embedded source by itself.
+
 With `emit-module`, bring `host` into scope where you include the generated
 code and use `async fn` for the Rust implementation. Rust checks each
 declaration against the host when compiling the combined crate, including

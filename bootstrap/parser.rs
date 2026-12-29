@@ -1025,7 +1025,7 @@ impl Parser {
                 choices.is_some_and(|names| names.contains(&item))
             });
             super::scanner::rv_module_value(
-                module.to_owned(), item.clone(), self.freestanding, offered,
+                module.to_owned(), item.clone(), self.freestanding, self.synchronous, offered,
                 || super::spelling::closest(&item, choices.into_iter().flatten().map(String::as_str))
                     .map(str::to_owned),
             )
@@ -1051,6 +1051,7 @@ impl Parser {
             }
         }
         match module {
+            "host" if !self.synchronous => Ok(format!("host::rv_{item}")),
             "audio" | "parquet" => Ok(format!("rustv_{module}::rv_{item}")),
             "lantern" => Ok(format!("lantern::rv_{item}")),
             _ => Ok(format!("rustv_modules::{module}::rv_{item}")),
@@ -1279,6 +1280,8 @@ impl Parser {
                 }
                 if name == "parquet" {
                     format!("rustv_parquet::{item}")
+                } else if name == "host" && !self.synchronous {
+                    self.named_type(format!("host::{item}"), infer, depth)?
                 } else {
                     self.named_type(format!("rustv_modules::{name}::{item}"), infer, depth)?
                 }

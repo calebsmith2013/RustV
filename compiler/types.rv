@@ -216,7 +216,10 @@ fn parse_type(list<text> tokens, int start, list<text> standard, list<text> exte
             return ParsedType(text_join(["rustv_modules::task::", item.code, "<", output.code, ">"], ""), output.next + 1, "");
         }
         if name == "parquet" {return ParsedType(text_join(["rustv_parquet::", item.code], ""), item.next, "");}
-        let base = text_join(["rustv_modules::", name, "::", item.code], "");
+        // Inline synchronous modules keep their existing rustv_modules alias.
+        // Async declarations and their host types share a sibling host module.
+        let base = if name == "host" && !synchronous { "host::" + item.code }
+                   else { text_join(["rustv_modules::", name, "::", item.code], "") };
         return named_type(base, tokens, item.next, standard, external, aliases, synchronous, infer, depth);
     }
     let builtin = builtin_type(name);

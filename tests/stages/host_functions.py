@@ -103,11 +103,70 @@ def verify_host(work, mode, single):
         assert bad.returncode and "E0308" in bad.stderr and "bool" in bad.stderr, bad
 
 
+def host_types(work, bindings, source, generated):
+    """Resolve opaque handles through the same module as their typed operations."""
+    declarations = """use host;
+host fn open(int id) -> host.Handle;
+host fn close(host.Handle item) -> int;
+"""
+    body = """use host;
+fn read(host.Handle item) -> int {
+    let second = open(host.value(item));
+    close(second)
+}
+"""
+    caller = """
+#![forbid(unsafe_code)]
+#![allow(unused, nonstandard_style)]
+mod host {
+    #[derive(Clone)]
+    pub struct Handle(pub u64);
+    pub async fn rv_open(id: u64) -> Handle { Handle(id + 1) }
+    pub async fn rv_value(item: Handle) -> u64 { item.0 }
+    pub async fn rv_close(item: Handle) -> u64 { item.0 }
+}
+mod device { use super::host; include!("device.rs"); }
+fn main() {
+    use std::future::Future;
+    use std::task::{Context, Poll, Waker};
+    let mut result = std::pin::pin!(device::rv_read(host::Handle(41)));
+    assert_eq!(result.as_mut().poll(&mut Context::from_waker(Waker::noop())), Poll::Ready(42));
+}
+"""
+    for single in (True, False):
+        bindings.write_text(declarations, encoding="utf-8")
+        files = [source] if single else [bindings, source]
+        source.write_text(declarations + body.removeprefix("use host;\n") if single else body,
+                          encoding="utf-8")
+        outputs = []
+        for stage in STAGES:
+            fast(stage, files)
+            subprocess.run([stage, "emit-module", *files, "-o", generated], check=True, timeout=45)
+            outputs.append(generated.read_bytes())
+        assert len(set(outputs)) == 1 and b"host::Handle" in outputs[0]
+        rust = work / "opaque.rs"
+        exe = work / ("opaque" + SUFFIX)
+        rust.write_text(caller, encoding="utf-8")
+        subprocess.run(["rustc", "--edition=2024", rust, "-o", exe], check=True, timeout=90)
+        subprocess.run([exe], check=True, timeout=15)
+    for stage in STAGES:
+        source.write_text("use host; use host;", encoding="utf-8")
+        assert "duplicate host import" in fast(stage, [source], False)[0]["message"]
+        source.write_text("fn get(host.Handle item) {}", encoding="utf-8")
+        assert "unknown type module" in fast(stage, [source], False)[0]["message"]
+        source.write_text("use host; fn main() {}", encoding="utf-8")
+        for command in (["check", "--fast", source], ["check", source], ["emit-header", source, "-o", generated]):
+            result = subprocess.run([stage, *command], capture_output=True, text=True, timeout=45)
+            assert result.returncode == 1 and ("expected lantern" in result.stderr or
+                                               "native libraries support" in result.stderr), result
+
+
 with tempfile.TemporaryDirectory(prefix="RustV typed host ") as folder:
     work = Path(folder)
     bindings = work / "bindings.rv"
     source = work / "measure.rv"
     generated = work / "device.rs"
+    host_types(work, bindings, source, generated)
     for stage in STAGES:
         fast(stage, [ROOT / "core/stats/stats.rv"])
         fast(stage, [ROOT / "core/stats/stats_series.rv"])

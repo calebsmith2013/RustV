@@ -866,7 +866,7 @@ fn compile_file(
         let kind = parser.name().map_err(|e| parse_error(&parser, e))?;
         #[cfg(rv_scanner)]
         let imported = match scanner::rv_import_form(
-            kind.clone(), libraries.abi.is_some(), libraries.synchronous,
+            kind.clone(), libraries.abi.is_some(), libraries.synchronous, libraries.host_declarations,
             parser.at("math"), parser.at("engine"),
             |group, item| libraries.target.and_then(|target| target.check(&group, &item)),
         ).map_err(|e| parse_error(&parser, e))? {
@@ -946,7 +946,7 @@ fn compile_file(
                 "native" => {
                     return Err(parse_error(&parser, "use native requires build-lib, emit-header or a synchronous module".into()));
                 }
-                "host" if libraries.synchronous => {
+                "host" if libraries.synchronous || libraries.host_declarations => {
                     if !parser.standard.insert("host".into()) {
                         return Err(parse_error(&parser, "duplicate host import".into()));
                     }

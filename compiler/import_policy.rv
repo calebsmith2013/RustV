@@ -3,7 +3,8 @@
 // Resolve imports that do not need a module name. Check target features
 // before asking for another token. A missing name must never hide an
 // unsupported target or a restriction of a freestanding library.
-fn import_form(text kind, bool library, bool synchronous, bool math, bool engine,
+fn import_form(text kind, bool library, bool synchronous, bool embedded,
+               bool math, bool engine,
                fn(text,text) -> option<text> check)
         -> result<option<text>> {
     if library && kind!="native" && !(kind=="std" && math) {
@@ -29,7 +30,7 @@ fn import_form(text kind, bool library, bool synchronous, bool math, bool engine
             if !synchronous { return err("use native requires build-lib, emit-header or a synchronous module"); }
         }
         _ {
-            if kind!="host" || !synchronous { return err("expected lantern, std, sdk or rust"); }
+            if kind!="host" || (!synchronous && !embedded) { return err("expected lantern, std, sdk or rust"); }
         }
     }
     ok(some(name))

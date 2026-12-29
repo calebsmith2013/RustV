@@ -59,20 +59,22 @@ fn test_module_value() -> result<unit> {
     trials(|n| {
         let item = "f"+int_text(n);
         let mut hints = 0;
-        test.equal(module_value("math","fixed64",true,some(false),|| {
+        test.equal(module_value("math","fixed64",true,false,some(false),|| {
             hints+=1; none()
         }),err("math.fixed64 requires text allocation. Format the number in the host application."));
-        test.equal(module_value("math","fixed64",false,none(),|| none()),ok("rustv_modules::math::rv_fixed64"));
-        test.equal(module_value("math",item,true,some(true),|| { hints+=1; none() }),
+        test.equal(module_value("math","fixed64",false,false,none(),|| none()),ok("rustv_modules::math::rv_fixed64"));
+        test.equal(module_value("math",item,true,false,some(true),|| { hints+=1; none() }),
                    ok("rustv_modules::math::rv_"+item));
-        test.equal(module_value("lantern",item,true,none(),|| none()),ok("lantern::rv_"+item));
+        test.equal(module_value("host",item,false,false,none(),|| none()),ok("host::rv_"+item));
+        test.equal(module_value("host",item,false,true,none(),|| none()),ok("rustv_modules::host::rv_"+item));
+        test.equal(module_value("lantern",item,true,false,none(),|| none()),ok("lantern::rv_"+item));
         for module in ["audio","parquet"] {
-            test.equal(module_value(module,item,false,none(),|| none()),ok("rustv_"+module+"::rv_"+item));
+            test.equal(module_value(module,item,false,false,none(),|| none()),ok("rustv_"+module+"::rv_"+item));
         }
         test.equal(hints,0);
         let unavailable = "text."+item+" is unavailable in the playground";
-        test.equal(module_value("text",item,false,some(false),|| { hints+=1; none() }),err(unavailable));
-        test.equal(module_value("text",item,false,some(false),|| { hints+=1; some("find") }),
+        test.equal(module_value("text",item,false,false,some(false),|| { hints+=1; none() }),err(unavailable));
+        test.equal(module_value("text",item,false,false,some(false),|| { hints+=1; some("find") }),
                    err(unavailable+"\n  = did you mean `text.find`?"));
         test.equal(hints,2);
         ok(())
