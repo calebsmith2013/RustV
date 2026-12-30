@@ -98,6 +98,25 @@ def check_receivers(complete):
                    "use std math as int; fn f(){ int.pa@ }"]:
         assert "parse_int" not in at(source), source
 
+    # Exercise the same open document across function boundaries. A
+    # changed body must see the latest declarations above and below it,
+    # even when the edit has the same byte count or breaks tokenization.
+    top = "struct A(int left); struct B(int right); fn select(A x) -> A {x}\n"
+    mid = "pub fn first(A a) -> A { select(a) }\n"
+    last = "fn check(A a) { let row = first(a); row.@ }"
+    assert set(at(top + mid + last)) == {"left"}
+    assert set(at(top + mid + last.replace("first(a)", "B(0)"))) == {"right"}
+    assert not at(top + mid + 'fn check() { print("row.@')
+    assert set(at(top + mid + last)) == {"left"}
+    assert set(at(top + mid.replace("-> A", "-> B") + last)) == {"right"}
+    assert set(at(top + mid + last.replace("first(a)", "below()") + " fn below()->B {B(1)}")) == {"right"}
+    assert set(at(top + mid + last.replace("first(a)", "below()") + " fn below()->A {A(1)}")) == {"left"}
+    assert set(at(top.replace("left", "size") + mid + last)) == {"size"}
+    with_alias = top + mid + last.replace("row.@", "extra.tr@")
+    assert "trim" in at(with_alias + " use std text as extra;")
+    assert "trim" not in at(with_alias)
+    assert set(at(top + mid + last)) == {"left"}
+
     record = "struct Row(int count); "
     for source in ["fn f(Row r) { (r).@ }", "fn f(list<Row> rows) { rows[0].@ }",
                    "fn f(array<Row,4> rows) { rows[0].@ }", "fn f(option<Row> r) { r?.@ }",

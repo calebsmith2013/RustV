@@ -54,6 +54,10 @@ fn test_editor_completion_edits() -> result<unit> {
         test.equal(editor_completion_matches(name,name+"a"),false);
         test.equal(editor_completion_matches("other","to"),false);
         test.equal(editor_completion_matches(name,""),true);
+        test.equal(editor_completion_matches("HTTP_Request","http_ReQ"),true);
+        test.equal(editor_completion_matches("open[","open{"),false);
+        test.equal(editor_completion_matches("Aλ","aλ"),true);
+        test.equal(editor_completion_matches("AΛ","aλ"),false);
         let mut choices = [("too","2"),(name,entry),("a","0")];
         test.equal(editor_completion_result("to",|| list_pop(choices)),"["+entry+",2]");
         let mut mixed=[("Too","2"),(name,entry),("ato","3")];

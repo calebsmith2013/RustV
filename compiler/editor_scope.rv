@@ -40,11 +40,10 @@ fn editor_import(int start, fn(int) -> text word) -> EditorImport {
 
 // Best-effort balancing, even across an unfinished edit. Leave unmatched
 // openers at the end sentinel and ignore extra closing delimiters.
-fn editor_closing(int size, fn(int) -> text word) -> list<int> {
+fn editor_closing(int size, fn(int) -> text word, int from=0) -> list<int> {
     let mut stack = list<int>();
-    let mut ends = list<int>();
-    for i in 0..size {
-        push(ends,size);
+    let mut ends = [size;size];
+    for i in from..size {
         match word(i) {
             "(" | "{" | "[" { push(stack,i); }
             ")" | "}" | "]" {

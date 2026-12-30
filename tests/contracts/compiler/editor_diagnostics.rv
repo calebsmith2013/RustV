@@ -78,6 +78,12 @@ fn test_editor_cli_reports() -> result<unit> {
 fn test_editor_separate() -> result<unit> {
     trials(|n| {
         let package = "pkg"+int_text(n);
+        test.expect(!editor_package_candidate("use std text;\nfn main() { print("+package+"); }"),"standard imports");
+        test.expect(!editor_package_candidate("fn main() { print(\"sdk rust\"); }"),"no import token");
+        for source in ["use rust "+package+";", "use\nsdk "+package+";", "use // context\nrust "+package+";",
+                       "use sdk gzip;", "print(\"use sdk "+package+"\");"] {
+            test.expect(editor_package_candidate(source),"defer possible imports to the scanner");
+        }
         let separate = |target,tokens| editor_separate(target,list_len(tokens),
             |i| tokens[i]=="use",|i| tokens[i],|key| key==package);
         test.equal(separate(false,["use","rust"]),false);

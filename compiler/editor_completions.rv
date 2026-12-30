@@ -160,9 +160,19 @@ fn editor_module_items(text prefix, list<text> modules, text previous, bool modu
 // Use the same predicate before rendering project documentation and
 // when collecting all remaining choices in shadow-resolved order.
 fn editor_completion_matches(text name, text prefix) -> bool {
-    if prefix=="" { return true; }
-    if utf8.byte_len(prefix)>utf8.byte_len(name) { return false; }
-    utf8.starts_with(utf8.ascii_lower(name),utf8.ascii_lower(prefix))
+    let size=utf8.byte_len(prefix);
+    if size>utf8.byte_len(name) { return false; }
+    // Most candidates differ at the first byte. Avoid allocating a
+    // folded label and prefix for every declaration in the workspace.
+    for i in 0..size {
+        let a=text_byte_at(name,i);
+        let b=text_byte_at(prefix,i);
+        if a==b { continue; }
+        let lower=if a>=65 && a<=90 { a+32 } else { a };
+        let typed=if b>=65 && b<=90 { b+32 } else { b };
+        if lower!=typed { return false; }
+    }
+    true
 }
 
 // Consume the sorted, shadow-resolved choices once in label order.

@@ -164,6 +164,13 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
     let (prefix, length, zone) = completion_context(source);
     let before = &source[..length as usize];
     let mut list = BTreeMap::new();
+    // Don't render hundreds of signatures and doc comments that the
+    // same prefix check would immediately discard from the result.
+    #[cfg(rv_scanner)]
+    let matches = |name: &str| prefix.is_empty()
+        || scanner::rv_editor_completion_matches(name.to_owned(), prefix.clone());
+    #[cfg(not(rv_scanner))]
+    let matches = |_: &str| true;
     if let Zone::v_Bounds(owner, bounds) = zone {
         #[cfg(rv_scanner)]
         {
@@ -250,6 +257,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         }
     } else if matches!(zone, Zone::v_Standard) {
         for (name, _) in STANDARD_MODULES {
+            if !matches(name) { continue; }
             completion(&mut list, name, 9, "Standard module", "");
         }
     } else if matches!(zone, Zone::v_Local) {
@@ -275,7 +283,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             if *local {
                 for file in index.files.values().filter(|d| &d.namespace == module) {
                     for d in &file.definitions {
-                        if matches!(d.key, Key::v_Item(..)) && (d.public || &doc.namespace == module)
+                        if matches!(d.key, Key::v_Item(..)) && matches(&d.name) && (d.public || &doc.namespace == module)
                         {
                             completion(
                                 &mut list,
@@ -298,7 +306,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 }
                 if !bound {
                     library_members(api, module, library_type_slot(doc, position) || implementation, |name, kind, detail, docs| {
-                        completion(&mut list, name, kind, detail, docs);
+                        if matches(name) { completion(&mut list, name, kind, detail, docs); }
                     });
                 }
             }
@@ -333,6 +341,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                         .lines
                         .range(&doc.text, import.span.start, import.span.end);
                     library_members(api, alias, library_type_slot(doc, end), |name, kind, signature, docs| {
+                        if !matches(name) { return; }
                         #[cfg(rv_scanner)]
                         list.insert(name.to_owned(), scanner::rv_editor_import_completion(
                             name.to_owned(), kind as u64, signature.to_owned(), docs.to_owned(),
@@ -382,13 +391,6 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             }
         }
     } else {
-        // Don't render hundreds of signatures and doc comments that the
-        // same prefix check would immediately discard from the result.
-        #[cfg(rv_scanner)]
-        let matches = |name: &str| prefix.is_empty()
-            || scanner::rv_editor_completion_matches(name.to_owned(), prefix.clone());
-        #[cfg(not(rv_scanner))]
-        let matches = |_: &str| true;
         for name in doc.imports.keys().filter(|name| matches(name)) {
             completion(&mut list, name, 9, "Imported module", "");
         }

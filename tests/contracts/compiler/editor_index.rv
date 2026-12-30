@@ -89,6 +89,12 @@ fn test_editor_index() -> result<unit> {
         let ends = editor_closing(list_len(words),|i| words[i]);
         let decl = |i,method| EditorStep::Declaration(i,editor_declaration(words,ends,i,method,false));
         test.equal(editor_index(words,false,[3]),[decl(0,false),decl(3,true),decl(10,false),decl(13,false)]);
+        let two=["fn",x,"(",")","{","}","pub","fn","g","(",")","{","let","y","=","1",";","}"];
+        let all=read(two);
+        test.equal(all[1],EditorStep::Restart(6));
+        test.equal(editor_index(two,true,[],6),all[2..]);
+        let broken=["(","fn",x,"(",")","{","}","fn","g","(",")","{","}"];
+        test.expect(!list_contains(read(broken),EditorStep::Restart(7)),"never reuse across an open delimiter");
         let variants = ["enum",x,"{","fn","f","}","struct","T",";"];
         let limits = editor_closing(list_len(variants),|i| variants[i]);
         test.equal(read(variants),[EditorStep::Declaration(0,editor_declaration(variants,limits,0,false,true)),

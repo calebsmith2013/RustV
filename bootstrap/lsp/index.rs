@@ -59,6 +59,9 @@ pub(super) struct Document {
     pub callback_headers: BTreeMap<usize, usize>,
     // A local only shadows an outer binding after its initializer.
     visible_from: BTreeMap<usize, usize>,
+    // Token index and definition count immediately before a free function.
+    #[cfg(rv_scanner)]
+    restarts: Vec<(usize, usize)>,
 }
 
 #[cfg(rv_scanner)]
@@ -74,10 +77,15 @@ fn identifier(s: &str) -> bool {
 
 impl Document {
     pub fn read(path: &Path, open: &super::Buffers) -> Option<Self> {
-        Self::refresh(path, open, None)
+        Self::refresh(path, open, None, Self::indexed)
     }
 
-    fn refresh(path: &Path, open: &super::Buffers, old: Option<Self>) -> Option<Self> {
+    fn refresh(
+        path: &Path,
+        open: &super::Buffers,
+        old: Option<Self>,
+        load: fn(String, String, Option<Self>) -> Self,
+    ) -> Option<Self> {
         let (uri, text) = match open.get(path) {
             Some(doc) => (doc.uri.clone(), doc.text.clone()),
             None => (sdk::file_url(path).ok()?, std::fs::read_to_string(path).ok()?),
@@ -86,33 +94,18 @@ impl Document {
         // whether a close, save or filesystem edit changed the document.
         match old {
             Some(doc) if doc.uri == uri && doc.text == text => Some(doc),
-            _ => Some(Self::new(uri, text)),
+            old => Some(load(uri, text, old)),
         }
     }
 
-    pub fn new(uri: String, text: String) -> Self {
-        let lines = Lines::new(&text);
-        let mut starts = vec![];
-        let names = tokens(&text, &mut starts).unwrap_or_else(|_| {
-            let stop = starts.last().copied().unwrap_or(0).min(text.len());
-            starts.clear();
-            let prefix = &text[..text.floor_char_boundary(stop)];
-            super::super::lex(&super::super::interpolation::outer(prefix), &mut starts)
-                .unwrap_or_default()
-        });
-        starts.truncate(names.len());
-        let namespace = if names.first().is_some_and(|s| s == "module") {
-            names.get(1).cloned().unwrap_or_default()
-        } else {
-            String::new()
-        };
-        let mut doc = Self {
+    fn source(uri: String, text: String) -> Self {
+        Self {
             uri,
+            lines: Lines::new(&text),
             text,
-            lines,
-            names,
-            starts,
-            namespace,
+            names: vec![],
+            starts: vec![],
+            namespace: String::new(),
             imports: BTreeMap::new(),
             local_imports: BTreeMap::new(),
             definitions: vec![],
@@ -120,9 +113,87 @@ impl Document {
             contracts: BTreeMap::new(),
             implementations: vec![],
             visible_from: BTreeMap::new(),
-        };
-        doc.collect();
+            #[cfg(rv_scanner)]
+            restarts: vec![],
+        }
+    }
+
+    // Standard diagnostics already have byte ranges. Scan only changed
+    // sources which might require a separate package check.
+    fn check_imports(uri: String, text: String) -> Self {
+        let mut doc = Self::source(uri, text);
+        #[cfg(rv_scanner)]
+        let candidate = scanner::rv_editor_package_candidate(doc.text.clone());
+        #[cfg(not(rv_scanner))]
+        let candidate = doc.text.contains("use") && (doc.text.contains("rust") || doc.text.contains("sdk"));
+        if candidate { doc.scan(); }
         doc
+    }
+
+    pub fn new(uri: String, text: String) -> Self {
+        Self::indexed(uri, text, None)
+    }
+
+    fn indexed(uri: String, text: String, previous: Option<Self>) -> Self {
+        let mut doc = Self::source(uri, text);
+        doc.scan();
+        doc.namespace = doc.module_name().to_owned();
+        // Always run the real lexer, including its unfinished-string
+        // recovery. Reuse symbols only through a verified token boundary.
+        #[cfg(rv_scanner)]
+        let from = previous.and_then(|old| doc.reuse(old)).unwrap_or(0);
+        #[cfg(not(rv_scanner))]
+        let from = { let _ = previous; 0 };
+        doc.collect(from);
+        doc
+    }
+
+    #[cfg(rv_scanner)]
+    fn reuse(&mut self, mut old: Self) -> Option<usize> {
+        if old.uri != self.uri { return None; }
+        let n = old.restarts.partition_point(|&(at, _)| {
+            let end = old.offset(at + 1);
+            self.text.as_bytes().starts_with(&old.text.as_bytes()[..end])
+        });
+        let (at, count) = *old.restarts.get(n.checked_sub(1)?)?;
+        if self.starts.get(..=at) != old.starts.get(..=at)
+            || self.names.get(..=at) != old.names.get(..=at)
+            || old.names[at..].iter().any(|word| word == "use")
+            || old.definitions[..count].iter().any(|d| d.kind != 2 && d.limit > at)
+            || old.visible_from.range(..at).any(|(_, &end)| end > at)
+        {
+            return None;
+        }
+        old.definitions.truncate(count);
+        if let Some(module) = old.definitions.first_mut().filter(|d| d.kind == 2) {
+            module.limit = self.names.len();
+        }
+        old.restarts.truncate(n);
+        old.visible_from.retain(|&i, _| i < at);
+        old.callback_headers.retain(|&i, _| i < at);
+        self.restarts = old.restarts;
+        self.definitions = old.definitions;
+        self.visible_from = old.visible_from;
+        self.callback_headers = old.callback_headers;
+        self.imports = old.imports;
+        self.local_imports = old.local_imports;
+        Some(at)
+    }
+
+    pub(super) fn scan(&mut self) {
+        if !self.names.is_empty() { return; }
+        let mut starts = vec![];
+        let text = &self.text;
+        let names = tokens(text, &mut starts).unwrap_or_else(|_| {
+            let stop = starts.last().copied().unwrap_or(0).min(text.len());
+            starts.clear();
+            let prefix = &text[..text.floor_char_boundary(stop)];
+            super::super::lex(&super::super::interpolation::outer(prefix), &mut starts)
+                .unwrap_or_default()
+        });
+        starts.truncate(names.len());
+        self.names = names;
+        self.starts = starts;
     }
 
     pub fn word(&self, i: usize) -> &str {
@@ -545,7 +616,7 @@ impl Document {
         });
     }
 
-    fn collect(&mut self) {
+    fn collect(&mut self, from: usize) {
         let mut methods = BTreeMap::new();
         let mut variants = BTreeMap::new();
         if self
@@ -574,10 +645,11 @@ impl Document {
             let global = self.namespace.is_empty();
             let positions = scanner::RvList::new(methods.keys().map(|&i| i as u64).collect());
             let steps = scanner::with_words(&mut self.names, |words| {
-                scanner::rv_editor_index(words, global, positions)
+                scanner::rv_editor_index(words, global, positions, from as u64)
             });
             for step in steps.into_vec() {
                 match step {
+                    Step::v_Restart(at) => self.restarts.push((at as usize, self.definitions.len())),
                     Step::v_Module => self.definitions.push(Definition {
                         key: Key::v_Module(self.namespace.clone()),
                         name: self.namespace.clone(),
@@ -618,7 +690,7 @@ impl Document {
             }
         }
         #[cfg(not(rv_scanner))]
-        self.collect_seed(methods, variants);
+        { let _ = from; self.collect_seed(methods, variants); }
     }
 
     #[cfg(not(rv_scanner))]
@@ -1005,6 +1077,32 @@ impl Index {
         open: &BTreeMap<PathBuf, Open>,
         previous: &mut BTreeMap<PathBuf, Document>,
     ) -> Self {
+        let mut index = Self::load(path, open, previous, Document::indexed);
+        index.qualify();
+        index
+    }
+
+    // The diagnostic worker owns its own cache. It needs project
+    // membership, source and coordinates but no symbol or method tables.
+    pub fn for_check(
+        path: &Path,
+        open: &super::Buffers,
+        previous: &mut BTreeMap<PathBuf, Document>,
+        targeted: bool,
+    ) -> Self {
+        if targeted {
+            Self::load(path, open, previous, |uri, text, _| Document::source(uri, text))
+        } else {
+            Self::load(path, open, previous, |uri, text, _| Document::check_imports(uri, text))
+        }
+    }
+
+    fn load(
+        path: &Path,
+        open: &super::Buffers,
+        previous: &mut BTreeMap<PathBuf, Document>,
+        load: fn(String, String, Option<Document>) -> Document,
+    ) -> Self {
         let mut ownership = Packages::default();
         let mut selected = BTreeSet::new();
         let mut paths = vec![];
@@ -1058,7 +1156,7 @@ impl Index {
         selected.insert(path.to_owned());
         let mut files = BTreeMap::new();
         for p in selected {
-            if let Some(doc) = Document::refresh(&p, open, previous.remove(&p)) {
+            if let Some(doc) = Document::refresh(&p, open, previous.remove(&p), load) {
                 files.insert(p, doc);
             } else {
                 complete = false;
@@ -1067,9 +1165,7 @@ impl Index {
         if !complete {
             owned.clear();
         }
-        let mut index = Self { files, paths, owned, ownership };
-        index.qualify();
-        index
+        Self { files, paths, owned, ownership }
     }
     // Use the original tokens on each refresh. A cached document can
     // acquire or lose a namesake when a manifest or another file changes.

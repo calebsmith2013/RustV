@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-only
-"""Time an edit through versioned RustV diagnostics over the real LSP transport."""
+"""Time edits through RustV diagnostics or completion over the real LSP transport."""
 import argparse
 import json
 from math import ceil
@@ -73,7 +73,11 @@ def trial(compiler, entry, args):
     rounds, frontend = args.rounds, args.frontend
     messages = Queue()
     kinds = ("constant", "alias") if args.definitions else ("edit", "error", "repair", "signature")
-    timings = {kind: [] for kind in ("open", *kinds)}
+    # Keep the incomplete expression in the live overlay. Time the
+    # matching reply, including transport and competing diagnostics.
+    prompts = {"module": ("WeBa", "webapp"), "member": ("http.ReQ", "request"),
+               "conversion": ("int.pa", "parse_int"), "field": ("requests[0].", "query")}
+    timings = {kind: [] for kind in ("open", *(prompts if args.completions else kinds))}
     mode = "--check-stream" if frontend else "--stdio"
     proc = subprocess.Popen([compiler, "lsp", mode], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
@@ -105,7 +109,7 @@ def trial(compiler, entry, args):
     uri = entry.as_uri()
     version = 0
 
-    def change(kind, text):
+    def change(kind, text, expected=None):
         nonlocal version
         version += 1
         doc = dict(uri=uri, version=version)
@@ -129,6 +133,15 @@ def trial(compiler, entry, args):
             send("textDocument/didOpen", dict(textDocument=dict(doc, languageId="rustv", text=text)))
         else:
             send("textDocument/didChange", dict(textDocument=doc, contentChanges=[dict(text=text)]))
+        if expected is not None:
+            before = text[:-2]  # before the trailing space and closing brace
+            position = dict(line=before.count("\n"), character=len(before.rsplit("\n", 1)[1]))
+            ident = version + 2
+            send("textDocument/completion", dict(textDocument=dict(uri=uri), position=position), id=ident)
+            item = receive(lambda reply: reply.get("id") == ident)
+            timings[kind].append((perf_counter() - start) * 1000)
+            assert expected in {row["label"] for row in item["result"]}, (expected, item)
+            return
         item = receive(lambda x: x.get("method") == "textDocument/publishDiagnostics"
                        and x["params"]["uri"] == uri and x["params"].get("version") == version)
         timings[kind].append((perf_counter() - start) * 1000)
@@ -144,7 +157,15 @@ def trial(compiler, entry, args):
             send("initialize", dict(rootUri=entry.parent.as_uri(), capabilities={}), id=1)
             assert "result" in receive(lambda m: m.get("id") == 1)
             send("initialized", {})
-        if args.definitions:
+        if args.completions:
+            header = "use std http;\n" + "".join(
+                f"fn action{i}(text s) -> text {{ s }}\n" for i in range(args.functions))
+            header += "\nfn f(list<http.Request> requests){ let count="
+            change("open", header + "0; requests[0]. }", "query")
+            for i in range(1, rounds + 1):
+                for kind, (prefix, expected) in prompts.items():
+                    change(kind, header + f"{i}; {prefix} }}", expected)
+        elif args.definitions:
             element = "Element"
             change("open", definition_edit(1, element))
             for i in range(rounds):
@@ -179,13 +200,18 @@ def main():
     parser.add_argument("compilers", nargs="*", type=Path)
     parser.add_argument("--emit-stream", choices=("edit", "signature", "constant", "alias"),
                         help="write snapshots for lsp --check-stream to stdout without starting a compiler")
-    parser.add_argument("--files", type=int, default=12)
-    parser.add_argument("--functions", type=int, default=16, help="functions per library file")
+    parser.add_argument("--files", type=int, help="project files (default 12, or 1 for completions)")
+    parser.add_argument("--functions", type=int, default=16, help="functions per library file or before the completion site")
+    parser.add_argument("--completions", action="store_true", help="request suggestions immediately after each edit")
     parser.add_argument("--rounds", type=int, default=10)
     parser.add_argument("--frontend", action="store_true", help="measure the frontend alone with no debounce")
     parser.add_argument("--definitions", action="store_true", help="edit constants and aliases used by a fixed array")
     parser.add_argument("--json", action="store_true")
     args = parser.parse_args()
+    if args.files is None:
+        args.files = 1 if args.completions else 12
+    if args.completions and (args.emit_stream or args.definitions or args.frontend):
+        parser.error("--completions uses the interactive LSP workload")
     if args.emit_stream:
         if args.compilers or args.json or args.frontend or args.definitions:
             parser.error("--emit-stream takes a workload and sizes only")
@@ -196,18 +222,25 @@ def main():
         return
     if not args.compilers:
         parser.error("supply a compiler or use --emit-stream")
-    if args.files < 2 or args.rounds < 1 or args.functions < 1:
-        parser.error("choose at least two files, one function and one round")
+    minimum = 1 if args.completions else 2
+    if args.files < minimum or args.rounds < 1 or args.functions < 1:
+        parser.error(f"choose at least {minimum} file(s), one function and one round")
     with TemporaryDirectory(prefix="RustV edits ") as tmp:
         entry = project(Path(tmp).resolve(), args.files, args.functions)
         for compiler in args.compilers:
             result = trial(compiler.resolve(), entry, args)
             if args.json:
-                print(json.dumps(dict(compiler=str(compiler), files=args.files, functions=args.functions,
-                                      frontend=args.frontend, definitions=args.definitions, milliseconds=result)), flush=True)
+                report = dict(compiler=str(compiler), files=args.files, functions=args.functions,
+                              frontend=args.frontend, definitions=args.definitions, milliseconds=result)
+                if args.completions:
+                    report["completions"] = True
+                print(json.dumps(report), flush=True)
             else:
                 mode = "frontend only" if args.frontend else "includes editor debounce"
-                print(f"{compiler} • {args.files} files • {args.rounds} rounds • {mode}")
+                if args.completions:
+                    mode = "edit to completion"
+                files = "1 file" if args.files == 1 else f"{args.files} files"
+                print(f"{compiler} • {files} • {args.rounds} rounds • {mode}")
                 for name, samples in result.items():
                     p95 = sorted(samples)[ceil(len(samples) * 0.95) - 1]
                     print(f"{name:12s} {median(samples):8.1f} ms median {p95:8.1f} ms p95 "

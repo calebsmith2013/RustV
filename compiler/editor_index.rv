@@ -10,7 +10,7 @@ eq enum EditorLocal {
 // its own initializer. Captures have no initializer to skip.
 eq enum EditorStep {
     Module, Import(int), Callback(int,int), Local(EditorLocal,option<int>),
-    Declaration(int,EditorDeclaration)
+    Declaration(int,EditorDeclaration), Restart(int)
 }
 
 // Track destructuring and named captures, even while a type annotation
@@ -101,16 +101,19 @@ fn editor_pattern_site(text prior, text after) -> bool {
 // Walk the token stream once after balancing it. Skip declaration
 // headers, enum bodies and callback arguments. The body of a method
 // still introduces a normal block for local bindings.
-fn editor_index(list<text> words, bool global, list<int> methods) -> list<EditorStep> {
+fn editor_index(list<text> words, bool global, list<int> methods, int from=0) -> list<EditorStep> {
     let size = list_len(words);
     let word = |i| option_unwrap_or(list_get(words,i),"");
-    let closing = editor_closing(size,word);
+    let closing = editor_closing(size,word,from);
     let close = |i| closing[i];
     let mut members = set<int>();
     for at in methods { set_insert(members,at); }
     let mut blocks = list<int>();
     let mut steps = list<EditorStep>();
-    let mut i = 0;
+    let mut i = from;
+    let mut examined = from;
+    let mut farthest = from;
+    let mut next_function = 0;
     while i<size {
         let nested = list_len(blocks)>0;
         match words[i] {
@@ -139,6 +142,21 @@ fn editor_index(list<text> words, bool global, list<int> methods) -> list<Editor
                 let name = word(i+1);
                 if (!nested || method) && editor_identifier(text_byte_at(name,0),text_byte_at(name,1)) {
                     let header = editor_declaration(words,closing,i,method,global);
+                    // Record a safe boundary between consecutive free functions.
+                    // A delimiter crossing it can change earlier scopes on the
+                    // next edit, even when the text before it is unchanged.
+                    if !nested && !method && words[i]=="fn" && header.start>from && header.start==next_function {
+                        while examined<header.start {
+                            let token=words[examined];
+                            if token=="(" || token=="[" || token=="{" {
+                                if closing[examined]>farthest { farthest=closing[examined]; }
+                            }
+                            examined+=1;
+                        }
+                        if farthest<header.start { push(steps,EditorStep::Restart(header.start)); }
+                    }
+                    next_function=if !nested && !method && words[i]=="fn" && word(header.end)=="{" &&
+                        word(header.limit)=="}" { header.limit+1 } else { 0 };
                     push(steps,EditorStep::Declaration(i,header));
                     i=header.next;
                     continue;

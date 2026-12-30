@@ -284,7 +284,7 @@ impl Drop for Frontend {
     }
 }
 
-fn check(index: &Index, frontend: &mut Option<Frontend>, reports: &mut Reports,
+fn check(index: &mut Index, frontend: &mut Option<Frontend>, reports: &mut Reports,
          target: Option<Target>) -> Result<()> {
     // Standard packages travel in the same catalog as the editor. Keep
     // custom packages on the full check path and never start Cargo here.
@@ -305,6 +305,8 @@ fn check(index: &Index, frontend: &mut Option<Frontend>, reports: &mut Reports,
         })
     });
     if separate {
+        // Errors can be in any other file in the same project.
+        for doc in index.files.values_mut() { doc.scan(); }
         collect(
             index,
             &String::from_utf8_lossy(&compiler(index)?.stderr),
@@ -556,9 +558,10 @@ impl Checker {
                         if shared.latest.lock().unwrap().generation != generation {
                             break;
                         }
-                        let index = Index::refresh(path, &open, &mut documents);
+                        let mut index = Index::for_check(path, &open, &mut documents, target.is_some());
+                        if shared.latest.lock().unwrap().generation != generation { break; }
                         seen.extend(index.paths.iter().cloned());
-                        if let Err(e) = check(&index, &mut frontend, &mut reports, target) {
+                        if let Err(e) = check(&mut index, &mut frontend, &mut reports, target) {
                             eprintln!("rustv lsp: {e}");
                         }
                         refreshed.extend(index.files);

@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
 use std text as utf8;
 
+// Most snapshots need only source text and line offsets. This is a
+// necessary condition for editor_separate, never a decision to launch a
+// checker. Let the scanner handle comments, line breaks and quoted text.
+fn editor_package_candidate(text source) -> bool {
+    text_contains(source,"use") && (text_contains(source,"rust") || text_contains(source,"sdk"))
+}
+
 // A custom package requires a separate SDK-only check. Do not invoke
 // Cargo from a background editor task or rescan imports for a fixed target.
 fn editor_separate(bool targeted, int count, fn(int) -> bool is_use,
