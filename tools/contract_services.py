@@ -27,7 +27,7 @@ SOURCES = frozenset(f"stdlib/service_clients/{name}/lib.rv" for name in CLIENTS)
 
 def inputs(root):
     """Include shared provider sources, build steps and executable checks in the proof."""
-    for part in ("openssl/tls", "openssl/stream", "openssl/crypto", "net/socket_io"):
+    for part in ("openssl/tls", "openssl/stream", "openssl/crypto", "hash/crypto_keys", "net/socket_io"):
         yield root / f"stdlib/modules/{part}.rv"
     yield from (root / "tests/programs/service_clients").glob("*.rv")
     for file in ("tests/sdk/service_clients.py", "tests/sdk/service_provider.py", "tools/build_service_clients.py",

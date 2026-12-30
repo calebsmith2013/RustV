@@ -329,6 +329,9 @@ with tempfile.TemporaryDirectory() as td:
                    "aarch64-apple-darwin", "x86_64-pc-windows-msvc",
                    "x86_64-unknown-freebsd"):
         graph = metadata(ROOT / "stdlib", "--filter-platform", target)
+        dependencies = stdlib_progress.inventory(graph)
+        assert "aws-lc-rs" not in dependencies["direct"]
+        assert "aws-lc-rs" in dependencies["resolved"]
         packages = {p["name"] for p in graph["packages"]}
         assert packages.isdisjoint(verifier), target
         sources = {Path(p["manifest_path"]).parent for p in graph["packages"] if p["source"]}

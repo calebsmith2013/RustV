@@ -8,7 +8,10 @@ use std::{collections::VecDeque, future::Future, io, pin::Pin, sync::{Arc,Mutex}
 use crate::net::socket_io::{AsyncRead,AsyncWrite};
 use crate::tls_client::{Config,ServerName,Session,Stream};
 
-mod crypto { include!("openssl_crypto.rs"); }
+mod crypto {
+    include!("openssl_crypto.rs");
+    include!("host_crypto_keys.rs");
+}
 mod tls_client { include!("openssl_tls.rs"); }
 mod net {
     use rustv_std::RvList;
@@ -139,6 +142,22 @@ fn round_trip(&[u8] payload) -> result<(),text> {
         return err("provider signature round trip".into());
     }
     ok(())
+}
+
+// Check both directions against the ordinary SDK using independent
+// provider contexts. The private seed belongs to this trial only.
+pub async fn rv_service_envelope(Arc<[u8]> key, Arc<[u8]> seed, Arc<[u8]> payload,
+                                 Arc<[u8]> label, Arc<[u8]> nonce, Arc<[u8]> sealed,
+                                 Arc<[u8]> public, Arc<[u8]> proof)
+    -> result<(Arc<[u8]>,Arc<[u8]>,Arc<[u8]>,Arc<[u8]>),text> {
+    let plain = crypto::open_bytes(&key,&nonce,sealed.to_vec(),&label)?;
+    if !crypto::equal(&plain,&payload) || !crypto::verify(&public,&payload,&proof) {
+        return err("service provider rejected SDK data".into());
+    }
+    let (other,body) = crypto::seal_bytes(&key,payload.to_vec(),&label)?;
+    let (pair,exported) = crypto::keypair(some(seed)).ok_or("service provider seed")?;
+    let signature = crypto::sign(&pair,&payload).ok_or("service provider signature")?;
+    ok((other.into(),body.into(),exported,signature))
 }
 
 pub async fn rv_service_probe(Arc<[u8]> root, Arc<[u8]> leaf, Arc<[u8]> key,

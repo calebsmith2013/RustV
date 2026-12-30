@@ -5,7 +5,7 @@ use rust native;
 use rustv_std::prelude::*;
 
 mod host {
-    pub use rustv_openssl_device::rv_service_probe;
+    pub use rustv_openssl_device::{rv_service_probe, rv_service_envelope};
 }
 
 include!("contract.rs");

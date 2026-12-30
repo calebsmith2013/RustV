@@ -7,6 +7,7 @@ use rust native;
 
 mod operations {
     include!("openssl_crypto.rs");
+    include!("hash_crypto_keys.rs");
     use std::ffi::c_long;
 
     const FAILURE: &str = "Signing provider error";
@@ -54,7 +55,7 @@ mod operations {
 
     // Only local, unencrypted DER keys are accepted. No password callback
     // or external key lookup can run on behalf of a protocol message.
-    fn private_key(&[u8] data) -> result<OwnedKey,text> {
+    fn signing_key(&[u8] data) -> result<OwnedKey,text> {
         if is_empty(data) || len(data)>65536 { return err(FAILURE.into()); }
         unsafe {
             ERR_clear_error();
@@ -96,7 +97,7 @@ mod operations {
         let public = public_key(&cert)?;
         let width = component_width(&public)?;
         if !is_empty(secret) {
-            let key = private_key(&secret)?;
+            let key = signing_key(&secret)?;
             if unsafe { X509_check_private_key(cert.0,key.0) }!=1 { return err(FAILURE.into()); }
         }
         ok(width)
@@ -131,7 +132,7 @@ mod operations {
 
     // Query the provider's upper bound before signing the redirect bytes.
     pub async fn rv_sign(Arc<[u8]> der, int bits, Arc<[u8]> data) -> result<Arc<[u8]>,text> {
-        let key = private_key(&der)?;
+        let key = signing_key(&der)?;
         component_width(&key)?;
         let md = descriptor(bits)?;
         unsafe {

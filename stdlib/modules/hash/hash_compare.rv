@@ -4,8 +4,5 @@ use rust native;
 // Use the native provider for both public buffer equality and full-tag
 // verification. Callers must treat the lengths as public information.
 pub(crate) fn rv__secure_compare(Arc<[u8]> first, Arc<[u8]> second) -> bool {
-    #[cfg(rustv_service_sdk)]
-    { crate::crypto::equal(&first,&second) }
-    #[cfg(not(rustv_service_sdk))]
-    { is_ok(aws_lc_rs::constant_time::verify_slices_are_equal(&first, &second)) }
+    crate::crypto::equal(&first,&second)
 }

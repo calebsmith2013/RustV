@@ -43,7 +43,8 @@ full = [
 
 [dependencies]
 rustv_zstd = { package = "zstd", path = "../zstd", optional = true }
-aws-lc-rs = { version = "=1.20.0", default-features = false, features = ["aws-lc-sys", "alloc", "prebuilt-nasm"] }
+# Crypto, hash and vault use the same native provider as the TLS wrapper.
+aws-lc-sys = { path = "../aws_lc_driver" }
 # Make the shared SQLite driver available to Rust hosts even in a kit
 # without the sqlite and sqlite_store packages.
 rustv_sqlite = { path = "../sqlite_driver", optional = true }

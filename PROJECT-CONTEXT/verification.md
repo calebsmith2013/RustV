@@ -4217,6 +4217,16 @@ the source archive, CMake inputs, declarations and merged headers one at
 a time. `tests/sdk/direct_records.py build` checks the library and source
 bundle. Test both Windows architectures when changing CMake or assembly flags.
 
+Run `python3 tools/contracts.py stdlib.crypto stdlib.hash stdlib.vault stdlib.service_providers --stage 2 --sdk-coverage`
+after changing either crypto provider. `tests/contracts/stdlib/service_providers.rv`
+and `tests/contracts/openssl_device.rv` exchange sealed messages in both
+directions and compare signatures using a new test seed for every input.
+Exercise the installed Linux profile with `make check-service-sdk`. Include
+`hash/crypto_keys.rv` when building the SAML signing adapter. Run
+`python3 tools/contract_services.py` to check all five clients. For on-disk
+compatibility run `python3 tests/library/vault_files.py OLD_DRIVER build/rustv2 build/service-sdk/rustv`
+on Linux. Each ordered pair reads and edits a separate disposable vault.
+
 The SQLite fixture measures the standalone SQL text copy token even when
 there is no system library. Lower the real command SDK driver for the linked
 test, overwrite the parameter before stepping and check empty strings and

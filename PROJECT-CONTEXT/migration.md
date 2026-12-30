@@ -58,7 +58,7 @@ in [the suite](../mk/check/suites.mk) for a focused check.
 ## Native TLS provider
 
 The `stdlib` workspace patches `aws-lc-sys` to `stdlib/aws_lc_driver`.
-Cargo still resolves the wrapper `aws-lc-rs` and `rustls`. Keep their
+Only TLS now needs `aws-lc-rs` through `rustls` and its verifier. Keep their
 native cryptographic provider and its bindings visible in migration reports.
 The source pin is in `tools/repack_aws_lc.py`. To reproduce the native
 archive see `stdlib/vendor/README.md`. The archive keeps the generated
@@ -73,6 +73,15 @@ merged headers. Preserve the order of the three header directories.
 A change to `configuration.txt` must invalidate the probe cache, too.
 The compatibility functions in `stdlib/aws_lc_driver/lib.rv` reuse
 `core/system/aws_lc_errors.rv` and the provider's initialization entry point.
+
+`stdlib/modules/hash/aws_lc.rv` consumes the local ABI directly. AWS-LC
+appends its 12-byte random nonce to the 16-byte tag. Split that nonce
+after sealing and restore it before opening so old vault files remain
+readable. Keep the full buffer allocated across the in-place provider call.
+`stdlib/modules/hash/crypto_keys.rv` shares comparison, key lifetime and
+single-message signature operations with the service provider. Each
+backend creates its own handle and supplies the matching EVP functions.
+`stdlib/vendor/crates.txt` still checks the TLS wrapper's archive provenance.
 
 ## Bootstrap adapter generation
 
@@ -459,7 +468,7 @@ When moving an exported runtime call, update the shared media inventory in
 
 - `core/net/net_socket.rv` controls both WebSocket handshakes, outgoing writes and the shared lifetime on error or close. `core/net/websocket_upgrade.rv` handles headers and `core/net/websocket_frame.rv` chooses how to assemble fragments, reply to control frames and deliver messages. Keep partial headers and incomplete control replies on the socket when a receive times out. `tools/docs_api.py` reads the private codec’s `Decoded` fields as `net.Message` to match the read-only adapter alias. Verify the field list with `python3 tools/standard_signatures.py`. `outgoing` requests a fresh key only for clients. `apply_mask` operates on a single complete frame even in a coalesced read. `dispatch` takes the joined bytes only on the last fragment and validates a close before preparing its reply. The native adapter handles entropy, buffering, deadlines and socket I/O. Keep `python3 tests/library/net.py` passing for both roles.
 
-- HMAC-SHA256 and HKDF-SHA256 share the RustV SHA-256 implementation on native and web targets. Native `hash.equal` and complete HMAC tag checks share the [AWS-LC comparison API](https://docs.rs/aws-lc-rs/latest/aws_lc_rs/constant_time/fn.verify_slices_are_equal.html) in `stdlib/modules/hash/hash_compare.rv`. WebAssembly still uses `constant_time_eq`, so keep its vendored source even though the native lock no longer needs it. Check `tests/programs/formats/byte_comparison.rv` through `tests/sdk/language_programs.py`. `core/crypto/crypto.rv` validates request sizes and builds the public results. Its private signing record shares a provider key and the corresponding public bytes. `core/crypto/encoding_aes.rv` supplies the same authenticated open to both modules. Keep the synchronous vault path in `stdlib/modules/hash/crypto.rv` on the lock owner's worker. Run `python3 tools/contracts.py stdlib.crypto --stage 2` and `build/rustv2 run tests/programs/formats/crypto.rv`. See [the library notes](library.md).
+- HMAC-SHA256 and HKDF-SHA256 share the RustV SHA-256 implementation on native and web targets. Native `hash.equal` and complete HMAC tag checks share `CRYPTO_memcmp` via `stdlib/modules/hash/hash_compare.rv` and `crypto_keys.rv`. WebAssembly still uses `constant_time_eq`, so keep its vendored source even though the native lock no longer needs it. Check `tests/programs/formats/byte_comparison.rv` through `tests/sdk/language_programs.py`. `core/crypto/crypto.rv` validates request sizes and builds the public results. Its private signing record shares a provider key and the corresponding public bytes. `core/crypto/encoding_aes.rv` supplies the same authenticated open to both modules. Keep the synchronous vault path in `stdlib/modules/hash/crypto.rv` on the lock owner's worker. Run `python3 tools/contracts.py stdlib.crypto --stage 2` and `build/rustv2 run tests/programs/formats/crypto.rv`. See [the library notes](library.md).
 
 - `core/hash/hash.rv`, `core/hash/blake3.rv`, `core/hash/blake3_compress.rv` and `core/hash/blake3_files.rv` handle BLAKE3, including key derivation, output seeking and parallel subtrees. `stdlib/modules/hash/hash_files.rv` hosts file and thread operations. `hash.equal` uses the same backend as HMAC verification. Run `make build/hash.rs` and `python3 tools/contracts.py stdlib.hash --stage 2` after rebuilding the SDK.
 

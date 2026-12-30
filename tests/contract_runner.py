@@ -259,6 +259,7 @@ for suite_name, required in {
                                  "stdlib/modules/http/http_verifier.rv", "stdlib/modules/http/http_apple.rv"},
     "stdlib.service_providers": {"tests/contracts/openssl_fixture.rv", "tests/contracts/openssl_device.rv",
                                  "stdlib/modules/net/socket_io.rv", "stdlib/modules/openssl/crypto.rv",
+                                 "stdlib/modules/hash/crypto_keys.rv",
                                  "stdlib/modules/openssl/identity.rv", "stdlib/modules/openssl/stream.rv",
                                  "stdlib/modules/openssl/tls.rv"},
     "stdlib.git_history_host": {"tests/contracts/git_history_fixture.rv",
@@ -408,6 +409,8 @@ assert {"git_build.rs", "rustv_git.rs", "rustv_git_build.rs"} <= contract_covera
 assert {"native_archive.rs", "rustv_sqlite_build.rs", "sqlite_build.rs"} <= contract_coverage.STANDALONE_OUTPUTS
 assert outputs["http_component.rs"] == ["stdlib/http_component.rv"]
 assert outputs["hash_compare.rs"] == ["stdlib/modules/hash/hash_compare.rv"]
+assert outputs["host_aws_lc.rs"] == ["stdlib/modules/hash/aws_lc.rv"]
+assert outputs["host_crypto_keys.rs"] == ["stdlib/modules/hash/crypto_keys.rv"]
 assert outputs["http_listener.rs"] == ["stdlib/modules/http/http_listener.rv"]
 assert outputs["http_server.rs"] == ["stdlib/modules/http/http_server.rv"]
 assert outputs["task_signal.rs"] == ["stdlib/modules/task/task_signal.rv"]

@@ -1,6 +1,6 @@
 # Authenticate data and verify signatures
 
-Use `std crypto` for HMAC-SHA256 and HKDF-SHA256 in native programs, compiled WebAssembly and the playground. The RustV implementation uses the same SHA-256 as `encoding.sha256`. Native programs also have random bytes, AES-GCM and Ed25519 through AWS-LC. Data, keys, tags and signatures are byte strings. Use [`encoding`](encoding.md) to convert text and bytes. The native encryption and signing examples generate fresh keys.
+Use `std crypto` for HMAC-SHA256 and HKDF-SHA256 in native programs, compiled WebAssembly and the playground. The RustV implementation uses the same SHA-256 as `encoding.sha256`. The full and portable SDKs use AWS-LC for random bytes, AES-GCM and Ed25519. The [Linux service SDK](../toolchain.md#build-a-linux-service-sdk) uses OpenSSL 3 with the same public key, signature and sealed message formats. Data, keys, tags and signatures are byte strings. Use [`encoding`](encoding.md) to convert text and bytes. The native encryption and signing examples generate fresh keys.
 
 The [Linux service SDK](../toolchain.md#build-a-linux-service-sdk) uses system
 OpenSSL 3 for random bytes, AES-GCM and Ed25519. You can build native

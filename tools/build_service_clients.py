@@ -29,7 +29,7 @@ def lower(source, output, transform=None):
 HELPERS = {"saml_sp": ("xml.rv", "signature.rv", "profile.rv", "verify.rv")}
 ADAPTERS = {
     "directory_auth": ("rustv_pinned_peer", "peer", ("openssl/tls", "openssl/stream", "net/socket_io")),
-    "saml_sp": ("rustv_saml_sign", "sign", ("openssl/crypto",)),
+    "saml_sp": ("rustv_saml_sign", "sign", ("openssl/crypto", "hash/crypto_keys")),
 }
 
 

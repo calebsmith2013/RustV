@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Tests use a one-run identity and an in-memory transport. The only
 // trust anchor is the authority created in the private test directory.
+use std crypto;
 use std env;
 use std fs;
 use std test;
 
 host fn service_probe(bytes authority, bytes leaf, bytes key, bytes input, int width) -> result<bytes>;
+
+host fn service_envelope(bytes key, bytes seed, bytes payload, bytes label,
+                         bytes nonce, bytes data, bytes public, bytes proof)
+    -> result<(bytes,bytes,bytes,bytes)>;
 
 fn test_service_providers() -> result<unit> {
     let dir = option_ok_or(env.path("RUSTV_CONTRACT_HTTPS"),"missing service identity")?;
@@ -18,6 +23,19 @@ fn test_service_providers() -> result<unit> {
         let width = [1,31,32,33,511,1024,1+draw(n,1)%257][n%7];
         let payload = sample_bytes(n,size);
         test.equal(service_probe(root,certificate,key,payload,width)?,payload);
+        let secret = crypto.random_bytes(32)?;
+        let seed = crypto.random_bytes(32)?;
+        let signer = crypto.signing_key_from_seed(seed)?;
+        let public = crypto.public_key(signer);
+        let proof = crypto.sign(signer,payload)?;
+        let label = b"RustV provider test";
+        let encrypted = crypto.seal(secret,payload,label)?;
+        let (nonce,data,exported,signature) = service_envelope(secret,seed,payload,label,
+            encrypted.nonce,encrypted.data,public,proof)?;
+        test.equal(crypto.open(secret,nonce,data,label)?,payload);
+        test.equal(exported,public);
+        test.equal(signature,proof);
+        test.expect(crypto.verify(public,payload,signature),"service signature");
         ok(())
     })
 }

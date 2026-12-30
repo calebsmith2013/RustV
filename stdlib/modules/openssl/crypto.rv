@@ -77,13 +77,6 @@ unsafe extern "C" {
         *const u8 message, usize length) -> c_int;
 }
 
-// Reject unequal public lengths before passing the two equal-size windows.
-pub(crate) fn equal(&[u8] first, &[u8] second) -> bool {
-    len(first)==len(second) && (is_empty(first) || unsafe {
-        CRYPTO_memcmp(first.as_ptr().cast(),second.as_ptr().cast(),len(first))==0
-    })
-}
-
 // Never return an unfilled buffer on a provider failure.
 pub(crate) fn fill(&mut [u8] out) -> result<(),()> {
     if is_empty(out) || unsafe { RAND_bytes_ex(null_mut(),out.as_mut_ptr(),len(out),0) }==1 {
@@ -160,69 +153,17 @@ pub(crate) fn open_bytes(&[u8] key, &[u8] nonce, list<u8> data, &[u8] associated
         .ok_or_else(|| "AES-256-GCM authentication failed".into())
 }
 
-struct OwnedKey(*mut Pkey);
-// The reference belongs to this handle alone. A private handle travels
-// between workers behind a mutex. No worker can use it concurrently.
-unsafe impl Send for OwnedKey {}
-impl Drop for OwnedKey {
-    // Release the last owner of a non-null provider key.
-    fn drop(&mut self) { unsafe { EVP_PKEY_free(self.0) } }
+// OpenSSL 3 takes a provider algorithm name and an optional property query.
+fn private_key(&[u8] seed) -> *mut Pkey {
+    unsafe { EVP_PKEY_new_raw_private_key_ex(null_mut(),ED25519.as_ptr().cast(),null(),seed.as_ptr(),len(seed)) }
 }
 
-struct Signature(*mut MdCtx);
-impl Drop for Signature {
-    // The operation never outlives its key.
-    fn drop(&mut self) { unsafe { EVP_MD_CTX_free(self.0) } }
-}
-pub(crate) struct Ed25519KeyPair(Mutex<OwnedKey>);
-
-// Load or generate a key once and expose only the 32 public bytes.
-pub(super) fn keypair(option<Arc<[u8]>> seed) -> option<(Arc<Ed25519KeyPair>, Arc<[u8]>)> {
-    let kind = ED25519.as_ptr().cast();
-    let raw = match seed {
-        some(data) if len(data)==32 => unsafe {
-            EVP_PKEY_new_raw_private_key_ex(null_mut(),kind,null(),data.as_ptr(),len(data))
-        },
-        some(_) => return none(),
-        none() => unsafe { EVP_PKEY_Q_keygen(null_mut(),null(),kind) },
-    };
-    if raw.is_null() { return none(); }
-    let key = OwnedKey(raw);
-    let mut public = [0u8; 32];
-    let mut size = len(public);
-    if unsafe { EVP_PKEY_get_raw_public_key(key.0,public.as_mut_ptr(),&mut size) }!=1 || size!=len(public) {
-        return none();
-    }
-    some((Arc::new(Ed25519KeyPair(Mutex::new(key))),Arc::from(public)))
+// Generate a fresh provider-owned key without exporting its secret material.
+fn generate_key() -> *mut Pkey {
+    unsafe { EVP_PKEY_Q_keygen(null_mut(),null(),ED25519.as_ptr().cast()) }
 }
 
-// Sign a single message while holding the key's worker lock.
-pub(super) fn sign(&Ed25519KeyPair key, &[u8] data) -> option<Arc<[u8]>> {
-    let held = key.0.lock().ok()?;
-    let raw = unsafe { EVP_MD_CTX_new() };
-    if raw.is_null() { return none(); }
-    let ctx = Signature(raw);
-    let mut proof = [0u8; 64];
-    let mut size = len(proof);
-    if unsafe {
-        EVP_DigestSignInit(ctx.0,null_mut(),null(),null_mut(),held.0)==1 &&
-            EVP_DigestSign(ctx.0,proof.as_mut_ptr(),&mut size,data.as_ptr(),len(data))==1
-    } && size==len(proof) { some(Arc::from(proof)) } else { none() }
-}
-
-// Verification needs a fresh public-only handle and a complete signature.
-pub(super) fn verify(&[u8] public, &[u8] data, &[u8] proof) -> bool {
-    if len(public)!=32 || len(proof)!=64 { return false; }
-    let raw = unsafe {
-        EVP_PKEY_new_raw_public_key_ex(null_mut(),ED25519.as_ptr().cast(),null(),public.as_ptr(),len(public))
-    };
-    if raw.is_null() { return false; }
-    let key = OwnedKey(raw);
-    let signature = unsafe { EVP_MD_CTX_new() };
-    if signature.is_null() { return false; }
-    let ctx = Signature(signature);
-    unsafe {
-        EVP_DigestVerifyInit(ctx.0,null_mut(),null(),null_mut(),key.0)==1 &&
-            EVP_DigestVerify(ctx.0,proof.as_ptr(),len(proof),data.as_ptr(),len(data))==1
-    }
+// Only public bytes enter the verification handle.
+fn verification_key(&[u8] public) -> *mut Pkey {
+    unsafe { EVP_PKEY_new_raw_public_key_ex(null_mut(),ED25519.as_ptr().cast(),null(),public.as_ptr(),len(public)) }
 }

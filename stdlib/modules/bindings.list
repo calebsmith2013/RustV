@@ -45,7 +45,9 @@ git/git_versions.rv
 git/git_work.rv
 git/lfs.rv
 hash/auth.rv
+hash/aws_lc.rv
 hash/crypto.rv
+hash/crypto_keys.rv
 hash/digest_stream.rv
 hash/hash.rv
 hash/hash_files.rv

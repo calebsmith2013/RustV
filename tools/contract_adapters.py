@@ -207,7 +207,8 @@ SOURCES = {
     PLATFORM: {f"host_http_{stem}.rs": f"stdlib/modules/http/http_{stem}.rv"
                for stem in ("verifier", "apple", "windows")},
     PROVIDERS: {f"openssl_{stem}.rs": f"stdlib/modules/openssl/{stem}.rv"
-                for stem in ("crypto", "identity", "stream", "tls")},
+                for stem in ("crypto", "identity", "stream", "tls")} | {
+                    "host_crypto_keys.rs": "stdlib/modules/hash/crypto_keys.rv"},
     CHANNEL: {"errors.rs": "stdlib/modules/task/task_error.rv"},
     VALUES: {"display.rs": "stdlib/modules/test/adapter.rv"},
     HOST_URL: {"host_url.rs": "stdlib/host_url/lib.rv"},
