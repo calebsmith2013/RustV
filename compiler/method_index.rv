@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Each compilation owns one index. All files contribute headers before
+// default linking, so an explicit method always wins in either file order.
+struct MethodIndex(map<text,text> modules, set<text> contracts, list<(text,text)> implementations,
+                   map<text,list<text>> defaults, map<text,text> inherited, set<text> ambiguous,
+                   map<text,text> aliases, map<text,text> outputs, map<text,map<text,text>> fields,
+                   map<text,set<text>> owners, set<text> associated, set<text> exported,
+                   set<text> definitions);
+
+fn method_index() -> MethodIndex {
+    MethodIndex(map<text,text>(),set<text>(),[],map<text,list<text>>(),map<text,text>(),set<text>(),
+                map<text,text>(),map<text,text>(),map<text,map<text,text>>(),map<text,set<text>>(),
+                set<text>(),set<text>(),set<text>())
+}
+
+// A constructor and a free function both start a receiver path. Record
+// fields stop at the label, before any default expression. Tuple and
+// function types may include commas of their own.
+fn method_record(mut MethodIndex index, list<text> words, SourceSymbol item,
+                 text namespace) -> MethodIndex {
+    let name = words[item.first+1];
+    put(index.modules,name,namespace);
+    put(index.outputs,name,name);
+    let mark = |i| header_punctuation(words[i]);
+    let open = generic_close(item.first+2,item.end,mark);
+    if open>=item.end || words[open]!="(" { return index; }
+    let close = item.end-1;
+    let mut fields = map<text,text>();
+    for span in parameter_spans(open,close,mark,|i| scan_default(i,close,|j| words[j])) {
+        let (start,label,end) = span;
+        put(fields,words[label],words[start]);
+    }
+    put(index.fields,name,fields);
+    index
+}
+
+// Take each set out of its map before extending it. A large family of
+// same-named methods should not copy all previous owners on each insert.
+fn method_register(mut MethodIndex index, text name, option<text> receiver,
+                   MethodHeader header, bool defaulted) -> MethodIndex {
+    if let some(owner) = receiver {
+        let mut owners = option_unwrap_or(map_take(index.owners,name),set<text>());
+        set_insert(owners,owner);
+        put(index.owners,name,owners);
+        if defaulted {
+            let mut defaults = option_unwrap_or(map_take(index.defaults,owner),list<text>());
+            push(defaults,name);
+            put(index.defaults,owner,defaults);
+        }
+    }
+    if header.exported { set_insert(index.exported,header.key); }
+    if header.associated { set_insert(index.associated,header.key); }
+    if let some(output) = header.output { put(index.outputs,header.key,output); }
+    index
+}
+
+// Share the trait's signature and body. Calls on its implementing type
+// use the concrete receiver for a Self result. Keep conflicts for lookup
+// so a layout query can still read labels from a shared signature.
+fn method_defaults(mut MethodIndex index, list<text> exported) -> MethodIndex {
+    for pair in index.implementations {
+        let (owner,contract) = pair;
+        let some(names) = map_get(index.defaults,contract) else { continue; };
+        let public = list_contains(exported,contract);
+        for name in names {
+            let key = method_key(owner,name);
+            let source = method_key(contract,name);
+            let mut owners = option_unwrap_or(map_take(index.owners,name),set<text>());
+            let fresh = set_insert(owners,owner);
+            put(index.owners,name,owners);
+            match default_method(owner,contract,source,fresh,map_get(index.inherited,key),
+                                 public,map_get(index.outputs,source)) {
+                DefaultMethod::Keep {}
+                DefaultMethod::Conflict { set_insert(index.ambiguous,key); }
+                DefaultMethod::Supply(visible,output) {
+                    if visible { set_insert(index.exported,key); }
+                    if let some(value) = output { put(index.outputs,key,value); }
+                    put(index.inherited,key,source);
+                }
+            }
+        }
+    }
+    index
+}
+
+// A short alias chain can be followed before validating all declarations.
+fn indexed_type(map<text,text> aliases, text name) -> text {
+    expand_receiver(name,map_len(aliases),|key| map_get(aliases,key))
+}
+
+// A declared trait is itself a valid receiver for a bounded parameter.
+fn method_known(MethodIndex index, text name) -> bool {
+    map_contains(index.modules,indexed_type(index.aliases,name)) || set_contains(index.contracts,name)
+}
+
+// A known receiver needs one membership test, regardless of how many
+// other types implement the same method. Inference needs every owner.
+fn method_owners(set<text> owners, option<text> receiver) -> list<text> {
+    let some(name) = receiver else { return set_values(owners); };
+    if set_contains(owners,name) { return [name]; }
+    []
+}
+
+// Only suggest names with the same call form and, when known, owner.
+fn method_spellings(MethodIndex index, option<text> receiver, bool associated) -> list<text> {
+    let mut names = list<text>();
+    for name in map_keys(index.owners) {
+        let some(owners) = map_get(index.owners,name) else { continue; };
+        for owner in method_owners(owners,receiver) {
+            if set_contains(index.associated,method_key(owner,name))==associated {
+                push(names,name);
+                break;
+            }
+        }
+    }
+    names
+}

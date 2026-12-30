@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 //! The receiver chooses the method. An implementation can precede the type
 //! declaration and callers can precede both, even across separate files.
-use super::{signatures, spelling, Result};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use super::Result;
+use std::collections::HashMap;
+#[cfg(rv_scanner)]
+use super::scanner;
+#[cfg(not(rv_scanner))]
+use super::{signatures, spelling};
+#[cfg(not(rv_scanner))]
+use std::collections::{BTreeMap, BTreeSet};
 
 // When a later use of a closure fixes its input type, its original
 // type parameter bounds still apply even after leaving that scope.
@@ -75,6 +81,7 @@ fn select_method(known: bool, associated: bool, choices: Vec<Candidate>) -> Choi
     }
 }
 
+#[cfg(not(rv_scanner))]
 #[derive(Default)]
 pub(super) struct Methods {
     types: BTreeMap<String, String>,
@@ -106,6 +113,66 @@ pub(super) fn receiver_name(ty: &str) -> &str {
     ty.trim_start_matches("rv_").split('<').next().unwrap_or("")
 }
 
+// The bootstrap scanner borrows the original token ranges. Later stages
+// keep the entire method index in compiler/method_index.rv.
+#[cfg(rv_scanner)]
+pub(super) type Methods = scanner::rv_MethodIndex;
+
+#[cfg(rv_scanner)]
+impl Default for Methods {
+    fn default() -> Self { scanner::rv_method_index() }
+}
+
+#[cfg(rv_scanner)]
+impl Methods {
+    pub fn declared(&self, name: &str) -> bool {
+        self.p_modules.as_map().contains_key(name)
+    }
+
+    pub fn known(&self, name: &str) -> bool {
+        scanner::rv_method_known(self.clone(), name.into())
+    }
+
+    pub fn named(&self, name: &str) -> bool {
+        self.p_owners.as_map().contains_key(name)
+    }
+
+    pub fn enabled(&self) -> bool {
+        !self.p_owners.as_map().is_empty()
+    }
+
+    pub fn link_defaults(&mut self, contracts: &super::constraints::Contracts) {
+        let exported = scanner::RvList::new(contracts.exported.iter().cloned().collect());
+        *self = scanner::rv_method_defaults(std::mem::take(self), exported);
+    }
+
+    pub fn implementation(&self, name: &str, namespace: &str) -> Result<()> {
+        scanner::rv_check_impl_owner(name.into(), namespace.into(), self.p_modules.as_map().get(name).cloned())
+    }
+
+    pub fn define(&mut self, owner: &str, name: &str) -> Result<()> {
+        scanner::rv_define_method(owner.into(), name.into(), |key| self.p_definitions.insert(key))
+    }
+
+    pub fn resolve(
+        &self, receiver: Option<&str>, name: &str, namespace: &str, lookup: Lookup,
+        equivalent: impl Fn(&str, &str) -> bool,
+    ) -> Result<String> {
+        scanner::rv_method_lookup(
+            self.clone(), receiver.map(str::to_owned), name.into(), namespace.into(),
+            matches!(lookup, Lookup::Associated), matches!(lookup, Lookup::Layout),
+            |left, right| equivalent(&left, &right),
+        )
+    }
+
+    pub fn receiver(&self, words: &[String], bindings: &HashMap<String, String>) -> Option<String> {
+        scanner::rv_indexed_receiver(
+            self.clone(), words.len() as u64, |i| words[i as usize].clone(), |name| bindings.get(&name).cloned(),
+        )
+    }
+}
+
+#[cfg(not(rv_scanner))]
 impl Methods {
     pub fn declared(&self, name: &str) -> bool {
         self.types.contains_key(name)
@@ -138,25 +205,6 @@ impl Methods {
                 let target = key(owner, name);
                 let inherited = key(contract, name);
                 let owners = self.owners.entry(name.clone()).or_default();
-                #[cfg(rv_scanner)]
-                {
-                    use super::scanner::{rv_default_method, rv_DefaultMethod as Default};
-                    let action = rv_default_method(
-                        owner.clone(), contract.clone(), inherited.clone(), owners.insert(owner.clone()),
-                        self.inherited.get(&target).cloned(), contracts.exported.contains(contract),
-                        self.outputs.get(&inherited).cloned(),
-                    );
-                    match action {
-                        Default::v_Keep => (),
-                        Default::v_Conflict => { self.ambiguous.insert(target); }
-                        Default::v_Supply(public, output) => {
-                            if public { self.public.insert(target.clone()); }
-                            if let Some(ty) = output { self.outputs.insert(target.clone(), ty); }
-                            self.inherited.insert(target, inherited);
-                        }
-                    }
-                }
-                #[cfg(not(rv_scanner))]
                 {
                     if !owners.insert(owner.clone()) {
                         if self.inherited.get(&target).is_some_and(|old| *old != inherited) {
@@ -198,17 +246,6 @@ impl Methods {
         }
     }
 
-    #[cfg(rv_scanner)]
-    pub fn alias(&mut self, item: &[String]) {
-        let target = super::scanner::rv_declared_receiver(
-            item.len() as u64, |i| item[i as usize].clone(), true, None,
-        );
-        if let Some(target) = target {
-            self.aliases.insert(item[1].clone(), target);
-        }
-    }
-
-    #[cfg(not(rv_scanner))]
     pub fn alias(&mut self, item: &[String]) {
         if let Some(i) = item.iter().position(|t| t == "=") {
             if let Some(target) = item.get(i + 1) {
@@ -217,21 +254,6 @@ impl Methods {
         }
     }
 
-    #[cfg(rv_scanner)]
-    pub fn function(&mut self, item: &[String], owner: Option<&str>, public: bool, associated: bool) -> String {
-        let header = super::scanner::rv_method_header(
-            item.len() as u64, |i| item[i as usize].clone(), owner.map(str::to_owned), public, associated,
-        );
-        if let Some(owner) = owner {
-            self.owners.entry(item[1].clone()).or_default().insert(owner.to_owned());
-        }
-        if header.p_exported { self.public.insert(header.p_key.clone()); }
-        if header.p_associated { self.associated.insert(header.p_key.clone()); }
-        if let Some(output) = header.p_output { self.outputs.insert(header.p_key, output); }
-        header.p_symbol
-    }
-
-    #[cfg(not(rv_scanner))]
     pub fn function(&mut self, item: &[String], owner: Option<&str>, public: bool, associated: bool) -> String {
         let name = &item[1];
         let output_key = if let Some(owner) = owner {
@@ -261,12 +283,6 @@ impl Methods {
         if owner.is_none() { format!("rv_{name}") } else { output_key }
     }
 
-    #[cfg(rv_scanner)]
-    pub fn implementation(&self, name: &str, namespace: &str) -> Result<()> {
-        super::scanner::rv_check_impl_owner(name.into(), namespace.into(), self.types.get(name).cloned())
-    }
-
-    #[cfg(not(rv_scanner))]
     pub fn implementation(&self, name: &str, namespace: &str) -> Result<()> {
         match self.types.get(name) {
             None => Err(format!("impl needs a struct or enum declared in RustV, found {name}")),
@@ -275,12 +291,6 @@ impl Methods {
         }
     }
 
-    #[cfg(rv_scanner)]
-    pub fn define(&mut self, owner: &str, name: &str) -> Result<()> {
-        super::scanner::rv_define_method(owner.into(), name.into(), |key| self.definitions.insert(key))
-    }
-
-    #[cfg(not(rv_scanner))]
     pub fn define(&mut self, owner: &str, name: &str) -> Result<()> {
         if !self.definitions.insert(key(owner, name)) {
             return Err(format!("duplicate method {owner}.{name}"));
@@ -291,39 +301,6 @@ impl Methods {
     // A known receiver disambiguates labels even if two methods of the
     // same name take different numbers of arguments. Never guess between
     // incompatible method signatures on an inferred value.
-    #[cfg(rv_scanner)]
-    pub fn resolve(
-        &self, receiver: Option<&str>, name: &str, namespace: &str, lookup: Lookup,
-        equivalent: impl Fn(&str, &str) -> bool,
-    ) -> Result<String> {
-        use super::scanner::{rv_resolve_method, rv_MethodOwner, RvList};
-        let associated = matches!(lookup, Lookup::Associated);
-        let receiver = receiver.map(|ty| self.expand(ty)).filter(|ty| self.known(ty));
-        let owners: Vec<_> = self.owners.get(name).into_iter().flatten().collect();
-        let candidates = owners.iter().map(|&owner| {
-            let target = key(owner, name);
-            rv_MethodOwner {
-                p_name: owner.clone(), p_associated: self.associated.contains(&target),
-                p_contract: self.traits.contains(owner), p_exported: self.public.contains(&target),
-                p_namespace: self.types.get(owner).cloned().unwrap_or_default(),
-                p_ambiguous: self.ambiguous.contains(&target),
-            }
-        }).collect();
-        let signature = |i: u64| self.signature(owners[i as usize], name);
-        rv_resolve_method(
-            receiver.clone(), name.into(), namespace.into(), associated, matches!(lookup, Lookup::Layout),
-            RvList::new(candidates), |a, b| equivalent(&signature(a), &signature(b)), signature,
-            |kind| {
-                let names = self.owners.iter().filter(|(n, types)| {
-                    types.iter().any(|ty| receiver.as_ref().is_none_or(|r| r == ty)
-                        && self.associated.contains(&key(ty, n)) == associated)
-                }).map(|(n, _)| n.as_str());
-                spelling::unknown(&kind, name, names)
-            },
-        )
-    }
-
-    #[cfg(not(rv_scanner))]
     pub fn resolve(
         &self, receiver: Option<&str>, name: &str, namespace: &str, lookup: Lookup,
         equivalent: impl Fn(&str, &str) -> bool,
@@ -368,12 +345,6 @@ impl Methods {
         }
     }
 
-    #[cfg(rv_scanner)]
-    fn expand(&self, name: &str) -> String {
-        super::scanner::rv_expand_receiver(name.into(), self.aliases.len() as u64, |key| self.aliases.get(&key).cloned())
-    }
-
-    #[cfg(not(rv_scanner))]
     fn expand<'a>(&'a self, mut name: &'a str) -> &'a str {
         for _ in 0..self.aliases.len() {
             let Some(next) = self.aliases.get(name) else { break };
@@ -384,20 +355,6 @@ impl Methods {
 
     // Resolve a chain of constructors, calls and projections. Bodies of
     // argument expressions are separate scopes and do not alter the owner.
-    #[cfg(rv_scanner)]
-    pub fn receiver(&self, words: &[String], bindings: &HashMap<String, String>) -> Option<String> {
-        super::scanner::rv_receiver_path(
-            words.len() as u64, |i| words[i as usize].clone(),
-            |first| bindings.get(&first).or_else(|| self.outputs.get(&first)).cloned(),
-            |ty| self.expand(&ty),
-            |owner, field, method| {
-                if method { self.outputs.get(&key(&owner, &field)).cloned() }
-                else { self.fields.get(&owner)?.get(&field).cloned() }
-            },
-        )
-    }
-
-    #[cfg(not(rv_scanner))]
     pub fn receiver(&self, words: &[String], bindings: &HashMap<String, String>) -> Option<String> {
         let first = words.first()?;
         let mut result = bindings.get(first).or_else(|| self.outputs.get(first))?;

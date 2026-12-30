@@ -266,7 +266,9 @@ impl Declarations {
         let mut enclosing: (&[String], &[String]) = (&[], &[]);
         let mut previous = String::new();
         let exported = RvList::new(self.contracts.exported.iter().cloned().collect());
-        rv_discover_source(RvList::from_shared(words.clone()), methods, imported, exported,
+        self.methods = rv_discover_source(
+            std::mem::take(&mut self.methods), RvList::from_shared(words.clone()), namespace.into(),
+            methods, imported, exported,
             |a, b, n| {
                 let (a, b, n) = (a as usize, b as usize, n as usize);
                 words[a..a + n] == words[b..b + n]
@@ -294,17 +296,10 @@ impl Declarations {
                         enclosing = (&words[scope.p_start as usize..limit], &words[owner..end]);
                         if scope.p_implemented {
                             self.typing.rules.implement(enclosing.0, enclosing.1, &words[limit]);
-                            self.methods.implements(&words[owner], &words[limit]);
                             self.typing.implementation(enclosing.0, enclosing.1, &words[limit..owner - 1]);
                         }
                     }
-                    Step::v_Function(call) => {
-                        let target = if methods {
-                            let receiver = (owner != 0).then(|| words[owner].as_str());
-                            self.methods.function(item, receiver, call.p_exposed, call.p_associated)
-                        } else {
-                            format!("rv_{name}")
-                        };
+                    Step::v_Function(call, target) => {
                         let shared = call.p_shared.then(|| {
                             let layout = self.signatures.get(&previous)?.layout.clone();
                             self.typing.repeat(&previous, &target, file, starts[first]).then_some(layout)
@@ -343,21 +338,17 @@ impl Declarations {
                         }
                         self.contracts.members.entry(name.clone()).or_default();
                         self.contracts.parents.discover(item, file, starts[first + 1]);
-                        self.methods.trait_name(name);
                     }
                     Step::v_Alias => {
-                        if methods { self.methods.alias(item); }
                         self.aliases.discover(item, &mut self.typing);
                     }
                     Step::v_Enumeration => {
-                        if methods { self.methods.record(item, namespace); }
                         let variants: Vec<_> = symbol.p_variants.as_slice().iter().map(|span| super::symbols::Variant {
                             name: span.p_name as usize, close: span.p_close as usize,
                         }).collect();
                         self.typing.enumeration(item, &variants, &words, file, starts);
                     }
                     Step::v_Record(precompiled) => {
-                        if methods { self.methods.record(item, namespace); }
                         let fields = super::signatures::record_names(&words[first..=end]);
                         if precompiled {
                             let count = arity(&item[2..]);

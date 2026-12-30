@@ -16,8 +16,8 @@ fn test_editor_header_span() -> result<unit> {
         test.equal(editor_declaration_start([";","pub","eq"],3),1);
         test.equal(editor_declaration_end(["type",name,";","{"],1),2);
         test.equal(editor_declaration_end(["type",name],2),2);
-        test.equal(editor_header_mark("<"),60);
-        test.equal(editor_header_mark(name),0);
+        test.equal(header_punctuation("<"),60);
+        test.equal(header_punctuation(name),0);
         let words = ["fn",name,"<","T",">","extra","(","T","value","=","T",":",":","{","}",")","{"];
         let closing = editor_closing(list_len(words),|i| words[i]);
         test.equal(editor_header_spans(words,closing,2,13),(16,6,[(7,8,15)]));

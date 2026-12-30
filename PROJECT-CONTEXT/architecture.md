@@ -145,7 +145,7 @@ Run `python3 tests/stages/receiver_types.py` and
 
 ## Associated functions and dispatch
 
-`compiler/dispatch.rv` and `bootstrap/methods.rs` choose a visible receiver and distinguish associated functions from value methods. The scanner and body parser share `signatures::receiver_width`. For a type call, specialize the enclosing type separately from the function slots and omit the runtime receiver. `Self` inside an `impl` uses the current type, including defaults that forward via `Self::` in generated Rust. A pattern or callback can provide an inferred type even without a named constructor. Run `python3 tests/stages/associated.py`, `python3 tests/stages/receiver_types.py`, `python3 tests/stages/methods.py` and `python3 tests/compiler/lsp.py`.
+`compiler/method_index.rv` indexes owners, aliases and shared defaults across files. `compiler/dispatch.rv` chooses a visible receiver and distinguishes associated functions from value methods. `bootstrap/methods.rs` keeps the Rust seed and connects parser bindings to the RustV index. The scanner and body parser share `signatures::receiver_width`. For a type call, specialize the enclosing type separately from the function slots and omit the runtime receiver. `Self` inside an `impl` uses the current type, including defaults that forward via `Self::` in generated Rust. A pattern or callback can provide an inferred type even without a named constructor. Run `python3 tests/stages/associated.py`, `python3 tests/stages/receiver_types.py`, `python3 tests/stages/methods.py` and `python3 tests/compiler/lsp.py`.
 
 ## User-defined iteration
 

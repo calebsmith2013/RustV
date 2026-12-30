@@ -178,3 +178,43 @@ fn define_method(text owner, text name, mut fn(text) -> bool insert) -> result<u
     if !insert(method_key(owner,name)) { return err("duplicate method "+owner+"."+name); }
     ok(())
 }
+
+// Local bindings take priority over constructors. Method results and
+// field projections have separate namespaces.
+fn indexed_receiver(MethodIndex index, int count, fn(int) -> text word,
+                   fn(text) -> option<text> local) -> option<text> {
+    receiver_path(count,word,|first| {
+        if let some(value) = local(first) { return some(value); }
+        map_get(index.outputs,first)
+    },|name| indexed_type(index.aliases,name),|owner,field,method| {
+        if method { return map_get(index.outputs,method_key(owner,field)); }
+        let fields = map_get(index.fields,owner)?;
+        map_get(fields,field)
+    })
+}
+
+// Ordered owner sets keep inferred choices and ambiguity errors stable.
+// Compare the labels of the original signatures, including shared defaults.
+fn method_lookup(MethodIndex index, option<text> ty, text name, text namespace,
+                 bool associated, bool layout, fn(text,text) -> bool equivalent) -> result<text> {
+    let mut receiver = none::<text>();
+    if let some(value) = ty {
+        let owner = indexed_type(index.aliases,value);
+        if method_known(index,owner) { receiver=some(owner); }
+    }
+    let mut choices = list<MethodOwner>();
+    let mut signatures = list<text>();
+    if let some(owners) = map_get(index.owners,name) {
+        for owner in method_owners(owners,receiver) {
+            let key = method_key(owner,name);
+            let module = option_unwrap_or(map_get(index.modules,owner),"");
+            push(choices,MethodOwner(owner,set_contains(index.associated,key),
+                 set_contains(index.contracts,owner),set_contains(index.exported,key),
+                 module,set_contains(index.ambiguous,key)));
+            push(signatures,option_unwrap_or(map_get(index.inherited,key),key));
+        }
+    }
+    resolve_method(receiver,name,namespace,associated,layout,choices,
+        |a,b| equivalent(signatures[a],signatures[b]),|i| signatures[i],
+        |kind| spelling_unknown(kind,name,method_spellings(index,receiver,associated)))
+}

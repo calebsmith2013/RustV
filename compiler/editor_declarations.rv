@@ -46,17 +46,11 @@ fn editor_declaration_end(list<text> words, mut int start) -> int {
     list_len(words)
 }
 
-// A multibyte token such as an operator or a type name is not punctuation.
-fn editor_header_mark(text token) -> int {
-    if utf8.byte_len(token)==1 { return text_byte_at(token,0); }
-    0
-}
-
 // Ignore brackets in the generic header. A default argument may include
 // an inner brace or semicolon before the true end of the signature.
 fn editor_header_spans(list<text> words, list<int> closing, int start, mut int end)
         -> (int,int,list<(int,int,int)>) {
-    let mark = |i| editor_header_mark(words[i]);
+    let mark = |i| header_punctuation(words[i]);
     let mut open = generic_close(start,end,mark);
     while open<end && words[open]!="(" { open+=1; }
     if open>=end { return (end,end,[]); }

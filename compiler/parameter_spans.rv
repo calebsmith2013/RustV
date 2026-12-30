@@ -1,4 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// A multibyte token such as an operator or a type name is not punctuation.
+fn header_punctuation(text token) -> int {
+    if utf8.byte_len(token)==1 { return text_byte_at(token,0); }
+    0
+}
+
 // End is exclusive. Keep the label separate from a trailing default.
 // A caller with only a slice of the source can supply one punctuation
 // byte at a time and skip defaults without copying the whole token list.

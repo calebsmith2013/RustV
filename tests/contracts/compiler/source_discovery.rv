@@ -52,7 +52,7 @@ fn test_compiler_source_discovery() -> result<unit> {
             "fn","first","(",")",";","fn","second","(",")",";","fn","other","(","int","x",")",";",
             "fn","wrong",";","fn","after","(",")",";","struct","Unfinished"];
         let mut events = list<text>();
-        discover_source(source,true,false,[name],same,|item,step| {
+        let index = discover_source(method_index(),source,"pkg",true,false,[name],same,|item,step| {
             let key = source[item.first+1];
             let tag = match step {
                 Discovery::Associated { "associated" }
@@ -60,7 +60,9 @@ fn test_compiler_source_discovery() -> result<unit> {
                 Discovery::Layout { "layout" }
                 Discovery::Data(values) { "data" }
                 Discovery::Implementation(scope) { if scope.exported { "implements" } else { "inherent" } }
-                Discovery::Function(call) {
+                Discovery::Function(call,target) {
+                    if item.owner==0 { test.equal(target,"rv_"+key); }
+                    else { test.equal(target,method_key(source[item.owner],key)); }
                     if call.requirement { "required" }
                     else if call.exposed { "public" }
                     else if call.shared { "shared" }
@@ -73,6 +75,8 @@ fn test_compiler_source_discovery() -> result<unit> {
             };
             push(events,tag+" "+key);
         });
+        test.equal(map_get(index.aliases,"Alias"),some("E"));
+        test.equal(index.implementations,[("One",name)]);
         test.equal(events,["layout One","data One","record One","layout E","data E","enum E",
             "layout Alias","alias Alias","trait "+name,"associated X","required m",
             "implements "+name,"definition X","public m","inherent One","function g",

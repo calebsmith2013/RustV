@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_method_headers() -> result<unit> {
+    trials(|n| {
+        let name = "Record"+int_text(n);
+        let single = ["struct",name,";"];
+        let record = method_record(method_index(),single,SourceSymbol(0,0,2,[]),"first");
+        let header = MethodHeader("build","rv_build",false,false,some(name));
+        let baseline = method_register(record,"build",none(),header,false);
+        test.equal(map_get(baseline.modules,name),some("first"));
+        test.equal(map_get(baseline.outputs,"build"),some(name));
+        test.equal(map_get(record.outputs,"build"),none::<text>());
+        let words = ["struct",name,"<","T",">","(","Leaf","item","=","leaf","(","1",",","3",")",",",
+                     "map","<","text",",","int",">","counts",")",";","struct","Leaf",";",
+                     "enum","Other","{","None","}","type","Alias","=",name,"<","int",">",";",
+                     "fn","make","(",")","-",">","Alias",";","impl",name,"{",
+                     "pub","fn","fetch","(","self",")","-",">","Leaf",";","fn","new","(",")","-",">","Self",";","}"];
+        let index = discover_source(method_index(),words,"here",true,false,[],|a,b,c| false,|item,step| {});
+        test.expect(method_known(index,"Alias") && method_known(index,"Other"),"known owners");
+        test.expect(!method_known(index,"Unknown"),"unknown receiver");
+        test.equal(indexed_type(index.aliases,"Alias"),name);
+        let path = |tokens: list<text>| indexed_receiver(index,list_len(tokens),|i| tokens[i],|first| {
+            if first=="local" { return some("Alias"); }
+            if first=="Other" { return some("Leaf"); }
+            none()
+        });
+        test.equal(path(["local",".","item"]),some("Leaf"));
+        test.equal(path(["local",".","counts"]),some("map"));
+        test.equal(path(["make","(",")",".","fetch","(",")"]),some("Leaf"));
+        test.equal(path(["make","(",")"]),some(name));
+        test.equal(path(["Other"]),some("Leaf"));
+        test.equal(path(["local",".","missing"]),none::<text>());
+        let owners = set_from(["A","B","B"]);
+        test.equal(method_owners(owners,some("A")),["A"]);
+        test.equal(method_owners(owners,none()),["A","B"]);
+        test.equal(method_owners(owners,some("Missing")),list<text>());
+        test.equal(method_spellings(index,some(name),false),["fetch"]);
+        test.equal(method_spellings(index,none(),true),["new"]);
+        test.equal(method_spellings(index,some("Other"),true),list<text>());
+        test.equal(method_lookup(index,some("Alias"),"fetch","elsewhere",false,false,|a,b| false),
+                   ok(method_key(name,"fetch")));
+        test.equal(method_lookup(index,some("Alias"),"new","here",true,false,|a,b| false),ok(method_key(name,"new")));
+        test.equal(method_lookup(index,some("Alias"),"fetxh","here",false,false,|a,b| false),
+                   err(spelling_unknown("method","fetxh",["fetch"])));
+        test.equal(method_lookup(index,some(name),"new","elsewhere",true,false,|a,b| false),
+                   err(name+".new is private\n  = add `pub` to its declaration to share it"));
+        let empty = discover_source(method_index(),words,"here",false,true,[],|a,b,c| false,|item,step| {});
+        test.equal(map_len(empty.owners),0);
+        test.equal(map_len(empty.modules),0);
+        ok(())
+    })
+}
+
+fn test_method_inheritance() -> result<unit> {
+    trials(|n| {
+        let owner = "Name"+int_text(n);
+        let declarations = ["trait","Show","{","fn","show","(","self",")","-",">","Self","{","self","}","}",
+            "trait","Other","{","fn","show","(","self",")","-",">","text","{","}","}"];
+        let implementations = ["struct",owner,";","impl","Show","for",owner,"{","}",
+            "struct","Override",";","impl","Show","for","Override","{",
+            "fn","show","(","self",")","-",">","int","{","}","}","struct","Both",";",
+            "impl","Show","for","Both","{","}","impl","Other","for","Both","{","}"];
+        let files = if n%2==0 { [declarations,implementations] } else { [implementations,declarations] };
+        let mut index = method_index();
+        for words in files {
+            index=discover_source(index,words,"pkg",true,false,["Show"],|a,b,c| false,|item,step| {});
+        }
+        index=method_defaults(index,["Show"]);
+        test.expect(method_known(index,"Show"),"trait name");
+        test.equal(map_get(index.outputs,method_key(owner,"show")),some(owner));
+        test.equal(map_get(index.outputs,"@Override.show"),some("int"));
+        let lookup = |name: text, layout: bool|
+            method_lookup(index,some(name),"show","elsewhere",false,layout,|a,b| false);
+        test.equal(lookup(owner,false),ok("@Show.show"));
+        test.equal(lookup("Override",false),ok("@Override.show"));
+        test.equal(lookup("Both",false),err("ambiguous method show on Both, provided by multiple traits"));
+        test.equal(lookup("Both",true),ok("@Show.show"));
+        test.equal(method_lookup(index,none(),"show","pkg",false,false,|a,b| false),
+                   err("cannot infer the receiver of show, give the value a type annotation"));
+        test.equal(method_lookup(index,none(),"show","pkg",false,false,|a,b| true),
+                   err("ambiguous method show on Both, provided by multiple traits"));
+        ok(())
+    })
+}

@@ -1436,6 +1436,17 @@ match the byte count and Python's digest.
 
 ## Compiler ports
 
+`compiler/source_discovery.rv` threads a single `MethodIndex` through
+the files of a compilation. The index in `compiler/method_index.rv` uses
+ordered owner sets. A known receiver needs only one membership test.
+Move each set out before insertion to avoid a copy.
+Record the default's original signature and substitute its implementing
+owner for a `Self` result only after all overrides are known.
+`bootstrap/methods.rs` retains the independent seed, the local binding
+lookup and signature comparison. Run `python3 tools/contracts.py
+compiler.method_index compiler.source_discovery compiler.method_resolution
+--stage 2` and `python3 tests/stages/method_checks.py`.
+
 `compiler/constant_output.rv` uses the same `Constant` variants as the
 evaluator for emitted declarations, record defaults, fixed subscripts
 and pattern bounds. Only the seed needs the Rust `Value` enum and

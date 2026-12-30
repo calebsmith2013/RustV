@@ -8,7 +8,7 @@ eq struct DiscoveredCall(int open, int parameters, bool associated, bool exposed
 
 enum Discovery {
     Associated, Definition(int,int), Layout, Data(list<text>), Implementation(DiscoveryScope),
-    Function(DiscoveredCall), Trait(int), Alias, Enumeration, Record(bool)
+    Function(DiscoveredCall,text), Trait(int), Alias, Enumeration, Record(bool)
 }
 
 // A sparse JSON declaration has the same bounds as an ordinary JSON
@@ -81,8 +81,9 @@ fn discovery_body(bool local, bool block, bool defaults, bool callbacks) -> (boo
 // Follow declaration order, including the most recent enclosing
 // implementation. Break signature reuse on every intervening symbol,
 // even if the parser will later reject its header.
-fn discover_source(list<text> words, bool methods, bool imported, list<text> exported,
-                   fn(int,int,int) -> bool same, mut fn(SourceSymbol,Discovery) -> unit visit) {
+fn discover_source(mut MethodIndex index, list<text> words, text namespace,
+                   bool methods, bool imported, list<text> exported,
+                   fn(int,int,int) -> bool same, mut fn(SourceSymbol,Discovery) -> unit visit) -> MethodIndex {
     let mut previous = none::<(int,int)>();
     let mut scope = DiscoveryScope(0,0,0,0,false,false);
     for item in source_symbols(words) {
@@ -100,16 +101,38 @@ fn discover_source(list<text> words, bool methods, bool imported, list<text> exp
         }
         if kind=="impl" {
             scope=discovery_scope(words,item.first,item.owner,item.end,exported);
+            if scope.implemented {
+                push(index.implementations,(words[item.owner],words[scope.limit]));
+            }
             visit(item,Discovery::Implementation(scope));
         } else if kind=="fn" {
             let some(call) = discovery_call(words,item,methods,imported,scope.exported,prior,same) else { continue; };
             if item.owner==0 { previous=some((item.first+2,item.end-item.first-2)); }
-            visit(item,Discovery::Function(call));
+            if methods {
+                let owner = if item.owner==0 { none() } else { some(words[item.owner]) };
+                let header = method_header(item.end-item.first,|i| words[item.first+i],owner,call.exposed,call.associated);
+                let name = words[item.first+1];
+                let defaulted = call.requirement && call.block;
+                index=method_register(index,name,owner,header,defaulted);
+                visit(item,Discovery::Function(call,header.symbol));
+            } else {
+                visit(item,Discovery::Function(call,"rv_"+words[item.first+1]));
+            }
         } else if kind=="trait" {
             scope=DiscoveryScope(0,0,0,0,false,false);
+            set_insert(index.contracts,words[item.first+1]);
             visit(item,Discovery::Trait(after_arguments(words,item.first+2,item.end)));
-        } else if kind=="type" { visit(item,Discovery::Alias); }
-        else if kind=="enum" { visit(item,Discovery::Enumeration); }
-        else if item.end<list_len(words) { visit(item,Discovery::Record(imported)); }
+        } else if kind=="type" {
+            if methods {
+                let target = declared_receiver(item.end-item.first,|i| words[item.first+i],true,none());
+                if let some(name) = target { put(index.aliases,words[item.first+1],name); }
+            }
+            visit(item,Discovery::Alias);
+        } else if kind=="enum" || item.end<list_len(words) {
+            if methods { index=method_record(index,words,item,namespace); }
+            if kind=="enum" { visit(item,Discovery::Enumeration); }
+            else { visit(item,Discovery::Record(imported)); }
+        }
     }
+    index
 }
