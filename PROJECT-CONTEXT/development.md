@@ -77,7 +77,7 @@ one. Remove completed rows as their changes enter the changelog.
 | 3 | Shared deadlines and cancellation | `tests/stages/task_deadlines.py`, `tests/stages/io_scopes.py` |
 | 4 | Native failure locations, callers and spawn sites | `tests/stages/runtime_sites.py` |
 | 5 | Shared CLI, LSP and manual target checks | `tests/stages/capabilities.py`, `tests/sdk/portable_sdk.py`, `tests/browser/targets.cjs` |
-| 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/52759197600) passed at `a6169843d`, including the RustV task host and TLS provider and offline upgrades from 0.0.4 and 0.0.9. Repeat after SDK changes | `tests/sdk/language_sdk.py`, `tests/sdk/installers.py` |
+| 6 | [Six hosts](https://github.com/ktheindifferent/RustV/actions/runs/52789130991) passed at `106aaeb98` with no external packages in the SDK Cargo graph. The run checked the RustV task host, TLS sessions and offline upgrades from 0.0.4 and 0.0.9. Repeat after SDK changes | `tests/sdk/language_sdk.py`, `tests/sdk/installers.py` |
 | 7 | Versioned offline library ZIPs | `tests/library/library_archive.py` |
 | 8 | Incremental record and trait checks | `tests/compiler/edit_sessions.py` and benchmarks below |
 | 9 | Branch and workspace coverage | `tests/stages/test_coverage.py` |

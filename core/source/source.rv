@@ -35,16 +35,17 @@ fn tokenize(text code) -> result<list<Token>> {
         return err("source exceeds four MiB");
     }
     let data = encoding.bytes(code);
-    let spans = scan_tokens(data);
-    if list_len(spans) > 262144 {
-        return err("source exceeds 262144 tokens");
-    }
     let mut cursor = 0;
     let mut line = 1;
     let mut column = 1;
     let mut items = list<Token>();
-    for token in spans {
-        while cursor < token.start {
+    let mut problem = "";
+    stream_tokens(data, |start,end,first| {
+        if list_len(items) == 262144 {
+            problem = "source exceeds 262144 tokens";
+            return false;
+        }
+        while cursor < start {
             let c = data[cursor];
             if c == 10 {
                 line += 1;
@@ -54,13 +55,16 @@ fn tokenize(text code) -> result<list<Token>> {
             }
             cursor += 1;
         }
-        if token.end <= token.start {
-            return err(f"{line}:{column}: invalid or unfinished token");
+        if end == start {
+            problem = f"{line}:{column}: invalid or unfinished token";
+            return false;
         }
-        let value = encoding.text(data[token.start..token.end])?;
-        let kind = _category(value, data[token.start]);
-        push(items, Token(kind, value, token.start, token.end, line, column));
-    }
+        let value = code[start..end];
+        let kind = _category(value, first);
+        push(items, Token(kind, value, start, end, line, column));
+        true
+    });
+    if problem != "" { return err(problem); }
     ok(items)
 }
 

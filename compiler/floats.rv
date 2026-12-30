@@ -1,26 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Recognize numeric tokens by reading their bytes without allocating
-// a string for each integer. The e and f in a hex literal are digits.
 use std text as utf8;
-
-fn float_candidate(int size, fn(int) -> int read) -> bool {
-    if size >= 2 && read(0) == 48 {
-        let prefix = read(1);
-        if prefix == 120 || prefix == 98 || prefix == 111 { return false; }
-    }
-    for i in 0..size {
-        let c = read(i);
-        if c == 46 || c == 69 || c == 101 { return true; }
-        if c == 102 && size - i == 3 {
-            let a = read(i + 1);
-            let b = read(i + 2);
-            if (a == 51 && b == 50) || (a == 54 && b == 52) { return true; }
-            // A failed suffix can still contain a decimal point or
-            // exponent marker. Keep scanning as the seed compiler does.
-        }
-    }
-    false
-}
 
 // Lower a positive magnitude to the same spelling as the seed. The
 // scanner keeps unary signs separate, including the sign of zero.

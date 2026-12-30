@@ -4,6 +4,7 @@ use super::Result;
 // The scanner consumed the opening quote. Return one escaped Rust string
 // token, including the quotes. Equivalent spellings then compare equally in
 // patterns and cannot introduce line breaks in the browser token stream.
+#[cfg(not(rv_scanner))]
 pub(super) fn quoted(chars: &mut impl Iterator<Item = char>) -> Result<String> {
     let mut value = String::new();
     loop {
@@ -88,11 +89,6 @@ pub(super) fn is_float(token: &str) -> bool {
     super::scanner::rv_float_candidate(token.len() as u64, |i| {
         u64::from(token.as_bytes()[i as usize])
     })
-}
-
-#[cfg(rv_scanner)]
-pub(super) fn float(token: &str) -> Result<String> {
-    super::scanner::rv_float_literal(token.to_owned())
 }
 
 // The e in a hex integer is a digit. Likewise, 0xff32 and 0xff64 are

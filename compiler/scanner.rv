@@ -98,8 +98,9 @@ fn operator_end(int c, int next, int start) -> int {
 // token so the driver can report its start without a flag per span.
 struct TokenSpan(int start, int end);
 
-fn scan_tokens(bytes source) -> list<TokenSpan> {
-    let mut spans = list<TokenSpan>();
+// Send each token to the consumer once. The third argument is the
+// original first byte. A consumer can stop without examining the tail.
+fn stream_tokens(bytes source, mut fn(int,int,int) -> bool accept) -> unit {
     let mut pos = 0;
     let mut after_dot = false;
     loop {
@@ -119,7 +120,7 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
             }
             // Invalid non-ASCII punctuation spans a whole scalar. Stop
             // before splitting it and let the driver report the character.
-            push(spans, TokenSpan(pos, pos));
+            let _ = accept(pos, pos, c);
             break;
         }
         // Dispatch while the source is already in scope. Most punctuation
@@ -147,14 +148,74 @@ fn scan_tokens(bytes source) -> list<TokenSpan> {
             }
         };
         if span.kind == 3 {
-            push(spans, TokenSpan(pos, pos));
+            let _ = accept(pos, pos, c);
             break;
         }
         if span.kind == 2 {
-            push(spans, TokenSpan(pos, span.end));
+            if !accept(pos, span.end, c) { break; }
             after_dot = c == 46 && span.end == pos + 1;
         }
         pos = span.end;
     }
+}
+
+fn scan_tokens(bytes source) -> list<TokenSpan> {
+    let mut spans = list<TokenSpan>();
+    stream_tokens(source, |start,end,first| {
+        push(spans,TokenSpan(start,end));
+        true
+    });
     spans
+}
+
+// Recognize numeric tokens by reading their bytes without allocating
+// a string for each integer. The e and f in a hex literal are digits.
+fn float_candidate(int size, fn(int) -> int read) -> bool {
+    if size >= 2 && read(0) == 48 {
+        let prefix = read(1);
+        if prefix == 120 || prefix == 98 || prefix == 111 { return false; }
+    }
+    for i in 0..size {
+        let c = read(i);
+        if c == 46 || c == 69 || c == 101 { return true; }
+        if c == 102 && size - i == 3 {
+            let a = read(i + 1);
+            let b = read(i + 2);
+            if (a == 51 && b == 50) || (a == 54 && b == 52) { return true; }
+            // A failed suffix can still contain a decimal point or
+            // exponent marker. Keep scanning as the seed compiler does.
+        }
+    }
+    false
+}
+
+// The SDK and editor need the original spelling, even for punctuation
+// that cannot appear in a program. The compiler additionally recognizes
+// decimal literals, normalizes quoted text and diagnoses illegal symbols.
+copy enum Lexeme { Raw, Quoted, Decimal, Fraction, Unexpected }
+
+fn lexeme(int first, int size, fn(int) -> int read) -> Lexeme {
+    if first==34 { return Lexeme::Quoted; }
+    if digit(first) {
+        if size==0 { return Lexeme::Fraction; }
+        if float_candidate(size,read) { return Lexeme::Decimal; }
+        return Lexeme::Raw;
+    }
+    if letter(first) { return Lexeme::Raw; }
+    match first {
+        // () [] {} , ; : . = + - * / % < > ! & | ^ ~ ?
+        40 | 41 | 91 | 93 | 123 | 125 | 44 | 59 | 58 | 46 |
+        61 | 43 | 45 | 42 | 47 | 37 | 60 | 62 | 33 | 38 |
+        124 | 94 | 126 | 63 { Lexeme::Raw }
+        _ { Lexeme::Unexpected }
+    }
+}
+
+// Stop immediately when the consumer rejects a word. It must retain the
+// original start even for an incomplete literal or an invalid character.
+fn compiler_tokens(bytes source, mut fn(int,int,Lexeme) -> bool accept) -> unit {
+    stream_tokens(source,|start,end,first| {
+        let form=lexeme(first,end-start,|i| byte_at(source,start+i));
+        accept(start,end,form)
+    });
 }

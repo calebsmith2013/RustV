@@ -501,6 +501,9 @@ Integrity	compiler.literals	test_compiler_literal_suffixes	compiler.format_tail	
 Input	compiler.literals	test_compiler_escape_delimiters	compiler.scan_tokens	Stop a truncated quoted token at the opening delimiter and preserve the following token after a valid escape
 Input	compiler.literals	test_compiler_float_boundaries	compiler.float_candidate compiler.float_literal compiler.float_spelling	Distinguish partial suffixes, reject malformed separators and exponents and normalize precise decimal spellings
 Limits	compiler.literals	test_compiler_integer_bounds	compiler.integer_bound compiler.integer_suffix compiler.read_integer	Check signed minima and unsigned limits, reject out-of-range magnitudes and recognize suffixes after Unicode
+Limits	compiler.scanner	test_scanner_stream	compiler.stream_tokens compiler.scan_tokens	Stop on the requested prefix and preserve the final zero-width range for malformed input
+Integrity	compiler.scanner	test_compiler_lexemes	compiler.lexeme compiler.compiler_tokens	Separate accepted punctuation, tuple indices, decimal suffixes and the first invalid token
+Input	compiler.scanner	test_compiler_quoted_words	compiler.quoted_lexeme	Decode adjacent escapes and multibyte runs and report the first escape error before a missing quote
 Limits	compiler.scanner	test_scanner_tokens	compiler.digit compiler.letter compiler.word_byte compiler.scan_tokens compiler.digits_end compiler.word_span compiler.number_span compiler.comment_span compiler.string_span compiler.operator_end	Match ASCII token classes, keep spans ordered and limit token counts to the input byte length
 Integrity	compiler.scanner	test_scanner_numeric_boundaries	compiler.number_span compiler.scan_tokens	Preserve numeric boundaries beside a range operator and the next token
 Input	compiler.scanner	test_scanner_mixed_trivia	compiler.scan_tokens	Preserve byte offsets across multibyte separators and invalid bytes inside comments

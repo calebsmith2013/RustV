@@ -318,6 +318,8 @@ fn test_source_byte_limits() -> result<unit> {
             test.equal(list_len(all),262144);
             test.equal((all[262143].start,all[262143].end),(262143,262144));
             test.expect(is_err(s.tokenize(tokens+";")), "one extra token");
+            let err(limit_error) = s.tokenize(tokens+"\"unfinished") else { return err("extra token"); };
+            test.equal(limit_error,"source exceeds 262144 tokens");
             let limit = text.repeat(spaces,4);
             test.equal(text.byte_len(s.rewrite(limit,[])?),16777216);
             test.expect(is_err(s.rewrite(limit+"x",[])), "oversize source edit");

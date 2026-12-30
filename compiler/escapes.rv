@@ -57,3 +57,34 @@ fn escape_step(Escape state, int ch) -> result<Escape> {
         Escape::Value(value) { ok(Escape::Value(value)) }
     }
 }
+
+// An incomplete span contains the rest of the input. Decode escapes
+// in order so a malformed escape wins over a missing closing quote.
+fn quoted_lexeme(text raw) -> result<text> {
+    let mut start=1;
+    let mut at=start;
+    let mut value="";
+    loop {
+        let c=text_byte_at(raw,at);
+        if c==256 || c==10 { return err("unterminated string"); }
+        if c==34 {
+            if start==1 { return ok(raw[start..at]); }
+            text_append(value,raw[start..at]);
+            return ok(value);
+        }
+        if c!=92 { at+=1; continue; }
+        text_append(value,raw[start..at]);
+        at+=1;
+        let mut state=Escape::Start;
+        loop {
+            let ch=text_byte_at(raw,at);
+            state=escape_step(state,if ch==256 { 0x110000 } else { ch })?;
+            at+=1;
+            if let Escape::Value(point)=state {
+                text_push_codepoint(value,point);
+                break;
+            }
+        }
+        start=at;
+    }
+}

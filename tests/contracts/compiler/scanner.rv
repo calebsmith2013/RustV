@@ -172,3 +172,91 @@ fn test_scanner_mutated_source() -> result<unit> {
         fuzz_bytes(source,n,|data| check_scanner_edit(data))
     })
 }
+
+fn test_scanner_stream() -> result<unit> {
+    trials(|n| {
+        let code="x.1..="+int_text(n)+" /* //\n \"λ\"";
+        let data=encoding.bytes(code);
+        let spans=scan_tokens(data);
+        let count=list_len(spans);
+        let stop=1+n%count;
+        let mut seen=list<(int,int,int)>();
+        stream_tokens(data,|start,end,first| {
+            push(seen,(start,end,first));
+            list_len(seen)<stop
+        });
+        test.equal(list_len(seen),stop);
+        for i in 0..stop {
+            let span=spans[i];
+            test.equal(seen[i],(span.start,span.end,data[span.start]));
+        }
+        for bad in [hex"80",b"\"open",b"4."] {
+            let mut cuts=list<(int,int)>();
+            stream_tokens(bytes.concat(data,bad),|start,end,first| {
+                push(cuts,(start,end));
+                true
+            });
+            test.equal(list_len(cuts),count+1);
+            test.equal(cuts[count],(bytes.len(data),bytes.len(data)));
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_lexemes() -> result<unit> {
+    trials(|n| {
+        let symbols="()[]{},;:.=+-*/%<>!&|^~?";
+        for i in 0..128 {
+            let c=(i+n%128)%128;
+            let form=lexeme(c,1,|j| c);
+            let mut word="";
+            text_push_codepoint(word,c);
+            if c==34 { test.expect(form==Lexeme::Quoted,"quote"); }
+            else if word_byte(c) || text_contains(symbols,word) {
+                test.expect(form==Lexeme::Raw,"name or operator");
+            } else {
+                test.expect(form==Lexeme::Unexpected,"unexpected punctuation");
+            }
+        }
+        let size=int_text(n);
+        let code=encoding.bytes("a "+size+" 0xff32 0.25 "+size+"e2 4f64 \"α\" 1.");
+        let mut forms=list<Lexeme>();
+        let mut offsets=list<int>();
+        compiler_tokens(code,|at,end,kind| {
+            push(forms,kind);
+            push(offsets,at);
+            true
+        });
+        let wanted=[Lexeme::Raw,Lexeme::Raw,Lexeme::Raw,Lexeme::Decimal,Lexeme::Decimal,
+                    Lexeme::Decimal,Lexeme::Quoted,Lexeme::Fraction];
+        test.equal(list_len(forms),list_len(wanted));
+        for i in 0..list_len(wanted) { test.expect(forms[i]==wanted[i],"literal form"); }
+        test.equal(offsets[7],bytes.len(code)-2);
+        for bad in ["€","@","$"] {
+            let mut starts=list<int>();
+            compiler_tokens(encoding.bytes(size+bad+" x"),|at,end,kind| {
+                push(starts,at);
+                kind!=Lexeme::Unexpected
+            });
+            test.equal(starts,[0,text.byte_len(size)]);
+        }
+        ok(())
+    })
+}
+
+fn test_compiler_quoted_words() -> result<unit> {
+    trials(|n| {
+        let word="雪"+int_text(n);
+        test.equal(quoted_lexeme("\""+word+"\"")?,word);
+        test.equal(quoted_lexeme("\"\\n"+word+"\\x41\\u{1f_331}\\\"\"")?,"\n"+word+"A🌱\"");
+        for (tail,issue) in [("","unterminated string"),("\n\"","unterminated string"),
+                            ("\\","invalid escape"),("\\q","invalid escape"),
+                            ("\\u{1","unterminated Unicode escape"),
+                            ("\\u{d800}\"","invalid Unicode scalar value"),
+                            ("\\xg\"","expected two hex digits after \\x")] {
+            let err(reason)=quoted_lexeme("\""+word+tail) else { return err("accepted broken literal"); };
+            test.equal(reason,issue);
+        }
+        ok(())
+    })
+}

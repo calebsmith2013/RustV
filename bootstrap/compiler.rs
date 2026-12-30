@@ -2762,45 +2762,39 @@ mod scanner {
     }
 
     pub fn tokens(source: &str, starts: &mut Vec<usize>) -> super::Result<Vec<String>> {
-        let bytes: Arc<[u8]> = Arc::from(source.as_bytes());
-        let spans = rv_scan_tokens(bytes);
-        let mut tokens = Vec::with_capacity(spans.0.len());
-        starts.reserve(spans.0.len());
-        for span in spans.as_slice() {
-            let start = usize::try_from(span.p_start).map_err(|_| "invalid span")?;
+        use rv_Lexeme::*;
+        let capacity = (source.len() / 4).min(65536);
+        let mut tokens = Vec::with_capacity(capacity);
+        starts.reserve(capacity);
+        let mut error = None;
+        rv_compiler_tokens(Arc::from(source.as_bytes()), |start, end, form| {
+            let (start, end) = (start as usize, end as usize);
             starts.push(start);
-            if span.p_start == span.p_end {
-                match source.as_bytes().get(start) {
-                    Some(b'"') => {
-                        // An escape may have failed before the missing closing quote.
-                        super::literals::quoted(&mut source[start + 1..].chars())?;
-                        return Err("unterminated string".into());
-                    }
-                    Some(b'0'..=b'9') => return Err("missing fractional digits".into()),
-                    Some(128..=255) => {
-                        if let Some(c) = source.get(start..).and_then(|s| s.chars().next()) {
-                            return Err(format!("unexpected character {c:?}"));
-                        }
-                    }
-                    _ => {}
+            let word = match form {
+                v_Raw => {
+                    tokens.push(source[start..end].to_owned());
+                    return true;
                 }
-                return Err(format!("invalid token at byte {}", span.p_end));
+                v_Decimal => rv_float_literal(source[start..end].to_owned()),
+                v_Quoted => {
+                    let end = if start == end { source.len() } else { end };
+                    rv_quoted_lexeme(source[start..end].to_owned()).map(|value| format!("{value:?}"))
+                }
+                v_Fraction => Err("missing fractional digits".into()),
+                v_Unexpected => {
+                    let ch = source[start..].chars().next().expect("source character");
+                    Err(format!("unexpected character {ch:?}"))
+                }
+            };
+            match word {
+                Ok(word) => { tokens.push(word); true }
+                Err(message) => { error = Some(message); false }
             }
-            let end = usize::try_from(span.p_end).map_err(|_| "invalid span")?;
-            let raw = source.get(start..end).ok_or("invalid token boundary")?;
-            // Non-ASCII punctuation is rejected by scan_tokens. Only
-            // quoted tokens may contain UTF-8 beyond their first byte.
-            match *raw.as_bytes().first().ok_or("empty token")? {
-                b'"' => tokens.push(super::literals::quoted(&mut raw[1..].chars())?),
-                b'0'..=b'9' if super::literals::is_float(raw) => tokens.push(super::literals::float(raw)?),
-                b'a'..=b'z' | b'A'..=b'Z' | b'_' | b'0'..=b'9'
-                | b'(' | b')' | b'[' | b']' | b'{' | b'}' | b',' | b';' | b':' | b'.'
-                | b'=' | b'+' | b'-' | b'*' | b'/' | b'%' | b'<' | b'>' | b'!' | b'&'
-                | b'|' | b'^' | b'~' | b'?' => tokens.push(raw.to_owned()),
-                byte => return Err(format!("unexpected character {:?}", char::from(byte))),
-            }
+        });
+        match error {
+            Some(message) => Err(message),
+            None => Ok(tokens),
         }
-        Ok(tokens)
     }
 }
 
