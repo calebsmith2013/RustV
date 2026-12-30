@@ -245,9 +245,11 @@ fn finish_response(mut Studio s, text code, int now, int chat_id=0) -> Studio {
         }
     }
     let failed=provider_error || rejected!="";
+    let policy=if let some(packet)=chat.sent { unbox(packet).policy } else { chat.approval };
     let stage = if cancelled { "Stopped" } else if provider_error { "Request failed" }
         else if rejected!="" { "No edit applied" }
-        else if editing && is_none(change) { "No changes proposed" } else { "Complete" };
+        else if editing && is_none(change) { "No changes proposed" }
+        else if editing && policy=="Apply if clean" { "Proposal ready" } else { "Complete" };
     let detail = if flow.usage!="" { stage+"   ·   "+flow.usage } else { stage };
     progress_line("event",detail,now-flow.start,chat_id);
     s.chat.flow.stage=stage;
@@ -304,8 +306,9 @@ fn finish_response(mut Studio s, text code, int now, int chat_id=0) -> Studio {
             show("inspect-edit",true);
         }
         append_styled(reply_id(chat_id),"\n"+change.summary+"\n","change");
-        let policy=if let some(packet)=chat.sent { unbox(packet).policy } else { chat.approval };
-        if policy=="Auto apply" {
+        if policy=="Apply if clean" {
+            s=begin_checked_edit(s,chat_id);
+        } else if policy=="Auto apply" {
             match automatic_edit(s,chat_id) {
                 ok(updated) { s = updated; }
                 err(why) {

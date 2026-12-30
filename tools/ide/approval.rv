@@ -21,7 +21,8 @@ fn permission_summary(text provider, text mode, text policy) -> text {
         if provider=="Codex" { "Can write files and run commands in the workspace." }
         else { "Can read and write files directly on disk." }
     } else if mode=="Edit" {
-        if policy=="Auto apply" { "Matching changes go into the tab automatically. Save separately." }
+        if policy=="Apply if clean" { "Applies a RustV edit to the tab only if the project check finds no errors. Other changes wait for review. Save separately." }
+        else if policy=="Auto apply" { "Matching changes go into the tab automatically. Save separately." }
         else { "Review suggested changes before applying them to the tab." }
     } else { "Requests an answer without edits." };
     if mode=="Agent" { text_append(line," Stop leaves completed changes in place."); }

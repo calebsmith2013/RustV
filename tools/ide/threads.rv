@@ -27,6 +27,7 @@ fn thread_count(int count) {
 fn forget_project_chats(Chats chats) -> Chats {
     for saved in chats.saved {
         if saved.chat.job!=0 { stop_job(saved.chat.job); }
+        cancel_checked_scan(saved.chat);
         remove_widget(chat_slot(saved.id));
     }
     remove_widget("threads-tabs");
@@ -160,7 +161,8 @@ fn resume_chat(mut Studio s, int index, bool keep=true) -> Studio {
     s.chats.title=saved.title;
     set_approvals(s.chat.mode);
     if s.chat.approval!="Preview first" {
-        set_value("approval",if s.chat.approval=="Auto send" { "1" } else { "2" });
+        set_value("approval",if s.chat.approval=="Auto send" { "1" }
+            else if s.chat.approval=="Apply if clean" { "3" } else { "2" });
         mode_detail(s.chat.mode,list_len(s.chat.grant)>0);
     }
     let changed=saved.run!=0 && saved.run!=book_id(s.book);
@@ -206,7 +208,8 @@ fn resume_chat(mut Studio s, int index, bool keep=true) -> Studio {
     if list_len(chat.changes)>0 || list_len(chat.disk)>0 || live && chat.mode=="Agent" {
         change_panel(s);
         let button=if list_len(chat.changes)>0 && list_len(chat.shared)>0 {
-            "Review edit   ·   "+short_name(chat.shared[0].name,20)
+            let action=if chat.flow.stage=="Checking edit" { "Review manually" } else { "Review edit" };
+            action+"   ·   "+short_name(chat.shared[0].name,20)
         } else if live { f"Live changes   ·   {list_len(chat.disk)}" }
         else { f"Review disk changes   ·   {list_len(chat.disk)}" };
         set_value("inspect-edit",button);

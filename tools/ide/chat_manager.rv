@@ -509,6 +509,7 @@ fn thread_action(mut Studio s, mut text action) -> Studio {
                     let _=list_remove(others,i);
                     s.chats.saved=others;
                     s.chats.order=[for tab in s.chats.order if tab!=id { tab }];
+                    cancel_checked_scan(item.chat);
                     remove_widget(chat_slot(id));
                     thread_count(list_len(others));
                     break;

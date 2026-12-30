@@ -471,6 +471,15 @@ both the editor and terminal on a desktop keyboard.
   polling and use bounded `issue_context` text for each side of the
   comparison. Test `test_edit_check_report` and
   `proposal_check_tests` with `make check-ide-desktop`.
+  Opt-in Edit policy **Apply if clean** reuses this check. In
+  `checked_apply.rv` keep the request ID, deadline, open versions and
+  source stamps with the sending chat, including when it moves into a
+  background slot. Scan off the UI thread before and after a successful
+  check. Trigger `schedule` immediately when inserting an edit so a
+  second completion in the same event loop sees the dirty overlay.
+  Manual review retires the request. Keep errors for Draft fix and
+  leave timeouts or changed inputs for review. Exercise the subprocess,
+  desktop and LSP together in `checked_apply_checks`.
   Agent mode can write to
   disk. When static assets could exhaust a file or byte limit, use
   `snapshot_order` from `project.rv` to put the active file and entry

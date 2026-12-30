@@ -26,6 +26,8 @@ fn close_revision(mut Studio s) -> Studio {
 
 fn clear_revision(mut Studio s) -> Studio {
     s=close_revision(s);
+    cancel_checked_scan(s.chat);
+    s.chat.applying=none();
     s.chat.changes=[];
     s.chat.shared=[];
     show("inspect-edit",false);
@@ -55,6 +57,8 @@ fn insert_revision(mut Studio s, Revision chosen, bool manual, int chat_id=0) ->
     let design=s.editor.page=="design" && file==FORM_FILE;
     if manual && !design { s.editor=activate_file(s.editor,file); }
     replace_spans(id,chosen.replacements);
+    // A second check can finish before GTK delivers the changed signal.
+    s.server=schedule(s.server,"changed",id);
     if design {
         if let ok(plan)=forms.decode_design(chosen.updated) {
             let line=list_len(text_split(text.take_chars(chosen.updated,chosen.offset),"\n"))-1;
@@ -191,7 +195,19 @@ fn open_revision(mut Studio s) -> Studio {
     let moved=version!=source.original;
     let mut initial=list<int>();
     if !moved && blocked=="" { for i,_ in lines { push(initial,i); } }
-    let review=EditReview(source.name,box(version),lines,initial,"changes",blocked,empty_revision_check());
+    let mut review=EditReview(source.name,box(version),lines,initial,"changes",blocked,empty_revision_check());
+    if let some(slot)=s.chat.applying {
+        let pending=unbox(slot);
+        cancel_checked_scan(s.chat);
+        s.chat.applying=none();
+        if !moved && blocked=="" && pending.check.state=="held" && revision_current(s.server,pending.check) {
+            review.check=pending.check;
+            review.check.state="errors";
+            review.page="check";
+        } else if pending.check.state!="held" {
+            s=checked_stage(s,0,"Manual review");
+        }
+    }
     sheet("revision-sheet","Review changes to "+source.name,996,670,"revision-close");
     review_panel("revision");
     column("revision-panel","revision-header",6,"request-header");
@@ -224,7 +240,7 @@ fn open_revision(mut Studio s) -> Studio {
     button("revision-tabs","revision-check","Check","section compact","object-select",
         "Check selected RustV changes without applying them   Ctrl+Enter");
     button("revision-tabs","revision-recheck","","quiet icon small-icon","view-refresh","Check again   Ctrl+Enter");
-    button("revision-tabs","revision-repair","Draft fix","outline compact","chat-message-new",
+    button("revision-tabs","revision-repair","Draft fix","primary compact","chat-message-new",
         "Attach the selected edits and compiler report to an unsent draft");
     sheet_keys("revision-sheet",[("<Control>Return","revision-check")]);
     sheet_find("revision-sheet","revision-title","revision-right");

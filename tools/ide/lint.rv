@@ -12,7 +12,7 @@ fn lint_source(text name) -> bool {
     language(name)=="rustv" || name=="RustV.toml" || name=="layout.form" || text.ends_with(name,"/RustV.toml")
 }
 
-fn lint_snapshot(Project p, list<Document> docs) -> result<LintReport> {
+fn lint_snapshot(Project p, list<Document> docs, text action="linting") -> result<LintReport> {
     let mut stamps=list<(text,fs.FileStamp)>();
     for name in p.files {
         if !lint_source(name) { continue; }
@@ -21,7 +21,7 @@ fn lint_snapshot(Project p, list<Document> docs) -> result<LintReport> {
     }
     for doc in docs {
         if lint_source(doc.name) && read_document(p.root,doc.name)?.original!=doc.original {
-            return err(doc.name+" changed on disk. Reload or merge it before linting.");
+            return err(doc.name+" changed on disk. Reload or merge it before "+action+".");
         }
     }
     ok(LintReport(stamps,[],0))

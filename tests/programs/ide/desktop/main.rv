@@ -212,6 +212,12 @@ fn edit_checks(mut Studio s) -> result<Studio> {
 // input is the synthetic project created by this test.
 fn fixture_reply() -> result<unit> {
     let input = encoding.text(io.read_all(io.stdin(),524288)?)?;
+    if text_contains(input,"\n\nCheck the number in the tab") {
+        if !text_contains(input,"exact replacements") || !text_contains(input,"10 + helper.value()") {
+            return err("Missing target in checked Edit request.");
+        }
+        return io.write_line(json.encode_record(Proposal("Change the number.",[Change("10","12")]))?);
+    }
     if text_contains(input,"\n\nQueued question") {
         if text_contains(input,"with history") && (!text_contains(input,"Public answer.") ||
             !text_contains(input,"First question") || text_contains(input,"current reply will appear")) {
@@ -703,10 +709,13 @@ fn studio_main() -> result<unit> {
         return ok(());
     }
     if list_len(args())==1 && args()[0]==path(".rustv/studio/run-1/note-1/screen.png") { return fixture_reply(); }
+    if list_len(args())==0 && env.get("RUSTV_IDE_MODE")==some("Edit") &&
+        fs.entry_exists(path(".checked-edit-fixture"))? { return fixture_reply(); }
     let tmp = fs.temporary()?;
     let driver = compiler_path()?;
     let mut s = initialize_studio(driver,tmp.path)?;
     present();
+    s=checked_apply_checks(s,tmp.path)?;
     s=proposal_check_tests(s,tmp.path)?;
     s=lint_checks(s,tmp.path)?;
     s=mcp_block_checks(s,tmp.path)?;
@@ -2344,6 +2353,157 @@ fn wait_edit_check(mut Studio s, text state) -> result<Studio> {
             return err("Expected "+state+", got check state "+review.check.state+"   "+brief(unbox(review.check.report).details,360));
         }
     }
+}
+
+// Inject just the provider response for timing-sensitive cases. The first
+// case below also exercises the actual subprocess and approval dialog.
+fn checked_proposal(mut Studio s, text original, text after) -> result<Studio> {
+    s=clear_revision(s);
+    let mut chat=empty_chat();
+    chat.mode="Edit";
+    chat.provider="Codex";
+    chat.question=["Check this file"];
+    chat.approval="Apply if clean";
+    chat.shared=[SharedFile("main.rv",original)];
+    chat.flow.start=time.monotonic_ms();
+    let proposal=Proposal("Change the number.",[Change("10",after)]);
+    let payload=json.encode_record(proposal)?;
+    chat.flow=report(chat.flow,signal("message",payload),chat.flow.start,true);
+    s.chat=chat;
+    ok(finish_response(s,"0",chat.flow.start+1))
+}
+
+fn await_checked_edit(mut Studio s, text expected) -> result<Studio> {
+    let limit=time.monotonic_ms()+35000;
+    while s.chat.flow.stage=="Checking edit" && time.monotonic_ms()<limit { s=pump(s,25)?; }
+    if s.chat.flow.stage!=expected {
+        return err("Expected "+expected+", saw "+s.chat.flow.stage+"   "+brief(value("answer"),450));
+    }
+    ok(s)
+}
+
+fn checked_apply_checks(mut Studio s, path tmp) -> result<Studio> {
+    let folder=fs.join(tmp,"Checked edits");
+    fs.create_dirs(folder)?;
+    let original="use local helper;\nfn main(){print(int_text(10 + helper.value()));}\n";
+    let module="module helper;\npub fn value() -> int { 7 }\n";
+    let main=fs.join(folder,"main.rv");
+    let helper=fs.join(folder,"helper.rv");
+    let id="doc:main.rv";
+    fs.replace_text(fs.join(folder,"RustV.toml"),"[package]\nname = \"edit-auto\"\n")?;
+    fs.replace_text(fs.join(folder,".checked-edit-fixture"),"")?;
+    fs.replace_text(main,original)?;
+    fs.replace_text(helper,module)?;
+    s=load_studio(s,project(folder)?)?;
+    s=dispatch(s,"focus-chat","")?;
+    s=configure_fixture(s)?;
+    set_value("approval","3");
+    s=dispatch(s,"approval","")?;
+    let stop=time.monotonic_ms()+35000;
+    while !s.server.ready || list_len(s.server.files)<1 {
+        s=pump(s,75)?;
+        if time.monotonic_ms()>stop { return err("Missing language server for checked edits."); }
+    }
+    if value("provider")!="Custom" || value("approval")!="Apply if clean" { return err("Wrong checked Edit provider or policy."); }
+    set_value("request","Check the number in the tab");
+    s=await_review(dispatch(s,"send-agent","")?)?;
+    if value("request-policy")!="Apply if clean" { return err("Missing checked approval."); }
+    s=dispatch(s,"approve-request","")?;
+    s=wait_reply(s)?;
+    s=await_checked_edit(s,"Edit applied")?;
+    if !text_contains(value("events-log"),"Checking edit") || !text_contains(value("events-log"),"Edit applied") ||
+        list_len(s.chat.changes)!=0 || is_some(s.chat.applying) || !text_contains(value(id),"12 + helper.value()") ||
+        fs.read_text_bounded(main,4096)?!=original { return err("A clean edit must change only the open buffer."); }
+    set_value(id,original);
+    s=pump(s,180)?;
+    print("ok  Apply if clean, Custom request approval, real compiler and unsaved change");
+    set_value("provider","0");
+    s=dispatch(s,"provider","")?;
+    s=pump(s,120)?;
+    s=checked_proposal(s,original,"missing_number")?;
+    if is_none(s.chat.applying) || value(id)!=original { return err("Applied before checking."); }
+    s=await_checked_edit(s,"Review needed")?;
+    s=dispatch(s,"inspect-edit","")?;
+    if !visible("revision-repair") || !text_contains(value("revision-body"),"missing_number") ||
+        value(id)!=original || is_some(s.chat.applying) { return err("Missing compiler details for a held edit."); }
+    s=dispatch(s,"revision-repair","")?;
+    if list_len(s.chat.refs)!=2 || s.chat.job!=0 || !text_contains(s.chat.refs[1].body,"missing_number") {
+        return err("An automatic check must leave a fix as an unsent draft.");
+    }
+    s=checked_proposal(s,original,"13")?;
+    s=dispatch(s,"inspect-edit","")?;
+    s=pump(s,140)?;
+    if is_some(s.chat.applying) || is_none(s.editing) || value(id)!=original { return err("Review did not take over."); }
+    s=dispatch(s,"revision-close","")?;
+    s=checked_proposal(s,original,"14")?;
+    s=checked_edit_events(s,time.monotonic_ms()+31000);
+    if s.chat.flow.stage!="Review needed" || is_some(s.chat.applying) || value(id)!=original ||
+        list_len(s.chat.changes)!=1 { return err("The timed-out proposal must remain available."); }
+    print("ok  held compiler report, unsent Draft fix, manual takeover and timeout");
+    // Let the scan finish and send the LSP request, but leave the reply
+    // unread until a closed sibling has changed on disk.
+    s=checked_proposal(s,original,"15")?;
+    let until=time.monotonic_ms()+10000;
+    loop {
+        let slot=option_ok_or(s.chat.applying,"Missing check before changing a sibling.")?;
+        if unbox(slot).check.state=="checking" { break; }
+        if time.monotonic_ms()>until { return err("Project preflight stalled."); }
+        s=checked_edit_events(s,time.monotonic_ms());
+        time.sleep(4);
+    }
+    fs.replace_text(helper,module+"// changed\n")?;
+    s=await_checked_edit(s,"Review needed")?;
+    if value(id)!=original || !text_contains(value("answer"),"Saved project files changed") {
+        return err("The project scan missed a changed sibling.");
+    }
+    s.editor=open_document(s.editor,"helper.rv")?;
+    s.editor=activate_file(s.editor,"main.rv");
+    s=pump(s,240)?;
+    s=checked_proposal(s,original,"16")?;
+    set_value("doc:helper.rv",module+"// new work\n");
+    s.server=schedule(s.server,"changed","doc:helper.rv");
+    s=checked_edit_events(s,time.monotonic_ms());
+    if is_some(s.chat.applying) || list_len(s.chat.changes)!=1 || s.chat.flow.stage!="Review needed" ||
+        value(id)!=original { return err("The check missed a changed editor overlay."); }
+    s=pump(s,140)?;
+    print("ok  changed saved and unsaved siblings prevent automatic application");
+    s=checked_proposal(s,original,"17")?;
+    let index=list_len(s.chats.saved);
+    s=dispatch(s,"new-chat","")?;
+    set_value("request","Keep typing");
+    let end=time.monotonic_ms()+35000;
+    while s.chats.saved[index].chat.flow.stage=="Checking edit" && time.monotonic_ms()<end { s=pump(s,40)?; }
+    let other=s.chats.saved[index];
+    if value("request")!="Keep typing" || !text_contains(value(id),"17 + helper.value()") ||
+        other.chat.flow.stage!="Edit applied" || !other.unread || is_some(other.chat.applying) ||
+        fs.read_text_bounded(main,4096)?!=original { return err("A background check lost its chat or changed the active draft."); }
+    print("ok  background project check follows its chat and preserves the active draft");
+
+    set_value(id,original);
+    s=pump(s,240)?;
+    s=checked_proposal(s,original,"18")?;
+    let next=list_len(s.chats.saved);
+    s=dispatch(s,"new-chat","")?;
+    s=checked_proposal(s,original,"19")?;
+    if is_none(s.chat.applying) || is_none(s.chats.saved[next].chat.applying) {
+        return err("Expected two concurrent checks.");
+    }
+    let limit=time.monotonic_ms()+35000;
+    while s.chat.flow.stage=="Checking edit" || s.chats.saved[next].chat.flow.stage=="Checking edit" {
+        if time.monotonic_ms()>limit { return err("Overlapping checks did not finish."); }
+        s=pump(s,40)?;
+    }
+    let active=s.chat;
+    let saved=s.chats.saved[next].chat;
+    let front=active.flow.stage=="Edit applied";
+    let held=if front { saved } else { active };
+    let expected=if front { "19 + helper.value()" } else { "18 + helper.value()" };
+    if front==(saved.flow.stage=="Edit applied") || held.flow.stage!="Review needed" ||
+        list_len(held.changes)!=1 || !text_contains(value(id),expected) || fs.read_text_bounded(main,4096)?!=original {
+        return err("A second chat applied against the same original version or lost its proposal.");
+    }
+    print("ok  concurrent checked proposals apply once and hold the other for review");
+    ok(s)
 }
 
 fn proposal_check_tests(mut Studio s, path tmp) -> result<Studio> {

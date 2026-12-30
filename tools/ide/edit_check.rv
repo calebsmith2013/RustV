@@ -27,7 +27,6 @@ fn draw_check_controls(EditReview review) {
         else if failed || state=="unavailable" { "dialog-warning-symbolic" } else { "object-select-symbolic" });
     class("revision-apply","primary",!failed);
     class("revision-apply","outline",failed);
-    class("revision-repair","primary",failed);
     if failed { set_value("revision-apply","Apply anyway"); }
     class("revision-check","accent",state=="passed");
     class("revision-check","error",state=="errors" || state=="unavailable");
@@ -50,13 +49,17 @@ fn start_revision_check(Studio s, EditReview review) -> result<(Service,Revision
     let source=unbox(review.version);
     if revision_text(s.editor,review.file)?!=source { return err("The tab changed. Reopen the edit to check it."); }
     let proposed=selected_edits(source,s.chat.changes[0],review.selected)?;
+    send_edit_check(s,review.file,proposed.updated)
+}
+
+fn send_edit_check(Studio s, text file, text updated) -> result<(Service,RevisionCheck)> {
     let now=time.monotonic_ms();
     let mut server=sync_overlays(s.server,s.editor,now,true)?;
-    let at=option_ok_or(track_index(server,review.file),"Reopen the RustV tab and try again.")?;
+    let at=option_ok_or(track_index(server,file),"Reopen the RustV tab and try again.")?;
     let version=server.files[at].version;
-    let uri=analysis_uri(s.editor.project,server.design,review.file)?;
+    let uri=analysis_uri(s.editor.project,server.design,file)?;
     server.version+=1;
-    let packet=edit_check_message(uri,version,proposed.updated,server.version)?;
+    let packet=edit_check_message(uri,version,updated,server.version)?;
     job_write(server.job,packet,false)?;
     let report=EditReport("Checking selection…","Comparing the current project with the selected changes…",false);
     let check=RevisionCheck("checking",server.version,server.job,version,now+30000,revision_versions(server),box(report));
@@ -81,19 +84,23 @@ fn check_revision(mut Studio s, mut EditReview review, bool refresh) -> Studio {
     show_revision_check(s,review)
 }
 
-fn revision_checked(Studio s, mut EditReview review, json.Value packet) -> Studio {
-    if !revision_current(s.server,review.check) {
-        review.check=failed_revision_check("Open tabs changed. Check this selection again.");
-    } else {
-        match edit_report(s.editor.project,s.server.design,packet,review.check.version) {
-            ok(report) {
-                review.check.state=if report.failed { "errors" } else { "passed" };
-                review.check.request=0;
-                review.check.report=box(report);
-            }
-            err(why) { review.check=failed_revision_check(why); }
-        }
+fn read_edit_check(Studio s, mut RevisionCheck check, json.Value packet) -> RevisionCheck {
+    if !revision_current(s.server,check) {
+        return failed_revision_check("Open tabs changed. Check this selection again.");
     }
+    match edit_report(s.editor.project,s.server.design,packet,check.version) {
+        ok(report) {
+            check.state=if report.failed { "errors" } else { "passed" };
+            check.request=0;
+            check.report=box(report);
+            check
+        }
+        err(why) { failed_revision_check(why) }
+    }
+}
+
+fn revision_checked(Studio s, mut EditReview review, json.Value packet) -> Studio {
+    review.check=read_edit_check(s,review.check,packet);
     show_revision_check(s,review)
 }
 

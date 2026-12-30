@@ -382,7 +382,9 @@ If an Edit reply explains why it needs more information or why the code is alrea
 3. Return to **Diff** or **Result** to inspect the changes. Changing the selection clears the report. Check again after an external file change. The check uses the compiler frontend. Use the regular project check for custom native packages and run your tests separately.
 4. If the proposed version has errors, **Draft fix** attaches the selected replacements and compiler report to this chat. Studio includes the original summary only when you keep every replacement. Check the revision again before applying it. An error early in a function can hide another error later in the same function. Long reports show the full error count and mark any omitted details. Studio pins the original tab, keeps any text you typed and leaves the message unsent. Review the context before sending. The proposed changes are still available until you apply them, discard them or confirm a new request.
 
-You can choose **Apply anyway** to make corrections in the editor. Checking is optional and does not change the **Auto apply** setting.
+You can choose **Apply anyway** to make corrections in the editor. For an automatic check, choose **Edit → Apply if clean** before sending the request. While **Checking edit** is visible, **Review manually** takes over. You can also continue in another chat.
+
+If the compiler finds errors, open **Review edit** to see them and prepare a **Draft fix**. No follow-up is sent until you send it. A closed tab, a changed source, an unavailable check or a timeout also leaves the edit for review. The check uses the project's open RustV buffers and saved sources. It does not run tests or execute the program.
 
 ### Write and reuse prompts
 
@@ -524,6 +526,7 @@ Studio groups notifications by tool ID. The time on the left is relative to the 
 - **Preview first** is the default. Send once or check **Remember approval in this chat** for matching requests. Use **Reset** in the panel to revoke approval.
 - **Auto send** asks once for the current context scope. Later sends still require a click or Ctrl+Enter. A queued follow-up has its own one-time confirmation. Reusing a file by name can send updated contents. Changing the provider, model, effort, mode, edit target, history setting or references requires fresh approval.
 - **Auto apply** in Edit mode also applies a valid response without another prompt. It requires a matching original buffer. Undo with **Ctrl+Z**. It does not save the file.
+- **Apply if clean** in Edit mode applies the entire proposal to a matching RustV tab only when the proposed version has zero compiler errors. Other files and inconclusive checks wait for [review](#check-an-assistant-edit). Undo with **Ctrl+Z** and save separately.
 - **Auto review** in Codex Agent mode also delegates tool approval decisions to [Codex automatic review](https://developers.openai.com/codex/cli/reference/). It uses the workspace-write sandbox. Project trust and provider configuration still matter.
 
 To limit approval to the reviewed versions, select **Ask again when files change** beside **Remember approval in this chat**. Studio compares the contents of the edit target and each attached live file, including unsaved changes. A different version brings back the preview and names the change. This check covers files you attach or target for editing. Agent mode can access other files in the workspace.

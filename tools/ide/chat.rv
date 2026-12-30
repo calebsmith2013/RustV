@@ -10,10 +10,11 @@ struct ChatLayout(text setup, text context, bool writing);
 struct Conversation(int job, text provider, text model, text mode, text approval, text pinned,
     list<Reference> refs, list<Exchange> history, list<text> grant, list<text> question,
     list<SharedFile> shared, list<Revision> changes, list<DiskChange> disk, Progress flow, Monitor monitor, ChatLayout layout,
-    option<box<SentRequest>> sent, bool exact, option<box<QueuedAsk>> queued, list<Reference> submitted);
+    option<box<SentRequest>> sent, bool exact, option<box<QueuedAsk>> queued, list<Reference> submitted,
+    option<box<CheckedEdit>> applying);
 
 fn empty_chat() -> Conversation {
-    Conversation(0,"","","Ask","Preview first","",[],[],[],[],[],[],[],initial_progress(),no_monitor(),ChatLayout("","",false),none(),false,none(),[])
+    Conversation(0,"","","Ask","Preview first","",[],[],[],[],[],[],[],initial_progress(),no_monitor(),ChatLayout("","",false),none(),false,none(),[],none())
 }
 
 fn chat_busy(bool running, bool ask_mode=false) {
@@ -100,7 +101,8 @@ fn mode_detail(text mode, bool grant) {
     let description = if mode=="Agent" {
         if provider=="Codex" { "Files and commands on disk" } else { "Reads and edits files on disk" }
     } else if mode=="Edit" {
-        if policy=="Auto apply" { "Apply to tab   ·   Save manually" } else { "Review changes before applying" }
+        if policy=="Apply if clean" { "Check first   ·   Save manually" }
+        else if policy=="Auto apply" { "Apply to tab   ·   Save manually" } else { "Review changes before applying" }
     } else { "Read and explain" };
     let hint=if mode=="Edit" { "Describe a change to this file…" }
         else if mode=="Agent" { "Give the agent a task…" } else { "Ask…   @ for context   / for prompts" };
@@ -141,7 +143,7 @@ fn mode_detail(text mode, bool grant) {
 
 fn set_approvals(text mode) {
     let mut options = ["Preview first","Auto send"];
-    if mode=="Edit" { push(options,"Auto apply"); }
+    if mode=="Edit" { push(options,"Auto apply"); push(options,"Apply if clean"); }
     if mode=="Agent" && value("provider")=="Codex" { push(options,"Auto review"); }
     choice("approval",options,0);
     mode_detail(mode,false);
@@ -181,6 +183,7 @@ fn reset_provider(ModelMenu models, text provider) -> ModelMenu {
 
 fn reset_chat(Conversation chat, ChatOptions defaults) -> Conversation {
     if chat.job!=0 { stop_job(chat.job); }
+    cancel_checked_scan(chat);
     set_approvals("Ask");
     restore_value("include-notes",checked_value(defaults.notes));
     restore_value("include-images",checked_value(defaults.images));
@@ -220,6 +223,9 @@ fn scope_message(text mode, text policy) -> text {
     }
     if policy!="Preview first" {
         text_append(info,"\nYou still choose when to send. Remembered approval skips the preview for the same scope, including updated files.");
+        if mode=="Edit" && policy=="Apply if clean" {
+            text_append(info," Apply only after the RustV compiler reports no errors. Review other results and non-RustV files manually. Save separately.");
+        }
         if policy=="Auto apply" {
             text_append(info," Apply matching edits to this buffer without asking. Save separately.");
         }
@@ -378,8 +384,9 @@ fn ask(mut Studio s, bool preview, list<text> approved=[], bool remember=false, 
     let log_view=event_log_id(chat_id);
     if list_len(s.chat.question)==0 { set_value(result_view,""); }
     else { append_output(result_view,"\n"); }
+    cancel_checked_scan(s.chat);
     let mut chat = Conversation(job,provider,model,mode,saved,s.chat.pinned,s.chat.refs,s.chat.history,
-        grant,[question],shared,[],[],initial_progress(),tracker,ChatLayout(s.chat.layout.setup,"",false),some(box(packet)),exact,none(),s.chat.refs);
+        grant,[question],shared,[],[],initial_progress(),tracker,ChatLayout(s.chat.layout.setup,"",false),some(box(packet)),exact,none(),s.chat.refs,none());
     if chat_id==0 {
         followup_notice("");
         chat_busy(true,mode=="Ask");

@@ -1,0 +1,182 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Apply if clean is an Edit policy, not a provider permission. The
+// check follows its conversation when the user switches chats. Taking
+// over the review or replacing the chat retires its request ID.
+use std fs;
+use std json;
+use std task;
+use std text;
+use std time;
+
+struct CheckedEdit(RevisionCheck check, list<(text,fs.FileStamp)> stamps,
+                   option<task.Group<result<LintReport>>> scan);
+
+fn cancel_checked_scan(Conversation chat) {
+    if let some(slot)=chat.applying {
+        if let some(group)=unbox(slot).scan { task.cancel_group(group); }
+    }
+}
+
+fn checked_stage(mut Studio s, int id, text stage, text reason="") -> Studio {
+    let elapsed=time.monotonic_ms()-s.chat.flow.start;
+    let detail=if reason=="" { stage } else { stage+"   ·   "+brief(reason,160) };
+    let kind=if stage=="Checking edit" { "step" } else { "result" };
+    progress_line("event",detail,elapsed,id);
+    s.chat.flow.events+=1;
+    s.chat.flow.work=box(record_work(unbox(s.chat.flow.work),signal(kind,detail),elapsed));
+    s.chat.flow.stage=stage;
+    s.chats.update=0;
+    if id==0 {
+        chat_count("events",s.chat.flow.events+1);
+        set_value("agent-stage",stage);
+        set_value("agent-elapsed",clock_face(elapsed));
+        tip("agent-stage",detail);
+        clock_help(detail);
+        if stage!="Edit applied" { status(s.chat.provider+"   ·   "+detail); }
+        if list_len(s.chat.shared)==1 {
+            let action=if stage=="Checking edit" { "Review manually" } else { "Review edit" };
+            set_value("inspect-edit",action+"   ·   "+short_name(s.chat.shared[0].name,20));
+        }
+    }
+    s
+}
+
+fn hold_checked_edit(mut Studio s, int id, text reason) -> Studio {
+    cancel_checked_scan(s.chat);
+    s.chat.applying=none();
+    append_styled(reply_id(id),"Kept for review   ·   "+reason+"\n\n","notice");
+    checked_stage(s,id,"Review needed",reason)
+}
+
+// Check membership as well as stamps. A new sibling can affect resolution.
+// Use the same scoped regular files as lint without blocking GTK on a scan.
+fn scan_edit_inputs(Workspace editor) -> task.Group<result<LintReport>> {
+    let group: task.Group<result<LintReport>>=task.group();
+    task.submit(group,(editor.project.root,editor.docs),|input| {
+        lint_snapshot(project(input.0)?,input.1,"checking the edit")
+    });
+    group
+}
+
+fn begin_checked_edit(mut Studio s, int id) -> Studio {
+    let source=s.chat.shared[0];
+    if language(source.name)!="rustv" {
+        return hold_checked_edit(s,id,"Only RustV files can be checked automatically.");
+    }
+    if !s.server.ready || s.server.job==0 || !s.server.check_edit {
+        return hold_checked_edit(s,id,"The compiler check is unavailable.");
+    }
+    if is_none(document_index(s.editor,source.name)) || value("doc:"+source.name)!=source.original {
+        return hold_checked_edit(s,id,"The target tab changed or closed.");
+    }
+    let now=time.monotonic_ms();
+    match sync_overlays(s.server,s.editor,now,true) {
+        ok(server) { s.server=server; }
+        err(why) { return hold_checked_edit(s,id,why); }
+    }
+    let mut check=empty_revision_check();
+    check.state="scanning";
+    check.job=s.server.job;
+    check.files=revision_versions(s.server);
+    check.deadline=now+30000;
+    s.chat.applying=some(box(CheckedEdit(check,[],some(scan_edit_inputs(s.editor)))));
+    checked_stage(s,id,"Checking edit",source.name)
+}
+
+fn checked_result(Studio s, Conversation chat, int request, json.Value packet) -> option<box<CheckedEdit>> {
+    let mut work=unbox(chat.applying?);
+    if work.check.state!="checking" || request!=work.check.request || work.check.job!=s.server.job { return none(); }
+    work.check=read_edit_check(s,work.check,packet);
+    some(box(work))
+}
+
+fn checked_edit_reply(mut Studio s, int request, json.Value packet) -> Studio {
+    if request==0 { return s; }
+    if let some(next)=checked_result(s,s.chat,request,packet) {
+        s.chat.applying=some(next);
+        return s;
+    }
+    for i,item in s.chats.saved {
+        if let some(next)=checked_result(s,item.chat,request,packet) {
+            s.chats.saved[i].chat.applying=some(next);
+            break;
+        }
+    }
+    s
+}
+
+// Do not touch the tab until both the preflight and the confirmation
+// cover the same sources. Any uncertainty falls back to ordinary review.
+fn advance_checked_edit(mut Studio s, int id, int now, mut CheckedEdit work) -> result<Studio> {
+    let check=work.check;
+    if check.state=="unavailable" { return err(unbox(check.report).details); }
+    if now>=check.deadline { return err("The project check timed out."); }
+    if !revision_current(s.server,check) { return err("The open tabs or language server changed."); }
+    if check.state=="checking" { return ok(s); }
+    if check.state=="errors" {
+        work.check.state="held";
+        work.stamps=[];
+        s.chat.applying=some(box(work));
+        let report=unbox(check.report);
+        append_styled(reply_id(id),"Kept for review   ·   "+report.summary+"\nReview edit to inspect errors or draft a fix.\n\n","notice");
+        return ok(checked_stage(s,id,"Review needed",report.summary));
+    }
+    if check.state=="passed" {
+        work.check.state="verifying";
+        work.scan=some(scan_edit_inputs(s.editor));
+        s.chat.applying=some(box(work));
+        return ok(s);
+    }
+    let group=option_ok_or(work.scan,"Missing project scan.")?;
+    let some(result)=task.next_timeout(group,0)? else { return ok(s); };
+    let outcome=option_ok_or(result,"Project scan interrupted.")?;
+    let report=outcome?;
+    if check.state=="scanning" {
+        let (server,request)=send_edit_check(s,s.chat.shared[0].name,s.chat.changes[0].updated)?;
+        if request.files!=check.files { return err("The open tabs changed during the project scan."); }
+        s.server=server;
+        work.check=request;
+        work.check.deadline=check.deadline;
+        work.stamps=report.stamps;
+        work.scan=none();
+        s.chat.applying=some(box(work));
+        return ok(s);
+    }
+    if check.state!="verifying" || report.stamps!=work.stamps { return err("Saved project files changed during the check."); }
+    if reviewing(s) || is_some(s.book.draft) { return err("Another review is open."); }
+    s.chat.applying=none();
+    append_styled(reply_id(id),unbox(check.report).summary+"\n","change");
+    ok(checked_stage(automatic_edit(s,id)?,id,"Edit applied",unbox(check.report).summary))
+}
+
+fn poll_checked_edit(Studio s, int id, int now, CheckedEdit work) -> Studio {
+    match advance_checked_edit(s,id,now,work) {
+        ok(next) { next }
+        err(why) { hold_checked_edit(s,id,why) }
+    }
+}
+
+fn checked_edit_events(mut Studio s, int now) -> Studio {
+    if let some(slot)=s.chat.applying {
+        let work=unbox(slot);
+        if work.check.state!="held" { s=poll_checked_edit(s,0,now,work); }
+    }
+    for i in 0..list_len(s.chats.saved) {
+        let some(slot)=s.chats.saved[i].chat.applying else { continue; };
+        let work=unbox(slot);
+        if work.check.state=="held" { continue; }
+        let foreground=s.chat;
+        let mut item=s.chats.saved[i];
+        s.chat=item.chat;
+        s=poll_checked_edit(s,item.id,now,work);
+        item.chat=s.chat;
+        if item.stage!=item.chat.flow.stage {
+            item.stage=item.chat.flow.stage;
+            item.elapsed=clock_face(time.monotonic_ms()-item.chat.flow.start);
+            item.unread=true;
+        }
+        s.chats.saved[i]=item;
+        s.chat=foreground;
+    }
+    s
+}

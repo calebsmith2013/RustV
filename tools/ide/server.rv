@@ -202,7 +202,7 @@ fn server_message(mut Studio s, text raw) -> result<Studio> {
             return ok(revision_checked(s,review,packet));
         }
     }
-    if id!=s.server.query.id { return ok(s); }
+    if id!=s.server.query.id { return ok(checked_edit_reply(s,id,packet)); }
     let request = s.server.query;
     s.server.query = no_query();
     if is_some(s.quick) { return ok(quick_reply(s,request,packet)); }
