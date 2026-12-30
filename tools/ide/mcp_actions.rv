@@ -1,0 +1,171 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text;
+
+fn close_mcp(mut Studio s) -> Studio {
+    if let some(slot)=s.mcp {
+        mcp_stop(unbox(slot));
+        s.mcp=none();
+        remove_widget("mcp-sheet");
+        if is_some(unbox(slot).marker) { focus("request"); }
+    }
+    s
+}
+
+fn show_mcp(mut Studio s, McpPanel panel) -> Studio {
+    mcp_draw(panel,s.editor.project.target!="");
+    s.mcp=some(box(panel));
+    s
+}
+
+fn editor_sdk_name(Studio s, bool use_caret) -> text {
+    let w=s.editor;
+    if !shows_code(w) || language(w.file)!="rustv" { return ""; }
+    if let some(menu)=s.server.help.menu {
+        if is_some(matching_menu(w,menu.request)) {
+            let item=menu.items[menu.matches[menu.selected]];
+            if let some(name)=mcp_signature_name(item) { return name; }
+        }
+    }
+    let id="doc:"+w.file;
+    if !use_caret && focused()!=id { return ""; }
+    let (picked,_,_)=selection(id);
+    if picked!="" {
+        let some(name)=mcp_name(text.trim(picked)) else { return ""; };
+        return mcp_qualified(value(id),name);
+    }
+    let (_,_,at)=cursor(id);
+    let source=value(id);
+    let some(name)=mcp_source_name(source,at) else { return ""; };
+    if !use_caret && !text_contains(name,".") { return ""; }
+    mcp_qualified(source,name)
+}
+
+fn open_mcp(Studio s, bool use_caret=false) -> Studio {
+    browse_mcp(s,editor_sdk_name(s,use_caret),none())
+}
+
+fn browse_mcp(mut Studio s, text prefix, option<McpMarker> marker) -> Studio {
+    if reviewing(s) || is_some(s.book.draft) { return s; }
+    s=stop_mentions(s);
+    s.server=dismiss_suggestions(s.server);
+    mcp_controls();
+    if prefix!="" { set_value("mcp-query",prefix); }
+    let mut panel=mcp_connect(s.driver,s.editor.project,McpQuery("rustv_api",prefix,0));
+    panel.marker=marker;
+    s=show_mcp(s,panel);
+    present_sheet("mcp-sheet");
+    focus("mcp-query");
+    s
+}
+
+fn mcp_refresh(Studio s, McpPanel panel, McpQuery query, bool project) -> Studio {
+    mcp_stop(panel);
+    let mut next=mcp_connect(s.driver,s.editor.project,query,project);
+    next.marker=panel.marker;
+    show_mcp(s,next)
+}
+
+fn mcp_send(mut Studio s, McpPanel panel, text action) -> result<Studio> {
+    if panel.query.tool!="rustv_syntax" && text.trim(value("mcp-query"))!=panel.query.input {
+        return err("Wait for the current lookup.");
+    }
+    let item=option_ok_or(mcp_selected(panel),"Choose a result first.")?;
+    if action=="mcp-copy" {
+        copy_text(item.body);
+        mcp_info("Copied   ·   "+item.title);
+        return ok(s);
+    }
+    if s.editor.project.target=="" { return err("Open a project before attaching to a chat."); }
+    let reference=mcp_reference(panel.query,item);
+    if action=="mcp-choose" { return ok(choose_targets(close_mcp(s),[reference],0,false,panel.marker)); }
+    let draft=add_to_draft(s,reference)?;
+    let _=resolve_references(s.editor,draft.refs,if draft.mode=="Edit" { edit_destination(s) } else { "" })?;
+    s=close_mcp(s);
+    s.chat=draft;
+    consume_mcp_marker(panel.marker);
+    s.editor=open_side(s.editor,"assistant");
+    render_references(s);
+    focus("request");
+    status("Attached "+item.title+" to the chat draft");
+    ok(s)
+}
+
+fn mcp_action(mut Studio s, text action) -> Studio {
+    let some(slot)=s.mcp else { return s; };
+    let mut panel=unbox(slot);
+    let query=panel.query;
+    if action=="mcp-close" || action=="escape" { return close_mcp(s); }
+    if action=="mcp-config" {
+        match mcp_config(s.driver) {
+            ok(config) { copy_text(config); mcp_info("Copied MCP config   ·   SDK only"); }
+            err(why) { mcp_info(why,true); }
+        }
+        return s;
+    }
+    if list_contains(["mcp-attach","mcp-choose","mcp-copy"],action) {
+        match mcp_send(s,panel,action) {
+            ok(next) { return next; }
+            err(why) { mcp_info(why,true); return s; }
+        }
+    }
+    if action=="mcp-reconnect" { return mcp_refresh(s,panel,query,panel.project); }
+    if action=="mcp-allow" && mcp_gate(panel) && s.editor.project.target!="" {
+        s=mcp_refresh(s,panel,McpQuery("project_environment","",0),true);
+        focus("mcp-query");
+        return s;
+    }
+    let target=if action=="mcp-back" { "rustv_api" } else { option_unwrap_or(text.strip_prefix(action,"mcp-tool:"),"") };
+    if list_contains(["rustv_api","rustv_syntax","project_environment"],target) {
+        if target==query.tool { return s; }
+        let request=McpQuery(target,if target=="rustv_syntax" { "basics" } else { "" },0);
+        set_value("mcp-query","");
+        if panel.project {
+            // Scope is deliberately tied to a single Environment visit.
+            s=mcp_refresh(s,panel,request,false);
+        } else { s=show_mcp(s,mcp_lookup(panel,request)); }
+        if target=="rustv_api" { focus("mcp-query"); }
+        else if target=="project_environment" && s.editor.project.target!="" { focus("mcp-allow"); }
+        else if target=="rustv_syntax" { focus("mcp-tool:rustv_syntax"); }
+        return s;
+    }
+    if mcp_gate(panel) { return s; }
+    if let some(prefix)=text.strip_prefix(action,"mcp-prefix:") {
+        if query.tool!="rustv_api" { return s; }
+        set_value("mcp-query",prefix);
+        resume_focus("mcp-query");
+        let end=text.char_count(prefix);
+        select_range("mcp-query",end,end);
+        return show_mcp(s,mcp_lookup(panel,McpQuery(query.tool,prefix,0)));
+    }
+    let guide=query.tool=="rustv_syntax";
+    if !guide && (action=="filter:mcp-query" || action=="mcp-query") {
+        let prefix=text.trim(value("mcp-query"));
+        if action!="mcp-query" && prefix==query.input { return s; }
+        return show_mcp(s,mcp_lookup(panel,McpQuery(query.tool,prefix,0),if action=="mcp-query" { 0 } else { 170 }));
+    }
+    let page=option_unwrap_or(panel.page,McpPage([],0,none()));
+    if !guide && !mcp_waiting(panel) && text.trim(value("mcp-query"))==query.input {
+        if action=="mcp-next" {
+            let some(next)=page.more else { return s; };
+            return show_mcp(s,mcp_lookup(panel,McpQuery(query.tool,query.input,next)));
+        }
+        if action=="mcp-prior" && query.offset>=MCP_PAGE {
+            return show_mcp(s,mcp_lookup(panel,McpQuery(query.tool,query.input,query.offset-MCP_PAGE)));
+        }
+    }
+    let count=if guide { list_len(mcp_topics()) } else { list_len(page.items) };
+    if count==0 { return s; }
+    let mut at=if guide { mcp_guide_index(query.input) } else { panel.selected };
+    if let some(index)=text.strip_prefix(action,"mcp-pick:") {
+        let ok(i)=parse_int(index) else { return s; };
+        if i>=count { return s; }
+        at=i;
+    } else if action=="mcp-down" { at=(at+1)%count; }
+    else if action=="mcp-up" { at=(at+count-1)%count; }
+    else { return s; }
+    if guide {
+        let guides=mcp_topics();
+        panel=mcp_lookup(panel,McpQuery(query.tool,guides[at].0,0));
+    } else { panel.selected=at; }
+    show_mcp(s,panel)
+}

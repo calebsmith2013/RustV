@@ -350,6 +350,7 @@ fn reference_row(text parent, Reference ref, int index) {
     row(parent,id,1,"chip");
     let face = if ref.kind=="file" { glyph_for(ref.name) }
         else if ref.kind=="terminal" || ref.kind=="output" { "utilities-terminal" }
+        else if ref.kind=="mcp" { "network-wired" }
         else if ref.kind=="note" { "camera-photo" } else if ref.kind=="code" { "text-x-generic" }
         else if ref.kind=="quote" { "chat-message-new" } else { "edit-copy" };
     action_row(id,view,"compact","Inspect "+ref.kind+"   ·   "+ref.name,true,5);

@@ -77,7 +77,7 @@ fn offer_signature(mut Studio s, Inquiry request, json.Value data) -> Studio {
     size("call-box",if width("window")<875 { 310i32 } else { 426i32 },-1i32);
     row("call-box","call-header",8);
     label("call-header","call-index",f"Argument {hint.index+1} of {hint.count}","small muted");
-    label("call-header","call-active",hint.active,"accent call-code",true);
+    label("call-header","call-active",hint.active,"accent call-code menu-title",true);
     label("call-header","call-close","Esc","small muted");
     let line=text.take_chars(hint.signature,320);
     widget("call-box","call-line","paragraph",line,"call-code in-button",false);
@@ -110,13 +110,14 @@ fn suggestion_view(text id, int rows) {
         action_row("suggest-box",action,"keep suggestion","",false,8);
         label(action+"#line",action+"-kind","","type-badge");
         size(action+"-kind",44i32,-1i32);
-        label(action+"#line",action+"-name","","candidate",true);
+        label(action+"#line",action+"-name","","candidate menu-title",true);
         label(action+"#line",action+"-import","+ import","accent small");
     }
-    label("suggest-box","suggest-detail","","signature",true);
-    label("suggest-box","suggest-doc","","caption description",true);
+    label("suggest-box","suggest-detail","","signature menu-detail",true);
+    label("suggest-box","suggest-doc","","caption description menu-detail",true);
     row("suggest-box","suggest-footer",6,"suggest-footer");
     label("suggest-footer","suggest-count","","small muted",true);
+    button("suggest-footer","lookup-sdk","MCP","compact quiet keep small","","Look up this signature in RustV MCP   Ctrl+M");
     label("suggest-footer","suggest-tab","Tab","kbd-hint");
     label("suggest-footer","suggest-return","Enter","kbd-hint");
     label("suggest-footer","suggest-use","Insert","small");
@@ -147,6 +148,7 @@ fn render_suggestions(CompletionMenu menu, Word word) {
     show("suggest-doc",current.summary!="");
     tip("suggest-doc",current.summary);
     set_value("suggest-count",f"{menu.selected+1} of {count}");
+    show("lookup-sdk",is_some(mcp_signature_name(current)));
     show("suggest-return",menu.enter);
     anchor_menu("suggestions");
 }

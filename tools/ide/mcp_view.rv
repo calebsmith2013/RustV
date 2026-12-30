@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text;
+
+fn mcp_controls() {
+    let narrow=width("window")<880;
+    sheet("mcp-sheet","RustV MCP",982,640,"mcp-close");
+    column("mcp-sheet","mcp-panel",0,"studio");
+    column("mcp-panel","mcp-head",10,"request-header");
+    row("mcp-head","mcp-titlebar",8);
+    glyph("mcp-titlebar","mcp-logo","network-wired","accent");
+    label("mcp-titlebar","mcp-heading","RustV MCP","title");
+    widget("mcp-titlebar","mcp-busy","spinner","","accent",false);
+    label("mcp-titlebar","mcp-status","","caption",true);
+    button("mcp-titlebar","mcp-config","Copy config","compact quiet","edit-copy",
+        "Copy a client configuration for this SDK with project access disabled");
+    button("mcp-titlebar","mcp-reconnect","","icon quiet","view-refresh","Reconnect and repeat the current lookup   Ctrl+R");
+    row("mcp-head","mcp-tabs",4);
+    for (key,name,hint) in [("rustv_api","API","Search installed SDK signatures   Ctrl+1"),
+        ("rustv_syntax","Guides","Read syntax and examples   Ctrl+2"),
+        ("project_environment","Environment","Compare setting names and status   Ctrl+3")] {
+        button("mcp-tabs","mcp-tool:"+key,name,"compact section","",hint);
+    }
+    label("mcp-tabs","mcp-capability","","caption",true);
+    column("mcp-panel","mcp-content",9,"request-content",true);
+    row("mcp-content","mcp-search",6);
+    widget("mcp-search","mcp-query","search","Name prefix","finder-entry",true);
+    control_name("mcp-query","Search SDK names by prefix");
+    for name in ["webapp.","http.","text."] { button("mcp-search","mcp-prefix:"+name,name,"compact quiet keep"); }
+    column("mcp-content","mcp-gate",10,"mcp-gate",true);
+    label("mcp-gate","mcp-gate-title","Compare environment settings","title");
+    widget("mcp-gate","mcp-privacy","paragraph",
+        "Read names in .env and .env.example for this project. RustV returns set, empty or missing for each name. Values and comments stay private.","",false);
+    widget("mcp-gate","mcp-consent","paragraph",
+        "Names can reveal which services you use. Only a result you attach goes into a chat draft. Leaving this tab closes project access.","caption",false);
+    size("mcp-privacy",420i32,-1i32);
+    size("mcp-consent",420i32,-1i32);
+    row("mcp-gate","mcp-gate-actions",6);
+    button("mcp-gate-actions","mcp-allow","Read setting names","primary","view-list");
+    button("mcp-gate-actions","mcp-back","Back to SDK","quiet");
+    row("mcp-content","mcp-columns",12,"",true);
+    column("mcp-columns","mcp-left",5);
+    size("mcp-left",if narrow { 226i32 } else { 314i32 },-1i32);
+    row("mcp-left","mcp-navigation",3);
+    label("mcp-navigation","mcp-count","","caption",true);
+    for (key,face,hint) in [("prior","go-previous","Previous page   Page Up"),("up","go-up","Previous   Up"),
+        ("down","go-down","Next   Down"),("next","go-next","Next page   Page Down")] {
+        button("mcp-navigation","mcp-"+key,"","icon small-icon quiet keep",face,hint);
+    }
+    widget("mcp-left","mcp-scroll","scroll","","",true);
+    column("mcp-scroll","mcp-items",3);
+    for i in 0..MCP_PAGE {
+        let id=f"mcp-pick:{i}";
+        action_row("mcp-items",id,"keep context-row mcp-row","",false,7);
+        glyph(id+"#line",id+"-face","text-editor","muted");
+        column(id+"#line",id+"-labels",2,"",true);
+        label(id+"-labels",id+"-name","","file-name",true);
+        label(id+"-labels",id+"-caption","","caption",true);
+    }
+    column("mcp-columns","mcp-preview",8,"context-preview",true);
+    label("mcp-preview","mcp-item","","title",true);
+    expand_child("mcp-item",false);
+    widget("mcp-preview","mcp-description","paragraph","","caption",false);
+    // GTK requests height for the narrowest line before allocating the
+    // split. Reserve a readable text width so a guide cannot grow the sheet.
+    size("mcp-description",if narrow { 214i32 } else { 362i32 },-1i32);
+    code_output("mcp-preview","mcp-source","code");
+    wrap_lines("mcp-source",true);
+    label("mcp-preview","mcp-empty","","muted",true);
+    row("mcp-panel","mcp-footer",6,"request-actions");
+    label("mcp-footer","mcp-info","","caption",true);
+    button("mcp-footer","mcp-copy","Copy","compact quiet","edit-copy","Copy signature, example or setting status");
+    button("mcp-footer","mcp-choose","Choose chats…","compact outline","chat-message-new","Attach to one or more drafts");
+    button("mcp-footer","mcp-close","Close","compact quiet","","Disconnect   Esc");
+    button("mcp-footer","mcp-attach","Attach","primary compact","mail-attachment","Add to this chat draft   Ctrl+L");
+    sheet_keys("mcp-sheet",[("<Control>1","mcp-tool:rustv_api"),("<Control>2","mcp-tool:rustv_syntax"),
+        ("<Control>3","mcp-tool:project_environment"),("<Control>l","mcp-attach"),
+        ("<Control>Return","mcp-attach"),("<Control>r","mcp-reconnect"),
+        ("<Alt>Up","mcp-up"),("<Alt>Down","mcp-down")]);
+}
+
+fn mcp_info(text message, bool failed=false) {
+    set_value("mcp-info",message);
+    tip("mcp-info",message);
+    class("mcp-info","error",failed);
+}
+
+fn mcp_selected(McpPanel panel) -> option<McpItem> {
+    if panel.problem!="" || mcp_waiting(panel) || mcp_gate(panel) { return none(); }
+    let page=panel.page?;
+    let at=if panel.query.tool=="rustv_syntax" { 0 } else { panel.selected };
+    if at>=list_len(page.items) { return none(); }
+    some(page.items[at])
+}
+
+fn mcp_guide_index(text topic) -> int {
+    for i,guide in mcp_topics() { if guide.0==topic { return i; } }
+    0
+}
+
+fn mcp_draw(McpPanel panel, bool project) {
+    let query=panel.query;
+    let api=query.tool=="rustv_api";
+    let guide=query.tool=="rustv_syntax";
+    let gate=mcp_gate(panel);
+    let busy=mcp_waiting(panel);
+    let ready=panel.job!=0 && panel.sequence>=2 && panel.pending!=2;
+    let status=if panel.job==0 { "Disconnected" } else if panel.pending==1 { "Starting local SDK…" }
+        else if panel.pending==2 { "Checking available tools…" }
+        else { "Connected   ·   "+panel.version+"   ·   "+if panel.project { "Project names" } else { "SDK only" } };
+    show("mcp-busy",busy);
+    set_value("mcp-status",status);
+    tip("mcp-status",status);
+    class("mcp-status","accent",ready);
+    set_value("mcp-capability","   "+query.tool+"   ·   Read only");
+    for key in ["rustv_api","rustv_syntax","project_environment"] { class("mcp-tool:"+key,"active",query.tool==key); }
+    show("mcp-gate",gate);
+    show("mcp-columns",!gate);
+    show("mcp-search",!gate && !guide);
+    enable("mcp-allow",project);
+    for name in ["webapp.","http.","text."] {
+        show("mcp-prefix:"+name,api);
+        class("mcp-prefix:"+name,"active",api && query.input==name);
+    }
+    let item=mcp_selected(panel);
+    let active=is_some(item);
+    enable("mcp-copy",active);
+    enable("mcp-attach",active && project);
+    enable("mcp-choose",active && project);
+    if !active {
+        set_value("mcp-source","");
+        set_value("mcp-item","");
+        set_value("mcp-description","");
+    }
+    if gate {
+        mcp_info(if project { "Project access is off" } else { "Open a RustV project to compare names." });
+        return;
+    }
+    let groups=mcp_topics();
+    let page=option_unwrap_or(panel.page,McpPage([],0,none()));
+    let count=if guide { list_len(groups) } else { list_len(page.items) };
+    let at=if guide { mcp_guide_index(query.input) } else { panel.selected };
+    let total=if guide { count } else { page.total };
+    let summary=if count==0 { if busy { "Searching…" } else { "No results" } }
+        else { f"{query.offset+at+1} of {total}" };
+    set_value("mcp-count",summary);
+    enable("mcp-prior",!guide && query.offset>0 && !busy);
+    enable("mcp-next",!guide && is_some(page.more) && !busy);
+    enable("mcp-up",count>1);
+    enable("mcp-down",count>1);
+    for i in 0..MCP_PAGE {
+        let id=f"mcp-pick:{i}";
+        show(id,i<count);
+        if i>=count { continue; }
+        let name=if guide { groups[i].1 } else { page.items[i].title };
+        let detail=if guide { groups[i].2 } else { page.items[i].detail };
+        set_value(id+"-name",name);
+        set_value(id+"-caption",detail);
+        show(id+"-caption",!api);
+        icon(id+"-face",if guide { "user-bookmarks-symbolic" } else if api { "text-editor-symbolic" }
+            else { "preferences-system-symbolic" });
+        class(id,"chosen",at==i);
+        highlight_label(id+"-name",0,if !guide { text.byte_len(query.input) } else { 0 });
+        tip(id,name+"\n"+detail);
+    }
+    if count>0 { reveal_item("mcp-scroll",f"mcp-pick:{at}"); }
+    show("mcp-item",active);
+    show("mcp-source",active);
+    show("mcp-description",active);
+    show("mcp-empty",!active);
+    if let some(entry)=item {
+        let title=if guide { groups[at].1 } else { entry.title };
+        set_value("mcp-item",title);
+        tip("mcp-item",title);
+        set_value("mcp-description",if guide { entry.detail } else if api { "Installed SDK signature" } else { "Name and status only" });
+        code_preview("mcp-source",if api || guide { "rustv" } else { "" },entry.body,guide);
+    } else {
+        let empty=if panel.job==0 { "Use Reconnect to try again." }
+            else if text.char_count(query.input)>128 { "Shorten the search to 128 characters." }
+            else if panel.problem!="" { "Check the message below or retry with Ctrl+R." }
+            else if busy { "Waiting for the local RustV SDK…" }
+            else if api { "Try a prefix such as webapp. or http." }
+            else { "No matching setting names" };
+        set_value("mcp-empty",empty);
+    }
+    if panel.problem!="" { mcp_info(panel.problem,true); }
+    else if busy { mcp_info("Reading from the local SDK…"); }
+    else if panel.project { mcp_info("No values   ·   Attach shares only the selected name and status"); }
+    else { mcp_info(if project { "Attach adds a snapshot to your draft   ·   Ctrl+L" } else { "Open a project to attach results." }); }
+}

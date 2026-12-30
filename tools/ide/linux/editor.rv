@@ -641,6 +641,12 @@ unsafe fn reveal(Obj view, Obj buffer) {
 }
 
 pub async fn rv_select_range(text id, int start, int end) {
+    if let Some(node)=lookup(&id) {
+        if matches!(node.kind.as_str(),"entry"|"search") {
+            unsafe { gtk_editable_select_region(node.widget,start as i32,end as i32); }
+            return;
+        }
+    }
     let (mut a,mut b) = (Iter::default(),Iter::default());
     unsafe {
         let buffer = buffer_for(&id);

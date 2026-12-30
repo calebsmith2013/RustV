@@ -116,7 +116,10 @@ The **LSP** indicator in the bottom bar shows the RustV language server’s stat
 - Type two characters of a name, a dot after a receiver, or `::` after an enum. **Suggest** or **Ctrl+Space** requests completions at the caret. **↑** and **↓** change the selection. **Tab** accepts it. An item marked **+ import** adds the import and completion in one undo step. **Enter** still starts a new line unless you asked for the list or navigated it. **Esc** closes it.
 - Type `(` or a comma in a call to see the active parameter. **Ctrl+Shift+Space** opens signature help in the Inspector. **Ctrl+K** inspects a symbol.
 - Use **Ctrl+Alt+I** or **Quick Open → Types** to search inferred types in the active file. Select a result to preview its declaration, then press **Enter** to jump to it. If the project has type errors, fix them and press **Ctrl+R** to refresh.
+- With an SDK suggestion highlighted, press **Ctrl+M** or click **MCP** to [look up the signature](#browse-the-rustv-sdk-with-mcp) without inserting it.
 - Right-click **Suggest** or open **Settings → Editor** to configure automatic suggestions and call hints. Keyboard requests remain available.
+
+![Studio showing text.trim suggestions at the caret, the MCP lookup action and two lint warnings in Problems](assets/rustv-studio-language.png)
 
 ### Work through compiler problems
 
@@ -391,6 +394,7 @@ Choose **+ Context** or press **Ctrl+Shift+A** to see a preview as you browse. S
 
 For three or more references, **Manage** opens the selected group. You can also remove an attachment with its **×**. The edit target, **Open notes** and **History** have separate controls.
 
+- Type `@webapp.` in a draft and press **Ctrl+M** to [browse SDK calls](#browse-the-rustv-sdk-with-mcp) by prefix. If no project reference matches, **Enter** opens **Browse MCP** for a dotted name. Attaching a result to this chat removes the typed reference. **Esc** keeps your text.
 - **Ctrl+L** attaches the selection or current file. **Ctrl+I** pins the current file as an edit target and includes your selection. You can now browse other files without changing the destination.
 - Drag a file, tab, search result, diagnostic or open note thumbnail to Assistant. Ctrl-click a file or tab to attach it without switching files. Click an attached name to inspect the contents or screenshot.
 - **Project symbols** lets you search declarations across files and attach the matching source lines.
@@ -403,6 +407,20 @@ For three or more references, **Manage** opens the selected group. You can also 
 File references use the latest open buffer, including unsaved changes. Selected lines, output and diagnostics are snapshots. Each file or selection can use up to 128 KiB. A request can use 16 references and 512 KiB of text. Turn off **Open notes** to omit the selected run’s open notes. Attaching individual notes turns it off automatically. Combine notes from several runs and leave **Images** selected to attach the matching PNGs, up to 12 images totaling 16 MiB. Resolved notes stay out of requests.
 
 **History** adds up to three recent exchanges from this chat with the same provider and model, within 32 KiB.
+
+### Browse the RustV SDK with MCP
+
+Press **Ctrl+M** or click **MCP** in the bottom bar or Assistant. Studio opens the [local Model Context Protocol server](toolchain.md#connect-a-local-assistant) in your RustV SDK. You can use it without an AI account. In a RustV tab, select a name or right-click a call and choose **Look up name in RustV MCP**.
+
+- **API** (**Ctrl+1**) searches installed signatures by prefix. Choose `webapp.` and type `ro` to narrow the list. Use **Up** and **Down** to select a match, or **Page Up** and **Page Down** to browse pages.
+- **Guides** (**Ctrl+2**) shows examples for imports, errors, projects, tests and configuration.
+- **Environment** (**Ctrl+3**) asks before inspecting a project. **Read setting names** compares `.env` with `.env.example` and shows which names are set, empty or missing. Values and comments stay private. Leaving the tab closes project access.
+
+![RustV MCP showing the installed webapp.room signature and matching calls for webapp.ro](assets/rustv-studio-mcp.png)
+
+**Copy** copies the displayed signature, example or setting status. **Attach** (**Ctrl+L**) adds a snapshot to the current draft. **Choose chats…** lets you preview it for several drafts. Review setting names before sharing, since they can reveal services you use. Attaching a result leaves the draft unsent and gives the assistant no permission to run tools.
+
+Use **Ctrl+R** to reconnect, or **Esc** to disconnect and close the browser. **Copy config** copies a client configuration for this SDK with `--no-project`, even while you’re viewing setting names.
 
 ### Manage chats and agents
 
@@ -524,6 +542,8 @@ Credentials stay with the installed provider. A CLI or custom executable may rea
 | Next and previous compiler problem | F7, Shift+F7 |
 | Compare text in a review, next change, previous change | Ctrl+backslash, F7, Shift+F7 |
 | Complete, signature help, hover | Ctrl+Space, Ctrl+Shift+Space, Ctrl+K |
+| Browse inferred types, open RustV MCP | Ctrl+Alt+I, Ctrl+M |
+| Lint project, preview a quick fix | Ctrl+F7, Ctrl+. |
 | Definition, peek, references, outline, format | F12, Alt+F12, Shift+F12, Ctrl+Shift+O, Ctrl+Shift+I |
 | Comment, duplicate, move selected lines | Ctrl+/, Ctrl+Shift+D, Alt+Up or Alt+Down |
 | Filter Explorer, reveal current file | Ctrl+E, Ctrl+Shift+E |

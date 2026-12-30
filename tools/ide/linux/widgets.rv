@@ -245,6 +245,12 @@ unsafe extern "C" fn key(Obj _window, Obj event, Obj _data) -> i32 {
         send("suggest-close","");
     }
     if let Some(menu)=lookup("suggestions") {
+        // Keep the selected SDK completion alive until Studio has
+        // extracted its qualified name for the MCP browser.
+        if state==4 && value==0x6d && lookup(&menu.parent).is_some_and(|n|n.widget==focus) {
+            send("lookup-sdk","");
+            return 1;
+        }
         if lookup(&menu.parent).is_some_and(|n|n.widget==focus) && state==0 {
             let action=match value {
                 0xff52 => "suggest-up", 0xff54 => "suggest-down",
@@ -477,7 +483,7 @@ unsafe extern "C" fn sheet_key(Obj w, Obj event, Obj data) -> i32 {
         }
         // A bare arrow is otherwise consumed by GTK focus traversal
         // before a sheet accelerator can move through filtered results.
-        for (entry,prefix) in [("palette-query","palette"),("go-query","go"),("library-find","library"),("picker-search","picker")] {
+        for (entry,prefix) in [("palette-query","palette"),("go-query","go"),("mcp-query","mcp"),("library-find","library"),("picker-search","picker")] {
             if !lookup(entry).is_some_and(|n|n.widget==gtk_window_get_focus(w)) { continue; }
             let mut state=0;
             gdk_event_get_state(event,&mut state);
@@ -790,7 +796,7 @@ pub async fn rv_widget(text parent, text id, text kind, text caption, text style
                 grid
             }
             "entry" | "search" | "date" => {
-                let entry = if matches!(id.as_str(),"files-query"|"canvas-query"|"run-query"|"problem-query"|"picker-search"|"palette-query"|"timeline-search"|"library-find"|"go-query") { gtk_search_entry_new() } else { gtk_entry_new() };
+                let entry = if matches!(id.as_str(),"files-query"|"canvas-query"|"run-query"|"problem-query"|"picker-search"|"palette-query"|"timeline-search"|"library-find"|"go-query"|"mcp-query") { gtk_search_entry_new() } else { gtk_entry_new() };
                 let columns=if matches!(id.as_str(),"find"|"replacement"|"prop:min"|"prop:max"|"prop:step") { 3 }
                     else if id=="model" { 5 }
                     else if matches!(id.as_str(),"stdin"|"web-route"|"web-query"|"device-width"|"device-height") || id.starts_with("prop:option-key:") { 4 } else { 9 };

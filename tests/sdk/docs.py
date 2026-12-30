@@ -50,8 +50,10 @@ assert "rustv ide" in studio and "Auto apply" in studio and "Live changes" in st
 assert "Apply selected" in studio and "Declarations" in studio and "Ctrl+Shift+P" in studio
 assert "Web Inspector" in studio and "Reload web assets on save" in studio
 assert "Send input to server" in studio
+assert all(name in studio for name in ("Ctrl+Space", "Ctrl+F7", "Ctrl+Alt+I", "Ctrl+M", "RustV MCP", "Read setting names"))
 studio_images = set(re.findall(r'src="(assets/rustv-studio[^"]*\.png)"', studio))
-for name in ("rustv-studio", "rustv-studio-compare", "rustv-studio-assistant", "rustv-studio-web"):
+for name in ("rustv-studio", "rustv-studio-compare", "rustv-studio-assistant", "rustv-studio-web",
+             "rustv-studio-language", "rustv-studio-mcp"):
     assert f"assets/{name}.png" in studio_images
 for image in studio_images:
     assert (SITE / image).read_bytes() == (ROOT / "docs" / image).read_bytes()

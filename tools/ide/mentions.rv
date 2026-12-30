@@ -6,6 +6,28 @@ use std text;
 struct Mention(int start, text query, ContextItems choices, list<int> matches,
     list<int> checked, int index, int rows, list<PromptCard> templates);
 
+// A lookup is provisional until a result reaches this draft. Keep the
+// exact composer text so a later edit cannot consume a different token.
+struct McpMarker(text draft, int start, text query);
+
+fn consume_mcp_marker(option<McpMarker> pending) {
+    let some(marker)=pending else { return; };
+    if value("request")!=marker.draft { return; }
+    let end=marker.start+1+text.char_count(marker.query);
+    if text.slice_chars(marker.draft,marker.start,end)!=some("@"+marker.query) { return; }
+    replace_range("request",marker.start,end,"");
+}
+
+fn mention_sdk(Mention m) -> option<text> {
+    if list_len(m.templates)>0 || list_len(m.checked)>0 { return none(); }
+    if m.query=="" || m.query=="mcp" { return some(""); }
+    mcp_name(m.query)
+}
+
+fn mention_browse(Mention m) -> bool {
+    list_len(m.matches)==0 && (m.query=="mcp" || text_contains(m.query,".")) && is_some(mention_sdk(m))
+}
+
 fn mention_query(int start, bool slash=false) -> option<text> {
     if focused()!="request" { return none(); }
     let (_,_,at)=cursor("request");
@@ -40,11 +62,15 @@ fn new_mentions(int rows, bool slash) {
     row("mention-box","mention-keys",5,"suggest-footer");
     label("mention-keys","mention-multi",if slash { "Enter   Insert" } else { "Ctrl+Space   Select" },"caption",true);
     if slash { button("mention-keys","mention-library","Library…","keep quiet compact","view-list","View or save prompts   Ctrl+Alt+K"); }
+    if !slash {
+        button("mention-keys","mention-mcp","MCP   Ctrl+M","keep quiet compact","","Look up this name in the local RustV SDK");
+    }
     button("mention-keys","mention-close","Esc","keep quiet compact","","Keep the typed text");
     button("mention-keys","mention-apply",if slash { "Insert" } else { "Attach" },"keep compact primary","","Use in this draft   Enter");
 }
 
 fn mention_kind(text kind, text name) -> (text,text) {
+    if kind=="mcp" { return ("network-wired","MCP"); }
     if kind=="note" { return ("camera-photo","Review"); }
     if kind=="selection" { return ("edit-select-all","Selection"); }
     if kind=="line" || kind=="symbol" || kind=="declaration" || kind=="symbols" || kind=="project-symbols" { return ("view-list","Symbols"); }
@@ -62,9 +88,10 @@ fn paint_mentions(Mention m) {
     let slash=list_len(m.templates)>0;
     let page=m.index/m.rows*m.rows;
     let lower=text.ascii_lower(m.query);
-    set_value("mention-count",if count==0 { "No matches" } else { f"{m.index+1} of {count}" });
-    set_value("mention-apply",if slash { "Insert" } else if n==0 { "Attach" } else { f"Attach {n}" });
-    enable("mention-apply",n>0 || count>0);
+    let browse=mention_browse(m);
+    set_value("mention-count",if browse { "RustV SDK" } else if count==0 { "No matches" } else { f"{m.index+1} of {count}" });
+    set_value("mention-apply",if browse { "Browse MCP" } else if slash { "Insert" } else if n==0 { "Attach" } else { f"Attach {n}" });
+    enable("mention-apply",browse || n>0 || count>0);
     for i in 0..m.rows {
         let at=page+i;
         let id=f"mention-pick:{i}";
@@ -89,7 +116,17 @@ fn paint_mentions(Mention m) {
         if let some(found)=offset { highlight_label(id+"-name",found,found+text.byte_len(lower)); }
         else { highlight_label(id+"-name",0,0); }
     }
-    let detail=if count==0 { if n>0 { "Enter attaches the checked items. Esc keeps your text." }
+    let lookup=is_some(mention_sdk(m));
+    if !slash {
+        show("mention-mcp",lookup && !browse);
+        set_value("mention-multi",if browse { "Ctrl+M or Enter" } else { "Ctrl+Space   Select" });
+        tip("mention-apply",if browse { "Look up a name in the local SDK   Enter" } else { "Attach to this draft   Enter" });
+    }
+    let detail=if browse {
+        if m.query=="mcp" { "Browse installed signatures and RustV guides." }
+        else { "Look up SDK calls starting with “"+m.query+"”." }
+    } else if count==0 { if n>0 { "Enter attaches the checked items. Esc keeps your text." }
+        else if lookup { "Search the RustV SDK with Ctrl+M or press Esc to keep the text." }
         else { "Try a shorter name or press Esc to keep the text." } }
         else { m.choices.rows[m.matches[m.index]].1 };
     set_value("mention-detail",brief(detail,140));
@@ -150,6 +187,10 @@ fn mention_action(mut Studio s, text action, text data) -> Studio {
     let mut m=unbox(previous);
     let slash=list_len(m.templates)>0;
     if action=="mention-close" || mention_query(m.start,slash)!=some(m.query) { return stop_mentions(s); }
+    if action=="mention-mcp" || action=="mention-apply" && mention_browse(m) {
+        let some(prefix)=mention_sdk(m) else { return s; };
+        return browse_mcp(s,prefix,some(McpMarker(value("request"),m.start,m.query)));
+    }
     if slash && action=="mention-library" { return open_prompts(stop_mentions(s),some((m.start,m.query))); }
     let count=list_len(m.matches);
     if action=="mention-apply" || text.starts_with(action,"mention-pick:") {

@@ -1,0 +1,196 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Local SDK MCP speaks newline-delimited JSON-RPC. Do not send LSP
+// framing here, or turn a response into a command, path or live file.
+use std dotenv;
+use std json;
+use std text;
+
+const MCP_PAGE=24;
+const MCP_VERSION="2025-11-25";
+const MCP_LIMIT=262144;
+
+eq struct McpQuery(text tool, text input, int offset);
+struct McpItem(text title, text detail, text body);
+struct McpPage(list<McpItem> items, int total, option<int> more);
+json struct McpSearch(text prefix, int offset, int limit);
+json struct McpTopic(text topic);
+json struct McpCall(text name, json.Value arguments);
+json struct McpServer(text command, list<text> args);
+
+// A lookup can originate at a RustV call or the selected completion.
+// Send only the SDK name, never a surrounding expression or source file.
+fn mcp_name(text candidate) -> option<text> {
+    if candidate=="" || text.byte_len(candidate)>128 { return none(); }
+    let parts=text_split(candidate,".");
+    if list_len(parts)>2 || !rename_identifier(parts[0]) { return none(); }
+    if list_len(parts)==2 && parts[1]!="" && !rename_identifier(parts[1]) { return none(); }
+    some(candidate)
+}
+
+fn mcp_signature_name(Completion item) -> option<text> {
+    let mark=text.find(item.detail,"(")?;
+    let name=mcp_name(item.detail[0..mark])?;
+    if name==item.label || text.ends_with(name,"."+item.label) { return some(name); }
+    none()
+}
+
+// A completion already carries its canonical signature. For selections
+// and existing calls, expand explicit aliases in the import header only.
+fn mcp_qualified(text source, text candidate) -> text {
+    let ok(pair)=text.split_once(candidate,".") else { return candidate; };
+    for line in text.iter_trimmed_lines(source) {
+        let code=text.first_segment(line,"//");
+        for part in text.iter_split(code,";") {
+            let words=[for word in text.iter_words(part) { word }];
+            if list_len(words)==0 { continue; }
+            if words[0]!="use" { return candidate; }
+            if list_len(words)==5 && words[1]=="std" && words[3]=="as" && words[4]==pair[0] && rename_identifier(words[2]) {
+                return option_unwrap_or(mcp_name(words[2]+"."+pair[1]),candidate);
+            }
+        }
+    }
+    candidate
+}
+
+fn mcp_source_name(text source, int at) -> option<text> {
+    let ok(word)=current_word(source,at) else { return none(); };
+    let first=text.take_chars(source,word.start);
+    let following=text.drop_chars(source,word.end);
+    let name=text.slice_chars(source,word.start,word.end)?;
+    if text.ends_with(first,".") {
+        let ok(owner)=current_word(first,word.start-1) else { return none(); };
+        return mcp_name(owner.prefix+"."+name);
+    }
+    if text.starts_with(following,".") {
+        let ok(member)=current_word(source,word.end+1) else { return none(); };
+        return mcp_name(text.slice_chars(source,word.start,member.end)?);
+    }
+    mcp_name(name)
+}
+
+fn mcp_topics() -> list<(text,text,text)> {
+    [("basics","Language basics","Functions and imports"),("errors","Error handling","Results and options"),
+     ("projects","Projects","Create, check and run"),("testing","Testing","Write a test"),
+     ("environment","Configuration","Load settings in RustV")]
+}
+
+fn mcp_args(bool project) -> list<text> {
+    if project { ["mcp","--stdio","--project","."] } else { ["mcp","--stdio","--no-project"] }
+}
+
+// An exported client configuration never inherits the temporary choice
+// to inspect this project's setting names inside Studio.
+fn mcp_config(path driver) -> result<text> {
+    let config=McpServer(path_text(driver)?,mcp_args(false));
+    ok("{\"mcpServers\":{\"rustv\":"+json.encode_record(config)?+"}}")
+}
+
+fn mcp_initialize() -> text {
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\""+
+        MCP_VERSION+"\",\"capabilities\":{},\"clientInfo\":{\"name\":\"RustV Studio\",\"version\":\"0.1.0-dev\"}}}\n"
+}
+
+fn mcp_discover() -> text {
+    "{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"+
+        "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n"
+}
+
+fn mcp_request(int id, McpQuery query, bool project) -> result<text> {
+    let allowed=query.tool=="rustv_api" || query.tool=="rustv_syntax" || project && query.tool=="project_environment";
+    if !allowed { return err("This tool is outside the active RustV MCP session."); }
+    if text.char_count(query.input)>128 { return err("Use a prefix of up to 128 characters."); }
+    let mut arguments=json.value(McpSearch(query.input,query.offset,MCP_PAGE))?;
+    if query.tool=="rustv_syntax" {
+        if !list_contains([for section in mcp_topics() { section.0 }],query.input) { return err("Choose a RustV guide."); }
+        arguments=json.value(McpTopic(query.input))?;
+    }
+    let call=json.encode_record(McpCall(query.tool,arguments))?;
+    ok("{\"jsonrpc\":\"2.0\",\"id\":"+int_text(id)+",\"method\":\"tools/call\",\"params\":"+call+"}\n")
+}
+
+fn mcp_response(text line, int expected) -> result<json.Value> {
+    if text.byte_len(line)>MCP_LIMIT { return err("RustV MCP response exceeded 256 KiB."); }
+    let ok(packet)=json.parse(line) else { return err("Invalid JSON from RustV MCP."); };
+    if jtext(packet,"/jsonrpc")!=some("2.0") || jint(packet,"/id")!=some(expected) ||
+        expected==0 || is_some(json.get(packet,"method")) { return err("Unexpected response from RustV MCP."); }
+    if is_some(json.get(packet,"error")) { return err("RustV MCP rejected this request. Check the installed SDK."); }
+    option_ok_or(json.get(packet,"result"),"Missing RustV MCP result.")
+}
+
+fn mcp_welcome(json.Value reply) -> result<text> {
+    if jtext(reply,"/protocolVersion")!=some(MCP_VERSION) || jtext(reply,"/serverInfo/name")!=some("rustv") ||
+        is_none(json.pointer(reply,"/capabilities/tools")) { return err("Incompatible RustV MCP server. Check the installed SDK."); }
+    option_ok_or(jtext(reply,"/serverInfo/version"),"Missing RustV SDK version.")
+}
+
+fn mcp_flag(json.Value record, text key) -> option<bool> { json.bool(json.pointer(record,key)?) }
+
+fn mcp_tools(json.Value reply, bool project) -> result<unit> {
+    let mut tools=list<text>();
+    let listed=option_ok_or(json.get(reply,"tools"),"Missing MCP tool list.")?;
+    for record in json.array(listed)? {
+        let some(name)=jtext(record,"/name") else { continue; };
+        if !list_contains(["rustv_api","rustv_syntax","project_environment"],name) { continue; }
+        if mcp_flag(record,"/annotations/readOnlyHint")!=some(true) ||
+            mcp_flag(record,"/annotations/destructiveHint")!=some(false) ||
+            mcp_flag(record,"/annotations/openWorldHint")!=some(false) {
+            return err("Expected read-only, local RustV MCP tools.");
+        }
+        push(tools,name);
+    }
+    if !list_contains(tools,"rustv_api") || !list_contains(tools,"rustv_syntax") ||
+        list_contains(tools,"project_environment")!=project { return err("RustV MCP tools do not match the selected scope."); }
+    ok(())
+}
+
+fn mcp_page(json.Value result, McpQuery query) -> result<McpPage> {
+    let bad="Malformed data from RustV MCP.";
+    if mcp_flag(result,"/isError")!=some(false) {
+        return err(if query.tool=="project_environment" { "Could not read setting names. Check .env and .env.example with rustv env --check." }
+            else { "RustV MCP could not look up this request." });
+    }
+    // Ignore free-form fallback content, including all environment text.
+    let data=option_ok_or(json.get(result,"structuredContent"),bad)?;
+    if query.tool=="rustv_syntax" {
+        if jtext(data,"/topic")!=some(query.input) { return err(bad); }
+        let guide=option_ok_or(jtext(data,"/guide"),bad)?;
+        let example=option_ok_or(jtext(data,"/example"),bad)?;
+        return ok(McpPage([McpItem(query.input,guide,example)],1,none()));
+    }
+    let environment=query.tool=="project_environment";
+    let total=option_ok_or(jint(data,"/total"),bad)?;
+    if jint(data,"/offset")!=some(query.offset) { return err(bad); }
+    let entries=option_ok_or(json.get(data,if environment { "settings" } else { "matches" }),bad)?;
+    let records=json.array(entries)?;
+    let count=list_len(records);
+    if count>MCP_PAGE || count>total || count>0 && query.offset>total-count { return err(bad); }
+    let more=jint(data,"/nextOffset");
+    if query.offset<total && count<total-query.offset {
+        if count!=MCP_PAGE || more!=some(query.offset+count) { return err(bad); }
+    } else if is_some(more) { return err(bad); }
+    let mut items=list<McpItem>();
+    for record in records {
+        let name=option_ok_or(jtext(record,"/name"),bad)?;
+        if name=="" || !text.starts_with(name,query.input) { return err(bad); }
+        if environment {
+            // Construct the complete output from an identifier, an enum
+            // and a flag. Never display or attach the rest of the record.
+            let state=option_ok_or(jtext(record,"/status"),bad)?;
+            if !dotenv.valid_name(name) || !list_contains(["set","missing","empty"],state) { return err(bad); }
+            let declared=option_ok_or(mcp_flag(record,"/inExample"),bad)?;
+            let example=if declared { "Listed in .env.example" } else { "Absent from .env.example" };
+            push(items,McpItem(name,state+"   ·   "+example,name+"   ·   "+state+"\n"+example));
+        } else {
+            let signature=option_ok_or(jtext(record,"/signature"),bad)?;
+            push(items,McpItem(name,signature,signature));
+        }
+    }
+    ok(McpPage(items,total,more))
+}
+
+fn mcp_reference(McpQuery query, McpItem item) -> Reference {
+    let guide=query.tool=="rustv_syntax";
+    let category=if guide { "Guide" } else if query.tool=="rustv_api" { "API" } else { "Environment" };
+    let snapshot=if guide { item.detail+"\n\n"+item.body } else { item.body };
+    Reference("mcp","RustV MCP   ·   "+category+"   ·   "+item.title,snapshot)
+}

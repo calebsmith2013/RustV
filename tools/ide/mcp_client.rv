@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// One bounded, read-only SDK connection while the browser is open.
+// Serialize tool calls and retire obsolete replies before showing data.
+use std text;
+use std time;
+
+struct McpPanel(int job, bool project, text version, int sequence, int pending, int deadline,
+    text buffer, McpQuery sent, McpQuery query, int due, option<McpPage> page, int selected, text problem, option<McpMarker> marker);
+
+fn mcp_waiting(McpPanel panel) -> bool {
+    panel.job!=0 && (panel.pending!=0 || panel.due!=0)
+}
+
+fn mcp_gate(McpPanel panel) -> bool { panel.query.tool=="project_environment" && !panel.project }
+
+fn mcp_connect(path driver, Project p, McpQuery query, bool project=false) -> McpPanel {
+    let now=time.monotonic_ms();
+    let mut panel=McpPanel(0,project,"",1,1,now+20000,"",query,query,0,none(),0,"",none());
+    if project && p.target=="" {
+        panel.problem="Open a RustV project to inspect setting names.";
+        return panel;
+    }
+    let root=if p.target=="" { path(".") } else { p.root };
+    match start_job(driver,mcp_args(project),root,[],"pipe",mcp_initialize()) {
+        ok(id) {
+            panel.job=id;
+            return mcp_lookup(panel,query);
+        }
+        err(why) { panel.problem="Cannot start RustV MCP. "+brief(why,160); }
+    }
+    panel
+}
+
+fn mcp_stop(McpPanel panel) {
+    if panel.job!=0 { stop_job(panel.job); }
+}
+
+fn mcp_lookup(mut McpPanel panel, McpQuery query, int delay=0) -> McpPanel {
+    panel.query=query;
+    panel.page=none();
+    panel.selected=0;
+    panel.due=0;
+    if panel.job==0 { return panel; }
+    panel.problem="";
+    if mcp_gate(panel) { return panel; }
+    if text.char_count(query.input)>128 {
+        panel.problem="Use a prefix of up to 128 characters.";
+        return panel;
+    }
+    panel.due=time.monotonic_ms()+delay;
+    panel
+}
+
+fn mcp_receive(mut McpPanel panel, text line, int now) -> result<McpPanel> {
+    let id=panel.pending;
+    let data=mcp_response(line,id)?;
+    panel.pending=0;
+    if id==1 {
+        panel.version=mcp_welcome(data)?;
+        job_write(panel.job,mcp_discover(),false)?;
+        panel.sequence=2;
+        panel.pending=2;
+        panel.deadline=now+12000;
+    } else if id==2 {
+        mcp_tools(data,panel.project)?;
+    } else if panel.sent==panel.query && panel.due==0 && !mcp_gate(panel) {
+        match mcp_page(data,panel.sent) {
+            ok(page) { panel.page=some(page); panel.problem=""; }
+            err(why) { panel.problem=why; }
+        }
+    }
+    ok(panel)
+}
+
+fn mcp_poll(mut McpPanel panel, int now) -> result<McpPanel> {
+    for _ in 0..12 {
+        let (kind,chunk)=job_event(panel.job);
+        if kind=="" { break; }
+        // Project data and stderr never enter the shared Output pane.
+        if kind=="exit" { return err("RustV MCP disconnected. Check the SDK and reconnect."); }
+        if kind!="out" { continue; }
+        text_append(panel.buffer,chunk);
+        if text.byte_len(panel.buffer)>MCP_LIMIT { return err("RustV MCP response exceeded 256 KiB."); }
+        while let some(at)=text.find(panel.buffer,"\n") {
+            let line=panel.buffer[0..at];
+            panel.buffer=panel.buffer[at+1..];
+            if text.trim(line)!="" { panel=mcp_receive(panel,line,now)?; }
+        }
+    }
+    if panel.pending!=0 && now>=panel.deadline { return err("RustV MCP timed out. Reconnect to try again."); }
+    if panel.pending==0 && panel.due!=0 && now>=panel.due && !mcp_gate(panel) {
+        panel.sequence+=1;
+        panel.sent=panel.query;
+        panel.due=0;
+        panel.pending=panel.sequence;
+        panel.deadline=now+12000;
+        job_write(panel.job,mcp_request(panel.sequence,panel.sent,panel.project)?,false)?;
+    }
+    ok(panel)
+}
+
+fn mcp_events(mut Studio s, int now) -> Studio {
+    let some(slot)=s.mcp else { return s; };
+    let mut panel=unbox(slot);
+    if panel.job==0 { return s; }
+    match mcp_poll(panel,now) {
+        ok(next) {
+            if next.pending!=panel.pending || next.problem!=panel.problem { mcp_draw(next,s.editor.project.target!=""); }
+            panel=next;
+        }
+        err(why) {
+            mcp_stop(panel);
+            panel.job=0;
+            panel.pending=0;
+            panel.page=none();
+            panel.problem=why;
+            mcp_draw(panel,s.editor.project.target!="");
+        }
+    }
+    s.mcp=some(box(panel));
+    s
+}

@@ -6,6 +6,7 @@ fn studio_actions(Studio s) -> list<(text,text,text)> {
     let mut commands = [("open","Open project","Ctrl+O"),("open-file","Open file","RustV or web asset"),
         ("home","Project home and recent projects","Alt+Home"),
         ("new","New project","Ctrl+Shift+N"),("help","Keyboard shortcuts","F1"),
+        ("mcp","RustV MCP tools","SDK API signatures, guides and environment   Ctrl+M"),
         ("preferences","Studio settings","Ctrl+comma"),
         ("prefs:workspace","Settings   ·   Workspace","Spacing, panels and recent files"),
         ("prefs:editor","Settings   ·   Editor","Text size, spacing and typing"),
@@ -212,6 +213,7 @@ fn studio_actions(Studio s) -> list<(text,text,text)> {
                 push(commands,("replace-preview","Review replacements in editor","Ctrl+Enter in Replace"));
             }
             if is_some(comment_tokens(language(w.file))) { push(commands,("comment","Toggle line comment","Ctrl+/")); }
+            if language(w.file)=="rustv" { push(commands,("lookup-sdk","Look up name in RustV MCP","Selection or RustV call at caret")); }
             if language(w.file)=="rustv" && s.server.ready {
                 for item in [("rename","Rename symbol","F2"),("quick-fix","Quick fix","Ctrl+."),
                     ("outline","Outline","Ctrl+Shift+O"),("inferred","Inferred types","LSP type hints   Ctrl+Alt+I"),("format","Format file","Ctrl+Shift+I"),

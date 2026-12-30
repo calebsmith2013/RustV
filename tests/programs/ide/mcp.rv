@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std json;
+use std test;
+use std text;
+
+fn test_mcp_names_at_caret() -> result<unit> {
+    let source="🌙 http.asset(req)";
+    for at in [2,4,6,7,11,12] { test.equal(mcp_source_name(source,at),some("http.asset")); }
+    test.equal(mcp_source_name("webapp.",7),some("webapp."));
+    let aliases="// use std http as w;\nuse std csv; use std webapp  as w; // page\nfn main() {}\n";
+    test.equal(mcp_qualified(aliases,"w.asset"),"webapp.asset");
+    test.equal(mcp_qualified(aliases,"w."),"webapp.");
+    test.equal(mcp_qualified(aliases,"page"),"page");
+    test.equal(mcp_qualified("use local as w;\nfn x() {}\nuse std webapp as w;","w.asset"),"w.asset");
+    test.equal(mcp_signature_name(Completion("trim","text.trim(text value) -> text","trim",[],3,"")),some("text.trim"));
+    test.expect(is_none(mcp_signature_name(Completion("work","fn work(int x)","work",[],3,""))),"Local declaration");
+    for name in ["", "file/name", "let x", "a.1", "a.b.c", "x\nother", "print(value)"] {
+        test.expect(is_none(mcp_name(name)),"Query can contain only a RustV name");
+    }
+    ok(())
+}
+
+fn test_mcp_transport_and_scope() -> result<unit> {
+    let init=json.parse(mcp_initialize())?;
+    test.equal(jtext(init,"/params/protocolVersion"),some(MCP_VERSION));
+    test.equal(jtext(init,"/params/clientInfo/name"),some("RustV Studio"));
+    test.equal(mcp_args(true),["mcp","--stdio","--project","."]);
+    let config=json.parse(mcp_config(path("/SDK #1/driver"))?)?;
+    test.equal(jtext(config,"/mcpServers/rustv/command"),some("/SDK #1/driver"));
+    test.equal(jtext(config,"/mcpServers/rustv/args/2"),some("--no-project"));
+    let input="x\"\ny";
+    let request=mcp_request(11,McpQuery("rustv_api",input,24),false)?;
+    test.equal(list_len(text_split(request,"\n")),2);
+    let parsed=json.parse(request)?;
+    test.equal(jtext(parsed,"/params/arguments/prefix"),some(input));
+    test.equal(jint(parsed,"/params/arguments/limit"),some(MCP_PAGE));
+    test.equal(jint(parsed,"/params/arguments/offset"),some(24));
+    test.expect(is_err(mcp_request(3,McpQuery("project_environment","",0),false)),"Project names require an explicit session");
+    test.expect(is_err(mcp_request(3,McpQuery("run","",0),true)),"No arbitrary MCP tools");
+    test.expect(is_err(mcp_request(3,McpQuery("rustv_syntax","typo",0),false)),"Unknown guide");
+    let message="{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":\"2025-11-25\","+
+        "\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"rustv\",\"version\":\"development\"}}}";
+    test.equal(mcp_welcome(mcp_response(message,1)?)?,"development");
+    test.expect(is_err(mcp_response(message,2)) && is_err(mcp_response("{",1)),"No mismatched or truncated replies");
+    test.expect(is_err(mcp_welcome(mcp_response(text_replace(message,"rustv","foreign"),1)?)),"Check connected SDK");
+    let flags="\"annotations\":{\"readOnlyHint\":true,\"destructiveHint\":false,\"openWorldHint\":false}";
+    let list="{\"tools\":[{\"name\":\"rustv_syntax\","+flags+"},{\"name\":\"rustv_api\","+flags+"}]}";
+    mcp_tools(json.parse(list)?,false)?;
+    test.expect(is_err(mcp_tools(json.parse(list)?,true)),"Require requested project capability");
+    test.expect(is_err(mcp_tools(json.parse(text_replace(list,"true","false"))?,false)),"Reject unverified tools");
+    ok(())
+}
+
+fn test_mcp_structured_results() -> result<unit> {
+    let query=McpQuery("rustv_api","http.",0);
+    let raw="{\"isError\":false,\"structuredContent\":{\"offset\":0,\"total\":1,\"nextOffset\":null,"+
+        "\"matches\":[{\"name\":\"http.asset\",\"signature\":\"http.asset(...)\"}]}}";
+    let page=mcp_page(json.parse(raw)?,query)?;
+    test.equal((page.total,page.items[0].title,page.more),(1,"http.asset",none::<int>()));
+    test.expect(is_err(mcp_page(json.parse(raw)?,McpQuery(query.tool,"other.",0))),"Reject stale prefix");
+    test.expect(is_err(mcp_page(json.parse(raw)?,McpQuery(query.tool,query.input,24))),"Reject stale page");
+    test.expect(is_err(mcp_page(json.parse(text_replace(raw,"null","0"))?,query)),"Never loop on next offset");
+    let env=McpQuery("project_environment","",0);
+    let record="{\"isError\":false,\"content\":[{\"text\":\"never share\"}],\"structuredContent\":"+
+        "{\"offset\":0,\"total\":1,\"settings\":[{\"name\":\"TEST_KEY\",\"status\":\"empty\",\"inExample\":true,\"value\":\"never share\"}]}}";
+    let result=mcp_page(json.parse(record)?,env)?;
+    test.equal(mcp_page(json.parse(text_replace(record,"TEST_KEY","_"))?,env)?.items[0].title,"_");
+    let ref=mcp_reference(env,result.items[0]);
+    test.equal(ref.body,"TEST_KEY   ·   empty\nListed in .env.example");
+    test.expect(!text_contains(context_prompt("Check",[ref],"")?,"never share"),"Ignore free-form tool output and unexpected fields");
+    test.expect(is_err(mcp_page(json.parse(text_replace(record,"empty","invalid"))?,env)),"Unknown environment state");
+    test.expect(is_err(mcp_page(json.parse(text_replace(record,"TEST_KEY","KEY=123"))?,env)),"No values in names");
+    let guide=McpQuery("rustv_syntax","testing",0);
+    let data=json.parse("{\"isError\":false,\"structuredContent\":{\"topic\":\"testing\",\"guide\":\"Tests\",\"example\":\"fn test_one() {}\"}}")?;
+    let item=mcp_page(data,guide)?.items[0];
+    test.equal(mcp_reference(guide,item).body,"Tests\n\nfn test_one() {}");
+    ok(())
+}

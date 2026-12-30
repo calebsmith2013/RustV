@@ -12,7 +12,7 @@ fn context_category(Reference item) -> text {
     if item.kind=="file" || item.kind=="selection" { return "Files"; }
     if item.kind=="symbols" || item.kind=="project-symbols" || item.kind=="line" || item.kind=="symbol" || item.kind=="declaration" { return "Symbols"; }
     if item.kind=="note" { return "Notes"; }
-    if item.kind=="code" || item.kind=="quote" { return "Chat"; }
+    if item.kind=="code" || item.kind=="quote" || item.kind=="mcp" { return "Chat"; }
     if item.kind=="disk" || item.kind=="unsaved" || item.kind=="diff" { return "Changes"; }
     "Output"
 }

@@ -13,6 +13,15 @@ workflow prints a success line.
   and narrow windows, return
   to a draft, inspect activity and reopen a specific older pinned tab
   from the expanded list after a disk change.
+- **Language server.** Check name and member suggestions, import insertion,
+  normal Enter behavior, active arguments and inferred types in unsaved code.
+- **MCP.** Look up a completion, retry with a working SDK, page and change
+  prefixes, inspect a guide, opt in to project setting names and verify
+  a result reaches the chosen draft without starting a provider. Cancel
+  an inline lookup, edit a draft and choose a different chat to check
+  that only the intended text is removed.
+- **Lint.** Check saved RustV files, preview a warning fix in a tab and
+  reject results after a source change.
 - **Problems.** Check current-file filtering, paging, related compiler
   locations, navigation, filtered attachment previews and rejection of
   old row actions. Also use a real diagnostic for compiler and AI edits.

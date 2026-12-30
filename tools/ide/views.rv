@@ -275,7 +275,7 @@ fn workbench() {
     button("modes","complete","Suggest","compact quiet keep","insert-text","Code suggestions   Ctrl+Space\nRight-click for RustV language tools");
     context_menu("complete",[("complete","Code suggestions","Ctrl+Space"),("signature","Signature help","Ctrl+Shift+Space"),
         ("hover","Inspect symbol","Ctrl+K"),("inferred","Inferred types","Ctrl+Alt+I"),("quick-fix","Quick fix","Ctrl+."),("","",""),
-        ("prefs:field:words","Language settings…","")],"","");
+        ("mcp","RustV MCP tools","Ctrl+M"),("prefs:field:words","Language settings…","")],"","");
     button("modes","outline","Outline","compact quiet","view-list","File symbols   Ctrl+Shift+O");
     button("modes","format","Format","compact quiet","","Format the current file   Ctrl+Shift+I");
     button("modes","find-open","","icon quiet","edit-find","Find and replace   Ctrl+F");
@@ -505,6 +505,7 @@ fn compose_view() {
     column("assistant","compose",5,"compose");
     row("compose","references-bar",3,"references-bar");
     button("references-bar","add-context","Context","compact attach","mail-attachment","Add or remove references   Ctrl+Shift+A\nType @ for quick attachments");
+    button("references-bar","assistant-mcp","MCP","compact quiet","","RustV SDK references via MCP   Ctrl+M");
     action_row("references-bar","quick-source","compact quiet","Attach selection or active file   Ctrl+L",true,4);
     glyph("quick-source#line","quick-icon","list-add","muted");
     label("quick-source#line","quick-name","Current file","",true);
@@ -586,6 +587,7 @@ fn status_bar() {
     button("footer","toggle-wrap","Wrap","service quiet","","Toggle word wrap   Alt+Z");
     label("footer","language","","muted");
     button("footer","position","","service","","Go to line, column or range   Ctrl+G");
+    button("footer","mcp","MCP","service quiet","network-wired","RustV MCP tools   Ctrl+M\nBrowse SDK signatures and guides or attach a result to a chat");
     button("footer","server","RustV  0.1.0-dev","accent service server-state","","Show diagnostics");
     context_menu("server",[("issues-tab","Show problems",""),("lint","Lint saved project","Ctrl+F7"),
         ("restart-server","Restart language server",""),

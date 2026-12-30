@@ -100,6 +100,18 @@ both the editor and terminal on a desktop keyboard.
   only verified edits through `refactor.rv` and preflight again at Apply.
   Run `make check-ide-desktop` for `tests/programs/ide/lint.rv` and
   `lint_checks` with the SDK, real buffers and a stale file.
+- `mcp_client.rv` runs the [SDK tools](projects.md) over newline-delimited
+  JSON-RPC in a separate process while the MCP browser is open. Start
+  with `--no-project`. Only **Read setting names** starts a project session.
+  Disconnect when leaving Environment. Keep tool calls serialized, skip
+  obsolete results and never print replies or stderr in Output.
+  `mcp.rv` validates the SDK and constructs setting snapshots only from
+  a valid name, presence state and template flag. `mcp_actions.rv` can
+  hand a snapshot to chat drafts without changing provider permissions.
+  Preserve the inline `@name` until the original, unchanged draft receives
+  a result. See `mentions.rv`, `chat_targets.rv` and `mcp_draft_checks`.
+  `make check-ide-desktop` covers protocol and redaction cases in
+  `tests/programs/ide/mcp.rv` and real SDK lookups in `mcp_checks`.
 - Design opens `layout.form` directly. `canvas.rv` and `form_layout.rv`
   share the source buffer and its undo history with Code. Preview property
   drafts locally. Before applying, check the original text, rebuild through

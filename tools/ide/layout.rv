@@ -78,7 +78,7 @@ fn mode_actions(Workspace w) {
     }
     if w.page=="welcome" && room>1 { resize_start(room,w.layout.height); }
     let compact=room!=0 && room<690+extra;
-    show("complete",source && (room==0 || room>425+extra));
+    show("complete",source && (room==0 || room>=306+extra));
     let icon_only=room!=0 && room<512+extra;
     set_value("complete",if icon_only { "" } else { "Suggest" });
     class("complete","icon",icon_only);
@@ -154,11 +154,11 @@ fn responsive(mut Workspace w) -> Workspace {
         show("rule",project && !narrow);
         show("new",span>=780);
         show("build",project && !narrow);
-        show("lint",project && !narrow);
+        show("lint",project && span>=660);
         show("test",project && span>=704);
         show("dock-toggle",project && !narrow);
         show("target",project && span>=805);
-        for (id,title) in [("save","Save"),("check","Check"),("test","Test"),("open","Open"),("new","New")] {
+        for (id,title) in [("save","Save"),("check","Check"),("lint","Lint"),("test","Test"),("open","Open"),("new","New")] {
             let small = narrow || compact && (id=="open" || id=="new");
             set_value(id,if small { "" } else { title });
             class(id,"icon",small);
