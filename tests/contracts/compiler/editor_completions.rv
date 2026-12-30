@@ -1,0 +1,56 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+use std text as utf8;
+
+fn test_editor_completion_context() -> result<unit> {
+    trials(|n| {
+        let prefix = "it_"+int_text(n);
+        test.equal(editor_completion_word(prefix),0);
+        test.equal(editor_completion_word("λ"+prefix),2);
+        test.equal(editor_completion_context("雪; use std "+prefix),(prefix,13,EditorZone::Standard));
+        test.equal(editor_completion_context("x\nuse local  "+prefix),(prefix,13,EditorZone::Local));
+        test.equal(editor_completion_zone("trait T: "),EditorZone::Bounds(some("T")," "));
+        test.equal(editor_completion_zone("owner :: "),EditorZone::Variants);
+        test.equal(editor_completion_zone("a . "),EditorZone::Member("a",false,false));
+        test.equal(editor_completion_zone("impl\tmath."),EditorZone::Member("math",false,true));
+        test.equal(editor_completion_zone("trait T: cmp."),EditorZone::Member("cmp",true,false));
+        test.equal(editor_completion_zone("call()."),EditorZone::Member("",false,false));
+        for tail in ["field: ","list<","fn f() -> "] {
+            test.equal(editor_completion_zone(tail),EditorZone::Scope(true));
+        }
+        test.equal(editor_completion_zone(""),EditorZone::Scope(false));
+        ok(())
+    })
+}
+
+fn test_editor_completion_words() -> result<unit> {
+    trials(|n| {
+        let name = if n%2==0 { "box" } else { "map" };
+        let names = editor_scope_words(false,|ty| ty==name);
+        let types = editor_scope_words(true,|_| true);
+        let keyword = ("let","{\"label\":\"let\",\"kind\":14,\"detail\":\"RustV keyword\",\"documentation\":\"\"}");
+        let item = (name,"{\"label\":\""+name+"\",\"kind\":25,\"detail\":\"RustV type\",\"documentation\":\"\"}");
+        test.equal(list_contains(names,keyword),true);
+        test.equal(list_contains(names,item),false);
+        test.equal(list_contains(types,item),true);
+        test.equal(list_len(names)+1,list_len(types));
+        test.equal(list_len(types),61);
+        ok(())
+    })
+}
+
+fn test_editor_completion_edits() -> result<unit> {
+    trials(|n| {
+        let name = "to"+int_text(n);
+        let detail = "to(x) (import std text)";
+        let range = "{\"line\":"+int_text(n)+"}";
+        let entry = editor_import_completion(name,3,"to(x)","a\"b","text",range,"use std text;\n");
+        test.equal(entry,"{\"label\":\""+name+"\",\"kind\":3,\"detail\":\""+detail+
+            "\",\"documentation\":\"a\\\"b\",\"additionalTextEdits\":[{\"range\":"+range+
+            ",\"newText\":\"use std text;\\n\"}]}");
+        let mut choices = [("too","2"),(name,entry),("a","0")];
+        test.equal(editor_completion_result("to",|| list_pop(choices)),"["+entry+",2]");
+        test.equal(editor_completion_result("",|| none::<(text,text)>()),"[]");
+        ok(())
+    })
+}

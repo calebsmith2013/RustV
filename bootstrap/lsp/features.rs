@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #[cfg(rv_scanner)]
 use super::super::scanner;
+#[cfg(not(rv_scanner))]
+use super::protocol::quote;
 use super::{
     catalog::Catalog,
     index::{Document, Index, Key},
-    protocol::{quote, Position},
+    protocol::Position,
     Result, Value, STANDARD_MODULES,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -71,11 +73,6 @@ fn library_members(api: &Catalog, module: &str, types: bool, mut add: impl FnMut
     }
 }
 
-#[cfg(rv_scanner)]
-fn bound_slot(before: &str) -> Option<(Option<String>, String)> {
-    scanner::rv_editor_bound_slot(before.to_owned())
-}
-
 #[cfg(not(rv_scanner))]
 fn bound_slot(before: &str) -> Option<(Option<&str>, &str)> {
     let tail = before.rsplit(['{', '}', ';']).next()?;
@@ -107,16 +104,58 @@ fn bound_slot(before: &str) -> Option<(Option<&str>, &str)> {
     (bounds.trim().is_empty() || bounds.trim_end().ends_with('+')).then_some((None, bounds))
 }
 
-fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
-    let source = &doc.text[..offset];
+#[cfg(rv_scanner)]
+use super::super::scanner::rv_EditorZone as Zone;
+
+#[cfg(not(rv_scanner))]
+#[allow(non_camel_case_types)]
+enum Zone {
+    v_Bounds(Option<String>, String), v_Standard, v_Local, v_Variants,
+    v_Member(String, bool, bool), v_Scope(bool),
+}
+
+#[cfg(not(rv_scanner))]
+fn completion_context(source: &str) -> (String, u64, Zone) {
     let prefix = source
         .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
         .next()
         .unwrap_or("");
     let before = &source[..source.len() - prefix.len()];
     let line = before.rsplit(['\n', ';']).next().unwrap_or("").trim();
+    let context = before.trim_end();
+    let zone = if let Some((owner, bounds)) = bound_slot(before) {
+        Zone::v_Bounds(owner.map(str::to_owned), bounds.to_owned())
+    } else if line == "use std" {
+        Zone::v_Standard
+    } else if line == "use local" {
+        Zone::v_Local
+    } else if context.ends_with("::") {
+        Zone::v_Variants
+    } else if let Some(left) = context.strip_suffix('.') {
+        let alias = left
+            .trim_end()
+            .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+            .next()
+            .unwrap_or("");
+        let prior = left.trim_end().strip_suffix(alias).unwrap_or("");
+        let bound = bound_slot(prior).is_some();
+        let implementation = prior.split_whitespace().last() == Some("impl");
+        Zone::v_Member(alias.to_owned(), bound, implementation)
+    } else {
+        Zone::v_Scope(context.ends_with([':', '<']) || context.ends_with("->"))
+    };
+    (prefix.to_owned(), before.len() as u64, zone)
+}
+
+fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> String {
+    let source = &doc.text[..offset];
+    #[cfg(rv_scanner)]
+    let (prefix, length, zone) = scanner::rv_editor_completion_context(source.to_owned());
+    #[cfg(not(rv_scanner))]
+    let (prefix, length, zone) = completion_context(source);
+    let before = &source[..length as usize];
     let mut list = BTreeMap::new();
-    if let Some((owner, bounds)) = bound_slot(before) {
+    if let Zone::v_Bounds(owner, bounds) = zone {
         let direct = bounds.split('+').map(str::trim).filter(|word| !word.is_empty());
         let roots = direct.clone().filter_map(|bound| {
             if let Some((alias, name)) = bound.split_once('.') {
@@ -174,15 +213,15 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 completion(&mut list, &name, 8, &d.detail, &d.docs);
             }
         }
-    } else if line == "use std" {
+    } else if matches!(zone, Zone::v_Standard) {
         for (name, _) in STANDARD_MODULES {
             completion(&mut list, name, 9, "Standard module", "");
         }
-    } else if line == "use local" {
+    } else if matches!(zone, Zone::v_Local) {
         for file in index.files.values().filter(|d| !d.namespace.is_empty()) {
             completion(&mut list, &file.namespace, 9, "Local module", "");
         }
-    } else if before.trim_end().ends_with("::") {
+    } else if matches!(zone, Zone::v_Variants) {
         let i = doc.starts.partition_point(|&n| n < before.len());
         if let Some((ns, ty)) = index.variant_owner(doc, i) {
             for file in index.files.values().filter(|f| f.namespace == ns) {
@@ -193,12 +232,8 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 }
             }
         }
-    } else if let Some(left) = before.trim_end().strip_suffix('.') {
-        let alias = left
-            .trim_end()
-            .rsplit(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-            .next()
-            .unwrap_or("");
+    } else if let Zone::v_Member(alias, bound, implementation) = zone {
+        let alias = alias.as_str();
         if let Some((local, module)) = doc.imports.get(alias) {
             if *local {
                 for file in index.files.values().filter(|d| &d.namespace == module) {
@@ -217,9 +252,6 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 }
             } else {
                 let position = doc.starts.partition_point(|&n| n < before.len()).saturating_sub(2);
-                let prior = left.trim_end().strip_suffix(alias).unwrap_or("");
-                let bound = bound_slot(prior).is_some();
-                let implementation = prior.split_whitespace().last() == Some("impl");
                 if bound || implementation {
                     for &(group, name) in &api.traits {
                         if group == module {
@@ -251,7 +283,14 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                         .lines
                         .range(&doc.text, import.span.start, import.span.end);
                     library_members(api, alias, library_type_slot(doc, end), |name, kind, signature, docs| {
+                        #[cfg(rv_scanner)]
+                        list.insert(name.to_owned(), scanner::rv_editor_import_completion(
+                            name.to_owned(), kind as u64, signature.to_owned(), docs.to_owned(),
+                            alias.to_owned(), range.clone(), import.text.clone(),
+                        ));
+                        #[cfg(not(rv_scanner))]
                         let detail = format!("{signature} (import std {alias})");
+                        #[cfg(not(rv_scanner))]
                         list.insert(name.to_owned(), format!(
                             r#"{{"label":{},"kind":{kind},"detail":{},"documentation":{},"additionalTextEdits":[{{"range":{range},"newText":{}}}]}}"#,
                             quote(name), quote(&detail), quote(docs), quote(&import.text)
@@ -293,23 +332,27 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         for (key, item) in api.entries.iter().filter(|(k, _)| !k.contains('.')) {
             completion(&mut list, key, 3, &item.signature, &item.summary);
         }
-        for name in [
-            "fn", "host", "impl", "trait", "where", "private", "defer", "self", "const", "let", "mut", "copy", "eq", "ord", "hash", "struct", "enum", "type", "use", "std", "local",
-            "module", "pub", "for", "while", "loop", "try", "if", "else", "in", "match", "return", "continue",
-            "break", "spawn", "true", "false",
-        ] {
-            completion(&mut list, name, 14, "RustV keyword", "");
-        }
-        // box, list, set, map and path double as constructors. Keep their call
-        // signatures visible in expressions and the type in annotations.
-        let context = before.trim_end();
-        let annotation = context.ends_with([':', '<']) || context.ends_with("->");
-        for name in [
-            "int", "i64", "u8", "u16", "u32", "i8", "i16", "i32", "f32", "f64", "text", "bool", "path", "bytes", "unit", "array", "list", "map",
-            "set", "result", "option", "box", "Mount", "Space",
-        ] {
-            if annotation || !api.entries.contains_key(name) {
-                completion(&mut list, name, 25, "RustV type", "");
+        let Zone::v_Scope(annotation) = zone else { unreachable!() };
+        #[cfg(rv_scanner)]
+        list.extend(scanner::rv_editor_scope_words(annotation, |name| api.entries.contains_key(&name)).into_vec());
+        #[cfg(not(rv_scanner))]
+        {
+            for name in [
+                "fn", "host", "impl", "trait", "where", "private", "defer", "self", "const", "let", "mut", "copy", "eq", "ord", "hash", "struct", "enum", "type", "use", "std", "local",
+                "module", "pub", "for", "while", "loop", "try", "if", "else", "in", "match", "return", "continue",
+                "break", "spawn", "true", "false",
+            ] {
+                completion(&mut list, name, 14, "RustV keyword", "");
+            }
+            // box, list, set, map and path double as constructors. Keep their call
+            // signatures visible in expressions and the type in annotations.
+            for name in [
+                "int", "i64", "u8", "u16", "u32", "i8", "i16", "i32", "f32", "f64", "text", "bool", "path", "bytes", "unit", "array", "list", "map",
+                "set", "result", "option", "box", "Mount", "Space",
+            ] {
+                if annotation || !api.entries.contains_key(name) {
+                    completion(&mut list, name, 25, "RustV type", "");
+                }
             }
         }
         let i = doc.starts.partition_point(|&n| n < offset);
@@ -338,9 +381,15 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         let at = doc.starts.partition_point(|&n| n < before.len());
         argument_names(&mut list, index, api, doc, at);
     }
+    #[cfg(rv_scanner)]
+    {
+        let mut choices = list.into_iter();
+        scanner::rv_editor_completion_result(prefix, || choices.next())
+    }
+    #[cfg(not(rv_scanner))]
     array(
         list.into_iter()
-            .filter(|(s, _)| s.starts_with(prefix))
+            .filter(|(s, _)| s.starts_with(&prefix))
             .map(|(_, v)| v),
     )
 }

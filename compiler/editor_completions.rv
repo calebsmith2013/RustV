@@ -1,0 +1,85 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std text as utf8;
+
+// The token being typed can be incomplete. Retain its byte position so
+// callers can search the original source map without rescanning UTF-8.
+eq enum EditorZone {
+    Bounds(option<text>,text), Standard, Local, Variants,
+    Member(text,bool,bool), Scope(bool)
+}
+
+// Move only over ASCII identifier bytes. A non-ASCII scalar immediately
+// before the token must remain entirely in the preceding text.
+fn editor_completion_word(text source) -> int {
+    let mut i = utf8.byte_len(source);
+    while i>0 && word_byte(text_byte_at(source,i-1)) { i-=1; }
+    i
+}
+
+// Bound positions precede ordinary imports. In an implementation header
+// the same qualified path can lead to both a trait and a record type.
+fn editor_completion_zone(text before) -> EditorZone {
+    if let some(pair) = editor_bound_slot(before) {
+        let (owner,bounds) = pair;
+        return EditorZone::Bounds(owner,bounds);
+    }
+    let line = utf8.trim(utf8.last_segment(utf8.last_segment(before,"\n"),";"));
+    if line=="use std" { return EditorZone::Standard; }
+    if line=="use local" { return EditorZone::Local; }
+    let context = utf8.trim_end(before);
+    if utf8.ends_with(context,"::") { return EditorZone::Variants; }
+    if let some(left) = utf8.strip_suffix(context,".") {
+        let path = utf8.trim_end(left);
+        let start = editor_completion_word(path);
+        let prior = path[..start];
+        let bound = is_some(editor_bound_slot(prior));
+        let (_,keyword) = editor_bound_words(prior);
+        return EditorZone::Member(path[start..],bound,keyword=="impl");
+    }
+    let annotation = utf8.ends_with(context,":") || utf8.ends_with(context,"<") || utf8.ends_with(context,"->");
+    EditorZone::Scope(annotation)
+}
+
+// Return the typed prefix, its starting byte and the category of choices.
+fn editor_completion_context(text source) -> (text,int,EditorZone) {
+    let start = editor_completion_word(source);
+    (source[start..],start,editor_completion_zone(source[..start]))
+}
+
+// A collection constructor supplies its own signature in an expression.
+// In annotations the type description takes precedence instead.
+fn editor_scope_words(bool annotation, fn(text) -> bool constructor) -> list<(text,text)> {
+    let mut items = list<(text,text)>();
+    for name in ["fn","host","impl","trait","where","private","defer","self","const","let","mut",
+                 "copy","eq","ord","hash","struct","enum","type","use","std","local","module","pub",
+                 "for","while","loop","try","if","else","in","match","return","continue","break",
+                 "spawn","true","false"] {
+        push(items,(name,editor_completion(name,14,"RustV keyword","")));
+    }
+    for name in ["int","i64","u8","u16","u32","i8","i16","i32","f32","f64","text","bool","path",
+                 "bytes","unit","array","list","map","set","result","option","box","Mount","Space"] {
+        if annotation || !constructor(name) {
+            push(items,(name,editor_completion(name,25,"RustV type","")));
+        }
+    }
+    items
+}
+
+// Reuse the editing service's exact insertion span for an unimported module.
+fn editor_import_completion(text name, int kind, text signature, text docs, text module,
+                            text span, text insertion) -> text {
+    let detail = signature+" (import std "+module+")";
+    "{\"label\":"+editor_quote(name)+",\"kind\":"+int_text(kind)+",\"detail\":"+editor_quote(detail)+
+        ",\"documentation\":"+editor_quote(docs)+",\"additionalTextEdits\":[{\"range\":"+span+
+        ",\"newText\":"+editor_quote(insertion)+"}]}"
+}
+
+// Consume the sorted, shadow-resolved choices once in label order.
+fn editor_completion_result(text prefix, mut fn() -> option<(text,text)> next) -> text {
+    let mut rows = list<text>();
+    while let some(pair) = next() {
+        let (name,item) = pair;
+        if utf8.starts_with(name,prefix) { push(rows,item); }
+    }
+    "["+text_join(rows,",")+"]"
+}

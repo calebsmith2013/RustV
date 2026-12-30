@@ -2814,3 +2814,6 @@ Integrity	compiler.editor_calls	test_editor_argument_items	compiler.editor_param
 Integrity	compiler.editor_calls	test_editor_field_callee	compiler.editor_field_callee	Locate generic and nested calls before library field access
 Integrity	compiler.editor_calls	test_editor_field_output	compiler.editor_field_output	Check async calls and option or result propagation before field completion
 Integrity	compiler.editor_calls	test_editor_field_receiver	compiler.editor_field_receiver	Resolve library fields on declared and inferred receivers without bypassing local names
+Integrity	compiler.editor_completions	test_editor_completion_context	compiler.editor_completion_word compiler.editor_completion_zone compiler.editor_completion_context	Classify declarations, imports, paths and bounds at the typed prefix
+Integrity	compiler.editor_completions	test_editor_completion_words	compiler.editor_scope_words	Keep constructor signatures in expressions and suggest types in annotations
+Integrity	compiler.editor_completions	test_editor_completion_edits	compiler.editor_import_completion compiler.editor_completion_result	Escape auto-import edits and preserve sorted matching completion entries
