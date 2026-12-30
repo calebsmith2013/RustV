@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_bundle_request() -> result<unit> {
+    trials(|n| {
+        let id = int_text(n);
+        let active = n%2==0;
+        let flag = if active { "true" } else { "false" };
+        let path = "工作\\\"dir\n"+id;
+        let encoded = "\"工作\\\\\\\"dir\\n"+id+"\"";
+        test.equal(bundle_quote(path),encoded);
+        test.equal(bundle_quote("\0\x01\t\r\n"),"\"\\u0000\\u0001\\t\\r\\n\"");
+        let supplied = [("a",path),("z","b")];
+        let table = "{\"a\":"+encoded+",\"z\":\"b\"}";
+        test.equal(bundle_candidates(supplied),table);
+        test.equal(bundle_candidates([]),"{}");
+        let plan = BundleRequest("linux","x86_64","app",path,active,supplied,
+                                 ["abc"],["os"],[],["main","helper"]);
+        let start = "{\"platform\":\"linux\",\"architecture\":\"x86_64\",\"entry\":\"app\",\"program\":";
+        let lists = ",\"extra\":[\"abc\"],\"host\":[\"os\"],\"assets\":[],\"packages\":[\"main\",\"helper\"]}";
+        test.equal(bundle_request(plan),start+encoded+",\"runtime\":"+flag+",\"provided\":"+table+lists);
+        ok(())
+    })
+}
+
+fn test_bundle_contents() -> result<unit> {
+    trials(|n| {
+        let name = "lib/δ "+int_text(n);
+        let order = "[\""+name+"\",\"app\"]";
+        test.equal(bundle_array([name,"app"]),order);
+        test.equal(bundle_contents([name,"app"],["app"]),
+                   "{\"files\":"+order+",\"executable\":[\"app\"]}");
+        test.equal(bundle_contents([],[]),"{\"files\":[],\"executable\":[]}");
+        ok(())
+    })
+}
+
+fn test_bundle_helper() -> result<unit> {
+    trials(|n| {
+        for runtime in [true,false] {
+            for loader in [true,false] {
+                test.equal(bundle_root_library(true,runtime,loader),true);
+                test.equal(bundle_root_library(false,runtime,loader),runtime && loader);
+            }
+        }
+        test.equal(bundle_fast_tool(true,n),true);
+        test.equal(bundle_fast_tool(false,8388607-n%4096),false);
+        test.equal(bundle_fast_tool(false,8388608+n%4096),true);
+        ok(())
+    })
+}

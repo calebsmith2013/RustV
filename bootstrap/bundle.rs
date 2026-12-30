@@ -4,13 +4,15 @@
 //! RustV reads the native dependencies, emits the report and writes ZIPs.
 use super::{
     driver_path,
-    json::{self, quote},
+    json,
     launch::{option, Work},
     library, run_args,
     watch::take,
     workspace::{self, Project},
     Result,
 };
+#[cfg(not(rv_scanner))]
+use super::json::quote;
 use std::{
     collections::{BTreeMap, BTreeSet},
     env,
@@ -50,6 +52,7 @@ fn text(name: &OsStr) -> Result<&str> {
         .ok_or_else(|| "application paths must be UTF-8".into())
 }
 
+#[cfg(not(rv_scanner))]
 fn list(values: impl IntoIterator<Item = impl AsRef<str>>) -> String {
     let data: Vec<_> = values
         .into_iter()
@@ -70,9 +73,16 @@ fn many(args: &mut Vec<OsString>, option: &str) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn tool(work: &Path) -> Result<PathBuf> {
+fn tool(work: &Path, runtime: bool, staged: u64) -> Result<PathBuf> {
     let exe = work.join(format!("package{}", env::consts::EXE_SUFFIX));
     let mut args = vec!["build".into(), "--sdk-only".into()];
+    #[cfg(rv_scanner)]
+    let optimize = super::scanner::rv_bundle_fast_tool(runtime, staged);
+    #[cfg(not(rv_scanner))]
+    let optimize = runtime || staged >= 8 << 20;
+    if optimize {
+        args.push("-O".into());
+    }
     for &(name, source) in SOURCES {
         let file = work.join(name);
         fs::write(&file, source).map_err(error)?;
@@ -565,29 +575,45 @@ pub(super) fn run(options: &[OsString]) -> Result<()> {
         }
         None => program(&work.0, &source, locked, optimize)?,
     };
-    let helper = tool(&work.0)?;
-    let candidates = provided
-        .iter()
-        .map(|(name, file)| {
-            Ok(format!(
-                "{}:{}",
-                quote(name),
-                quote(text(file.as_os_str())?)
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?
-        .join(",");
-    let request = format!(
-        r#"{{"platform":{},"architecture":{},"entry":{},"program":{},"runtime":{runtime},"provided":{{{candidates}}},"extra":{},"host":{},"assets":{},"packages":{}}}"#,
-        quote(env::consts::OS),
-        quote(env::consts::ARCH),
-        quote(&entry),
-        quote(text(executable.as_os_str())?),
-        list(extra),
-        list(host),
-        list(assets),
-        list(packages)
-    );
+    let helper = tool(&work.0, runtime, stage.size)?;
+    #[cfg(rv_scanner)]
+    let request = {
+        use super::scanner::{rv_bundle_request, rv_BundleRequest, RvList};
+        let candidates = provided
+            .iter()
+            .map(|(name, file)| Ok((name.clone(), text(file.as_os_str())?.to_owned())))
+            .collect::<Result<Vec<_>>>()?;
+        rv_bundle_request(rv_BundleRequest(
+            env::consts::OS.into(), env::consts::ARCH.into(), entry.clone(),
+            text(executable.as_os_str())?.to_owned(), runtime, RvList::new(candidates),
+            RvList::new(extra), RvList::new(host), RvList::new(assets), RvList::new(packages),
+        ))
+    };
+    #[cfg(not(rv_scanner))]
+    let request = {
+        let candidates = provided
+            .iter()
+            .map(|(name, file)| {
+                Ok(format!(
+                    "{}:{}",
+                    quote(name),
+                    quote(text(file.as_os_str())?)
+                ))
+            })
+            .collect::<Result<Vec<_>>>()?
+            .join(",");
+        format!(
+            r#"{{"platform":{},"architecture":{},"entry":{},"program":{},"runtime":{runtime},"provided":{{{candidates}}},"extra":{},"host":{},"assets":{},"packages":{}}}"#,
+            quote(env::consts::OS),
+            quote(env::consts::ARCH),
+            quote(&entry),
+            quote(text(executable.as_os_str())?),
+            list(extra),
+            list(host),
+            list(assets),
+            list(packages)
+        )
+    };
     let manifest = work.0.join("request.json");
     fs::write(&manifest, request).map_err(error)?;
     let report = invoke(&helper, &[&manifest])?;
@@ -613,7 +639,11 @@ pub(super) fn run(options: &[OsString]) -> Result<()> {
     for value in files {
         let name = value.text()?;
         let file = provided.get(name).ok_or("missing application library")?;
-        let relative = if cfg!(windows) || (runtime && name == LOADER) {
+        #[cfg(rv_scanner)]
+        let root = super::scanner::rv_bundle_root_library(cfg!(windows), runtime, name == LOADER);
+        #[cfg(not(rv_scanner))]
+        let root = cfg!(windows) || (runtime && name == LOADER);
+        let relative = if root {
             PathBuf::from(name)
         } else {
             Path::new("lib").join(name)
@@ -622,15 +652,21 @@ pub(super) fn run(options: &[OsString]) -> Result<()> {
     }
     stage.sdk_notices(&kit)?;
     stage.write("dependencies.json", &report, false)?;
-    fs::write(
-        &manifest,
-        format!(
-            r#"{{"files":{},"executable":{}}}"#,
-            list(&stage.files),
-            list(&stage.executable)
-        ),
-    )
-    .map_err(error)?;
+    #[cfg(rv_scanner)]
+    let contents = {
+        use super::scanner::{rv_bundle_contents, RvList};
+        rv_bundle_contents(
+            RvList::new(stage.files.into_iter().collect()),
+            RvList::new(stage.executable.into_iter().collect()),
+        )
+    };
+    #[cfg(not(rv_scanner))]
+    let contents = format!(
+        r#"{{"files":{},"executable":{}}}"#,
+        list(&stage.files),
+        list(&stage.executable)
+    );
+    fs::write(&manifest, contents).map_err(error)?;
     if archive {
         let zip = work.0.join("application.zip");
         invoke(&helper, &[&manifest, &stage.root, &zip])?;

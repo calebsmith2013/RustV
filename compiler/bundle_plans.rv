@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// The host gathers platform names in sorted order and validates UTF-8.
+// Preserve the field and list order of the seed's two helper requests.
+struct BundleRequest(text platform, text architecture, text entry, text program,
+                     bool runtime, list<(text,text)> provided, list<text> extra,
+                     list<text> host, list<text> assets, list<text> packages);
+
+// Use the driver's JSON escapes, including for control bytes in source paths.
+fn bundle_quote(text value) -> text {
+    driver_quote(|i| text_byte_at(value,i), |a,b| value[a..b])
+}
+
+// Encode the order of the libraries or paths exactly as supplied.
+fn bundle_array(list<text> values) -> text {
+    "["+text_join([for value in values { bundle_quote(value) }],",")+"]"
+}
+
+// Keep the external library name separate from its private staging path.
+fn bundle_candidates(list<(text,text)> supplied) -> text {
+    let mut items = list<text>();
+    for row in supplied {
+        let (name,path) = row;
+        push(items,bundle_quote(name)+":"+bundle_quote(path));
+    }
+    "{"+text_join(items,",")+"}"
+}
+
+// The first request names the input executable and its runtime dependencies.
+fn bundle_request(BundleRequest plan) -> text {
+    let active = if plan.runtime { "true" } else { "false" };
+    text_join(["{\"platform\":",bundle_quote(plan.platform),
+               ",\"architecture\":",bundle_quote(plan.architecture),
+               ",\"entry\":",bundle_quote(plan.entry),
+               ",\"program\":",bundle_quote(plan.program),
+               ",\"runtime\":",active,
+               ",\"provided\":",bundle_candidates(plan.provided),
+               ",\"extra\":",bundle_array(plan.extra),
+               ",\"host\":",bundle_array(plan.host),
+               ",\"assets\":",bundle_array(plan.assets),
+               ",\"packages\":",bundle_array(plan.packages),"}"],"")
+}
+
+// The second request assigns executable bits independently of ZIP order.
+fn bundle_contents(list<text> files, list<text> executable) -> text {
+    "{\"files\":"+bundle_array(files)+",\"executable\":"+bundle_array(executable)+"}"
+}
+
+// Windows loads beside the executable. A bundled Linux loader must
+// also be at the root, while its shared objects belong under lib/.
+fn bundle_root_library(bool windows, bool runtime, bool loader) -> bool {
+    windows || (runtime && loader)
+}
+
+// Amortize optimization of the private ZIP and checksum helper for the
+// Linux runtime and large asset trees. Keep short builds for small apps.
+fn bundle_fast_tool(bool runtime, int staged) -> bool {
+    runtime || staged>=8388608
+}

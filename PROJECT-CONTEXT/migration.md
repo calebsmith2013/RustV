@@ -1458,6 +1458,12 @@ and bounds the staged file count and size. Keep path decoding, metadata
 and file publication in the host. See the application packaging notes
 in `projects.md`.
 
+`compiler/bundle_plans.rv` uses the driver JSON writer to encode the
+dependency and publication plans. Preserve sorted host maps, user list
+order and all control escapes. The compiler also selects the Linux
+loader location and the private helper build mode here. Run
+`python3 tools/contracts.py compiler.bundle_plans --stage 2`.
+
 The bundled Linux driver also uses `compiler/driver_receipts.rv` for
 reuse exclusions, asset deferral and the versioned input order. Only
 the bundled build uses these rules. The adapter in `bootstrap/build_reuse.rs`

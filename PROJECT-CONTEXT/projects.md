@@ -457,6 +457,12 @@ ZIP parsing, content, names, permissions and deterministic output.
 `bootstrap/bundle.rs` stages regular project assets, notices and native
 files in private directories before publishing either format. The helper
 reads the plan from a file so build paths never enter argument strings.
+Build the private helper with optimization when supplying the Linux
+runtime or when the staged assets and notices already reach 8 MiB.
+The extra compiler work saves time on large checksums and can cost
+more than it saves for small standalone tools. Keep the application's
+own `-O` choice independent. Compare folder and ZIP output with
+`python3 tests/stages/application_bundle.py`.
 `fs.application_dir()` uses the parent of the native executable, including
 when a Linux launcher starts a private loader. Keep the loader and real
 entry point in the same directory. For source builds, the bundle target
