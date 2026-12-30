@@ -37,22 +37,22 @@ fn test_editor_import_names() -> result<unit> {
         let imported = |name| if name=="a" { some((true,"pkg")) }
             else if name=="std" { some((false,"math")) } else { none() };
         let alias = |i| if i==4 { some("a") } else if i==3 { some("missing") } else { none() };
-        let definition = |i| if i==4 || i==6 { some(32) } else { none() };
-        let binding = |name,i| if name=="x" || i==9 { some(7) } else { none() };
+        let definition = |i| if i==4 || i==6 { some(EditorKey::Binding(ns,32)) } else { none() };
+        let binding = |name,i| if name=="x" || i==9 { some(EditorKey::Binding(ns,7)) } else { none() };
         let key = |i| editor_document_key(i,ns,word,alias,imported,definition,binding);
-        test.equal(key(0),some(EditorName::Module("pkg")));
-        test.equal(key(2),some(EditorName::Item("pkg","run")));
+        test.equal(key(0),some(EditorKey::Module("pkg")));
+        test.equal(key(2),some(EditorKey::Item("pkg","run")));
         test.equal(is_none(key(3)),true);
-        test.equal(key(4),some(EditorName::Module("pkg")));
-        test.equal(key(6),some(EditorName::Definition(32)));
-        test.equal(key(9),some(EditorName::Item("pkg","go")));
-        test.equal(key(12),some(EditorName::Api("math.len")));
+        test.equal(key(4),some(EditorKey::Module("pkg")));
+        test.equal(key(6),some(EditorKey::Binding(ns,32)));
+        test.equal(key(9),some(EditorKey::Item("pkg","go")));
+        test.equal(key(12),some(EditorKey::Api("math.len")));
         test.equal(is_none(key(15)),true);
-        test.equal(key(16),some(EditorName::Definition(7)));
-        test.equal(key(18),some(EditorName::Module("mine")));
-        test.equal(key(20),some(EditorName::Module("unit")));
-        test.equal(key(21),some(EditorName::Item(ns,"std")));
-        test.equal(key(22),some(EditorName::Item(ns,"name")));
+        test.equal(key(16),some(EditorKey::Binding(ns,7)));
+        test.equal(key(18),some(EditorKey::Module("mine")));
+        test.equal(key(20),some(EditorKey::Module("unit")));
+        test.equal(key(21),some(EditorKey::Item(ns,"std")));
+        test.equal(key(22),some(EditorKey::Item(ns,"name")));
         ok(())
     })
 }
@@ -81,6 +81,87 @@ fn test_editor_variant_owners() -> result<unit> {
         test.equal(editor_exported(false,|| some((11,true))),true);
         test.equal(editor_exported(false,|| some((11,false))),false);
         test.equal(editor_exported(false,|| some((6,true))),false);
+        ok(())
+    })
+}
+
+fn test_editor_method_choices() -> result<unit> {
+    trials(|n| {
+        let name = "method"+int_text(n);
+        let own = EditorKey::Method("ns","S",name);
+        let inherited = EditorKey::Method("other","T",name);
+        let fallback = |ns,ty,item| some(inherited);
+        test.equal(editor_default_method("ns","S",name,|k| k==own,fallback),own);
+        test.equal(editor_default_method("ns","S",name,|k| false,fallback),inherited);
+        test.equal(editor_default_method("ns","S",name,|k| false,|a,b,c| none()),own);
+        let field = EditorKey::Field("ns","S",name);
+        let method = |a,b,c| inherited;
+        test.equal(editor_member_key("ns","S",name,true,method,|k| true),inherited);
+        test.equal(editor_member_key("ns","S",name,false,method,|k| true),field);
+        test.equal(editor_member_key("ns","S",name,true,method,|k| k==field),field);
+        test.equal(editor_member_key("ns","S",name,false,method,|k| false),inherited);
+        let members = [("z",true),("a",true),("z",true),(name,true),("a",false),
+                       ("q",false),("b",true),("z",true),("f",true)];
+        test.equal(editor_inherited(9,|i| members[i],|s| s==name),[1,6,8]);
+        test.equal(editor_inherited(0,|i| members[i],|s| false),list<int>());
+        ok(())
+    })
+}
+
+fn test_editor_project_names() -> result<unit> {
+    trials(|n| {
+        let name = "field"+int_text(n);
+        let item = EditorKey::Item("ns","A");
+        let variant = EditorKey::Variant("ns","A","B");
+        let root = EditorKey::Item("","A");
+        let fallback = EditorKey::Api("A");
+        test.equal(editor_project_name(item,false,|k| k==item),item);
+        test.equal(editor_project_name(item,true,|k| false),item);
+        test.equal(editor_project_name(item,false,|k| k==root),root);
+        test.equal(editor_project_name(item,false,|k| false),fallback);
+        test.equal(editor_project_name(root,false,|k| false),fallback);
+        test.equal(editor_project_name(variant,false,|k| false),variant);
+        test.equal(editor_record_field(item,name),some(EditorKey::Field("ns","A",name)));
+        test.equal(editor_record_field(variant,name),some(EditorKey::Field("ns","A::B",name)));
+        test.equal(is_none(editor_record_field(fallback,name)),true);
+        ok(())
+    })
+}
+
+fn test_editor_project_resolve() -> result<unit> {
+    trials(|n| {
+        let name = "m"+int_text(n);
+        let data = ["root","other",".","item","T",":",":","V","obj",".",name,"(",
+                    "ns",".",name,"label","use","local","key",".","import","bad"];
+        let word = |i| if i<list_len(data) { data[i] } else { "" };
+        let module = EditorKey::Module("alias");
+        let item = EditorKey::Item("ns","T");
+        let method = EditorKey::Method("ns","T",name);
+        let local = |i| i==20;
+        let direct = |i| if i==20 { some(module) } else if i==21 { none() }
+            else { some(EditorKey::Item("ns",word(i))) };
+        let key = |i,mode| editor_resolve(i,word,local,|s| s=="ns",direct,
+            |at| if mode==1 { none() } else { some(("ns","T")) },
+            |end| if mode==1 { [("ns","T"),("ns","U")] } else { [("ns","T")] },
+            |ns,ty,id| EditorKey::Method(ns,ty,id),
+            |k| mode!=2,
+            |k| if mode==3 { none() } else { some((mode==4,mode!=5)) },
+            |at| mode==6,
+            |at| if at==15 { some(8) } else { none() },
+            |at| if mode==1 { none() } else if mode==2 { some(module) } else { some(item) });
+        test.equal(key(20,0),some(module));
+        test.equal(is_none(key(18,0)),true);
+        test.equal(key(7,0),some(EditorKey::Variant("ns","T","V")));
+        test.equal(is_none(key(7,1)),true);
+        test.equal(is_none(key(7,2)),true);
+        test.equal(key(10,0),some(method));
+        test.equal(is_none(key(10,1)),true);
+        for mode in [3,4,5,6] { test.equal(is_none(key(10,mode)),true); }
+        test.equal(key(14,0),some(EditorKey::Item("ns",name)));
+        test.equal(key(15,0),some(EditorKey::Field("ns","T","label")));
+        for mode in [1,2,3,5] { test.equal(is_none(key(15,mode)),true); }
+        test.equal(key(0,0),some(EditorKey::Item("ns","root")));
+        test.equal(is_none(key(21,0)),true);
         ok(())
     })
 }

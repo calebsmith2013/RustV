@@ -187,7 +187,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         if let Some((ns, ty)) = index.variant_owner(doc, i) {
             for file in index.files.values().filter(|f| f.namespace == ns) {
                 for def in &file.definitions {
-                    if matches!(&def.key, Key::Variant(_, owner, _) if owner == &ty) {
+                    if matches!(&def.key, Key::v_Variant(_, owner, _) if owner == &ty) {
                         completion(&mut list, &def.name, 20, &def.detail, &def.docs);
                     }
                 }
@@ -203,7 +203,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             if *local {
                 for file in index.files.values().filter(|d| &d.namespace == module) {
                     for d in &file.definitions {
-                        if matches!(d.key, Key::Item(..)) && (d.public || &doc.namespace == module)
+                        if matches!(d.key, Key::v_Item(..)) && (d.public || &doc.namespace == module)
                         {
                             completion(
                                 &mut list,
@@ -275,7 +275,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
                 }
                 for file in index.files.values().filter(|d| d.namespace == ns) {
                     for d in &file.definitions {
-                        if matches!(&d.key, Key::Method(_, ty, _) | Key::Field(_, ty, _) if ty == &owner)
+                        if matches!(&d.key, Key::v_Method(_, ty, _) | Key::v_Field(_, ty, _) if ty == &owner)
                             && (doc.namespace == ns || index.public(file, d))
                             && through_type == file.associated(d)
                         {
@@ -319,7 +319,7 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             .filter(|d| d.namespace == doc.namespace || d.namespace.is_empty())
         {
             for d in &file.definitions {
-                if matches!(d.key, Key::Item(..)) {
+                if matches!(d.key, Key::v_Item(..)) {
                     completion(
                         &mut list,
                         &d.name,
@@ -365,7 +365,7 @@ fn argument_names(list: &mut BTreeMap<String, String>, index: &Index, api: &Cata
             return;
         }
         &def.params
-    } else if let Key::Api(name) = key {
+    } else if let Key::v_Api(name) = key {
         if super::super::semantic_types::standard_labels(&name).is_none() { return; }
         let Some(entry) = api.entries.get(&name) else { return; };
         &entry.params
@@ -427,7 +427,7 @@ fn standard_fields<'a>(
     // Resolve the final name for both core types and module paths. A
     // project function called space must still shadow the core operation.
     let standard = |i| match index.resolve(doc, i)? {
-        Key::Api(name) => Some(name),
+        Key::v_Api(name) => Some(name),
         _ => None,
     };
     let mut last = end;
@@ -630,7 +630,7 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
     let Some(key) = index.resolve(doc, callee) else { return "null".into() };
     let (label, params, docs) = if let Some((_, d)) = index.find(&key) {
         (&d.detail, &d.params, &d.docs)
-    } else if let Key::Api(name) = key {
+    } else if let Key::v_Api(name) = key {
         let Some(item) = api.entries.get(&name) else {
             return "null".into();
         };
@@ -662,14 +662,14 @@ fn signature(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Str
 
 pub(super) fn references(index: &Index, doc: &Document, key: &Key, declare: bool) -> Vec<usize> {
     let spelling = match key {
-        Key::Item(_, name)
-        | Key::Method(_, _, name)
-        | Key::Field(_, _, name)
-        | Key::Variant(_, _, name) => Some(name.as_str()),
-        Key::Api(name) => name.rsplit('.').next(),
-        Key::Binding(uri, i) if uri == &doc.uri => Some(doc.word(*i)),
-        Key::Binding(..) => index.find(key).map(|(_, d)| d.name.as_str()),
-        Key::Module(_) => None,
+        Key::v_Item(_, name)
+        | Key::v_Method(_, _, name)
+        | Key::v_Field(_, _, name)
+        | Key::v_Variant(_, _, name) => Some(name.as_str()),
+        Key::v_Api(name) => name.rsplit('.').next(),
+        Key::v_Binding(uri, i) if uri == &doc.uri => Some(doc.word(*i as usize)),
+        Key::v_Binding(..) => index.find(key).map(|(_, d)| d.name.as_str()),
+        Key::v_Module(_) => None,
     };
     #[cfg(rv_scanner)]
     {
@@ -964,7 +964,7 @@ pub(super) fn request(
                     d.kind as u64, d.detail.clone(), d.docs.clone(),
                     || hints.lookup(index, file, d.index).map(str::to_owned),
                 ))
-            } else if let Key::Api(name) = key {
+            } else if let Key::v_Api(name) = key {
                 let ty = api.types.get(&name);
                 let item = api.entries.get(&name);
                 let slot = ty.is_some() && item.is_some() && i >= 2 && library_type_slot(doc, i - 2);
@@ -998,7 +998,7 @@ pub(super) fn request(
                     }
                     detail
                 }
-            } else if let Key::Api(name) = key {
+            } else if let Key::v_Api(name) = key {
                 if let Some(ty) = api.types.get(&name).filter(|_| {
                     !api.entries.contains_key(&name) || i >= 2 && library_type_slot(doc, i - 2)
                 }) {

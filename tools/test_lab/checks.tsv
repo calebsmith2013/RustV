@@ -2800,3 +2800,6 @@ Integrity	compiler.editor_types	test_editor_receiver	compiler.editor_receiver	Re
 Integrity	compiler.editor_names	test_editor_binding_at	compiler.editor_binding_at compiler.editor_associated	Select the last visible binding and check whether a method takes a receiver.
 Integrity	compiler.editor_names	test_editor_import_names	compiler.editor_explicit_alias compiler.editor_document_key	Separate imported APIs from local items, explicit aliases and bindings.
 Integrity	compiler.editor_names	test_editor_variant_owners	compiler.editor_variant_start compiler.editor_variant_owner compiler.editor_exported	Resolve accessible enum owners and exported trait implementations.
+Integrity	compiler.editor_names	test_editor_method_choices	compiler.editor_default_method compiler.editor_member_key compiler.editor_inherited	Let overrides suppress inherited defaults and choose between methods and fields at a use.
+Integrity	compiler.editor_names	test_editor_project_names	compiler.editor_project_name compiler.editor_record_field	Resolve unqualified items in root scope and distinguish enum payloads from record fields.
+Integrity	compiler.editor_names	test_editor_project_resolve	compiler.editor_resolve	Resolve qualified calls, labels and imports while rejecting ambiguous or inaccessible members.

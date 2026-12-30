@@ -62,12 +62,12 @@ pub(super) fn qualify(ns: &str, word: &str) -> String {
 
 fn owner(index: &Index, doc: &Document, def: &Definition) -> Option<(String, bool)> {
     let (ns, ty) = match &def.key {
-        Key::Item(..) => return Some((String::new(), index.public(doc, def))),
-        Key::Method(ns, ty, _) | Key::Variant(ns, ty, _) | Key::Field(ns, ty, _) => (ns, ty),
+        Key::v_Item(..) => return Some((String::new(), index.public(doc, def))),
+        Key::v_Method(ns, ty, _) | Key::v_Variant(ns, ty, _) | Key::v_Field(ns, ty, _) => (ns, ty),
         _ => return None,
     };
     let record = ty.split("::").next()?;
-    let (_, item) = index.find(&Key::Item(ns.clone(), record.into()))?;
+    let (_, item) = index.find(&Key::v_Item(ns.clone(), record.into()))?;
     Some((qualify(ns, ty), item.public && index.public(doc, def)))
 }
 
@@ -101,7 +101,7 @@ fn items<'a>(index: &'a Index, root: &Path, private: bool) -> Result<Vec<Item<'a
         let doc = sources[row.p_document as usize].1;
         let def = &doc.definitions[row.p_definition as usize];
         let contract = match doc.contracts.get(&def.index).and_then(|&pos| index.resolve(doc, pos)) {
-            Some(Key::Item(ns, ty)) => qualify(&ns, &ty),
+            Some(Key::v_Item(ns, ty)) => qualify(&ns, &ty),
             _ => String::new(),
         };
         result.push(Item {
@@ -178,7 +178,7 @@ fn items<'a>(index: &'a Index, root: &Path, private: bool) -> Result<Vec<Item<'a
                 .get(&def.index)
                 .and_then(|&pos| index.resolve(doc, pos))
             {
-                Some(Key::Item(ns, ty)) => qualify(&ns, &ty),
+                Some(Key::v_Item(ns, ty)) => qualify(&ns, &ty),
                 _ => String::new(),
             };
             let line = doc.lines.human(&doc.text, doc.offset(def.index)).0;
@@ -213,7 +213,7 @@ fn link_traits(index: &Index, items: &mut [Item<'_>]) {
     for path in &index.owned {
         let doc = &index.files[path];
         for (name, pos) in &doc.implementations {
-            if let Some(Key::Item(ns, ty)) = doc.key(*pos) {
+            if let Some(Key::v_Item(ns, ty)) = doc.key(*pos) {
                 implementations.push((qualify(&doc.namespace, name), qualify(&ns, &ty)));
             }
         }
@@ -257,7 +257,7 @@ fn link_traits(index: &Index, items: &mut [Item<'_>]) {
             let Some(&ty) = types.get(&owner) else {
                 continue;
             };
-            let Some(Key::Item(ns, name)) = doc.key(*pos) else {
+            let Some(Key::v_Item(ns, name)) = doc.key(*pos) else {
                 continue;
             };
             let contract = qualify(&ns, &name);

@@ -35,10 +35,10 @@ fn contract(index: &Index, doc: &Document, method: &Definition) -> Option<Key> {
     let Some(pos) = doc.contracts.get(&method.index) else {
         return Some(method.key.clone());
     };
-    let Key::Item(ns, ty) = index.resolve(doc, *pos)? else {
+    let Key::v_Item(ns, ty) = index.resolve(doc, *pos)? else {
         return None;
     };
-    Some(Key::Method(ns, ty, method.name.clone()))
+    Some(Key::v_Method(ns, ty, method.name.clone()))
 }
 
 #[cfg(rv_scanner)]
@@ -50,17 +50,17 @@ fn position(doc: &Document, i: u64) -> (u64, u64, u64) {
 fn family(index: &Index, key: &Key) -> Option<BTreeSet<Key>> {
     let (doc, def) = index.find(key)?;
     if !allowed_name(&def.name)
-        || matches!(key, Key::Module(..) | Key::Api(..))
-        || matches!(key, Key::Item(ns, name) if ns.is_empty() && name == "main")
+        || matches!(key, Key::v_Module(..) | Key::v_Api(..))
+        || matches!(key, Key::v_Item(ns, name) if ns.is_empty() && name == "main")
     {
         return None;
     }
     let mut keys = BTreeSet::from([key.clone()]);
     let parameter = def.kind == 13;
     let method = match key {
-        Key::Method(..) => Some(def),
+        Key::v_Method(..) => Some(def),
         #[cfg(rv_scanner)]
-        Key::Binding(..) => scanner::rv_editor_rename_scope(
+        Key::v_Binding(..) => scanner::rv_editor_rename_scope(
             doc.definitions.len() as u64,
             6,
             def.index as u64,
@@ -71,7 +71,7 @@ fn family(index: &Index, key: &Key) -> Option<BTreeSet<Key>> {
         )
         .map(|i| &doc.definitions[i as usize]),
         #[cfg(not(rv_scanner))]
-        Key::Binding(..) => doc
+        Key::v_Binding(..) => doc
             .definitions
             .iter()
             .find(|d| d.kind == 6 && d.index < def.index && def.index < d.limit),
@@ -130,7 +130,7 @@ fn family(index: &Index, key: &Key) -> Option<BTreeSet<Key>> {
 }
 
 fn alias(index: &Index, doc: &Document, i: usize, key: &Key) -> bool {
-    matches!(key, Key::Module(_))
+    matches!(key, Key::v_Module(_))
         && doc.explicit_alias(i)
         && index.owned.iter().any(|p| index.files[p].uri == doc.uri)
 }

@@ -107,10 +107,10 @@ pub(super) fn symbols(params: &Value, roots: &BTreeSet<PathBuf>, open: &Buffers)
             |i, j| {
                 let def = &ordered[i as usize].1.definitions[j as usize];
                 let (module, parent) = match &def.key {
-                    Key::Binding(..) | Key::Api(..) => return None,
-                    Key::Module(..) => (true, String::new()),
-                    Key::Item(..) => (false, String::new()),
-                    Key::Method(_, ty, _) | Key::Field(_, ty, _) | Key::Variant(_, ty, _) => {
+                    Key::v_Binding(..) | Key::v_Api(..) => return None,
+                    Key::v_Module(..) => (true, String::new()),
+                    Key::v_Item(..) => (false, String::new()),
+                    Key::v_Method(_, ty, _) | Key::v_Field(_, ty, _) | Key::v_Variant(_, ty, _) => {
                         (false, ty.clone())
                     }
                 };
@@ -137,10 +137,10 @@ fn ranked(
         let ns = namespaces.get(file).unwrap_or(&doc.namespace);
         for def in &doc.definitions {
             let owner = match &def.key {
-                Key::Binding(..) | Key::Api(..) => continue,
-                Key::Module(..) => ns.rsplit_once('.').map_or("", |(key, _)| key).to_owned(),
-                Key::Item(..) => ns.clone(),
-                Key::Method(_, ty, _) | Key::Field(_, ty, _) | Key::Variant(_, ty, _) => {
+                Key::v_Binding(..) | Key::v_Api(..) => continue,
+                Key::v_Module(..) => ns.rsplit_once('.').map_or("", |(key, _)| key).to_owned(),
+                Key::v_Item(..) => ns.clone(),
+                Key::v_Method(_, ty, _) | Key::v_Field(_, ty, _) | Key::v_Variant(_, ty, _) => {
                     qualified(ns, ty)
                 }
             };

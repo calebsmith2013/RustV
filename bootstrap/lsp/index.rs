@@ -11,15 +11,21 @@ use super::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
+#[cfg(rv_scanner)]
+pub(super) use scanner::rv_EditorKey as Key;
+
+// Match the spelling and ordering of the RustV variants in the seed.
+#[cfg(not(rv_scanner))]
+#[allow(non_camel_case_types)]
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Key {
-    Module(String),
-    Item(String, String),
-    Method(String, String, String),
-    Variant(String, String, String),
-    Field(String, String, String),
-    Binding(String, usize),
-    Api(String),
+    v_Module(String),
+    v_Item(String, String),
+    v_Method(String, String, String),
+    v_Variant(String, String, String),
+    v_Field(String, String, String),
+    v_Binding(String, u64),
+    v_Api(String),
 }
 
 pub(super) struct Definition {
@@ -247,7 +253,7 @@ impl Document {
             return;
         }
         self.definitions.push(Definition {
-            key: Key::Binding(self.uri.clone(), i),
+            key: Key::v_Binding(self.uri.clone(), i as u64),
             name,
             index: i,
             kind: 13,
@@ -447,7 +453,7 @@ impl Document {
     ) {
         let name = self.word(param.name).to_owned();
         self.definitions.push(Definition {
-            key: Key::Field(self.namespace.clone(), owner.to_owned(), name.clone()),
+            key: Key::v_Field(self.namespace.clone(), owner.to_owned(), name.clone()),
             name,
             index: param.name,
             kind: 8,
@@ -485,7 +491,7 @@ impl Document {
                 end = (close + 1).min(last);
             }
             self.definitions.push(Definition {
-                key: Key::Variant(self.namespace.clone(), owner.to_owned(), name.clone()),
+                key: Key::v_Variant(self.namespace.clone(), owner.to_owned(), name.clone()),
                 name,
                 index: i,
                 kind: 22,
@@ -567,7 +573,7 @@ impl Document {
                 }
                 "module" if i == 0 && !self.namespace.is_empty() => {
                     self.definitions.push(Definition {
-                        key: Key::Module(self.namespace.clone()),
+                        key: Key::v_Module(self.namespace.clone()),
                         name: self.namespace.clone(),
                         index: i + 1,
                         kind: 2,
@@ -646,9 +652,9 @@ impl Document {
                         next = closing[end] + 1;
                     }
                     let key = if let Some(owner) = methods.remove(&i) {
-                        Key::Method(self.namespace.clone(), owner, name.clone())
+                        Key::v_Method(self.namespace.clone(), owner, name.clone())
                     } else {
-                        Key::Item(self.namespace.clone(), name.clone())
+                        Key::v_Item(self.namespace.clone(), name.clone())
                     };
                     let detail = if let Some(open) = restricted {
                         params.clear();
@@ -730,18 +736,14 @@ impl Document {
     }
 
     #[cfg(rv_scanner)]
-    fn binding_index(&self, name: &str, at: usize) -> Option<u64> {
-        scanner::rv_editor_binding_at(
+    pub fn binding_at(&self, name: &str, at: usize) -> Option<&Definition> {
+        let index = scanner::rv_editor_binding_at(
             self.definitions.len() as u64, |i| {
                 let def = &self.definitions[i as usize];
                 (def.kind as u64, def.name == name)
             }, |i| self.visible(&self.definitions[i as usize], at),
-        )
-    }
-
-    #[cfg(rv_scanner)]
-    pub fn binding_at(&self, name: &str, i: usize) -> Option<&Definition> {
-        self.definitions.get(self.binding_index(name, i)? as usize)
+        )?;
+        self.definitions.get(index as usize)
     }
 
     #[cfg(not(rv_scanner))]
@@ -796,21 +798,14 @@ impl Document {
 
     #[cfg(rv_scanner)]
     pub fn key(&self, i: usize) -> Option<Key> {
-        use scanner::rv_EditorName as Name;
         if !identifier(self.word(i)) { return None; }
-        let key = scanner::rv_editor_document_key(
+        scanner::rv_editor_document_key(
             i as u64, self.namespace.clone(), |i| self.word(i as usize).to_owned(),
             |i| self.local_imports.get(&(i as usize)).cloned(),
             |name| self.imports.get(&name).cloned(),
-            |i| self.definitions.iter().position(|def| def.index == i as usize).map(|n| n as u64),
-            |name, i| self.binding_index(&name, i as usize),
-        )?;
-        Some(match key {
-            Name::v_Definition(pos) => self.definitions.get(pos as usize)?.key.clone(),
-            Name::v_Module(name) => Key::Module(name),
-            Name::v_Item(ns, name) => Key::Item(ns, name),
-            Name::v_Api(name) => Key::Api(name),
-        })
+            |i| self.definitions.iter().find(|def| def.index == i as usize).map(|d| d.key.clone()),
+            |name, i| self.binding_at(&name, i as usize).map(|d| d.key.clone()),
+        )
     }
 
     #[cfg(not(rv_scanner))]
@@ -820,7 +815,7 @@ impl Document {
             return None;
         }
         if let Some(alias) = self.local_imports.get(&i) {
-            return self.imports.get(alias).map(|(_, ns)| Key::Module(ns.clone()));
+            return self.imports.get(alias).map(|(_, ns)| Key::v_Module(ns.clone()));
         }
         if let Some(def) = self.definitions.iter().find(|d| d.index == i) {
             return Some(def.key.clone());
@@ -828,21 +823,21 @@ impl Document {
         if i >= 2 && self.word(i - 1) == "." {
             let (local, module) = self.imports.get(self.word(i - 2))?;
             return Some(if *local {
-                Key::Item(module.clone(), name.to_owned())
+                Key::v_Item(module.clone(), name.to_owned())
             } else {
-                Key::Api(format!("{module}.{name}"))
+                Key::v_Api(format!("{module}.{name}"))
             });
         }
         if let Some(binding) = self.binding_at(name, i) {
             return Some(binding.key.clone());
         }
         if i > 0 && matches!(self.word(i - 1), "local" | "module") {
-            return Some(Key::Module(name.to_owned()));
+            return Some(Key::v_Module(name.to_owned()));
         }
         if let Some((true, module)) = self.imports.get(name) {
-            return Some(Key::Module(module.clone()));
+            return Some(Key::v_Module(module.clone()));
         }
-        Some(Key::Item(self.namespace.clone(), name.to_owned()))
+        Some(Key::v_Item(self.namespace.clone(), name.to_owned()))
     }
 }
 
@@ -988,9 +983,9 @@ impl Index {
             doc.namespace = scope.namespace(owner, doc.module_name());
             for d in &mut doc.definitions {
                 match &mut d.key {
-                    Key::Module(ns) | Key::Item(ns, _) | Key::Method(ns, _, _)
-                    | Key::Variant(ns, _, _) | Key::Field(ns, _, _) => ns.clone_from(&doc.namespace),
-                    Key::Binding(..) | Key::Api(_) => (),
+                    Key::v_Module(ns) | Key::v_Item(ns, _) | Key::v_Method(ns, _, _)
+                    | Key::v_Variant(ns, _, _) | Key::v_Field(ns, _, _) => ns.clone_from(&doc.namespace),
+                    Key::v_Binding(..) | Key::v_Api(_) => (),
                 }
             }
             for (&i, alias) in &doc.local_imports {
@@ -1016,10 +1011,10 @@ impl Index {
     #[cfg(rv_scanner)]
     pub fn public(&self, doc: &Document, def: &Definition) -> bool {
         scanner::rv_editor_exported(def.public, || {
-            let Key::Method(ns, owner, _) = &def.key else { return None; };
+            let Key::v_Method(ns, owner, _) = &def.key else { return None; };
             let key = match doc.contracts.get(&def.index) {
                 Some(pos) => doc.key(*pos)?,
-                None => Key::Item(ns.clone(), owner.clone()),
+                None => Key::v_Item(ns.clone(), owner.clone()),
             };
             let (_, item) = self.find(&key)?;
             Some((item.kind as u64, item.public))
@@ -1031,12 +1026,12 @@ impl Index {
         if def.public {
             return true;
         }
-        let Key::Method(ns, owner, _) = &def.key else {
+        let Key::v_Method(ns, owner, _) = &def.key else {
             return false;
         };
         let key = match doc.contracts.get(&def.index) {
             Some(pos) => doc.key(*pos),
-            None => Some(Key::Item(ns.clone(), owner.clone())),
+            None => Some(Key::v_Item(ns.clone(), owner.clone())),
         };
         key.and_then(|key| self.find(&key))
             .is_some_and(|(_, item)| item.public && item.kind == 11)
@@ -1050,7 +1045,7 @@ impl Index {
         )?;
         let key = self.declared_type(doc, pos as usize, 0)?;
         scanner::rv_editor_variant_owner(doc.namespace.clone(), key, |ns, ty| {
-            let (_, owner) = self.find(&Key::Item(ns, ty))?;
+            let (_, owner) = self.find(&Key::v_Item(ns, ty))?;
             Some((owner.kind as u64, owner.public))
         })
     }
@@ -1068,23 +1063,48 @@ impl Index {
             pos -= 2;
         }
         let (ns, ty) = self.declared_type(doc, pos, 0)?;
-        let (_, owner) = self.find(&Key::Item(ns.clone(), ty.clone()))?;
+        let (_, owner) = self.find(&Key::v_Item(ns.clone(), ty.clone()))?;
         (owner.kind == 10 && (ns == doc.namespace || owner.public)).then_some((ns, ty))
     }
 
     // Return declarations from trait bodies that are actually inherited.
     // Explicit overrides win. Leave ambiguous names without a definition.
+    #[cfg(rv_scanner)]
+    pub fn inherited(&self, ns: &str, owner: &str) -> Vec<(&Document, &Definition)> {
+        let mut candidates = Vec::new();
+        for file in self.files.values().filter(|f| f.namespace == ns) {
+            for (name, index) in &file.implementations {
+                if name != owner { continue; }
+                let Some(Key::v_Item(module, contract)) = file.key(*index) else { continue; };
+                for source in self.files.values().filter(|f| f.namespace == module) {
+                    for def in &source.definitions {
+                        if matches!(&def.key, Key::v_Method(_, ty, _) if ty == &contract) {
+                            candidates.push((source, def));
+                        }
+                    }
+                }
+            }
+        }
+        scanner::rv_editor_inherited(
+            candidates.len() as u64, |i| {
+                let (source, def) = candidates[i as usize];
+                (def.name.clone(), source.word(def.limit) == "{")
+            }, |name| self.find(&Key::v_Method(ns.into(), owner.into(), name)).is_some(),
+        ).as_slice().iter().map(|&pos| candidates[pos as usize]).collect()
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn inherited(&self, ns: &str, owner: &str) -> Vec<(&Document, &Definition)> {
         let mut defaults = BTreeMap::new();
         for file in self.files.values().filter(|f| f.namespace == ns) {
             for (name, index) in &file.implementations {
                 if name != owner { continue; }
-                let Some(Key::Item(module, contract)) = file.key(*index) else { continue };
+                let Some(Key::v_Item(module, contract)) = file.key(*index) else { continue };
                 for source in self.files.values().filter(|f| f.namespace == module) {
                     for def in &source.definitions {
-                        if !matches!(&def.key, Key::Method(_, ty, _) if ty == &contract)
+                        if !matches!(&def.key, Key::v_Method(_, ty, _) if ty == &contract)
                             || source.word(def.limit) != "{"
-                            || self.find(&Key::Method(ns.into(), owner.into(), def.name.clone())).is_some()
+                            || self.find(&Key::v_Method(ns.into(), owner.into(), def.name.clone())).is_some()
                         {
                             continue;
                         }
@@ -1096,13 +1116,42 @@ impl Index {
         defaults.into_values().flatten().collect()
     }
 
+    #[cfg(rv_scanner)]
     fn method(&self, module: String, owner: String, name: &str) -> Key {
-        let key = Key::Method(module.clone(), owner.clone(), name.into());
+        scanner::rv_editor_default_method(module, owner, name.to_owned(),
+            |key| self.find(&key).is_some(),
+            |ns, ty, name| self.inherited(&ns, &ty).into_iter().find(|(_, d)| d.name == name)
+                .map(|(_, d)| d.key.clone()),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
+    fn method(&self, module: String, owner: String, name: &str) -> Key {
+        let key = Key::v_Method(module.clone(), owner.clone(), name.into());
         if self.find(&key).is_some() { return key; }
         self.inherited(&module, &owner).into_iter().find(|(_, def)| def.name == name)
             .map(|(_, def)| def.key.clone()).unwrap_or(key)
     }
 
+    #[cfg(rv_scanner)]
+    pub fn resolve(&self, doc: &Document, i: usize) -> Option<Key> {
+        scanner::rv_editor_resolve(
+            i as u64, |i| doc.word(i as usize).to_owned(),
+            |i| doc.local_imports.contains_key(&(i as usize)), |name| doc.imports.contains_key(&name),
+            |i| doc.key(i as usize), |i| self.variant_owner(doc, i as usize),
+            |i| scanner::RvList::new(self.receivers(doc, i as usize)),
+            |ns, owner, name| self.method(ns, owner, &name), |key| self.find(&key).is_some(),
+            |key| {
+                let (file, def) = self.find(&key)?;
+                Some((file.associated(def), file.namespace == doc.namespace || self.public(file, def)))
+            },
+            |i| self.type_path(doc, i as usize).is_some(),
+            |i| record_label(doc, i as usize).map(|pos| pos as u64),
+            |pos| self.resolve(doc, pos as usize),
+        )
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn resolve(&self, doc: &Document, i: usize) -> Option<Key> {
         if doc.local_imports.contains_key(&i) {
             return doc.key(i);
@@ -1112,7 +1161,7 @@ impl Index {
         }
         if i >= 2 && doc.word(i - 2) == ":" && doc.word(i - 1) == ":" {
             let (ns, ty) = self.variant_owner(doc, i)?;
-            let key = Key::Variant(ns, ty, doc.word(i).to_owned());
+            let key = Key::v_Variant(ns, ty, doc.word(i).to_owned());
             return self.find(&key).map(|_| key);
         }
         if i >= 2 && doc.word(i - 1) == "." && !doc.imports.contains_key(doc.word(i - 2)) {
@@ -1120,7 +1169,7 @@ impl Index {
                 .receivers(doc, i - 2)
                 .into_iter()
                 .filter_map(|(module, owner)| {
-                    let field = Key::Field(module.clone(), owner.clone(), doc.word(i).to_owned());
+                    let field = Key::v_Field(module.clone(), owner.clone(), doc.word(i).to_owned());
                     let method = self.method(module, owner, doc.word(i));
                     let key =
                         if matches!(doc.word(i + 1), "(" | ":") && self.find(&method).is_some() {
@@ -1139,23 +1188,23 @@ impl Index {
         }
         if let Some(owner) = record_label(doc, i) {
             let (ns, name) = match self.resolve(doc, owner)? {
-                Key::Item(ns, name) => (ns, name),
-                Key::Variant(ns, ty, variant) => (ns, format!("{ty}::{variant}")),
+                Key::v_Item(ns, name) => (ns, name),
+                Key::v_Variant(ns, ty, variant) => (ns, format!("{ty}::{variant}")),
                 _ => return None,
             };
-            let key = Key::Field(ns, name, doc.word(i).to_owned());
+            let key = Key::v_Field(ns, name, doc.word(i).to_owned());
             let (file, def) = self.find(&key)?;
             return (file.namespace == doc.namespace || self.public(file, def)).then_some(key);
         }
         let mut key = doc.key(i)?;
-        if let Key::Item(ns, name) = &key {
+        if let Key::v_Item(ns, name) = &key {
             if !ns.is_empty() && doc.word(i.saturating_sub(1)) != "." && self.find(&key).is_none() {
-                key = Key::Item(String::new(), name.clone());
+                key = Key::v_Item(String::new(), name.clone());
             }
         }
-        if let Key::Item(ns, name) = &key {
+        if let Key::v_Item(ns, name) = &key {
             if ns.is_empty() && self.find(&key).is_none() {
-                return Some(Key::Api(name.to_owned()));
+                return Some(Key::v_Api(name.to_owned()));
             }
         }
         Some(key)
@@ -1210,7 +1259,7 @@ impl Index {
                 _ => None,
             },
         )?;
-        let (file, item) = self.find(&Key::Item(name.0.clone(), name.1.clone()))?;
+        let (file, item) = self.find(&Key::v_Item(name.0.clone(), name.1.clone()))?;
         scanner::rv_editor_declared_type(
             name, depth as u64, item.kind as u64, item.index as u64, item.limit as u64,
             |i| file.word(i as usize).to_owned(),
@@ -1228,7 +1277,7 @@ impl Index {
         } else {
             (doc.namespace.clone(), doc.word(pos).to_owned())
         };
-        let key = Key::Item(ns.clone(), name.clone());
+        let key = Key::v_Item(ns.clone(), name.clone());
         let (file, item) = self.find(&key)?;
         match item.kind {
             10 | 23 => Some((ns, name)),
@@ -1247,7 +1296,7 @@ impl Index {
             depth as u64, item.index as u64, item.limit as u64,
             |i| doc.word(i as usize).to_owned(),
             || match &item.key {
-                Key::Method(ns, owner, _) => Some((ns.clone(), owner.clone())),
+                Key::v_Method(ns, owner, _) => Some((ns.clone(), owner.clone())),
                 _ => None,
             },
             |i, level| self.declared_type(doc, i as usize, level as usize),
@@ -1259,7 +1308,7 @@ impl Index {
         let arrow = (item.index..item.limit).rev()
             .find(|&i| doc.word(i) == "-" && doc.word(i + 1) == ">")?;
         if doc.word(arrow + 2) == "Self" {
-            if let Key::Method(ns, owner, _) = &item.key {
+            if let Key::v_Method(ns, owner, _) = &item.key {
                 return Some((ns.clone(), owner.clone()));
             }
         }
@@ -1274,12 +1323,12 @@ impl Index {
             |pos| scanner::rv_editor_method_owner(doc.definitions.len() as u64, pos, |i| {
                 let def = &doc.definitions[i as usize];
                 match &def.key {
-                    Key::Method(ns, owner, _) => Some((def.index as u64, ns.clone(), owner.clone())),
+                    Key::v_Method(ns, owner, _) => Some((def.index as u64, ns.clone(), owner.clone())),
                     _ => None,
                 }
             }),
             |i| {
-                let key @ Key::Item(..) = doc.key(i as usize)? else { return None };
+                let key @ Key::v_Item(..) = doc.key(i as usize)? else { return None };
                 let (file, item) = self.find(&key)?;
                 Some((file.namespace.clone(), item.name.clone(), item.kind as u64, item.public))
             },
@@ -1293,11 +1342,11 @@ impl Index {
         }
         if doc.word(end) == "Self" {
             return doc.definitions.iter().rev().find_map(|def| match &def.key {
-                Key::Method(ns, ty, _) if def.index < end => Some((ns.clone(), ty.clone())),
+                Key::v_Method(ns, ty, _) if def.index < end => Some((ns.clone(), ty.clone())),
                 _ => None,
             });
         }
-        let key @ Key::Item(..) = doc.key(end)? else { return None };
+        let key @ Key::v_Item(..) = doc.key(end)? else { return None };
         let (file, item) = self.find(&key)?;
         (matches!(item.kind, 10 | 23) && (item.public || file.namespace == doc.namespace))
             .then(|| (file.namespace.clone(), item.name.clone()))
@@ -1309,7 +1358,7 @@ impl Index {
     pub fn trait_bounds(&self, roots: Vec<TraitName>) -> (Vec<TraitName>, BTreeSet<&str>) {
         let mut builtins = BTreeSet::new();
         let names = scanner::rv_editor_trait_walk(scanner::RvList::new(roots), |module, name| {
-            let (file, d) = self.find(&Key::Item(module, name))?;
+            let (file, d) = self.find(&Key::v_Item(module, name))?;
             if d.kind != 11 { return None; }
             let (parents, bounds) = file.parents(d);
             builtins.extend(bounds);
@@ -1326,7 +1375,7 @@ impl Index {
         roots.reverse();
         while let Some(item) = roots.pop() {
             if !seen.insert(item.clone()) { continue; }
-            let key = Key::Item(item.0.clone(), item.1.clone());
+            let key = Key::v_Item(item.0.clone(), item.1.clone());
             let Some((file, d)) = self.find(&key) else { continue };
             if d.kind != 11 { continue; }
             names.push(item);
@@ -1393,7 +1442,7 @@ impl Index {
     #[cfg(rv_scanner)]
     pub fn receivers(&self, doc: &Document, end: usize) -> Vec<TraitName> {
         let is_trait = |ns, name| {
-            self.find(&Key::Item(ns, name)).is_some_and(|(_, d)| d.kind == 11)
+            self.find(&Key::v_Item(ns, name)).is_some_and(|(_, d)| d.kind == 11)
         };
         scanner::rv_editor_receivers(
             self.receiver(doc, end, 0), is_trait,
@@ -1405,7 +1454,7 @@ impl Index {
             },
             |i| doc.word(i as usize).to_owned(),
             |i| {
-                let Key::Item(ns, name) = doc.key(i as usize)? else { return None };
+                let Key::v_Item(ns, name) = doc.key(i as usize)? else { return None };
                 is_trait(ns.clone(), name.clone()).then_some((ns, name))
             },
             |roots| scanner::RvList::new(self.trait_bounds(roots.into_vec()).0),
@@ -1415,7 +1464,7 @@ impl Index {
     #[cfg(not(rv_scanner))]
     pub fn receivers(&self, doc: &Document, end: usize) -> Vec<(String, String)> {
         if let Some(concrete) = self.receiver(doc, end, 0) {
-            if self.find(&Key::Item(concrete.0.clone(), concrete.1.clone())).is_some_and(|(_, d)| d.kind == 11) {
+            if self.find(&Key::v_Item(concrete.0.clone(), concrete.1.clone())).is_some_and(|(_, d)| d.kind == 11) {
                 return self.trait_bounds(vec![concrete]).0;
             }
             return vec![concrete];
@@ -1435,8 +1484,8 @@ impl Index {
             let mut i = first + 2;
             while i < decl.limit {
                 if doc.word(i + 1) == "." { i += 2; }
-                if let Some(Key::Item(ns, name)) = doc.key(i) {
-                    if self.find(&Key::Item(ns.clone(), name.clone())).is_some_and(|(_, d)| d.kind == 11) {
+                if let Some(Key::v_Item(ns, name)) = doc.key(i) {
+                    if self.find(&Key::v_Item(ns.clone(), name.clone())).is_some_and(|(_, d)| d.kind == 11) {
                         result.push((ns, name));
                     }
                 }
@@ -1467,7 +1516,7 @@ impl Index {
                 )
             },
             |module, owner, name, level| {
-                let (file, field) = self.find(&Key::Field(module, owner, name))?;
+                let (file, field) = self.find(&Key::v_Field(module, owner, name))?;
                 self.type_before(file, field.index, level as usize)
             },
             |i| {
@@ -1517,7 +1566,7 @@ impl Index {
                 return self.declared_type(doc, end - 2, depth + 1);
             }
             let (module, owner) = self.receiver(doc, end - 2, depth + 1)?;
-            let key = Key::Field(module, owner, doc.word(end).to_owned());
+            let key = Key::v_Field(module, owner, doc.word(end).to_owned());
             let (file, field) = self.find(&key)?;
             return self.type_before(file, field.index, depth + 1);
         }
