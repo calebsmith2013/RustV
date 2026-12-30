@@ -10,3 +10,4 @@
 {"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"rustv_syntax","arguments":{"topic":"web"}}}
 {"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"rustv_syntax","arguments":{"topic":"collections"}}}
 {"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"rustv_api","arguments":{"names":["http.Request","http.html_reply","html.block","nonexistent.test"]}}}
+{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"rustv_api","arguments":{"names":["webapp.Status","forms.Relation"]}}}

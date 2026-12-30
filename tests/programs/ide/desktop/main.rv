@@ -2157,6 +2157,33 @@ fn mcp_block_checks(mut Studio s, path tmp) -> result<Studio> {
     ok(s)
 }
 
+fn mcp_completion_owners(mut Studio s) -> result<Studio> {
+    let id="doc:main.rv";
+    for (prefix,kind,name,proof) in [
+        ("use std webapp as site; fn main(){site.Status::noT","variant","webapp.Status","MethodNotAllowed"),
+        ("use std multipart; fn file(multipart.Batch b){b.pieces[0].part.fil","field","multipart.Part","option<text> filename")
+    ] {
+        let source=prefix+"}";
+        let end=text.char_count(prefix);
+        set_value(id,source);
+        focus(id);
+        select_range(id,end,end);
+        s=pump(s,180)?;
+        s=wait_suggestions(dispatch(s,"complete","")?)?;
+        let active=option_ok_or(s.server.help.menu,"No SDK completion menu.")?;
+        if list_len(active.matches)!=1 || value("suggest-pick:0-kind")!=kind || !visible("lookup-sdk") {
+            return err("Missing SDK suggestion or owner for "+name);
+        }
+        s=wait_mcp(dispatch(s,"lookup-sdk","")?)?;
+        if value("mcp-item")!=name || !text_contains(value("mcp-source"),proof) || value(id)!=source {
+            return err("The highlighted "+kind+" did not open its SDK declaration.");
+        }
+        s=dispatch(s,"mcp-close","")?;
+    }
+    print("ok  MCP opens SDK enum and nested field owners without accepting suggestions");
+    ok(s)
+}
+
 fn mcp_checks(mut Studio s, path tmp) -> result<Studio> {
     let folder=fs.join(tmp,"MCP project");
     fs.create_dirs(folder)?;
@@ -2191,6 +2218,7 @@ fn mcp_checks(mut Studio s, path tmp) -> result<Studio> {
     s=dispatch(s,"mcp-close","")?;
     if is_none(s.idle_sdk) { return err("An idle SDK lookup should be reusable."); }
     if is_some(s.server.help.menu) || value(id)!=unfinished { return err("MCP lookup edited the source."); }
+    s=mcp_completion_owners(s)?;
     set_value(id,original);
     s=pump(s,220)?;
     s=wait_mcp(dispatch(s,"mcp","")?)?;

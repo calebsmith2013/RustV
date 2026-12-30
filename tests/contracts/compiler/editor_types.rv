@@ -87,6 +87,14 @@ fn test_editor_binding_types() -> result<unit> {
         test.equal(pick(19,some(21)),some(EditorKey::Item("x","4")));
         test.equal(pick(6,none()),some(EditorKey::Item(ns,"6")));
         test.equal(editor_binding_type(1,9,8,word,|at| none(),|i,d| none(),follow,before),some(EditorKey::Item("3","9")));
+        let branches=["let",ns,"=","if","yes","{","f","(",")","?","}","else","{","b","}",";"];
+        let token=|i| option_unwrap_or(list_get(branches,i),"");
+        test.equal(editor_branch_values(3,14,token),some([9,13]));
+        test.equal(editor_branch_values(3,10,token),none::<list<int>>());
+        test.equal(editor_branch_values(3,14,|i| if i==13 { ";" } else { token(i) }),none::<list<int>>());
+        test.equal(editor_binding_type(1,16,4,token,|i| some(14),declared,follow,before),none::<EditorKey>());
+        test.equal(editor_binding_type(1,16,4,token,|i| some(14),declared,|i,d| follow(1,d),before),follow(1,10));
+        test.equal(editor_binding_type(1,16,28,token,|i| some(14),declared,|i,d| follow(1,d),before),none::<EditorKey>());
         let out = || some(EditorKey::Item("fallback","ty"));
         test.equal(editor_method_return(ns,"Type",23,word,out),some(EditorKey::Item(ns,"Type")));
         test.equal(editor_method_return(ns,"Type",0,word,out),out());
@@ -108,7 +116,7 @@ fn test_editor_receiver() -> result<unit> {
             |i,d,path| some(EditorKey::Item(word(i),int_text(d))),|i,d,path| if i==0 { some(EditorKey::Item("pkg","Obj")) } else { none() },
             |m,ty,name,d,path| some(EditorKey::Item(m+"."+ty+"()",name+int_text(d))),
             |m,ty,name,d,path| some(EditorKey::Item(m+"."+ty,name+int_text(d))),binding,
-            |i| none(),|i,d,path| none(),|i| false,|i| none(),|i,j,path| none());
+            |i| none(),|i,d,path| none(),|i| false,|i| none(),|i| none(),|i,j,path,ty| none(),|owner,name| none());
         test.equal(resolve(2,0),some(EditorKey::Item("pkg.Obj","field1")));
         test.equal(resolve(4,2),some(EditorKey::Item("pkg.Obj()","field2")));
         test.equal(resolve(7,1),some(EditorKey::Item("alias","2")));
@@ -128,6 +136,18 @@ fn test_editor_receiver() -> result<unit> {
 fn test_editor_projection() -> result<unit> {
     trials(|n| {
         let name="Widget"+int_text(n);
+        let args=["f",":",":","<","map","<","int",",",name,">",",","T",">","("];
+        let part=|i| option_unwrap_or(list_get(args,i),"");
+        test.equal(editor_explicit_type(0,"A:json,T","A",part),some(4));
+        test.equal(editor_explicit_type(0,"A:json,T","T",part),some(11));
+        test.equal(editor_explicit_type(0,"T","T",part),none::<int>());
+        test.equal(editor_type_argument(3,1,2,part),some(11));
+        test.equal(editor_type_argument(3,2,2,part),none::<int>());
+        test.equal(editor_type_argument(3,0,2,|i| if i<12 { part(i) } else { "" }),none::<int>());
+        let handle=["t",".","Slot","<",name,">"];
+        let token=|i| option_unwrap_or(list_get(handle,i),"");
+        test.equal(editor_handle_argument(0,"task.Slot","@task.Slot:[",token),some((4,"[")));
+        test.equal(editor_handle_argument(0,"task.Slot","@task.Cache:[",token),none::<(int,text)>());
         let check=|tokens| editor_projection(list_len(tokens)-1,"",|i| tokens[i],|i| true);
         test.equal(check([name,"(",")","?","[","i","]"]),some((2,"?[")));
         test.equal(check(["(",name,"?",")","[","f","(",")","]"]),some((1,"?[")));

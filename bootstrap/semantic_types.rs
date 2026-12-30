@@ -31,7 +31,7 @@ pub(super) use standard::{action_arity, comparison_bound, explicit_parameters, o
 #[cfg(not(target_arch = "wasm32"))]
 pub(super) use standard::{editor_signatures, editor_types, sdk_package, standard_labels};
 #[cfg(all(rv_scanner, not(target_arch = "wasm32")))]
-pub(super) use standard::editor_signature_types;
+pub(super) use standard::{editor_field_type, editor_signature_types};
 
 // Source qualifications are local to one file. The standard catalog
 // already spells its module paths in full.

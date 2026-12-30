@@ -93,6 +93,10 @@ both the editor and terminal on a desktop keyboard.
   type or constructor. Run `G_DEBUG=fatal-criticals make check-ide-desktop`.
   See `tests/programs/ide/protocol.rv`, `receiver_checks` and
   `retry_completions` in the desktop tests.
+- `Completion.owner` reads `data.rustvSdkOwner` on SDK fields and variants.
+  Validate the canonical name in `mcp.rv` before Ctrl+M. Never interpret
+  arbitrary field names or local variants as SDK paths. Keep keyboard focus
+  and the untouched prefix in `mcp_completion_owners` in the desktop suite.
 - The Types group requests `textDocument/inlayHint` on demand and turns
   UTF-16 endpoints into checked Quick Open destinations in `locator.rv`.
   See `completion_checks` in the desktop suite.

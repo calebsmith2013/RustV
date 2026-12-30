@@ -6,6 +6,7 @@ from threading import Thread
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,6 +15,7 @@ root = Path(__file__).resolve().parents[2]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("driver", nargs="?", type=Path, default=root / "build/rustv")
 parser.add_argument("--catalog", action="store_true", help="compare all completions with the source exports")
+parser.add_argument("--web", action="store_true", help="replay member and enum lookups in the web examples")
 cli = parser.parse_args()
 driver = cli.driver.resolve()
 
@@ -21,6 +23,25 @@ driver = cli.driver.resolve()
 def position(text, word, n=0):
     prefix = text[:text.index(word) + n]
     return dict(line=prefix.count("\n"), character=len(prefix.split("\n")[-1].encode("utf-16-le")) // 2)
+
+
+def web_members():
+    """Replay ordinary member expressions outside comments and quoted strings.
+
+    This is a sample of positions from the bundled web examples. The focused
+    fixtures also cover incomplete names, interpolation and shadowed bindings.
+    """
+    pattern = re.compile(r'"(?:[^"\\]|\\.)*"|//[^\n]*|/\*[\s\S]*?\*/|'
+                         r'(?<=[\w)\]}?])(?:\.|::)([A-Za-z_]\w*)')
+    for path in sorted((root / "examples/web").glob("*.rv")):
+        source = path.read_text(encoding="utf-8")
+        hits = []
+        for match in pattern.finditer(source):
+            if name := match[1]:
+                before = source[:match.start(1)]
+                pos = dict(line=before.count("\n"), character=len(before.rsplit("\n", 1)[-1].encode("utf-16-le")) // 2)
+                hits.append((name, pos))
+        yield path.name, source, hits
 
 
 def check_catalog(complete):
@@ -64,8 +85,23 @@ def check_catalog(complete):
         for field in fields:
             key = field.rsplit(" ", 1)[-1]
             assert found.get(key, {}).get("detail") == field, (name, field, found.get(key))
-    print(f"Verified {len(api)} call signatures, {sum(map(len, types.values()))} library types "
-          f"and {sum(map(len, records.values()))} record fields over stdio")
+            assert found[key]["data"]["rustvSdkOwner"] == name, (name, field, found[key])
+    choices = 0
+    for row in (root / "bootstrap/lsp/catalog.api").read_text(encoding="utf-8").splitlines():
+        if not row.startswith("enum\t"):
+            continue
+        _, owner, *values = row.split("\t")
+        group = owner.partition(".")[0]
+        statement = import_line(group, "")
+        found = complete(f"{statement}\nfn main() {{ {owner}::completion_point }}")
+        assert set(found) == set(values), (owner, values, found)
+        for value in values:
+            item = found[value]
+            assert item["kind"] == 20 and item["detail"] == f"{owner}::{value}", (owner, item)
+            assert item["data"]["rustvSdkOwner"] == owner
+        choices += len(values)
+    print(f"Verified {len(api)} call signatures, {sum(map(len, types.values()))} library types, "
+          f"{choices} enum choices and {sum(map(len, records.values()))} record fields over stdio")
 
 
 def check_receivers(complete):
@@ -74,6 +110,18 @@ def check_receivers(complete):
         return complete(source.replace("@", "completion_point"))
 
     assert set(at("use std webapp; fn f(){ webapp.Q@ }")) == {"query"}
+    web = "use std webapp as site; "
+    assert at(web + "fn f(){site.Sta@}")["Status"]["kind"] == 13
+    assert set(at(web + "fn f(){site.Status::nO@}")) == {"NotFound"}
+    assert set(at(web + "type ResultCode=site.Status; fn f(){ResultCode::@}")) == {
+        "Found", "NotFound", "MethodNotAllowed", "Options"
+    }
+    assert not at(web + "fn f(){let site=0;site.Status::@}")
+    assert not at(web + "fn f(){site.Route::@}")
+    assert not at(web + "fn f(int obj){obj.site.Status::@}")
+    assert set(at(web + "enum Status { Mine } fn f(){Status::@}")) == {"Mine"}
+    auto = at("fn f(){webapp.Loc@}")["Location"]
+    assert auto["kind"] == 13 and "use std webapp;" in auto["additionalTextEdits"][0]["newText"]
     module = at("// title\r\nfn f(){ let w = Webap@ }")["webapp"]
     assert module["kind"] == 9 and module["additionalTextEdits"] == [
         dict(range=dict(start=dict(line=1, character=0), end=dict(line=1, character=0)),
@@ -241,6 +289,58 @@ def check_receivers(complete):
         assert {"path", "body", "query", "method"} <= at("use std http as h; " + source).keys(), source
     assert not at("use std http; fn f(http.Request req){ let alias=req; { let alias=3; alias.@ } }")
     assert "count" in at("use std http; " + record + "fn f(Row http){ http.@ }")
+    branches = record + "struct Other(int alternate); fn make(int x)->result<Row>{loop{}} "
+    for choice in ["if a {make(0)?} else {make(make(1)?.count)?}",
+                   "if a {x} else if b {y} else {make(2)?}",
+                   "if a {let u=x;u} else {y}"]:
+        assert set(at(branches+"fn f(Row x,Row y,bool a,bool b){let row="+choice+";row.@}")) == {"count"}, choice
+    for choice in ["if a {x} else {z}", "if a {x} else {missing}", "if a {x;} else {x}",
+                   "if a {x}", "if a {x} else {}", "if a {x} else {z + x}"]:
+        assert not at(branches+"fn f(Row x,Other z,bool a){let row="+choice+";row.@}"), choice
+    handles = "use std task as t; use std csv; use std json; " + record
+    for source in ['fn f(t.Cache<Row> c){if let some(x)=t.cache_get(c,"k"){x.@}}',
+                   'fn f(t.Cache<Row> c){let some(x)=t.cache_get(c,"k") else {return;};x.@}',
+                   'fn f(){let c:t.Cache<Row>=t.cache(1);t.cache_get(c,"k")?.@}',
+                   'type C=t.Cache<list<Row>>; fn f(C c){t.cache_peek(c,"k")?[0].@}',
+                   'fn f(t.ReadSlot<Row> x){x.value?.@}',
+                   'fn f(t.Slot<Row> state){let view=t.slot_read(state);let v=option_ok_or(view.value,0)?;v.@}',
+                   'struct Bundle(t.Slot<Row> state); fn f(Bundle b){t.slot_read(b.state).value?.@}',
+                   'fn f(text s){let rows=csv.decode::<Row>(s)?;for row in rows {row.@}}',
+                   'fn f(text s){json.decode::<Row>(s)?.@}',
+                   'fn f(text s){json.decode::<list<Row>>(s)?[0].@}']:
+        assert set(at(handles + source)) == {"count"}, source
+    for source in ['fn f(t.Cache<Row> c){t.cache_get(c,"k").@}',
+                   'fn f(t.Slot<Row> c){t.cache_get(c,"k")?.@}',
+                   'fn f(t.Cache<int> c){t.cache_get(c,"k")?.@}',
+                   'fn f(t.Cache<Row,int> c){t.cache_get(c,"k")?.@}',
+                   'fn f(t.ReadSlot<Row> x){x.revision.@}',
+                   'fn f(t.ReadSlot<Row> x){x.value.@}',
+                   'fn f(text s){csv.decode::<Row>(s)?.@}',
+                   'fn f(text s){json.decode::<Row,int>(s)?.@}',
+                   'fn f(text s){let json=0;json.decode::<Row>(s)?.@}']:
+        assert not at(handles + source), source
+    # The owner, not the spelling of a local binding, selects each SDK field.
+    for source in ["fn f(upload.Batch b){b.pieces[0].part.@}",
+                   "fn f(upload.Batch b){for p in b.pieces {let item=p.part;item.@}}",
+                   "fn f(upload.Decoder d){let b=upload.feed(d,b\"\",true)?;b.pieces[1].part.@}",
+                   "fn f(upload.Decoder d){let ok(b)=upload.feed(d,b\"\",true) else {return;};"
+                   "for p in b.pieces {p.part.@}}",
+                   "type B=upload.Batch; struct Row(B data); fn f(Row r){r.data.pieces[0].part.@}",
+                   "fn make()->upload.Batch{loop{}} fn f(){make().pieces[0].part.@}",
+                   "fn f(upload.Piece item, int part){item.part.@}"]:
+        assert set(at("use std multipart as upload; " + source)) == {"name", "filename", "content_type", "data"}, source
+    for source in ["fn f(upload.Batch b){b.pieces.@}",
+                   "fn f(upload.Batch b){b.pieces.part.@}",
+                   "fn f(upload.Batch b){b.pieces[0].part().@}",
+                   "fn f(upload.Batch b,upload.Part part){b.unknown.part.@}",
+                   "fn f(upload.Decoder d){upload.feed(d,b\"\",true).pieces[0].part.@}",
+                   "fn f(upload.Decoder d){let upload=0;upload.feed(d,b\"\",true)?.pieces[0].part.@}"]:
+        assert not at("use std multipart as upload; " + source), source
+    assert set(at("use std webapp as w; fn f(w.Call call){call.args.@}")) == {"strings", "flags", "numbers"}
+    events = "use std http; use std sse; fn f(http.Stream r, sse.Decoder d){"
+    assert set(at(events+"while let some(b)=http.read_events(r,d,8)?{for e in b.events {e.@}}}")) == {
+        "kind", "data", "id"
+    }
     wrapped = "use std http; " + record + "struct Wrapper(Row request, Row http, int other); "
     assert set(at(wrapped + "fn f(http.Request request, Wrapper obj){ obj.request.@ }")) == {"count"}
     assert set(at(wrapped + "fn f(Wrapper obj){ obj.http.@ }")) == {"count"}
@@ -461,6 +561,11 @@ fn main() { let ch: task.Channel = loop {}; }
                     return members("completion_point")
 
                 check_receivers(complete)
+                version += 1
+                sample = "use std webapp as w; fn f(){w.Status::Found}"
+                edit(version, sample)
+                hover = ask("textDocument/hover", dict(textDocument=doc, position=position(sample, "Status", 1)))
+                assert "enum webapp.Status { Found, NotFound, MethodNotAllowed, Options }" in hover["contents"]["value"]
                 for sample in ("struct Row(int count); fn f(list<Row> rows){ print(rows[0].count); }",
                                "struct Row(int count); fn f((int,Row) pair){ print(pair.1.count); }",
                                "use std seq; struct Row(int count); fn f(list<Row> rows){seq.map(rows,|r|r.count)}",
@@ -473,6 +578,19 @@ fn main() { let ch: task.Channel = loop {}; }
                     assert target["range"]["start"] == position(sample, "count"), target
                 if cli.catalog:
                     check_catalog(complete)
+                if cli.web:
+                    failures = []
+                    total = 0
+                    for file, sample, hits in web_members():
+                        version += 1
+                        edit(version, sample)
+                        for name, pos in hits:
+                            items = ask("textDocument/completion", dict(textDocument=doc, position=pos))
+                            if not any(item["label"] == name for item in items):
+                                failures.append(f"{file}:{pos['line'] + 1}:{pos['character'] + 1} {name}")
+                        total += len(hits)
+                    assert total and not failures, (len(failures), failures[:20])
+                    print(f"Verified {total} member and enum lookups in the RustV web examples")
             shutdown()
             return
         result = diagnostics(1)

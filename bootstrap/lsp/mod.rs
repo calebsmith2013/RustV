@@ -42,8 +42,8 @@ pub(super) fn console_signatures() -> String {
 // the compiler's package registry so SDK imports stay in sync.
 pub(super) fn mcp_catalog() -> String {
     let api = catalog::builtins();
-    let types = api.types.iter()
-        .map(|(key, detail)| format!("{}:{}", quote(key), quote(detail)))
+    let types = api.types.keys()
+        .map(|key| format!("{}:{}", quote(key), quote(&api.type_detail(key).unwrap())))
         .collect::<Vec<_>>();
     let fields = api.fields.iter().map(|(key, members)| {
         let rows = members.iter().map(|(field, ty)| quote(&format!("{ty} {field}"))).collect::<Vec<_>>();

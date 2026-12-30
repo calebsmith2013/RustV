@@ -18,7 +18,17 @@ pub(super) struct Catalog {
     pub entries: BTreeMap<String, Entry>,
     pub types: BTreeMap<String, String>,
     pub traits: Vec<(&'static str, &'static str)>,
+    pub enums: BTreeMap<String, Vec<&'static str>>,
     pub fields: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl Catalog {
+    pub fn type_detail(&self, name: &str) -> Option<String> {
+        if let Some(values) = self.enums.get(name) {
+            return Some(format!("enum {name} {{ {} }}", values.join(", ")));
+        }
+        self.types.get(name).cloned()
+    }
 }
 
 pub(super) fn builtins() -> Catalog {
@@ -49,6 +59,10 @@ pub(super) fn builtins() -> Catalog {
             "trait" => {
                 api.traits.push(name.split_once('.').unwrap());
                 api.types.insert(name.to_owned(), format!("trait {name}"));
+                continue;
+            }
+            "enum" => {
+                api.enums.insert(name.to_owned(), row.collect());
                 continue;
             }
             "record" => {

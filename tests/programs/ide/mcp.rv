@@ -17,12 +17,23 @@ fn test_mcp_names_at_caret() -> result<unit> {
     test.equal(mcp_qualified(imports,"gz.compress"),"gzip.compress");
     test.equal(mcp_qualified(imports,"h.Request"),"http.Request");
     test.equal(mcp_qualified("use local file as h; fn f(){ }","h.Request"),"h.Request");
-    test.equal(mcp_signature_name(Completion("compress","await_rust(gzip.compress(bytes data, int level)) -> result<bytes>","compress",[],3,"")),some("gzip.compress"));
-    test.equal(mcp_signature_name(Completion("Request","http.Request (import std http)","Request",[],25,"")),some("http.Request"));
-    test.equal(mcp_signature_name(Completion("Graph","ord graph.Graph<int>","Graph",[],25,"")),some("graph.Graph"));
+    test.equal(mcp_signature_name(Completion("compress","await_rust(gzip.compress(bytes data, int level)) -> result<bytes>","compress",[],3,"","")),some("gzip.compress"));
+    test.equal(mcp_signature_name(Completion("Request","http.Request (import std http)","Request",[],25,"","")),some("http.Request"));
+    let data=json.parse("[{\"label\":\"name\",\"kind\":5,\"data\":{\"rustvSdkOwner\":\"multipart.Part\"}},"+
+        "{\"label\":\"Found\",\"kind\":20,\"data\":{\"rustvSdkOwner\":\"webapp.Status\"}},"+
+        "{\"label\":\"other\",\"kind\":5,\"data\":\"ignored\"}]")?;
+    let members=completion_items(data,"")?;
+    test.equal(mcp_signature_name(members[0]),some("multipart.Part"));
+    test.equal(mcp_signature_name(members[1]),some("webapp.Status"));
+    test.equal(mcp_signature_name(members[2]),none::<text>());
+    test.equal(mcp_signature_name(Completion("name","text name","name",[],5,"","../bad")),none::<text>());
+    test.equal(mcp_signature_name(Completion("Found","Found","Found",[],20,"","webapp.")),none::<text>());
+    test.equal(mcp_signature_name(Completion("Mode","enum Mode { A }","Mode",[],13,"","")),none::<text>());
+    test.equal(mcp_signature_name(Completion("Mode","enum foo.Mode { A, B } (import std foo)","Mode",[],13,"","")),some("foo.Mode"));
+    test.equal(mcp_signature_name(Completion("Graph","ord graph.Graph<int>","Graph",[],25,"","")),some("graph.Graph"));
     test.equal(mcp_qualified("use local as w;\nfn x() {}\nuse std webapp as w;","w.asset"),"w.asset");
-    test.equal(mcp_signature_name(Completion("trim","text.trim(text value) -> text","trim",[],3,"")),some("text.trim"));
-    test.expect(is_none(mcp_signature_name(Completion("work","fn work(int x)","work",[],3,""))),"Local declaration");
+    test.equal(mcp_signature_name(Completion("trim","text.trim(text value) -> text","trim",[],3,"","")),some("text.trim"));
+    test.expect(is_none(mcp_signature_name(Completion("work","fn work(int x)","work",[],3,"",""))),"Local declaration");
     for name in ["", "file/name", "let x", "a.1", "a.b.c", "x\nother", "print(value)"] {
         test.expect(is_none(mcp_name(name)),"Query can contain only a RustV name");
     }

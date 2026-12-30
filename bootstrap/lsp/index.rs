@@ -1242,12 +1242,27 @@ impl Index {
     }
 
     #[cfg(rv_scanner)]
-    pub fn variant_owner(&self, doc: &Document, i: usize) -> Option<TraitName> {
+    fn variant_subject(&self, doc: &Document, i: usize) -> Option<Key> {
         let pos = scanner::rv_editor_variant_start(
             i as u64, |i| doc.word(i as usize).to_owned(),
             |i| super::features::type_arguments_start(doc, i as usize).map(|n| n as u64),
         )?;
-        let Key::v_Item(ns, name) = self.declared_type(doc, pos as usize, 0, String::new())? else { return None };
+        let pos = pos as usize;
+        if pos > 0 && doc.word(pos - 1) == "." || doc.binding_at(doc.word(pos), pos).is_some() {
+            return None;
+        }
+        self.declared_type(doc, pos, 0, String::new())
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn sdk_variant_owner(&self, doc: &Document, i: usize) -> Option<String> {
+        let Key::v_Api(name) = self.variant_subject(doc, i)? else { return None };
+        Some(name)
+    }
+
+    #[cfg(rv_scanner)]
+    pub fn variant_owner(&self, doc: &Document, i: usize) -> Option<TraitName> {
+        let Key::v_Item(ns, name) = self.variant_subject(doc, i)? else { return None };
         let key = (ns, name);
         scanner::rv_editor_variant_owner(doc.namespace.clone(), key, |ns, ty| {
             let (_, owner) = self.find(&Key::v_Item(ns, ty))?;
@@ -1465,8 +1480,12 @@ impl Index {
             depth as u64, doc.namespace.clone(), pos, |i| doc.word(i as usize).to_owned(),
             |alias| doc.imports.get(&alias).cloned(),
         )?;
-        if matches!(name, Key::v_Api(_)) {
-            return steps.is_empty().then_some(name);
+        if let Key::v_Api(ref path) = name {
+            if steps.is_empty() { return Some(name); }
+            let (first, path) = scanner::rv_editor_handle_argument(
+                pos, path.clone(), steps, |i| doc.word(i as usize).to_owned(),
+            )?;
+            return self.declared_type(doc, first as usize, depth + 1, path);
         }
         let (file, item) = self.find(&name)?;
         scanner::rv_editor_declared_type(
@@ -1721,7 +1740,7 @@ impl Index {
     }
 
     #[cfg(rv_scanner)]
-    fn sdk_signature(&self, doc: &Document, i: usize) -> Option<String> {
+    fn sdk_signature(&self, doc: &Document, i: usize) -> Option<(String, String)> {
         // Only resolve a direct SDK call here. Following an
         // arbitrary method would restart receiver inference.
         if i > 0 && doc.word(i - 1) == "." && (i < 2
@@ -1732,12 +1751,17 @@ impl Index {
             return None;
         }
         let Key::v_Api(name) = self.resolve(doc, i)? else { return None };
-        super::super::semantic_types::editor_signature_types(&name).map(str::to_owned)
+        let (params, types) = super::super::semantic_types::editor_signature_types(&name)?;
+        Some((params.unwrap_or_default().to_owned(), types.to_owned()))
     }
 
     #[cfg(rv_scanner)]
-    pub fn result_source(&self, doc: &Document, callee: u64, close: u64, steps: String) -> Option<(u64, String)> {
-        let types = self.sdk_signature(doc, callee as usize)?;
+    pub fn result_source(&self, doc: &Document, callee: u64, close: u64, steps: String,
+                         signature: Option<String>) -> Option<(u64, String)> {
+        let types = match signature {
+            Some(types) => types,
+            None => self.sdk_signature(doc, callee as usize)?.1,
+        };
         scanner::rv_editor_result_source(
             callee, close, steps, types,
             |i| doc.word(i as usize).to_owned(),
@@ -1753,7 +1777,7 @@ impl Index {
             at as u64, close as u64,
             |i| doc.word(i as usize).to_owned(),
             |i| doc.callback_headers.get(&(i as usize)).map(|&start| start as u64),
-            |i| self.sdk_signature(doc, i as usize),
+            |i| self.sdk_signature(doc, i as usize).map(|(_, types)| types),
         )
     }
 
@@ -1791,7 +1815,10 @@ impl Index {
             |i, level, path| self.type_before(doc, i as usize, level as usize, path),
             |i| matches!(self.resolve(doc, i as usize), Some(Key::v_Api(_))),
             |i| self.callback_source(doc, i as usize),
-            |i, close, path| self.result_source(doc, i, close, path),
+            |i| self.sdk_signature(doc, i as usize),
+            |i, close, path, types| self.result_source(doc, i, close, path, Some(types)),
+            |owner, name| super::super::semantic_types::editor_field_type(&owner, &name)
+                .map(|(ty, single)| (ty.to_owned(), single)),
             steps,
         )
     }

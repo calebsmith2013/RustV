@@ -17,8 +17,14 @@ fn array(rows: impl Iterator<Item = String>) -> String {
 
 #[cfg(rv_scanner)]
 fn completion(list: &mut BTreeMap<String, String>, name: &str, kind: u8, detail: &str, docs: &str) {
+    completion_owner(list, name, kind, detail, docs, "");
+}
+
+#[cfg(rv_scanner)]
+fn completion_owner(list: &mut BTreeMap<String, String>, name: &str, kind: u8,
+                    detail: &str, docs: &str, owner: &str) {
     let item = scanner::rv_editor_completion(
-        name.to_owned(), kind as u64, detail.to_owned(), docs.to_owned(), String::new(),
+        name.to_owned(), kind as u64, detail.to_owned(), docs.to_owned(), String::new(), owner.to_owned(),
     );
     list.insert(name.to_owned(), item);
 }
@@ -69,6 +75,9 @@ fn library_members(api: &Catalog, module: &str, types: bool, mut add: impl FnMut
     } else {
         for (key, item) in api.entries.range(path.clone()..).take_while(|(k, _)| k.starts_with(&path)) {
             add(&key[path.len()..], 3, &item.signature, &item.summary);
+        }
+        for key in api.enums.range(path.clone()..).map(|(k, _)| k).take_while(|k| k.starts_with(&path)) {
+            add(&key[path.len()..], 13, &api.type_detail(key).unwrap(), "");
         }
     }
 }
@@ -266,6 +275,14 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
         }
     } else if matches!(zone, Zone::v_Variants) {
         let i = doc.starts.partition_point(|&n| n < before.len());
+        #[cfg(rv_scanner)]
+        if let Some(key) = index.sdk_variant_owner(doc, i) {
+            if let Some(choices) = api.enums.get(&key) {
+                for name in choices.iter().filter(|name| matches(name)) {
+                    completion_owner(&mut list, name, 20, &format!("{key}::{name}"), "", &key);
+                }
+            }
+        }
         if let Some((ns, ty)) = index.variant_owner(doc, i) {
             for file in index.files.values().filter(|f| f.namespace == ns) {
                 for def in &file.definitions {
@@ -361,9 +378,19 @@ fn complete(doc: &Document, index: &Index, api: &Catalog, offset: usize) -> Stri
             let (receivers, library) = index.member_receivers(doc, end);
             #[cfg(not(rv_scanner))]
             let (receivers, library) = (index.receivers(doc, end), None::<String>);
-            if let Some(fields) = library.as_ref().and_then(|name| api.fields.get(name))
-                .or_else(|| standard_fields(api, index, doc, end))
-            {
+            let known = library.as_ref().and_then(|name| api.fields.get_key_value(name));
+            #[cfg(rv_scanner)]
+            let fields = known.or_else(|| standard_fields(api, index, doc, end));
+            #[cfg(not(rv_scanner))]
+            let fields = known.map(|(_, fields)| fields).or_else(|| standard_fields(api, index, doc, end));
+            #[cfg(rv_scanner)]
+            if let Some((owner, fields)) = fields {
+                for (field, ty) in fields.iter().filter(|(field, _)| matches(field)) {
+                    completion_owner(&mut list, field, 5, &format!("{ty} {field}"), "", owner);
+                }
+            }
+            #[cfg(not(rv_scanner))]
+            if let Some(fields) = fields {
                 for (field, ty) in fields {
                     completion(&mut list, field, 5, &format!("{ty} {field}"), "");
                 }
@@ -582,7 +609,7 @@ fn standard_fields<'a>(
     index: &Index,
     doc: &Document,
     end: usize,
-) -> Option<&'a BTreeMap<String, String>> {
+) -> Option<(&'a String, &'a BTreeMap<String, String>)> {
     let name = scanner::rv_editor_field_receiver(
         end as u64,
         |i| doc.binding_at(doc.word(i as usize), i as usize).map(|def| def.index as u64),
@@ -595,9 +622,9 @@ fn standard_fields<'a>(
         },
         |name| api.entries.get(&name).map(|item| (item.output.clone(), item.needs_await)),
         |i| index.callback_source(doc, i as usize),
-        |i, close, path| index.result_source(doc, i, close, path),
+        |i, close, path| index.result_source(doc, i, close, path, None),
     )?;
-    api.fields.get(&name)
+    api.fields.get_key_value(&name)
 }
 
 #[cfg(not(rv_scanner))]
@@ -1230,11 +1257,11 @@ pub(super) fn request(
                     || hints.lookup(index, file, d.index).map(str::to_owned),
                 ))
             } else if let Key::v_Api(name) = key {
-                let ty = api.types.get(&name);
+                let ty = api.type_detail(&name);
                 let item = api.entries.get(&name);
                 let slot = ty.is_some() && item.is_some() && i >= 2 && library_type_slot(doc, i - 2);
                 scanner::rv_editor_hover_api(
-                    ty.cloned(), slot,
+                    ty, slot,
                     item.map(|e| (e.signature.clone(), e.summary.clone(), e.browser)),
                     || api.fields.get(&name).map(|fields| scanner::RvList::new(fields.iter()
                         .map(|(label, ty)| (label.clone(), ty.clone())).collect())),

@@ -7,6 +7,8 @@ fn test_editor_completion() -> result<unit> {
         let name = "Do"+int_text(n);
         test.equal(editor_completion(name,3,"a\"b","z\n"),
             "{\"label\":\""+name+"\",\"kind\":3,\"detail\":\"a\\\"b\",\"documentation\":\"z\\n\"}");
+        test.equal(editor_completion(name,5,"text "+name,"","","demo.Row"),
+            "{\"label\":\""+name+"\",\"kind\":5,\"detail\":\"text "+name+"\",\"documentation\":\"\",\"data\":{\"rustvSdkOwner\":\"demo.Row\"}}");
         let kinds = [12,23,10,11,14,26,2,0];
         let expected = [3,22,13,8,21,25,9,6];
         for i in 0..list_len(kinds) { test.equal(editor_kind(kinds[i]),expected[i]); }
@@ -227,6 +229,11 @@ fn test_editor_sdk_output() -> result<unit> {
         test.equal(editor_sdk_output("list<(int, T)>","[.0:"),some(("int","")));
         test.equal(editor_sdk_output("list<(int, T)>","[.2:"),none::<(text,text)>());
         test.equal(editor_field_output("result<(int, "+name+")>",false,false,"?.1:"),some(name));
+        test.equal(editor_sdk_output("task.Cache<list<T>>","@task.Cache:["),some(("T","")));
+        test.equal(editor_sdk_output("task.Slot<T>","@task.Cache:"),none::<(text,text)>());
+        test.equal(editor_sdk_output("a.Map<K,V>","@a.Map:"),none::<(text,text)>());
+        test.equal(editor_callback_input("task.Cache<T>","T"),some("@task.Cache:"));
+        test.equal(editor_callback_input("list<task.Cache<T>>","T"),none::<text>());
         let tokens=["s",".","zip","(","[","1",",","2","]",",",name,",",")"];
         let word=|i| option_unwrap_or(list_get(tokens,i),"");
         let sig="list<(T, U)>\tlist<T>\tlist<U>";

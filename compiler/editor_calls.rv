@@ -2,9 +2,10 @@
 use std text as utf8;
 
 // Completion items share the JSON writer used for all editor replies.
-fn editor_completion(text name, int kind, text detail, text docs, text extra="") -> text {
+fn editor_completion(text name, int kind, text detail, text docs, text extra="", text owner="") -> text {
+    let data=if owner=="" { "" } else { ",\"data\":{\"rustvSdkOwner\":"+editor_quote(owner)+"}" };
     "{\"label\":"+editor_quote(name)+",\"kind\":"+int_text(kind)+",\"detail\":"+editor_quote(detail)+
-        ",\"documentation\":"+editor_quote(docs)+extra+"}"
+        ",\"documentation\":"+editor_quote(docs)+extra+data+"}"
 }
 
 // Distinguish a qualified type from a constructor of the same name.
@@ -188,9 +189,17 @@ fn editor_sdk_output(mut text ty, mut text steps) -> option<(text,text)> {
             continue;
         }
         let ok(parts)=utf8.split_once(ty,"<") else { return none(); };
+        let fields=utf8.strip_suffix(parts[1],">")?;
+        // A projected handle must match the full public SDK path.
+        // Never use the first parameter of an unrelated type.
+        if utf8.starts_with(steps,"@") {
+            steps=utf8.strip_prefix(steps,"@"+parts[0]+":")?;
+            if is_some(editor_type_slot(fields,1)) { return none(); }
+            ty=editor_type_slot(fields,0)?;
+            continue;
+        }
         let step=steps[..1];
         if !editor_layer(parts[0],step) { return none(); }
-        let fields=utf8.strip_suffix(parts[1],">")?;
         ty=editor_type_slot(fields,if step=="v" || step=="e" { 1 } else { 0 })?;
         steps=steps[1..];
     }
@@ -202,6 +211,11 @@ fn editor_callback_input(text input, text name) -> option<text> {
     if input=="list<"+name+">" { return some("["); }
     if input=="list<list<"+name+">>" { return some("[["); }
     if input=="option<"+name+">" { return some("o"); }
+    if let some(owner)=utf8.strip_suffix(input,"<"+name+">") {
+        if let ok(pair)=utf8.split_once(owner,".") {
+            if identifier_spelling(pair[0]) && identifier_spelling(pair[1]) { return some("@"+owner+":"); }
+        }
+    }
     let result_type=utf8.strip_prefix(input,"result<")?;
     let args=utf8.strip_suffix(result_type,">")?;
     if editor_type_slot(args,0)==some(name) { return some("r"); }

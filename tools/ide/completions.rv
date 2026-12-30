@@ -118,9 +118,11 @@ fn completion_kind(int kind) -> text {
     if kind==5 { return "field"; }
     if kind==6 { return "let"; }
     if kind==9 { return "mod"; }
+    if kind==13 { return "enum"; }
     if kind==14 { return "key"; }
+    if kind==20 { return "variant"; }
     if kind==21 { return "const"; }
-    if list_contains([7,8,13,20,22,25],kind) { return "type"; }
+    if list_contains([7,8,22,25],kind) { return "type"; }
     "·"
 }
 
@@ -172,15 +174,18 @@ fn render_suggestions(CompletionMenu menu, Word word) {
         highlight_label(id+"-name",from,from+text.byte_len(word.prefix));
         show(id+"-import",list_len(item.imports)>0);
         class(id,"chosen",menu.selected==at);
-        tip(id,text.trim(item.detail+"\n"+item.summary));
+        // A stationary pointer can land on a different row while
+        // typing. Keep the selected signature visible in the footer.
+        control_name(id,text.trim(item.label+"   "+item.detail+" "+item.summary));
     }
     let current=menu.items[menu.matches[menu.selected]];
     let detail=if current.detail!="" { current.detail } else { current.insert };
     set_value("suggest-detail",brief(detail,200));
-    tip("suggest-detail",detail);
+    // Short tips repeat the visible text and cover the menu keys.
+    tip("suggest-detail",if text.char_count(detail)>46 { detail } else { "" });
     set_value("suggest-doc",brief(current.summary,180));
     show("suggest-doc",current.summary!="");
-    tip("suggest-doc",current.summary);
+    tip("suggest-doc",if text.char_count(current.summary)>46 { current.summary } else { "" });
     set_value("suggest-count",f"{menu.selected+1} of {count}");
     show("lookup-sdk",is_some(mcp_signature_name(current)));
     show("suggest-return",menu.enter);

@@ -33,6 +33,18 @@ fn mcp_name(text candidate) -> option<text> {
 }
 
 fn mcp_signature_name(Completion item) -> option<text> {
+    // A field or variant has no standalone SDK entry. Look up its
+    // catalog owner only when the server explicitly supplied one.
+    if item.kind==5 || item.kind==20 {
+        if text.ends_with(item.owner,".") { return none(); }
+        return mcp_name(item.owner);
+    }
+    if item.kind==13 {
+        let declaration=text.strip_prefix(item.detail,"enum ")?;
+        let name=mcp_name(text.first_segment(declaration," {"))?;
+        if text.ends_with(name,"."+item.label) { return some(name); }
+        return none();
+    }
     let details=option_unwrap_or(text.strip_prefix(item.detail,"await_rust("),item.detail);
     let mut head=text.first_segment(details,"(");
     if item.kind==25 || item.kind==8 {

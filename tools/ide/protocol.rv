@@ -9,7 +9,7 @@ use std url;
 json struct Point(int line, int character);
 json struct Span(Point start, Point end);
 json struct Replacement(Span range, text newText);
-struct Completion(text label, text detail, text insert, list<Replacement> imports, int kind, text summary);
+struct Completion(text label, text detail, text insert, list<Replacement> imports, int kind, text summary, text owner);
 struct Word(text prefix, int start, int end);
 struct Edit(text updated, int cursor);
 struct Location(text name, text file, Span span);
@@ -136,7 +136,10 @@ fn completion_items(json.Value response, text typed, bool core=false) -> result<
         }
         let kind=if let some(raw)=json.get(record,"kind") { option_unwrap_or(json.int(raw),0) } else { 0 };
         let summary=option_unwrap_or(completion_text(record,"documentation"),"");
-        push(items,Completion(label,detail,insert,imports,kind,summary));
+        let owner=if let some(data)=json.get(record,"data") {
+            option_unwrap_or(completion_text(data,"rustvSdkOwner"),"")
+        } else { "" };
+        push(items,Completion(label,detail,insert,imports,kind,summary,owner));
     }
     ok(items)
 }

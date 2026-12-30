@@ -231,9 +231,22 @@ pub(crate) fn editor_signatures() -> impl Iterator<Item = (String, &'static str)
 }
 
 #[cfg(all(rv_scanner, not(target_arch = "wasm32")))]
-pub(crate) fn editor_signature_types(name: &str) -> Option<&'static str> {
+pub(crate) fn editor_signature_types(name: &str) -> Option<(Option<&'static str>, &'static str)> {
     let (module, item) = name.split_once('.').unwrap_or(("core", name));
-    Some(columns(find_signature(module, item)?.types).1)
+    Some(columns(find_signature(module, item)?.types))
+}
+
+// Read a single public field from the existing index. Keep the
+// catalog spelling, including qualifiers and generic arguments.
+#[cfg(all(rv_scanner, not(target_arch = "wasm32")))]
+pub(crate) fn editor_field_type(owner: &str, field: &str) -> Option<(&'static str, bool)> {
+    let ty = record(owner)?.fields.split('\t').find_map(|entry| {
+        let (ty, name) = entry.rsplit_once(' ')?;
+        (name == field).then_some(ty)
+    })?;
+    let single = owner.split_once('.').and_then(|(group, name)| library_type(group, name))
+        .is_some_and(|info| info.slots == 1);
+    Some((ty, single))
 }
 
 #[cfg(rv_scanner)]
