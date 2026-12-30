@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// Check the flag combinations before touching a project or replay file.
+// Values for -o, --replay and --controls have already been consumed.
+fn web_switches(int consoles, int playgrounds, bool raw, bool controls, bool replay, bool arguments)
+        -> result<(bool,bool)> {
+    if consoles>1 { return err("duplicate --console"); }
+    let console=consoles==1;
+    if console && (controls || replay) {
+        return err("--console cannot be combined with --controls or --replay");
+    }
+    if playgrounds>1 { return err("duplicate --playground"); }
+    if raw && playgrounds!=0 { return err("--playground writes a standalone .html file"); }
+    if raw && (controls || replay || arguments) {
+        return err("use HTML output to embed arguments, controls or a replay");
+    }
+    ok((console,playgrounds==1))
+}
+
+// The browser joins arguments with spaces for the playground and the
+// console. Validate the complete byte budget before converting any text.
+fn web_arguments(int count, bool spaces, fn(int) -> int size, fn(int) -> option<bytes> value)
+        -> result<text> {
+    let limit="use at most 256 arguments and 32 KiB of argument text";
+    if count>256 { return err(limit); }
+    let mut left=32768;
+    if count>0 && spaces { left-=count-1; }
+    for i in 0..count {
+        let n=size(i);
+        if n>left { return err(limit); }
+        left-=n;
+    }
+    let mut values=list<text>();
+    for i in 0..count {
+        let some(arg)=value(i) else { return err("web inputs must be UTF-8"); };
+        push(values,"\""+web_payload(arg)+"\"");
+    }
+    ok(text_join(values,","))
+}
+
+fn web_controls(int size, fn() -> option<bytes> value) -> result<text> {
+    if size>2048 { return err("use at most 2048 bytes of controls text"); }
+    let some(controls)=value() else { return err("web inputs must be UTF-8"); };
+    ok(web_payload(controls))
+}
+
+fn web_replay(int size, fn() -> bytes read) -> result<text> {
+    if size==0 || size>2097152 { return err("web replay must contain 1 byte to 2 MiB of JSON"); }
+    ok(web_payload(read()))
+}
+
+fn web_presentation(bool console, bool lantern, bool game, bool canvas, bool replay) -> result<unit> {
+    let visual=game || canvas;
+    if console && visual { return err("omit --console to export a Lantern canvas or game loop"); }
+    if !console && (!lantern || !visual) {
+        return err("web builds need lantern.frame, lantern.sketch or lantern.run. Use rustv web --console for a text program");
+    }
+    if replay && !game { return err("a still drawing has no input to replay"); }
+    ok(())
+}
+
+// Arguments, hint and replay contain only Base64 with JSON punctuation.
+// Preserve editor field order so CLI and browser exports are identical.
+fn web_fields(text args, bool console, bool playground, option<text> hint, option<text> replay)
+        -> list<text> {
+    let mut fields=["\"args\":["+args+"]"];
+    if console { push(fields,"\"console\":true"); }
+    if playground { push(fields,"\"stdin\":\"\""); }
+    if let some(label)=hint { push(fields,"\"hint\":\""+label+"\""); }
+    else if playground { push(fields,"\"hint\":\"\""); }
+    if let some(tape)=replay { push(fields,"\"replay\":\""+tape+"\""); }
+    fields
+}

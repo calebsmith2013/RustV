@@ -2943,6 +2943,8 @@ Integrity	compiler.embedded_files	test_asset_output	compiler.asset_filename comp
 Integrity	compiler.preview_files	test_preview_fixtures	compiler.preview_fixtures	Read only literal test fixtures from imported test modules and preserve the file scope of aliases
 Limits	compiler.preview_files	test_preview_limits	compiler.preview_source_budget compiler.preview_case_budget compiler.preview_asset_budget	Charge source text, cases and attachments to the offline playground limits
 Integrity	compiler.preview_files	test_preview_reply	compiler.web_payload compiler.preview_error compiler.preview_reply	Keep binary data out of the HTML template and serialize sample, error and live test replies in wire order
+Integrity	compiler.web_options	test_web_settings	compiler.web_switches compiler.web_presentation compiler.web_fields	Check console and replay compatibility, raw output and editor field order
+Limits	compiler.web_options	test_web_values	compiler.web_arguments compiler.web_controls compiler.web_replay	Bound argument text, joining spaces, controls and replay bytes before encoding
 Integrity	compiler.bundle_paths	test_bundle_names	compiler.bundle_device compiler.bundle_component compiler.bundle_path	Keep downloaded names portable across separators, controls, multibyte path limits and device aliases
 Integrity	compiler.bundle_paths	test_bundle_budget	compiler.bundle_capacity	Reserve the checksum entry and reject overflowing byte counts before adding
 Integrity	compiler.bundle_paths	test_bundle_runtime	compiler.bundle_automatic compiler.bundle_launcher	Select only runtime libraries and preserve Linux launcher argument forwarding

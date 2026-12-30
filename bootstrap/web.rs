@@ -7,6 +7,8 @@ use playground::Playground;
 pub(super) use playground::portable;
 use super::launch::{option, starter_controls, Work};
 use super::{bundled_compiler, check_output, compile_sources, Libraries, Result};
+#[cfg(rv_scanner)]
+use super::scanner;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{Read, Write};
@@ -58,6 +60,7 @@ pub(super) fn encode(data: &[u8]) -> String {
     result
 }
 
+#[cfg(not(rv_scanner))]
 fn encoded_text(value: &OsStr) -> Result<String> {
     Ok(encode(
         value.to_str().ok_or("web inputs must be UTF-8")?.as_bytes(),
@@ -72,6 +75,13 @@ struct WebInputs {
 }
 
 impl WebInputs {
+    #[cfg(rv_scanner)]
+    fn check(&self, libraries: &Libraries) -> Result<()> {
+        scanner::rv_web_presentation(self.console, libraries.lantern, libraries.game_loop,
+                                     libraries.canvas, self.replay.is_some())
+    }
+
+    #[cfg(not(rv_scanner))]
     fn check(&self, libraries: &Libraries) -> Result<()> {
         let visual = libraries.game_loop || libraries.canvas;
         if self.console && visual {
@@ -93,6 +103,13 @@ impl WebInputs {
     }
 
     // Keep the field order used by the editor for identical standalone pages.
+    #[cfg(rv_scanner)]
+    fn fields(self, playground: bool) -> Vec<String> {
+        scanner::rv_web_fields(self.args, self.console, playground, self.hint, self.replay)
+            .as_slice().to_vec()
+    }
+
+    #[cfg(not(rv_scanner))]
     fn fields(self, playground: bool) -> Vec<String> {
         let mut fields = vec![format!("\"args\":[{}]", self.args)];
         if self.console {
@@ -121,21 +138,35 @@ fn options(
     playground: bool,
     console: bool,
 ) -> Result<WebInputs> {
-    let spaces = if playground || console { args.len().saturating_sub(1) } else { 0 };
-    if args.len() > 256 || args.iter().map(|x| x.len()).sum::<usize>() + spaces > 32 * 1024 {
-        return Err("use at most 256 arguments and 32 KiB of argument text".into());
-    }
-    let mut values = Vec::new();
-    for arg in args {
-        values.push(format!("\"{}\"", encoded_text(arg)?));
-    }
-    let hint = if let Some(value) = controls {
-        if value.len() > 2048 {
-            return Err("use at most 2048 bytes of controls text".into());
+    #[cfg(rv_scanner)]
+    let values = scanner::rv_web_arguments(
+        args.len() as u64, playground || console,
+        |i| args[i as usize].len() as u64,
+        |i| args[i as usize].to_str().map(|s| s.as_bytes().into()),
+    )?;
+    #[cfg(rv_scanner)]
+    let hint = controls.map(|value| {
+        scanner::rv_web_controls(value.len() as u64, || value.to_str().map(|s| s.as_bytes().into()))
+    }).transpose()?;
+    #[cfg(not(rv_scanner))]
+    let (values, hint) = {
+        let spaces = if playground || console { args.len().saturating_sub(1) } else { 0 };
+        if args.len() > 256 || args.iter().map(|x| x.len()).sum::<usize>() + spaces > 32 * 1024 {
+            return Err("use at most 256 arguments and 32 KiB of argument text".into());
         }
-        Some(encoded_text(&value)?)
-    } else {
-        None
+        let mut values = Vec::new();
+        for arg in args {
+            values.push(format!("\"{}\"", encoded_text(arg)?));
+        }
+        let hint = if let Some(value) = controls {
+            if value.len() > 2048 {
+                return Err("use at most 2048 bytes of controls text".into());
+            }
+            Some(encoded_text(&value)?)
+        } else {
+            None
+        };
+        (values.join(","), hint)
     };
     let replay = if let Some(path) = replay {
         check_output(&path, output)?;
@@ -144,14 +175,19 @@ fn options(
         fs::File::open(&path)
             .and_then(|f| f.take(LIMIT + 1).read_to_string(&mut data))
             .map_err(|e| format!("cannot read replay {}: {e}", path.display()))?;
-        if data.is_empty() || data.len() as u64 > LIMIT {
-            return Err("web replay must contain 1 byte to 2 MiB of JSON".into());
+        #[cfg(rv_scanner)]
+        { Some(scanner::rv_web_replay(data.len() as u64, || data.as_bytes().into())?) }
+        #[cfg(not(rv_scanner))]
+        {
+            if data.is_empty() || data.len() as u64 > LIMIT {
+                return Err("web replay must contain 1 byte to 2 MiB of JSON".into());
+            }
+            Some(encode(data.as_bytes()))
         }
-        Some(encode(data.as_bytes()))
     } else {
         None
     };
-    Ok(WebInputs { console, args: values.join(","), hint, replay })
+    Ok(WebInputs { console, args: values, hint, replay })
 }
 
 fn flag(prefix: &str, path: &Path) -> OsString {
@@ -314,33 +350,47 @@ pub(super) fn export(mut args: Vec<OsString>) -> Result<Option<Playground>> {
     };
     let controls = option(&mut args, "--controls")?;
     let replay = option(&mut args, "--replay")?.map(PathBuf::from);
-    let console = if let Some(i) = args.iter().position(|s| s == "--console") {
-        args.remove(i);
-        if args.iter().any(|s| s == "--console") {
-            return Err("duplicate --console".into());
-        }
-        if controls.is_some() || replay.is_some() {
-            return Err("--console cannot be combined with --controls or --replay".into());
-        }
-        true
-    } else {
-        false
+    #[cfg(rv_scanner)]
+    let (console, playground) = {
+        let count = |key: &str| args.iter().filter(|s| *s == key).count() as u64;
+        let flags = scanner::rv_web_switches(
+            count("--console"), count("--playground"), raw,
+            controls.is_some(), replay.is_some(), !program_args.is_empty(),
+        )?;
+        args.retain(|s| s != "--console" && s != "--playground");
+        flags
     };
-    let playground = if let Some(i) = args.iter().position(|s| s == "--playground") {
-        args.remove(i);
-        if args.iter().any(|s| s == "--playground") {
-            return Err("duplicate --playground".into());
+    #[cfg(not(rv_scanner))]
+    let (console, playground) = {
+        let console = if let Some(i) = args.iter().position(|s| s == "--console") {
+            args.remove(i);
+            if args.iter().any(|s| s == "--console") {
+                return Err("duplicate --console".into());
+            }
+            if controls.is_some() || replay.is_some() {
+                return Err("--console cannot be combined with --controls or --replay".into());
+            }
+            true
+        } else {
+            false
+        };
+        let playground = if let Some(i) = args.iter().position(|s| s == "--playground") {
+            args.remove(i);
+            if args.iter().any(|s| s == "--playground") {
+                return Err("duplicate --playground".into());
+            }
+            if raw {
+                return Err("--playground writes a standalone .html file".into());
+            }
+            true
+        } else {
+            false
+        };
+        if raw && (controls.is_some() || replay.is_some() || !program_args.is_empty()) {
+            return Err("use HTML output to embed arguments, controls or a replay".into());
         }
-        if raw {
-            return Err("--playground writes a standalone .html file".into());
-        }
-        true
-    } else {
-        false
+        (console, playground)
     };
-    if raw && (controls.is_some() || replay.is_some() || !program_args.is_empty()) {
-        return Err("use HTML output to embed arguments, controls or a replay".into());
-    }
     if out.symlink_metadata().is_ok_and(|p| !p.is_file()) {
         return Err("web output must be a regular file".into());
     }

@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use std test;
+
+fn test_web_settings() -> result<unit> {
+    trials(|n| {
+        let raw=(n&1)!=0;
+        test.equal(web_switches(1,0,raw,false,false,false),ok((true,false)));
+        test.equal(web_switches(1,1,false,false,false,true),ok((true,true)));
+        test.equal(web_switches(0,1,false,true,true,true),ok((false,true)));
+        test.equal(web_switches(2,2,raw,true,false,false),err("duplicate --console"));
+        for pair in [(true,false),(false,true)] {
+            test.equal(web_switches(1,2,raw,pair.0,pair.1,true),err("--console cannot be combined with --controls or --replay"));
+        }
+        test.equal(web_switches(0,2,raw,false,false,false),err("duplicate --playground"));
+        test.equal(web_switches(0,1,true,true,false,false),err("--playground writes a standalone .html file"));
+        for kind in 0..3 {
+            test.equal(web_switches(0,0,true,kind==0,kind==1,kind==2),
+                       err("use HTML output to embed arguments, controls or a replay"));
+        }
+        test.equal(web_presentation(true,false,false,false,false),ok(()));
+        test.equal(web_presentation(false,true,true,false,true),ok(()));
+        test.equal(web_presentation(false,true,false,true,false),ok(()));
+        test.equal(web_presentation(true,true,false,true,false),err("omit --console to export a Lantern canvas or game loop"));
+        let missing="web builds need lantern.frame, lantern.sketch or lantern.run. Use rustv web --console for a text program";
+        test.equal(web_presentation(false,false,true,true,false),err(missing));
+        test.equal(web_presentation(false,true,false,false,false),err(missing));
+        test.equal(web_presentation(false,true,false,true,true),err("a still drawing has no input to replay"));
+        test.equal(web_fields("",false,false,none(),none()),["\"args\":[]"]);
+        test.equal(web_fields("",true,true,none(),none()),["\"args\":[]","\"console\":true","\"stdin\":\"\"","\"hint\":\"\""]);
+        test.equal(web_fields("\"YQ==\"",false,true,some("Yg=="),some("W10=")),
+                   ["\"args\":[\"YQ==\"]","\"stdin\":\"\"","\"hint\":\"Yg==\"","\"replay\":\"W10=\""]);
+        ok(())
+    })
+}
+
+fn test_web_values() -> result<unit> {
+    trials(|n| {
+        let limit="use at most 256 arguments and 32 KiB of argument text";
+        let bad="web inputs must be UTF-8";
+        let arg=|i| some(if i==0 { b"a" } else { b"b" });
+        test.equal(web_arguments(0,true,|_| 0,arg),ok(""));
+        test.equal(web_arguments(2,true,|i| if i==0 { 32766 } else { 1 },arg),ok("\"YQ==\",\"Yg==\""));
+        test.equal(web_arguments(2,false,|_| 16384,arg),ok("\"YQ==\",\"Yg==\""));
+        test.equal(web_arguments(2,true,|_| 16384,|_| none()),err(limit));
+        test.equal(web_arguments(256,true,|_| 0,|_| none()),err(bad));
+        test.equal(web_arguments(257,false,|_| 0,arg),err(limit));
+        test.equal(web_controls(2048,|| some(b"hint")),ok("aGludA=="));
+        test.equal(web_controls(n%2049,|| none()),err(bad));
+        test.equal(web_controls(2049,|| none()),err("use at most 2048 bytes of controls text"));
+        test.equal(web_replay(1,|| b"1"),ok("MQ=="));
+        test.equal(web_replay(2097152,|| b"[]"),ok("W10="));
+        for size in [0,2097153] {
+            test.equal(web_replay(size,|| b"[]"),err("web replay must contain 1 byte to 2 MiB of JSON"));
+        }
+        ok(())
+    })
+}
