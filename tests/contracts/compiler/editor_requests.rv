@@ -51,16 +51,34 @@ fn test_editor_commands() -> result<unit> {
         test.equal(command("workspace/symbol"),EditorAction::Workspace);
         test.equal(command("textDocument/codeAction"),EditorAction::Actions);
         test.equal(command("rustv/checkEdit"),EditorAction::CheckEdit);
-        test.equal(command("rustv/sdkReferences"),EditorAction::Feature("rustv/sdkReferences"));
+        test.equal(command("rustv/sdkReferences"),
+            EditorAction::Feature(EditorFeature::Document(EditorDocument::SdkReferences)));
+        test.equal(command("textDocument/inlayHint"),
+            EditorAction::Feature(EditorFeature::Document(EditorDocument::Inlay)));
+        test.equal(command("textDocument/formatting"),
+            EditorAction::Feature(EditorFeature::Document(EditorDocument::Format)));
+        test.equal(command("textDocument/documentSymbol"),
+            EditorAction::Feature(EditorFeature::Document(EditorDocument::Symbols)));
+        test.equal(command("textDocument/completion"),
+            EditorAction::Feature(EditorFeature::Complete));
+        test.equal(command("textDocument/signatureHelp"),
+            EditorAction::Feature(EditorFeature::Signature));
+        test.equal(command("textDocument/prepareRename"),
+            EditorAction::Feature(EditorFeature::Target(EditorTarget::Prepare)));
+        test.equal(command("textDocument/rename"),
+            EditorAction::Feature(EditorFeature::Target(EditorTarget::Rename)));
+        test.equal(command("textDocument/documentHighlight"),
+            EditorAction::Feature(EditorFeature::Target(EditorTarget::Highlight)));
+        test.equal(command("textDocument/definition"),
+            EditorAction::Feature(EditorFeature::Target(EditorTarget::Definition)));
+        test.equal(command("textDocument/references"),
+            EditorAction::Feature(EditorFeature::Target(EditorTarget::References)));
+        test.equal(command("textDocument/hover"),
+            EditorAction::Feature(EditorFeature::Target(EditorTarget::Hover)));
         for name in ["didOpen","didChange","didSave","didClose"] {
             let verb = "textDocument/"+name;
             test.equal(editor_command(verb,false,true,false),EditorAction::Notify(verb));
             test.equal(command(verb),unknown);
-        }
-        for name in ["prepareRename","rename","documentHighlight","inlayHint","hover","definition",
-                     "references","documentSymbol","completion","signatureHelp","formatting"] {
-            let verb = "textDocument/"+name;
-            test.equal(command(verb),EditorAction::Feature(verb));
         }
         ok(())
     })

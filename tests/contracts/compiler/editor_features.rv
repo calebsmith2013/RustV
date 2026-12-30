@@ -97,3 +97,42 @@ fn test_editor_sdk_references() -> result<unit> {
         ok(())
     })
 }
+
+fn test_editor_feature_routes() -> result<unit> {
+    trials(|n| {
+        let decode = |wire| driver_json(|i| text_byte_at(wire,i),|i,j| wire[i..j]);
+        let key = EditorKey::Binding("α",n);
+        let cursor = "\"position\":{\"line\":"+int_text(n)+",\"character\":0}";
+        let inputs = decode("{"+cursor+"}")?;
+        let missing = decode("{}")?;
+        let offset = |line,column| line+column;
+        let target = |i| some((i,key));
+        for op in [EditorDocument::Format,EditorDocument::SdkReferences,
+                   EditorDocument::Inlay,EditorDocument::Symbols] {
+            test.equal(editor_plan(EditorFeature::Document(op),missing,n,offset,target),
+                       ok(EditorPlan::Document(op)));
+        }
+        test.equal(editor_plan(EditorFeature::Complete,inputs,n,offset,target),ok(EditorPlan::Complete(n)));
+        test.equal(editor_plan(EditorFeature::Signature,inputs,n,offset,target),ok(EditorPlan::Signature(n)));
+        for feature in [EditorFeature::Complete,EditorFeature::Signature,EditorFeature::Target(EditorTarget::Hover)] {
+            test.equal(editor_plan(feature,missing,n,offset,target),err("missing position"));
+        }
+        let request = |kind| editor_plan(EditorFeature::Target(kind),inputs,n,offset,target);
+        test.equal(request(EditorTarget::Prepare),ok(EditorPlan::Prepare(n,key)));
+        test.equal(request(EditorTarget::Hover),ok(EditorPlan::Hover(n,key)));
+        test.equal(request(EditorTarget::Definition),ok(EditorPlan::Definition(key)));
+        test.equal(request(EditorTarget::Highlight),ok(EditorPlan::Highlight(key)));
+        test.equal(request(EditorTarget::References),ok(EditorPlan::References(key,false)));
+        let refs = decode("{"+cursor+",\"context\":{\"includeDeclaration\":true}}")?;
+        test.equal(editor_plan(EditorFeature::Target(EditorTarget::References),refs,n,offset,target),
+                   ok(EditorPlan::References(key,true)));
+        let rename = EditorFeature::Target(EditorTarget::Rename);
+        test.equal(editor_plan(rename,inputs,n,offset,|i| none()),ok(EditorPlan::Missing));
+        test.equal(request(EditorTarget::Rename),err("missing newName"));
+        let bad = decode("{"+cursor+",\"newName\":null}")?;
+        test.equal(editor_plan(rename,bad,n,offset,target),err("expected JSON string"));
+        let good = decode("{"+cursor+",\"newName\":\"новый\"}")?;
+        test.equal(editor_plan(rename,good,n,offset,target),ok(EditorPlan::Rename(n,key,"новый")));
+        ok(())
+    })
+}

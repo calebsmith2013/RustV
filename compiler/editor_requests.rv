@@ -19,9 +19,15 @@ fn editor_error(text id, int code, text message) -> text {
         ",\"message\":"+editor_quote(message)+"}}"
 }
 
+// A document operation needs no cursor. Completion and signature help
+// can run between tokens. Only the remaining operations need a symbol.
+eq enum EditorDocument { SdkReferences, Inlay, Format, Symbols }
+eq enum EditorTarget { Prepare, Rename, Highlight, Definition, References, Hover }
+eq enum EditorFeature { Document(EditorDocument), Complete, Signature, Target(EditorTarget) }
+
 eq enum EditorAction {
     Ignore, Exit(bool), Notify(text), Reject(int,text),
-    Initialize, Shutdown, Workspace, Actions, CheckEdit, Feature(text)
+    Initialize, Shutdown, Workspace, Actions, CheckEdit, Feature(EditorFeature)
 }
 
 // Notifications have no ID and generate no response. Exit is legal even
@@ -48,10 +54,18 @@ fn editor_command(text method, bool request, bool initialized, bool shutdown) ->
         "workspace/symbol" { EditorAction::Workspace }
         "textDocument/codeAction" { EditorAction::Actions }
         "rustv/checkEdit" { EditorAction::CheckEdit }
-        "textDocument/prepareRename" | "textDocument/rename" | "textDocument/documentHighlight" |
-        "textDocument/inlayHint" | "textDocument/hover" | "textDocument/definition" |
-        "textDocument/references" | "textDocument/documentSymbol" | "textDocument/completion" |
-        "textDocument/signatureHelp" | "textDocument/formatting" | "rustv/sdkReferences" { EditorAction::Feature(method) }
+        "rustv/sdkReferences" { EditorAction::Feature(EditorFeature::Document(EditorDocument::SdkReferences)) }
+        "textDocument/inlayHint" { EditorAction::Feature(EditorFeature::Document(EditorDocument::Inlay)) }
+        "textDocument/formatting" { EditorAction::Feature(EditorFeature::Document(EditorDocument::Format)) }
+        "textDocument/documentSymbol" { EditorAction::Feature(EditorFeature::Document(EditorDocument::Symbols)) }
+        "textDocument/completion" { EditorAction::Feature(EditorFeature::Complete) }
+        "textDocument/signatureHelp" { EditorAction::Feature(EditorFeature::Signature) }
+        "textDocument/prepareRename" { EditorAction::Feature(EditorFeature::Target(EditorTarget::Prepare)) }
+        "textDocument/rename" { EditorAction::Feature(EditorFeature::Target(EditorTarget::Rename)) }
+        "textDocument/documentHighlight" { EditorAction::Feature(EditorFeature::Target(EditorTarget::Highlight)) }
+        "textDocument/definition" { EditorAction::Feature(EditorFeature::Target(EditorTarget::Definition)) }
+        "textDocument/references" { EditorAction::Feature(EditorFeature::Target(EditorTarget::References)) }
+        "textDocument/hover" { EditorAction::Feature(EditorFeature::Target(EditorTarget::Hover)) }
         _ { EditorAction::Reject(32601,"Method not found") }
     }
 }

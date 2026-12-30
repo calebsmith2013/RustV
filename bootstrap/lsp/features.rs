@@ -1231,41 +1231,36 @@ fn sdk_references(params: &Value, doc: &Document, index: &Index, api: &Catalog) 
     }
 }
 
+#[cfg(rv_scanner)]
 pub(super) fn request(
-    method: &str,
+    method: scanner::rv_EditorFeature,
     params: &Value,
     doc: &Document,
     index: &Index,
     api: &Catalog,
     hints: &mut super::hints::Hints,
 ) -> Result<String> {
-    if method == "rustv/sdkReferences" {
-        return sdk_references(params, doc, index, api);
-    }
-    if method == "textDocument/inlayHint" {
-        return hints.inlay(index, doc, params);
-    }
-    if method == "textDocument/formatting" {
-        let after = super::super::format::format(&doc.text)?;
-        #[cfg(rv_scanner)]
-        return Ok(scanner::rv_editor_format(after != doc.text, after, || {
-            doc.lines.range(&doc.text, 0, doc.text.len())
-        }));
-        #[cfg(not(rv_scanner))]
-        {
-            if after == doc.text {
-                return Ok("[]".into());
-            }
-            return Ok(format!(
-                "[{{\"range\":{},\"newText\":{}}}]",
-                doc.lines.range(&doc.text, 0, doc.text.len()),
-                quote(&after)
-            ));
+    use scanner::{rv_EditorDocument as Whole, rv_EditorPlan as Plan};
+    let plan = scanner::rv_editor_plan(method, params.clone(), usize::MAX as u64,
+        |line, col| {
+            let pos = Position { line: line as usize, character: col as usize };
+            doc.lines.offset(&doc.text, pos) as u64
+        },
+        |offset| {
+            let i = doc.token(offset as usize)?;
+            Some((i as u64, reference_key(index, doc, i)?))
+        },
+    )?;
+    match plan {
+        Plan::v_Document(Whole::v_SdkReferences) => sdk_references(params, doc, index, api),
+        Plan::v_Document(Whole::v_Inlay) => hints.inlay(index, doc, params),
+        Plan::v_Document(Whole::v_Format) => {
+            let after = super::super::format::format(&doc.text)?;
+            Ok(scanner::rv_editor_format(after != doc.text, after, || {
+                doc.lines.range(&doc.text, 0, doc.text.len())
+            }))
         }
-    }
-    #[cfg(rv_scanner)]
-    if method == "textDocument/documentSymbol" {
-        return Ok(scanner::rv_editor_document_symbols(
+        Plan::v_Document(Whole::v_Symbols) => Ok(scanner::rv_editor_document_symbols(
             doc.definitions.len() as u64,
             |i| {
                 let d = &doc.definitions[i as usize];
@@ -1275,81 +1270,25 @@ pub(super) fn request(
                 let d = &doc.definitions[i as usize];
                 (d.name.clone(), d.detail.clone(), doc.range(d.index))
             },
-        ));
-    }
-    #[cfg(not(rv_scanner))]
-    if method == "textDocument/documentSymbol" {
-        let mut symbols = doc
-            .definitions
-            .iter()
-            .filter(|s| s.kind != 13)
-            .collect::<Vec<_>>();
-        symbols.sort_by_key(|s| s.index);
-        return Ok(array(symbols.into_iter().map(|d|{
-            let range=doc.range(d.index);
-            format!("{{\"name\":{},\"kind\":{},\"detail\":{},\"range\":{range},\"selectionRange\":{range}}}",quote(&d.name),d.kind,quote(&d.detail))
-        })));
-    }
-    #[cfg(rv_scanner)]
-    let offset = scanner::rv_editor_cursor(params.clone(), usize::MAX as u64, |line, col| {
-        let pos = Position { line: line as usize, character: col as usize };
-        doc.lines.offset(&doc.text, pos) as u64
-    })? as usize;
-    #[cfg(not(rv_scanner))]
-    let offset = doc
-        .lines
-        .offset(&doc.text, Position::read(params.field("position")?)?);
-    if method == "textDocument/completion" {
-        return Ok(complete(doc, index, api, offset));
-    }
-    if method == "textDocument/signatureHelp" {
-        return Ok(signature(doc, index, api, offset));
-    }
-    let Some(i) = doc.token(offset) else {
-        return Ok("null".into());
-    };
-    let Some(key) = reference_key(index, doc, i) else {
-        return Ok("null".into());
-    };
-    let definition = index.find(&key);
-    match method {
-        "textDocument/prepareRename" => Ok(super::rename::prepare(index, doc, i, &key)),
-        "textDocument/rename" => {
-            super::rename::rename(index, doc, i, &key, params.field("newName")?.text()?)
-        }
-        #[cfg(rv_scanner)]
-        "textDocument/documentHighlight" => {
+        )),
+        Plan::v_Complete(at) => Ok(complete(doc, index, api, at as usize)),
+        Plan::v_Signature(at) => Ok(signature(doc, index, api, at as usize)),
+        Plan::v_Missing => Ok("null".into()),
+        Plan::v_Prepare(i, key) => Ok(super::rename::prepare(index, doc, i as usize, &key)),
+        Plan::v_Rename(i, key, name) => super::rename::rename(index, doc, i as usize, &key, &name),
+        Plan::v_Highlight(key) => {
             let hits = references(index, doc, &key, true).into_iter().map(|i| i as u64).collect();
             Ok(scanner::rv_editor_highlights(scanner::RvList::new(hits), |i| doc.range(i as usize)))
         }
-        #[cfg(not(rv_scanner))]
-        "textDocument/documentHighlight" => Ok(array(
-            references(index, doc, &key, true)
-                .into_iter()
-                .map(|i| format!(r#"{{"range":{}}}"#, doc.range(i))),
-        )),
-        "textDocument/definition" => {
-            Ok(definition.map_or("null".into(), |(file, d)| file.location(d.index)))
+        Plan::v_Definition(key) => {
+            Ok(index.find(&key).map_or_else(|| "null".into(), |(file, d)| file.location(d.index)))
         }
-        "textDocument/references" => {
-            #[cfg(rv_scanner)]
-            let declare = scanner::rv_editor_reference_declaration(params.clone());
-            #[cfg(not(rv_scanner))]
-            let declare = matches!(
-                params
-                    .field("context")
-                    .and_then(|c| c.field("includeDeclaration")),
-                Ok(super::json::Bool(true))
-            );
-            Ok(array(index.files.values().flat_map(|d| {
-                references(index, d, &key, declare)
-                    .into_iter()
-                    .map(|i| d.location(i))
-            })))
-        }
-        #[cfg(rv_scanner)]
-        "textDocument/hover" => {
-            let detail = if let Some((file, d)) = definition {
+        Plan::v_References(key, declare) => Ok(array(index.files.values().flat_map(|d| {
+            references(index, d, &key, declare).into_iter().map(|i| d.location(i))
+        }))),
+        Plan::v_Hover(i, key) => {
+            let i = i as usize;
+            let detail = if let Some((file, d)) = index.find(&key) {
                 Some(scanner::rv_editor_hover_local(
                     d.kind as u64, d.detail.clone(), d.docs.clone(),
                     || hints.lookup(index, file, d.index).map(str::to_owned),
@@ -1375,7 +1314,91 @@ pub(super) fn request(
             };
             Ok(scanner::rv_editor_hover(detail, || doc.range(i)))
         }
-        #[cfg(not(rv_scanner))]
+    }
+}
+
+#[cfg(not(rv_scanner))]
+pub(super) fn request(
+    method: &str,
+    params: &Value,
+    doc: &Document,
+    index: &Index,
+    api: &Catalog,
+    hints: &mut super::hints::Hints,
+) -> Result<String> {
+    if method == "rustv/sdkReferences" {
+        return sdk_references(params, doc, index, api);
+    }
+    if method == "textDocument/inlayHint" {
+        return hints.inlay(index, doc, params);
+    }
+    if method == "textDocument/formatting" {
+        let after = super::super::format::format(&doc.text)?;
+        {
+            if after == doc.text {
+                return Ok("[]".into());
+            }
+            return Ok(format!(
+                "[{{\"range\":{},\"newText\":{}}}]",
+                doc.lines.range(&doc.text, 0, doc.text.len()),
+                quote(&after)
+            ));
+        }
+    }
+    if method == "textDocument/documentSymbol" {
+        let mut symbols = doc
+            .definitions
+            .iter()
+            .filter(|s| s.kind != 13)
+            .collect::<Vec<_>>();
+        symbols.sort_by_key(|s| s.index);
+        return Ok(array(symbols.into_iter().map(|d|{
+            let range=doc.range(d.index);
+            format!("{{\"name\":{},\"kind\":{},\"detail\":{},\"range\":{range},\"selectionRange\":{range}}}",quote(&d.name),d.kind,quote(&d.detail))
+        })));
+    }
+    let offset = doc
+        .lines
+        .offset(&doc.text, Position::read(params.field("position")?)?);
+    if method == "textDocument/completion" {
+        return Ok(complete(doc, index, api, offset));
+    }
+    if method == "textDocument/signatureHelp" {
+        return Ok(signature(doc, index, api, offset));
+    }
+    let Some(i) = doc.token(offset) else {
+        return Ok("null".into());
+    };
+    let Some(key) = reference_key(index, doc, i) else {
+        return Ok("null".into());
+    };
+    let definition = index.find(&key);
+    match method {
+        "textDocument/prepareRename" => Ok(super::rename::prepare(index, doc, i, &key)),
+        "textDocument/rename" => {
+            super::rename::rename(index, doc, i, &key, params.field("newName")?.text()?)
+        }
+        "textDocument/documentHighlight" => Ok(array(
+            references(index, doc, &key, true)
+                .into_iter()
+                .map(|i| format!(r#"{{"range":{}}}"#, doc.range(i))),
+        )),
+        "textDocument/definition" => {
+            Ok(definition.map_or("null".into(), |(file, d)| file.location(d.index)))
+        }
+        "textDocument/references" => {
+            let declare = matches!(
+                params
+                    .field("context")
+                    .and_then(|c| c.field("includeDeclaration")),
+                Ok(super::json::Bool(true))
+            );
+            Ok(array(index.files.values().flat_map(|d| {
+                references(index, d, &key, declare)
+                    .into_iter()
+                    .map(|i| d.location(i))
+            })))
+        }
         "textDocument/hover" => {
             let text = if let Some((file, d)) = definition {
                 if d.kind == 13 {

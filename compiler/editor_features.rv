@@ -104,6 +104,40 @@ fn editor_cursor(DriverValue params, int maximum, fn(int,int) -> int offset) -> 
     ok(offset(line,column))
 }
 
+eq enum EditorPlan {
+    Document(EditorDocument), Complete(int), Signature(int), Missing,
+    Prepare(int,EditorKey), Rename(int,EditorKey,text), Highlight(EditorKey),
+    Definition(EditorKey), References(EditorKey,bool), Hover(int,EditorKey)
+}
+
+// Convert the cursor once, then look up at most one symbol. Read the
+// replacement name only for a resolved rename, preserving the null reply
+// for whitespace and unknown names even with incomplete client input.
+fn editor_plan(EditorFeature feature, DriverValue params, int maximum,
+               fn(int,int) -> int offset, fn(int) -> option<(int,EditorKey)> target)
+               -> result<EditorPlan> {
+    let kind = match feature {
+        EditorFeature::Document(op) { return ok(EditorPlan::Document(op)); }
+        EditorFeature::Complete { return ok(EditorPlan::Complete(editor_cursor(params,maximum,offset)?)); }
+        EditorFeature::Signature { return ok(EditorPlan::Signature(editor_cursor(params,maximum,offset)?)); }
+        EditorFeature::Target(op) { op }
+    };
+    let cursor = editor_cursor(params,maximum,offset)?;
+    let some((index,key)) = target(cursor) else { return ok(EditorPlan::Missing); };
+    let plan = match kind {
+        EditorTarget::Prepare { EditorPlan::Prepare(index,key) }
+        EditorTarget::Rename {
+            let name = editor_string(editor_field(params,"newName")?)?;
+            EditorPlan::Rename(index,key,name)
+        }
+        EditorTarget::Highlight { EditorPlan::Highlight(key) }
+        EditorTarget::Definition { EditorPlan::Definition(key) }
+        EditorTarget::References { EditorPlan::References(key,editor_reference_declaration(params)) }
+        EditorTarget::Hover { EditorPlan::Hover(index,key) }
+    };
+    ok(plan)
+}
+
 // One exact MCP lookup accepts at most eight names. Resolve in source
 // order and stop at the ninth distinct hit. Never include source text,
 // unrelated bindings or private identifiers in the reply.

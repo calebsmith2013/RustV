@@ -191,7 +191,8 @@ fn change(open: &mut Buffers, method: &str, params: &Value) -> Result<bool> {
 }
 
 fn feature(
-    method: &str,
+    #[cfg(rv_scanner)] method: super::scanner::rv_EditorFeature,
+    #[cfg(not(rv_scanner))] method: &str,
     params: &Value,
     open: &Buffers,
     api: &catalog::Catalog,
@@ -272,7 +273,7 @@ fn serve(target: Option<super::capabilities::Target>) -> Result<()> {
             }),
             Action::v_Feature(method) => {
                 let api = catalog.get_or_insert_with(|| catalog::load(target));
-                feature(&method, &params, &open, api, &mut hints, &mut documents)
+                feature(method, &params, &open, api, &mut hints, &mut documents)
             }
         };
         protocol::send(&rv_editor_reply(id, result))?;
