@@ -125,9 +125,9 @@ impl Plan<'_> {
     fn field(&mut self, shape: &Shape, direct: bool) {
         let count = self.names.len();
         match shape {
-            Shape::Associated(index, _) => self.field(&Shape::Parameter(*index), false),
-            Shape::Parameter(index) => {
-                let slot = self.first[self.owner] + index;
+            Shape::v_Associated(index, _) => self.field(&Shape::v_Parameter(*index), false),
+            Shape::v_Parameter(index) => {
+                let slot = self.first[self.owner] + *index as usize;
                 if slot >= self.first[self.owner + 1] {
                     self.opaque = true;
                     return;
@@ -139,10 +139,10 @@ impl Plan<'_> {
                 }
                 self.rule(count + self.slots + slot, true);
             }
-            Shape::Named(name, arguments) => {
+            Shape::v_Named(name, arguments) => {
                 let Some(&target) = self.names.get(name.as_str()) else {
                     // A host type can use a slot without exposing a layout.
-                    for arg in arguments {
+                    for arg in arguments.as_slice() {
                         self.field(arg, false);
                     }
                     return;
@@ -150,7 +150,7 @@ impl Plan<'_> {
                 if direct {
                     self.rule(target, false);
                 }
-                for (i, arg) in arguments.iter().enumerate() {
+                for (i, arg) in arguments.as_slice().iter().enumerate() {
                     let slot = self.first[target] + i;
                     if slot >= self.first[target + 1] {
                         self.opaque = true;
@@ -161,14 +161,14 @@ impl Plan<'_> {
                     self.guard.pop();
                 }
             }
-            Shape::Composite(kind, elements) => {
-                let inline = matches!(*kind, "array" | "tuple" | "option" | "result");
-                for element in elements {
+            Shape::v_Composite(kind, elements) => {
+                let inline = matches!(&**kind, "array" | "tuple" | "option" | "result");
+                for element in elements.as_slice() {
                     self.field(element, direct && inline);
                 }
             }
-            Shape::Opaque | Shape::Inferred => self.opaque = true,
-            Shape::Length(_) | Shape::Scalar(_) => (),
+            Shape::v_Opaque | Shape::v_Infer => self.opaque = true,
+            Shape::v_Length(_) | Shape::v_Scalar(_) => (),
         }
     }
 

@@ -172,21 +172,20 @@ fn test_shape_import_positions() -> result<unit> {
         let mut parts = list<TypeShape>();
         for i in 0..1+n%19 {
             let site = list_len(words);
-            let slot = list_len(imports);
             let kind = draw(n,i)%5;
             list_extend(words,["a",".","Item"]);
             if kind == 0 {
                 push(parts,TypeShape::Opaque);
             } else if kind == 1 {
-                push(imports,ShapeImport(site,"view",true,false));
-                push(parts,TypeShape::Library(slot,true,[]));
+                push(imports,ShapeImport(site,"view",ShapeExport::View("int")));
+                push(parts,TypeShape::Composite("view.Item",[TypeShape::Scalar("int")]));
             } else {
-                push(imports,ShapeImport(site,"record",false,true));
+                push(imports,ShapeImport(site,"record",ShapeExport::Record(["text"])));
                 if kind == 2 {
-                    push(parts,TypeShape::Library(slot,true,[]));
+                    push(parts,TypeShape::Composite("record.Item",[TypeShape::Scalar("text")]));
                 } else {
                     list_extend(words,["<","bool",">"]);
-                    push(parts,TypeShape::Library(slot,false,[TypeShape::Scalar("bool")]));
+                    push(parts,TypeShape::Composite("record.Item",[TypeShape::Scalar("bool")]));
                 }
             }
             push(words,",");

@@ -55,22 +55,22 @@ fn test_compiler_imported_shapes() -> result<unit> {
     let opaque = TypeShape::Opaque;
     trials(|n| {
         let owner = "g" + int_text(n);
-        let plain = ShapeImport(0, "graph", false, true);
-        let view = ShapeImport(4, "text", true, false);
+        let plain = ShapeImport(0, "graph", ShapeExport::Record(["u16","bool"]));
+        let view = ShapeImport(4, "text", ShapeExport::View("text"));
         let scope = ShapeScope([], [plain, view], false);
-        test.equal(declaration_shape([owner, ".", "Graph"], scope), TypeShape::Library(0, true, []));
+        test.equal(declaration_shape([owner, ".", "Graph"], scope), TypeShape::Composite("graph.Graph",[TypeShape::Scalar("u16"),TypeShape::Scalar("bool")]));
         test.equal(declaration_shape([owner, ".", "Graph", "<", "int", ">"], scope),
-                   TypeShape::Library(0, false, [number]));
+                   TypeShape::Composite("graph.Graph",[number]));
         test.equal(declaration_shape([owner, ".", "Graph", "<", "t", ".", "Lines", ">"], scope),
-                   TypeShape::Library(0, false, [TypeShape::Library(1, true, [])]));
+                   TypeShape::Composite("graph.Graph",[TypeShape::Composite("text.Lines",[TypeShape::Scalar("text")])]));
         test.equal(declaration_shape([owner, ".", "Node"], ShapeScope([], [], false)), opaque);
         test.equal(declaration_shape([owner, ".", "Node"], ShapeScope([], [view], false)), opaque);
-        test.equal(declaration_shape([owner, ".", "Node"], ShapeScope([], [ShapeImport(0, "graph", false, false)], false)), opaque);
-        let json = ShapeScope([], [ShapeImport(0, "json", false, false)], true);
-        let error = ShapeScope([], [ShapeImport(0, "error", false, false)], true);
+        test.equal(declaration_shape([owner, ".", "Node"], ShapeScope([], [ShapeImport(0, "graph", ShapeExport::Hidden)], false)), opaque);
+        let json = ShapeScope([], [ShapeImport(0, "json", ShapeExport::Hidden)], true);
+        let error = ShapeScope([], [ShapeImport(0, "error", ShapeExport::Hidden)], true);
         test.equal(declaration_shape(["json", ".", "Value"], json), TypeShape::Scalar("json.Value"));
         test.equal(declaration_shape(["error", ".", "Error"], error), TypeShape::Scalar("error.Error"));
-        let iter = ShapeScope([], [ShapeImport(0, "iter", false, false)], true);
+        let iter = ShapeScope([], [ShapeImport(0, "iter", ShapeExport::Hidden)], true);
         for alias in ["Iter", "Mapper", "Reducer"] {
             test.equal(declaration_shape(["iter", ".", alias, "<", "int", ">"], iter),
                        TypeShape::Composite("iter." + alias, [number]));
@@ -157,15 +157,17 @@ fn test_compiler_shape_scope() -> result<unit> {
         let scope = shape_scope(["@#"+alias,".","Graph",",","missing",".","X",",","txt",".","Words",",",alias,".","Bad"],
                                 [parameter],false,lookup,|owner,field| {
             push(exports,owner+"."+field);
-            (field=="Words",field=="Graph")
+            if field=="Words" { return ShapeExport::View("text"); }
+            if field=="Graph" { return ShapeExport::Record([]); }
+            ShapeExport::Hidden
         });
         test.equal(exports,["graph.Graph","text.Words","graph.Bad"]);
-        test.equal(scope,ShapeScope([parameter],[ShapeImport(0,"graph",false,true),
-            ShapeImport(8,"text",true,false),ShapeImport(12,"graph",false,false)],false));
-        test.equal(shape_scope(["@#text",".","Lines"],[],true,|word| none(),|owner,field| (owner=="text",false)),
-                   ShapeScope([],[ShapeImport(0,"text",true,false)],true));
+        test.equal(scope,ShapeScope([parameter],[ShapeImport(0,"graph",ShapeExport::Record([])),
+            ShapeImport(8,"text",ShapeExport::View("text")),ShapeImport(12,"graph",ShapeExport::Hidden)],false));
+        test.equal(shape_scope(["@#text",".","Lines"],[],true,|word| none(),|owner,field| ShapeExport::View(owner)),
+                   ShapeScope([],[ShapeImport(0,"text",ShapeExport::View("text"))],true));
         for tail in [list<text>(),[alias],[alias,"."],[alias,",",alias]] {
-            test.equal(shape_scope(tail,[],false,lookup,|a,b| (true,true)),ShapeScope([],[],false));
+            test.equal(shape_scope(tail,[],false,lookup,|a,b| ShapeExport::Hidden),ShapeScope([],[],false));
         }
         let views = type_views();
         test.equal([for entry in views { entry.0 }],
@@ -173,6 +175,46 @@ fn test_compiler_shape_scope() -> result<unit> {
              "text.Words","text.Codepoints","text.Lowercase","text.Uppercase","unicode.Graphemes"]);
         test.equal([for entry in views { entry.1 }],
             ["bytes","bytes","bytes","text","text","text","text","int","int","int","text"]);
+        ok(())
+    })
+}
+
+fn test_declared_record() -> result<unit> {
+    trials(|n| {
+        let name = "Pair"+int_text(n);
+        let mut arguments = list<TypeShape>();
+        for i in 0..n%18 { push(arguments,TypeShape::Parameter(i)); }
+        let record = declared_record(name,n%18);
+        test.equal(record,TypeShape::Named(name,arguments));
+        test.expect(!possible_callback(record,|s| s==name),"known record");
+        test.expect(possible_callback(record,|s| s!=name),"unresolved alias");
+        let no = |s| { test.expect(false,"unexpected name lookup"); false };
+        for ty in [TypeShape::Opaque,TypeShape::Parameter(n),TypeShape::Associated(n,"T"),
+                   TypeShape::Composite("fn",[TypeShape::Scalar("unit")])] {
+            test.expect(possible_callback(ty,no),"potential callback");
+        }
+        for ty in [TypeShape::Infer,TypeShape::Scalar("bool"),TypeShape::Length("5"),TypeShape::Composite("list",[])] {
+            test.expect(!possible_callback(ty,no),"concrete value");
+        }
+        ok(())
+    })
+}
+
+fn test_signature_part() -> result<unit> {
+    trials(|n| {
+        let value = TypeShape::Scalar("u16");
+        let nested = TypeShape::Composite("tuple",[value]);
+        let pair = TypeShape::Composite("tuple",[TypeShape::Parameter(n),value,nested]);
+        test.equal(signature_part(pair,0),("tuple",3));
+        test.equal(signature_part(pair,1),("parameter",n));
+        test.equal(signature_part(pair,2),("u16",0));
+        test.equal(signature_part(pair,3),("tuple",1));
+        test.equal(signature_part(pair,4),("",0));
+        test.equal(signature_part(value,1),("",0));
+        for shape in [TypeShape::Composite("array",[value]),TypeShape::Opaque] {
+            test.equal(signature_part(shape,0),("",0));
+            test.equal(signature_part(shape,1),("",0));
+        }
         ok(())
     })
 }

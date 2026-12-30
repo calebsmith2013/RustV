@@ -326,7 +326,7 @@ impl Signature {
                     output = Some(shape);
                 } else {
                     let parts = match &shape {
-                        Shape::Composite("fn", parts) => parts.len() as u64,
+                        Shape::v_Composite(kind, parts) if kind == "fn" => parts.len() as u64,
                         _ => 0,
                     };
                     inputs.push((parts, writable));
@@ -391,7 +391,7 @@ fn parse(types: &str) -> Header {
         // The call site tracks mutability independently of payload types.
         let field = field.strip_prefix("mut ").unwrap_or(field);
         let Ok(tokens) = super::super::lex(field, &mut Vec::new()) else {
-            return Shape::Opaque;
+            return Shape::v_Opaque;
         };
         Shape::read(&tokens, &variables, None)
     });
@@ -560,7 +560,7 @@ pub(crate) fn operation_layout(target: &str) -> Option<OperationLayout> {
             .iter()
             .enumerate()
             .filter_map(|(index, ty)| match ty {
-                Shape::Composite("fn", parts) => Some((index, parts.len() - 1)),
+                Shape::v_Composite("fn", parts) => Some((index, parts.len() - 1)),
                 _ => None,
             })
             .collect()

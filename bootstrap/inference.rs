@@ -736,10 +736,13 @@ impl Graph {
         }
     }
 
+    #[cfg(rv_scanner)]
+    pub fn term(&mut self, name: &str, args: impl AsRef<[Id]>) -> Id {
+        self.terms.add(name, args.as_ref(), TermClass::v_Fresh)
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn term(&mut self, name: &'static str, args: impl AsRef<[Id]>) -> Id {
-        #[cfg(rv_scanner)]
-        return self.terms.add(name, args.as_ref(), TermClass::v_Fresh);
-        #[cfg(not(rv_scanner))]
         self.add_term(Cow::Borrowed(name), args.as_ref())
     }
 

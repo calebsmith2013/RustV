@@ -112,11 +112,11 @@ pub(super) fn instance_slots(shape: &Shape, source: Id, graph: &Graph, count: us
     use super::super::scanner::{rv_receiver_slots, rv_ReceiverPart as Part, RvList};
     let mut nodes = vec![shape];
     rv_receiver_slots(count as u64, source, |node, id| match nodes[node as usize] {
-        Shape::Parameter(index) => Part::v_Variable(*index as u64),
-        Shape::Named(_, args) | Shape::Composite(_, args) => {
+        Shape::v_Parameter(index) => Part::v_Variable(*index as u64),
+        Shape::v_Named(_, args) | Shape::v_Composite(_, args) => {
             let Some((_, fields)) = graph.parts(id) else { return Part::v_Leaf; };
             let first = nodes.len();
-            nodes.extend(args);
+            nodes.extend(args.as_slice());
             Part::v_Children(first as u64, args.len() as u64, RvList::new(fields.to_vec()))
         }
         _ => Part::v_Leaf,
@@ -135,12 +135,12 @@ pub(super) fn instance_slots(shape: &Shape, source: Id, graph: &Graph, count: us
 #[cfg(not(rv_scanner))]
 fn match_slots(shape: &Shape, id: Id, graph: &Graph, slots: &mut [Id]) {
     match shape {
-        Shape::Parameter(i) => {
+        Shape::v_Parameter(i) => {
             if let Some(slot) = slots.get_mut(*i) {
                 *slot = id;
             }
         }
-        Shape::Named(_, args) | Shape::Composite(_, args) => {
+        Shape::v_Named(_, args) | Shape::v_Composite(_, args) => {
             if let Some((_, fields)) = graph.parts(id) {
                 for (arg, &item) in args.iter().zip(fields) {
                     match_slots(arg, item, graph, slots);

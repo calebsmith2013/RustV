@@ -4,7 +4,8 @@ use std text as utf8;
 // Inference reads signatures before the syntax pass has diagnosed them.
 // A missing token must leave an opaque declaration, never a partial type.
 // Only lookups in the current file and the SDK catalog require host data.
-eq struct ShapeImport(int start, text owner, bool view, bool declared);
+eq enum ShapeExport { Hidden, View(text), Record(list<text>) }
+eq struct ShapeImport(int start, text owner, ShapeExport kind);
 eq struct ShapeScope(list<text> parameters, list<ShapeImport> imports, bool catalog);
 
 // A view has its own iterator identity and one hidden item argument.
@@ -18,9 +19,9 @@ fn type_views() -> list<(text,text)> {
 
 // Catalog signatures already name their modules. User declarations need
 // an import, including paths prefixed by the internal binding marker.
-// Export handles stay in the adapter in the same order as these entries.
+// Keep the item type or default arguments with the resolved path.
 fn shape_scope(list<text> words, list<text> parameters, bool catalog,
-               fn(text) -> option<text> lookup, mut fn(text,text) -> (bool,bool) exported) -> ShapeScope {
+               fn(text) -> option<text> lookup, mut fn(text,text) -> ShapeExport exported) -> ShapeScope {
     let mut entries = list<ShapeImport>();
     let count = list_len(words);
     if count>=3 {
@@ -33,8 +34,8 @@ fn shape_scope(list<text> words, list<text> parameters, bool catalog,
                 let some(name) = lookup(prefix) else { continue; };
                 owner=name;
             }
-            let (view,declared) = exported(owner,words[start+2]);
-            push(entries,ShapeImport(start,owner,view,declared));
+            let kind = exported(owner,words[start+2]);
+            push(entries,ShapeImport(start,owner,kind));
         }
     }
     ShapeScope(parameters,entries,catalog)
@@ -49,7 +50,6 @@ eq enum TypeShape {
     Associated(int, text),
     Named(text, list<TypeShape>),
     Composite(text, list<TypeShape>),
-    Library(int, bool, list<TypeShape>),
 }
 eq struct ShapePart(TypeShape shape, int next);
 
@@ -97,7 +97,7 @@ fn read_shape_part(list<text> words, int start, ShapeScope scope, int depth) -> 
             return some(ShapePart(TypeShape::Parameter(index), pos));
         }
     }
-    let mut library = list_len(scope.imports);
+    let mut library = none::<list<text>>();
     if pos < end && words[pos] == "." {
         if pos + 1 >= end { return none(); }
         let field = words[pos + 1];
@@ -115,9 +115,13 @@ fn read_shape_part(list<text> words, int start, ShapeScope scope, int depth) -> 
             return some(ShapePart(TypeShape::Scalar(name), pos));
         }
         if name != "iter.Iter" && name != "iter.Mapper" && name != "iter.Reducer" {
-            if item.view { return some(ShapePart(TypeShape::Library(index, true, []), pos)); }
-            if !item.declared { return none(); }
-            library = index;
+            match item.kind {
+                ShapeExport::View(element) {
+                    return some(ShapePart(TypeShape::Composite(name,[TypeShape::Scalar(element)]),pos));
+                }
+                ShapeExport::Record(defaults) { library = some(defaults); }
+                ShapeExport::Hidden { return none(); }
+            }
         }
     }
     if shape_scalar(name) { return some(ShapePart(TypeShape::Scalar(name), pos)); }
@@ -131,7 +135,10 @@ fn read_shape_part(list<text> words, int start, ShapeScope scope, int depth) -> 
         kind = "fn";
     } else {
         if pos >= end || words[pos] != "<" {
-            if library != list_len(scope.imports) { return some(ShapePart(TypeShape::Library(library, true, []), pos)); }
+            if let some(defaults) = library {
+                let fields = [for element in defaults { TypeShape::Scalar(element) }];
+                return some(ShapePart(TypeShape::Composite(name,fields),pos));
+            }
             return some(ShapePart(TypeShape::Named(name, []), pos));
         }
         pos += 1;
@@ -155,7 +162,7 @@ fn read_shape_part(list<text> words, int start, ShapeScope scope, int depth) -> 
     }
     if pos >= end || words[pos] != close { return none(); }
     pos += 1;
-    if library != list_len(scope.imports) { return some(ShapePart(TypeShape::Library(library, false, parts), pos)); }
+    if is_some(library) { return some(ShapePart(TypeShape::Composite(name,parts),pos)); }
     if kind == "" { return some(ShapePart(TypeShape::Named(name, parts), pos)); }
     if kind == "tuple" && !comma {
         if list_len(parts) == 0 { return some(ShapePart(TypeShape::Scalar("unit"), pos)); }
@@ -178,5 +185,44 @@ fn declaration_shape(list<text> words, ShapeScope scope) -> TypeShape {
             TypeShape::Opaque
         }
         none() { TypeShape::Opaque }
+    }
+}
+
+// Records and enum constructors take their enclosing parameters in order.
+fn declared_record(text name, int count) -> TypeShape {
+    TypeShape::Named(name,[for i in 0..count { TypeShape::Parameter(i) }])
+}
+
+// An unknown name may be an alias. Delay the decision until all records
+// and enums in the file have been indexed.
+fn possible_callback(TypeShape output, fn(text) -> bool declared) -> bool {
+    match output {
+        TypeShape::Named(name,_) { !declared(name) }
+        TypeShape::Opaque | TypeShape::Parameter(_) | TypeShape::Associated(_,_) { true }
+        TypeShape::Composite(name,_) { name=="fn" }
+        _ { false }
+    }
+}
+
+// The scalar call planner asks for the root followed by one-based tuple
+// fields. An unsupported shape is neither an integer nor a parameter.
+fn signature_part(TypeShape root, int part) -> (text,int) {
+    let mut shape = root;
+    if part!=0 {
+        match root {
+            TypeShape::Composite(name,fields) {
+                if name!="tuple" || part>list_len(fields) { return ("",0); }
+                shape = fields[part-1];
+            }
+            _ { return ("",0); }
+        }
+    }
+    match shape {
+        TypeShape::Parameter(index) { ("parameter",index) }
+        TypeShape::Scalar(name) { (name,0) }
+        TypeShape::Composite(name,fields) {
+            if name=="tuple" { ("tuple",list_len(fields)) } else { ("",0) }
+        }
+        _ { ("",0) }
     }
 }

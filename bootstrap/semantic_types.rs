@@ -37,17 +37,22 @@ pub(super) use standard::{editor_field_type, editor_signature_types};
 // already spells its module paths in full.
 type Imports = HashMap<String, String>;
 
+#[cfg(rv_scanner)]
+use super::scanner::rv_TypeShape as Shape;
+
+#[cfg(not(rv_scanner))]
+#[allow(non_camel_case_types)]
 #[derive(Default)]
 enum Shape {
     #[default]
-    Opaque,
-    Inferred,
-    Scalar(&'static str),
-    Length(String),
-    Named(String, Vec<Shape>),
-    Parameter(usize),
-    Associated(usize, String),
-    Composite(&'static str, Vec<Shape>),
+    v_Opaque,
+    v_Infer,
+    v_Scalar(&'static str),
+    v_Length(String),
+    v_Named(String, Vec<Shape>),
+    v_Parameter(usize),
+    v_Associated(usize, String),
+    v_Composite(&'static str, Vec<Shape>),
 }
 
 // Resolve children first because each may append its own type arguments.
@@ -98,7 +103,7 @@ impl Shape {
         if pos == words.len() {
             result.unwrap_or_default()
         } else {
-            Self::Opaque
+            Self::v_Opaque
         }
     }
 
@@ -116,18 +121,18 @@ impl Shape {
         let name = token.strip_prefix("@#").unwrap_or(token);
         *pos += 1;
         if name != token && name.parse::<u32>().is_ok() {
-            return Some(Self::Length(name.into()));
+            return Some(Self::v_Length(name.into()));
         }
         if name == "_" {
-            return Some(Self::Inferred);
+            return Some(Self::v_Infer);
         }
         if let Some(index) = names.iter().position(|&n| n == name) {
             if words.get(*pos).is_some_and(|w| w == ":") && words.get(*pos + 1).is_some_and(|w| w == ":") {
                 let member = words.get(*pos + 2)?.clone();
                 *pos += 3;
-                return Some(Self::Associated(index, member));
+                return Some(Self::v_Associated(index, member));
             }
-            return Some(Self::Parameter(index));
+            return Some(Self::v_Parameter(index));
         }
         let mut record = None;
         let name = if words.get(*pos).is_some_and(|w| w == ".") {
@@ -138,11 +143,11 @@ impl Shape {
                 None => Some(name),
             };
             let Some(name) = module else {
-                return Some(Self::Opaque);
+                return Some(Self::v_Opaque);
             };
             match (name, member.as_str()) {
-                ("error", "Error") => return Some(Self::Scalar("error.Error")),
-                ("json", "Value") => return Some(Self::Scalar("json.Value")),
+                ("error", "Error") => return Some(Self::v_Scalar("error.Error")),
+                ("json", "Value") => return Some(Self::v_Scalar("json.Value")),
                 ("iter", "Iter") => "iter.Iter",
                 ("iter", "Mapper") => "iter.Mapper",
                 ("iter", "Reducer") => "iter.Reducer",
@@ -152,7 +157,7 @@ impl Shape {
                         .iter()
                         .find(|(view, _)| view.split_once('.') == path);
                     if let Some(&(view, item)) = view {
-                        return Some(Self::Composite(view, vec![Self::Scalar(item)]));
+                        return Some(Self::v_Composite(view, vec![Self::v_Scalar(item)]));
                     }
                     record = standard::library_type(name, member);
                     record?.name.as_str()
@@ -166,7 +171,7 @@ impl Shape {
             "image", "model",
         ];
         if let Some(&atom) = SCALARS.iter().find(|&&atom| atom == name) {
-            return Some(Self::Scalar(atom));
+            return Some(Self::v_Scalar(atom));
         }
         let (kind, end) = if name == "(" {
             ("tuple", ")")
@@ -179,9 +184,9 @@ impl Shape {
         } else {
             if words.get(*pos).is_none_or(|w| w != "<") {
                 return Some(match record {
-                    Some(entry) => Self::Composite(&entry.name,
-                        entry.defaults.iter().map(|&name| Self::Scalar(name)).collect()),
-                    None => Self::Named(name.into(), vec![]),
+                    Some(entry) => Self::v_Composite(&entry.name,
+                        entry.defaults.iter().map(|&name| Self::v_Scalar(name)).collect()),
+                    None => Self::v_Named(name.into(), vec![]),
                 });
             }
             *pos += 1;
@@ -211,7 +216,7 @@ impl Shape {
         let mut comma = false;
         while words.get(*pos)? != end {
             if kind == "array" && parts.len() == 1 && words.get(*pos)?.parse::<u32>().is_ok() {
-                parts.push(Self::Length(words[*pos].clone()));
+                parts.push(Self::v_Length(words[*pos].clone()));
                 *pos += 1;
             } else {
                 parts.push(Self::parse(words, pos, names, imports, depth + 1)?);
@@ -227,10 +232,10 @@ impl Shape {
         }
         *pos += 1;
         if kind.is_empty() {
-            return Some(Self::Named(name.into(), parts));
+            return Some(Self::v_Named(name.into(), parts));
         }
         if kind == "tuple" && !comma {
-            return Some(parts.pop().unwrap_or(Self::Scalar("unit")));
+            return Some(parts.pop().unwrap_or(Self::v_Scalar("unit")));
         }
         if kind == "fn" {
             if words.get(*pos)? != "-" || words.get(*pos + 1)? != ">" {
@@ -240,30 +245,30 @@ impl Shape {
             parts.push(Self::parse(words, pos, names, imports, depth + 1)?);
         }
         if kind == "result" && parts.len() == 1 {
-            parts.push(Self::Scalar("text"));
+            parts.push(Self::v_Scalar("text"));
         }
-        Some(Self::Composite(kind, parts))
+        Some(Self::v_Composite(kind, parts))
     }
 }
 
 impl Shape {
     fn simple(&self) -> bool {
-        matches!(self, Self::Scalar(_) | Self::Parameter(_))
+        matches!(self, Self::v_Scalar(_) | Self::v_Parameter(_))
     }
 
     fn leaf(&self, graph: &mut Graph, parameters: &[Id]) -> Option<Id> {
         Some(match self {
-            Self::Opaque => UNKNOWN,
-            Self::Inferred => graph.fresh(),
-            Self::Parameter(n) => parameters.get(*n).copied().unwrap_or(UNKNOWN),
-            Self::Scalar(name) => graph.atom(name),
-            Self::Length(size) => graph.atom(size),
+            Self::v_Opaque => UNKNOWN,
+            Self::v_Infer => graph.fresh(),
+            Self::v_Parameter(n) => parameters.get(*n as usize).copied().unwrap_or(UNKNOWN),
+            Self::v_Scalar(name) => graph.atom(name),
+            Self::v_Length(size) => graph.atom(size),
             _ => return None,
         })
     }
 
     #[cfg(rv_scanner)]
-    fn composite(graph: &mut Graph, name: &'static str, parts: &[Id]) -> Id {
+    fn composite(graph: &mut Graph, name: &str, parts: &[Id]) -> Id {
         if !matches!(name, "iter.Mapper" | "iter.Reducer") {
             return graph.term(name, parts);
         }
@@ -297,21 +302,21 @@ impl Shape {
     fn instance(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {
         use super::scanner::{rv_instantiate_type, rv_InstanceSource as Source, rv_InstanceStep as Step};
         let mut fields: &[Self] = &[];
-        let mut body: Option<(&'static str, &[Self])> = None;
+        let mut body: Option<(&str, &[Self])> = None;
         let source = match self {
-            Self::Opaque => Source::v_Unknown,
-            Self::Scalar(_) | Self::Length(_) => Source::v_Atom,
-            Self::Inferred => Source::v_Fresh,
-            Self::Parameter(i) => Source::v_Parameter(*i as u64),
-            Self::Associated(i, _) => Source::v_Associated(*i as u64),
-            Self::Composite(_, args) => {
-                fields = args;
+            Self::v_Opaque => Source::v_Unknown,
+            Self::v_Scalar(_) | Self::v_Length(_) => Source::v_Atom,
+            Self::v_Infer => Source::v_Fresh,
+            Self::v_Parameter(i) => Source::v_Parameter(*i as u64),
+            Self::v_Associated(i, _) => Source::v_Associated(*i as u64),
+            Self::v_Composite(_, args) => {
+                fields = args.as_slice();
                 Source::v_Fields(args.len() as u64)
             }
-            Self::Named(name, args) => {
-                fields = args;
+            Self::v_Named(name, args) => {
+                fields = args.as_slice();
                 if let Some((arity, template)) = model.aliases.get(name) {
-                    if let Self::Composite(kind, parts) = template { body = Some((kind, parts)); }
+                    if let Self::v_Composite(kind, parts) = template { body = Some((kind, parts.as_slice())); }
                     Source::v_Alias(*arity as u64, args.len() as u64, body.map(|(_, p)| p.len() as u64))
                 } else if model.records.contains_key(name) || model.enums.contains(name) {
                     Source::v_Fields(args.len() as u64)
@@ -326,7 +331,7 @@ impl Shape {
                 Step::v_Atom => self.leaf(graph, &[]).unwrap(),
                 Step::v_Fresh => graph.fresh(),
                 Step::v_Project(source) => {
-                    let Self::Associated(_, name) = self else { unreachable!() };
+                    let Self::v_Associated(_, name) = self else { unreachable!() };
                     model.associated_type(graph, graph.projection_site, source, name)
                 }
                 Step::v_Resolve(i) => fields[i as usize].instance(graph, model, parameters),
@@ -335,8 +340,8 @@ impl Shape {
                 }),
                 Step::v_Construct(args) => args.with_ids(|ids| match (body, self) {
                     (Some((kind, _)), _) => Self::composite(graph, kind, ids),
-                    (_, Self::Composite(kind, _)) => Self::composite(graph, kind, ids),
-                    (_, Self::Named(name, _)) => graph.record(name, ids),
+                    (_, Self::v_Composite(kind, _)) => Self::composite(graph, kind, ids),
+                    (_, Self::v_Named(name, _)) => graph.record(name, ids),
                     _ => unreachable!(),
                 }),
                 Step::v_Expand => self.expand(graph, model, parameters),
@@ -349,18 +354,18 @@ impl Shape {
     fn instance(&self, graph: &mut Graph, model: &Model, parameters: &[Id]) -> Id {
         if let Some(value) = self.leaf(graph, parameters) { return value; }
         let fields = match self {
-            Self::Associated(index, name) => {
+            Self::v_Associated(index, name) => {
                 let source = parameters.get(*index).copied().unwrap_or(UNKNOWN);
                 return model.associated_type(graph, graph.projection_site, source, name);
             }
-            Self::Composite(_, fields) => fields,
-            Self::Named(name, fields) => {
+            Self::v_Composite(_, fields) => fields,
+            Self::v_Named(name, fields) => {
                 if let Some((arity, body)) = model.aliases.get(name) {
                     // A single layer of scalar types and parameter references
                     // cannot re-enter an alias or expand its input recursively.
                     // Keep deep or shared expansions on the budgeted worklist.
                     if *arity == fields.len() && fields.iter().all(Shape::simple) {
-                        if let Self::Composite(name, args) = body {
+                        if let Self::v_Composite(name, args) = body {
                             if args.iter().all(Shape::simple) && args.len() < 32 {
                                 let parts = Self::arguments(fields, |field| field.leaf(graph, parameters).unwrap());
                                 let args = Self::arguments(args, |field| field.leaf(graph, &parts).unwrap());
@@ -377,8 +382,8 @@ impl Shape {
         };
         let parts = Self::arguments(fields, |field| field.instance(graph, model, parameters));
         match self {
-            Self::Composite(name, _) => Self::composite(graph, name, &parts),
-            Self::Named(name, _) => graph.record(name, &parts),
+            Self::v_Composite(name, _) => Self::composite(graph, name, &parts),
+            Self::v_Named(name, _) => graph.record(name, &parts),
             _ => unreachable!(),
         }
     }
@@ -397,19 +402,19 @@ impl Shape {
             let shape = nodes[id as usize];
             let first = nodes.len() as u64;
             match shape {
-                Self::Parameter(slot) => Node::v_Parameter(*slot as u64),
-                Self::Associated(slot, name) => Node::v_Projection(*slot as u64, name.clone()),
-                Self::Named(name, fields) if model.aliases.contains_key(name) => {
+                Self::v_Parameter(slot) => Node::v_Parameter(*slot as u64),
+                Self::v_Associated(slot, name) => Node::v_Projection(*slot as u64, name.clone()),
+                Self::v_Named(name, fields) if model.aliases.contains_key(name) => {
                     let (arity, body) = &model.aliases[name];
-                    nodes.extend(fields);
+                    nodes.extend(fields.as_slice());
                     let body_id = nodes.len() as u64;
                     nodes.push(body);
                     Node::v_Alias(name.clone(), *arity as u64, body_id, first, fields.len() as u64)
                 }
-                Self::Named(name, _) if !model.records.contains_key(name) && !model.enums.contains(name) =>
+                Self::v_Named(name, _) if !model.records.contains_key(name) && !model.enums.contains(name) =>
                     Node::v_Unknown,
-                Self::Named(_, fields) | Self::Composite(_, fields) => {
-                    nodes.extend(fields);
+                Self::v_Named(_, fields) | Self::v_Composite(_, fields) => {
+                    nodes.extend(fields.as_slice());
                     Node::v_Fields(first, fields.len() as u64)
                 }
                 _ => Node::v_Leaf,
@@ -419,8 +424,8 @@ impl Shape {
             Action::v_Project(source, name) =>
                 Some(model.associated_type(graph, graph.projection_site, source, &name)),
             Action::v_Build(id, parts) => Some(match shapes.borrow()[id as usize] {
-                Self::Named(name, _) => graph.record(name, parts.as_slice()),
-                Self::Composite(name, _) => Self::composite(graph, name, parts.as_slice()),
+                Self::v_Named(name, _) => graph.record(name, parts.as_slice()),
+                Self::v_Composite(name, _) => Self::composite(graph, name, parts.as_slice()),
                 _ => unreachable!(),
             }),
             Action::v_Load(name, args) => graph.expanded.get(&(name, args.into_vec())).copied(),
@@ -467,23 +472,23 @@ impl Shape {
                         continue;
                     }
                     let fields = match shape {
-                        Self::Associated(..) => {
+                        Self::v_Associated(..) => {
                             values.push(shape.instance(graph, model, args));
                             continue;
                         }
-                        Self::Named(name, _) if !model.aliases.contains_key(name)
+                        Self::v_Named(name, _) if !model.aliases.contains_key(name)
                             && !model.records.contains_key(name) && !model.enums.contains(name) => {
                             values.push(UNKNOWN);
                             continue;
                         }
-                        Self::Named(_, fields) | Self::Composite(_, fields) => fields,
+                        Self::v_Named(_, fields) | Self::v_Composite(_, fields) => fields,
                         _ => unreachable!(),
                     };
                     work.push(Step::Apply(shape, values.len()));
                     work.extend(fields.iter().rev().map(Step::Visit));
                     continue;
                 }
-                Step::Apply(Self::Named(name, _), start) => {
+                Step::Apply(Self::v_Named(name, _), start) => {
                     let parts = values.split_off(start);
                     if let Some((arity, body)) = model.aliases.get(name) {
                         if *arity != parts.len() || active.contains(name.as_str()) {
@@ -505,7 +510,7 @@ impl Shape {
                         graph.record(name, &parts)
                     }
                 }
-                Step::Apply(Self::Composite(name, _), start) => {
+                Step::Apply(Self::v_Composite(name, _), start) => {
                     let id = Self::composite(graph, name, &values[start..]);
                     values.truncate(start);
                     id
@@ -828,10 +833,10 @@ impl Types {
         let kind = if matches!(layout.p_output, Output::v_Record) { "record" }
             else if member.is_some() { "method" } else { "function" };
         let output = match layout.p_output {
-            Output::v_Record => Shape::Named(item[1].clone(), (0..variables).map(Shape::Parameter).collect()),
+            Output::v_Record => super::scanner::rv_declared_record(item[1].clone(), variables as u64),
             Output::v_Explicit(at) => read(&item[at as usize..]),
-            Output::v_Unit => Shape::Scalar("unit"),
-            Output::v_Opaque => Shape::Opaque,
+            Output::v_Unit => Shape::v_Scalar("unit".into()),
+            Output::v_Opaque => Shape::v_Opaque,
         };
         self.model.functions.insert(target.into(), Declared {
             definition: Definition { file: definition.0, offset: definition.1, kind },
@@ -909,15 +914,15 @@ impl Types {
             })
             .collect();
         let output = if item[0] == "struct" {
-            let arguments = (0..explicit).map(Shape::Parameter).collect();
-            Shape::Named(item[1].clone(), arguments)
+            let arguments = (0..explicit).map(Shape::v_Parameter).collect();
+            Shape::v_Named(item[1].clone(), arguments)
         } else {
             match &item[close + 1..] {
                 [dash, more, words @ ..] if dash == "-" && more == ">" => {
                     Shape::read(words, &names, Some(&self.imports))
                 }
-                [] => Shape::Scalar("unit"),
-                _ => Shape::Opaque,
+                [] => Shape::v_Scalar("unit"),
+                _ => Shape::v_Opaque,
             }
         };
         self.model.functions.insert(
@@ -1069,7 +1074,10 @@ impl Types {
                 }
                 (target, fields, params)
             };
-            let arguments = (0..variables.len()).map(Shape::Parameter).collect();
+            #[cfg(rv_scanner)]
+            let output = super::scanner::rv_declared_record(name.clone(), variables.len() as u64);
+            #[cfg(not(rv_scanner))]
+            let output = Shape::v_Named(name.clone(), (0..variables.len()).map(Shape::v_Parameter).collect());
             self.model.variants.insert(target.clone(), fields);
             self.model.functions.insert(
                 target,
@@ -1083,7 +1091,7 @@ impl Types {
                         applications: trait_types::applications(&item[2..], &variables, &self.imports, 0),
                         member: None,
                         params,
-                        output: Shape::Named(name.clone(), arguments),
+                        output,
                     }),
                 },
             );
@@ -1103,17 +1111,7 @@ impl Types {
                 target.into(), header.member.is_some(), header.variables as u64, bounds,
                 header.params.len() as u64 + 1, |i, part| {
                     let root = header.params.get(i as usize).unwrap_or(&header.output);
-                    let shape = match (root, part) {
-                        (_, 0) => root,
-                        (Shape::Composite("tuple", fields), n) => &fields[(n - 1) as usize],
-                        _ => return (String::new(), 0),
-                    };
-                    match shape {
-                        Shape::Parameter(index) => ("parameter".into(), *index as u64),
-                        Shape::Scalar(name) => ((*name).into(), 0),
-                        Shape::Composite("tuple", fields) => ("tuple".into(), fields.len() as u64),
-                        _ => (String::new(), 0),
-                    }
+                    super::scanner::rv_signature_part(root.clone(), part)
                 },
             )
         }
@@ -1128,13 +1126,13 @@ impl Types {
                 if numeric.len() != header.variables { return false; }
             }
             let leaf = |shape: &Shape| match shape {
-                Shape::Scalar("int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32"
+                Shape::v_Scalar("int" | "i64" | "i8" | "u8" | "i16" | "u16" | "i32" | "u32"
                     | "bool" | "f32" | "f64" | "unit") => true,
-                Shape::Parameter(i) => *i < header.variables,
+                Shape::v_Parameter(i) => *i < header.variables,
                 _ => false,
             };
             header.params.iter().chain([&header.output]).all(|shape| match shape {
-                Shape::Composite("tuple", fields) => fields.len() <= 8 && fields.iter().all(leaf),
+                Shape::v_Composite("tuple", fields) => fields.len() <= 8 && fields.iter().all(leaf),
                 _ => leaf(shape),
             })
         }
@@ -1396,15 +1394,25 @@ impl Types {
     }
 
     // A generic result or an alias can also be instantiated with a function.
+    #[cfg(rv_scanner)]
+    pub fn may_return_function(&self, target: &str) -> bool {
+        self.model.functions.get(target).is_some_and(|header| {
+            super::scanner::rv_possible_callback(header.output.clone(), |name| {
+                self.model.records.contains_key(&name) || self.model.enums.contains(&name)
+            })
+        })
+    }
+
+    #[cfg(not(rv_scanner))]
     pub fn may_return_function(&self, target: &str) -> bool {
         self.model
             .functions
             .get(target)
             .is_some_and(|header| match &header.output {
-                Shape::Named(name, _) => {
+                Shape::v_Named(name, _) => {
                     !self.model.records.contains_key(name) && !self.model.enums.contains(name)
                 }
-                Shape::Opaque | Shape::Parameter(_) | Shape::Associated(..) | Shape::Composite("fn", _) => true,
+                Shape::v_Opaque | Shape::v_Parameter(_) | Shape::v_Associated(..) | Shape::v_Composite("fn", _) => true,
                 _ => false,
             })
     }
@@ -1675,7 +1683,7 @@ impl Types {
             let call = site.is_some();
             let method = header.member.as_ref().map(|member| rv_SlotMember {
                 p_parameters: member.parameters as u64,
-                p_opaque: matches!(member.receiver, Shape::Opaque),
+                p_opaque: matches!(member.receiver, Shape::v_Opaque),
             });
             let plan = rv_signature_slots(
                 if method.is_some() { target.to_owned() } else { String::new() },
@@ -1744,7 +1752,7 @@ impl Types {
                             self.graph.note(pos, "E0107", format!("method {issue}"));
                         }
                     }
-                    if matches!(member.receiver, Shape::Opaque) && member.parameters > 0 {
+                    if matches!(member.receiver, Shape::v_Opaque) && member.parameters > 0 {
                         let contract = target.trim_start_matches('@').split('.').next().unwrap();
                         variables.extend((0..member.parameters).map(|i|
                             self.graph.trait_argument(pos, receiver, contract, i)));
@@ -1755,7 +1763,7 @@ impl Types {
                 let expected = member.receiver.instance(&mut self.graph, &self.model, &variables);
                 this = if expected == UNKNOWN { receiver } else { expected };
                 if site.is_none() {
-                    if this == UNKNOWN && matches!(member.receiver, Shape::Opaque) {
+                    if this == UNKNOWN && matches!(member.receiver, Shape::v_Opaque) {
                         if let Some((contract, _)) = target.strip_prefix('@').and_then(|s| s.split_once('.')) {
                             this = self.graph.parameter("Self", vec![contract.into()]);
                             self.model.install_members(&mut self.graph, &self.rules, this, "Self", &[contract.into()]);

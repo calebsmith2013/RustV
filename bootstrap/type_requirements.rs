@@ -71,12 +71,12 @@ impl Model {
                 .unzip();
             rv_constrained_aliases(RvList::new(names), |id| {
                 let (name, children) = match nodes[id as usize] {
-                    Shape::Named(name, children) => (name.as_str(), children),
-                    Shape::Composite(name, children) => (*name, children),
+                    Shape::v_Named(name, children) => (name.as_str(), children),
+                    Shape::v_Composite(name, children) => (name.as_str(), children),
                     _ => return None,
                 };
                 let first = nodes.len() as u64;
-                nodes.extend(children);
+                nodes.extend(children.as_slice());
                 Some((name.to_owned(), first, children.len() as u64))
             }, |target| !self.requirements(&target).1.is_empty())
                 .into_vec().into_iter().collect()
@@ -94,8 +94,8 @@ impl Model {
                 let mut work = vec![shape];
                 while let Some(shape) = work.pop() {
                     let (target, children) = match shape {
-                        Shape::Named(target, children) => (target.as_str(), children),
-                        Shape::Composite(target, children) => (*target, children),
+                        Shape::v_Named(target, children) => (target.as_str(), children),
+                        Shape::v_Composite(target, children) => (*target, children),
                         _ => continue,
                     };
                     if children.is_empty() {
