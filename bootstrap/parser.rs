@@ -3199,16 +3199,33 @@ impl Parser {
     fn expression_in(&mut self, scope: &Scope, minimum: u8, site: ExpressionSite<'_>) -> Result<String> {
         use syntax::rv_Primary::*;
         let first = self.words.pos;
-        if self.at("|") || self.at("||") {
-            let value = self.closure(scope, ClosureMode::Stored)?;
-            return self.finish_expression(scope, first, minimum, value);
-        }
-        let bound = self.words.as_slice().first()
-            .is_some_and(|name| matches!(name.as_str(), "map" | "list" | "set" | "array")
-                && (scope.bindings.contains_key(name) || self.declarations.constants.contains_key(name)));
-        let (form, next) = syntax::primary(self.words.all.clone(), first, bound, !self.external.is_empty(), self.synchronous);
+        #[cfg(not(rv_scanner))]
+        let (form, next) = {
+            if self.at("|") || self.at("||") {
+                let value = self.closure(scope, ClosureMode::Stored)?;
+                return self.finish_expression(scope, first, minimum, value);
+            }
+            let bound = self.words.as_slice().first()
+                .is_some_and(|name| matches!(name.as_str(), "map" | "list" | "set" | "array")
+                    && (scope.bindings.contains_key(name) || self.declarations.constants.contains_key(name)));
+            syntax::primary(self.words.all.clone(), first, bound, !self.external.is_empty(), self.synchronous)
+        };
+        #[cfg(rv_scanner)]
+        let (form, next) = {
+            let parsed = syntax::rv_parse_primary(
+                syntax::shared_tokens(self.words.all.clone()), first as u64,
+                || {
+                    let name = &self.words.all[first];
+                    scope.bindings.contains_key(name) || self.declarations.constants.contains_key(name)
+                },
+                !self.external.is_empty(), self.synchronous,
+            );
+            (parsed.p_form, parsed.p_next as usize)
+        };
         self.words.pos = next;
         let lhs = match form {
+            #[cfg(rv_scanner)]
+            v_Closure => self.closure(scope, ClosureMode::Stored)?,
             v_Failure(message) => return Err(message),
             v_Code(value) => {
                 if self.words.all[first] == "none" {

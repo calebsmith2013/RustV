@@ -36,12 +36,12 @@ fn test_compiler_primary() -> result<unit> {
     test.equal(literal_code(["if", "\"a\""], 1, "\"a\"", "==", false), "\"a\"");
     test.equal(literal_code(["if", "\"a\""], 1, "\"a\"", "==", true), "String::from(\"a\")");
     test.equal(wrap_primary("(", ")", false, 2).next, 2);
-    let Primary::Failure(_) = parse_primary(["await_rust", "("], 0, false, false, true).form
+    let Primary::Failure(_) = parse_primary(["await_rust", "("], 0, || false, false, true).form
         else { return err("await requires async"); };
-    let Primary::Negative(number) = parse_primary(["-", "128i8"], 0, false, false, false).form
+    let Primary::Negative(number) = parse_primary(["-", "128i8"], 0, || false, false, false).form
         else { return err("signed minimum"); };
     test.equal(number, "128i8");
-    let Primary::Code(value) = parse_primary(["none", "(", ")"], 0, false, false, false).form
+    let Primary::Code(value) = parse_primary(["none", "(", ")"], 0, || false, false, false).form
         else { return err("none"); };
     test.equal(value, "Option::None");
     test.equal(byte_expression("\"0f\"", true, true), some("rustv_modules::native::literal(b\"\\x0f\")"));
@@ -61,7 +61,7 @@ fn test_compiler_primary() -> result<unit> {
         test.expect(is_none(byte_expression("\"" + hex + "0\"", true, false)), "half byte");
         let input = [tokens[n % list_len(tokens)], "(", "\"x\"", ")"];
         for end in 0..=4 {
-            let primary = parse_primary(input[..end], 0, n % 2 == 0, false, n % 3 == 0);
+            let primary = parse_primary(input[..end], 0, || n % 2 == 0, false, n % 3 == 0);
             test.expect(primary.next <= end, "primary cursor");
         }
         ok(())
@@ -159,7 +159,7 @@ fn test_compiler_records() -> result<unit> {
 fn test_compiler_literal_and_pattern_heads() -> result<unit> {
     for (words, expected) in [(["none", "("], "unexpected end of file"),
         (["none", "(", "x", ")"], "expected ), got x")] {
-        let parsed = parse_primary(words, 0, false, false, false);
+        let parsed = parse_primary(words, 0, || false, false, false);
         let Primary::Failure(message) = parsed.form else {
             return err("malformed none()");
         };
@@ -170,22 +170,22 @@ fn test_compiler_literal_and_pattern_heads() -> result<unit> {
         }));
     }
     for token in [",", ";", ")", "]", "}"] {
-        let Primary::Failure(message) = parse_primary([token], 0, false, false, false).form
+        let Primary::Failure(message) = parse_primary([token], 0, || false, false, false).form
         else {
             return err("delimiter parsed as expression");
         };
         test.expect(text_contains(message, "expected an expression"), "delimiter message");
     }
     for kind in ["option", "result"] {
-        let Primary::TryBlock(target) = parse_primary(["try", kind], 0, false, false, false).form
+        let Primary::TryBlock(target) = parse_primary(["try", kind], 0, || false, false, false).form
         else {
             return err("try type");
         };
         test.equal(target, kind);
     }
-    test.equal(parse_primary(["await_rust", "("], 0, false, false, false).next, 2);
+    test.equal(parse_primary(["await_rust", "("], 0, || false, false, false).next, 2);
     for words in [["map", "["], ["set", "<", "int", ">", "(", ")"], ["array", "["]] {
-        let Primary::Collection(kind) = parse_primary(words, 0, false, false, false).form
+        let Primary::Collection(kind) = parse_primary(words, 0, || false, false, false).form
         else {
             return err("collection head");
         };
@@ -211,12 +211,12 @@ fn test_compiler_literal_and_pattern_heads() -> result<unit> {
         let parsed = parse_pattern_head([literal],0,n%97,false,false,false);
         let PatternHead::Literal = parsed.form else { return err("literal pattern"); };
         test.equal(parsed.next,1);
-        let Primary::Code(value) = parse_primary([literal], 0, false, false, false).form
+        let Primary::Code(value) = parse_primary([literal], 0, || false, false, false).form
         else {
             return err("string");
         };
         test.equal(value, literal_code([literal], 0, literal, "", false));
-        test.equal(parse_primary(["b", literal], 0, false, false, false).next, 2);
+        test.equal(parse_primary(["b", literal], 0, || false, false, false).next, 2);
         test.expect(!collection_at(["<", int_text(n), ">", "(", ")"], 0, true), "integer as type argument");
         test.equal(wrap_primary("(", ")", true, n).next, n);
         test.equal(required_token(int_text(n), "("), "expected (, got " + int_text(n));
@@ -279,20 +279,20 @@ fn test_compiler_expression_disambiguation() -> result<unit> {
     test.expect(collection_at(["<", "list", "<", "T", ">", ">", "["], 0, true), "nested collection");
     let token = "\"a\"";
     test.equal(literal_code(["+", token, "=="], 1, token, "==", false), "String::from(" + token + ")");
-    let Primary::Number = parse_primary(["42"], 0, false, false, false).form else {
+    let Primary::Number = parse_primary(["42"], 0, || false, false, false).form else {
         return err("number");
     };
-    let Primary::Loop = parse_primary(["loop", "{"], 0, false, false, false).form else {
+    let Primary::Loop = parse_primary(["loop", "{"], 0, || false, false, false).form else {
         return err("loop");
     };
-    let Primary::Code(unit_code) = parse_primary(["(", ")"], 0, false, false, false).form
+    let Primary::Code(unit_code) = parse_primary(["(", ")"], 0, || false, false, false).form
     else {
         return err("unit");
     };
     test.equal(unit_code, "()");
     for (key, code) in [("owned", ").to_owned()"), ("rust_result", ").map_err(|error| error.to_string())")] {
         let Primary::Wrap::{right, ..}
-        = parse_primary([key, "("], 0, false, false, false).form
+        = parse_primary([key, "("], 0, || false, false, false).form
         else {
             return err("wrapping");
         };
@@ -317,7 +317,7 @@ fn test_compiler_expression_disambiguation() -> result<unit> {
         test.expect(!collection_at(collection[..offset+6],offset,true),"missing list opener");
         let quoted = "\""+name+"\"";
         test.equal(literal_code(["+",quoted,"=="],1,quoted,"==",false),"String::from("+quoted+")");
-        let value = parse_primary([..pad,number],offset,false,false,false);
+        let value = parse_primary([..pad,number],offset,|| false,false,false);
         let Primary::Number = value.form else { return err("numeric primary"); };
         test.equal(value.next,offset+1);
         test.equal(record_layout(["struct",name,"(","int","x",")",";"]),some([4]));
@@ -335,13 +335,13 @@ fn test_compiler_keyword_positions() -> result<unit> {
     let Statement::Branch(is_if) = parse_statement(["if"], 0, false).form else { return err("branch"); };
     test.expect(is_if, "lost if");
     let Statement::Evaluate = parse_statement(["x"], 0, false).form else { return err("expression"); };
-    let Primary::Conditional = parse_primary(["if"], 0, false, false, false).form else { return err("if"); };
-    let Primary::List = parse_primary(["["], 0, false, false, false).form else { return err("list"); };
-    let Primary::Wrap::{left, ..} = parse_primary(["-", "x"], 0, false, false, false).form
+    let Primary::Conditional = parse_primary(["if"], 0, || false, false, false).form else { return err("if"); };
+    let Primary::List = parse_primary(["["], 0, || false, false, false).form else { return err("list"); };
+    let Primary::Wrap::{left, ..} = parse_primary(["-", "x"], 0, || false, false, false).form
         else { return err("negative expression"); };
     test.equal(left, "(-");
     for (head, expected) in [("borrow", "&("), ("some", "Option::Some("), ("err", "Result::Err(")] {
-        let Primary::Wrap::{left: code, ..} = parse_primary([head, "("], 0, false, false, false).form
+        let Primary::Wrap::{left: code, ..} = parse_primary([head, "("], 0, || false, false, false).form
             else { return err("prefix code"); };
         test.equal(code, expected);
     }
@@ -354,7 +354,7 @@ fn test_compiler_keyword_positions() -> result<unit> {
         let bare = parse_statement([..pad,"return",";"],at,false);
         let Statement::Return(has_value) = bare.form else { return err("bare return"); };
         test.equal((has_value,bare.next),(false,at+2));
-        let expression = parse_primary([..pad,"if"],at,false,false,false);
+        let expression = parse_primary([..pad,"if"],at,|| false,false,false);
         let Primary::Conditional = expression.form else { return err("if at offset"); };
         test.equal(expression.next,at+1);
         for depth in [95,96,97,n] {
@@ -474,7 +474,7 @@ fn test_compiler_collection_limits() -> result<unit> {
             let complete = limit == end+2;
             test.equal(collection_at(prefix,pos+1,true),complete);
             test.equal(collection_at(prefix,pos+1,false),limit > pos+1);
-            let parsed = parse_primary(prefix,pos,true,false,false);
+            let parsed = parse_primary(prefix,pos,|| true,false,false);
             test.expect(parsed.next <= limit,"constructor consumed past the end");
             if let Primary::Collection(name) = parsed.form {
                 test.equal(name,"list");

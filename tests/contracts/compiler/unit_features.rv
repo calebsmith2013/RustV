@@ -36,7 +36,7 @@ fn test_unit_features() -> result<unit> {
         for incomplete in [["where"],["where","T"],["pub","where",";"]] {
             test.equal(unit_features(incomplete,false,unused),(false,true));
         }
-        for plain in [[],["array","<"],["pub","trait"],["array","(",")"],["<","T",",","U",">"]] {
+        for plain in [[],["array","<"],["pub","trait"],["<","const"],[",","const"],["trait","Name"],["array","(",")"],["<","T",",","U",">"]] {
             test.equal(unit_features(plain,true,unused),(false,false));
         }
         ok(())

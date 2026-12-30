@@ -14,13 +14,12 @@ fn unit_features(list<text> words, bool interface, mut fn(text) -> unit export) 
     let mut fixed = false;
     let mut predicates = false;
     for i in 0..size {
-        if words[i]=="where" { predicates=true; }
-        if size-i<3 { continue; }
         match words[i] {
-            "array" { if words[i+1]=="<" { fixed=true; } }
-            "<" | "," { if words[i+1]=="const" { fixed=true; } }
-            "trait" { if interface { export(words[i+1]); } }
-            "pub" { if words[i+1]=="trait" { export(words[i+2]); } }
+            "where" { predicates=true; }
+            "array" { if size-i>=3 && words[i+1]=="<" { fixed=true; } }
+            "<" | "," { if size-i>=3 && words[i+1]=="const" { fixed=true; } }
+            "trait" { if size-i>=3 && interface { export(words[i+1]); } }
+            "pub" { if size-i>=3 && words[i+1]=="trait" { export(words[i+2]); } }
             _ {}
         }
     }

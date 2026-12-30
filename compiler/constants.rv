@@ -23,39 +23,45 @@ fn constant_headers(list<list<text>> sources) -> ConstantTable {
         let mut depth = 0;
         let mut i = 0;
         while i<list_len(words) {
-            if words[i]=="{" { depth += 1; }
-            else if words[i]=="}" { if depth!=0 { depth -= 1; } }
-            else if words[i]=="const" && depth==0 &&
-                    (i==0 || words[i-1]==";" || words[i-1]=="}") {
-                let start = i;
-                i += 1;
-                let name = type_token(words,i);
-                if !constant_name(name) { return ConstantTable::Invalid(file,i,"expected a constant name"); }
-                if map_contains(table,name) {
-                    return ConstantTable::Invalid(file,i,"duplicate constant "+name);
-                }
-                i += 1;
-                let mut expected = "";
-                if type_token(words,i)==":" {
+            match words[i] {
+                "{" { depth += 1; }
+                "}" { if depth!=0 { depth -= 1; } }
+                "const" {
+                    if depth!=0 || (i!=0 && words[i-1]!=";" && words[i-1]!="}") {
+                        i += 1;
+                        continue;
+                    }
+                    let start = i;
                     i += 1;
-                    expected = type_token(words,i);
-                    if !integer_type(expected) && expected!="bool" && expected!="f32" &&
-                        expected!="f64" && expected!="text" {
-                        return ConstantTable::Invalid(file,i,
-                            "constant type must be int, i64, f32, f64, bool or text, or a fixed-width integer");
+                    let name = type_token(words,i);
+                    if !constant_name(name) { return ConstantTable::Invalid(file,i,"expected a constant name"); }
+                    if map_contains(table,name) {
+                        return ConstantTable::Invalid(file,i,"duplicate constant "+name);
                     }
                     i += 1;
+                    let mut expected = "";
+                    if type_token(words,i)==":" {
+                        i += 1;
+                        expected = type_token(words,i);
+                        if !integer_type(expected) && expected!="bool" && expected!="f32" &&
+                            expected!="f64" && expected!="text" {
+                            return ConstantTable::Invalid(file,i,
+                                "constant type must be int, i64, f32, f64, bool or text, or a fixed-width integer");
+                        }
+                        i += 1;
+                    }
+                    if type_token(words,i)!="=" {
+                        return ConstantTable::Invalid(file,i,"expected = after constant "+name);
+                    }
+                    i += 1;
+                    let expr = i;
+                    while i<list_len(words) && words[i]!=";" && words[i]!="{" && words[i]!="}" { i += 1; }
+                    if type_token(words,i)!=";" {
+                        return ConstantTable::Invalid(file,i,"expected ; after constant "+name);
+                    }
+                    put(table,name,ConstantDef(file,start,expr,i,expected));
                 }
-                if type_token(words,i)!="=" {
-                    return ConstantTable::Invalid(file,i,"expected = after constant "+name);
-                }
-                i += 1;
-                let expr = i;
-                while i<list_len(words) && words[i]!=";" && words[i]!="{" && words[i]!="}" { i += 1; }
-                if type_token(words,i)!=";" {
-                    return ConstantTable::Invalid(file,i,"expected ; after constant "+name);
-                }
-                put(table,name,ConstantDef(file,start,expr,i,expected));
+                _ {}
             }
             i += 1;
         }
